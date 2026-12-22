@@ -30,12 +30,12 @@ local Channel = require("cosmic.channel")
 local Clock = require("cosmic.clock")
 local Defer = require("cosmic.defer")
 local Html = require("cosmic.html")
-local Ip = require("internal.cosmic.ip")
 local Json = require("cosmic.json")
 local Response = require("cosmic.web.response")
 local Stream = require("cosmic.stream")
 local Types = require("cosmic.web.types")
 local Failure = require("cosmic.failure")
+local Share = require("internal.cosmic.web_share")
 
 local record Sse
   --- One event. Every field is optional; a field that holds a line ending
@@ -368,15 +368,7 @@ local function finish(self: Body, why: string)
     app.streams[self] = nil
     app.stream_count = app.stream_count - 1
   end
-  local client = self.client
-  if client ~= nil then
-    local left = (app.client_streams[client] or 1) - 1
-    if left > 0 then
-      app.client_streams[client] = left
-    else
-      app.client_streams[client] = nil
-    end
-  end
+  Share.leave(app, self.client)
   local source = self.source
   local on_close = self.on_close
   local ran, raised = pcall(function() source:close() end)
@@ -489,22 +481,6 @@ local function refused(source: Sse.EventSource, why: string): Types.Response
   return Response.text(why, { status = 503, headers = { ["Retry-After"] = "5" } })
 end
 
---- The key of `req`'s client for a count of its streams: its address
---- bytes, an IPv6 address's first 8 (a /64, which one host commonly
---- holds whole), an IPv4-mapped one's 4. Nil for a client not counted:
---- none, or one on the loopback, which is this machine (a development
---- server's browser, or a proxy beside the app that `trusted_proxy` does
---- not name, whose visitors would all be one client).
-local function client_key(req: Types.Request): string?
-  local client = req.client
-  if client == nil or Ip.loopback(client.host) then return nil end
-  local bytes = Ip.address(client.host)
-  if bytes == nil then return nil end
-  bytes = Ip.unmapped(bytes)
-  local count = if #bytes == 16 then 8 else #bytes end
-  return string.char(table.unpack(bytes, 1, count))
-end
-
 --- A streaming SSE response for `req`, fed by `source`, which it takes
 --- over (it closes it when the stream ends, whatever the way). Status
 --- 200 with `Content-Type: text/event-stream`, `Cache-Control: no-cache,
@@ -538,11 +514,9 @@ local function event_stream(req: Types.Request, source: Sse.EventSource,
   bad(not_counted("max_age_ns", given.max_age_ns, 1))
   local app = req.app
   if app:stopping() then return refused(source, "the server is stopping") end
-  if app.stream_count >= app.stream_limit then return refused(source, "too many open streams") end
-  local client = client_key(req)
-  if client ~= nil and (app.client_streams[client] or 0) >= app.client_stream_limit then
-    return refused(source, "too many open streams from this client")
-  end
+  local client = Share.client_key(req)
+  local full = Share.refusal(app, client, "streams")
+  if full ~= nil then return refused(source, full) end
   local retry_ms = given.retry_ms or DEFAULT_RETRY_MS
   local first: mut {string} = {}
   if retry_ms > 0 then first[1] = ("retry: %d\n\n"):format(retry_ms) end
@@ -569,7 +543,7 @@ local function event_stream(req: Types.Request, source: Sse.EventSource,
   end)
   req.bodies[#req.bodies + 1] = body
   -- Released by `finish`, which the request's end runs for a body never read.
-  if client ~= nil then app.client_streams[client] = (app.client_streams[client] or 0) + 1 end
+  Share.take(app, client)
   local headers: mut {string: string | {string}} = {
     ["Cache-Control"] = "no-cache, no-transform", ["X-Accel-Buffering"] = "no",
   }

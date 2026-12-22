@@ -1,0 +1,11 @@
+file: src/lstrlib.c
+note: a search whose pattern opens with a repeat tries no start in a run it has failed over (48 to 53). Upstream tries each start, so `%s+$` over n blanks that end in another byte reads n * n / 2 of them, in one C call that nothing interrupts. MatchState holds the item that opens the pattern. What stays n * n: a repeat that is not the first item (`%s%s*$`, `a?a*$`), two repeats in a row in one try (`a*.*c`), and a pattern whose try reaches a back reference.
+--- find
+  const char *p_end;  /* end ('\0') of pattern */
+--- replace
+  const char *p_end;  /* end ('\0') of pattern */
+  const char *lead;  /* the item a repeat opens the pattern with, or NULL */
+  const char *lead_end;  /* its end, where the '*', '+' or '-' is */
+  int lead_known;  /* whether 'lead' has been looked for */
+  int backref;  /* whether a try has reached a back reference */
+--- end

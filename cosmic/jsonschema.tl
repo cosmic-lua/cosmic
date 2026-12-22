@@ -39,9 +39,11 @@
 ---
 --- A failure's `path` is the JSON Pointer of the value that broke the schema ("" for the whole value, "/n" above),
 --- and its message says what is wrong and which keyword says so. A value nested past 64 levels, or a `$ref` that
---- leads back to itself without reading into the value, fails rather than recurse for good; so does a check past
---- 200000 steps, the most a schema whose `anyOf` or `$ref` branch on each other is given. A schema of more than
---- 10000 parts is refused.
+--- leads back to itself without reading into the value, fails rather than recurse for good. So does a check past
+--- 200000 steps, the most a schema whose `anyOf` or `$ref` branch on each other is given. Either fails the whole
+--- check: a schema under `not`, `if`, `oneOf` or `contains` that ran out is not taken as one that does not match.
+--- Only another branch of an `anyOf` that matches makes up for one that nested too deep. A schema of more than 10000
+--- parts is refused.
 ---
 --- A value is checked as it is in Lua: a JSON `null` is a value only where it was decoded with `null_value =
 --- Json.null`. Decoded without it, a member that is `null` is absent, and is checked so, as the code that reads the
@@ -147,6 +149,8 @@ local record Build
   mut nodes: integer
   --- The steps the check now running has taken.
   mut steps: integer
+  --- The failure of the check now running where it went past [`MAX_DEPTH`].
+  mut too_deep?: Failure
 end
 
 --- Whether the RFC 8259 number `text` names a whole number: its digits,
@@ -156,7 +160,7 @@ local function names_an_integer(text: string): boolean
   local whole, fraction, exponent = text:match("^%-?(%d+)%.?(%d*)[eE]?([+-]?%d*)$")
   if whole == nil or fraction == nil or exponent == nil then return false end
   local digits = (whole .. fraction):gsub("^0+", "")
-  local trimmed = digits:gsub("0+$", "")
+  local trimmed = digits:match("^.*[^0]") or ""
   if trimmed == "" then return true end
   -- An exponent past 2^53 is far past any count of digits, and held
   -- there so the sum below cannot wrap.
@@ -684,6 +688,15 @@ local function too_long(path: string): Failure
       ": the schema's anyOf, oneOf or $ref branch on each other past what is checked")
 end
 
+--- The failure of a check that ran out of levels or steps, or nil. One that did has judged nothing, and is not to be
+--- read as a value that does not match: `not` would then allow what it refuses. So each keyword that reads the
+--- failure of a schema asks here before it uses it.
+local function cut_short(build: Build, path: string): Failure?
+  if build.too_deep ~= nil then return build.too_deep end
+  if build.steps > MAX_STEPS then return too_long(path) end
+  return nil
+end
+
 --- Whether `v` is nested no more than [`MAX_DEPTH`] levels, its members counted as steps of `build`.
 local function shallow(build: Build, v: Json.Value, depth: integer): boolean
   if depth > MAX_DEPTH then return false end
@@ -715,7 +728,9 @@ end
 --- Checks `v`, at `path`, against `node`; `depth` counts the levels and the `$ref` followed.
 function S.check(build: Build, node: Node, v: Json.Value, path: string, depth: integer): Failure?
   if depth > MAX_DEPTH then
-    return fail(path, "the value is nested past 64 levels, or a $ref leads back to itself")
+    local why = fail(path, "the value is nested past 64 levels, or a $ref leads back to itself")
+    build.too_deep = why
+    return why
   end
   build.steps = build.steps + 1
   if build.steps > MAX_STEPS then return too_long(path) end
@@ -812,7 +827,8 @@ function S.array(build: Build, node: Node, v: {Json.Value}, path: string, depth:
     for i = 1, n do
       for j = i + 1, n do
         local a, b = v[i], v[j]
-        if build.steps > MAX_STEPS then return too_long(path) end
+        local over = cut_short(build, path)
+        if over ~= nil then return over end
         if a ~= nil and b ~= nil and S.equal(build, a, b, 0) then
           return fail(path, "items " .. tostring(i - 1) .. " and " .. tostring(j - 1) .. " are the same (uniqueItems)")
         end
@@ -824,7 +840,8 @@ function S.array(build: Build, node: Node, v: {Json.Value}, path: string, depth:
     local matched = 0
     for _, item in ipairs(v) do
       if S.check(build, contains, item, path, depth + 1) == nil then matched = matched + 1 end
-      if build.steps > MAX_STEPS then return too_long(path) end
+      local over = cut_short(build, path)
+      if over ~= nil then return over end
     end
     local least = node.min_contains or 1
     if matched < least then return fail(path, "too few items match contains") end
@@ -841,6 +858,9 @@ function S.object(build: Build, node: Node, v: {string: Json.Value}, path: strin
   for k in pairs(v) do
     names[#names + 1] = k
   end
+  -- Each check of an object reads and sorts all its names, which many checks of a wide one would do for a step each.
+  build.steps = build.steps + #names // 8
+  if build.steps > MAX_STEPS then return too_long(path) end
   table.sort(names)
   local least_props, most_props = node.min_properties, node.max_properties
   if least_props ~= nil and #names < least_props then
@@ -903,6 +923,7 @@ function S.combined(build: Build, node: Node, v: Json.Value, path: string, depth
   local any = node.any_of
   if any ~= nil then
     local first: Failure? = nil
+    local too_deep: Failure? = nil
     local ok = false
     for _, each in ipairs(any) do
       local why = S.check(build, each, v, path, depth + 1)
@@ -911,7 +932,14 @@ function S.combined(build: Build, node: Node, v: Json.Value, path: string, depth
         break
       end
       if build.steps > MAX_STEPS then return too_long(path) end
+      -- A branch that matches decides, whatever another ran out of.
+      too_deep = too_deep or build.too_deep
+      build.too_deep = nil
       first = first or why
+    end
+    if not ok and too_deep ~= nil then
+      build.too_deep = too_deep
+      return too_deep
     end
     if not ok then
       return fail(path, "the value matches none of anyOf: " .. (if first ~= nil then first.message else "" end))
@@ -922,7 +950,8 @@ function S.combined(build: Build, node: Node, v: Json.Value, path: string, depth
     local matched = 0
     for _, each in ipairs(one) do
       if S.check(build, each, v, path, depth + 1) == nil then matched = matched + 1 end
-      if build.steps > MAX_STEPS then return too_long(path) end
+      local over = cut_short(build, path)
+      if over ~= nil then return over end
     end
     if matched ~= 1 then
       return fail(path, "the value matches " .. tostring(matched) .. " of oneOf's schemas, not exactly one")
@@ -931,13 +960,15 @@ function S.combined(build: Build, node: Node, v: Json.Value, path: string, depth
   local negated = node.negated
   if negated ~= nil then
     local matches = S.check(build, negated, v, path, depth + 1) == nil
-    if build.steps > MAX_STEPS then return too_long(path) end
+    local over = cut_short(build, path)
+    if over ~= nil then return over end
     if matches then return fail(path, "the value matches the schema not refuses") end
   end
   local cond = node.if_node
   if cond ~= nil then
     local held = S.check(build, cond, v, path, depth + 1) == nil
-    if build.steps > MAX_STEPS then return too_long(path) end
+    local over = cut_short(build, path)
+    if over ~= nil then return over end
     local branch = if held then node.then_node else node.else_node end
     if branch ~= nil then
       local why = S.check(build, branch, v, path, depth + 1)
@@ -957,6 +988,7 @@ local class Compiled is JsonSchema.Schema
       return nil, fail("", "the value is nested past 64 levels")
     end
     self.build.steps = 0
+    self.build.too_deep = nil
     local why = S.check(self.build, assert(self.build.root), value, "", 0)
     if why ~= nil then return nil, why end
     return true

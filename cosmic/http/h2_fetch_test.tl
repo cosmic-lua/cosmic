@@ -4,6 +4,7 @@
 
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
+local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local H2 = require("cosmic.http.h2")
 local H2Fetch = require("cosmic.http.h2_fetch")
@@ -119,6 +120,37 @@ local function test_fail_status_and_unsupported_options_fail_with_a_reason()
     assert(refused.message:find("opts.retry", 1, true) ~= nil, refused.message)
   end)
   assert(#said == 0, table.concat(said, "\n"))
+end
+
+local function test_an_option_version_2_does_not_take_is_refused_and_nothing_is_sent()
+  local reached, dialed = 0, 0
+  local said = serving(function(_: Server.Request): Server.Reply
+    reached = reached + 1
+    return { status = 200, body = "" }
+  end, function(base: string)
+    local function refused(opts: Http.GetOptions, name: string)
+      local got, why = Http.get(base .. "/", opts)
+      assert(got == nil, name)
+      assert(why.message:find("does not take opts." .. name, 1, true) ~= nil, why.message)
+    end
+    refused({ timeout_ns = TIMEOUT, version = "2", dial = function(_: string, _: integer): (Net.Conn) | (nil, Failure)
+      dialed = dialed + 1
+      return nil, Failure.new("dialed")
+    end }, "dial")
+    refused({ timeout_ns = TIMEOUT, version = "2", via = Net.unix("/nowhere") }, "via")
+    refused({ timeout_ns = TIMEOUT, version = "2", script = { "" } }, "script")
+    refused({ timeout_ns = TIMEOUT, version = "2", pace = Http.pacer(1) }, "pace")
+    refused({ timeout_ns = TIMEOUT, version = "2", low_speed_bytes = 1 }, "low_speed_bytes")
+    refused({ timeout_ns = TIMEOUT, version = "2", low_speed_ns = Clock.seconds(1) }, "low_speed_ns")
+  end)
+  assert(#said == 0, table.concat(said, "\n"))
+  assert(reached == 0 and dialed == 0, ("reached %d, dialed %d"):format(reached, dialed))
+  -- One no declaration names, as an option added later is at first.
+  local later = H2Fetch.untaken({ timeout_ns = 1, version = "2", added_later = true })
+  assert(later:find("does not take opts.added_later", 1, true) ~= nil, later)
+  assert(H2Fetch.untaken({ "dial" }):find("only named options", 1, true) ~= nil)
+  local taken = H2Fetch.untaken({ timeout_ns = 1, version = "2" })
+  assert(taken == "", taken)
 end
 
 local function test_open_outside_a_run_says_where_it_runs()
@@ -283,13 +315,14 @@ end
 local function test_a_long_inner_run_of_spaces_is_kept_and_the_ends_trimmed()
   local inner = "a" .. (" "):rep(40000) .. "b"
   local seen: string? = nil
-  serving(function(req: Server.Request): Server.Reply
+  local said = assert(Server.serving({ limits = { line_bytes = 65536 }, handle = function(req: Server.Request): Server.Reply
     seen = req.headers["x-long"]
     return { status = 200, body = "ok" }
-  end, function(base: string)
-    local got = assert(Http.get(base, { timeout_ns = TIMEOUT, version = "2", headers = { ["X-Long"] = " \t" .. inner .. " " } }))
+  end }, function(address: Net.Address)
+    local got = assert(Http.get(("http://127.0.0.1:%d"):format(address.port!), { timeout_ns = TIMEOUT, version = "2", headers = { ["X-Long"] = " \t" .. inner .. " " } }))
     assert(got.status == 200)
-  end)
+  end))
+  assert(#said == 0, table.concat(said, "\n"))
   assert(seen == inner)
 end
 
@@ -360,4 +393,27 @@ local function test_an_identity_is_not_shown_to_another_origin_a_redirect_leads_
   end))
   local said = table.concat(seen, ", ")
   assert(said == "/ client, /b none, /back client", said)
+end
+
+--- `opts.pin` names the key of the URL's origin: a redirect to another
+--- fails before that one is reached.
+local function test_a_redirect_to_another_origin_fails_with_a_pin()
+  local a = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+  local b = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+  local a_base = "https://127.0.0.1:" .. tostring(assert(a.address.port))
+  local b_base = "https://127.0.0.1:" .. tostring(assert(b.address.port))
+  local seen: mut {string} = {}
+  assert(Server.serving({
+    listening = { a, b },
+    tls = Tls.certs(Tls.static({ { cert = fixture("b.pem"), key = fixture("b.key") } }), { alpn = { "h2" } }),
+    handle = function(req: Server.Request): Server.Reply
+      seen[#seen + 1] = req.path
+      return { status = 302, headers = { Location = b_base .. "/b" } }
+    end,
+  }, function(_: Net.Address)
+    local got, why = Http.get(a_base .. "/", { timeout_ns = TIMEOUT, version = "2", roots = "none", ca = fixture("ca.pem"),
+      pin = assert(Http.public_key_pin(fixture("b.pem"))) })
+    assert(got == nil and tostring(why):find("whose key opts.pin does not pin", 1, true) ~= nil, tostring(why))
+  end))
+  assert(table.concat(seen, ", ") == "/", table.concat(seen, ", "))
 end

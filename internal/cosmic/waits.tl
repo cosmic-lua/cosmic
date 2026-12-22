@@ -11,6 +11,13 @@ local record Waits
   mut parks?: function(): boolean
   --- Parks the calling task for `ns` nanoseconds, of any length.
   mut delay?: function(ns: integer): (true) | (nil, Failure)
+  --- Gives the run's other tasks a turn where the calling task has held
+  --- the thread a while: called by what waits only where it has nothing
+  --- to do (a read of a socket whose bytes are here already), so a peer
+  --- that never lets it wait cannot keep the others from running. It
+  --- returns at once anywhere [`parks`] is false, and fails for nothing: a
+  --- cancel is the next wait's to report.
+  mut give_way?: function()
 end
 
 return Waits

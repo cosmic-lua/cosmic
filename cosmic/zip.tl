@@ -7,6 +7,12 @@
 --- directory record (more than 65535 entries, or a central directory
 --- at or past the 4 GiB mark) and in each entry's extra field (a size
 --- or a local header offset at or past 4 GiB).
+---
+--- Opening an archive reads its directory and no entry's body. It refuses
+--- entries that together claim more bytes than lie before the directory, as
+--- many entries over one body do, so reading every entry takes work in
+--- proportion to the file and to what comes out of it. A symlink's target is
+--- read as a walk reaches the entry, and one that cannot be read fails the walk there.
 
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
@@ -72,12 +78,14 @@ local record Zip
   interface Reader is Stream.ArchiveReader
     --- Every entry, in central directory order: built on the first
     --- call, which must come before `close`, and kept for later ones.
-    --- Nil and a Failure, as `next` returns, when the reader is closed first.
+    --- Nil and a Failure, as `next` returns, when the reader is closed first
+    --- or the target of any symlink cannot be read.
     entries: function(Reader): ({Entry}) | (nil, Failure)
     --- The next entry in central directory order, read straight off
     --- the directory, so walking an archive of any size holds one
-    --- entry at a time; `false` after the last. Independent of
-    --- `entries`.
+    --- entry at a time; `false` after the last. A Failure, such as a
+    --- symlink's target that cannot be read, is final: every later call
+    --- returns it. Independent of `entries`.
     next: function(Reader): (Entry | false) | (nil, Failure) -- declared: interface_disagrees
     --- The entry whose path is `path`, from the list `entries` builds, so
     --- the same rules hold: the first call must come before `close`.
@@ -135,7 +143,7 @@ local record Zip
     --- does: an entry whose external attributes say S_IFLNK and whose
     --- stored body is the target, which [`Reader`] returns as a
     --- "symlink" with `linkpath`. Returns `true`, or nil and a
-    --- Failure. Refuses what a reader would refuse to open the archive for:
+    --- Failure. Refuses what a reader would refuse the archive for:
     --- a target longer than 4096 bytes or holding a NUL byte, and a
     --- path ending in `/`.
     add_symlink: function(self: Writer, path: string, target: string, opts?: EntryOptions): (true) | (nil, Failure)
@@ -202,6 +210,9 @@ local VERSION_ZIP64 <const> = 45
 local VERSION_DEFAULT <const> = 20
 --- The longest symlink target read out of an entry body.
 local LINK_LIMIT <const> = 4096
+--- The longest compressed body of a symlink: the longest target, and more
+--- than any method adds to one it cannot shrink.
+local LINK_BODY_LIMIT <const> = LINK_LIMIT + 1024
 
 --- What a function of this module returns when it refuses what it
 --- read or was asked: nil and a Failure of `why` under the module's
@@ -525,11 +536,14 @@ local record Cursor
   --- Where the central directory starts, before which every entry's
   --- local header and body lie.
   start: integer
+  --- What the entries so far take up there, at the least.
+  mut bodies: integer
 end
 
 local function cursor(bytes: Fs.Positional, cd_offset: integer, cd_size: integer): Cursor
   return {
     bytes = bytes, buf = "", at = 1, fill = cd_offset, limit = cd_offset + cd_size, start = cd_offset,
+    bodies = 0,
   }
 end
 
@@ -569,8 +583,8 @@ local CHECKED: CheckedEntry = {
 
 --- The central directory's next entry, false at its end, or nil and a
 --- Failure. A symlink's `linkpath` is left "": its target is its body,
---- which the caller reads. With `bare`, an entry other than a symlink
---- is only checked, and `CHECKED` returned in its place.
+--- which [`with_target`] reads. With `bare`, the entry is only checked,
+--- and `CHECKED` returned in its place.
 local function next_record(c: Cursor, bare?: boolean):
     (Zip.Entry | false) | (nil, Failure)
   if c.at > #c.buf and c.fill >= c.limit then return false end
@@ -627,7 +641,26 @@ local function next_record(c: Cursor, bare?: boolean):
         tostring(local_offset) .. ", " .. String.counted(csize, "compressed byte") .. ") runs past " ..
         "the start of the central directory at " .. tostring(cd_offset))
   end
-  if bare == true and kind ~= "symlink" then return CHECKED end
+  -- Entries that share a body would each be read in full, so a small file
+  -- could ask for any amount of work. Those that lie apart fit together
+  -- before the central directory, so the work of reading every entry is held
+  -- to the size of the file. Neither term passes `cd_offset`, so the sum
+  -- cannot overflow.
+  c.bodies = c.bodies + 30 + csize
+  if c.bodies > cd_offset then
+    return refuse("entries overlap: up to " .. buf:sub(name_start, name_end) .. ", they take more than the " ..
+        String.counted(cd_offset, "byte") .. " before the central directory")
+  end
+  if kind == "symlink" then
+    if usize > LINK_LIMIT then
+      return refuse("symlink " .. buf:sub(name_start, name_end) .. " has a " .. tostring(usize) .. "-byte target")
+    end
+    if csize > LINK_BODY_LIMIT then
+      return refuse("symlink " .. buf:sub(name_start, name_end) .. " has a " .. tostring(csize) ..
+          "-byte compressed target")
+    end
+  end
+  if bare == true then return CHECKED end
   local entry: ReadEntry = {
     path = buf:sub(name_start, name_end),
     kind = kind,
@@ -645,12 +678,9 @@ local function next_record(c: Cursor, bare?: boolean):
   return entry
 end
 
---- A symlink entry's target: its (small) body.
+--- A symlink entry's target: its body, which [`next_record`] has held to
+--- a small size.
 local function read_link(entry: Zip.Entry): (string) | (nil, Failure)
-  if entry.size > LINK_LIMIT then
-    return refuse("symlink " .. entry.path .. " has a " .. tostring(entry.size) ..
-        "-byte target")
-  end
   local body, trouble = entry:open()
   if body == nil then return nil, trouble end
   local target, rtrouble = Stream.read_all(body)
@@ -660,6 +690,19 @@ local function read_link(entry: Zip.Entry): (string) | (nil, Failure)
   return target
 end
 
+--- The central directory's next entry, as [`next_record`] returns it, with
+--- a symlink's target read into its `linkpath`.
+local function with_target(c: Cursor): (Zip.Entry | false) | (nil, Failure)
+  local entry, etrouble = next_record(c)
+  if entry == nil then return nil, etrouble end
+  if entry ~= false and entry.kind == "symlink" then
+    local target, ltrouble = read_link(entry)
+    if target == nil then return nil, ltrouble end
+    entry.linkpath = target -- checked: field_fixed
+  end
+  return entry
+end
+
 --- What [`Zip.open`] and [`Zip.open_string`] return.
 local class EntryReader is Zip.Reader
   bytes: Fs.Positional
@@ -667,12 +710,10 @@ local class EntryReader is Zip.Reader
   closer: function(): (true) | (nil, Failure)
   cd_offset: integer
   cd_size: integer
-  --- The targets of the symlinks, by their place in the directory.
-  links: {integer:string}
-  --- Where `next` is in the directory, and how many entries it has
-  --- returned.
+  --- Where `next` is in the directory.
   walk: Cursor
-  mut walked: integer
+  --- The failure every `next` returns after the first.
+  mut failed?: Failure
   --- What `entries` has built, once it has.
   mut listed?: {Zip.Entry}
   --- `listed` by path, once `entry` has looked one up.
@@ -684,12 +725,13 @@ local class EntryReader is Zip.Reader
 
   function next(self): (Zip.Entry | false) | (nil, Failure) -- declared: interface_disagrees
     if self.closed then return refuse("the reader is closed") end
-    local entry, etrouble = next_record(self.walk)
-    if entry == nil then return nil, etrouble end
-    if entry == false then return false end
-    self.walked = self.walked + 1
-    local target = self.links[self.walked]
-    if target ~= nil then entry.linkpath = target end -- checked: field_fixed
+    local failed = self.failed
+    if failed ~= nil then return nil, failed end
+    local entry, etrouble = with_target(self.walk)
+    if entry == nil then
+      self.failed = etrouble
+      return nil, etrouble
+    end
     return entry
   end
 
@@ -699,14 +741,12 @@ local class EntryReader is Zip.Reader
     local all: mut {Zip.Entry} = {}
     local c = cursor(self.bytes, self.cd_offset, self.cd_size)
     while true do
-      local entry, etrouble = next_record(c)
+      local entry, etrouble = with_target(c)
       -- Only a complete list is kept: one cut short by a closed
       -- reader is refused, here and on every later call.
       if entry == nil then return nil, etrouble end
       if entry == false then break end
       all[#all + 1] = entry
-      local target = self.links[#all]
-      if target ~= nil then entry.linkpath = target end -- checked: field_fixed
     end
     self.listed = all
     return all
@@ -779,10 +819,8 @@ local function open_reader(bytes: Fs.Positional, closer: function(): (true) | (n
 
   -- One pass over the whole directory up front, keeping no entry, so
   -- a malformed one, or a count that disagrees with the end record,
-  -- fails here rather than partway through a walk. Symlink targets
-  -- are read now too -- they are few -- and kept by their place in
-  -- the directory.
-  local links: mut {integer:string} = {}
+  -- fails here rather than partway through a walk. No body is read: a
+  -- symlink's target is, when a walk reaches its entry.
   local count = 0
   local check = cursor(bytes, cd_offset, cd_size)
   while true do
@@ -790,11 +828,6 @@ local function open_reader(bytes: Fs.Positional, closer: function(): (true) | (n
     if entry == nil then return nil, etrouble end
     if entry == false then break end
     count = count + 1
-    if entry.kind == "symlink" then
-      local target, ltrouble = read_link(entry)
-      if target == nil then return nil, ltrouble end
-      links[count] = target
-    end
   end
   if count ~= total then
     return refuse("central directory holds " .. String.counted(count, "entry", "entries") ..
@@ -802,8 +835,8 @@ local function open_reader(bytes: Fs.Positional, closer: function(): (true) | (n
   end
 
   local zr: EntryReader = {
-    bytes = bytes, closer = closer, cd_offset = cd_offset, cd_size = cd_size, links = links,
-    walk = cursor(bytes, cd_offset, cd_size), walked = 0, listed = nil, by_path = nil, by_folded = nil,
+    bytes = bytes, closer = closer, cd_offset = cd_offset, cd_size = cd_size,
+    walk = cursor(bytes, cd_offset, cd_size), failed = nil, listed = nil, by_path = nil, by_folded = nil,
     closed = false,
   }
   return zr

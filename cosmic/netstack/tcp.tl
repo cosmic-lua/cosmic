@@ -141,7 +141,8 @@ local record Link
   --- any the stack knew of.
   armed: function(key: string, at: integer)
   --- The Tcb has reached ESTABLISHED from SYN-RECEIVED: a listener's
-  --- accept queue takes it.
+  --- accept queue takes it, or, where this end dialed and the peer's
+  --- bare SYN crossed its own, the dial that waits is woken.
   established: function(key: string)
   --- The Tcb is CLOSED and holds nothing more: the stack forgets it.
   closed: function(key: string)
@@ -1223,7 +1224,8 @@ local class Tcb
       self.max_snd_wnd = self.snd_wnd
       self.snd_wl1, self.snd_wl2 = seq, s.ack
       self.link.established(self.key)
-      state = "ESTABLISHED"
+      if self.fin_queued then self.state = "FIN-WAIT-1" end
+      state = self.state
       self:start_keepalive(now)
     end
     if not self:take_ack(s.seq, s.ack, s.window, length, now, s.sacks) then
@@ -1535,7 +1537,10 @@ local class Tcb
       return
     end
     self.fin_queued = true
-    if state == "ESTABLISHED" or state == "SYN-RECEIVED" then
+    -- In SYN-RECEIVED the FIN waits for the handshake's end, where RFC
+    -- 9293 3.10.4 would send it at once: until then the SYN-ACK's timer
+    -- runs, and ends the connection where the peer never does.
+    if state == "ESTABLISHED" then
       self.state = "FIN-WAIT-1"
     elseif state == "CLOSE-WAIT" then
       self.state = "LAST-ACK"
@@ -1543,12 +1548,17 @@ local class Tcb
     self:output(now)
   end
 
+  --- Drops what has arrived and is not read.
+  function drop_unread(self)
+    self.recv = {}
+    self.recv_first, self.recv_last, self.recv_skip, self.recv_len = 1, 0, 0, 0
+  end
+
   --- Drops what has arrived and what comes after.
   function shutdown_read(self, now: integer)
     if self.read_shut then return end
     self.read_shut = true
-    self.recv = {}
-    self.recv_first, self.recv_last, self.recv_skip, self.recv_len = 1, 0, 0, 0
+    self:drop_unread()
     self.ack_now = true
     if self.state ~= "CLOSED" then self:output(now) end
   end

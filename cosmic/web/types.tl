@@ -612,11 +612,13 @@ local record Types
     --- functions of `app:on_stop`: a hub's streams end at once, not at
     --- the grace. None by default.
     hubs?: {Closable}
-    --- The most event streams open at once ([`Sse.EventStream`] responds
-    --- 503 past it); half of the server's connection limit by default, so
-    --- ordinary requests keep the other half.
+    --- The most event streams ([`Sse.EventStream`]) and WebSockets
+    --- ([`WebSocket.accept`]) open at once, counted together: one more gets
+    --- a 503. Half of the server's connection limit by default, so
+    --- ordinary requests keep the other half; the server holds WebSockets
+    --- to its own `limits.upgrades` besides.
     max_streams?: integer
-    --- The most event streams one client may hold open at once, so that
+    --- The most of these one client may hold open at once, so that
     --- one cannot take every slot of `max_streams`: a quarter of
     --- `max_streams` by default (at least 1); 0 refuses every counted
     --- client. A client is its address (`req.client`, which honors
@@ -667,12 +669,13 @@ local record Types
     --- The open event streams: how to end each, by a key of its own. For
     --- [`Sse.EventStream`] alone.
     streams: {any: function()} -- declared: key_type
-    --- How many event streams are open, which `streams` holds.
+    --- How many event streams, which `streams` holds, and WebSockets are
+    --- open.
     mut stream_count: integer
     --- The most [`stream_count`] may reach: the app's `max_streams`, else
     --- half the connections [`Web.serve`] is given.
     mut stream_limit: integer
-    --- The open event streams of each client, by its key: see
+    --- The open event streams and WebSockets of each client, by its key: see
     --- [`AppSpec.max_streams_per_client`].
     client_streams: mut {string: integer}
     --- The most a client's count in `client_streams` may reach.

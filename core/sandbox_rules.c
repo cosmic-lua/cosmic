@@ -1100,14 +1100,6 @@ static void meet_mount (struct grant_way *way, const struct grant_set *set, int 
   }
 }
 
-/* Whether the link `st` in the directory `dir` is the system's: root
- * owns it and the directory, which no one else may write ([`system_owner`]),
- * or the directory is on a read-only tmpfs, as a sandbox's own root is
- * once built, which holds the system's links as the user that built it.
- * The directory must be on the mount / is, not a bind into the root: a
- * bind of a tmpfs another sandbox wrote, read-only, is not the system's.
- * Where another may write the directory (/tmp), a link moved or
- * hard-linked there is not. */
 /* The mount `fd` is on (statx's STATX_MNT_ID), or 0 where the kernel cannot tell. */
 static uint64_t mount_of (int fd) {
   /* struct statx, fixed by the kernel's ABI: stx_mask at 0, stx_mnt_id at 144. */
@@ -1129,14 +1121,125 @@ static bool root_mount (int fd) {
   return at != 0 && at == top;
 }
 
-static bool system_link (int dir, const struct stat *st) {
-  struct stat parent;
+/* Whether `fd` is on a read-only tmpfs that is the mount / is, as a
+ * sandbox's own root is once built, which holds the system's links as the
+ * user that built it: not a bind into the root, since a bind of a tmpfs
+ * another sandbox wrote, read-only, is not the system's. */
+static bool own_root_dir (int fd) {
   struct statvfs mount;
   struct statfs system;
-  return (system_owner(st->st_uid) && fstat(dir, &parent) == 0 && system_owner(parent.st_uid) &&
-          (parent.st_mode & (S_IWGRP | S_IWOTH)) == 0) ||
-         (fstatvfs(dir, &mount) == 0 && (mount.f_flag & ST_RDONLY) != 0 && fstatfs(dir, &system) == 0 &&
-          system.f_type == 0x01021994 /* TMPFS_MAGIC */ && root_mount(dir));
+  return fstatvfs(fd, &mount) == 0 && (mount.f_flag & ST_RDONLY) != 0 && fstatfs(fd, &system) == 0 &&
+         system.f_type == 0x01021994 /* TMPFS_MAGIC */ && root_mount(fd);
+}
+
+/* `path`'s directory, absolute and clean, into `out` (PATH_MAX bytes):
+ * false where it does not fit (mountinfo names paths longer). */
+static bool path_dir (const char *path, char *out) {
+  const char *last = strrchr(path, '/');
+  size_t length = last == NULL || last == path ? 1 : (size_t)(last - path);
+  if (length >= PATH_MAX) return false;
+  memcpy(out, path, length);
+  out[length] = '\0';
+  return true;
+}
+
+/* Whether a walk up out of the mount `here` into the mount `above` (the
+ * directory `up`), by the `..` of `here`'s root, meets the directory
+ * above that root on its own file system, or else no directory there
+ * but its file system's root, as /proc/self/mountinfo says: `here` shows
+ * its file system's root; or `above` is of the same device and shows,
+ * where `here` is mounted, the directory that holds `here`'s root (a bind
+ * of /usr/lib64 at /usr/lib64 beneath a bind of /usr at /usr); or `here`
+ * shows a directory just beneath its file system's root, at the same name
+ * there, in a sandbox's own root ([`own_root_dir`]), as a start binds the
+ * host's /usr when it is on the host's root file system. False for any
+ * other bind (a directory beneath a tmpfs at /tmp, whose 1777 root is
+ * not walked), for an id it does not list and where it cannot be read. */
+static bool mount_continues (uint64_t here, uint64_t above, int up) {
+  struct mount_line *lines;
+  char *text;
+  int count = mounts_read(&lines, &text);
+  const struct mount_line *inner = NULL, *outer = NULL;
+  for (int m = 0; m < count; m++) {
+    if (lines[m].id == here) inner = &lines[m];
+    if (lines[m].id == above) outer = &lines[m];
+  }
+  bool continues = false;
+  if (inner != NULL && (strcmp(inner->root, "/") == 0 ||
+                        (strchr(inner->root + 1, '/') == NULL && strcmp(inner->root, inner->point) == 0 &&
+                         own_root_dir(up)))) {
+    continues = true;
+  } else if (inner != NULL && outer != NULL && strcmp(inner->dev, outer->dev) == 0) {
+    char held[PATH_MAX], at[PATH_MAX], shown[PATH_MAX];
+    if (path_dir(inner->root, held) && path_dir(inner->point, at) && within_path(at, outer->point)) {
+      const char *rest = strcmp(outer->point, "/") == 0 ? at : at + strlen(outer->point);
+      if (strcmp(rest, "/") == 0) rest = "";
+      int length = snprintf(shown, sizeof shown, "%s%s", strcmp(outer->root, "/") == 0 && rest[0] != '\0' ? "" :
+                            outer->root, rest);
+      continues = length > 0 && (size_t)length < sizeof shown && strcmp(shown, held) == 0;
+    }
+  }
+  cosmic_free(lines);
+  cosmic_free(text);
+  return continues;
+}
+
+/* Whether each directory from `dir` up to / is the system's: its owner
+ * [`system_owner`], and no group or other may write it. Where the
+ * system's owner is the overflow uid, a user the namespace does not map
+ * reads so too: one a sandbox held as nobody (host 65534) to a writable
+ * grant may have made a directory and a link there, which no namespace
+ * that maps neither tells from root's by its owner. Where that grant lay
+ * beneath a directory of nobody's own or one any user writes (/tmp),
+ * the walk meets it. The walk also fails where it leaves a bind whose
+ * `..` is not the bound directory's own on its file system
+ * ([`mount_continues`]): the directories above it there are not walked.
+ * Where the kernel gives no mount id (STATX_MNT_ID, Linux 5.8), it fails
+ * at the first `..`, so no overflow-owned link is the system's but in /.
+ *
+ * TODO: a directory or file system the system made for host 65534 in
+ * directories only root writes (one root chowned to nobody, a tmpfs
+ * mounted uid=65534, NFS all_squash, vfat uid=65534), which a sandbox
+ * held as nobody may write, reads as the system's, and so does a link it
+ * left there; and so does the root of a file system a sandbox's own root
+ * binds just beneath, which is not walked. No stat in such a namespace
+ * tells host 65534 from root; waits on a way to tell them apart, such as
+ * an id-mapped mount of each grant. */
+static bool system_ancestry (int dir) {
+  struct stat root, at_st;
+  if (stat("/", &root) != 0) return false;
+  int at = openat(dir, ".", O_PATH | O_DIRECTORY | O_CLOEXEC);
+  bool system = false;
+  for (int depth = 0; at >= 0 && depth < PATH_MAX / 2; depth++) {
+    if (fstat(at, &at_st) != 0) break;
+    if (at_st.st_dev == root.st_dev && at_st.st_ino == root.st_ino) {
+      system = true;
+      break;
+    }
+    if (!system_owner(at_st.st_uid) || (at_st.st_mode & (S_IWGRP | S_IWOTH)) != 0) break;
+    int up = openat(at, "..", O_PATH | O_DIRECTORY | O_CLOEXEC);
+    if (up < 0) break;
+    uint64_t here = mount_of(at), above = mount_of(up);
+    close(at);
+    at = up;
+    if (here == 0 || above == 0 || (here != above && !mount_continues(here, above, at))) break;
+  }
+  if (at >= 0) close(at);
+  return system;
+}
+
+/* Whether the link `st` in the directory `dir` is the system's: root
+ * owns it and the directory, which no one else may write ([`system_owner`]),
+ * and where that owner is the overflow uid, so does each directory above
+ * ([`system_ancestry`]); or the directory is a sandbox's own root
+ * ([`own_root_dir`]). Where another may write the directory (/tmp), a
+ * link moved or hard-linked there is not. */
+static bool system_link (int dir, const struct stat *st) {
+  struct stat parent;
+  return own_root_dir(dir) ||
+         (system_owner(st->st_uid) && fstat(dir, &parent) == 0 && system_owner(parent.st_uid) &&
+          (parent.st_mode & (S_IWGRP | S_IWOTH)) == 0 &&
+          ((st->st_uid == 0 && parent.st_uid == 0) || system_ancestry(dir)));
 }
 
 /* paths[i] opened with O_PATH, or -1 with errno, walked from / (a
@@ -1157,8 +1260,10 @@ static bool system_link (int dir, const struct stat *st) {
  *   writer);
  * - or it is beneath a grant that writes nothing and it is the
  *   system's ([`system_link`]: /lib on a merged /usr, /var/run; root's,
- *   the overflow uid's in a namespace that maps no root, or in a
- *   sandbox's own read-only root), whose `..` climbs so too. A
+ *   the overflow uid's in a namespace that maps no root where each
+ *   directory up to / is the system's and the walk up leaves no bind
+ *   whose directories above it are not walked ([`mount_continues`]), or
+ *   one in a sandbox's own read-only root), whose `..` climbs so too. A
  *   sandbox that held a root program to a writable grant on a directory
  *   only root writes may have put one there: a later policy cannot tell
  *   it from the system's;
