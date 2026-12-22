@@ -1,11 +1,9 @@
 --- Fuzz properties for the SQLite extensions the core is built with
 --- (vendor/sqlite-ext/), each over the bytes a database or a caller can
---- hand it: `uncompress` reads a length and a zlib stream, `REGEXP`
---- compiles a pattern, `decimal` parses a number, `base64`, `base85`
---- and `uuid_blob` decode text, `ieee754` takes bytes and
---- integers apart and back, `tointeger` reads an integer literal and
---- `toreal` text as `CAST` does, `uint` orders text, and `carray` reads
---- a bound list back. Each is total: it returns a
+--- hand it: `REGEXP` compiles a pattern, `decimal` parses a number,
+--- `base64`, `base85` and `uuid_blob` decode text, `tointeger` reads an
+--- integer literal and `toreal` text as `CAST` does, `uint` orders text,
+--- and `carray` reads a bound list back. Each is total: it returns a
 --- value or NULL, or fails its statement with a message, and never
 --- takes the process down. What an encoder writes, its decoder reads
 --- back. `FUZZ_SEED` and `FUZZ_ITERS` pick the inputs (cosmic/fuzz.tl).
@@ -41,54 +39,6 @@ local function value(sql: string, values: {Sqlite.Value}): string?, string
   local row = first_row(rows)
   if row:is_null(1) then return "NULL", "" end
   return (assert(row:as_text(1))), ""
-end
-
---- A varint length as compress.c writes one: seven bits a byte, most
---- significant first, the last byte's top bit set.
-local function length_prefix(n: integer): string
-  local bytes: mut {integer} = {}
-  repeat
-    table.insert(bytes, 1, n & 0x7f)
-    n = n >> 7
-  until n == 0 or #bytes == 5
-  local last = assert(table.remove(bytes))
-  bytes[#bytes + 1] = last | 0x80
-  return string.char(table.unpack(bytes))
-end
-
-local function gen_compressed(src: Fuzz.Source): string
-  local shape = src:int(0, 3)
-  if shape == 0 then return Fuzz.pack({ "read", Fuzz.bytes(src, 64) }) end
-  local plain = Fuzz.bytes(src, 200)
-  local packed = assert(value("SELECT compress(?1)", { { blob = plain } }))
-  if shape == 1 then return Fuzz.pack({ "round trip", plain, packed }) end
-  if shape == 2 then return Fuzz.pack({ "read", Fuzz.mutate(src, packed, 4) }) end
-  -- A length the stream does not hold, up to the five bytes' most.
-  local claims = src:int(0, 1) == 0 and src:int(0, 1 << 20) or (1 << 35) - 1 - src:int(0, 255) -- checked: and_ternary
-  return Fuzz.pack({ "read", length_prefix(claims) .. packed:sub(src:int(1, #packed + 1)) })
-end
-
-local function fuzz_uncompress_is_total_and_round_trips(): Fuzz.Target
-  return Fuzz.target({
-    name = "sqlite uncompress total",
-    gen = gen_compressed,
-    check = function(input: string): boolean, string
-      local fields = Fuzz.unpack(input)
-      if fields[1] == "round trip" then
-        local back, trouble = value("SELECT hex(uncompress(?1)) = hex(?2)",
-          { { blob = fields[3] }, { blob = fields[2] } })
-        if back ~= "1" then return false, "compress did not round-trip: " .. (back or trouble) end
-        Fuzz.label("round-tripped")
-        return true, ""
-      end
-      local got, trouble = value("SELECT typeof(uncompress(?1))", { { blob = fields[2] } })
-      if got == nil then return false, "uncompress failed its statement: " .. trouble end
-      Fuzz.label(if got == "null" then "refused" else "decoded" end)
-      return true, ""
-    end,
-    requires = { "round-tripped", "decoded", "refused" },
-    shares = { ["round-tripped"] = 0.1, decoded = 0.02, refused = 0.2 },
-  })
 end
 
 --- What REGEXP's patterns (cosmic.regex's syntax) are made of.
@@ -227,59 +177,6 @@ local function fuzz_text_decoders_are_total_and_round_trip(): Fuzz.Target
     end,
     requires = { "uuid decoded", "uuid refused" },
     shares = { ["uuid decoded"] = 0.3, ["uuid refused"] = 0.1 },
-  })
-end
-
---- A real's eight bytes, as ieee754.c reads a blob: whatever real they
---- hold goes back to the same bytes, through `ieee754_to_blob`, through its
---- integer and through `ieee754(M, E)`; `ieee754(M, E)` returns a real for
---- any integers but the least M, and `ieee754_inc` a real or NULL.
-local function fuzz_ieee754_is_total_and_round_trips(): Fuzz.Target
-  return Fuzz.target({
-    name = "sqlite ieee754 total",
-    gen = function(src: Fuzz.Source): string
-      local eight: mut {string} = {}
-      for i = 1, 8 do
-        eight[i] = string.char(src:int(0, 255))
-      end
-      local edges = { 0, 1, -1, 52, 53, 1023, 1024, 1074, 1075, 2000, -1074, -1075, -2000, 10001 }
-      local e = src:int(0, 1) == 0 and Fuzz.pick(src, edges) or src:int(-3000, 3000) -- checked: and_ternary
-      local m = if src:int(0, 2) == 0 then src:int(-8, 8)
-        elseif src:int(0, 7) == 0 then math.mininteger
-        else src:int(math.mininteger, math.maxinteger) end
-      return Fuzz.pack({ table.concat(eight), tostring(m), tostring(e) })
-    end,
-    check = function(input: string): boolean, string
-      local fields = Fuzz.unpack(input)
-      local rows, trouble = handle:rows(
-        "SELECT typeof(ieee754_from_blob(?1)), " ..
-          "hex(ieee754_to_blob(ieee754_from_blob(?1))) = hex(?1), " ..
-          "hex(ieee754_to_blob(ieee754(ieee754_mantissa(?1), ieee754_exponent(?1)))) = hex(?1), " ..
-          "hex(ieee754_to_blob(ieee754_from_int(ieee754_to_int(ieee754_from_blob(?1))))) = hex(?1), " ..
-          "typeof(ieee754(?2, ?3)), typeof(ieee754_inc(ieee754_from_blob(?1), ?2))",
-        { { blob = fields[1] }, { integer = math.tointeger(fields[2]) },
-          { integer = math.tointeger(fields[3]) } })
-      if rows == nil then return false, "ieee754 failed its statement: " .. tostring(trouble) end
-      local row = first_row(rows)
-      local least = math.tointeger(fields[2]) == math.mininteger
-      if row:text(5) ~= (if least then "null" else "real" end) then
-        return false, "ieee754(M, E) answered " .. row:text(5)
-      end
-      if row:text(6) ~= "real" and row:text(6) ~= "null" then
-        return false, "ieee754_inc answered " .. row:text(6)
-      end
-      if row:text(1) == "real" then
-        Fuzz.label("a real")
-        for i, what in ipairs({ "ieee754_to_blob", "ieee754(M, E)", "ieee754_to_int" }) do
-          if row:integer(i + 1) ~= 1 then return false, what .. " did not give the bytes back" end
-        end
-      else
-        Fuzz.label("a NaN")
-      end
-      return true, ""
-    end,
-    requires = { "a real" },
-    shares = { ["a real"] = 0.5 },
   })
 end
 

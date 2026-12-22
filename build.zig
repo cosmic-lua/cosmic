@@ -1770,20 +1770,14 @@ fn vendorLibraries(
     // registers on every handle it opens. Each is compiled as part of
     // SQLite (SQLITE_CORE), so it calls SQLite directly rather than
     // through a loader's table, under SQLite's own configuration.
-    // basexx.c holds base64.c and base85.c, which it includes, and
-    // compress.c calls miniz (patch/sqlite-ext/). They cost about 60 KB per
-    // raw core.
+    // basexx.c holds base64.c and base85.c, which it includes.
     const sqlite_ext_misc = sqlite_ext.path(b, "ext/misc");
-    vendorPart(b, &libraries, configuration, target, "sqlite-ext", &.{ sqlite, sqlite_ext.path(b, "src"), miniz }).addCSourceFiles(.{
+    vendorPart(b, &libraries, configuration, target, "sqlite-ext", &.{ sqlite, sqlite_ext.path(b, "src") }).addCSourceFiles(.{
         .root = sqlite_ext_misc,
         .files = &.{
-            "basexx.c", "compress.c", "decimal.c", "ieee754.c", "series.c",
-            "sha1.c",   "shathree.c", "totype.c",  "uint.c",    "uuid.c",
+            "basexx.c", "decimal.c", "series.c", "totype.c", "uint.c", "uuid.c",
         },
-        .flags = &(sqlite_flags ++ [_][]const u8{
-            "-DSQLITE_CORE=1",
-            "-DMINIZ_NO_ZLIB_COMPATIBLE_NAMES",
-        }),
+        .flags = &(sqlite_flags ++ [_][]const u8{"-DSQLITE_CORE=1"}),
     });
 
     // yyjson reads JSON for cosmic.json, and writes each number's
