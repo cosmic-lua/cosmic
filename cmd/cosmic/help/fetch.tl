@@ -88,7 +88,7 @@ end
 
 local command: Flags.Command = {
   about = "GET a URL, verifying what it keeps",
-  usage = "[head] <url>",
+  usage = "[options] <url[#sha256=<hex>]> | head [options] <url>",
   examples = {
     { line = "https://example.com/", about = "print the body" },
     { line = "-o tool.tgz https://example.com/tool.tgz --sha256 2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae", about = "save it, if it has this digest" },
@@ -98,7 +98,8 @@ local command: Flags.Command = {
     get = {
       typed = "",
       about = "print the body, or save it",
-      usage = "<url[#sha256=<hex>]>",
+      -- A line that names no command runs this one, so its usage is the verb's.
+      usage = "[options] <url[#sha256=<hex>]> | head [options] <url>",
       spec = fetch_spec({
         ["-o"] = { value = "file", about = "write the body to file, renamed into place once complete and verified " ..
             "(a device or FIFO is written in place)", dash = "output" },

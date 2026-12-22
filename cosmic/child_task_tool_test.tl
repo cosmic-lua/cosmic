@@ -706,3 +706,129 @@ local function test_two_tasks_settle_one_child_once()
   assert(closed == true, "the close failed")
   assert(rawequal(answers[3], answers[4]), "a wait and a close settled twice")
 end
+
+--- Calls `body` with `before` asked ahead of each [`sys.kill`], which checked
+--- code may not replace: where it answers true, so does the call, and
+--- nothing is sent.
+local function with_kill(before: function(integer, integer): boolean, body: function())
+  local swap = assert(load("local sys, before = ... local real = sys.kill " ..
+      "sys.kill = function(pid, signal) if before(pid, signal) then return true end return real(pid, signal) end " ..
+      "return real", "=swap"))
+  local real = swap(sys, before)
+  local ok, trouble = pcall(body)
+  local back = assert(load("local sys, real = ... sys.kill = real", "=back"))
+  local _ = back(sys, real)
+  if not ok then error(trouble, 0) end
+end
+
+--- A run whose child gives no exit watch, in a wait only a guard's wake
+--- pipe could end, still looks for the exit: it ends when the child does,
+--- not at its timeout.
+local function test_a_run_with_no_exit_watch_ends_with_its_child()
+  local module = without_exit_watch()
+  local started = Clock.monotonic_ns()
+  -- Not grouped: a grouped start makes an adopting process, whose waits
+  -- wake every second and look all the same.
+  local r = assert(module.run(lua(sleep(50), { timeout_ns = Clock.seconds(25), process_group = false })))
+  local took = Clock.monotonic_ns() - started
+  assert(r.ok and not r.timed_out and took < Clock.seconds(15), "the run took " .. tostring(took // Clock.ms(1)) .. " ms")
+end
+
+--- A cancelled run whose cleanup fails is still "cancelled", with the
+--- cleanup's own words, and its child is ended all the same.
+local function test_a_cancelled_run_whose_cleanup_fails_is_cancelled(tmp: string)
+  local report = tmp .. "/pid"
+  local refused = false
+  with_kill(function(_: integer, signal: integer): boolean
+    if signal == sys.SIGTERM and not refused then
+      refused = true
+      error("kill refused", 0)
+    end
+    return false
+  end, function()
+    Poll.run(function()
+      local kind, words = "", ""
+      local runner = Poll.spawn(function()
+        local r, why = Child.run(lua(holding_term(report)))
+        assert(r == nil)
+        kind, words = why.kind, why.message
+      end)
+      local pid = reported_pid(report)
+      runner:cancel()
+      assert(runner:join(Clock.seconds(30)))
+      assert(kind == "cancelled" and words == "kill refused", kind .. ": " .. words)
+      local still, _ = sys.kill(pid, 0)
+      assert(not still, "the run left its child running")
+    end)
+  end)
+  assert(refused, "the cleanup sent no SIGTERM")
+end
+
+--- A child whose group never empties -- a member stays a zombie its own
+--- parent does not reap, or cannot be ended -- is settled once the grace
+--- is past, its Result saying what remains. Here the look at the group
+--- always finds one.
+local function test_a_group_that_never_empties_does_not_hold_the_end()
+  local looks: integer = 0
+  with_kill(function(pid: integer, signal: integer): boolean
+    if signal ~= 0 or pid >= 0 then return false end
+    looks = looks + 1
+    return true
+  end, function()
+    local r = assert(Child.run(lua(sleep(100000), { timeout_ns = Clock.ms(200) })))
+    assert(r.timed_out and tostring(r.remains) ~= "" and r.remains ~= nil, "remains: " .. tostring(r.remains))
+  end)
+  assert(looks > 1, "the end looked at the group " .. tostring(looks) .. " times")
+end
+
+--- A signal caught once the child was waited for cleanly, before the run
+--- gives its guard back, still cancels the run: the signal is the
+--- caller's to act on, and is left to the guard open around it.
+local function test_a_signal_after_a_clean_wait_cancels_the_run(tmp: string)
+  local report = tmp .. "/report"
+  local started = Test.cosmic({ "-e", [[
+local Child = require("cosmic.child")
+local Fs = require("cosmic.fs")
+local Signal = require("cosmic.signal")
+local sys = require("cosmic.sys")
+local Test = require("cosmic.test")
+local report = ...
+if report == nil then return 2 end
+local outer = assert(Signal.guard())
+local again = Test.cosmic({ "-e", "" }, { timeout_ns = Child.FOREVER })
+local probe = assert(Child.start(again.argv, again.options))
+assert(assert(probe:wait()).ok)
+local late = assert(load("local handle, sys, seen = ... local class = getmetatable(handle).__index local real = class.wait " ..
+  "class.wait = function(...) local r, why = real(...) seen.ok = r and r.ok sys.kill(sys.getpid(), sys.SIGTERM) return r, why end", "=late"))
+local seen: mut {string: boolean} = {}
+local _ = late(probe, sys, seen)
+local r, why = Child.run(again.argv, again.options)
+local kept = assert(outer:release())
+assert(Fs.write(report, tostring(r) .. "|" .. (if why ~= nil then why.kind .. "|" .. why.message else "" end) .. "|" ..
+  tostring(kept) .. "|" .. tostring(seen["ok"])))
+]], report }, { stderr = "capture", timeout_ns = Clock.seconds(60) })
+  local r = assert(Child.run(started.argv, started.options))
+  assert(r.ok, "code=" .. tostring(r.code) .. " signal=" .. tostring(r.signal) .. " " .. tostring(r.stderr))
+  local term = tostring(sys.SIGTERM)
+  local got, _ = Fs.read(report)
+  assert(got == "nil|cancelled|child: cancelled by signal " .. term .. "|" .. term .. "|true", tostring(got))
+end
+
+--- A start whose child's output cannot be given its pipe fails, saying
+--- why; it never starts the child with the output going to this process's
+--- own. No real shortage of descriptors shows it: that fails what the start
+--- opens later too.
+local function test_a_start_that_cannot_capture_does_not_inherit()
+  local swap = assert(load("local sys, pipe = ... local real = sys.pipe sys.pipe = pipe return real", "=swap"))
+  for _, stream in ipairs({ "stdout", "stderr" }) do
+    local opts: Child.Options = if stream == "stdout" then { timeout_ns = Child.FOREVER, stdout = "capture" } else
+      { timeout_ns = Child.FOREVER, stderr = "capture" } end
+    local argv, options = lua("", opts)
+    local real = swap(sys, function(): (sys.Pipe) | (nil, string, integer)
+      return nil, "no pipe to give", sys.EMFILE
+    end)
+    local r, why = Child.run(argv, options)
+    local _ = swap(sys, real)
+    assert(r == nil and why.message:find("no pipe to give", 1, true) ~= nil, stream .. ": " .. tostring(why))
+  end
+end

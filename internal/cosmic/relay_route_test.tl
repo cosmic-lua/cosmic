@@ -56,8 +56,8 @@ local function exactly(conn: Net.Conn, count: integer): string
 end
 
 --- A routed connection carries bytes both ways; a target the starter
---- refuses is refused with its words; and the serving ends once the
---- relay's end of the channel does.
+--- refuses is refused, though not in the starter's words; and the serving
+--- ends once the relay's end of the channel does.
 local function test_a_route_carries_what_the_starter_dials_and_refuses_the_rest()
   Poll.run(function()
     local listener, server = echo_server()
@@ -69,7 +69,9 @@ local function test_a_route_carries_what_the_starter_dials_and_refuses_the_rest(
         local seen = host .. " " .. tostring(port)
         asked[#asked + 1] = seen
         assert(timeout_ns <= Clock.seconds(30), "the starter caps the wait")
-        if host ~= "db.tail1234.ts.net" then return nil, Failure.new("not routed: " .. host) end
+        if host ~= "db.tail1234.ts.net" then
+          return nil, Failure.new("not routed: " .. host .. ", of node box")
+        end
         return connected(listener.address, timeout_ns)
       end)
     end)
@@ -82,7 +84,7 @@ local function test_a_route_carries_what_the_starter_dials_and_refuses_the_rest(
     assert(exactly(conn, 4) == "pong")
     local _, _ = conn:close()
     local none, refused = Route.ask(relay:fd(), "other.example", 22, Clock.seconds(5))
-    assert(none == nil and refused == "not routed: other.example", refused)
+    assert(none == nil and refused == "the starter made no connection", refused)
     local spaced, spaced_why = Route.ask(relay:fd(), "a b", 1, Clock.seconds(5))
     assert(spaced == nil and spaced_why:find("no single word", 1, true) ~= nil, spaced_why)
     assert(table.concat(asked, ",") == "db.tail1234.ts.net 5432,other.example 22", table.concat(asked, ","))
@@ -92,6 +94,121 @@ local function test_a_route_carries_what_the_starter_dials_and_refuses_the_rest(
     assert(starter:close())
     server:cancel()
     assert(listener:close())
+  end)
+end
+
+--- The errno `name` is on this system.
+local function errno_of(name: string): integer
+  for errno = 1, 200 do
+    if sys.errno_name(errno) == name then return errno end
+  end
+  error("no errno is " .. name)
+end
+
+--- The relay is told which of a few ways a dial failed, never the
+--- starter's own words, which may name its node and peers: the words
+--- the relay answers the sandboxed program with.
+local function test_a_failed_dial_is_told_in_fixed_words()
+  local named <const> = "node box, peer db"
+  local failures: {string: Failure} = {
+    late = Failure.timeout(named),
+    late_errno = Failure.system(errno_of("ETIMEDOUT"), nil, named),
+    refused = Failure.system(errno_of("ECONNREFUSED"), nil, named),
+    refused_by_node = Failure.new("connection refused"),
+    unreachable = Failure.system(errno_of("ENETUNREACH"), nil, named),
+    unreachable_name = Failure.new(named .. " has no db.unreachable"),
+    other = Failure.system(errno_of("EACCES"), "/home/box", named),
+  }
+  local told: mut {string: string} = {
+    late = "timed out", late_errno = "timed out", refused = "connection refused", refused_by_node = "connection refused",
+    unreachable = "the target is unreachable", unreachable_name = "the starter made no connection", other = "the starter made no connection", raises = "route: the dial failed",
+  }
+  Poll.run(function()
+    local pair = assert(raw.pair())
+    local starter, relay = assert(pair[1]), assert(pair[2])
+    -- A port nothing listens on, refused as cosmic.net says it.
+    local shut = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+    local nowhere = shut.address
+    assert(shut:close())
+    told["refused_by_net"] = "connection refused"
+    local serving = Poll.spawn(function()
+      Route.serve(starter:fd(), function(host: string, _: integer, timeout_ns: integer): (Stream.Duplex) | (nil, Failure)
+        if host == "refused_by_net" then return connected(nowhere, timeout_ns) end
+        local failure = failures[host]
+        if failure == nil then error(named) end
+        return nil, failure
+      end)
+    end)
+    for host, wanted in pairs(told) do
+      local none, why = Route.ask(relay:fd(), host, 1, Clock.seconds(5))
+      assert(none == nil and why == wanted, host .. ": " .. why)
+    end
+    assert(relay:close())
+    assert(serving:join(Clock.seconds(30)))
+    assert(starter:close())
+  end)
+end
+
+--- A starter with as many requests in flight as it takes at once sees the
+--- relay end though none of them is answered, and takes the next request
+--- once one is.
+local function test_a_starter_at_its_most_requests_sees_a_slot_and_the_end()
+  Poll.run(function()
+    local pair = assert(raw.pair())
+    local starter, relay = assert(pair[1]), assert(pair[2])
+    local dialling = 0
+    local moved, release = Poll.notifier(), Poll.notifier()
+    local serving = Poll.spawn(function()
+      Route.serve(starter:fd(), function(_: string, _: integer, _: integer): (Stream.Duplex) | (nil, Failure)
+        dialling = dialling + 1
+        moved:notify_all()
+        assert(release:wait())
+        return nil, Failure.new("no")
+      end)
+    end)
+    local asks: mut {Poll.Task} = {}
+    local function ask(host: string)
+      local task = Poll.spawn(function()
+        local none, _ = Route.ask(relay:fd(), host, 1, Clock.seconds(20))
+        assert(none == nil, "a dial that failed gave a connection")
+      end)
+      asks[#asks + 1] = task
+    end
+    local function until_dialling(count: integer)
+      while dialling < count do assert(moved:wait(Clock.seconds(10))) end
+    end
+    for _ = 1, 64 do
+      ask("held")
+    end
+    until_dialling(64)
+    -- One past the most is not dialled until a slot is free.
+    ask("next")
+    assert(Clock.sleep(Clock.ms(50)))
+    assert(dialling == 64, tostring(dialling))
+    -- Told of the slot, the starter takes it at once, not at its next look
+    -- for the end, a second apart: the quickest of a few turns says so.
+    local quickest = Clock.seconds(10)
+    for turn = 1, 5 do
+      local freed_at = Clock.monotonic_ns()
+      release:notify_one()
+      until_dialling(64 + turn)
+      quickest = math.min(quickest, Clock.monotonic_ns() - freed_at)
+      ask("next")
+      assert(Clock.sleep(Clock.ms(50)))
+    end
+    assert(quickest < Clock.ms(500), "a free slot was taken after " .. tostring(quickest // Clock.ms(1)) .. " ms")
+    -- Every slot is taken, and one request waits on the channel unread:
+    -- the serving goes on past a look, until the relay ends.
+    assert(Clock.sleep(Clock.ms(1100)))
+    assert(not serving:has_ended(), "the serving ended while its relay lives")
+    assert(relay:close())
+    assert(serving:join(Clock.seconds(30)))
+    release:notify_all()
+    -- An ask unanswered waits until its deadline: its relay would be gone.
+    for _, task in ipairs(asks) do
+      task:cancel()
+    end
+    assert(starter:close())
   end)
 end
 
@@ -124,7 +241,7 @@ local function test_a_malformed_request_is_refused()
     assert(theirs:close())
     assert(mine:close())
     assert(relay:close())
-    assert(serving:join())
+    assert(serving:join(Clock.seconds(30)))
     assert(starter:close())
   end)
 end
@@ -163,7 +280,7 @@ local function test_a_blocking_or_foreign_end_holds_nothing()
     assert(sys.close(pipe.reader))
     -- The relay ends: the carried connection is closed with the serving.
     assert(relay:close())
-    assert(serving:join())
+    assert(serving:join(Clock.seconds(30)))
     conn:set_timeout(Clock.seconds(5))
     assert(conn:read(1) == false, "the starter closed what it carried")
     local _, _ = conn:close()
@@ -192,7 +309,7 @@ local function test_a_routed_connection_idles_past_the_dial_timeout()
     assert(exactly(conn, 4) == "late")
     local _, _ = conn:close()
     assert(relay:close())
-    assert(serving:join())
+    assert(serving:join(Clock.seconds(30)))
     assert(starter:close())
     server:cancel()
     assert(listener:close())
@@ -235,7 +352,7 @@ local function test_an_end_in_flight_outlives_a_sweep()
     assert(exactly(conn, 5) == "swept")
     local _, _ = conn:close()
     assert(relay:close())
-    assert(serving:join())
+    assert(serving:join(Clock.seconds(30)))
     assert(starter:close())
     server:cancel()
     assert(listener:close())
@@ -279,7 +396,7 @@ local function test_a_one_way_transfer_outlives_the_idle_time()
     assert(ended_after == 40, "the client's side was ended after " .. tostring(ended_after) .. " of 40")
     local _, _ = conn:close()
     assert(relay:close())
-    assert(serving:join())
+    assert(serving:join(Clock.seconds(30)))
     assert(starter:close())
     assert(listener:close())
   end)

@@ -157,3 +157,14 @@ local function test_grants_past_the_most_with_the_starts_own_are_refused(tmp: st
     { policy = { isolate = { "file" }, grants = fewer }, cwd = base, timeout_ns = Child.FOREVER })
   assert(rooted == nil and rooted_why.message:find("past the most a start takes", 1, true) ~= nil, tostring(rooted_why))
 end
+
+--- The start gives `rx` of its own to regular files alone: a script whose
+--- `#!` names a directory does not have it opened to the child.
+local function test_a_start_grants_no_directory_a_script_names(tmp: string)
+  skip_on_macos()
+  local base = searchable.open(tmp)
+  assert(Fs.mkdirs(base .. "/tools"))
+  assert(Fs.write(base .. "/script", "#!" .. base .. "/tools\n", 493))
+  local layers, why = Child.layers({ base .. "/script" }, { policy = {}, timeout_ns = Child.FOREVER })
+  assert(layers == nil and tostring(why):find("/tools is not granted r and x", 1, true) ~= nil, tostring(why))
+end

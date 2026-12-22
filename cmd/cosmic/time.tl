@@ -221,13 +221,21 @@ end
 --- and seconds since 1970, an integer with an optional sign and
 --- fraction, `@1700000000`, `@-1.5`. Seconds are optional in the clock
 --- of RFC 3339 text as in local text (`2026-09-25T04:09Z`), and a failure
---- names the forms, then the fault. The zone returned is nil for the
+--- names the forms, then the fault; one of a time only "reject" refuses
+--- is the fault alone. The zone returned is nil for the
 --- last three, which name none. `now`, which the forms name too, is the
 --- verb's to read: it needs a clock. Any text gives a moment or a failure.
 --- Raises for a `zone` no function of [`cosmic.time`] made.
 function verb.parse_input(text: string, zone?: Time.Zone, how?: Time.Disambiguation): verb.Moment?, string
   local zoned, why = read_input(text, zone, how or "compatible")
-  if zoned == nil then return nil, INPUT_FORMS .. ": " .. why end
+  if zoned == nil then
+    -- A time that only "reject" refuses is written right: the zone's clocks skipped it or passed it twice.
+    if how == "reject" then
+      local written, _ = read_input(text, zone, "compatible")
+      if written ~= nil then return nil, why end
+    end
+    return nil, INPUT_FORMS .. ": " .. why
+  end
   return zoned, ""
 end
 
