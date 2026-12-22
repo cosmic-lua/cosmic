@@ -566,7 +566,7 @@ end
 --- program prints; for a check that the tree builds, its tests pass and what it does is kept.
 local SHOP_TL <const> = "find . -name '*.tl' | LC_ALL=C sort | while read -r f; do echo \"$f\"; cat \"$f\"; done | " ..
   "sha256sum | cut -c1-64"
-local SHOP_BUILDS <const> = "if $tool fix --check . > /dev/null 2>&1; then echo checks; else echo refused; fi; " ..
+local SHOP_BUILDS <const> = "if $tool check . > /dev/null 2>&1; then echo checks; else echo refused; fi; " ..
   "if $tool test > /dev/null 2>&1; then echo tests; else echo failed; fi"
 local SHOP_RECEIPT <const> = "$tool cmd/receipt/main.tl 2>&1 | sha256sum | cut -c1-64"
 local SHOP_RECEIPT_WAS <const> = "sha256sum < \"$files/../receipt.txt\" | cut -c1-64"
@@ -847,18 +847,18 @@ Agent.tasks = {
     name = "write-wordfreq",
     prompt = "Write top.tl in this directory: a cosmic program (Teal, checked) that takes the path of a text file as " ..
       "its first argument and prints the five most frequent words, a word being a run of the letters a to z once " ..
-      "lowercased, as `count word`, such as `12 the`, most first, ties by word. It must pass `cosmic --standalone --check top.tl`.",
+      "lowercased, as `count word`, such as `12 the`, most first, ties by word. It must pass `cosmic check --standalone top.tl`.",
     truth = "\"$tool\" - write-wordfreq < \"$shared/truth.tl\"",
-    check = "cat doc/guides/*.md > all.txt; $tool --standalone --check top.tl > /dev/null 2>&1 && $tool --standalone top.tl all.txt",
+    check = "cat doc/guides/*.md > all.txt; $tool check --standalone top.tl > /dev/null 2>&1 && $tool --standalone top.tl all.txt",
   },
   {
     name = "write-dirs",
     prompt = "Write dirs.tl in this directory: a cosmic program (Teal, checked) that takes a directory as its first " ..
       "argument and prints, for each directory directly inside it, how many .tl files lie under that directory (at any " ..
       "depth), as `count path` with the path as the argument and the name joined by `/` (`cosmic/web`), such as " ..
-      "`40 cosmic/web`, most first, ties by path. It must pass `cosmic --standalone --check dirs.tl`.",
+      "`40 cosmic/web`, most first, ties by path. It must pass `cosmic check --standalone dirs.tl`.",
     truth = "\"$tool\" - write-dirs < \"$shared/truth.tl\"",
-    check = "$tool --standalone --check dirs.tl > /dev/null 2>&1 && $tool --standalone dirs.tl cosmic",
+    check = "$tool check --standalone dirs.tl > /dev/null 2>&1 && $tool --standalone dirs.tl cosmic",
   },
   {
     name = "write-json",
@@ -867,9 +867,9 @@ Agent.tasks = {
       "of path, each with `name` (the path as the argument and the name joined by `/`, such as `cosmic/web`) and " ..
       "`files` (how many .tl files lie under that directory, at any depth, as a number). Compact: no spaces, the keys " ..
       "of an object sorted (`files` first). Such as `[{\"files\":40,\"name\":\"cosmic/web\"}]`. It must pass " ..
-      "`cosmic --standalone --check dirsjson.tl`.",
+      "`cosmic check --standalone dirsjson.tl`.",
     truth = [==[printf '['; sep=''; for d in $(find cosmic -mindepth 1 -maxdepth 1 -type d | sort); do printf '%s{"files":%s,"name":"%s"}' "$sep" "$(find $d -name '*.tl' | wc -l)" "$d"; sep=','; done; printf ']\n']==],
-    check = "$tool --standalone --check dirsjson.tl > /dev/null 2>&1 && $tool --standalone dirsjson.tl cosmic",
+    check = "$tool check --standalone dirsjson.tl > /dev/null 2>&1 && $tool --standalone dirsjson.tl cosmic",
   },
   {
     name = "write-csv",
@@ -878,9 +878,9 @@ Agent.tasks = {
       "of path. `file` is the path as the argument and the name joined by `/`, `lines` is the number of lines of the " ..
       "file, and `title` is its first line without the leading `# `. A title that holds a comma or a double quote is " ..
       "written in double quotes with each double quote in it doubled (RFC 4180); any other title is written as it is. " ..
-      "It must pass `cosmic --standalone --check guides.tl`.",
+      "It must pass `cosmic check --standalone guides.tl`.",
     truth = [==[echo 'file,lines,title'; for f in $(ls doc/guides/*.md | sort); do t=$(head -1 "$f" | sed 's/^# *//'); case "$t" in *[,\"]*) t="\"$(printf '%s' "$t" | sed 's/"/""/g')\"";; esac; echo "$f,$(wc -l < "$f" | tr -d ' '),$t"; done]==],
-    check = "$tool --standalone --check guides.tl > /dev/null 2>&1 && $tool --standalone guides.tl doc/guides",
+    check = "$tool check --standalone guides.tl > /dev/null 2>&1 && $tool --standalone guides.tl doc/guides",
   },
   {
     name = "fix-bug",

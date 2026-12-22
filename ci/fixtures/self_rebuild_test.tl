@@ -687,7 +687,7 @@ local function test_self_rebuild_fix_verb(tmp: string)
   local values = Fixture.environment({ COSMIC_PORTABLE_CACHE = cache,
     COSMIC_BUILD_CACHE = seed.path })
   local outcome = Fixture.call_with_environment("fix-rebuild",
-    { program, "fix", "--check", "internal/build/clock.tl" }, tree, diagnostics, values,
+    { program, "check", "internal/build/clock.tl" }, tree, diagnostics, values,
     rebuild_timeout_ns)
   assert(outcome.result.code == 0, "fix: exit status was " ..
       tostring(outcome.result.code) .. ", want 0")
@@ -701,7 +701,7 @@ local function test_self_rebuild_fix_verb(tmp: string)
     "fix: self-rebuild did not change the artifact")
 
   local second = Fixture.call_with_environment("fix-fresh",
-    { program, "fix", "--check", "internal/build/clock.tl" }, tree, diagnostics, values)
+    { program, "check", "internal/build/clock.tl" }, tree, diagnostics, values)
   assert(second.result.code == 0, "fix: second exit status was " ..
       tostring(second.result.code) .. ", want 0")
   Fixture.contains(second.out, "step8-fix-marker")
@@ -714,18 +714,18 @@ local function test_self_rebuild_fix_verb(tmp: string)
       "scratch_apart.size = \"not an integer\"\n\nreturn scratch_apart\n")
   Fixture.write(tree .. "/scratch_reader.tl",
     "local Apart = require(\"scratch_apart\")\n\nprint(tostring(Apart.size))\n")
-  local note = "fix: note: the build left out files apart from the tool that it refused"
+  local note = "check: note: the build left out files apart from the tool that it refused"
   for index, named in ipairs({ "internal/build/clock.tl", "scratch_apart.tl", "scratch_reader.tl" }) do
     local want = if index == 1 then 0 else 1 end
-    local run = Fixture.call_with_environment("fix-apart-" .. tostring(index),
-      { program, "fix", "--check", named }, tree, diagnostics, values)
+    local run = Fixture.call_with_environment("check-apart-" .. tostring(index),
+      { program, "check", named }, tree, diagnostics, values)
     local said = Fixture.read(run.out) .. Fixture.read(run.err)
-    assert(run.result.code == want, "fix: with scratch_apart.tl refused, naming " .. named .. " exited " ..
+    assert(run.result.code == want, "check: with scratch_apart.tl refused, naming " .. named .. " exited " ..
         tostring(run.result.code) .. ", want " .. tostring(want) .. "; it said:\n" .. said)
     assert(said:find("scratch_apart.tl:5:", 1, true) ~= nil,
-      "fix: naming " .. named .. " did not say why scratch_apart.tl was refused:\n" .. said)
+      "check: naming " .. named .. " did not say why scratch_apart.tl was refused:\n" .. said)
     assert((said:find(note, 1, true) ~= nil) == (index == 1),
-      "fix: naming " .. named .. ": the note that the run goes on without the refused files is wrong:\n" .. said)
+      "check: naming " .. named .. ": the note that the run goes on without the refused files is wrong:\n" .. said)
   end
 end
 

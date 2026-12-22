@@ -384,6 +384,7 @@ reads the documentation of the modules it requires, and says so with
 
 ```text
 cosmic fix                                format every file, and check it parses
+cosmic check                              fail on what fix would change, and write nothing
 cosmic test                               run every test and example
 cosmic cmd/tally/main.tl words words.txt  run the program
 cosmic build                              write the tally program
@@ -391,7 +392,7 @@ cosmic docs tally                         what your own module offers
 ```
 
 `cosmic fix` rewrites each file in canonical layout, in place: run it
-after editing. `cosmic test` builds the tree, then runs each test, and
+after editing. `cosmic check` fails on what it would change, for a CI job. `cosmic test` builds the tree, then runs each test, and
 skips one whose code and inputs have not changed since it last passed.
 `cosmic cmd/tally/main.tl words words.txt` runs the program from source. `cosmic
 build` writes `tally` in the project's build directory, outside the project

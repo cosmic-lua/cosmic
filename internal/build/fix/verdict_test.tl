@@ -1,4 +1,4 @@
---- The key of a run of `cosmic fix --check` over a tree ([`internal.build.fix.verdict`]) changes with each thing the run reads:
+--- The key of a run of `cosmic check` over a tree ([`internal.build.fix.verdict`]) changes with each thing the run reads:
 --- a file's bytes, its mode, a new file, a link, the tool, the command line, the environment and what git answers. The
 --- variables a shell sets for itself leave it as it was, and the keys kept come back.
 local Fs = require("cosmic.fs")
@@ -23,7 +23,7 @@ local function tree(tmp: string): string, string, Run
   assert(Fs.mkdirs(root .. "/.git"))
   assert(Fs.write(root .. "/.git/HEAD", "ref: refs/heads/main\n"))
   assert(Fs.write(tmp .. "/tool", "tool bytes"))
-  return root, tmp .. "/tool", { argv = { "fix", "--check", "." }, environment = { HOME = "/home/a", PWD = root },
+  return root, tmp .. "/tool", { argv = { "check", "." }, environment = { HOME = "/home/a", PWD = root },
     git = "base 0123" }
 end
 
@@ -57,7 +57,7 @@ local function test_each_input_changes_the_key(tmp: string)
   differs("a link")
   assert(Fs.write(tool, "other tool bytes"))
   differs("the tool")
-  run.argv = { "fix", "--check" }
+  run.argv = { "check" }
   differs("the command line")
   run.environment["COSMIC_CEILINGS_BASE"] = "abc"
   differs("a variable")

@@ -1,7 +1,7 @@
 # CI driver
 
 `ci/` is a part of cosmic's own tree: its modules are `ci.*`, the root's
-`bin/cosmic test` runs its tests and `bin/cosmic fix --check .` checks it. The
+`bin/cosmic test` runs its tests and `bin/cosmic check .` checks it. The
 tool does not carry it ([internal/build/identity.tl](https://github.com/cosmic-lua/cosmic/blob/main/internal/build/identity.tl)'s
 `not_carried`), so an edit of ci/ alone changes no boot. `testdata/` holds
 fixture input and is excluded from module and test discovery; `fixtures/` holds
@@ -41,11 +41,10 @@ ones `internal/build/zig.tl` runs on that release's binary (`internal/build/patc
 `internal/build/zig_fetch.tl`, `internal/build/seeded_boot.tl`) in the new checker's grammar, held to every rule and to
 no ceiling. `islands.txt` lists nothing: the pinned release reads a file it
 lists as Teal. The `check-islands` command (`cosmic-ci
-check-islands ROOT`, which `bin/cosmic fix --check .` runs on a staged copy,
-internal/build/fix/pinned_ci.tl) checks each of those scripts with
-`--standalone --check` on the running driver (it type-checks the file without
-running it), and fails on a syntax error or any finding. It also runs the
-release's `fix --check` over the staged copy of `ci/`, since the driver runs
+check-islands ROOT`, which `bin/cosmic check .` runs on a staged copy,
+internal/build/fix/pinned_ci.tl) type-checks each of those scripts
+alone on the running driver, runs none, and fails on a syntax error or any finding. It also runs the
+release's check over the staged copy of `ci/`, since the driver runs
 on the release.
 
 Which files run standalone on the pinned release is [`ci/bootstrap-files.txt`],
@@ -81,11 +80,11 @@ holds, and what does not:
   [`ci/bootstrap_test.tl`], which reads and copies the binary), and the
   release's binary is reachable in the cache and to any process running on it.
   Deliberate use of the raw binary is a review matter.
-- `check-islands` type-checks each listed file on the release (`--standalone
-  --check`, which does not run it). It fails on a
+- `check-islands` type-checks each listed file alone on the release, and
+  runs none. It fails on a
   listed file that is gone, on a `internal/build/zig.tl` `standalone(` call that names a
   file the list lacks or does not name one in a string literal on its line, and
-  on a list without `internal/build/paths.tl`. It also runs the release's `fix --check`
+  on a list without `internal/build/paths.tl`. It also runs the release's check
   over all of `ci/`, which the driver's tests, compiling only what they
   require, do not. `internal/build/ci_tree_test.tl` holds the list to
   [`ci/strict-files.txt`].
@@ -134,7 +133,7 @@ residual below:
   `Proc.executable()` of the test that places the program.
 - Relaunches that run no file standalone (a project, a verb):
   [`ci/orchestration.tl`] runs `cosmic test`, [`ci/cache_trim.tl`]
-  runs `cosmic cache trim`, and [`Islands.project`] runs `fix --check`. The
+  runs `cosmic cache trim`, and [`Islands.project`] checks `ci/`. The
   `*_test.tl` files of `ci` start the driver on fixtures they write
   themselves, in directories of their own, outside every checkout.
 
@@ -205,7 +204,7 @@ gives every suite's `cosmic test` the list as `COSMIC_TEST_PROMISES` and
 the leg's name (`COSMIC_WORKER`) as `COSMIC_TEST_LEG`, and a held run
 fails a module whose promised requirement is absent. A worker that is no
 leg's (provenance, fuzz) promises none, and `run-local` sets neither
-variable, so a local run only reports. `bin/cosmic fix --check .` fails a
+variable, so a local run only reports. `bin/cosmic check .` fails a
 requirement no leg promises.
 
 Where `COSMIC_CI_REQUIRE_SANDBOX=1`, every phase's `cosmic test` runs each
@@ -676,7 +675,7 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   boots the tree and runs its native suite, ci/'s tests among it. `check`
   boots the tree too, checks the tree's
   format over the paths the pull request changed since its merge base with
-  main (driver.tl changed-paths, `fix --check --changed`, which lays out
+  main (driver.tl changed-paths, `cosmic check --changed`, which lays out
   only those and makes every check spanning files, the markers held to
   that base among them, over the whole tree), and runs the root caller's
   tests. Where the pull request moves the driver's pin or changes a

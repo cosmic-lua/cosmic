@@ -32,8 +32,8 @@
 --- of a table literal, fails the build at its line.
 ---
 --- Links and their definitions are all that it writes to a Markdown or
---- Zig file: it never reflows or re-indents one. `--check` is the dry
---- run: it writes nothing and reports what a run would change.
+--- Zig file: it never reflows or re-indents one. `cosmic check` is the
+--- dry run: it writes nothing and fails on what a run would change.
 ---
 --- What it reads:
 ---
@@ -54,12 +54,11 @@ local command: Flags.Command = {
   usage = "[path...]",
   examples = {
     { line = "tally.tl", about = "lay out a file and check the tree" },
-    { line = "--check .", about = "change nothing; fail if a fix would change anything" },
+    { line = "", about = "lay out and check the whole tree" },
     { line = "--rename Money.format=render", about = "rename a member where it is declared and used, then fix" },
   },
   spec = {
-    ["--check"] = { about = "write nothing; name what a fix would change, and fail if any (a Teal file that is " ..
-        "not laid out, or that the formatter refuses, fails it)" },
+    ["--check"] = { moved = "`cosmic check` checks and writes nothing" },
     ["--changed"] = { about = "in cosmic's own tree, lay out only the paths named, which " ..
         "changed since the whole tree passed; what spans files still covers it all" },
     ["--rename"] = { value = "old=new", about = "first rename a module's member or a record's field (Money.format=render) " ..

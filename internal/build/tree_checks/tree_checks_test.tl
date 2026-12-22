@@ -1126,7 +1126,7 @@ local function test_a_ci_module_that_requires_outside_ci_and_the_stdlib_is_named
 end
 
 --- The projection the tree checks build is the one a lookup reads ([`writer.other_code`]): in the one mode there is, it is
---- written by the code that reads it, so `cosmic docs` and the link check of `cosmic fix --check .` find the tree's own
+--- written by the code that reads it, so `cosmic docs` and the link check of `cosmic check .` find the tree's own
 --- modules in it.
 local function test_the_projection_of_the_tree_checks_is_written_by_the_code_that_reads_it(tmp: string)
   local root = tmp .. "/new"

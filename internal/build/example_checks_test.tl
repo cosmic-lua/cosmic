@@ -21,7 +21,7 @@ end
 
 --- What the check says of one example file paired with `cosmic.thing`.
 local function found_in(dir: string, example: string): {string}
-  -- The check reads the example file from the tree, as `fix --check` does.
+  -- The check reads the example file from the tree, as `cosmic check` does.
   assert(Fs.mkdirs(dir .. "/cosmic"))
   assert(Fs.write(dir .. "/cosmic/thing_example.tl", example))
   local db = fixture.database(dir, {

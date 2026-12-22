@@ -12,8 +12,7 @@ local Clock = require("cosmic.clock")
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
 
 local function fix(root: string, check: boolean, paths?: {string}): string
-  local args: mut {string} = { "fix" }
-  if check then args[#args + 1] = "--check" end
+  local args: mut {string} = { if check then "check" else "fix" end }
   for _, path in ipairs(paths or {}) do
     args[#args + 1] = path
   end
@@ -84,9 +83,9 @@ local function test_a_path_under_static_is_refused(tmp: string)
   assert(whole:find("fix: [^\n]*, 0 fixed, ") ~= nil and not whole:find("carried verbatim", 1, true), whole)
 end
 
---- `fix` with its verdict: the output and whether it exited 0.
+--- `cosmic check` with its verdict: the output and whether it exited 0.
 local function fix_status(root: string, paths: {string}): string, boolean
-  local args: mut {string} = { "fix", "--check" }
+  local args: mut {string} = { "check" }
   for _, path in ipairs(paths) do
     args[#args + 1] = path
   end
@@ -104,6 +103,9 @@ local function test_a_named_file_outside_the_build_is_checked_alone(tmp: string)
   assert(Fs.mkdirs(root .. "/bin"))
   assert(Fs.write(root .. "/bin/broken.tl", 'local broken: integer = "definitely a string"\n'))
   assert(Fs.write(root .. "/bin/fine.tl", "local function main(): integer\n  return 0\nend\n\nreturn main\n"))
+  -- Before a build of the project passes, a file that needs none of it is checked with no tree (cmd/cosmic/check.tl).
+  local built, built_ok = fix_status(root, { "." })
+  assert(built_ok, built)
   local out, ok = fix_status(root, { "bin/broken.tl" })
   assert(not ok, out)
   assert(out:find("not an input of the tree at", 1, true) and out:find("checked alone", 1, true), out)

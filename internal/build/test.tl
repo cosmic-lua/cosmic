@@ -4327,7 +4327,7 @@ local function stopped_at(ctx: Run, code: integer): integer
   if code == 1 and #test.refusals_of(assert(ctx.result).refused, assert(ctx.judged_by)) > 0 then
     if #assert(ctx.judged_by) == 0 and #assert(ctx.selectors) > 0 then
       log:complain("test: some files did not compile, and a test in one of them is not found by its name: " ..
-          "`cosmic fix --check .` says why")
+          "`cosmic check .` says why")
     end
     return exit_status.uncompiled
   end

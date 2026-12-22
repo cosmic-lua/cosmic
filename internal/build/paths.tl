@@ -13,7 +13,7 @@
 --- Bootstrap and the running tool use the same resolver so a build, its
 --- database and its lock always name the same directory: a consumer asks
 --- [`resolve`] (or [`under`], given the directory a boot was handed)
---- rather than spell a path of its own, which `cosmic fix --check .`
+--- rather than spell a path of its own, which `cosmic check .`
 --- holds the tree to ([`internal.build.tree_checks.readers`]' `build_directory`).
 ---
 --- internal/build/zig.tl and bin/cosmic run this file standalone on the bootstrap
@@ -52,9 +52,9 @@ local record paths
     --- tell internal/build/zig.tl, so a stale tool that booted does not
     --- repeat its own rebuild's findings after the stage's.
     refused: string
-    --- The database `cosmic fix --check .` renders the docs it checks into.
+    --- The database `cosmic check .` renders the docs it checks into.
     docs_check: string
-    --- The memo of what `cosmic fix --check .` found in each file it lexes
+    --- The memo of what `cosmic check .` found in each file it lexes
     --- and translates ([`internal.build.check_memo`]).
     translate_check: string
     --- The index of the uses by source module a test run extracts.

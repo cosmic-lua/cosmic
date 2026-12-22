@@ -14,7 +14,7 @@
 --- as an argument of its own.
 ---
 ---     local got, why = Flags.parse(argv, 2, { ["--check"] = false, ["--jobs"] = true })
----     -- cosmic fix --check --jobs 4 a.tl
+---     -- prog fix --check --jobs 4 a.tl
 ---     --   => got.set["--check"] == true, got.values["--jobs"] == "4", got.words = { "a.tl" }
 ---
 --- An option that takes no value is read from `set`, one that takes a value

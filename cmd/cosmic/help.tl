@@ -431,7 +431,9 @@ function help.page(argv: {string}, asked: string?, asked_subs?: {string}): integ
       for _, verb in ipairs(Cli.order) do
         topics[#topics + 1] = verb
       end
-      log:complain("help: no such verb: " .. requested .. meant(requested, topics) .. help_usage)
+      local hint = verb_list.hints[requested]
+      log:complain("help: no such verb: " .. requested ..
+          (if hint ~= nil then "; " .. hint else meant(requested, topics) end) .. help_usage)
       return 2
     end
     if requested == "exit" then

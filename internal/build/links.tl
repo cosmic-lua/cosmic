@@ -76,7 +76,7 @@
 --- `` `x` `` whose `x` is a name in full naming one symbol, a file of
 --- the tree, or a top-level declaration of its own file becomes
 --- `` [`x`] ``, by the
---- rule [`link_resolve.linkable`] gives, and `fix --check` fails on each
+--- rule [`link_resolve.linkable`] gives, and `cosmic check` fails on each
 --- it would make. A Markdown file also gets the definitions GitHub
 --- needs to show such a link, in a block at its end; a definition
 --- whose label is a code span must name the file the label names, or

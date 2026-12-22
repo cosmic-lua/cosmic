@@ -38,6 +38,7 @@ local no_dash_word <const>: {string:string} = {
   ["standalone"] = "`cosmic -` runs standard input, with no tree, as --standalone runs a file",
   ["json"] = "its path is a JSONPath into the value, not a file",
   ["build"] = "paths of the tree, which it builds",
+  ["check"] = "paths of the tree, which it checks",
   ["fix"] = "paths of the tree, laid out in place",
   ["uses"] = "paths of the tree, searched",
   ["todos"] = "paths of the tree, searched",

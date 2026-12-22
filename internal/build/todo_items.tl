@@ -153,7 +153,7 @@ Todos.GROUPS = {
   { name = "agent-prompt-and-host", about = "the agent's prompt, Host helpers, evals and their reports", weight = 2 },
   { name = "agent-run-and-sandbox", about = "how the agent runs: sessions, nested children, grants, kernel layers", weight = 2 },
   { name = "boot-stale-and-locks", about = "cold boot, stale tools, double rebuilds, tree locks, seed and pin edits", weight = 2 },
-  { name = "check-speed", about = "fix --check and the whole-tree checks: time, memos, one-run reports", weight = 2 },
+  { name = "check-speed", about = "cosmic check and the whole-tree checks: time, memos, one-run reports", weight = 2 },
   { name = "local-ci-parity", about = "run-local, local suite failures, root and macOS legs, pre-queue checks", weight = 2 },
   { name = "checker-ergonomics", about = "checker refusals, hints, rewrites, dialect findings, narrowing", weight = 1 },
   { name = "messages-and-diagnostics", about = "misleading or missing messages, line numbers, doctests, stripped core", weight = 1 },
@@ -625,7 +625,7 @@ function Todos.new_problems(todo: Todos.Todo): {string}
   local out: mut {string} = {}
   if todo.kind ~= "flake" and (#todo.check_how < 10 or #todo.check_how > 400) then
     out[#out + 1] = "--check is " .. plural.count(#todo.check_how, "byte") .. "; say in 10 to 400 bytes how to tell it is " ..
-      "fixed: a file, PR, run link or command, such as \"cosmic fix --check . prints one line\""
+      "fixed: a file, PR, run link or command, such as \"cosmic check . prints one line\""
   end
   if todo.kind ~= "idea" then
     local text = (todo.what .. " " .. todo.notes):lower()

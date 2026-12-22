@@ -1,4 +1,4 @@
---- The check of `ci/` on the pinned release that a run of `fix` over the whole of cosmic's own tree starts beside its own.
+--- The check of `ci/` on the pinned release that a run of `fix` or `check` over the whole of cosmic's own tree starts beside its own.
 --- `ci/` is a part of the tree, which the tree's run checks as it does any other, but it runs in every CI job on the
 --- release ci/cosmic-driver.pin names, from a copy of `ci/` staged outside the checkout
 --- (.github/scripts/cosmic-driver.sh), since the release refuses cosmic's own tree as a project. A change in the tree
@@ -19,6 +19,7 @@ local clock = require("internal.build.clock")
 local paths = require("internal.build.paths")
 local plural = require("internal.build.plural")
 local sys = require("cosmic.sys")
+local voice = require("internal.build.fix_voice")
 
 local record PinnedCi
   --- The checks started, each with what it is called in a finding.
@@ -156,9 +157,12 @@ local function said(text: string): {string}
   local first: mut {string} = {}
   local links: mut {string} = {}
   for read in text:gmatch("[^\n]+") do
-    local rest = read:match("^fix: FAIL  (.*)$")
+    -- The release's run speaks as `fix`, and as `check` once its pin has that verb ([`internal.build.fix_voice`]).
+    local verb = read:match("^(%l+): ")
+    local own = verb == "fix" or verb == "check"
+    local rest = if own then read:match("^%l+: FAIL  (.*)$") else nil end
     local line = rest or read
-    local noise = (rest == nil and line:sub(1, 5) == "fix: ") or line:find("; fix that first)", 1, true) ~= nil
+    local noise = (rest == nil and own) or line:find("; fix that first)", 1, true) ~= nil
     if not noise then
       if line:find(": link: ", 1, true) ~= nil then
         links[#links + 1] = line
@@ -212,7 +216,7 @@ function PinnedCi.finish(started: PinnedCi.Started): {string}, {string}
   if scratch ~= nil then local _, _ = Fs.remove_tree(scratch) end
   if scratch_build ~= nil then local _, _ = Fs.remove_tree(scratch_build) end
   started.lock, started.scratch, started.scratch_build = nil, nil, nil
-  passed[#passed + 1] = "fix: ci/ checked on the pinned release, staged as CI runs it, " ..
+  passed[#passed + 1] = voice.verb .. ": ci/ checked on the pinned release, staged as CI runs it, " ..
     "beside the tree's checks: the run waited " .. clock.took(waiting) .. " for it after its own"
   return findings, passed
 end

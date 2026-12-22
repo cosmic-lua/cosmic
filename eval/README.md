@@ -19,7 +19,7 @@ the checks:
 
 ```sh
 bin/cosmic test eval
-bin/cosmic fix --check .
+bin/cosmic check .
 ```
 
 ## what an eval is
@@ -305,7 +305,7 @@ build, hold it to the same bar, and grade every part of it for real:
    `cosmic test` also runs and `cosmic docs` shows under the symbols
    they demonstrate; name this requirement explicitly rather than
    leaving it implied, the same as any other.
-3. **A green build, fast.** `cosmic test` and `cosmic fix --check`
+3. **A green build, fast.** `cosmic test` and `cosmic check`
    both pass, and pass in seconds -- the grader runs them for real,
    the way a project's own CI would, not just checks that the files
    exist. A task too big to build and test quickly is too big for
@@ -350,7 +350,7 @@ something the agent was never told. Beyond that bar, what has worked:
   rather than checked, fails it.
 - **Write it as `cosmic fix` leaves it, whatever the project
   declares.** The task is the solver's TASK.md, inside the project
-  whose `cosmic fix --check` the grader runs. Name the API as a list
+  whose `cosmic check` the grader runs. Name the API as a list
   item's head before a `:` (`` - `jobs.Plan`: a record ``), and write
   no other code span spelling a name in the module (a file named
   `notes.db`, under notes, spells its `db`): `fix` would link it once
@@ -372,7 +372,7 @@ modules only. For each task it
    `bin/cosmic test` (workers unsandboxed, as for step 4), and requires
    a passing test and a passing example (or doctest) among the runs
    that test recorded;
-3. runs `cosmic fix --check` with `JOURNAL.md` set aside;
+3. runs `cosmic check` with `JOURNAL.md` set aside;
 4. for a task that names a library API, copies the project, but for
    its `o/`, into a temporary directory, adds the task's hidden test,
    [`eval/check/testdata/<task>_api_test.tl`](check/testdata), and runs

@@ -33,9 +33,9 @@ local function tested(root: string, tmp: string): Child.Result, string
   return ran.result, ran.text
 end
 
---- Runs `cosmic fix --check` in `root`, and returns what it said.
+--- Runs `cosmic check` in `root`, and returns what it said.
 local function checked(root: string, tmp: string): Child.Result, string
-  local started = Test.cosmic({ "fix", "--check" }, {
+  local started = Test.cosmic({ "check" }, {
     cwd = root, env = environment(tmp), stdout = "capture", stderr = "stdout", process_group = true, timeout_ns = Clock.seconds(120),
   })
   local result, trouble = Child.run(started.argv, started.options)
@@ -70,11 +70,11 @@ local function test_a_project_in_the_new_grammar_is_tested_and_its_coverage_coun
   assert(text:find("ERROR", 1, true) == nil and text:find("syntax error", 1, true) == nil, text)
 end
 
---- `cosmic fix --check` reads and checks the project and writes none of it, and passes on a project that is laid out.
+--- `cosmic check` reads and checks the project and writes none of it, and passes on a project that is laid out.
 local function test_a_project_in_the_new_grammar_is_checked_by_fix(tmp: string)
   local result, text = checked(copy_of(tmp, "fix_new"), tmp)
   assert(result.ok, text)
-  assert(text:find("fix: 7 Teal + 1 template files, 0 to fix, ", 1, true) ~= nil, text)
+  assert(text:find("check: 7 Teal + 1 template files, 0 to fix, ", 1, true) ~= nil, text)
   -- The project is laid out as the formatter lays it out: the check has no file to fail on.
   assert(text:find("not laid out", 1, true) == nil, text)
 end

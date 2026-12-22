@@ -46,7 +46,7 @@ whole-tree check refuses it until then. Changing a harness module needs
 nothing recorded (every key holds its code); a change the modules' code
 does not show bumps `epoch` in [`internal/build/harness_epoch.tl`], as
 [`doc/testing.md`] says. Both are found by
-`bin/cosmic fix --check .` and the tests, run as step 2 and the guide's
+`bin/cosmic check .` and the tests, run as step 2 and the guide's
 "check before pushing" say.
 
 ## Token use
@@ -54,11 +54,11 @@ does not show bumps `epoch` in [`internal/build/harness_epoch.tl`], as
 Each tool call reads the whole context again, and every output read
 stays in it, so fewer calls and shorter outputs cut cost most.
 
-- Run a long command (`bin/cosmic test`, `fix --check .`, a boot) with
+- Run a long command (`bin/cosmic test`, `cosmic check .`, a boot) with
   its output sent to a file, in the background. Chain the checks run
   before a handoff into one command, so they end in one notice.
 - Read the end of such a file and its failed lines
-  (`grep -E '^(test|fix): (FAIL|ERROR)'`), never all of it. Pipe a
+  (`grep -E '^(test|fix|check): (FAIL|ERROR)'`), never all of it. Pipe a
   check through `tail` only under `set -o pipefail`, or its exit
   status is lost.
 - For a failed CI run, read the check run's annotations first: they
@@ -127,7 +127,7 @@ Check, against the code rather than the diff's story:
   call the deletion BLOCKING. Where copies were replaced by a shared
   helper, diff each copy against it.
 - Run only the tests the change touches. The author runs the full
-  suite and `bin/cosmic fix --check .`; do not run them again.
+  suite and `bin/cosmic check .`; do not run them again.
 
 Report one line per finding, most severe first, and nothing else:
 BLOCKING|nit <file>:<line> <claim> -- <evidence: command run, output>

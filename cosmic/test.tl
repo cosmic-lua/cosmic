@@ -687,7 +687,7 @@ end
 --- counts it apart from a test that merely made no call to `assert`, which a
 --- held run fails. Unlike a skip it keeps its verdict, since the pass is a
 --- function of what its key holds. Reserved for the fuzz runner, which
---- `cosmic fix --check .` holds it to; a test that cannot check what it is
+--- `cosmic check .` holds it to; a test that cannot check what it is
 --- about skips or declares `requires`. Raises for an empty
 --- reason; outside a runner it does nothing.
 --- @param reason what the run drew or read that left nothing to check
