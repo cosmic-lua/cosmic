@@ -40,7 +40,9 @@ local function test_an_address_that_does_not_answer_costs_one_attempt_delay()
 end
 
 --- An address that refuses starts the next at once, without waiting
---- out the attempt delay.
+--- out the attempt delay of 2 seconds. A second is no fault of the
+--- dial's: macOS now and then drops a loopback packet under load, and
+--- sends it again that much later.
 local function test_a_refused_address_starts_the_next_at_once()
   local live <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0), { timeout_ns = Clock.seconds(5) }))
   local port = assert(live.address.port)
@@ -49,7 +51,7 @@ local function test_a_refused_address_starts_the_next_at_once()
     addresses = { "::1", "127.0.0.1" }, attempt_delay_ns = Clock.seconds(2), timeout_ns = Clock.seconds(20) }))
   assert(conn:close())
   local took = Clock.monotonic_ns() - began
-  assert(took < Clock.seconds(1), "the dial waited " .. tostring(took // Clock.ms(1)) .. " ms")
+  assert(took < Clock.ms(1500), "the dial waited " .. tostring(took // Clock.ms(1)) .. " ms")
   local accepted <close> = assert(live:accept())
   assert(accepted:close())
 end
