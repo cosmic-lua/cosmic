@@ -718,7 +718,7 @@ local function test_a_failed_train_waits_for_the_run_of_main_alone()
     end,
     -- One that ran less than the train did.
     function(w: World)
-      failed_job(w, 3, 8, "macos-aarch64", { "test: FAIL  a.b_test test_c: no" })
+      failed_job(w, 3, 8, "linux-x86_64-checked-1", { "test: FAIL  a.b_test test_c: no" })
     end,
   }
   for _, prepare in ipairs(others) do
@@ -835,7 +835,7 @@ local function test_main_alone_that_gives_no_answer_runs_again_once()
     { says = '"core/x.c:f: a C function no test enters"', job = "ci", jobs = { { "linux-x86_64", "failure", c }, { "ci", "failure", c } },
       marks = { "off", "off" }, note = false },
     -- Said by nobody, main's own gate fails with its other job, or by itself.
-    { says = "", job = "ci", jobs = { { "macos-aarch64", "failure", c }, { "ci", "failure", "" } }, marks = { "", "off" }, note = true },
+    { says = "", job = "ci", jobs = { { "alpine-x86_64", "failure", c }, { "ci", "failure", "" } }, marks = { "", "off" }, note = true },
     { says = "", job = "ci", jobs = { { "ci", "failure", "" } }, marks = { "held", "held" }, note = false },
     -- The train's job was ended by the clock.
     { says = "", jobs = { { "linux-x86_64", "cancelled", "" } }, marks = { "", "held" }, note = false },
@@ -952,7 +952,7 @@ end
 --- Where a job failed that only a wide train is sure to run, main alone
 --- and the smaller trains are wide, whatever they change.
 local function test_what_failed_wide_is_looked_for_wide()
-  local cases: {string:boolean} = { ["macos-aarch64"] = true, ["linux-x86_64-checked-1"] = true,
+  local cases: {string:boolean} = { ["linux-x86_64-checked-1"] = true,
     ["linux-x86_64-checked-2"] = true, ["linux-x86_64-checked-3"] = true, ["ci"] = true,
     ["linux-x86_64-checked-2of4"] = false, ["linux-x86_64"] = false }
   for job, wide in pairs(cases) do

@@ -636,7 +636,7 @@ end
 
 --- The kinds of run the platform job's legs differ by, in the order its
 --- `include` expression chooses between them: a pull request's (`pr`), a train's
---- (`train`), or one that runs macOS too (`train-macos`), a push to main's (`push`), the scheduled run, a
+--- (`train`), a push to main's (`push`), the scheduled run, a
 --- manual run of main and one that asks for macOS (`full`), and every other
 --- manual run (`dispatch`). The
 --- checked job, which a pull request and a push to main skip, names the full
@@ -645,7 +645,6 @@ end
 --- What else a manual run asks for to be `full` is the include's own
 --- (the platform job's `inputs.macos`); [`full_condition`] answers it.
 local KIND_CHOICE <const> = "^%${{ fromJSON%(github%.event_name == 'pull_request' && '(%[[^']-%])' || " ..
-  "needs%.train%-ref%.outputs%.macos == 'run' && '(%[[^']-%])' || " ..
   "github%.event_name == 'push' && github%.ref != 'refs/heads/main' && '(%[[^']-%])' || github%.event_name == 'push' && '(%[[^']-%])' || " ..
   "%((github%.event_name == 'schedule' || github%.ref == 'refs/heads/main'[^)]-)%) && '(%[[^']-%])' || " ..
   "'(%[[^']-%])'%) }}$"
@@ -860,15 +859,15 @@ local function expand(matrix: {string: Json.Value}, kind: string): {{string: str
   local created: mut {{string: string}} = {}
   local include: Json.Value? = matrix["include"]
   if include is string then
-    local pr, macos, train, push, _, full, dispatch = include:match(KIND_CHOICE)
+    local pr, train, push, _, full, dispatch = include:match(KIND_CHOICE)
     if dispatch == nil then
       _, full, dispatch = include:match(CHECKED_CHOICE)
-      train, macos = dispatch, dispatch
+      train = dispatch
     end
     assert(dispatch ~= nil, "the include is chosen other than by the kind of run: " .. include)
-    local chosen = if kind == "pr" then pr elseif kind == "train" then train elseif kind == "train-macos" then macos elseif kind == "push" then push
+    local chosen = if kind == "pr" then pr elseif kind == "train" then train elseif kind == "push" then push
       elseif kind == "full" then full else dispatch end
-    assert(kind == "pr" or kind == "train" or kind == "train-macos" or kind == "push" or kind == "full" or kind == "dispatch",
+    assert(kind == "pr" or kind == "train" or kind == "push" or kind == "full" or kind == "dispatch",
       "no kind of run " .. kind)
     local chosen_include, include_trouble = Json.decode(assert(chosen))
     assert(chosen_include ~= nil, include_trouble)
@@ -913,7 +912,7 @@ end
 local function full_condition(job: Job): string?
   local include = assert(Json.to_object(assert(assert(job.strategy).matrix)))["include"]
   if not (include is string) then return nil end
-  local _, _, _, _, condition = include:match(KIND_CHOICE)
+  local _, _, _, condition = include:match(KIND_CHOICE)
   if condition == nil then condition = include:match(CHECKED_CHOICE) end
   return condition
 end
@@ -2171,18 +2170,6 @@ end
 local function test_each_kind_of_run_has_its_legs()
   local pr, train, push, full = platform_legs("pr"), platform_legs("train"), platform_legs("push"), platform_legs("full")
   assert(names_of(pr) == "check linux-x86_64", "a pull request's legs: " .. names_of(pr))
-  -- macOS's joins a train's only where the train changes what it runs apart: 25 macOS jobs waiting for five runners
-  -- held every change (2026-12-22).
-  local with_macos = platform_legs("train-macos")
-  assert(names_of(with_macos) == "alpine-x86_64 check linux-aarch64 linux-x86_64 macos-aarch64 product",
-    "the legs of a train that changes code for macOS: " .. names_of(with_macos))
-  for name, job in pairs(with_macos) do
-    local usual = assert(if name == "macos-aarch64" then full[name] else train[name] end)
-    for key, value in pairs(job) do
-      assert(usual[key] == value or name == "macos-aarch64" and key == "part" and value == "suite",
-        "a train that changes code for macOS runs " .. name .. " otherwise: " .. key)
-    end
-  end
   assert(names_of(train) == "alpine-x86_64 check linux-aarch64 linux-x86_64 product", "a train's legs: " .. names_of(train))
   -- The product's boot of its own tree (the self-driven fixture's) proves the next pin: the daily run and a manual run
   -- run it, a pull request and a train do not.
@@ -2589,7 +2576,7 @@ local function test_a_run_of_a_change_runs_the_checked_phases_in_shares()
   end
   -- A train's jobs come from its commits; one that changes the core has a manual run's jobs of the checked suite.
   local plan = job_of(ci_workflow().jobs, "train-ref")
-  for _, name in ipairs({ "checked", "join", "macos", "alone" }) do
+  for _, name in ipairs({ "checked", "join", "alone" }) do
     assert(map_of(plan.outputs)[name] == "${{ steps.suites.outputs." .. name .. " }}", "the train's choice of " .. name .. " is lost")
   end
   local suites, suites_at = step_with_id(plan.steps, "suites")
