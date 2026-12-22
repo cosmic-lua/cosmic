@@ -125,8 +125,10 @@ local record Agent
   --- turn for good, the tool calls of its last reply given results of
   --- stopped, with why ([`Agent.BUDGET_SPENT`]). Tokens, cost and turns
   --- are counted when each request comes back, so the request that
-  --- reaches a limit is the last; the time is counted from the turn's
-  --- start, and a tool that runs past it is stopped as the user stops one. A turn resumed
+  --- reaches a limit is the last. Where that is a summary the agent asked
+  --- for and got, one more goes, whose reply keeps the summary. The time
+  --- is counted from the turn's start, and a tool that runs past it is
+  --- stopped as the user stops one. A turn resumed
   --- ([`Agent.Session.resume`]) counts from nothing again. The model
   --- reads the limits beside the turn's prompt. Once a limit is mostly
   --- spent (a quarter left, or one request), a note with the tool results
@@ -1431,7 +1433,7 @@ local BROKEN_MOST <const> = 3
 --- Asks the model to sum up `s`'s conversation, by a request of its own, where the provider's server compacts none
 --- ([`Provider.compact_at`]) and the next request would read past that many tokens: the summary waits in `s.summed` for
 --- the next request. The request is kept, and spent from the budget (but is no turn). False where the summary failed
---- (or was cut off), and the conversation goes on whole.
+--- (or was cut off): the conversation goes on whole, where the budget allows.
 local function sum_up(s: Agent.Session, spent: Spent): boolean
   local asked = request_of(s)
   -- It lands on the reply to come.
@@ -1518,6 +1520,8 @@ local function loop(s: Agent.Session): boolean, string
       s.spent = true
       return finish(s, false, over)
     end
+    -- Why the budget is spent, where the summary to come spent it.
+    local summary_over: string? = nil
     if not summary_failed and crowded(s) then
       summary_failed = not sum_up(s, spent)
       if stopped(s) then
@@ -1525,7 +1529,12 @@ local function loop(s: Agent.Session): boolean, string
         return stop(s)
       end
       -- Where the summary spent the budget, one request still goes: its reply keeps the summary, which the next turn
-      -- would else pay for again, and end the same way.
+      -- would else pay for again, and end the same way. One that failed leaves nothing to keep.
+      summary_over = spent_why(s, spent)
+      if summary_failed and summary_over ~= nil then
+        s.spent = true
+        return finish(s, false, summary_over .. "; the summary of the conversation failed")
+      end
     end
     local request = request_of(s)
     local reply, why = call(s, request)
@@ -1538,6 +1547,11 @@ local function loop(s: Agent.Session): boolean, string
     if reply == nil then
       local _, _ = keep_request(s, request)
       if stopped(s) then return stop(s) end
+      if summary_over ~= nil then
+        -- The one request past the budget: resumed, the turn would pay for the summary again.
+        s.spent = true
+        return finish(s, false, summary_over .. "; its last request failed: " .. why)
+      end
       return false, why
     end
     local content, _ = Json.to_array(reply["content"])
