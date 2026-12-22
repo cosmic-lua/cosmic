@@ -33,6 +33,8 @@ local Hash = require("cosmic.hash")
 local Sqlite = require("cosmic.sqlite")
 local Failure = require("cosmic.failure")
 local Store = require("cosmic.store")
+local Flags = require("cosmic.flags")
+local String = require("cosmic.string")
 local clock = require("internal.build.clock")
 local artifact = require("internal.build.artifact")
 local commit_stamp = require("internal.build.commit_stamp")
@@ -872,18 +874,45 @@ local record Program
   file: string
 end
 
---- The programs of the staged tree that `paths` choose: the import path of each `cmd/<name>/main.tl` and its file.
-local function staged_programs(handle: work.Handle, paths: {string}): {Program}?, string
+--- The programs of the staged tree: the import path of each `cmd/<name>/main.tl` and its file.
+local function staged_programs(handle: work.Handle): {Program}?, string
   local rows, trouble = handle.db:rows(
     "SELECT path, file FROM inputs WHERE kind = 'main' ORDER BY path")
   if rows == nil then return nil, tostring(trouble) end
   local programs: mut {Program} = {}
   for _, row in ipairs(rows) do
-    if narrow.holds(paths, row:text(2)) then
-      programs[#programs + 1] = { path = row:text(1), file = row:text(2) }
-    end
+    programs[#programs + 1] = { path = row:text(1), file = row:text(2) }
   end
   return programs, ""
+end
+
+--- The ending of the refusal of a `path` that holds no program: the program its last name is near, or the programs
+--- there are, at most `most` of them.
+local function program_choices(path: string, programs: {Program}): string
+  local most <const> = 8
+  local directories: mut {string} = {}
+  local names: mut {string} = {}
+  local directory_of: mut {string:string} = {}
+  for _, program in ipairs(programs) do
+    local directory = Fs.dirname(program.file)
+    local name = Fs.basename(directory)
+    directories[#directories + 1] = directory
+    names[#names + 1] = name
+    directory_of[name] = directory
+  end
+  if #directories == 0 then return "" end
+  local near: mut {string} = {}
+  for _, name in ipairs(Flags.nearest(Fs.basename((path:gsub("/main%.tl$", ""))), names)) do
+    near[#near + 1] = assert(directory_of[name], "a near name is one of names")
+  end
+  if #near > 0 then return "; did you mean " .. String.listed(near, "or") .. "?" end
+  if #directories == 1 then return "; the one program is in " .. String.listed(directories) end
+  local shown: mut {string} = {}
+  for _, directory in ipairs(directories) do
+    if #shown < most then shown[#shown + 1] = directory end
+  end
+  if #directories > most then shown[#shown + 1] = tostring(#directories - most) .. " more" end
+  return "; the programs are in " .. String.listed(shown)
 end
 
 --- What `-o` directories hold of this build's own, so that a program not made removes the copy cosmic wrote and
@@ -979,10 +1008,14 @@ local function build_tree(root: string, host?: boolean, under?: {string},
   -- A projection a build that stopped in the middle left behind is no one's.
   local _, _ = Fs.remove(project .. ".partial")
   local paths = under or {}
-  local scope, scope_trouble = staged_programs(handle, paths)
-  if scope == nil then
+  local programs, programs_trouble = staged_programs(handle)
+  if programs == nil then
     local _, _ = work.close(handle)
-    return nil, scope_trouble
+    return nil, programs_trouble
+  end
+  local scope: mut {Program} = {}
+  for _, program in ipairs(programs) do
+    if narrow.holds(paths, program.file) then scope[#scope + 1] = program end
   end
   local held = manifest_read(root)
   -- A copy the user has removed is no longer one to remember, or every later build would say it is not ours.
@@ -1091,7 +1124,7 @@ local function build_tree(root: string, host?: boolean, under?: {string},
     end
     if not held_path then
       tidy()
-      return nil, answer("no cmd/<name>/main.tl under " .. path)
+      return nil, answer("no cmd/<name>/main.tl under " .. path .. program_choices(path, programs))
     end
   end
   withdraw_all("its program was not built", made)

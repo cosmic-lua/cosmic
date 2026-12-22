@@ -117,7 +117,7 @@ print(out:find("help: ", 1, true) == nil, result.stderr == "")
 ```
 
 ```output
-usage: cosmic uses <symbol> [path...] | --unused [path...]
+usage: cosmic uses [options] <symbol> [path...] | --unused [path...]
 1 verb
 true	true
 ```

@@ -169,6 +169,9 @@ local function test_the_caches_are_listed_and_removed(tmp: string)
   assert(out:find("$COSMIC_VERDICT_CACHE", 1, true) ~= nil and out:find("notes", 1, true) == nil, out)
   local wrong = ran({ "cache", "clean", "notes" })
   assert(wrong.code == 2 and (wrong.stderr or ""):find("no such cache: notes", 1, true) ~= nil, wrong.stderr)
+  local near = ran({ "cache", "clean", "vendr" })
+  assert(near.code == 2 and (near.stderr or ""):find("no such cache: vendr; did you mean vendor?; it takes tree, ", 1, true) ~= nil,
+    near.stderr)
   -- While another run holds the build directory, nothing goes.
   local holding = assert(sys.open(own .. "/rebuild.lock", sys.O_RDWR | sys.O_CREAT, 0x180))
   assert(sys.flock(holding, "exclusive"))

@@ -102,7 +102,7 @@ local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
   about = "build the tree and run its tests",
-  usage = "[selector...]",
+  usage = "[options] [selector...]",
   examples = {
     { line = "", about = "run every test of the tree" },
     { line = "tally_test.tl", about = "run one file's tests" },
