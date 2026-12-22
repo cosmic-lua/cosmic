@@ -162,10 +162,29 @@ local function test_starts_a_copy_that_is_killed()
   assert(true)
 end
 
---- Starts this program where it has no directory to tell its reads in.
+--- The directory the worker of a test handed `tmp` gathers its processes' reports in ([`report_of`]).
+local function gathered(tmp: string): string
+  return Fs.dirname(tmp) .. "/children"
+end
+
+--- Starts this program while the directory it is to tell its reads in is not there.
 local function test_starts_one_with_nowhere_to_tell(tmp: string)
-  Coverage.children(tmp .. "/nowhere")
+  local directory = gathered(tmp)
+  assert(Fs.remove_tree(directory))
   test_starts_one_that_reads_cbor()
+  assert(Fs.mkdirs(directory))
+end
+
+--- Starts this program where it tells its reads in another directory than its worker gathers.
+local function test_starts_one_that_tells_elsewhere(tmp: string)
+  assert(Fs.mkdirs(tmp .. "/elsewhere"))
+  Coverage.children(tmp .. "/elsewhere")
+  test_starts_one_that_reads_cbor()
+end
+
+--- Leaves a report its worker cannot read: a directory of a report's name.
+local function test_leaves_a_report_that_cannot_be_read(tmp: string)
+  assert(Fs.mkdirs(gathered(tmp) .. "/1.0.loads.unread"))
 end
 
 --- Starts this program on a script that tries to become this program with an argument no exec takes, reads a module
@@ -180,19 +199,23 @@ local function test_starts_one_killed_after_a_failed_exec()
   assert(result.signal == sys.SIGKILL, tostring(result.stdout))
 end
 
---- A copy of a process tells what it read as a process of its own does; one killed, a process with nowhere to tell,
---- and one killed once an exec failed, which told what it had read before it, are each a read of every module.
+--- A copy of a process tells what it read as a process of its own does; one killed, a process with nowhere to tell
+--- or that tells elsewhere, a report that cannot be read, and one killed once an exec failed, which told what it had read before it, are each a read of every module.
 local function test_what_cannot_be_told_is_a_read_of_every_module(tmp: string)
   local cases: {{string}} = {
     { "test_starts_a_copy", "" },
     { "test_starts_a_copy_that_is_killed", "a process's report of its reads was cut short" },
     { "test_starts_one_with_nowhere_to_tell", "the worker: a process it started had no file to tell its reads in" },
+    { "test_starts_one_that_tells_elsewhere",
+      "the worker: it had its processes tell their reads in another directory than it gathers" },
+    { "test_leaves_a_report_that_cannot_be_read", "a process's report of its reads was cut short" },
     { "test_starts_one_killed_after_a_failed_exec", "it went on after a start in its place that failed" },
   }
   for _, case in ipairs(cases) do
     local test, wanted = assert(case[1]), assert(case[2])
-    local all = assert(report_of(tmp .. "/" .. test, test).child_loads).all
-    assert(all == wanted, test .. ": " .. all)
+    local loads = assert(report_of(tmp .. "/" .. test, test).child_loads)
+    assert(loads.all == wanted, test .. ": " .. loads.all)
+    if wanted == "" then assert(loads.processes == 1, "the copy told nothing") end
   end
 end
 

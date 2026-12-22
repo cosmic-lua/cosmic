@@ -385,12 +385,14 @@ char **cosmic_coverage_environment (char **envp) {
   return given;
 }
 
-void cosmic_coverage_told_in (char **envp, char path[static COSMIC_LOADS_PATH]) {
+void cosmic_coverage_told_in (char **envp, char **given, char path[static COSMIC_LOADS_PATH]) {
   static const char name[] = CHILDREN_NAME "=";
   path[0] = '\0';
-  for (size_t i = 0; children_directory && envp[i]; i++) {
-    if (strncmp(envp[i], name, sizeof name - 1) != 0) continue;
-    const char *file = strchr(envp[i], ':');
+  /* A file the program named itself is not one made for this start. */
+  if (!children_directory || given == envp || has_entry(envp, name)) return;
+  for (size_t i = 0; given[i]; i++) {
+    if (strncmp(given[i], name, sizeof name - 1) != 0) continue;
+    const char *file = strchr(given[i], ':');
     const char *end = file ? strchr(file + 1, ':') : NULL;
     if (!end || end - file < 3) return; /* no name, or one of NO_FILE and VOUCHED */
     int length = snprintf(path, COSMIC_LOADS_PATH, "%s/%.*s", end + 1, (int)(end - file - 1), file + 1);
@@ -453,6 +455,8 @@ static void tell_at_exit (void) {
 static int set_children (const char *directory) {
   /* A process that gathers its own processes' reports keeps what they
    * read from a test that started it, until it takes them into its own. */
+  if (cosmic_store_unfolded && children_directory && strcmp(children_directory, directory) != 0)
+    cosmic_store_observe_all("it had its processes tell their reads in another directory than it gathers");
   cosmic_store_unfolded = true;
   /* A copy (a fork) that gathers them where it was to tell its own reads
    * reports those itself, as its parent did. */

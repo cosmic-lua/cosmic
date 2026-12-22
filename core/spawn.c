@@ -2513,7 +2513,7 @@ COSMIC_SYSCALL(spawn, 1) {
   bool vouched = cosmic_coverage_vouched(envp);
   char **given = cosmic_coverage_environment(envp);
   char told_in[COSMIC_LOADS_PATH];
-  cosmic_coverage_told_in(given, told_in);
+  cosmic_coverage_told_in(envp, given, told_in);
   struct spawn_plan plan = {
     .path = path, .argv = argv, .envp = given, .cwd = cwd, .source = source, .top = top,
     .status_read = status_read, .status_write = status_write,

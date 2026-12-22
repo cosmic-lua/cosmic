@@ -922,7 +922,7 @@ COSMIC_SYSCALL(execve, 3) {
   if (access(path, F_OK) == 0 && !cosmic_coverage_vouched(envp)) cosmic_observe_started(L, path);
   char **given = cosmic_coverage_environment(envp);
   char told_in[COSMIC_LOADS_PATH];
-  cosmic_coverage_told_in(given, told_in);
+  cosmic_coverage_told_in(envp, given, told_in);
   /* Lowered before the report, which credits what lowers it; a report
    * whose file finds no room under the lowered limit is left unwritten. */
   struct rlimit raised;

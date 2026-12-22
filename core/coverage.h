@@ -48,9 +48,9 @@ char **cosmic_coverage_environment (char **envp);
 #define COSMIC_LOADS_PATH 4096
 
 /* Writes to `path` the file cosmic_coverage_environment made for the
- * process `envp` is to start, or "" for none: where the start then fails,
+ * process that `given`, its answer for `envp`, is to start, or "" for none: where the start then fails,
  * no process tells its reads there and the caller removes it. */
-void cosmic_coverage_told_in (char **envp, char path[static COSMIC_LOADS_PATH]);
+void cosmic_coverage_told_in (char **envp, char **given, char path[static COSMIC_LOADS_PATH]);
 
 /* Tells, after a report made for an `execve` that then failed, a read of
  * every module: what this process reads from here is told at its end, and
