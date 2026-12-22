@@ -53,6 +53,8 @@ local function test_the_command_line_names_tools_a_fixture_and_tasks()
   -- A value another replaces is still one the option takes.
   assert(Agent.parse({ "--tool", "a=/c", "--effort", "hard", "--effort", "a=low", "--fixture", "/f", "--out", "/o",
     "--testdata", "/td" }) == nil)
+  assert(Agent.parse({ "--tool", "a=/c", "--drop", ",", "--drop", "a=Host.x", "--fixture", "/f", "--out", "/o",
+    "--testdata", "/td" }) == nil)
   -- An option may name a tool given after it, but not one that is not given.
   assert(assert(options({ "--effort", "a=low", "--tool", "a=/c", "--fixture", "/f", "--out", "/o" }).tools[1]).effort == "low")
   for _, option in ipairs({ "--effort", "--drop", "--against-as" }) do
@@ -1095,6 +1097,12 @@ local function test_an_earlier_arm_that_ran_the_same_binary_is_set_against_an_ar
   assert(both["p"] == nil and both["q"] == nil and both["old"] == e)
 end
 
+local function test_an_arms_process_is_told_its_arm_though_the_line_ends_its_options()
+  local o = options(Agent.arm_words("b", { "--testdata", "/td", "--tool", "a=/c", "--tool", "b=/c", "--fixture", "/f",
+    "--out", "/o", "--" }))
+  assert(#o.arms! == 1 and o.arms![1] == "b")
+end
+
 local function test_an_arm_process_that_crashed_is_told_apart_from_one_that_stopped()
   assert(Agent.arm_ended(0))
   assert(not Agent.arm_ended(1) and not Agent.arm_ended(2) and not Agent.arm_ended(nil))
@@ -1354,17 +1362,23 @@ local function test_a_task_that_changes_sources_is_granted_them_and_a_dropped_bu
 end
 
 --- A round of one run by [`Agent.main`] with `more` on its command line, in `tmp`: its exit status, how often the agent
---- was asked, and how often the round paused, which calls `paused`.
-local function round_of(tmp: string, more: {string}, paused?: function()): (integer, integer, integer)
+--- was asked, how often the round paused, which calls `paused`, and the last command line the agent was asked by.
+local function round_of(tmp: string, more: {string}, paused?: function()): (integer, integer, integer, {string})
   assert(Fs.write(tmp .. "/cosmic", "a binary"))
   local asked, pauses = 0, 0
+  local line: {string} = {}
+  local shown = RUN_TEXT
   local system: Agent.System = {
     retarget = function(_: string, _: string, _: string) end,
     fresh = function(prefix: string): string return "/tmp/" .. prefix .. "1" end,
     discard = function(_: string) end,
     run = function(argv: {string}, _: string, _: {string: string}?, _: integer): Agent.Output
-      if argv[3] == "ask" then asked = asked + 1 end
-      local said = if argv[3] == "prompt" then '<tool name="run">\n' .. RUN_TEXT .. "\n</tool>\n" else "x.tl:1\n" end
+      if argv[3] == "ask" then
+        asked = asked + 1
+        line = argv
+      end
+      if argv[4] == "--run-text" then shown = assert(Fs.read(argv[5]!)) end
+      local said = if argv[3] == "prompt" then '<tool name="run">\n' .. shown .. "\n</tool>\n" else "x.tl:1\n" end
       return { code = 0, stdout = said, stderr = "" }
     end,
     spent = function(_: string, _: string): Agent.Spent? return nil end,
@@ -1384,12 +1398,22 @@ local function round_of(tmp: string, more: {string}, paused?: function()): (inte
     pauses = pauses + 1
     if paused ~= nil then paused() end
   end })
-  return code, asked, pauses
+  return code, asked, pauses, line
 end
 
 local function test_a_round_with_a_mistyped_drop_asks_no_agent(tmp: string)
   local code, asked = round_of(tmp, { "--drop", "Host.nope" })
   assert(code == 2 and asked == 0, tostring(code) .. " " .. tostring(asked))
+end
+
+local function test_a_round_gives_its_agent_the_run_text_less_the_dropped_bullets(tmp: string)
+  local code, asked, _, line = round_of(tmp, { "--drop", "Host.sed" })
+  assert(code == 0 and asked == 1)
+  local file: string? = nil
+  for i, word in ipairs(line) do
+    if word == "--run-text" then file = line[i + 1] end
+  end
+  assert(Fs.read(assert(file)) == "Run a program.\n- Host.sort(y): b\n- `..` joins\nlast")
 end
 
 local function test_a_round_keeps_a_paid_run_whose_row_was_refused_once(tmp: string)

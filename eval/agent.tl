@@ -1310,7 +1310,7 @@ local function env_of(base: {string: string}, key: string, data: string, home: s
 end
 
 --- `text`, a run tool's text, without each bullet line (`- `) that starts with one of the comma-apart prefixes of
---- `spec`, such as `Host.sed,Json.read`. Nil and why where a prefix starts none: a mistyped one would pay for a round
+--- `spec`, such as `Host.check,Host.edit`. Nil and why where a prefix starts none: a mistyped one would pay for a round
 --- that measures nothing.
 function Agent.without_bullets(text: string, spec: string): (string) | (nil, string)
   local kept = text
@@ -1330,11 +1330,11 @@ function Agent.without_bullets(text: string, spec: string): (string) | (nil, str
   return kept
 end
 
---- `tool` with its `run_text`: a file, written beneath `out`, of its run text less the bullets its `drop` names; `tool`
---- itself where it has no `drop`. The text is the tool's own, as its `agent prompt` prints it, and the file is named by
---- the text's sha256, so a call that is refused later changes no text a running arm reads. Nil and why where a prefix starts no
---- bullet of it, or where the tool does not take the text it is given (a release with no `--run-text`): told before the
---- first run, so neither costs a round.
+--- `tool` with its `run_text`: a file beneath `out` that holds the tool's run text less the bullets its `drop` names.
+--- `tool` itself where it has no `drop`. The text is what the tool's own `agent prompt` prints. The file is named by the
+--- text's sha256, so a call that is refused later changes no text a running arm reads. Nil and why where a prefix starts
+--- no bullet of the text, or where the tool does not take the text it is given (a release with no `--run-text`). Called
+--- before the first run, so neither costs a round.
 function Agent.ablate(tool: Agent.Tool, out: string, system: Agent.System, base: {string: string}): (Agent.Tool) | (nil, string)
   local spec = tool.drop
   if spec == nil then return tool end
@@ -1344,7 +1344,8 @@ function Agent.ablate(tool: Agent.Tool, out: string, system: Agent.System, base:
     local argv: mut {string} = { tool.path, "agent", "prompt", table.unpack(more) }
     if tool.commands == true then argv[#argv + 1] = "--commands" end
     -- At the root, which has no AGENTS.md for the prompt to hold.
-    local said = system.run(argv, "/", env, 60)
+    -- A tool that is a checkout's bin/cosmic may boot first, for minutes, as its home here is a new one.
+    local said = system.run(argv, "/", env, 900)
     if said.code ~= 0 then
       return nil, Agent.first_line(said.stderr) or ("exit " .. tostring(said.code))
     end
@@ -2266,6 +2267,12 @@ function Agent.arm_ended(code: integer?): boolean
   return code == 0
 end
 
+--- The command line of the process that runs the arm `name` of the round `argv` asks for. `argv` comes last, as a `--` in
+--- it ends the options.
+function Agent.arm_words(name: string, argv: {string}): {string}
+  return { "--arm", name, table.unpack(argv) }
+end
+
 --- Runs the arms `names` of the round, each in a process of its own, at most `jobs` at a time: this program again, given
 --- `argv` and `--arm`. Each shares the database. Nil and why where one cannot start, or where one ended other than as
 --- an arm does ([`Agent.arm_ended`]): the others run to their end first, and the round writes no report.
@@ -2303,10 +2310,7 @@ local function in_processes(argv: {string}, names: {string}, jobs: integer, log:
       end
       local script = again.script
       if script ~= nil then words[#words + 1] = script end
-      words[#words + 1] = "--arm"
-      words[#words + 1] = name
-      -- Last, as a `--` among them ends the options.
-      for _, w in ipairs(argv) do
+      for _, w in ipairs(Agent.arm_words(name, argv)) do
         words[#words + 1] = w
       end
       local handle, why = Child.start(words, { cwd = again.cwd, env = env, fds = again.fds, stdin = "null",
