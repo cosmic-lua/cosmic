@@ -501,8 +501,8 @@ local BASE_SECONDS <const> = 120
 --- at most. The entry's legs take those rows in before their suites, so
 --- a test the entry's change does not reach stands. Main's restored
 --- cache cannot give them: an entry starts as its base merges, before
---- the relay (relay.yml) saves that run's rows a minute or more later,
---- macOS has no relay at all, and most entries are built on one ahead of
+--- the relay (relay.yml) saves that run's rows a minute or more later, and
+--- most entries are built on one ahead of
 --- them that has not merged yet.
 --- The rows a run uploads are what its code wrote ([`find_tried`]'s
 --- rule), so only a run of a commit HEAD holds is taken (GitHub's

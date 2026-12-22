@@ -1307,7 +1307,7 @@ local function full_run_legs(platform: CiWorkflow.Job): {string: {string: string
   local include = matrix.include
   assert(include is string, "the platform job's include is no expression")
   -- The scheduled run's list, which a manual run of main also runs; a manual run of a branch runs the last, which
-  -- leaves macOS to the queue.
+  -- leaves macOS out.
   local full = assert(include:match("%(github%.event_name == 'schedule' || github%.ref == 'refs/heads/main'[^)]-%) && " ..
       "'(%[[^']-%])' || '%[[^']-%]'%) }}$"), "the legs are no run's choice: " .. include)
   local entries, why: {{string: string}}?, string = Shape.decode_into(full, Shape.list(Shape.map(Shape.string)))
@@ -1696,7 +1696,7 @@ local function test_the_darwin_list_runs_where_the_native_suite_stands()
           table.concat(words, " ")))
   local queued = Orchestration.darwin_words({ "test", "--bail" }, modules)
   assert(queued ~= nil and table.concat(queued, " ") ==
-      "test --all --census --bail core/a_test.tl internal/build/b_test.tl", "the merge queue's darwin suite")
+      "test --all --census --bail core/a_test.tl internal/build/b_test.tl", "the darwin suite of a run that stops at a failure")
   assert(Orchestration.darwin_words({ "test", "--all" }, modules) == nil,
     "a run of every test ran the darwin list again")
   assert(Orchestration.darwin_words({ "test" }, {}) == nil)

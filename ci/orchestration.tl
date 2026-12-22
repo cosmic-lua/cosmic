@@ -1768,9 +1768,7 @@ end
 --- said on stderr, where the native suite ran every test already
 --- ([`native_ran_every`]). A phase of its
 --- own, after `local-boundary`: it writes the working database, which
---- the boundary holds unchanged since the native suite, and ci.yml
---- keeps the native suite's verdicts for the run behind in the queue
---- before it, so that run waits on none of this.
+--- the boundary holds unchanged since the native suite.
 local function phase_darwin_suite(p: PlatformContext): integer
   if p.target ~= "aarch64-macos" then return 0 end
   local c = p.operation

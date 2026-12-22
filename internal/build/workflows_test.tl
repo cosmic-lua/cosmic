@@ -648,20 +648,6 @@ local KIND_CHOICE <const> = "^%${{ fromJSON%(github%.event_name == 'pull_request
   "github%.event_name == 'merge_group' && '(%[[^']-%])' || github%.event_name == 'push' && '(%[[^']-%])' || " ..
   "%((github%.event_name == 'schedule' || github%.ref == 'refs/heads/main'[^)]-)%) && '(%[[^']-%])' || " ..
   "'(%[[^']-%])'%) }}$"
---- How a pull request's list is chosen where a draft's differs
---- (`draft`): a draft's list, then a ready one's (`pr`).
-local DRAFT_CHOICE <const> = "github%.event_name == 'pull_request' && %(github%.event%.pull_request%.draft && " ..
-  "'(%[[^']-%])' || '(%[[^']-%])'%)"
---- `include` with a pull request's choice of [`DRAFT_CHOICE`] made the ready one's list, and the draft's list, nil
---- where no draft choice is made.
-local function ready_include(include: string): string, string?
-  local draft, ready = include:match(DRAFT_CHOICE)
-  if ready == nil then return include, nil end
-  local chosen = include:gsub(DRAFT_CHOICE, function(): string
-    return "github.event_name == 'pull_request' && '" .. ready .. "'"
-  end)
-  return chosen, draft
-end
 local FOUR_KINDS <const> = "^%${{ fromJSON%(github%.event_name == 'pull_request' && '(%[[^']-%])' || " ..
   "github%.event_name == 'merge_group' && '(%[[^']-%])' || github%.event_name == 'push' && '(%[[^']-%])' || " ..
   "'(%[[^']-%])'%) }}$"
@@ -786,17 +772,15 @@ local function expand(matrix: {string: Json.Value}, kind: string): {{string: str
   local created: mut {{string: string}} = {}
   local include: Json.Value? = matrix["include"]
   if include is string then
-    local ready, draft = ready_include(include)
-    include = ready
     local pr, queue, push, _, full, dispatch = include:match(KIND_CHOICE)
     if dispatch == nil then
       pr, queue, push, full = include:match(FOUR_KINDS)
       dispatch = full
     end
     assert(dispatch ~= nil, "the include is chosen other than by the kind of run: " .. include)
-    local chosen = if kind == "draft" then (draft or pr) elseif kind == "pr" then pr elseif kind == "queue" then queue elseif kind == "push" then push
+    local chosen = if kind == "pr" then pr elseif kind == "queue" then queue elseif kind == "push" then push
       elseif kind == "full" then full else dispatch end
-    assert(kind == "draft" or kind == "pr" or kind == "queue" or kind == "push" or kind == "full" or kind == "dispatch",
+    assert(kind == "pr" or kind == "queue" or kind == "push" or kind == "full" or kind == "dispatch",
       "no kind of run " .. kind)
     local chosen_include, include_trouble = Json.decode(assert(chosen))
     assert(chosen_include ~= nil, include_trouble)
@@ -841,7 +825,7 @@ end
 local function full_condition(job: Job): string?
   local include = assert(Json.to_object(assert(assert(job.strategy).matrix)))["include"]
   if not (include is string) then return nil end
-  local _, _, _, condition = (ready_include(include)):match(KIND_CHOICE)
+  local _, _, _, condition = include:match(KIND_CHOICE)
   return condition
 end
 
@@ -2026,7 +2010,7 @@ local function test_every_leg_has_its_promises_and_no_other_does()
     promised[name] = true
   end
   local ran: mut {string: boolean} = {}
-  for _, kind in ipairs({ "draft", "pr", "queue", "push", "full", "dispatch" }) do
+  for _, kind in ipairs({ "pr", "queue", "push", "full", "dispatch" }) do
     for _, leg in pairs(platform_legs(kind)) do
       ran[assert(leg["leg"])] = true
     end
@@ -2113,30 +2097,20 @@ local function test_a_gating_download_is_tried_twice()
   assert(retries > 0, "no retried download found: the test reads nothing")
 end
 
---- A pull request runs linux-x86_64's leg and macOS's suite, a light gate; the merge
---- queue every leg but macOS, and macOS's suite; a push to main the three Linux legs
---- whole and macOS's suite; the daily scheduled run and a manual run of main all four. A leg has the same values whatever the
+--- A pull request runs linux-x86_64's leg, a light gate; the merge queue every leg but macOS; a push to main the three
+--- Linux legs whole; the daily scheduled run and a manual run of main all four. A leg has the same values whatever the
 --- run, every entry sets the same values, and alpine-x86_64,
 --- linux-x86_64's runner and target in the alpine image, is the only leg in
 --- that image.
 local function test_each_kind_of_run_has_its_legs()
   local pr, queue, push, full = platform_legs("pr"), platform_legs("queue"), platform_legs("push"), platform_legs("full")
-  assert(names_of(pr) == "linux-x86_64 macos-aarch64", "a pull request's legs: " .. names_of(pr))
-  local pr_mac = assert(pr["macos-aarch64"])
-  -- The queue runs a push's legs, each as its suite and its product at once, linux-x86_64's format check beside, and
-  -- macOS's suite: only the daily run met its failures, and they held up the prerelease.
+  assert(names_of(pr) == "linux-x86_64", "a pull request's legs: " .. names_of(pr))
+  -- The queue runs a push's legs, each as its suite and its product at once, and linux-x86_64's format check beside.
+  -- None of them is macOS's: 25 macOS jobs waiting for five runners held every entry (2026-12-22).
   assert(names_of(queue) == "alpine-x86_64 alpine-x86_64-portable alpine-x86_64-rebuild alpine-x86_64-regressions " ..
       "linux-aarch64 linux-aarch64-product linux-aarch64-rebuild linux-x86_64 linux-x86_64-format linux-x86_64-product " ..
-      "linux-x86_64-rebuild macos-aarch64",
+      "linux-x86_64-rebuild",
     "the queue's legs: " .. names_of(queue))
-  local mac, full_mac = assert(queue["macos-aarch64"]), assert(full["macos-aarch64"])
-  assert(mac["part"] == "suite" and mac["leg"] == "macos-aarch64", "the queue runs macOS otherwise")
-  for key, value in pairs(mac) do
-    assert(pr_mac[key] == value, "a pull request runs macOS otherwise than the queue: " .. key)
-  end
-  for _, key in ipairs({ "runner", "target", "image" }) do
-    assert(mac[key] == full_mac[key], "the queue runs macOS on another host: " .. key)
-  end
   -- Each Linux leg's self-rebuild regression is a job of its own (`rebuild`), which the leg's product or regressions
   -- job skips; every other run runs it in the leg's own job.
   assert(map_of(job_of(ci_workflow().jobs, "platform").env)["COSMIC_CI_SELF_REBUILD"] ==
@@ -2146,10 +2120,8 @@ local function test_each_kind_of_run_has_its_legs()
   -- run it, the queue does not.
   assert(map_of(job_of(ci_workflow().jobs, "platform").env)["COSMIC_CI_SELF_BOOT"] ==
       "${{ github.event_name == 'merge_group' && 'skip' || 'run' }}", "the queue runs the product's self-boot, or main does not")
-  -- alpine-x86_64's product, the longest, is two jobs: its portable suite and its regressions. macOS's suite, of a
-  -- push too, is pinned above.
+  -- alpine-x86_64's product, the longest, is two jobs: its portable suite and its regressions.
   for name, leg in pairs(push) do
-    if name == "macos-aarch64" then continue end
     local parts: {string} = if name == "alpine-x86_64" then { "suite", "portable", "regressions", "rebuild" } else
       { "suite", "product", "rebuild" } end
     for _, part in ipairs(parts) do
@@ -2165,16 +2137,8 @@ local function test_each_kind_of_run_has_its_legs()
   for _, key in ipairs({ "runner", "target", "image" }) do
     assert(format[key] == assert(push["linux-x86_64"])[key], "the queue's format job runs on another host: " .. key)
   end
-  -- A push runs the three Linux legs whole and macOS's suite alone, as the queue does: macOS's whole leg (20 to 33 min)
-  -- would hold one of the five macOS runners the queue's entries wait for. macOS's job stands on
-  -- the queue's verdicts and saves macOS's caches for the queue's next runs, which otherwise only the daily run saved
-  -- (the queue's macOS job booted cold, 7.3 of its 18.2 min on 45475769968).
-  assert(names_of(push) == "alpine-x86_64 linux-aarch64 linux-x86_64 macos-aarch64", "a push's legs: " .. names_of(push))
-  local push_mac = assert(push["macos-aarch64"])
-  assert(push_mac["part"] == "suite", "a push runs other than macOS's suite: " .. tostring(push_mac["part"]))
-  for _, key in ipairs({ "runner", "target", "image" }) do
-    assert(push_mac[key] == mac[key], "a push runs macOS otherwise than the queue: " .. key)
-  end
+  -- macOS's caches are the daily run's to save.
+  assert(names_of(push) == "alpine-x86_64 linux-aarch64 linux-x86_64", "a push's legs: " .. names_of(push))
   -- A suite job's zig build outputs are its boot's alone, saved apart (`<vendor>boot-`), so that the daily run, which
   -- assembles the whole leg, still saves the leg's `<vendor>full-` entry.
   local zig_save = step_named(job_of(ci_workflow().jobs, "platform").steps, "save zig build outputs")
@@ -2202,8 +2166,7 @@ local function test_each_kind_of_run_has_its_legs()
   assert(zig_prune["if"] == zig_save["if"], "the zig prune and the zig save run under different conditions")
   assert(names_of(full) == "alpine-x86_64 linux-aarch64 linux-x86_64 macos-aarch64",
     "a full run's legs: " .. names_of(full))
-  -- A branch's manual run, its checks before the queue, runs the full run's legs but macOS, which the queue runs on
-  -- every entry: its macOS jobs held the few macOS runners the queue's waited for (45561589392, 35 min).
+  -- A branch's manual run, its checks before the queue, runs the full run's legs but macOS, unless it asks for it.
   assert(full_condition(job_of(ci_workflow().jobs, "platform")) ==
       "github.event_name == 'schedule' || github.ref == 'refs/heads/main' || inputs.macos",
     "a manual run runs macOS otherwise: " .. tostring(full_condition(job_of(ci_workflow().jobs, "platform"))))
@@ -2232,8 +2195,7 @@ local function test_each_kind_of_run_has_its_legs()
     for _, key in ipairs(keys) do
       assert(leg[key] ~= nil, name .. " has no " .. key)
       for _, other in ipairs({ pr[name] or leg, push[name] or leg }) do
-        assert(other[key] == leg[key] or key == "part" and name == "macos-aarch64" and (other == push[name] or other == pr[name]),
-          name .. "'s " .. key .. " differs between runs")
+        assert(other[key] == leg[key], name .. "'s " .. key .. " differs between runs")
       end
     end
     local alpine = assert(leg["image"]):find("^ghcr%.io/cosmic%-lua/cosmic%-ci%-alpine@sha256:") ~= nil
@@ -2718,7 +2680,7 @@ local function test_mains_push_saves_the_queues_compiles_at_once()
   -- The trim runs in the queue too, so main's own save holds the saves' condition itself. Where it took the queue's
   -- compiles it saves them under the relay's name, which a relay that saved them leaves as it is, and a push main
   -- moved past saves none.
-  assert(late["if"] == "always() && " .. SAVES .. " && (matrix.leg == 'macos-aarch64' || steps.main-newest.outputs.newest != 'false') && " ..
+  assert(late["if"] == "always() && " .. SAVES .. " && steps.main-newest.outputs.newest != 'false' && " ..
       "steps.release-suite.outcome == 'success' && steps.compiles-trim.outputs.digest != '' && " ..
       "steps.compiles-restore.outputs.cache-matched-key != format('compiles-{0}-{1}', matrix.leg, steps.compiles-trim.outputs.digest)",
     "main's own save of the compiles: " .. tostring(late["if"]))
@@ -2733,7 +2695,7 @@ local function test_mains_push_saves_the_queues_compiles_at_once()
       newest["if"] == "always() && steps.queue-run.outcome != 'skipped' && steps.setup.outcome == 'success'" and
       newest["continue-on-error"] == true and map_of(newest.env)["SHA"] == "${{ github.sha }}" and
       (newest.run or ""):find("cosmic-ci main-newest", 1, true) ~= nil, "a push asks otherwise whether main moved")
-  assert((step_named(steps, "save test verdicts")["if"] or ""):find("(matrix.leg == 'macos-aarch64' || steps.main-newest.outputs.newest != 'false')", 1, true) ~= nil,
+  assert((step_named(steps, "save test verdicts")["if"] or ""):find("steps.main-newest.outputs.newest != 'false'", 1, true) ~= nil,
     "a push main moved past saves its verdicts")
   local relayed = job_of(relay_workflow().jobs, "relay").steps
   local _, relay_find_at = step_with_id(relayed, "queue-run")
@@ -2767,7 +2729,7 @@ local function test_the_relay_saves_the_queues_verdicts_under_the_queues_name()
   assert(concurrency["group"] == "relay" and concurrency["cancel-in-progress"] == false,
     "the relay is not in a group of its own, or is cancelled")
   local job = job_of(relay.jobs, "relay")
-  -- A job a leg main's push runs, each relaying its own leg's: the queue's macOS suite has no push to relay to.
+  -- A job a leg main's push runs, each relaying its own leg's.
   local relayed: mut {string} = {}
   local queue_legs = platform_legs("queue")
   for _, entry in ipairs(legs_of(job, "full")) do
@@ -2779,8 +2741,6 @@ local function test_the_relay_saves_the_queues_verdicts_under_the_queues_name()
   table.sort(relayed)
   local pushed: mut {string} = {}
   for _, leg in pairs(platform_legs("push")) do
-    -- macOS's push job saves its own: no relay runs on a macOS runner.
-    if leg["leg"] == "macos-aarch64" then continue end
     pushed[#pushed + 1] = assert(leg["leg"])
     assert(assert(queue_legs[assert(leg["leg"])])["part"] == "suite", "the queue runs no suite of " .. tostring(leg["leg"]))
   end
@@ -2979,12 +2939,12 @@ local function test_the_gate_needs_every_job_and_compares_the_legs_products()
     end
     return n
   end
-  -- A push's products are its three Linux legs': its macOS job runs the suite alone.
+  -- A push's products are its three Linux legs'.
   local pushed = 0
   for _, leg in pairs(platform_legs("push")) do
     if leg["part"] == "all" then pushed = pushed + 1 end
   end
-  assert(pushed == 3 and count(platform_legs("push")) == 4 and count(platform_legs("full")) == 4, "the runs' legs")
+  assert(pushed == 3 and count(platform_legs("push")) == 3 and count(platform_legs("full")) == 4, "the runs' legs")
   -- The queue's three products, one a leg's product job (alpine-x86_64's `portable`).
   local queued = 0
   for _, leg in pairs(platform_legs("queue")) do
@@ -3105,7 +3065,7 @@ end
 --- since its merge base with main (`fix --check --changed`, every check spanning files over the whole tree), the
 --- markers held to that base; and, where a path it changed reaches them, the
 --- launcher and startup fixtures and the artifacts they run. The Linux leg probes the sandbox too, whose spawns no suite
---- test makes, so a break there fails here and not first in the queue. macOS's leg runs its native suite and darwin suite. Each
+--- test makes, so a break there fails here and not first in the queue. The native
 --- suite stands on main's verdicts, so it runs the tests the change reaches, and a failure the queue would meet there
 --- shows on the pull request first. No saved cache, and no other job.
 local function test_a_pull_request_runs_the_suites_and_the_light_check()
@@ -3124,13 +3084,11 @@ local function test_a_pull_request_runs_the_suites_and_the_light_check()
     end
   end
   assert(table.concat(gated, " ") == "assemble fixtures", "a pull request gates " .. table.concat(gated, " "))
-  -- Each leg's phases as GitHub would choose them where the paths changed are not known: the step that names them
-  -- runs on linux-x86_64 alone, so macOS's suite job never knows them, and runs its suites and nothing else.
+  -- The leg's phases as GitHub would choose them where the paths changed are not known.
   local want <const>: {string: string} = {
     ["linux-x86_64"] = "boot local-suite local-boundary format darwin-suite sandbox assemble fixtures",
-    ["macos-aarch64"] = "boot local-suite local-boundary darwin-suite",
   }
-  assert(names_of(platform_legs("pr")) == "linux-x86_64 macos-aarch64", "a pull request's legs")
+  assert(names_of(platform_legs("pr")) == "linux-x86_64", "a pull request's legs")
   for name, leg in pairs(platform_legs("pr")) do
     local named <const>: {string: Value} = {
       ["runner.os"] = if leg["image"] == "" then "macOS" else "Linux" end, ["github.event.schedule"] = "",
@@ -3171,11 +3129,10 @@ local function test_a_pull_request_runs_the_suites_and_the_light_check()
   local _, based = step_running(steps, "cosmic-ci ceilings-base")
   local _, listed = step_running(steps, "cosmic-ci changed-paths")
   assert(based < moved and listed < moved, "a step fetches from origin after the tree moved, without the checkout's credentials")
-  assert(names_of(platform_legs("pr")) == "linux-x86_64 macos-aarch64", "a pull request's legs")
-  -- Marking a pull request ready runs the check again, with macOS's leg (ci/README.md).
-  assert(names_of(platform_legs("draft")) == "linux-x86_64", "a draft's legs")
+  assert(names_of(platform_legs("pr")) == "linux-x86_64", "a pull request's legs")
+  -- A draft's check is a ready one's, so marking it ready runs nothing again.
   local types = table.concat(filters_of(ci["on"])["pull_request"]!.types or {}, " ")
-  assert(types == "opened synchronize reopened ready_for_review", "marking a pull request ready does not run its check: " ..
+  assert(types == "opened synchronize reopened", "a pull request's check runs on other events: " ..
       types)
   for _, name in ipairs({ "checked" }) do
     assert(job_of(ci.jobs, name)["if"] == QUEUE_REF .. " && " .. PR_SKIPS, name .. " runs on a pull request")

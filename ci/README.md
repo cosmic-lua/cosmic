@@ -416,7 +416,7 @@ push run on main that passed or failed and after a full run's failed first
 attempt, checks out main's tip, only what `publish` does, and holds an
 `actions: write` and `issues: write` token, which only the pinned driver running main's own `ci/` uses. After a green push run, where no daily or manual run of main
 that is not cancelled or timed out (one going, one that passed, or one
-that failed: only a full run tests macOS's product, so a break there
+that failed: only a full run tests macOS, so a break there
 leaves every push green, and a run after each would fail the same way)
 started in the last six hours, it starts
 a manual run of main
@@ -612,10 +612,9 @@ status from an input (`job.status`).
 ### what runs where
 
 The merge queue gates a merge and runs what main's push runs, so a
-commit that would turn main red fails its queue entry instead. The
-queue and main's push also run macOS's native suite; the daily run, a
-manual run of main and one that asks for it (`macos`) add macOS's whole
-leg. A
+commit that would turn main red fails its queue entry instead. macOS runs in
+neither: the daily run, a manual run of main and one that asks for it
+(`macos`) run its whole leg. A
 branch's push runs nothing.
 
 - **a push to a branch** runs no CI. The merge queue tests every change
@@ -637,34 +636,32 @@ branch's push runs nothing.
   `ci/fixtures/` and the like), or the paths changed are not known, it
   also builds the artifacts and runs those fixtures, which nothing else
   before main's push runs. ci/'s tests are the tree's, so its native
-  suite runs them too. Once the pull request is not a
-  draft, `macos-aarch64` (part `suite`) runs macOS's native suite and
-  darwin suite, as the queue's does; marking it ready runs the check
-  again. GitHub gives no job a priority, so a draft's pushes leave the
-  few macOS runners to the queue. Both native
-  suites stand on main's verdicts ([`ci/orchestration.tl`]'s
-  `standing_events`), so they run only the tests the change reaches. A
-  failure the queue would meet on those legs shows on the pull request
-  first, before the change takes a queue slot: a macOS-only test, for one,
-  or a test of the built binary's verbs. It saves nothing.
+  suite runs them too. A draft runs the same check, and marking it ready
+  runs nothing. The native
+  suite stands on main's verdicts ([`ci/orchestration.tl`]'s
+  `standing_events`), so it runs only the tests the change reaches. A
+  failure the queue would meet on that leg shows on the pull request
+  first, before the change takes a queue slot: a
+  test of the built binary's verbs, for one. It saves nothing.
   A batch's pull request (a branch of this repository named
   `claude/batch-*`, stacked by `internal/build/batch.tl` from members whose newest
-  `ci` jobs passed, macOS's suite among them) runs no leg, and its gate passes: the
+  `ci` jobs passed) runs no leg, and its gate passes: the
   merge queue tests the batch on every leg. The skip goes by the
   branch's name alone. The run it skips takes 22 min (p50) of each
   batch's way to main.
 - **the merge queue** (`merge_group`) runs what a push to main runs:
   every Linux leg and both phases of the checked job. Each leg is two jobs
   at once, each booting the tree: `<leg>` (part `suite`) runs the native
-  suite and its boundary, the darwin suite, the sandbox probe and the
+  suite and its boundary, the sandbox probe and the
   credential proofs; `<leg>-product` (part `product`) runs assemble, the
   regressions, the portable suite, the attestation and the product.
   alpine-x86_64's product, the longest, is two jobs, each assembling:
   `alpine-x86_64-portable` (the portable suite, the attestation and the
   product) and `alpine-x86_64-regressions`.
-  `macos-aarch64` (part `suite`) runs macOS's native suite and darwin
-  suite: macOS's failures were met only by the daily run, and each held
-  up the prerelease. Beside
+  It runs no macOS: five macOS runners served the queue, main's push and
+  every ready pull request, and on 2026-12-22 nothing landed for an hour
+  while 25 macOS jobs waited. A failure only macOS shows is met by the
+  daily run, and holds up the prerelease. Beside
   them `linux-x86_64-format` (part `format`) checks the bootstrap's
   scripts and the tree's format over the paths the commit changed since
   main, as a pull request does. The checked suite runs
@@ -682,19 +679,10 @@ branch's push runs nothing.
   tree.
 - **a push to main** runs the three Linux legs whole (the native suite,
   the credential proofs, assemble, the regressions, the portable suite,
-  the attestation and the product) and macOS's suite alone
-  (`macos-aarch64`, part `suite`: its native and darwin suites), the
+  the attestation and the product), the
   checked core's whole suite and the whole suite on a checked run (the
   `checked` job's two phases), and the gate compares the three products
-  (`COSMIC_CI_PRODUCTS=3`). Its macOS job stands on the queue's macOS
-  verdicts and saves macOS's compiles and verdicts for the queue's next
-  runs. macOS's product, regressions and portable suite run in the daily
-  run and the manual runs of main that `prerelease-follow` starts after a
-  green push (at least six hours apart), not on each push: a push's whole
-  macOS leg takes 20 to 33 min of one of the five macOS runners, which the
-  queue's macOS jobs wait for. macOS's zig build outputs of a changed core
-  wait for the daily run's `<vendor>full-` entry: until then a macOS
-  suite job builds that core again. It publishes nothing yet. It does not repeat
+  (`COSMIC_CI_PRODUCTS=3`). It publishes nothing yet. It does not repeat
   the format check, which the queue made of the very commit; the weekly
   and a manual run check the whole tree's format. Each leg
   stands on the verdicts its queue job reached for the commit.
@@ -702,7 +690,8 @@ branch's push runs nothing.
   `macos`) run all that and the macOS leg, and the gate compares the four products, which
   prerelease.yml publishes: a prerelease is tested on all four legs, and
   some hours behind main (`prerelease-follow`, below). The daily run and a manual run stand on the
-  verdicts main's pushes left, as a push does (`COSMIC_CI_EVENT`); Sunday's,
+  verdicts main's pushes left, as a push does (`COSMIC_CI_EVENT`), and
+  macOS's leg on the last daily run's; Sunday's,
   the weekly run, stands on none, runs the fixed-point regression, and
   builds zig's caches cold. A manual run with `every_test` stands on none
   either, and one with `fixed_point` runs that regression too. macOS
@@ -797,9 +786,9 @@ driver does not read it (it is `COSMIC_CI_*`, which a suite's workers are
 never given).
 
 The platform job's `include` is an expression that chooses a list by the
-kind of run (linux-x86_64 for a draft pull request, and macOS's suite beside it for one that is not; for the
-queue every leg but macOS as its suite and its product, linux-x86_64's
-format check and macOS's suite; the three Linux legs whole and macOS's suite for a push to main; all four for the daily run and a manual run of main or with `macos`; every leg but macOS for another manual run),
+kind of run (linux-x86_64 for a pull request; for the
+queue every leg but macOS as its suite and its product, and linux-x86_64's
+format check; the three Linux legs whole for a push to main; all four for the daily run and a manual run of main or with `macos`; every leg but macOS for another manual run),
 each listing every job: an `include` entry naming a leg
 no dimension holds would start that leg anyway (GitHub adds an entry that
 fits no combination as one of its own). Each entry names the job
@@ -816,9 +805,9 @@ merge, so a leg's push of a commit main has moved past saves no
 verdicts or compiles (`driver.tl main-newest`): its save, made later, would
 be the newest and lack the newer commit's. So the rows the relay does not
 carry (the portable suite's, the regressions') reach a leg's cache from a
-push still at main's head when its leg ends, and run again until one is;
-macOS's push runs no portable suite or regressions, so on macOS those rows
-come from the daily run alone, and each daily run runs them again. GitHub keeps one pending run per group and cancels it when a
+push still at main's head when its leg ends, and run again until one is.
+macOS's rows and compiles come from the daily run alone, the only one that
+runs its leg and saves. GitHub keeps one pending run per group and cancels it when a
 third arrives, so a commit that lands while main is busy and another run
 waits gets no run. The scheduled runs have a group of their own: pending
 behind a push, the next push would cancel one. A manual run has a group per ref: it saves nothing, so in
