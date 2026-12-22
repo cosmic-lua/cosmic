@@ -2523,21 +2523,21 @@ end
 --- The most links a path is followed through, as the kernel's MAXSYMLINKS.
 local MAX_LINKS <const> = 40
 
---- The places of links a root makes none at: its own /tmp, /noexec and
+--- The places a root makes no link at: its own /tmp, /noexec, /proc and
 --- /dev links into /proc (core/spawn.c's `unmirrored`, which also skips
 --- every place beneath /proc).
 local OWN_PLACES <const>: {string:boolean} = { ["/tmp"] = true, ["/noexec"] = true, ["/dev/fd"] = true,
   ["/dev/stdin"] = true, ["/dev/stdout"] = true, ["/dev/stderr"] = true, ["/proc"] = true }
 
 --- The links the root `root` describes makes, each place to where it
---- leads, as core/spawn.c's [`host_links`] makes them: so each bind's name,
---- at the host's real path `resolved` holds, resolves as on the host,
---- each link the name passes through is made at the place the host has
---- it, to its resolution. One the root does not mirror (its own places,
---- procfs, or a place a bind at a name of its own is at or beneath), or a
---- chain past 40 links, links the name as far as it was followed whole
---- to the bind's real path. Nil where a link on the way does not
---- resolve, which fails the start.
+--- leads, as core/spawn.c's [`host_links`] makes them. `resolved` holds
+--- each bind's real path by its name. Each link a bind's name passes
+--- through is made at the place the host has it, to its resolution, so
+--- the name resolves as on the host. A link the root does not mirror
+--- (its own places, procfs, or a place a bind at a name of its own is at
+--- or beneath), or a chain past 40 links, ends the walk: the name as far
+--- as it was followed is linked to the bind's real path. Nil where a link
+--- on the way does not resolve, which fails the start.
 local function host_links(root: raw_process.Unveil, resolved: {string:string}): {string:string}?
   local function holds_an_at(place: string): boolean
     for _, bind in ipairs(root.binds or {}) do
@@ -2584,7 +2584,8 @@ end
 --- Whether the root `root` describes shows at `name` the file the host
 --- has at `real`, so a program reached by a link (a virtual environment's
 --- interpreter) is run by its name: each link on the way is the host's,
---- in a bind at its real path, or one the root makes ([`host_links`]). A
+--- in a bind at its real path, or one the root makes (the Lua
+--- [`host_links`] above). A
 --- bind at another name, the sandbox's own /proc or /tmp, or a path the
 --- root has not, shows another file.
 local function root_shows(root: raw_process.Unveil, name: string, real: string): boolean

@@ -505,8 +505,8 @@ end
 --- A program reached by a link (a virtual environment's interpreter) is
 --- run by the link's name where the root shows the same file there, as a
 --- script's `$0` says: a link in a granted directory, by a relative
---- target, beneath a grant whose name is a link, or a link on the way
---- of a grant's name through two. One the root has
+--- target, beneath a grant whose name is a link, or a link that a
+--- grant's name passes through on its way to the file. One the root has
 --- not, in a directory no grant names, is run by its real path.
 local function test_a_link_the_root_shows_is_run_by_its_name_under_isolate_file(tmp: string)
   searchable.open(tmp)
