@@ -279,59 +279,93 @@ local function test_a_very_long_line_is_read_in_time(tmp: string)
   assert(Clock.monotonic_ns() - started < Clock.seconds(20))
 end
 
+--- Runs `go` with the standard input of `cosmic agent rpc`, unheld, against the API at `address`, and what reads its
+--- events until one holds a text; the session then ends well.
+local function with_rpc(tmp: string, address: Net.Address,
+                        go: function(stdin: Stream.Writer, until_said: function(text: string)))
+  local base = assert(Fs.absolute(searchable.open(tmp)))
+  local env = Test.environment()
+  env["HOME"] = base .. "/home"
+  env["XDG_CACHE_HOME"] = nil
+  env["ANTHROPIC_API_KEY"] = "k"
+  env["ANTHROPIC_BASE_URL"] = "http://127.0.0.1:" .. tostring(address.port)
+  assert(Fs.mkdirs(base .. "/home"))
+  assert(Fs.mkdirs(base .. "/work"))
+  local started = Test.cosmic({ "agent", "rpc", "--sandbox", "off" }, { env = env, cwd = base .. "/work",
+    timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream", stderr = "inherit" })
+  local child <close> = assert(Child.start(started.argv, started.options))
+  local stdin, lines = assert(child.stdin_stream), Stream.lines(assert(child.stdout_stream))
+  go(stdin, function(text: string)
+    while true do
+      local line, why = lines:read()
+      assert(line is string, tostring(why))
+      if line:find(text, 1, true) ~= nil then return end
+    end
+  end)
+  assert(stdin:close())
+  assert(assert(child:wait()).code == 0)
+end
+
+--- An API whose first `calls` replies each run `code`, and whose later ones end the turn: how many it was asked for
+--- while `go` ran with its address.
+local function api_of(calls: integer, code: string, go: function(address: Net.Address)): integer
+  local bodies = 0
+  local _served = assert(Server.serving({ limits = { body_bytes = 32 * 1024 * 1024 },
+    handle = function(req: Server.Request): Server.Reply
+      local _ = assert(Stream.read_all(req.body))
+      bodies = bodies + 1
+      local call: Json.Value = { content = { { type = "tool_use", id = "t" .. tostring(bodies), name = "run",
+        input = { code = code } } }, stop_reason = "tool_use" }
+      return { status = 200, headers = { ["Content-Type"] = "text/event-stream" }, body = agent_fixture.streamed(
+        assert(Json.encode(if bodies <= calls then call else agent_fixture.text_reply("ok") end))) }
+    end }, go))
+  return bodies
+end
+
 --- A command that comes a byte at a time holds no turn for long, though a tool asks for a stop at each of its rows: the
 --- turn runs to its end, and the command is read once its rest comes.
 local function test_a_command_half_written_holds_no_turn(tmp: string)
-  local base = assert(Fs.absolute(searchable.open(tmp)))
-  local bodies = 0
-  local _served = assert(Server.serving({ handle = function(req: Server.Request): Server.Reply
-    local _ = assert(Stream.read_all(req.body))
-    bodies = bodies + 1
-    local reply: Json.Value = if bodies == 1 then { content = { { type = "tool_use", id = "t", name = "run",
-      input = { code = "print(#Host.history(\"WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n " ..
-          "WHERE i < 400) SELECT i FROM n\"))" } } },
-      stop_reason = "tool_use" } else agent_fixture.text_reply("ok") end
-    return { status = 200, headers = { ["Content-Type"] = "text/event-stream" },
-      body = agent_fixture.streamed(assert(Json.encode(reply))) }
-  end }, function(address: Net.Address)
-    local env = Test.environment()
-    env["HOME"] = base .. "/home"
-    env["XDG_CACHE_HOME"] = nil
-    env["ANTHROPIC_API_KEY"] = "k"
-    env["ANTHROPIC_BASE_URL"] = "http://127.0.0.1:" .. tostring(address.port)
-    assert(Fs.mkdirs(base .. "/home"))
-    assert(Fs.mkdirs(base .. "/work"))
-    local started = Test.cosmic({ "agent", "rpc", "--sandbox", "off" }, { env = env, cwd = base .. "/work",
-      timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream", stderr = "inherit" })
-    local child <close> = assert(Child.start(started.argv, started.options))
-    local stdin, lines = assert(child.stdin_stream), Stream.lines(assert(child.stdout_stream))
-    local function until_said(text: string)
-      while true do
-        local line, why = lines:read()
-        assert(line is string, tostring(why))
-        if line:find(text, 1, true) ~= nil then return end
-      end
-    end
-    assert(stdin:write('{"type":"prompt","text":"go"}\n{"type":'))
-    until_said('"type":"tool"')
-    assert(stdin:write('"'))
-    local done = false
-    local slowly = Poll.spawn(function()
-      while not done do
-        assert(stdin:write("n"))
-        assert(Clock.sleep(Clock.ms(40)))
-      end
+  local code = 'print(#Host.history("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 400) ' ..
+    'SELECT i FROM n"))'
+  local bodies = api_of(1, code, function(address: Net.Address)
+    with_rpc(tmp, address, function(stdin: Stream.Writer, until_said: function(text: string))
+      assert(stdin:write('{"type":"prompt","text":"go"}\n{"type":'))
+      until_said('"type":"tool"')
+      assert(stdin:write('"'))
+      local done = false
+      local slowly = Poll.spawn(function()
+        while not done do
+          assert(stdin:write("n"))
+          assert(Clock.sleep(Clock.ms(40)))
+        end
+      end)
+      local asked = Clock.monotonic_ns()
+      until_said('"type":"end"')
+      local took = Clock.monotonic_ns() - asked
+      done = true
+      assert(slowly:join())
+      assert(took < Clock.seconds(10), tostring(took))
+      assert(stdin:write('"}\n'))
+      until_said("not a command")
     end)
-    local asked = Clock.monotonic_ns()
-    until_said('"type":"end"')
-    local took = Clock.monotonic_ns() - asked
-    done = true
-    assert(slowly:join())
-    assert(took < Clock.seconds(10), tostring(took))
-    assert(stdin:write('ing"}\n'))
-    until_said("not a command")
-    assert(stdin:close())
-    assert(assert(child:wait()).code == 0)
-  end))
-  assert(bodies == 2)
+  end)
+  assert(bodies == 2, tostring(bodies))
+end
+
+--- A long command that comes steadily, its waits more than one line's in all, is read to its end with the abort behind it.
+local function test_an_abort_behind_a_steady_upload_stops_the_turn(tmp: string)
+  local bodies = api_of(60, "local _ = 1", function(address: Net.Address)
+    with_rpc(tmp, address, function(stdin: Stream.Writer, until_said: function(text: string))
+      assert(stdin:write('{"type":"prompt","text":"go"}\n'))
+      until_said('"type":"tool"')
+      assert(stdin:write('{"type":"nothing","pad":"'))
+      for _ = 1, 150 do
+        assert(stdin:write(("x"):rep(64 * 1024)))
+        assert(Clock.sleep(Clock.ms(8)))
+      end
+      assert(stdin:write('"}\n{"type":"abort"}\n'))
+      until_said("stopped by the user")
+    end)
+  end)
+  assert(bodies < 30, tostring(bodies))
 end

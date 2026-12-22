@@ -188,21 +188,24 @@ local function join_pending()
   unended = {}
 end
 
+-- How long one wait for more of a line that has begun may be, and how long the waits for one line may be in all. Each
+-- byte that comes earns a microsecond back, so an upload of 1 MB a second or more is waited for to its end, and a
+-- client that writes less, or stops, holds a turn for about half a second a line.
+local LINE_GAP_MS <const> = 50
+local LINE_WAIT_NS <const> = Clock.ms(500)
+local BYTE_EARNS_NS <const> = 1000
+-- What is left of LINE_WAIT_NS for the line begun.
+local line_wait_ns = LINE_WAIT_NS
+
 --- Reads what standard input has, waiting for it: false at its end.
 local function take_chunk(): boolean
   local chunk, _ = Fs.take(Fs.stdin, 64 * 1024)
   if chunk == nil or chunk == "" then return false end
   unended[#unended + 1] = chunk
+  line_wait_ns = math.min(LINE_WAIT_NS, line_wait_ns + #chunk * BYTE_EARNS_NS)
   if chunk:find("\n", 1, true) ~= nil then join_pending() end
   return true
 end
-
--- How long one wait for more of a line that has begun is, and how long all of a line's are: a client that writes one
--- slowly, or never ends it, holds a turn for no longer.
-local LINE_GAP_MS <const> = 50
-local LINE_WAIT_NS <const> = Clock.ms(500)
--- What is left of LINE_WAIT_NS for the line `pending` begins.
-local line_wait_ns = LINE_WAIT_NS
 
 --- The whole line `pending` begins with, taken from it, or nil.
 local function take_line(): string?
@@ -242,7 +245,7 @@ local function wait(ns: integer): boolean
   return true
 end
 
---- A line that has begun is read to its end while it keeps coming: a pipe holds 64 KiB, so a line of many megabytes
+--- A line that has begun is read to its end while it keeps coming (LINE_WAIT_NS): a pipe holds 64 KiB, so a line of many megabytes
 --- would otherwise take a step of the turn for each, with an abort behind it unread. The wait holds the thread, and
 --- yields to no other task: a tool's calls ask here too, and of two tasks woken by one chunk the second would block
 --- in its read.

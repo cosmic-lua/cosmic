@@ -305,8 +305,8 @@ form.addEventListener("submit", async (ev) => {
   try { await submit(); } catch (err) { add("bad", String(err)); }
   sending = false;
   for (const el of held) el.disabled = el === send && ended;
-  // A disabled box lost the focus: it is given back where nothing but the button took it.
-  if ([document.body, send].includes(document.activeElement)) box.focus();
+  // A disabled box lost the focus: it is given back where nothing else took it.
+  if (held.length > 0 && document.activeElement === document.body) box.focus();
 });
 box.addEventListener("keydown", (ev) => {
   if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); form.requestSubmit(); }
