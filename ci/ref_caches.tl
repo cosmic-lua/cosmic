@@ -35,7 +35,7 @@ end
 --- again, and a run restores its own ref's caches before main's. So a
 --- cache there was saved by code an earlier run of the ref ran, which
 --- chose what its archive holds, and a restore extracts that over the
---- job's checkout. ci.yml's `train-ref` job runs this and restores
+--- job's checkout. ci.yml's `jobs` job runs this and restores
 --- nothing, every job that restores a cache waits on it, and the gate
 --- (`ci`) runs it again once every job has run. 1 where the ref holds one
 --- or GitHub does not say, 2 where the step names no branch other than

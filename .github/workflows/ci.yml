@@ -775,8 +775,8 @@
     },
 
     # The gate: it fails when a leg, a checked suite (`checked`, both
-    # phases) or the check of a train's ref's caches did not pass, or when
-    # that ref holds a cache once they have run. The checked jobs read as
+    # phases) or `jobs`, which checks a train's ref's caches, did not pass, or
+    # when that ref holds a cache once they have run. The checked jobs read as
     # passed on a pull request and a push to main, which skip them. ci/'s
     # tests are the tree's, run in each leg's suite.
     # Its check is named `ci`, the one main's ruleset requires of a commit

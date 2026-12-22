@@ -64,7 +64,7 @@ local whole <const> = StepEnv.whole
 -- in `/`). Not the rest of the tree, which a train's `product` job
 -- covers.
 local product_paths <const>: {string} = {
-  "ci/cosmic-driver.pin", ".github/workflows/ci.yml", "ci/fixtures/", "ci/testdata/portable/", "ci/fixture.tl", "ci/orchestration.tl",
+  "ci/cosmic-driver.pin", ".github/workflows/ci.yml", "ci/jobs.tl", "ci/fixtures/", "ci/testdata/portable/", "ci/fixture.tl", "ci/orchestration.tl",
   "ci/artifact_row.tl", "ci/launch.tl", "ci/launcher_fixture.tl", "ci/launcher_setup.tl", "ci/product_setup.tl",
   "ci/runtime_setup.tl", "test/portable/", "bin/cosmic-bootstrap", "bin/zig", "bin/zig.pin", "build.zig",
 }
