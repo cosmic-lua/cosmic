@@ -67,6 +67,20 @@ local function refused_root(file: string, tree_root: Root): string?
     "run the file from its project's root" .. (if own then ", or move it into a directory of its own" else "" end)
 end
 
+--- The ending of a refusal of `word`, given where a file to run goes, that names the program it most likely meant: the
+--- `main.tl` of the directory `word`, or of `cmd/<word>/` here. "" where neither is there.
+local function program_meant(word: string): string
+  local Fs = require("cosmic.fs")
+  local named = word:gsub("/+$", "")
+  for _, main in ipairs({ named .. "/main.tl", "cmd/" .. named .. "/main.tl" }) do
+    local there, _ = Fs.status(main)
+    if named ~= "" and there ~= nil and there.exists and not there.is_dir then
+      return "; did you mean " .. main .. "?"
+    end
+  end
+  return ""
+end
+
 --- The module a file is, as its path relative to the root says: a
 --- directory's `init.tl` is the directory's, as the build's `inputs`
 --- view (internal/build/work.tl) names it.
@@ -91,7 +105,7 @@ local function module_of(root: string, file: string): string?, string
       (relative:gsub("%.lua$", ".tl")) .. " and run `cosmic fix` on it to see what the checker asks of it"
   end
   if not String.ends_with(relative, ".tl") then
-    return nil, file .. " is not a Teal source: cosmic runs files that end in .tl"
+    return nil, file .. " is not a Teal source: cosmic runs files that end in .tl" .. program_meant(file)
   end
   local name = relative:gsub("/init%.tl$", ""):gsub("%.tl$", "")
   return (name:gsub("/", ".")), ""
@@ -849,8 +863,9 @@ function Dispatch.main(argv: {string}): integer
       for _, known in ipairs(require("cmd.cosmic.cli").order) do
         if untyped[known] == nil then typed[#typed + 1] = known end
       end
+      local program = program_meant(verb)
       local what = if verb == "" then "an empty word names none" else
-        verb .. require("cosmic.flags").meant(verb, typed) end
+        verb .. (if program ~= "" then program else require("cosmic.flags").meant(verb, typed) end) end
       log:complain("no such verb or file: " .. what .. "; see `cosmic help`")
       return 2
     end

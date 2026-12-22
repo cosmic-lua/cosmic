@@ -1,4 +1,4 @@
---- `cosmic docs [q...]`: prints what the database says about q. The
+--- `cosmic docs [options] [words...]`: prints what the database says about them. The
 --- tree is found as `test` finds it.
 ---
 --- What it looks up:
@@ -73,7 +73,7 @@ local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
   about = "a symbol's or module's docs, or a search",
-  usage = "[words...]",
+  usage = "[options] [words...]",
   examples = {
     { line = "Fs.read", about = "one symbol's docs and examples" },
     { line = "cosmic.fs", about = "a module" },
