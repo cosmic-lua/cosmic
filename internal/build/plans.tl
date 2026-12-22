@@ -351,7 +351,8 @@ end
 --- What makes the compile's key of each module of `known`: a digest of its own source, of what it reads of each module it
 --- requires ([`internal.build.compile_reads`]), of its file and of the compiler `tool`. A compile reads of a module it
 --- requires only what the names it writes lead to, so an edit to another of its functions, or to a body, compiles that
---- module again and not every module above it. A test's verdict runs the bodies, so the graph key stays by the sources.
+--- module again and not every module above it. Of modules that require one another it reads the whole of each. A test's
+--- verdict runs the bodies, so the graph key stays by the sources.
 ---
 --- A module's own compile is keyed by its file as well as its import path: `x.tl` and `x/init.tl` are both `x`, and
 --- internal.build.syntax_contracts names its exemptions by file, so a module moved from one to the other is compiled again
@@ -532,7 +533,7 @@ end
 --- reaches no node whose fragment differs from the kept one, and has the
 --- same file, keeps the keys it had. That is the same as making them: the
 --- lines of the nodes a module reaches are the whole of what its key is a
---- function of (its file and `tool` beside), and a node it no longer reaches
+--- function of (its file, `tool` and the modules templates name, which `digest` holds, beside), and a node it no longer reaches
 --- is one an edge of a node it does reach has dropped, whose fragment names
 --- that edge. The lines sort as their fragments do because a slot's lines
 --- all start with it and a newline, which sorts below every byte a name
