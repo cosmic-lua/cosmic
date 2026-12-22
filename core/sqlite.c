@@ -15,6 +15,7 @@
 #include "guard.h"
 #include "lauxlib.h"
 #include "crypto.h"
+#include "csv.h"
 #include "memory.h"
 #include "process.h"
 #include "regex.h"
@@ -783,7 +784,6 @@ typedef int (*extension_init)(sqlite3 *, char **,
                               const sqlite3_api_routines *);
 int sqlite3_basexx_init (sqlite3 *, char **, const sqlite3_api_routines *);
 int sqlite3_compress_init (sqlite3 *, char **, const sqlite3_api_routines *);
-int sqlite3_csv_init (sqlite3 *, char **, const sqlite3_api_routines *);
 int sqlite3_decimal_init (sqlite3 *, char **, const sqlite3_api_routines *);
 int sqlite3_ieee_init (sqlite3 *, char **, const sqlite3_api_routines *);
 int sqlite3_series_init (sqlite3 *, char **, const sqlite3_api_routines *);
@@ -794,8 +794,7 @@ int sqlite3_uint_init (sqlite3 *, char **, const sqlite3_api_routines *);
 int sqlite3_uuid_init (sqlite3 *, char **, const sqlite3_api_routines *);
 
 static const extension_init extensions[] = {
-  sqlite3_basexx_init, sqlite3_compress_init, sqlite3_csv_init,
-  sqlite3_decimal_init,
+  sqlite3_basexx_init, sqlite3_compress_init, sqlite3_decimal_init,
   sqlite3_ieee_init, sqlite3_series_init,
   sqlite3_sha_init, sqlite3_shathree_init, sqlite3_totype_init,
   sqlite3_uint_init, sqlite3_uuid_init,
@@ -839,6 +838,7 @@ int cosmic_sqlite_functions (sqlite3 *db) {
     rc = extensions[i](db, &trouble, NULL);
     sqlite3_free(trouble);
   }
+  if (rc == SQLITE_OK) rc = cosmic_csv_module(db);
   if (rc == SQLITE_OK) rc = cosmic_vector_functions(db);
   return rc;
 }

@@ -351,8 +351,7 @@ local function test_json_rows_have_null_for_a_missing_key_and_byte_order_columns
   assert(dataset.format_of("accounts.jsonl") == "ndjson")
 end
 
---- A csv is copied in C at any width but the widest, which is read here,
---- into the same table; one wider than a table is refused.
+--- A csv is copied in C at any width a table may have; a wider one is refused.
 local function test_load_text_takes_a_csv_as_wide_as_a_table()
   for _, width in ipairs({ 501, 2000, 2001 }) do
     local header, row = {}, {}
@@ -368,7 +367,7 @@ local function test_load_text_takes_a_csv_as_wide_as_a_table()
           "2000 columns in a table", why)
     else
       assert(made ~= nil, why)
-      assert(#made.columns == width and made.count == 1 and (made.copied == true) == (width == 501))
+      assert(#made.columns == width and made.count == 1 and made.copied == true)
       assert(grid(db, "SELECT c" .. tostring(width) .. " FROM t")[1] == "i" .. tostring(width))
     end
     assert(db:close())
