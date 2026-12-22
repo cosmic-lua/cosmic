@@ -128,11 +128,10 @@ end
 --- part of what it was given: that process reads its part and nothing
 --- else.
 ---
---- Two cases start no such worker, and skip the test: a kernel that denies
---- it a procfs of its own (a container masking parts of /proc), and a test
---- run as root without CAP_SETFCAP, as in a sandboxed `cosmic test` worker
---- (internal/build/test_sandbox.tl), whose child cannot map root
---- (core/sandbox_root.c's `map_ids`).
+--- A kernel that denies it a procfs of its own (a container masking parts
+--- of /proc) starts no such worker, and skips the test. A root caller's
+--- worker can start none of its own: a policy's start, which runs a root
+--- caller's program as a user of its own, is what nests there.
 local function test_a_worker_sandboxed_to_what_it_needs_starts_and_confines_its_own(tmp: string)
   local lines = sandboxed_worker(tmp)
   local said = table.concat(lines, "\n")
@@ -143,6 +142,11 @@ local function test_a_worker_sandboxed_to_what_it_needs_starts_and_confines_its_
   local directory, name = launched:match("^(.*)/(core%-[^/]*)$")
   local stamped = directory ~= nil and name ~= nil and sys.lstat(directory .. "/.verified-" .. name) ~= nil
   assert(not stamped or lines[2] == "stamped", said)
+  if sys.getuid() == 0 then
+    -- The worker is root of its namespace and has given CAP_SETFCAP up, so it maps no root for a child.
+    assert(lines[1] == "own-proc" and assert(lines[3]):find("^refused EPERM: this sandbox's root could not be built") ~= nil, said)
+    return
+  end
   assert(lines[1] == "own-proc" and lines[3] == "exited 0" and lines[4] == "in" and
       lines[5] == "hidden-absent", said)
 end
