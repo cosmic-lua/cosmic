@@ -224,6 +224,8 @@ local record Policy
     connect: {string}
     --- The variables passed on to it, by name.
     env: {string}
+    --- More variables set for it, beside `COSMIC_AGENT_HELD`.
+    set_env?: {string: string}
     --- What each MCP server it starts over stdio is held to.
     servers: {Sandbox.Policy}
   end
@@ -1625,8 +1627,12 @@ function Policy.session(tools: Sandbox.Policy, session: Policy.Session): Sandbox
   for _, name in ipairs(session.env) do
     grants[#grants + 1] = { env = name }
   end
+  local set_env: mut {string: string} = { COSMIC_AGENT_HELD = "1" }
+  for name, value in pairs(session.set_env or {}) do
+    set_env[name] = value
+  end
   local session_policy, why = Sandbox.union({ grants = grants, isolate = { "file" },
-    setup = { tmp = true, set_env = { COSMIC_AGENT_HELD = "1" } } })
+    setup = { tmp = true, set_env = set_env } })
   if session_policy == nil then return nil, tostring(why) end
   return session_policy, ""
 end

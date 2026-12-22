@@ -35,10 +35,13 @@
 
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
+local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local Oauth = require("cosmic.oauth")
+local String = require("cosmic.string")
+local sys = require("cosmic.sys")
 
 local record Auth
   --- Sends one request: Http.request's shape, so a test can stand in.
@@ -50,7 +53,24 @@ local record Auth
   --- The variables that hold a secret of the agent's: the API's
   --- credentials, OpenRouter's key and GitHub's token.
   SECRETS: {string}
+
+  --- What [`Auth.hand`] hands a child: its environment without the secrets, and the descriptor that holds them.
+  record Handed
+    --- The child's whole environment ([`Child.Options`] `env`): this process's, without the secrets.
+    env: {string: string}
+    --- The child's descriptors ([`Child.Options`] `fds`).
+    fds: {integer: integer}
+    --- Closes this process's own end, once the child has started or failed to.
+    release: function()
+  end
+  --- The variable that names the descriptor a child reads its secrets from.
+  KEYS_VARIABLE: string
+  --- That descriptor, in the child.
+  KEYS_FD: integer
 end
+
+Auth.KEYS_VARIABLE = "COSMIC_AGENT_KEYS_FD"
+Auth.KEYS_FD = 200
 
 Auth.SECRETS = { "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_IDENTITY_TOKEN", "OPENROUTER_API_KEY",
   "GITHUB_TOKEN" }
@@ -150,6 +170,79 @@ function Auth.hide_secrets()
   for _, name in ipairs(Auth.SECRETS) do
     local _ = Env.hide(name)
   end
+end
+
+--- Hands each of [`Auth.SECRETS`] that is set to a child that calls [`Auth.take`], by a descriptor and not by its
+--- environment, so that no secret is ever in the memory the child starts with: the child's own [`Auth.hide_secrets`]
+--- moves one only once its code runs. Nil and why where they do not fit a pipe, which takes them whole before
+--- the child is there to read them.
+---
+---     local handed = assert(Auth.hand())
+---     local child = Child.start(argv, { env = handed.env, fds = handed.fds, timeout_ns = Child.FOREVER })
+---     handed.release()
+function Auth.hand(): (Auth.Handed) | (nil, Failure)
+  local env = Env.all()
+  local secrets: mut {string: Json.Value} = {}
+  for _, name in ipairs(Auth.SECRETS) do
+    local value = env[name]
+    if value ~= nil then secrets[name] = value end
+    env[name] = nil
+  end
+  env[Auth.KEYS_VARIABLE] = tostring(Auth.KEYS_FD)
+  local text, text_why = Json.encode(secrets)
+  if text == nil then return nil, Failure.within(text_why, "the credentials") end
+  local ends, why = sys.pipe()
+  if ends == nil then return nil, Failure.new("the credentials: " .. tostring(why)) end
+  local put: integer? = nil
+  local put_why = "they are " .. String.counted(#text, "byte") .. ", more than a pipe holds"
+  local ready, ready_why = sys.set_nonblocking(ends.writer, true)
+  if ready then
+    local count, write_why, errno = sys.write(ends.writer, text)
+    put = count
+    if count == nil and errno ~= sys.EAGAIN then put_why = write_why end
+  else
+    put_why = tostring(ready_why)
+  end
+  local _, _ = sys.close(ends.writer)
+  if put ~= #text then
+    local _, _ = sys.close(ends.reader)
+    return nil, Failure.new("the credentials: " .. put_why)
+  end
+  return { env = env, fds = { [Auth.KEYS_FD] = ends.reader }, release = function()
+    local _, _ = sys.close(ends.reader)
+  end }
+end
+
+--- Sets the variables of [`Auth.SECRETS`] that the process which started this one handed it ([`Auth.hand`]), and
+--- closes the descriptor they came by. Nothing where it handed none; nil and why where they cannot be read.
+function Auth.take(): (true) | (nil, Failure)
+  local named = Env.get(Auth.KEYS_VARIABLE)
+  if named == nil then return true end
+  local _, _ = Env.set(Auth.KEYS_VARIABLE, nil)
+  local fd = math.tointeger(tonumber(named))
+  if fd == nil or fd < 3 then
+    return nil, Failure.new(Auth.KEYS_VARIABLE .. " names no descriptor: " .. named)
+  end
+  local parts: mut {string} = {}
+  while true do
+    local chunk, why, errno = sys.read(fd, 65536)
+    if chunk == nil and errno ~= sys.EINTR then
+      return nil, Failure.new(Auth.KEYS_VARIABLE .. "=" .. named .. ": " .. tostring(why))
+    end
+    if chunk == "" then break end
+    if chunk ~= nil then parts[#parts + 1] = chunk end
+  end
+  local _, _ = sys.close(fd)
+  local secrets, bad = Json.decode_object(table.concat(parts))
+  if secrets == nil then return nil, Failure.within(bad, Auth.KEYS_VARIABLE) end
+  for _, name in ipairs(Auth.SECRETS) do
+    local value = secrets[name]
+    if value is string then
+      local set, why = Env.set(name, value)
+      if not set then return nil, why end
+    end
+  end
+  return true
 end
 
 return Auth

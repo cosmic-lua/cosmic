@@ -1,14 +1,22 @@
 --- The page of `cosmic agent serve` ([`cmd.cosmic.agent_serve`]): who may open it,
 --- what a command must come with, and what a page that loads late is given.
 
+local Auth = require("cosmic.agent.auth")
+local Clock = require("cosmic.clock")
+local Env = require("cosmic.env")
+local type Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
+local Poll = require("cosmic.poll")
 local Serve = require("cmd.cosmic.agent_serve")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local Web = require("cosmic.web")
+local sys = require("cosmic.sys")
+local test_child = require("internal.build.test_child")
+local testing = require("internal.cosmic.testing")
 
 --- A session stands in as a shell that ends at once.
-Test.policy{ grants = { { path = "/bin/sh", letters = "r" }, { path = "/bin/sleep", letters = "r" },
+Test.policy{ profiles = { "cosmic" }, grants = { { path = "/bin/sh", letters = "r" }, { path = "/bin/sleep", letters = "r" },
   { path = "/usr/bin/sleep", letters = "r" } } }
 
 local TOKEN <const> = "secret-token"
@@ -118,7 +126,7 @@ local function test_a_command_goes_to_the_session_as_one_line()
     assert(command(client, { type = "abort" }).status == 204)
     assert(#fx.sent == 2)
     local first = assert(Json.decode_object(fx.sent[1]))
-    assert(first["type"] == "prompt" and first["text"] == "hi\nthere" and first["extra"] == nil)
+    assert(first["type"] == "prompt" and first["text"] == "hi\nthere")
     assert(not fx.sent[1]!:find("\n", 1, true))
     assert(fx.sent[2] == '{"type":"abort"}')
   end)
@@ -301,4 +309,128 @@ local function test_a_session_silent_past_its_start_is_ended_before_the_url()
   local text = table.concat(said, "\n")
   assert(code ~= 0 and text:find("/login", 1, true) == nil, text)
   assert(text:find("serve: the session did not start: it wrote no line in 1 second; ", 1, true) ~= nil, text)
+end
+
+--- A command goes on as the page wrote it, but for line breaks between its tokens.
+local function test_a_command_s_body_is_passed_on_as_it_came()
+  local fx = fixture()
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    local sent = client:post("/command", { body = '{ "type": "prompt",\r\n"text": "a\\nb" }\n',
+      content_type = "application/json", headers = headers({ ["x-agent-ui"] = "1", origin = ORIGIN }) })
+    assert(sent.status == 204 and fx.sent[1] == '{ "type": "prompt",  "text": "a\\nb" } ', fx.sent[1])
+  end)
+end
+
+local function test_a_prompt_carries_its_files_to_the_session()
+  local fx = fixture()
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    local files = Json.array({ "iVBORw0KGgo=" })
+    for _, kind in ipairs({ "prompt", "follow_up" }) do
+      assert(command(client, { type = kind, text = "look", attachments = files }).status == 204)
+      assert(fx.sent[#fx.sent]!:find('"attachments":["iVBORw0KGgo="]', 1, true) ~= nil, fx.sent[#fx.sent])
+    end
+    assert(command(client, { type = "steer", text = "x", attachments = files }).status == 400)
+    assert(command(client, { type = "abort", attachments = files }).status == 400)
+    assert(command(client, { type = "prompt", text = "x", attachments = "iVBORw0KGgo=" }).status == 400)
+    assert(command(client, { type = "prompt", text = ("x"):rep(Serve.MAX_COMMAND) }).status == 413)
+    assert(#fx.sent == 2)
+  end)
+end
+
+--- The page is told that a message carries an image or a sound, not its bytes, however long they are.
+local function test_a_message_reaches_the_page_without_its_media()
+  local fx = fixture()
+  for _, size in ipairs({ 10, Serve.MAX_EVENT }) do
+    fx.built.feed(assert(Json.encode({ type = "message", message = { role = "user", content = {
+      { type = "text", text = "look" },
+      { type = "image", source = { type = "base64", media_type = "image/png", data = ("A"):rep(size) } },
+      { type = "input_audio", input_audio = { data = ("B"):rep(size), format = "wav" } } } } })))
+  end
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    local body = events(client)
+    local text = wrote(body, 2)
+    local _, whole = text:gsub('{"message":{"content":%[{"text":"look","type":"text"},{"type":"image"},' ..
+        '{"type":"input_audio"}%],"role":"user"},"type":"message"}', "")
+    assert(whole == 2, text:sub(1, 1000))
+    assert(body:close())
+  end)
+end
+
+local SECRET <const> = "s3cret-value"
+
+--- A session that ends at once, its code saying what it found: 40 where the key is in the environment once taken, and
+--- was never in the memory it started with, nor its name.
+test_child.register("session", function(_: {string}): integer
+  local before = assert(testing.start_memory())
+  assert(Auth.take())
+  if before:find(SECRET, 1, true) ~= nil or before:find("ANTHROPIC_API_KEY", 1, true) ~= nil then
+    return 41
+  end
+  if Env.get("ANTHROPIC_API_KEY") ~= SECRET or Env.get(Auth.KEYS_VARIABLE) ~= nil then return 42 end
+  return if sys.fstat(Auth.KEYS_FD) == nil then 40 else 43 end
+end)
+
+local function test_the_session_is_handed_its_keys_by_a_descriptor(tmp: string)
+  local started = Test.cosmic(test_child.words(tmp, "cmd.cosmic.agent_serve_test", "session"),
+    { env = Test.environment(), timeout_ns = -1 })
+  local said: mut {string} = {}
+  local code: integer? = nil
+  assert(Env.with("ANTHROPIC_API_KEY", SECRET, function()
+    code = Serve.main(started.argv, 0, function(line: string) said[#said + 1] = line end)
+  end))
+  assert(code == 40, tostring(code) .. ": " .. table.concat(said, "\n"))
+end
+
+--- A session's standard input that waits at each byte.
+local class SlowWriter is Stream.Writer
+  mut text: string
+
+  function write(self, data: string): (true) | (nil, Failure)
+    for byte in data:gmatch("[%z\1-\255]") do
+      local ok, why = Clock.sleep(1000)
+      if ok == nil then return nil, why end
+      self.text = self.text .. byte
+    end
+    return true
+  end
+
+  function close(self): (true) | (nil, Failure)
+    local _ = self.text
+    return true
+  end
+
+  function abort(self): (true) | (nil, Failure)
+    return self:close()
+  end
+end
+
+--- Commands sent at once each reach the session as one line, in order, though a write waits and the first command's
+--- request is cancelled in it; none is written once the session ended.
+local function test_commands_sent_at_once_do_not_mix()
+  local slow: SlowWriter = { text = "" }
+  local over = false
+  local went = 0
+  Poll.within(function()
+    local send = Serve.sender(slow, function(): boolean return over end)
+    local first = Poll.spawn(function() local _, _ = send("aaaa") end)
+    local rest: mut {Poll.Task} = {}
+    for _, line in ipairs({ "bb", "cc" }) do
+      local task = Poll.spawn(function()
+        if send(line) then went = went + 1 end
+      end)
+      rest[#rest + 1] = task
+    end
+    assert(Clock.sleep(1500))
+    first:cancel()
+    for _, task in ipairs(rest) do
+      assert(task:join())
+    end
+    over = true
+    local ok, why = send("dd")
+    assert(not ok and why == "its process ended", why)
+  end)
+  assert(slow.text == "aaaa\nbb\ncc\n" and went == 2, slow.text)
 end

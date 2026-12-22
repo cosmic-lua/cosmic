@@ -13,7 +13,14 @@
 --- A request must name this machine's loopback as its Host, and a command
 --- must come from the page itself (a custom header, and an Origin that is
 --- this server's).
+---
+--- A prompt or a follow-up may carry images and sounds, as `ask --image`
+--- and `--audio` do: the page sends each file's bytes in base64, and the
+--- rpc child holds them to its own limits. The page is told that a message
+--- carries one, not its bytes.
 
+local Attachment = require("cosmic.agent.attachment")
+local Auth = require("cosmic.agent.auth")
 local Child = require("cosmic.child")
 local Codec = require("cosmic.codec")
 local Cookies = require("cosmic.web.cookies")
@@ -64,12 +71,18 @@ local record Serve
   KEPT_BYTES: integer
   --- The longest event the page is sent whole.
   MAX_EVENT: integer
+  --- The longest command the page may send: a prompt with its images and sounds.
+  MAX_COMMAND: integer
   --- How long the server stays up after the session ends, so the page reads why.
   LINGER_NS: integer
   --- How long the session may take to write its first line before serve refuses it, where `main` is given no other.
   START_NS: integer
 
   build: function(options: Serve.Options): Serve.Built
+  --- What writes lines to the session's standard input `to` until `ended`: false and why where one was not written.
+  --- Each line is written by a task of its own, after the one before it. A prompt of many megabytes waits on the
+  --- pipe, where another command would land in its middle, and a request that ends meanwhile would leave half of it.
+  sender: function(to: Stream.Writer, ended: function(): boolean): function(line: string): boolean, string
   --- Runs `command` (`cosmic agent rpc ...`) and serves its session at `port` of `host` (127.0.0.1 where nil) until
   --- it ends or a signal comes. `say` writes a line to the person. The session has `start_ns` (START_NS) to write its
   --- first line, before which no URL is printed. A `host` that is not the loopback is said, since any machine that
@@ -80,6 +93,8 @@ local record Serve
 end
 
 Serve.COMMANDS = { prompt = true, steer = true, follow_up = true, abort = false, resume = false }
+-- The media a session holds at most, in base64, and room for the prompt's words and the JSON around them.
+Serve.MAX_COMMAND = Attachment.SESSION_MAX + 8 * 1024 * 1024
 Serve.KEPT = 2000
 Serve.KEPT_BYTES = 8 * 1024 * 1024
 Serve.MAX_EVENT = 1024 * 1024
@@ -102,6 +117,8 @@ local INDEX <const> = [==[<!doctype html>
 <div class="row">
 <button id="send" type="submit">Send</button>
 <button id="abort" type="button" hidden>Stop</button>
+<label>Attach <input id="files" type="file" multiple
+  accept="image/png,image/jpeg,image/gif,image/webp,audio/wav,audio/mpeg"></label>
 <span id="cost"></span>
 </div>
 </form>
@@ -142,11 +159,11 @@ button:disabled { opacity: .5; cursor: default; }
 [hidden] { display: none !important; }
 ]==]
 
-local SCRIPT <const> = [==[
-"use strict";
+local SCRIPT <const> = '"use strict";\nconst SESSION_MAX = ' .. tostring(Attachment.SESSION_MAX) .. [==[;
 const $ = (id) => document.getElementById(id);
 const log = $("log"), form = $("form"), box = $("text"), send = $("send"), abort = $("abort");
-let busy = false, cost = 0, tokens = 0, tools = new Map();
+const files = $("files");
+let busy = false, sending = false, cost = 0, tokens = 0, tools = new Map();
 
 function setBusy(on) {
   busy = on;
@@ -181,7 +198,8 @@ function tool(id, name, input) {
 function textOf(content) {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";
-  return content.filter((b) => b && b.type === "text").map((b) => b.text).join("\n");
+  const said = { image: "[image]", input_audio: "[sound]" };
+  return content.map((b) => b && (b.type === "text" ? b.text : said[b.type])).filter((t) => t).join("\n");
 }
 
 function onMessage(m) {
@@ -248,11 +266,39 @@ async function command(body) {
   return res.ok;
 }
 
-form.addEventListener("submit", async (ev) => {
-  ev.preventDefault();
+// A file's bytes in base64, from its data URL.
+function base64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result.slice(reader.result.indexOf(",") + 1));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
+
+async function submit() {
   const text = box.value;
   if (!text.trim()) return;
-  if (await command({ type: busy ? "steer" : "prompt", text })) box.value = "";
+  const picked = Array.from(files.files);
+  const body = { type: busy ? "steer" : "prompt", text };
+  if (picked.length > 0) {
+    // The session holds each file to its limits: this only keeps the page from reading what no command takes.
+    const size = picked.reduce((sum, f) => sum + Math.ceil(f.size / 3) * 4, 0);
+    if (size > SESSION_MAX) { add("bad", "the files are more than a session takes: send fewer or smaller ones"); return; }
+    if (busy) body.type = "follow_up";
+    body.attachments = await Promise.all(picked.map(base64));
+  }
+  if (!await command(body)) return;
+  if (body.type === "follow_up") add("note", "the files go with a follow-up, which runs after this turn");
+  box.value = "";
+  files.value = "";
+}
+
+form.addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  if (sending) return;
+  sending = true;
+  try { await submit(); } catch (err) { add("bad", String(err)); } finally { sending = false; }
 });
 box.addEventListener("keydown", (ev) => {
   if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); form.requestSubmit(); }
@@ -261,7 +307,9 @@ abort.addEventListener("click", () => command({ type: "abort" }));
 ]==]
 
 local TOPIC <const> = "agent"
-local MAX_COMMAND <const> = 256 * 1024
+--- The longest line of the session's output: a prompt's message holds its images and sounds, and its words, which JSON
+--- may write longer than the page did.
+local MAX_LINE <const> = 2 * Serve.MAX_COMMAND
 
 --- An event whose line is too long for the page, as a small one that says so.
 local function stub(line: string): string
@@ -269,6 +317,28 @@ local function stub(line: string): string
   local kind = if object ~= nil then object["type"] else nil end
   local text, _ = Json.encode({ type = "large", of = if kind is string then kind else "event" end, bytes = #line })
   return text or '{"type":"large"}'
+end
+
+--- `line`, an event of the session, as the page is sent it: one that holds an image or a sound without the bytes, which
+--- the page does not show, and one still too long as [`stub`] tells it.
+local function shown(line: string): string
+  local text = line
+  if line:find('"type":"image"', 1, true) ~= nil or line:find('"type":"input_audio"', 1, true) ~= nil then
+    local event, _ = Json.decode_object(line)
+    local message = Json.object_of(event and event["message"])
+    local content = Json.array_of(message and message["content"])
+    if message ~= nil and content ~= nil then
+      local role = message["role"]
+      local blocks: mut {Json.Value} = {}
+      for i, block in ipairs(content) do
+        local kind = (Json.object_of(block) or {})["type"]
+        blocks[i] = if kind == "image" or kind == "input_audio" then { type = kind } else block end
+      end
+      text = Json.encode({ type = "message",
+        message = { role = if role is string then role else "user" end, content = Json.array(blocks) } }) or line
+    end
+  end
+  return if #text > Serve.MAX_EVENT then stub(text) else text end
 end
 
 --- The page, as a response of its own type and a cache of none.
@@ -378,7 +448,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       end
       local body, why = req:text()
       if body == nil then return Web.text(tostring(why) .. "\n", { status = 400 }) end
-      if #body > MAX_COMMAND then
+      if #body > Serve.MAX_COMMAND then
         return Web.text("that command is too long\n", { status = 413 })
       end
       local command, bad = Json.decode_object(body)
@@ -389,20 +459,24 @@ function Serve.build(options: Serve.Options): Serve.Built
       if not kind is string or Serve.COMMANDS[kind] == nil then
         return Web.text("type is prompt, steer, follow_up, abort or resume\n", { status = 400 })
       end
-      local line: string?
-      if Serve.COMMANDS[kind] == true then
-        if not text is string then return Web.text(kind .. " takes text\n", { status = 400 }) end
-        if text:match("^%s*$") then return Web.text(kind .. " takes text\n", { status = 400 }) end
-        line = Json.encode({ type = kind, text = text })
-      else
-        line = Json.encode({ type = kind })
+      if Serve.COMMANDS[kind] == true and (not text is string or text:match("^%s*$") ~= nil) then
+        return Web.text(kind .. " takes text\n", { status = 400 })
       end
-      local ok, trouble = options.send(assert(line))
+      local attachments = command["attachments"]
+      if attachments ~= nil and kind ~= "prompt" and kind ~= "follow_up" then
+        return Web.text(kind .. " takes no attachments\n", { status = 400 })
+      end
+      if attachments ~= nil and Json.array_of(attachments) == nil then
+        return Web.text("attachments is a list of files, each its bytes in base64\n", { status = 400 })
+      end
+      -- The body as it came, not encoded again, since it may be many megabytes. It is JSON, so a line break in it is
+      -- space between tokens, never in a string.
+      local ok, trouble = options.send(if body:find("[\r\n]") ~= nil then (body:gsub("[\r\n]", " ")) else body end)
       if not ok then
         return Web.text("the session has ended: " .. trouble .. "\n", { status = 503 })
       end
       return Web.empty(204)
-    end),
+    end, { body_limit = Serve.MAX_COMMAND }),
   }
 
   local app = Web.app{
@@ -419,7 +493,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     app = app,
     feed = function(line: string)
       if line:match("^%s*$") then return end
-      publish(if #line > Serve.MAX_EVENT then stub(line) else line end)
+      publish(shown(line))
     end,
     finish = function(why: string)
       if ended then return end
@@ -431,7 +505,30 @@ function Serve.build(options: Serve.Options): Serve.Built
   }
 end
 
---- A new random text, which only this process knows: the token of the URL.
+function Serve.sender(to: Stream.Writer, ended: function(): boolean): function(line: string): boolean, string
+  local last: Poll.Task? = nil
+  return function(line: string): boolean, string
+    local before = last
+    local written, refused = false, "the page's request ended"
+    local writing = Poll.spawn(function()
+      local first = before
+      before = nil
+      if first ~= nil then local _, _ = first:join() end
+      if ended() then
+        refused = "its process ended"
+        return
+      end
+      local ok, trouble = to:write(line)
+      if ok ~= nil then ok, trouble = to:write("\n") end
+      written, refused = ok ~= nil, if ok == nil then tostring(trouble) else "" end
+    end)
+    last = writing
+    local _, _ = writing:join()
+    if not written then return false, refused end
+    return true, ""
+  end
+end
+
 function Serve.main(command: {string}, port: integer, say: function(line: string), start_ns?: integer,
                     host?: string): integer
   local start = start_ns or Serve.START_NS
@@ -442,7 +539,14 @@ function Serve.main(command: {string}, port: integer, say: function(line: string
         "on both sides (container run -p 127.0.0.1:" .. tostring(port) .. ":" .. tostring(port) .. ")")
   end
   local token = random_text()
-  local child, why = Child.start(command, { timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream" })
+  local handed, hand_why = Auth.hand()
+  if handed == nil then
+    say("serve: the session did not start: " .. tostring(hand_why))
+    return 2
+  end
+  local child, why = Child.start(command, { timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream",
+    env = handed.env, fds = handed.fds })
+  handed.release()
   if child == nil then
     say("serve: the session did not start: " .. tostring(why))
     return 2
@@ -451,7 +555,7 @@ function Serve.main(command: {string}, port: integer, say: function(line: string
   -- The session's first line comes once it has started: held to its sandbox, with a database and a credential. Only
   -- then is the URL printed, so that a session that cannot start (a kernel with no Landlock) is refused before anyone
   -- opens the page; it says why on standard error, which it shares.
-  local lines = Stream.lines(assert(child.stdout_stream), Serve.MAX_EVENT * 4)
+  local lines = Stream.lines(assert(child.stdout_stream), MAX_LINE)
   local read_line: string? = nil
   local first_why: Failure? = nil
   local waited = false
@@ -485,12 +589,7 @@ function Serve.main(command: {string}, port: integer, say: function(line: string
   local built = Serve.build{
     token = token,
     port = port,
-    send = function(line: string): boolean, string
-      if over then return false, "its process ended" end
-      local ok, trouble = stdin:write(line .. "\n")
-      if ok == nil then return false, tostring(trouble) end
-      return true, ""
-    end,
+    send = Serve.sender(stdin, function(): boolean return over end),
   }
   local guard, _ = Signal.guard()
   local code = 0

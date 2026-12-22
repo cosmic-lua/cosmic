@@ -39,8 +39,8 @@ local record Ran
 end
 
 --- Runs `cosmic agent` with `args` in a project of `tmp`, its home there
---- too, with no credential but what `extra` sets.
-local function agent(tmp: string, args: {string}, extra?: {string: string}): Ran
+--- too, with no credential but what `extra` sets, and `input` its standard input.
+local function agent(tmp: string, args: {string}, extra?: {string: string}, input?: string): Ran
   local base = assert(Fs.absolute(searchable.open(tmp)))
   local work, home = base .. "/work", base .. "/home"
   assert(Fs.mkdirs(work))
@@ -59,7 +59,7 @@ local function agent(tmp: string, args: {string}, extra?: {string: string}): Ran
     argv[#argv + 1] = word
   end
   local started = Test.cosmic(argv, { env = env, cwd = work, timeout_ns = Child.FOREVER,
-    stdin = "null", stdout = "capture", stderr = "capture" })
+    stdin = if input == nil then "null" else nil end, input = input, stdout = "capture", stderr = "capture" })
   local result = assert(Child.run(started.argv, started.options))
   return { code = result.code or -1, out = result.stdout or "", err = result.stderr or "", work = work }
 end
@@ -188,4 +188,55 @@ local function test_a_held_session_writes_to_a_file_open_for_writing_alone(tmp: 
     Test.skip(said)
   end
   assert(result.code == 2 and said:find("no credential", 1, true) ~= nil, tostring(result.code) .. ": " .. said)
+end
+
+--- The process ids whose start memory names the variable `name`.
+local function started_with(name: string): {string}
+  local found: mut {string} = {}
+  for _, entry in ipairs(assert(Fs.list("/proc"))) do
+    if entry:find("^%d+$") ~= nil then
+      local text, _ = Fs.read("/proc/" .. entry .. "/environ")
+      if text ~= nil and ("\0" .. text):find("\0" .. name .. "=", 1, true) ~= nil then
+        found[#found + 1] = entry
+      end
+    end
+  end
+  return found
+end
+
+--- A held rpc session reads commands longer than one read of its standard input, the last with no newline, whole; and
+--- of its processes only the first, which the caller handed the key in its environment, started with the key's name.
+local function test_a_held_rpc_reads_long_lines_and_is_handed_its_key_by_a_descriptor(tmp: string)
+  local bodies: mut {string} = {}
+  local with_key: {string} = {}
+  local with_url: {string} = {}
+  local long: mut {string} = {}
+  for i = 1, 2 do
+    local words: mut {string} = {}
+    for n = 1, 40000 do
+      words[n] = tostring(i * 1000000 + n)
+    end
+    local whole = table.concat(words, " ")
+    long[#long + 1] = whole
+  end
+  local ran: Ran? = nil
+  local _served = assert(Server.serving({ limits = { body_bytes = 4 * 1024 * 1024 },
+    handle = function(req: Server.Request): Server.Reply
+      local body = assert(Stream.read_all(req.body))
+      bodies[#bodies + 1] = body
+      with_key, with_url = started_with("ANTHROPIC_API_KEY"), started_with("ANTHROPIC_BASE_URL")
+      return { status = 200, headers = { ["Content-Type"] = "text/event-stream" },
+        body = agent_fixture.streamed(assert(Json.encode(agent_fixture.text_reply("ok")))) }
+    end }, function(address: Net.Address)
+      ran = agent(tmp, { "rpc" }, { ANTHROPIC_API_KEY = "k", ANTHROPIC_BASE_URL = "http://127.0.0.1:" ..
+          tostring(address.port) }, '{"type":"prompt","text":"' .. long[1]! .. '"}\n{"type":"prompt","text":"' ..
+          long[2]! .. '"}')
+    end))
+  local result = assert(ran)
+  if result.err:find("the session's sandbox", 1, true) ~= nil and ChildPolicy.unsandboxable(result.err) then
+    Test.skip(result.err)
+  end
+  assert(result.code == 0 and #bodies == 2, tostring(result.code) .. ": " .. result.err)
+  assert(bodies[1]!:find(long[1]!, 1, true) ~= nil and bodies[2]!:find(long[2]!, 1, true) ~= nil)
+  assert(#with_key == 1 and #with_url > 1, table.concat(with_key, " ") .. "; " .. table.concat(with_url, " "))
 end
