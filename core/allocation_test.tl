@@ -1312,12 +1312,11 @@ local function exchange(options: Http.OpenOptions): string
   return table.concat(parts)
 end
 
--- TODO: walk the Teal client over a socket too, as curl's walk is: its
--- scripted exchange has none, so only the Lua side is held here.
 --- `open`, `read` to the end and `close`, over each exchange, whenever
 --- an allocation fails -- Lua's or a C buffer's: nothing is left behind,
 --- no descriptor, no transfer, no block, and the run with nothing
---- refused reads the whole body.
+--- refused reads the whole body. The client in Teal has no socket here:
+--- core/allocation_http_test.tl walks it over one.
 local function http_leaves_nothing(tmp: string)
   -- The first request makes the process-wide state -- curl's global
   -- init, the trust store, the multi handle and its wakeup pair -- which
