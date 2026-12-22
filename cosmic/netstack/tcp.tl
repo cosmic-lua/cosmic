@@ -211,6 +211,19 @@ local function header(source: string, destination: string, source_port: integer,
   return first .. string.pack(">I2I2", check, 0) .. options
 end
 
+--- A reset answering the segment `s`, which no connection takes, from
+--- `source` to `destination` (RFC 9293 3.10.7.1); nil for a reset, which
+--- is never answered.
+local function refusal(source: string, destination: string, s: Segment): string?
+  if s.flags & RST ~= 0 then return nil end
+  if s.flags & ACK ~= 0 then
+    return header(source, destination, s.destination_port, s.source_port, s.ack, 0, RST, 0, "", "", 1, 0)
+  end
+  local length = s.last - s.first + 1 + (if s.flags & SYN ~= 0 then 1 else 0 end) + (if s.flags & FIN ~= 0 then 1 else 0 end)
+  return header(source, destination, s.destination_port, s.source_port, 0, add(s.seq, length), RST | ACK, 0, "", "",
+    1, 0)
+end
+
 --- One connection's state.
 local class Tcb
   link: Link
@@ -706,6 +719,14 @@ local class Tcb
     if not self:limited(now) then self:emit_ack() end
   end
 
+  --- Starts the timer that ends TIME-WAIT, or FIN-WAIT-2 after a close,
+  --- again at `now`.
+  function restart_wait(self, now: integer)
+    local at = now + self.time_wait
+    self.wait_at = at
+    self:arm(at)
+  end
+
   --- Enters TIME-WAIT, its timer started at `now`; where the stack
   --- holds as many TIME-WAITs as it may, ACKs the peer's FIN and ends
   --- instead, as Linux does past tcp_max_tw_buckets.
@@ -718,9 +739,7 @@ local class Tcb
     self.state = "TIME-WAIT"
     self.wait_since = now
     self.rto_at, self.persist_at = nil, nil
-    local at = now + self.time_wait
-    self.wait_at = at
-    self:arm(at)
+    self:restart_wait(now)
     self.waiters:wake()
   end
 
@@ -1233,43 +1252,128 @@ local class Tcb
     return self.fin_queued and self.una_at > self.written
   end
 
+  --- Answers the segment `s` with a reset, the connection as it was.
+  function refuse(self, s: Segment)
+    local reset = refusal(self.source, self.destination, s)
+    if reset ~= nil then self.link.emit(self.source, self.destination, reset, "", 1, 0) end
+  end
+
+  --- Whether a segment `off` past `rcv_nxt`, `length` sequence numbers
+  --- long, is acceptable (RFC 9293 3.10.7.4): a part of it falls in the
+  --- window `wnd`.
+  function acceptable(self, off: integer, length: integer, wnd: integer): boolean
+    -- At the window's right edge too, as Linux's tcp_sequence: a peer
+    -- that filled the window acks from there.
+    if length == 0 then return off >= 0 and off <= wnd end
+    local ends = off + length - 1
+    return wnd > 0 and ((off >= 0 and off < wnd) or (ends >= 0 and ends < wnd))
+  end
+
+  --- Whether the segment `s`, `off` before the window, says more in its
+  --- ACK than any before, and is taken for that, as BSD's tcp_input
+  --- does: the peer may not know yet that its last data or FIN came, and
+  --- sends from before it.
+  function stale(self, s: Segment, off: integer): boolean
+    return off < 0 and off >= -self.receive_bytes and s.flags & (SYN | RST | ACK) == ACK and
+      self.state ~= "SYN-RECEIVED" and self.state ~= "TIME-WAIT" and diff(s.ack, self.snd_una) > 0 and
+      (diff(s.ack, self.snd_max) <= 0 or self:acks_probe(s.ack))
+  end
+
+  --- Takes an acceptable reset, `off` past `rcv_nxt`.
+  function take_rst(self, off: integer, now: integer)
+    -- TIME-WAIT keeps its time whatever resets come (RFC 1337).
+    if self.state == "TIME-WAIT" then return end
+    if off == 0 then
+      self:finish(if self.passive and self.state == "SYN-RECEIVED" then "" else "connection reset by peer" end)
+    else
+      -- RFC 5961 3.2: a reset in the window, not at its edge, is
+      -- answered with an ACK, in SYN-RECEIVED too.
+      self:challenge(now)
+    end
+  end
+
+  --- Answers the segment `s`, `off` past `rcv_nxt`, which is not
+  --- acceptable and no reset.
+  function answer_outside(self, s: Segment, off: integer, now: integer)
+    local flags = s.flags
+    local size = s.last - s.first + 1
+    -- TIME-WAIT starts again only for the peer's FIN sent again, its
+    -- ACK of ours acceptable (RFC 9293 3.10.7.4, eighth step), not
+    -- for any FIN, or a peer could keep it as long as it liked.
+    local behind = diff(s.ack, self.snd_nxt)
+    if self.state == "TIME-WAIT" and flags & FIN ~= 0 and flags & ACK ~= 0 and (behind == 0 or behind == -1) and
+        off + size == -1 and now - self.wait_since <= (MAX_TIME_WAITS - 1) * self.time_wait then
+      self:restart_wait(now)
+    end
+    local again = size > 0 or flags & FIN ~= 0
+    -- A keepalive or zero-window probe: one before the window, its ACK
+    -- neither older than the newest taken nor of what was never sent.
+    -- Where bare_seq is held back, no segment counts as a probe: the
+    -- answer might itself be before the peer's window and look like a
+    -- probe, and two such ends would answer each other for good.
+    local probe = off == -1 and self:bare_seq() == self.snd_max and diff(s.ack, self.snd_una) >= 0 and diff(s.ack, self.snd_max) <= 0
+    if flags & SYN == 0 and (again or probe) then
+      -- Data or a FIN sent again, its ACK lost: answered each time,
+      -- as Linux's tcp_oow_rate_limited leaves it. A probe too, though
+      -- Linux limits it: else a flood of the segments below, by
+      -- whoever can forge the peer's address, holds its answers back
+      -- until the peer takes this end for gone.
+      self:emit_ack()
+    else
+      -- A SYN at any sequence number (RFC 5961 4.2), or a bare ACK.
+      self:challenge(now)
+    end
+  end
+
+  --- Ends the handshake in SYN-RECEIVED by the ACK of the segment `s`,
+  --- trimmed to start at `seq`; false, `s` refused, where it acks
+  --- anything but the SYN.
+  function establish(self, s: Segment, seq: integer, now: integer): boolean
+    if diff(s.ack, self.snd_una) <= 0 or diff(s.ack, self.snd_max) > 0 then
+      self:refuse(s)
+      return false
+    end
+    self.state = "ESTABLISHED"
+    self.snd_wnd = s.window << (if self.scaling then self.snd_scale else 0 end)
+    self.max_snd_wnd = self.snd_wnd
+    self.snd_wl1, self.snd_wl2 = seq, s.ack
+    self.link.established(self.key)
+    if self.fin_queued then self.state = "FIN-WAIT-1" end
+    self:start_keepalive(now)
+    return true
+  end
+
+  --- Moves on once the FIN this end sent is acked.
+  function take_fin_ack(self, now: integer)
+    local state = self.state
+    if state == "FIN-WAIT-1" then
+      self.state = "FIN-WAIT-2"
+      if self.released then self:restart_wait(now) end
+    elseif state == "CLOSING" then
+      self:enter_time_wait(now)
+    elseif state == "LAST-ACK" then
+      self:finish("")
+    end
+  end
+
   --- Takes a segment the stack routed here, at `now`.
   function input(self, s: Segment, now: integer)
-    local state = self.state
-    local flags = s.flags
-    if state == "CLOSED" then return end
-    if state == "SYN-SENT" then
+    if self.state == "CLOSED" then return end
+    if self.state == "SYN-SENT" then
       self:input_syn_sent(s, now)
       self:output(now)
       return
     end
-    local first, last = s.first, s.last
+    local flags = s.flags
+    local first, last, seq = s.first, s.last, s.seq
     local fin = flags & FIN ~= 0
-    local seq = s.seq
     local size = last - first + 1
     local length = size + (if fin then 1 else 0 end) + (if flags & SYN ~= 0 then 1 else 0 end)
-    local wnd = diff(self.rcv_adv, self.rcv_nxt)
-    if wnd < 0 then wnd = 0 end
+    local wnd = math.max(diff(self.rcv_adv, self.rcv_nxt), 0)
     local off = diff(seq, self.rcv_nxt)
-    -- Acceptable (RFC 9293 3.10.7.4): a part of it falls in the window.
-    local acceptable: boolean
-    if length == 0 then
-      -- At the window's right edge too, as Linux's tcp_sequence: a peer
-      -- that filled the window acks from there.
-      acceptable = off >= 0 and off <= wnd
-    else
-      local ends = off + length - 1
-      acceptable = wnd > 0 and ((off >= 0 and off < wnd) or (ends >= 0 and ends < wnd))
-    end
+    local acceptable = self:acceptable(off, length, wnd)
     local probed = false
-    -- A segment from before the window whose ACK says more than any
-    -- before is taken for its ACK, as BSD's tcp_input does: the peer may
-    -- not know yet that its last data or FIN came, and sends from
-    -- before it.
-    local stale = not acceptable and off < 0 and off >= -self.receive_bytes and flags & (SYN | RST | ACK) == ACK and
-      state ~= "SYN-RECEIVED" and state ~= "TIME-WAIT" and diff(s.ack, self.snd_una) > 0 and
-      (diff(s.ack, self.snd_max) <= 0 or self:acks_probe(s.ack))
-    if stale then
+    if not acceptable and self:stale(s, off) then
       -- Data, a FIN or a probe, one before the window, waits for an answer.
       if length > 0 or off == -1 then self.ack_now = true end
       acceptable, last, fin = true, first - 1, false
@@ -1282,18 +1386,10 @@ local class Tcb
       acceptable, last, length = true, first - 1, if fin then 1 else 0 end
     end
     if flags & RST ~= 0 then
-      -- TIME-WAIT keeps its time whatever resets come (RFC 1337).
-      if not acceptable or state == "TIME-WAIT" then return end
-      if off == 0 then
-        self:finish(if self.passive and state == "SYN-RECEIVED" then "" else "connection reset by peer" end)
-      else
-        -- RFC 5961 3.2: a reset in the window, not at its edge, is
-        -- answered with an ACK, in SYN-RECEIVED too.
-        self:challenge(now)
-      end
+      if acceptable then self:take_rst(off, now) end
       return
     end
-    if state == "SYN-RECEIVED" and flags & SYN ~= 0 and flags & ACK == 0 and seq == self.irs then
+    if self.state == "SYN-RECEIVED" and flags & SYN ~= 0 and flags & ACK == 0 and seq == self.irs then
       -- The peer's SYN again: our SYN-ACK was lost. Send it again, but
       -- leave the retransmission timer running, so that a peer re-sending
       -- its SYN cannot hold a half-open connection past MAX_SYNS. One
@@ -1304,34 +1400,7 @@ local class Tcb
       return
     end
     if not acceptable then
-      -- TIME-WAIT starts again only for the peer's FIN sent again, its
-      -- ACK of ours acceptable (RFC 9293 3.10.7.4, eighth step), not
-      -- for any FIN, or a peer could keep it as long as it liked.
-      local behind = diff(s.ack, self.snd_nxt)
-      if state == "TIME-WAIT" and flags & FIN ~= 0 and flags & ACK ~= 0 and (behind == 0 or behind == -1) and
-          diff(add(seq, size), self.rcv_nxt) == -1 and now + self.time_wait <= self.wait_since + MAX_TIME_WAITS * self.time_wait then
-        local at = now + self.time_wait
-        self.wait_at = at
-        self:arm(at)
-      end
-      local again = size > 0 or flags & FIN ~= 0
-      -- A keepalive or zero-window probe: one before the window, its ACK
-      -- neither older than the newest taken nor of what was never sent.
-      -- Where bare_seq is held back, no segment counts as a probe: the
-      -- answer might itself be before the peer's window and look like a
-      -- probe, and two such ends would answer each other for good.
-      local probe = off == -1 and self:bare_seq() == self.snd_max and diff(s.ack, self.snd_una) >= 0 and diff(s.ack, self.snd_max) <= 0
-      if flags & SYN == 0 and (again or probe) then
-        -- Data or a FIN sent again, its ACK lost: answered each time,
-        -- as Linux's tcp_oow_rate_limited leaves it. A probe too, though
-        -- Linux limits it: else a flood of the segments below, by
-        -- whoever can forge the peer's address, holds its answers back
-        -- until the peer takes this end for gone.
-        self:emit_ack()
-      else
-        -- A SYN at any sequence number (RFC 5961 4.2), or a bare ACK.
-        self:challenge(now)
-      end
+      self:answer_outside(s, off, now)
       return
     end
     if flags & SYN ~= 0 then
@@ -1350,21 +1419,7 @@ local class Tcb
       last = first + math.max(wnd - off, 0) - 1
       fin = false
     end
-    if state == "SYN-RECEIVED" then
-      if diff(s.ack, self.snd_una) <= 0 or diff(s.ack, self.snd_max) > 0 then
-        self.link.emit(self.source, self.destination, header(self.source, self.destination, self.source_port,
-          self.destination_port, s.ack, 0, RST, 0, "", "", 1, 0), "", 1, 0)
-        return
-      end
-      self.state = "ESTABLISHED"
-      self.snd_wnd = s.window << (if self.scaling then self.snd_scale else 0 end)
-      self.max_snd_wnd = self.snd_wnd
-      self.snd_wl1, self.snd_wl2 = seq, s.ack
-      self.link.established(self.key)
-      if self.fin_queued then self.state = "FIN-WAIT-1" end
-      state = self.state
-      self:start_keepalive(now)
-    end
+    if self.state == "SYN-RECEIVED" and not self:establish(s, seq, now) then return end
     if not self:take_ack(s.seq, s.ack, s.window, length, now, s.sacks) then
       self:output(now)
       return
@@ -1374,39 +1429,19 @@ local class Tcb
     self.heard_at = now
     self.probes = 0
     self.unheard = 0
-    if self.state == "CLOSED" then return end
     -- A zero-window probe may carry a byte (RFC 9293 3.8.6.1), as BSD's
     -- does: it is ACKed, the byte not taken.
     if probed then self.ack_now = true end
-    if self:fin_acked() then
-      if state == "FIN-WAIT-1" then
-        self.state = "FIN-WAIT-2"
-        state = "FIN-WAIT-2"
-        if self.released then
-          local at = now + self.time_wait
-          self.wait_at = at
-          self:arm(at)
-        end
-      elseif state == "CLOSING" then
-        self:enter_time_wait(now)
-        -- The peer's FIN may have come again with its ACK of ours.
-        self:output(now)
-        return
-      elseif state == "LAST-ACK" then
-        self:finish("")
-        return
-      end
-    end
-    if state == "TIME-WAIT" then
+    local before = self.state
+    if self:fin_acked() then self:take_fin_ack(now) end
+    local state = self.state
+    if state == "ESTABLISHED" or state == "FIN-WAIT-1" or state == "FIN-WAIT-2" then
+      self:take_data(seq, s.bytes, first, last, fin, now)
+    elseif state == "TIME-WAIT" and before == state then
       -- A FIN past the peer's first is no retransmission of it: it is
       -- ACKed and TIME-WAIT keeps its time.
       if fin then self.ack_now = true end
-      self:output(now)
-      return
-    end
-    if state == "ESTABLISHED" or state == "FIN-WAIT-1" or state == "FIN-WAIT-2" then
-      self:take_data(seq, s.bytes, first, last, fin, now)
-    elseif last >= first or fin then
+    elseif state ~= "TIME-WAIT" and (last >= first or fin) then
       -- CLOSE-WAIT, CLOSING, LAST-ACK: the peer's FIN came already, so
       -- this is a retransmission; ACK it again.
       self.ack_now = true
@@ -1419,10 +1454,7 @@ local class Tcb
     local flags = s.flags
     if flags & ACK ~= 0 then
       if diff(s.ack, self.iss) <= 0 or diff(s.ack, self.snd_max) > 0 then
-        if flags & RST == 0 then
-          self.link.emit(self.source, self.destination, header(self.source, self.destination, self.source_port,
-            self.destination_port, s.ack, 0, RST, 0, "", "", 1, 0), "", 1, 0)
-        end
+        self:refuse(s)
         return
       end
     end
@@ -1739,11 +1771,7 @@ local class Tcb
       return
     end
     self:shutdown_write(now)
-    if self.state == "FIN-WAIT-2" then
-      local at = now + self.time_wait
-      self.wait_at = at
-      self:arm(at)
-    end
+    if self.state == "FIN-WAIT-2" then self:restart_wait(now) end
   end
 end
 
@@ -1757,6 +1785,10 @@ local record tcp
   OUTSIDE: string
   --- Whether the sequence number `a` is past `b`.
   after: function(a: integer, b: integer): boolean
+  --- A reset answering the segment `s`, which no connection takes, from
+  --- `source` to `destination` (RFC 9293 3.10.7.1); nil for a reset, which
+  --- is never answered.
+  refusal: function(source: string, destination: string, s: Segment): string?
   --- The flag bits.
   FIN: integer
   SYN: integer
@@ -1873,19 +1905,6 @@ function tcp.data(s: Segment): string
   return s.bytes:sub(s.first, s.last)
 end
 
---- A reset answering the segment `s`, which no connection takes, from
---- `source` to `destination` (RFC 9293 3.10.7.1); nil for a reset, which
---- is never answered.
-function tcp.refusal(source: string, destination: string, s: Segment): string?
-  if s.flags & RST ~= 0 then return nil end
-  if s.flags & ACK ~= 0 then
-    return header(source, destination, s.destination_port, s.source_port, s.ack, 0, RST, 0, "", "", 1, 0)
-  end
-  local length = s.last - s.first + 1 + (if s.flags & SYN ~= 0 then 1 else 0 end) + (if s.flags & FIN ~= 0 then 1 else 0 end)
-  return header(source, destination, s.destination_port, s.source_port, 0, add(s.seq, length), RST | ACK, 0, "", "",
-    1, 0)
-end
-
 --- Whether the sequence number `a` is past `b`.
 function tcp.after(a: integer, b: integer): boolean
   return diff(a, b) > 0
@@ -1897,5 +1916,6 @@ tcp.RST = RST
 tcp.ACK = ACK
 
 tcp.OUTSIDE = OUTSIDE
+tcp.refusal = refusal
 
 return tcp
