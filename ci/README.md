@@ -64,7 +64,7 @@ holds, and what does not:
   `eval/agent` runs its evals and CI runs [`ci/driver.tl`] from its staged copy:
   allowed for a file under `eval/` and outside the checkout, refused for any
   other file of the checkout, ci/ among them. The other verbs that take files
-  or a project (`test`, `fix`, `build`, `db`, `lsp`, `compile`, `-e`)
+  or a project (`test`, `fix`, `build`, `lsp`, `compile`, `-e`)
   type-check what they read themselves or act on the project at the caller's
   working directory; nothing enforces the directory.
 - With no argument it prints an entry point, not the release: a small script,

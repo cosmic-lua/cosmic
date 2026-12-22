@@ -308,9 +308,9 @@ static struct transfer *live_uploads;
  * from a file when the stale roots cannot reach curl.se. */
 #define STALE_ROOTS \
   "the CA roots this binary carries may not include this peer's: " \
-  "$SSL_CERT_FILE names more to trust, and `cosmic refresh cacert " \
-  "--binary <this program> -o <copy>` writes a copy with newer ones " \
-  "(`--cacert <pem>` reads them from a file)"
+  "$SSL_CERT_FILE names more to trust, and `cosmic pack " \
+  "<this program> -o <copy> --refresh cacert` writes a copy with newer " \
+  "ones (`--cacert <pem>` reads them from a file)"
 
 /* The same advice for a request that trusts fewer roots than the binary
  * carries, as one does by default (cosmic/http/init.tl's

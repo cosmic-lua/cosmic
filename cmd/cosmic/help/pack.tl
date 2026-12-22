@@ -1,5 +1,5 @@
 --- `cosmic pack [file|-] [-o <out>] [--with launcher] [--without parts]
---- [--arch system] [--rebase] [--refresh datasets] [--bom kind]`: shows what a cosmic binary carries, or writes a
+--- [--arch system] [--rebase] [--refresh datasets]`: shows what a cosmic binary carries, or writes a
 --- copy that carries other parts. The file is this cosmic by default, or
 --- any program `cosmic build` wrote; `-` reads it from standard input,
 --- and `-o -` writes the copy to standard output.
@@ -48,12 +48,27 @@
 ---   any host program pack writes; add `--without` for the cores it need
 ---   not keep.
 --- - `--refresh all` (or a list: `cacert`, `onecrl`, `tzdata`) replaces the
----   data the file carries with each dataset's newest release, fetched
----   upstream; `--cacert`, `--onecrl` and `--tzdata` read one from a file
----   instead, with no network. This is what `cosmic refresh` does.
+---   data the file carries with each dataset's newest release, with no
+---   rebuild. It is how to update the CA certificates a binary trusts, the
+---   certificates it refuses as revoked, and its time zone database, when
+---   they go out of date. Each is fetched upstream; `--cacert`, `--onecrl`
+---   and `--tzdata` read one from a file instead, with no network.
 ---
---- `--bom list|licenses|cyclonedx` shows the file's bill of materials, as
---- `cosmic bom` shows this cosmic's; `-o` writes the CycloneDX document.
+--- The datasets are:
+---
+--- - `cacert`: the CA roots, Mozilla's root store as NSS's newest release
+---   holds it in certdata.txt, with the dates after which it trusts a root
+---   for no new server certificate. A file is that, or a PEM bundle, which
+---   names no dates.
+--- - `onecrl`: the revoked certificates, Mozilla's OneCRL. A fetched one has
+---   its content signature checked, as Firefox checks it.
+--- - `tzdata`: the time zones. A file is PyPI's tzdata sdist, or a zoneinfo
+---   directory such as /usr/share/zoneinfo.
+---
+--- Every row is checked before anything is written. A `cacert` or `onecrl`
+--- older than the file's own is refused. Where the versions of two CA bundles
+--- have no order, pack takes the new one and says so. The bill of materials
+--- records each release (`cosmic bom list <file>`).
 ---
 --- It exits 0 when it printed or wrote, 1 when it cannot read the file or
 --- write the copy, or when the file does not carry a part that is asked
@@ -64,12 +79,12 @@ local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
   about = "show or change a binary's launcher and cores",
-  usage = "[file|-] [-o <out>] [--with launcher] [--without parts] [--arch system] [--rebase] [--refresh datasets] " ..
-    "[--bom kind]",
+  usage = "[file|-] [-o <out>] [--with launcher] [--without parts] [--arch system] [--rebase] [--refresh datasets]",
   examples = {
     { line = "", about = "the parts this cosmic carries" },
     { line = "app -o app.host --without launcher", about = "a host program that keeps the rest" },
     { line = "app.host -o app --with launcher", about = "the portable program again" },
+    { line = "-o cosmic.new --refresh all", about = "this cosmic with newer CA roots, revocations and time zones" },
     { line = "app -o app.linux --without macos-arm64", about = "a portable program with no macOS core" },
   },
   spec = {
@@ -79,12 +94,11 @@ local command: Flags.Command = {
     ["--arch"] = { value = "system", about = "for a host program: the system whose core runs (default: the file's own, " ..
         "or this one's for a portable file)" },
     ["--rebase"] = { about = "carry this cosmic's launcher and cores, with the file's program" },
-    ["--bom"] = { value = "kind", about = "show the third-party components the file carries",
-      choices = { "list", "licenses", "cyclonedx" } },
+    ["--bom"] = { value = "kind", moved = "`cosmic bom <list|licenses|cyclonedx> <file>` shows a file's components" },
     ["--refresh"] = { value = "datasets", about = "replace data with newer releases: all, or cacert, onecrl, tzdata" },
     ["--cacert"] = { value = "file", about = "refresh the CA roots from this certdata.txt (NSS's) or PEM bundle", dash = "input" },
     ["--onecrl"] = { value = "file", about = "refresh the revoked certificates from this OneCRL changeset", dash = "input" },
-    ["--tzdata"] = { value = "file", about = "refresh the time zones from this tzdata sdist", dash = "input" },
+    ["--tzdata"] = { value = "file", about = "refresh the time zones from this tzdata sdist or zoneinfo directory", dash = "input" },
   },
 }
 

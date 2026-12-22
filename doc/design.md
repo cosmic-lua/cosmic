@@ -629,11 +629,11 @@ record. A build refuses a `foo.d.tl` beside a `foo.tl`, naming both
 files. The declaration remains in `decls`.
 
 `ca_roots`, `ca_revoked` and `zoneinfo` go stale on upstream's
-schedule, not the code's. so `cosmic refresh` ([`cmd/cosmic/refresh.tl`])
+schedule, not the code's. so `cosmic pack --refresh` ([`cmd/cosmic/refresh.tl`])
 writes a copy of a binary, the tool or any executable `cosmic build`
 wrote, with any of them replaced from a newer release. the release is
 fetched from NSS (Mozilla's root store), OneCRL or PyPI, or read from
-a file. `refresh` splits the artifact at its database
+a file. it splits the artifact at its database
 ([`artifact.split`]). it replaces the rows with the same functions a
 boot fills them with, and records the release in `components`. it
 puts the database back behind the same head, byte for byte. The
@@ -783,8 +783,8 @@ Lua boundary. a closed handle fails the same way from every method.
 the build is single-threaded, so SQLite compiles with
 `SQLITE_THREADSAFE=0`. it compiles without extension loading, shared
 cache, double-quoted strings, or deprecated interfaces. it compiles
-with the `dbstat` virtual table, so `cosmic db` can say what every
-table in each database costs in rows, pages, and bytes.
+with the `dbstat` virtual table, so `cosmic sql` can say what every
+table in a database costs in pages and bytes.
 
 ### the build
 
@@ -1001,7 +1001,7 @@ does run runs in a process of its own.
   source, the hashes of its import closure, and the compiler
   identity. a test verdict adds three more things. the first is the
   runtime identity. the second is a digest of the zones and CA roots
-  the running binary carries, which `cosmic refresh` replaces without
+  the running binary carries, which `cosmic pack --refresh` replaces without
   moving that identity. the third is the inputs the test declares
   ([`internal/build/declared_key.tl`]). an unchanged key is a stat. a changed
   one recompiles and re-records only what depended on it.
@@ -1798,8 +1798,8 @@ it, with these exceptions:
 - `docs` takes words to search for.
 - `sql` takes one statement, and names its database by option, since
   a statement already says which rows it reads.
-- `refresh` takes the datasets to fetch.
-- `bom` takes nothing.
+- `bom` and `pack` take a program's file.
+- `cache clean` takes the names of caches.
 - `help` takes a verb.
 
 a verb's exit code is its verdict, and its stdout is its result

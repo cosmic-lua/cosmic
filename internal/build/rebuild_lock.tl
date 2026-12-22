@@ -19,7 +19,7 @@
 --- which the other removes and writes into under it.
 ---
 --- A verb that only reads ([`cmd/cosmic/verb_spec.tl`]'s `reads`: `docs`, `uses`,
---- `db`, `todos`, `bom`, `help`, `cosmic lsp`) never waits for it. Where
+--- `todos`, `bom`, `help`, `cosmic lsp`) never waits for it. Where
 --- another run holds it, such a verb rebuilds no stale tool and writes
 --- no projection ([`rebuild_lock.try_hold`]): it says so once and goes on
 --- with its own code, reading what is there. `sql` never takes it.

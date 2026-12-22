@@ -1,4 +1,4 @@
---- `cosmic refresh` of this program itself, run as a host program of
+--- `cosmic pack --refresh` of this program itself, run as a host program of
 --- its core: a verdict of a test that read a zone does not stand on the
 --- binary it refreshes. It needs `tool`, since it runs this program.
 --- The refreshes of a program `cosmic build` wrote are in

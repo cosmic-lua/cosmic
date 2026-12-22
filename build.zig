@@ -1688,8 +1688,8 @@ fn vendorLibraries(
     // single-threaded and the shipped database is read-only and opened
     // through our own VFS, so everything that exists for other shapes of
     // use is off. The `dbstat` virtual table is on: it is what every
-    // table and index costs in pages and bytes, which `cosmic db`
-    // reports. `fts5` is on: it backs the shipped catalog, which an
+    // table and index costs in pages and bytes, which SQL
+    // can ask of any database. `fts5` is on: it backs the shipped catalog, which an
     // uncaught error and `cosmic docs` search, and costs ~222 KB per raw
     // core (three raw cores per portable artifact). The math functions
     // (`sqrt`, `ln`, `pow`, ...) and the percentile aggregates
