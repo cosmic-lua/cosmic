@@ -155,7 +155,7 @@ return function(args)
     local peer = assert(conn:peer())
     say("peer", peer.host .. ":" .. tostring(peer.port))
     local at = assert(conn:address())
-    say("at", at.host .. ":" .. tostring(at.port))
+    say("at", tostring(at.host or at.kind) .. ":" .. tostring(at.port))
     assert(conn:write("child:" .. bytes(conn, 4)))
     conn:close()
     listener:close()
@@ -880,6 +880,73 @@ local function test_a_passage_hands_the_child_what_the_starter_admits(tmp: strin
   assert(reply == "child:ping", reply)
   assert(fields["peer"] == client, tostring(fields["peer"]) .. " is not " .. client)
   assert(fields["at"] == "127.0.0.2:" .. tostring(listen_port), tostring(fields["at"]))
+end
+
+--- A network of sandboxes: child A's `connect` target `b:8080` is routed
+--- by this process to child B's passage, so A reaches B with no network
+--- of the host's between them; B is told the connection came from `a`.
+--- A route naming no connect target of the policy fails the start.
+local function test_one_child_reaches_another_through_a_route(tmp: string)
+  local database = sealed_client(tmp)
+  local said_a: {string: string}? = nil
+  local said_b: {string: string}? = nil
+  local refusal: string? = nil
+  Poll.run(function()
+    local gate = assert(Passage.open())
+    local b, b_why = Child.start({ assert(Proc.executable()), "passage" }, {
+      policy = { setup = { database = { path = database } } },
+      fds = { [3] = gate.child_fd }, stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60),
+    })
+    gate:started()
+    if b == nil then
+      assert(ChildPolicy.unsandboxable(tostring(b_why)), "the start was refused: " .. tostring(b_why))
+      refusal = tostring(b_why)
+      local _, _ = gate:close()
+      return
+    end
+    local stray, stray_why = Child.run({ assert(Proc.executable()), "targets", "b:8080" }, {
+      policy = { setup = { database = { path = database } }, grants = { { connect = "b:8080" } } },
+      routes = { ["c:8080"] = gate:route() }, stdout = "null", stderr = "null", timeout_ns = Clock.seconds(60),
+    })
+    assert(stray == nil and tostring(stray_why):find('routes "c:8080" is no connect target', 1, true) ~= nil,
+      tostring(stray_why))
+    local wide, wide_why = Child.run({ assert(Proc.executable()), "targets", "b:8080" }, {
+      policy = { setup = { database = { path = database } }, grants = { { connect = "b:*" } } },
+      routes = { ["b:*"] = gate:route() }, stdout = "null", stderr = "null", timeout_ns = Clock.seconds(60),
+    })
+    assert(wide == nil and tostring(wide_why):find("names no single host and port", 1, true) ~= nil, tostring(wide_why))
+    local twice, twice_why = Child.run({ assert(Proc.executable()), "targets", "b:8080" }, {
+      policy = { setup = { database = { path = database } }, grants = { { connect = "b:8080" } } },
+      routes = { ["b:8080"] = gate:route(), ["B.:8080"] = gate:route() }, stdout = "null", stderr = "null",
+      timeout_ns = Clock.seconds(60),
+    })
+    assert(twice == nil and tostring(twice_why):find("name one target", 1, true) ~= nil, tostring(twice_why))
+    local bare, bare_why = Child.run({ assert(Proc.executable()), "targets", "b:8080" }, {
+      policy = { setup = { database = { path = database } } },
+      routes = { ["b:8080"] = gate:route() }, stdout = "null", stderr = "null", timeout_ns = Clock.seconds(60),
+    })
+    assert(bare == nil and tostring(bare_why):find("grants no connect", 1, true) ~= nil, tostring(bare_why))
+    -- A name in another case, with a final dot, is the routed target; a
+    -- granted port no route names is not routed, and never reaches B.
+    local a, a_why = Child.run({ assert(Proc.executable()), "targets", "b:9090", "B.:8080" }, {
+      policy = { setup = { database = { path = database } }, grants = { { connect = "b:8080" }, { connect = "b:9090" } } },
+      routes = { ["b:8080"] = gate:route(Net.tcp("a", 0)) },
+      stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60),
+    })
+    local result_b = assert(b:wait())
+    local _, _ = gate:close()
+    local ran_a = assert(a, a_why)
+    assert(ran_a.ok, "a: exit " .. tostring(ran_a.code) .. ": " .. tostring(ran_a.stderr))
+    assert(result_b.ok, "b: exit " .. tostring(result_b.code) .. ": " .. tostring(result_b.stderr))
+    said_a, said_b = fixture.fields(assert(ran_a.stdout)), fixture.fields(assert(result_b.stdout))
+  end)
+  local refusal_value = refusal
+  if refusal_value ~= nil then Test.skip(refusal_value) end
+  local fields_a, fields_b = assert(said_a), assert(said_b)
+  assert(fields_a["B.:8080"] == "HTTP/1.1 200 Connection established", tostring(fields_a["B.:8080"]))
+  assert(fields_a["B.:8080_echo"] == "child:pin", tostring(fields_a["B.:8080_echo"]))
+  assert(fields_a["b:9090"] ~= "HTTP/1.1 200 Connection established", "an unrouted port was connected")
+  assert(fields_b["peer"] == "a:0", tostring(fields_b["peer"]))
 end
 
 --- What the program says of a GET of `url` (its `fetch` mode), started
