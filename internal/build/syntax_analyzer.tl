@@ -164,10 +164,12 @@ local function next_place(chunk: Ast.Chunk, stats: {Ast.Stat}, index: integer, c
 end
 
 --- A `return nil, $MSG`-shaped statement's message expression, reduced to whatever of it is a literal: a plain string
---- leaf reads as its own text, a `..` concatenation reads as both sides joined the same way, a [`cosmic.failure`]
+--- leaf reads as its own text, a `..` concatenation reads as both sides joined the same way, `a or b` as the first of
+--- the two with any text, a [`cosmic.failure`]
 --- constructor (`Failure.new($MSG)`, `Failure.at($MSG, ...)` and the like) reads as its message, `Failure.within(why,
---- $CONTEXT)` as its context, `Failure.system(errno, path, $MSG)` as its message, and anything else (another call, a
---- variable) contributes nothing. A message built entirely from such a case reduces to `""`, which nothing is
+--- $CONTEXT)` as its context, `Failure.system(errno, path, $MSG)` as its message, `refuse($MSG)` as its message,
+--- `($FORMAT):format(...)` as the format without its directives, and anything else (another call, a variable)
+--- contributes nothing. A message built entirely from such a case reduces to `""`, which nothing is
 --- cataloged for.
 local function static_text(chunk: Ast.Chunk, node: Ast.Node?): string
   if node == nil then
@@ -177,9 +179,14 @@ local function static_text(chunk: Ast.Chunk, node: Ast.Node?): string
     return node.value
   elseif (node.kind == "Binary") and node.op == ".." then
     return static_text(chunk, node.left) .. static_text(chunk, node.right)
+  elseif (node.kind == "Binary") and node.op == "or" then
+    local first = static_text(chunk, node.left)
+    return if first ~= "" then first else static_text(chunk, node.right) end
   elseif (node.kind == "Call") then
     local callee = node.callee
-    if (callee.kind == "Field") and (callee.object.kind == "Name") and callee.object.text == "Failure" then
+    if (callee.kind == "Name") and callee.text == "refuse" then
+      return static_text(chunk, node.args[1])
+    elseif (callee.kind == "Field") and (callee.object.kind == "Name") and callee.object.text == "Failure" then
       if callee.name == "within" then
         return static_text(chunk, node.args[2])
       elseif callee.name == "system" then
@@ -188,6 +195,14 @@ local function static_text(chunk: Ast.Chunk, node: Ast.Node?): string
       end
       return static_text(chunk, node.args[1])
     end
+  elseif (node.kind == "Paren") then
+    return static_text(chunk, node.inner)
+  elseif (node.kind == "MethodCall") and node.name == "format" then
+    -- `%%` is the one directive that writes a character of its own.
+    local text = static_text(chunk, node.object):gsub("%%([-+ #0-9.]*)(.)", function(flags: string, letter: string): string
+      return if flags == "" and letter == "%" then "%" else "" end
+    end)
+    return text
   end
   return ""
 end

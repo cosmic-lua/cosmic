@@ -3,6 +3,7 @@
 --- reads from `build.db` instead of reparsing it.
 local Compiled = require("internal.cosmic.compiled")
 local Array = require("cosmic.array")
+local Codegen = require("lang.codegen")
 local Derivation = require("internal.build.syntax_derivation")
 local Node = require("internal.build.syntax_node")
 local Hits = require("internal.build.coverage_hits")
@@ -38,7 +39,7 @@ local function numbers(set: {integer: boolean}): string
   return table.concat(out, " ")
 end
 
-local function test_a_statement_at_any_depth_counts_on_its_first_line_and_a_type_declaration_does_not()
+local function test_a_statement_at_any_depth_counts_on_its_first_line()
   local source = table.concat({
     "local record R", -- 1
     "  n: integer", -- 2
@@ -62,7 +63,37 @@ local function test_a_statement_at_any_depth_counts_on_its_first_line_and_a_type
     "",
   }, "\n")
   local found = assert(lines.executable(source, "m.tl"))
-  assert(numbers(found) == "7 8 10 12 13 16 17 19", numbers(found))
+  -- `R` is a value: `function R.make` reads it.
+  assert(numbers(found) == "1 7 8 10 12 13 16 17 19", numbers(found))
+end
+
+--- A type declaration counts where the code generator writes Lua for it, and no other does: each kind of declaration,
+--- used as a value and as a type alone, is held to the Lua the generator writes of it.
+local function test_a_type_declaration_counts_where_the_generator_writes_it()
+  local cases: {{string}} = {
+    { "local record R n: integer end", "local x = R", "1" },
+    { "local record R n: integer end", "local x: R", "" },
+    { "local record R f: function() end", "function R.f() end", "1" },
+    { "local enum E \"a\" end", "local x: E = \"a\"", "" },
+    { "local enum E: integer A = 1 end", "local x = E.A", "1" },
+    { "local enum E: integer A = 1 end", "local x: E", "" },
+    { "local type T = {string}", "local x: T", "" },
+    { "local interface I n: integer end", "local x: I", "" },
+    { "local class C n: integer end", "local x: C", "1" },
+    { "local type M = require(\"m\")", "local x = M.f()", "1" },
+    { "local type M = require(\"m\")", "local x: M", "" },
+  }
+  for _, case in ipairs(cases) do
+    local declaration, use, wanted = Array.at(case, 1), Array.at(case, 2), Array.at(case, 3)
+    local source = declaration .. "\n" .. use .. "\n"
+    local found = assert(lines.executable(source, "m.tl"))
+    local first = if found[1] == true then "1" else "" end
+    assert(first == wanted, source .. "counts its first line: " .. first)
+    local chunk = assert(Node.parse(source, "m.tl"))
+    local lua = Codegen.generate(chunk, Node.scope(chunk, "m.tl"), nil, nil, nil, nil, nil, true).text
+    local written = if (lua:match("^[^\n]*") or ""):find("%S") ~= nil then "1" else "" end
+    assert(written == wanted, source .. "is written as: " .. lua)
+  end
 end
 
 local function test_a_statement_that_spans_lines_counts_on_the_line_it_starts()

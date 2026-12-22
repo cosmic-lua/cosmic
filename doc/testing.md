@@ -604,12 +604,10 @@ places declares `store_text`. A test that starts the program (`lua`,
 
 What makes the store sound is that a read of text it withholds fails: a
 source is withheld ([`Store.withheld`]) and a table is absent.
-`cosmic check .` also runs a lint, `text_readers`
-([`internal.build.tree_checks`]). It finds most modules that read text and asks
-them to declare it, so the failure is met early. A reader it misses (a
-table named at run time) is met by the first test that reaches it. That
-test declares `store_text`, or its module declares the read. The lint is
-a heuristic and no part of the guarantee.
+The failure of a query says what to declare: a view of the table's name
+stands in its place, and SQLite prints its words after "no such table".
+The first test that reaches such a read declares `store_text`, or its
+module declares the read.
 
 The pure store is held for a sandboxed worker alone: unsandboxed, a worker
 reads the real tree, which a key without the imports' sources would not follow.

@@ -4,7 +4,8 @@
 --- reader of the compiler's identity named, every reader of a meta row
 --- a key leaves out named in internal/build/meta_keys.tl, every familiar command
 --- finding what stands in for it, every docs query a compile advertises
---- resolved, every exported function used somewhere or naming its
+--- resolved, no module that words a failure absent from the error
+--- catalog, every exported function used somewhere or naming its
 --- caller (`@entry`), every quieted method one a module declares, every member
 --- kept to a few files used by those alone, every
 --- declaration's requires declared, every requirement a test module
@@ -124,8 +125,8 @@ local checks: {Check} = {
   { name = "left-out meta readers", run = function(on: Build, _s: Build, _g: Given): {string}
     return tree_readers.left_out_readers(on)
   end },
-  { name = "text readers", run = function(on: Build, _s: Build, _g: Given): {string}
-    return tree_readers.text_readers(on)
+  { name = "error catalog", run = function(on: Build, _s: Build, _g: Given): {string}
+    return tree_docs.uncataloged(on)
   end },
   { name = "stand-ins", run = function(on: Build, _s: Build, _g: Given): {string}
     return tree_readers.stand_ins(on)

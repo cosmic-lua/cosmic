@@ -1,11 +1,12 @@
 --- The checks of the tree over its docs: every type an API names a member of its module, no two doc anchors sharing
 --- a name, every docs query a compile advertises answered, every exported function used somewhere or naming its caller
---- (`@entry`), every verb's spec listed and readable, no public doc citing the build or carrying a TODO, and no literal
---- plural after a number.
+--- (`@entry`), every verb's spec listed and readable, no public doc citing the build or carrying a TODO, and no
+--- module that words a failure absent from the error catalog.
 
 local Sqlite = require("cosmic.sqlite")
 local docs = require("internal.build.docs")
 local Doc = require("cosmic.doc")
+local Lexer = require("lang.lexer")
 local ErrorRender = require("internal.build.error_render")
 local link_text = require("internal.cosmic.link_text")
 local symbols = require("internal.cosmic.symbols")
@@ -515,6 +516,87 @@ function tree_docs.public_docs(db: Build, excused?: {string: string}, files?: {s
     if found[key] ~= true then
       stale[#stale + 1] = key .. ": exempt, but its doc no longer breaks the rule -- " ..
         "remove the exemption"
+    end
+  end
+  table.sort(stale)
+  for _, line in ipairs(stale) do
+    out[#out + 1] = line
+  end
+  return out
+end
+
+--- The modules whose failures carry literal text the catalog leaves out, each with why.
+local uncataloged <const>: {string: string} = {
+  ["cmd.cosmic.agent_worker"] = "a function it makes for the script it runs returns them",
+  ["cosmic.cipher"] = "a method of the channel it returns gives it",
+  ["cosmic.srp"] = "the methods of the client and the server it returns give them",
+  ["cosmic.tailnet.proxy"] = "the function it returns to dial with gives them",
+  ["cosmic.web.input"] = "it keeps the failure on the request, and a parse words a refusal field by field, not as a Failure",
+  ["cosmic.web.session.cookie"] = "a method of the store it returns gives it",
+}
+
+--- The line of the first failure the Teal `source` words itself, or nil for none: a call of a function of
+--- [`cosmic.failure`]'s `Failure`, or of a `refuse`, whose arguments hold string literals of six letters or more
+--- together, which is what the catalog takes for a message ([`internal.build.syntax_analyzer`]). It reads tokens, not
+--- the shapes the analyzer knows, so a shape the analyzer does not follow is seen here.
+local function worded_failure(source: string): integer?
+  local tokens = Lexer.lex(source, "module.tl").tokens
+  for i, word in ipairs(tokens.text) do
+    if tokens.text[i + 1] == "(" and tokens.kind[i] == "identifier" and tokens.text[i - 1] ~= "function" and
+        (word == "refuse" or (tokens.text[i - 1] == "." and tokens.text[i - 2] == "Failure")) then
+      local depth, letters, at = 0, 0, i + 1
+      while at <= #tokens.text do
+        local text = tokens.text[at]
+        if text == "(" then
+          depth = depth + 1
+        elseif text == ")" then
+          depth = depth - 1
+          if depth == 0 then break end
+        elseif tokens.kind[at] == "string" then
+          letters = letters + #((tokens.value[at] or ""):gsub("%A", ""))
+        end
+        at = at + 1
+      end
+      if letters >= 6 then return tokens.y[i] end
+    end
+  end
+  return nil
+end
+
+--- Each module of `db`, tests, fixtures and examples apart, that words a failure ([`worded_failure`]) and has no `error` row in
+--- the catalog, where `excused` (by default [`uncataloged`]) does not name it, and then each `excused` names that has
+--- rows, or words none. The catalog holds what the analyzer finds by the shape of a `return`, so a module that comes to
+--- return its failures by a shape the analyzer does not know loses all its rows, and `cosmic docs` and the guidance on
+--- an error lose the module with no other sign.
+function tree_docs.uncataloged(db: Build, excused?: {string: string}): {string}
+  local allowed = excused or uncataloged
+  local rows, trouble = db:rows(
+    "SELECT m.path, m.file, CAST(inflate(m.source) AS TEXT) FROM modules m WHERE m.kind NOT IN ('test', 'example') " ..
+      "AND m.file NOT GLOB '*_fixture.tl' AND m.path IN (SELECT from_module FROM uses WHERE module = 'cosmic.failure') " ..
+      "AND m.path NOT IN (SELECT module FROM catalog WHERE kind = 'error') ORDER BY m.path")
+  if rows == nil then
+    return { "reading the modules with no catalog rows: " .. tostring(trouble) }
+  end
+  local out: mut {string} = {}
+  local found: mut {string: boolean} = {}
+  for _, row in ipairs(rows) do
+    local path = row:text(1)
+    local line = worded_failure(row:text(3))
+    if line ~= nil then
+      found[path] = true
+      if allowed[path] == nil then
+        out[#out + 1] = row:text(2) .. ":" .. tostring(line) .. ": words a failure, but the error catalog has no row of " ..
+          path .. ": return it from a function of the module itself as `return nil, Failure.new(\"...\")` or " ..
+          "`return refuse(\"...\")`, teach internal/build/syntax_analyzer.tl's `static_text` the shape it has, or say why " ..
+          "in internal/build/tree_checks/docs.tl's `uncataloged`"
+      end
+    end
+  end
+  local stale: mut {string} = {}
+  for path in pairs(allowed) do
+    if found[path] ~= true then
+      stale[#stale + 1] = path .. " is named in internal/build/tree_checks/docs.tl's `uncataloged`, but has catalog " ..
+        "rows or words no failure -- remove it"
     end
   end
   table.sort(stale)
