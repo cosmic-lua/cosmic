@@ -266,9 +266,10 @@ local record Server
     --- The most bytes of the body of `req`, in place of
     --- `limits.body_bytes`, which nil keeps: so an upload route takes
     --- more than the rest, or a form route less. Called for a request
-    --- that has a body, in the connection's task once the head is read,
-    --- before the body, with the request the handler then gets: its
-    --- method, path, headers, peer and `tls`, so a request the app refuses anyway (a host it
+    --- that has a body (a Content-Length of 0 says it has none), in the
+    --- connection's task once the head is read, before the body, with
+    --- the request the handler then gets: its method, path, headers,
+    --- peer and `tls`, so a request the app refuses anyway (a host it
     --- does not answer to, a request in the clear) keeps the server's
     --- limit. Its body reads nothing yet: a read fails; and it must not
     --- call [`wait_gone`]. A
@@ -1476,13 +1477,13 @@ local function serve_conn(s: Serving, conn: Net.Conn)
       end
     end
     timed.deadline = Clock.monotonic_ns() + s.head_ns
-    local head, read = wire.read_head(input, s.head_limits)
+    local head, refusal = wire.read_head(input, s.head_limits)
     timed.deadline = nil
     if head == nil then
-      if read.status ~= 0 then
-        answer(s, conn, nil, read.status, read.why)
+      if refusal.status ~= 0 then
+        answer(s, conn, nil, refusal.status, refusal.why)
         linger(conn)
-      elseif read.why == Poll.TIMEOUT then
+      elseif refusal.why == Poll.TIMEOUT then
         answer(s, conn, nil, 408, "the head took longer than head_ns")
       end
       return

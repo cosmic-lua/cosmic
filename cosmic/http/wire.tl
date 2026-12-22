@@ -863,7 +863,8 @@ end
 --- (RFC 9110 8.6), or that is not the body's: a string's own length, or
 --- 0 where there is no body (nil or ""), but to HEAD, whose size is the
 --- GET's. A 304's is the size of a 200's body, as RFC 9110 8.6 asks,
---- which no body here shows, and is passed on as given. A reply it passes keeps its header lines for [`wire.send`].
+--- which no body here shows, and is passed on as given. A reply it passes keeps its header lines for
+--- [`wire.send`], so its headers must not change between.
 function wire.check(reply: wire.Reply): (true) | (nil, Failure)
   local status = reply.status
   if status < 100 or status > 999 then

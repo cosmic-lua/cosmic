@@ -737,3 +737,13 @@ local function test_each_head_of_one_input_is_read_as_the_first_is()
   local over, ended = wire.read_head(input, LIMITS)
   assert(over == nil and ended.status == 0)
 end
+
+--- A Host already found to be one is not looked at again; another is, however many came before it.
+local function test_each_other_host_of_one_input_is_held_to_what_a_host_is()
+  local input = wire.input(Stream.from_string("GET / HTTP/1.1\r\nHost: ok\r\n\r\nGET / HTTP/1.1\r\nHost: ok\r\n\r\n" ..
+      "GET / HTTP/1.1\r\nHost: a,b\r\n\r\n"))
+  assert(wire.read_head(input, LIMITS))
+  assert(wire.read_head(input, LIMITS))
+  local head, ended = wire.read_head(input, LIMITS)
+  assert(head == nil and ended.status == 400)
+end
