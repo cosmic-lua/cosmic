@@ -138,7 +138,7 @@ function ValueLists.first_value(ctx: Ctx, node: Ast.Node, alts: {Alt}): Type
   return ctx.invalid
 end
 
---- Reports the call `node`, which answers one of the lists `alts`, where `how` ("as a statement it") drops which one.
+--- Reports the call `node`, which returns one of the lists `alts`, where `how` ("as a statement it") drops which one.
 function ValueLists.ignored(ctx: Ctx, node: Ast.Node, alts: {Alt}, how: string)
   local call = Naming.call(ctx, node)
   report(ctx, "failure_ignored", node, subject(ctx, node) .. " answers one of " .. tostring(#alts) .. " lists of values, " ..

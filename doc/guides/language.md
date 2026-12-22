@@ -838,13 +838,21 @@ last line, a `return` or an error. Closing calls its type's `__close`.
 Lua closes nothing for nil, so an opener's failure would be lost, and a
 `<close>` local whose value may be nil is refused (`close_not_closable`).
 Take the value with `!` or `assert`, which raise the failure:
-`local child <close> = assert(Child.start(argv, opts))`. Where a failure is
-no error, test the value first: `if v ~= nil then local held <close> = v`.
-The same line holds a
+`local child <close> = assert(Child.start(argv, opts))`. The same line holds a
 [`Signal.guard`], a [`cosmic.net`] socket, an [`Http.open`] response or
 a file [`Fs.open_read`] opened, whose descriptor is its `fd`:
 `local f <close> = assert(Fs.open_read(path))`. [`Fs.read`] reads a whole
-file without one.
+file without one. Where a failure is no error, test the value first:
+
+```teal
+local Fs = require("cosmic.fs")
+
+local opened = Fs.open_read("notes.txt")
+if opened ~= nil then
+  local file <close> = opened
+  print(file.fd)
+end
+```
 
 A type of your own is closable too: declare it a class whose body has
 `function __close(self)`, and make each value as a table literal.

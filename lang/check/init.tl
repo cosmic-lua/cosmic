@@ -823,22 +823,19 @@ local function no_value_fix(ctx: Ctx, values: {Ast.Exp}, n: integer, what: strin
   return "give " .. plural(n, "value") .. ", or remove the " .. what .. "s that have none"
 end
 
---- The one name `node` gives a value to and drops it by: `_`, or a local that begins with `_` and nothing reads. Nil for any
---- other statement. A `<close>` local is read where its block ends.
+--- The one name `node` gives a value to and drops it by: a local that begins with `_` and nothing reads. Nil for any other
+--- statement. A `<close>` local is read where its block ends.
 local function dropping_name(ctx: Ctx, node: Ast.Node): string?
+  local id: integer? = nil
   if node.kind == "Local" then
     local b = node.bindings[1]
-    local held = if b ~= nil then ctx.scoped.vars[b.id] else nil end
-    if b ~= nil and held ~= nil and b.attr ~= "close" and b.name:sub(1, 1) == "_" and #held.reads == 0 then
-      return b.name
-    end
+    id = if b ~= nil and b.attr ~= "close" then b.id else nil end
   elseif node.kind == "Assign" then
     local target = node.targets[1]
-    if target ~= nil and target.kind == "Name" and target.text == "_" then
-      return "_"
-    end
+    id = if target ~= nil and target.kind == "Name" then target.binding else nil end
   end
-  return nil
+  local held = if id ~= nil then ctx.scoped.vars[id] else nil end
+  return if held ~= nil and held.name:sub(1, 1) == "_" and #held.reads == 0 then held.name else nil end
 end
 
 --- Checks that `n` names or targets are given `vals`, reporting the names left without a value and the values no name
@@ -853,6 +850,10 @@ local function check_counts(ctx: Ctx, node: Ast.Node, n: integer, vals: Values, 
     if dropped ~= nil then
       ValueLists.ignored(ctx, last, several, "given to " .. quoted(dropped) .. " alone it")
       return false
+    end
+    local bound = if node.kind == "Local" then node.bindings[1] else nil end
+    if bound ~= nil then
+      ctx.discards[bound.id] = "local " .. Naming.bound(several, true) .. " = " .. Naming.call(ctx, last)
     end
     -- One name keeps the first value alone: `string?` from `Fs.read(path)`, or refused where the lists are not told apart.
     local first = ValueLists.kept_value(ctx, last, several)
@@ -919,19 +920,27 @@ local function closable(t: Type): boolean
   return false
 end
 
---- Reports the `<close>` local `b`, of type `t`, given the value `written`, unless it holds a class or userdata record that
---- declares `__close` as a method, and is never nil: Lua closes nothing for nil, so an opener that failed would pass unseen.
-local function check_closable(ctx: Ctx, b: Ast.Binding, t: Type, written?: Ast.Exp)
+--- Reports the `<close>` local `b`, of type `t`, unless it holds a class or userdata record that declares `__close` as a
+--- method, and is never nil: Lua closes nothing for nil, so an opener that failed would pass unseen. `written` is the value
+--- it is given, and `declared` is the type of that value where `t` is one the program wrote.
+local function check_closable(ctx: Ctx, b: Ast.Binding, t: Type, written?: Ast.Exp, declared?: Type)
   if closable(t) then
     if t.tag == "nil" or nilable(t) then
+      local kind = show(ctx, ctx.store:non_nil(t))
+      if t.tag ~= "nil" and (written == nil or (declared ~= nil and declared.tag ~= "nil" and not nilable(declared))) then
+        report(ctx, "close_not_closable", b, quoted(b.name) .. " is a `<close>` local declared " .. tq(ctx, t) ..
+            ", which may be nil, and Lua closes nothing for nil",
+          (if written == nil then "give it a value, and declare it " else "declare it " end) .. quoted(kind), { show(ctx, t) })
+        return
+      end
       local call = if written ~= nil then peel(written) else nil end
       local made = if call ~= nil and (call.kind == "Call" or call.kind == "MethodCall") then Naming.call(ctx, call) else nil end
-      local kind = show(ctx, ctx.store:non_nil(t))
       report(ctx, "close_not_closable", b, quoted(b.name) .. " is a `<close>` local of " .. tq(ctx, t) .. ", which may be nil, and " ..
           "Lua closes nothing for nil: a value that was not made would pass unseen",
         (if made ~= nil then "take the value with `" .. made .. "!`, which raises where there is none, or bind it and test it " ..
             "first" else "test the value first" end) .. " (`if v ~= nil then local " .. b.name .. " <close> = v ... end`)" ..
-          (if t.tag == "nil" then "" else ", so that the local is " .. quoted(kind) end), { show(ctx, t) })
+          (if t.tag == "nil" then "" elseif declared ~= nil then ", and declare the local " .. quoted(kind) else
+            ", so that the local is " .. quoted(kind) end), { show(ctx, t) })
     end
     return
   end
@@ -1237,7 +1246,7 @@ local function local_statement(ctx: Ctx, s: Ast.Local)
       ctx.flow = Flow.narrow(ctx.flow, id_key(ctx, b.id), given, want)
     end
     if b.attr == "close" then
-      check_closable(ctx, b, ctx.vars[b.id], written) -- checked: index_may_be_nil
+      check_closable(ctx, b, ctx.vars[b.id], written, if want ~= nil then t else nil end) -- checked: index_may_be_nil
       Tests.closes(ctx)
     end
   end
@@ -2783,7 +2792,7 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
     end, function(_node: Ast.Node, _spelled: string, _found: LoadOrder.Found) end),
     literals = {}, spreads = {}, tags = {}, lists = {}, receivers = {}, declared = {}, union_fields = {}, spine = {},
     ternaries = {}, right_types = {}, spare = {}, plain_calls = {}, invalid = store.invalid, nil_type = store:atom("nil"), flow = Flow.start(), unfixed_now = {}, string_subs = {}, annotated = {}, assigning = {}, quiet = 0, proving = 0, closers = 0, callee_module = "", member_module = "", moves = {},
-    loops = {}, ranges = {}, lost_ranges = {}, map_reads = {}, keys = {}, edges = {}, guards = {}, ties = {}, coroutine_reads = {}, top = tops, module_table = module_table(input, lowered), initialized = {}, given = {}, handed = false, reads = {}, unfixed = {}, narrowed = {}, inert = {}, runs = {}, inferred = {}, boundaries = {}, types = {}, callees = {}, consts = {}, unread_schemas = {}, unfilled = {}, unfilled_literals = {}, united_literals = {}, unfilled_n = 0, field_maps = {}, call_columns = {}, row_lists = {}, row_columns = {}, starts = {}, library = {}, typed = typed ~= false, warnings = {},
+    loops = {}, ranges = {}, lost_ranges = {}, map_reads = {}, keys = {}, edges = {}, guards = {}, ties = {}, coroutine_reads = {}, top = tops, module_table = module_table(input, lowered), initialized = {}, given = {}, handed = false, reads = {}, unfixed = {}, narrowed = {}, inert = {}, runs = {}, inferred = {}, boundaries = {}, types = {}, callees = {}, consts = {}, unread_schemas = {}, unfilled = {}, unfilled_literals = {}, united_literals = {}, unfilled_n = 0, field_maps = {}, discards = {}, call_columns = {}, row_lists = {}, row_columns = {}, starts = {}, library = {}, typed = typed ~= false, warnings = {},
     unite = function(a: Type, b: Type): Type
       return store:union({ a, b })
     end,
@@ -2944,7 +2953,7 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
   local warnings = ctx.warnings
   for _, w in ipairs(Warnings.usage(ctx.filename, ctx.tokens, ctx.scoped, ctx.vars, function(t: Type): string
     return Types.display(t, {})
-  end)) do
+  end, ctx.discards)) do
     warnings[#warnings + 1] = w -- checked: view_written
   end
   table.sort(warnings, function(a: Warnings.Warning, b: Warnings.Warning): boolean -- checked: overload_none -- untyped: call

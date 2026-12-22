@@ -420,6 +420,15 @@ local function test_a_close_local_holds_a_class_that_declares_close_and_never_ni
   accepted(head .. open .. "local v = open(true)\nif v ~= nil then\n  local h <close> = v\nend\n")
   refused(head .. open .. "local h <close> = open(true)\n", "close_not_closable", "`h` is a `<close>` local of `Guard?`, which may be nil")
   refused(head .. "local h <close>: Guard? = nil\n", "close_not_closable", "which may be nil")
+  -- the fix names the type to declare where one is written, and no second `!`
+  local function fix_of(source: string): string
+    local r = Programs.run(head .. open .. source)
+    assert(Programs.codes(r) == "close_not_closable", Programs.codes(r))
+    return assert(r.errors[1]).fix
+  end
+  assert(fix_of("local h <close>: Guard? = open(true)!\n") == "declare it `Guard`")
+  assert(fix_of("local h <close>: Guard? = open(true)\n"):find("`open%(true%)!`.*declare the local `Guard`") ~= nil)
+  assert(fix_of("local h <close>: Guard?\n") == "give it a value, and declare it `Guard`")
   refused(head .. "local i <close> = nil\n", "close_not_closable", "which may be nil")
   refused(head .. "local p <close>: Plain = { n = 1 }\n", "close_not_closable",
     "`p` is a `<close>` local of `Plain`, and the class `Plain` declares no `__close`")
@@ -498,7 +507,7 @@ local function test_close_not_closable_says_an_interface_with_close_is_not_a_cla
       "local record Lib\n  type Closer = Closer\n  open: function(): Closer?, string\nend\nreturn Lib\n" }
   local head = "local Lib = require(\"lib\")\n"
   refused_with_fix(head .. "local x <close> = assert(Lib.open())\n", "`Closer` is not a class: it is an interface with", lib_fix, modules)
-  -- a value that may be nil is first one to test; of what is not closable at all, the reason and the fix agree for a union too
+  -- the reason and the fix agree for an optional and for a union
   refused_with_fix(own .. "local function f(c: Closer?)\n  local x <close> = c\nend\n",
     "of the union is not closable: `Closer` is not a class: it is an interface with a `__close`",
     "declare `Closer` as a class with `function __close(self)`")

@@ -1420,9 +1420,10 @@ a test of the first local of `local v, why = f()` narrows the others.
 such a call is no statement, and is given to no single name that
 nothing reads (`local _ = f()`, `failure_ignored`). its values are
 bound, or they are discarded on purpose with
-`local _, _ = f()`. a `<close>` local is never nil, for the same reason. `assert(f())` gives the values of one list: the
-list whose first value is never nil or false, where every other list's
-is `nil` or `false`. the failure a library returns is a
+`local _, _ = f()`. a `<close>` local is never nil, for the same
+reason. `assert(f())` gives the values of one list: the list whose
+first value is never nil or false, where every other list's is `nil` or
+`false`. the failure a library returns is a
 [`cosmic.failure`]. it holds its message, the path it concerns and its
 errno, apart, with `tostring` for its text. a type changes only by a
 guard: `is` of a class or a tagged union, a narrowing declaration, or
