@@ -27,6 +27,7 @@ local record RunItem
   status: string
   conclusion?: string
   created_at: string
+  run_attempt?: integer
   --- The workflow's file, from the repository's root.
   path?: string
 end
@@ -44,11 +45,13 @@ local record Fault
   jobs: mut {string}
 end
 
---- What the jobs of one run said, by its test or else the line, and in the order they said it.
+--- What the failed jobs of one run said.
 local record Said
+  --- Each failure, by the test it names or, where it names none, by its line.
   faults: mut {string:Fault}
+  --- The keys of `faults`, in the order the jobs said them.
   order: mut {string}
-  --- The failed jobs that said nothing of why.
+  --- The jobs that failed and said nothing of why, or that did not end by themselves.
   silent: mut {string}
   --- The jobs that said as many lines as GitHub keeps of a step.
   full: mut {string}
@@ -58,7 +61,7 @@ end
 local KEPT <const> = 10
 local KEEPS <const> = "GitHub keeps 10 lines of a step, so "
 
---- The events whose runs of main run every suite (ci/jobs.tl).
+--- The events whose runs of main run every leg (ci/jobs.tl).
 local FULL_EVENTS <const>: {string:boolean} = { schedule = true, workflow_dispatch = true }
 
 --- Lines any failed command of the kind ends with, which say nothing of its cause.
@@ -85,6 +88,12 @@ end
 --- The job each other's failure fails too (ci.yml).
 local JOINS <const>: {string:boolean} = { ci = true, gate = true }
 
+--- Whether `name` is that job's. Where a run is cancelled before it starts,
+--- GitHub names it by the expression ci.yml chooses its name with.
+local function is_join(name: string): boolean
+  return JOINS[name] == true or name:find("'gate'$") ~= nil
+end
+
 local function said_by(failed: PrereleaseSweep.Failed): Said
   local said: Said = { faults = {}, order = {}, silent = {}, full = {} }
   for _, job in ipairs(failed.jobs) do
@@ -104,7 +113,7 @@ local function said_by(failed: PrereleaseSweep.Failed): Said
       end
     end
     if #job.said >= KEPT then said.full[#said.full + 1] = job.name end
-    if not told and (JOINS[job.name] ~= true or #failed.jobs == 1) then
+    if not told and (not is_join(job.name) or #failed.jobs == 1) then
       said.silent[#said.silent + 1] = job.name
     end
   end
@@ -113,7 +122,7 @@ end
 
 local function described(run: RunItem): string
   return tostring(run.id) .. " (" .. run.event .. " on " .. (run.head_branch or "no branch") .. ", " ..
-    (run.conclusion or run.status) .. ", " .. run.created_at .. ")"
+    "attempt " .. tostring(run.run_attempt or 1) .. ", " .. (run.conclusion or run.status) .. ", " .. run.created_at .. ")"
 end
 
 --- Main's newest completed full run that is not `run`; nil where the newest
@@ -161,10 +170,11 @@ function Failed.report(client: GithubApi.Client, repository: string, id: integer
   if main ~= nil and main.conclusion == "failure" then
     there = said_by(PrereleaseSweep.failed_messages(client, repository, main.id))
   end
-  local too = 0
+  local tests, too = 0, 0
   for _, name in ipairs(here.order) do
     local fault = assert(here.faults[name])
     out[#out + 1] = "\n" .. fault.line .. "\n  failed on: " .. table.concat(fault.jobs, ", ")
+    if fault.test ~= nil then tests = tests + 1 end
     local same = if fault.test ~= nil then there.faults[name] else nil end
     if same ~= nil then
       too = too + 1
@@ -175,8 +185,8 @@ function Failed.report(client: GithubApi.Client, repository: string, id: integer
   end
   out[#out + 1] = ""
   if #here.silent > 0 then
-    out[#out + 1] = (if ended then "ended" else "still running, or ended" end) ..
-      " with no line that says why (read the log): " .. table.concat(here.silent, ", ")
+    out[#out + 1] = (if ended then "" else "still running, " end) ..
+      "cancelled, out of time, or failed with no line that says why (read the log): " .. table.concat(here.silent, ", ")
   end
   if #here.full > 0 then
     out[#out + 1] = KEEPS .. "more may have failed on: " .. table.concat(here.full, ", ")
@@ -188,17 +198,19 @@ function Failed.report(client: GithubApi.Client, repository: string, id: integer
     out[#out + 1] = KEEPS .. "main's run may have failed more on: " .. table.concat(there.full, ", ")
   end
   if #here.order > 0 then
-    out[#out + 1] = String.counted(#here.order, "failure") ..
-      (if main ~= nil then ", " .. tostring(too) .. " of them on main too" else "" end)
+    out[#out + 1] = String.counted(#here.order, "failure") .. (if main ~= nil and tests > 0
+      then ("; of the %s among them, main failed %d too"):format(String.counted(tests, "test"), too) else "" end)
   end
   return table.concat(out, "\n") .. "\n"
 end
 
 --- The run `word` names, by its id or by the address of its page, or of a
---- job of it, in `repository`; nil where it names none.
+--- job of it, in `repository`; nil where it names none, or one attempt of
+--- it, as only the latest is read.
 function Failed.run_id(word: string, repository: string): integer?
   local page = "https://github.com/" .. repository .. "/actions/runs/"
   local digits = if word:sub(1, #page) == page then word:sub(#page + 1):match("^%d+") else word:match("^%d+$") end
+  if word:find("/attempts/", 1, true) ~= nil then return nil end
   return math.tointeger(tonumber(digits))
 end
 
@@ -211,7 +223,8 @@ function Failed.command(words: {string}, client?: GithubApi.Client): integer
   if repository == "" then repository = "cosmic-lua/cosmic" end
   local id = if #words == 1 then Failed.run_id(words[1]!, repository) else nil end
   if id == nil then
-    local _, _ = Fs.put(Fs.stderr, "driver.tl failed: takes one run of " .. repository .. ", by its id or its page's address\n")
+    local _, _ = Fs.put(Fs.stderr, "driver.tl failed: takes one run of " .. repository ..
+        ", by its id or its page's address; it reads the latest attempt\n")
     return 2
   end
   local called, answer = pcall(function(): string

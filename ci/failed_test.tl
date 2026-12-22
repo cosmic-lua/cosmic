@@ -94,13 +94,13 @@ local function test_each_failure_is_said_once_with_mains_state()
     { id = 55, name = "gate", said = {} },
   })
   local text = Failed.report(client_of(answers), "o/r", 7)
-  has(text, "main's newest full run: 5 (schedule on main, failure, 2026-12-22T06:00:00Z)\n")
+  has(text, "main's newest full run: 5 (schedule on main, attempt 1, failure, 2026-12-22T06:00:00Z)\n")
   has(text, "test: FAIL  a.b_test test_c: took 12 ms\n  failed on: linux-x86_64, alpine-x86_64\n  main: failed too, on macos-aarch64\n")
   has(text, "test: FAIL  a.b_test test_d: no\n  failed on: linux-x86_64\n  main: that run does not show it failed\n")
   has(text, "a.tl:1:2: no (unused)\n  failed on: check\n\na.tl:9:2: no (unused)\n  failed on: check\n\n")
-  has(text, "ended with no line that says why (read the log): product\n")
+  has(text, "\ncancelled, out of time, or failed with no line that says why (read the log): product\n")
   has(text, "main's run failed with no line that says why on: alpine-x86_64\n")
-  has(text, "4 failures, 1 of them on main too\n")
+  has(text, "4 failures; of the 2 tests among them, main failed 1 too\n")
   assert(text:find("took 15 ms", 1, true) == nil and text:find("exited with code", 1, true) == nil, text)
 end
 
@@ -110,7 +110,7 @@ local function test_a_green_main_shows_no_failure()
   main_runs(answers, {}, { run_json(6, "workflow_dispatch", "success", 8) })
   local text = Failed.report(client_of(answers), "o/r", 7)
   has(text, "test_d: no\n  failed on: linux-x86_64\n  main: that run does not show it failed\n")
-  has(text, "4 failures, 0 of them on main too\n")
+  has(text, "4 failures; of the 2 tests among them, main failed 0 too\n")
 end
 
 local function test_a_main_with_no_full_run_is_said()
@@ -147,9 +147,10 @@ end
 --- nothing, it is named.
 local function test_a_silent_first_job_is_named()
   local answers = failed_run()
-  jobs(answers, 7, { { id = 71, name = "jobs", said = {} }, { id = 72, name = "ci", said = {} } })
+  jobs(answers, 7, { { id = 71, name = "jobs", said = {} },
+    { id = 72, name = "github.event_name == 'push' && 'ci' || 'gate'", said = {} } })
   main_runs(answers, {}, {})
-  has(Failed.report(client_of(answers), "o/r", 7), "\nended with no line that says why (read the log): jobs\n")
+  has(Failed.report(client_of(answers), "o/r", 7), "\ncancelled, out of time, or failed with no line that says why (read the log): jobs\n")
   jobs(answers, 7, { { id = 71, name = "jobs" }, { id = 72, name = "ci", said = {} } })
   has(Failed.report(client_of(answers), "o/r", 7), "(read the log): ci\n")
 end
@@ -160,7 +161,7 @@ local function test_a_run_that_did_not_end_well_is_not_said_to_be_clean()
       '{"id":7,"event":"push","path":".github/workflows/ci.yml","status":"in_progress","conclusion":null,"created_at":"2026-12-22T09:00:00Z"}' }
   main_runs(answers, {}, {})
   answers["repos/o/r/actions/runs/7/jobs?filter=latest&per_page=100"] = '{"jobs":[{"id":71,"name":"check","conclusion":null}]}'
-  has(Failed.report(client_of(answers), "o/r", 7), "\nstill running, or ended with no line that says why (read the log): check\n")
+  has(Failed.report(client_of(answers), "o/r", 7), "\nstill running, cancelled, out of time, or failed with no line that says why (read the log): check\n")
   answers["repos/o/r/actions/runs/7"] = run_json(7, "push", "startup_failure", 9)
   jobs(answers, 7, {})
   has(Failed.report(client_of(answers), "o/r", 7), "no job of it says why it did not pass\n")
@@ -178,7 +179,8 @@ end
 local function test_a_run_is_named_by_its_id_or_its_page()
   assert(Failed.run_id("51169750062", "o/r") == 51169750062)
   assert(Failed.run_id("https://github.com/o/r/actions/runs/12/job/34?pr=5", "o/r") == 12)
-  for _, word in ipairs({ "5169x", "https://github.com/o/r/pull/12", "https://github.com/o/other/actions/runs/12" }) do
+  for _, word in ipairs({ "5169x", "https://github.com/o/r/pull/12", "https://github.com/o/other/actions/runs/12",
+      "https://github.com/o/r/actions/runs/12/attempts/1" }) do
     assert(Failed.run_id(word, "o/r") == nil, word)
   end
   assert(Failed.command({}) == 2 and Failed.command({ "7", "8" }) == 2 and Failed.command({ "x" }) == 2)
