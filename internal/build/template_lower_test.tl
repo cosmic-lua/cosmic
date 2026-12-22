@@ -44,6 +44,13 @@ local function test_a_template_literal_reads_the_fields_of_the_value_it_is_given
   assert(got == "2 kinds: a=3 b=5 (big)", tostring(got))
 end
 
+--- Literal text and slots are joined 16 slots at a time, so a template takes any number of them.
+local function test_a_template_of_many_slots_gives_each_in_its_order()
+  local got = run(checked(HEAD .. "return Template.text([[" .. ("{{.a}}{{.b}},"):rep(20) .. "\n" ..
+      ("{{.b}}{{.a}}"):rep(150) .. "]], { a = \"x\", b = 7 })\n"))
+  assert(got == ("x7,"):rep(20) .. "\n" .. ("7x"):rep(150), tostring(got))
+end
+
 local function test_a_field_the_value_has_not_got_is_a_type_error_at_the_literal()
   local made = checked(HEAD .. 'local items = { { name = "a" } }\n' ..
       'return Template.text("{{range .items}}{{.nme}}{{end}}", { items = items }) .. tostring(1)\n')

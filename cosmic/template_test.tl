@@ -1035,6 +1035,18 @@ local function test_blank_text_may_come_before_type_and_between_type_and_mode()
   assert(out2:find('return html.trust("\\n<p>" .. s1 .. "</p>")', 1, true), out2)
 end
 
+local TEXT <const> = "{{type T from m.t}}{{mode text}}\n"
+
+--- A piece joins at most 16 slots, since a function has only so many locals and registers.
+local function test_a_long_run_of_slots_is_joined_in_pieces()
+  local out = compiled(TEXT .. ("{{.x}},"):rep(16) .. "{{.x}};{{.x}}")
+  local _, pieces = out:gsub("parts%[#parts %+ 1%] = ", "")
+  assert(pieces == 2 and out:find('.. s16 .. "," end do local s17', 1, true) ~= nil, out)
+  local one = compiled(TEXT .. ("{{.x}},"):rep(16))
+  assert(one:find("parts", 1, true) == nil, one)
+  assert(compiled("{{type T from m.t}}{{mode text}}"):find('return "" end', 1, true))
+end
+
 local function test_the_module_has_the_templates_lines()
   local src = "\n{{type T from m.t}}\n{{mode text}}\nat {{.L4\n   | m.f\n}} {{.L6}}\n{{if .a}}\n{{.L8}}\n{{else if .b}}\n{{.L10}}\n" ..
     "{{else}}\n{{.L12}}\n{{end}}\n{{range .c}}{{- .d -}}\n{{.L15}}\n  {{end}}\n{{with .e}}\n {{.L18}}\n{{end}}\n{{.L20}}"
@@ -1216,8 +1228,6 @@ local function rendered(src: string): string
   local module = chunk() as {string: function(): string} -- checked: cast_refused
   return module.render()
 end
-
-local TEXT <const> = "{{type T from m.t}}{{mode text}}\n"
 
 local function test_a_string_action_writes_its_bytes_as_literal_text()
   assert(rendered(TEXT .. '{{"{{"}}') == "\n{{")
