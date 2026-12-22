@@ -104,13 +104,16 @@ function Url.escape(text: string): string
   return raw.url_escape(text)
 end
 
+--- Why a `%` is refused, by its byte.
+local BAD_ESCAPE <const> = "'%%' at byte %d is not followed by two hex digits"
+
 --- `text` with each `%` and two hex digits, of either case, replaced by
 --- the byte they spell; `offset` is added to a byte position named in a
 --- refusal, for text taken from inside a longer string.
 local function unescape(text: string, offset: integer): (string) | (nil, Failure)
   local bytes, at = raw.url_unescape(text, false)
   if bytes == nil then
-    return refuse(("'%%' at byte %d is not followed by two hex digits"):format(at + offset))
+    return refuse(BAD_ESCAPE:format(at + offset))
   end
   return bytes
 end
@@ -170,17 +173,6 @@ function Url.segments(path: string): ({string}) | (nil, Failure)
   return out
 end
 
---- Reads `piece`, which starts at byte `at` of the whole text, as a name
---- or a value: `+` as a space, then escapes. In `lenient` mode a stray `%`
---- stays.
-local function decode_piece(piece: string, at: integer, lenient: boolean): (string) | (nil, Failure)
-  piece = (piece:gsub("%+", " "))
-  if lenient then
-    return (assert(raw.url_unescape(piece, true)))
-  end
-  return unescape(piece, at - 1)
-end
-
 --- `text` as a query string or an urlencoded form body
 --- (`application/x-www-form-urlencoded`, which share a grammar): split on
 --- `&` alone (a `;` is data, as an intermediary that splits on `&` would
@@ -210,38 +202,27 @@ function Url.decode_query(text: string, opts?: Url.QueryOptions): (Url.Query) | 
   local pairs_: mut {Url.Pair} = {}
   local by_name: mut {string: mut {string}} = {}
   local at = 1
-  while at <= #text + 1 do
-    local amp = text:find("&", at, true) or #text + 1
-    if amp > at then
-      if #pairs_ >= max_pairs then
-        return refuse(("the query holds more pairs than max_pairs (%d)"):format(max_pairs))
-      end
-      local piece = text:sub(at, amp - 1)
-      local eq = piece:find("=", 1, true)
-      local raw_name, raw_value = piece, ""
-      if eq ~= nil then
-        raw_name, raw_value = piece:sub(1, eq - 1), piece:sub(eq + 1)
-      end
-      local name, why = decode_piece(raw_name, at, lenient)
-      if name == nil then
-        return nil, why
-      end
-      local value, value_why = decode_piece(raw_value, at + (eq or 0), lenient)
-      if value == nil then
-        return nil, value_why
-      end
-      if check_utf8 and (not utf8.len(name) or not utf8.len(value)) then
-        return refuse(("the name or value of pair %d is not valid UTF-8"):format(#pairs_ + 1))
-      end
-      pairs_[#pairs_ + 1] = { name = name, value = value }
-      local values = by_name[name]
-      if values == nil then
-        by_name[name] = { value }
-      else
-        values[#values + 1] = value
-      end
+  while true do
+    -- Told before the next pair is read, which may be long.
+    if #pairs_ >= max_pairs and text:find("[^&]", at) ~= nil then
+      return refuse(("the query holds more pairs than max_pairs (%d)"):format(max_pairs))
     end
-    at = amp + 1
+    local after, name, value = raw.query_pair(text, at, lenient)
+    if after == nil then
+      if name == 0 then break end
+      return refuse(BAD_ESCAPE:format(name))
+    end
+    if check_utf8 and (not utf8.len(name) or not utf8.len(value)) then
+      return refuse(("the name or value of pair %d is not valid UTF-8"):format(#pairs_ + 1))
+    end
+    pairs_[#pairs_ + 1] = { name = name, value = value }
+    local values = by_name[name]
+    if values == nil then
+      by_name[name] = { value }
+    else
+      values[#values + 1] = value
+    end
+    at = after
   end
   return { pairs = pairs_, by_name = by_name }
 end
@@ -294,13 +275,9 @@ function Url.encode_query(list: {Url.Pair}): string
   return table.concat(out, "&")
 end
 
---- Why `text` is no URL when it holds a space or control byte, which a
---- URL holds only escaped, naming the first; "" when it holds none.
-local function unescaped_byte(text: string): string
-  local at = text:find("[\0-\32\127]")
-  if at == nil then
-    return ""
-  end
+--- Why `text`, which holds a space or control byte at `at`, is no URL: a
+--- URL holds one only escaped.
+local function unescaped_byte(text: string, at: integer): string
   local byte = String.byte_at(text, at)
   local what = if byte == 32 then "a space" elseif byte == 0 then "a NUL" else
     ("control byte 0x%02x"):format(byte) end
@@ -308,78 +285,59 @@ local function unescaped_byte(text: string): string
     format(what, at)
 end
 
---- Why [`read_host`] refuses a host.
-local function bad(why: string): (false, Failure)
-  return false, Failure.new("url: " .. why)
-end
-
---- Sets `parts`' host, lowercased, and port from an authority past its
---- user info; false and why when it is malformed.
-local function read_host(parts: Url.Parts, text: string): (true) | (false, Failure)
-  local host, rest: string, string
-  if text:sub(1, 1) == "[" then
-    local inner, tail = text:match("^%[([^%]]*)%](.*)$")
+--- The host, lowercased, and port of an authority past its user info:
+--- bytes `first` to `last` of `text`. `plain` is the last byte of the run
+--- of reg-name bytes it starts with. Nil and why when it is malformed.
+local function read_host(text: string, first: integer, plain: integer, last: integer): (string, integer?) | (nil, Failure)
+  local host: string
+  local colon = plain + 1
+  if text:sub(first, first) == "[" then
+    local inner, tail = text:sub(first, last):match("^%[([^%]]*)%](.*)$")
     if inner == nil or tail == nil then
-      return bad("an IPv6 host is missing its closing ']'")
+      return refuse("an IPv6 host is missing its closing ']'")
     end
-    host, rest = inner, tail
     -- A zone (`%25eth0`, RFC 6874) is not taken: no caller here dials a
     -- link-local address by its interface.
-    if Ip.ipv6(host) == nil then
-      return bad("the host in brackets is not an IPv6 address")
+    if Ip.ipv6(inner) == nil then
+      return refuse("the host in brackets is not an IPv6 address")
     end
+    if tail ~= "" and tail:sub(1, 1) ~= ":" then
+      return refuse("an IPv6 host's ']' is followed by something other than ':' and a port")
+    end
+    host, colon = inner, last - #tail + 1
   else
-    local colon = text:find(":", 1, true)
-    if colon == nil then
-      host, rest = text, ""
-    else
-      host, rest = text:sub(1, colon - 1), text:sub(colon)
+    if colon <= last then
+      colon = math.min(text:find(":", colon, true) or last + 1, last + 1)
+      if (text:find(":", colon + 1, true) or last + 1) <= last then
+        return refuse("the host holds more than one ':'; an IPv6 address goes in brackets, as http://[::1]/")
+      end
     end
-    if rest:find(":", 2, true) then
-      return bad("the host holds more than one ':'; an IPv6 address goes in brackets, as http://[::1]/")
-    end
+    host = text:sub(first, colon - 1)
     if host == "" then
-      return bad("the URL names no host")
+      return refuse("the URL names no host")
     end
-    if host:find("[%[%]]") then
-      return bad("the host holds a bracket outside an IPv6 address")
-    end
-    -- RFC 3986's reg-name, less its escapes: a byte outside it, as a
-    -- non-ASCII one, or an escape, which a browser decodes, would make
-    -- this host differ from the one a browser reaches.
-    if host:find("[^%w%-._~!$&'()*+,;=]") then
-      return bad("the host holds a byte other than a letter, a digit or one of -._~!$&'()*+,;=; " ..
+    if colon ~= plain + 1 then
+      if host:find("[%[%]]") then
+        return refuse("the host holds a bracket outside an IPv6 address")
+      end
+      -- RFC 3986's reg-name, less its escapes: a byte outside it, as a
+      -- non-ASCII one, or an escape, which a browser decodes, would make
+      -- this host differ from the one a browser reaches.
+      return refuse("the host holds a byte other than a letter, a digit or one of -._~!$&'()*+,;=; " ..
           "a name not in ASCII goes as its punycode (xn--)")
     end
   end
-  parts.host = host:lower()
-  if rest == "" or rest == ":" then
-    return true
-  end
-  if rest:sub(1, 1) ~= ":" then
-    return bad("an IPv6 host's ']' is followed by something other than ':' and a port")
-  end
-  local digits = rest:sub(2)
+  if colon >= last then return host:lower(), nil end
+  local digits = text:sub(colon + 1, last)
   if digits:find("%D") then
-    return bad("the port holds a byte other than a digit")
+    return refuse("the port holds a byte other than a digit")
   end
-  local value = (digits:gsub("^0+", ""))
-  local port = math.tointeger(tonumber(value)) or 0
-  if #value > 5 or port > 65535 then
-    return bad("the port is not a number from 0 to 65535")
+  if #digits > 5 then digits = (digits:gsub("^0+", "")) end
+  local port = math.tointeger(tonumber(digits)) or 0
+  if #digits > 5 or port > 65535 then
+    return refuse("the port is not a number from 0 to 65535")
   end
-  parts.port = port
-  return true
-end
-
---- The index of the last byte of `text` before its first match of the
---- pattern `stop` at or after `from`; `#text` when there is none.
-local function last_before(text: string, stop: string, from: integer): integer
-  local found = text:find(stop, from)
-  if found == nil then
-    return #text
-  end
-  return found - 1
+  return host:lower(), port
 end
 
 --- A URI reference's five parts (RFC 3986, appendix B): each nil where
@@ -593,44 +551,40 @@ end
 --- @return Parts | nil Its parts
 --- @return Failure | nil Why it was refused
 function Url.parse(text: string): (Url.Parts) | (nil, Failure)
-  local unescaped = unescaped_byte(text)
-  if unescaped ~= "" then
-    return nil, Failure.new(unescaped)
+  local unescaped, scheme_end, authority_end, after_user, plain, path_end, hash = raw.url_marks(text)
+  if unescaped ~= 0 then
+    return nil, Failure.new(unescaped_byte(text, unescaped))
   end
-  local _, scheme_end, scheme = text:find("^(%a[%w+.-]*)://")
-  if scheme == nil or scheme_end == nil then
+  if scheme_end == 0 then
     return refuse("the URL does not start with a scheme and '://', as https://example.com/ does")
   end
-  local authority_end = last_before(text, "[/?#]", scheme_end + 1)
-  local authority = text:sub(scheme_end + 1, authority_end)
-  local path_end = last_before(text, "[?#]", authority_end + 1)
-  local path = text:sub(authority_end + 1, path_end)
-  local parts: Url.Parts = { scheme = scheme:lower(), host = "", path = path }
-  -- A browser reads `\` in an http(s) authority as `/`, so it would end
-  -- the authority where this does not.
-  if authority:find("\\", 1, true) then
-    return refuse("the authority holds a '\\', which a browser reads as '/'; escape it with Url.escape")
-  end
-  local hostport = authority
-  local at = authority:find("@", 1, true)
-  if at ~= nil then
-    if authority:find("@", at + 1, true) then
+  local first = scheme_end + 4
+  -- A host of plain bytes alone holds neither a `\` nor an `@`.
+  if plain < authority_end or after_user ~= 0 then
+    local authority = text:sub(first, authority_end)
+    -- A browser reads `\` in an http(s) authority as `/`, so it would end
+    -- the authority where this does not.
+    if authority:find("\\", 1, true) then
+      return refuse("the authority holds a '\\', which a browser reads as '/'; escape it with Url.escape")
+    end
+    if after_user ~= 0 and (text:find("@", after_user, true) or authority_end + 1) <= authority_end then
       return refuse("the authority holds more than one '@'; escape the user info with Url.escape")
     end
-    parts.userinfo, hostport = authority:sub(1, at - 1), authority:sub(at + 1)
   end
-  local ok, why = read_host(parts, hostport)
-  if not ok then
-    return nil, why
+  local host, port = read_host(text, if after_user ~= 0 then after_user else first end, plain, authority_end)
+  if host == nil then
+    return nil, port
   end
-  local rest = text:sub(path_end + 1)
-  local hash = rest:find("#", 1, true)
-  if hash ~= nil then
-    parts.fragment, rest = rest:sub(hash + 1), rest:sub(1, hash - 1)
-  end
-  if rest ~= "" then
-    parts.query = rest:sub(2)
-  end
+  -- Every field in one literal: a table made with fewer grows as the rest are set.
+  local parts: Url.Parts = {
+    scheme = text:sub(1, scheme_end):lower(),
+    userinfo = if after_user ~= 0 then text:sub(first, after_user - 2) else nil end,
+    host = host,
+    port = port,
+    path = text:sub(authority_end + 1, path_end),
+    query = if path_end + 1 < hash then text:sub(path_end + 2, hash - 1) else nil end,
+    fragment = if hash <= #text then text:sub(hash + 1) else nil end,
+  }
   return parts
 end
 

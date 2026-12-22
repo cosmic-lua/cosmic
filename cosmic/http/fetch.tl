@@ -39,7 +39,8 @@ local type Dial = function(host: string, port: integer): (Net.Conn) | (nil, Fail
 local record Fetch
   --- What [`Fetch.open`] reads of [`Http.Options`], which
   --- [`cosmic.http`] checked; it refuses the options this path does not
-  --- take before it calls.
+  --- take before it calls. A table in it is no caller's, which could
+  --- change it while the request waits.
   record Options
     --- "2" for HTTP/2, over the network alone.
     version?: string
@@ -47,8 +48,9 @@ local record Fetch
     dial?: function(host: string, port: integer): (Net.Conn) | (nil, Failure)
     --- The unix socket each connection goes to, as HTTP/1.1 too.
     via?: Net.Address
-    --- What each connection reads, in place of a network, as HTTP/1.1.
-    script?: Scripts.Script
+    --- What each connection reads, in place of a network, as HTTP/1.1:
+    --- another for each attempt.
+    mut script?: Scripts.Script
     --- The request headers [`cosmic.http`] sends: the caller's, with
     --- the Accept-Encoding that `decompress` adds.
     headers?: {string:string}

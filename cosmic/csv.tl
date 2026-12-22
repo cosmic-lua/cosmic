@@ -383,54 +383,11 @@ end
 --- A name no other load on the handle holds, for its CSV table in temp.
 local counts: integer = 0
 
---- Copies CSV, from a file or text, into a new table `name` in the main
---- schema of `handle`, through the `csv` virtual table, which gives SQLite
---- the cells with no Lua value made for any. It reads what `table` reads,
---- with `source.delimiter` between fields, and refuses what `table` refuses
---- in the same words: its header names the columns as `table` names them,
---- then `rowid`, `oid`, `_rowid_` and `source.reserved` are renamed as
---- [`Csv.column_names`] renames, each with no declared type, and blank
---- lines are read by the header's width. A cell is typed as
---- `cosmic sql` types one: NULL when empty, an INTEGER or REAL when
---- plainly a number (`-`, digits with no leading zero, an optional
---- fraction and exponent), and TEXT otherwise; with `source.raw` every
---- cell is the text `table` reads. Returns what it made, or nil and why:
---- for what `table` refuses, a table `name` the main schema already
---- holds, a file that cannot be opened or read, a NUL byte, CSV with no
---- header, or a header wider than SQLite's 2000 columns. Nothing is left
---- behind on a failure. Raises unless exactly one of `path` and `text` is
---- given, and for a delimiter `table` would raise for, or NUL. A `path` is
---- read more than once, so it names a regular file that stays as it is
---- while it loads, not a pipe.
-function Csv.load(handle: Sqlite.Handle, name: string, source: Csv.Source): (Csv.Loaded) | (nil, Failure)
-  if (source.path == nil) == (source.text == nil) then
-    error("csv: load reads a path or a text, one of them", 2)
-  end
-  local delimiter = delimiter_of(source.delimiter)
-  if delimiter == "\0" then
-    error("csv: load's delimiter cannot be NUL, which SQL text cannot hold", 2)
-  end
-  if name:find("\0", 1, true) ~= nil then
-    return refuse("the table name holds a NUL byte")
-  end
-  local parameter: string
-  local text, path = source.text, source.path
-  if text ~= nil then
-    local nul = text:find("\0", 1, true)
-    if nul ~= nil then
-      return refuse("the CSV text holds a NUL byte at byte " .. tostring(nul))
-    end
-    parameter = "data=" .. literal(text)
-  elseif path ~= nil then
-    if path:find("\0", 1, true) ~= nil then
-      return refuse("the path holds a NUL byte")
-    end
-    parameter = "filename=" .. literal(path)
-  else
-    error("csv: load reads a path or a text, one of them", 2)
-  end
-  counts = counts + 1
-  local scratch = "temp." .. identifier("cosmic_csv_load_" .. tostring(counts))
+--- The copy [`Csv.load`] makes, through a `csv` table in temp named `own` and made with the arguments `parameter`.
+local function copy_through(handle: Sqlite.Handle, name: string, source: Csv.Source, own: string,
+                            parameter: string): (Csv.Loaded) | (nil, Failure)
+  local path = source.path
+  local scratch = "temp." .. identifier(own)
   local ok, trouble = handle:exec("SAVEPOINT cosmic_csv_load")
   if not ok then
     return refuse(tostring(trouble), path)
@@ -439,7 +396,6 @@ function Csv.load(handle: Sqlite.Handle, name: string, source: Csv.Source): (Csv
     local _, _ = handle:exec("ROLLBACK TO cosmic_csv_load; RELEASE cosmic_csv_load")
     return refuse(why, path)
   end
-  parameter = parameter .. ", delimiter=" .. literal(delimiter)
   ok, trouble = handle:exec("CREATE VIRTUAL TABLE " .. scratch .. " USING csv(" .. parameter .. ")")
   if not ok then
     return undone(tostring(trouble))
@@ -480,6 +436,80 @@ function Csv.load(handle: Sqlite.Handle, name: string, source: Csv.Source): (Csv
     return undone(tostring(trouble))
   end
   return { count = copied, keys = keys, columns = names }
+end
+
+--- Copies CSV, from a file or text, into a new table `name` in the main
+--- schema of `handle`, through the `csv` virtual table, which gives SQLite
+--- the cells with no Lua value made for any. It reads what `table` reads,
+--- with `source.delimiter` between fields, and refuses what `table` refuses
+--- in the same words: its header names the columns as `table` names them,
+--- then `rowid`, `oid`, `_rowid_` and `source.reserved` are renamed as
+--- [`Csv.column_names`] renames, each with no declared type, and blank
+--- lines are read by the header's width. A cell is typed as
+--- `cosmic sql` types one: NULL when empty, an INTEGER or REAL when
+--- plainly a number (`-`, digits with no leading zero, an optional
+--- fraction and exponent), and TEXT otherwise; with `source.raw` every
+--- cell is the text `table` reads. Returns what it made, or nil and why:
+--- for what `table` refuses, a table `name` the main schema already
+--- holds, a file that cannot be opened or read, a NUL byte, CSV with no
+--- header, or a header wider than SQLite's 2000 columns. Nothing is left
+--- behind on a failure. Raises unless exactly one of `path` and `text` is
+--- given, and for a delimiter `table` would raise for, or NUL. A `path` is
+--- read more than once, so it names a regular file that stays as it is
+--- while it loads, not a pipe.
+function Csv.load(handle: Sqlite.Handle, name: string, source: Csv.Source): (Csv.Loaded) | (nil, Failure)
+  if (source.path == nil) == (source.text == nil) then
+    error("csv: load reads a path or a text, one of them", 2)
+  end
+  local delimiter = delimiter_of(source.delimiter)
+  if delimiter == "\0" then
+    error("csv: load's delimiter cannot be NUL, which SQL text cannot hold", 2)
+  end
+  if name:find("\0", 1, true) ~= nil then
+    return refuse("the table name holds a NUL byte")
+  end
+  counts = counts + 1
+  local own = "cosmic_csv_load_" .. tostring(counts)
+  local parameter: string
+  local text, path = source.text, source.path
+  if text ~= nil then
+    local nul = text:find("\0", 1, true)
+    if nul ~= nil then
+      return refuse("the CSV text holds a NUL byte at byte " .. tostring(nul))
+    end
+    -- The handle holds the text, so SQLite neither parses it as SQL nor
+    -- keeps it in the temp schema.
+    parameter = "held=" .. own
+  elseif path ~= nil then
+    if path:find("\0", 1, true) ~= nil then
+      return refuse("the path holds a NUL byte")
+    end
+    parameter = "filename=" .. literal(path)
+  else
+    error("csv: load reads a path or a text, one of them", 2)
+  end
+  parameter = parameter .. ", delimiter=" .. literal(delimiter)
+  local function copied(): (Csv.Loaded?, Failure?)
+    local loaded, trouble = copy_through(handle, name, source, own, parameter)
+    return loaded, trouble
+  end
+  if text ~= nil then
+    local held, short = handle.connection:csv_text(own, text)
+    if not held then
+      return refuse(short)
+    end
+  end
+  local called, made, why = pcall(copied)
+  -- The text is let go however the copy ends, and first: it takes no
+  -- memory, where the rest may raise for want of it.
+  if text ~= nil then assert(handle.connection:csv_text(own)) end
+  if not called then
+    -- The copy raised between its steps, so its savepoint may still stand.
+    local _, _ = handle.connection:exec("ROLLBACK TO cosmic_csv_load; RELEASE cosmic_csv_load")
+    error(made, 0)
+  end
+  if made == nil then return nil, (assert(why, "a load that made nothing says why")) end
+  return made
 end
 
 return Csv

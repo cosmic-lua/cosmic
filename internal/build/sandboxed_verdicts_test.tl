@@ -488,13 +488,27 @@ local function test_a_tool_test_stands_across_a_rebuild_at_another_path(tmp: str
   ran("1 ran, 1 stood")
 end
 
---- A test that declares `tool` runs again when a module the tool
---- carries moves; one that does not declare it stands.
+--- A test that declares `tool` runs again when any byte of a module the
+--- tool carries moves; one that does not declare it stands while the
+--- module's source hash and bytecode, which its key holds, do not.
 local function test_a_tool_test_runs_again_when_a_module_the_tool_carries_moves(tmp: string)
   local rebuild, ran = tool_project(tmp)
   rebuild("UPDATE modules SET source = deflate(CAST(inflate(source) AS TEXT) || " ..
       "char(10) || '-- edited' || char(10)) WHERE path = 'cosmic.json'")
   ran("1 ran, 1 stood")
+end
+
+--- Every test of a project runs again when a standard-library module or a declaration that its program carries moves,
+--- whether it declares `tool` or not: its worker loads those from the program, and its closure, which is of the tree
+--- alone, holds none of them. The program here is a host program, whose workers run on no sealed database: a key of one
+--- that does holds no declaration.
+local function test_every_test_runs_again_when_the_library_the_tool_carries_moves(tmp: string)
+  local rebuild, ran = tool_project(tmp)
+  rebuild("UPDATE modules SET source_hash = sha256('edited') WHERE path = 'cosmic.json'")
+  ran("2 ran, 0 stood")
+  rebuild("UPDATE modules SET source_hash = sha256('edited') WHERE path = 'cosmic.json'; " ..
+      "UPDATE decls SET source = source || char(10) WHERE path = (SELECT min(path) FROM decls)")
+  ran("2 ran, 0 stood")
 end
 
 --- Writes `data` over the file at `path` in place, as a sandbox that

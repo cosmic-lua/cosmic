@@ -1115,6 +1115,20 @@ static int handle_reads_only (lua_State *L) {
   return cosmic_done(L);
 }
 
+/* csv_text(name, text): holds `text` for a `csv` table made with
+ * `held=name` to read, or lets go of it where `text` is nil, which does not
+ * fail. False and why where there is no memory for the copy. */
+static int handle_csv_text (lua_State *L) {
+  struct handle *h = checked_handle(L);
+  const char *name = luaL_checkstring(L, 2);
+  size_t size = 0;
+  const char *text = luaL_optlstring(L, 3, NULL, &size);
+  luaL_argcheck(L, text == NULL || memchr(text, 0, size) == NULL, 3, "a text with no NUL expected");
+  int rc = cosmic_csv_hold(h->db, name, text, size);
+  luaL_argcheck(L, rc != SQLITE_MISUSE, 2, "a name of at most 52 bytes expected");
+  return rc == SQLITE_OK ? cosmic_done(L) : failed_effect(L, NULL, rc);
+}
+
 static int handle_busy_timeout (lua_State *L) {
   lua_Integer ns = luaL_checkinteger(L, 2);
   if (ns < 0) return luaL_error(L, "sqlite: busy_timeout must be nonnegative");
@@ -2074,6 +2088,7 @@ static const luaL_Reg handle_methods[] = {
   {"last_insert_rowid", handle_last_insert_rowid},
   {"limit", handle_limit},
   {"busy_timeout", handle_busy_timeout},
+  {"csv_text", handle_csv_text},
   {"wait_ns", handle_wait_ns},
   {"time_limit", handle_time_limit},
   {"reads_only", handle_reads_only},

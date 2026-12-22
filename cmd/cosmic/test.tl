@@ -13,6 +13,7 @@ local mutate = require("internal.build.mutate")
 local log = logger.log
 local plural = require("internal.build.plural")
 local test = require("internal.build.test")
+local TestSelection = require("internal.build.test_selection")
 local test_against = require("internal.build.test_against")
 local test_key = require("internal.build.test_key")
 local test_report = require("internal.build.test_report")
@@ -192,7 +193,7 @@ local function mutation_run(root: string, asked: string, parsed: Flags.Parsed): 
   end
   local selectors: mut {string} = {}
   for _, word in ipairs(parsed.words) do
-    selectors[#selectors + 1] = test.selector(word, root)
+    selectors[#selectors + 1] = TestSelection.selector(word, root)
   end
   local passed: mut {string} = {}
   for _, flag in ipairs({ "--jobs", "--timeout" }) do
@@ -230,7 +231,7 @@ local function options_of(argv: {string}): Read
   if mutated ~= nil then return { code = mutation_run(root, mutated, parsed) } end
   local fuzz_deep = false
   local floors: test_report.Floors? = nil
-  local shard: test.Shard? = nil
+  local shard: TestSelection.Shard? = nil
   local profile: string? = nil
   local bench: test.BenchAsk? = nil
   -- A deep fuzz run asks each property for many inputs, for a while each, unless the environment says how many
@@ -276,7 +277,7 @@ local function options_of(argv: {string}): Read
   end
   local shard_flag = parsed.values["--shard"]
   if shard_flag ~= nil then
-    local chosen, shard_trouble = test.shard(shard_flag)
+    local chosen, shard_trouble = TestSelection.shard(shard_flag)
     if chosen == nil then
       log:complain("test: " .. shard_trouble)
       return { code = 2 }
@@ -290,11 +291,11 @@ local function options_of(argv: {string}): Read
   end
   local selectors: mut {string} = {}
   for _, word in ipairs(parsed.words) do
-    selectors[#selectors + 1] = test.selector(word, root)
+    selectors[#selectors + 1] = TestSelection.selector(word, root)
   end
-  local absent = test.absent(selectors, root)
+  local absent = TestSelection.absent(selectors, root)
   if #absent > 0 then
-    log:complain(test.unmatched(absent, root))
+    log:complain(TestSelection.unmatched(absent, root))
     return { code = 1 }
   end
   local list = parsed.set["--list"] == true
@@ -333,7 +334,7 @@ local function options_of(argv: {string}): Read
   local bail = parsed.set["--bail"] == true or Env.read("COSMIC_TEST_BAIL") == "1"
   local show_output = parsed.set["--show-output"] == true
   -- A test that stands prints nothing, so a run that names its tests' files and asks for their output runs them.
-  if show_output and test.names_files(selectors, root) then forced = true end
+  if show_output and TestSelection.names_files(selectors, root) then forced = true end
   -- A run asked to profile runs what it selects, since a test that stands writes no profile.
   local profile_dir = parsed.values["--profile"]
   if profile_dir ~= nil then
@@ -401,7 +402,7 @@ end
 verb.spec = {
   name = "test",
   guide = "none: the verb is for the tree's own checks and is described by `cosmic help test`; the quickstart is about reading data and writing programs, not running a tree's suite",
-  tests = { "internal.build.test_test", "internal.build.test_selection_test" },
+  tests = { "internal.build.test_test", "internal.build.test_selection_test", "internal.build.test_selection_tool_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
   bare = false,
   takes = "exact module names, source paths, directories and names of tests",

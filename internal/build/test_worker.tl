@@ -62,11 +62,11 @@ local record worker
     --- The lines of each module of `load_hits` and of `test_hits` as a row of hits writes them, where the report
     --- wrote them so (ascending, comma-separated, each run of adjacent lines as its first, a `+` and how many follow
     --- it): what the runner spells the test's row of without listing, sorting and joining them again
-    --- ([`internal.build.test`]'s `take_hits`). Shared as the hits are, so never changed.
+    --- ([`internal.build.test_hits`]'s `take_hits`). Shared as the hits are, so never changed.
     mut load_runs?: mut {string:string}
     mut test_runs?: mut {string:string}
     --- The largest line of each module of `load_hits` and of `test_hits`, as the report was read
-    --- ([`internal.build.test`]'s `place_hits`). Shared as the hits are, so never changed.
+    --- ([`internal.build.test_hits`]'s `place_hits`). Shared as the hits are, so never changed.
     mut load_largest?: mut {string:integer}
     mut test_largest?: mut {string:integer}
     --- The name of every module in the worker's `package.loaded` once
@@ -998,12 +998,16 @@ function worker.observed(): worker.ChildLoads
   return { processes = 1, modules = modules, all = all }
 end
 
+--- Taken as the module loads, so that a test which holds the clock
+--- ([`cosmic.clock.testing`]) is still timed by the host's.
+local host_clock <const> = sys.clock_gettime
+
 --- The monotonic clock, in nanoseconds, straight from the binding.
 --- internal.build.declared_key spells the same five lines, as cosmic.clock's
 --- monotonic_ns does: a harness module reaches the clock through the raw
 --- binding, and cosmic.clock is no library module the harness may load.
 local function monotonic_ns(): integer
-  local reading, trouble = sys.clock_gettime(sys.CLOCK_MONOTONIC)
+  local reading, trouble = host_clock(sys.CLOCK_MONOTONIC)
   if reading == nil then error("clock_gettime(CLOCK_MONOTONIC): " .. trouble, 2) end
   return reading
 end
@@ -1216,7 +1220,7 @@ end
 --- The hits of every line a report held, by the text that spelled it: every
 --- worker of a module reports the same lines for what its load ran, so
 --- one run reads each once, and the runner can tell a line it has folded
---- by its table ([`internal.build.test`]'s `take_hits`). The memo outlives a run,
+--- by its table ([`internal.build.test_hits`]'s `take_hits`). The memo outlives a run,
 --- which is safe since a table is a function of the text that keys it and
 --- is never changed; the runner's own memos of what it did with one are
 --- a run's.
@@ -1463,20 +1467,12 @@ end
 --- closure holds ([`test_inputs.modules`]), and `tree` the set of the
 --- modules of the tree's projection. A module of the tree outside the
 --- closure is refused, since the build does not follow it and a change
---- to it would leave the test's verdict standing; anything else --
---- the core's own modules, and whatever another database a test
---- attaches holds -- is no input of the tree and loads as ever.
--- TODO: hold a module the running program carries that is no module
--- of the tree -- in a project's tree, the standard library's -- for the
--- workers that run the program whole (`store`, `tool`, and a program
--- that is no portable artifact), once their keys hold the program's own
--- modules (a digest of its `modules` and `decls` beside the runtime
--- identity, which names only the core and the pins): the key of a worker
--- on a sealed database holds them already (internal.build.test_key's `extras_digest`),
--- but today a release that changes only the standard library's Teal leaves
--- standing a verdict of one of the others that read one of them outside its
--- closure. In this tree every module the program carries is a module of
--- the tree.
+--- to it would leave the test's verdict standing; anything else is no
+--- input of the tree and loads as ever: the core's own modules, whatever
+--- another database a test attaches holds, and a module the running
+--- program carries that the tree lacks (in a project's tree, the standard
+--- library's), which every key holds ([`internal.build.declared_key`]'s
+--- `library`).
 local function refusal(name: string, module_path: string, closure: {string:boolean},
                        tree: {string:boolean}): string?
   if closure[name] == true or tree[name] ~= true then return nil end
@@ -1814,7 +1810,7 @@ end
 --- carries (`carried`) that is neither in `loads` nor in the test's
 --- import closure (`closure`). A module the tool does not carry is the
 --- core's own, or Lua's, which the runtime's identity holds; one it
---- carries that is no module of the tree is the TODO above `refusal`.
+--- carries that is no module of the tree every key holds ([`internal.build.declared_key`]'s `library`).
 local function unkeyed(modules: {string}, carried: {string:boolean},
                        closure: {string:boolean}): {string}
   local listed: mut {string:boolean} = {}

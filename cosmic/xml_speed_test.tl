@@ -42,8 +42,12 @@ local function feed(text: string, size: integer, opts?: Xml.Options): integer
   return count + #(assert(p:finish()))
 end
 
+--- On loaded CI runners 2000 rows were read at half speed while 500 were read at full speed, so a
+--- linear read took over eight times. The events of 2000 rows hold about 4 MB, most likely more than
+--- the caches hold there. So this compares 125 with 500, which catches a little less: a quadratic
+--- part must be over half the cost of the 125 rows to pass the limit.
 local function test_a_document_reads_in_linear_time()
-  local small, large = table_of(500), table_of(2000)
+  local small, large = table_of(125), table_of(500)
   local ok, why = Speed.within(function()
     assert(Xml.events(small))
   end, function()

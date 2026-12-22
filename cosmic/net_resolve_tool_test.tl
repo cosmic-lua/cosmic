@@ -7,11 +7,11 @@ local Child = require("cosmic.child")
 local Env = require("cosmic.env")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
-local _ = require("cosmic.net") -- in the closure: the scripts require it
+local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
-local Udp = require("internal.build.udp_fixture")
+local DnsQuestion = require("internal.build.dns_question_fixture")
 local _ = require("internal.build.standalone")
 
 --- The program itself, which runs the lookup; only a server on the loopback
@@ -46,21 +46,6 @@ end
 local function v6(a: integer, b: integer, c: integer, d: integer,
                   e: integer, f: integer, g: integer, h: integer): Record
   return { type = TYPE_AAAA, data = string.pack(">I2I2I2I2I2I2I2I2", a, b, c, d, e, f, g, h) }
-end
-
---- The name and type a query asks, or nil for a message that is none.
-local function question(query: string): string?, integer, integer
-  local labels: mut {string} = {}
-  local at = 13
-  while true do
-    local size = query:byte(at)
-    if size == nil then return nil, 0, 0 end
-    if size == 0 then break end
-    labels[#labels + 1] = query:sub(at + 1, at + size)
-    at = at + size + 1
-  end
-  local qtype = string.unpack(">I2", query, at + 1)
-  return table.concat(labels, "."), qtype, at + 4
 end
 
 --- The response to `query` that says `reply`.
@@ -145,7 +130,7 @@ local function lookup(tmp: string, name: string, timeout_ms: integer,
                       guarded?: boolean, complete?: boolean, env?: {string:string}): {string}, {string}
   local script = tmp .. "/resolve.tl"
   assert(Fs.write(script, if guarded == true then GUARDED else SCRIPT end))
-  local server <close> = assert(Udp.bind("127.0.0.1", 0))
+  local server <close> = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
   local started = Test.cosmic({ "--standalone", script, name,
     tostring(server.address.port), tostring(timeout_ms), if complete == true then "complete" else "" end },
     { stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60), env = env })
@@ -157,18 +142,17 @@ local function lookup(tmp: string, name: string, timeout_ms: integer,
     if state.finished then
       result = state.result
     else
-      local packet, why = Udp.receive(server, Clock.ms(20))
+      local packet, why = server:receive(Clock.ms(20))
       if packet ~= nil then
-        local asked, qtype, question_end = question(packet.data)
-        assert(asked ~= nil, "a malformed query")
-        seen[#seen + 1] = tostring(qtype) .. " " .. asked
+        local asked = DnsQuestion.question(packet.data)
+        seen[#seen + 1] = tostring(asked.qtype) .. " " .. asked.name
         if guarded == true and #seen == 1 then assert(child:stop(sys.SIGINT)) end
-        local reply = serve(asked, qtype)
+        local reply = serve(asked.name, asked.qtype)
         if reply ~= nil then
-          assert(Udp.send(server, response(packet.data, reply, question_end), packet.address))
+          assert(server:send(response(packet.data, reply, asked.after), packet.address))
         end
       else
-        assert(why == Poll.TIMEOUT, why)
+        assert(why.kind == "timeout", why)
       end
     end
   end

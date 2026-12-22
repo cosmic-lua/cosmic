@@ -40,12 +40,14 @@
 --- user may search, as the server runs as a user of its own. Each run is a fresh copy, `bench-<tool>-<task>-*` in the temp directory, removed
 --- once the run is graded (as is each other directory the evals make), with
 --- `HOME` and `XDG_DATA_HOME` the tool's own under <out>/<tool>. ANTHROPIC_API_KEY, or HARNESS_ANTHROPIC_API_KEY,
---- is the key. <out>/report.md is the report, <out>/results.json each run's numbers, and each run's answer, the
+--- is the key; with neither, each run signs in with the access token then in the file ANTHROPIC_AUTH_TOKEN_FILE names
+--- (eval/credential.tl), as .github/workflows/agent-eval.yml's do. <out>/report.md is the report, <out>/results.json each run's numbers, and each run's answer, the
 --- agent's words, and the grade are in <out>/<tool>/<task>-<rep>.txt. [`agent`] runs this on the pinned
 --- release, in eval/, and the report is the text template eval/report.tmpl. [`Agent.execute`] works through an [`Agent.System`], which a test
 --- replaces with a fake.
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local Credential = require("eval.credential")
 local Env = require("cosmic.env")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
@@ -1297,7 +1299,9 @@ local function env_of(base: {string: string}, key: string, data: string, home: s
     local path = e["PATH"]
     e["PATH"] = if path ~= nil and path ~= "" then bin .. ":" .. path else bin end
   end
-  e["ANTHROPIC_API_KEY"] = key
+  -- With no key, each run is given the access token of its own time ([`Credential.signed`]).
+  e["ANTHROPIC_API_KEY"] = nil
+  if key ~= "" then e["ANTHROPIC_API_KEY"] = key end
   e["HARNESS_ANTHROPIC_API_KEY"] = nil
   e["XDG_DATA_HOME"] = data
   e["HOME"] = home
@@ -1305,6 +1309,19 @@ local function env_of(base: {string: string}, key: string, data: string, home: s
   for _, name in ipairs({ "NO_PROXY", "no_proxy" }) do
     local listed = e[name]
     e[name] = if listed ~= nil and listed ~= "" then listed .. ",127.0.0.1" else "127.0.0.1" end
+  end
+  return e
+end
+
+--- The environment a task's check gets: `base` without what signs in to an API or belongs to the CI job. A check runs
+--- what the model wrote, outside the agent's sandbox.
+local function check_env(base: {string: string}): {string: string}
+  local e: mut {string: string} = {}
+  for k, v in pairs(base) do
+    if k:match("^HARNESS_") == nil and k:match("^ANTHROPIC_") == nil and k:match("^GITHUB_") == nil and
+        k:match("^ACTIONS_") == nil and k:match("^OPENROUTER_") == nil and k:match("_TOKEN$") == nil then
+      e[k] = v
+    end
   end
   return e
 end
@@ -1446,7 +1463,7 @@ function Agent.execute(options: Agent.Options, system: Agent.System, key: string
       assert(set.code == 0, "the setup of " .. task.name .. " failed: " .. set.stderr)
     end
   end
-  -- Why the round stopped before its end: the first run ended before its first request, so the rest would too.
+  -- Why the round stopped before its end: the first run ended before a request was answered, so the rest would too.
   local halted: string? = nil
   local reached = false
   local ran, got = pcall(function(): {Agent.Result}
@@ -1590,11 +1607,22 @@ function Agent.execute(options: Agent.Options, system: Agent.System, key: string
           local asked: Agent.Output = { code = 127, stdout = "", stderr = unserved or "" }
           local ran, why = pcall(function()
             if unserved ~= nil then return end
-            asked = own.run(argv, work, run_env, options.timeout)
+            --- One ask, signed by the token of its own time where there is no key.
+            local function ask(words: {string}): Agent.Output
+              if key == "" then
+                local signs, unsigned = Credential.signed(base, key)
+                if signs == nil then return { code = 2, stdout = "", stderr = unsigned } end
+                for name, value in pairs(signs) do
+                  run_env[name] = value
+                end
+              end
+              return own.run(words, work, run_env, options.timeout)
+            end
+            asked = ask(argv)
             if follow_up == nil or asked.code ~= 0 then return end
             again[#again + 1] = "--continue"
             again[#again + 1] = follow_up
-            local next_asked = own.run(again, work, run_env, options.timeout)
+            local next_asked = ask(again)
             asked = { code = next_asked.code, stdout = asked.stdout .. "\n--- follow-up\n" .. next_asked.stdout,
               stderr = asked.stderr .. "\n--- follow-up\n" .. next_asked.stderr,
               seconds = (asked.seconds or 0) + (next_asked.seconds or 0) }
@@ -1602,21 +1630,22 @@ function Agent.execute(options: Agent.Options, system: Agent.System, key: string
           stop()
           if not ran then error(why, 0) end
           local left = Agent.lines_of(own.run({ "bash", "-c", "tool=" .. quoted(tool.path) .. "; files=" ..
-              quoted((options.testdata or "") .. "/files/" .. task.name) .. "; " .. task.check }, work, nil, 60).stdout)
+              quoted((options.testdata or "") .. "/files/" .. task.name) .. "; " .. task.check }, work, check_env(base), 60).stdout)
           local grade = "fail"
           if truth == "" then grade = "unfit" elseif left == truth then grade = "pass" end
           local spent = own.spent(tool.name, work:match("[^/]+$") or marker)
-          -- An error exit with no request made was not the model's: a setup that failed is told from a wrong answer.
+          -- An error exit with no request answered was not the model's: a setup that failed, or a sign-in the API
+          -- refused, is told from a wrong answer.
           local broke: string? = nil
           -- A timeout (124) is slow, not broken: its request may have been out when it ended.
-          if asked.code ~= 0 and asked.code ~= 124 and (spent == nil or spent.requests == 0) then
+          if asked.code ~= 0 and asked.code ~= 124 and (spent == nil or spent.requests == 0 or spent.output == 0) then
             grade = "broken"
             broke = Agent.first_line(if asked.stderr ~= "" then asked.stderr else asked.stdout end)
             if unserved == nil and not reached then
-              halted = "the first run ended before its first request (exit " .. tostring(asked.code) .. "): " ..
+              halted = "the first run ended before a request was answered (exit " .. tostring(asked.code) .. "): " ..
                 (broke or "no output")
             end
-          elseif spent ~= nil and spent.requests > 0 then
+          elseif spent ~= nil and spent.requests > 0 and spent.output > 0 then
             reached = true
           end
           write(options.out .. "/" .. tool.name .. "/" .. task.name .. "-" .. tostring(rep) .. ".txt",
@@ -2362,7 +2391,8 @@ function Agent.keep(put: function(): (true) | (nil, string), failed: function(st
   return nil, "not tried"
 end
 
---- Runs the evals `argv` asks for: 0 when every graded run passed, 1 when one did not, 2 for a bad command line. A test
+--- Runs the evals `argv` asks for: 0 when every graded run passed, 1 when one did not, 2 for a bad command line, 3 when
+--- the round is not whole (it stopped, or a run is broken or missing), so its numbers are not a result. A test
 --- gives `given`, the world to run them in.
 function Agent.main(argv: {string}, given?: Agent.World): integer
   local options, why = Agent.parse(argv)
@@ -2379,7 +2409,8 @@ function Agent.main(argv: {string}, given?: Agent.World): integer
     local _, _ = Clock.sleep(PUT_PAUSE)
   end }
   local key = world.env["ANTHROPIC_API_KEY"] or world.env["HARNESS_ANTHROPIC_API_KEY"] or ""
-  if key == "" then return complain("set ANTHROPIC_API_KEY or HARNESS_ANTHROPIC_API_KEY") end
+  local signs, unsigned = Credential.signed(world.env, key)
+  if signs == nil then return complain(unsigned) end
   assert(Fs.mkdirs(out))
   local system = world.system
   local round = options.round or out:match("([^/]+)/*$") or "round"
@@ -2520,15 +2551,18 @@ function Agent.main(argv: {string}, given?: Agent.World): integer
   log("report written: " .. tostring(#results) .. " runs")
   if stopped ~= nil then
     local _, _ = Fs.put(Fs.stderr, "eval/agent: stopped: " .. stopped .. "\n")
-    return 1
+    return 3
   end
   if missing > 0 then
     local _, _ = Fs.put(Fs.stderr, "eval/agent: " .. tostring(missing) .. " of " .. tostring(expected) ..
         " runs are not in the database: run the same command again to go on\n")
-    return 1
+    return 3
   end
   for _, r in ipairs(results) do
-    if r.grade == "fail" or r.grade == "broken" then return 1 end
+    if r.grade == "broken" then return 3 end
+  end
+  for _, r in ipairs(results) do
+    if r.grade == "fail" then return 1 end
   end
   return 0
 end

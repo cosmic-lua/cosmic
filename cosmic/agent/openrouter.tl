@@ -39,12 +39,12 @@
 ---
 --- There is no cache warming. The cache is the provider's: OpenAI's,
 --- DeepSeek's and the like cache on their own. Anthropic's models cache
---- what is marked: the system prompt is, and a request asks for a mark at
---- its end (`cache_control`), so the next reads the conversation from the
---- cache. Google's Gemini models have the system prompt marked, and cache
---- the rest on their own. Each request
---- names its session (`session_id`), so OpenRouter sends a conversation
---- to the server that holds its cache.
+--- what is marked: the system prompt is, and so is the end of each
+--- request but one for a summary, so the next reads the conversation
+--- from the cache. Google's Gemini models have the system prompt marked,
+--- and cache the rest on their own. Each request names its session
+--- (`session_id`), so OpenRouter sends a conversation to the server that
+--- holds its cache.
 
 local Auth = require("cosmic.agent.auth")
 local Failure = require("cosmic.failure")
@@ -334,10 +334,53 @@ local function functions(tools: Json.Value): {Json.Value}
   return out
 end
 
-local function body(input: Provider.Input): {string: Json.Value}
+--- `messages` with a cache mark on the last part of the last of them that is not empty and that the model did not write.
+--- The mark is on the part, not at the top of the request: Amazon Bedrock, which OpenRouter may send a conversation to,
+--- passes over that one.
+local function marked(messages: {Json.Value}): {Json.Value}
+  local at = 0
+  for i, m in ipairs(messages) do
+    local message = Json.object_of(m)
+    if message ~= nil and (message["role"] == "user" or message["role"] == "tool") and message["content"] ~= "" then
+      at = i
+    end
+  end
+  local out: mut {Json.Value} = {}
+  for i, m in ipairs(messages) do
+    local message = Json.object_of(m)
+    if i ~= at or message == nil then
+      out[#out + 1] = m
+    else
+      local given = blocks_of(message["content"])
+      local parts: mut {Json.Value} = {}
+      for n, block in ipairs(given) do
+        local part: mut {string: Json.Value} = {}
+        for k, v in pairs(Json.object_of(block) or NO_INPUT) do
+          part[k] = v
+        end
+        if n == #given then part["cache_control"] = { type = "ephemeral" } end
+        parts[#parts + 1] = part
+      end
+      local copy: mut {string: Json.Value} = {}
+      for k, v in pairs(message) do
+        copy[k] = v
+      end
+      copy["content"] = Json.array(parts)
+      out[#out + 1] = copy
+    end
+  end
+  return out
+end
+
+--- The body of a request for `input`; `reads_on` is whether a later request goes on from this one's end.
+local function body_of(input: Provider.Input, reads_on: boolean): {string: Json.Value}
+  local messages = chat_messages(input)
+  -- Anthropic's models cache up to a mark: with one at the end, the next request reads the conversation so far from
+  -- the cache.
+  if reads_on and input.model:sub(1, 10) == "anthropic/" then messages = marked(messages) end
   local out: mut {string: Json.Value} = {
     model = input.model,
-    messages = Json.array(chat_messages(input)),
+    messages = Json.array(messages),
     max_tokens = input.max_tokens,
     stream = input.stream,
     -- A model with no reasoning ignores it.
@@ -349,12 +392,13 @@ local function body(input: Provider.Input): {string: Json.Value}
   -- The same key for each request of a conversation keeps it on the server that holds its cache.
   local session = input.session
   if session ~= nil then out["session_id"] = session end
-  -- Anthropic's models cache up to a mark: OpenRouter puts one on the last block, so the next request reads the
-  -- conversation so far from the cache.
-  if input.model:sub(1, 10) == "anthropic/" then out["cache_control"] = { type = "ephemeral" } end
   local fns = functions(input.tools)
   if #fns > 0 then out["tools"] = Json.array(fns) end
   return out
+end
+
+local function body(input: Provider.Input): {string: Json.Value}
+  return body_of(input, true)
 end
 
 --- The body of a request that asks the model to sum up the conversation of `input`: its messages, then the ask, with
@@ -367,14 +411,13 @@ local function summary(input: Provider.Input): {string: Json.Value}
   asked[#asked + 1] = { role = "user", content = Json.array({ { type = "text", text = OpenRouter.SUMMARY_ASK } }) }
   local out: mut {string: Json.Value} = {}
   -- Low effort: a model whose reasoning counts against max_tokens keeps the most of them for the summary.
-  for k, v in pairs(body({ model = input.model, effort = "low", system = input.system, where = input.where,
-      tools = input.tools, messages = asked, max_tokens = input.max_tokens, stream = input.stream,
-      session = input.session })) do
-    out[k] = v
-  end
   -- No request reads on from this one, so its end is not worth a cache write; and the conversation is not read from
   -- the cache either, as Anthropic's holds it by the effort and the tool choice, which differ here.
-  out["cache_control"] = nil
+  for k, v in pairs(body_of({ model = input.model, effort = "low", system = input.system, where = input.where,
+      tools = input.tools, messages = asked, max_tokens = input.max_tokens, stream = input.stream,
+      session = input.session }, false)) do
+    out[k] = v
+  end
   if out["tools"] ~= nil then out["tool_choice"] = "none" end
   return out
 end
@@ -418,6 +461,8 @@ local function message(read: Stream.Read, delta?: function(piece: Stream.Piece))
   local calls: mut {integer: Call} = {}
   local order: mut {integer} = {}
   local finish: string? = nil
+  -- Why it ended, in the provider's own word.
+  local native: string? = nil
   local usage: mut {string: Json.Value} = {}
   -- The reasoning's pieces as they stream in, by their index, and the order of those.
   local reasoning: mut {integer: mut {string: Json.Value}} = {}
@@ -511,13 +556,19 @@ local function message(read: Stream.Read, delta?: function(piece: Stream.Piece))
       end
       local why = choice["finish_reason"]
       if why is string then finish = why end
+      local own = choice["native_finish_reason"]
+      if own is string and own ~= "" then native = own end
     end
     local u, _ = Json.to_object(chunk["usage"])
     if u ~= nil then
       local details, _ = Json.to_object(u["prompt_tokens_details"])
       local cached = count(details and details["cached_tokens"])
       local written = count(details and details["cache_write_tokens"])
-      usage["input_tokens"] = math.max(count(u["prompt_tokens"]) - cached - written, 0)
+      local asked = count(u["prompt_tokens"])
+      -- Google's Gemini models tell a prefix they cache and read in one request as both: count it once, as read.
+      local googles = (model or ""):sub(1, 7) == "google/"
+      if (googles and written == cached) or cached + written > asked then written = 0 end
+      usage["input_tokens"] = math.max(asked - cached - written, 0)
       usage["output_tokens"] = count(u["completion_tokens"])
       usage["cache_read_input_tokens"] = cached
       usage["cache_creation_input_tokens"] = written
@@ -538,6 +589,11 @@ local function message(read: Stream.Read, delta?: function(piece: Stream.Piece))
   local content: mut {Json.Value} = {}
   -- The calls whose arguments came broken, by id: why. Each goes to the model as one not run, so it can send it again.
   local bad: mut {string: Json.Value} = {}
+  if finish == "error" then
+    local reason = native
+    return nil, "the stream failed: the model stopped with an error" ..
+      (if reason ~= nil and reason ~= "error" then " (" .. reason .. ")" else "" end)
+  end
   local text = table.concat(words)
   if text ~= "" then content[#content + 1] = { type = "text", text = text } end
   for _, at in ipairs(order) do
@@ -556,7 +612,6 @@ local function message(read: Stream.Read, delta?: function(piece: Stream.Piece))
     end
     content[#content + 1] = { type = "tool_use", id = call_id, name = call.name, input = input }
   end
-  if finish == "error" then return nil, "the stream failed: the model stopped with an error" end
   local reason: string? = nil
   local ended = finish
   if ended is string then reason = STOPS[ended] end

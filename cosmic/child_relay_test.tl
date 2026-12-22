@@ -25,7 +25,7 @@ local Store = require("cosmic.store")
 local Tailscale = require("cosmic.tailscale")
 local Sandbox = require("cosmic.sandbox")
 local Test = require("cosmic.test")
-local Udp = require("internal.build.udp_fixture")
+local DnsQuestion = require("internal.build.dns_question_fixture")
 local sys = require("cosmic.sys")
 local ChildPolicy = require("internal.build.child_policy_fixture")
 local fixture = require("internal.build.child_policy_database_fixture")
@@ -713,7 +713,7 @@ end
 
 --- The reply of a name server that knows `svc.test` at 127.0.0.2 alone.
 local function dns_answer(query: string): string
-  local asked = Udp.question(query)
+  local asked = DnsQuestion.question(query)
   local id = string.unpack(">I2", query)
   local head = query:sub(13, asked.after)
   if asked.name ~= "svc.test" then
@@ -747,14 +747,14 @@ local function test_the_relay_resolves_through_the_name_servers_its_starter_read
   local refusal: string? = nil
   local granted_target = ""
   serving(function(granted: integer, _ungranted: integer)
-    local udp = assert(Udp.bind("127.0.0.1", 0))
+    local udp = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
     local stub = Poll.spawn(function()
       while true do
-        local packet, _ = Udp.receive(udp)
+        local packet, _ = udp:receive()
         if packet == nil then return end
-        local asked = Udp.question(packet.data)
+        local asked = DnsQuestion.question(packet.data)
         table.insert(queries, tostring(asked.qtype) .. " " .. asked.name)
-        assert(Udp.send(udp, dns_answer(packet.data), packet.address))
+        assert(udp:send(dns_answer(packet.data), packet.address))
       end
     end)
     local port = tostring(granted)
@@ -771,7 +771,7 @@ local function test_the_relay_resolves_through_the_name_servers_its_starter_read
       result, why = ran, tostring(trouble)
     end)
     stub:cancel()
-    udp:close()
+    local _, _ = udp:close()
     local ended = result
     if ended == nil then
       assert(ChildPolicy.unsandboxable(why), "the start was refused: " .. why)
