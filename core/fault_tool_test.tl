@@ -6,6 +6,7 @@
 --- Only the checked core has fault points, and CI runs this suite on
 --- it; any other core has no instrument to arm one with.
 
+local Both = require("internal.build.http_both_fixture")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Http = require("cosmic.http")
@@ -19,7 +20,8 @@ Test.policy{ requires = { "checked" }, profiles = { "cosmic" }, grants = { { pat
 --- The multi handle is made by the first request of a process, so its
 --- failure is walked in a fresh one: a failed curl_multi_init fails
 --- that request, and the next request makes it again and succeeds.
-test_child.register("multi_init", function(_args: {string}): integer
+-- TODO: remove this file with curl.
+local function multi_init(): integer
   local reply = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello"
   testing.fail_at("curl_multi_init")
   -- Http.open gives no shape for which step failed, only a message, which is not parsed: the fault
@@ -41,6 +43,12 @@ test_child.register("multi_init", function(_args: {string}): integer
   local _, blocks = testing.c_heap()
   if blocks ~= heap_blocks then return 16 end
   return 0
+end
+
+test_child.register("multi_init", function(_args: {string}): integer
+  local code = 1
+  Both.by_curl(function() code = multi_init() end)
+  return code
 end)
 
 local function test_a_failed_multi_init_does_not_poison_the_next_request(tmp: string)

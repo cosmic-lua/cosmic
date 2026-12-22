@@ -6,9 +6,11 @@
 --- `<out-dir>` must not exist yet: the home is `<out-dir>/home`, `tidy` is laid at `<out-dir>/home/src/tidy` as one git
 --- commit, and step N writes `<out-dir>/rN.out` and `rN.err`, with a line in `<out-dir>/log` of its exit status and
 --- time. Before the steps it records the guide's `cosmic agent policy` (`policy.out`) and an ask with no key
---- (`nokey.out`, `nokey.err`). It spends about eight Haiku runs and needs `ANTHROPIC_API_KEY`.
+--- (`nokey.out`, `nokey.err`). It spends about eight Haiku runs and needs `ANTHROPIC_API_KEY`, or the
+--- token file eval/credential.tl reads. It exits 1 where a step but a budgeted one did.
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local Credential = require("eval.credential")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local sys = require("cosmic.sys")
@@ -42,8 +44,8 @@ local PASSED <const>: {string} = {
 }
 
 --- The environment a step runs in: a home of its own under `home`, what [`PASSED`] names of this process's, and the
---- API key where `key` is one.
-local function environment(home: string, key?: string): {string: string}
+--- variables that sign the ask ([`Credential.signed`]) where it is `signed`.
+local function environment(home: string, signed?: {string: string}): {string: string}
   local host = sys.environ()
   local env: mut {string: string} = {
     HOME = home, XDG_DATA_HOME = home .. "/.local/share", XDG_CACHE_HOME = home .. "/.cache",
@@ -53,7 +55,9 @@ local function environment(home: string, key?: string): {string: string}
     local value = host[name]
     if value ~= nil then env[name] = value end
   end
-  if key ~= nil then env["ANTHROPIC_API_KEY"] = key end
+  for name, value in pairs(signed or {}) do
+    env[name] = value
+  end
   return env
 end
 
@@ -118,9 +122,11 @@ local function run(argv: {string}, program: string): integer
     local _, _ = Fs.put(Fs.stderr, "usage: bin/cosmic eval/guide.tl <cosmic-binary> <out-dir>\n")
     return 2
   end
-  local key = sys.environ()["ANTHROPIC_API_KEY"]
-  if key == nil or key == "" then
-    complain("no ANTHROPIC_API_KEY: each step calls the Claude API")
+  local host = sys.environ()
+  local key = host["ANTHROPIC_API_KEY"] or ""
+  local first, unsigned = Credential.signed(host, key)
+  if first == nil then
+    complain(unsigned .. ": each step calls the Claude API")
     return 2
   end
   -- Each step runs in `tidy`: a relative path would be read from there.
@@ -170,13 +176,26 @@ local function run(argv: {string}, program: string): integer
   local status = 0
   for index, words in ipairs(runs) do
     local name = names[index] or ""
-    local env = if name == "nokey" then environment(home) else environment(home, key) end
+    local signed: {string: string}? = nil
+    if name ~= "nokey" and name ~= "policy" then
+      local now, refused = Credential.signed(host, key)
+      if now == nil then
+        complain(refused)
+        status = 1
+        break
+      end
+      signed = now
+    end
+    local env = environment(home, signed)
     local line, why = record(binary, words, tidy, env, out, name)
     if line == nil then
       complain(why)
       status = 1
       break
     end
+    -- A step with a budget may end so by it.
+    local budgeted = table.concat(words, " "):find(" --budget ", 1, true) ~= nil
+    if name ~= "nokey" and not budgeted and line:sub(1, 7) ~= "exit 0 " then status = 1 end
     log[#log + 1] = line
     local _, _ = Fs.put(Fs.stdout, line .. "\n")
   end

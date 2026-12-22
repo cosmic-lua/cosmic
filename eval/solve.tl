@@ -17,6 +17,8 @@ local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local Clock = require("cosmic.clock")
 local Time = require("cosmic.time")
+local Sandbox = require("cosmic.sandbox")
+local Url = require("cosmic.url")
 local sys = require("cosmic.sys")
 
 local record Solve
@@ -48,29 +50,35 @@ local writable: {string} = { "project", "tmp", "config", "home" }
 --- and the tools the solver's Bash calls start, and the dynamic loader
 --- the CLI itself needs; /etc holds the loader's cache, passwd and
 --- nsswitch, hosts and resolv.conf, and the system's CA store. The
---- devices are those a program takes for granted, and /proc is the
---- sandbox's own pid namespace's (the CLI reads /proc/self).
+--- devices are those a program takes for granted. Its /proc is its own
+--- pid namespace's (the CLI reads /proc/self), or it does not start.
 --- /sys, /opt, /home, /root, /mnt and /var are left out: the CLI runs
 --- without them, and ~/.claude, a synced skills directory (/mnt/skills)
 --- and every checkout of this repository live there.
 -- TODO: keep /etc/claude-code (Claude Code's managed settings and
 -- CLAUDE.md, which it reads whatever CLAUDE_CONFIG_DIR says) from the
--- solver once cosmic.child's unveil can hide a path under one it gives;
+-- solver once a policy can hide a path under one it grants;
 -- until then eval/README.md asks for a host without it.
-local system: {string} = { "/usr", "/bin", "/lib", "/lib64", "/etc", "/dev/null", "/dev/zero",
-  "/dev/full", "/dev/random", "/dev/urandom", "/proc" }
+local system: {Sandbox.Path} = {
+  { path = "/usr", letters = "rx" }, { path = "/bin", letters = "rx" }, { path = "/lib", letters = "rx" },
+  { path = "/lib64", letters = "rx" }, { path = "/etc", letters = "r" }, { path = "/dev/null", letters = "rw" },
+  { path = "/dev/zero", letters = "rw" }, { path = "/dev/full", letters = "rw" },
+  { path = "/dev/random", letters = "r" }, { path = "/dev/urandom", letters = "r" },
+}
 
 --- The host's variables the solver is passed, each where it is set,
---- and nothing else of its environment: the proxy every request goes
---- through, the CA bundle the proxy's certificates chain to, and the
---- credentials and endpoint a host may give the CLI in its environment.
+--- and nothing else of its environment: the CA bundle a proxy's
+--- certificates chain to, and the credentials and endpoint a host may
+--- give the CLI in its environment. The proxy is not among them: the
+--- solver's start names the sandbox's relay there, which goes through
+--- the host's proxy itself.
 --- What a cloud session sets beside them is never passed: every token
 --- for another service, and the variables that would bring this
 --- checkout's instructions or a synced skill back in
 --- (CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD,
 --- CLAUDE_ADDITIONAL_DIRECTORIES, CLAUDE_CODE_SYNC_SKILLS).
-local passed: {string} = { "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy", "SSL_CERT_FILE",
-  "NODE_EXTRA_CA_CERTS", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL",
+local passed: {string} = { "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS",
+  "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL",
   "CLAUDE_CODE_OAUTH_TOKEN" }
 
 --- The variables of `passed` that name a file the CLI reads, which the
@@ -84,6 +92,10 @@ local files_named: {string} = { "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS" }
 --- solver can read it, as it could read a credential passed in its
 --- environment.
 local credentials: {string} = { "/home/claude/.claude/remote/.oauth_token" }
+
+--- The API the CLI talks to where the host names no other
+--- (ANTHROPIC_BASE_URL).
+local API <const> = "https://api.anthropic.com"
 
 local USAGE <const> = "usage: eval/solve <arena> --model <id> [--max-turns N] [--timeout S]"
 
@@ -122,7 +134,7 @@ function Solve.arguments(prompt: string, options: Solve.Options): {string}
 end
 
 --- The solver's whole environment: `passed` from `host`, and its own
---- HOME, CLAUDE_CONFIG_DIR, TMPDIR and PATH inside `arena`, PATH
+--- HOME, CLAUDE_CONFIG_DIR and PATH inside `arena`, PATH
 --- putting the arena's bin/ first, then `extra` (an interpreter's
 --- directories), then the system's, and COSMIC_TEST_SANDBOX=0.
 function Solve.environment(host: {string:string}, arena: string, extra: {string}): {string:string}
@@ -141,15 +153,10 @@ function Solve.environment(host: {string:string}, arena: string, extra: {string}
   env["PATH"] = table.concat(path, ":")
   env["HOME"] = arena .. "/home"
   env["CLAUDE_CONFIG_DIR"] = arena .. "/config"
-  env["TMPDIR"] = arena .. "/tmp"
-  -- The solver is uid 0 of a user namespace holding no capability, where
-  -- cosmic cannot sandbox a test worker and would run it unsandboxed
-  -- anyway; pinning that states the regime, and eval/check/grade.tl
-  -- grades under it.
-  -- TODO: once the solver gets a mapped non-root user (or capabilities)
-  -- in cosmic.child's sandbox, and a way to pass the CLI's root-only
-  -- OAuth token to it, drop this pin so the solver meets the sandboxed
-  -- regime a host grades in, and drop the grader's.
+  -- The solver is held by a Landlock ruleset, under which the kernel
+  -- refuses the mounts of a root of its own: cosmic cannot sandbox a test
+  -- worker there and would run it unsandboxed anyway. Pinning that states
+  -- the regime, and eval/check/grade.tl grades under it.
   env["COSMIC_TEST_SANDBOX"] = "0"
   return env
 end
@@ -178,48 +185,81 @@ function Solve.program(resolved: string, head: string,
   return { reads = { Fs.dirname(resolved), interpreter }, path = { Fs.dirname(interpreter) } }, ""
 end
 
---- The sandbox's unveil for `arena`: the arena's bin/ and `program`'s
---- `reads`, read-only, with every path of `host_reads` that `exists`;
---- and `writable` under the arena to change. It names no /tmp, so the
---- sandbox makes one of its own, which a stray write outside TMPDIR
---- reaches and the host never sees.
-function Solve.unveil(arena: string, program: Solve.Program, host_reads: {string},
-                      exists: function(string): boolean): Child.Unveil
-  local reads: mut {string} = {}
+--- The one host the solver reaches, as a policy's `connect` names it: the
+--- API's, or the one of `env`'s ANTHROPIC_BASE_URL. Nil and why where
+--- that is no http or https URL.
+function Solve.api(env: {string:string}): string?, string
+  local base = env["ANTHROPIC_BASE_URL"] or API
+  local url, why = Url.parse(base)
+  if url == nil then return nil, "ANTHROPIC_BASE_URL: " .. tostring(why) end
+  local ports: {string:integer} = { http = 80, https = 443 }
+  local port = url.port or ports[url.scheme]
+  if port == nil then
+    return nil, "ANTHROPIC_BASE_URL names no http or https host: " .. base
+  end
+  -- [`Url.parse`] takes an IPv6 host out of its brackets.
+  local named = if url.host:find(":", 1, true) ~= nil then "[" .. url.host .. "]" else url.host end
+  return named .. ":" .. tostring(port), ""
+end
+
+--- What the solver in `arena` is held to ([`cosmic.sandbox`]): a root of
+--- its own with the arena's bin/, `program`'s `reads` and every path of
+--- `host_reads` that `exists`, read-only; `writable` under the arena to
+--- change; a /tmp of its own, which a stray write outside TMPDIR reaches
+--- and the host never sees; `env`, its whole environment; and `api`, the
+--- one host it reaches.
+function Solve.policy(arena: string, program: Solve.Program, host_reads: {Sandbox.Path}, env: {string:string},
+                      api: string, exists: function(string): boolean): Sandbox.Policy
+  local grants: mut {Sandbox.Grant} = {
+    { path = "/tmp", letters = "rwxc" }, { calls = "fork" }, { calls = "jit" }, { calls = "fattr" },
+    { connect = api },
+  }
   local seen: mut {string:boolean} = {}
-  local function add(path: string)
+  local function add(path: string, letters: string)
     if seen[path] == true or not exists(path) then return end
     seen[path] = true
-    reads[#reads + 1] = path
-  end
-  for _, path in ipairs(host_reads) do
-    add(path)
+    grants[#grants + 1] = { path = path, letters = letters }
   end
   for _, path in ipairs(program.reads) do
-    add(path)
+    add(path, "rx")
   end
-  add(arena .. "/bin")
-  local writes: mut {string} = {}
+  add(arena .. "/bin", "rx")
+  for _, given in ipairs(host_reads) do
+    add(given.path, given.letters)
+  end
   for _, sub in ipairs(writable) do
-    writes[#writes + 1] = arena .. "/" .. sub
+    grants[#grants + 1] = { path = arena .. "/" .. sub, letters = "rwxc" }
   end
-  return { reads = reads, writes = writes }
+  return { grants = grants, isolate = { "file" }, setup = { set_env = env, tmp = true } }
+end
+
+--- The command the solver is started with: `claude` with `arguments`,
+--- its TMPDIR the arena's tmp/. `env` sets that, since a start whose
+--- policy has a /tmp of its own names it TMPDIR.
+function Solve.command(arena: string, claude: string, arguments: {string}): {string}
+  local out: mut {string} = { "/usr/bin/env", "TMPDIR=" .. arena .. "/tmp", claude }
+  for _, word in ipairs(arguments) do
+    out[#out + 1] = word
+  end
+  return out
 end
 
 --- The host paths to give beside the program: `system`, the files
 --- `files_named` names in `env` where each is absolute, and the
 --- credential files.
-function Solve.host_reads(env: {string:string}): {string}
-  local reads: mut {string} = {}
-  for _, path in ipairs(system) do
-    reads[#reads + 1] = path
+function Solve.host_reads(env: {string:string}): {Sandbox.Path}
+  local reads: mut {Sandbox.Path} = {}
+  for _, given in ipairs(system) do
+    reads[#reads + 1] = given
   end
   for _, name in ipairs(files_named) do
     local path = env[name]
-    if path ~= nil and path:sub(1, 1) == "/" then reads[#reads + 1] = path end
+    if path ~= nil and path:sub(1, 1) == "/" then
+      reads[#reads + 1] = { path = path, letters = "r" }
+    end
   end
   for _, path in ipairs(credentials) do
-    reads[#reads + 1] = path
+    reads[#reads + 1] = { path = path, letters = "r" }
   end
   return reads
 end
@@ -230,13 +270,6 @@ end
 function Solve.status(result: Child.Result): integer
   if result.timed_out then return 124 end
   return Child.shell_status(result)
-end
-
---- The command, run in the solver's sandbox, that exits 0 only when
---- the sandbox's /proc does not show `host_pid`, a pid outside its pid
---- namespace: when that /proc is its own.
-function Solve.proc_probe(host_pid: integer): {string}
-  return { "/bin/sh", "-c", "test ! -e /proc/" .. tostring(host_pid) }
 end
 
 local function complain(message: string)
@@ -339,30 +372,12 @@ function Solve.main(argv: {string}): integer
   end
   local host = sys.environ()
   local env = Solve.environment(host, arena, program.path)
-  local unveil = Solve.unveil(arena, program, Solve.host_reads(env), exists)
-  -- Where the kernel refuses the sandbox a procfs of its own, cosmic.child
-  -- binds the host's /proc read-only instead (core/sandbox_root.c's
-  -- place_proc), and through it the solver could read every host
-  -- process's environment and reach the checkout by /proc/<pid>/root.
-  -- This process is outside the sandbox's pid namespace, so its pid
-  -- shows under /proc there only when that /proc is the host's -- or
-  -- when it is 1 or 2 (a container's entrypoint), the sandbox's own
-  -- init's and the probe's, which refuses a sound sandbox: safe, and
-  -- the manual launch remains.
-  -- TODO: ask cosmic.child whether the sandbox's /proc is its own
-  -- (core/sandbox_root.c's build_root knows, as own_proc) once it reports
-  -- that, in place of this probe.
-  local probe, probe_trouble = Child.run(Solve.proc_probe(Proc.pid()), { env = {},
-    cwd = arena .. "/project", stdin = "null", stdout = "null", stderr = "null",
-    sandbox = { unveil = unveil }, timeout_ns = Child.FOREVER })
-  if probe == nil then
-    complain(tostring(probe_trouble) .. " (where the sandbox is unavailable, eval/README.md has the manual launch)")
-    return 2
-  elseif Solve.status(probe) ~= 0 then
-    complain("the sandbox's /proc is the host's, not its own; not running the solver there " ..
-        "(eval/README.md has the manual launch)")
+  local api, api_trouble = Solve.api(env)
+  if api == nil then
+    complain(api_trouble)
     return 2
   end
+  local policy = Solve.policy(arena, program, Solve.host_reads(env), env, api, exists)
   local outputs: mut {integer} = {}
   for _, name in ipairs({ "transcript.jsonl", "stderr" }) do
     local out, wtrouble = sys.open(arena .. "/" .. name, sys.O_WRONLY | sys.O_CREAT | sys.O_TRUNC, 0x1a4)
@@ -372,10 +387,7 @@ function Solve.main(argv: {string}): integer
     end
     outputs[#outputs + 1] = out
   end
-  local command: mut {string} = { resolved }
-  for _, word in ipairs(Solve.arguments(prompt, options)) do
-    command[#command + 1] = word
-  end
+  local command = Solve.command(arena, resolved, Solve.arguments(prompt, options))
   local wrote, wtrouble = Fs.write(arena .. "/started_at", now())
   if not wrote then
     complain(tostring(wtrouble))
@@ -386,13 +398,12 @@ function Solve.main(argv: {string}): integer
   -- exit_code are written, then delivers it as it closes.
   local guard <close> = assert(Signal.guard())
   local result, trouble = Child.run(command, {
-    env = env,
     cwd = arena .. "/project",
     stdin = "null",
     stdout = outputs[1],
     stderr = outputs[2],
     timeout_ns = Clock.seconds(options.timeout),
-    sandbox = { unveil = unveil },
+    policy = policy,
   })
   for _, out in ipairs(outputs) do
     local _, _ = Fs.close(out)

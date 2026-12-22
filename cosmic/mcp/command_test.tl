@@ -209,10 +209,10 @@ return function(_: {string}): integer
 end
 ]]))
   local r = called(tool(work), "x")
-  -- COSMIC_STANDALONE is the program's own, set as it runs a file outside any tree, COSMIC_SANDBOX_HELD what its start
-  -- held it to (Sandbox.held), and the COSMIC_PROFILE* variables a profiled run's core passes on to every child it
+  -- COSMIC_STANDALONE is the program's own, set as it runs a file outside any tree, and the
+  -- COSMIC_PROFILE* variables a profiled run's core passes on to every child it
   -- starts (core/coverage.c), the runtime's own.
-  local seen = text_of(r):gsub("COSMIC_STANDALONE", ""):gsub("COSMIC_SANDBOX_HELD", ""):gsub("COSMIC_PROFILE[%w_]*", ""):gsub("^ +", ""):gsub(" +$", "")
+  local seen = text_of(r):gsub("COSMIC_STANDALONE", ""):gsub("COSMIC_PROFILE[%w_]*", ""):gsub("^ +", ""):gsub(" +$", "")
   assert(r.isError == nil and seen == "", text_of(r))
   local missing = McpServer.command{ tool = { name = "gone", inputSchema = Mcp.object_schema({}) },
     argv = { work .. "/no-such-program" }, policy = { grants = { { path = work, letters = "rx" } } } }

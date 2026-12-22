@@ -280,6 +280,65 @@ local function test_an_answer_holds_any_bytes_and_a_large_value_and_the_snippet_
   worker_close(w)
 end
 
+--- A stop check that holds the thread past the snippet's time does not cost it an answer that came meanwhile.
+local function test_an_answer_that_came_as_a_stop_check_held_the_thread_is_taken()
+  local w = set_of_worker()
+  local dir = assert(Fs.mkdtemp("agent-worker-"))
+  -- The worker is started, in `dir`, so the time of the next snippet is its own.
+  assert(assert(worker_run(w, "return 1\n", { cwd = dir, seconds = 60 }))["value"] == 1)
+  local held = false
+  -- The snippet goes on once the first check holds the thread, which it does until the snippet's time is out and its
+  -- last statement ran, however slow the host.
+  local answer, why = worker_run(w, "local Fs, Clock = require(\"cosmic.fs\"), require(\"cosmic.clock\")\n" ..
+      "while not assert(Fs.status(\"held\")).exists do assert(Clock.sleep(Clock.ms(20))) end\n" ..
+      "assert(Fs.write(\"ran\", \"\"))\nreturn 7\n",
+    { cwd = dir, seconds = 2, stopped = function(): boolean
+      if not held then
+        held = true
+        assert(Fs.write(dir .. "/held", ""))
+        local from = Clock.monotonic_ns()
+        while Clock.monotonic_ns() < from + Clock.seconds(3) or
+            (not assert(Fs.status(dir .. "/ran")).exists and Clock.monotonic_ns() < from + Clock.seconds(20)) do
+          local _, _ = sys.nanosleep(Clock.ms(50))
+        end
+        -- And a while for the answer itself.
+        local _, _ = sys.nanosleep(Clock.seconds(1))
+      end
+      return false
+    end })
+  assert(answer ~= nil and answer["value"] == 7, tostring(why))
+  worker_close(w)
+end
+
+--- A snippet whose call was still served at its time ran past it, though it answers at once when the call ends.
+local function test_a_snippet_whose_call_ends_past_its_time_ran_past_it()
+  local w = set_of_worker()
+  local dir = assert(Fs.mkdtemp("agent-worker-"))
+  assert(assert(worker_run(w, "return 1\n", { cwd = dir, seconds = 60 }))["value"] == 1)
+  local serving, asking, held = false, false, false
+  local answer, why = worker_run(w, "local _, _ = pcall(require(\"cosmic.agent.host\").history, \"SELECT 1\")\nreturn 7\n",
+    { cwd = dir, seconds = 2, serve = function(_: string, _: Json.Value, budget: Worker.Budget): (Json.Value) | (nil, Failure)
+      serving = true
+      while true do
+        asking = true
+        local over = budget.over()
+        asking = false
+        if over or not Clock.sleep(Clock.ms(1)) then break end
+      end
+      return nil, Failure.new("stopped at the time limit")
+    end, stopped = function(): boolean
+      -- One check, not the call's own, holds the thread past the snippet's time, so the call ends in the last look for
+      -- an answer.
+      if serving and not asking and not held then
+        held = true
+        local _, _ = sys.nanosleep(Clock.ms(2500))
+      end
+      return false
+    end })
+  assert(answer == nil and tostring(why):find("ran past 2 seconds", 1, true) ~= nil, tostring(why))
+  worker_close(w)
+end
+
 --- A snippet that prints without end runs to its timeout, the worker read as it writes.
 local function test_a_snippet_that_prints_without_end_runs_to_its_timeout()
   local w = set_of_worker()
@@ -989,8 +1048,7 @@ local function test_a_snippet_edits_a_file_and_a_miss_says_which_edit()
   worker_close(w)
 end
 
---- A write refused beneath what the worker's start named its sandbox holding read-only (a cap in COSMIC_SANDBOX_HELD,
---- [`Sandbox.held`]) says which name holds it and the --grant that reopens it; refused elsewhere, as beneath a source a
+--- A write refused beneath what a request names the worker's sandbox holding read-only says which name holds it and the --grant that reopens it; refused elsewhere, as beneath a source a
 --- grant reopened, it says nothing of a grant.
 local function test_a_refused_write_is_told_as_held_only_where_the_worker_holds_it()
   -- Root writes past a mode, so the refusal below needs another user: CI's runners are one.
@@ -1007,10 +1065,10 @@ local function test_a_refused_write_is_told_as_held_only_where_the_worker_holds_
   -- The mode comes back however the cases end, so the scratch directory can go.
   local ok, trouble = pcall(function()
     for _, case in ipairs({ { held = dir .. "/cosmic", told = true }, { held = dir .. "/build", told = false } }) do
-      local env = Test.environment()
-      env["COSMIC_SANDBOX_HELD"] = "path rwxc " .. dir .. "\ncap r " .. case.held
-      local started = Test.cosmic({ "agent", "worker" }, { env = env, timeout_ns = -1 })
-      local w = Worker.new(started.argv, started.options)
+      local w = set_of_worker()
+      -- Its first request starts it, under no policy, which names nothing held; the mode alone refuses the write.
+      assert(assert(worker_run(w, "return 1\n", { cwd = dir, seconds = 60 }))["ok"] == true)
+      w.read_only = { case.held }
       local answer = assert(worker_run(w, code, { cwd = dir, seconds = 60 }))
       local why = tostring(answer["error"])
       assert(answer["ok"] == false and why:find("host: write: ", 1, true) ~= nil, shown(answer))

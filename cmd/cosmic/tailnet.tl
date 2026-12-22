@@ -82,7 +82,9 @@ local record verb
     launch: function(node: shared.Node, argv: {string}, err: function(line: string)): integer
     --- Joins standard input and output to a port for `connect`
     --- ([`shared.connect`]): the exit code.
-    join: function(state: string, host: string, port: integer, err: function(line: string)): integer
+    join: function(state: string?, host: string, port: integer, err: function(line: string)): integer
+    --- Whether this process is in a `run` ([`shared.inside`]).
+    inside: function(): boolean
     --- Joins ports of the loopback to the tailnet's for `forward`
     --- ([`shared.forward`]): the exit code.
     forward: function(node: shared.Node, routes: {shared.Route}, err: function(line: string)): integer
@@ -254,14 +256,15 @@ function verb.show(plan: verb.Plan, url: string, err: function(line: string))
   env["TS_AUTHKEY"] = nil
   env["TS_AUTH_KEY"] = nil
   -- `open` says on stderr why it opened nothing; a browser's own is noise.
-  local child <close>, why = Child.start(argv, {
+  local started, why = Child.start(argv, {
     timeout_ns = Child.FOREVER, env = env, stdin = "null", stdout = "null",
     stderr = if argv[1] == OPEN then nil else "null" end,
   })
-  if child == nil then
+  if started == nil then
     err("cosmic: tailscale: could not open the browser: " .. tostring(why))
     return
   end
+  local child <close> = started
   local result, _ = child:wait()
   if result ~= nil and not result.ok then
     local how = if result.code ~= nil then "exit " .. tostring(result.code) else "signal " .. tostring(result.signal) end
@@ -471,6 +474,7 @@ local standard: verb.Io = {
   last = shared.last,
   launch = shared.run,
   join = shared.connect,
+  inside = shared.inside,
   forward = shared.forward,
   find = function(name: string): string?
     local path, _ = Proc.find(name)
@@ -693,9 +697,13 @@ function verb.run(line: verb_spec.Read, io?: verb.Io): integer
     if host == nil or host == "" or number == nil or #parsed.words > 2 then
       return refuse(complain, "connect takes a host and a port, as ssh's ProxyCommand gives them: connect %h %p", sub)
     end
+    -- A node the line names is another than the `run`'s, perhaps.
+    if to.inside() and parsed.values["--hostname"] == nil and parsed.values["--state"] == nil then
+      return to.join(nil, host, number, to.err)
+    end
     local node, astray = node_of(to, parsed)
     if node == nil then return refuse(complain, astray.why, sub) end
-    return to.join(node.state!, host, number, to.err)
+    return to.join(node.state, host, number, to.err)
   end
   if sub == "forward" then
     local routes: mut {shared.Route} = {}

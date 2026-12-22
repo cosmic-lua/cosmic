@@ -7,6 +7,9 @@
 --- - A module ([`cosmic.fs`], or `fs` for its last name). A module page
 ---   lists the signature of each function the module offers, ahead of
 ---   the rest of its prose.
+--- - A guide, by the name of its file (`command-line`). Where a verb or
+---   a module has the name too (`sql`), the guide comes after it, and
+---   [`doc.guides.sql`] names it alone.
 --- - Words to search the documentation for. The first five matches are
 ---   shown whole, and the rest one a line.
 --- - Several qualified names (`Fs.read Fs.write`) are each looked up in
@@ -74,6 +77,7 @@ local command: Flags.Command = {
   examples = {
     { line = "Fs.read", about = "one symbol's docs and examples" },
     { line = "cosmic.fs", about = "a module" },
+    { line = "command-line", about = "a guide" },
     { line = "read a file", about = "search by words" },
     { line = "skill", about = "a SKILL.md for an agent that writes cosmic programs" },
   },

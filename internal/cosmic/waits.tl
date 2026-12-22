@@ -31,6 +31,9 @@ local record Waits
   --- The number of the run in progress, which no other of the process
   --- has; 0 outside one.
   mut run?: function(): integer
+  --- When the nearest time wait of the run in progress ends, by
+  --- [`Clock.monotonic_ns`]; nil outside a run, and where none waits.
+  mut next_at?: function(): integer?
 end
 
 return Waits

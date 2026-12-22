@@ -12,6 +12,7 @@ local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
 local Both = require("internal.build.http_both_fixture")
 local Test = require("cosmic.test")
+local Testing = require("cosmic.clock.testing")
 local sys = require("cosmic.sys")
 local Time = require("cosmic.time")
 
@@ -104,13 +105,13 @@ local function test_one_attempt_sends_the_request_once()
 end
 
 local function test_a_backoff_above_max_wait_is_capped()
-  local began = Clock.monotonic_ns()
+  local time <close> = Testing.hold()
   local got = assert(Both.get(url, { timeout_ns = Clock.seconds(60),
-    retry = { attempts = 2, backoff_ns = Clock.seconds(30), max_wait_ns = Clock.ms(200) },
+    retry = { attempts = 2, backoff_ns = Clock.seconds(30), max_wait_ns = Clock.seconds(20) },
     script = { reply(1, "503 Service Unavailable", ""), reply(2, "200 OK", "") },
   }))
-  local waited = Clock.monotonic_ns() - began
-  assert(waited >= Clock.ms(150) and waited < Clock.seconds(5), tostring(waited))
+  -- Each of the two clients waits it out.
+  assert(time:passed() == Clock.seconds(2 * 20), tostring(time:passed()))
   assert(got.status == 200, tostring(got.status))
 end
 
@@ -148,28 +149,28 @@ local function test_a_retry_after_date_in_the_past_is_no_wait()
 end
 
 local function test_a_retry_after_date_ahead_is_waited_out()
-  local ahead = Time.format_http(Clock.now_ns() + Clock.ms(1500))
-  local began = Clock.monotonic_ns()
+  local time <close> = Testing.hold({ wall_ns = Clock.seconds(1000000000) })
+  local ahead = Time.format_http(Clock.now_ns() + Clock.seconds(90))
   local got = assert(Both.get(url, { timeout_ns = Clock.seconds(60),
-    retry = { attempts = 2, backoff_ns = 0 },
+    retry = { attempts = 2, backoff_ns = 0, max_wait_ns = Clock.minutes(5) },
     script = {
       reply(1, "429 Too Many Requests", "Retry-After: " .. ahead .. "\r\n"),
       reply(2, "200 OK", ""),
     },
   }))
-  local waited = Clock.monotonic_ns() - began
-  -- The date has whole seconds, so the wait is between 0.5 and 1.5 s.
-  assert(waited >= Clock.ms(400) and waited < Clock.seconds(3), tostring(waited))
+  -- The first client waits it out, and the second finds the date passed.
+  assert(time:passed() == Clock.seconds(90), tostring(time:passed()))
   assert(got.status == 200, tostring(got.status))
 end
 
 local function test_without_retry_after_the_backoff_is_waited()
-  local began = Clock.monotonic_ns()
+  local time <close> = Testing.hold()
   local got = assert(Both.get(url, { timeout_ns = Clock.seconds(60),
-    retry = { attempts = 2, backoff_ns = Clock.ms(300) },
+    retry = { attempts = 2, backoff_ns = Clock.seconds(3) },
     script = { reply(1, "503 Service Unavailable", ""), reply(2, "200 OK", "") },
   }))
-  assert(Clock.monotonic_ns() - began >= Clock.ms(250))
+  -- Each of the two clients waits it out.
+  assert(time:passed() == Clock.seconds(2 * 3), tostring(time:passed()))
   assert(got.status == 200, tostring(got.status))
 end
 

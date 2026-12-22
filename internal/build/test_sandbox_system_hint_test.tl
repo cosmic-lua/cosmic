@@ -21,7 +21,7 @@ Test.policy{
   profiles = { "system", "cosmic", "proc" },
   grants = { { path = "o/bin", letters = "rx" }, { path = "/dev/urandom", letters = "r" },
     { path = "/bin/sh", letters = "r" }, { path = "/etc/passwd", letters = "r" }, { calls = "nest" } },
-  env = { "COSMIC_SANDBOX", "COSMIC_TEST_SANDBOX" },
+  env = { "COSMIC_TEST_SANDBOX" },
   requires = { "path:/bin/sh", "path:/etc/passwd" },
 }
 
@@ -102,7 +102,7 @@ local function test_declared()
 end
 ]]))
   local ran = nested.run({ "--all" }, { cwd = root, set = { COSMIC_VERDICT_CACHE = "0" },
-    unset = { "COSMIC_SANDBOX", "COSMIC_TEST_SANDBOX" }, timeout_ns = Clock.seconds(60) })
+    unset = { "COSMIC_TEST_SANDBOX" }, timeout_ns = Clock.seconds(60) })
   local text = ran.text
   assert(not ran.result.ok, text)
   if text:find("no worker can be sandboxed here", 1, true) then

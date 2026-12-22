@@ -66,24 +66,6 @@ local function test_this_program_runs_under_a_policy_that_grants_none_of_it(tmp:
       tostring(result.stdout) .. tostring(result.stderr))
 end
 
---- The child knows what its start held it to ([`Sandbox.held`]): the policy's paths at the names it sees them by,
---- made absolute against the directory it starts in, its caps and its calls.
-local function test_the_child_is_told_what_its_start_held_it_to(tmp: string)
-  local work = scripted(tmp, 'local Sandbox = require("cosmic.sandbox")\n' ..
-      'local held = assert(Sandbox.held())\n' ..
-      'for _, g in ipairs(Sandbox.paths(held)) do print("path", g.letters, g.path) end\n' ..
-      'for _, c in ipairs(Sandbox.caps(held)) do print("cap", c.letters, c.at_most) end\n')
-  assert(Fs.mkdirs(work .. "/ro"))
-  -- A cap beneath a grant that gives more is held by a read-only bind, in a root of the child's own.
-  local result = ran({ "run.tl" }, { isolate = { "file" }, grants = { { path = ".", letters = "rwc" },
-    { at_most = "ro", letters = "r" } } }, work)
-  local out = tostring(result.stdout)
-  assert(result.code == 0, tostring(result.code) .. ": " .. out .. tostring(result.stderr))
-  local real = assert(sys.realpath(work))
-  assert(out:find("path\trwc\t" .. real .. "\n", 1, true) ~= nil, out)
-  assert(out:find("cap\tr\t" .. real .. "/ro\n", 1, true) ~= nil, out)
-end
-
 --- As root, `isolate` proc runs the child as a user of one id in a namespace
 --- of its own, where the leaf of root's copy of the core shows as the
 --- overflow uid: startup takes root's 0555 copy there, hashed on every start.

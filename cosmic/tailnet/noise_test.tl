@@ -302,9 +302,9 @@ local function test_handshake_refusals()
     assert(back:result():sub(1, 1) == "\x03")
   end
   local used = Noise.initiate(machine, control.public, 1)
-  local _ = Noise.finish(used, Stream.from_string(""), Stream.collect())
+  local _, _ = Noise.finish(used, Stream.from_string(""), Stream.collect())
   Test.raises(function()
-    local _ = Noise.finish(used, Stream.from_string(""), Stream.collect())
+    local _, _ = Noise.finish(used, Stream.from_string(""), Stream.collect())
   end, "finishes once")
 end
 

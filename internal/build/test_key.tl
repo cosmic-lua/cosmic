@@ -1278,10 +1278,14 @@ end
 -- A run that shares verdicts ([`shared_verdicts`]) shares what they read with them, so a checkout with no record of
 -- its own, as each of CI's is, stands on another's. Under COSMIC_TEST_OBSERVED=0 none does: the run says only what
 -- would have stood.
+-- A run that a test started takes no account of reads until some are kept ([`observes`]): it runs a fixture's tests,
+-- most of them once, and the program's parts would cost it more than they save.
 -- None stands where o/bin holds any other program, which its key would hold by its rest alone.
 -- A process that cannot tell what it read (core/coverage.c) is a read of every module: another program (`sh`, `git`),
 -- one killed, one its sandbox keeps from the directory of the reports.
--- TODO: the parts are digested once a run, not carried in the launcher's seed.
+--
+-- TODO: carry the parts in the launcher's seed ([`declared_key.launcher_seed`]), as the program's identity is, so that a
+-- run a test starts digests none and every run can take account of reads. It waits on nothing.
 
 --- How long a row of `observed_verdicts` is kept: two weeks.
 local observed_kept_ns <const> = 14 * 24 * 3600 * 1000000000
@@ -1307,7 +1311,7 @@ local function parts_of(rec: Recording): declared_key.ProgramParts?
     rec.program_parts_tried = true
     local path = tool_of(rec)[1]
     if path ~= nil and bin_holds_alone(rec, path) then
-      local parts, _ = declared_key.program_parts(path)
+      local parts, _ = declared_key.program_parts(digests_of(rec), path)
       rec.program_parts = parts
     end
   end
@@ -1321,14 +1325,14 @@ local function observed_of(rec: Recording): State.Observed
   local _, _ = rec.records:run("DELETE FROM observed_verdicts WHERE run_at_ns < ?1",
     { { integer = rec.run_at_ns - observed_kept_ns } })
   local known: mut {string:State.ObservedPass} = {}
-  local rows, _ = rec.records:rows("SELECT rest_key, names, digest, run_at_ns, elapsed_ns FROM observed_verdicts")
+  local rows, trouble = rec.records:rows("SELECT rest_key, names, digest, run_at_ns, elapsed_ns FROM observed_verdicts")
   for _, row in ipairs(rows or {}) do
     known[row:text(1)] = { names = row:text(2), digest = row:text(3), run_at_ns = row:integer(4),
       elapsed_ns = row:integer(5) }
   end
   local stands = Env.read("COSMIC_TEST_OBSERVED") ~= "0"
   local made: State.Observed = { known = known, stands = stands, ran = 0, would = 0, told = 0, all = {}, names = 0,
-    unkept = "" }
+    unkept = if rows == nil then tostring(trouble) else "" end }
   rec.observed = made
   return made
 end
@@ -1371,6 +1375,24 @@ local record Observed
   mut read?: shared_verdicts.Read
 end
 
+--- Whether this run takes account of what its tests read of the program: every run but one given COSMIC_TEST_LAUNCHER,
+--- as one a test starts is ([`launcher_env`]). That one does where COSMIC_TEST_OBSERVED is set, and where an earlier run
+--- kept a test's reads, in this checkout or the shared verdicts, or it cannot be told: a failure must forget them
+--- ([`observed_keep`]), or a later run stands on the pass before it. Worked out once a run.
+local function observes(rec: Recording): boolean
+  local observing = rec.observing
+  if observing == nil then
+    observing = Env.read("COSMIC_TEST_LAUNCHER") == nil or Env.read("COSMIC_TEST_OBSERVED") ~= nil
+    if not observing then
+      local kept, shared = observed_of(rec), rec.shared
+      observing = next(kept.known) ~= nil or kept.unkept ~= "" or
+        (shared ~= nil and shared_verdicts.holds_reads(shared))
+    end
+    rec.observing = observing
+  end
+  return observing
+end
+
 --- For a test `m`'s `id` that is to run: where it runs the program, its key with the program's modules left out,
 --- counted, and the pass it stands on where the modules it read when it last passed are as they were, counted too:
 --- the shared verdicts' only where the run `consult`s them and this checkout has none. No `rest_key` for a test
@@ -1381,7 +1403,7 @@ local function observed_lookup(rec: Recording, m: Module, id: string, may_stand:
   if not effective.tool and tool_use(rec, m) ~= "allowed" then return out end
   -- A host cache keeps what another test's processes made, and what they read to make it: what this one's tell is then
   -- not all their outcome turns on. Every other worker has a HOME of its own.
-  if #(effective.caches or {}) > 0 then return out end
+  if #(effective.caches or {}) > 0 or not observes(rec) then return out end
   local parts = parts_of(rec)
   if parts == nil then return out end
   -- The program's other paths (a core it relaunches) whole, as its key holds them.
@@ -1465,7 +1487,7 @@ function test_key.observed_summary(rec: Recording): string?
     said = said .. "; " .. tostring(every) .. " read every module: " .. table.concat(reasons, ", ")
   end
   if observed.unkept ~= "" then
-    said = said .. "; a record of what one read was not kept: " .. observed.unkept
+    said = said .. "; a record of what one read was not kept, or not read back: " .. observed.unkept
   end
   return said
 end
@@ -3207,17 +3229,15 @@ function test_key.runtime_of(): Runtime?, string
   return { identity = identity, runtime = identity .. " tables " .. tables }, ""
 end
 
---- `runtime` with the part a sandboxed run adds: whether it is held to
---- confining what it starts ([`confine.must_confine`]), which a test's
---- verdict turns on, and the code that makes a worker's policy. The
+--- `runtime` with the part a sandboxed run adds: the code that makes a worker's policy. The
 --- runtime holds what every worker's policy has alike, the isolation and
 --- the promises ([`test_policy.common`]), and that code (`made`, the
 --- digests of the harness's modules), so an edit to a grant runs the
 --- tests again without a bump of the epoch. A verdict so reached is kept
 --- apart from one reached without a sandbox, by a runtime of its own, so
 --- neither stands for the other.
-function test_key.sandboxed_runtime(runtime: string, made: {string:string}, held: boolean): string
-  return runtime .. " sandboxed" .. (if held then " must" else "" end) .. " policy " ..
+function test_key.sandboxed_runtime(runtime: string, made: {string:string}): string
+  return runtime .. " sandboxed policy " ..
     hashing.hex_sha256(test_policy.common() .. "\0" ..
         (made["internal.build.test_policy"] or "") .. "\0" .. (made["internal.build.test_sandbox"] or ""))
 end
@@ -3226,8 +3246,8 @@ end
 --- COSMIC_TEST_SANDBOX and the " sandboxed" mark of the other already
 --- tell these verdicts from a sandboxed run's; the tag says so in the key
 --- itself (internal/build/declared_unenforced_test.tl).
-function test_key.declared_runtime(runtime: string, held: boolean): string
-  return runtime .. " declared" .. (if held then " must" else "" end)
+function test_key.declared_runtime(runtime: string): string
+  return runtime .. " declared"
 end
 
 --- A finished test whose verdict waits to be kept ([`test_key.keep`]).
