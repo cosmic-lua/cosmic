@@ -68,8 +68,8 @@ meta_keys.rows = {
     why = "a digest of every file of the tool's trees but their tests, " .. tree_wide_why ..
       ". internal.build.reboot compares it with the fingerprint of cosmic's own tree; the writer and " ..
       "the code identities (`analyzer_identity`, `receivers_identity`) ask the same of the tree, and name the binary by it only " ..
-      "where it carries no source for the code they name; standalone and the link index name a cache entry by " ..
-      "it, and bom a version; `Store.booting` asks only whether there is one, which moves with the writer; an unsandboxed verdict's identity (internal.build.test) names " ..
+      "where it carries no source for the code they name; standalone, and the link index where the binary records no " ..
+      "digest of its docs, name a cache entry by it, and bom a version; `Store.booting` asks only whether there is one, which moves with the writer; an unsandboxed verdict's identity (internal.build.test) names " ..
       "it, which a sandboxed key is not; ci.fixture writes it into a fixture's database of its own",
   },
   {
@@ -132,7 +132,7 @@ end
 
 --- The SQL condition, over a `meta` row's `key`, of the rows that move
 --- with the tool's own code: identities of its writer, checker and
---- harness, and its stamps. Few runs of the tool read one, and a process
+--- harness, the digest of its library's docs, and its stamps. Few runs of the tool read one, and a process
 --- tells each it reads by name (core/store.c's `watch_binary`), so what a
 --- test read of the program can hold them apart
 --- ([`internal.build.declared_key`]'s `ProgramParts`). None is one a core

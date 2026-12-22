@@ -150,8 +150,10 @@ link_index.none = {
 
 link_index.library_key = "library_docs"
 
---- The digest of what a project's links may read of the library in `db` ([`add_library`]): the modules it covers, each
---- row of its docs but the text and the line, which no link reads, and the names its modules bind. The builder of a
+--- The digest of what a project's links may read of the library in `db` ([`add_library`]): the modules it covers, which
+--- are public, each row of its docs but the text and the line, which no link reads, and the names its modules bind. It
+--- holds the names every module binds, since a name may be followed through a module with no docs, so a new `require`
+--- in one moves it too. The builder of a
 --- tool's database records it there ([`internal.build.writer`]'s `carried`) under [`link_index.library_key`]. Nil and
 --- why where `db` cannot be read.
 function link_index.library_digest(db: Sqlite.Handle): string?, string
@@ -176,7 +178,7 @@ end
 --- the store refuses (a test that does not declare `store`) is said as
 --- the library's.
 function link_index.running(): link_index.Library
-  local docs = Store.meta(link_index.library_key)
+  local docs = Store.meta("library_docs")
   return {
     identity = if docs ~= nil then "library " .. docs else "binary " .. (Store.meta("boot_hash") or "") end,
     databases = function(): {Sqlite.Handle}?, string

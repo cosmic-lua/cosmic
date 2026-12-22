@@ -989,6 +989,19 @@ local function test_the_library_digest_moves_with_what_a_link_reads(tmp: string)
   for i, files in ipairs(moved) do
     assert(digest_of(files) ~= first, "change " .. tostring(i) .. " did not move it")
   end
+  -- A row of each table a link is resolved from, and a module's being public.
+  for i, change in ipairs({ "INSERT INTO bound VALUES ('cosmic.fs', 'Io', 'cosmic.io')", "DELETE FROM public_modules",
+      "UPDATE docs SET exported = 1 - exported", "UPDATE docs SET file = 'cosmic/other.tl'" }) do
+    local whole = fixture.database(tmp, { ["cosmic/fs.tl"] = fs(files_of("--- Files.", takes)) })
+    local path = tmp .. "/changed-" .. tostring(i) .. ".db"
+    assert(whole:run("VACUUM INTO ?1", { { text = path } }))
+    assert(whole:close())
+    local db = assert(Sqlite.open(path, { writable = true }))
+    assert(link_index.library_digest(db) == first)
+    assert(db:exec(change))
+    assert(link_index.library_digest(db) ~= first, change .. " did not move it")
+    assert(db:close())
+  end
 end
 
 --- cosmic's own tree documents its standard library itself: its links
