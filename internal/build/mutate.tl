@@ -1,8 +1,8 @@
 --- `cosmic test --mutate <file>`: which refusals of a module no test catches. A refusal is an `if COND then` whose body
 --- is one statement that refuses: `return nil, ...`, `return false`, `error(...)`, or a return of a call whose name says
 --- so (`refuse`, `fail`, `problem(`, `challenge`, `deny`). For each, the run writes the module with the condition turned
---- off (`if (COND) and false then`), runs the tests whose import closure holds the module, with `--bail`, and puts the
---- file back. A refusal is caught when a test fails, and survives when every test passes. The closure follows imports
+--- off (`if (COND) and false then`), runs the tests whose import closure holds the module (less, in cosmic's own tree,
+--- the CI driver's fixtures, which `cosmic test` there does not run), with `--bail`, and puts the file back. A refusal is caught when a test fails, and survives when every test passes. The closure follows imports
 --- alone: a test that reaches the module only through the program it starts ([`Test.cosmic`]) is chosen by naming it.
 ---
 --- A mutant can lose a narrowing the lines after it need (`if x == nil then return nil, why end` before `x.field`), so
@@ -34,6 +34,7 @@ local logger = require("internal.build.logger")
 local log = logger.log
 local plural = require("internal.build.plural")
 local rebuild = require("internal.build.rebuild")
+local tree = require("internal.build.tree")
 
 local record mutate
   --- One refusal of a module.
@@ -294,8 +295,10 @@ function mutate.line(file: string, v: mutate.Verdict): string
   return file .. ":" .. tostring(v.site.line) .. " " .. v.kind .. detail
 end
 
---- The test modules, by file, whose import closure holds `module`, nearest first, from the projection `projection`.
-function mutate.closure_tests(projection: string, file: string): {string}?, string
+--- The test modules, by file, whose import closure holds `file`, nearest first, from the projection `projection`. In
+--- cosmic's own tree (`own`) the CI driver's fixtures are left out: `cosmic test` there does not run them, and refuses
+--- them by name.
+function mutate.closure_tests(projection: string, file: string, own: boolean): {string}?, string
   local db, why = Sqlite.open(projection)
   if db == nil then return nil, projection .. ": " .. tostring(why) end
   local named, named_why = db:map("SELECT path FROM modules WHERE file = ?1", { file },
@@ -317,10 +320,9 @@ GROUP BY modules.file ORDER BY min(near.depth), modules.file]], { named[1] },
     function(r: Sqlite.Row): string return r:text(1) end)
   local _, _ = db:close()
   if found == nil then return nil, projection .. ": " .. tostring(found_why) end
-  -- A fixture of the CI driver is a test module that `cosmic test` in cosmic's tree never runs, and refuses by name.
   local runnable: mut {string} = {}
   for _, test_file in ipairs(found) do
-    if not identity.is_driver_fixture(test_file) then runnable[#runnable + 1] = test_file end
+    if not (own and identity.is_driver_fixture(test_file)) then runnable[#runnable + 1] = test_file end
   end
   return runnable, ""
 end
@@ -384,12 +386,18 @@ local function recover(root: string, record: string): boolean, string
   return true, ""
 end
 
---- `env` without the marks a reboot entered this process with ([`internal.build.reboot`]'s `marker`): a child that
---- inherits them takes itself for a rebuilt tool, and refuses as still stale to rebuild for its mutant.
+--- `env` without the marks a reboot entered this process with ([`internal.build.reboot`]'s `marker`), and without the
+--- portable startup test's handshake: a child that inherits the marks takes itself for a rebuilt tool and refuses as
+--- still stale to rebuild for its mutant, and one that inherits the handshake waits for a signal no one sends.
+local DROPPED <const>: {string: boolean} = {
+  COSMIC_REBOOTED = true, COSMIC_REBOOTED_TOOL = true,
+  COSMIC_PORTABLE_STARTUP_TEST_READY = true, COSMIC_PORTABLE_STARTUP_TEST_GO = true,
+}
+
 function mutate.child_environment(env: {string: string}): {string: string}
   local out: mut {string: string} = {}
   for name, value in pairs(env) do
-    if name ~= "COSMIC_REBOOTED" and name ~= "COSMIC_REBOOTED_TOOL" then out[name] = value end
+    if DROPPED[name] ~= true then out[name] = value end
   end
   return out
 end
@@ -514,7 +522,12 @@ function mutate.run(options: mutate.Options): integer
   end
   local tests = options.selectors
   if #tests == 0 then
-    local found, found_why = mutate.closure_tests(build_paths.resolve(root).projection, options.file)
+    local standing, standing_why = tree.standing(root)
+    if standing == nil then
+      log:complain("test: --mutate: " .. standing_why)
+      return 5
+    end
+    local found, found_why = mutate.closure_tests(build_paths.resolve(root).projection, options.file, standing.own)
     if found == nil then
       log:complain("test: --mutate: " .. found_why)
       return 5

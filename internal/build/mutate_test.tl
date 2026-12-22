@@ -106,14 +106,17 @@ local function test_a_finding_inside_a_long_string_is_not_marked()
   assert(mutate.marked(text, "m.tl", "m.tl: 1 error of nil_not_allowed in its bodies on line 1, marked 0; fix") == nil)
 end
 
---- A child run starts with no mark of the reboot that entered this process, and every other variable.
+--- A child run starts with no mark of the reboot that entered this process and no startup test handshake, and every
+--- other variable.
 local function test_a_child_takes_no_reboot_mark()
-  local env = mutate.child_environment({ COSMIC_REBOOTED = "1", COSMIC_REBOOTED_TOOL = "/t", PATH = "/bin" })
+  local env = mutate.child_environment({ COSMIC_REBOOTED = "1", COSMIC_REBOOTED_TOOL = "/t", PATH = "/bin",
+    COSMIC_PORTABLE_STARTUP_TEST_READY = "3", COSMIC_PORTABLE_STARTUP_TEST_GO = "4" })
   assert(env["COSMIC_REBOOTED"] == nil and env["COSMIC_REBOOTED_TOOL"] == nil and env["PATH"] == "/bin")
+  assert(env["COSMIC_PORTABLE_STARTUP_TEST_READY"] == nil and env["COSMIC_PORTABLE_STARTUP_TEST_GO"] == nil)
 end
 
---- The tests chosen are the test modules whose imports reach the module, nearest first, but a fixture of the CI
---- driver, which `cosmic test` in the tree never runs.
+--- The tests chosen are the test modules whose imports reach the module, nearest first; in cosmic's own tree, less a
+--- fixture of the CI driver, which `cosmic test` there never runs.
 local function test_the_closure_holds_the_importers_nearest_first(tmp: string)
   local path = tmp .. "/cosmic.db"
   local db = assert(Sqlite.open(path, { writable = true }))
@@ -125,8 +128,10 @@ INSERT INTO modules VALUES ('a', 'a.tl', 'module'), ('b', 'b.tl', 'module'), ('a
 INSERT INTO imports VALUES ('b', 'a'), ('a_test', 'a'), ('z_test', 'b'), ('ci.fixtures.f_test', 'a');
 ]]))
   assert(db:close())
-  local found = assert(mutate.closure_tests(path, "a.tl"))
+  local found = assert(mutate.closure_tests(path, "a.tl", true))
   assert(table.concat(found, ",") == "a_test.tl,z_test.tl", table.concat(found, ","))
-  local none, why = mutate.closure_tests(path, "nope.tl")
-  assert(none == nil and why == "nope.tl is no module of the tree", why)
+  local project = assert(mutate.closure_tests(path, "a.tl", false))
+  assert(table.concat(project, ",") == "a_test.tl,ci/fixtures/f_test.tl,z_test.tl", table.concat(project, ","))
+  local none, _ = mutate.closure_tests(path, "nope.tl", true)
+  assert(none == nil, "a file that is no module has no closure")
 end
