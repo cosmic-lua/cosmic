@@ -2,6 +2,7 @@
 --- commit. It runs against a git and an API that answer from tables and
 --- keep every call; no test runs the host's git.
 local GithubApi = require("ci.github_api")
+local Test = require("cosmic.test")
 local Train = require("ci.train")
 
 local ORIGIN <const> = "https://api.test/"
@@ -257,6 +258,9 @@ local function test_a_train_that_may_not_land_is_built_again()
     ["#1 was closed, pushed"] = function(w: World)
       w.get["pulls/1"] = pull(1, "train"):gsub("aa1", "newer")
     end,
+    ["#1 was closed, pushed to, made"] = function(w: World)
+      w.get["pulls/1"] = pull(1, "train"):gsub('"ref":"main"', '"ref":"x"')
+    end,
     ["#1 was closed, pushed to, made a draft or lost"] = function(w: World)
       w.get["pulls/1"] = pull(1)
     end,
@@ -273,14 +277,66 @@ local function test_a_train_that_may_not_land_is_built_again()
   end
 end
 
---- A push to main that GitHub refuses is said, and closes nothing.
-local function test_a_refused_push_to_main_lands_nothing()
+--- A push to main that GitHub refuses raises and keeps the train, so the
+--- next step pushes it again.
+local function test_a_refused_push_to_main_keeps_the_train()
   local w = world()
   open(w, { 1 })
   train(w, { 1 }, "completed", "success", 1)
   w.git[TO_MAIN] = "!"
+  local ok, why = pcall(function() step(w) end)
+  assert(not ok and tostring(why):find("the push to main was refused", 1, true) ~= nil, tostring(why))
+  assert(#w.api == 0 and w.ran[#w.ran]!:find("merge-base", 1, true) == 1, w.ran[#w.ran])
+end
+
+--- A train someone pushed a commit to is dropped, and the next built.
+local function test_a_train_with_a_strange_commit_is_dropped()
+  local w = world()
+  open(w, { 1 })
+  train(w, { 1 }, "completed", "success", 1)
+  w.git["log -1 --format=%B c1"] = "A fix\n\nLanded-from: #1 at aa1\n\nMore.\n"
   local said = step(w)
-  assert(said:find("the push to main was refused", 1, true) ~= nil and #w.api == 0, said)
+  assert(said:find("is dropped", 1, true) ~= nil and said:find("holds 1: #1", 1, true) ~= nil and at(w.ran, TO_MAIN) == nil, said)
+end
+
+--- The newest check decides: a cancelled or skipped one says nothing, and
+--- `ci` is read only where there is no `gate`.
+local function test_the_newest_gate_decides()
+  local one <const> = '{"status":"completed","conclusion":"%s","started_at":"2026-12-22T0%d:00:00Z","app":{"slug":"github-actions"}}'
+  local function checks(...: string): string
+    local items: mut {string} = {}
+    for hour, conclusion in ipairs({ ... }) do
+      items[#items + 1] = one:format(conclusion, hour)
+    end
+    return '{"check_runs":[' .. table.concat(items, ",") .. "]}"
+  end
+  local cases: {{string|boolean}} = {
+    { checks("success", "cancelled", "skipped"), checks(), true },
+    { checks("failure", "success"), checks(), true },
+    { checks("success", "failure"), checks(), false },
+    { checks("failure"), checks("success"), false },
+    { checks("cancelled"), checks("success"), true },
+    { checks(), checks("success"), true },
+  }
+  for i, case in ipairs(cases) do
+    local w = world()
+    w.get["git/matching-refs/heads/train/run-"] = "[]"
+    open(w, { 1 })
+    w.get["commits/aa1/check-runs?check_name=gate&filter=latest&per_page=100"] = tostring(case[1])
+    w.get["commits/aa1/check-runs?check_name=ci&filter=latest&per_page=100"] = tostring(case[2])
+    assert((step(w):find("holds 1: #1", 1, true) ~= nil) == case[3], "case " .. tostring(i))
+  end
+end
+
+--- Where no suspect can board, the others do.
+local function test_a_suspect_that_cannot_board_starves_no_other()
+  local w = world()
+  w.get["git/matching-refs/heads/train/run-"] = "[]"
+  open(w, { 1, 2 })
+  w.get["pulls?state=open&base=main&sort=created&direction=asc&per_page=100"] = "[" .. pull(1, "train", "train-suspect") ..
+    "," .. pull(2, "train") .. "]"
+  w.git["merge-base " .. MAIN .. " aa1"] = "!"
+  assert(step(w):find("holds 1: #2", 1, true) ~= nil)
 end
 
 --- A train whose push started no run waits half an hour, then is taken
@@ -318,6 +374,9 @@ local function test_a_refused_rerun_is_a_second_failure()
   train(w, { 1, 2 }, "completed", "startup_failure", 1)
   w.status["POST actions/runs/3/rerun-failed-jobs"] = 403
   assert(step(w):find("suspects (2)", 1, true) ~= nil)
+  -- One GitHub failed to answer is asked again.
+  w.status["POST actions/runs/3/rerun-failed-jobs"] = 502
+  Test.raises(function() step(w) end, "answered 502")
 end
 
 --- The second makes the train's pull requests the only suspects, and the

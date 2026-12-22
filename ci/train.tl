@@ -248,11 +248,13 @@ local function named_by(message: string, commit: string): Member?
 end
 
 --- The pull requests the commits of `sha` above main hold, oldest first.
-local function members_of(c: Train.Context, sha: string): {Member}
+--- Nil where a commit names none: someone pushed it to the train.
+local function members_of(c: Train.Context, sha: string): {Member}?
   local members: mut {Member} = {}
   for commit in git(c, { "rev-list", "--reverse", MAIN .. ".." .. sha }):gmatch("%x+") do
     local member = named_by(git(c, { "log", "-1", "--format=%B", commit }), commit)
-    members[#members + 1] = assert(member, "the train's commit " .. commit .. " names no pull request")
+    if member == nil then return nil end
+    members[#members + 1] = member
   end
   return members
 end
@@ -282,12 +284,12 @@ end
 
 --- Moves main to the train at `sha`, whose run passed: "", or why it did
 --- not, and the train is to be built again.
-local function moved(c: Train.Context, sha: string): string
+local function moved(c: Train.Context, sha: string, members: {Member}): string
   if not c.git({ "merge-base", "--is-ancestor", MAIN, sha }).ok then return "main moved" end
   if verdict(c, sha, "ci") ~= true then return "its commit holds no passed ci check" end
-  for _, member in ipairs(members_of(c, sha)) do
+  for _, member in ipairs(members) do
     local pull = assert(PULL:decode_into((assert(GithubApi.get(c.client, path_of(c, "pulls/" .. tostring(member.number)))))))
-    if pull.state ~= "open" or pull.draft or pull.head.sha ~= member.head or not has_label(pull, WANTED) then
+    if pull.state ~= "open" or pull.draft or pull.base.ref ~= "main" or pull.head.sha ~= member.head or not has_label(pull, WANTED) then
       return "#" .. tostring(member.number) .. " was closed, pushed to, made a draft or lost its label"
     end
   end
@@ -295,7 +297,10 @@ local function moved(c: Train.Context, sha: string): string
   local took = pushed(c, sha .. ":refs/heads/main", "")
   git(c, { "fetch", "--no-tags", "origin", "+refs/heads/main:" .. MAIN })
   if c.git({ "merge-base", "--is-ancestor", sha, MAIN }).ok then return "" end
-  return if took then "main moved back" else "the push to main was refused" end
+  -- Raises, and keeps the train, so the next step pushes it again and this
+  -- one shows red: building it again would cost a whole run.
+  assert(took or not c.git({ "merge-base", "--is-ancestor", MAIN, sha }).ok, "the push to main was refused: " .. sha)
+  return "main moved"
 end
 
 --- What the failed jobs of `run` say failed, for a comment.
@@ -310,11 +315,10 @@ local function failures(c: Train.Context, run: RunItem?): string
     (if #lines == 0 then "\n\nNo job said which test failed, so the runner may be at fault." else quoted(table.concat(lines, "\n")) end)
 end
 
---- Takes apart the train at `sha`, whose run `run` failed twice, or never
+--- Takes apart the train of `members`, whose run `run` failed twice, or never
 --- started: its pull requests are the suspects, and no other is. One that
 --- was withdrawn or pushed to since is neither.
-local function took_apart(c: Train.Context, sha: string, run: RunItem?, pulls: {PullItem}): string
-  local members = members_of(c, sha)
+local function took_apart(c: Train.Context, members: {Member}, run: RunItem?, pulls: {PullItem}): string
   local held: mut {integer:boolean} = {}
   for _, member in ipairs(members) do
     for _, pull in ipairs(pulls) do
@@ -447,7 +451,7 @@ end
 
 --- Builds and pushes the next train from `pulls`, and says what it did.
 local function built(c: Train.Context, pulls: {PullItem}): string
-  local ready, suspects: mut {PullItem}, mut {PullItem} = {}, {}
+  local others, suspects: mut {PullItem}, mut {PullItem} = {}, {}
   local said: mut {string} = {}
   for _, first in ipairs({ true, false }) do
     for _, pull in ipairs(pulls) do
@@ -456,27 +460,27 @@ local function built(c: Train.Context, pulls: {PullItem}): string
         if why ~= nil then
           said[#said + 1] = "not ready, " .. why .. ": #" .. tostring(pull.number)
         else
-          ready[#ready + 1] = pull
-          if has_label(pull, SUSPECT) then suspects[#suspects + 1] = pull end
+          local group = if has_label(pull, SUSPECT) then suspects else others end
+          group[#group + 1] = pull
         end
       end
     end
   end
-  local most = c.most
-  local from: {PullItem} = ready
-  if #suspects > 0 then
-    from, most = suspects, (#suspects + 1) // 2
-  end
   git(c, { "checkout", "--quiet", "--detach", "--force", MAIN })
   local on: mut {string} = {}
-  for _, pull in ipairs(from) do
-    if #on < most then
-      local named = "#" .. tostring(pull.number)
-      local became = board(c, pull, said)
-      if became == "on" then
-        on[#on + 1] = named
-      else
-        said[#said + 1] = (if became == "waits" then "left for the next train: " else "put off: " end) .. named
+  -- Half the suspects; the others only where no suspect can board.
+  for _, group in ipairs({ suspects, others }) do
+    local most = if group == suspects then (#suspects + 1) // 2 else c.most end
+    local none = #on == 0
+    for _, pull in ipairs(group) do
+      if none and #on < most then
+        local named = "#" .. tostring(pull.number)
+        local became = board(c, pull, said)
+        if became == "on" then
+          on[#on + 1] = named
+        else
+          said[#said + 1] = (if became == "waits" then "left for the next train: " else "put off: " end) .. named
+        end
       end
     end
   end
@@ -507,19 +511,23 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
   if c.git({ "merge-base", "--is-ancestor", sha, MAIN }).ok then
     return name .. " landed: " .. sha, ""
   end
+  local members = members_of(c, sha)
+  if members == nil then
+    return name .. " is dropped: it holds a commit that names no pull request", ""
+  end
   local run = run_of(c, name, sha)
   if run == nil then
     local at = Report.seconds_of(git(c, { "log", "-1", "--format=%cd", "--date=format-local:%Y-%m-%dT%H:%M:%SZ", sha }))
     if at ~= nil and c.now - at < STARTED_WITHIN then
       return nil, name .. " has no run of ci yet"
     end
-    return name .. " started no run of ci: " .. took_apart(c, sha, nil, pulls), ""
+    return name .. " started no run of ci: " .. took_apart(c, members, nil, pulls), ""
   end
   if run.status ~= "completed" then
     return nil, name .. " is in its run " .. tostring(run.id) .. ": " .. run.status
   end
   if run.conclusion == "success" then
-    local why = moved(c, sha)
+    local why = moved(c, sha, members)
     return name .. (if why == "" then " landed: " .. sha else " passed, and is built again: " .. why end), ""
   end
   if run.run_attempt == 1 then
@@ -527,8 +535,11 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
     if again.status == 201 then
       return nil, name .. " failed its first attempt: its failed jobs run again"
     end
+    -- GitHub at fault, or a limit on requests, is asked again by the next step.
+    assert(again.status < 500 and again.status ~= 429 and again.body:lower():find("rate limit", 1, true) == nil,
+      "the re-run answered " .. tostring(again.status) .. ": " .. again.body)
   end
-  return name .. " failed: " .. took_apart(c, sha, run, pulls), ""
+  return name .. " failed: " .. took_apart(c, members, run, pulls), ""
 end
 
 --- Acts on the trains and builds the next one where none is left, and
