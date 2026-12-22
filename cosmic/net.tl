@@ -487,8 +487,8 @@ local record Net
   --- finds its file gone fails "Address in use". The lock is not held where
   --- the directory cannot be read or locked, where another keeps it past
   --- the 5 seconds, and by a starter that does not replace. A cancel
-  --- ends the wait or, outside a task, a signal the innermost
-  --- [`Signal.guard`] caught, and the listen fails with it.
+  --- ends the wait, and so does, outside a task, a signal the innermost
+  --- [`Signal.guard`] caught: the listen then fails.
   --- A process that may write the directory can put a socket file of its
   --- own at the name between the last check and the remove, and so lose it;
   --- it could remove the file any time. On macOS a connect to a server
@@ -1139,7 +1139,8 @@ local class DirectoryLock
       -- other tasks of a run.
       local held, _, errno = sys.flock(fd, "exclusive", 0)
       if held then return true end
-      -- A caught signal ends no wait of a task's.
+      -- In a run the signal is for the task that reads the guard, as a
+      -- server's does.
       if errno == raw.EINTR and not Poll.in_task() then
         return nil, Failure.cancelled(Poll.INTERRUPTED)
       end
