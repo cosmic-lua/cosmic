@@ -202,6 +202,35 @@ local function test_what_reaches_the_type_of_a_template_reads_the_module_that_fi
   assert(not changes(texts, "cosmic.template.html", filled), "a function that takes no template")
 end
 
+local function test_what_takes_a_template_reads_the_escapers_its_code_calls()
+  local slots = "local record Slots\n  text: function(v: string): string\nend\nreturn Slots\n"
+  local texts: {string: string} = {
+    ["cosmic.template.slots"] = slots,
+    ["cosmic.template.html"] = "local record Markup\nend\n" ..
+      "function Markup.html(src: string): string return src end\nfunction Markup.fill(n: integer): string return \"\" end\nreturn Markup\n",
+    user = "local Markup = require(\"cosmic.template.html\")\nreturn Markup.html(\"<p>x</p>\")\n",
+  }
+  assert(changes(texts, "cosmic.template.slots", (slots:gsub("v: string", "v: integer"))))
+end
+
+local function test_what_takes_a_template_reads_only_the_types_its_code_names_of_the_safe_values()
+  local safe = "local record Html\n  type SafeHtml = string\n  type SafeAttr = string\n  type SafeUrl = string\n  type SafeUrlPart = string\n" ..
+    "  type SafeJson = string\n  type SafeSelector = string\n  type SafeTrigger = string\n  type SafeResourceUrl = string\nend\n" ..
+    "function Html.filled(v: string): boolean return v ~= \"\" end\nfunction Html.join(v: string): string return v end\nreturn Html\n"
+  local joined, filled = safe:gsub("join%(v: string", "join(v: integer"), safe:gsub("filled%(v: string%)", "filled(v: any)")
+  for _, module in ipairs({ "cosmic.template", "cosmic.template.html" }) do
+    local texts: {string: string} = {
+      ["cosmic.html"] = safe,
+      [module] = "local record Markup\nend\nfunction Markup.fill(n: integer): string return \"\" end\n" ..
+        "function Markup.html(src: string): string return src end\nreturn Markup\n",
+      user = "local Markup = require(\"" .. module .. "\")\nreturn Markup.html(\"<p>x</p>\")\n",
+    }
+    assert(not changes(texts, "cosmic.html", joined), module)
+    assert(changes(texts, "cosmic.html", filled) == (module == "cosmic.template"), module)
+    assert(changes(texts, "cosmic.html", (safe:gsub("SafeAttr = string", "SafeAttr = integer"))) == (module ~= "cosmic.template"), module)
+  end
+end
+
 local function test_two_requires_that_swap_their_modules_are_seen_through_a_circle_of_parts()
   local b = "local C = require(\"c\")\nlocal D = require(\"d\")\nlocal record B\n  record P\n    q?: B.Q\n    v?: C.T\n  end\n" ..
     "  record Q\n    p?: B.P\n    v?: D.T\n  end\nend\nreturn B\n"

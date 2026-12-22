@@ -45,7 +45,15 @@ end
 --- The modules whose `fill` the build writes into a call of a function that takes a template
 --- ([`internal.build.template_lower`]), which the source with the call does not name. The type of the function's parameter is
 --- a member of one of them, so what reads any member of one reads the whole of it.
-local FILLS: {string: boolean} = { ["cosmic.template"] = true, ["cosmic.template.html"] = true }
+---
+--- Each has the parts of other modules, as `module member` or `module *`, that the function written there may name
+--- ([`cosmic.template.codegen`]), which the source does not name either.
+local FILLS: {string: {string}} = {
+  ["cosmic.template"] = { "cosmic.html filled" },
+  ["cosmic.template.html"] = { "cosmic.template.slots *", "cosmic.html SafeHtml", "cosmic.html SafeAttr", "cosmic.html SafeUrl",
+    "cosmic.html SafeUrlPart", "cosmic.html SafeJson", "cosmic.html SafeSelector", "cosmic.html SafeTrigger",
+    "cosmic.html SafeResourceUrl" },
+}
 
 --- A thing a compile reads: a part of a module, or the whole of one.
 local record Node
@@ -297,8 +305,19 @@ function CompileReads.over(resolve: CompileReads.Resolve): function(slot: string
         end
       end
     end
+    local fills = FILLS[name]
+    if fills ~= nil then
+      local written = node_of("fills")
+      written.leads = function(): {Node}?, string
+        local out: mut {Node} = {}
+        local ok, why = outside(fills, 1, out)
+        if not ok then return nil, why end
+        return out, ""
+      end
+      parts[#parts + 1] = written
+    end
     whole.to = parts
-    return { whole = whole, head = first or whole, named = if by_member and FILLS[name] ~= true then named else {} end }, ""
+    return { whole = whole, head = first or whole, named = if by_member and fills == nil then named else {} end }, ""
   end
 
   reading.held = function(name: string): Held?, string

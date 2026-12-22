@@ -3,7 +3,8 @@
 --- that may run, or open a socket to a URL no slot rule can follow, are
 --- refused a slot (with or without a `data-` prefix).
 --- `{{use htmx}}` replaces the rule for the JSON attributes with a slot that
---- takes a `SafeJson`; the rest stay. Private to [`cosmic.template`].
+--- takes a `SafeJson`, and the one for `hx-trigger` with one that takes a
+--- `SafeTrigger`; the rest stay. Private to [`cosmic.template`].
 
 local types = require("cosmic.template.types")
 
@@ -13,12 +14,11 @@ local JSON <const>: types.Rule = { class = "refused",
   why = "is JSON that htmx may also run as JavaScript (with a 'js:' prefix); {{use htmx}} takes a JSON slot there " ..
     "(an Html.json value), and without it the slot is refused" }
 
--- A trigger's `[filter]` is a JavaScript expression, so no value is safe.
--- TODO: once cosmic.web.htmx has a SafeTrigger (templates.md open question 3),
--- the htmx dialect takes one in 'hx-trigger'; until then a data-driven
--- trigger is written as literal variants in the template.
+-- A trigger's `[filter]` is a JavaScript expression, so no text from data
+-- is safe in one.
 local TRIGGER <const>: types.Rule = { class = "refused",
-  why = "would be a trigger, whose '[filter]' htmx runs as JavaScript; no slot is allowed in one" }
+  why = "would be a trigger, whose '[filter]' htmx runs as JavaScript; {{use htmx}} takes a whole one there " ..
+    "(made by Htmx.trigger), and without it the slot is refused" }
 
 local def: types.Def = {
   name = "html",

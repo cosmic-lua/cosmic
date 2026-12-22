@@ -370,7 +370,7 @@ local function test_a_stage_is_called_with_its_arguments_after_the_piped_value()
   assert(odd:find('_one(m.f(d.a, "}}|\\t", 0))', 1, true), odd)
   assert(odd:find("_one(m.f(d.a, d2))", 1, true), odd)
   assert(odd:find("_one(m.f(d4.c, d4))", 1, true), odd)
-  assert(odd:find('if html.filled(_one(m.f(d.a, "x"))) then', 1, true), odd)
+  assert(odd:find('if slots.filled(_one(m.f(d.a, "x"))) then', 1, true), odd)
   local cases: {Refusal} = {
     { source = "{{.a | m.f true}}", line = "2", column = "12", reason = "'true' is not an argument" },
     { source = "{{.a | m.f 1e5}}", line = "2", column = "12", reason = "is not an argument" },
@@ -463,7 +463,7 @@ local function test_a_slot_after_text_that_fixes_the_url_is_one_part_of_it()
     assert(out:find("_part(v)", 1, true), src .. ": " .. out)
   end
   local out = compiled(HEAD .. "<a href=\"/a/{{.x}}\">")
-  assert(out:find("local function _part(v: string | number | html.SafeUrlPart): string", 1, true), out)
+  assert(out:find("local _part = slots.url_part", 1, true), out)
   assert(out:find("do local v: string | number | html.SafeUrlPart = d.x ", 1, true), out)
   assert(not out:find("_url(v", 1, true), out)
 end
@@ -539,13 +539,19 @@ local function test_a_slot_in_an_htmx_json_attribute_is_refused_without_use_htmx
   end
 end
 
-local function test_a_slot_in_hx_trigger_is_refused_with_and_without_use_htmx()
-  for _, use in ipairs({ "", "{{use htmx}}\n" }) do
-    for _, attr in ipairs({ "hx-trigger", "data-hx-trigger", "Hx-Trigger" }) do
-      for _, value in ipairs({ "{{.x}}", "click[{{.x}}]", "every {{.n}}s" }) do
-        local why = refused(HEAD .. use .. "<a " .. attr .. "=\"" .. value .. "\">")
-        assert(why:find("'" .. attr:lower() .. "' attribute would be a trigger", 1, true), attr .. ": " .. why)
-      end
+local function test_a_slot_in_hx_trigger_is_refused_but_for_a_whole_one_with_use_htmx()
+  for _, attr in ipairs({ "hx-trigger", "data-hx-trigger", "Hx-Trigger" }) do
+    for _, value in ipairs({ "{{.x}}", "click[{{.x}}]", "every {{.n}}s" }) do
+      local why = refused(HEAD .. "<a " .. attr .. "=\"" .. value .. "\">")
+      assert(why:find("'" .. attr:lower() .. "' attribute would be a trigger", 1, true), attr .. ": " .. why)
+    end
+    -- The dialect takes a whole trigger, a type only Htmx.trigger makes, and no piece of one.
+    local out = compiled(HEAD .. "{{use htmx}}\n<a " .. attr .. "=\"{{.x}}\">")
+    assert(out:find("local v: html.SafeTrigger = d.x parts[#parts + 1] = _trig(v)", 1, true), out)
+    for _, value in ipairs({ "click[{{.x}}]", "every {{.n}}s", "{{.x}}[a]", "{{.x}}, click", "{{.x}}{{.n}}", "x {{.x}}",
+        "{{if .a}}click {{end}}{{.x}}" }) do
+      local why = refused(HEAD .. "{{use htmx}}\n<a " .. attr .. "=\"" .. value .. "\">")
+      assert(why:find("the whole value, a trigger made by Htmx.trigger", 1, true), value .. ": " .. why)
     end
   end
 end
@@ -593,7 +599,9 @@ local HTMX_CLASSES <const>: {Expect} = {
   { source = "hx-disinherit=\"{{.x}}\"", want = "_attr" },
   { source = "sse-swap=\"{{.x}}\"", want = "_attr" },
   { source = "ws-send=\"{{.x}}\"", want = "_attr" },
-  { source = "hx-trigger=\"{{.x}}\"", want = "" },
+  { source = "hx-trigger=\"{{.x}}\"", want = "_trig" },
+  { source = "hx-target=\"{{.x}}\"", want = "_wsel" },
+  { source = "hx-include=\"[data-id='{{.x}}']\"", want = "_sel" },
   { source = "hx-vars=\"{{.x}}\"", want = "" },
   { source = "hx-on:click=\"{{.x}}\"", want = "" },
   { source = "hx-ws=\"{{.x}}\"", want = "" },
@@ -694,7 +702,7 @@ end
 
 local function test_a_whole_url_slot_in_an_htmx_request_url_is_checked_as_local()
   local out = compiled(HEAD .. "{{use htmx}}\n<a hx-get=\"{{.u}}\" href=\"{{.u}}\">")
-  assert(out:find("html.local_href(v)", 1, true), out)
+  assert(out:find("local _lurl = slots.local_url", 1, true), out)
   assert(helpers_called(out)[1] == "_lurl" and helpers_called(out)[2] == "_url", out)
   -- The same rules as an href for the text beside a whole-URL slot.
   assert(refused(HEAD .. "{{use htmx}}\n<a hx-get=\"{{.u}}{{.v}}\">"):find("follows a whole-URL slot", 1, true))
@@ -810,18 +818,46 @@ local function test_a_selector_slot_stands_only_inside_an_identifier_after_a_has
       "<a hx-target=\"#a\\ {{.x}}\">",
       "<a hx-target=\"#{{.x}}\\2c {{.y}}\">",
       "<a hx-target=\".\\31 0-{{.x}}\">",
+      "<a hx-target=\"[data-id='{{.id}}']\">",
+      "<a hx-target='[data-id=\"{{.id}}\"]'>",
+      "<a hx-target=\"closest [href='/items/{{.id}}/x{{.n}}'], #a\">",
+      "<a hx-target=\"[data-id='user\\3a {{.id}}']\">",
+      "<a hx-target=\"[a='it\\'s {{.x}}']\">",
+      "<a hx-target=\"[a='x'], [b='{{.x}}']\">",
+      "<a hx-target=\"[a='{{if .x}}y{{else}}{{.x}} {{end}}{{.z}}']\">",
   }) do
     assert(helpers_called(compiled(HEAD .. "{{use htmx}}\n" .. src))[1] == "_sel", src)
   end
   for _, src in ipairs({
-      "<a hx-target=\"{{.sel}}\">",
-      "<a hx-target=\" {{.sel}}\">",
       "<a hx-target=\"body, {{.sel}}\">",
       "<a hx-target=\"#a, b{{.sel}}\">",
       "<a hx-target=\"#a {{.sel}}\">",
       "<a hx-target=\"#a >{{.sel}}\">",
-      "<a hx-target=\"[data-id='{{.id}}']\">",
-      "<a hx-target='[data-id=\"{{.id}}\"]'>",
+      -- Outside a string again, or where it cannot be told: a reference may be a quote, a `/` open a comment, and
+      -- htmx cuts at a `,` or a `:` in a string, so that what follows it is a selector of its own.
+      "<a hx-target=\"[data-id='x'{{.id}}]\">",
+      "<a hx-target=\"[data-id='{{.id}}'] {{.sel}}\">",
+      "<a hx-target=\"[a=',{{.id}},b']\">",
+      "<a hx-target=\"[a='x:{{.id}}']\">",
+      "<a hx-target=\"[a='&#39;{{.id}}']\">",
+      "<a hx-target=\"&quot;'&quot;{{.id}}'\">",
+      "<a hx-target=\"/*'*/{{.id}}\">",
+      "<a hx-target=\"[a='x\n{{.id}}']\">",
+      -- A `?` is a byte like another, whatever came before it.
+      "<a hx-target=\"closest [href='https://h/?q=1'] {{.id}}\">",
+      "<a hx-target=\"[href*='a:b?'] {{.id}}, #x\">",
+      "<a hx-target=\"[a='&#39;?'] {{.id}}\">",
+      -- A backslash does not stop htmx's cut.
+      "<a hx-target=\"[a='x\\,{{.id}},b']\">",
+      "<a hx-sync=\"[a='x\\:{{.id}}:']\">",
+      "<a hx-target=\"#x\\,{{.id}}\">",
+      "<a hx-target=\"#x\\,b{{.id}}\">",
+      "<a hx-select-oob=\"#x\\:{{.id}}\">",
+      "<a hx-target=\"[a='\\{{.id}}']\">",
+      "<a hx-target=\"[a='\\2c{{.id}}']\">",
+      "<a hx-target=\"[a={{if .x}}'{{end}}{{.id}}']\">",
+      "<a hx-target=\"[a='{{if .x}},{{end}}{{.id}}']\">",
+      "<a hx-target=\"[a='{{range .l}}{{.}}'{{end}}]\">",
       "<a hx-target=\"#a:not({{.sel}})\">",
       "<a hx-target=\"#a:{{.sel}}\">",
       "<a hx-target=\"#a\\{{.sel}}\">",
@@ -843,11 +879,22 @@ local function test_a_selector_slot_stands_only_inside_an_identifier_after_a_has
       "<a hx-target=\"#a-{{if .x}}b{{else}} {{end}}{{.z}}\">",
       "<a hx-target=\"#a-{{if .x}}{{.y}}{{else}}, {{end}}{{.z}}\">",
       "<a hx-target=\"#a-{{if .x}}b{{end}}{{if .y}}, {{end}}{{.z}}\">",
-      "<a hx-swap-oob=\"{{.style}}:#x\">",
   }) do
     local why = refused(HEAD .. "{{use htmx}}\n" .. src)
     assert(why:find("part of a CSS selector", 1, true), src .. ": " .. why)
   end
+end
+
+local function test_a_slot_that_begins_a_selector_is_the_whole_of_it()
+  for _, value in ipairs({ "{{.s}}", " {{.s}} ", "{{if .a}}{{.s}}{{end}}" }) do
+    local out = compiled(HEAD .. "{{use htmx}}\n<a data-hx-target='" .. value .. "' title=\"q\">")
+    assert(out:find("local v: html.SafeSelector = d.s parts[#parts + 1] = _wsel(v)", 1, true), out)
+  end
+  for _, value in ipairs({ "{{.s}}:#x", "{{.s}} p", "{{if .a}}{{.s}}{{end}}#x-{{.i}}" }) do
+    local why = refused(HEAD .. "{{use htmx}}\n<a hx-swap-oob=\"" .. value .. "\">")
+    assert(why:find("such a slot is the whole value, a SafeSelector", 1, true), value .. ": " .. why)
+  end
+  assert(refused(HEAD .. "{{use htmx}}\n<a hx-target=\"{{.s}}{{.i}}\">"):find("part of a CSS selector", 1, true))
 end
 
 local function test_the_dialect_names_are_checked_in_the_header()
@@ -1032,17 +1079,17 @@ end
 local function test_a_dot_nothing_reads_is_not_named()
   local out = compiled(HEAD .. "{{range .a}}x{{end}}{{with .b}}y{{end}}")
   assert(out:find("for _, _ in ipairs(d.a) do", 1, true), out)
-  assert(out:find("local d2 = d.b if html.filled(d2) then", 1, true) ~= nil and out:find("_sure", 1, true) == nil, out)
+  assert(out:find("local d2 = d.b if slots.filled(d2) then", 1, true) ~= nil and out:find("_sure", 1, true) == nil, out)
 end
 
 local function test_a_condition_chain_is_one_flat_block()
   local out = compiled(HEAD .. "{{if .a}}1{{else if .b | m.f}}2{{else}}3{{end}}")
-  assert(out:find("repeat do local d1 = d.a if html.filled(d1) then", 1, true) and out:find("break end end if html.filled(_one(m.f(d.b))) then", 1, true) and
+  assert(out:find("repeat do local d1 = d.a if slots.filled(d1) then", 1, true) and out:find("break end end if slots.filled(_one(m.f(d.b))) then", 1, true) and
       out:find("break end parts[#parts + 1] = ", 1, true) and out:find(" until true", 1, true), out)
   assert(out:find('require("m")', 1, true), out)
   -- A chain with no field path to bind stays an `if`.
   local plain = compiled(HEAD .. "{{if .b | m.f}}1{{else if .c | m.f}}2{{else}}3{{end}}")
-  assert(plain:find("if html.filled(_one(m.f(d.b))) then", 1, true) ~= nil and plain:find("elseif html.filled(_one(m.f(d.c))) then", 1, true) ~= nil and
+  assert(plain:find("if slots.filled(_one(m.f(d.b))) then", 1, true) ~= nil and plain:find("elseif slots.filled(_one(m.f(d.c))) then", 1, true) ~= nil and
       not plain:find("repeat", 1, true), plain)
 end
 
@@ -1050,13 +1097,13 @@ end
 --- one that has, including a test of a path an enclosing test bound.
 local function test_an_else_closes_a_chain_with_nothing_to_bind()
   local plain = compiled(HEAD .. "{{if .b | m.f}}1{{else}}2{{end}}")
-  assert(plain:find("if html.filled(_one(m.f(d.b))) then", 1, true) ~= nil and plain:find(" else ", 1, true) ~= nil and
+  assert(plain:find("if slots.filled(_one(m.f(d.b))) then", 1, true) ~= nil and plain:find(" else ", 1, true) ~= nil and
       not plain:find("repeat", 1, true), plain)
   local _, plain_ends = plain:gsub("%f[%w]end%f[%W]", "")
   local _, plain_opens = plain:gsub("%f[%w]if%f[%W]", "")
   assert(plain_ends >= plain_opens, plain)
   local nested = compiled(HEAD .. "{{if .a}}{{if .a}}x{{else}}y{{end}}{{end}}")
-  assert(nested:find("do local d1 = d.a if html.filled(d1) then local d2 = _sure(d1) if html.filled(d2) then", 1, true) and
+  assert(nested:find("do local d1 = d.a if slots.filled(d1) then local d2 = _sure(d1) if slots.filled(d2) then", 1, true) and
       nested:find(" else parts[#parts + 1] = \"y\" end end end", 1, true), nested)
 end
 
@@ -1065,17 +1112,17 @@ end
 --- the source writes it.
 local function test_a_nested_guard_reads_the_local_of_its_longest_bound_prefix()
   local out = compiled(HEAD .. "{{if .a}}{{if .a.b}}{{.a.b.c}}{{.a.d}}{{end}}{{end}}")
-  assert(out:find("do local d1 = d.a if html.filled(d1) then local d2 = _sure(d1) do local d3 = d2.b if " ..
-      "html.filled(d3) then local d4 = _sure(d3)", 1, true), out)
+  assert(out:find("do local d1 = d.a if slots.filled(d1) then local d2 = _sure(d1) do local d3 = d2.b if " ..
+      "slots.filled(d3) then local d4 = _sure(d3)", 1, true), out)
   assert(out:find("= d4.c parts", 1, true) and out:find("= d2.d parts", 1, true), out)
   assert(not out:find("d2.b.c", 1, true) and not out:find("d.a.", 1, true), out)
   local same = compiled(HEAD .. "{{if .a}}{{if .a.s}}{{.a.s}}{{end}}{{end}}")
-  assert(same:find("do local d3 = d2.s if html.filled(d3) then local d4 = _sure(d3)", 1, true) and same:find("= d4 parts", 1, true), same)
+  assert(same:find("do local d3 = d2.s if slots.filled(d3) then local d4 = _sure(d3)", 1, true) and same:find("= d4 parts", 1, true), same)
 end
 
 local function test_a_with_that_is_empty_runs_its_else()
   local out = compiled(HEAD .. "{{with .a}}1{{else}}2{{end}}")
-  assert(out:find("do local d1 = d.a if html.filled(d1) then", 1, true) and out:find("else", 1, true) and
+  assert(out:find("do local d1 = d.a if slots.filled(d1) then", 1, true) and out:find("else", 1, true) and
       out:find("end end", 1, true), out)
 end
 
@@ -1134,8 +1181,7 @@ end
 local function test_text_inside_svg_math_or_select_takes_a_string_or_a_number_and_no_markup()
   local out = compiled(HEAD .. "<p>{{.x}}</p><svg>{{.x}}</svg>")
   assert(out:find("do local v: string | number = d.x parts[#parts + 1] = _ftext(v) end", 1, true), out)
-  assert(out:find("local function _ftext(v: string | number): string " ..
-      "if v is number then return tostring(v) end return html.raw(html.escape(v)) end", 1, true), out)
+  assert(out:find("local _ftext = slots.plain", 1, true), out)
   assert(out:find("do local v: string | number | html.SafeHtml = d.x parts[#parts + 1] = _text(v) end", 1, true), out)
 end
 
@@ -1605,7 +1651,7 @@ local function test_dollar_is_the_render_argument_anywhere()
       "{{if $.admin}}{{$}}{{end}}")
   assert(out:find("= d1.name parts", 1, true) and out:find("= d.title parts", 1, true), out)
   assert(out:find("= _one(m.f(d.who)) parts", 1, true), out)
-  assert(out:find("local d4 = d.admin if html.filled(d4) then", 1, true) and out:find("= d parts", 1, true), out)
+  assert(out:find("local d4 = d.admin if slots.filled(d4) then", 1, true) and out:find("= d parts", 1, true), out)
   -- Only `$` reads the argument here, so it must be named.
   local only = compiled(HEAD .. "{{$.x}}")
   assert(only:find("render(d: t.T)", 1, true) and only:find("= d.x parts", 1, true), only)
@@ -1644,7 +1690,7 @@ end
 
 local function test_a_with_keeps_the_root_and_the_enclosing_bindings()
   local out = compiled(HEAD .. "{{range $i, $x := .a}}{{with .w}}{{.}}{{$x}}{{$i}}{{$.t}}{{end}}{{end}}")
-  assert(out:find("do local d3 = d1.w if html.filled(d3) then local d4 = _sure(d3)", 1, true), out)
+  assert(out:find("do local d3 = d1.w if slots.filled(d3) then local d4 = _sure(d3)", 1, true), out)
   assert(out:find("= d4 parts", 1, true) and out:find("= d1 parts", 1, true) and out:find("= d2 parts", 1, true) and
       out:find("= d.t parts", 1, true), out)
 end
@@ -1654,8 +1700,8 @@ local function test_a_binding_is_never_named_like_a_generated_name_or_a_module()
   for _, name in ipairs(names) do
     local out = compiled(HEAD .. "{{range $" .. name .. " := .l}}{{$" .. name .. " | m.f}}{{end}}")
     assert(out:find("for _, d1 in ipairs(d.l) do", 1, true), name .. ": " .. out)
-    assert(out:find("= _one(m.f(d1)) parts", 1, true), name .. ": " .. out)
-    assert(not out:find("local " .. name .. " ", 1, true) or name == "m" or name == "html", name .. ": " .. out)
+    assert(out:find("local _one = slots.one ", 1, true) and out:find("= _one(m.f(d1)) parts", 1, true), name .. ": " .. out)
+    assert(not out:find("local " .. name .. " ", 1, true) or name == "m" or name == "html" or name == "_text" or name == "_one", name .. ": " .. out)
   end
 end
 

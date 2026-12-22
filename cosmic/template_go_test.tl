@@ -70,6 +70,7 @@
 
 local CompileGrammar = require("internal.build.compile_grammar")
 local Html = require("cosmic.html")
+local Slots = require("cosmic.template.slots")
 local Template = require("cosmic.template")
 
 local HEAD <const> = "{{type T from m.t}}\n"
@@ -698,7 +699,7 @@ local function render(body: string, page: Page): string
   assert(code ~= nil and #compiled.syntax_errors == 0, "no Lua for " .. body)
   local env: mut {string: any} = setmetatable({}, { __index = _G }) -- checked: setmetatable_call, unchecked_binding
   env.require = function(name: string): any -- checked: map_field
-    return if name == "cosmic.html" then Html else {} end -- checked: literal_needs_type
+    return if name == "cosmic.html" then Html elseif name == "cosmic.template.slots" then Slots else {} end -- checked: literal_needs_type
   end
   local chunk = assert(load(assert(code), "=template", "t", env))
   local loaded = chunk()

@@ -12,6 +12,8 @@
 -- grammar's, and the guarantee these tests hold, that a slot of the wrong safe type is refused, is the checker's.
 local Fs = require("cosmic.fs")
 local Html = require("cosmic.html")
+local Slots = require("cosmic.template.slots")
+local Htmx = require("cosmic.web.htmx")
 local GrammarMode = require("internal.build.grammar_mode")
 local Test = require("cosmic.test")
 local importer = require("internal.build.importer")
@@ -56,6 +58,8 @@ local record data
     u: html.SafeUrl
     p: html.SafeUrlPart
     j: html.SafeJson
+    sel: html.SafeSelector
+    trig: html.SafeTrigger
     items: {Item}
     user: User
     owner: User?
@@ -104,6 +108,8 @@ local record Page
   u?: Html.SafeUrl
   p?: Html.SafeUrlPart
   j?: Html.SafeJson
+  sel?: Html.SafeSelector
+  trig?: Html.SafeTrigger
   items?: {Item}
   user?: User
   owner?: User
@@ -227,6 +233,11 @@ local function esc_attr(s: string): string
   return Html.raw_attr(Html.escape_attr(s))
 end
 
+--- `value` as generated code's `require` answers it, which has no one type.
+local function untyped(value: any): any
+  return value
+end
+
 -- TODO: once a `load` environment can hold a module and a function together without `any` (or a test can hand
 -- `require` the real [`cosmic.html`] another way), [`load_module`] returns it typed and loses its `any_use`.
 
@@ -235,7 +246,9 @@ local function load_module(lua: {string: string}, path: string): any
   local loaded: mut {string: any} = {}
   local function req(name: string): any
     if name == "cosmic.html" then
-      return Html -- checked: any_use
+      return untyped(Html)
+    elseif name == "cosmic.template.slots" then
+      return untyped(Slots)
     end
     if loaded[name] == nil then
       local source = assert(lua[name], "no module " .. name)
@@ -494,6 +507,32 @@ local function test_a_selector_slot_is_escaped_as_css_identifier_text(tmp: strin
   assert(attribute(out, "hx-select") == ".c-a\\27 b\\22 c\\3e d p", out)
   -- A number is over-escaped at the start of its text, which selects the same.
   assert(attribute(out, "hx-sync") == "#f-\\31 2:abort", out)
+end
+
+local function test_a_slot_in_a_selector_string_stays_in_the_string(tmp: string)
+  local pages: mut {Page} = {}
+  local titles <const>: {string} = { "x', body, a='", 'x"], body, ["', "a\\", "a\nb", "1", "", "a:b, c" }
+  for _, title in ipairs(titles) do
+    pages[#pages + 1] = { title = title }
+  end
+  local outs = renders(tmp, "selector-string", USE .. "<a hx-target=\"closest [data-id='{{.title}}'] p\">", pages)
+  for index, want in ipairs({ "x\\27 \\2c \\20 body\\2c \\20 a\\3d \\27 ", "x\\22 \\5d \\2c \\20 body\\2c \\20 \\5b \\22 ",
+      "a\\5c ", "a\\a b", "\\31 ", "", "a\\3a b\\2c \\20 c" }) do
+    local out = outs[index] or ""
+    assert(out:find("hx-target=\"closest [data-id='" .. want .. "'] p\"", 1, true), out)
+  end
+end
+
+local function test_a_whole_selector_or_trigger_slot_takes_its_own_safe_type_alone(tmp: string)
+  local out = render(tmp, "whole", USE .. "<a hx-target=\"{{.sel}}\" hx-trigger='{{.trig}}'>",
+    { sel = Html.trust_selector("closest [a=\"b\"] > p"), trig = assert(Htmx.trigger({ { event = "click", once = true } })) })
+  assert(attribute(out, "hx-target") == "closest [a=\"b\"] > p", out)
+  assert(out:find("hx-trigger='click once'", 1, true), out)
+  local trouble = refused(tmp, "whole-wrong", USE .. "<a hx-target=\"{{.title}}\">\n<a hx-trigger=\"{{.title}}\">\n" ..
+      "<a hx-target=\"{{.a}}\">\n<a hx-trigger=\"{{.sel}}\">\n")
+  for line = 2, 5 do
+    assert(trouble:find("page.tmpl:" .. tostring(line) .. ":", 1, true), trouble)
+  end
 end
 
 local function test_nested_blocks_build_without_a_warning_or_a_repeated_name(tmp: string)

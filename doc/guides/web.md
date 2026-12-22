@@ -43,11 +43,11 @@ template, built into a module of the same path.
 ## templates
 
 The compiler refuses a slot where no escaping is right, and says where and
-why. A slot in `hx-on*`, `hx-vars`, `hx-trigger` or a `<script>` is refused
+why. A slot in `hx-on*`, `hx-vars` or a `<script>` is refused
 in every template, with or without `{{use htmx}}`, but for a script's `src`
 (a whole `SafeResourceUrl`, as a `<link>`'s `href` takes), `nonce`
 and `integrity`; the dialect adds the
-rules for URL, selector and JSON attributes. This example checks some of
+rules for URL, selector, trigger and JSON attributes. This example checks some of
 what is refused, and prints how many of its templates the compiler turned away.
 
 ```teal
@@ -69,8 +69,9 @@ do
   assert(reason('<a hx-on:click="{{.code}}">x</a>'):find("htmx runs it as JavaScript", 1, true))
   assert(reason('<a hx-trigger="click[{{.filter}}]">x</a>'):find("'[filter]'", 1, true))
   assert(reason('<script>var id = {{.id}};</script>'):find("has no escaper", 1, true))
-  -- A selector takes a slot only inside an identifier after # or .
-  assert(reason("<a hx-target=\"[data-id='{{.id}}']\">x</a>"):find("inside an identifier", 1, true))
+  -- A selector takes a slot inside an identifier after # or ., inside a quoted
+  -- string, or as the whole value, a SafeSelector.
+  assert(reason('<a hx-target="closest {{.tag}}">x</a>'):find("inside an identifier", 1, true))
   -- A quoted value is always escaped, so an unquoted one is refused.
   assert(reason('<a href={{.url}}>x</a>'):find("quote the value", 1, true))
   -- JSON that htmx may run takes a Json value, and only under {{use htmx}}.
@@ -128,7 +129,9 @@ exports beside `render`: `pages.tasks` answers `render`, `panel` and
 `{{use htmx}}` makes the template read htmx's attributes:
 `hx-post="/tasks/{{.id}}/toggle"` is a URL with a slot after literal text,
 escaped as one path segment, and `hx-target="#task-{{.id}}"` is a
-selector, escaped as a CSS identifier. A slot is escaped for the place it
+selector, escaped as a CSS identifier. A selector slot may also stand in a
+quoted string (`[data-id='{{.id}}']`), and a whole `hx-trigger` is a value
+[`Htmx.trigger`] makes. A slot is escaped for the place it
 lands, so `{{.title}}` in the text cannot start a tag and `{{.id}}` in a
 URL cannot add a `/`. The `-}}` that ends a `{{define}}` drops the newline
 after it, so a row starts at its `<li>`. Each define is checked as a whole template is, so it
@@ -855,6 +858,7 @@ Each guide below builds a small project of its own and can be read alone.
 [`Htmx.redirect_to`]: ../../cosmic/web/htmx.tl
 [`Htmx.request`]: ../../cosmic/web/htmx.tl
 [`Htmx.stop_polling`]: ../../cosmic/web/htmx.tl
+[`Htmx.trigger`]: ../../cosmic/web/htmx.tl
 [`Input.form`]: ../../cosmic/web/input.tl
 [`Markup.html`]: ../../cosmic/template/html.tl
 [`StaticFiles.mount`]: ../../cosmic/web/static.tl
