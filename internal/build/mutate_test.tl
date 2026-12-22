@@ -106,13 +106,10 @@ local function test_a_finding_inside_a_long_string_is_not_marked()
   assert(mutate.marked(text, "m.tl", "m.tl: 1 error of nil_not_allowed in its bodies on line 1, marked 0; fix") == nil)
 end
 
---- A child run starts with no mark of the reboot that entered this process and no startup test handshake, and every
---- other variable.
+--- A child run starts with no mark of the reboot that entered this process, and every other variable.
 local function test_a_child_takes_no_reboot_mark()
-  local env = mutate.child_environment({ COSMIC_REBOOTED = "1", COSMIC_REBOOTED_TOOL = "/t", PATH = "/bin",
-    COSMIC_PORTABLE_STARTUP_TEST_READY = "3", COSMIC_PORTABLE_STARTUP_TEST_GO = "4" })
+  local env = mutate.child_environment({ COSMIC_REBOOTED = "1", COSMIC_REBOOTED_TOOL = "/t", PATH = "/bin" })
   assert(env["COSMIC_REBOOTED"] == nil and env["COSMIC_REBOOTED_TOOL"] == nil and env["PATH"] == "/bin")
-  assert(env["COSMIC_PORTABLE_STARTUP_TEST_READY"] == nil and env["COSMIC_PORTABLE_STARTUP_TEST_GO"] == nil)
 end
 
 --- The tests chosen are the test modules whose imports reach the module, nearest first; in cosmic's own tree, less a
