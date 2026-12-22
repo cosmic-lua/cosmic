@@ -10,9 +10,9 @@
 --- An HTTP/1.1 connection whose response is read to its end is kept for
 --- a later request with the same `dial` or `via`, origin and TLS options. An
 --- HTTP/2 one closes with its response: no pool yet, so two requests to
---- one server are two handshakes. [`cosmic.http`] loads this module only
---- for such a request, so that a program that does without does not load
---- the networking stack.
+--- one server are two handshakes. [`cosmic.http`] loads this module at the
+--- first request, so that a program that makes none does not load the
+--- networking stack.
 
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
@@ -161,6 +161,10 @@ local IDEMPOTENT <const>: {string: boolean} = {
 --- How long a connection is kept with no request on it, as curl's, and
 --- how many are.
 local IDLE_NS <const> = Clock.seconds(118)
+--- The same for a request of any other method: a server that drops idle
+--- connections waits longer than this, so one that could not be sent
+--- again seldom meets a connection dropped as it goes.
+local FRESH_NS <const> = Clock.seconds(2)
 local MOST_IDLE <const> = 32
 
 --- The most of a redirect's own body that is read to keep its
@@ -453,9 +457,11 @@ local function keep(conn: Net.Conn, use: Use, run: integer?)
   if #idle > MOST_IDLE then discard(table.remove(idle, 1)!.conn) end
 end
 
---- Takes a kept connection that serves `use` and is still good, the one
---- idle for the least time first; nil where there is none.
-local function take(use: Use): Idle?
+--- Takes a kept connection that serves `use`, idle for no longer than
+--- `within`, and is still good, the one idle for the least time first;
+--- nil where there is none. One idle for longer is closed, as the
+--- connection made in its place is kept too.
+local function take(use: Use, within: integer): Idle?
   local now = Clock.monotonic_ns()
   while idle[1] ~= nil and now - idle[1]!.since > IDLE_NS do
     discard(table.remove(idle, 1)!.conn)
@@ -466,7 +472,7 @@ local function take(use: Use): Idle?
     if same_use(entry.use, use) then
       table.remove(idle, i)
       local asked <close>: Asked = { conn = entry.conn }
-      if quiet(entry) then
+      if now - entry.since <= within and quiet(entry) then
         asked.conn = nil
         return entry
       end
@@ -757,7 +763,8 @@ local function over_h1(hop: Hop, opts: Fetch.Options, names: {string:string}): (
   while true do
     -- A streamed body, read once, could not go again where a kept
     -- connection fails.
-    local kept = if streamed or scripted then nil else take(use) end
+    local again = IDEMPOTENT[hop.method] == true
+    local kept = if streamed or scripted then nil else take(use, if again then IDLE_NS else FRESH_NS end) end
     local conn: Net.Conn
     if kept ~= nil then
       conn, run = kept.conn, kept.run
@@ -771,7 +778,7 @@ local function over_h1(hop: Hop, opts: Fetch.Options, names: {string:string}): (
       return { status = answer.status, headers = answer.headers, location = answer.location, left = answer.left,
         body = answer.body, unsent = answer.unsent }
     end
-    if kept == nil or not unanswered or IDEMPOTENT[hop.method] ~= true then return nil, why end
+    if kept == nil or not unanswered or not again then return nil, why end
   end
 end
 

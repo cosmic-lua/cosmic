@@ -3,8 +3,7 @@
 --- returns. [`Server.range`] and [`Server.none_match`] read a request's
 --- Range and If-None-Match for it, [`Server.encoding`] its Accept-Encoding,
 --- and [`ServeSpec.compress`] has the server compress replies. It is apart from [`cosmic.http`], the
---- client, so a program that only fetches does not carry the networking
---- stack a server needs.
+--- client, so a program that only fetches does not carry a server.
 ---
 ---     local Net = require("cosmic.net")
 ---     local Server = require("cosmic.http.server")
