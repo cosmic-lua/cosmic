@@ -97,6 +97,7 @@ The program's main serves the server: [`McpServer.Instance.main`] serves
 stdio. `--http host:port` serves Streamable HTTP instead, with
 `--token-env NAME` naming the variable that holds the bearer token each
 request must carry, at least 16 bytes (or `--anyone`, on a loopback host only).
+`--help` lists the options.
 
 ```teal file=main.tl
 local Notes = require("notes")
@@ -205,6 +206,26 @@ test: 2 tests passed
 1	{"content":[{"text":"the arguments do not hold to the tool's inputSchema: /text: the string is shorter than 1 (minLength)","type":"text"}],"isError":true}
 
 ```
+
+## give it to cosmic agent
+
+[`cosmic agent`](agent.md#mcp-servers) calls the servers that
+`~/.config/cosmic/mcp.json` lists, or the file that its `--mcp` option
+names. A server is a program by its absolute path, outside the directory
+the agent works in, or a `url`:
+
+```text
+{"servers": {
+  "notes": {"command": ["/usr/local/bin/notes"], "description": "short notes"},
+  "docs":  {"url": "https://docs.example.com/mcp"}
+}}
+```
+
+The program runs in a sandbox that reaches only itself, the system's
+files and what a `policy` beside its `command` grants. A `url` server is
+asked with no credential: the file takes no token and no OAuth sign-in.
+`cosmic docs cosmic.agent.mcp` has the whole form, and
+`cosmic agent prompt` shows the servers as the model reads them.
 
 ## ask it from a program
 

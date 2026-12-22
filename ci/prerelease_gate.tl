@@ -19,7 +19,8 @@
 --- ancestor of main. So the gate holds the commit, too, to no older than
 --- the newest releases already published (a prerelease, or one promote.yml
 --- promoted), those of the two newest tag days: each one's commit is it,
---- or one of its ancestors ([`Prerelease.behind`]).
+--- or one of its ancestors ([`Prerelease.behind`]). A release whose commit
+--- the repository no longer holds is passed over with a warning.
 --- Otherwise an old, perhaps vulnerable build would be published again,
 --- and, of the newest release's day, promote.yml would make it the
 --- latest release. Such a run is skipped, not failed: it writes no
@@ -123,7 +124,8 @@ function PrereleaseGate.gate(c: PrereleaseGate.Context): string
   assert(run.status == "completed" and run.conclusion == "success",
     named .. ": the run is " .. run.status .. " " .. (run.conclusion or "") .. ", not a green one")
   local tip = PrereleaseGate.in_history(c.client, c.repository, c.head_sha, named)
-  local behind = Prerelease.behind(c.client, c.repository, c.head_sha)
+  local newest = Prerelease.behind(c.client, c.repository, c.head_sha)
+  local behind = newest.behind
   if behind ~= nil then
     return "::warning::prerelease skipped: " .. named .. ": the commit is older than a newest release's, " ..
       behind.commit .. " (the commit is " .. behind.status .. " of it); an old run publishes nothing"
@@ -131,7 +133,7 @@ function PrereleaseGate.gate(c: PrereleaseGate.Context): string
   local release = Prerelease.release_name(c.client, c.repository, c.head_sha)
   assert(Fs.append(c.output, "run_id=" .. c.run_id .. "\nhead_sha=" .. c.head_sha .. "\nrelease=" .. release .. "\n"))
   return named .. " is a green full run of a commit in main's history (main is " .. tip ..
-    "), no older than the newest releases': publish follows"
+    "), no older than the newest releases': publish follows" .. Prerelease.passed_over(newest.gone)
 end
 
 --- The context the job's environment `env` gives.

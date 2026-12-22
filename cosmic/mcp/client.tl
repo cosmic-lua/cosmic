@@ -1108,7 +1108,8 @@ local function http_response(got: Http.Body, id: string, method: string): (wire.
     messages = { got.body }
   end
   local found, bad = response_in(messages, id, kind == "text/event-stream")
-  if found == nil then return nil, bad end
+  -- A refusal's body may be the server's own JSON, or empty: its status says more than that it is no message.
+  if found == nil and got.status // 100 == 2 then return nil, bad end
   if found is wire.Message then return found end
   if kind == "application/json" and got.status // 100 ~= 2 then
     -- An error with no id: one the server could not tie to the request.

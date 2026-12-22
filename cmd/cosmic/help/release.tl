@@ -4,10 +4,11 @@
 --- and those promoted from them: each Monday the newest becomes the latest
 --- release. Each holds `cosmic`, which starts on every system through its
 --- launcher, and the newer ones a host program `cosmic-<system>` for each
---- system (`cosmic pack --without launcher`). `get` and `pin` take
---- `cosmic`; other assets are ignored. (An older cosmic that needs
---- exactly three assets passes over every release that holds host
---- programs: download a newer cosmic by its URL first.)
+--- system (`cosmic pack --without launcher`). Every command but
+--- `list` takes `cosmic`, or with `--system` that system's host program;
+--- other assets are ignored. (An older cosmic that needs exactly three
+--- assets passes over every release that holds host programs: download a
+--- newer cosmic by its URL first.)
 ---
 --- Finding a release:
 ---
@@ -27,6 +28,13 @@
 ---
 --- A release is verified first: its SHA256SUMS must give one digest for
 --- cosmic, and its source.json the same commit and digest.
+---
+--- `--system <system>` (`linux-x86_64`, `linux-aarch64` or `macos-arm64`)
+--- takes the release's host program in place of `cosmic`, checked against
+--- its own digest in SHA256SUMS. It fails for a release that has none for
+--- that system. A pin of one names its URL; bin/cosmic-bootstrap takes only
+--- a pin of `cosmic`, and a launcher runs a host program on its own system
+--- alone. Give `--system` again to move such a pin.
 ---
 --- What it does with the release:
 ---
@@ -83,10 +91,14 @@ local function release_spec(own: {string: boolean | Flags.Option}): {string: boo
   return spec
 end
 
+local SYSTEM <const>: Flags.Option = { value = "system",
+  about = "the host program of this system (linux-x86_64, linux-aarch64, macos-arm64), not the portable binary" }
+
 --- `own` with the options that keep a `release` command's verified binary: `-o` and `--cache`.
 local function kept(own: {string: boolean | Flags.Option}): {string: boolean | Flags.Option}
   local spec: mut {string: boolean | Flags.Option} = {
     ["-o"] = { value = "file", about = "write the verified binary here, mode 0755" },
+    ["--system"] = SYSTEM,
     ["--cache"] = { about = "write the verified binary into bin/cosmic-bootstrap's cache and print its path" },
   }
   for name, option in pairs(own) do
@@ -110,7 +122,7 @@ local command: Flags.Command = {
       -- A line that names no command runs this one, so its usage is the verb's.
       usage = "[list | get | pin | launcher] [options]",
       about = "print the matching release as a pin; downloads no binary",
-      spec = release_spec({ ["--json"] = { about = "print it as JSON" } }),
+      spec = release_spec({ ["--json"] = { about = "print it as JSON" }, ["--system"] = SYSTEM }),
     },
     list = {
       about = "print the matching releases, newest first, verifying none",

@@ -137,7 +137,7 @@ local function raised_by(fn: function()): string?
   return tostring(err)
 end
 
---- An acceptor of [`ServeOptions.listening`] that notes, in `seen`, the
+--- An acceptor of [`ServeOptions.listening`] that notes, in `opened`, the
 --- listener each connection it takes names: a stack's listener may wrap
 --- another (a [`cosmic.tailnet`] node's names its stack's), so its own
 --- `address` is not what a request's `raw.listener` holds.
@@ -147,13 +147,13 @@ local class Noted is Net.Acceptor
   --- The acceptor it wraps.
   inner: Net.Acceptor
   --- The listener of each connection taken, weak keys.
-  seen: mut {Net.Address: boolean}
+  opened: mut {Net.Address: Types.Opened}
 
   function accept(self, wait_ns?: integer): (Net.Conn) | (nil, Failure)
     local conn, why = self.inner:accept(wait_ns)
     if conn == nil then return nil, why end
     if conn.listener == nil then conn.listener = self.address end
-    self.seen[conn.listener!] = true
+    self.opened[conn.listener!] = "stack"
     return conn
   end
 
@@ -241,9 +241,8 @@ function App.new(spec: Types.AppSpec): Types.App
   end
   local router = Router.build(routes, Errors.terminal, kept.trailing_slash, kept.builtin)
   local app: Built = { spec = kept, state = {}, router = router, handle = unbuilt, stopped = false, stoppers = {},
-    streams = {}, stream_count = 0, stream_limit = kept.max_streams or DEFAULT_STREAM_LIMIT, serve_socket = nil,
-    client_streams = {}, client_stream_limit = 0, serve_caps = nil, proxies = proxies,
-    stack_listeners = setmetatable({}, { __mode = "k" }) }
+    streams = {}, stream_count = 0, stream_limit = kept.max_streams or DEFAULT_STREAM_LIMIT,
+    client_streams = {}, client_stream_limit = 0, proxies = proxies, opened = setmetatable({}, { __mode = "k" }) }
   app.client_stream_limit = per_client_limit(app)
   local function dispatch(req: Types.Request): Types.Response
     local given = req.outcome
@@ -381,7 +380,6 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
   local put_up: (function(): Tailscale.Serving?, string)? = nil
   local unplace: function()? = nil
   local socket: string? = nil
-  local forwarded: {string}? = nil
   -- Refuses to serve, removing what Serve's socket left first.
   local function declined(why: Failure): (nil, Failure)
     local undo = unplace
@@ -399,7 +397,8 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
       listeners[#listeners + 1] = address
     end
     tls = reached.certs
-    put_up, unplace, socket, forwarded = reached.put_up, reached.cleanup, reached.socket, reached.caps
+    put_up, unplace = reached.put_up, reached.cleanup
+    socket = reached.socket
   end
   -- Every address served, `clear`'s too, for the loopback checks below.
   -- A socket file counts as beyond the loopback here: it is how a proxy
@@ -418,7 +417,7 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
   -- knows nothing of a stack's addresses. Kept across serves of the app.
   local listening: mut {Net.Acceptor} = {}
   for _, acceptor in ipairs(opts.listening or {}) do
-    local noted: Noted = { address = acceptor.address, inner = acceptor, seen = app.stack_listeners }
+    local noted: Noted = { address = acceptor.address, inner = acceptor, opened = app.opened }
     listening[#listening + 1] = noted
   end
   local beyond = #(opts.listening or {}) > 0
@@ -480,12 +479,11 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
       -- The daemon may pass a request on as soon as it has the
       -- configuration, before its reply to put_up arrives here: the
       -- socket is the daemon's from the moment it is filed.
-      app.serve_socket = socket
-      app.serve_caps = forwarded
+      for _, address in ipairs(addresses) do
+        if address.kind == "unix" and address.path == socket then app.opened[address] = "serve" end
+      end
       local made, refused = put_up()
       if made == nil then
-        app.serve_socket = nil
-        app.serve_caps = nil
         refusal = refused
         server:stop()
         return
@@ -545,8 +543,6 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
   end)
   local made = filed
   if made ~= nil then local _, _ = made:close() end
-  app.serve_socket = nil
-  app.serve_caps = nil
   local undo = unplace
   if undo ~= nil then undo() end
   local shutdown = served.shutdown

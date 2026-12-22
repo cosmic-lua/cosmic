@@ -6,7 +6,7 @@
 --- `<out-dir>` must not exist yet: the home is `<out-dir>/home`, `tidy` is laid at `<out-dir>/home/src/tidy` as one git
 --- commit, and step N writes `<out-dir>/rN.out` and `rN.err`, with a line in `<out-dir>/log` of its exit status and
 --- time. Before the steps it records the guide's `cosmic agent policy` (`policy.out`) and an ask with no key
---- (`nokey.out`, `nokey.err`). It spends about ten Haiku runs and needs `ANTHROPIC_API_KEY`.
+--- (`nokey.out`, `nokey.err`). It spends about eight Haiku runs and needs `ANTHROPIC_API_KEY`.
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
@@ -20,15 +20,13 @@ end
 
 Guide.steps = {
   { "what does this repository do? keep it short" },
-  { "fix the broken links. for the #undo link, add a short Undo section to usage.md that says what the FAQ already says." },
-  { "now check every relative link in every .md file, including #anchors, and list any that are still broken" },
-  { "--new", "--budget", "turns=2",
+  { "--continue", "fix the broken links. for the #undo link, add a short Undo section to usage.md that says what the FAQ already says." },
+  { "--continue", "now check every relative link in every .md file, including #anchors, and list any that are still broken" },
+  { "--budget", "turns=2",
     "document the [ignore] table in docs/configuration.md: it lists file names tidy never moves. keep it short." },
-  { "--budget", "turns=6", "go on" },
-  { "--new", "do the external (http) links in the docs still work?" },
-  { "--network", "ok, try again" },
-  { "--new", "write a one-line commit message for the uncommitted changes" },
-  { "--new", "--commands", "write a one-line commit message for the uncommitted changes" },
+  { "--continue", "--budget", "turns=6", "go on" },
+  { "do the external (http) links in the docs still work?" },
+  { "--continue", "--network", "ok, try again" },
 }
 
 --- The suffix each Markdown file of the fixture is kept under, so that the tree's link checks pass over its links,

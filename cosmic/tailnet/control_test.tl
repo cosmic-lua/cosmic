@@ -314,6 +314,7 @@ local function test_refusals()
     local client = assert(Control.connect({ url = url, machine = machine, control_key = control.public }))
     local reg, why = client:register({ node = node, auth_key = "bad", hostname = "x" })
     assert(reg == nil and why.message:find("invalid auth key", 1, true) ~= nil, why!.message)
+    assert(why!.code == Control.REFUSED)
     local ok, why2 = client:poll({ node = node, disco = disco.public, hostname = "x",
       on_netmap = function(_: ControlMap.NetMap) error("no map") end })
     assert(ok == nil and why2.message:find("404") ~= nil and why2.message:find("node not found") ~= nil, why2!.message)

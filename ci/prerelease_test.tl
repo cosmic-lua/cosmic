@@ -634,6 +634,9 @@ local function serve(r: Repo, request: GithubApi.Request): GithubApi.Reply?, str
     return reply(200, '{"sha":' .. json(commit) .. ',"commit":{"committer":{"date":' .. json(r.committed) ..
         "}}}"), ""
   end
+  if (rest:match("^commits/%x+$") and method == "GET") == true then
+    return reply(422, said("No commit found for SHA: " .. rest:sub(#"commits/" + 1))), ""
+  end
   local by_tag = rest:match("^releases/tags/(.+)$")
   if by_tag ~= nil and method == "GET" then
     if r.fail["by-tag"] then return reply(500, said("Server Error")), "" end
@@ -1088,6 +1091,19 @@ local function test_publish_leaves_a_draft_a_newer_release_overtook(tmp: string)
       assert(count(r, "PATCH ") == 0, logged(r))
     end
   end
+end
+
+--- A newest release whose commit the repository no longer holds does not
+--- keep the publish from its un-draft, and is named.
+local function test_publish_passes_over_a_release_whose_commit_is_gone(tmp: string)
+  local lost = string.rep("d", 40)
+  local r = repo(tmp)
+  table.insert(r.releases, { id = 1, tag = "20991231-" .. lost, draft = false, prerelease = true,
+    assets = {}, title = "", notes = "", published_at = "2099-12-31T00:00:00Z" })
+  local line = publish(r)
+  assert(line == "prerelease published and verified: " .. tag .. Prerelease.passed_over({ lost }), line)
+  assert(line:find(lost, 1, true) ~= nil, line)
+  assert(not assert(r.releases[2]).draft, "the release is still a draft")
 end
 
 --- The publish says `published` in its step's outputs only where it
