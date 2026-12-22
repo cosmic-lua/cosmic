@@ -93,6 +93,9 @@ local record refresh
     --- says. nil for a dataset whose versions are not compared. The second result is what to say of a release
     --- whose order is not known, or "".
     older?: function(now: string, was: string): (string, string)
+    --- What to record as the version of a release that names none and that goes by `sha256`, over one of version
+    --- `was`. nil records the sha256 alone.
+    unnamed?: function(sha256: string, was: string): string
   end
 
   --- Which of an archive's files a vendored tree keeps, as its PIN
@@ -110,6 +113,13 @@ local record refresh
 
   --- What [`vendor/tzdata/PIN`] keeps of the sdist.
   mut tzdata_rules: Rules
+  --- A release of NSS, the day it was released, and a day by which Firefox's release branch holds it.
+  record Dated
+    version: string
+    released: string
+    shipped: string
+  end
+  mut pinned_nss: Dated
   --- Every dataset a refresh can replace, in the order it replaces them.
   mut datasets: {Dataset}
 end
@@ -173,9 +183,17 @@ function refresh.next_page(link: string?): string?
   return nil
 end
 
+--- The NSS release [`vendor/cacert/PIN`] names, which orders NSS's releases and the bundles curl dates against each
+--- other. curl makes a bundle from Firefox's release branch, which takes an NSS release weeks after it is out: a
+--- bundle dated before `released` is older than the release, one dated after `shipped`, three months on, is newer, and
+--- one between is either. [`cmd/cosmic/refresh_test.tl`] holds the version to the PIN; both dates move with it.
+refresh.pinned_nss = { version = "NSS_3_135_RTM", released = "2026-12-04", shipped = "2027-03-04" }
+
 --- What orders the version of a CA bundle among those of its kind: an NSS release by its numbers, a bundle curl
---- published by its date. "" for the kind of any other, which nothing orders.
-local function cacert_order(version: string): string, integer
+--- published by its date. A bundle that named no version ([`refresh.cacert_unnamed`]) has the order of the one it
+--- was taken over. "" for the kind of any other, which nothing orders.
+local function cacert_order(recorded_version: string): string, integer
+  local version = recorded_version:match("^sha256:%x+%+(.+)$") or recorded_version
   local major, minor, patch = version:match("^NSS_(%d+)_(%d+)_?(%d*)_RTM$")
   if major ~= nil then
     -- One number orders them: no part of a version reaches 1000.
@@ -276,21 +294,51 @@ local function stale(what: string, now: string, was: string): string
     :format(what, now, was)
 end
 
---- [`refresh.Dataset`]'s `older` of the CA roots: an older bundle would trust again a root Mozilla dropped since. An
---- NSS release and a dated bundle say nothing of each other's age, and a file may name no version (certdata.txt names
---- none), so such a file is taken, and the line that says so says that its age is not known.
+--- Whether the CA bundle of `kind` and `at` ([`cacert_order`]) is older than the one of `was_kind` and `was_at`; nil
+--- where nothing tells. An NSS release and a dated bundle are told apart by [`refresh.pinned_nss`] where it lies
+--- between them: a release no older than it is newer than a bundle dated before its release, and one no newer is older
+--- than a bundle dated after Firefox shipped it.
+local function cacert_before(kind: string, at: integer, was_kind: string, was_at: integer): boolean?
+  if kind == "" or was_kind == "" then return nil end
+  if kind == was_kind then return at < was_at end
+  local _, pin = cacert_order(refresh.pinned_nss.version)
+  local _, released = cacert_order(refresh.pinned_nss.released)
+  local _, shipped = cacert_order(refresh.pinned_nss.shipped)
+  local nss, date = if kind == "nss" then at else was_at end, if kind == "nss" then was_at else at end
+  if nss >= pin and date < released then return kind == "date" end
+  if nss <= pin and date > shipped then return kind == "nss" end
+  return nil
+end
+
+--- [`refresh.Dataset`]'s `older` of the CA roots: an older bundle would trust again a root Mozilla dropped since. A
+--- file may name no version (certdata.txt names none), and an NSS release and a dated bundle may have no order
+--- ([`cacert_before`]). Such a file is taken, and the line that says so says that its age is not known. So is one no
+--- older than the last version known, over a binary whose own file named none: that file may be newer than both.
 function refresh.cacert_older(now: string, was: string): (string, string)
   local kind, at = cacert_order(now)
   local was_kind, was_at = cacert_order(was)
-  if kind == "" or kind ~= was_kind then
+  local before = cacert_before(kind, at, was_kind, was_at)
+  if before == false and was:find("^sha256:") ~= nil then
+    return "", "it may be older than the binary's " .. was .. ": the binary's names no version, only the last one known"
+  end
+  if before == nil then
     return "", "it may be older than the binary's " .. was .. ": the two versions have no order"
   end
-  return if at < was_at then stale("CA bundle", now, was) else "" end, ""
+  return if before then stale("CA bundle", now, was) else "" end, ""
+end
+
+--- [`refresh.Dataset`]'s `unnamed` of the CA roots: `sha256:<digest>+<version>`, whose `<version>` is the last one
+--- known, so that a bundle older than that is refused after a file that names no version was taken.
+function refresh.cacert_unnamed(sha256: string, was: string): string
+  local known = was:match("^sha256:%x+%+(.+)$") or was
+  local kind, _ = cacert_order(known)
+  return if kind == "" then sha256 else sha256 .. "+" .. known end
 end
 
 local cacert: refresh.Dataset = {
   name = "cacert",
   older = refresh.cacert_older,
+  unnamed = refresh.cacert_unnamed,
   fetch = function(scratch: string): refresh.Source?, string
     -- Every page: GitHub lists at most 100 refs a page, in name order,
     -- and the newest release is not the last name.
@@ -785,7 +833,8 @@ local function apply(db: Sqlite.Handle, dataset: refresh.Dataset, source: refres
   local version, url, note = was.version, was.url, ""
   if sha256 ~= was.sha256 then
     version = if source.version ~= "" then source.version else release.version end
-    if version == "" then
+    local named = version ~= ""
+    if not named then
       version = "sha256:" .. sha256:sub(1, 12)
     end
     url = if source.url ~= "" then source.url else "file:" .. Fs.basename(source.path) end
@@ -795,6 +844,8 @@ local function apply(db: Sqlite.Handle, dataset: refresh.Dataset, source: refres
       if why ~= "" then return nil, why end
       note = unordered
     end
+    local unnamed = dataset.unnamed
+    if not named and unnamed ~= nil then version = unnamed(version, was.version) end
   end
   local made, made_trouble = db:transact(function(): (true) | (nil, Failure)
     local written, write_trouble = release.write(db)
