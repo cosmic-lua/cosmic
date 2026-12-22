@@ -1,0 +1,198 @@
+--- Which change of a failed train is at fault, found at once: a run of
+--- find.yml tests main and each commit of the train on it, all in parallel,
+--- with only the tests that failed. The first commit a test fails at holds
+--- the change that broke it.
+---
+--- ci/train.tl asks for it with a branch, `find/<the train's name without
+--- train/run->`: the train and one empty commit, whose message
+--- ([`Find.message`]) names the leg, the tests and the commits. find.yml's
+--- first job reads them (`driver.tl find-jobs`), and `driver.tl platform
+--- named-suite` runs the tests in each other one. The run lands nothing and
+--- reports no `ci`: its jobs' names and annotations are the whole answer
+--- ([`Find.read`]).
+local ChangedPaths = require("ci.changed_paths")
+local Env = require("cosmic.env")
+local Failures = require("ci.failures")
+local Github = require("ci.github")
+local Jobs = require("ci.jobs")
+local PrereleaseSweep = require("ci.prerelease_sweep")
+
+local record Find
+  --- One commit that is tested.
+  record Point
+    --- `main`, or the pull request it holds, as `#12`.
+    name: string
+    sha: string
+  end
+  record Asked
+    --- The leg the tests run on, one they failed on.
+    leg: string
+    --- Each as `module name`.
+    tests: {string}
+    --- Main first, then the train's commits, oldest first.
+    points: {Point}
+  end
+  record Found
+    --- The names of the points at fault, in their order.
+    culprits: {string}
+    --- Whether main fails one of the tests itself.
+    main: boolean
+  end
+end
+
+--- The legs whose tests are looked for, in the order one is chosen: the
+--- native suites. The checked ones run on builds that take minutes more, and
+--- most of what fails there fails here too.
+local LEGS <const>: {string} = { "linux-x86_64", "linux-aarch64", "alpine-x86_64" }
+--- The most tests one run looks for; GitHub keeps 10 annotations of a step.
+local MOST <const> = 10
+--- The most points: what a train holds, with room.
+local MOST_POINTS <const> = 40
+
+--- The tests that `said`, what a failed job said, names, each as `module name`, up to `most` of them.
+local function named_in(said: {string}, most: integer): {string}
+  local found: mut {string} = {}
+  local seen: mut {string:boolean} = {}
+  for _, line in ipairs(Failures.pick(table.concat(said, "\n"))) do
+    local module, test = line:match("^test: FAIL  ([%w_%.]+_test) (test_[%w_]+)")
+    if module ~= nil and test ~= nil then
+      local both = module .. " " .. test
+      if seen[both] == nil and #found < most then
+        seen[both] = true
+        found[#found + 1] = both
+      end
+    end
+  end
+  return found
+end
+
+--- What to ask of a run that `failed`, at `points`; nil where no native
+--- suite named a test that failed.
+function Find.asked(failed: PrereleaseSweep.Failed, points: {Find.Point}): Find.Asked?
+  for _, leg in ipairs(LEGS) do
+    for _, job in ipairs(failed.jobs) do
+      local tests = named_in(job.said, MOST)
+      if job.name == leg and #tests > 0 then
+        return { leg = leg, tests = tests, points = points }
+      end
+    end
+  end
+  return nil
+end
+
+--- The message of the commit that asks for `asked` of the train `name`.
+function Find.message(name: string, asked: Find.Asked): string
+  local lines: mut {string} = { "Find what broke " .. name, "", "Leg: " .. asked.leg }
+  for _, test in ipairs(asked.tests) do
+    lines[#lines + 1] = "Test: " .. test
+  end
+  for _, point in ipairs(asked.points) do
+    lines[#lines + 1] = "At: " .. point.name .. " " .. point.sha
+  end
+  return table.concat(lines, "\n") .. "\n"
+end
+
+--- What `message` asks for; nil where it is no [`Find.message`].
+function Find.named(message: string): Find.Asked?
+  local leg = message:match("\nLeg: ([%w_%-]+)\n")
+  local tests: mut {string} = {}
+  local points: mut {Find.Point} = {}
+  for test in message:gmatch("\nTest: ([%w_%.]+_test test_[%w_]+)%f[\n]") do
+    tests[#tests + 1] = test
+  end
+  for name, sha in message:gmatch("\nAt: (#?%w+) (%x+)%f[\n]") do
+    points[#points + 1] = { name = name, sha = sha }
+  end
+  if leg == nil or #tests == 0 or #points == 0 or #points > MOST_POINTS then return nil end
+  return { leg = leg, tests = tests, points = points }
+end
+
+--- The name of the job that tests the point `index` of `points`, from 0.
+local function job_name(index: integer, point: Find.Point): string
+  return tostring(index) .. " " .. point.name
+end
+
+--- What the run of `asked` that ended as `failed` says. A test is a change's
+--- where it fails at that commit and passes at the one before; a job that ended
+--- and named no test, as one that lost its runner, says nothing of either.
+function Find.read(asked: Find.Asked, failed: PrereleaseSweep.Failed): Find.Found
+  local said: mut {string:PrereleaseSweep.FailedJob} = {}
+  for _, job in ipairs(failed.jobs) do
+    said[job.name] = job
+  end
+  --- What the point `index` says of `test`: "passes", "fails", or "" for nothing.
+  local function at(index: integer, test: string): string
+    local point = asked.points[index + 1]
+    if point == nil then return "" end
+    local name = job_name(index, point)
+    if failed.passed[name] == true then return "passes" end
+    local job = said[name]
+    if job == nil then return "" end
+    local tests = named_in(job.said, MOST)
+    for _, each in ipairs(tests) do
+      if each == test then return "fails" end
+    end
+    -- A list cut short may leave it out.
+    return if #tests > 0 and #tests < MOST then "passes" else "" end
+  end
+  local main = false
+  local guilty: mut {integer:boolean} = {}
+  for _, test in ipairs(asked.tests) do
+    for index = 0, #asked.points - 1 do
+      if at(index, test) == "fails" then
+        if index == 0 then
+          main = true
+        elseif at(index - 1, test) == "passes" then
+          guilty[index] = true
+        end
+        break
+      end
+    end
+  end
+  local culprits: mut {string} = {}
+  for index, point in ipairs(asked.points) do
+    if guilty[index - 1] == true then culprits[#culprits + 1] = point.name end
+  end
+  return { culprits = culprits, main = main }
+end
+
+--- The matrix of find.yml's `at` job, as JSON.
+function Find.matrix(asked: Find.Asked): string
+  local jobs: mut {string} = {}
+  for i, point in ipairs(asked.points) do
+    jobs[i] = Jobs.at(asked.leg, job_name(i - 1, point), point.sha)
+  end
+  return "[" .. table.concat(jobs, ", ") .. "]"
+end
+
+--- The step that reads HEAD's message with `git`: writes `at=`, the matrix,
+--- and `tests=`, the tests' modules with a space between, to `host`'s
+--- outputs. 0, or 1 where HEAD asks for nothing.
+function Find.choose(host: Github.Host, git: ChangedPaths.Git): integer
+  local message = git({ "log", "-1", "--format=%B", "HEAD" }, 60)
+  local asked = if message.ok then Find.named(message.output) else nil end
+  if asked == nil then
+    host.print("find-jobs: HEAD's message names no leg, test and commit to look at (ci/find.tl)")
+    return 1
+  end
+  local modules: mut {string} = {}
+  local seen: mut {string:boolean} = {}
+  for _, test in ipairs(asked.tests) do
+    local module = test:match("^%S+") or ""
+    if seen[module] == nil then
+      seen[module] = true
+      modules[#modules + 1] = module
+    end
+  end
+  host.output("at=" .. Find.matrix(asked))
+  host.output("tests=" .. table.concat(modules, " "))
+  return 0
+end
+
+--- `driver.tl find-jobs`, in the process's environment.
+function Find.command(_argv: {string}): integer
+  local env = Env.all()
+  return Find.choose(Github.live(env), ChangedPaths.live_git(env))
+end
+
+return Find

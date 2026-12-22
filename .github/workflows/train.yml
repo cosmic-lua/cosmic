@@ -7,14 +7,15 @@
   # each step builds a branch `train/run-<run id>-<attempt>` of them, whose push runs
   # ci.yml, moves main to that very commit once it passed, or takes
   # a failed train apart (ci/train.tl). It starts when any run of ci ends:
-  # a train's, or a pull request's, which may board then. The schedule is
+  # a train's, or a pull request's, which may board then; and when one of
+  # find.yml does, which says whose change failed a train. The schedule is
   # for one made ready later, and GitHub may leave it out for hours. A
   # workflow_run and a schedule run main's copy of this file, in main's
   # context, and read nothing of the run that ended; a pull request's code
   # is only merged here by git, and never run.
   "on": {
     workflow_run: {
-      workflows: ["ci"],
+      workflows: ["ci", "find"],
       types: ["completed"],
     },
     schedule: [{cron: "*/10 * * * *"}],
