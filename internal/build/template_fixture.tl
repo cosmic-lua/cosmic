@@ -63,7 +63,7 @@ local call_raw = assert(load("local render, html, page = ... return html.raw(ren
 --- Loads the module `path` of `modules`, the Lua of each module by its import path. Raises when a module is not there or
 --- does not load, or `path` exports no `render`; a module that does not load is named with its text.
 --- @param html what a module that requires [`cosmic.html`] gets: [`cosmic.html`], or a stand-in for it
---- @param globals the globals a module may read (all of them by default): it finds any other nil
+--- @param globals the globals a module may read (all of them by default): it finds any other but `require` nil
 function template_fixture.load(modules: {string: string}, path: string, html: any, globals?: {string}): template_fixture.Module
   local render, required = load_module(modules, path, html, globals)
   return {

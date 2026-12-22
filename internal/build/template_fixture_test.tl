@@ -10,6 +10,7 @@ local function test_text_and_markup_each_take_only_what_their_template_returns()
   local markup = template_fixture.load({ page = MARKUP }, "page", Html)
   assert(text.text("a<") == "a<!")
   assert(markup.markup("a<") == "a&lt;")
+  assert(markup.required("cosmic.html") and not text.required("cosmic.html"))
   Test.raises(function() local _ = markup.text("a") end, "page: render returned a")
   Test.raises(function() local _ = text.markup("a") end, "raw")
 end
