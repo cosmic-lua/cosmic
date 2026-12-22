@@ -287,7 +287,12 @@ are two headers in the same grammar:
 - [`core/syscalls.h`] for the public table, [`cosmic.sys`].
 - [`core/process.h`] for the raw process table,
   [`internal.cosmic.process`]: the calls that start, feed and reap a
-  child. only [`cosmic.child`] and [`cosmic.proc`] are handed it.
+  child. only cosmic's own tree may require it. in the standard library,
+  [`cosmic.child`], [`cosmic.proc`], [`cosmic.poll`], [`cosmic.signal`],
+  [`cosmic.sandbox`] and [`cosmic.http.h1`] do. in internal/build, what
+  starts, holds or runs a test's worker does, with
+  [`internal/build/compile_fanout.tl`],
+  [`internal/build/sandbox_probe.tl`] and the tests themselves.
 
 the annotation grammar is LuaCATS: `---@param`, `---@return`,
 `---@class`, `---@field`. the cosmopolitan fork's `definitions.lua`
@@ -1704,8 +1709,10 @@ allocations too.
 
 Mozilla's root bundle ships in the binary's own database, one row per
 certificate. it is identical on every machine, and only a pinned bump
-moves it. the core parses it once. every TLS connection, a proxy's
-too, verifies against that chain. `SSL_CERT_FILE` adds certificates
+moves it. the core parses it once. a TLS connection, a proxy's
+too, verifies against the roots of the authorities that issue for most of
+the web ([`Http.minimal_roots`]), or against the whole bundle where the
+program, its build (`--roots`) or `COSMIC_CA_ROOTS` says "mozilla". `SSL_CERT_FILE` adds certificates
 for the corporate-proxy case, without making per-machine trust the
 default.
 
@@ -1843,8 +1850,8 @@ cover everything.
 `fix` rather than `format`, because there is one verb and not two. it
 parses, and applies whatever structural rewrites the lint has earned.
 it renders the result rather than splicing it, so a fix reads the same
-as source nothing touched. `--check` writes nothing, and fails on
-anything it would have changed.
+as source nothing touched. `cosmic check` writes nothing, and fails
+on anything `fix` would have changed.
 
 ### the repository
 
@@ -1898,9 +1905,10 @@ that directory. [`cosmic/fs.tl`] is `require("cosmic.fs")`, public.
 
 a module too large for one file becomes a directory of the same name,
 with an `init.tl` as its entry. that is the ordinary way Lua already
-resolves `require("cosmic.fs")` to `cosmic/fs/init.tl`. a sibling
-beside it, `cosmic/fs/walk.tl`, compiles as [`cosmic.fs.walk`]. the
-checker refuses an import of it from any file outside `cosmic/fs/`.
+resolves `require("cosmic.sandbox")` to [`cosmic/sandbox/init.tl`]. a
+sibling beside it, [`cosmic/sandbox/policy.tl`], compiles as
+[`cosmic.sandbox.policy`]. the checker refuses an import of it from any
+file outside `cosmic/sandbox/`.
 the same rule applies everywhere in the tree, not only under
 `cosmic/`. a nested directory with no `init.tl` has no entry, so
 nothing in it is reachable from outside it. a top-level directory
@@ -2063,7 +2071,6 @@ with the status `proposed`.
 [`cosmic.clock`]: ../cosmic/clock.tl
 [`cosmic.env`]: ../cosmic/env.tl
 [`cosmic.errors`]: ../cosmic/errors.tl
-[`cosmic.fs.walk`]: ../cosmic/fs.tl
 [`cosmic.fs`]: ../cosmic/fs.tl
 [`cosmic.bigint`]: ../cosmic/bigint.tl
 [`cosmic.hash`]: ../cosmic/hash.tl
@@ -2129,6 +2136,7 @@ with the status `proposed`.
 [`cosmic.failure`]: ../cosmic/failure.tl
 [`cosmic.flags`]: ../cosmic/flags.tl
 [`cosmic.html`]: ../cosmic/html.tl
+[`cosmic.http.h1`]: ../cosmic/http/h1.tl
 [`cosmic.http.server`]: ../cosmic/http/server.tl
 [`cosmic.json`]: ../cosmic/json.tl
 [`cosmic.log`]: ../cosmic/log.tl
@@ -2137,6 +2145,7 @@ with the status `proposed`.
 [`cosmic.protobuf`]: ../cosmic/protobuf/init.tl
 [`cosmic.rand`]: ../cosmic/rand.tl
 [`cosmic.regex`]: ../cosmic/regex.tl
+[`cosmic.sandbox.policy`]: ../cosmic/sandbox/policy.tl
 [`cosmic.sandbox`]: ../cosmic/sandbox/init.tl
 [`cosmic.shape`]: ../cosmic/shape.tl
 [`cosmic.signal`]: ../cosmic/signal.tl
@@ -2150,11 +2159,14 @@ with the status `proposed`.
 [`cosmic.web.sse`]: ../cosmic/web/sse.tl
 [`cosmic.web.static`]: ../cosmic/web/static.tl
 [`cosmic.zip`]: ../cosmic/zip.tl
+[`cosmic/sandbox/init.tl`]: ../cosmic/sandbox/init.tl
+[`cosmic/sandbox/policy.tl`]: ../cosmic/sandbox/policy.tl
 [`Csv.decode`]: ../cosmic/csv.tl
 [`Csv.read`]: ../cosmic/csv.tl
 [`doc/guides/project.md`]: guides/project.md
 [`doc/performance/aws-lc.md`]: performance/aws-lc.md
 [`Fs.status`]: ../cosmic/fs.tl
+[`Http.minimal_roots`]: ../cosmic/http/init.tl
 [`internal.build.compile_reads`]: ../internal/build/compile_reads.tl
 [`internal.build.identity.apart_from_tool`]: ../internal/build/identity.tl
 [`internal.build.pipeline`]: ../internal/build/pipeline.tl
