@@ -403,6 +403,7 @@ grants (r reads, w writes, x runs, c creates and removes):
 tmp: a fresh /tmp for each command, removed after it
 ...
 processes: at most 512
+open files: at most 4096 in each process
 env passed on: LANG LC_ALL TERM
 ...
 ```

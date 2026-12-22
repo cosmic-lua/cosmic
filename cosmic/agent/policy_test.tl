@@ -250,10 +250,22 @@ end
 --- The commands, and the agent's own process around them, may hold more files open than a policy's default of 1024,
 --- as far as this process may.
 local function test_the_tools_may_hold_many_files_open()
-  local tools = assert(Policy.of(scratch(), { mode = "write", network = false, grants = {} }))
-  local session = assert(Policy.session(tools, { keeps = {}, reads = {}, connect = {}, env = {}, servers = {} }))
-  local want = math.min(assert(sys.getrlimit(sys.RLIMIT_NOFILE)).hard, 16384)
-  assert(assert(tools.limits).open_files == want and assert(session.limits).open_files == want, tostring(want))
+  local function limit_of(): integer
+    local tools = assert(Policy.of(scratch(), { mode = "write", network = false, grants = {} }))
+    local session = assert(Policy.session(tools, { keeps = {}, reads = {}, connect = {}, env = {}, servers = {} }))
+    local given = assert(assert(tools.limits).open_files)
+    assert(assert(session.limits).open_files == given, tostring(given))
+    local shown = table.concat(Policy.describe(tools), "\n")
+    assert(shown:find("open files: at most " .. tostring(given) .. " in each process", 1, true) ~= nil, shown)
+    return given
+  end
+  local held = assert(sys.getrlimit(sys.RLIMIT_NOFILE))
+  assert(limit_of() == math.min(held.soft, 4096))
+  -- The hard limit may be one the system refuses, as macOS does past kern.maxfilesperproc: the soft one is held.
+  assert(sys.setrlimit(sys.RLIMIT_NOFILE, 200, held.hard))
+  local lowered = limit_of()
+  assert(sys.setrlimit(sys.RLIMIT_NOFILE, held.soft, held.hard))
+  assert(lowered == 200, tostring(lowered))
 end
 
 --- In a checkout, the commands read the pinned release and zig of the user's own cosmic cache, and nothing else of it,

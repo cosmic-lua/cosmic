@@ -48,7 +48,8 @@
 ---
 --- Snippets run under the policy: on Linux in a root of its own, where
 --- what was not granted is not there, in its own pid namespace, with at
---- most 512 processes; on macOS under Seatbelt. TMPDIR is a fresh
+--- most 512 processes; on macOS under Seatbelt. A process holds at
+--- most 4096 files open. TMPDIR is a fresh
 --- temporary directory, and the environment holds PATH, LANG, LC_ALL
 --- and TERM alone (JAVA_HOME and the like are not passed), so no key
 --- of yours reaches a command; with --network, SSL_CERT_FILE too, and
@@ -310,9 +311,9 @@ end
 local MODES <const>: {string: boolean} = { write = true, read = true, off = true }
 --- The most processes and threads one snippet's worker may run at once.
 local PROCESSES <const> = 512
---- The most descriptors each may hold open, where this process may hold as many: a policy that says nothing is given
---- 1024, which a cold build of cosmic runs past.
-local OPEN_FILES <const> = 16384
+--- The most descriptors each may hold open, where this process holds as many: a policy that says nothing is given
+--- 1024, which a cold zig build, cosmic's own among them, runs past.
+local OPEN_FILES <const> = 4096
 
 -- What most programs read beyond the system profile, where the host has it.
 local READS <const>: {string} = { "/etc/ssl", "/etc/ca-certificates", "/etc/pki", "/etc/resolv.conf", "/etc/hosts",
@@ -1126,10 +1127,11 @@ local function worktree_dirs(root: string): {string}
   return { gitdir, common }
 end
 
---- [`OPEN_FILES`], or this process's own hard limit where that is lower, which no child of it may pass.
+--- [`OPEN_FILES`], or this process's own soft limit where that is lower: one the system has taken, where macOS may
+--- refuse a limit its hard one allows (kern.maxfilesperproc), and no command would start.
 local function open_files(): integer
   local held, _ = sys.getrlimit(sys.RLIMIT_NOFILE)
-  return if held ~= nil then math.min(held.hard, OPEN_FILES) else OPEN_FILES end
+  return if held ~= nil then math.min(held.soft, OPEN_FILES) else OPEN_FILES end
 end
 
 --- What the sandbox's commands are given, past the variables passed on:
@@ -2505,6 +2507,9 @@ function Policy.describe(p: Sandbox.Policy, home?: string): {string}
   local limits = p.limits
   if limits ~= nil and limits.processes ~= nil then
     out[#out + 1] = "processes: at most " .. tostring(limits.processes)
+  end
+  if limits ~= nil and limits.open_files ~= nil then
+    out[#out + 1] = "open files: at most " .. tostring(limits.open_files) .. " in each process"
   end
   out[#out + 1] = "env passed on: " .. table.concat(Sandbox.env(p), " ")
   local names: mut {string} = {}
