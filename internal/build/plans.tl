@@ -533,11 +533,12 @@ end
 --- reaches no node whose fragment differs from the kept one, and has the
 --- same file, keeps the keys it had. That is the same as making them: the
 --- lines of the nodes a module reaches are the whole of what its key is a
---- function of (its file, `tool` and the modules templates name, which `digest` holds, beside), and a node it no longer reaches
+--- function of (its file and `tool` beside), and a node it no longer reaches
 --- is one an edge of a node it does reach has dropped, whose fragment names
 --- that edge. The lines sort as their fragments do because a slot's lines
 --- all start with it and a newline, which sorts below every byte a name
---- has, so that one slot that begins another has its lines first.
+--- has, so that one slot that begins another has its lines first. The modules that a
+--- template names are read too, and are in a fragment's `digest` alone.
 ---
 --- Nil, to be made by [`compute_keys`], where a name has a byte
 --- that does not hold to that, or the tree cannot be read as it reads it,
