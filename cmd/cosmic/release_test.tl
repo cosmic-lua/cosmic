@@ -597,7 +597,8 @@ end
 --- the verb when it named none.
 local function test_a_refusal_ends_in_its_own_usage()
   for _, case in ipairs({
-      { "no such subcommand: lsit; usage: cosmic release [list | get | pin | launcher] [options]", "lsit" },
+      { "no such command: lsit; did you mean list?; usage: cosmic release [list | get | pin | launcher] [options]",
+          "lsit" },
       { "put the command first: cosmic release pin [options]; usage: cosmic release [list",
           "--commit", "abc1234", "pin", "f" },
       { "no such option: --pin; usage: cosmic release [list", "--pin", "f" },
@@ -605,8 +606,10 @@ local function test_a_refusal_ends_in_its_own_usage()
       { "-o takes a file the verified binary is written to, not -", "get", "-o", "-" },
       { "launcher writes its pin beside it, as <file>.pin, so it takes a file, not -", "launcher", "-" },
       { "get: give -o <file> or --cache", "get" },
-      { "takes no words, but was given 1 word; usage: cosmic release [list", "--json", "x" },
-      { "no such subcommand: show; usage: cosmic release [list", "show" },
+      { "no such command: x; usage: cosmic release [list", "--json", "x" },
+      { "no such command: show; usage: cosmic release [list", "show" },
+      { "no such command: xyz; usage: cosmic release [list", "xyz" },
+      { "no such command: an empty word names none; usage: cosmic release [list", "" },
   }) do
     local words: mut {string} = {}
     for at = 2, #case do
