@@ -756,9 +756,14 @@ local function test_todos_takes_a_command_and_an_overlay_of_items(tmp: string)
   assert(Fs.write(root .. "/a.tl", text({ "-- TODO: tidy the data reader once the pin moves" })))
   local env = { COSMIC_BUILD_CACHE = "0", COSMIC_BUILD_HOME = assert(Env.get("COSMIC_BUILD_HOME")) }
   local bare = invoke.run({ "todos" }, { cwd = root, env = env })
-  assert(bare.code == 2 and bare.stderr:find("give a command", 1, true) ~= nil, bare.stderr)
   local alone = invoke.run({ "todos", "list" }, { cwd = root, env = env })
   assert(alone.code == 0 and alone.stdout:find("a.tl:1: ", 1, true) ~= nil, alone.stdout .. alone.stderr)
+  assert(bare.code == 0 and bare.stdout == alone.stdout, bare.stdout .. bare.stderr)
+  local oldest = invoke.run({ "todos", "--oldest" }, { cwd = root, env = env })
+  assert(oldest.code == 0 and oldest.stdout == alone.stdout, oldest.stdout .. oldest.stderr)
+  local mistyped = invoke.run({ "todos", "--oldset" }, { cwd = root, env = env })
+  assert(mistyped.code == 2 and mistyped.stderr:find("no such option: --oldset; did you mean --oldest?", 1, true) ~= nil,
+    mistyped.stderr)
   local added = invoke.run({ "todos", "--overlay", overlay, "add", "--title", "json-skip-bom", "--area", "json",
     "--source", "a test", "--what", "Decode skips a UTF-8 BOM at the start.",
     "--why", "Files from Windows tools start with one.", "--check", "cosmic/json_test.tl decodes a BOM file" },

@@ -146,7 +146,9 @@ end
 --- a [`Flags.Command`] has no subcommand that runs both ways.
 local function test_every_verb_has_examples_its_options_take()
   Testing.check(Cli.verbs, { program = "cosmic", examples = true,
-    own_lines = { run = true, standalone = true, eval = true, version = true, bom = true } })
+    own_lines = { run = true, standalone = true, eval = true, version = true, bom = true, todos = true } })
+  -- `todos` reads `--overlay` ahead of the command, which no such reading knows: its commands' lines are held alone.
+  Testing.check(assert(assert(Cli.verbs["todos"]).subcommands), { program = "cosmic todos" })
 end
 
 --- A verb that runs at its tree's root is a listed verb: a key that names none would leave the verb it meant where it
