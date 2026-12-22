@@ -1528,7 +1528,7 @@ local function hold_git(r: Run, sub: string, got: Flags.Parsed): Policy.Held?, s
     if real ~= nil and grant.letters:find("[wc]") ~= nil then opened[#opened + 1] = real end
   end
   -- `policy` runs no command, so it opens nothing to the runs live here.
-  return Policy.hold_git(cwd(r), locks, opened, if sub == "policy" then nil else got.all["--uncap"] end)
+  return Policy.hold_git(cwd(r), locks, opened, got.all["--uncap"], sub == "policy")
 end
 
 local SUBCOMMANDS <const>: {string: function(Run, Flags.Parsed): integer} = {

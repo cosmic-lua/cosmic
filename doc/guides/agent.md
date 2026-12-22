@@ -448,7 +448,9 @@ These flags change it:
   alone, and one a command makes (`git clone`, `cargo new`) is renamed
   `.git.refused` once the command ends, because git runs the hooks and
   config of any repository it is run in. Run no git of your own in `dir`
-  that you would not let the agent run.
+  that you would not let the agent run. It holds for other agents live in
+  the same tree too, and a link a command makes to `dir` from elsewhere is
+  renamed.
 - `--sandbox off`: no sandbox. The tools get your user's rights and
   environment, your API key included.
 

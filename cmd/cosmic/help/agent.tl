@@ -132,7 +132,9 @@
 --- - Every repository below the working directory is read alone, and one a
 ---   command makes (`git clone`, `cargo new`) is renamed aside once the
 ---   command ends. `--uncap dir` leaves those in `dir` and below it to
----   the commands: git run there obeys the hooks and config they write.
+---   the commands, those of other agents live in the same tree too: git
+---   run there obeys the hooks and config they write. A link they make
+---   to it from elsewhere is renamed aside.
 ---
 --- GitHub (`cosmic docs cosmic.agent.github`): set `GITHUB_TOKEN` (a
 --- fine-grained token with Contents and Pull requests to write), or

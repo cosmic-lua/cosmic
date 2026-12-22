@@ -93,13 +93,14 @@
 --- would not trust the command with (nor a git status above one that is
 --- a submodule). It holds for each other agent live in the same tree
 --- too, until that one ends. A link a command makes to such a directory
---- from elsewhere is renamed aside. Host.git's add and commit write it, served by the agent's own
---- process. In a git worktree, whose .git is a file ("gitdir: path"),
---- the gitdir it names and the common git dir that gitdir's commondir
---- names are granted and capped as .git is, so git status and diff
---- work as in a plain checkout. Each is granted only as git links them:
---- the gitdir is <common>/worktrees/<name>, and its gitdir file names
---- this .git back; anything else grants nothing.
+--- from elsewhere is renamed aside. Host.git's add and commit write the
+--- working directory's, served by the agent's own process. In a git
+--- worktree, whose .git is a file ("gitdir: path"), the gitdir it names
+--- and the common git dir that gitdir's commondir names are granted and
+--- capped as .git is, so git status and diff work as in a plain
+--- checkout. Each is granted only as git links them: the gitdir is
+--- <common>/worktrees/<name>, and its gitdir file names this .git back;
+--- anything else grants nothing.
 ---
 --- What git runs or reads beyond a .git is read alone too, where the
 --- working directory holds it: the directory `core.hooksPath` names
@@ -240,7 +241,7 @@ local record Policy
     --- through one finds whatever repository is there.
     out: {string}
     --- Each link below it to a directory inside it, by its path, and the
-    --- real name it leads to.
+    --- real name it leads to, or "" where it leads nowhere.
     within: {string: string}
   end
 
@@ -604,10 +605,15 @@ function Policy.git_dirs(root: string, kept?: {string: boolean}, from?: string):
           stack[#stack + 1] = below(name)
         elseif kind == "link" then
           local real, _ = sys.realpath(at .. "/" .. name)
-          if real ~= nil and is_dir(real) then
-            local path = below(name)
-            if Fs.within(real, root) then within[path] = real else out[#out + 1] = path end
+          local path = below(name)
+          if real ~= nil and is_dir(real) and not Fs.within(real, root) then
+            out[#out + 1] = path
             identity[path] = identity_of(at .. "/" .. name) .. " -> " .. real
+          elseif real == nil or is_dir(real) then
+            within[path] = real or ""
+            -- By what it says: where that leads in turn, a command may change where it may make repositories.
+            local says, _ = sys.readlink(at .. "/" .. name)
+            identity[path] = identity_of(at .. "/" .. name) .. " -> " .. tostring(says)
           end
         end
       end
@@ -1933,15 +1939,25 @@ local function take_aside(before: Policy.Snapshot, who: string, freed: {string},
         plain(to) .. ". " .. keep else ", and it could not be renamed: " .. why .. "; remove it before you run git there" end)
     said[#said + 1] = line
     if to == nil then all = false end
-    -- What lay in it was not walked, and is by its new name.
-    if to ~= nil and link ~= true and is_dir(to) then
-      for _, inner in ipairs(Policy.git_dirs(to, if live then nil else {} end).found) do
-        local put, inner_why = Policy.put_aside(to .. "/" .. inner)
-        if put == nil then
-          local inner_line = plain(to .. "/" .. inner) .. " in it could not be renamed: " .. inner_why ..
-            "; remove it before you run git there"
-          said[#said + 1] = inner_line
-          all = false
+    -- What lay in it was not walked, and is by its new name; so is what lies in a `.git` there.
+    local inside: mut {string} = {}
+    if to ~= nil and link ~= true then inside[1] = to end
+    while #inside > 0 do
+      local dir = assert(table.remove(inside))
+      local found: {string} = if is_dir(dir) then
+        Policy.git_dirs(root, if live then nil else {} end, dir:sub(#root + 2)).found else {} end
+      for _, name in ipairs(found) do
+        local inner = root .. "/" .. name
+        if Fs.within(inner, dir) then
+          local put, inner_why = Policy.put_aside(inner)
+          if put ~= nil then
+            inside[#inside + 1] = put
+          else
+            local inner_line = plain(inner) .. " could not be renamed: " .. inner_why ..
+              "; remove it before you run git there"
+            said[#said + 1] = inner_line
+            all = false
+          end
         end
       end
     end
@@ -1971,7 +1987,7 @@ local function take_aside(before: Policy.Snapshot, who: string, freed: {string},
   -- Its name is held for the run, so another entry there was made once the
   -- one held was moved away. After a run that ended, a person may have
   -- cloned it anew.
-  if state ~= "ended" and scope == nil and identity_of(own) ~= before.own and named_there(own) and
+  if state ~= "ended" and identity_of(own) ~= before.own and named_there(own) and
       not is_empty_dir(own) then
     set_aside(own, "which is not the one that was there as the run began", "If you trust it, rename it back, and " ..
         "each HEAD.refused in it to HEAD")
@@ -2142,12 +2158,14 @@ end
 --- `opened` are the paths the person granted to be written (--grant with
 --- w or c), by their real names: what git's config names in one is theirs
 --- to let a command make, and is not taken aside. `uncapped` is
---- [`Policy.Config`]'s: a repository in one is left.
+--- [`Policy.Config`]'s: a repository in one is left. `idle` is whether
+--- the run starts no command, so the others are not told of `uncapped`.
 ---
 ---     local held = assert(Policy.hold_git("/work", "/data/agent"))
 ---     -- ... the run, under Policy.of("/work", ...) ...
 ---     Policy.release_git(held)
-function Policy.hold_git(cwd: string, locks: string, opened?: {string}, uncapped?: {string}): Policy.Held?, string
+function Policy.hold_git(cwd: string, locks: string, opened?: {string}, uncapped?: {string},
+                         idle?: boolean): Policy.Held?, string
   local root, root_why = Fs.absolute(cwd)
   if root == nil then return nil, tostring(root_why) end
   local freed, freed_why = uncapped_in(root, uncapped)
@@ -2179,8 +2197,10 @@ function Policy.hold_git(cwd: string, locks: string, opened?: {string}, uncapped
   local had: mut {string} = {}
   local up = root
   while true do
-    local at = (if up == "/" then "" else up end) .. "/.git"
-    if named_there(at) then had[#had + 1] = at end
+    for _, name in ipairs({ "/.git", "/HEAD" }) do
+      local at = (if up == "/" then "" else up end) .. name
+      if named_there(at) then had[#had + 1] = at end
+    end
     if up == "/" then break end
     up = Fs.dirname(up)
   end
@@ -2269,12 +2289,12 @@ function Policy.hold_git(cwd: string, locks: string, opened?: {string}, uncapped
     if not all then return refuse(STUCK) end
   end
   -- Each run is told what the others' commands may make, once this one is not refused.
-  local uncaps: mut {string} = { table.unpack(freed) }
+  local uncaps: mut {string} = if idle == true then {} else { table.unpack(freed) } end
   for _, list in ipairs(lists) do
     for _, dir in ipairs(read_list(list).uncapped) do
       uncaps[#uncaps + 1] = dir
     end
-    local told, told_why = add_to_list(list, "uncap", freed)
+    local told, told_why = add_to_list(list, "uncap", if idle == true then {} else freed end)
     if not told then return refuse(tostring(told_why)) end
   end
   local told, told_why = add_to_list(before.list, "uncap", uncaps)

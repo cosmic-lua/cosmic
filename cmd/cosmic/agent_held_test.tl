@@ -10,6 +10,7 @@ local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Net = require("cosmic.net")
+local Policy = require("cosmic.agent.policy")
 local Server = require("cosmic.http.server")
 local Stream = require("cosmic.stream")
 local agent_fixture = require("internal.build.agent_fixture")
@@ -145,6 +146,12 @@ local function test_policy_leaves_no_empty_dot_git(tmp: string)
   local real = assert(Fs.absolute(ran.work))
   assert(ran.out:find("r     " .. real .. "/.git", 1, true) ~= nil, ran.out)
   assert(not assert(Fs.status(ran.work .. "/.git")).exists, "policy leaves no .git")
+  -- It runs no command, so its --uncap opens nothing to a run live there.
+  local held = assert(Policy.hold_git(ran.work, assert(Fs.absolute(searchable.open(tmp))) ..
+      "/home/.local/share/cosmic/agent"))
+  assert(agent(tmp, { "policy", "--uncap", "build" }).code == 0)
+  assert(Fs.mkdirs(ran.work .. "/build/x/.git/hooks"))
+  assert(#Policy.release_git(held) == 1)
 end
 
 --- One with an MCP server that runs unsandboxed, with the agent's rights,
