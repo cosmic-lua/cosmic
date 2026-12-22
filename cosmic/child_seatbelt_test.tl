@@ -590,13 +590,18 @@ local function test_a_script_of_an_xcrun_shim_starts_the_tool_it_runs(tmp: strin
   local developer_root = chosen or "/Library/Developer/CommandLineTools"
   local scripts = tmp .. "/scripts"
   assert(Fs.mkdirs(scripts))
-  -- Without -s make shows each command before it runs it; without -f it
-  -- reads no makefile and makes nothing.
-  assert(Fs.write(scripts .. "/direct.mk", "#!/usr/bin/make -s -f\none two:\n\techo made $@\n", 493))
+  -- Each target says its name and whether -s reached make; without -f make
+  -- reads no makefile. $(info) runs nothing, and make starts in `scripts`,
+  -- whose path it reads.
+  assert(Fs.write(scripts .. "/direct.mk", "#!/usr/bin/make -s -f\n" ..
+      "one two: ; $(info made $@ $(findstring s,$(firstword $(MAKEFLAGS))))\n", 493))
   assert(Fs.write(scripts .. "/through-env.py", "#!/usr/bin/env python3\nimport sys\nprint('args', sys.argv[1:])\n", 493))
-  local grants: {Sandbox.Grant} = { { profile = "system" }, { path = developer_root, letters = "rx" } }
-  for name, want in pairs({ ["direct.mk"] = "made one\nmade two\n", ["through-env.py"] = "args ['one', 'two']\n" }) do
-    local result = run({ scripts .. "/" .. name, "one", "two" }, { grants = grants })
+  local grants: {Sandbox.Grant} = { { profile = "system" }, { path = developer_root, letters = "rx" },
+    { path = scripts, letters = "r" } }
+  for name, want in pairs({ ["direct.mk"] = "made one s\nmade two s\n", ["through-env.py"] = "args ['one', 'two']\n" }) do
+    local result = assert(Child.run({ scripts .. "/" .. name, "one", "two" }, { cwd = scripts,
+      policy = { grants = grants }, stdout = "capture", stderr = "capture", stdin = "null",
+      timeout_ns = Clock.seconds(30) }))
     expect(result.ok and result.stdout == want, result)
   end
   local written, why = Child.run({ scripts .. "/direct.mk" }, { stdout = "capture", stdin = "null",
