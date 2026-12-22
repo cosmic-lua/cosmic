@@ -1270,10 +1270,11 @@ end
 
 -- What a run does with its tests that run the program ([`Recording.observed`]). A test that runs the program is
 -- keyed by all it carries, so an edit to any module would run every such test again; most read a few of its
--- modules. Each process of the program tells what it read of them (core/store.c's `cosmic_store_write_observed`),
+-- modules, and few its docs, its index of uses or its catalog, where an edit moves the lines of all after it.
+-- Each process of the program tells what it read of them (core/store.c's `cosmic_store_write_observed`),
 -- each test's worker gathers it ([`worker.Report`]'s `child_loads`), and here a passing test's reads are kept under
--- its key with the program's modules left out ([`declared_key.program_parts`]). A later run that would run the test
--- stands it on that pass where the modules it read are as they were, and keeps the verdict under its whole key.
+-- its key with what a process tells by name left out ([`declared_key.program_parts`]). A later run that would run the
+-- test stands it on that pass where the modules it read are as they were, and keeps the verdict under its whole key.
 -- A run that shares verdicts ([`shared_verdicts`]) shares what they read with them, so a checkout with no record of
 -- its own, as each of CI's is, stands on another's. Under COSMIC_TEST_OBSERVED=0 none does: the run says only what
 -- would have stood.
@@ -1285,7 +1286,6 @@ end
 --- How long a row of `observed_verdicts` is kept: two weeks.
 local observed_kept_ns <const> = 14 * 24 * 3600 * 1000000000
 
---- The program's parts ([`declared_key.program_parts`]), worked out once a run; nil where it cannot be.
 --- Whether o/bin holds nothing but the program at `path`, or is not there: a key that holds only what a test read
 --- of the program's modules holds each of o/bin's programs so, though only `path`'s modules are told by name.
 local function bin_holds_alone(rec: Recording, path: string): boolean
@@ -1301,6 +1301,7 @@ local function bin_holds_alone(rec: Recording, path: string): boolean
     held.ino == running.ino
 end
 
+--- The program's parts ([`declared_key.program_parts`]), worked out once a run; nil where it cannot be.
 local function parts_of(rec: Recording): declared_key.ProgramParts?
   if rec.program_parts_tried ~= true then
     rec.program_parts_tried = true
@@ -1378,6 +1379,9 @@ local function observed_lookup(rec: Recording, m: Module, id: string, may_stand:
   local out: Observed = {}
   local effective = assert(rec.effective[m.path])
   if not effective.tool and tool_use(rec, m) ~= "allowed" then return out end
+  -- A host cache keeps what another test's processes made, and what they read to make it: what this one's tell is then
+  -- not all their outcome turns on. Every other worker has a HOME of its own.
+  if #(effective.caches or {}) > 0 then return out end
   local parts = parts_of(rec)
   if parts == nil then return out end
   -- The program's other paths (a core it relaunches) whole, as its key holds them.

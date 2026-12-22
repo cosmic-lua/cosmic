@@ -1032,39 +1032,81 @@ local function program_at(path: string, core: string, meta: {string:string}, byt
   assert(sys.chmod(path, 493)) -- 0o755
 end
 
---- A program in two parts (`program_parts`): all it carries but its modules' own rows, and each module's rows by
---- name. An edit to a module moves that module's rows and none of the rest, so a key that holds only the modules
---- a test's runs read stands; a module added moves the list of them, which is in the rest; a stamp row, which
---- follows from the modules, moves neither; any other row moves the rest. A file that is no artifact has no parts.
-local function test_a_program_splits_into_its_modules_and_the_rest(tmp: string)
+--- A program in two parts (`program_parts`): what every run of it reads, and the rest by the names a process tells a
+--- read of it by. An edit to a module moves that module's rows and nothing another name holds, nor does the compile key
+--- each row carries; a module added moves the list of them, and not the rows of a module after it, whose rowid moves; a
+--- meta row that moves with the tool's code moves under its own name and meta's; any other row of meta, and the core,
+--- move the rest. A file that is no artifact has no parts.
+local function test_a_program_splits_into_what_a_process_tells_by_name(tmp: string)
   tree(tmp)
   local root = assert(Fs.absolute(tmp))
   local path = root .. "/cosmic-portable"
-  local meta: {string:string} = { writer = "w", compiler = "c", stamp_of = "one" }
-  program_at(path, "launcher and core", meta, "bytecode one")
-  local one = assert(declared_key.program_parts(path))
+  local function parts_of(core: string, meta: {string:string}, bytecode: string, also?: string): declared_key.ProgramParts
+    program_at(path, core, meta, bytecode, also)
+    return (assert(declared_key.program_parts(path)))
+  end
+  local one = parts_of("core", { writer = "w", main = "m", stamp_of = "one" }, "bytecode one")
   assert(one.rows["cosmic.thing"] ~= nil, "a module has no rows")
-  program_at(path, "launcher and core", { writer = "w", compiler = "c", stamp_of = "two" }, "bytecode two")
-  local two = assert(declared_key.program_parts(path))
-  assert(two.rest == one.rest, "an edit to a module moved the rest")
-  assert(two.rows["cosmic.thing"] ~= one.rows["cosmic.thing"], "an edit to a module left its rows")
-  assert(declared_key.names_digest(two, { "cosmic.other" }) == declared_key.names_digest(one, { "cosmic.other" }),
-    "an edit to one module moved another's")
-  assert(declared_key.names_digest(two, { "cosmic.thing" }) ~= declared_key.names_digest(one, { "cosmic.thing" }),
-    "an edit to a module left the digest of the names that hold it")
-  program_at(path, "launcher and core", { writer = "x", compiler = "c", stamp_of = "two" }, "bytecode two")
-  assert(assert(declared_key.program_parts(path)).rest ~= two.rest, "a meta row left the rest")
-  program_at(path, "another core", { writer = "x", compiler = "c", stamp_of = "two" }, "bytecode two")
-  local three = assert(declared_key.program_parts(path))
-  program_at(path, "launcher and core", { writer = "x", compiler = "c", stamp_of = "two" }, "bytecode two")
-  local four = assert(declared_key.program_parts(path))
-  assert(three.rest ~= four.rest, "the core left the rest")
-  program_at(path, "launcher and core", { writer = "x", compiler = "c", stamp_of = "two" }, "bytecode two",
-    "cosmic.more")
-  assert(assert(declared_key.program_parts(path)).rest ~= four.rest, "a module added left the rest")
+  --- Whether nothing told by `name` moved from `one` to `now`.
+  local function same(now: declared_key.ProgramParts, name: string): boolean
+    return declared_key.names_digest(now, { name }) == declared_key.names_digest(one, { name })
+  end
+  local edited = parts_of("core", { writer = "w", main = "m", stamp_of = "two" }, "bytecode two")
+  assert(edited.rest == one.rest, "an edit to a module moved the rest")
+  assert(not same(edited, "cosmic.thing"), "an edit to a module left its rows")
+  assert(same(edited, "cosmic.other") and same(edited, "list modules"), "an edit to a module moved another name")
+  assert(not same(edited, "meta stamp_of") and not same(edited, "table meta"), "a stamp moved under no name")
+  local written = parts_of("core", { writer = "x", main = "m", stamp_of = "one" }, "bytecode one")
+  assert(written.rest == one.rest and same(written, "meta stamp_of"), "the writer moved more than its own row")
+  assert(not same(written, "meta writer") and not same(written, "table meta"), "the writer moved under no name")
+  assert(parts_of("core", { writer = "w", main = "m" }, "bytecode one").rest ~= one.rest,
+    "a program without its stamps is held as one with them")
+  local another = parts_of("core", { writer = "w", main = "n", stamp_of = "one" }, "bytecode one")
+  assert(another.rest ~= one.rest, "a row of meta that no list names left the rest")
+  assert(parts_of("another core", { writer = "w", main = "m", stamp_of = "one" }, "bytecode one").rest ~= one.rest,
+    "a core moved nothing")
+  local added = parts_of("core", { writer = "w", main = "m", stamp_of = "one" }, "bytecode one", "cosmic.also")
+  assert(added.rest == one.rest and same(added, "cosmic.thing"), "a module added moved more than the list of them")
+  assert(not same(added, "list modules") and not same(added, "cosmic.also"), "a module added left the list of them")
   assert(Fs.write(root .. "/plain", "no artifact"))
   local none, why = declared_key.program_parts(root .. "/plain")
   assert(none == nil and why:find("no artifact", 1, true) ~= nil, why)
+end
+
+--- Each table the program carries has a name a process tells a read of it by, a virtual one its shadow tables' rows;
+--- a module's compile key, which moves with the compiler, is in no module's rows.
+local function test_every_table_of_the_program_is_held_by_a_name(tmp: string)
+  local root = assert(Fs.absolute(tmp))
+  local path = root .. "/program"
+  local function parts_of(statements: string): declared_key.ProgramParts
+    local _, _ = Fs.remove(path .. ".db")
+    local db = assert(Sqlite.open(path .. ".db", { writable = true }))
+    assert(db:exec("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID; " ..
+        "CREATE TABLE modules (path TEXT PRIMARY KEY, key BLOB NOT NULL, bytecode BLOB NOT NULL); " ..
+        "CREATE TABLE imports (path TEXT NOT NULL, requires TEXT NOT NULL, PRIMARY KEY (path, requires)) WITHOUT ROWID; " ..
+        "CREATE TABLE docs (id INTEGER PRIMARY KEY, text TEXT NOT NULL); " ..
+        "CREATE VIRTUAL TABLE docs_fts USING fts5(text, content='docs', content_rowid='id'); " .. statements))
+    assert(db:close())
+    local bytes = assert(artifact.host_program({ bytes = "core", target_id = 1, configuration_id = 1,
+      digest = Hash.sha256("core") }, assert(Fs.read(path .. ".db"))))
+    assert(Fs.write(path, bytes))
+    return (assert(declared_key.program_parts(path)))
+  end
+  local rows = "INSERT INTO modules VALUES ('a', 'k', 'b'); INSERT INTO imports VALUES ('a', 'x');"
+  local one = parts_of(rows)
+  local keyed = parts_of((rows:gsub("'k'", "'l'")))
+  assert(keyed.rows["a"] == one.rows["a"], "a compile key moved its module's rows")
+  local required = parts_of((rows:gsub("'x'", "'y'")))
+  assert(required.rows["a"] ~= one.rows["a"] and required.rows["table imports"] ~= one.rows["table imports"],
+    "what a module requires moved under no name")
+  local documented = parts_of(rows .. "INSERT INTO docs VALUES (1, 'word');")
+  assert(documented.rows["table docs"] ~= one.rows["table docs"], "a row of docs moved under no name")
+  assert(documented.rows["table docs_fts"] == one.rows["table docs_fts"], "docs moved an index it is not in")
+  local indexed = parts_of(rows .. "INSERT INTO docs_fts (rowid, text) VALUES (1, 'word');")
+  assert(indexed.rows["table docs_fts"] ~= one.rows["table docs_fts"], "an index's rows moved under no name")
+  for _, moved in ipairs({ keyed, required, documented, indexed }) do
+    assert(moved.rest == one.rest, "a table a process tells a read of moved the rest")
+  end
 end
 
 --- A program is keyed by what it runs as: its image and the rows it

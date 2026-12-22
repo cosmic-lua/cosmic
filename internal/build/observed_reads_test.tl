@@ -264,6 +264,61 @@ local function test_a_process_tells_the_modules_it_read(tmp: string)
   assert(read["cosmic.web"] ~= true, "cosmic.web, which nothing read, is among what was read")
 end
 
+--- Starts this program on a script that reads other parts of it: a table by a query, an index by a search, the list of
+--- the modules, one row of meta by its key, and one through a stamp.
+local function test_starts_one_that_reads_other_parts()
+  local started = Test.cosmic({ "-e", [[
+local Store = require("cosmic.store")
+local databases = Store.databases()
+local binary = assert(databases[#databases])
+assert(binary:rows("SELECT count(*) FROM uses"))
+assert(binary:rows("SELECT rowid FROM docs_fts WHERE docs_fts MATCH 'json' LIMIT 1"))
+assert(binary:rows("SELECT path FROM modules"))
+assert(Store.meta("linker"))
+assert(Store.requires("cosmic.xml"))
+assert(Store.stamped())
+assert(require("internal.build.stamp").read("stamp_coded"))
+]] }, { stdout = "capture", stderr = "stdout", timeout_ns = Clock.seconds(30) })
+  local result = assert(Child.run(started.argv, started.options))
+  assert(result.code == 0, tostring(result.stdout))
+end
+
+--- What a process reads of the program apart from its modules is told by the name `ProgramParts` holds it by, and
+--- nothing it did not read is.
+local function test_a_process_tells_the_other_parts_it_read(tmp: string)
+  local loads = assert(report_of(tmp, "test_starts_one_that_reads_other_parts").child_loads)
+  assert(loads.all == "", "a process read every module: " .. loads.all)
+  local read: mut {string:boolean} = {}
+  for _, name in ipairs(loads.modules) do
+    read[name] = true
+  end
+  for _, name in ipairs({ "table uses", "table docs_fts", "list modules", "meta linker", "meta stamp_coded",
+      "cosmic.xml" }) do
+    assert(read[name] == true, name .. " is not among what was read: " .. table.concat(loads.modules, ", "))
+  end
+  for _, name in ipairs({ "table meta", "table links", "table imports", "table decl_imports", "table modules",
+      "meta stamp_of" }) do
+    assert(read[name] ~= true, name .. ", which nothing read, is among what was read")
+  end
+end
+
+--- Starts this program on a script that counts the rows two tables share by a column's name, which SQLite reports as a
+--- read of neither.
+local function test_starts_one_that_joins_by_name()
+  local started = Test.cosmic({ "-e", [[
+local databases = require("cosmic.store").databases()
+local binary = assert(databases[#databases])
+assert(binary:rows("SELECT count(*) FROM origins natural join members"))
+]] }, { stdout = "capture", stderr = "stdout", timeout_ns = Clock.seconds(30) })
+  local result = assert(Child.run(started.argv, started.options))
+  assert(result.code == 0, tostring(result.stdout))
+end
+
+local function test_a_join_by_name_is_a_read_of_every_module(tmp: string)
+  local loads = assert(report_of(tmp, "test_starts_one_that_joins_by_name").child_loads)
+  assert(loads.all == "a query joined tables by their columns' names", loads.all)
+end
+
 local function test_a_scan_of_the_modules_is_a_read_of_every_one(tmp: string)
   local report = report_of(tmp, "test_starts_one_that_reads_every_module")
   local loads = assert(report.child_loads, "the report says nothing of what was read")

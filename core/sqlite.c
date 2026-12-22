@@ -317,10 +317,31 @@ int cosmic_sqlite_hold_to_queries (sqlite3 *db, int *denied) {
 
 /* What [`watched_reads_only`] tells of each column read: a function
  * pointer, held in a struct so the authorizer's user data is an object
- * pointer. */
-struct read_watch {
+ * pointer. One watch a process, of `db`: the binary's database is opened
+ * once. */
+static struct read_watch {
+  sqlite3 *db;
   void (*watch)(const char *table, const char *column);
-};
+} watched;
+
+/* Whether `sql` holds `word` (upper case) in any case, anywhere: in a
+ * string or a comment too. */
+static bool holds_word (const char *sql, size_t len, const char *word) {
+  size_t n = strlen(word);
+  for (size_t i = 0; i + n <= len; i++) {
+    if (sqlite3_strnicmp(sql + i, word, (int)n) == 0) return true;
+  }
+  return false;
+}
+
+/* Tells the watch of `db` of a query that may join tables by their
+ * columns' names (USING, NATURAL): SQLite asks the authorizer about
+ * neither the columns it joins by nor, where the query names no other of
+ * a table's, the table. Told as a read of the table "join". */
+static void watch_joins (sqlite3 *db, const char *sql, size_t len) {
+  if (watched.db == NULL || db != watched.db) return;
+  if (holds_word(sql, len, "USING") || holds_word(sql, len, "NATURAL")) watched.watch("join", "by name");
+}
 
 /* [`reads_only`], telling the watch its user data holds of each column
  * read first, and of each pragma as a read of table "pragma", the
@@ -328,19 +349,18 @@ struct read_watch {
 static int watched_reads_only (void *user, int action, const char *first,
                                const char *second, const char *database,
                                const char *trigger) {
-  const struct read_watch *watched = user;
-  if (action == SQLITE_READ && watched != NULL && first != NULL) {
-    watched->watch(first, second == NULL ? "" : second);
-  } else if (action == SQLITE_PRAGMA && watched != NULL && first != NULL) {
-    watched->watch("pragma", first);
+  const struct read_watch *watch = user;
+  if (action == SQLITE_READ && watch != NULL && first != NULL) {
+    watch->watch(first, second == NULL ? "" : second);
+  } else if (action == SQLITE_PRAGMA && watch != NULL && first != NULL) {
+    watch->watch("pragma", first);
   }
   return reads_only(NULL, action, first, second, database, trigger);
 }
 
 int cosmic_sqlite_hold_to_queries_watched (sqlite3 *db,
                                            void (*watch)(const char *table, const char *column)) {
-  /* One watch a process: the binary's database is opened once. */
-  static struct read_watch watched;
+  watched.db = db;
   watched.watch = watch;
   return sqlite3_set_authorizer(db, watched_reads_only, &watched);
 }
@@ -1242,6 +1262,7 @@ static int prepare_statement (lua_State *L, bool result, bool cached) {
     begin_wait(h);
   }
 
+  watch_joins(h->db, sql, len);
   const char *tail = NULL;
   /* A statement the cache may keep is prepared PERSISTENT, so it does not
    * hold the connection's small lookaside pool for its long life. */
