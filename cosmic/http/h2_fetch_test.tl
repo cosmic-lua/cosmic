@@ -283,13 +283,14 @@ end
 local function test_a_long_inner_run_of_spaces_is_kept_and_the_ends_trimmed()
   local inner = "a" .. (" "):rep(40000) .. "b"
   local seen: string? = nil
-  serving(function(req: Server.Request): Server.Reply
+  local said = assert(Server.serving({ limits = { line_bytes = 65536 }, handle = function(req: Server.Request): Server.Reply
     seen = req.headers["x-long"]
     return { status = 200, body = "ok" }
-  end, function(base: string)
-    local got = assert(Http.get(base, { timeout_ns = TIMEOUT, version = "2", headers = { ["X-Long"] = " \t" .. inner .. " " } }))
+  end }, function(address: Net.Address)
+    local got = assert(Http.get(("http://127.0.0.1:%d"):format(address.port!), { timeout_ns = TIMEOUT, version = "2", headers = { ["X-Long"] = " \t" .. inner .. " " } }))
     assert(got.status == 200)
-  end)
+  end))
+  assert(#said == 0, table.concat(said, "\n"))
   assert(seen == inner)
 end
 

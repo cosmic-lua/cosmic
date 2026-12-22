@@ -9,6 +9,7 @@ local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
+local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local Tls = require("cosmic.tls")
@@ -316,4 +317,35 @@ local function test_a_tls_client_that_closes_is_gone()
   assert(not seen.before, "a quiet client read as gone")
   assert(seen.after, "the server never saw the client go")
   assert(seen_ns - closed_ns < Clock.seconds(1), tostring(seen_ns - closed_ns))
+end
+
+--- Over TLS as in the clear, a task whose writes and reads never have to
+--- wait leaves the others a turn.
+local function test_a_task_whose_calls_never_wait_over_tls_lets_the_others_run()
+  local size = 40000
+  served(A, function(port: integer)
+    local conn <close> = assert(Net.connect(Net.tcp("127.0.0.1", port),
+      { tls = trusting(), server_name = "localhost", timeout_ns = Clock.seconds(5) }))
+    local done = 0
+    local done_when_other_ran: integer? = nil
+    local writes = 5000
+    local during_writes = Poll.spawn(function() done_when_other_ran = done end)
+    for _ = 1, writes do
+      assert(conn:write("x"))
+      done = done + 1
+    end
+    assert(during_writes:join())
+    assert(assert(done_when_other_ran) < writes, "the other task ran only once every byte was written")
+    -- The line the server says first, and what it sent back.
+    assert(Stream.read_exact(conn, #"TLSv1.3 X25519MLKEM768 - localhost\n" + writes))
+    assert(conn:write(("x"):rep(size)))
+    assert(conn:shutdown("write"))
+    assert(conn:wait_gone(Clock.seconds(5)))
+    done, done_when_other_ran = 0, nil
+    local during_reads = Poll.spawn(function() done_when_other_ran = done end)
+    while conn:read(1) is string do done = done + 1 end
+    assert(during_reads:join())
+    assert(done == size, tostring(done))
+    assert(assert(done_when_other_ran) < size, "the other task ran only once every byte was read")
+  end)
 end

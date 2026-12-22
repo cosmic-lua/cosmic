@@ -14,6 +14,13 @@ local type raw_tls = require("internal.cosmic.tls")
 
 local raw = require("internal.cosmic.socket")
 local tls = require("internal.cosmic.tls")
+local Waits = require("internal.cosmic.waits")
+
+--- Called once a call has read or written: a peer that keeps a socket
+--- full, or empty, lets none of them wait, and would hold the run. Not
+--- before, for the calling task's [`SocketConn.set_timeout`] and the call
+--- after it are one step, which no other task's may come between.
+local give_way = assert(Waits.give_way, "net: cosmic.poll sets give_way as it loads")
 
 local DEFAULT_READ <const> = 64 * 1024
 
@@ -263,7 +270,15 @@ local class SocketConn is Duplex
       error("net: read's max_bytes must be positive", 2)
     end
     local carrier = self:carried()
-    if carrier ~= nil then return carrier:read(max_bytes) end
+    if carrier ~= nil then
+      -- A connection [`start_tls`] failed to secure carries nothing in
+      -- the clear.
+      if self.read_failure ~= "" then return nil, Failure.of_words(self.read_failure) end
+      local data, failure = carrier:read(max_bytes)
+      if data == nil then return nil, failure end
+      give_way()
+      return data
+    end
     if not self.open then return nil, Failure.of_words("net: the connection is closed") end
     if self.read_failure ~= "" then return nil, Failure.of_words(self.read_failure) end
     local fd = self.fd
@@ -280,6 +295,7 @@ local class SocketConn is Duplex
           -- carrier that goes out now, and its failure is the next
           -- write's.
           local _, _ = self:flush(deadline, false)
+          give_way()
           return data
         end
         -- ENDED is the peer's close_notify alone: a TCP end with none
@@ -299,7 +315,10 @@ local class SocketConn is Duplex
     while true do
       local data, why, errno = sys.read(fd, max_bytes or DEFAULT_READ)
       if data == "" then return false end
-      if data ~= nil then return data end
+      if data ~= nil then
+        give_way()
+        return data
+      end
       if errno ~= raw.EAGAIN then
         self.read_failure = why
         return nil, Failure.of_words(why)
@@ -333,7 +352,11 @@ local class SocketConn is Duplex
     end
     local carrier = self:carried()
     if carrier ~= nil then
-      return carrier:write(if from == 1 and to == #data then data else data:sub(from, to) end)
+      if self.write_failure ~= "" then return nil, Failure.of_words(self.write_failure) end
+      local ok, failure = carrier:write(if from == 1 and to == #data then data else data:sub(from, to) end)
+      if not ok then return nil, failure end
+      give_way()
+      return true
     end
     if not self.open then return nil, Failure.of_words("net: the connection is closed") end
     if self.write_failure ~= "" then return nil, Failure.of_words(self.write_failure) end
@@ -354,6 +377,11 @@ local class SocketConn is Duplex
           if slice ~= nil then
             local flushed, failure = self:flush(deadline, true)
             if not flushed then return nil, Failure.of_words(failure) end
+          end
+          give_way()
+          -- Another task may have closed the connection meanwhile.
+          if from <= to and not self.open then
+            return nil, Failure.of_words("net: the connection is closed")
           end
         elseif stop == tls.FAILED or stop == tls.ENDED then
           if stop == tls.FAILED then self:alert() end
@@ -380,6 +408,10 @@ local class SocketConn is Duplex
       local sent, why, errno = raw.send(fd, data, from, to)
       if sent ~= nil then
         from = from + sent
+        give_way()
+        if from <= to and not self.open then
+          return nil, Failure.of_words("net: the connection is closed")
+        end
       elseif errno ~= raw.EAGAIN then
         self.write_failure = why
         return nil, Failure.of_words(why)
@@ -488,7 +520,11 @@ local class SocketConn is Duplex
     local config = certs:config()
     if config == nil then
       local loaded, why = certs:load()
-      if not loaded then return false, why end
+      if not loaded then
+        self.read_failure = why
+        self.write_failure = why
+        return false, why
+      end
       config = assert(certs:config(), "tls: a load that succeeded left no configuration")
     end
     local session, why = tls.session(config, if self.carrier ~= nil then false else self.fd end)
