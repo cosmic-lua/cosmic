@@ -361,8 +361,7 @@
           run: "sh .github/scripts/run-local-proof.sh",
         },
         # The root caller's sandbox paths, which no sandboxed worker (never
-        # root) runs: a short list of modules as root, unsandboxed, then the
-        # hold of a root runner's sandboxed worker, on the
+        # root) runs: a short list of modules as root, unsandboxed, on the
         # tool the build step made (.github/scripts/root-tests.sh). On pull
         # requests too, so a root-only refusal fails before a train.
         {
