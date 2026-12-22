@@ -21,9 +21,9 @@ end
 --- Reports what this process can do with the terminal its stdin is on, one
 --- `name=value` to a line: its name, whether that name opens again and its
 --- mode can be changed, whether /dev/tty opens (and the errno where it does
---- not), whether an ioctl of the terminal is let through, and whether
---- /dev/tty, which is the session's controlling terminal, is this one: a size
---- set on stdin is then the size /dev/tty has.
+--- not), whether each of the two lets an ioctl of the terminal through, and
+--- whether /dev/tty, which is the session's controlling terminal, is this one: a
+--- size set on it is then the size stdin has.
 local function terminal(_: {string}): integer
   local name, _ = sys.ttyname(0)
   local _ = Steps.print("ttyname=" .. (name or "none"))
@@ -36,15 +36,17 @@ local function terminal(_: {string}): integer
       local _, _ = sys.close(again)
     end
   end
-  local sized, sized_why, sized_errno = sys.setwinsize(0, 31, 97)
+  local sized, sized_why, sized_errno = sys.setwinsize(0, 30, 90)
   say("ioctl", sized, sized_why, sized_errno)
   local tty, why, errno = sys.open("/dev/tty", sys.O_RDWR | sys.O_NOCTTY)
   say("devtty", tty ~= nil, why, errno)
   if tty ~= nil then
-    local size, _ = sys.winsize(tty)
+    local set, set_why, set_errno = sys.setwinsize(tty, 31, 97)
+    say("ttyioctl", set, set_why, set_errno)
+    local _, _ = sys.close(tty)
+    local size, _ = sys.winsize(0)
     local _ = Steps.print("controlling=" ..
         (if size ~= nil and size.rows == 31 and size.columns == 97 then "stdin" else "other" end))
-    local _, _ = sys.close(tty)
   end
   return 0
 end

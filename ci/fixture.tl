@@ -357,9 +357,14 @@ end
 ---   (the driver sets the project cache, cosmic-driver.sh the global).
 --- - ZIG_LIB_DIR, ZIG_GLOBAL_CACHE_DIR and ZIG_LOCAL_CACHE_DIR: zig's own,
 ---   which internal/build/zig.tl leaves as the caller names them.
---- - SDKROOT, DEVELOPER_DIR and MACOSX_DEPLOYMENT_TARGET: where zig and
----   the system's toolchain shims (xcrun) find macOS's SDK, and the
----   target zig builds for there. Unset on the Linux legs.
+--- - SDKROOT, DEVELOPER_DIR, TOOLCHAINS and MACOSX_DEPLOYMENT_TARGET: where
+---   zig and the system's toolchain shims (xcrun) find macOS's SDK, the
+---   toolchain xcrun takes a tool from, and the target zig builds for there.
+---   Unset on the Linux legs, and in the environment of the macOS runner's
+---   image too, as is everything else libxcrun reads there (`xcrun_nocache`,
+---   EXTERNAL_TOOLCHAINS_DIR). HOMEBREW_PREFIX, which that image sets and
+---   zig reads to look for libraries, is left out: no build here takes one of
+---   Homebrew's.
 --- - COSMIC_TEST_TIMEOUT: the deadline the driver gives a fixture's
 ---   tests (orchestration.tl's `fixture_test`), which the nested
 ---   `cosmic test` runs in self_rebuild_test inherit, since a rebuild
@@ -372,9 +377,6 @@ end
 ---   a cold cache fetches. bin/cosmic-bootstrap's curl or wget read
 ---   them, core/trust.c reads SSL_CERT_FILE, and internal/build/c/init.tl's
 ---   `passed` names the same set for the C compiles.
--- TODO: list what a macOS leg's zig and system shims read beyond these
--- (TOOLCHAINS for xcrun, say) once a macOS leg's run has been read for
--- it: a variable missing here breaks that leg alone, naming nothing.
 local INHERITED <const>: {string} = {
   "PATH", "HOME", "XDG_CACHE_HOME", "TMPDIR",
   "COSMIC_PORTABLE_CACHE", "COSMIC_VERDICT_CACHE", "COSMIC_AUTO_BOOT",
@@ -382,7 +384,7 @@ local INHERITED <const>: {string} = {
   "COSMIC_BOOTSTRAP", "COSMIC_BUILD_HOME",
   "COSMIC_ZIG", "COSMIC_ZIG_CACHE", "COSMIC_ZIG_GLOBAL_CACHE",
   "ZIG_LIB_DIR", "ZIG_GLOBAL_CACHE_DIR", "ZIG_LOCAL_CACHE_DIR",
-  "SDKROOT", "DEVELOPER_DIR", "MACOSX_DEPLOYMENT_TARGET",
+  "SDKROOT", "DEVELOPER_DIR", "TOOLCHAINS", "MACOSX_DEPLOYMENT_TARGET",
   "COSMIC_TEST_TIMEOUT", "FUZZ_ITERS",
   "COSMIC_BOOTSTRAP_ATTEMPTS", "COSMIC_BOOTSTRAP_VERIFY",
   "SSL_CERT_FILE", "SSL_CERT_DIR", "CURL_CA_BUNDLE",

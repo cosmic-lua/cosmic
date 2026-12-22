@@ -85,7 +85,7 @@ end
 
 --- A policy's child started on a pty has it as its controlling terminal:
 --- /dev/tty opens and is the terminal its stdin is on, ttyname names the
---- slave, and an ioctl of the terminal succeeds, as the profile grants them.
+--- slave, and an ioctl succeeds through either, as the profile grants them.
 local function test_a_policy_child_on_a_pty_has_it_as_its_controlling_terminal(tmp: string)
   SeatbeltFixture.macos_only()
   local binary = report_program(tmp)
@@ -93,7 +93,8 @@ local function test_a_policy_child_on_a_pty_has_it_as_its_controlling_terminal(t
   assert(result.code == 0, describe(result) .. string.format(" %q", said))
   holds(said, "ttyname=/dev/ttys%d+")
   holds(said, "devtty=ok")
-  holds(said, "ioctl=ok")
+  holds(said, "\nioctl=ok")
+  holds(said, "ttyioctl=ok")
   holds(said, "controlling=stdin")
 end
 
@@ -118,7 +119,8 @@ local function test_a_child_without_a_policy_on_a_pty_has_it_as_its_controlling_
   assert(result.code == 0, describe(result) .. string.format(" %q", said))
   holds(said, "ttyname=/dev/ttys%d+")
   holds(said, "devtty=ok")
-  holds(said, "ioctl=ok")
+  holds(said, "\nioctl=ok")
+  holds(said, "ttyioctl=ok")
   holds(said, "controlling=stdin")
 end
 

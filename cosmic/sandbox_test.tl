@@ -383,12 +383,12 @@ end
 --- A program that names the shims' library is none of them outside
 --- /usr/bin, on any host.
 local function test_loaders_takes_no_program_outside_usr_bin_for_an_xcrun_shim(tmp: string)
-  local interpreter = assert(sys.realpath(assert(Fake.build(tmp .. "/fake", Fake.REPLY))))
-  local script = tmp .. "/script"
-  assert(Fs.write(script, "#!" .. interpreter .. "\n# /usr/lib/libxcselect.dylib\n", 493))
-  local files, why = Sandbox.loaders(script)
+  local program = tmp .. "/program"
+  local head = assert(Fs.read(assert(Fake.build(tmp .. "/fake", Fake.REPLY)))):sub(1, 4096)
+  assert(Fs.write(program, head .. "/usr/lib/libxcselect.dylib", 493))
+  local files, why = Sandbox.loaders(program)
   assert(files ~= nil, tostring(why))
-  assert(files[1] == assert(sys.realpath(script)), table.concat(files, " "))
+  assert(#files == 1 and files[1] == assert(sys.realpath(program)), table.concat(files, " "))
 end
 
 --- xcrun and xcode-select link the shims' library and run no tool by it, so
