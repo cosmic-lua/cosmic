@@ -488,6 +488,7 @@ local class Listener
   function accept(self, wait_ns?: integer): (Net.Conn) | (nil, Failure)
     Poll.checked_ns(wait_ns, "netstack", "timeout_ns", 2)
     local wait = wait_ns or self.limit
+    local deadline: integer? = if wait ~= nil then Clock.monotonic_ns() + wait else nil end
     while true do
       if not self.open then return nil, Failure.new("netstack: the listener is closed") end
       while #self.queue > 0 do
@@ -502,7 +503,7 @@ local class Listener
           return Connection.over(conn, at, conn.limit)
         end
       end
-      local ok, why = self.waiters:wait(wait)
+      local ok, why = self.waiters:wait(Clock.left(deadline))
       if ok == nil then return nil, why end
     end
   end

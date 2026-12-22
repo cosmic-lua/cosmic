@@ -54,8 +54,7 @@ local MAX_WINDOW <const> = 0xffff
 --- ones meets this before the window.
 local MAX_HELD <const> = 1024
 --- The most ranges of a peer's SACKs a Tcb keeps: each ACK walks them,
---- and a peer that offers a tiny MSS could else report thousands. One
---- past them is dropped, for a later ACK or the timer.
+--- and a peer that offers a tiny MSS could else report thousands.
 local MAX_SACKED <const> = 128
 --- A segment shorter than this joins the last chunk received, and a
 --- chunk takes such joins until it is this long.
@@ -703,9 +702,10 @@ local class Tcb
       if ends[j]! > right then right = ends[j]! end
       j = j + 1
     end
-    -- No more ranges than the send buffer has segments: a peer that
-    -- reports more scattered ones is lying, and what is past them is
-    -- dropped, for a later ACK or the timer.
+    -- No more ranges than the send buffer has segments, which an honest
+    -- peer never passes, nor than MAX_SACKED, which one may under heavy
+    -- loss of a send buffer past the default. One past them is dropped:
+    -- unless reported again, its segments go twice.
     if j == i and #at >= math.min(self.send_bytes // self.snd_mss + 1, MAX_SACKED) then return end
     for _ = i, j - 1 do
       self.sacked_bytes = self.sacked_bytes - (ends[i]! - at[i]!)

@@ -80,10 +80,9 @@
 -- addresses in its AllowedIPs, as Go's RouteAll takes them); waits on a
 -- program that asks for them.
 -- TODO: renewing a node key control expires while the node runs is
--- tested only against a stand-in for control and with an auth key, not
--- where control answers with a login URL, nor where a map says the key
--- expired and the register does not (the poll then ends at each map, in
--- backoff); waits on the interop test (todo
+-- tested only against a stand-in for control, and not where a map says
+-- the key expired and the register does not (the poll then ends at each
+-- map, in backoff); waits on the interop test (todo
 -- http-tailnet-interop-headscale).
 -- TODO: TSMP, the messages Tailscale sends inside the tunnel (the pong
 -- of `tailscale ping --tsmp`, a reject telling a peer a connection was
@@ -237,9 +236,12 @@ local record Options
   ephemeral?: boolean
   --- Called with the URL a person must visit to add the node, where
   --- control returns one (no auth key); the line goes to `log` where nil.
+  --- It is an https URL of printable ASCII (http where the control
+  --- server's own is): a login with any other fails.
   on_login_url?: function(url: string)
   --- Where the node says what it does (a reconnect, a failure); to
-  --- standard error where nil.
+  --- standard error where nil. Control characters in a line, which may
+  --- quote what control sent, are written `\xHH`.
   log?: function(line: string)
   --- More fields of the Hostinfo sent to control (`OS`, `RequestTags`).
   hostinfo?: {string: Json.Value}
@@ -435,6 +437,26 @@ local function host_of(address: string): string?
   local bytes = Ip.address(address:match("^%[([^%]]+)%]$") or address) or Ip.endpoint(address)
   if bytes == nil then return nil end
   return Ip.text(bytes)
+end
+
+--- `text` with each control character (C0, DEL and C1, which a terminal
+--- may act on) as `\xHH`, a byte each.
+local function shown(text: string): string
+  local function hex(bytes: string): string
+    return (bytes:gsub(".", function(c: string): string return ("\\x%02X"):format(c:byte()!) end))
+  end
+  return (text:gsub("[%z\1-\31\127]", hex):gsub("\194[\128-\159]", hex))
+end
+
+--- Whether `url`, which control sent, is one to have a person visit:
+--- https, or http where `control` is, with a host, and of printable
+--- ASCII, so that it can act on no terminal.
+local function visitable(url: string, control: string): boolean
+  if url:find("[^\33-\126]") ~= nil then return false end
+  local scheme = url:match("^(%a+)://[^/?#]")
+  if scheme == nil then return false end
+  scheme = scheme:lower()
+  return scheme == "https" or (scheme == "http" and control:sub(1, 7):lower() == "http://")
 end
 
 --- Writes `line` to standard error.
@@ -823,7 +845,12 @@ local class Node is WebTailnet.Node
           auth_key = if self.enrolled then nil else self.auth_key end,
           timeout_ns = if until_ns ~= nil then math.max(until_ns - Clock.monotonic_ns(), 1) else nil end,
         })
-        if reg ~= nil then return reg end
+        if reg ~= nil then
+          if reg.auth_url ~= "" and not visitable(reg.auth_url, self.control_url) then
+            return nil, Failure.new("tailnet: control's login URL is not an https URL: " .. shown(reg.auth_url))
+          end
+          return reg
+        end
         -- A wait past the limit goes back with the failure, for the
         -- caller to wait out.
         local wait = Control.retry_after(refused)
@@ -861,6 +888,7 @@ local class Node is WebTailnet.Node
         told = url
         self.auth_url = url
         wait = RETRY_FIRST_NS
+        self:drop_peers()
         local tell = self.options.on_login_url
         if tell ~= nil then
           tell(url)
@@ -1054,6 +1082,21 @@ local class Node is WebTailnet.Node
         local _, _ = client:close()
       end
     end)
+  end
+
+  --- Internal: drops every peer of a running node whose login waits on
+  --- a person, as Go does: no map comes until they sign in, so none
+  --- would say that control has removed a peer, or cut it off. The next
+  --- map puts the peers back.
+  function drop_peers(self)
+    local device, sock = self.device, self.sock
+    if device == nil or sock == nil then return end
+    for public in pairs(self.configured) do
+      device:remove_peer(public)
+      self.configured[public] = nil
+    end
+    sock:set_peers({})
+    self.peer_expiry = nil
   end
 
   --- Internal: drops the peers whose key expired since the last map.
@@ -2243,11 +2286,12 @@ function Tailnet.new(opts: Options): Node
   end
   local auth_key = opts.auth_key or Env.get("TS_AUTHKEY") or Env.get("TS_AUTH_KEY")
   if auth_key == "" then auth_key = nil end
+  local log = opts.log or to_stderr
   local url = opts.control_url or Env.get("TS_CONTROL_URL") or ""
   if url == "" then url = DEFAULT_CONTROL end
   return {
     options = opts, store = store, hostname = opts.hostname or "cosmic", control_url = url, auth_key = auth_key,
-    log = opts.log or to_stderr, connect = opts.control or Control.connect, make_sock = opts.sock or new_magicsock,
+    log = function(line: string) log(shown(line)) end, connect = opts.control or Control.connect, make_sock = opts.sock or new_magicsock,
     machine = nil, node_key = nil, disco = nil, enrolled = false, client = nil, map = nil, stack = nil,
     device = nil, sock = nil, filter = NodeFilter.new({}), configured = {}, lapsed = {}, discos = {}, by_address = {}, derp_text = "", derp_codes = {}, auth_url = "",
     endpoints = {}, home_derp = 0, reported_home = 0, renew_from = nil, plane_key = "", expiry_text = "", skew_ns = 0, wall_ahead_ns = Clock.now_ns() - Clock.monotonic_ns(),
