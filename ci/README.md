@@ -734,8 +734,8 @@ The format check stands on the memo of the tree checks (the shared rows of
 `internal/build/check_memo.tl`, in the cache directory). `driver.tl
 checks-seal` ([`ci/checks_seal.tl`]) keeps the rows the run used, in one file
 with no write-ahead log, and main's push saves it
-(`checks-linux-x86_64-<sha>`). From cold the tree checks take some 3.5
-minutes.
+(`checks-linux-x86_64-<sha>`). The rows hold the layout and the read of
+each file, the links, the markers, and the checks of the projection.
 
 `COSMIC_CI_SAVES` is `true` only for a push to main and the scheduled runs,
 the only runs that save a cache, and is decided in the top-level `env`. The
