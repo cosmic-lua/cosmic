@@ -65,14 +65,17 @@ local function test_the_options_reach_the_drawing()
   local code = assert(Qr.encode("x", { level = "H" }))
   local ran = run({ "--level", "H", "--border", "1", "--invert", "--ascii", "x" })
   assert(ran.code == 0 and ran.out == Qr.text(code, { quiet = 1, invert = true, ascii = true }), ran.err)
-  local printed = run({ "--svg", "-", "--scale", "2", "--title", "an x", "--level", "H", "--border", "0", "x" })
-  assert(printed.code == 0 and printed.out == Qr.svg(code, { quiet = 0, scale = 2, title = "an x" }) .. "\n",
+  local printed = run({ "--svg", "-o", "-", "--scale", "2", "--level", "H", "--border", "0", "x" })
+  assert(printed.code == 0 and printed.out == Qr.svg(code, { quiet = 0, scale = 2 }) .. "\n",
     printed.out)
   local painted = run({ "--color", "--ascii", "x" })
   assert(painted.code == 0 and painted.out == Qr.text((assert(Qr.encode("x"))), { color = true, ascii = true }),
     painted.err)
-  local written = run({ "--svg", "code.svg", "--level", "H", "x" })
+  local written = run({ "--svg", "-o", "code.svg", "--level", "H", "x" })
   assert(written.code == 0 and written.out == "" and written.written["code.svg"] == Qr.svg(code) .. "\n")
+  local text = run({ "-o", "code.txt", "--level", "H", "x" })
+  assert(text.code == 0 and text.out == "" and text.written["code.txt"] == Qr.text(code))
+  assert(run({ "--svg", "--level", "H", "x" }).out == Qr.svg(code) .. "\n")
 end
 
 local function test_a_text_that_starts_with_a_dash_follows_two_dashes()
@@ -81,18 +84,17 @@ local function test_a_text_that_starts_with_a_dash_follows_two_dashes()
 end
 
 local function test_a_text_too_large_is_exit_1()
-  local ran = run({ "--max-version", "1", string.rep("a", 15) })
+  local ran = run({ string.rep("a", 2332) })
   assert(ran.code == 1 and ran.out == "", ran.out)
-  assert(ran.err == "cosmic: qr: the text is 15 bytes, and a version 1 code at level M holds 14\n", ran.err)
-  assert(run({ "--max-version", "1", string.rep("a", 14) }).code == 0)
+  assert(ran.err == "cosmic: qr: the text is 2332 bytes, and a version 40 code at level M holds 2331\n", ran.err)
 end
 
 local function test_a_command_line_it_refuses_is_exit_2()
   local refused: {{string}} = {
-    { "--level", "X", "x" }, { "--max-version", "41", "x" }, { "--max-version", "0", "x" },
+    { "--level", "X", "x" }, { "--max-version", "4", "x" }, { "-o", "", "x" },
     { "--border", "17", "x" }, { "--border", "-1", "x" }, { "--scale", "2", "x" }, { "--title", "t", "x" },
-    { "--svg", "-", "--invert", "x" }, { "--svg", "-", "--ascii", "x" }, { "--svg", "", "x" },
-    { "--svg", "-", "--scale", "0", "x" }, { "--nosuch", "x" }, { "--svg", "-", "--color", "x" },
+    { "--svg", "--invert", "x" }, { "--svg", "--ascii", "x" }, { "--svg", "-o", "", "x" },
+    { "--svg", "--scale", "0", "x" }, { "--nosuch", "x" }, { "--svg", "--color", "x" },
     { "--color", "--invert", "x" },
   }
   for _, words in ipairs(refused) do
@@ -104,7 +106,7 @@ local function test_a_command_line_it_refuses_is_exit_2()
 end
 
 local function test_a_write_that_fails_is_exit_5()
-  local ran = run({ "--svg", "code.svg", "x" }, nil, true)
+  local ran = run({ "--svg", "-o", "code.svg", "x" }, nil, true)
   assert(ran.code == 5 and ran.err == "cosmic: qr: code.svg: no room\n", ran.err)
 end
 
@@ -123,7 +125,7 @@ local function test_read_prints_the_text_of_each_drawing()
     local dashed = run({ "read", "-" }, drawn.out)
     assert(dashed.code == 0 and dashed.out == text .. "\n", dashed.err)
   end
-  local svg = run({ "--svg", "-", "--level", "H", text })
+  local svg = run({ "--svg", "--level", "H", text })
   local from_svg = run({ "read" }, svg.out)
   assert(from_svg.code == 0 and from_svg.out == text .. "\n", from_svg.err)
 end
@@ -137,7 +139,7 @@ local function test_a_text_that_starts_with_read_follows_two_dashes()
 end
 
 local function test_read_refuses_options_and_what_is_no_code()
-  local refused: {{string}} = { { "read", "--invert" }, { "read", "--svg", "-" }, { "read", "a", "b" },
+  local refused: {{string}} = { { "read", "--invert" }, { "read", "--svg" }, { "read", "a", "b" },
     { "read", "" }, { "read", "--level", "H" }, { "read", "--color" } }
   for _, words in ipairs(refused) do
     local ran = run(words, "")
@@ -156,4 +158,20 @@ local function test_read_refuses_options_and_what_is_no_code()
   local none = run({ "read" }, "not a code\n")
   assert(none.code == 1 and none.out == "", none.out)
   assert(none.err == 'cosmic: qr: line 1 holds "no", where a module is ## or two spaces\n', none.err)
+end
+
+--- `--svg` took a file: a line that still gives it one is refused, not drawn as text.
+local function test_svg_takes_no_file()
+  for _, file in ipairs({ "code.svg", "-" }) do
+    local ran = run({ "--svg", file, "x" })
+    assert(ran.code == 2 and ran.out == "" and ran.err:find("--svg takes no file: -o " .. file, 1, true) ~= nil, ran.err)
+    local meant = run({ "--svg", "-o", "-", file, "x" })
+    assert(meant.code == 0 and meant.out == Qr.svg((assert(Qr.encode(file .. " x")))) .. "\n", meant.err)
+  end
+  local piped = run({ "--svg", "code.svg" }, "x")
+  assert(piped.code == 2 and piped.err:find("-o code.svg", 1, true) ~= nil, "the text piped in would be dropped")
+  assert(run({ "--svg", "hello" }).code == 0, "any other word is the text")
+  local unasked = run({ "-o", "code.svg", "x" })
+  assert(unasked.code == 2 and unasked.err:find("add --svg", 1, true) ~= nil and unasked.written["code.svg"] == nil,
+    unasked.err)
 end

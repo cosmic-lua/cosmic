@@ -525,3 +525,22 @@ local function test_a_long_stream_takes_bounded_memory()
         name, early, late, #chunk * rounds // 1024))
   end
 end
+
+local function test_an_output_file_is_written_whole_or_left_alone(tmp: string)
+  local path = tmp .. "/out"
+  local made = run({ "base64", "-o", path }, "foobar")
+  assert(made.code == 0 and made.out == "" and made.err == "", made.err)
+  assert(assert(Fs.read(path)) == "Zm9vYmFy\n")
+  local dashed = run({ "base64", "-o", "-" }, "foobar")
+  assert(dashed.code == 0 and dashed.out == "Zm9vYmFy\n", dashed.err)
+  -- The fault lies past the first chunks, whose bytes a pipe would have had.
+  local bad = run({ "base64", "-d", "-o", path }, string.rep("A", 300000) .. "!")
+  assert(bad.code == 5 and bad.err:find("at offset 300000", 1, true) ~= nil, bad.err)
+  assert(assert(Fs.read(path)) == "Zm9vYmFy\n", "a refused input wrote over the file")
+  -- In place: the input is read whole before the file is renamed over it.
+  assert(run({ "base64", "-d", path, "-o", path }).code == 0 and assert(Fs.read(path)) == "foobar")
+  local nowhere = run({ "hex", "-o", tmp .. "/none/out" }, "x")
+  assert(nowhere.code == 5 and nowhere.err:find("none/out", 1, true) ~= nil and
+      nowhere.err:find("standard output", 1, true) == nil, nowhere.err)
+  assert(run({ "hex", "-o", "" }, "x").code == 2)
+end
