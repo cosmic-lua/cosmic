@@ -230,8 +230,6 @@ local function nul_refusal(text: string, what: string): string
 end
 
 --- A GNU `L`/`K` body: a name with trailing NULs, which are dropped.
---- The pattern is anchored, so a body of NULs is read once and not again
---- from each of them.
 local function long_field(data: string): (string) | (nil, Failure)
   local name = data:match("^.*[^\0]") or ""
   local refusal = nul_refusal(name, "inside a GNU long name")

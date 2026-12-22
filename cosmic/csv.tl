@@ -239,8 +239,7 @@ local function read(text: string, delimiter: string): (Scan) | (nil, Failure)
           end
           fields[#fields + 1] = table.concat(parts)
           local skipped = text:sub(opened, close)
-          -- Anchored: without the `^`, a field with no line break is searched
-          -- again from each of its bytes.
+          -- The place after the last line break, or nil where there is none.
           local after_break = skipped:match("^.*\n()")
           if after_break ~= nil then
             local _, breaks = skipped:gsub("\n", "")
