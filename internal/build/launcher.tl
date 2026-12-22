@@ -203,8 +203,9 @@ portable_exec_failed() {
 # XDG_CACHE_HOME, or in the temp directory, which may be another's to write,
 # only once the path below has read its mode, found that no one else can
 # write it, and left a mark in it that says so (`.private`, this user's own
-# file, naming the leaf). While no one else could write the leaf, no one
-# else could plant a mark. One this user has since opened to others is this
+# file, whose one line no other file of theirs holds by chance: a word, then
+# the leaf). While no one else could write the leaf, no one else could plant
+# a mark, and in one others can write, they have none to link there. One this user has since opened to others is this
 # user's choice, refused by startup only once what it holds has run. A leaf
 # with no mark, or one that names another path, takes the path below, on
 # every start. The entry is not newer than
@@ -231,7 +232,7 @@ cosmic_mark=$cosmic_cache/.private
 portable_marked() {
   [ -f "$cosmic_mark" ] && [ ! -L "$cosmic_mark" ] && [ -O "$cosmic_mark" ] &&
     { IFS= read -r portable_mark < "$cosmic_mark"; } 2>/dev/null &&
-    [ "$portable_mark" = "$cosmic_cache" ]
+    [ "$portable_mark" = "cosmic-private:$cosmic_cache" ]
 }
 if [ -d "$cosmic_cache" ] && [ ! -L "$cosmic_cache" ] && [ -O "$cosmic_cache" ] &&
    [ -k "$cosmic_cache" ] && { [ "$cosmic_cache_own" = 1 ] || portable_marked; } &&
@@ -354,7 +355,7 @@ fi
 # and is left unmarked.
 if [ "$cosmic_cache_own" = 0 ] && [ "$cosmic_cache_writable" = 1 ] &&
    [ -k "$cosmic_cache" ] && ! portable_marked; then
-  (rm -f "$cosmic_mark"; set -C; printf '%s\n' "$cosmic_cache" > "$cosmic_mark") 2>/dev/null || :
+  (rm -f "$cosmic_mark"; set -C; printf '%s\n' "cosmic-private:$cosmic_cache" > "$cosmic_mark") 2>/dev/null || :
 fi
 
 # Sets portable_actual to a file's SHA-256, or empty when it cannot.

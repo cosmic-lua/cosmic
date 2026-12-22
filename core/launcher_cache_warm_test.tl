@@ -128,7 +128,7 @@ local function test_a_named_leaf_starts_warm_once_its_mode_was_read(tmp: string)
     local full = assert(Child.run({ program, "ok.tl" }, { env = env, cwd = tmp,
       stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) }))
     assert(full.ok and full.stdout == "ok\n", tostring(full.stderr))
-    assert(assert(Fs.read(leaf .. "/.private")) == leaf .. "\n", "the leaf is not marked")
+    assert(assert(Fs.read(leaf .. "/.private")) == "cosmic-private:" .. leaf .. "\n", "the leaf is not marked")
     local warm = launch_bare(program, cache, tmp, extra)
     assert(warm.ok and warm.stdout == "ok\n", leaf .. " did not start warm: " .. tostring(warm.stderr))
   end
@@ -145,7 +145,7 @@ local function test_a_linked_mark_and_an_open_leaf_start_nothing_warm(tmp: strin
   local program, cache = stamped_cache(tmp)
   local named = tmp .. "/named"
   assert(Fs.rename(cache, named))
-  local mark, text = named .. "/.private", named .. "\n"
+  local mark, text = named .. "/.private", "cosmic-private:" .. named .. "\n"
   assert(Fs.write(tmp .. "/elsewhere", text))
   assert(Fs.symlink(tmp .. "/elsewhere", mark))
   local linked = launch_bare(program, named, tmp)
@@ -154,6 +154,11 @@ local function test_a_linked_mark_and_an_open_leaf_start_nothing_warm(tmp: strin
   launch(program, named, tmp)
   assert(assert(sys.lstat(mark)).kind == "file" and assert(Fs.read(mark)) == text, "the link was not replaced")
   assert(assert(Fs.read(tmp .. "/elsewhere")) == text, "the mark was written through the link")
+  -- Nor does one that holds the leaf's path alone, as a listing of it may.
+  assert(Fs.write(mark, named .. "\n"))
+  local bare = launch_bare(program, named, tmp)
+  assert(not bare.ok and (bare.stderr or ""):find("cannot inspect cache leaf", 1, true) ~= nil,
+    "a file that holds the leaf's path was taken for its mark: " .. tostring(bare.stderr))
   assert(Fs.remove(mark))
   assert(Fs.chmod(named, 0x3f8))
   local env = environment()
@@ -162,6 +167,31 @@ local function test_a_linked_mark_and_an_open_leaf_start_nothing_warm(tmp: strin
     stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) }))
   assert(not r.ok and not assert(Fs.status(mark)).exists, "a leaf its group can write was marked: " .. tostring(r.stderr))
   assert(Fs.chmod(named, 0x3c0))
+end
+
+--- The mark and the stamp count only where they are this user's: each given to another user in turn leaves the start to
+--- the full path. Only root may give a file away, and no sandboxed worker is root: .github/scripts/root-tests.sh runs it.
+local function test_a_mark_or_stamp_another_user_owns_starts_nothing_warm(tmp: string)
+  local program, cache = stamped_cache(tmp)
+  local named = tmp .. "/named"
+  assert(Fs.rename(cache, named))
+  launch(program, named, tmp)
+  local warm = launch_bare(program, named, tmp)
+  assert(warm.ok, tostring(warm.stderr))
+  local paths: mut {string} = { named .. "/.private" }
+  for _, name in ipairs((assert(Fs.list(named)))) do
+    if name:sub(1, 10) == ".verified-" then paths[#paths + 1] = named .. "/" .. name end
+  end
+  assert(#paths == 2, table.concat(paths, " "))
+  for _, path in ipairs(paths) do
+    local _, _, refused = sys.lchown(path, sys.geteuid() + 1, sys.getegid())
+    if refused ~= nil then Test.skip("this user cannot give a file to another") end
+    local r = launch_bare(program, named, tmp)
+    assert(not r.ok and (r.stderr or ""):find("cannot inspect cache leaf", 1, true) ~= nil,
+      "a start was warm though another user owns " .. path .. ": " .. tostring(r.stderr))
+    local _, _, kept = sys.lchown(path, sys.geteuid(), sys.getegid())
+    assert(kept == nil)
+  end
 end
 
 --- The default leaf with no sticky bit takes the full path, which gives it the bit, so the next start is warm.
