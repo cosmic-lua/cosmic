@@ -150,6 +150,9 @@ local class SocketConn is Duplex
   function flush(self, deadline: integer?, whole: boolean): boolean, string
     local carrier, session = self.carrier, self.session
     if carrier == nil or session == nil then return true, "" end
+    -- Another task may have closed the connection, and freed its session,
+    -- while this one gave way or waited.
+    if not self.open then return false, "net: the connection is closed" end
     local out = session:drain()
     if out ~= "" then
       local outgoing = self.outgoing
@@ -235,6 +238,25 @@ local class SocketConn is Duplex
   function carried(self): Carrier?
     if self.session ~= nil then return nil end
     return self.carrier
+  end
+
+  --- Internal: whether the connection is open with nothing to read,
+  --- asked without a wait or, over a socket, a turn of the run. One that
+  --- is not is of no more use: a byte may be taken from it.
+  function quiet(self): boolean
+    if self.carrier ~= nil then
+      self:set_timeout(0)
+      local got, why = self:read(1)
+      return got == nil and why.kind == "timeout"
+    end
+    if not self.open or self.read_failure ~= "" or self.write_failure ~= "" then return false end
+    local session = self.session
+    if session ~= nil then
+      local data, _, stop = session:read(1)
+      return data == nil and stop == tls.READ
+    end
+    local data, _, errno = sys.read(self.fd, 1)
+    return data == nil and errno == raw.EAGAIN
   end
 
   --- Sets how long a `read` or a `write` waits, in nanoseconds, from 0;
@@ -815,12 +837,6 @@ local record Connection
 
   --- Waits for `fd` to be readable, or writable, at most `timeout_ns`.
   waited: function(fd: integer, writable: boolean, timeout_ns: integer?): boolean, string
-
-  --- The descriptor of `conn` where it is an open socket's connection in
-  --- the clear, neither direction failed: all it reads and writes is
-  --- what the descriptor does, with no TLS session or carrier between.
-  --- Nil for any other.
-  plain_fd: function(conn: Conn): integer?
 end
 
 function Connection.new(socket: raw_socket.Socket, timeout_ns: integer?, dialed?: boolean): SocketConn
@@ -869,14 +885,6 @@ end
 
 function Connection.waited(fd: integer, writable: boolean, timeout_ns: integer?): boolean, string
   return waited(fd, writable, timeout_ns)
-end
-
-function Connection.plain_fd(conn: SocketConn): integer?
-  if conn.socket == nil or conn.carrier ~= nil or conn.session ~= nil or not conn.open then
-    return nil
-  end
-  if conn.read_failure ~= "" or conn.write_failure ~= "" then return nil end
-  return conn.fd
 end
 
 return Connection
