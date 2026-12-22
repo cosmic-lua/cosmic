@@ -587,13 +587,13 @@ function Tailnet.middleware(opts?: Tailnet.Options): Types.Middleware
       local at = req.raw.listener
       local own = req.app.serve_socket
       local filed = at ~= nil and at.kind == "unix" and own ~= nil and at.path == own
-      local told = req.raw.whois
-      if told ~= nil then
+      local passed = req.raw.whois
+      if passed ~= nil then
         -- A connection the starter handed over (cosmic.net.passage),
         -- saying who the peer is: a sandboxed child has no daemon or
         -- node to ask, and the starter, which holds the tailnet, asked.
-        if told ~= "null" then
-          local who, why = Tailscale.whois_decode(told)
+        if passed ~= "null" then
+          local who, why = Tailscale.whois_decode(passed)
           if who == nil then return unasked(req, why) end
           identity = of_whois(who)
         end
