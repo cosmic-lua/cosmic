@@ -1132,6 +1132,8 @@ local record Mended
   kind: string
   text: string
   position: integer
+  --- Whether the build writes the file's source from another text ([`plans.Module`]'s `generated`).
+  generated: boolean
 end
 
 --- Every module path `target` reaches through what each source at a
@@ -1321,7 +1323,7 @@ local function hold_broken(c: Compiling, broken: {derivation.Broken}): boolean, 
   local roots_of, roots_by_file, mended = c.roots_of, c.roots_by_file, c.mended
   for _, one in ipairs(broken) do
     local holders, holders_trouble = handle.db:rows(
-      "SELECT path, file, kind FROM inputs WHERE source_hash = ?1 ORDER BY file", { text(one.source_hash) })
+      "SELECT path, file, kind, origin FROM inputs WHERE source_hash = ?1 ORDER BY file", { text(one.source_hash) })
     if holders == nil then
       return false, tostring(holders_trouble)
     end
@@ -1335,7 +1337,9 @@ local function hold_broken(c: Compiling, broken: {derivation.Broken}): boolean, 
       roots_by_file[held_file] = { #refusals }
       local repaired = one.repaired
       if repaired ~= nil then
-        local one_mended: Mended = { path = row:text(1), file = held_file, kind = row:text(3), text = repaired, position = #refusals }
+        local origin = row:text(4)
+        local one_mended: Mended = { path = row:text(1), file = held_file, kind = row:text(3), text = repaired, position = #refusals,
+          generated = origin == "doctest" or origin == "template" }
         mended[#mended + 1] = one_mended
       end
     end
@@ -1832,7 +1836,7 @@ local function check_mended(c: Compiling)
     if sound and examined ~= nil then
       local module: Module = {
         path = one.path, file = one.file, kind = one.kind, source = one.text, source_hash = "", requires = {}, tests = {},
-        inputs = nil,
+        inputs = nil, generated = one.generated,
       }
       local more = require("internal.build.pipeline").examine(module, examined, judged, hints, one.text)
       local head = one.file .. ": the compiler refused it\n"

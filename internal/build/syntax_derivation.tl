@@ -307,9 +307,7 @@ function Derivation.insert(db: Sqlite.Handle, source_hash: string, file: string,
       return false, why
     end
   end
-  -- TODO: keep a guide example's global at its Markdown line, once internal.build.doctest's generated source carries a line map
-  -- for every line of an example (it names only the line each example's block opens on, `-- line NAME N`): it is
-  -- kept at the generated module's own.
+  -- A declaration file's alone: the parser refuses a `global` in a program, an example of a guide included, at its own line.
   for ordinal, place in ipairs(rows.globals) do
     ok, why = put("INSERT INTO globals (source_hash, ordinal, line, column) VALUES (?1, ?2, ?3, ?4)",
       { hash, { integer = ordinal }, { integer = place.line }, { integer = place.column } })

@@ -11,7 +11,7 @@
 --- It prints the checker's refusals of a file that does not compile,
 --- and exits 4, and 1 when it cannot read the file. `cosmic check
 --- --standalone <file.tl>` checks the file and does not run it.
---- COSMIC_STANDALONE=1 makes `cosmic <file.tl>` run so
+--- COSMIC_STANDALONE=1 makes `cosmic <file.tl>` run so.
 --- @public
 
 local Flags = require("cosmic.flags")
