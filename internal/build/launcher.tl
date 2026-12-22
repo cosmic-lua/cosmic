@@ -228,17 +228,15 @@ case $cosmic_os in
   *) cosmic_run=/proc/self/fd/$cosmic_core_fd ;;
 esac
 cosmic_mark=$cosmic_cache/.private
-cosmic_mark_text="cosmic private cache leaf $cosmic_cache"
 portable_marked() {
-  portable_mark=
   [ -f "$cosmic_mark" ] && [ ! -L "$cosmic_mark" ] && [ -O "$cosmic_mark" ] &&
     { IFS= read -r portable_mark < "$cosmic_mark"; } 2>/dev/null &&
-    [ "$portable_mark" = "$cosmic_mark_text" ]
+    [ "$portable_mark" = "$cosmic_cache" ]
 }
 if [ -d "$cosmic_cache" ] && [ ! -L "$cosmic_cache" ] && [ -O "$cosmic_cache" ] &&
    [ -k "$cosmic_cache" ] && { [ "$cosmic_cache_own" = 1 ] || portable_marked; } &&
    [ -f "$cosmic_core" ] && [ ! -L "$cosmic_core" ] &&
-   [ -f "$cosmic_stamp" ] && [ ! -L "$cosmic_stamp" ] &&
+   [ -f "$cosmic_stamp" ] && [ ! -L "$cosmic_stamp" ] && [ -O "$cosmic_stamp" ] &&
    { command eval 'exec '"$cosmic_core_fd"'<"$cosmic_core"'; } 2>/dev/null &&
    [ -f "$cosmic_run" ] && [ -O "$cosmic_run" ] && [ -x "$cosmic_run" ] &&
    [ ! "$cosmic_run" -nt "$cosmic_stamp" ]; then
@@ -356,12 +354,7 @@ fi
 # and is left unmarked.
 if [ "$cosmic_cache_own" = 0 ] && [ "$cosmic_cache_writable" = 1 ] &&
    [ -k "$cosmic_cache" ] && ! portable_marked; then
-  if [ -e "$cosmic_mark" ] || [ -L "$cosmic_mark" ]; then
-    rm -f "$cosmic_mark" 2>/dev/null || :
-  fi
-  set -C
-  { printf '%s\n' "$cosmic_mark_text" > "$cosmic_mark"; } 2>/dev/null || :
-  set +C
+  (rm -f "$cosmic_mark"; set -C; printf '%s\n' "$cosmic_cache" > "$cosmic_mark") 2>/dev/null || :
 fi
 
 # Sets portable_actual to a file's SHA-256, or empty when it cannot.

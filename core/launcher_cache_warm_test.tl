@@ -128,10 +128,15 @@ local function test_a_named_leaf_starts_warm_once_its_mode_was_read(tmp: string)
     local full = assert(Child.run({ program, "ok.tl" }, { env = env, cwd = tmp,
       stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) }))
     assert(full.ok and full.stdout == "ok\n", tostring(full.stderr))
-    assert(assert(Fs.read(leaf .. "/.private")) == "cosmic private cache leaf " .. leaf .. "\n", "the leaf is not marked")
+    assert(assert(Fs.read(leaf .. "/.private")) == leaf .. "\n", "the leaf is not marked")
     local warm = launch_bare(program, cache, tmp, extra)
     assert(warm.ok and warm.stdout == "ok\n", leaf .. " did not start warm: " .. tostring(warm.stderr))
   end
+  -- One opened to others since it was marked is refused by startup, as the leaf under HOME is.
+  assert(Fs.chmod(named, 0x3f8))
+  local opened = launch_bare(program, named, tmp)
+  assert(Fs.chmod(named, 0x3c0))
+  assert(not opened.ok and (opened.stderr or ""):find("writable by group or others", 1, true) ~= nil, tostring(opened.stderr))
 end
 
 --- A mark is taken only from a file of its own: one that is a link counts for nothing, and is replaced by a file, what
@@ -140,7 +145,7 @@ local function test_a_linked_mark_and_an_open_leaf_start_nothing_warm(tmp: strin
   local program, cache = stamped_cache(tmp)
   local named = tmp .. "/named"
   assert(Fs.rename(cache, named))
-  local mark, text = named .. "/.private", "cosmic private cache leaf " .. named .. "\n"
+  local mark, text = named .. "/.private", named .. "\n"
   assert(Fs.write(tmp .. "/elsewhere", text))
   assert(Fs.symlink(tmp .. "/elsewhere", mark))
   local linked = launch_bare(program, named, tmp)

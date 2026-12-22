@@ -21,8 +21,9 @@ root=$(CDPATH= cd -- "$here/.." && pwd -P)
 
 # What the resolver answered for this checkout is kept, so a warm call
 # starts no release to ask it again: beside the cached release, under the
-# checkout's own path in outputs/, two lines, the pin's digest and the build
-# directory. The answer is a function of the base (COSMIC_BUILD_HOME, or the
+# checkout's own path in outputs/, three lines, the pin's digest, the build
+# directory and the checkout's path, so one that was moved to another's place
+# answers nothing. The answer is a function of the base (COSMIC_BUILD_HOME, or the
 # cache's trees), the checkout's physical path and the resolver, internal/build/paths.tl
 # on the pinned release, so it holds while each is the same: the
 # directory's parent is the base this environment names, the record is at this
@@ -59,8 +60,9 @@ newline='
 kept_output() {
   [ -f "$record" ] && [ ! -L "$record" ] && [ -O "$record" ] &&
     [ "$record" -nt "$root/internal/build/paths.tl" ] || return 1
-  { IFS= read -r kept_digest && IFS= read -r kept; } 2>/dev/null < "$record" || return 1
-  [ "$kept_digest" = "$digest" ] && [ "${kept%/*}" = "$base" ] || return 1
+  { IFS= read -r kept_digest && IFS= read -r kept && IFS= read -r kept_root; } 2>/dev/null < "$record" || return 1
+  [ "$kept_digest" = "$digest" ] && [ "${kept%/*}" = "$base" ] &&
+    [ "$kept_root" = "$root" ] || return 1
   # The function's own arguments: the script's are untouched.
   set -- "$base" "$kept"
   [ -n "${COSMIC_BUILD_HOME:-}" ] || set -- "${cache%/*}/" "$cache" "$@"
@@ -85,7 +87,7 @@ keep_output() {
   [ "${output%/*}" = "$base" ] && [ -O "$cache/bootstrap" ] && [ ! -d "$record" ] || return 0
   part=$record.$$.part
   (umask 077 && mkdir -p "${record%/*}" && set -C &&
-    printf '%s\n%s\n' "$digest" "$output" > "$part" && mv -f "$part" "$record") 2>/dev/null || :
+    printf '%s\n%s\n%s\n' "$digest" "$output" "$root" > "$part" && mv -f "$part" "$record") 2>/dev/null || :
 }
 
 if [ -z "$record" ] || ! kept_output; then

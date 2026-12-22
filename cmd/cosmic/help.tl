@@ -62,8 +62,8 @@ local function command_of(verb: string): flags.Command?
   return if entry ~= nil then entry.command() else nil end
 end
 
---- The overview of `module` in the program's own databases, or nil where none documents it. The tool is as new as the
---- tree by now ([`help.page`]), so the program's own is the tree's; read by the one row it is, as resolving every
+--- The overview of `module` in the program's own databases, or nil where none documents it. The program's own is
+--- the tree's, as [`help.page`] holds the tool to the tree first; it is read by the one row it is, as resolving every
 --- module's owner ([`cosmic.doc`]'s view) costs more than the rest of the page.
 local function overview_of(module: string): (string | false) | (nil, string)
   for _, db in ipairs(require("cosmic.store").databases()) do

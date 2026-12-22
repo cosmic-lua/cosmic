@@ -592,6 +592,8 @@ local function test_a_kept_digest_holds_only_for_its_root_and_its_rows(tmp: stri
       "UPDATE meta SET value = value || ' moved' WHERE key = 'analyzer'",
       "INSERT OR REPLACE INTO meta (key, value) VALUES ('links_by', 'moved')",
       "UPDATE files SET sha256 = upper(sha256) WHERE path GLOB '*.tl'",
+      "INSERT INTO derived (file, path, kind, origin, from_hash, source, source_hash) " ..
+        "VALUES ('moved.tl', 'moved', 'module', 'template', 'x', '', 'x')",
       "DELETE FROM parsed",
       "DELETE FROM plan",
       "INSERT INTO linked (path, size, ino, dev, sha256, kind) VALUES ('moved.md', 1, 1, 1, 'moved', 'markdown')",
