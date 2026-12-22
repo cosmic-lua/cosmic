@@ -64,7 +64,7 @@ holds, and what does not:
   `eval/agent` runs its evals and CI runs [`ci/driver.tl`] from its staged copy:
   allowed for a file under `eval/` and outside the checkout, refused for any
   other file of the checkout, ci/ among them. The other verbs that take files
-  or a project (`test`, `fix`, `build`, `db`, `lsp`, `compile`, `-e`)
+  or a project (`test`, `fix`, `build`, `lsp`, `compile`, `-e`)
   type-check what they read themselves or act on the project at the caller's
   working directory; nothing enforces the directory.
 - With no argument it prints an entry point, not the release: a small script,
@@ -374,19 +374,25 @@ The token reaches only the driver's `prerelease-publish` step, whose client
 takes release uploads (uploads.github.com, derived from `GITHUB_API_URL`),
 and to no other host; beyond the actions, the job otherwise runs only the
 scripts that fetch the pinned driver and verify it against the pin. The
-candidate product it downloads is data only, never executed.
+candidate product it downloads is data, but for one run of the staged
+`cosmic help`, sandboxed, before anything is published.
 `prerelease-stage` reads `PRODUCTS` (the downloaded
 `portable-product-<lane>` directories, all four), `RELEASE`,
-`SOURCE_COMMIT` and `SOURCE_RUN_URL`, checks that every lane executed the
-same bytes, and writes the release under `RELEASE`: `cosmic`, the host
-programs `cosmic-linux-aarch64`, `cosmic-linux-x86_64` and
-`cosmic-macos-arm64`, `SHA256SUMS`, `source.json` and `notes.md`. A host
-program is the attested tool with its launcher taken out (`cosmic pack
---without launcher --arch <system>`); each lane's `host` phase, after
+`RELEASE_NAME`, `SOURCE_COMMIT` and `SOURCE_RUN_URL`, checks that every
+lane executed the same bytes, and writes the release under `RELEASE`:
+`cosmic`, the host programs `cosmic-linux-aarch64`, `cosmic-linux-x86_64`
+and `cosmic-macos-arm64`, `SHA256SUMS`, `source.json` and `notes.md`. A
+host program is the attested tool with its launcher taken out (`cosmic
+pack --without launcher --arch <system>`); each lane's `host` phase, after
 `attest`, writes and runs its own system's and names it in
 `executed-host.sha256`. Stage holds each to its lane's digest and to a
-host trailer over the released tool's database, and the two x86_64
-Linux lanes must write the same bytes. `prerelease-publish` reads
+host trailer over the attested tool's database, and the two x86_64 Linux
+lanes must write the same bytes. `RELEASE_NAME` is the
+`<YYYYMMDD>-<commit>` that `gate` wrote, since this step holds no token to
+read it with. After those checks, stage writes it into the database of
+`cosmic` and of each host program (the `released_as` row of `meta`), where
+`cosmic --version` reads it. `prerelease-publish` refuses an executable
+that carries another name than the tag. `prerelease-publish` reads
 `GH_TOKEN` (else `GITHUB_TOKEN`), `REPOSITORY`, `RELEASE`, `SOURCE_COMMIT`,
 `SOURCE_RUN_PREFIX` and `RUNNER_TEMP` (and `GITHUB_API_URL`, if set), and makes the staged release the
 immutable `<YYYYMMDD>-<commit>` prerelease, or verifies the one already there
@@ -445,30 +451,40 @@ attempt failed, it re-runs the failed jobs once. It reads `REPOSITORY`,
 `GITHUB_OUTPUT` and `GH_TOKEN`; [`ci/prerelease_sweep_test.tl`]
 drives it against a fake client.
 
-`train` is train.yml's, which runs when a train's run of ci ends and every
-ten minutes. It lands the open pull requests that carry the `train` label,
+`train` is train.yml's, which runs when any run of ci ends and, where GitHub
+keeps to the schedule, every ten minutes. It lands the open pull requests that are ready and whose checks passed,
 several at once. Such a train is a branch `train/run-<run id>-<attempt>`: main, with each
 pull request squashed onto it as one commit (`MOST` of them, 16, those labelled
 `security` first), whose message ends in a `Landed-from: #N at <head>` line.
 Its push runs ci.yml whole. Once that run passed, main moves to that very
 commit, never forced, and each pull request is closed with the commit that
-holds it. Where main moved meanwhile, or a pull request was closed, pushed
-to, made a draft or lost the label, the train is built again. A failed run
+holds it. Where a pull request was closed, pushed
+to or made a draft meanwhile, the train is built again, as is one that main
+moved past, without waiting for its run. A failed run
 has its failed jobs run again once. A second failure, or a push that started
-no run within half an hour, labels the train's pull requests
-`train-suspect`, and the next train is the first half of the suspects, until
-one fails alone: that one loses the `train` label, with a comment that says
-what failed. One that conflicts with main loses it too, with the files named,
-as does one that changes a file under .github/workflows/, which the App may
-not push. A draft, a branch of a fork, and one whose checks have not passed
-wait. The label holds for what is pushed later as well, so take it off before
-a push that needs a review. The labels, the branch and main's own commits are
+no run within half an hour, makes the train's pull requests suspects, and the
+next train is the first half of the suspects, until one fails alone: that one
+is put off, with a comment that says what failed. One that conflicts with main
+is put off too, with the files named, as is one that changes a file under
+.github/workflows/, which the App may not push. A draft, a branch of a fork,
+one whose conversation is locked, and one whose checks have not passed wait, as does one that an App or
+someone who may not push here opened, until someone who may approves its very
+head. Each pull request holds one comment of the trains', edited as it joins a
+train, leaves one or lands; one that is put off gets it anew, since GitHub
+tells nobody of an edit. A line of it that GitHub does not show names a head
+that is off the trains, or a suspect. A push makes a new head that is neither,
+which boards once its checks pass; whoever may push can delete the comment
+instead. It is no commit status, since a job that may set one could report the
+`ci` that main requires. The comments, the branch and main's own commits are
 all that is kept between runs. It uses
 the job's own token for the API and the whilpbot App's for git's pushes
 alone, since a push by the job's own starts no run; the App cannot bypass
 main's ruleset, so GitHub refuses it a commit with no passed `ci` check. A
-`train/` branch of any other name was pushed by hand, and it leaves
-that to its owner. It reads `REPOSITORY`, `RUN_ID`, `RUN_ATTEMPT`, `MOST`, `GITHUB_WORKSPACE`,
+change to a workflow file lands with `train-by-hand` instead, which holds a
+train `train/hand-<numbers>-<time>` to the same rules with the rights and git
+credentials of who runs it, reading `GH_TOKEN` (`doc/contributing.md`,
+"merge"); `train` builds none before it, for up to 90 minutes. A `train/`
+branch of any other name is its owner's. It reads `REPOSITORY`, `RUN_ID`, `RUN_ATTEMPT`, `MOST`, `GITHUB_WORKSPACE`,
 `GH_TOKEN` and `PUSH_TOKEN`; [`ci/train_test.tl`] drives it against a fake
 client and a fake git.
 
@@ -481,11 +497,23 @@ to a green schedule or workflow_dispatch run of this repository whose
 head is `HEAD_SHA`, then reads the branch main (`GET .../branches/main`,
 which no tag answers) and holds `HEAD_SHA` to its history: main's commit
 itself, or one main is `ahead` of in `GET .../compare/<sha>...<main>`.
-Only then does it write `run_id` and `head_sha` to `$GITHUB_OUTPUT`,
+Only then does it write `run_id`, `head_sha` and `release` (the
+`<YYYYMMDD>-<commit>` the commit is released as) to `$GITHUB_OUTPUT`,
 which `publish` reads alone; otherwise it fails and nothing is
-published. It reads `REPOSITORY`, `RUN_ID`, `HEAD_SHA`, `GITHUB_OUTPUT`
-and `GH_TOKEN`; [`ci/prerelease_gate_test.tl`] drives it against a fake
-client.
+published. It also holds `HEAD_SHA` to no older than the newest
+releases: each dated release of the two newest tag days on the first page
+of the releases list (a tag's day, its commit's committer date, need not
+grow along history) must be `HEAD_SHA`'s or one it is `ahead` of;
+otherwise the run is skipped with a warning. `publish` checks that again
+just before it un-drafts, and leaves the draft where a newer commit was
+published meanwhile. It reads `REPOSITORY`, `RUN_ID`, `HEAD_SHA`,
+`GITHUB_OUTPUT` and `GH_TOKEN`; [`ci/prerelease_gate_test.tl`] drives it
+against a fake client.
+
+`main-history` holds `HEAD_SHA`, the head of the run a workflow_run
+follows, to main's history in `REPOSITORY` as the gate does, before a job
+that writes acts on it: ci-images-publish.yml runs it before it tags
+images by that commit. It reads `REPOSITORY`, `HEAD_SHA` and `GH_TOKEN`.
 
 `zig-mirrors` is zig-mirrors.yml's `check` job, which runs each Monday
 at 06:47 UTC and on a manual run. It fails where the `MIRRORS` list of
@@ -497,9 +525,10 @@ add or drop; [`ci/zig_mirrors_test.tl`] drives it against a fake fetch.
 at 15:17 UTC (07:17 in Los Angeles in winter, 08:17 in summer) and on a
 manual run of main. Of the first page of 100 releases, it takes those
 `publish` made and finished: a `<YYYYMMDD>-<commit>` tag, published, and
-the assets `publish` uploads (`cosmic`, the three host programs,
-`SHA256SUMS` and `source.json`), each uploaded (a draft is one still
-being uploaded). A release from before the host programs is passed over.
+`cosmic`, `SHA256SUMS` and `source.json` once each, every asset
+uploaded (a draft is one still being uploaded). Other assets, such as the
+host programs, need not be there (any that are must be uploaded), so a
+release from before them counts.
 The newest, by the tag's day and then by when it was published, is made
 no prerelease and the latest release (`PATCH .../releases/<id>` with
 `prerelease: false` and `make_latest: "true"`), and `releases/latest` is
@@ -536,7 +565,10 @@ they run `docker`, found on `PATH`, from `GITHUB_WORKSPACE`, record no
 operations and need no `RUNNER_TEMP` state. `image-build` builds
 `ci/images/$IMAGE` for `ARCH` as `ghcr.io/<GITHUB_REPOSITORY>-ci-<IMAGE>:<GITHUB_SHA>-<ARCH>`, lowercase,
 with `UBUNTU_SNAPSHOT` as a build argument, and pushes it when `PUBLISH` is
-`true`. `image-publish` logs in to GHCR as `GITHUB_ACTOR` with `TOKEN` on
+`true`. A docker run of it that fails is made again after 30 seconds and once
+more after 120, unless 15 minutes would have passed since `image-build`
+began; one that still runs at 18 is ended (the job's limit is 20).
+`image-publish` logs in to GHCR as `GITHUB_ACTOR` with `TOKEN` on
 the login's stdin (and in no argument, message or docker environment),
 joins each of `ARCHES` (blank-separated) under `<SOURCE_COMMIT>`, the commit
 of the ci-images run that built them, prints the
@@ -551,6 +583,8 @@ in that user's copy of the tree (`REVIEW_HOME/cosmic`), both made by
 `ACTIONS_ID_TOKEN_REQUEST_URL`, `ACTIONS_ID_TOKEN_REQUEST_TOKEN`,
 `RUNNER_TEMP`, `REVIEW_USER`, `REVIEW_HOME` and `REVIEW_IDENTITY` (the
 directory the token is written to, which that user's group reads).
+That user's home is closed to the runner's (0700), so the agent's shell
+enters the tree once it is that user.
 Before the agent starts, it lets unprivileged user namespaces be made.
 Once the agent ends, it kills every process of that user, and reads what
 the agent left as that user.
@@ -567,6 +601,17 @@ tool calls. The header of review.yml says when it runs and what the
 agent may do; [`ci/review.tl`] says why the token is refreshed
 and the tool calls are kept out of the log. [`ci/review_test.tl`]
 drives it against a fake host.
+
+`review-rehearse` is review-rehearsal.yml's, on a pull request that
+changes what starts the review: that workflow, `review-user.sh`,
+[`ci/review.tl`], the driver or its pin. After the same
+`review-user.sh start`, it makes one fix as `REVIEW_USER` and runs
+`review` with no Claude credential and a stand-in for GitHub's token. It
+passes where the agent, started with the review's own options, stopped for
+want of a credential, its user could read the token, and the fix was
+packed. It makes no Claude call, so the trade for a Claude token and
+what follows it are not rehearsed. The train takes no pull request whose
+`review-rehearsal` check failed.
 
 `review-open` is review.yml's `open` job, on a runner of its own, which
 runs no byte the agent wrote: a checkout of the commit of main the review
@@ -713,8 +758,8 @@ The format check stands on the memo of the tree checks (the shared rows of
 `internal/build/check_memo.tl`, in the cache directory). `driver.tl
 checks-seal` ([`ci/checks_seal.tl`]) keeps the rows the run used, in one file
 with no write-ahead log, and main's push saves it
-(`checks-linux-x86_64-<sha>`). From cold the tree checks take some 3.5
-minutes.
+(`checks-linux-x86_64-<sha>`). The rows hold the layout and the read of
+each file, the links, the markers, and the checks of the projection.
 
 `COSMIC_CI_SAVES` is `true` only for a push to main and the scheduled runs,
 the only runs that save a cache, and is decided in the top-level `env`. The

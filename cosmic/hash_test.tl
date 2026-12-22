@@ -623,6 +623,10 @@ local shattered_second = "7f46dc93a6b67e013b029aaa1db2560b45ca67d688c7f84b8c4c79
 local function test_sha1dc_is_sha1_for_bytes_without_an_attack()
   for _, data in ipairs({ "", "abc", fox, string.rep("a", 1000) }) do
     assert(Hash.sha1dc(data)! == Hash.digest("unsafe-sha1", data))
+    -- What comes in two parts is hashed as if joined, wherever it is cut.
+    for _, cut in ipairs({ 0, 1, #data // 2, #data }) do
+      assert(Hash.sha1dc(data:sub(1, cut), data:sub(cut + 1))! == Hash.sha1dc(data)!, tostring(cut))
+    end
   end
 end
 
@@ -633,6 +637,7 @@ local function test_sha1dc_refuses_both_shattered_prefixes()
   -- Plain SHA-1 cannot tell them apart.
   assert(Hash.digest("unsafe-sha1", first) == Hash.digest("unsafe-sha1", second))
   for _, data in ipairs({ first, second }) do
+    assert(Hash.sha1dc(data:sub(1, 100), data:sub(101)) == nil, "an attack in two parts")
     local digest, why = Hash.sha1dc(data)
     assert(digest == nil and why.message:find("collision attack (sha1 f92d74e3874587aaf443d1db961d4e26dde13e9c)", 1, true) ~= nil, why)
   end
@@ -726,4 +731,26 @@ local function test_ones_sum()
   local _ = Test.raises(function() local _ = raw.ones_sum(example, 0, 0, 2) end, "first must be at least 1")
   local _ = Test.raises(function() local _ = raw.ones_sum(example, 0, 1, 9) end, "last must be within")
   local _ = Test.raises(function() local _ = raw.ones_sum(example, 0, 4, 2) end, "first is past last")
+end
+
+--- A name is the whole string: one with a NUL and more after it names no
+--- algorithm, though a C string compare stops at the NUL and reads
+--- "sha256\0x" as "sha256", in each way an algorithm is named.
+local function test_a_name_with_a_nul_in_it_is_no_algorithm()
+  local name = "sha256\0x"
+  local wanted = "no such digest algorithm"
+  local ok, trouble = pcall(raw.digest, name, "abc")
+  assert(not ok and tostring(trouble):find(wanted, 1, true) ~= nil, tostring(trouble))
+  ok, trouble = pcall(raw.hmac, name, "key", "abc")
+  assert(not ok and tostring(trouble):find(wanted, 1, true) ~= nil, tostring(trouble))
+  ok, trouble = pcall(function() local _, _ = raw.hasher(name) end)
+  assert(not ok and tostring(trouble):find(wanted, 1, true) ~= nil, tostring(trouble))
+  ok, trouble = pcall(function() local _, _ = raw.hmac_hasher(name, "key") end)
+  assert(not ok and tostring(trouble):find(wanted, 1, true) ~= nil, tostring(trouble))
+  local db = assert(Sqlite.memory())
+  for _, sql in ipairs({ "SELECT digest(?1, 'abc')", "SELECT hmac(?1, 'key', 'abc')" }) do
+    local rows, why = db:rows(sql, { { text = name } })
+    assert(rows == nil and tostring(why):find(wanted, 1, true) ~= nil, sql .. ": " .. tostring(why))
+  end
+  local _, _ = db:close()
 end

@@ -34,7 +34,7 @@ Test.policy{
 local passthrough = verb_cases.passthrough
 local surplus = verb_cases.surplus
 
---- The vendored bundle, which `refresh` reads with no network; the
+--- The vendored bundle, which `pack` reads with no network; the
 --- tree's root is where a test module loads.
 local bundle = assert(Fs.absolute("vendor/cacert/certdata.txt"))
 
@@ -44,7 +44,6 @@ local cases = verb_cases.cases(bundle)
 --- each run saying how it went.
 local function says_how_it_went(tmp: string)
   local tree = verbs_fixture.write_tree(tmp)
-  -- `db` passes once the tree has a database.
   local _ = verbs_fixture.expect(tree, "build", { "build" }, 0)
   for _, verb in ipairs(Cli.order) do
     local case = cases[verb]
@@ -128,4 +127,12 @@ local function test_a_file_run_of_an_init_is_its_directory(tmp: string)
   assert(Fs.write(tmp .. "/lib/init.tl", "return function(): integer\n  return 3\nend\n"))
   local result = verbs_fixture.run(tmp, { "lib/init.tl" })
   assert(result.code == 3, result.stderr)
+end
+
+--- A removed verb is refused with the form that does its work now, unless a file has its name.
+local function test_a_removed_verb_names_the_new_form(tmp: string)
+  local refresh = verbs_fixture.expect(tmp, "refresh", { "refresh", "cacert", "-o", "copy" }, 2).stderr
+  assert(refresh:find("cosmic refresh was removed: `cosmic pack [<file>] -o <copy> --refresh all`", 1, true) ~= nil, refresh)
+  local db = verbs_fixture.expect(tmp, "db", { "db" }, 2).stderr
+  assert(db:find("cosmic db was removed: ", 1, true) ~= nil and db:find("`cosmic cache`", 1, true) ~= nil, db)
 end

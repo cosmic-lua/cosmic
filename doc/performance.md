@@ -63,8 +63,11 @@ stat and open calls and took 52 ms a run; the copy made 46 calls and took
 
 # Finding where time goes
 
-`COSMIC_PROFILE=<dir>` makes any cosmic process, and every child it starts,
-write a profile to `<dir>/<pid>.prof` as it exits. A timer samples the
+`cosmic --profile <dir> <file.tl|verb> ...` runs a command and records it.
+It makes `<dir>`, then runs the command with `COSMIC_PROFILE=<dir>` set.
+That variable makes any cosmic process, and every child it starts, write a
+profile to `<dir>/<pid>.prof` as it exits. `cosmic test --profile <dir>`
+records the tests it selects. A timer samples the
 stack about 1000 times a second of CPU time, or of wall time with
 `COSMIC_PROFILE_CLOCK=wall`, which counts waits too
 (`COSMIC_PROFILE_HZ` sets the rate). Time in C is seen: a sample in a
@@ -80,8 +83,7 @@ its profile too; any other process it starts writes none.
 `cosmic profile <dir>` prints the spans, then the functions with the most
 time of their own and in their stack. `--by line` lists the lines,
 `--by process` the processes, and `--folded` prints folded stacks for a
-flame graph tool. `cosmic --profile <dir> <file.tl>` (or any verb) runs
-the command with the variable set.
+flame graph tool.
 
 `--per-process` adds a row under each span for each process that closed
 one, so a fanned run shows which worker spent a phase's time.
@@ -102,4 +104,16 @@ the test files, which hold the standard library's hot paths (JSON, SQLite,
 streams, CSV, and more), and prints nanoseconds per operation. It
 measures; no test reads its numbers. doc/testing.md says how to write one.
 
+The HTTP server's own are `bench_a_request_on_a_kept_connection`
+([`cosmic/http/server_test.tl`]) and, for one wait of the event loop,
+`bench_a_byte_passed_between_two_tasks` ([`cosmic/poll_test.tl`]). They
+need no load generator, and `--against` a second checkout compares the
+two sides in alternation:
+
+```sh
+bin/cosmic test --bench --against <old> cosmic/http/server_test.tl cosmic/poll_test.tl
+```
+
 [`core/profile.h`]: ../core/profile.h
+[`cosmic/http/server_test.tl`]: ../cosmic/http/server_test.tl
+[`cosmic/poll_test.tl`]: ../cosmic/poll_test.tl

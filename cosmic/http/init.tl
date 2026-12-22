@@ -61,425 +61,79 @@ local Poll = require("cosmic.poll")
 -- `internal.cosmic.` namespace, which only cosmic's own tree may require
 -- (see cosmic/store.tl for why).
 local type raw_http = require("internal.cosmic.http")
+local type raw_socket = require("internal.cosmic.socket")
 
 local http = require("internal.cosmic.http")
+local Client = require("internal.cosmic.http_client")
 local Trust = require("internal.cosmic.trust")
 
 local Stream = require("cosmic.stream")
-local sys = require("cosmic.sys")
 local String = require("cosmic.string")
 -- Only the type here: the networking stack loads where a failure over a
 -- socket needs it, so a program that only fetches over the network does
 -- not load it.
 local type Net = require("cosmic.net")
+local type Scripts = require("cosmic.http.script")
 local type Tls = require("cosmic.tls")
 
 --- The longest one wait through a run for the shared transfers lasts
 --- before they are pumped again, as the core's own wait does.
 local PUMP_MOST_NS <const> = 1000000000
 
---- The most bytes [`adopted`] reads of what curl wrote at once.
-local ADOPT_READ <const> = 65536
-
---- The function of [`Http.Options.dial`].
-local type Dial = function(host: string, port: integer): (Net.Conn) | (nil, Failure)
-
-local type Connection = require("internal.cosmic.connection")
-
---- A [`Http.Options.dial`] function, and the id curl knows it by: curl
---- reuses a connection only for a request with the id of the request
---- that opened it, so none goes to another dial's network.
-local record DialSlot
-  dial: Dial
-  id: integer
+--- What a request with a streamed body ([`Http.OpenOptions.body`] a
+--- [`Stream.Reader`]) writes it with: the task that copies it into the
+--- transfer, and why the body failed, for the failure of the request.
+local record Feeding
+  mut task?: Poll.Task
+  mut trouble?: Failure
+  --- Set by [`close_handle`] as it cancels `task`: a "cancelled" failure
+  --- of the caller's Reader is otherwise a failure like any other.
+  mut closed?: boolean
 end
 
---- What a request with [`Http.Options.dial`] carries its connections
---- over, the kept connection its transfer uses now, and why each of its
---- connections that failed failed, by curl's id for it, for the failure
---- of the request.
-local record Dialing
-  slot: DialSlot
-  mut current?: Kept
-  troubles: mut {integer: Failure}
-end
+--- The open handles of requests with a streamed body, each with its
+--- [`Feeding`]. Weak, so a handle dropped unclosed goes; [`close_handle`]
+--- takes out one closed.
+local feeding: mut {raw_http.Handle: Feeding} = setmetatable({}, { __mode = "k" })
 
---- One connection curl opened for a `dial` request, kept as long as
---- curl keeps it, so that a later request with the same `dial` that
---- curl sends over it again goes over the same dialed connection.
-local record Kept
-  --- curl's id for the connection.
-  id: integer
-  --- The far end of the socketpair curl holds the other end of.
-  near: Connection.Conn
-  slot: DialSlot
-  host: string
-  port: integer
-  --- The dialed connection, once the first request over it dialed it.
-  mut far?: Net.Conn
-  --- The request the connection carries for now, whose failure a
-  --- failed dial or connection is.
-  mut user?: Dialing
-  --- The tasks that carry it now, and how many times carrying began:
-  --- a task of an earlier time that ends late changes nothing.
-  mut tasks: mut {Poll.Task}
-  mut running: boolean
-  mut turn: integer
-  --- Its dial failed, or a side ended: it carries nothing more.
-  mut dead: boolean
-  --- The dialed socket is curl's own now ([`adopted`]): no task
-  --- carries it, this request's or a later one's.
-  mut adopted: boolean
-end
+--- The handle each [`Feeding`] writes the body of. Weak, so that the task
+--- writing a body never keeps a response dropped unclosed alive.
+local fed_handles: mut {Feeding: raw_http.Handle} = setmetatable({}, { __mode = "v" })
 
---- The open handles of requests with `dial`, each with its [`Dialing`].
---- Weak, so a handle dropped unclosed goes; [`close_handle`] takes out one
---- closed.
-local dialing: mut {raw_http.Handle: Dialing} = setmetatable({}, { __mode = "k" })
-
---- Every `dial` connection curl keeps, by its id.
-local kept: mut {integer: Kept} = {}
-
---- The slot of each `dial` function, by the function's name, which
---- names it alone while it lives (a slot holds its function). Weak, so a
---- slot goes once no request or kept connection holds it.
-local dial_slots: mut {string: DialSlot} = setmetatable({}, { __mode = "v" })
-local last_dial_id = 0
-
-local function dial_slot(dial: Dial): DialSlot
-  local name = tostring(dial)
-  local slot = dial_slots[name]
-  if slot == nil or slot.dial ~= dial then
-    -- 1 to 2^24 - 1, the ids curl takes, and around again: a kept
-    -- connection whose slot is another goes unused ([`take`]).
-    last_dial_id = last_dial_id % 0xFFFFFF + 1
-    slot = { dial = dial, id = last_dial_id }
-    dial_slots[name] = slot
-  end
-  return slot
-end
-
---- Ends the tasks that carry `k`: each is cancelled where it waits,
---- and finds its turn over, so that it reads nothing more, and no task
---- of an earlier request takes what the next one sends. (Not killed: a
---- dial or a connection's read keeps what it waits on in its own
---- tables, which a killed task would leave behind.)
-local function stop(k: Kept)
-  k.turn = k.turn + 1
-  k.running = false
-  k.user = nil
-  local tasks = k.tasks
-  k.tasks = {}
-  for _, task in ipairs(tasks) do
-    task:cancel()
-  end
-end
-
---- Closes what carried `k`, which curl closed or never may use again.
-local function drop(k: Kept)
-  kept[k.id] = nil
-  k.dead = true
-  stop(k)
-  local _, _ = k.near:close()
-  local far = k.far
-  if far ~= nil then
-    -- An adopted socket is curl's too: shut down, curl finds it ended
-    -- rather than going on over it.
-    if k.adopted then local _, _ = far:shutdown("both") end
-    local _, _ = far:close()
-  end
-end
-
---- Keeps each connection curl opened for an open `dial` request since
---- the last time, then drops each curl closed: in that order, so that
---- one opened and closed since is dropped too.
-local function keep_dials()
-  for handle, state in pairs(dialing) do
-    for _, dialed in ipairs(handle:dials()) do
-      -- Loaded here, so that a program that only fetches over the
-      -- network does not load the networking stack.
-      local Connections = require("internal.cosmic.connection")
-      kept[dialed.id] = {
-        id = dialed.id, near = Connections.new(dialed.socket, nil), slot = state.slot,
-        host = dialed.host, port = dialed.port, tasks = {}, running = false, turn = 0, dead = false,
-        adopted = false }
-    end
-  end
-  for _, id in ipairs(http.dials_closed()) do
-    local k = kept[id]
-    if k ~= nil then drop(k) end
-  end
-end
-
---- Closes `handle`, first ending the tasks that carry the connections it
---- uses, if it has any: a connection's task would otherwise wait on,
---- for as long as curl keeps the connection, and a dial still running
---- would outlive the request. curl keeps a connection it can use again,
---- for the next request with the same `dial` to carry anew.
+--- Closes `handle`, first ending the task that writes a streamed body,
+--- if it has one: it may wait on the caller's Reader for as long as that
+--- gives nothing.
 local function close_handle(handle: raw_http.Handle)
-  local state = dialing[handle]
-  if state ~= nil then
-    dialing[handle] = nil
-    local k = state.current
-    if k ~= nil and k.user == state then stop(k) end
+  local fed = feeding[handle]
+  if fed ~= nil then
+    feeding[handle] = nil
+    fed.closed = true
+    local task = fed.task
+    if task ~= nil then task:cancel() end
   end
   handle:close()
-  if state ~= nil then keep_dials() end
 end
 
---- Calls `dial`, a raise included as its failure: the dial runs in a
---- task the caller never made, whose raise would end the whole run.
-local function dial_through(dial: Dial, host: string, port: integer): Net.Conn?, Failure?
-  local far: Net.Conn? = nil
-  local why: Failure? = nil
-  local ran, raised = pcall(function()
-    local conn, trouble = dial(host, port)
-    far, why = conn, trouble
+--- Copies `reader`, a streamed request body, into `socket`, the
+--- transfer's end that curl reads it from, until its end, which ends the
+--- body, or until the transfer takes no more (it is over, or the server
+--- answered first, which the response says). A body that fails fails the
+--- transfer ([`raw_http.Handle.fail_body`]) and says why in
+--- `fed.trouble`.
+local function feed(socket: raw_socket.Socket, reader: Stream.Reader, length: integer?, fed: Feeding)
+  -- Loaded here, so that a program that only fetches over the network
+  -- does not load the networking stack.
+  local Connections = require("internal.cosmic.connection")
+  local near <close> = Connections.new(socket, nil)
+  local whole, why = require("cosmic.http.upload").pour(reader, length, function(chunk: string): boolean
+    return near:write(chunk) ~= nil
   end)
-  if not ran then return nil, Failure.new("the dial raised: " .. tostring(raised)) end
-  -- A Lua caller is not type-checked: anything but a connection would
-  -- raise in this task, and end the run.
-  local kind = type(far)
-  if far ~= nil and kind ~= "table" and kind ~= "userdata" then far = nil end
-  if far == nil then return nil, why or Failure.new("the dial returned no connection") end
-  return far, nil
-end
-
---- Adds `trouble` to the failures of the request `k` carries for now.
-local function trouble_of(k: Kept, trouble: Failure)
-  local user = k.user
-  if user ~= nil then
-    user.troubles[k.id] = trouble
-  end
-end
-
---- Marks `k` no longer carried, as its task ends, unless [`stop`] has
---- already: a run that fails closes its tasks where they wait.
-local class Ending
-  k: Kept
-  turn: integer
-
-  function __close(self)
-    if self.k.turn == self.turn then self.k.running = false end
-  end
-end
-
---- Closes curl's end of `k`, whose bytes a stopped task lost in the
---- middle (a chunk read, or a write that failed as it was cancelled):
---- curl finds it closed, and connects again, rather than send over a
---- connection whose bytes went missing.
-local function poison(k: Kept)
-  k.dead = true
-  local _, _ = k.near:close()
-end
-
---- Calls `fn`, which carries `k`, a raise included as the failure of
---- the connection: the dial's connection runs code the caller never
---- ran in this task (and one kept from an earlier run may raise there),
---- whose raise would end the whole run.
-local function guarded(k: Kept, turn: integer, fn: function())
-  local ran, raised = pcall(fn)
-  if ran or k.turn ~= turn then return end
-  trouble_of(k, Failure.new(("http: the connection to %s port %d raised: %s"):format(
-    k.host, k.port, tostring(raised))))
-  k.dead = true
-  local _, _ = k.near:close()
-end
-
---- Moves on to `fd`, the socket under `remote`, what curl wrote to its
---- end of `k`, then puts the socket in place of curl's end
---- ([`http.adopt`]), so curl reads and writes it itself, for this
---- request and any later one over it, and no task carries its bytes.
---- No wait comes between the read that finds curl's end empty and the
---- adoption, so curl, which writes only in a pump, cannot write in
---- between. The socket must take all curl wrote without a wait: a
---- server that answers before it reads the whole request (a 413) needs
---- what it sends read while the rest goes, which only the tasks of
---- [`carry_turn`] do. True where nothing is left to carry: the socket is
---- curl's, curl closed its end, the turn is over, or a write to the
---- socket failed (the request's trouble). False where the tasks carry
---- the connection from here.
-local function adopted(k: Kept, turn: integer, remote: Net.Conn, fd: integer): boolean
-  local pair = k.near.fd
-  while true do
-    local data, _, errno = sys.read(pair, ADOPT_READ)
-    if data == nil then
-      if errno ~= sys.EAGAIN then return true end
-      local ok, _, failed = http.adopt(k.id, fd)
-      if ok then
-        k.adopted = true
-        -- Its peer is gone; `remote` stays open, for [`drop`] to shut the
-        -- socket down under curl.
-        local _, _ = k.near:close()
-      end
-      -- EBADF: curl closed its end, though another holder kept it open.
-      return ok or failed == sys.EBADF
-    end
-    -- curl closed its end before the dial was made.
-    if data == "" then return true end
-    local put, _, _ = sys.write(fd, data)
-    local sent = put or 0
-    if sent < #data then
-      -- The socket would wait: what is left goes as any connection's.
-      local wrote, failed = remote:write(data:sub(sent + 1))
-      if k.turn ~= turn then
-        if wrote == nil then poison(k) end
-        return true
-      end
-      if wrote == nil then
-        trouble_of(k, Failure.within(failed!, ("http: the connection to %s port %d failed"):format(k.host, k.port)))
-        k.dead = true
-        local _, _ = k.near:close()
-        return true
-      end
-      return false
-    end
-  end
-end
-
---- Carries the connection `k` for the request using it: what curl
---- sends goes over the connection its dial made to its host and port,
---- dialed by the first request, and what comes back goes to curl. It ends
---- when curl closes its end, or when [`stop`] ends it, as the request's
---- response closes; the dialed connection's end of what it sends is
---- passed on to curl, which reads it as the server's. A dial that fails
---- closes curl's end, so the request fails, and says why in its
---- troubles.
-local function carry_turn(k: Kept, turn: integer)
-  local near = k.near
-  local remote = k.far
-  if remote == nil then
-    local far, why = dial_through(k.slot.dial, k.host, k.port)
-    if k.turn ~= turn then
-      -- Stopped while it dialed: the request is gone.
-      if far ~= nil then local _, _ = far:close() end
-      return
-    end
-    if far == nil then
-      trouble_of(k, Failure.within(why!, ("http: cannot dial %s port %d"):format(k.host, k.port)))
-      k.dead = true
-      local _, _ = near:close()
-      return
-    end
-    k.far = far
-    remote = far
-    local fd = require("internal.cosmic.connection").plain_fd(far)
-    if fd ~= nil and adopted(k, turn, far, fd) then return end
-  end
-  -- What comes back, until the dialed connection ends. Each wait may
-  -- end in [`stop`], after which the task touches nothing: what it read
-  -- then came past the request's response.
-  local down = Poll.spawn(function()
-    guarded(k, turn, function()
-      while true do
-        local chunk, failed = remote:read()
-        if k.turn ~= turn then
-          if chunk is string then poison(k) end
-          return
-        end
-        if chunk == false then break end
-        if chunk == nil then
-          -- A failed connection is no clean end, which curl would take a
-          -- body read to its close for: the read of the body says why.
-          if failed.kind ~= "cancelled" then
-            trouble_of(k, Failure.within(failed,
-              ("http: the connection to %s port %d failed"):format(k.host, k.port)))
-          end
-          break
-        end
-        local wrote, _ = near:write(chunk)
-        if k.turn ~= turn then
-          if wrote == nil then poison(k) end
-          return
-        end
-        if wrote == nil then break end
-      end
-      k.dead = true
-      local _, _ = near:shutdown("write")
-    end)
-  end)
-  k.tasks[#k.tasks + 1] = down
-  -- What curl sends, until curl closes its end. A write the server
-  -- refused leaves the reply on its way back to curl (a 413 before the
-  -- whole body), so then `down` runs on to its end.
-  local curl_ended = false
-  while true do
-    local chunk, _ = near:read()
-    if k.turn ~= turn then
-      if chunk is string then poison(k) end
-      return
-    end
-    if chunk == nil or chunk == false then
-      curl_ended = true
-      break
-    end
-    local wrote, _ = remote:write(chunk)
-    if k.turn ~= turn then
-      if wrote == nil then poison(k) end
-      return
-    end
-    if wrote == nil then break end
-  end
-  if curl_ended then down:cancel() end
-  local _, _ = down:join()
-end
-
-local function carry(k: Kept, turn: integer)
-  local _ending <close>: Ending = { k = k, turn = turn }
-  guarded(k, turn, function() carry_turn(k, turn) end)
-end
-
---- Has `k` carried for `state`, the request curl sends over it now,
---- starting its task where none runs.
-local function take(k: Kept, state: Dialing)
-  if k.slot ~= state.slot then
-    -- Another dial's connection, whose id this one's came around to:
-    -- it goes nowhere this request may, so curl finds it closed, and
-    -- connects again.
-    drop(k)
-    return
-  end
-  k.user = state
-  if k.running or k.dead or k.adopted then return end
-  local turn = k.turn + 1
-  k.turn, k.running = turn, true
-  local task = Poll.spawn(function() carry(k, turn) end)
-  k.tasks[#k.tasks + 1] = task
-end
-
---- Keeps the `dial` connections curl opened and drops those it closed,
---- since the last pump, and has each open request's connection carried
---- for it.
-local function carry_dials()
-  keep_dials()
-  for handle, state in pairs(dialing) do
-    local id, going = handle:connection_id()
-    local k = if going then kept[id] else nil end
-    local before = state.current
-    if before ~= nil and before ~= k then
-      -- The transfer is over, or went on over another connection (a
-      -- redirect): it needs nothing more of this one, which curl may give
-      -- to another request, so its tasks end here, whether or not the
-      -- response is closed yet.
-      state.current = nil
-      if before.user == state then stop(before) end
-    end
-    if k ~= nil then
-      state.current = k
-      if k.user ~= state then take(k, state) end
-    end
-  end
-end
-
---- Why the connection `handle`'s transfer used last failed, where it
---- was a `dial` connection that failed: the dial's words, not curl's,
---- which saw only its end closed. Not a connection curl gave up on and
---- connected again, whose failure is no longer the request's.
-local function dial_trouble(handle: raw_http.Handle): Failure?
-  local state = dialing[handle]
-  if state == nil then return nil end
-  local id, _ = handle:connection_id()
-  return state.troubles[id]
+  -- [`close_handle`] ends the request.
+  if whole ~= nil or fed.closed == true then return end
+  fed.trouble = why
+  -- Before `near` closes, so that its end is read as a failure.
+  local handle = fed_handles[fed]
+  if handle ~= nil then handle:fail_body() end
 end
 
 --- In a task of [`Poll.run`]: waits through the run, the other tasks
@@ -500,7 +154,6 @@ local function pump(): boolean, string
   end
   local pumped, why = http.pump()
   if pumped == nil then return false, why end
-  carry_dials()
   return true, ""
 end
 
@@ -520,10 +173,6 @@ local class HandleReader is Stream.Reader
 
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
     if self.closed then return nil, Failure.of_words("http: the response is closed") end
-    if dialing[self.handle] ~= nil and not Poll.in_task() then
-      -- The connection's tasks run only while a task waits.
-      return nil, Failure.new("http: a response over opts.dial is read in a task of Poll.run")
-    end
     if Poll.in_task() then
       while self.handle:waiting() do
         local pumped, why = pump()
@@ -534,8 +183,11 @@ local class HandleReader is Stream.Reader
     end
     local chunk, why, code = self.handle:read(max_bytes)
     if chunk == nil then
-      local trouble = dial_trouble(self.handle)
-      if trouble ~= nil then return nil, trouble end
+      -- A body that failed fails the request, even where the server took
+      -- what came of it.
+      local fed = feeding[self.handle]
+      local failed = fed and fed.trouble
+      if failed ~= nil then return nil, failed end
       if why == "" then return false end
       return nil, transfer_failure(why, code)
     end
@@ -562,9 +214,15 @@ local class Response is Stream.Reader
   --- Internal: where `read` takes the body from, the handle's or a decoder over it.
   --- No caller reads or writes it.
   mut body: Stream.Reader
-  --- Internal: the curl handle the response owns; nil for an HTTP/2
-  --- response, which curl does not carry. No caller reads or writes it.
+  --- Internal: the curl handle the response owns; nil for a response
+  --- curl did not carry, of HTTP/2 or `opts.dial`. No caller reads or
+  --- writes it.
   handle?: raw_http.Handle
+  --- Internal: the script the response came from. No caller reads or
+  --- writes it.
+  script?: Scripts.Script
+  --- Internal: whether `close` was called. No caller reads or writes it.
+  mut closed: boolean
   --- Internal: present only on a response whose body is decoded (see `opts.decompress`).
   --- No caller reads or writes it.
   mut skip?: function(Response, n: integer): (true) | (nil, Failure) -- declared: interface_disagrees
@@ -578,6 +236,7 @@ local class Response is Stream.Reader
   --- Releases the body, each decoder freeing its codec and closing the
   --- reader beneath it, down to the handle.
   function close(self): (true) | (nil, Failure)
+    self.closed = true
     return self.body:close()
   end
 
@@ -585,11 +244,17 @@ local class Response is Stream.Reader
     local _, _ = self:close()
   end
 
-  --- What curl wrote to the connection; for tests with a `script`.
-  --- Raises after `close`.
+  --- What the request wrote to its connections; for tests with a
+  --- `script`. Raises after `close`.
   function sent(self): string
-    local handle = self.handle
-    if handle == nil then error("http: an HTTP/2 response keeps no copy of what was sent", 2) end
+    local handle, script = self.handle, self.script
+    if script ~= nil then
+      if self.closed then error("http: the response is closed", 2) end
+      return script:sent()
+    end
+    if handle == nil then
+      error("http: only a response of opts.script keeps a copy of what was sent", 2)
+    end
     return handle:sent()
   end
 end
@@ -602,6 +267,8 @@ local function respond(handle: raw_http.Handle): Response
     headers = handle:headers(),
     url = handle:url(),
     handle = handle,
+    script = nil,
+    closed = false,
     body = body,
     skip = nil,
   }
@@ -670,8 +337,8 @@ local record Http
   --- With `decompress` the limit counts the decoded bytes.
   --- [`Http.open`] and the downloads take no `max_bytes`: their caller
   --- reads the body a chunk at a time. A response's headers are bounded
-  --- by curl: 300 KiB in one response, and twenty times that across the
-  --- redirects of one request, past which it fails.
+  --- to 300 KiB, past which the request fails; curl also bounds those of
+  --- all the redirects of one request, to twenty times that.
   ---
   --- While the innermost open [`Signal.guard`] has caught SIGHUP, SIGINT or SIGTERM
   --- that nothing has read, an open fails with "interrupted", and so
@@ -686,9 +353,9 @@ local record Http
   --- `low_speed_bytes` (default 1) per second for `low_speed_ns`
   --- (default 60 seconds) straight; 0 turns either check off.
   --- `timeout_ns` bounds the whole request, and every request states
-  --- it ([`Http.FOREVER`] for no bound): one without it raises. The
-  --- transfer counts them in milliseconds, and `low_speed_ns` in whole
-  --- seconds, each rounded up, so no span but 0 is read as none.
+  --- it ([`Http.FOREVER`] for no bound): one without it raises. Over
+  --- the network curl counts them in milliseconds, and `low_speed_ns` in
+  --- whole seconds, each rounded up, so no span but 0 is read as none.
   --- `digests` is read only by [`Http.download`].
   ---
   --- `via`, a unix address ([`Net.unix`]), sends the request over the
@@ -703,48 +370,57 @@ local record Http
   --- the socket permitted, as [`Net.connect`] to a unix address does.
   --- With `via`, `follow` defaults to false, since a `Location` names a
   --- host the socket may not serve; `follow = true` follows redirects, each
-  --- one through the same socket, wherever its URL points.
+  --- one through the same socket, wherever its URL points. A request over
+  --- the socket is HTTP/1.1 as one with `dial` is: its connection is kept
+  --- for a later request to the same path and URL origin, a kept one the
+  --- server closes is made again under the same rules, and the headers
+  --- are held to the same grammar. A response whose request `body` is
+  --- still going out holds a [`Poll.run`] it was opened in until the body
+  --- has gone, the request's time is up, or the response is closed.
   ---
   --- `dial` opens each of the request's connections in place of the
-  --- network: it is called with the URL's host as curl reads it (an
-  --- IPv6 address normalised, without brackets, its zone after a `%`),
-  --- never resolved, and its port (the
+  --- network: it is called with the URL's host (lowercased, an IPv6
+  --- address without its brackets), never resolved, and its port (the
   --- scheme's default where the URL names none), and returns a
-  --- [`Net.Conn`] that reaches them, or nil and why: a tailnet node's
-  --- `dial`, a [`cosmic.netstack`] stack's, or a connection through a
-  --- relay. curl speaks HTTP, and TLS for an https URL, over it as over
-  --- a socket of its own, so the rest of these options hold as they do
-  --- over the network: the server's certificate is verified against
-  --- the URL's host, and a followed redirect calls `dial` again for the
-  --- host and port it names, whatever they are. No proxy is used, and
-  --- no name is resolved. A connection is kept, as curl keeps its own,
-  --- for a later request with the same `dial` function to the same host
-  --- and port, which then dials nothing: so make the function once, and
-  --- pass it to each request, rather than a new one per request. No
-  --- request without `dial`, or with another function, takes it. A URL
-  --- with port 0 fails to dial.
-  --- The connections are carried by tasks of [`Poll.run`], so a request
-  --- with `dial` is made in a task: anywhere else it raises, as it does
-  --- with `via` or `script` beside it, or a `dial` that is no function.
-  --- A dial that fails fails the request with its [`Failure`], its
-  --- message after `http: cannot dial <host> port <port>`.
-  --- `connect_timeout_ns` bounds the dial and an https URL's handshake
-  --- together; an http URL's dial is bounded by `timeout_ns`, the
-  --- low-speed check and the dial's own limits. A dial that raises fails
-  --- the request as one that fails does. The tasks that carry a
-  --- request's connections, a dial still running included, end when its
-  --- response is closed, so close each response from [`Http.open`]
-  --- ([`Http.get`] and the rest close their own): one left open can keep
-  --- [`Poll.run`] from ending. Read its body in a task: anywhere else a
-  --- read fails. A dialed connection that fails while the response
-  --- comes fails the body's read with its [`Failure`], after
-  --- `http: the connection to <host> port <port> failed`. A dialed
-  --- connection that is a socket's, in the clear (as [`Net.connect`]
-  --- makes one), is handed to curl once it is made: curl reads and
-  --- writes the socket itself, with no task between, as fast as over a
-  --- socket of its own, and keeps it for later requests as it would.
-  --- The [`Net.Conn`] is closed then, its timeout no longer counts, and
-  --- a failure of the socket is curl's, as over the network.
+  --- [`Net.Conn`] in the clear that reaches them, or nil and why: a
+  --- tailnet node's `dial`, a [`cosmic.netstack`] stack's, or a
+  --- connection through a relay. The request goes over it as HTTP/1.1,
+  --- with TLS for an https URL, and the rest of these options hold as
+  --- they do over the network: the server's certificate is verified
+  --- against the URL's host, and a followed redirect calls `dial` again
+  --- for the host and port it names, whatever they are. No proxy is
+  --- used, and no name is resolved. The connection is the request's to
+  --- close. One whose response is read to its end is kept for a later
+  --- request of the same [`Poll.run`], within two minutes, with the same
+  --- `dial` function to the same host and port, with the same `classical`, `roots`,
+  --- `ca`, `pin` and `identity`, which then dials nothing: so make the
+  --- function once, and pass it to each request, rather than a new one
+  --- per request. No request without `dial`, or with another function,
+  --- takes it.
+  ---
+  --- A kept connection that the server closed, or sent anything over
+  --- meanwhile, is dialed again. One it closes just as a request goes is
+  --- too, where the request is a GET, HEAD, OPTIONS, TRACE, PUT or
+  --- DELETE with no Reader `body`: any other fails, as the server may
+  --- have acted on it.
+  ---
+  --- A request with `dial` is made in a task of [`Poll.run`]: anywhere
+  --- else it raises, as it does with `via` or `script` beside it, or a
+  --- `dial` that is no function. A dial that fails, or raises, fails the
+  --- request with its [`Failure`], its message after
+  --- `http: cannot dial <host> port <port>`. `connect_timeout_ns` bounds
+  --- the dial and an https URL's handshake together, and a dial still
+  --- running then, or when `timeout_ns` ends the request, is cancelled.
+  --- A connection that fails while the response comes fails the open or
+  --- the body's read with its [`Failure`], after
+  --- `http: the connection to <host> port <port> failed`. The headers
+  --- are read as [`cosmic.http.message`] reads them, stricter than curl:
+  --- a line that ends in a bare LF, or is folded, fails the request. So
+  --- does a Content-Length or Transfer-Encoding in `headers`, which the
+  --- request writes itself, a header named there twice in two cases, and
+  --- a URL whose host is an IPv6 address with a zone. A 304 is never followed, whatever its Location. The
+  --- low-speed check counts what is sent once the connection has taken
+  --- 16 KiB of it, or all of a body up to 64 KiB.
   ---
   --- `script` is for tests: instead of connecting anywhere, the Nth
   --- connection curl opens (one request each) reads `script[N]` as the
@@ -810,7 +486,7 @@ local record Http
   --- request waits the longer of the two, not their sum. A request
   --- that fails to connect still counts as a start. Each call and each
   --- retry attempt is paced, not each redirect hop followed inside one
-  --- open (curl follows them there). A caller who needs every hop paced
+  --- open. A caller who needs every hop paced
   --- passes `follow = false` and follows `Location` itself, as the
   --- [pacing guide](../../doc/guides/http-pacing.md#every-redirect-hop)
   --- shows. The same entry points as `retry` pace. The wait ends as a
@@ -919,7 +595,8 @@ local record Http
     --- A certificate and its key to present to an https server that asks
     --- for one (mutual TLS), as [`Tls.ClientOptions.identity`]: see above.
     identity?: Tls.Pair
-    --- The HTTP version: "1.1", the default, through curl; or "2",
+    --- The HTTP version: "1.1", the default, through curl but
+    --- with `dial`; or "2",
     --- through [`cosmic.http.h2`] with no curl: TLS that must choose
     --- `h2` by ALPN for https, and HTTP/2 from the first byte (h2c, prior
     --- knowledge) for http. Version 2 opens one connection per request
@@ -947,8 +624,25 @@ local record Http
   record OpenOptions is Options
     --- The HTTP method, case-sensitive; GET, or POST when there is a `body`.
     method?: string
-    --- The request body, sent whole.
-    body?: string
+    --- The request body: a string, sent whole, or a [`Stream.Reader`],
+    --- sent as it reads, so that no more than a chunk of it is held at a
+    --- time. A Reader is read from a task of the request's [`Poll.run`]
+    --- (a request with one made outside a task raises), to its end, which
+    --- ends the body; it stays the caller's to close. Its body goes with
+    --- `body_length` as its Content-Length, or chunked without one, on a
+    --- connection of its own, and is sent once: a redirect that would
+    --- send it again fails the request, and `opts.retry` with one raises.
+    --- A read that fails, or raises, fails the request with its
+    --- [`Failure`], after `http: cannot read the request's body`; with
+    --- `body_length`, the chunk that reaches it is sent only once the
+    --- read after it ends the body. With "HEAD" a Reader raises. The task reading
+    --- it ends with the transfer, or when the response from
+    --- [`Http.open`] is closed: close each one.
+    body?: string | Stream.Reader
+    --- The length in bytes of a [`Stream.Reader`] `body`, sent as its
+    --- Content-Length. A body that ends shorter, or reads longer, fails
+    --- the request. Only with a Reader `body`; one with a string raises.
+    body_length?: integer
   end
 
   --- What [`Http.get`] takes: [`Http.Options`] and a limit on the body.
@@ -960,8 +654,25 @@ local record Http
   --- What [`Http.request`] takes: [`Http.Options`], a body and a limit on
   --- the response's.
   record RequestOptions is Options
-    --- The request body, sent whole.
-    body?: string
+    --- The request body: a string, sent whole, or a [`Stream.Reader`],
+    --- sent as it reads, so that no more than a chunk of it is held at a
+    --- time. A Reader is read from a task of the request's [`Poll.run`]
+    --- (a request with one made outside a task raises), to its end, which
+    --- ends the body; it stays the caller's to close. Its body goes with
+    --- `body_length` as its Content-Length, or chunked without one, on a
+    --- connection of its own, and is sent once: a redirect that would
+    --- send it again fails the request, and `opts.retry` with one raises.
+    --- A read that fails, or raises, fails the request with its
+    --- [`Failure`], after `http: cannot read the request's body`; with
+    --- `body_length`, the chunk that reaches it is sent only once the
+    --- read after it ends the body. With "HEAD" a Reader raises. The task reading
+    --- it ends with the transfer, or when the response from
+    --- [`Http.open`] is closed: close each one.
+    body?: string | Stream.Reader
+    --- The length in bytes of a [`Stream.Reader`] `body`, sent as its
+    --- Content-Length. A body that ends shorter, or reads longer, fails
+    --- the request. Only with a Reader `body`; one with a string raises.
+    body_length?: integer
     --- The most bytes of the response's body it reads, 16 MiB by default.
     max_bytes?: integer
   end
@@ -1367,7 +1078,9 @@ end
 --- that takes them.
 local record Sent
   method?: string
-  body?: string
+  body?: string | Stream.Reader
+  --- A streamed body's length in bytes, as `opts.body_length` gives it.
+  length?: integer
 end
 
 --- Whether `value` is nil: of what the types say is there, which a Lua
@@ -1425,6 +1138,42 @@ local function raw_options(given: Http.Options, sent?: Sent,
     end
     -- A redirect's Location names a host the socket may not serve.
     if follow == nil then follow = false end
+    if via.path == "" then return nil, "invalid unix_socket: empty" end
+    if via.path!:find("\0", 1, true) ~= nil then
+      return nil, "invalid unix_socket: contains a NUL byte"
+    end
+  end
+  local body: string? = nil
+  local streamed = false
+  if sent ~= nil and sent.body ~= nil then
+    local sending = sent.body
+    if sending is string then
+      body = sending
+    elseif type(sending) == "table" or type(sending) == "userdata" then
+      streamed = true
+    else
+      error("http: opts.body must be a string or a Stream.Reader", CALLER - 1)
+    end
+  end
+  local length = sent and sent.length
+  if length ~= nil then
+    if not streamed then
+      error("http: opts.body_length is for a body that is a Stream.Reader; a string's is its own", CALLER - 1)
+    end
+    if math.type(length) ~= "integer" or length < 0 then
+      error("http: opts.body_length must be an integer, 0 or more", CALLER - 1)
+    end
+  end
+  if streamed then
+    if not Poll.in_task() then
+      error("http: a Stream.Reader opts.body is sent from a task of Poll.run", CALLER - 1)
+    end
+    if sent!.method == "HEAD" then
+      error("http: a HEAD request sends no body", CALLER - 1)
+    end
+    if opts.retry ~= nil then
+      error("http: opts.retry would send the body again, which a Stream.Reader opts.body cannot be", CALLER - 1)
+    end
   end
   local dial = opts.dial
   if dial ~= nil then
@@ -1435,8 +1184,7 @@ local function raw_options(given: Http.Options, sent?: Sent,
       error("http: opts.dial takes no opts.via or opts.script: each says where the request goes", CALLER - 1)
     end
     if not Poll.in_task() then
-      error("http: opts.dial needs a task of Poll.run, whose tasks carry the request's connections",
-        CALLER - 1)
+      error("http: opts.dial needs a task of Poll.run, in which the request waits", CALLER - 1)
     end
   end
   -- Only to raise at `CALLER`, which no deeper call can; [`opened`] reads
@@ -1448,17 +1196,16 @@ local function raw_options(given: Http.Options, sent?: Sent,
       type(identity.key) ~= "string") then
     error("http: opts.identity must be a table of cert and key, PEM strings, as Tls.Pair", CALLER - 1)
   end
-  local trust, untold = Trust.chosen(opts.roots, opts.ca, "http", CALLER - 1)
-  if untold ~= "" then
-    return nil, untold
-  end
   local blob: string? = nil
-  if trusting == true and trust ~= nil then
-    local made, why = Trust.pem(trust, "http")
-    if made == nil then
-      return nil, why
+  -- Where nothing is chosen, the client in Teal reads the default itself.
+  if trusting == true or opts.roots ~= nil or opts.ca ~= nil then
+    local trust, untold = Trust.chosen(opts.roots, opts.ca, "http", CALLER - 1)
+    if untold ~= "" then return nil, untold end
+    if trusting == true and trust ~= nil then
+      local made, why = Trust.pem(trust, "http")
+      if made == nil then return nil, why end
+      blob = made
     end
-    blob = made
   end
   -- The request sends a copy of a table of headers, which no one else
   -- holds: the caller's table, checked once, could change before a retry
@@ -1484,6 +1231,15 @@ local function raw_options(given: Http.Options, sent?: Sent,
     headers = copy
   end
   local script = opts.script
+  if script ~= nil then
+    local listed = type(script) == "table"
+    if listed then
+      for _, entry in ipairs(script) do
+        listed = listed and type(entry) == "string"
+      end
+    end
+    if not listed then error("http: opts.script must be a list of strings", CALLER - 1) end
+  end
   if first ~= nil and script ~= nil then script = { table.unpack(script, first) } end
   -- FOREVER is no limit. Counted here: an `if` expression in the literal
   -- would add a call level, and a refusal would not be raised at `CALLER`.
@@ -1495,7 +1251,9 @@ local function raw_options(given: Http.Options, sent?: Sent,
     unix_socket = via and via.path,
     method = sent and sent.method,
     headers = headers,
-    body = sent and sent.body,
+    body = body,
+    body_stream = streamed,
+    body_length = length,
     follow = follow,
     max_redirects = opts.max_redirects,
     redirect_protocols = opts.redirect_protocols,
@@ -1505,7 +1263,6 @@ local function raw_options(given: Http.Options, sent?: Sent,
     low_speed_seconds = counted(opts.low_speed_ns, SECOND, 65535 * SECOND, "low_speed_ns"),
     classical = opts.classical,
     script = script,
-    dial = if dial ~= nil then dial_slot(dial).id else nil end,
     pin = pin_of(opts),
     ca_blob = blob,
     cert_blob = identity and identity.cert,
@@ -1543,6 +1300,8 @@ end
 --- reads it, with any number of slashes after its `:`, and a URL with
 --- none starts with its authority.
 local function sendable(url: string): string?, string
+  -- Nearly every URL: nothing in it to escape or refuse.
+  if not url:find('[\0-\32\127-\255"<>\\^`{|}%%]') then return url, "" end
   local _, scheme_end = url:find("^[A-Za-z][A-Za-z0-9+.-]*:/*")
   local rest = url:find("[/?#]", (scheme_end or 0) + 1) or #url + 1
   local at = url:sub(1, rest - 1):find("[\0-\32\127]")
@@ -1563,26 +1322,6 @@ local function sendable(url: string): string?, string
   end)
   local escaped = percents:gsub('[\0-\32\127-\255"<>\\^`{|}]', escape_unsafe)
   return url:sub(1, rest - 1) .. escaped, ""
-end
-
---- `trouble`, a failure of opening a request sent over `via`, as the
---- socket's own: where curl could not connect (`code`, the raw module's
---- name for the failure), its message names the URL's `host:port` (the
---- origin, never connected to) and not why, so the path is connected to
---- once more, as [`Net.connect`] does, for its reason. Any other failure,
---- and a path that connects this time, keep `trouble`.
-local function socket_trouble(via: Net.Address, trouble: string, code: string?): string
-  if code ~= "couldnt_connect" then
-    return trouble
-  end
-  local Sockets = require("cosmic.net")
-  local conn, why = Sockets.connect(via)
-  if conn ~= nil then
-    local _, _ = conn:close()
-    return trouble
-  end
-  -- Its failure reads "path: reason" already.
-  return "cannot connect to unix socket " .. tostring(why)
 end
 
 --- How long a `Retry-After` header value asks to wait, in nanoseconds, or
@@ -1686,33 +1425,46 @@ local function stated(opts: Http.Options)
   if version ~= nil and version ~= "1.1" and version ~= "2" then
     error(("http: opts.version is \"1.1\" or \"2\", not %s"):format(tostring(version)), 3)
   end
-  if version ~= "2" then return end
+  local low_bytes, low_ns = opts.low_speed_bytes, opts.low_speed_ns
+  if version ~= "2" and opts.dial == nil and opts.via == nil and (opts.script == nil or not Client.teal) then
+    return
+  end
+  if opts.classical ~= nil and type(opts.classical) ~= "boolean" then
+    error("http: opts.classical must be a boolean", 3)
+  end
+  if low_bytes ~= nil and (math.type(low_bytes) ~= "integer" or low_bytes < 0) then
+    error("http: opts.low_speed_bytes must be an integer, 0 or more", 3)
+  end
+  if low_ns ~= nil and math.type(low_ns) ~= "integer" then
+    error("http: opts.low_speed_ns must be an integer", 3)
+  end
   if follow ~= nil and type(follow) ~= "boolean" then
-    error(("http: opts.follow is a boolean, not a %s"):format(type(follow)), 3)
+    error("http: opts.follow must be a boolean", 3)
   end
   -- core/http.c's MAX_REDIRECTS.
   if most ~= nil and (math.type(most) ~= "integer" or most < 0 or most > 0x7fff) then
-    error(("http: opts.max_redirects is a whole number from 0 to 32767, not %s"):format(tostring(most)), 3)
+    error("http: opts.max_redirects must be between 0 and 32767", 3)
   end
   if headers ~= nil then
     if type(headers) ~= "table" then
-      error(("http: opts.headers is a table of names to values, not a %s"):format(type(headers)), 3)
+      error("http: opts.headers must be a table", 3)
     end
     for name, value in pairs(headers) do
       if type(name) ~= "string" or type(value) ~= "string" then
-        error(("http: opts.headers maps names to values, both strings, not %s to %s"):format(type(name), type(value)), 3)
+        error("http: opts.headers must be a table mapping strings to strings", 3)
       end
     end
   end
   local protocols = opts.redirect_protocols
   if protocols ~= nil then
-    if #protocols == 0 then
-      error("http: opts.redirect_protocols is empty; follow = false takes no redirect", 3)
-    end
-    for _, scheme in ipairs(protocols) do
-      if scheme ~= "http" and scheme ~= "https" then
-        error(("http: opts.redirect_protocols takes \"http\" and \"https\", not %q"):format(scheme), 3)
+    local listed = type(protocols) == "table" and #protocols > 0
+    if listed then
+      for _, scheme in ipairs(protocols) do
+        if scheme ~= "http" and scheme ~= "https" then listed = false end
       end
+    end
+    if not listed then
+      error("http: opts.redirect_protocols must be a list of one or more of \"http\" and \"https\"", 3)
     end
   end
 end
@@ -1721,21 +1473,40 @@ end
 --- `opts.fail_status`: the method, URL, status and the start of the body
 --- with its control bytes and those past ASCII escaped. Closes `response`.
 local function refused_status(response: Response, method: string, url: string): Failure
-  local head, _ = Stream.read_up_to(response, 4096)
+  local held <close>: Response = response
+  local head, _ = Stream.read_up_to(held, 4096)
   local start = head or ""
-  local _, _ = response:close()
   start = require("cosmic.http.h2_rules").shown(String.trim((start:gsub("%s+", " "))))
   local message = method .. " " .. require("cosmic.url").without_userinfo(url) .. ": status " .. tostring(response.status)
   if start ~= "" then message = message .. ": " .. start end
   return Failure.coded(message, response.status)
 end
 
---- [`opened`] over HTTP/2: `url` escaped, `opts` checked, and `headers`
---- what [`raw_options`] makes of them.
-local function opened_h2(url: string, opts: Http.Options, sent: Sent?, headers: {string:string}?): (Response) | (nil, Failure)
-  local H2Fetch = require("cosmic.http.h2_fetch")
-  local untaken = H2Fetch.untaken(opts)
-  if untaken ~= "" then return nil, Failure.new(untaken) end
+--- `body` when it is a [`Stream.Reader`], to send as it reads.
+local function reader_of(body?: string | Stream.Reader): Stream.Reader?
+  if body == nil or body is string then return nil end
+  return body
+end
+
+--- The request's method: the one named, else POST with a body and GET
+--- with none.
+local function method_of(sent: Sent?): string
+  if sent == nil then return "GET" end
+  return sent.method or (if sent.body ~= nil then "POST" else "GET" end)
+end
+
+--- One request sent with no curl, over HTTP/2, `opts.dial`, `opts.via` or `script`: `url`
+--- escaped, `opts` checked, and `headers` what [`raw_options`] makes of
+--- them.
+local function fetched(url: string, opts: Http.Options, sent: Sent?, headers: {string:string}?,
+                       script: Scripts.Script?): (Response) | (nil, Failure)
+  if opts.version == "2" then
+    if sent ~= nil and reader_of(sent.body) ~= nil then
+      return nil, Failure.new("http: opts.version \"2\" does not take opts.body as a Stream.Reader yet")
+    end
+    local untaken = require("cosmic.http.fetch").untaken(opts)
+    if untaken ~= "" then return nil, Failure.new(untaken) end
+  end
   -- An identity the TLS stack cannot present fails before anything is
   -- sent, in core/http.c's words, whatever the URL's scheme.
   local identity = opts.identity
@@ -1750,28 +1521,67 @@ local function opened_h2(url: string, opts: Http.Options, sent: Sent?, headers: 
       return nil, Failure.new("invalid identity: " .. unpresentable.message)
     end
   end
-  local method = "GET"
-  if sent ~= nil then method = sent.method or (if sent.body ~= nil then "POST" else "GET" end) end
-  local got, why = H2Fetch.open(url, method, sent and sent.body, {
-    headers = headers, follow = opts.follow, max_redirects = opts.max_redirects,
+  local method = method_of(sent)
+  local body = sent and sent.body
+  -- As core/http.c's set_method: a HEAD sends no body, and an HTTP/1.1
+  -- POST always says how long its is.
+  if method == "HEAD" then
+    body = nil
+  elseif method == "POST" and body == nil and opts.version ~= "2" then
+    body = ""
+  end
+  -- A redirect's Location names a host the socket may not serve.
+  local follow = if opts.follow == nil and opts.via ~= nil then false else opts.follow end
+  local got, why = require("cosmic.http.fetch").open(url, method, { body = body, length = sent and sent.length }, {
+    dial = opts.dial, via = opts.via, script = script, headers = headers, follow = follow, max_redirects = opts.max_redirects,
     redirect_protocols = opts.redirect_protocols, connect_timeout_ns = opts.connect_timeout_ns,
-    timeout_ns = opts.timeout_ns, classical = opts.classical, roots = opts.roots, ca = opts.ca, pin = opts.pin,
-    identity = opts.identity,
+    timeout_ns = opts.timeout_ns, low_speed_bytes = opts.low_speed_bytes, low_speed_ns = opts.low_speed_ns,
+    classical = opts.classical, roots = opts.roots, ca = opts.ca, pin = opts.pin, identity = opts.identity,
     escape = sendable,
   })
   if got == nil then return nil, why end
   local response: Response = {
-    status = got.status, headers = got.headers, url = got.url, handle = nil, body = got.body, skip = nil,
+    status = got.status, headers = got.headers, url = got.url, handle = nil, script = script, closed = false, body = got.body, skip = nil,
   }
-  if opts.decompress == true then
-    local plain, unplain = decoded(response)
-    if plain == nil then return nil, Failure.of_words(unplain) end
-    response = plain
-  end
-  if opts.fail_status == true and response.status >= 400 then
-    return nil, refused_status(response, method, url)
-  end
   return response
+end
+
+--- One request sent through curl, as `raw` says it.
+local function curled(url: string, raw: raw_http.Options, sent: Sent?): (Response) | (nil, Failure)
+  local handle, trouble, code = http.open(url, raw)
+  local fed: Feeding? = nil
+  local reader = sent and reader_of(sent.body)
+  local socket = handle and handle:body_socket()
+  if handle ~= nil and reader ~= nil and socket ~= nil then
+    local length = sent and sent.length
+    local feeder: Feeding = {}
+    fed_handles[feeder] = handle
+    feeder.task = Poll.spawn(function() feed(socket, reader, length, feeder) end)
+    feeding[handle] = feeder
+    fed = feeder
+  end
+  if handle ~= nil and raw.wait == false then
+    -- Opened with `wait = false`: the run waits for the final headers.
+    local waited, why = true, ""
+    while waited and not handle:ready() do waited, why = pump() end
+    if not waited then
+      close_handle(handle)
+      handle, trouble, code = nil, why, nil
+    else
+      local settled, failure, failed = handle:settled()
+      if settled == nil then
+        close_handle(handle)
+        handle, trouble, code = nil, failure, failed
+      end
+    end
+  end
+  if handle == nil then
+    -- The body's words, not curl's, which saw only it end short.
+    local failed = fed and fed.trouble
+    if failed ~= nil then return nil, failed end
+    return nil, transfer_failure(trouble, code)
+  end
+  return respond(handle)
 end
 
 --- [`Http.open`]'s work, which each public entry point that opens
@@ -1782,13 +1592,13 @@ local function opened(url: string, opts: Http.Options, sent: Sent?): (Response) 
     return nil, Failure.of_words(refused)
   end
   url = escaped
-  -- Held through every attempt, so that each has the id `raw` carries.
-  local slot = if opts.dial ~= nil then dial_slot(opts.dial) else nil end
-  local raw, unmade = raw_options(opts, sent, true)
+  local over_curl = opts.version ~= "2" and opts.dial == nil and
+    (if opts.script ~= nil then not Client.teal else opts.via == nil end)
+  local raw, unmade = raw_options(opts, sent, over_curl)
   if raw == nil then
     return nil, Failure.of_words(unmade)
   end
-  if opts.version == "2" then return opened_h2(url, opts, sent, raw.headers) end
+  -- Unused with version 2: [`fetched`] refuses them.
   local policy = retry_of(opts, CALLER - 1)
   local pacer = pace_of(opts, CALLER - 1)
   local attempt = 1
@@ -1797,48 +1607,31 @@ local function opened(url: string, opts: Http.Options, sent: Sent?): (Response) 
   -- connection of the one before.
   local first = 1
   while true do
-    if pacer ~= nil then
+    if pacer ~= nil and opts.version ~= "2" then
       local turned, why = take_turn(pacer)
       if not turned then return nil, Failure.of_words(why) end
     end
-    local handle, trouble, code = http.open(url, raw)
-    local state: Dialing? = nil
-    local dialed_trouble: Failure? = nil
-    if handle ~= nil and slot ~= nil then
-      state = { slot = slot, troubles = {} }
-      dialing[handle] = state
+    local response: Response? = nil
+    local trouble: Failure? = nil
+    if over_curl then
+      response, trouble = curled(url, raw, sent)
+    else
+      local replies = opts.script
+      local script = if replies ~= nil and opts.version ~= "2" then require("cosmic.http.script").new(replies, first) else nil end
+      response, trouble = fetched(url, opts, sent, raw.headers, script)
     end
-    if handle ~= nil and raw.wait == false then
-      -- Opened with `wait = false`: the run waits for the final headers.
-      local waited, why = true, ""
-      while waited and not handle:ready() do waited, why = pump() end
-      if not waited then
-        dialed_trouble = dial_trouble(handle)
-        close_handle(handle)
-        handle, trouble, code = nil, why, nil
-      else
-        local settled, failure, failed = handle:settled()
-        if settled == nil then
-          dialed_trouble = dial_trouble(handle)
-          close_handle(handle)
-          handle, trouble, code = nil, failure, failed
-        end
-      end
-    end
-    if handle == nil then
-      -- The dial's words, not curl's, which saw only its end closed.
-      if dialed_trouble ~= nil then return nil, dialed_trouble end
-      if opts.via ~= nil then
-        return nil, transfer_failure(socket_trouble(opts.via, trouble, code), code)
-      end
-      return nil, transfer_failure(trouble, code)
+    if response == nil then
+      return nil, trouble or Failure.new("http: the request ended with no response")
     end
     local again = false
-    if policy ~= nil and attempt < policy.attempts and policy.statuses[handle:status()] == true then
-      local wait = retry_wait(handle:headers(), attempt, policy)
+    if policy ~= nil and attempt < policy.attempts and policy.statuses[response.status] == true then
+      local wait = retry_wait(response.headers, attempt, policy)
       if wait <= policy.max_wait_ns then
-        first = first + handle:connections()
-        close_handle(handle)
+        local handle = response.handle
+        if handle ~= nil then first = first + handle:connections() end
+        local script = response.script
+        if script ~= nil then first = first + script.opened end
+        local _, _ = response:close()
         if wait > 0 then
           local waited, why = pause(wait)
           if not waited then return nil, Failure.of_words(why) end
@@ -1847,18 +1640,13 @@ local function opened(url: string, opts: Http.Options, sent: Sent?): (Response) 
       end
     end
     if not again then
-      local response = respond(handle)
       if opts.decompress == true then
         local plain, why = decoded(response)
         if plain == nil then return nil, Failure.of_words(why) end
         response = plain
       end
       if opts.fail_status == true and response.status >= 400 then
-        local method = "GET"
-        if sent ~= nil then
-          method = sent.method or (if sent.body ~= nil then "POST" else "GET" end)
-        end
-        return nil, refused_status(response, method, url)
+        return nil, refused_status(response, method_of(sent), url)
       end
       return response
     end
@@ -1897,7 +1685,9 @@ end
 --- HEAD, or of a 1xx, 204 or 304, names a body that is never sent (RFC
 --- 9110 8.6), so it refuses nothing.
 local function whole(response: Response, limit: integer, encoded: boolean, method: string): (Http.Body) | (nil, Failure)
-  local status = response.status
+  -- A task killed as it reads leaves no connection behind.
+  local held <close>: Response = response
+  local status = held.status
   local bodiless = method == "HEAD" or status // 100 == 1 or status == 204 or status == 304
   local length = math.tointeger(tonumber(response.headers["content-length"] or ""))
   if not encoded and not bodiless and length ~= nil and length > limit then
@@ -1976,7 +1766,7 @@ end
 --- ..."), else "other".
 function Http.open(url: string, opts: Http.OpenOptions): (Response) | (nil, Failure)
   stated(opts)
-  local response, trouble = opened(url, opts, { method = opts.method, body = opts.body })
+  local response, trouble = opened(url, opts, { method = opts.method, body = opts.body, length = opts.body_length })
   if response == nil then
     return nil, trouble
   end
@@ -2039,12 +1829,12 @@ function Http.request(method: string, url: string, opts: Http.RequestOptions): (
   if opts.version == "2" then
     checked(opts)
     return within(function(): (Http.Body) | (nil, Failure)
-      local response, trouble = opened(url, opts, { method = method, body = opts.body })
+      local response, trouble = opened(url, opts, { method = method, body = opts.body, length = opts.body_length })
       if response == nil then return nil, trouble end
       return whole(response, limit, opts.decompress == true, method)
     end)
   end
-  local response, trouble = opened(url, opts, { method = method, body = opts.body })
+  local response, trouble = opened(url, opts, { method = method, body = opts.body, length = opts.body_length })
   if response == nil then
     return nil, trouble
   end

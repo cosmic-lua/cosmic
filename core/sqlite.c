@@ -12,7 +12,6 @@
 #include "check.h"
 #include "compress.h"
 #include "fail.h"
-#include "guard.h"
 #include "lauxlib.h"
 #include "crypto.h"
 #include "memory.h"
@@ -412,67 +411,53 @@ static int failed_effect (lua_State *L, sqlite3 *db, int rc) {
   return 2;
 }
 
-static void release_message (void *message) {
-  cosmic_free(message);
-}
-
-struct outcome {
-  int code;
-  int extended;
-  bool cancelled;
-  bool timed_out;
-  /* A BUSY the busy handler did not wait for: see `parks` in struct handle. */
-  bool parked;
-  struct cosmic_guard *message;
-};
-
-/* Copy before any Lua allocation: a finalizer can run another operation
- * on this connection, finalize a statement, or close the connection. */
-static void capture (lua_State *L, struct outcome *out, sqlite3 *db, int rc,
-                     struct handle *h) {
-  out->code = rc & 0xff;
-  out->extended = rc == SQLITE_OK || db == NULL ? rc : sqlite3_extended_errcode(db);
-  out->cancelled = h != NULL && ((out->code == SQLITE_BUSY && h->cancelled) ||
-                                 (out->code == SQLITE_INTERRUPT && h->stop == STOP_SIGNAL));
-  out->timed_out = h != NULL && out->code == SQLITE_INTERRUPT && h->stop == STOP_TIME;
-  out->parked = h != NULL && out->code == SQLITE_BUSY && h->parked;
-  if (rc != SQLITE_OK) {
-    const char *stopped = stopped_reason(h, rc);
-    const char *reason = stopped != NULL ? stopped : db == NULL ? sqlite3_errstr(rc) : sqlite3_errmsg(db);
+/* Pushes how a call on `db` that returned `rc` came out: an ExecResult's
+ * fields, in a table with room for `extra` more. `h` is the handle whose
+ * waits and limits the call ran under, NULL for a call that has none.
+ * It is read from the connection as it is pushed, so between the call and
+ * this nothing may use the connection, call Lua code or run lua_gc: each
+ * of the last two can finalize a dropped statement of it. An allocation
+ * runs no finalizer (patch/lua/19-finalizers-at-calls-gc.txt). */
+static void push_outcome (lua_State *L, sqlite3 *db, int rc, struct handle *h, int extra) {
+  int code = rc & 0xff;
+  bool stopped = h != NULL && code == SQLITE_INTERRUPT;
+  bool busy = h != NULL && code == SQLITE_BUSY;
+  lua_createtable(L, 0, 4 + extra);
+  lua_pushinteger(L, code);
+  lua_setfield(L, -2, "code");
+  lua_pushinteger(L, rc == SQLITE_OK || db == NULL ? rc : sqlite3_extended_errcode(db));
+  lua_setfield(L, -2, "extended_code");
+  if (rc == SQLITE_OK) {
+    lua_pushliteral(L, "");
+  } else {
+    const char *reason = stopped_reason(h, rc);
     char hint[HINT_SIZE] = "";
-    if (db != NULL) attach_hint(db, reason, hint);
-    if (h != NULL && h->reads_only && out->code == SQLITE_AUTH && h->denied != 0) {
+    if (reason == NULL && db != NULL) {
+      reason = sqlite3_errmsg(db);
+      attach_hint(db, reason, hint);
+    } else if (reason == NULL) {
+      reason = sqlite3_errstr(rc);
+    }
+    if (h != NULL && h->reads_only && code == SQLITE_AUTH && h->denied != 0) {
       snprintf(hint, HINT_SIZE, "; this handle runs only queries (handle:reads_only), and refuses %s",
                refused_what(h->denied));
       h->denied = 0;
     }
-    size_t length = strlen(reason);
-    size_t size = length + strlen(hint) + 1;
-    out->message->resource = cosmic_malloc(size);
-    if (out->message->resource == NULL) {
-      luaL_error(L, "not enough memory");
-      return;
+    lua_pushstring(L, reason);
+    if (hint[0] != '\0') {
+      lua_pushstring(L, hint);
+      lua_concat(L, 2);
     }
-    memcpy(out->message->resource, reason, length);
-    memcpy((char *)out->message->resource + length, hint, size - length);
   }
-}
-
-static void push_outcome (lua_State *L, const struct outcome *out, bool payload) {
-  lua_createtable(L, 0, payload ? 5 : 4);
-  lua_pushinteger(L, out->code);
-  lua_setfield(L, -2, "code");
-  lua_pushinteger(L, out->extended);
-  lua_setfield(L, -2, "extended_code");
-  lua_pushstring(L, out->message->resource == NULL ? "" : out->message->resource);
   lua_setfield(L, -2, "reason");
-  lua_pushboolean(L, out->cancelled);
+  lua_pushboolean(L, (busy && h->cancelled) || (stopped && h->stop == STOP_SIGNAL));
   lua_setfield(L, -2, "cancelled");
-  if (out->timed_out) {
+  if (stopped && h->stop == STOP_TIME) {
     lua_pushboolean(L, 1);
     lua_setfield(L, -2, "timed_out");
   }
-  if (out->parked) {
+  /* A BUSY the busy handler did not wait for: see `parks` in struct handle. */
+  if (busy && h->parked) {
     lua_pushboolean(L, 1);
     lua_setfield(L, -2, "parked");
   }
@@ -576,13 +561,30 @@ static void sha256_function (sqlite3_context *ctx, int argc,
   finish_digest(ctx, "sha256", status, digest, digest_len);
 }
 
+/* The algorithm that `value`, no NULL, names, or NULL with the context's
+ * error set. A name with a NUL in it is none: the lookup stops at the
+ * first NUL, and would read "sha256\0x" as "sha256". */
+static const char *algorithm_of (sqlite3_context *ctx, sqlite3_value *value) {
+  const char *name = (const char *)sqlite3_value_text(value);
+  if (name == NULL) {
+    sqlite3_result_error_nomem(ctx);
+    return NULL;
+  }
+  if (strlen(name) != (size_t)sqlite3_value_bytes(value)) {
+    sqlite3_result_error(ctx, "no such digest algorithm", -1);
+    return NULL;
+  }
+  return name;
+}
+
 static void digest_function (sqlite3_context *ctx, int argc,
                              sqlite3_value **argv) {
   if (cosmic_any_null(argc, argv)) {
     sqlite3_result_null(ctx);
     return;
   }
-  const char *name = (const char *)sqlite3_value_text(argv[0]);
+  const char *name = algorithm_of(ctx, argv[0]);
+  if (name == NULL) return;
   size_t len;
   const void *data = bytes_of(argv[1], &len);
   unsigned char digest[COSMIC_DIGEST_MAX];
@@ -597,7 +599,8 @@ static void hmac_function (sqlite3_context *ctx, int argc,
     sqlite3_result_null(ctx);
     return;
   }
-  const char *name = (const char *)sqlite3_value_text(argv[0]);
+  const char *name = algorithm_of(ctx, argv[0]);
+  if (name == NULL) return;
   size_t key_len;
   const void *key = bytes_of(argv[1], &key_len);
   size_t len;
@@ -902,8 +905,6 @@ static int open_database (lua_State *L, bool result) {
     flags |= SQLITE_OPEN_URI;
   }
 
-  struct outcome out = {0};
-  if (result) out.message = cosmic_guard_push(L, release_message);
   struct handle *h = lua_newuserdatauv(L, sizeof *h, 0);
   int handle_index = lua_gettop(L);
   h->db = NULL;
@@ -946,15 +947,13 @@ static int open_database (lua_State *L, bool result) {
   if (rc == SQLITE_OK && !defensive)
     rc = sqlite3_db_config(h->db, SQLITE_DBCONFIG_DEFENSIVE, 0, (int *)NULL);
   if (result) {
-    capture(L, &out, h->db, rc, NULL);
-    if (rc != SQLITE_OK) {
-      sqlite3_close_v2(h->db);
-      h->db = NULL;
-    }
-    push_outcome(L, &out, rc == SQLITE_OK);
+    push_outcome(L, h->db, rc, NULL, 1);
     if (rc == SQLITE_OK) {
       lua_pushvalue(L, handle_index);
       lua_setfield(L, -2, "handle");
+    } else {
+      sqlite3_close_v2(h->db);
+      h->db = NULL;
     }
     return 1;
   }
@@ -1027,19 +1026,15 @@ static int handle_exec_result (lua_State *L) {
   const char *sql = luaL_checklstring(L, 2, &len);
   if (memchr(sql, '\0', len) != NULL)
     return luaL_error(L, "sqlite: SQL contains an embedded NUL byte");
-  struct outcome out = {0};
-  out.message = cosmic_guard_push(L, release_message);
   struct handle *h = checked_handle(L);
   if (h->parked_on != NULL) {
     begin_wait(h);
     turn_taken(h, NULL);
-    capture(L, &out, NULL, SQLITE_BUSY, h);
-    push_outcome(L, &out, false);
+    push_outcome(L, NULL, SQLITE_BUSY, h, 0);
     return 1;
   }
   int rc = execute(h, sql);
-  capture(L, &out, h->db, rc, h);
-  push_outcome(L, &out, false);
+  push_outcome(L, h->db, rc, h, 0);
   return 1;
 }
 
@@ -1184,7 +1179,7 @@ static bool is_pragma (const char *sql, size_t len) {
 }
 
 static int prepare_statement (lua_State *L, bool result, bool cached) {
-  checked_handle(L);
+  struct handle *h = checked_handle(L);
   /* The argument `blocks` holds its place under what this pushes. */
   if (result) lua_settop(L, 3);
   size_t len;
@@ -1201,8 +1196,7 @@ static int prepare_statement (lua_State *L, bool result, bool cached) {
     lua_pushstring(L, "SQL contains an embedded NUL byte");
     return 2;
   }
-  struct outcome out = {0};
-  struct statement *s = lua_newuserdatauv(L, sizeof *s, 2);
+  struct statement *s = lua_newuserdatauv(L, sizeof *s, 1);
   int statement_index = lua_gettop(L);
   s->stmt = NULL;
   s->db = NULL;
@@ -1216,7 +1210,6 @@ static int prepare_statement (lua_State *L, bool result, bool cached) {
    * be collected while a statement is still open on it. */
   lua_pushvalue(L, 1);
   lua_setiuservalue(L, -2, 1);
-  struct handle *h = checked_handle(L);
   s->owner = h;
   s->db = h->db;
   s->rules = h->rules;
@@ -1234,12 +1227,7 @@ static int prepare_statement (lua_State *L, bool result, bool cached) {
     if (s->sql == NULL) return luaL_error(L, "sqlite: not enough memory");
     memcpy(s->sql, sql, len);
   }
-  /* Only a failure has a message to hold; a guard pushed above the
-   * statement leaves the statement where a success returns it from. The
-   * wait starts after it: the push can run a finalizer, whose own wait
-   * on this handle would undo this one's. */
   if (result) {
-    out.message = cosmic_guard_push(L, release_message);
     begin_parkable_wait(L, h, 3);
   } else {
     begin_wait(h);
@@ -1253,8 +1241,7 @@ static int prepare_statement (lua_State *L, bool result, bool cached) {
                               &s->stmt, &tail);
   if (rc != SQLITE_OK) {
     if (!result) return failed(L, h->db, rc);
-    capture(L, &out, h->db, rc, h);
-    push_outcome(L, &out, false);
+    push_outcome(L, h->db, rc, h, 0);
     return 1;
   }
   if (s->stmt == NULL) {
@@ -1269,10 +1256,9 @@ static int prepare_statement (lua_State *L, bool result, bool cached) {
   rc = sqlite3_prepare_v2(h->db, tail, (int)(end - tail), &extra, NULL);
   if (rc != SQLITE_OK) {
     if (result) {
-      capture(L, &out, h->db, rc, h);
+      push_outcome(L, h->db, rc, h, 0);
       sqlite3_finalize(s->stmt);
       s->stmt = NULL;
-      push_outcome(L, &out, false);
       return 1;
     }
     lua_pushnil(L);
@@ -1467,8 +1453,6 @@ static int read_journal_mode (void *context, int columns, char **values, char **
  * the busy handler, so a busy refusal is tried again until the handle's
  * wait ([`handle_busy_timeout`]) has passed, or a guard caught a signal. */
 static int handle_wal_result (lua_State *L) {
-  struct outcome out = {0};
-  out.message = cosmic_guard_push(L, release_message);
   struct handle *h = checked_handle(L);
   if (h->borrowed)
     return luaL_error(L, "sqlite: cannot set the journal mode of a borrowed handle: its owner sets it");
@@ -1487,12 +1471,11 @@ static int handle_wal_result (lua_State *L) {
     if (status == EINTR) h->cancelled = true;
     if (status != 0) break;
   }
-  capture(L, &out, h->db, rc, h);
+  push_outcome(L, h->db, rc, h, 2);
   /* A temporary or memory database has no file to keep a log beside: it
    * keeps the journal it has, which is no failure. */
   const char *file = sqlite3_db_filename(h->db, "main");
   bool temporary = file == NULL || file[0] == '\0';
-  push_outcome(L, &out, true);
   lua_pushstring(L, mode);
   lua_setfield(L, -2, "mode");
   lua_pushboolean(L, temporary);
@@ -1506,60 +1489,10 @@ static int handle_last_insert_rowid (lua_State *L) {
   return 1;
 }
 
-static int bound (lua_State *L, int rc, sqlite3 *db) {
-  if (rc != SQLITE_OK) {
-    return failed_effect(L, db, rc);
-  }
-  return cosmic_done(L);
-}
-
 static int statement_parameters (lua_State *L) {
   struct statement *s = checked_statement(L);
   lua_pushinteger(L, sqlite3_bind_parameter_count(s->stmt));
   return 1;
-}
-
-static int statement_bind_null (lua_State *L) {
-  struct statement *s = checked_statement(L);
-  int index = cosmic_checkint(L, 2);
-  return bound(L, sqlite3_bind_null(s->stmt, index), s->db);
-}
-
-static int statement_bind_integer (lua_State *L) {
-  struct statement *s = checked_statement(L);
-  int index = cosmic_checkint(L, 2);
-  lua_Integer value = luaL_checkinteger(L, 3);
-  return bound(L, sqlite3_bind_int64(s->stmt, index, (sqlite3_int64)value),
-               s->db);
-}
-
-static int statement_bind_number (lua_State *L) {
-  struct statement *s = checked_statement(L);
-  int index = cosmic_checkint(L, 2);
-  lua_Number value = luaL_checknumber(L, 3);
-  return bound(L, sqlite3_bind_double(s->stmt, index, (double)value), s->db);
-}
-
-static int statement_bind_text (lua_State *L) {
-  struct statement *s = checked_statement(L);
-  int index = cosmic_checkint(L, 2);
-  size_t len;
-  const char *value = luaL_checklstring(L, 3, &len);
-  return bound(L,
-               sqlite3_bind_text64(s->stmt, index, value, (sqlite3_uint64)len,
-                                   SQLITE_TRANSIENT, SQLITE_UTF8),
-               s->db);
-}
-
-static int statement_bind_blob (lua_State *L) {
-  struct statement *s = checked_statement(L);
-  int index = cosmic_checkint(L, 2);
-  size_t len;
-  const char *value = luaL_checklstring(L, 3, &len);
-  return bound(L,
-               sqlite3_bind_blob64(s->stmt, index, value, (sqlite3_uint64)len,
-                                   SQLITE_TRANSIENT),
-               s->db);
 }
 
 /* A Value's array for carray() is one of these kinds, past SQLite's own
@@ -1685,37 +1618,6 @@ static int bind_value (lua_State *L, sqlite3_stmt *stmt, int index, int value, i
   }
   lua_pop(L, 2);
   return rc;
-}
-
-static int statement_bind_values_result (lua_State *L) {
-  luaL_checktype(L, 2, LUA_TTABLE);
-  struct outcome out = {0};
-  out.message = cosmic_guard_push(L, release_message);
-  struct statement *s = checked_statement(L);
-  int count = sqlite3_bind_parameter_count(s->stmt);
-  lua_pushnil(L);
-  while (lua_next(L, 2) != 0) {
-    if (!lua_isinteger(L, -2) || lua_tointeger(L, -2) < 1 || lua_tointeger(L, -2) > count)
-      return luaL_error(L, "sqlite: values must match the statement's parameter positions");
-    lua_pop(L, 1);
-  }
-  /* Validate the whole list before changing any bindings. */
-  for (int index = 1; index <= count; index++) {
-    lua_rawgeti(L, 2, index);
-    value_kind(L, lua_gettop(L));
-    lua_pop(L, 1);
-  }
-  int rc = SQLITE_OK;
-  for (int index = 1; index <= count; index++) {
-    lua_rawgeti(L, 2, index);
-    int kind = value_kind(L, lua_gettop(L));
-    rc = bind_value(L, s->stmt, index, lua_gettop(L), kind);
-    lua_pop(L, 1);
-    if (rc != SQLITE_OK) break;
-  }
-  capture(L, &out, s->db, rc, NULL);
-  push_outcome(L, &out, false);
-  return 1;
 }
 
 /* kind_of(value, kind): value_kind run under lua_pcall by bind_all, its
@@ -1844,25 +1746,11 @@ static int statement_wait_ns (lua_State *L) {
   return 1;
 }
 
-/* The empty guard is cached across successful rows. Detach it before
- * allocating a failure record: a finalizer can re-enter this statement,
- * but must never reuse the guard that owns this call's captured message. */
+/* "row" or "done", with nothing allocated, or the failure as
+ * push_outcome makes it. */
 static int statement_step_result (lua_State *L) {
-  struct statement *first = checked_statement(L);
+  struct statement *s = checked_statement(L);
   lua_settop(L, 2);
-  lua_getiuservalue(L, 1, 2);
-  bool marked = false;
-  if (lua_isnil(L, -1)) {
-    lua_pop(L, 1);
-    cosmic_guard_push(L, release_message);
-    marked = true;
-    lua_pushvalue(L, -1);
-    lua_setiuservalue(L, 1, 2);
-  }
-  int guard_index = lua_gettop(L);
-  struct outcome out = {0};
-  out.message = lua_touserdata(L, guard_index);
-  struct statement *s = marked ? checked_statement(L) : first;
   struct handle *h = s->owner;
   begin_parkable_wait(L, h, 2);
   if (s->rowed || !s->parkable) h->parks = false;
@@ -1882,11 +1770,7 @@ static int statement_step_result (lua_State *L) {
     lua_pushvalue(L, lua_upvalueindex(rc == SQLITE_ROW ? 6 : 7));
     return 1;
   }
-  capture(L, &out, waits ? NULL : s->db, rc, h);
-  lua_pushnil(L);
-  lua_setiuservalue(L, 1, 2);
-  if (!marked) lua_toclose(L, guard_index);
-  push_outcome(L, &out, false);
+  push_outcome(L, waits ? NULL : s->db, rc, h, 0);
   return 1;
 }
 
@@ -2013,68 +1897,36 @@ static int statement_bytes (lua_State *L) {
   return 1;
 }
 
-/* Rewinds the statement; `clear` also drops every binding. SQLite's
+/* Rewinds the statement and drops every binding, as SQLite's code. Its
  * sqlite3_reset reports the previous step's failure, and still rewinds. */
-static int rewound (lua_State *L, int clear) {
-  struct statement *s = checked_statement(L);
-  begin_wait(s->owner);
-  if (clear) {
-    sqlite3_clear_bindings(s->stmt);
-  }
-  s->rowed = false;
-  unpark(s);
-  int rc = sqlite3_reset(s->stmt);
-  if (rc != SQLITE_OK) {
-    return failed_effect(L, s->db, rc);
-  }
-  return cosmic_done(L);
-}
-
-static int statement_reset (lua_State *L) {
-  return rewound(L, 1);
-}
-
-/* reset_result(): as reset, but true, or an ExecResult with SQLite's
- * codes as step_result captures one: a statement stopped before its end,
- * in autocommit, commits at this reset, and a failure there (a deferred
- * foreign key, BUSY) is the statement's. It holds the empty guard
- * step_result caches, so a reset that succeeds allocates nothing, and
- * detaches it before allocating a failure record, as step_result does. */
-static int statement_reset_result (lua_State *L) {
-  checked_statement(L);
-  lua_settop(L, 1);
-  lua_getiuservalue(L, 1, 2);
-  bool marked = false;
-  if (lua_isnil(L, -1)) {
-    lua_pop(L, 1);
-    cosmic_guard_push(L, release_message);
-    marked = true;
-    lua_pushvalue(L, -1);
-    lua_setiuservalue(L, 1, 2);
-  }
-  int guard_index = lua_gettop(L);
-  struct statement *s = checked_statement(L);
+static int rewound (struct statement *s) {
   begin_wait(s->owner);
   sqlite3_clear_bindings(s->stmt);
   s->rowed = false;
   unpark(s);
-  int rc = sqlite3_reset(s->stmt);
-  if (rc == SQLITE_OK) {
-    lua_pushboolean(L, 1);
-    return 1;
-  }
-  struct outcome out = {0};
-  out.message = lua_touserdata(L, guard_index);
-  capture(L, &out, s->db, rc, NULL);
-  lua_pushnil(L);
-  lua_setiuservalue(L, 1, 2);
-  if (!marked) lua_toclose(L, guard_index);
-  push_outcome(L, &out, false);
-  return 1;
+  return sqlite3_reset(s->stmt);
 }
 
-static int statement_rewind (lua_State *L) {
-  return rewound(L, 0);
+static int statement_reset (lua_State *L) {
+  struct statement *s = checked_statement(L);
+  int rc = rewound(s);
+  if (rc != SQLITE_OK) return failed_effect(L, s->db, rc);
+  return cosmic_done(L);
+}
+
+/* reset_result(): as reset, but true, with nothing allocated, or an
+ * ExecResult with SQLite's codes: a statement stopped before its end, in
+ * autocommit, commits at this reset, and a failure there (a deferred
+ * foreign key, BUSY) is the statement's. */
+static int statement_reset_result (lua_State *L) {
+  struct statement *s = checked_statement(L);
+  int rc = rewound(s);
+  if (rc != SQLITE_OK) {
+    push_outcome(L, s->db, rc, NULL, 0);
+    return 1;
+  }
+  lua_pushboolean(L, 1);
+  return 1;
 }
 
 static int statement_finalize (lua_State *L) {
@@ -2204,14 +2056,8 @@ static const luaL_Reg handle_methods[] = {
 
 static const luaL_Reg statement_methods[] = {
   {"parameters", statement_parameters},
-  {"bind_null", statement_bind_null},
-  {"bind_integer", statement_bind_integer},
-  {"bind_number", statement_bind_number},
-  {"bind_text", statement_bind_text},
-  {"bind_blob", statement_bind_blob},
   {"step", statement_step},
   {"step_result", statement_step_result},
-  {"bind_values_result", statement_bind_values_result},
   {"bind_all", statement_bind_all},
   {"columns", statement_columns},
   {"name", statement_name},
@@ -2223,7 +2069,6 @@ static const luaL_Reg statement_methods[] = {
   {"reset", statement_reset},
   {"reset_result", statement_reset_result},
   {"wait_ns", statement_wait_ns},
-  {"rewind", statement_rewind},
   {"finalize", statement_finalize},
   {"release", statement_release},
   {"row", statement_row},

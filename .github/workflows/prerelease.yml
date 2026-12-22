@@ -105,6 +105,7 @@
       outputs: {
         run_id: "${{ steps.gate.outputs.run_id }}",
         head_sha: "${{ steps.gate.outputs.head_sha }}",
+        release: "${{ steps.gate.outputs.release }}",
       },
       steps: [
         {
@@ -222,6 +223,7 @@
           env: {
             PRODUCTS: "${{ runner.temp }}/products",
             RELEASE: "${{ runner.temp }}/release",
+            RELEASE_NAME: "${{ needs.gate.outputs.release }}",
             SOURCE_COMMIT: "${{ needs.gate.outputs.head_sha }}",
             SOURCE_RUN_URL: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ needs.gate.outputs.run_id }}",
           },
@@ -230,6 +232,7 @@
 
         {
           name: "publish or verify the immutable prerelease",
+          id: "publish",
           "working-directory": "ci",
           env: {
             GH_TOKEN: "${{ github.token }}",
@@ -241,12 +244,14 @@
           run: "cosmic-ci prerelease-publish",
         },
         # The release's SHA256SUMS, for `attest` to sign, once the release
-        # is published or verified: the one file of it attest needs, and not
-        # a byte that runs. `overwrite`, so a re-run of a failed attempt can
-        # hand it again.
+        # is published or verified (not skipped: the publish says
+        # `published`): the one file of it attest needs, and not a byte
+        # that runs. `overwrite`, so a re-run of a failed attempt can hand
+        # it again.
         {
           name: "hand SHA256SUMS to attest",
           id: "sums-upload",
+          if: "steps.publish.outputs.published == 'true'",
           uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", # v7.0.2
           with: {
             name: "release-sums",
@@ -265,6 +270,7 @@
         {
           name: "download the vendor library bundles",
           id: "vendor-libs-download",
+          if: "steps.publish.outputs.published == 'true'",
           "continue-on-error": true,
           uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333", # v8.0.2
           with: {

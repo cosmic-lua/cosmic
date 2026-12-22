@@ -12,7 +12,7 @@ the code itself.
 
 Each project has a build directory outside its checkout, and in it
 `build.db`, the working database every build and test run writes.
-`cosmic db` prints its path. `cosmic sql --build '<statement>'`, run in the
+`cosmic cache` prints its path. `cosmic sql --build '<statement>'`, run in the
 project's root, runs one read-only SQL statement against it and prints a
 header line and a row a line, separated by tabs (`--to csv` or
 `--to ndjson` for another format). A line on standard error says how many
@@ -217,9 +217,13 @@ it when it ends.
 ## a profiler
 
 A sampling profiler needs no change to the code it measures.
-`cosmic test --profile prof` runs the tests it selects, and each test's
-worker writes a profile into `prof/`. `COSMIC_PROFILE=prof` does the same
-for any cosmic process and the processes it starts. `cosmic profile prof`
+`cosmic --profile prof <file.tl|verb> ...` runs a command, and each cosmic
+process of the run writes a profile into `prof/`. For tests, use `cosmic
+test --profile prof`: it runs the tests it selects, whatever verdict
+stands, and each test's worker writes a profile. For a program `cosmic
+build` made, set `COSMIC_PROFILE=prof` in its environment.
+
+`cosmic profile prof`
 prints where the time went: the spans, then the functions with the most
 time of their own and in their stack. A [`Clock.span`] is a span of the
 profile too. [doc/performance.md](../performance.md#finding-where-time-goes)

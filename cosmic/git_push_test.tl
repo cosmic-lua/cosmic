@@ -11,7 +11,9 @@ local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
 local Hash = require("cosmic.hash")
+local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
+local GitFixture = require("internal.build.git_fixture")
 
 Test.policy{ grants = { { path = "testdata/git", letters = "r" } }, loopback = { "127.0.0.1" } }
 
@@ -134,11 +136,19 @@ local function empty(root: string)
   assert(Fs.write(root .. "/.git/config", "[core]\n\trepositoryformatversion = 0\n\tbare = false\n"))
 end
 
---- A pack of every object a commit reaches, installed in an empty
---- repository, is read back whole by this module's reader.
+--- A pack of every object a commit reaches, each kept in a file of its
+--- own, installed in an empty repository, is read back whole by this
+--- module's reader.
 local function test_pack_of_a_whole_history_reads_back(tmp: string)
   local repo = assert(Git.open(scratch(tmp)))
-  local pack, count = repo:pack({ "main" }, {})
+  -- Out of the scratch repository's own pack, whose entries go as they are.
+  local unpacked = tmp .. "/loose"
+  empty(unpacked)
+  for _, oid in ipairs(ALL_OF_THIRD) do
+    local object = assert(repo:read(oid))
+    assert(GitFixture.loose(unpacked, object.kind, object.data) == oid)
+  end
+  local pack, count = assert(Git.open(unpacked)):pack({ THIRD }, {})
   assert(pack ~= nil, tostring(count))
   assert(count == #ALL_OF_THIRD, tostring(count))
   local starts = entries(repo, pack, ALL_OF_THIRD)
@@ -169,6 +179,140 @@ local function test_pack_leaves_out_what_a_have_holds(tmp: string)
   -- A have the walk meets before the tip's own history ends.
   local both, n = repo:pack({ THIRD }, { FIRST, SECOND })
   assert(both ~= nil and n == #THIRD_ONLY, tostring(n))
+end
+
+--- The header of a pack's entry of kind `code` whose bytes, inflated, are `size` (under 2048).
+local function entry_header(code: integer, size: integer): string
+  assert(size < 2048)
+  return if size < 16 then string.char(code << 4 | size) else string.char(0x80 | code << 4 | size & 15, size >> 4) end
+end
+
+--- A delta that copies the first `keep` bytes (under 128) of `base` (as short) and adds `more`.
+local function delta(base: string, keep: integer, more: string): string
+  assert(#base < 128 and keep + #more < 128)
+  return string.char(#base, keep + #more, 0x90, keep, #more) .. more
+end
+
+--- Deflated otherwise than cosmic deflates: in one stored block, so that a stream kept as it was shows.
+local function stored_stream(data: string): string
+  local a, b = 1, 0
+  for i = 1, #data do
+    a = (a + data:byte(i)!) % 65521
+    b = (b + a) % 65521
+  end
+  return "\x78\x01\x01" .. string.pack("<I2I2", #data, ~#data & 0xffff) .. data .. string.pack(">I4", b << 16 | a)
+end
+
+--- What a pack stores goes out as it is stored: a whole entry's stream, and a delta where its base goes too, naming the
+--- base whether the pack names it or says how far back it is. A delta whose base the remote has already goes whole, as
+--- does one whose bytes in the pack are damaged and which the store has elsewhere; with no other copy, the damage is
+--- the failure.
+local function test_pack_sends_what_a_pack_stores(tmp: string)
+  local root = tmp .. "/repo"
+  empty(root)
+  local first, second, third = string.rep("a line\n", 12), string.rep("a line\n", 11) .. "two\n",
+    string.rep("a line\n", 10) .. "three\n"
+  local function oid_of(text: string): string
+    return Codec.hex(Hash.digest("unsafe-sha1", "blob " .. tostring(#text) .. "\0" .. text))
+  end
+  local whole = entry_header(3, #first) .. stored_stream(first)
+  local by_offset, by_name = delta(first, 77, "two\n"), delta(second, 70, "three\n")
+  assert(#whole < 128)
+  local at_three = 12 + #whole + #entry_header(6, #by_offset) + 1 + #stored_stream(by_offset)
+  local body = "PACK" .. be32(2) .. be32(3) .. whole ..
+    entry_header(6, #by_offset) .. string.char(#whole) .. stored_stream(by_offset) ..
+    entry_header(7, #by_name) .. Codec.unhex(oid_of(second))! .. stored_stream(by_name)
+  local pack = body .. Hash.digest("unsafe-sha1", body)
+  local repo = assert(Git.open(root))
+  local n, why = repo:index_pack(pack)
+  assert(n == 3, tostring(why))
+  local base = GitFixture.loose_commit(root, { { "100644", "a", oid_of(first) } })
+  local tip = GitFixture.loose_commit(root, {
+    { "100644", "a", oid_of(first) }, { "100644", "b", oid_of(second) }, { "100644", "c", oid_of(third) },
+  }, base)
+
+  --- `packed` holds `entry`, and reads back as the three files in a store of its own, which has `base` already.
+  local function holds(name: string, packed: string, entry: string)
+    assert(packed:find(entry, 13, true) ~= nil, name .. ": the entry is not in the pack")
+    local other = tmp .. "/" .. name
+    empty(other)
+    local copy = assert(Git.open(other))
+    GitFixture.loose(other, "blob", first)
+    assert(GitFixture.loose_commit(other, { { "100644", "a", oid_of(first) } }) == base)
+    assert(copy:index_pack(packed))
+    for _, text in ipairs({ first, second, third }) do
+      assert(assert(copy:read(oid_of(text))).data == text, name)
+    end
+  end
+  local all, count = repo:pack({ tip }, {})
+  assert(all ~= nil and count == 7, tostring(count))
+  holds("whole", all, whole)
+  holds("offset", all, entry_header(7, #by_offset) .. Codec.unhex(oid_of(first))! .. stored_stream(by_offset))
+  local named = entry_header(7, #by_name) .. Codec.unhex(oid_of(second))! .. stored_stream(by_name)
+  holds("name", all, named)
+  local some, fewer = repo:pack({ tip }, { base })
+  assert(some ~= nil and fewer == 4, tostring(fewer))
+  holds("have", some, entry_header(3, #second) .. assert(Compress.encode("zlib", second)))
+  holds("have-name", some, named)
+
+  -- The last entry's last text byte is another's, and its checksum with it: it inflates, to another blob.
+  local wrong = delta(second, 70, "thref\n")
+  local file = root .. "/.git/objects/pack/pack-" .. Codec.hex(pack:sub(-20)) .. ".pack"
+  local head = at_three + #entry_header(7, #by_name) + 20
+  assert(sys.chmod(file, 0x1a4))
+  assert(Fs.write(file, pack:sub(1, head) .. stored_stream(wrong) .. pack:sub(-20)))
+  local bad = assert(Git.open(root))
+  local none, trouble = bad:pack({ tip }, {})
+  assert(none == nil and tostring(trouble):find(oid_of(third), 1, true) ~= nil, tostring(trouble))
+  GitFixture.loose(root, "blob", third)
+  local healed, healed_why = assert(Git.open(root)):pack({ tip }, {})
+  assert(healed ~= nil, tostring(healed_why))
+  holds("healed", healed, entry_header(3, #third) .. assert(Compress.encode("zlib", third)))
+end
+
+--- Two deltas of a damaged pack that name each other, each also in a file of its own, are not both sent as deltas: the
+--- pack made stands alone.
+local function test_pack_sends_no_deltas_on_each_other(tmp: string)
+  local root = tmp .. "/repo"
+  empty(root)
+  local one, two = string.rep("a line\n", 10) .. "one\n", string.rep("a line\n", 10) .. "two\n"
+  local one_oid, two_oid = GitFixture.loose(root, "blob", one), GitFixture.loose(root, "blob", two)
+  local on_two, on_one = delta(two, 70, "one\n"), delta(one, 70, "two\n")
+  local first = entry_header(7, #on_two) .. Codec.unhex(two_oid)! .. stored_stream(on_two)
+  local body = "PACK" .. be32(2) .. be32(2) .. first ..
+    entry_header(7, #on_one) .. Codec.unhex(one_oid)! .. stored_stream(on_one)
+  install(root, body .. Hash.digest("unsafe-sha1", body), { [one_oid] = 12, [two_oid] = 12 + #first })
+  local tip = GitFixture.loose_commit(root, { { "100644", "one", one_oid }, { "100644", "two", two_oid } })
+  local pack, count = assert(Git.open(root)):pack({ tip }, {})
+  assert(pack ~= nil and count == 4, tostring(count))
+  local other = tmp .. "/other"
+  empty(other)
+  local copy = assert(Git.open(other))
+  local n, why = copy:index_pack(pack)
+  assert(n == 4, tostring(why))
+  assert(assert(copy:read(one_oid)).data == one and assert(copy:read(two_oid)).data == two)
+end
+
+--- Where a pack's index gives an entry another object's name, a delta on that entry is not sent as one on that object.
+local function test_pack_sends_no_delta_on_a_misnamed_base(tmp: string)
+  local root = tmp .. "/repo"
+  empty(root)
+  local under, other, top = string.rep("a line\n", 10), string.rep("b line\n", 10), string.rep("a line\n", 10) .. "x\n"
+  local other_oid = GitFixture.loose(root, "blob", other)
+  local top_oid = Codec.hex(Hash.digest("unsafe-sha1", "blob " .. tostring(#top) .. "\0" .. top))
+  local first = entry_header(3, #under) .. stored_stream(under)
+  local change = delta(under, 70, "x\n")
+  local body = "PACK" .. be32(2) .. be32(2) .. first .. entry_header(6, #change) .. string.char(#first) ..
+    stored_stream(change)
+  install(root, body .. Hash.digest("unsafe-sha1", body), { [other_oid] = 12, [top_oid] = 12 + #first })
+  local tip = GitFixture.loose_commit(root, { { "100644", "b", other_oid }, { "100644", "t", top_oid } })
+  local pack, count = assert(Git.open(root)):pack({ tip }, {})
+  assert(pack ~= nil and count == 4, tostring(count))
+  empty(tmp .. "/other")
+  local copy = assert(Git.open(tmp .. "/other"))
+  local n, why = copy:index_pack(pack)
+  assert(n == 4, tostring(why))
+  assert(assert(copy:read(top_oid)).data == top and assert(copy:read(other_oid)).data == other)
 end
 
 local function reply(status: string, kind: string, body: string): string

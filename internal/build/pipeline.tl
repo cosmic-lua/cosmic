@@ -14,8 +14,8 @@
 --- ([`internal.build.error_catalog`], [`internal.build.error_render`]).
 ---
 --- A MODULE IS REFUSED for an error with no marker on its line ([`internal.build.ceilings`]), for any warning, for a text that does
---- not parse and for a construct the generator does not write. The markers are held by the tree's checks as they are here;
---- the other refusals are listed in internal.build.pipeline.residue.
+--- not parse and for a construct the generator does not write. The
+--- other refusals are listed in internal.build.pipeline.residue.
 ---
 --- A MODULE IS KEYED by its text, markers and all, and the whole compile by the code that reads ([`code_identity.coded`]), so that
 --- an edit to a module or to the checker judges a module another run compiled again. The standard library the module was
@@ -40,6 +40,7 @@ local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Lexer = require("lang.lexer")
 local LuaTail = require("internal.build.lua_tail")
+local MainLocals = require("internal.build.main_locals")
 local Node = require("internal.build.syntax_node")
 local ProjectRefusals = require("internal.build.project_refusals")
 local library_record = require("internal.build.library_record")
@@ -707,6 +708,11 @@ local function main_trouble(m: Module, result: Driver.Outcome): string
     "return the function `function(argv: {string}): integer`"
 end
 
+--- The most locals the main chunk of a module's Lua may hold ([`internal.build.main_locals`]) in cosmic's own tree. Lua
+--- allows 200, and a file at the limit builds alone but fails once two changes that each add a top-level local are merged,
+--- so the limit keeps well clear. The Lua counted is the one without the run-time checks (`facts`).
+local MAIN_LOCALS_LIMIT <const> = 180
+
 --- [`Pipeline.generate`]'s work. With `kept` the build is one the caller keeps across modules ([`Pipeline.review`]): the
 --- calls of [`Shape.record_of`] are resolved already, and the module is checked and not written as bytecode. With `examined`
 --- ([`Pipeline.examine`]) the module is read as a compile reads it, and not written as bytecode either.
@@ -731,13 +737,14 @@ local function generated_of(m: Module, built: Pipeline.Built, facts?: boolean, j
     return nil, m.file .. ": the new checker's build has no module " .. m.path
   end
   local lines: mut {string} = {}
+  local stale: mut {Ceilings.Spot} = {}
   if result.broken then
     -- A pin counts the errors of a translation that does not parse; there is no syntax tree to write Lua from.
     for _, p in ipairs(result.syntax) do
       lines[#lines + 1] = ErrorRender.line(m.file, p)
     end
   else
-    for _, line in ipairs(build:held(result, built.project ~= true)) do
+    for _, line in ipairs(build:held(result, built.project ~= true, nil, stale)) do
       lines[#lines + 1] = line
     end
     for _, w in ipairs(result.warnings) do
@@ -784,6 +791,17 @@ local function generated_of(m: Module, built: Pipeline.Built, facts?: boolean, j
     return nil, m.file .. ": the generator wrote no Lua: " .. emitted.trouble
   end
   local refused = false
+  if built.project ~= true and facts ~= true then
+    local held = MainLocals.over(code, MAIN_LOCALS_LIMIT)
+    if held ~= nil then
+      if judged ~= false then
+        return nil, m.file .. ": the main chunk of its Lua holds " .. String.counted(held, "local") .. ", over " ..
+          tostring(MAIN_LOCALS_LIMIT) .. " (Lua allows 200, and changes that each add one merge into a file that fails to " ..
+          "build): group related helpers into a table with `function Group.name(...)`, or move them to a module of their own"
+      end
+      refused = true
+    end
+  end
   local references: mut {Receivers.Reference} = {}
   -- What the fork holds a compile to besides the checker, over the type report of the module.
   local subject = Report.of(build.program, result)
@@ -795,7 +813,7 @@ local function generated_of(m: Module, built: Pipeline.Built, facts?: boolean, j
     if trouble ~= "" and judged ~= false then
       return nil, trouble
     end
-    refused = trouble ~= ""
+    refused = refused or trouble ~= ""
   end
   if Rules.applies(m.kind, m.generated) then
     local read = SyntaxContracts.check(subject, nil, SyntaxContracts.declared_in(built.index), nil,
@@ -816,8 +834,12 @@ local function generated_of(m: Module, built: Pipeline.Built, facts?: boolean, j
       for _, line in ipairs(problems) do
         joined[#joined + 1] = line
       end
-      for _, line in ipairs(Ceilings.marked("untyped", m.file, text, findings, { Ceilings.untyped_code }, "calls").lines) do
+      local judged_calls = Ceilings.marked("untyped", m.file, text, findings, { Ceilings.untyped_code }, "calls")
+      for _, line in ipairs(judged_calls.lines) do
         joined[#joined + 1] = line
+      end
+      for _, spot in ipairs(judged_calls.stale) do
+        stale[#stale + 1] = spot
       end
       problems = joined
     elseif read.untyped > 0 then
@@ -839,7 +861,7 @@ local function generated_of(m: Module, built: Pipeline.Built, facts?: boolean, j
   result.types = {}
   result.callees = {}
   if unwritten then
-    return { lua = code, bytecode = "", references = references, refused = refused,
+    return { lua = code, bytecode = "", references = references, stale = stale, refused = refused,
       fact_wraps = emitted.fact_wraps or 0, parameter_checks = emitted.parameter_checks or 0 }, ""
   end
   if m.kind == "test" then
@@ -849,7 +871,7 @@ local function generated_of(m: Module, built: Pipeline.Built, facts?: boolean, j
   if bytecode == nil then
     return nil, dump_trouble
   end
-  return { lua = code, bytecode = bytecode, references = references, refused = refused,
+  return { lua = code, bytecode = bytecode, references = references, stale = stale, refused = refused,
     fact_wraps = emitted.fact_wraps or 0, parameter_checks = emitted.parameter_checks or 0 }, ""
 end
 
@@ -909,8 +931,8 @@ function Pipeline.forget(built: Pipeline.Built, rest: {string: boolean})
     return rest[held.module] == true
   end)
   -- The types of a module retired here are held weakly ([`Types.Store.types`]), and the generational collector reaches
-  -- them only in a major collection, which waits on the heap to double: a copy collects in full as
-  -- [`TreeProgram.stream`] does, once the heap grows half again past what was live.
+  -- them only in a major collection, which waits on the heap to double: a copy collects in full
+  -- once the heap grows half again past what was live.
   local limit = paced.limit
   if limit == nil then
     paced.limit = TreeProgram.collected_limit()

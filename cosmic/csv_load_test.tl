@@ -131,9 +131,9 @@ local function test_a_quote_fault_mid_record_is_named()
   assert(db:close())
 end
 
---- A number too small for a real is 0.0, and -0.0 is 0.0, as `cosmic sql
---- --from` reads them; one too large stays text.
-local function test_load_types_underflow_and_negative_zero_as_sql_from_does()
+--- A number too small for a real is 0.0, and -0.0 is 0.0, as `cosmic
+--- sql` reads them; one too large stays text.
+local function test_load_types_underflow_and_negative_zero_as_sql_does()
   local db = assert(Sqlite.memory())
   assert(assert(Csv.load(db, "t", { text = "a,b,c\n1e-400,-0.0,1e400\n" })).count == 1)
   local got = quoted(db, "SELECT typeof(a), a, hex(ieee754_to_blob(b)), typeof(c) FROM t")

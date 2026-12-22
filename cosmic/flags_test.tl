@@ -100,6 +100,9 @@ local function test_one_letter_options_cluster_and_take_the_rest_as_a_value()
   assert(assert(Flags.parse({ "-nvq" }, 1, short)).values["-n"] == "vq")
   assert(assert(Flags.parse({ "-n=3" }, 1, short)).values["-n"] == "=3")
   assert(table.concat(assert(Flags.parse({ "-vqv" }, 1, short)).given, " ") == "-v -q -v")
+  -- `after` is how many words stood before each.
+  local mixed = assert(Flags.parse({ "-v", "a", "-q", "b", "-vq" }, 1, short))
+  assert(table.concat(mixed.after, " ") == "0 1 2 2", table.concat(mixed.after, " "))
 end
 
 local function test_a_spec_may_name_a_one_dash_option_whole()
@@ -358,6 +361,32 @@ local function test_dispatch_runs_the_command_with_its_own_options()
   assert(refused == nil and trouble == "clean: no such option: --jobs; usage: prog clean", trouble)
   assert(#ran == 2)
   Test.raises(function() Flags.dispatch({ "x" }, 1, {}, "prog") end)
+end
+
+--- A hidden command runs, and its own help says so; no list of commands and no "did you mean" names it.
+local function test_a_hidden_command_runs_and_is_listed_nowhere()
+  local worker: Flags.Command = { about = "started by the program", hidden = true,
+    run = function(_: Flags.Parsed): integer return 7 end }
+  local commands: {string: Flags.Command} = {
+    build = { about = "builds", run = function(_: Flags.Parsed): integer return 0 end },
+    worker = worker,
+    group = { about = "a group", subcommands = { worker = worker,
+      list = { about = "lists", run = function(_: Flags.Parsed): integer return 0 end } } },
+  }
+  local ran = assert(Flags.dispatch({ "group", "worker" }, 1, commands, "prog"))
+  assert(ran.code == 7, tostring(ran.code))
+  assert(assert(Flags.dispatch({ "worker" }, 1, commands, "prog")).code == 7)
+  local asked = assert(Flags.dispatch({ "worker", "--help" }, 1, commands, "prog"))
+  assert(asked.help:find("started by the program", 1, true) ~= nil, asked.help)
+  local whole = Flags.program_help("prog", commands)
+  assert(whole:find("worker", 1, true) == nil and whole:find("build", 1, true) ~= nil, whole)
+  local group = assert(Flags.dispatch({ "group", "--help" }, 1, commands, "prog"))
+  assert(group.help:find("worker", 1, true) == nil and group.help:find("list", 1, true) ~= nil, group.help)
+  local none: {string} = {}
+  for _, line in ipairs({ { "wroker" }, { "group", "wroker" }, { "help", "wroker" }, none }) do
+    local refused, why = Flags.dispatch(line, 1, commands, "prog")
+    assert(refused == nil and why:gsub("wroker", ""):find("worker", 1, true) == nil, why)
+  end
 end
 
 local function test_dispatch_refuses_a_command_with_no_run()
@@ -1599,4 +1628,41 @@ local function test_main_answers_help_runs_a_command_and_says_where_to_look()
   local topical = main({ "helo" }, { topics = { greeting = { about = "How.", text = "Wave." } } })
   assert(topical.code == Flags.REFUSED, topical.err)
   assert(topical.err:match("\n([^\n]*)$") == "`prog help` lists the commands and topics.", topical.err)
+end
+
+--- A command that moved is refused with where it went, by its name and through help, and left out of what is offered.
+local function test_a_moved_command_says_where_it_went()
+  local function ran(_: Flags.Parsed): integer return 0 end
+  local draw: Flags.Command = { subcommands = {
+    int = { about = "an integer", run = ran },
+    normal = { moved = "a program draws one" },
+  } }
+  local commands: {string: Flags.Command} = { rand = draw, old = { moved = "`prog rand` replaced it" } }
+  local function refused(line: {string}, says: string)
+    local got, why = Flags.dispatch(line, 1, commands, "prog")
+    assert(got == nil and why == says, why)
+  end
+  refused({ "old" }, "no such command: old; `prog rand` replaced it")
+  refused({ "help", "old" }, "no such command: old; `prog rand` replaced it")
+  refused({ "rand", "normal", "--mean", "2" },
+    "rand: no such command: normal; a program draws one; usage: prog rand <int> ...")
+  refused({ "help", "rand", "normal" }, "rand: no such command: normal; a program draws one")
+  refused({ "rand", "norma" }, "rand: no such command: norma; usage: prog rand <int> ...")
+  local help = assert(Flags.dispatch({ "rand", "--help" }, 1, commands, "prog")).help
+  assert(help:find("int", 1, true) ~= nil and help:find("normal", 1, true) == nil, help)
+  local index = Flags.program_help("prog", commands)
+  assert(index:find("rand", 1, true) ~= nil and index:find("old", 1, true) == nil, index)
+  assert(Flags.help({ moved = "a program draws one" }, "prog rand normal") ==
+      "prog rand normal is gone: a program draws one")
+end
+
+--- Where a word that names no command runs one, a word that moved is still refused, not taken for its first word.
+local function test_a_moved_command_is_not_the_first_word_of_the_one_typed_by_none()
+  local commands: {string: Flags.Command} = {
+    run = { typed = "", run = function(_: Flags.Parsed): integer return 0 end },
+    old = { moved = "use a file" },
+  }
+  assert(assert(Flags.dispatch({ "notes.txt" }, 1, commands, "prog")).code == 0)
+  local got, why = Flags.dispatch({ "old" }, 1, commands, "prog")
+  assert(got == nil and why == "no such command: old; use a file", why)
 end

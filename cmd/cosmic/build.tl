@@ -25,7 +25,7 @@ local record verb
   run: function(argv: {string}, at?: string, carried?: string): integer
 end
 
---- The directory `--out` names, as an absolute path under `root` when it is relative; or nil and why it will not do: a
+--- The directory `-o` names, as an absolute path under `root` when it is relative; or nil and why it will not do: a
 --- path that is a file, or one below a file, so that it could never be made. It is not made here: the build makes it
 --- when it first writes an executable to it, so that a build that writes none leaves no empty directory.
 local function out_directory(root: string, given: string): string?, string
@@ -36,7 +36,7 @@ local function out_directory(root: string, given: string): string?, string
   local near = path
   while true do
     local there_status, there_trouble = Fs.status(near)
-    if there_status == nil then return nil, "--out " .. given .. ": " .. tostring(there_trouble) end
+    if there_status == nil then return nil, "-o " .. given .. ": " .. tostring(there_trouble) end
     local there = there_status.exists
     if there then break end
     local parent = near:match("^(.*)/[^/]+$")
@@ -47,14 +47,14 @@ local function out_directory(root: string, given: string): string?, string
   local directory = directory_status ~= nil and directory_status.is_dir
   if directory ~= true then
     if near == path then
-      return nil, "--out " .. given .. " is not a directory: it takes the directory to write the executables to"
+      return nil, "-o " .. given .. " is not a directory: it takes the directory to write the executables to"
     end
-    return nil, "--out " .. given .. " cannot be created: " .. near .. " is not a directory"
+    return nil, "-o " .. given .. " cannot be created: " .. near .. " is not a directory"
   end
   return path, ""
 end
 
---- `cosmic build [--out dir]` in cosmic's own tree, whose one program is the tool itself: prints the tool's path
+--- `cosmic build [-o dir]` in cosmic's own tree, whose one program is the tool itself: prints the tool's path
 --- once the tool is as new as the tree, a stale one having rebuilt itself and run the line again
 --- ([`reboot.stale_exit`]). A boot chose which cores the tool carries, so `--host`, `--roots` and paths, which
 --- choose among a project's programs and how each is made, are refused.
@@ -62,7 +62,7 @@ local function run_own(argv: {string}, root: string, parsed: Flags.Parsed, out: 
   if parsed.set["--host"] == true or parsed.values["--arch"] ~= nil or parsed.values["--roots"] ~= nil or
       parsed.set["--stamp"] == true or #parsed.words > 0 then
     log:complain("build: this is cosmic's own tree, whose program is the tool bin/zig build boot builds: " ..
-        "it takes --out alone")
+        "it takes -o alone")
     return 2
   end
   local code = require("internal.build.reboot").stale_exit(argv, false, root)
@@ -82,7 +82,7 @@ local function run_own(argv: {string}, root: string, parsed: Flags.Parsed, out: 
   return 0
 end
 
---- `cosmic build [--host] [--roots minimal|mozilla] [--out dir] [--stamp] [path...]`: the tree in the working directory,
+--- `cosmic build [--host] [--roots minimal|mozilla] [-o dir] [--stamp] [path...]`: the tree in the working directory,
 --- and its executables in its build directory's `bin/` -- only those whose `main.tl` is
 --- under one of the paths, when there are any -- and in `dir` when it is given. Prints each executable it
 --- wrote on stdout, a path per line, for a caller to run; its summary on
@@ -115,7 +115,7 @@ local function run(argv: {string}, at?: string, carried?: string): integer
     return 1
   end
   local out: string? = nil
-  local given = parsed.values["--out"]
+  local given = parsed.values["-o"]
   if given ~= nil then
     local directory, directory_trouble = out_directory(root, given)
     if directory == nil then

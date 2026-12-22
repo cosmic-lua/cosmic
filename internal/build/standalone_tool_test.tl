@@ -210,15 +210,14 @@ local function test_a_chunk_lets_an_and_or_ternary_pass(tmp: string)
   assert(reached.code == 0 and reached.stdout == "w\n", tostring(reached.stderr))
 end
 
---- A file's top level finds its words in `arg`, as `lua file a b` gives
---- them, where `...` is what `require` handed it.
-local function test_a_file_finds_its_words_in_arg_at_its_top_level(tmp: string)
+--- A file's top level finds its words in `arg` and in its `...`, as `lua file a b` gives them.
+local function test_a_file_finds_its_words_at_its_top_level(tmp: string)
   local script = tmp .. "/top.tl"
-  assert(Fs.write(script, 'print((arg[0] or "") .. "|" .. table.concat(arg, ","))\n'))
+  assert(Fs.write(script, 'print((arg[0] or "") .. "|" .. table.concat(arg, ","))\nprint(...)\n'))
   local started = Test.cosmic({ "--standalone", script, "one", "two" }, { cwd = tmp,
     stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) })
   local result = assert(Child.run(started.argv, started.options))
-  assert(result.code == 0 and result.stdout == script .. "|one,two\n",
+  assert(result.code == 0 and result.stdout == script .. "|one,two\none\ttwo\n",
     tostring(result.stdout) .. tostring(result.stderr))
 end
 

@@ -20,10 +20,12 @@ local Passage = require("cosmic.net.passage")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
 local RelayConfig = require("internal.cosmic.relay_config")
+local Resolv = require("internal.cosmic.relay_resolv")
 local Store = require("cosmic.store")
 local Tailscale = require("cosmic.tailscale")
 local Sandbox = require("cosmic.sandbox")
 local Test = require("cosmic.test")
+local Udp = require("internal.build.udp_fixture")
 local sys = require("cosmic.sys")
 local ChildPolicy = require("internal.build.child_policy_fixture")
 local fixture = require("internal.build.child_policy_database_fixture")
@@ -707,6 +709,147 @@ local function test_the_upstream_proxy_is_reached_by_the_relay(tmp: string)
   assert(fields_said["connect"] == "HTTP/1.1 200 Connection established" and fields_said["connect_echo"] == "echo:ping",
     tostring(fields_said["connect"]) .. " " .. tostring(fields_said["connect_echo"]))
   assert(#asked >= 1 and asked[1]:find("^CONNECT 127%.0%.0%.2:%d+ HTTP/1%.1$") ~= nil, table.concat(asked, " | "))
+end
+
+--- The reply of a name server that knows `svc.test` at 127.0.0.2 alone.
+local function dns_answer(query: string): string
+  local asked = Udp.question(query)
+  local id = string.unpack(">I2", query)
+  local head = query:sub(13, asked.after)
+  if asked.name ~= "svc.test" then
+    return string.pack(">I2I2I2I2I2I2", id, 0x8183, 1, 0, 0, 0) .. head
+  end
+  if asked.qtype ~= 1 then return string.pack(">I2I2I2I2I2I2", id, 0x8180, 1, 0, 0, 0) .. head end
+  return string.pack(">I2I2I2I2I2I2", id, 0x8180, 1, 1, 0, 0) .. head ..
+    string.pack(">I2I2I2I4s2", 0xC00C, 1, 1, 60, string.char(127, 0, 0, 2))
+end
+
+--- Calls `body` with `server` standing for the system's name servers in this process, which starts the relay. The
+--- member is fixed to checked code, so a chunk swaps it.
+local function with_name_server(server: Resolv.Endpoint, body: function())
+  local swap = assert(load("local module, member = ... local real = module.nameservers " ..
+      "module.nameservers = member return real", "=swap"))
+  local real = swap(Resolv, function(_?: string): {Resolv.Endpoint}?, string
+    return { server }, ""
+  end)
+  local ok, trouble = pcall(body)
+  local _ = swap(Resolv, real)
+  if not ok then error(trouble, 0) end
+end
+
+--- The relay, held by its own policy, resolves a granted name by asking
+--- the name servers its starter read, here a stub of this test's own; it
+--- never asks for a name nothing grants.
+local function test_the_relay_resolves_through_the_name_servers_its_starter_read(tmp: string)
+  local database = sealed_client(tmp)
+  local queries: mut {string} = {}
+  local said: {string: string}? = nil
+  local refusal: string? = nil
+  local granted_target = ""
+  serving(function(granted: integer, _ungranted: integer)
+    local udp = assert(Udp.bind("127.0.0.1", 0))
+    local stub = Poll.spawn(function()
+      while true do
+        local packet, _ = Udp.receive(udp)
+        if packet == nil then return end
+        local asked = Udp.question(packet.data)
+        table.insert(queries, tostring(asked.qtype) .. " " .. asked.name)
+        assert(Udp.send(udp, dns_answer(packet.data), packet.address))
+      end
+    end)
+    local port = tostring(granted)
+    granted_target = "svc.test:" .. port
+    local result: Child.Result? = nil
+    local why = ""
+    with_name_server({ host = "127.0.0.1", port = assert(udp.address.port) }, function()
+      local ran, trouble = Child.run({ assert(Proc.executable()), "targets", granted_target, "unknown.test:" .. port,
+        "ungranted.test:" .. port }, {
+          policy = { setup = { database = { path = database } }, grants = { { connect = granted_target },
+            { connect = "unknown.test:" .. port }, { connect = "127.0.0.2:" .. port } } },
+          stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60),
+        })
+      result, why = ran, tostring(trouble)
+    end)
+    stub:cancel()
+    udp:close()
+    local ended = result
+    if ended == nil then
+      assert(ChildPolicy.unsandboxable(why), "the start was refused: " .. why)
+      refusal = why
+      return
+    end
+    assert(ended.ok, "exit " .. tostring(ended.code) .. ": " .. tostring(ended.stderr))
+    said = fixture.fields(assert(ended.stdout))
+  end)
+  local refusal_value = refusal
+  if refusal_value ~= nil then Test.skip(refusal_value) end
+  local fields = assert(said)
+  assert(fields[granted_target] == "HTTP/1.1 200 Connection established", tostring(fields[granted_target]))
+  assert(fields[granted_target .. "_echo"] == "echo:ping", tostring(fields[granted_target .. "_echo"]))
+  local port = granted_target:match("%d+$") or ""
+  local unknown, ungranted = assert(fields["unknown.test:" .. port]), assert(fields["ungranted.test:" .. port])
+  assert(unknown:find(" 502 could not resolve unknown.test", 1, true) ~= nil, unknown)
+  assert(ungranted:find(" 403 not granted", 1, true) ~= nil, ungranted)
+  table.sort(queries)
+  assert(table.concat(queries, ",") == "1 svc.test,1 unknown.test,28 svc.test,28 unknown.test", table.concat(queries, ","))
+end
+
+--- Starts the program with a route for `localhost:5432` to the echo server
+--- at the port it is given, and says what the program said.
+local ROUTED <const> = [==[
+local Child = require("cosmic.child")
+local Fs = require("cosmic.fs")
+local Net = require("cosmic.net")
+local Poll = require("cosmic.poll")
+local Proc = require("cosmic.proc")
+local type Stream = require("cosmic.stream")
+return function(argv: {string}): integer
+  local port = assert(math.tointeger(tonumber(argv[2] or "")))
+  Poll.run(function()
+    local result, why = Child.run({ assert(Proc.executable()), "targets", "localhost:5432", "localhost:5433" }, {
+      timeout_ns = Child.FOREVER, stdout = "capture", stderr = "capture",
+      policy = { setup = { database = { path = argv[1] or "" } },
+        grants = { { connect = "localhost:5432" }, { connect = "localhost:5433" } } },
+      routes = { ["localhost:5432"] = function(_: string, _: integer, timeout_ns: integer): (Stream.Duplex) | (nil, Failure)
+        local conn, failure = Net.connect(Net.tcp("127.0.0.2", port), { timeout_ns = timeout_ns })
+        if conn == nil then return nil, failure end
+        local duplex: Stream.Duplex = conn
+        return duplex
+      end },
+    })
+    assert(result, tostring(why))
+    local _, _ = Fs.put(Fs.stdout, assert(result.stdout))
+  end)
+  return 0
+end
+]==]
+
+--- A route of a loopback name is reached where the caller names an
+--- upstream proxy too, which is not asked for it; a loopback name with no
+--- route is refused there.
+local function test_a_routed_localhost_is_reached_behind_an_upstream_proxy(tmp: string)
+  local script = tmp .. "/routed.tl"
+  assert(Fs.write(script, ROUTED))
+  local database = sealed_client(tmp)
+  local ended: Child.Result? = nil
+  serving(function(granted: integer, _ungranted: integer)
+    local upstream = assert(Net.listen(Net.tcp("127.0.0.2", 0)))
+    local env = Test.environment()
+    env["https_proxy"] = "http://127.0.0.2:" .. tostring(assert(upstream.address.port))
+    local started = Test.cosmic({ "--standalone", script, database, tostring(granted) },
+      { env = env, stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60) })
+    ended = assert(Child.run(started.argv, started.options))
+    assert(upstream:close())
+  end)
+  local result = assert(ended)
+  if not result.ok and ChildPolicy.unsandboxable(result.stderr or "") then
+    Test.skip(result.stderr or "")
+  end
+  assert(result.ok, "exit " .. tostring(result.code) .. ": " .. tostring(result.stderr))
+  local said = fixture.fields(assert(result.stdout))
+  assert(said["localhost:5432"] == "HTTP/1.1 200 Connection established", tostring(said["localhost:5432"]))
+  assert(said["localhost:5432_echo"] == "echo:ping", tostring(said["localhost:5432_echo"]))
+  assert(assert(said["localhost:5433"]):find("is not relayed through the upstream proxy", 1, true) ~= nil, said["localhost:5433"])
 end
 
 --- A tailnet of two: this node, and `db`, tagged `tag:db`.

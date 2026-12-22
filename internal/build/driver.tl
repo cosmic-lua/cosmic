@@ -135,11 +135,6 @@ local record Driver
     --- Whether the checker keeps the type of each node: the `types` of a result. A run that reads none leaves it, and saves the
     --- time of recording them.
     types: boolean
-    --- The reads of the sources ([`SourceParse.read`]) by module and text, kept by whoever shares them between builds: a
-    --- source another build of the same tree read is not parsed again, and its syntax is held until the caller lets go of
-    --- the table. None where the build keeps no read beyond its own entries. A build writes nothing to the syntax of a read
-    --- ([`SourceParse.remembered`]), so builds may read one syntax.
-    reads?: mut {string: Driver.Read}
   end
 
   --- A build.
@@ -167,8 +162,9 @@ local record Driver
     --- `checked` markers, and to no syntax error. A module whose bodies were not checked is told so. With `markers` false (a
     --- project's, which no marker holds) every error is refused, and the lines point to no marker. `free` names, by stage
     --- (`scoped`, `declared`, `checked`), the codes that stage never refuses: a code free in one stage is still refused in
-    --- another that has it.
-    mut held: function(Build, result: Outcome, markers: boolean, free?: {string: {string}}): {string}
+    --- another that has it. `stale`, where given, gets each marker that holds more than its line has.
+    mut held: function(Build, result: Outcome, markers: boolean, free?: {string: {string}},
+      stale?: mut {Ceilings.Spot}): {string}
     --- Replaces the text of the module `name` with `text`, and returns its outcome, or nil where no provider has `name`. A module cannot be lowered twice in one program, so
     --- the program forgets the module and every module that requires it, through others as well ([`Declarations.forget`]),
     --- and lowers them again when they are next asked for, from the syntax tree the build has already; the others keep
@@ -581,7 +577,7 @@ function Driver.new(options: Driver.Options): Driver.Build
   --- does not read it again, and finds the functions of it that take a template, which it gives before it is lowered.
   local reading: mut {string: boolean} = {}
   --- The modules, by name, whose reads lowered a call of a module replaced since by one whose functions that take a template
-  --- differ: each is read again, from its text and not from [`Driver.Options.reads`], when next asked for.
+  --- differ: each is read again when next asked for.
   local stale: mut {string: boolean} = {}
   --- What reads a module for [`SourceParse.Takes`]: `prepare`, once it is made.
   local record Later
@@ -603,59 +599,48 @@ function Driver.new(options: Driver.Options): Driver.Build
   end
 
   --- `source` read, with the functions that take a template of the modules it requires, and its own kept.
-  local function read_of(source: Driver.Source, written?: string, again?: boolean): Read
+  local function read_of(source: Driver.Source, written?: string): Read
     reading[source.module] = true
     for _, name in ipairs(source.aliases) do
       reading[name] = true
     end
-    local kept = options.reads
-    local text_key = table.concat({ source.module, source.filename, source.dialect, written or source.text }, "\0")
-    -- Read `again` where the modules it requires changed what they take: the kept read lowered by the old ones, and a
-    -- read lowered by the new ones is not kept for a build that shares the reads.
-    local read = if kept ~= nil and again ~= true then kept[text_key] else nil end
     local function done()
       reading[source.module] = nil
       for _, name in ipairs(source.aliases) do
         reading[name] = nil
       end
     end
-    if read == nil then
-      local was: mut {{ name: string, held?: {string: string} }} = { { name = source.module, held = takers[source.module] } }
+    local was: mut {{ name: string, held?: {string: string} }} = { { name = source.module, held = takers[source.module] } }
+    for _, name in ipairs(source.aliases) do
+      was[#was + 1] = { name = name, held = takers[name] }
+    end
+    local function found(own: {string: string})
+      takers[source.module] = own
       for _, name in ipairs(source.aliases) do
-        was[#was + 1] = { name = name, held = takers[name] }
+        takers[name] = own
       end
-      local function found(own: {string: string})
-        takers[source.module] = own
-        for _, name in ipairs(source.aliases) do
-          takers[name] = own
+    end
+    -- A read that raises leaves no module marked as being read, which [`takes`] would skip for the rest of a long build.
+    local ran, got = pcall(read_source, source, written, takes, found)
+    if not ran then
+      -- The text that raised gives no takers: those of the text it was to replace stand.
+      for _, w in ipairs(was) do
+        local held = w.held
+        if held ~= nil then
+          takers[w.name] = held
+        else
+          takers[w.name] = nil
         end
       end
-      -- A read that raises leaves no module marked as being read, which [`takes`] would skip for the rest of a long build.
-      local ran, got = pcall(read_source, source, written, takes, found)
-      if not ran then
-        -- The text that raised gives no takers: those of the text it was to replace stand.
-        for _, w in ipairs(was) do
-          local held = w.held
-          if held ~= nil then
-            takers[w.name] = held
-          else
-            takers[w.name] = nil
-          end
-        end
-        done()
-        error(got, 0)
-      end
-      read = got
-      if kept ~= nil and again ~= true then
-        kept[text_key] = read
-      end
+      done()
+      error(got, 0)
     end
     done()
-    takers[source.module] = read.takers
+    takers[source.module] = got.takers
     for _, name in ipairs(source.aliases) do
-      takers[name] = read.takers
+      takers[name] = got.takers
     end
-    return read
+    return got
   end
 
   local function find(module: string): Driver.Source?
@@ -900,7 +885,7 @@ function Driver.new(options: Driver.Options): Driver.Build
     if held ~= nil and stale[held.result.module] == true and not held.lowered then
       local old = held
       stale[old.result.module] = nil
-      local again = entry_of(read_of(old.result.source, nil, true))
+      local again = entry_of(read_of(old.result.source))
       local keys: mut {string} = {}
       for key, entry in pairs(entries) do
         if entry == old then
@@ -929,10 +914,9 @@ function Driver.new(options: Driver.Options): Driver.Build
     held = entries[source.module]
     if held == nil then
       local started = Clock.monotonic_ns()
-      local again = stale[source.module] == true
       stale[source.module] = nil
       reading[name] = true
-      local ran, got = pcall(read_of, source, nil, again)
+      local ran, got = pcall(read_of, source)
       reading[name] = nil
       if not ran then
         error(got, 0)
@@ -1334,7 +1318,8 @@ function Driver.new(options: Driver.Options): Driver.Build
     return result
   end
 
-  build.held = function(_self: Driver.Build, result: Driver.Outcome, markers: boolean, free?: {string: {string}}): {string}
+  build.held = function(_self: Driver.Build, result: Driver.Outcome, markers: boolean, free?: {string: {string}},
+                        spots?: mut {Ceilings.Spot}): {string}
     local out: mut {string} = {}
     local source = result.source
     local file = source.filename
@@ -1358,8 +1343,14 @@ function Driver.new(options: Driver.Options): Driver.Build
       if source.pinned ~= "" or not markers then
         text = ""
       end
-      for _, line in ipairs(Ceilings.marked(name, file, text, findings, codes, what, not markers).lines) do
+      local judged = Ceilings.marked(name, file, text, findings, codes, what, not markers)
+      for _, line in ipairs(judged.lines) do
         out[#out + 1] = line
+      end
+      if spots ~= nil then
+        for _, spot in ipairs(judged.stale) do
+          spots[#spots + 1] = spot
+        end
       end
     end
     if result.broken then

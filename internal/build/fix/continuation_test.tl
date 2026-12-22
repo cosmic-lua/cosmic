@@ -356,10 +356,9 @@ local function test_the_then_of_an_if_expression_that_begins_a_line_is_level_wit
   lays("local x = if a then b elseif\n      c then d else\n      e end\n", "local x = if a then b elseif\n  c then d else\n  e end\n")
 end
 
-local function test_a_match_arm_pattern_and_its_body_continue_like_those_of_an_if()
-  lays("match f(x) do\n| (true,\n v) then\n  print(v)\nend\n", "match f(x) do\n| (true,\n    v) then\n  print(v)\nend\n")
-  lays("if y then\n  match f(x,\n  z) do\n  | (true, v) then\n    print(v,\n    1)\n  end\nend\n",
-    "if y then\n  match f(x,\n      z) do\n  | (true, v) then\n    print(v,\n      1)\n  end\nend\n")
+local function test_the_head_of_a_match_and_the_body_of_an_arm_continue_like_those_of_an_if()
+  lays("if y then\n  match f(x,\n  z) do\n  | (A | B) v then\n    print(v,\n    1)\n  end\nend\n",
+    "if y then\n  match f(x,\n      z) do\n  | (A | B) v then\n    print(v,\n      1)\n  end\nend\n")
 end
 
 local function test_the_methods_of_a_class_are_laid_out_like_functions_one_level_in()

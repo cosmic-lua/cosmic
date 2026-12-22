@@ -728,6 +728,27 @@ COSMIC_SYSCALL(write, 4) {
   return 1;
 }
 
+COSMIC_SYSCALL(copy_file_range, 3) {
+  int from = cosmic_checkfd(L, 1);
+  int to = cosmic_checkfd(L, 2);
+  lua_Integer count = luaL_checkinteger(L, 3);
+  luaL_argcheck(L, count >= 0, 3, "count is negative");
+#if defined(__linux__)
+  /* The most one call moves, as the kernel caps a read or a write. */
+  size_t most = count > INT_MAX ? (size_t)INT_MAX : (size_t)count;
+  long copied;
+  COSMIC_RETRY(copied, syscall(SYS_copy_file_range, from, NULL, to, NULL,
+                               most, 0U));
+  if (copied < 0) return cosmic_fail(L, errno);
+  lua_pushinteger(L, (lua_Integer)copied);
+  return 1;
+#else
+  (void)from;
+  (void)to;
+  return cosmic_fail(L, ENOSYS);
+#endif
+}
+
 COSMIC_SYSCALL(lseek, 3) {
   int fd = cosmic_checkfd(L, 1);
   lua_Integer offset = luaL_checkinteger(L, 2);

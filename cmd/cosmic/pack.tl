@@ -16,10 +16,7 @@ local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local Defer = require("cosmic.defer")
-local Sqlite = require("cosmic.sqlite")
 local artifact = require("internal.build.artifact")
-local bom_verb = require("cmd.cosmic.bom")
-local build_schema = require("internal.build.schema")
 local embed = require("internal.build.embed")
 local refresh = require("cmd.cosmic.refresh")
 local type raw_store = require("internal.cosmic.store")
@@ -200,46 +197,6 @@ local function here_in(bytes: string): string?
   return artifact.system_of(bytes, core.target_id, core.configuration_id)
 end
 
---- The bill of materials ([`cmd.cosmic.bom`]'s `report`) of the database
---- `bytes` carries, read from a copy in a directory of its own.
-local function bill(bytes: string, component: string, command: string, out: string?, started: integer): integer
-  local split, trouble = artifact.split(bytes)
-  if split == nil then
-    log:complain("pack: " .. trouble)
-    return 1
-  end
-  local dir, dir_trouble = Fs.mkdtemp("cosmic-pack-")
-  if dir == nil then
-    log:complain("pack: " .. tostring(dir_trouble))
-    return 1
-  end
-  local _ <close> = Defer.new(function() local _, _ = Fs.remove_tree(dir) end)
-  local copy = dir .. "/carried.db"
-  local wrote, write_trouble = Fs.write(copy, split.database)
-  if not wrote then
-    log:complain("pack: " .. tostring(write_trouble))
-    return 1
-  end
-  local db, open_trouble = Sqlite.open(copy)
-  if db == nil then
-    log:complain("pack: " .. tostring(open_trouble))
-    return 1
-  end
-  local _ <close> = Defer.new(function() local _, _ = db:close() end)
-  local binary, hold_trouble = Sqlite.hold(db, build_schema.Build)
-  if binary == nil then
-    log:complain("pack: its database is not of this cosmic's schema, so its bill of materials is not read (" ..
-        tostring(hold_trouble) .. ")")
-    return 1
-  end
-  local version = ""
-  local rows, _ = binary:rows("SELECT value FROM meta WHERE key = 'boot_hash'")
-  for _, row in ipairs(rows or {}) do
-    version = row:text(1)
-  end
-  return bom_verb.report(binary, command, out, version, component, "pack", started)
-end
-
 --- The datasets `--refresh` names ("all", or a comma list), and the files
 --- the dataset options give, as [`refresh.binary`] takes them; nil and why
 --- for a name it has no dataset of.
@@ -262,7 +219,9 @@ local function refreshing(values: {string:string}): Refreshing?, string
   local every = named == "all"
   if named ~= nil and not every then
     for _, word in ipairs(split_list(named)) do
-      if by_name[word] == nil then return nil, "no such dataset: " .. word end
+      if by_name[word] == nil then
+        return nil, "no such dataset: " .. word .. "; --refresh takes all, or a list of cacert, onecrl and tzdata"
+      end
       wanted[word] = true
     end
   end
@@ -308,7 +267,6 @@ local function run_parsed(parsed: Flags.Parsed): integer
   local without = split_list(parsed.values["--without"])
   local arch = parsed.values["--arch"]
   local rebase = parsed.set["--rebase"] == true
-  local bom_command = parsed.values["--bom"]
   local one_read = Flags.one_stdin(parsed.values, { "--cacert", "--onecrl", "--tzdata" })
   if one_read ~= "" then return refuse(one_read) end
   if parsed.words[1] == "-" then
@@ -325,12 +283,7 @@ local function run_parsed(parsed: Flags.Parsed): integer
     if parsed.values["--" .. dataset.name] ~= nil then refreshes = true end
   end
   local changes = #with > 0 or #without > 0 or arch ~= nil or rebase or refreshes
-  if bom_command ~= nil then
-    if changes then return refuse("--bom shows a binary; it changes nothing") end
-    if out ~= nil and bom_command ~= "cyclonedx" then
-      return refuse("-o with --bom writes a CycloneDX document")
-    end
-  elseif out == nil and changes then
+  if out == nil and changes then
     return refuse("--with, --without, --arch, --rebase and --refresh change a copy, which -o names")
   end
   -- Read after every flag is checked: a dataset may come from standard input.
@@ -361,10 +314,6 @@ local function run_parsed(parsed: Flags.Parsed): integer
   end
   if out ~= nil and out ~= "-" and path ~= "-" and refresh.same_file(path, out) then
     return fail(out .. " is the file it reads, which is never written")
-  end
-  if bom_command ~= nil then
-    local component = if path == "-" then "program" else (path:match("([^/]+)$") or path) end
-    return bill(bytes, component, bom_command, out, started)
   end
   if out == nil then
     local lines, trouble = pack.describe(bytes)
@@ -470,14 +419,17 @@ local function run(argv: {string}): integer
   return run_parsed(parsed)
 end
 
+--- What `--refresh` copies is a binary, but its code is the tree's: in cosmic's own tree a stale tool rebuilds first,
+--- so this verb reads its own line, once the tool is the tree's.
 pack.spec = {
   name = "pack",
   guide = "none: changes the form of a built binary, which `cosmic help pack` describes",
-  tests = { "cmd.cosmic.pack_test" },
+  tests = { "cmd.cosmic.pack_test", "cmd.cosmic.refresh_test", "cmd.cosmic.refresh_tool_test",
+    "cmd.cosmic.refresh_store_test" },
   run = function(argv: {string}): integer return run(argv) end,
-  parsed = function(read: verb_spec.Read): integer return run_parsed(read.line) end,
   bare = false,
   takes = "a file",
+  fresh = true,
 }
 
 return pack

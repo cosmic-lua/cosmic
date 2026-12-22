@@ -495,6 +495,15 @@ local function test_a_command_line_it_cannot_run_is_refused(tmp: string)
     assert(ran.err:sub(-#usage) == usage, ran.err)
     assert(#ran.seen == 0, table.concat(ran.seen, "\n"))
   end
+  -- A line that names no subcommand, or one that is none, gets the words every verb refuses those with.
+  local none = run(tmp, {}, nil, true)
+  assert(none.err:find("^cosmic: tailscale: needs a command: cert, file, ping, status, whois;") ~= nil, none.err)
+  local mistyped = run(tmp, { "stauts" })
+  assert(mistyped.err:find("^cosmic: tailscale: no such command: stauts; did you mean status%?;") ~= nil, mistyped.err)
+  local action = run(tmp, { "file", "lsit" })
+  assert(action.err:find("^cosmic: tailscale: file: no such command: lsit; did you mean list%?;") ~= nil, action.err)
+  local helped = run(tmp, { "--help" }, nil, true)
+  assert(helped.code == 0 and helped.err == "" and #helped.seen == 0, helped.err)
 end
 
 --- A daemon that is not there fails the call, exit 5, naming the socket.

@@ -131,8 +131,10 @@ end
 --- hold a block of a known SHA-1 near-collision attack (SHAttered and
 --- its kind), which a plain SHA-1 would name the same as other bytes.
 --- @param data string The bytes to hash
-function Hash.sha1dc(data: string): (string) | (nil, Failure)
-  local digest, collision = raw.sha1dc(data)
+--- @param more string? Bytes hashed after `data`, as if joined to it: a header and its data are hashed with no copy of
+---   the two
+function Hash.sha1dc(data: string, more?: string): (string) | (nil, Failure)
+  local digest, collision = raw.sha1dc(data, more)
   if collision then
     return nil, Failure.new(("hash: the bytes hold a SHA-1 collision attack (sha1 %s)"):format(Codec.hex(digest)))
   end

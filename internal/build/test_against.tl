@@ -55,8 +55,6 @@ local record test_against
     --- The old side: a checkout of cosmic, a commit of the root's repository, or a binary (a path or a name on
     --- PATH).
     old: string
-    --- The new side's binary; nil for this program.
-    binary?: string
     --- The rounds, at least six; nil where the command line gave none ([`test_against.DEFAULT_ROUNDS`]).
     rounds?: integer
     --- The least length of one child's batch.
@@ -733,12 +731,6 @@ local function against_stored(ask: test_against.Ask, id: string, named_arm: stri
     local _, _ = db:close()
     return nil
   end
-  if ask.binary ~= nil then
-    local _, _ = db:close()
-    log:complain("test: --binary names the new side of a compare with a binary; against a round of the results " ..
-        "store the new side is this cosmic")
-    return 2
-  end
   if ask.rounds ~= nil then
     local _, _ = db:close()
     log:complain("test: --rounds: against a round of the results store, the round's samples set the rounds")
@@ -984,11 +976,6 @@ function test_against.run(ask: test_against.Ask): integer
     end
     copy = chose
   else
-    if ask.binary ~= nil then
-      log:complain("test: --binary names the new side of a compare with a binary; against a commit or a " ..
-          "checkout the new side is this checkout's own tool")
-      return 2
-    end
     local missing = lacking(old, ask.selectors)
     if missing ~= nil then
       log:complain("test: --against: " .. missing .. " is not in the old side, " ..
@@ -1002,28 +989,15 @@ function test_against.run(ask: test_against.Ask): integer
       copy.selectors[#copy.selectors + 1] = selector
     end
   end
-  local new_binary: string
-  local new_argv: {string}
-  local new_env: {string: string} = {}
-  local new_fds: {integer: integer | string} = {}
-  if ask.binary ~= nil then
-    local path, trouble = resolved(ask.binary)
-    if path == nil then
-      log:complain("test: --binary " .. trouble)
-      return 2
-    end
-    new_binary, new_argv = path, { path }
-  else
-    local launched, launch_trouble = Proc.relaunch()
-    if launched == nil then
-      log:complain("test: --against: cannot start this cosmic again: " .. tostring(launch_trouble))
-      return 1
-    end
-    -- Named as this program names itself, not by the core the relaunch starts.
-    local named, _ = Proc.executable()
-    new_binary = named or assert(launched.argv[1])
-    new_argv, new_env, new_fds = launched.argv, launched.env, launched.fds
+  local launched, launch_trouble = Proc.relaunch()
+  if launched == nil then
+    log:complain("test: --against: cannot start this cosmic again: " .. tostring(launch_trouble))
+    return 1
   end
+  -- Named as this program names itself, not by the core the relaunch starts.
+  local named, _ = Proc.executable()
+  local new_binary = named or assert(launched.argv[1])
+  local new_argv, new_env, new_fds = launched.argv, launched.env, launched.fds
   -- Held while the children run: a signal ends the child that runs (Child.run's wait reads the guard), the copies
   -- go, and closing the guard then ends this process as the signal would have.
   local guard, guard_trouble = Signal.guard()

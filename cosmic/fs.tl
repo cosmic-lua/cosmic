@@ -138,6 +138,61 @@ local record Status
   stat?: sys.Stat
 end
 
+-- cosmic.fs reads and copies with loops of its own, not cosmic.stream's:
+-- it is a harness module (internal/build/harness_epoch.tl's `library`), and
+-- requiring cosmic.stream would add it, cosmic.poll, cosmic.clock and the
+-- rest it requires to `library`, where an edit to any one moves every
+-- test key. cosmic.stream also requires cosmic.fs, so the require would
+-- be a cycle.
+
+local chunk_size = 1 << 16
+
+--- What the regular file or stream `fd` holds from its position on, at most `limit` bytes; `named` is its path in a
+--- failure. The caller closes `fd`.
+local function read_fd(fd: integer, named: string, limit?: integer): (string) | (nil, Failure)
+  -- A regular file says how big it is, so its bytes come in one read
+  -- into one string of that size; chunks follow only for whatever it
+  -- holds past that, or for a file that does not say (a pipe, /proc).
+  local st, _ = sys.fstat(fd)
+  local ask = chunk_size
+  if st ~= nil and st.kind == "file" and st.size > chunk_size then
+    ask = st.size
+  end
+  local left = limit or math.maxinteger
+  local parts: mut {string} = {}
+  while left > 0 do
+    local chunk, _, errno = sys.read(fd, math.min(ask, left))
+    if chunk == nil then return nil, Failure.system(errno, named) end
+    if #chunk == 0 then break end
+    parts[#parts + 1] = chunk
+    left = left - #chunk
+    ask = chunk_size
+  end
+  -- A file read whole in one read is that read's string, not a copy.
+  if #parts == 1 then return parts[1] end
+  return table.concat(parts)
+end
+
+--- Writes all of `data` to `fd`; a write that moves nothing fails
+--- "`blame`write made no progress", `blame` being "fs: " where no caller
+--- names the file.
+--- The errno of a failed write is the third value, 0 where no system
+--- call failed.
+local function write_all(fd: integer, data: string, blame: string): (true) | (false, string, integer)
+  local at = 1
+  while at <= #data do
+    local put, trouble, errno = sys.write(fd, data, at)
+    if put == nil then
+      return false, trouble, errno
+    end
+    if put == 0 then
+      return false, blame .. "write made no progress", 0
+    end
+    at = at + put
+  end
+  return true
+end
+
 --- How many temporary files [`Fs.Dir`]'s `write` made, to name the next one.
 local dir_writes = 0
 
@@ -168,18 +223,10 @@ local class Dir
       if st == nil then return nil, Failure.of_errno(st_errno, st_why, named) end
       return nil, Failure.new("no file (" .. st.kind .. "): a Dir reads files", named)
     end
-    local parts: mut {string} = {}
-    while true do
-      local chunk, _, read_errno = sys.read(fd, 1 << 16)
-      if chunk == nil then
-        local _, _ = sys.close(fd)
-        return nil, Failure.system(read_errno, named)
-      end
-      if #chunk == 0 then break end
-      parts[#parts + 1] = chunk
-    end
+    local data, trouble = read_fd(fd, named)
     local _, _ = sys.close(fd)
-    return table.concat(parts)
+    if data == nil then return nil, trouble end
+    return data
   end
 
   --- Writes `data` to `name` through a temporary neighbor in this
@@ -216,16 +263,9 @@ local class Dir
       local set, set_why, set_errno = sys.fchmod(fd, mode)
       if not set then wrote, write_why, write_errno = false, set_why, set_errno end
     end
-    local at = 1
-    while wrote and at <= #data do
-      local put, put_why, put_errno = sys.write(fd, data, at)
-      if put == nil then
-        wrote, write_why, write_errno = false, put_why, put_errno
-      elseif put == 0 then
-        wrote, write_why = false, "write made no progress"
-      else
-        at = at + put
-      end
+    if wrote then
+      local put, put_why, put_errno = write_all(fd, data, "")
+      if not put then wrote, write_why, write_errno = false, put_why, put_errno end
     end
     local closed, close_why, close_errno = sys.close(fd)
     local failed_why, failed_errno = "", 0
@@ -448,8 +488,6 @@ local record Fs
   stderr: integer
 end
 
-local chunk_size = 1 << 16
-
 --- The most bytes a file's [`Fs.Positional`] holds at once, but for one
 --- read longer than it.
 local POSITIONAL_WINDOW <const> = 1 << 20
@@ -569,12 +607,6 @@ function Fs.positional(fd: integer, size: integer, what: string): Fs.Positional
   }
 end
 
--- cosmic.fs reads and copies with loops of its own, not cosmic.stream's:
--- it is a harness module (internal/build/harness_epoch.tl's `library`), and
--- requiring cosmic.stream would add it, cosmic.poll, cosmic.clock and the
--- rest it requires to `library`, where an edit to any one moves every
--- test key. cosmic.stream also requires cosmic.fs, so the require would
--- be a cycle.
 --- Reads the whole of a file as bytes, loading it in one call. Use this for
 --- the common io.open/io.read or io.lines case when streaming and Lua file
 --- handles are unnecessary. It returns the bytes alone, or nil and a
@@ -589,53 +621,10 @@ function Fs.read(path: string, limit?: integer): (string) | (nil, Failure)
   if fd == nil then
     return nil, Failure.system(errno, path)
   end
-  -- A regular file says how big it is, so its bytes come in one read
-  -- into one string of that size; chunks follow only for whatever it
-  -- holds past that, or for a file that does not say (a pipe, /proc).
-  local st, _ = sys.fstat(fd)
-  local ask = chunk_size
-  if st ~= nil and st.kind == "file" and st.size > chunk_size then
-    ask = st.size
-  end
-  local left = limit or math.maxinteger
-  local parts: mut {string} = {}
-  while left > 0 do
-    local chunk, _, read_errno = sys.read(fd, math.min(ask, left))
-    if chunk == nil then
-      local _, _ = sys.close(fd)
-      return nil, Failure.system(read_errno, path)
-    end
-    if #chunk == 0 then
-      break
-    end
-    parts[#parts + 1] = chunk
-    left = left - #chunk
-    ask = chunk_size
-  end
+  local data, trouble = read_fd(fd, path, limit)
   local _, _ = sys.close(fd)
-  -- A file read whole in one read is that read's string, not a copy.
-  if #parts == 1 then return parts[1] end
-  return table.concat(parts)
-end
-
---- Writes all of `data` to `fd`; a write that moves nothing fails
---- "`blame`write made no progress", `blame` being "fs: " where no caller
---- names the file.
---- The errno of a failed write is the third value, 0 where no system
---- call failed.
-local function write_all(fd: integer, data: string, blame: string): (true) | (false, string, integer)
-  local at = 1
-  while at <= #data do
-    local put, trouble, errno = sys.write(fd, data, at)
-    if put == nil then
-      return false, trouble, errno
-    end
-    if put == 0 then
-      return false, blame .. "write made no progress", 0
-    end
-    at = at + put
-  end
-  return true
+  if data == nil then return nil, trouble end
+  return data
 end
 
 -- How an object of this module is made: see the note on objects in
@@ -1643,8 +1632,9 @@ function Fs.fsync(fd: integer): (true) | (nil, Failure)
   return true
 end
 
---- Copies one regular file's bytes a chunk at a time, so a large file
---- is never held in memory whole.
+--- Copies one regular file's bytes, in the kernel where it does that
+--- (Linux, between most file systems), else a chunk at a time, so a large
+--- file is never held in memory whole.
 local function copy_bytes(from: string, to: string): (true) | (nil, Failure)
   -- A source swapped for a link, a named pipe or a terminal since its
   -- lstat is refused rather than followed, waited on for a writer, or
@@ -1667,6 +1657,16 @@ local function copy_bytes(from: string, to: string): (true) | (nil, Failure)
     return nil, Failure.system(create_errno, to)
   end
   local failure: Failure? = nil
+  -- Both descriptors move past what the kernel copied, so the loop after
+  -- goes on from there. It has nothing left to copy where the kernel
+  -- reached the end, copies what the kernel does not (another system or
+  -- file system, a sandbox that refuses the call, a /proc file, which
+  -- says it holds nothing), and meets a failing disk's or a full one's
+  -- error itself.
+  while true do
+    local copied, _, _ = sys.copy_file_range(input, output, 1 << 30)
+    if copied == nil or copied == 0 then break end
+  end
   while true do
     local chunk, _, read_errno = sys.read(input, 1 << 20)
     if chunk == nil then

@@ -115,8 +115,9 @@ inside a long string cannot take a comment, so its marker is a comment
 of its own on the line above, which begins `-- checked:` and holds the
 line below it. [`internal/build/markers.tl`] has the rules.
 
-- a finding with no marker for its code on its line is refused, by a
-  compile of the module and by the tree check: fix the code. a marker is
+- a finding with no marker for its code on its line is refused by the
+  compile of the module (by the tree check in a `.d.tl` and under
+  `testdata/`, which nothing compiles): fix the code. a marker is
   never the fix, and none is ever added.
 - a new rule of the checker that finds existing code lands with that code
   fixed. a marker written by hand for it (`-- <stage>: <code>`) is
@@ -246,7 +247,7 @@ on main's tip that holds several reviewed changes, one commit each. its
 push runs the full tests once for all of them ([`.github/workflows/ci.yml`]);
 when they pass, main moves to that very commit, and each pull request in
 it is closed. train.yml builds and lands the trains, from the pull requests
-that carry the `train` label ([`ci/README.md`]). a push to any other branch runs no CI: the checks above, run
+that are ready and whose checks passed ([`ci/README.md`]). a push to any other branch runs no CI: the checks above, run
 locally, are the branch's.
 
 a pull request runs two jobs. `check` runs `fix --check` of what it
@@ -257,11 +258,27 @@ and regressions, and asks GitHub's API for an answer through the driver.
 `linux-x86_64` runs the native suite, which stands on main's verdicts and
 so runs only the tests the change reaches. its last check is named `gate`,
 not `ci`, since these jobs are not enough to move main. once it is green
-and reviewed, mark the pull request ready (`gh pr ready`) and add the
-`train` label: that hands it to the next train. a comment says so where the
-train takes the label off again, and why. take it off yourself to keep a
-change from landing. do not merge it by the button, and do not turn auto-merge
+and reviewed, mark the pull request ready (`gh pr ready`): that hands it to
+the next train, so keep it a draft until then. a comment on it says which
+train it is on, and where one puts it off, and why; push a fix, and it boards
+again. make it a draft again to keep a change from landing. do not merge it by the button, and do not turn auto-merge
 on. start a next PR that depends on this one only once it has landed.
+
+a change under .github/workflows/ is put off with a comment, since the App that
+pushes a train may not push one. land it by hand, from a clone, as someone who may
+push to main; `GH_TOKEN` holds a token (`export GH_TOKEN=$(gh auth token)`):
+
+    bin/cosmic ci/driver.tl train-by-hand 123 124
+    bin/cosmic ci/driver.tl train-by-hand train/hand-123-124-1797912345
+
+the first builds a train of the ready, green pull requests it names, on the
+running train if there is one, pushes it, which starts its tests, and prints
+its name. the second, once they passed, moves main to it: only where `ci`
+passed on that very commit, main did not move to anything else, and no pull request in it
+changed since, and never by force. where it refuses, it says why; build the train
+again. never push to main in any other way: GitHub does not stop an
+admin's push of an untested commit. the next train waits for one made by
+hand, and closes its pull requests.
 
 on a failure, find the cause, fix it in the worktree, re-run the checks
 and push. never skip or disable a test to get green.

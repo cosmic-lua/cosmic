@@ -1,5 +1,5 @@
 --- SQLite at the Lua boundary, as core/sqlite.c keeps it: a value keeps
---- its type across it, a parameter is bound by an explicit call, and a
+--- its type across it, a parameter is bound by its type, and a
 --- handle or statement that has been closed raises from every method
 --- rather than failing quietly.
 ---
@@ -52,6 +52,12 @@ local function prepared(handle: sqlite.Handle, sql: string): sqlite.Statement
   local statement, trouble = handle:prepare(sql)
   assert(statement ~= nil, trouble)
   return statement
+end
+
+--- Binds `values` to every parameter of `statement`, each by its type.
+local function bind(statement: sqlite.Statement, values: {sqlite.Param})
+  local at, why = statement:bind_all(values)
+  assert(at == nil, why)
 end
 
 local function test_exec_runs_and_reports_a_failure()
@@ -114,11 +120,7 @@ local function test_every_kind_binds_and_reads_back_as_itself()
   local handle = memory()
   local statement = prepared(handle, "SELECT ?1, ?2, ?3, ?4, ?5")
   assert(statement:parameters() == 5)
-  assert(statement:bind_integer(1, 9007199254740993))
-  assert(statement:bind_number(2, 0.5))
-  assert(statement:bind_text(3, "text"))
-  assert(statement:bind_blob(4, "b\0l\0b"))
-  assert(statement:bind_null(5))
+  bind(statement, { 9007199254740993, 0.5, "text", { blob = "b\0l\0b" }, {} })
   assert(statement:step() == "row")
   assert(statement:columns() == 5)
   assert(statement:kind(0) == "integer")
@@ -136,11 +138,15 @@ local function test_every_kind_binds_and_reads_back_as_itself()
   handle:close()
 end
 
+--- A refused binding says the parameter's position, 0 for the list as a
+--- whole, why, and SQLite's code.
 local function test_binding_past_the_last_parameter_fails()
   local handle = memory()
   local statement = prepared(handle, "SELECT ?1")
-  failed(statement:bind_integer(2, 1))
-  failed(statement:bind_null(0))
+  local at, why, code = statement:bind_all({ 1, 2 })
+  assert(at == 0 and code == Sqlite.RANGE and why == "values holds a parameter 2, and the statement has 1", why)
+  at, why, code = statement:bind_all({})
+  assert(at == 1 and code == Sqlite.RANGE and why ~= nil)
   statement:finalize()
   handle:close()
 end
@@ -149,10 +155,10 @@ local function test_step_reports_a_constraint_failure()
   local handle = memory()
   assert(handle:exec("CREATE TABLE t (a UNIQUE)"))
   local statement = prepared(handle, "INSERT INTO t VALUES (?1)")
-  assert(statement:bind_integer(1, 1))
+  bind(statement, { 1 })
   assert(statement:step() == "done")
   assert(statement:reset())
-  assert(statement:bind_integer(1, 1))
+  bind(statement, { 1 })
   failed(statement:step())
   statement:finalize()
   handle:close()
@@ -161,7 +167,7 @@ end
 local function test_reset_runs_again_and_clears_bindings()
   local handle = memory()
   local statement = prepared(handle, "SELECT ?1")
-  assert(statement:bind_text(1, "first"))
+  bind(statement, { "first" })
   assert(statement:step() == "row")
   assert(statement:bytes(0) == "first")
   local ok, trouble = statement:reset()
@@ -172,110 +178,25 @@ local function test_reset_runs_again_and_clears_bindings()
   handle:close()
 end
 
-local function test_rewind_runs_again_and_keeps_bindings()
-  local handle = memory()
-  local statement = prepared(handle, "SELECT ?1")
-  assert(statement:bind_text(1, "kept"))
-  assert(statement:step() == "row")
-  assert(statement:bytes(0) == "kept")
-  assert(statement:step() == "done")
-  local ok, trouble = statement:rewind()
-  assert(ok == true and trouble == "", trouble)
-  assert(statement:step() == "row")
-  assert(statement:bytes(0) == "kept", "rewind keeps what was bound")
-  statement:finalize()
-  handle:close()
-end
-
-local function test_rewind_after_a_finished_statement_matches_reset()
-  local handle = memory()
-  local statement = prepared(handle, "SELECT 1")
-  assert(statement:step() == "row")
-  assert(statement:step() == "done")
-  local ok, trouble = statement:rewind()
-  assert(ok == true and trouble == "", trouble)
-  local again_ok, again = statement:reset()
-  assert(again_ok == true and again == "")
-  statement:finalize()
-  handle:close()
-end
-
-local function test_rewind_reports_the_failed_step_as_reset_does()
-  local handle = memory()
-  local statement = prepared(handle, "SELECT abs(-9223372036854775808)")
-  failed(statement:step())
-  local ok, trouble = statement:rewind()
-  failed(ok, trouble)
-  statement:finalize()
-  handle:close()
-end
-
-local function test_rewind_mid_iteration_starts_the_rows_again()
+local function test_reset_mid_iteration_starts_the_rows_again()
   local handle = memory()
   local statement = prepared(handle, "SELECT value FROM generate_series(1, 3)")
   assert(statement:step() == "row" and statement:integer(0) == 1)
   assert(statement:step() == "row" and statement:integer(0) == 2)
-  assert(statement:rewind())
+  assert(statement:reset())
   assert(statement:step() == "row" and statement:integer(0) == 1)
   statement:finalize()
   handle:close()
 end
 
-local function test_rewind_reports_a_failure_once_then_works()
+local function test_reset_reports_a_failure_once_then_works()
   local handle = memory()
   local statement = prepared(handle, "SELECT abs(-9223372036854775808)")
   failed(statement:step())
-  local ok, trouble = statement:rewind()
+  local ok, trouble = statement:reset()
   failed(ok, trouble)
-  ok, trouble = statement:rewind()
+  ok, trouble = statement:reset()
   assert(ok == true and trouble == "", trouble)
-  failed(statement:step())
-  statement:finalize()
-  handle:close()
-end
-
-local function test_rebinding_some_parameters_after_rewind_keeps_the_others()
-  local handle = memory()
-  local statement = prepared(handle, "SELECT ?1, ?2")
-  assert(statement:bind_text(1, "a"))
-  assert(statement:bind_text(2, "b"))
-  assert(statement:step() == "row")
-  assert(statement:rewind())
-  assert(statement:bind_text(2, "c"))
-  assert(statement:step() == "row")
-  assert(statement:bytes(0) == "a" and statement:bytes(1) == "c")
-  statement:finalize()
-  handle:close()
-end
-
-local function test_an_insert_loop_binds_the_fixed_column_once_and_rewinds()
-  local handle = memory()
-  assert(handle:exec("CREATE TABLE t (owner TEXT NOT NULL, n INTEGER NOT NULL)"))
-  local statement = prepared(handle, "INSERT INTO t VALUES (?1, ?2)")
-  assert(statement:bind_text(1, "me"))
-  for n = 1, 3 do
-    assert(statement:bind_integer(2, n))
-    assert(statement:step() == "done")
-    local ok, trouble = statement:rewind()
-    assert(ok == true, trouble)
-  end
-  statement:finalize()
-  local count = prepared(handle, "SELECT count(*), count(DISTINCT owner), sum(n) FROM t WHERE owner = 'me'")
-  assert(count:step() == "row")
-  assert(count:integer(0) == 3 and count:integer(1) == 1 and count:integer(2) == 6)
-  count:finalize()
-  handle:close()
-end
-
-local function test_reset_still_clears_what_an_insert_loop_bound_once()
-  local handle = memory()
-  assert(handle:exec("CREATE TABLE t (owner TEXT NOT NULL, n INTEGER NOT NULL)"))
-  local statement = prepared(handle, "INSERT INTO t VALUES (?1, ?2)")
-  assert(statement:bind_text(1, "me"))
-  assert(statement:bind_integer(2, 1))
-  assert(statement:step() == "done")
-  assert(statement:reset())
-  assert(statement:bind_integer(2, 2))
   failed(statement:step())
   statement:finalize()
   handle:close()
@@ -286,16 +207,13 @@ local function test_a_finalized_statement_raises_from_every_method()
   local statement = prepared(handle, "SELECT ?1")
   assert(select("#", statement:finalize()) == 0, "finalizing returns nothing")
   assert(select("#", statement:finalize()) == 0, "finalizing twice is harmless")
-  for _, method in ipairs({ "step", "columns", "reset", "rewind", "parameters" }) do
+  for _, method in ipairs({ "step", "columns", "reset", "parameters" }) do
     raises_saying("sqlite: the statement is closed", (statement as {string: any})[method], statement) -- checked: cast_refused
   end
-  for _, method in ipairs({ "bind_null", "name", "kind", "integer", "number", "bytes" }) do
+  for _, method in ipairs({ "name", "kind", "integer", "number", "bytes" }) do
     raises_saying("sqlite: the statement is closed", (statement as {string: any})[method], statement, 1) -- checked: cast_refused
   end
-  raises_saying("sqlite: the statement is closed", statement.bind_integer, statement, 1, 1)
-  raises_saying("sqlite: the statement is closed", statement.bind_number, statement, 1, 1.0)
-  raises_saying("sqlite: the statement is closed", statement.bind_text, statement, 1, "x")
-  raises_saying("sqlite: the statement is closed", statement.bind_blob, statement, 1, "x")
+  raises_saying("sqlite: the statement is closed", statement.bind_all, statement, { 1 })
   handle:close()
 end
 
@@ -462,12 +380,10 @@ local function test_a_column_is_named_before_any_row()
 end
 
 --- An index past what an int holds is refused, not truncated into one
---- that happens to exist: 2^32 + 1 is not parameter 1.
+--- that happens to exist: 2^32 is not column 0.
 local function test_an_index_past_an_int_raises()
   local handle = memory()
   local statement = prepared(handle, "SELECT ?1")
-  raises(statement.bind_integer, statement, (1 << 32) + 1, 7)
-  raises(statement.bind_null, statement, (1 << 32) + 1)
   assert(statement:step() == "row")
   raises(statement.integer, statement, 1 << 32)
   statement:finalize()

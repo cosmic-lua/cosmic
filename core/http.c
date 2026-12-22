@@ -42,7 +42,6 @@
 #include <strings.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
-#include <netinet/tcp.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -54,12 +53,12 @@
 
 #include "check.h"
 #include "crypto.h"
+#include "errnos.h"
 #include "fail.h"
 #include "fault.h"
 #include "memory.h"
 #include "meta.h"
 #include "process.h"
-#include "retry.h"
 #include "socket.h"
 #include "tls.h"
 
@@ -190,22 +189,6 @@ struct script {
   int sent_lost; /* recording what curl sent ran out of memory */
 };
 
-/* The most connections of a `dial` transfer opened and not yet handed
- * over by `dials`: cosmic.http takes them after every pump, so one is
- * the most a transfer holds; past these curl's connection fails. */
-#define MAX_DIALS 8
-
-/* One connection of a `dial` transfer: the far end of the socketpair
- * curl holds the other end of, nonblocking and closed on exec (-1 once
- * handed over), and the host (allocated, as the URL names it, an IPv6
- * one without brackets) and port it is for. */
-struct dialed {
-  int fd;
-  char *host;
-  long port;
-  curl_off_t id; /* curl's connection id */
-};
-
 struct transfer {
   CURL *easy;
   struct curl_slist *request_headers;
@@ -217,17 +200,26 @@ struct transfer {
   int stripped;    /* the hops from here on go with `redirect_headers` */
   struct curl_slist *connect_to;
   struct script *script;
-  /* `dial`: each connection curl opens is one end of a socketpair
-   * ([`dial_socket`]), whose other end waits here, with the host and
-   * port the connection is for, until `dials` hands it to cosmic.http
-   * to carry over a connection of the caller's. */
-  struct dialed dials[MAX_DIALS];
-  size_t dial_count;
   char errbuf[CURL_ERROR_SIZE];
 
   char *body;
   size_t body_len;
   size_t body_cap;
+
+  /* `body_stream`: curl reads the request's body from `upload_fd`, one
+   * end of a socketpair (nonblocking, -1 once closed), whose other end,
+   * `upload_peer`, `body_socket` hands to the caller to write the body
+   * into and close at its end (-1 once handed over). A read with nothing
+   * there pauses the send (`upload_paused`) until the pump finds the
+   * socket readable. `upload_failed`: the caller's body failed, so its
+   * end is no clean end of the body. The transfers with one are linked
+   * through `upload_next` for the pump. */
+  int upload_fd;
+  int upload_peer;
+  int upload_paused;
+  int upload_failed;
+  struct transfer *upload_next;
+  struct transfer **upload_prev_next;
 
   int ready;  /* the final response's headers are known, or it is over */
   int headed; /* the final response's header block has ended */
@@ -241,6 +233,8 @@ struct transfer {
    * one, [`set_method`]). */
   int sends_body;
   int keeps_body;
+  /* The body is read from `upload_fd`: it cannot be sent again. */
+  int streams_body;
   /* Why the transfer was stopped, in place of curl's words; NULL when
    * it was not. */
   const char *refusal;
@@ -265,32 +259,18 @@ struct transfer {
 static int curl_ready;
 static CURLM *shared_multi;
 
-/* The connections of `dial` transfers that curl holds open, each by
- * its end of the socketpair and curl's id for it: curl keeps one in its
- * pool past the transfer that opened it, for a later one to reuse, and
- * closes it with [`dial_close`], which moves its id to `closed_dials`
- * for `dials_closed` to hand over. `closed_dials` always has room for
- * every open one, so that closing never allocates. */
-struct open_dial {
-  curl_socket_t fd;
-  curl_off_t id;
-};
-static struct open_dial *open_dials;
-static size_t open_dial_count;
-static size_t open_dial_cap;
-static curl_off_t *closed_dials;
-static size_t closed_dial_count;
-static size_t closed_dial_cap;
 static struct script *live_scripts;
+/* The open transfers whose body is streamed (`upload_fd`). */
+static struct transfer *live_uploads;
 /* The advice that follows a failure the carried roots may have caused:
  * how to trust more roots, and how to write a copy of this binary, or of
  * a program built with it, that carries newer ones, which it can read
  * from a file when the stale roots cannot reach curl.se. */
 #define STALE_ROOTS \
   "the CA roots this binary carries may not include this peer's: " \
-  "$SSL_CERT_FILE names more to trust, and `cosmic refresh cacert " \
-  "--binary <this program> -o <copy>` writes a copy with newer ones " \
-  "(`--cacert <pem>` reads them from a file)"
+  "$SSL_CERT_FILE names more to trust, and `cosmic pack " \
+  "<this program> -o <copy> --refresh cacert` writes a copy with newer " \
+  "ones (`--cacert <pem>` reads them from a file)"
 
 /* The same advice for a request that trusts fewer roots than the binary
  * carries, as one does by default (cosmic/http/init.tl's
@@ -644,138 +624,6 @@ static int script_sockopt (void *clientp, curl_socket_t fd,
   return CURL_SOCKOPT_ALREADY_CONNECTED;
 }
 
-/* The host of the URL `t` connects for now, the one a followed
- * redirect named included (curl sets its effective URL before it
- * connects again), allocated, an IPv6 literal without its brackets and
- * with its zone after a `%`, and its port in `*port` (the scheme's
- * default where it names none); NULL where it cannot be read or memory
- * runs out. */
-static char *dial_target (struct transfer *t, long *port) {
-  const char *url = NULL;
-  if (curl_easy_getinfo(t->easy, CURLINFO_EFFECTIVE_URL, &url) != CURLE_OK ||
-      url == NULL) {
-    return NULL;
-  }
-  CURLU *u = curl_url();
-  if (u == NULL) return NULL;
-  char *host = NULL;
-  char *zone = NULL;
-  char *copy = NULL;
-  char *digits = NULL;
-  if (curl_url_set(u, CURLUPART_URL, url, 0) == CURLUE_OK &&
-      curl_url_get(u, CURLUPART_PORT, &digits, CURLU_DEFAULT_PORT) == CURLUE_OK &&
-      curl_url_get(u, CURLUPART_HOST, &host, 0) == CURLUE_OK) {
-    *port = strtol(digits, NULL, 10);
-    size_t len = strlen(host);
-    const char *from = host;
-    if (len >= 2 && host[0] == '[' && host[len - 1] == ']') {
-      from = host + 1;
-      len -= 2;
-    }
-    (void)curl_url_get(u, CURLUPART_ZONEID, &zone, 0);
-    size_t zone_len = zone != NULL ? strlen(zone) + 1 : 0;
-    copy = cosmic_malloc(len + zone_len + 1);
-    if (copy != NULL) {
-      memcpy(copy, from, len);
-      if (zone != NULL) {
-        copy[len] = '%';
-        memcpy(copy + len + 1, zone, zone_len - 1);
-      }
-      copy[len + zone_len] = '\0';
-    }
-  }
-  curl_free(digits);
-  curl_free(zone);
-  curl_free(host);
-  curl_url_cleanup(u);
-  return copy;
-}
-
-/* The CURLOPT_OPENSOCKETFUNCTION of a `dial` transfer: hands curl one end
- * of a new socketpair and keeps the other, with the host and port of the
- * URL curl connects for, for `dials` to hand to cosmic.http.
- * CURLOPT_CONNECT_TO points every connection at an address of 127/8,
- * port 0, so curl resolves no name. A URL's own port 0 is refused: the
- * URL would then name the CONNECT_TO address itself, which curl takes
- * for no CONNECT_TO at all, so that its connection could be another
- * request's. */
-static curl_socket_t dial_socket (void *clientp, curlsocktype purpose,
-                                  struct curl_sockaddr *address) {
-  (void)purpose;
-  struct transfer *t = clientp;
-  if (t->dial_count == MAX_DIALS || address->family != AF_INET) {
-    return CURL_SOCKET_BAD;
-  }
-  /* curl attaches a new connection to its transfer before it opens the
-   * connection's socket, so the id is the new connection's. */
-  curl_off_t id = -1;
-  if (curl_easy_getinfo(t->easy, CURLINFO_CONN_ID, &id) != CURLE_OK ||
-      id < 0) {
-    return CURL_SOCKET_BAD;
-  }
-  if (open_dial_count == open_dial_cap) {
-    size_t cap = open_dial_cap == 0 ? 8 : open_dial_cap * 2;
-    struct open_dial *grown = cosmic_realloc(open_dials, cap * sizeof *grown);
-    if (grown == NULL) return CURL_SOCKET_BAD;
-    open_dials = grown;
-    open_dial_cap = cap;
-  }
-  if (closed_dial_count + open_dial_count + 1 > closed_dial_cap) {
-    size_t cap = (closed_dial_count + open_dial_count + 1) * 2;
-    curl_off_t *grown = cosmic_realloc(closed_dials, cap * sizeof *grown);
-    if (grown == NULL) return CURL_SOCKET_BAD;
-    closed_dials = grown;
-    closed_dial_cap = cap;
-  }
-  long port = 0;
-  char *host = dial_target(t, &port);
-  if (host == NULL) return CURL_SOCKET_BAD;
-  if (port <= 0 || port > 65535) {
-    cosmic_free(host);
-    return CURL_SOCKET_BAD;
-  }
-  int fds[2];
-  if (socketpair(AF_UNIX, SOCK_STREAM, 0, fds) != 0) {
-    cosmic_free(host);
-    return CURL_SOCKET_BAD;
-  }
-  fcntl(fds[1], F_SETFL, fcntl(fds[1], F_GETFL) | O_NONBLOCK);
-  fcntl(fds[0], F_SETFD, FD_CLOEXEC);
-  fcntl(fds[1], F_SETFD, FD_CLOEXEC);
-#ifdef SO_NOSIGPIPE
-  int on = 1;
-  setsockopt(fds[1], SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
-#endif
-  struct dialed *d = &t->dials[t->dial_count++];
-  d->fd = fds[1];
-  d->host = host;
-  d->port = port;
-  d->id = id;
-  open_dials[open_dial_count].fd = fds[0];
-  open_dials[open_dial_count].id = id;
-  open_dial_count++;
-  return fds[0];
-}
-
-/* The CURLOPT_CLOSESOCKETFUNCTION of a `dial` transfer, whose
- * connection curl may close long after the transfer is gone (so it
- * takes no transfer): closes curl's end of the socketpair, and moves
- * the connection's id from `open_dials` to `closed_dials`, for
- * cosmic.http to close what it carried the connection over. */
-static int dial_close (void *clientp, curl_socket_t fd) {
-  (void)clientp;
-  for (size_t i = 0; i < open_dial_count; i++) {
-    if (open_dials[i].fd != fd) continue;
-    closed_dials[closed_dial_count++] = open_dials[i].id;
-    open_dials[i] = open_dials[--open_dial_count];
-    break;
-  }
-  /* A run's epoll set may watch the number, which the next file opened
-   * can take. */
-  cosmic_fd_closed(fd);
-  return close(fd);
-}
-
 static void script_free (struct script *s);
 
 /* Raises unless opts.script, on the stack top, is a list of strings. */
@@ -857,6 +705,27 @@ static size_t write_cb (char *ptr, size_t size, size_t nmemb, void *userdata) {
   t->body_len += len;
   t->ready = 1;
   return len;
+}
+
+/* The read callback of a streamed body: what the caller has written to
+ * the socketpair so far, its end at the caller's close, and a pause
+ * while it has written nothing more. A caller whose body failed ends it
+ * short, which aborts the transfer rather than send what came as all. */
+static size_t read_cb (char *buf, size_t size, size_t nitems, void *userdata) {
+  struct transfer *t = userdata;
+  if (t->upload_fd < 0) return CURL_READFUNC_ABORT;
+  for (;;) {
+    ssize_t n = read(t->upload_fd, buf, size * nitems);
+    if (n > 0) return (size_t)n;
+    if (n == 0 && !t->upload_failed) return 0;
+    if (n < 0 && errno == EINTR) continue;
+    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+      t->upload_paused = 1;
+      return CURL_READFUNC_PAUSE;
+    }
+    t->refusal = "http: the request's body failed";
+    return CURL_READFUNC_ABORT;
+  }
 }
 
 /* Whether `a` and `b`, two parsed URLs, hold the same `part`. One that
@@ -955,6 +824,13 @@ static size_t header_cb (char *ptr, size_t size, size_t nmemb, void *userdata) {
       int resends = t->sends_body &&
                     (status == 307 || status == 308 ||
                      (t->keeps_body && (status == 301 || status == 302)));
+      if (resends && t->streams_body) {
+        /* The body was read once, from the caller's stream, and is gone:
+         * returning short stops the transfer. */
+        t->refusal = "http: a redirect would send the request's body again, "
+                     "which a streamed opts.body cannot be";
+        return 0;
+      }
       if (resends || t->pinned || (t->dropping && !t->stripped)) {
         const char *from = NULL;
         curl_easy_getinfo(t->easy, CURLINFO_EFFECTIVE_URL, &from);
@@ -1036,7 +912,34 @@ static CURLMcode pump_once (const char **which) {
 static void resume (struct transfer *t) {
   if (!t->paused || t->easy == NULL) return;
   t->paused = 0;
-  curl_easy_pause(t->easy, CURLPAUSE_CONT);
+  curl_easy_pause(t->easy, t->upload_paused ? CURLPAUSE_SEND : CURLPAUSE_CONT);
+}
+
+/* Undoes the read callback's pause, as [`resume`] undoes the write
+ * callback's, keeping that one. */
+static void resume_upload (struct transfer *t) {
+  if (!t->upload_paused || t->easy == NULL) return;
+  t->upload_paused = 0;
+  curl_easy_pause(t->easy, t->paused ? CURLPAUSE_RECV : CURLPAUSE_CONT);
+}
+
+/* Resumes each streamed body's paused send whose socket has bytes, or
+ * its end, to read. */
+static void resume_uploads (void) {
+  for (struct transfer *t = live_uploads; t != NULL; t = t->upload_next) {
+    if (!t->upload_paused) continue;
+    struct pollfd p = {.fd = t->upload_fd, .events = POLLIN, .revents = 0};
+    if (t->upload_fd < 0 || poll(&p, 1, 0) != 0) resume_upload(t);
+  }
+}
+
+/* Closes a streamed body's end of its socketpair, so a caller still
+ * writing the body is told the transfer takes no more. */
+static void upload_close (struct transfer *t) {
+  if (t->upload_fd >= 0) {
+    close(t->upload_fd);
+    t->upload_fd = -1;
+  }
 }
 
 /* One step of the shared multi handle with no wait: the scripted
@@ -1047,6 +950,7 @@ static CURLMcode pump_step (const char **which) {
   for (struct script *s = live_scripts; s != NULL; s = s->next) {
     script_step(s);
   }
+  resume_uploads();
 
   int running = 0;
   mc = COSMIC_FAULT("curl_multi_perform")
@@ -1066,6 +970,7 @@ static CURLMcode pump_step (const char **which) {
       finished->done = 1;
       finished->ready = 1;
       finished->result = msg->data.result;
+      upload_close(finished);
     }
   }
   return CURLM_OK;
@@ -1221,11 +1126,16 @@ static void transfer_release (struct transfer *t) {
     script_free(t->script);
     t->script = NULL;
   }
-  for (size_t i = 0; i < t->dial_count; i++) {
-    if (t->dials[i].fd >= 0) close(t->dials[i].fd);
-    cosmic_free(t->dials[i].host);
+  upload_close(t);
+  if (t->upload_peer >= 0) {
+    close(t->upload_peer);
+    t->upload_peer = -1;
   }
-  t->dial_count = 0;
+  if (t->upload_prev_next != NULL) {
+    *t->upload_prev_next = t->upload_next;
+    if (t->upload_next != NULL) t->upload_next->upload_prev_next = t->upload_prev_next;
+    t->upload_prev_next = NULL;
+  }
   cosmic_free(t->body);
   t->body = NULL;
   t->body_cap = 0;
@@ -1368,62 +1278,6 @@ static int handle_connections (lua_State *L) {
   return 1;
 }
 
-/* The connections a `dial` transfer opened since the last call: a list
- * of {socket, host, port, id}, id curl's for the connection, each socket the far end of the socketpair
- * curl holds the other end of, now the caller's to carry; an empty list
- * for any other transfer, and for a closed one. */
-static int handle_dials (lua_State *L) {
-  /* Not `checked`: a closed handle has none, and cosmic.http asks every
-   * handle it carries for after each pump, closed or not. */
-  struct transfer *t = luaL_checkudata(L, 1, HANDLE_TYPE);
-  lua_createtable(L, (int)t->dial_count, 0);
-  lua_Integer n = 0;
-  for (size_t i = 0; i < t->dial_count; i++) {
-    struct dialed *d = &t->dials[i];
-    if (d->fd < 0) continue;
-    lua_createtable(L, 0, 3);
-    lua_pushstring(L, d->host);
-    lua_setfield(L, -2, "host");
-    lua_pushinteger(L, d->port);
-    lua_setfield(L, -2, "port");
-    lua_pushinteger(L, (lua_Integer)d->id);
-    lua_setfield(L, -2, "id");
-    /* The socket owns the descriptor once pushed; a raise before leaves
-     * it the transfer's to close. */
-    cosmic_socket_push(L, d->fd);
-    d->fd = -1;
-    lua_setfield(L, -2, "socket");
-    lua_rawseti(L, -2, ++n);
-  }
-  for (size_t i = 0; i < t->dial_count; i++) cosmic_free(t->dials[i].host);
-  t->dial_count = 0;
-  return 1;
-}
-
-/* curl's id for the connection the transfer uses now, or used last
- * (-1 before it has one), and whether the transfer goes on: once it is
- * over, curl may give that connection to another transfer. */
-static int handle_connection_id (lua_State *L) {
-  struct transfer *t = checked(L);
-  curl_off_t id = -1;
-  if (curl_easy_getinfo(t->easy, CURLINFO_CONN_ID, &id) != CURLE_OK) id = -1;
-  lua_pushinteger(L, (lua_Integer)id);
-  lua_pushboolean(L, !t->done);
-  return 2;
-}
-
-/* dials_closed(): the ids of the `dial` connections curl closed since
- * the last call, in the order it closed them. */
-static int http_dials_closed (lua_State *L) {
-  lua_createtable(L, (int)closed_dial_count, 0);
-  for (size_t i = 0; i < closed_dial_count; i++) {
-    lua_pushinteger(L, (lua_Integer)closed_dials[i]);
-    lua_rawseti(L, -2, (lua_Integer)i + 1);
-  }
-  closed_dial_count = 0;
-  return 1;
-}
-
 /* `close`, and both __gc and __close: a handle closed any way, even one
  * a finalizer elsewhere revives, is `closed`, and its methods raise. */
 static int handle_close (lua_State *L) {
@@ -1438,6 +1292,8 @@ struct request {
   const char *method; /* NULL: GET, or POST when there is a body */
   const char *body;   /* NULL: none */
   size_t body_len;
+  int streamed;           /* the body is read from `upload_fd` */
+  curl_off_t body_length; /* a streamed body's length; -1: unknown, sent chunked */
   int follow;
   const char *unix_socket; /* NULL: the network */
   const char *ca_blob; /* NULL: the trust store; else the PEM to trust */
@@ -1484,7 +1340,18 @@ static CURLcode set_method (struct transfer *t, const struct request *r,
     SET(CURLOPT_NOBODY, 1L);
     return CURLE_OK;
   }
-  if (r->body != NULL) {
+  if (r->streamed) {
+    t->sends_body = r->body_length != 0;
+    t->streams_body = 1;
+    SET(CURLOPT_POST, 1L);
+    SET(CURLOPT_READFUNCTION, read_cb);
+    SET(CURLOPT_READDATA, (void *)t);
+    /* curl sends a request again on a kept connection the server has
+     * closed meanwhile, which a body read once cannot be: a new one has
+     * no such end. */
+    SET(CURLOPT_FRESH_CONNECT, 1L);
+    SET(CURLOPT_POSTFIELDSIZE_LARGE, r->body_length);
+  } else if (r->body != NULL) {
     t->sends_body = r->body_len > 0;
     SET(CURLOPT_POSTFIELDSIZE_LARGE, (curl_off_t)r->body_len);
     SET(CURLOPT_POSTFIELDS, r->body);
@@ -1495,7 +1362,7 @@ static CURLcode set_method (struct transfer *t, const struct request *r,
   /* CURLOPT_POSTFIELDS makes a request a POST: a GET with a body is
    * named, as any other method is, so it goes as the GET it is. */
   if (method != NULL && strcmp(method, "POST") != 0 &&
-      (strcmp(method, "GET") != 0 || r->body != NULL)) {
+      (strcmp(method, "GET") != 0 || r->body != NULL || r->streamed)) {
     SET(CURLOPT_CUSTOMREQUEST, method);
     SET(CURLOPT_POSTREDIR, (long)(CURL_REDIR_POST_301 | CURL_REDIR_POST_302));
     t->keeps_body = 1;
@@ -1696,25 +1563,6 @@ static CURLcode configure_script (struct transfer *t, const char **which) {
   return CURLE_OK;
 }
 
-/* Routes every connection through a socketpair whose far end `dials`
- * hands over, for cosmic.http to carry over the caller's connection.
- * curl keeps a connection in its pool for a later transfer with the same
- * `dial` id, which CONNECT_TO's address carries: curl never reuses a
- * connection whose CONNECT_TO differs, so none goes to another dial's
- * network. [`dial_close`] says when curl closes one. */
-static CURLcode configure_dial (struct transfer *t, const char **which) {
-  CURL *easy = t->easy;
-  SET(CURLOPT_OPENSOCKETFUNCTION, dial_socket);
-  SET(CURLOPT_OPENSOCKETDATA, (void *)t);
-  SET(CURLOPT_SOCKOPTFUNCTION, script_sockopt);
-  SET(CURLOPT_CLOSESOCKETFUNCTION, dial_close);
-  SET(CURLOPT_CLOSESOCKETDATA, NULL);
-  SET(CURLOPT_CONNECT_TO, t->connect_to);
-  SET(CURLOPT_PROXY, "");
-  return CURLE_OK;
-}
-
-
 #undef SET
 
 /* Releases `t` and returns `nil, err` for an option curl refused. Never
@@ -1857,8 +1705,8 @@ static int http_open (lua_State *L) {
   r.key_blob = opt_string(L, "key_blob", &r.key_blob_len); /* index 11 */
   r.follow = opt_boolean(L, "follow", 1);
   int wait = opt_boolean(L, "wait", 1);
-  /* An id per `dial` function, 1 to 2^24 - 1; 0 is none. */
-  long dial = opt_integer(L, "dial", 0, 0xFFFFFF);
+  r.streamed = opt_boolean(L, "body_stream", 0);
+  r.body_length = (curl_off_t)opt_integer(L, "body_length", -1, LONG_MAX);
   r.classical = opt_boolean(L, "classical", 0);
   r.redirect_protocols = opt_redirect_protocols(L, r.url);
   r.max_redirects = opt_integer(L, "max_redirects", 10, MAX_REDIRECTS);
@@ -1888,8 +1736,11 @@ static int http_open (lua_State *L) {
       return failed(L, "invalid unix_socket: contains a NUL byte");
     }
   }
-  if (dial && (r.unix_socket != NULL || has_script)) {
-    return failed(L, "invalid dial: not with unix_socket or script");
+  if (r.streamed && (r.body != NULL || wait)) {
+    return failed(L, "invalid body_stream: not with body, nor with wait");
+  }
+  if (!r.streamed && r.body_length >= 0) {
+    return failed(L, "invalid body_length: only with body_stream");
   }
   if (r.ca_blob != NULL && r.ca_blob_len == 0) {
     return failed(L, "invalid ca_blob: empty");
@@ -1925,6 +1776,8 @@ static int http_open (lua_State *L) {
 #ifdef COSMIC_CHECKED
   cosmic_http_live_transfers++;
 #endif
+  t->upload_fd = -1;
+  t->upload_peer = -1;
   luaL_setmetatable(L, HANDLE_TYPE);
   if (r.body != NULL) {
     lua_pushvalue(L, 4);
@@ -1945,6 +1798,38 @@ static int http_open (lua_State *L) {
   if (t->easy == NULL) {
     transfer_release(t);
     return failed(L, "curl_easy_init failed");
+  }
+  if (r.streamed) {
+    int fds[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, fds) != 0) {
+      int err = errno;
+      transfer_release(t);
+      return failed(L, lua_pushfstring(L, "cannot make a socketpair for the streamed body: %s",
+                                      cosmic_errno_describe(err, NULL)));
+    }
+    /* The transfer owns both ends from here, so a failure below closes them. */
+    t->upload_fd = fds[0];
+    t->upload_peer = fds[1];
+    /* Nonblocking: a read of `upload_fd` with nothing there would hold
+     * the whole process inside curl. */
+    for (int i = 0; i < 2; i++) {
+      int flags = fcntl(fds[i], F_GETFL);
+      if (flags < 0 || fcntl(fds[i], F_SETFL, flags | O_NONBLOCK) != 0 ||
+          fcntl(fds[i], F_SETFD, FD_CLOEXEC) != 0) {
+        int err = errno;
+        transfer_release(t);
+        return failed(L, lua_pushfstring(L, "cannot set up the streamed body's socketpair: %s",
+                                        cosmic_errno_describe(err, NULL)));
+      }
+    }
+#ifdef SO_NOSIGPIPE
+    int on = 1;
+    setsockopt(fds[1], SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
+#endif
+    t->upload_next = live_uploads;
+    t->upload_prev_next = &live_uploads;
+    if (live_uploads != NULL) live_uploads->upload_prev_next = &t->upload_next;
+    live_uploads = t;
   }
   t->follow = r.follow;
   t->blocking = wait;
@@ -1993,21 +1878,6 @@ static int http_open (lua_State *L) {
     rc = configure_script(t, &which);
     if (rc != CURLE_OK) return setopt_failed(L, t, which, rc);
   }
-  if (dial) {
-    /* Never connected to: dial_socket makes the socket. */
-    char to[32];
-    snprintf(to, sizeof to, "::127.%ld.%ld.%ld:0", (dial >> 16) & 0xFF,
-             (dial >> 8) & 0xFF, dial & 0xFF);
-    t->connect_to = COSMIC_FAULT("curl_slist_append")
-                        ? NULL
-                        : curl_slist_append(NULL, to);
-    if (t->connect_to == NULL) {
-      transfer_release(t);
-      return failed(L, "curl_slist_append failed for dial");
-    }
-    rc = configure_dial(t, &which);
-    if (rc != CURLE_OK) return setopt_failed(L, t, which, rc);
-  }
 
   CURLMcode mc = COSMIC_FAULT("curl_multi_add_handle")
                     ? CURLM_OUT_OF_MEMORY
@@ -2050,7 +1920,8 @@ static int http_open (lua_State *L) {
  * descriptors, a list of the poll(2) events each waits for (POLLIN,
  * POLLOUT), and how long curl's own timers let the caller wait, in
  * milliseconds, -1 for no limit. The scripted transport's connections
- * are among the descriptors. The caller then calls `pump`. */
+ * are among the descriptors, as is a streamed body's socket while its
+ * send waits for more. The caller then calls `pump`. */
 static int http_pump_fds (lua_State *L) {
   lua_newtable(L);
   lua_newtable(L);
@@ -2065,6 +1936,14 @@ static int http_pump_fds (lua_State *L) {
       lua_pushinteger(L, POLLIN | (c->whole && c->written < c->reply_len ? POLLOUT : 0));
       lua_rawseti(L, -2, n);
     }
+  }
+  for (struct transfer *t = live_uploads; t != NULL; t = t->upload_next) {
+    if (!t->upload_paused || t->upload_fd < 0) continue;
+    n++;
+    lua_pushinteger(L, t->upload_fd);
+    lua_rawseti(L, -3, n);
+    lua_pushinteger(L, POLLIN);
+    lua_rawseti(L, -2, n);
   }
   long timeout_ms = -1;
   if (shared_multi != NULL) {
@@ -2097,55 +1976,6 @@ static int http_pump_fds (lua_State *L) {
   return 3;
 }
 
-/* adopt(id, fd): puts the connected stream socket `fd` in place of
- * curl's end of the `dial` connection curl's `id` names, under curl's own
- * descriptor number, so that curl reads and writes the socket itself
- * and nothing carries its bytes. The caller first moves on to `fd` what
- * curl wrote to its end, and calls this before curl can write again
- * (before the next pump): what is left in the old pair is lost. `fd`
- * stays the caller's to close; the socket lives on under curl's
- * number. False where curl has closed its end, or `fd` cannot take its
- * place. */
-static int http_adopt (lua_State *L) {
-  lua_Integer id = luaL_checkinteger(L, 1);
-  int fd = cosmic_checkfd(L, 2);
-  curl_socket_t curl_fd = CURL_SOCKET_BAD;
-  for (size_t i = 0; i < open_dial_count; i++) {
-    if (open_dials[i].id == (curl_off_t)id) {
-      curl_fd = open_dials[i].fd;
-      break;
-    }
-  }
-  if (curl_fd < 0) return cosmic_fail_effect(L, EBADF);
-  /* curl waits on its descriptor and never blocks on it; the flag is
-   * the open file's, which `fd`'s other holder shares. */
-  int flags = fcntl(fd, F_GETFL);
-  if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0) {
-    return cosmic_fail_effect(L, errno);
-  }
-  /* What curl sets on a socket it opens, which its end of the pair could
-   * not take: small writes go at once, and a write to a closed peer
-   * fails rather than raising SIGPIPE. */
-  int on = 1;
-  (void)setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof on);
-#ifdef SO_NOSIGPIPE
-  (void)setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
-#endif
-#if defined(__linux__)
-  int moved;
-  COSMIC_RETRY(moved, dup3(fd, curl_fd, O_CLOEXEC));
-#else
-  int moved;
-  COSMIC_RETRY(moved, dup2(fd, curl_fd));
-  if (moved >= 0 && fcntl(curl_fd, F_SETFD, FD_CLOEXEC) != 0) moved = -1;
-#endif
-  if (moved < 0) return cosmic_fail_effect(L, errno);
-  /* The number names another file now: a run's epoll set that watched
-   * the old one watches this one from its next wait. */
-  cosmic_fd_closed(curl_fd);
-  return cosmic_ok(L);
-}
-
 /* pump(): does what the shared multi handle has to do now, without
  * waiting, as pump_once does after its wait: true and "", or nil and
  * the multi handle's failure. */
@@ -2155,6 +1985,30 @@ static int http_pump (lua_State *L) {
   CURLMcode mc = pump_step(&which);
   if (mc != CURLM_OK) return MULTI_FAILED(L, which, mc);
   return cosmic_done(L);
+}
+
+/* handle:body_socket(): the caller's end of a streamed body's
+ * socketpair, once, as an owned socket to write the body into and close
+ * at its end; nil for any other transfer, and after the first call. */
+static int handle_body_socket (lua_State *L) {
+  struct transfer *t = checked(L);
+  if (t->upload_peer < 0) {
+    lua_pushnil(L);
+    return 1;
+  }
+  /* The socket owns the descriptor once pushed; a raise before leaves
+   * it the transfer's to close. */
+  cosmic_socket_push(L, t->upload_peer);
+  t->upload_peer = -1;
+  return 1;
+}
+
+/* handle:fail_body(): the caller's streamed body failed, so the end of
+ * its socket is no clean end of the body: the transfer fails at it. */
+static int handle_fail_body (lua_State *L) {
+  struct transfer *t = luaL_checkudata(L, 1, HANDLE_TYPE);
+  t->upload_failed = 1;
+  return 0;
 }
 
 /* handle:ready(): whether the final response's headers are known, or
@@ -2197,7 +2051,7 @@ static const luaL_Reg handle_methods[] = {
   {"sent", handle_sent},     {"connections", handle_connections},
   {"close", handle_close},   {"ready", handle_ready},
   {"settled", handle_settled}, {"waiting", handle_waiting},
-  {"dials", handle_dials},   {"connection_id", handle_connection_id},
+  {"body_socket", handle_body_socket}, {"fail_body", handle_fail_body},
   {NULL, NULL},
 };
 
@@ -2210,8 +2064,6 @@ static const luaL_Reg module[] = {
   {"verify_signature", cosmic_trust_verify_signature},
   {"pump_fds", http_pump_fds},
   {"pump", http_pump},
-  {"adopt", http_adopt},
-  {"dials_closed", http_dials_closed},
   {NULL, NULL},
 };
 

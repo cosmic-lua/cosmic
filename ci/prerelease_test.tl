@@ -140,15 +140,15 @@ local function test_release_text_is_the_shell_scripts()
       "Prerelease of commit `" .. commit .. "` from [CI run](" .. run_url .. ").\n\n" ..
       "The same Cosmic bytes were tested by all four native workers: Linux x86_64, " ..
       "Linux aarch64, macOS aarch64, and Alpine x86_64, but for the row that names the checkout each built them " ..
-      "in. The release (SHA-256 `" .. digest .. "`) is those bytes minus that row, normalised by a vacuum and " ..
-      "three header counters of the database. " ..
+      "in. The release (SHA-256 `" .. digest .. "`) is those bytes minus that row and plus one that names the " ..
+      "release, normalised by a vacuum and three header counters of the database. " ..
       "Each worker uploaded its executed-byte attestation of them, and the provenance join " ..
       "verified all four hashes before publication.\n" ..
       "\n" ..
       "`cosmic` starts on every system through its shell launcher. Each `cosmic-<system>` is the same tool with " ..
       "the launcher taken out (`cosmic pack --without launcher --arch <system>`): the kernel runs that system's core " ..
-      "directly, and the other cores stay inside. The worker of that system wrote and ran it, and SHA256SUMS " ..
-      "names each.\n")
+      "directly, and the other cores stay inside. The worker of that system wrote and ran it, without the row " ..
+      "that names the release, and SHA256SUMS names each.\n")
 end
 
 --- Whether `said` holds the Shape failure at JSON Pointer `at` that wants `expected`
@@ -234,8 +234,9 @@ local function json(value: any): string return (assert(Json.encode_any(value))) 
 local function array_of(items: {string}): string return "[" .. table.concat(items, ",") .. "]" end
 
 --- A release of the list as JSON.
-local function release(id: integer, name: string, draft: boolean): string
-  return '{"id":' .. tostring(id) .. ',"tag_name":' .. json(name) .. ',"draft":' .. tostring(draft) .. "}"
+local function release(id: integer, name: string, draft: boolean, published_at?: string): string
+  local at = if published_at ~= nil then ',"published_at":' .. json(published_at) else "" end
+  return '{"id":' .. tostring(id) .. ',"tag_name":' .. json(name) .. ',"draft":' .. tostring(draft) .. at .. "}"
 end
 
 local function test_draft_ids_reads_a_page_and_says_where_the_drafts_end()
@@ -287,7 +288,7 @@ local function host_bytes(system: string, released: string): string
   return mark .. released:sub(#mark + 1, -49) .. "CosmicH1" .. released:sub(-40)
 end
 
---- The released tool of the products under `p`: linux-x86_64's without its checkout row.
+--- The tool the lanes agree on, of the products under `p`: linux-x86_64's without its checkout row.
 local function released_of(p: string): string
   return without_row(p .. "/released", read(p .. "/portable-product-linux-x86_64/cosmic"))
 end
@@ -322,9 +323,9 @@ local function product_of(tmp: string): string
   return Fixture.synthetic(tmp .. "/product.db", runner_checkout)
 end
 
-local function stage_context(tmp: string): Prerelease.Stage
+local function stage_context(tmp: string, name?: string): Prerelease.Stage
   return { products = products(tmp .. "/products", product_of(tmp)),
-    release = tmp .. "/release", commit = commit, run_url = run_prefix .. "7", smoke = function(_: string)
+    release = tmp .. "/release", name = name or tag, commit = commit, run_url = run_prefix .. "7", smoke = function(_: string)
     end }
 end
 
@@ -346,7 +347,7 @@ local function test_stage_writes_the_release(tmp: string)
 end
 
 --- A release is built from no checkout: a project in a checkout of the path CI built in, a runner's, must not be
---- taken for cosmic's own tree by it. What the lanes ran is the release but for that row.
+--- taken for cosmic's own tree by it. What the lanes ran is the release but for that row and the one that names it.
 local function test_stage_releases_a_tool_built_from_no_checkout(tmp: string)
   local s = stage_context(tmp)
   local ran: mut {string} = {}
@@ -362,9 +363,19 @@ local function test_stage_releases_a_tool_built_from_no_checkout(tmp: string)
   Prerelease.stage(s)
   local meta = Fixture.meta(s.release .. "/cosmic", tmp .. "/release.db")
   assert(meta["built_from"] == nil and meta["boot_hash"] == "kept", "the release records a checkout")
-  assert(read(s.release .. "/cosmic") == Fixture.stripped(linux, tmp .. "/again.db"))
-  assert(read(s.release .. "/cosmic") == Fixture.stripped(macos, tmp .. "/again.db"))
+  assert(meta["released_as"] == tag, "the release does not name itself")
+  for _, lane in ipairs({ linux, macos }) do
+    assert(read(s.release .. "/cosmic") == ArtifactRow.with(read(lane), tmp .. "/again.db", nil, tag))
+  end
   assert(#ran == 1 and ran[1] == read(s.release .. "/cosmic"), "the released tool was not run once, as released")
+end
+
+local function test_stage_refuses_a_name_of_another_commit(tmp: string)
+  for i, name in ipairs({ commit, "20261018-" .. string.rep("d", 40), "2026-10-18-" .. commit, tag .. "x" }) do
+    local s = stage_context(tmp .. "/case-" .. tostring(i), name)
+    refused("RELEASE_NAME is not", function() Prerelease.stage(s) end)
+    assert(not exists(s.release), name .. ": staged anyway")
+  end
 end
 
 local function test_stage_refuses_what_the_lanes_disagree_on(tmp: string)
@@ -414,7 +425,7 @@ local function test_stage_refuses_what_the_lanes_disagree_on(tmp: string)
     ["cosmic-linux-x86_64 differs from another lane's"] = function(p: string)
       write_host(p .. "/portable-product-alpine-x86_64", "alpine-x86_64", host_bytes("alpine", released_of(p)))
     end,
-    ["cosmic-macos-arm64 is no host program of the released tool"] = function(p: string)
+    ["cosmic-macos-arm64 is no host program of the tool the lanes ran"] = function(p: string)
       -- The portable tool itself, under a host program's name.
       write_host(p .. "/portable-product-macos-aarch64", "macos-aarch64", released_of(p))
     end,
@@ -449,6 +460,8 @@ local record Release
   --- The commit publishing the release makes its tag at, where the tag
   --- is missing.
   mut target?: string
+  --- When it was published, which the releases list says where set.
+  published_at?: string
 end
 
 --- A repository standing in for GitHub's, whose tables a client's `send`
@@ -469,6 +482,9 @@ local record Repo
   releases: mut {Release}
   mut assets: integer
   mut compare: {string}
+  --- How the commit compares with each other commit named here
+  --- (`compare/<other>...<commit>`): "ahead", "behind" or "diverged".
+  statuses: mut {string:string}
   --- The committer date the API sends for the commit.
   mut committed: string
   fail: mut {string:string}
@@ -585,7 +601,7 @@ local function serve_page(r: Repo, rest: string): GithubApi.Reply
   if last > #ordered then last = #ordered end
   for i = (page - 1) * 100 + 1, last do
     local rel = assert(ordered[math.tointeger(i) or 0])
-    list[#list + 1] = release(rel.id, rel.tag, rel.draft)
+    list[#list + 1] = release(rel.id, rel.tag, rel.draft, rel.published_at)
   end
   return reply(200, array_of(list))
 end
@@ -657,6 +673,12 @@ local function serve(r: Repo, request: GithubApi.Request): GithubApi.Reply?, str
     if tagged == nil then return not_found(), "" end
     local object: GitObjectJson = { sha = tagged, type = "commit" }
     return reply(200, '{"sha":' .. json(tag_object) .. ',"object":' .. json(object) .. "}"), ""
+  end
+  local other = rest:match("^compare/(%x+)%.%.%." .. commit .. "%?per_page=1$")
+  if other ~= nil and method == "GET" then
+    local status = r.statuses[other]
+    if status == nil then return not_found(), "" end
+    return reply(200, json({ status = status })), ""
   end
   if (rest:match("^compare/%x+%.%.%.refs/heads/main$") and method == "GET") == true then
     local files: mut {string} = {}
@@ -736,14 +758,14 @@ end
 --- A staged release and a fake repository for it. The client is the live
 --- one with its transport replaced, so its upload origin is the real
 --- derivation's.
-local function repo(tmp: string, bytes?: string): Repo
-  local s = stage_context(tmp)
+local function repo(tmp: string, bytes?: string, name?: string): Repo
+  local s = stage_context(tmp, name)
   s.products = products(tmp .. "/staged-products", bytes or product_of(tmp))
   Prerelease.stage(s)
   local client = assert(GithubApi.live({ GH_TOKEN = "fake-token", GITHUB_API_URL = "https://api.test" }))
   local r: Repo = { client = client, release = s.release, temp = tmp .. "/runner",
     tags = {}, annotated = {}, tag_objects = {}, branches = {}, releases = {}, assets = 100,
-    compare = {}, committed = day_committed, fail = {}, log = {}, uploaded = {} }
+    compare = {}, statuses = {}, committed = day_committed, fail = {}, log = {}, uploaded = {} }
   client.send = function(request: GithubApi.Request): GithubApi.Reply?, string
     return serve(r, request)
   end
@@ -823,9 +845,9 @@ local function test_commit_day_is_the_utc_date_of_the_committer_date()
 end
 
 local function test_publish_tags_the_commit_by_its_committer_date(tmp: string)
-  local r = repo(tmp)
-  r.committed = "2026-10-19T00:00:00Z"
   local made = "20261019-" .. commit
+  local r = repo(tmp, nil, made)
+  r.committed = "2026-10-19T00:00:00Z"
   assert(publish(r) == "prerelease published and verified: " .. made)
   assert(r.tags[made] == commit and r.tags[tag] == nil)
   for _, rel in ipairs(r.releases) do
@@ -892,6 +914,30 @@ local function test_publish_finds_a_draft_past_a_page_of_drafts(tmp: string)
   assert(#r.releases == 101, "no second release was made")
   assert(not assert(r.releases[101]).draft)
   assert(count(r, "GET repos/owner/repo/releases?per_page=100&page=2") == 1, logged(r))
+end
+
+--- The staged tool says which release it is, so one staged under another name is not published.
+local function test_publish_refuses_a_tool_that_names_another_release(tmp: string)
+  local r = repo(tmp)
+  r.committed = "2026-10-19T00:00:00Z"
+  refused("names its release " .. tag .. ", not 20261019-", function() publish(r) end)
+  assert(#r.releases == 0 and count(r, "POST") == 0, logged(r))
+end
+
+--- Each host program carries the name too, so one staged under another name, or without one, is not published.
+local function test_publish_refuses_a_host_program_that_does_not_name_the_release(tmp: string)
+  local r = repo(tmp)
+  local host = r.release .. "/cosmic-macos-arm64"
+  assert(ArtifactRow.meta(read(host), tmp .. "/host.db")["released_as"] == tag, "stage left a host program unnamed")
+  write(host, ArtifactRow.with(host_bytes("macos-arm64", read(r.release .. "/cosmic")), tmp .. "/host.db", nil, "other"))
+  refused("the staged cosmic-macos-arm64 names its release other, not " .. tag, function()
+    publish(r)
+  end)
+  write(host, host_bytes("macos-arm64", product_of(tmp .. "/unnamed")))
+  refused("the staged cosmic-macos-arm64 names its release nil, not " .. tag, function()
+    publish(r)
+  end)
+  assert(#r.releases == 0 and count(r, "POST") == 0, logged(r))
 end
 
 --- Ten pages of nothing but drafts are all the list serves: the publish
@@ -1016,6 +1062,53 @@ local function test_publish_skips_a_commit_the_default_branchs_workflows_moved_p
   assert(next(r.tags) == nil and #r.releases == 0)
   assert(count(r, "GET repos/owner/repo/compare/" .. commit .. "...refs/heads/main") == 1, logged(r))
   assert(count(r, "POST repos/owner/repo/releases") == 0, logged(r))
+end
+
+--- Another run, of a newer commit, may publish between this run's gate
+--- and its publish: the publish checks again, last, and leaves its draft
+--- unpublished where a release of the two newest days is newer; a newer
+--- commit of its own still publishes.
+local function test_publish_leaves_a_draft_a_newer_release_overtook(tmp: string)
+  local newer = string.rep("d", 40)
+  for _, status in ipairs({ "behind", "diverged", "ahead" }) do
+    local r = repo(tmp .. "/" .. status)
+    table.insert(r.releases, { id = 1, tag = "20991231-" .. newer, draft = false, prerelease = true,
+      assets = {}, title = "", notes = "", published_at = "2099-12-31T00:00:00Z" })
+    r.statuses[newer] = status
+    local line = publish(r)
+    assert(count(r, "GET repos/owner/repo/compare/" .. newer .. "..." .. commit .. "?per_page=1") == 1, logged(r))
+    local made = assert(r.releases[2])
+    if status == "ahead" then
+      assert(line == "prerelease published and verified: " .. tag, line)
+      assert(not made.draft, "the release is still a draft")
+    else
+      assert(line == "::warning::prerelease skipped: " .. tag .. " is left a draft: its commit is older than " ..
+          "a newest release's, " .. newer .. " (it is " .. status .. " of it)", line)
+      assert(made.draft and #made.assets == #Prerelease.assets(), "the release was published or left empty")
+      assert(count(r, "PATCH ") == 0, logged(r))
+    end
+  end
+end
+
+--- The publish says `published` in its step's outputs only where it
+--- published or verified the release: a skip hands attest nothing to sign.
+local function test_publish_says_published_only_where_it_was(tmp: string)
+  local newer = string.rep("d", 40)
+  for _, status in ipairs({ "ahead", "behind" }) do
+    local r = repo(tmp .. "/" .. status)
+    table.insert(r.releases, { id = 1, tag = "20991231-" .. newer, draft = false, prerelease = true,
+      assets = {}, title = "", notes = "", published_at = "2099-12-31T00:00:00Z" })
+    r.statuses[newer] = status
+    local out = tmp .. "/" .. status .. "/output"
+    write(out, "")
+    local code = -1
+    assert(Env.with("GITHUB_OUTPUT", out, function()
+      code = Prerelease.publish_command({}, publisher(r))
+    end))
+    assert(code == 0, status)
+    local outputs = read(out)
+    assert(outputs == (if status == "ahead" then "published=true\n" else "" end), status .. ": " .. outputs)
+  end
 end
 
 --- A refusal the default branch's workflows do not explain -- the
@@ -1177,6 +1270,7 @@ local function test_driver_stages_and_refuses_to_publish_without_a_token(tmp: st
   local env = Maps.with(Maps.without(Env.all(), { "GH_TOKEN", "GITHUB_TOKEN" }), {
     PRODUCTS = tmp .. "/staged-products",
     RELEASE = tmp .. "/driver-release",
+    RELEASE_NAME = tag,
     SOURCE_COMMIT = commit,
     SOURCE_RUN_URL = run_prefix .. "7",
     SOURCE_RUN_PREFIX = run_prefix,

@@ -72,8 +72,8 @@ body and what it keeps of the call.
    name, so each side's `require("cosmic.*")` is its own built-in
    standard library. The two alternate, a child each a round, for
    `--rounds` rounds (20, at least 6), and [`Bench.compare`] pairs the
-   rounds into a ratio, a 95% band and a verdict. `--binary` names the
-   new side, this program by default. A copy of a test file of cosmic's
+   rounds into a ratio, a 95% band and a verdict. The new
+   side is the program that runs the command. A copy of a test file of cosmic's
    own tree is checked as a project's file, which the tree's markers do
    not excuse, so in the tree `--against` takes a commit or a checkout
    instead: each side runs in its own checkout with its own tool

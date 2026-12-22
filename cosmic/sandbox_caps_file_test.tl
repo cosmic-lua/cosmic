@@ -29,10 +29,10 @@ local function unreached(policy: Sandbox.Policy): string
 end
 
 --- In a user and mount namespace of its own, binds `args[1]` (a capped directory) at `args[2]`, `args[3]` (the
---- directory above it) at `args[4]`, the cap again at `args[5]` (deep in a directory) and `args[6]` (beneath the cap)
---- at `args[7]` (`args[8]` a sibling that holds none), and says what [`Sandbox.caps_unreached`] makes of a grant of each: `name=<why>` lines, or
---- `skip=<why>` where the namespace cannot be made. CLONE_NEWUSER 0x10000000, CLONE_NEWNS 0x20000; MS_BIND 4096,
---- MS_REC 16384, MS_PRIVATE 262144.
+--- directory above it) at `args[4]`, the cap again at `args[5]` (deep in a directory) and `args[6]` (beneath the
+--- cap) at `args[7]` (`args[8]` a sibling that holds none), then `args[9]` in `args[10]`, and says what
+--- [`Sandbox.caps_unreached`] makes of a grant of each: `name=<why>` lines, or `skip=<why>` where the namespace
+--- cannot be made. CLONE_NEWUSER 0x10000000, CLONE_NEWNS 0x20000; MS_BIND 4096, MS_REC 16384, MS_PRIVATE 262144.
 test_child.register("aliases", function(args: {string}): integer
   local capped, alias, above, alias_above = args[1]!, args[2]!, args[3]!, args[4]!
   local deep, beneath, alias_beneath = args[5]!, args[6]!, args[7]!
@@ -78,6 +78,16 @@ test_child.register("aliases", function(args: {string}): integer
     { at_most = alias, letters = "r" } } }))
   print("sibling=" .. unreached({ grants = { { path = above, letters = "r" }, { path = args[8]!, letters = "rwc" }, cap } }))
   print("plain=" .. unreached({ grants = { { path = above, letters = "r" }, { path = alias, letters = "r" }, cap } }))
+  -- `args[9]` holds another name of a capped file, shown beneath `args[10]` by a bind alone.
+  local bound, bound_why = testing.mount(args[9]!, args[10]! .. "/bound", nil, 4096)
+  if not bound then
+    print("skip=mount " .. args[10]! .. "/bound: " .. tostring(bound_why))
+    return 0
+  end
+  -- A bind of a directory that a grant shows beneath the cap from elsewhere.
+  print("source=" .. unreached({ grants = { { path = capped, from = args[9]!, letters = "r" },
+    { path = args[10]!, letters = "rw" }, cap } }))
+  print("linked=" .. unreached({ grants = { { path = above, letters = "r" }, { path = args[10]!, letters = "rw" }, cap } }))
   return 0
 end)
 
@@ -91,9 +101,13 @@ local function test_a_grant_of_a_bind_alias_of_a_capped_dir_is_refused(tmp: stri
   assert(Fs.mkdirs(data .. "/.git/hooks"))
   assert(Fs.mkdirs(base .. "/hooks"))
   assert(Fs.mkdirs(base .. "/other"))
+  assert(Fs.mkdirs(base .. "/links"))
+  assert(Fs.mkdirs(base .. "/holds/bound"))
+  assert(Fs.write(data .. "/.git/config", "kept"))
+  assert(sys.link(data .. "/.git/config", base .. "/links/config"))
   local started = Test.cosmic(test_child.words(base, "cosmic.sandbox_caps_file_test", "aliases",
     { data .. "/.git", base .. "/alias", data, base .. "/alias_above", base .. "/mnt/sub/deep", data .. "/.git/hooks",
-      base .. "/hooks", base .. "/other" }),
+      base .. "/hooks", base .. "/other", base .. "/links", base .. "/holds" }),
     { timeout_ns = Child.FOREVER, stdout = "capture", stderr = "stdout" })
   local result = assert(Child.run(started.argv, started.options))
   local said = result.stdout or ""
@@ -109,6 +123,8 @@ local function test_a_grant_of_a_bind_alias_of_a_capped_dir_is_refused(tmp: stri
   for _, name in ipairs({ "alias", "above", "deep", "beneath" }) do
     assert((got[name] or ""):find("a mount that shows cap", 1, true) ~= nil, name .. ": " .. said)
   end
+  assert((got["linked"] or ""):find("holds/bound/config, another name of", 1, true) ~= nil, said)
+  assert((got["source"] or ""):find("holds/bound, which grant", 1, true) ~= nil, said)
   -- An alias granted no more than the cap gives is held, and so is one capped by its own name, and a sibling.
   assert(got["plain"] == "" and got["capped"] == "" and got["sibling"] == "", said)
 end
@@ -203,6 +219,21 @@ test_child.register("overlay", function(args: {string}): integer
   said("overlay", point, "rw")
   said("sibling", lower, "rw")
   said("hidden", hiding, "rwc")
+  local linked, linked_why = testing.mount("overlay", more .. "/upper", "overlay", 0,
+    "lowerdir=" .. lower .. ",upperdir=" .. more .. "/links,workdir=" .. more .. "/work")
+  if not linked then
+    print("skip=mount upper overlay: " .. tostring(linked_why))
+    return 0
+  end
+  said("upper", more .. "/upper", "rw")
+  -- The same directory as a lower one is not written.
+  local under, under_why = testing.mount("overlay", more .. "/under/at", "overlay", 0,
+    "lowerdir=" .. more .. "/links,upperdir=" .. more .. "/fresh,workdir=" .. more .. "/work2")
+  if not under then
+    print("skip=mount lower overlay: " .. tostring(under_why))
+    return 0
+  end
+  said("under", more .. "/under", "rw")
   return 0
 end)
 
@@ -216,9 +247,12 @@ local function test_a_grant_of_an_overlay_of_a_capped_dir_is_refused(tmp: string
   for _, dir in ipairs({ capped .. "/upper", base .. "/lower", base .. "/work", base .. "/merged",
       base .. "/hiding/inner", capped .. "/plus", capped .. "/a:b", capped .. "/linked", more .. "/plus",
       more .. "/escaped", more .. "/linked", more .. "/moving", more .. "/moved", capped .. "/c:d", capped .. "/e,f",
-      capped .. "/bound", more .. "/colon", more .. "/comma", more .. "/bound", more .. "/alias" }) do
+      capped .. "/bound", more .. "/colon", more .. "/comma", more .. "/bound", more .. "/alias",
+      more .. "/upper", more .. "/links", more .. "/work", more .. "/under/at", more .. "/fresh", more .. "/work2" }) do
     assert(Fs.mkdirs(dir))
   end
+  assert(Fs.write(capped .. "/config", "kept"))
+  assert(sys.link(capped .. "/config", more .. "/links/config"))
   assert(sys.symlink(capped, more .. "/link"))
   local started = Test.cosmic(test_child.words(base, "cosmic.sandbox_caps_file_test", "overlay",
     { capped, base .. "/lower", capped .. "/upper", base .. "/merged", base .. "/work", base .. "/hiding", more }),
@@ -235,5 +269,79 @@ local function test_a_grant_of_an_overlay_of_a_capped_dir_is_refused(tmp: string
   for _, name in ipairs({ "overlay", "plus", "escaped", "linked", "colon", "comma", "bound", "moved" }) do
     assert((got[name] or ""):find("a mount that shows cap", 1, true) ~= nil, name .. ": " .. said)
   end
-  assert(got["sibling"] == "" and got["hidden"] == "", said)
+  assert(got["sibling"] == "" and got["hidden"] == "" and got["under"] == "", said)
+  -- An overlay writes its upper directory's files, another name of a capped file among them.
+  assert((got["upper"] or ""):find("more/links/config, another name of", 1, true) ~= nil, said)
+end
+
+--- In a user and mount namespace of its own, mounts at `args[3]` a FUSE file system no program serves, whose source
+--- names `args[2]` and `args[1]`/branch, beneath the cap `args[1]`, apart at a `:`, and at `args[4]` one of another
+--- host's directory of the cap's name. Says what [`Sandbox.caps_unreached`] makes of a writable grant of the
+--- directory above it (`joined=<why>`), of `args[2]` (`sibling=<why>`) and of the one above the other host's
+--- (`remote=<why>`), or `skip=<why>`. CLONE_NEWUSER 0x10000000, CLONE_NEWNS 0x20000; MS_REC 16384, MS_PRIVATE
+--- 262144.
+test_child.register("fuse", function(args: {string}): integer
+  local capped, other, point = args[1]!, args[2]!, args[3]!
+  local uid, gid = sys.getuid(), sys.getgid()
+  local shared, shared_why = testing.unshare(0x10000000 | 0x20000)
+  if not shared then
+    print("skip=unshare: " .. tostring(shared_why))
+    return 0
+  end
+  local function wrote(path: string, text: string): boolean
+    local fd = sys.open(path, sys.O_WRONLY)
+    if fd == nil then return false end
+    local n = sys.write(fd, text)
+    local closed, _ = sys.close(fd)
+    return closed == true and n == #text
+  end
+  if not (wrote("/proc/self/setgroups", "deny") and wrote("/proc/self/uid_map", string.format("%d %d 1", uid, uid)) and
+      wrote("/proc/self/gid_map", string.format("%d %d 1", gid, gid))) then
+    print("skip=the namespace's id maps cannot be written")
+    return 0
+  end
+  local private, private_why = testing.mount(nil, "/", nil, 262144 | 16384)
+  local device, device_why = sys.open("/dev/fuse", sys.O_RDWR)
+  local second, _ = sys.open("/dev/fuse", sys.O_RDWR)
+  if not private or device == nil or second == nil then
+    print("skip=" .. tostring(private_why or device_why))
+    return 0
+  end
+  local mounted, mounted_why = testing.mount(other .. ":" .. capped .. "/branch", point, "fuse", 0,
+    string.format("fd=%d,rootmode=40000,user_id=%d,group_id=%d", device, uid, gid))
+  if not mounted then
+    print("skip=mount fuse: " .. tostring(mounted_why))
+    return 0
+  end
+  local remote, remote_why = testing.mount("devbox:" .. capped, args[4]!, "fuse", 0,
+    string.format("fd=%d,rootmode=40000,user_id=%d,group_id=%d", second, uid, gid))
+  if not remote then
+    print("skip=mount remote fuse: " .. tostring(remote_why))
+    return 0
+  end
+  local above: Sandbox.Grant = { path = Fs.dirname(capped), letters = "r" }
+  local cap: Sandbox.Grant = { at_most = capped, letters = "r" }
+  print("remote=" .. unreached({ grants = { above, { path = Fs.dirname(args[4]!), letters = "rw" }, cap } }))
+  print("joined=" .. unreached({ grants = { above, { path = Fs.dirname(point), letters = "rw" }, cap } }))
+  print("sibling=" .. unreached({ grants = { above, { path = other, letters = "rw" }, cap } }))
+  return 0
+end)
+
+--- A sandboxed worker holds no /dev/fuse, so this runs unsandboxed alone (COSMIC_TEST_SANDBOX=0, as root).
+local function test_a_grant_of_a_fuse_union_of_a_capped_dir_is_refused(tmp: string)
+  local base = assert(sys.realpath(tmp))
+  local capped = base .. "/data/.git"
+  for _, dir in ipairs({ capped .. "/branch", base .. "/other", base .. "/holds/union", base .. "/far/remote" }) do
+    assert(Fs.mkdirs(dir))
+  end
+  local started = Test.cosmic(test_child.words(base, "cosmic.sandbox_caps_file_test", "fuse",
+    { capped, base .. "/other", base .. "/holds/union", base .. "/far/remote" }),
+    { timeout_ns = Child.FOREVER, stdout = "capture", stderr = "stdout" })
+  local result = assert(Child.run(started.argv, started.options))
+  local said = result.stdout or ""
+  assert(result.code == 0, tostring(result.code) .. ": " .. said)
+  local skip = said:match("skip=([^\n]*)")
+  if skip ~= nil then Test.skip(skip) end
+  assert(said:find("joined=[^\n]*/holds/union, a mount that shows cap") ~= nil, said)
+  assert(said:find("sibling=\n", 1, true) ~= nil and said:find("remote=\n", 1, true) ~= nil, said)
 end

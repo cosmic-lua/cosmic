@@ -558,7 +558,7 @@ local function fuzz_a_loop_with_a_continue_runs_as_the_loop_with_a_goto(): Fuzz.
   })
 end
 
---- A `match` over the arms drawn: `T` and `F` for an arm of `true` and one of `false`, then perhaps `C`.
+--- A `match` over the arms drawn: `T` and `F` for an arm of `true` and one of `false`, then perhaps `C` for `| _`.
 local function gen_match(src: Fuzz.Source): string
   local arms: mut {string} = {}
   local seen: mut {string: boolean} = {}
@@ -584,15 +584,14 @@ local function runs_like_an_if_on_the_flag(input: string): boolean, string
   for arm in input:gmatch(".") do
     has[arm] = true
     if arm == "T" then
-      lines[#lines + 1] = "  | (true, x) then return \"t\" .. x"
+      lines[#lines + 1] = "  | true then return \"tv\""
     elseif arm == "F" then
-      lines[#lines + 1] = "  | (false, x) then return \"f\" .. x"
+      lines[#lines + 1] = "  | false x then return if x then \"\" else \"fv\" end"
     else
-      lines[#lines + 1] = "  | (x, y) then return \"c\" .. y"
+      lines[#lines + 1] = "  | _ then return \"cv\""
     end
   end
-  local new = "local function f(ok: boolean, v: any): boolean, any return ok, v end\n" ..
-    "local function g(ok: boolean): string\n  match f(ok, \"v\") do\n" .. table.concat(lines, "\n") ..
+  local new = "local function g(ok: boolean): string\n  match ok do\n" .. table.concat(lines, "\n") ..
     "\n  end\n  return \"none\"\nend\nreturn g(true), g(false)\n"
   local function expect(flag: string): string
     if has[flag] == true then

@@ -238,11 +238,7 @@ local function arguments(checking: boolean, parsed: Flags.Parsed): Request?, str
     request.files = parsed.words
     if #request.files == 0 then request.files = { "-" } end
   end
-  local literal, key_file = parsed.values["--hmac"], parsed.values["--hmac-file"]
-  if literal ~= nil and key_file ~= nil then
-    return nil, "name one of --hmac and --hmac-file, not both"
-  end
-  request.key = literal
+  local key_file = parsed.values["--hmac-file"]
   request.key_file = key_file
   if key_file == "-" then
     local reads: mut {string:string} = { ["--hmac-file"] = key_file }

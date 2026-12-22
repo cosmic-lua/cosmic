@@ -50,7 +50,7 @@ local record verb_spec
     --- tool would refuse an option the tree added. A `fresh` verb's line is its own too, for the first reason.
     own_line?: boolean
     --- True when a failure, too, ends in a summary on stderr: what the run
-    --- found nothing of (`db`, `docs`, `uses`, `todos`) or what is left to
+    --- found nothing of (`docs`, `uses`, `todos`) or what is left to
     --- fix (`fix`). Another verb summarizes only a run that passed; a
     --- failure's complaint says why.
     summarizes_failure?: boolean
@@ -105,7 +105,8 @@ local function described_only(command: Flags.Command, read: mut {verb_spec.Read}
     end
   end
   -- `typed` stays: a subcommand typed by no word (`fetch`'s `get`) is what a line naming none runs.
-  return { spec = command.spec, usage = command.usage, typed = command.typed,
+  return { spec = command.spec, usage = command.usage, typed = command.typed, moved = command.moved,
+    hidden = command.hidden,
     subcommands = if given ~= nil then subcommands else nil end, run = function(line: Flags.Parsed): integer
       read[1] = { line = line, path = path }
       return 0

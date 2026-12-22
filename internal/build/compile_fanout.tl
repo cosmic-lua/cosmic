@@ -228,11 +228,7 @@ function fanout.run(copies: integer, work: function(copy: integer), watch?: func
     if pid == 0 then
       -- A copy opens what it reads: a connection the process opened is the process's alone.
       Sqlite.disown()
-      local done = false
-      match pcall(work, copy) do
-      | (true) then done = true
-      | (false, _) then done = false
-      end
+      local done, _ = pcall(work, copy)
       sys.exit(if done then 0 else 1 end)
     end
     pids[copy] = pid

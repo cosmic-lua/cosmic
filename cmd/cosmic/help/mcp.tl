@@ -2,7 +2,8 @@
 --- Model Context Protocol server, revision 2026-07-28, and prints its
 --- reply as one line of JSON. The server is a program it starts and
 --- speaks to over stdio, the words after `--` (a `.tl` file first is
---- run by this program), or one at `--url` over Streamable HTTP, with
+--- run by this program, and a name with no slash is found on the PATH),
+--- or one at `--url` over Streamable HTTP, with
 --- the bearer token in the variable `--token-env NAME` names. The
 --- actions: `discover`, `tools`, `resources`, `templates`, `prompts`,
 --- `call <tool> [json]`, `read <uri>` and `prompt <name> [json]`.

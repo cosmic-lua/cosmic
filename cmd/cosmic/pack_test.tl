@@ -153,8 +153,8 @@ end
 
 --- A host program `pack` wrote keeps the prefix a portable program is made
 --- of ([`artifact.kept_prefix`], which `cosmic build` reads from such a
---- tool), takes newer data and shows its bill of materials, each through
---- the verb.
+--- tool), takes newer data and shows its bill of materials (`cosmic bom`), each
+--- through its verb.
 local function test_the_verb_refreshes_and_shows_a_host_program(tmp: string)
   local prefix = assert(artifact.trusted_prefix())
   local portable = assert(artifact.program(prefix, assert(Store.own_database())))
@@ -166,21 +166,22 @@ local function test_the_verb_refreshes_and_shows_a_host_program(tmp: string)
   local host = assert(Fs.read(tmp .. "/h"))
   assert(assert(artifact.split(host)).host)
   assert(artifact.kept_prefix(host, compress) == prefix, "the kept prefix is not the one it was cut from")
-  local listed = invoke.run({ "pack", tmp .. "/h", "--bom", "list" }, { cwd = tmp })
+  local listed = invoke.run({ "bom", tmp .. "/h" }, { cwd = tmp })
   assert(listed.code == 0 and listed.stdout:find("\ncacert ", 1, true) ~= nil, listed.stdout .. listed.stderr)
   local shown = invoke.run({ "pack", tmp .. "/h" }, { cwd = tmp })
   assert(shown.code == 0 and shown.stdout:find("launcher       kept", 1, true) ~= nil, shown.stdout .. shown.stderr)
-  local unknown = invoke.run({ "pack", tmp .. "/h", "--bom", "spdx" }, { cwd = tmp })
-  assert(unknown.code == 2 and unknown.stderr:find("--bom takes list, licenses or cyclonedx, not spdx", 1, true) ~= nil,
-    unknown.stderr)
-  local refused = invoke.run({ "pack", tmp .. "/h", "--bom", "list", "--without", "launcher" }, { cwd = tmp })
-  assert(refused.code == 2, refused.stderr)
+  local document = invoke.run({ "bom", "cyclonedx", tmp .. "/h" }, { cwd = tmp })
+  assert(document.code == 0 and document.stdout:find('"name": "h"', 1, true) ~= nil and
+      document.stdout:find('"name": "cacert"', 1, true) ~= nil, document.stdout:sub(1, 2000) .. document.stderr)
+  local moved = invoke.run({ "pack", tmp .. "/h", "--bom", "list" }, { cwd = tmp })
+  assert(moved.code == 2 and moved.stderr:find("`cosmic bom <list|licenses|cyclonedx> <file>`", 1, true) ~= nil,
+    moved.stderr)
   -- Standard output holds the binary alone; what refresh says goes to stderr.
   local piped = invoke.run({ "pack", tmp .. "/p", "-o", "-", "--cacert", bundle }, { cwd = tmp })
   assert(piped.code == 0 and piped.stdout:sub(1, 10) == "#!/bin/sh\n", piped.stderr)
   assert(not assert(artifact.split(piped.stdout)).host)
   -- The file it reads is never written, the bill of materials included.
-  local same = invoke.run({ "pack", tmp .. "/h", "--bom", "cyclonedx", "-o", tmp .. "/h" }, { cwd = tmp })
+  local same = invoke.run({ "bom", "cyclonedx", tmp .. "/h", "-o", tmp .. "/h" }, { cwd = tmp })
   assert(same.code == 1 and Fs.read(tmp .. "/h") == host, same.stderr)
   -- A command line wrong whatever the file is refused before it is read.
   local flags = invoke.run({ "pack", tmp .. "/none", "-o", tmp .. "/x", "--with", "linux-x86_64" }, { cwd = tmp })

@@ -226,22 +226,12 @@ local function cache_file(variables, create)
 end
 
 -- Runs one statement with `...` bound in order (a string as text, an
--- integer as an integer, a one-slot table as a blob), returning
+-- integer as an integer, `{ blob = bytes }` as a blob), returning
 -- whether it ran.
 local function run(db, sql, ...)
   local statement = db:prepare(sql)
   if not statement then return false end
-  for index, value in ipairs({ ... }) do
-    local bound
-    if type(value) == 'table' then
-      bound = statement:bind_blob(index, value[1])
-    elseif math.type(value) == 'integer' then
-      bound = statement:bind_integer(index, value)
-    else
-      bound = statement:bind_text(index, value)
-    end
-    if not bound then statement:finalize(); return false end
-  end
+  if statement:bind_all({ ... }) then statement:finalize(); return false end
   local stepped = statement:step()
   statement:finalize()
   return stepped == 'done' or stepped == 'row'
@@ -285,8 +275,7 @@ local function look(path, kind, key)
   local statement = db:prepare('SELECT declared, inflate(payload), digest ' ..
     'FROM bridge_v2 WHERE key = ?1 AND kind = ?2')
   if statement then
-    if statement:bind_text(1, key) and statement:bind_text(2, kind) and
-        statement:step() == 'row' then
+    if not statement:bind_all({ key, kind }) and statement:step() == 'row' then
       found = { declared = statement:bytes(0), payload = statement:bytes(1),
         digest = statement:bytes(2) }
     end
@@ -326,7 +315,7 @@ local function keep(path, kind, key, declared, payload)
     if ready and db:exec('BEGIN IMMEDIATE') then
       kept = run(db, 'INSERT OR REPLACE INTO bridge_v2 (key, kind, declared, payload, ' ..
           'digest, size, used_ns) VALUES (?1, ?2, ?3, deflate(?4), ?5, ?6, ?7)',
-        key, kind, declared, { payload }, row_digest(key, declared, payload), #payload,
+        key, kind, declared, { blob = payload }, row_digest(key, declared, payload), #payload,
         clock(sys.CLOCK_REALTIME)) and
         run(db, 'DELETE FROM bridge_v2 WHERE kind = ?1 AND key NOT IN (SELECT key ' ..
           'FROM bridge_v2 WHERE kind = ?1 ORDER BY used_ns DESC, key LIMIT ?2)',
@@ -466,7 +455,8 @@ local function requirer(codes, label)
     local record = codes[name]
     if not record then
       -- A module of the tree that no line of the seed list names fails far from its cause, so say where the line goes.
-      local ok, result = pcall(require, name)
+      -- Called by its name, not handed to `pcall`: core/surface.c serves the raw tables to no other call.
+      local ok, result = pcall(function() return require(name) end)
       if ok then return result end
       local path = name:gsub('%.', '/')
       local file = path .. '.tl'
