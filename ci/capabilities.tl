@@ -34,8 +34,8 @@
 --- - Every leg's runner has two processors or more (a hosted runner's
 ---   least), so a build forks copies of the process (`processors`).
 --- - The checked leg's core is the checked build, whose instruments the
----   tests that require `checked` use: a held run fails them if they
----   skip.
+---   tests that require `checked` use: the leg's run fails them if
+---   they skip.
 --- - tailnet-interop is tailnet-interop.yml's job, not a platform leg:
 ---   it starts headscale and Go peers on its container's loopback, sets
 ---   COSMIC_TAILNET_INTEROP for cosmic/tailnet/interop_test.tl, and

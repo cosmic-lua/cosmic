@@ -135,7 +135,7 @@ local function reap(running: Running, seconds: number): Ended
   while state == "more" do
     state = listen_to(running, deadline)
   end
-  -- Its output ends as it does, so what is left to wait is its exit alone.
+  -- Its output ends as it exits, or before, where it closes that and runs on.
   local process = require("internal.cosmic.process")
   local status = assert(process.waitpid(pid, true))
   while status.pid == 0 and state ~= "late" do
@@ -143,12 +143,13 @@ local function reap(running: Running, seconds: number): Ended
     local _, _ = Clock.sleep(Clock.ms(1))
     status = assert(process.waitpid(pid, true))
   end
-  if status.pid == 0 then
+  local late = status.pid == 0
+  if late then
     local _, _ = sys.kill(pid, sys.SIGKILL)
     status = assert(process.waitpid(pid, false))
   end
   local _, _ = sys.close(running.output)
-  return { started = true, why = "", code = status.code, signal = status.signal, timed_out = state == "late",
+  return { started = true, why = "", code = status.code, signal = status.signal, timed_out = late,
     text = running.text }
 end
 
@@ -358,7 +359,7 @@ local function test_a_port_rule_and_udp(tmp: string)
   assert(to_rule:find("^DELIVERED"), "udp to the rule's port was not sent\n" .. table.concat(report, "\n"))
   assert(to_other:find("^not delivered"), "udp to another port was sent\n" .. table.concat(report, "\n"))
   assert(bare:find("^not delivered"), "udp was sent with no rule\n" .. table.concat(report, "\n"))
-  -- What did not arrive was refused at the send, not lost.
+  -- A send past the rule is refused by the system, not only lost.
   local rule = Array.at(forms(allowed_port), 1).lines
   local sent, refused = udp_verdict(program, rule, allowed_port), udp_verdict(program, rule, other_port)
   local ruleless = udp_verdict(program, {}, allowed_port)

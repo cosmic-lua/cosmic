@@ -674,7 +674,7 @@ local function test_an_unsandboxed_fixture_neither_reads_nor_writes_shared_verdi
 end
 
 --- A fixture keeps its leg's promises and is promised each COSMIC_FIXTURE_* variable its environment sets (`env:`),
---- which a fixture requires of each it reads: a held run fails one the driver did not set.
+--- which a fixture requires of each it reads: the leg's run fails one the driver did not set.
 local function test_a_fixture_is_promised_its_variables(tmp: string)
   local Orchestration = require("ci.orchestration")
   local env: {string:string} = { COSMIC_CI_REQUIRE_SANDBOX = "1",
@@ -1966,7 +1966,7 @@ local function test_a_leg_is_given_the_requirements_it_promises()
 end
 
 --- The portable suite is promised `portable` beside its leg's names, once,
---- so a held run fails a module that requires it and finds it n/a; a suite
+--- so the leg's run fails a module that requires it and finds it n/a; a suite
 --- that is promised nothing is left so.
 local function test_the_portable_suite_is_promised_portable()
   local Orchestration = require("ci.orchestration")
