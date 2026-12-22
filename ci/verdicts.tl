@@ -14,7 +14,7 @@
 --- keeps the pages its bound frees: 125 to 150 MB where it is full. A
 --- leg's file, trimmed to what its run used, is not: some 8600 rows on
 --- aarch64 and macOS, 12800 on alpine and 17000 on linux-x86_64 on a
---- push to main, which runs the whole portable suite. Locally nothing
+--- whole leg, which runs the portable suite. Locally nothing
 --- trims but age and the bound (`cosmic cache trim verdicts PATH`). A row is keyed by
 --- everything its test was given, the harness and the runtime among
 --- them, which every change to internal/build/ moves. So most of what a file

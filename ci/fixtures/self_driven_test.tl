@@ -87,11 +87,11 @@ local function built_from(product: string, tree: string, tmp: string): string
 end
 
 --- Not in the merge queue (COSMIC_FIXTURE_SELF_BOOT=skip, from ci.yml's COSMIC_CI_SELF_BOOT): it proves the product
---- can be the next pin, which only a prerelease moves, so main's push and the daily run, which run it, meet a break
+--- can be the next pin, which only a prerelease moves, so the daily run and a manual run, which run it, meet a break
 --- in time, and the queue's `product` job is some 2 min shorter.
 local function test_the_product_boots_its_own_tree_to_itself(tmp: string)
   if Fixture.required("COSMIC_FIXTURE_SELF_BOOT") == "skip" then
-    Test.skip("the merge queue leaves the product's boot of its own tree to main's push (COSMIC_FIXTURE_SELF_BOOT=skip)")
+    Test.skip("the merge queue leaves the product's boot of its own tree to the daily run (COSMIC_FIXTURE_SELF_BOOT=skip)")
   end
   local product = Fixture.required("COSMIC_FIXTURE_PRODUCT") .. "/cosmic"
   local tree = tmp .. "/tree"

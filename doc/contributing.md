@@ -268,8 +268,8 @@ and push. never skip or disable a test to get green.
 the queue's run tests every Linux leg's native suite, linux-x86_64's
 assemble and regressions, the checked suite, the checked narrowing run, the
 root caller's tests, and the format check of what the
-change touched. the other legs' regressions and the product suite run on
-main's push. it runs no macOS: macOS's leg runs in main's daily
+change touched. the other legs' regressions and the product suite run in
+the daily run and before a prerelease. it runs no macOS: macOS's leg runs in main's daily
 scheduled run and its manual ones
 alone, so a failure only macOS shows turns main's next prerelease red after
 the change lands; fix it, or revert the change, at once. a change macOS may

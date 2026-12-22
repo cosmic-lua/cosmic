@@ -4,8 +4,8 @@
 --- Every C function of the core must be one some test enters, which only
 --- a whole run settles (internal/build/test.tl, internal/build/c_functions.tl). The queue
 --- runs the checked suite in shares, each a job of its own (ci.yml's
---- `checked`), so no share could tell; main's push, which runs it whole,
---- was the first to: on 2026-11-27 three push runs of main failed on
+--- `checked`), so no share could tell; the first whole run after a change
+--- landed was the first to: on 2026-11-27 three push runs of main failed on
 --- `core/text.c:cosmic_open_text: a C function no test enters` after the
 --- queue passed #4482. Each share now writes the functions its tests did
 --- not enter (COSMIC_TEST_UNENTERED): a first line `shard I/N`, then one
