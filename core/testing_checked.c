@@ -51,6 +51,7 @@
 #include "namespace_calls.h"
 #include "vector.h"
 #include "sqlite3.h"
+#include "socket.h"
 #include "store.h"
 #include "syscalls.h"
 #include "trust.h"
@@ -314,40 +315,11 @@ static int testing_socket_send_rights (lua_State *L) {
   int fd = cosmic_checkfd(L, 1);
   int descriptor = cosmic_checkfd(L, 2);
   int count = cosmic_checkint(L, 3);
-  luaL_argcheck(L, count >= 1 && count <= 253, 3, "expected 1 to 253 descriptors");
-  union {
-    struct cmsghdr alignment;
-    unsigned char bytes[CMSG_SPACE(253 * sizeof(int))];
-  } control;
-  memset(&control, 0, sizeof control);
-  struct msghdr message;
-  memset(&message, 0, sizeof message);
-  char marker = '\0';
-  struct iovec payload = { &marker, 1 };
-  message.msg_iov = &payload;
-  message.msg_iovlen = 1;
-  message.msg_control = control.bytes;
-  message.msg_controllen = (socklen_t)CMSG_SPACE((size_t)count * sizeof(int));
-  struct cmsghdr *rights = CMSG_FIRSTHDR(&message);
-  rights->cmsg_level = SOL_SOCKET;
-  rights->cmsg_type = SCM_RIGHTS;
-  rights->cmsg_len = (socklen_t)CMSG_LEN((size_t)count * sizeof(int));
-  for (int i = 0; i < count; i++)
-    memcpy(CMSG_DATA(rights) + (size_t)i * sizeof(int), &descriptor, sizeof descriptor);
-#if defined(MSG_NOSIGNAL)
-  const int flags = MSG_NOSIGNAL;
-#else
-  int on = 1;
-  if (setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on) != 0)
-    return cosmic_fail_effect(L, errno);
-  const int flags = 0;
-#endif
-  ssize_t sent;
-  do {
-    sent = sendmsg(fd, &message, flags);
-  } while (sent < 0 && errno == EINTR);
-  if (sent < 0) return cosmic_fail_effect(L, errno);
-  if (sent != 1) return cosmic_fail_effect(L, EPROTO);
+  luaL_argcheck(L, count >= 1 && count <= COSMIC_RIGHTS_MOST, 3, "expected 1 to 253 descriptors");
+  int fds[COSMIC_RIGHTS_MOST];
+  for (int i = 0; i < count; i++) fds[i] = descriptor;
+  int failure = cosmic_send_rights(fd, fds, (size_t)count);
+  if (failure != 0) return cosmic_fail_effect(L, failure);
   return cosmic_ok(L);
 }
 
