@@ -297,8 +297,9 @@ end
 --- return them together; nil and a [`Failure`], at the line and column
 --- the parser stopped at, when it does not read.
 function Xml.events(text: string, opts?: Xml.Options): ({Xml.Event}) | (nil, Failure)
-  local p <close>, trouble = Xml.parser(opts)
-  if p == nil then return nil, trouble end
+  local made, trouble = Xml.parser(opts)
+  if made == nil then return nil, trouble end
+  local p <close> = made
   local events, feed_trouble = p:feed(text)
   if events == nil then return nil, placed(feed_trouble) end
   local last, finish_trouble = p:finish()

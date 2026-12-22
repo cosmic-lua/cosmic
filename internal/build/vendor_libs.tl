@@ -39,9 +39,9 @@
 ---
 --- A bundle stands for the tree's own compile where every input of the
 --- libraries' compiles is the same ([`VendorLibs.key`]): the patched
---- vendor trees, each named by its contents in the manifest; every file
---- under core/ but its own C and Teal (the configuration headers the
---- libraries read, and core/simd_text.cpp, which simdutf's compiles);
+--- vendor trees, each named by its contents in the manifest; the files
+--- under core/ the release libraries read ([`VendorLibs.core`]), and none
+--- of the others there;
 --- patch/zig-lib/, which changes zig's library; build.zig, which holds
 --- the flags, and internal/build/aws_lc.zig, AWS-LC's file lists;
 --- build.zig.zon; and bin/zig.pin, the compiler. A tree that
@@ -82,6 +82,10 @@ local record VendorLibs
   libraries: {string}
   --- The patched trees the libraries are compiled from.
   trees: {string}
+  --- What the release libraries' compiles read under core/: files, and
+  --- directories (each ends in `/`) of which every file is read. A
+  --- bundle holds no checked library, so core/checked-libc/ is not here.
+  core: {string}
   --- The release targets, by `uname` (build.zig's `targets`).
   records: string
   --- How a bundle or a pin is downloaded: Http.download, or a test's
@@ -97,6 +101,9 @@ VendorLibs.libraries = { "sqlite", "sqlite-ext", "yyjson", "simdutf", "expat", "
 
 VendorLibs.trees = { "aws-lc", "bzip2", "cares", "curl", "expat", "lua", "mimalloc", "miniz", "nanopb",
   "sha1dc", "simdutf", "sqlite", "sqlite-ext", "xz", "yyjson", "zstd" }
+
+VendorLibs.core = { "core/ares_config.h", "core/bytes.h", "core/chars.h", "core/curl_config.h",
+  "core/darwin-compat/", "core/expat_config.h", "core/simd_text.cpp", "core/simd_text.h", "core/xz_config/config.h" }
 
 VendorLibs.records = "x86_64-linux-musl\tLinux\tx86_64\n" ..
   "aarch64-linux-musl\tLinux\taarch64\n" ..
@@ -128,13 +135,6 @@ local function host_target(): string?
   return nil
 end
 
---- Whether `path`, relative to the tree, is an input of the libraries'
---- compiles under core/: anything but the core's own C and Teal.
-local function core_input(path: string): boolean
-  return not (String.ends_with(path, ".c") or String.ends_with(path, ".tl") or String.ends_with(path, ".lua") or
-    String.ends_with(path, ".zig"))
-end
-
 --- The key of `root`'s vendor inputs, the patched trees as `manifest`
 --- (internal/build/patch.tl's output) names them: a sha256 over one line per
 --- input, sorted. Nil and why where an input cannot be read.
@@ -150,11 +150,19 @@ function VendorLibs.key(root: string, manifest: string): string?, string
     lines[#lines + 1] = "tree " .. dir
   end
   local files: mut {string} = { "build.zig", "internal/build/aws_lc.zig", "build.zig.zon", "bin/zig.pin" }
-  for _, under in ipairs({ "core", "patch/zig-lib" }) do
-    local walked, trouble = Fs.walk(root .. "/" .. under)
+  local directories: mut {string} = { "patch/zig-lib/" }
+  for _, path in ipairs(VendorLibs.core) do
+    if String.ends_with(path, "/") then
+      directories[#directories + 1] = path
+    else
+      files[#files + 1] = path
+    end
+  end
+  for _, under in ipairs(directories) do
+    local walked, trouble = Fs.walk(root .. "/" .. under:sub(1, -2))
     if walked == nil then return nil, under .. ": " .. tostring(trouble) end
     for _, path in ipairs(walked) do
-      if under ~= "core" or core_input(path) then files[#files + 1] = under .. "/" .. path end
+      files[#files + 1] = under .. path
     end
   end
   for _, path in ipairs(files) do
@@ -252,8 +260,9 @@ function VendorLibs.fetched(bundle: VendorLibs.Bundle, cache: string, download?:
   -- Unpacked beside `dir`, on its file system, so the rename is atomic;
   -- a boot that dies here leaves the scratch directory to the next
   -- one's sweep.
-  local scratch <close>, scratch_trouble = Fs.scratch(cache)
-  if scratch == nil then return nil, cache .. ": " .. tostring(scratch_trouble) end
+  local opened, scratch_trouble = Fs.scratch(cache)
+  if opened == nil then return nil, cache .. ": " .. tostring(scratch_trouble) end
+  local scratch <close> = opened
   local unpacked = scratch.path .. "/libs"
   local written, extract_trouble = Archive.extract(path, unpacked)
   if written == nil then return nil, path .. ": " .. tostring(extract_trouble) end
@@ -358,8 +367,9 @@ function VendorLibs.pin(root: string, manifest: string, cache: string, base?: st
   local from = base or VendorLibs.base(key)
   local made, make_trouble = Fs.mkdirs(cache)
   if not made then return nil, tostring(make_trouble) end
-  local scratch <close>, scratch_trouble = Fs.scratch(cache)
-  if scratch == nil then return nil, cache .. ": " .. tostring(scratch_trouble) end
+  local opened, scratch_trouble = Fs.scratch(cache)
+  if opened == nil then return nil, cache .. ": " .. tostring(scratch_trouble) end
+  local scratch <close> = opened
   local fetched_pin = scratch.path .. "/" .. pin_asset
   local got, got_trouble = (download or Http.download)(from .. "/" .. pin_asset, fetched_pin,
     { timeout_ns = 30 * 1000000000, classical = true })

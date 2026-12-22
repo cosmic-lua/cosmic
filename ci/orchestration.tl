@@ -223,7 +223,7 @@ end
 --- (internal/build/test_key.tl's `timeout_ns_of`). The legs not named are 1. Sized
 --- from the timeouts the merge queue met in November and December 2026:
 --- tests of 1 to 3 s on linux-x86_64 (internal.build.importer_store_test,
---- ci.github_api_test, ci.fixture_test, internal.build.test_test's four-times
+--- ci.github_api_test, ci.fixture_test, internal.build.test_coverage_test's four-times
 --- forms) ran past 10 s on a loaded macos-aarch64 or linux-aarch64
 --- runner. A test that grows past its limit still fails on
 --- linux-x86_64 and locally first, where the factor is 1. The checked
