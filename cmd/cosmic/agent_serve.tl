@@ -297,14 +297,15 @@ async function submit() {
 form.addEventListener("submit", async (ev) => {
   ev.preventDefault();
   if (sending || ended) return;
-  // What is typed or picked while the files go would be cleared with them.
-  const held = [box, files, send];
+  // What is typed or picked while files go would be cleared with them.
+  const held = files.files.length > 0 ? [box, files, send] : [];
   sending = true;
   for (const el of held) el.disabled = true;
   try { await submit(); } catch (err) { add("bad", String(err)); }
   sending = false;
   for (const el of held) el.disabled = el === send && ended;
-  box.focus();
+  // A disabled box lost the focus: it is given back where nothing else took it.
+  if (document.activeElement === document.body) box.focus();
 });
 box.addEventListener("keydown", (ev) => {
   if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); form.requestSubmit(); }

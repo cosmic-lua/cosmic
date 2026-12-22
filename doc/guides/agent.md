@@ -605,7 +605,8 @@ written before it is shown.
   a web page at `127.0.0.1` (`--port`, default 8765). It prints a URL
   with a secret token; open it once and the browser keeps a cookie. The
   page sends prompts, with images and sounds, steers and stops a turn.
-  Close the page and the session goes on; reopen it and the page shows what happened.
+  Close the page and the session goes on; reopen it and the page shows
+  what happened.
 - [`cosmic.agent`] runs the loop in a program of your own, with tools
   of its own and its own `before` and `after` hooks.
   [`cosmic.agent.show`] shows its events as the verb does, with a

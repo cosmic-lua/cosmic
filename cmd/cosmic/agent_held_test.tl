@@ -259,14 +259,14 @@ local function test_an_abort_behind_a_long_command_stops_the_turn(tmp: string)
     end }, function(address: Net.Address)
       ran = agent(tmp, { "rpc" }, { ANTHROPIC_API_KEY = "k", ANTHROPIC_BASE_URL = "http://127.0.0.1:" ..
           tostring(address.port) }, '{"type":"prompt","text":"go"}\n{"type":"follow_up","text":"' ..
-          ("x"):rep(3 * 1024 * 1024) .. '"}\n{"type":"abort"}\n')
+          ("x"):rep(12 * 1024 * 1024) .. '"}\n{"type":"abort"}\n')
     end))
   local result = assert(ran)
   if result.err:find("the session's sandbox", 1, true) ~= nil and ChildPolicy.unsandboxable(result.err) then
     Test.skip(result.err)
   end
   assert(result.code == 0 and result.out:find('"error":"stopped by the user"', 1, true) ~= nil, result.err)
-  assert(bodies <= 5, tostring(bodies))
+  assert(bodies <= 10, tostring(bodies))
 end
 
 --- A line is joined once, not at each read: joined at each, one this long takes a minute, not under a second.
@@ -276,4 +276,47 @@ local function test_a_very_long_line_is_read_in_time(tmp: string)
     '{"type":"nothing","pad":"' .. ("x"):rep(48 * 1024 * 1024) .. '"}\n')
   assert(ran.code == 0 and ran.out:find("not a command", 1, true) ~= nil, ran.err)
   assert(Clock.monotonic_ns() - started < Clock.seconds(20))
+end
+
+--- A command left half written holds no turn: it runs to its end, and the command is read once its rest comes.
+local function test_a_command_half_written_holds_no_turn(tmp: string)
+  local base = assert(Fs.absolute(searchable.open(tmp)))
+  local bodies = 0
+  local _served = assert(Server.serving({ handle = function(req: Server.Request): Server.Reply
+    local _ = assert(Stream.read_all(req.body))
+    bodies = bodies + 1
+    local reply: Json.Value = if bodies == 1 then { content = { { type = "tool_use", id = "t", name = "run",
+      input = { code = "local Clock = require(\"cosmic.clock\")\nassert(Clock.sleep(Clock.ms(500)))\n" } } },
+      stop_reason = "tool_use" } else agent_fixture.text_reply("ok") end
+    return { status = 200, headers = { ["Content-Type"] = "text/event-stream" },
+      body = agent_fixture.streamed(assert(Json.encode(reply))) }
+  end }, function(address: Net.Address)
+    local env = Test.environment()
+    env["HOME"] = base .. "/home"
+    env["XDG_CACHE_HOME"] = nil
+    env["ANTHROPIC_API_KEY"] = "k"
+    env["ANTHROPIC_BASE_URL"] = "http://127.0.0.1:" .. tostring(address.port)
+    assert(Fs.mkdirs(base .. "/home"))
+    assert(Fs.mkdirs(base .. "/work"))
+    local started = Test.cosmic({ "agent", "rpc", "--sandbox", "off" }, { env = env, cwd = base .. "/work",
+      timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream", stderr = "inherit" })
+    local child <close> = assert(Child.start(started.argv, started.options))
+    local stdin, lines = assert(child.stdin_stream), Stream.lines(assert(child.stdout_stream))
+    local function until_said(text: string)
+      while true do
+        local line, why = lines:read()
+        assert(line is string, tostring(why))
+        if line:find(text, 1, true) ~= nil then return end
+      end
+    end
+    assert(stdin:write('{"type":"prompt","text":"go"}\n{"type":'))
+    until_said('"type":"tool"')
+    assert(stdin:write('"noth'))
+    until_said('"type":"end"')
+    assert(stdin:write('ing"}\n'))
+    until_said("not a command")
+    assert(stdin:close())
+    assert(assert(child:wait()).code == 0)
+  end))
+  assert(bodies == 2)
 end

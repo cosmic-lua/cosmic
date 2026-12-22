@@ -234,21 +234,31 @@ local function wait(ns: integer): boolean
   return true
 end
 
--- How long a line that has begun is waited on for more of it, and how long in all, before the turn goes on.
-local LINE_GAP_NS <const> = Clock.ms(250)
-local LINE_MOST_NS <const> = Clock.seconds(2)
+-- How long a line that has begun is waited on for more of it, and how long one call reads, in all.
+local LINE_GAP_MS <const> = 50
+local LINE_MOST_NS <const> = Clock.seconds(1)
+-- Whether the line begun was waited on and nothing came: it is not waited on again before something does.
+local stalled = false
 
 --- A line that has begun is read to its end while it keeps coming: a pipe holds 64 KiB, so a line of many megabytes
---- would otherwise take a step of the turn for each, with an abort behind it unread.
+--- would otherwise take a step of the turn for each, with an abort behind it unread. The wait holds the thread, and
+--- yields to no other task: a tool's calls ask here too, and of two tasks woken by one chunk the second would block
+--- in its read.
 local function typed(): string?
-  local deadline = Clock.now_ns() + LINE_MOST_NS
+  local deadline = Clock.monotonic_ns() + LINE_MOST_NS
   while true do
     local line = take_line()
     if line ~= nil then return line end
     local begun = pending ~= "" or #unended > 0
-    local left = math.min(LINE_GAP_NS, math.max(0, deadline - Clock.now_ns()))
-    local ready, _ = Poll.readable(Fs.stdin, if begun then left else 0 end)
-    if not ready or not take_chunk() then return nil end
+    local waits = begun and not stalled and Clock.monotonic_ns() < deadline
+    local ready, _ = sys.poll({ Fs.stdin }, { sys.POLLIN }, if waits then LINE_GAP_MS else 0 end)
+    if ready == nil then return nil end
+    if (ready[1] or 0) == 0 then
+      stalled = waits or stalled
+      return nil
+    end
+    stalled = false
+    if not take_chunk() then return nil end
   end
 end
 

@@ -62,7 +62,7 @@ end
 local function test_secrets_are_handed_on_as_they_are()
   local odd = "a=b\255\n"
   assert(Env.with("OPENROUTER_API_KEY", odd, function()
-    assert(Env.with("GITHUB_TOKEN", nil, function()
+    assert(Env.with("ANTHROPIC_AUTH_TOKEN", nil, function()
       local handed = assert(Auth.hand())
       assert(handed.env["OPENROUTER_API_KEY"] == nil and handed.env[Auth.KEYS_VARIABLE] == tostring(Auth.KEYS_FD))
       -- take closes the descriptor it reads, so release has nothing to close here.
@@ -70,7 +70,7 @@ local function test_secrets_are_handed_on_as_they_are()
       assert(Env.set("OPENROUTER_API_KEY", nil))
       assert(Env.set(Auth.KEYS_VARIABLE, tostring(fd)))
       assert(Auth.take())
-      assert(Env.get("OPENROUTER_API_KEY") == odd and Env.get("GITHUB_TOKEN") == nil)
+      assert(Env.get("OPENROUTER_API_KEY") == odd and Env.get("ANTHROPIC_AUTH_TOKEN") == nil)
       assert(Env.get(Auth.KEYS_VARIABLE) == nil)
     end))
   end))
