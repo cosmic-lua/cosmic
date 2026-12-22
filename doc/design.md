@@ -291,8 +291,8 @@ are two headers in the same grammar:
   [`cosmic.child`], [`cosmic.proc`], [`cosmic.poll`], [`cosmic.signal`],
   [`cosmic.sandbox`] and [`cosmic.http.h1`] do. in internal/build, what
   starts, holds or runs a test's worker does, with
-  [`internal/build/compile_fanout.tl`] and
-  [`internal/build/sandbox_probe.tl`].
+  [`internal/build/compile_fanout.tl`],
+  [`internal/build/sandbox_probe.tl`] and the fakes and fixtures of tests.
 
 the annotation grammar is LuaCATS: `---@param`, `---@return`,
 `---@class`, `---@field`. the cosmopolitan fork's `definitions.lua`

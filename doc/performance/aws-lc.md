@@ -2,8 +2,8 @@
 
 cosmic's TLS and crypto library is AWS-LC. This note measures what one
 commit of it (below) costs to build and to ship, against Mbed TLS, which
-cosmic does not vendor. It answers one question: what does post-quantum TLS (an ML-KEM
-hybrid key exchange and ML-DSA certificates) cost?
+cosmic does not vendor. It answers one question: what does post-quantum
+TLS (an ML-KEM hybrid key exchange and ML-DSA certificates) cost?
 
 ## What was built
 

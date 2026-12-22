@@ -32,12 +32,12 @@ runs on every target, `cosmic build` needs every release core.
 
 ## install
 
-cosmic publishes a prerelease of main once the full CI run passes on
-Linux and macOS: each day that main has changed, and some hours after a
-change lands. So most commits have none of their own. There are no version numbers. Each Monday the newest
-prerelease is promoted to the latest release (`releases/latest`). Pick a release
-from the [releases page](https://github.com/cosmic-lua/cosmic/releases)
-or with
+cosmic publishes a prerelease of main once the full CI run passes on Linux and
+macOS: each day that main has changed, and some hours after a change lands. So
+most commits have none of their own. There are no version numbers. Each Monday
+the newest prerelease is promoted to the latest release (`releases/latest`).
+Pick a release from the [releases
+page](https://github.com/cosmic-lua/cosmic/releases) or with
 
 ```sh
 gh release list -R cosmic-lua/cosmic

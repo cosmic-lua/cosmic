@@ -694,7 +694,7 @@ fake carries it. [`Fake.place`] copies the fake and writes the text
 that the copy reads with [`Fake.given`].
 
 ```text
--- internal/build/git_fake.tl
+-- the fake, in a module of its own, such as internal/build/git_fake.tl
 local Fake = require("cosmic.fake")
 local function main(argv: {string}): integer
   print(Fake.given() or "")
