@@ -36,6 +36,7 @@ local Failure = require("cosmic.failure")
 local Fields = require("cosmic.http.fields")
 local Hash = require("cosmic.hash")
 local Message = require("cosmic.http.message")
+local Ip = require("internal.cosmic.ip")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Rand = require("cosmic.rand")
@@ -844,7 +845,10 @@ end
 --- [`WebSocket.client`] does over a connection to its host: looks the
 --- host up and tries each of its addresses in turn. Nil and a
 --- [`Failure`] where no connection is made or the handshake fails. A
---- URL with a fragment, or of another scheme, fails.
+--- URL with a fragment, or of another scheme, fails. It goes through no
+--- proxy: where the proxy variable of the URL's scheme is set, `http_proxy`
+--- for `ws://` and `https_proxy` for `wss://` (`no_proxy` is not read), a
+--- socket to a host off this machine fails.
 ---
 ---     local ws = assert(WebSocket.connect("ws://127.0.0.1:8080/echo", { protocols = { "chat" } }))
 function WebSocket.connect(url: string, opts?: DialOptions): (Socket) | (nil, Failure)
@@ -853,13 +857,23 @@ function WebSocket.connect(url: string, opts?: DialOptions): (Socket) | (nil, Fa
   local parts, why = Url.parse(url)
   if parts == nil then return nil, Failure.within(why, "websocket") end
   if parts.scheme ~= "ws" and parts.scheme ~= "wss" then
-    return nil, Failure.new("websocket: " .. url .. " is no ws:// or wss:// URL")
+    return nil, Failure.new("websocket: the URL is no ws:// or wss:// URL")
   end
   if parts.fragment ~= nil then
     return nil, Failure.new("websocket: a WebSocket URL has no fragment")
   end
   if parts.userinfo ~= nil then
     return nil, Failure.new("websocket: a WebSocket URL has no user info")
+  end
+  -- As HTTP/2's path: where a proxy is set, whatever `no_proxy` says,
+  -- only this machine is reached direct.
+  local local_only = Url.loopback(parts.host, true)
+  if not local_only then
+    local variable = require("cosmic.http.h2_fetch").proxied(if parts.scheme == "wss" then "https" else "http" end)
+    if variable ~= nil then
+      return nil, Failure.new(("websocket: WebSocket.connect goes through no proxy, and %s is set; " ..
+        "unset it, or hand WebSocket.client a connection"):format(variable))
+    end
   end
   local default_port = DEFAULT_PORTS[parts.scheme]
   local port: integer = parts.port or default_port or 0
@@ -884,10 +898,13 @@ function WebSocket.connect(url: string, opts?: DialOptions): (Socket) | (nil, Fa
   end
   local last: Failure = Failure.new("websocket: " .. parts.host .. " has no address")
   for _, resolved in ipairs(found) do
-    local conn, connect_why = Net.connect(Net.tcp(resolved.address, port),
-      { timeout_ns = timeout_ns, tls = client, server_name = if client ~= nil then parts.host else nil end })
-    if conn ~= nil then return WebSocket.client(conn, host, target, opts) end
-    last = Failure.within(connect_why, "websocket")
+    -- A DNS answer for *.localhost must not lead off the machine.
+    if not local_only or Ip.loopback(resolved.address) then
+      local conn, connect_why = Net.connect(Net.tcp(resolved.address, port),
+        { timeout_ns = timeout_ns, tls = client, server_name = if client ~= nil then parts.host else nil end })
+      if conn ~= nil then return WebSocket.client(conn, host, target, opts) end
+      last = Failure.within(connect_why, "websocket")
+    end
   end
   return nil, last
 end

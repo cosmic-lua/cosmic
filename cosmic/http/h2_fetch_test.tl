@@ -361,3 +361,26 @@ local function test_an_identity_is_not_shown_to_another_origin_a_redirect_leads_
   local said = table.concat(seen, ", ")
   assert(said == "/ client, /b none, /back client", said)
 end
+
+--- `opts.pin` names the key of the URL's origin: a redirect to another
+--- fails before that one is reached.
+local function test_a_redirect_to_another_origin_fails_with_a_pin()
+  local a = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+  local b = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+  local a_base = "https://127.0.0.1:" .. tostring(assert(a.address.port))
+  local b_base = "https://127.0.0.1:" .. tostring(assert(b.address.port))
+  local seen: mut {string} = {}
+  assert(Server.serving({
+    listening = { a, b },
+    tls = Tls.certs(Tls.static({ { cert = fixture("b.pem"), key = fixture("b.key") } }), { alpn = { "h2" } }),
+    handle = function(req: Server.Request): Server.Reply
+      seen[#seen + 1] = req.path
+      return { status = 302, headers = { Location = b_base .. "/b" } }
+    end,
+  }, function(_: Net.Address)
+    local got, why = Http.get(a_base .. "/", { timeout_ns = TIMEOUT, version = "2", roots = "none", ca = fixture("ca.pem"),
+      pin = assert(Http.public_key_pin(fixture("b.pem"))) })
+    assert(got == nil and tostring(why):find("whose key opts.pin does not pin", 1, true) ~= nil, tostring(why))
+  end))
+  assert(table.concat(seen, ", ") == "/", table.concat(seen, ", "))
+end
