@@ -876,8 +876,14 @@ end
 local class StandInNode is TsStatus.Dialer
   port: integer
   dialled: mut {string}
+  mut asked: integer
+  --- The suffix the node has once it has been asked; nil to keep its own.
+  later?: string
 
   function status(self): (Tailscale.Status) | (nil, Failure)
+    self.asked = self.asked + 1
+    local later = self.later
+    if later ~= nil and self.asked > 1 then return { ...status(), magic_dns_suffix = later } end
     return status()
   end
 
@@ -907,7 +913,7 @@ local function test_a_tailnet_target_goes_through_the_node(tmp: string)
   Poll.run(function()
     local listener = assert(Net.listen(Net.tcp("127.0.0.2", 0)))
     local echo = echoing(listener)
-    local node: StandInNode = { port = assert(listener.address.port), dialled = {} }
+    local node: StandInNode = { port = assert(listener.address.port), dialled = {}, asked = 0, later = nil }
     local result, why = Child.run({ assert(Proc.executable()), "targets", "100.64.0.9:5432", "db.tail1234.ts.net:5432",
       "100.64.0.9:5433", "127.0.0.2:" .. tostring(node.port) }, {
         policy = { setup = { database = { path = database } },
@@ -938,11 +944,38 @@ local function test_a_tailnet_target_goes_through_the_node(tmp: string)
   assert(table.concat(dialled, ",") == "100.64.0.9:5432,100.64.0.9:5432", table.concat(dialled, ","))
 end
 
+--- A start that pins its node's MagicDNS suffix makes no connection once
+--- the node has another: the program is refused, and nothing is dialled.
+local function test_a_node_that_changes_its_pinned_suffix_is_dialled_no_more(tmp: string)
+  local database = sealed_client(tmp)
+  local refusal: string? = nil
+  Poll.run(function()
+    local node: StandInNode = { port = 1, dialled = {}, asked = 0, later = "github.com" }
+    local result, why = Child.run({ assert(Proc.executable()), "targets", "100.64.0.9:5432" }, {
+      policy = { setup = { database = { path = database } }, grants = { { connect = "tag:db:5432" } } },
+      tailnet = node, tailnet_suffix = "tail1234.ts.net", stdout = "capture", stderr = "capture",
+      timeout_ns = Clock.seconds(60),
+    })
+    if result == nil then
+      assert(ChildPolicy.unsandboxable(tostring(why)), "the start was refused: " .. tostring(why))
+      refusal = tostring(why)
+      return
+    end
+    local fields = fixture.fields(assert(result.stdout))
+    local told = tostring(fields["100.64.0.9:5432"])
+    assert(told:find("^HTTP/1%.1 50%d ") ~= nil, told)
+    assert(#node.dialled == 0, table.concat(node.dialled, ","))
+    assert(node.asked == 2, "the node was asked " .. tostring(node.asked) .. " times")
+  end)
+  local refused = refusal
+  if refused ~= nil then Test.skip(refused) end
+end
+
 --- A start whose tailnet target the node routes runs in a task of
 --- Poll.run, which serves the relay: one outside a run is refused,
 --- naming the target, before anything starts.
 local function test_a_routed_start_outside_a_run_is_refused(tmp: string)
-  local node: StandInNode = { port = 1, dialled = {} }
+  local node: StandInNode = { port = 1, dialled = {}, asked = 0, later = nil }
   local child, why = Child.start({ assert(Proc.executable()) }, {
     policy = { setup = { database = { path = (sealed_client(tmp)) } }, grants = { { connect = "tag:db:5432" } } },
     tailnet = node, stdout = "null", stderr = "null", timeout_ns = Clock.seconds(60),
@@ -954,6 +987,7 @@ local function test_a_routed_start_outside_a_run_is_refused(tmp: string)
   end
   assert(message:find('connect "100.64.0.9:5432" goes through the tailnet node', 1, true) ~= nil, message)
   assert(#node.dialled == 0)
+  assert(node.asked == 1, "the start read its node's status " .. tostring(node.asked) .. " times")
 end
 
 --- A connection the starter accepts where the child cannot listen is

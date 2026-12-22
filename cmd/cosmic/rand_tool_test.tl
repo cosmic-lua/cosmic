@@ -44,6 +44,9 @@ local function test_each_subcommand_has_its_own_help(tmp: string)
     local unknown = tool_fixture.cosmic(tmp, line)
     assert(unknown.code == 2 and unknown.err:find("did you mean uuid?", 1, true) ~= nil, unknown.err)
   end
+  -- A command that is gone (`normal`) is offered to no one.
+  local near_gone = tool_fixture.cosmic(tmp, { "help", "rand", "norml" })
+  assert(near_gone.code == 2 and near_gone.err:find("has no command norml; usage: ", 1, true) ~= nil, near_gone.err)
 end
 
 --- A subcommand of a subcommand has its own help too, by either spelling.

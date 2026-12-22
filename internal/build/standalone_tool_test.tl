@@ -256,3 +256,19 @@ local function test_a_name_of_a_cosmic_module_needs_no_require(tmp: string)
   assert(refused.code ~= 0 and said:find("`Nosuch` is not declared", 1, true) ~= nil, said)
   assert(said:find("shebang.tl:2:20:", 1, true) ~= nil and said:find("shebang.tl:2:43:", 1, true) ~= nil, said)
 end
+
+--- A chunk of `-e` that requires a module of the working directory's tree finds its words in `arg`, as one that
+--- requires none does.
+local function test_a_chunk_that_requires_a_tree_module_has_arg(tmp: string)
+  assert(Fs.write(tmp .. "/util.tl", "local record util\n  name: string\nend\nutil.name = \"u\"\nreturn util\n"))
+  for _, chunk in ipairs({
+      'local u = require("util") print(u.name, #arg, arg[0], arg[1])',
+      'print("u", #arg, arg[0], arg[1])' }) do
+    local started = Test.cosmic({ "-e", chunk, "word" }, {
+      cwd = tmp, stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30),
+    })
+    local result = assert(Child.run(started.argv, started.options))
+    assert(result.ok, tostring(result.stderr))
+    assert(result.stdout == "u\t1\t-e\tword\n", tostring(result.stdout))
+  end
+end

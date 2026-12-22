@@ -4,9 +4,27 @@
 
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
+local testing = require("internal.cosmic.testing")
 local type raw_process = require("internal.cosmic.process")
 
 Test.policy{ requires = { "os:linux" } }
+
+--- A restriction holds the thread that makes it, so a process with a second
+--- one is refused, and told how many it has.
+local function test_a_restriction_is_refused_while_another_thread_lives()
+  local process = require("internal.cosmic.process")
+  local restriction: raw_process.Restriction = { promises = {}, grants = {}, rlimits = {} }
+  local record Refused
+    why: string?
+    errno: integer?
+  end
+  local refused = testing.with_thread(function(): Refused
+    local _, why, errno = process.restrict_self(restriction, {})
+    return { why = why, errno = errno }
+  end)
+  local said = tostring(refused.why)
+  assert(sys.errno_name(refused.errno or 0) == "EBUSY" and said:find("this process has 2 threads: a restriction holds the thread", 1, true) ~= nil, said)
+end
 
 --- A restriction refused after it opened its /proc handles leaves them open;
 --- a fork copies them, and a restriction in the copy lets them go: it closes a

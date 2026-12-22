@@ -519,6 +519,14 @@ local function test_loaders_follow_env_to_the_program_it_finds(tmp: string)
     local stops = assert(Sandbox.loaders(tmp .. "/script", nil, { PATH = tmp .. "/nowhere" }))
     assert(#stops == 2, line .. ": " .. table.concat(stops, " "))
   end
+  -- An interpreter that is no env takes the word as it likes: it names no
+  -- program to find on the PATH.
+  assert(Fs.rename(tmp .. "/bin/env", tmp .. "/bin/other"))
+  assert(Fs.write(tmp .. "/script", "#!" .. tmp .. "/bin/other tool\n", 493))
+  for _, dir in ipairs({ "/sbin", "/nowhere" }) do
+    local other = assert(Sandbox.loaders(tmp .. "/script", nil, { PATH = tmp .. dir }))
+    assert(#other == 2 and other[2] == sys.realpath(tmp .. "/bin/other"), table.concat(other, " "))
+  end
 end
 
 --- An ELF header of `class` (1 or 2) and `data` (1 little, 2 big endian)
@@ -1053,6 +1061,9 @@ local function test_dir_acts_where_the_check_met(tmp: string)
   assert(unmade == nil and tostring(unmade_why):find("renames it over the name", 1, true) ~= nil, unmade_why)
   local removed, removed_why = Sandbox.dir(policy, base .. "/in/moved/note.txt", "remove")
   assert(removed == nil and tostring(removed_why):find("no act of a directory held", 1, true) ~= nil, removed_why)
+  -- A name a grant covers, in a directory that is not there.
+  local absent, absent_why = Sandbox.dir(policy, base .. "/in/none/note.txt", "create")
+  assert(absent == nil and tostring(absent_why):find("^sandbox: .*/in/none") ~= nil, tostring(absent_why))
   -- A link on the path when the directory opens fails the open, as one
   -- swapped in after the check would.
   local linked, link_why = Fs.dir(granted)
