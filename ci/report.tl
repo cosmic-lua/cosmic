@@ -23,6 +23,11 @@
 -- then the medians over the qualifying runs that succeeded. A run
 -- older than `suite_runs`, or whose artifacts have expired, is reported
 -- from its step times alone and qualifies for nothing.
+-- Up to ten runs older than the last N are listed so that each of the N has
+-- one before it, and fetched only until one has rows.
+--
+-- For a person, with gh: `export GH_TOKEN=$(gh auth token)`. It reads
+-- GITHUB_REPOSITORY (else cosmic-lua/cosmic) and GITHUB_API_URL too.
 local Env = require("cosmic.env")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")

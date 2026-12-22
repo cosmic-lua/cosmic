@@ -17,8 +17,9 @@
 --- then moves to that very commit, so what lands is what was tested. One
 --- run of this command does what the train's state asks for and ends;
 --- train.yml starts it again when any run of ci ends, and on a
---- schedule. Nothing is kept between runs but the branch, those comments and
---- main's own commits, so a run that stops anywhere is taken up by the next:
+--- schedule. Nothing is kept between runs but the branch, those comments (no
+--- commit status: a job that may set one could report the `ci` that main
+--- requires) and main's own commits, so a run that stops anywhere is taken up by the next:
 ---
 --- - a train that main moved past, by one landed by hand, is dropped, and
 ---   built again;
@@ -43,7 +44,8 @@
 ---   is closed, with the commit that holds it.
 ---
 --- A pull request that conflicts with main is put off too, with a comment
---- naming the files. One that conflicts only with another in the
+--- naming the files, and so is one that met a bump of the harness's epoch
+--- on main and kept either side's value. One that conflicts only with another in the
 --- train waits for the next train.
 ---
 --- Each pull request holds one comment of the trains', edited as it joins a
@@ -481,6 +483,48 @@ local function workflow_in(c: Train.Context, from: string, to: string): string
   return ""
 end
 
+--- The file that holds the test harness's epoch, and its line of the epoch: a count and a token.
+local EPOCH_FILE <const> = "internal/build/harness_epoch.tl"
+local EPOCH_LINE <const> = 'harness_epoch%.epoch = "%d+%-(%x+)"'
+
+--- Why `tree`, main with the change from `base` to `head`, may stand on verdicts no run of it earned, "" where it
+--- does not. A branch that bumped the epoch before it held main's newest bump must end on a token of neither: under
+--- either stand the verdicts earned without the other's change. A bump made on top of main's is no such one, whatever
+--- token it sets, nor is one whose token main retired, which came with a change that landed, unless the branch ends on
+--- it. The rule errs to refuse, which costs a merge of main and a fresh token drawn on top of it: a bump that the branch
+--- took back counts, and so does one that came with another change whose token main neither holds nor retired, as
+--- history does not tell either from a resolution that kept a value. What it does not see is a rebase, which leaves no
+--- trace of when a bump was made. `--full-history`, as git else leaves out the side of a merge whose file was not
+--- kept, and `--cc`, which shows a token drawn in a merge.
+local function epoch_kept(c: Train.Context, base: string, head: string, tree: string): string
+  local bumps = git(c, { "log", "--full-history", "--cc", "--format=%x00%H", "--unified=0", base .. ".." .. head, "--",
+    EPOCH_FILE })
+  if bumps:find("\n%++" .. EPOCH_LINE) == nil then return "" end
+  local mains = c.git({ "show", MAIN .. ":" .. EPOCH_FILE })
+  local merged = c.git({ "show", tree .. ":" .. EPOCH_FILE })
+  local current = if mains.ok then mains.output:match(EPOCH_LINE) else nil end
+  local kept = if merged.ok then merged.output:match(EPOCH_LINE) else nil end
+  -- A change to the file's place or form is no bump, and harness_epoch_test.tl holds what it makes of it.
+  if current == nil or kept == nil then return "" end
+  -- The commit that brought main its token: the newest to add or drop it, as main's tip holds it.
+  local brought = git(c, { "log", "--max-count=1", "--format=%H", "-S-" .. current .. '"', MAIN, "--", EPOCH_FILE }):match("^%x+")
+  local missed = false
+  local taken = kept == current
+  for commit, patch in bumps:gmatch("%z(%x+)([^%z]*)") do
+    for token in patch:gmatch("\n%++" .. EPOCH_LINE) do
+      local landed = token ~= kept and mains.output:find('\n  "' .. token .. '",', 1, true) ~= nil
+      if token ~= current and not landed and (brought == nil or not c.git({ "merge-base", "--is-ancestor", brought, commit }).ok) then
+        missed = true
+        if token == kept then taken = true end
+      end
+    end
+  end
+  if not missed or not taken then return "" end
+  return "This branch holds a bump of `epoch` in " .. EPOCH_FILE .. " made before it held main's newest bump, and ends on " ..
+    "one of the two values. Tests may stand on verdicts earned without the other's change. Merge main, then keep neither: set `epoch` to its bare count " ..
+    "and run `bin/cosmic test internal/build/harness_epoch_test.tl`, which prints a fresh value."
+end
+
 --- Why `members` may not land as they were tested, "" where they may.
 local function changed(c: Train.Context, members: {Member}): string
   for _, member in ipairs(members) do
@@ -712,8 +756,14 @@ local function board_or_raise(c: Train.Context, pull: PullItem, share: TrainSuit
     put_off(c, pull, "This branch conflicts with main, in:" .. quoted(files))
     return "off"
   end
-  if merged.output:gsub("%s+$", "") == git(c, { "rev-parse", MAIN .. "^{tree}" }) then
+  local tree = merged.output:gsub("%s+$", "")
+  if tree == git(c, { "rev-parse", MAIN .. "^{tree}" }) then
     put_off(c, pull, "This branch changes nothing main does not hold already.")
+    return "off"
+  end
+  local kept = epoch_kept(c, base, head, tree)
+  if kept ~= "" then
+    put_off(c, pull, kept)
     return "off"
   end
   -- A conflict with the train, or nothing left to add to it, is another's

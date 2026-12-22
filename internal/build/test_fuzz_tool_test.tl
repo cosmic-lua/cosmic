@@ -99,6 +99,28 @@ local function test_a_case_that_no_property_checks_fails_the_run(tmp: string)
   assert(plain:find("the selected tests ran no fuzz property", 1, true), plain)
 end
 
+--- What a property says to the runner under a case is no part of a failing test's output, which is shown.
+local function test_a_failing_test_is_shown_without_the_runners_case_lines(tmp: string)
+  local root = project(tmp)
+  assert(Fs.write(root .. "/both_test.tl", [[
+local Fuzz = require("cosmic.fuzz")
+
+local function test_draws_then_fails()
+  print("said first")
+  Fuzz.run({
+    name = "other",
+    gen = function(src: Fuzz.Source): string return tostring(src:int(0, 9)) end,
+    check = function(_: string): (boolean, string) return true, "" end,
+  })
+  assert(false, "it fails")
+end
+]]))
+  local out, code = run(root, { "both_test.tl" }, { FUZZ_CASE = "counts:5" })
+  assert(code ~= 0, out)
+  assert(out:find("it fails", 1, true) and out:find("said first", 1, true), out)
+  assert(not out:find("fuzz case:", 1, true), out)
+end
+
 local function test_a_case_a_property_checks_passes_every_time_it_runs(tmp: string)
   local root = project(tmp)
   for _ = 1, 2 do

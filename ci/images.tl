@@ -7,6 +7,8 @@
 -- of the day, in place of the Dockerfile's pins, under a tag of its own.
 -- Each reads its context from the environment the job sets, and runs
 -- `docker`, found on PATH, from the checkout's root (GITHUB_WORKSPACE).
+-- The login takes TOKEN on its stdin, and in no argument, message or docker
+-- environment.
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")

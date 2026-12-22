@@ -535,15 +535,22 @@ local function test_a_key_holds_a_closure_store_by_its_bytes(tmp: string)
   assert(moved_key ~= key, "a change to the store's bytes left the key")
 end
 
---- The basis of a projection is kept beside it once the file is older than
---- the clock's tick, and read back the same; a write to the file, even in
+--- The basis of a projection is kept beside it, at once where the file holds its writer's signature, else once it is
+--- older than the clock's tick, and read back the same; a write to the file, even in
 --- place, makes the next read come from its rows.
 local function test_a_basis_is_kept_beside_a_projection_that_is_old_enough(tmp: string)
   local root = tmp .. "/a"
   assert(Fs.mkdirs(root))
   assert(work.close(build_and_write(root, "world", tmp .. "/whole.db")))
   local whole = tmp .. "/whole.db"
+  local signed = assert(closure_store.basis(whole))
+  assert(assert(Fs.status(whole .. ".basis")).exists, "no basis was kept of a signed file just written")
+  assert(Fs.remove(whole .. ".basis"))
+  local unsigned = assert(Sqlite.open(whole, { writable = true }))
+  assert(unsigned:exec("DELETE FROM meta WHERE key = 'projected'"))
+  assert(unsigned:close())
   local fresh = assert(closure_store.basis(whole))
+  assert(fresh.shared == signed.shared and fresh.modules["greet"] == signed.modules["greet"])
   assert(not assert(Fs.status(whole .. ".basis")).exists, "a basis was kept of a file just written")
   -- Two seconds on, by a clock the test names, not one it waits on.
   local later = Clock.now_ns() + Clock.seconds(2) + Clock.ms(100)
