@@ -312,8 +312,8 @@ local record Driver
   --- ([`Driver.Outcome.text`]), as [`SourceParse.placed`] tells one.
   placed: function(result: Outcome, offset: integer, length: integer): SourceParse.Placed
 
-  --- `words`, a message or a fix of the checker's, with each place they name (`declared at 3:14`, "nested in `R` (3:14)", and
-  --- a line alone, `(line 3)`) told as the line and column `place` returns for it.
+  --- `words`, a message or a fix of the checker's, with each place they name (`declared at 3:14`, "nested in `R` (3:14)")
+  --- told as the line and column `place` returns for it.
   retold: function(words: string, place: function(y: integer, x: integer): (integer, integer)): string
 end
 
@@ -464,13 +464,7 @@ function Driver.retold(words: string, place: function(y: integer, x: integer): (
     return head .. tostring(to_row) .. ":" .. tostring(to_column)
   end
   local told = words:gsub("(declared at )(%d+):(%d+)", placed)
-  told = told:gsub("(` %()(%d+):(%d+)%f[)]", placed)
-  return (told:gsub("(%(line )(%d+)%f[)]", function(head: string, y: string): string?
-    local row = math.tointeger(tonumber(y))
-    if row == nil then return nil end
-    local to_row, _ = place(row, 1)
-    return head .. tostring(to_row)
-  end))
+  return (told:gsub("(` %()(%d+):(%d+)%f[)]", placed))
 end
 
 --- `words`, of an error of `result`, with each place they name told as an error's own place is.

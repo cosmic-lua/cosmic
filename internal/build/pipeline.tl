@@ -693,6 +693,12 @@ local function in_the_doc(m: Module, told: {Driver.Told}): {string}
         if place == nil then return y, named end
         return place.line, place.column
       end)
+      -- Every lowering of a text keeps its lines, so only here is a line that the words name alone another's.
+      line = line:gsub("(%(line )(%d+)%f[)]", function(before: string, digits: string): string?
+        local y = math.tointeger(tonumber(digits))
+        local doc = if y ~= nil then Doctest.relocate(m.source, y) else nil end
+        return if doc ~= nil then before .. tostring(doc) else nil end
+      end)
     end
     out[#out + 1] = line
   end
