@@ -483,8 +483,6 @@ local class Tcb
     -- Before the handshake ends, no window is known.
     if self.una_at < 0 then return self.snd_nxt end
     local past = self:max_at() - self.una_at - self.snd_wnd
-    -- A FIN may go one past the window's edge.
-    if self:max_at() > self.written then past = past - 1 end
     if past <= 0 or (self.scaling and past < 1 << self.snd_scale) then return self.snd_max end
     return add(self.snd_una, self.snd_wnd)
   end
@@ -528,8 +526,17 @@ local class Tcb
     return table.concat(parts), 1, n
   end
 
+  --- Whether the FIN goes at stream offset `at`: it is queued, follows
+  --- all that was written, and went before or is inside the peer's
+  --- window, where it takes a byte's room. One past the window may be
+  --- dropped, and so would each ACK be that goes from after it.
+  function fin_goes(self, at: integer): boolean
+    return self.fin_queued and at == self.written and
+      (self:max_at() > at or at - self.una_at < self.snd_wnd)
+  end
+
   --- Sends the segment of the `n` data bytes at stream offset `at`, with
-  --- the FIN where it follows them and is queued.
+  --- the FIN where it goes after them ([`fin_goes`]).
   function transmit(self, at: integer, n: integer)
     local seq = add(self.snd_una, at - self.una_at)
     local flags = ACK
@@ -537,7 +544,7 @@ local class Tcb
     if n > 0 then data, first, last = self:slice(at, n) end
     if at + n == self.written then
       if n > 0 then flags = flags | PSH end
-      if self.fin_queued then flags = flags | FIN end
+      if self:fin_goes(at + n) then flags = flags | FIN end
     end
     self:emit(seq, flags, data, nil, first, last)
   end
@@ -565,6 +572,11 @@ local class Tcb
       self.stalled_at = at
       self:arm(at)
     end
+  end
+
+  --- Whether data or a FIN has yet to go.
+  function unsent(self): boolean
+    return self:nxt_at() < self.written + (if self.fin_queued then 1 else 0 end)
   end
 
   --- Sends what the windows and the way out allow, then an ACK where one
@@ -617,14 +629,15 @@ local class Tcb
         if n < self.snd_mss and n < unsent and n < bound - at and flight > 0 and n < self.max_snd_wnd // 2 then
           break
         end
-      elseif not self.fin_queued then
-        break
+      else
+        if not self:fin_goes(at) then break end
+        n = 0
       end
       if n > 0 and not self.link.ready(self.destination) then
         self:stall(now)
         break
       end
-      local fin = self.fin_queued and at + n == self.written
+      local fin = self:fin_goes(at + n)
       self:transmit(at, n)
       local before_max = self.snd_max
       self.snd_nxt = add(self.snd_nxt, n + (if fin then 1 else 0 end))
@@ -638,7 +651,7 @@ local class Tcb
       if fin then break end
     end
     -- The peer's window is shut and nothing is in flight: probe it.
-    if self.snd_wnd == 0 and self.written > self:nxt_at() and self.snd_nxt == self.snd_una and
+    if self.snd_wnd == 0 and self:unsent() and self.snd_nxt == self.snd_una and
         self.persist_at == nil then
       local at = now + self.rto * (1 << math.min(self.persist_backoff, 6))
       self.persist_at = at
@@ -1239,9 +1252,11 @@ local class Tcb
     local probed = false
     if not acceptable and wnd == 0 and off == 0 then
       -- A shut window takes the ACK and RST of a segment at its edge,
-      -- not its data.
+      -- not its data, and a FIN alone, which holds no buffer: a peer
+      -- that sends one there acks from after it.
       probed = true
-      acceptable, last, fin, length = true, first - 1, false, 0
+      fin = fin and size == 0
+      acceptable, last, length = true, first - 1, if fin then 1 else 0 end
     end
     if flags & RST ~= 0 then
       -- TIME-WAIT keeps its time whatever resets come (RFC 1337).
@@ -1536,7 +1551,7 @@ local class Tcb
     local persist_at = self.persist_at
     if persist_at ~= nil and persist_at <= now then
       self.persist_at = nil
-      if self.snd_wnd == 0 and self.written > self:nxt_at() then
+      if self.snd_wnd == 0 and self:unsent() then
         if self.released and self.persist_backoff >= MAX_ORPHAN_PROBES then
           self:reset("connection timed out")
           return
