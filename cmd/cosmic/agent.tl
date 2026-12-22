@@ -671,9 +671,11 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
         return Sessions.keep_push(db, session_id, repo, branch, oid)
       end }
   end
+  -- A held session's starter said which instructions files it left out ([`session_policy`]).
+  local skipped = if r.io.env("COSMIC_AGENT_HELD") == "1" then nil else r.complain end
   local s = Agent.new({ model = model, effort = got.values["--effort"], sign = sign, base_url = base,
     provider = chosen.provider, cwd = here,
-    send = r.io.send, system = Prompt.build(here, Prompt.contexts(here, r.complain),
+    send = r.io.send, system = Prompt.build(here, Prompt.contexts(here, skipped),
       { commands = commands, loads = modules, github = if github ~= nil then github.prefix else nil end }),
     sandbox = if policy == nil then nil else { policy } end, commands = commands, modules = modules,
     worker = if r.io.worker ~= nil then r.io.worker() else Worker.new() end,
@@ -1347,9 +1349,6 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string): Holding
   -- anew at each exchange.
   local named: mut {string} = { got.values["--mcp"] or mcp_config(r), r.io.env("SSL_CERT_FILE") or "",
     r.io.env("GITHUB_APP_KEY_FILE") or "" }
-  for _, context in ipairs(Prompt.contexts(here)) do
-    named[#named + 1] = context.path
-  end
   local token = r.io.env("ANTHROPIC_IDENTITY_TOKEN_FILE") or ""
   if token ~= "" then
     named[#named + 1] = Fs.dirname(if token:sub(1, 1) == "/" then token else here .. "/" .. token end)
@@ -1363,6 +1362,10 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string): Holding
         if status ~= nil and status.exists then reads[#reads + 1] = real end
       end
     end
+  end
+  -- An instructions file by the name it is found by: the root holds a link there, and what it leads to.
+  for _, context in ipairs(Prompt.contexts(here, r.complain)) do
+    reads[#reads + 1] = context.path
   end
   local env: mut {string} = {}
   for name, _ in pairs(Env.all()) do

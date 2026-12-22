@@ -52,8 +52,8 @@ local function test_the_prompt_lists_tools_rules_and_context_by_relative_path()
   assert(Prompt.build("/", {}):find("project_context", 1, true) == nil)
 end
 
---- An instructions file that is a link is read only where it leads below its own directory, to a file of the working
---- directory or an .md file: never another file the person can read. A device or a file past the cap is not read.
+--- An instructions file that is a link is read only where it leads to an .md file below its own directory: never another
+--- file the person can read. A device or a file past the cap is not read.
 local function test_an_instructions_file_reaches_no_other_file()
   local dir, outside = scratch(), scratch()
   assert(Fs.write(outside .. "/key.md", "SECRET"))
@@ -72,7 +72,10 @@ local function test_an_instructions_file_reaches_no_other_file()
     assert(Fs.symlink(target, dir .. "/" .. name))
   end
   local refused: {string: string} = { [outside .. "/key.md"] = "links out of its directory",
-    ["/dev/zero"] = "links out of its directory", [".env"] = "no .md file", ["sub"] = "no regular file" }
+    ["/dev/zero"] = "links out of its directory", [".env"] = "no .md file", ["sub/key"] = "no .md file",
+    ["dir.md"] = "no regular file" }
+  assert(Fs.write(dir .. "/sub/key", "SECRET"))
+  assert(Fs.mkdirs(dir .. "/dir.md"))
   for target, because in pairs(refused) do
     relink(target, "AGENTS.md")
     local texts, lines = read(dir .. "/sub")
@@ -84,11 +87,11 @@ local function test_an_instructions_file_reaches_no_other_file()
   relink("docs/out/key.md", "sub/AGENTS.md")
   local texts, lines = read(dir .. "/sub")
   assert(texts == "" and lines:find("sub/AGENTS.md is not read", 1, true) ~= nil, texts .. lines)
-  -- In a skipped one's place, CLAUDE.md is read; a link below its own directory is.
+  -- CLAUDE.md is read in a skipped AGENTS.md's place, and a link to an .md file below its own directory is followed.
   assert(Fs.write(dir .. "/sub/docs/rules.md", "rules"))
   relink("sub/docs/rules.md", "CLAUDE.md")
-  assert(Fs.write(dir .. "/sub/.rules", "own"))
-  relink(".rules", "sub/AGENTS.md")
+  assert(Fs.write(dir .. "/sub/own.md", "own"))
+  relink("own.md", "sub/AGENTS.md")
   texts, lines = read(dir .. "/sub")
   assert(texts == "rules|own" and lines:find("sub/AGENTS.md", 1, true) == nil, texts .. lines)
   -- A link to one already taken adds nothing and is not told.

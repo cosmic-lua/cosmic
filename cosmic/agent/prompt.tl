@@ -50,15 +50,15 @@ end
 local MOST_CONTEXT <const> = 1024 * 1024
 
 --- The text of the instructions file `real`, the real name of `path` in the directory `dir`, as [`Prompt.contexts`]
---- takes it; nil and why where it is not taken. `cwd` is the working directory's real name.
-local function instructions_at(path: string, real: string, dir: string, cwd: string): string?, string
+--- takes it; nil and why where it is not taken.
+local function instructions_at(path: string, real: string, dir: string): string?, string
   local link, _ = Fs.readlink(path)
   if link ~= nil then
     -- A repository may hold any link: the agent reads this file itself, outside what its sandbox holds a snippet to.
     local tree, _ = Fs.absolute(dir)
     if tree == nil or not Fs.within(real, tree) then return nil, "it links out of its directory" end
-    if not Fs.within(real, cwd) and real:lower():find("%.md$") == nil then
-      return nil, "it links to a file that is no .md file, outside the working directory"
+    if real:lower():find("%.md$") == nil then
+      return nil, "it links to a file that is no .md file"
     end
   end
   local status, _ = Fs.status(real)
@@ -75,9 +75,9 @@ end
 --- The instructions files that hold for `cwd`: in each directory from
 --- the root down to it, its AGENTS.md, else its CLAUDE.md. One is read
 --- where it is a regular file of at most 1 MiB; one that is a link, only
---- where it leads to a file below its own directory, in `cwd` or named
---- `*.md`, so a repository cannot put another file of yours before the
---- model. `skipped`, where given, is told of each one left out for that,
+--- where it leads to an `.md` file below its own directory, so a
+--- repository cannot send the model a key, a `.env` or a `.git/config`
+--- of yours. `skipped`, where given, is told of each one left out for that,
 --- and why. A link to a file already taken adds nothing, and is not told.
 function Prompt.contexts(cwd: string, skipped?: function(line: string)): {Prompt.Context}
   local dirs: mut {string} = {}
@@ -88,7 +88,6 @@ function Prompt.contexts(cwd: string, skipped?: function(line: string)): {Prompt
     if up == dir or up == "" then break end
     dir = up
   end
-  local here, _ = Fs.absolute(cwd)
   local out: mut {Prompt.Context} = {}
   local taken: mut {string: boolean} = {}
   for _, d in ipairs(dirs) do
@@ -97,7 +96,7 @@ function Prompt.contexts(cwd: string, skipped?: function(line: string)): {Prompt
       local real, _ = Fs.absolute(path)
       if real ~= nil then
         if taken[real] == true then break end
-        local body, why = instructions_at(path, real, d, here or cwd)
+        local body, why = instructions_at(path, real, d)
         if body ~= nil then
           out[#out + 1] = { path = path, content = body }
           taken[real] = true
