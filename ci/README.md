@@ -451,8 +451,8 @@ attempt failed, it re-runs the failed jobs once. It reads `REPOSITORY`,
 `GITHUB_OUTPUT` and `GH_TOKEN`; [`ci/prerelease_sweep_test.tl`]
 drives it against a fake client.
 
-`train` is train.yml's, which runs when a train's run of ci ends and every
-ten minutes. It lands the open pull requests that are ready and whose checks passed,
+`train` is train.yml's, which runs when any run of ci ends and, where GitHub
+keeps to the schedule, every ten minutes. It lands the open pull requests that are ready and whose checks passed,
 several at once. Such a train is a branch `train/run-<run id>-<attempt>`: main, with each
 pull request squashed onto it as one commit (`MOST` of them, 16, those labelled
 `security` first), whose message ends in a `Landed-from: #N at <head>` line.
