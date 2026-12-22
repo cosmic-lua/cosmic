@@ -463,7 +463,7 @@ next train is the first half of the suspects, until one fails alone: that one
 is put off, with a comment that says what failed. One that conflicts with main
 is put off too, with the files named, as is one that changes a file under
 .github/workflows/, which the App may not push. A draft, a branch of a fork,
-and one whose checks have not passed wait, as does one that an App or
+one whose conversation is locked, and one whose checks have not passed wait, as does one that an App or
 someone who may not push here opened, until someone who may approves its very
 head. Each pull request holds one comment of the trains', edited as it joins a
 train, leaves one or lands; one that is put off gets it anew, since GitHub

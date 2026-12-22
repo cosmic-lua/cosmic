@@ -551,6 +551,20 @@ local function test_a_second_failure_halves_the_train()
   assert(said:find("train/run-77-1 holds 2: #1, #2", 1, true) ~= nil, said)
 end
 
+--- One locked since, which takes no comment, stops nothing: it waits.
+local function test_one_locked_since_is_left_alone()
+  for _, members in ipairs({ { 5 }, { 4, 5 } }) do
+    local w = world()
+    open(w, members)
+    local listed <const> = "pulls?state=open&base=main&sort=created&direction=asc&per_page=100"
+    w.get[listed] = assert(w.get[listed]):gsub('"number":5,', '"number":5,"locked":true,')
+    assert(w.get[listed]!:find("locked", 1, true) ~= nil)
+    train(w, members, "completed", "failure", 2)
+    assert(step(w):find("train/run-77-1 holds 1: #5", 1, true) == nil)
+    assert(at(w.api, "POST issues/5/comments") == nil, table.concat(w.api, "|"))
+  end
+end
+
 --- One pushed to while its train of several ran is no suspect, and hears that it is off.
 local function test_one_pushed_to_since_is_no_suspect()
   local w = world()

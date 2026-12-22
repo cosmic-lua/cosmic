@@ -19,7 +19,9 @@
 --- schedule. Nothing is kept between runs but the branch, those comments and
 --- main's own commits, so a run that stops anywhere is taken up by the next:
 ---
---- - a train whose run is going is left to it;
+--- - a train that main moved past, by one landed by hand, is dropped, and
+---   built again;
+--- - one whose run is going is left to it;
 --- - one whose run failed for the first time has its failed jobs run again;
 --- - one that passed moves main (never forced: git refuses it where main
 ---   moved), unless one of its pull requests was closed, pushed to or
@@ -121,7 +123,7 @@ local record PullItem
   state: string
   title: string
   draft: boolean
-  --- Nobody may comment on it, so the trains could keep no mark on it.
+  --- This job may not comment on it then, so the trains could keep no mark on it.
   locked?: boolean
   labels: {Label}
   --- Nil where the account is gone.
@@ -472,13 +474,13 @@ end
 
 --- Takes apart the train `name` of `members`, whose run `run` failed twice, or never
 --- started: its pull requests are the suspects, and no other is. One that
---- was withdrawn or pushed to since is neither.
+--- was withdrawn, locked or pushed to since is neither.
 local function took_apart(c: Train.Context, name: string, members: {Member}, run: RunItem?, pulls: {PullItem}): string
   local held: mut {integer:PullItem} = {}
   local open: mut {integer} = {}
   for _, member in ipairs(members) do
     for _, pull in ipairs(pulls) do
-      if pull.number == member.number then
+      if pull.number == member.number and pull.locked ~= true then
         open[#open + 1] = pull.number
         if pull.head.sha == member.head then held[pull.number] = pull end
       end
@@ -507,7 +509,7 @@ local function took_apart(c: Train.Context, name: string, members: {Member}, run
     local repo = pull.head.repo
     if held[pull.number] ~= nil then
       tell(c, pull.number, failed, false, mark_line("suspect", pull.head.sha))
-    elseif repo ~= nil and repo.full_name == c.repository and not pull.draft and
+    elseif repo ~= nil and repo.full_name == c.repository and not pull.draft and pull.locked ~= true and
         standing(c, pull.number, pull.head.sha) == "suspect" then
       tell(c, pull.number, "Waits for the next train.", false, "")
     end
@@ -747,7 +749,13 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
   end
   -- It cannot land, so nothing waits for its run, or runs it again.
   if not c.git({ "merge-base", "--is-ancestor", MAIN, sha }).ok then
-    tell_each(c, numbers_of(members), "Off " .. linked(c, name) .. ", since main moved without it. The next train is built anew.")
+    local open: mut {integer} = {}
+    for _, pull in ipairs(pulls) do
+      for _, member in ipairs(members) do
+        if pull.number == member.number then open[#open + 1] = pull.number end
+      end
+    end
+    tell_each(c, open, "Off " .. linked(c, name) .. ", since main moved without it. The next train is built anew.")
     return name .. " is built again: main moved", ""
   end
   local run = run_of(c, name, sha)
