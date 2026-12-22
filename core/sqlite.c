@@ -14,6 +14,7 @@
 #include "fail.h"
 #include "lauxlib.h"
 #include "crypto.h"
+#include "csv.h"
 #include "memory.h"
 #include "process.h"
 #include "regex.h"
@@ -205,6 +206,14 @@ static int progress (void *context) {
     return 1;
   }
   return 0;
+}
+
+/* The name a connection keeps its handle under, for a module's code. */
+#define HANDLE_KEY "cosmic.handle"
+
+bool cosmic_sqlite_stopped (sqlite3 *db) {
+  struct handle *h = sqlite3_get_clientdata(db, HANDLE_KEY);
+  return h != NULL && progress(h) != 0;
 }
 
 /* What a call the progress handler stopped failed for, in place of
@@ -786,7 +795,6 @@ typedef int (*extension_init)(sqlite3 *, char **,
                               const sqlite3_api_routines *);
 int sqlite3_basexx_init (sqlite3 *, char **, const sqlite3_api_routines *);
 int sqlite3_compress_init (sqlite3 *, char **, const sqlite3_api_routines *);
-int sqlite3_csv_init (sqlite3 *, char **, const sqlite3_api_routines *);
 int sqlite3_decimal_init (sqlite3 *, char **, const sqlite3_api_routines *);
 int sqlite3_ieee_init (sqlite3 *, char **, const sqlite3_api_routines *);
 int sqlite3_series_init (sqlite3 *, char **, const sqlite3_api_routines *);
@@ -797,8 +805,7 @@ int sqlite3_uint_init (sqlite3 *, char **, const sqlite3_api_routines *);
 int sqlite3_uuid_init (sqlite3 *, char **, const sqlite3_api_routines *);
 
 static const extension_init extensions[] = {
-  sqlite3_basexx_init, sqlite3_compress_init, sqlite3_csv_init,
-  sqlite3_decimal_init,
+  sqlite3_basexx_init, sqlite3_compress_init, sqlite3_decimal_init,
   sqlite3_ieee_init, sqlite3_series_init,
   sqlite3_sha_init, sqlite3_shathree_init, sqlite3_totype_init,
   sqlite3_uint_init, sqlite3_uuid_init,
@@ -842,6 +849,7 @@ int cosmic_sqlite_functions (sqlite3 *db) {
     rc = extensions[i](db, &trouble, NULL);
     sqlite3_free(trouble);
   }
+  if (rc == SQLITE_OK) rc = cosmic_csv_module(db);
   if (rc == SQLITE_OK) rc = cosmic_vector_functions(db);
   return rc;
 }
@@ -1052,6 +1060,7 @@ static int handle_time_limit (lua_State *L) {
    * no destructor for a progress handler's context. */
   if (h->borrowed)
     return luaL_error(L, "sqlite: cannot set time_limit on a borrowed handle");
+  if (sqlite3_set_clientdata(h->db, HANDLE_KEY, h, NULL) != SQLITE_OK) return luaL_error(L, "sqlite: out of memory");
   h->run_ms = ns < 0 ? -1 : ns / 1000000 + (ns % 1000000 != 0);
   h->run_deadline_ms = -1;
   h->stop = STOP_NONE;

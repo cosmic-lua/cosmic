@@ -1270,7 +1270,8 @@ local class Handle
   end
 
   --- Stops each later call that runs past `limit_ns` from its start,
-  --- checked every 1000 of SQLite's steps: the call returns a failure
+  --- checked every 1000 of SQLite's steps, and within a long step of a
+  --- `csv` table: the call returns a failure
   --- of kind "timeout" with code [`Sqlite.INTERRUPT`]. While a limit is
   --- set, a signal the innermost guard catches stops a call too, of
   --- kind "cancelled". An interrupted write rolls back its transaction;

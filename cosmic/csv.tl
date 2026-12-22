@@ -70,12 +70,6 @@
 --- reads them back as they were: a field is quoted only where it must be.
 --- [`encode_field`] writes one field by the same rule.
 
---- What `read` found: the records, and the line each began on.
-local record Scan
-  records: {{string}}
-  lines: {integer}
-end
-
 local record Csv
   --- What [`Csv.encode`] ends a record with: LF or CRLF.
   enum LineEnd
@@ -117,7 +111,7 @@ local record Csv
 
   --- Where [`Csv.load`] reads CSV from: `path` or `text`, one of them.
   record Source
-    --- A file to read, by SQLite's CSV table as it copies the rows.
+    --- A file to read, a part at a time as the rows are copied.
     mut path?: string
     --- The CSV itself. It may not hold a NUL byte.
     mut text?: string
@@ -156,12 +150,11 @@ local record Csv
   end
 end
 
-local BOM <const> = "\xEF\xBB\xBF"
-
 local Array = require("cosmic.array")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
+local raw = require("internal.cosmic.csv")
 
 --- What a function returns for a failure of this module: nil and a
 --- [`Failure`] under the module's name, about `path` when one is given.
@@ -183,124 +176,18 @@ local function delimiter_of(named: string?): string
   return named
 end
 
---- The records of `text` and the line each began on, or nil and why.
-local function read(text: string, delimiter: string): (Scan) | (nil, Failure)
-  local records: mut {{string}} = {}
-  local lines: mut {integer} = {}
-  local size = #text
-  local pos = if text:sub(1, 3) == BOM then 4 else 1 end
-  local line = 1
-  local line_start = pos
-  local delimiter_byte = delimiter:byte()
-  local class = "[" .. (delimiter:find("^%w") and delimiter or "%" .. delimiter) .. '\n"]'
-  while pos <= size do
-    local first = text:byte(pos)
-    if first == 10 or (first == 13 and text:byte(pos + 1) == 10) then
-      -- A blank line: a record of no fields, which `parse` leaves out and
-      -- `table` reads by the header's width.
-      records[#records + 1] = {}
-      lines[#lines + 1] = line
-      pos = pos + (if first == 10 then 1 else 2 end)
-      line = line + 1
-      line_start = pos
-    else
-      local fields: mut {string} = {}
-      lines[#lines + 1] = line
-      local ended = false
-      local broke = false
-      while not ended do
-        if text:byte(pos) == 34 then
-          local opened = pos
-          local parts: mut {string} = {}
-          local from = pos + 1
-          local close: integer
-          while true do
-            local quote = text:find('"', from, true)
-            if quote == nil then
-              return nil, Failure.at("csv: unclosed quote opened", line, opened - line_start + 1)
-            end
-            parts[#parts + 1] = text:sub(from, quote - 1)
-            if text:byte(quote + 1) == 34 then
-              parts[#parts + 1] = '"'
-              from = quote + 2
-            else
-              close = quote
-              break
-            end
-          end
-          fields[#fields + 1] = table.concat(parts)
-          local skipped = text:sub(opened, close)
-          -- The place after the last line break, or nil where there is none.
-          local after_break = skipped:match("^.*\n()")
-          if after_break ~= nil then
-            local _, breaks = skipped:gsub("\n", "")
-            line = line + breaks
-            line_start = opened + after_break - 1
-          end
-          pos = close + 1
-          local after = text:byte(pos)
-          if after == nil then
-            ended = true
-          elseif after == delimiter_byte then
-            pos = pos + 1
-          elseif after == 10 then
-            pos = pos + 1
-            ended, broke = true, true
-          elseif after == 13 and text:byte(pos + 1) == 10 then
-            pos = pos + 2
-            ended, broke = true, true
-          else
-            return nil, Failure.at("csv: after a closing quote, expected the delimiter or the end of the line",
-              line, pos - line_start + 1)
-          end
-        else
-          local stop = text:find(class, pos)
-          if stop == nil then
-            fields[#fields + 1] = text:sub(pos)
-            pos = size + 1
-            ended = true
-          else
-            local found = text:byte(stop)
-            if found == 34 then
-              return nil, Failure.at("csv: a quote inside an unquoted field", line, stop - line_start + 1)
-            end
-            local value = text:sub(pos, stop - 1)
-            if found == 10 then
-              if value:byte(-1) == 13 then
-                value = value:sub(1, -2)
-              end
-              ended, broke = true, true
-            end
-            fields[#fields + 1] = value
-            pos = stop + 1
-          end
-        end
-      end
-      records[#records + 1] = fields
-      if broke then
-        line = line + 1
-        line_start = pos
-      end
-    end
+--- The failure of a text the core refused, by its fault, line and column,
+--- and for a "width" the record's fields and the header's.
+local function refused(fault: raw.Fault, line: integer, column: integer, fields: integer, width: integer): nil, Failure
+  if fault == "unclosed" then
+    return nil, Failure.at("csv: unclosed quote opened", line, column)
+  elseif fault == "stray" then
+    return nil, Failure.at("csv: a quote inside an unquoted field", line, column)
+  elseif fault == "after" then
+    return nil, Failure.at("csv: after a closing quote, expected the delimiter or the end of the line", line, column)
   end
-  return { records = records, lines = lines }
-end
-
---- The records of `text` with the line each began on, blank lines left
---- out: the one home of that rule, for `parse` and `records`.
-local function located(text: string, delimiter: string): ({Csv.Record}) | (nil, Failure)
-  local scan, trouble = read(text, delimiter)
-  if scan == nil then
-    return nil, trouble
-  end
-  local found: mut {Csv.Record} = {}
-  for number, record in ipairs(scan.records) do
-    if #record > 0 then
-      -- `read` pushes one line for each record it pushes.
-      found[#found + 1] = { fields = record, line = Array.at(scan.lines, number) }
-    end
-  end
-  return found
+  return nil, Failure.at("csv: the record has " .. tostring(fields) .. (if fields == 1 then " field" else " fields" end) ..
+      ", the header " .. tostring(width), line, column)
 end
 
 --- The records of `text`: each a list of its fields, all strings. Nil
@@ -312,13 +199,9 @@ end
 --- line, which counts the lines inside quoted fields, use [`Csv.records`].
 --- Text with no records is `{}`.
 function Csv.parse(text: string, opts?: Csv.Options): ({{string}}) | (nil, Failure)
-  local found, trouble = located(text, delimiter_of(opts and opts.delimiter))
-  if found == nil then
-    return nil, trouble
-  end
-  local records: mut {{string}} = {}
-  for index, record in ipairs(found) do
-    records[index] = record.fields
+  local records, fault, line, column = raw.records(text, delimiter_of(opts and opts.delimiter))
+  if records == nil then
+    return refused(fault, line, column, 0, 0)
   end
   return records
 end
@@ -348,17 +231,16 @@ end
 ---     local found = assert(Csv.records('id,name\n1\n2,Bob\n'))
 ---     assert(#found[2].fields == 1 and found[3].line == 3)
 function Csv.records(text: string, opts?: Csv.Options): ({Csv.Record}) | (nil, Failure)
-  return located(text, delimiter_of(opts and opts.delimiter))
-end
-
---- `field` in quotes, each quote doubled, when it needs them (see
---- [`Csv.encode_field`]), else as it is. `delimiter` is already checked.
-local function quoted(field: string, delimiter: string, quote_empty: boolean): string
-  if field:find(delimiter, 1, true) ~= nil or field:find('["\r\n]') ~= nil or field:sub(1, 3) == BOM or
-      (quote_empty and field == "") then
-    return '"' .. field:gsub('"', '""') .. '"'
+  local records, lines, line, column = raw.records(text, delimiter_of(opts and opts.delimiter))
+  if records == nil then
+    return refused(lines, line, column, 0, 0)
   end
-  return field
+  local found: mut {Csv.Record} = {}
+  for number, fields in ipairs(records) do
+    -- The core gives one line for each record.
+    found[number] = { fields = fields, line = Array.at(lines, number) }
+  end
+  return found
 end
 
 --- `field` as [`Csv.encode`] writes it, in quotes with each quote doubled
@@ -388,7 +270,7 @@ function Csv.encode_field(field: string, opts?: Csv.FieldOptions): string
   if type(field) ~= "string" then
     error("csv: a field is a string, not a " .. type(field), 2)
   end
-  return quoted(field, delimiter, opts ~= nil and opts.quote_empty == true)
+  return raw.encode_field(field, delimiter, opts ~= nil and opts.quote_empty == true)
 end
 
 --- `records` as CSV text that [`Csv.parse`], with the same
@@ -397,8 +279,9 @@ end
 --- too. A field is quoted only where it must be: when it holds the
 --- delimiter, a quote or a line break, begins with the UTF-8 byte order
 --- mark, or is the empty only field of its record. No records is `""`.
---- Raises for a record with no fields, which text cannot hold (a blank
---- line is no record), a field that is not a string, a delimiter `parse`
+--- The lists are read raw: no metamethod is asked. Raises for a record that
+--- is not a list or has no fields, which text cannot hold (a blank line is
+--- no record), a field that is not a string, a delimiter `parse`
 --- raises for, and a `line_end` that is not LF or CRLF.
 ---
 ---     local text = Csv.encode({ { "id", "note" }, { "1", 'say "hi", twice' } })
@@ -412,22 +295,11 @@ function Csv.encode(records: {{string}}, opts?: Csv.Options): string
   if line_end ~= "\n" and line_end ~= "\r\n" then
     error("csv: encode ends a record with LF or CRLF, not " .. string.format("%q", tostring(line_end)), 2)
   end
-  local lines: mut {string} = {}
-  for number, record in ipairs(records) do
-    if #record == 0 then
-      error("csv: record " .. tostring(number) .. " has no fields, which CSV cannot hold", 2)
-    end
-    local parts: mut {string} = {}
-    for index, field in ipairs(record) do
-      if type(field) ~= "string" then
-        error("csv: record " .. tostring(number) .. ", field " .. tostring(index) .. " is a " .. type(field) ..
-            ", not a string", 2)
-      end
-      parts[index] = quoted(field, delimiter, #record == 1)
-    end
-    lines[#lines + 1] = table.concat(parts, delimiter) .. line_end
+  local text, why = raw.encode(records, delimiter, line_end)
+  if text == nil then
+    error("csv: " .. why, 2)
   end
-  return table.concat(lines)
+  return text
 end
 
 --- The column names for `header`'s fields, one to a field and in its
@@ -470,57 +342,25 @@ end
 --- after it is a table from column name to field. Nil and why for what
 --- `parse` refuses, and for a record whose field count is not the
 --- header's, naming the line it began on and both counts; raises for a
---- delimiter `parse` does. Text with no records has no columns, and a
---- header alone has columns and no rows.
+--- delimiter `parse` does. Of several faults it names the first in the text.
+--- Text with no records has no columns, and a header alone has columns and
+--- no rows.
 function Csv.table(text: string, opts?: Csv.Options): (Csv.Table) | (nil, Failure)
   local delimiter = delimiter_of(opts and opts.delimiter)
-  local scan, trouble = read(text, delimiter)
-  if scan == nil then
-    return nil, trouble
+  local head, fault, line, column = raw.records(text, delimiter, 1)
+  if head == nil then
+    return refused(fault, line, column, 0, 0)
   end
-  local records, lines = scan.records, scan.lines
-  local first = 1
-  while records[first] ~= nil and #records[first] == 0 do
-    first = first + 1
+  local header = head[1]
+  if header == nil then
+    return { columns = {}, rows = {}, lines = {} }
   end
-  local rows: mut {{string:string}} = {}
-  local began: mut {integer} = {}
-  if records[first] == nil then
-    return { columns = {}, rows = rows, lines = began }
+  local names = Csv.column_names(header)
+  local rows, lines, bad_line, bad_column, fields = raw.rows(text, delimiter, names)
+  if rows == nil then
+    return refused(lines, bad_line, bad_column, fields, #names)
   end
-  local names = Csv.column_names(records[first])
-  local last = #records
-  if #names == 1 then
-    -- Blank lines after the last record are the file's end.
-    -- `first < last <= #records` here.
-    while last > first and #Array.at(records, last) == 0 do
-      last = last - 1
-    end
-  end
-  for number = first + 1, last do
-    -- `first < number <= last <= #records`, and `read` pushes one line for
-    -- each record it pushes.
-    local record = Array.at(records, number)
-    local began_at = Array.at(lines, number)
-    if #record == 0 then
-      if #names == 1 then
-        record = { "" }
-      end
-    elseif #record ~= #names then
-      return nil, Failure.at("csv: the record has " .. tostring(#record) ..
-          (if #record == 1 then " field" else " fields" end) .. ", the header " .. tostring(#names), began_at, 1)
-    end
-    if #record > 0 then
-      local row: mut {string:string} = {}
-      for index, name in ipairs(names) do
-        -- Here `#record == #names`.
-        row[name] = Array.at(record, index)
-      end
-      rows[#rows + 1] = row
-      began[#began + 1] = began_at
-    end
-  end
-  return { columns = names, rows = rows, lines = began }
+  return { columns = names, rows = rows, lines = lines }
 end
 
 local literal, identifier = Sqlite.literal, Sqlite.identifier
@@ -544,23 +384,22 @@ end
 local counts: integer = 0
 
 --- Copies CSV, from a file or text, into a new table `name` in the main
---- schema of `handle`, through SQLite's CSV table, which reads it in C: a
---- million rows in seconds, where [`Csv.table`] and an insert per row take
---- a minute. It reads what `table` reads, with `source.delimiter` between
---- fields, as `table` reads it: its header names the columns as `table`
---- names them, then `rowid`, `oid`, `_rowid_` and `source.reserved` are
---- renamed as [`Csv.column_names`] renames, each with no declared type,
---- and blank lines are read by the header's width. A cell is typed as
+--- schema of `handle`, through the `csv` virtual table, which gives SQLite
+--- the cells with no Lua value made for any. It reads what `table` reads,
+--- with `source.delimiter` between fields, and refuses what `table` refuses
+--- in the same words: its header names the columns as `table` names them,
+--- then `rowid`, `oid`, `_rowid_` and `source.reserved` are renamed as
+--- [`Csv.column_names`] renames, each with no declared type, and blank
+--- lines are read by the header's width. A cell is typed as
 --- `cosmic sql` types one: NULL when empty, an INTEGER or REAL when
 --- plainly a number (`-`, digits with no leading zero, an optional
 --- fraction and exponent), and TEXT otherwise; with `source.raw` every
 --- cell is the text `table` reads. Returns what it made, or nil and why:
 --- for what `table` refuses, a table `name` the main schema already
---- holds, a file SQLite cannot open or read, a NUL byte, CSV with no
+--- holds, a file that cannot be opened or read, a NUL byte, CSV with no
 --- header, or a header wider than SQLite's 2000 columns. Nothing is left
 --- behind on a failure. Raises unless exactly one of `path` and `text` is
---- given, and for a delimiter `table` would raise for, NUL, or a byte of
---- the UTF-8 byte order mark. A `path` is
+--- given, and for a delimiter `table` would raise for, or NUL. A `path` is
 --- read more than once, so it names a regular file that stays as it is
 --- while it loads, not a pipe.
 function Csv.load(handle: Sqlite.Handle, name: string, source: Csv.Source): (Csv.Loaded) | (nil, Failure)
@@ -570,10 +409,6 @@ function Csv.load(handle: Sqlite.Handle, name: string, source: Csv.Source): (Csv
   local delimiter = delimiter_of(source.delimiter)
   if delimiter == "\0" then
     error("csv: load's delimiter cannot be NUL, which SQL text cannot hold", 2)
-  end
-  if delimiter == "\xEF" or delimiter == "\xBB" or delimiter == "\xBF" then
-    error("csv: load's delimiter cannot be a byte of the UTF-8 byte order mark, " ..
-        "which SQLite's CSV table reads as one", 2)
   end
   if name:find("\0", 1, true) ~= nil then
     return refuse("the table name holds a NUL byte")
@@ -604,30 +439,19 @@ function Csv.load(handle: Sqlite.Handle, name: string, source: Csv.Source): (Csv
     local _, _ = handle:exec("ROLLBACK TO cosmic_csv_load; RELEASE cosmic_csv_load")
     return refuse(why, path)
   end
-  if delimiter ~= "," then
-    -- SQLite's CSV table reads a quoted one-byte value; a single quote
-    -- goes in double quotes.
-    parameter = parameter .. ", delimiter=" .. (if delimiter == "'" then '"\'"' else "'" .. delimiter .. "'" end)
-  end
+  parameter = parameter .. ", delimiter=" .. literal(delimiter)
   ok, trouble = handle:exec("CREATE VIRTUAL TABLE " .. scratch .. " USING csv(" .. parameter .. ")")
   if not ok then
     return undone(tostring(trouble))
   end
-  -- SQLite's CSV table, as patch/sqlite-ext/ has it, reads a blank line
-  -- as a row of NULLs, a field a record lacks as NULL, and an empty
-  -- field as ''. The header is the first record past any blank lines.
-  local first, why = handle:rows("SELECT rowid, * FROM " .. scratch ..
-      " WHERE c0 IS NOT NULL LIMIT 1")
+  -- The table's first row is the header, and it has the header's width.
+  local first, why = handle:one("SELECT * FROM " .. scratch .. " LIMIT 1")
   if first == nil then
     return undone(tostring(why))
   end
-  local head = first[1]
-  if head == nil then
-    return undone("the CSV holds no header")
-  end
   local header: mut {string} = {}
-  for index = 2, head:count() do
-    header[#header + 1] = head:as_text(index) or ""
+  for index = 1, first:count() do
+    header[index] = first:as_text(index) or ""
   end
   local keys = Csv.column_names(header)
   local reserved = { "rowid", "oid", "_rowid_" }
@@ -639,38 +463,14 @@ function Csv.load(handle: Sqlite.Handle, name: string, source: Csv.Source): (Csv
   for index, column in ipairs(names) do
     declared[index] = identifier(column)
     local cell = identifier("c" .. tostring((index - 1)))
-    -- A one-column file writes an empty cell as a blank line.
-    if #names == 1 then
-      cell = "coalesce(" .. cell .. ", '')"
-    end
-    local entry = if source.raw == true then cell else typed(cell) end
-    cells[#cells + 1] = entry
-  end
-  -- Blank lines are read as `table` reads them, and a record short of the
-  -- header's fields is refused, as `table` refuses one, so no row is
-  -- padded past what the input holds; patch/sqlite-ext/ refuses a longer
-  -- one.
-  local kept = "rowid > " .. tostring(head:integer(1))
-  if #names == 1 then
-    -- Only the blank lines after the last record are the file's end.
-    kept = kept .. " AND rowid <= (SELECT max(rowid) FROM " .. scratch .. " WHERE c0 IS NOT NULL)"
-  else
-    kept = kept .. " AND c0 IS NOT NULL"
-    local short, failed = handle:rows("SELECT rowid FROM " .. scratch .. " WHERE " .. kept ..
-        " AND " .. identifier("c" .. tostring((#names - 1))) .. " IS NULL LIMIT 1")
-    if short == nil then
-      return undone(tostring(failed))
-    end
-    if #short > 0 then
-      return undone("record " .. tostring(short[1]:integer(1)) .. " has fewer fields than the header's " .. tostring(#names))
-    end
+    cells[index] = if source.raw == true then cell else typed(cell) end
   end
   ok, trouble = handle:exec("CREATE TABLE main." .. identifier(name) .. " (" .. table.concat(declared, ", ") .. ")")
   if not ok then
     return undone(tostring(trouble))
   end
   ok, trouble = handle:exec("INSERT INTO main." .. identifier(name) .. " SELECT " .. table.concat(cells, ", ") ..
-      " FROM " .. scratch .. " WHERE " .. kept)
+      " FROM " .. scratch .. " WHERE rowid > (SELECT rowid FROM " .. scratch .. " LIMIT 1)")
   if not ok then
     return undone(tostring(trouble))
   end

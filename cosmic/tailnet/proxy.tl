@@ -4,7 +4,7 @@
 --- Tailscale of its own (no root, no TUN device, no change to its routes
 --- or DNS) reaches the tailnet through it: a browser by a proxy setting
 --- or the PAC file the proxy serves, a command line by `curl -x`,
---- `ssh -o ProxyCommand` or `ALL_PROXY`. `cosmic tailnet proxy` runs one.
+--- `ssh -o ProxyCommand` or `ALL_PROXY`. `cosmic tailscale proxy` runs one.
 ---
 ---     Poll.run(function()
 ---       local node = assert(Tailnet.start{ hostname = "laptop-proxy", state = dir })
@@ -552,12 +552,12 @@ end
 
 --- The reply refusing a request with no (or a wrong) credential.
 local AUTH_REPLY <const> = "HTTP/1.1 407 Proxy Authentication Required\r\n" ..
-  "Proxy-Authenticate: Basic realm=\"cosmic tailnet proxy\"\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+  "Proxy-Authenticate: Basic realm=\"cosmic tailscale proxy\"\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
 
 --- The reply asking a browser for the password before the status page,
 --- which it asks of the proxy as of a server, not through it.
 local STATUS_AUTH_REPLY <const> = "HTTP/1.1 401 Unauthorized\r\n" ..
-  "WWW-Authenticate: Basic realm=\"cosmic tailnet proxy\"\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+  "WWW-Authenticate: Basic realm=\"cosmic tailscale proxy\"\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
 
 --- The whole head of a request whose first bytes, `seen`, are read: read
 --- on until its empty line, at most CHUNK bytes, before `deadline`; nil

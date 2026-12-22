@@ -6,7 +6,7 @@ local Array = require("cosmic.array")
 --- refused naming the line and column it was put at; and `table` reports
 --- the line each row was written to begin on; `records` refuses what `parse`
 --- refuses, reads its records, and puts each at the line `table` gives its row;
---- and `load`, reading through SQLite's CSV table, copies what `table` reads.
+--- and `load`, reading through a virtual table, copies what `table` reads.
 --- `FUZZ_SEED` and `FUZZ_ITERS` pick the inputs (cosmic/fuzz.tl).
 
 local Csv = require("cosmic.csv")
@@ -469,22 +469,21 @@ end
 
 --- Text for [`Csv.load`], read as text or from a file, with one of the
 --- delimiters: some padded so
---- what follows lands where SQLite's CSV table refills its 1024-byte
---- buffer from a file.
+--- what follows lands where a file is read past the core's window of
+--- 64 KiB (core/csv.c).
 local function gen_load(src: Fuzz.Source): string
   local fields = Fuzz.unpack(gen_text(src))
   -- [`gen_text`] packs a delimiter, then the text.
   local text = Array.at(fields, 2)
   if src:int(0, 3) == 0 then
-    text = "a\n" .. string.rep("b", src:int(1018, 1030)) .. "\n" .. text
+    text = "a\n" .. string.rep("b", src:int(65520, 65534)) .. "\n" .. text
   end
   return Fuzz.pack({ if src:int(0, 1) == 0 then "text" else "path" end, text, Array.at(fields, 1) })
 end
 
 --- What [`Csv.load`] copies with `raw` is what [`Csv.table`] reads, row for
---- row and cell for cell, and it refuses what `table` refuses: one reading
---- of CSV, whichever reader reads it. Text holding a NUL, which SQLite's
---- CSV table cannot read, it refuses.
+--- row and cell for cell, and it refuses what `table` refuses, for the same
+--- reason. Text holding a NUL, which SQL text cannot, it refuses.
 local function fuzz_load_reads_what_table_reads(tmp: string): Fuzz.Target
   local Sqlite = require("cosmic.sqlite")
   local Fs = require("cosmic.fs")
@@ -516,7 +515,7 @@ local function fuzz_load_reads_what_table_reads(tmp: string): Fuzz.Target
       end
       local _, _ = db:exec("DROP TABLE IF EXISTS loaded")
       local temps = assert(db:rows("SELECT count(*) FROM sqlite_temp_schema"))
-      if Array.at(temps, 1):integer(1) ~= 0 then return false, "load left its CSV table behind" end
+      if Array.at(temps, 1):integer(1) ~= 0 then return false, "load left its csv table behind" end
       if text:find("\0", 1, true) ~= nil then
         Fuzz.label("a NUL")
         if copied ~= nil then
@@ -528,6 +527,9 @@ local function fuzz_load_reads_what_table_reads(tmp: string): Fuzz.Target
         Fuzz.label("refused")
         if copied ~= nil then
           return false, string.format("load read %q, which table refuses: %s", text, refused)
+        end
+        if made == nil and tostring(why):gsub("^.*csv: ", "") ~= tostring(refused):gsub("^csv: ", "") then
+          return false, string.format("load refused %q for %s, table for %s", text, why, refused)
         end
         return true, ""
       end
