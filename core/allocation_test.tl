@@ -322,8 +322,9 @@ end
 --- With one allocation refused and the rest granted, a lookup of records
 --- still ends, answered or failed: no query is left with no timer to end
 --- it. The server answers each query with the response code `rcode`: 0
---- ends the query, and 2, a server's failure, has c-ares send it again. With none refused it is sent `sends` times or
---- more: a slow run may pass c-ares's own timer.
+--- ends the query, and 2, a server's failure, has c-ares send it again.
+--- Some run is sent it `sends` times: not each, as a slow one may spend a
+--- try on c-ares's timer.
 local function ends_whichever_allocation_fails(rcode: integer, sends: integer)
   local server <close> = assert(Udp.bind("127.0.0.1", 0))
   local servers = "127.0.0.1:" .. tostring(server.address.port)
@@ -340,9 +341,9 @@ local function ends_whichever_allocation_fails(rcode: integer, sends: integer)
     local _, _ = running:wait(200)
     ended = running:step(nil, nil)
   end
-  local walked, received = 0, 0
+  local walked, most = 0, 0
   for after = 0, 10000 do
-    received = 0
+    local received = 0
     -- What is granted before the refusal, less what c-ares's part of the run has used of it. The server's own
     -- allocations, between the parts, are not of the walk.
     local left = after
@@ -375,11 +376,12 @@ local function ends_whichever_allocation_fails(rcode: integer, sends: integer)
     -- A query the run ended without reading is not the next run's.
     local stale = Udp.receive(server, 0)
     while stale ~= nil do stale = Udp.receive(server, 0) end
+    most = math.max(most, received)
     if not spent then break end
     walked = walked + 1
   end
   assert(walked > 0, "a lookup of records allocates")
-  assert(received >= sends, ("the query was sent %d times"):format(received))
+  assert(most == sends, ("the query was sent %d times"):format(most))
   AllocationFixture.assert_c_heap(bytes, blocks, "a record lookup with one refusal")
 end
 
