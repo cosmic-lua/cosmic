@@ -754,7 +754,7 @@ local record Net
     --- closed at once, [`Net.ServeSpec.on_stop`] is called in a task of its
     --- own, and [`Net.serve`] returns once every task of its run has
     --- ended, the connections still open after `grace_ns` closed and
-    --- their tasks killed. Stopping a server that is stopping does
+    --- their tasks killed, as is a load of `tls` still under way. Stopping a server that is stopping does
     --- nothing.
     stop: function(Server)
   end
@@ -2035,8 +2035,9 @@ end
 --- which `stop` cancelled. The tasks of those left once `grace_ns` has
 --- passed, or a signal has ended the grace, are killed where they wait,
 --- their connections closed first. The renewer ends here, before the
---- server's signal guard does: a guard its source holds, as a child it
---- runs does, closed after that one would deliver the signal again.
+--- server's signal guard does: a guard its source holds in the same task,
+--- as a child it runs does, closed after that one would deliver the signal
+--- again.
 local function drain(s: Serving)
   local stopper = s.stopper
   if stopper ~= nil then local _, _ = stopper:join() end
@@ -2253,8 +2254,8 @@ end
 --- SIGHUP, SIGINT and SIGTERM stop the server as [`Server.stop`] does: it holds
 --- a [`Signal.guard`] for its run, and the first signal of either kind
 --- stops it. One more while it drains ends `grace_ns` at once, the
---- connections still open killed and closed, and a load of certificates. Where a signal stopped
---- it, the guard is released, not closed, so Net.serve returns true
+--- connections still open and a load of certificates killed. Where a
+--- signal stopped it, the guard is released, not closed, so Net.serve returns true
 --- without the signal delivered again; a caller that would know of it,
 --- or die of it, holds a [`Signal.guard`] of its own around the call,
 --- which sees it too. A signal the server did not stop on, one in a

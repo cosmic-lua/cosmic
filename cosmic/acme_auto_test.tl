@@ -449,9 +449,9 @@ local class Ended
 end
 
 --- A source that holds a signal guard of its own, as one that runs a
---- child does, and closes it a while after the stop: the signal that
+--- child does, and closes it a while after the stop. The signal that
 --- stopped the server is not delivered again, which would end this
---- process; nor by one that ends the wait for the source.
+--- process. With `hurried`, a second signal ends the wait for the source.
 local function a_signal_during_a_load_that_guards_signals(hurried: boolean)
   local closed: Ended = { ended = false }
   local certs = Tls.certs(function(_min?: integer): {Tls.Pair}?, string
@@ -481,16 +481,16 @@ local function test_a_second_signal_ends_a_load_that_guards_signals()
   a_signal_during_a_load_that_guards_signals(true)
 end
 
---- A source that takes no notice of a stop holds back neither the drain
---- nor its grace, which ends a connection open, and the source after it;
---- waited for, it would outlast this test's time.
+--- A source that takes no notice of a stop does not hold back the grace,
+--- which ends the connection open and the source.
 local function test_a_stop_during_a_load_that_goes_on_still_ends_connections_at_the_grace()
   local serving: Ended = { ended = false }
   local loading: Ended = { ended = false }
-  local begun = false
+  local begun, waited_for = false, false
   local certs = Tls.certs(function(_min?: integer): {Tls.Pair}?, string
     local _held <close> = loading
-    Poll.shielded(function() assert(Clock.sleep(Clock.seconds(30))) end)
+    Poll.shielded(function() assert(Clock.sleep(Clock.seconds(5))) end)
+    waited_for = true
     return nil, "the source gave up"
   end)
   assert(Net.serve{
@@ -510,7 +510,7 @@ local function test_a_stop_during_a_load_that_goes_on_still_ends_connections_at_
       end)
     end,
   })
-  assert(serving.ended and loading.ended)
+  assert(serving.ended and loading.ended and not waited_for)
 end
 
 --- An Ed25519 account key there is refused as no account: Let's Encrypt
