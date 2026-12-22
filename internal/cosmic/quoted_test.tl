@@ -19,10 +19,10 @@ end
 
 local function test_a_long_text_is_cut_between_characters()
   local long = quoted(string.rep("a", 500))
-  assert(long == '"' .. string.rep("a", 200) .. '..."', long)
-  for lead = 197, 200 do
+  assert(long == '"' .. string.rep("a", 400) .. '..."', long)
+  for lead = 397, 400 do
     local text = quoted(string.rep("a", lead) .. string.rep("\u{1f600}", 10))
     assert(utf8.len(text) ~= nil and text:find("\\", 1, true) == nil, text)
-    assert(#text <= 205, text)
+    assert(#text <= 405, text)
   end
 end

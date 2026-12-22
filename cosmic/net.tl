@@ -1643,10 +1643,11 @@ end
 --- ([`Net.resolve`]), its addresses ordered IPv6 and IPv4 in turn from
 --- the resolver's first, and each started 250 ms
 --- ([`DialOptions.attempt_delay_ns`]) after the last or as soon as the
---- last fails, every attempt left waiting raced until one is made and
---- the rest closed. No more than 8 wait at once: past that, the next
---- address takes the place of the oldest, which has had 2 seconds. So a host whose IPv6 is broken, or a first address
---- that does not answer, costs one attempt delay, not a whole timeout.
+--- last fails, those left waiting raced until one is made and the rest
+--- closed. So a host whose IPv6 is broken, or a first address that does
+--- not answer, costs one attempt delay, not a whole timeout. At most 8
+--- wait at once: past that, the next address waits until the oldest has
+--- had 2 seconds, and takes its place.
 --- With `opts.tls` the connection that won is secured, as
 --- [`Net.connect`]'s is, against `opts.server_name` or `host`; a
 --- handshake that fails ends the dial, as Go's does, and the other

@@ -104,7 +104,8 @@ local NS <const> = 1000000000
 --- path, and the leaf holds `opts.host` and is for code signing where
 --- asked. Nil and a [`Failure`] naming the first certificate (1 the
 --- leaf) and what is wrong with it otherwise, a certificate AWS-LC
---- cannot read included. What a certificate is for beyond that (a key
+--- cannot read included, and for a host with an empty label, such as
+--- ".example". What a certificate is for beyond that (a key
 --- usage, a policy) is the caller's to check. Raises on no anchors, an
 --- empty chain, a chain of more than 16 certificates or more than 4096
 --- anchors, an empty host or one holding a NUL, and when there was no

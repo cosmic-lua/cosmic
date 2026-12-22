@@ -140,10 +140,10 @@ end
 --- What the server says goes on one line of the why, no control
 --- character of it left: a why goes to logs.
 local function test_a_why_quotes_what_the_server_says()
-  local forged = "x\nJan 1 sshd: ok\27[2J" .. string.rep("A", 300)
+  local forged = "x\nJan 1 sshd: ok\27[2J" .. string.rep("A", 600)
   local function safe(why: Failure)
     local text = tostring(why)
-    assert(text:find("sshd", 1, true) ~= nil and text:find("%c") == nil and #text < 600, text)
+    assert(text:find("sshd", 1, true) ~= nil and text:find("%c") == nil and #text < 1000, text)
   end
   local server = new_server()
   server.settle = forged
@@ -243,7 +243,7 @@ local function test_a_wait_that_runs_out_says_what_is_still_pending()
   local authorization = assert(client:authorization(assert(order.authorizations[1])))
   assert(client:respond(assert(authorization.challenges[1])))
   local status, why = client:wait(authorization.url)
-  assert(status == nil and tostring(why) == "acme: " .. authorization.url .. " is still processing after the wait", tostring(why))
+  assert(status == nil and tostring(why) == ("acme: \"%s\" is still processing after the wait"):format(authorization.url), tostring(why))
 end
 
 local function test_a_transport_failure_names_the_step()
