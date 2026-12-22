@@ -559,7 +559,9 @@ end
 --- Elsewhere a mark is made, and ending what it finds is refused: a run's
 --- sandbox ends with it there.
 local function test_a_mark_ends_nothing_off_macos(tmp: string)
-  if Sandbox.on_macos() then return end
+  if Sandbox.on_macos() then
+    Test.skip("macOS ends what a mark finds: the test above checks it")
+  end
   local mark = assert(Sandbox.mark(tmp))
   assert(Fs.read(mark.marked) == "" and Fs.read(mark.unmarked) == "")
   assert(mark.grant.path == mark.marked and mark.grant.letters == "r")
