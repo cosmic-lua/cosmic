@@ -29,6 +29,12 @@ local record Images
     snapshot: string
   end
 
+  --- The clock a build reads and waits on.
+  record Pace
+    now_ns: function(): integer
+    sleep: function(integer)
+  end
+
   --- The words after `docker` for each of publish's three commands.
   record PublishArgvs
     login: {string}
@@ -129,9 +135,10 @@ end
 
 --- Runs `docker words...` from the checkout's root, and returns 0, or a
 --- failing status and why; `input` goes to its stdin, and `capture`
---- makes it return its stdout as well.
+--- makes it return its stdout as well. It is ended after `limit_ns`,
+--- where given.
 local function docker(env: {string:string}, words: {string},
-                      input?: string, capture?: boolean): integer, string, string
+                      input?: string, capture?: boolean, limit_ns?: integer): integer, string, string
   local found, missing = Proc.find("docker", env["PATH"])
   if found == nil then return 127, "docker: " .. tostring(missing), "" end
   -- A relative PATH entry names docker from the driver's cwd, not the
@@ -144,9 +151,9 @@ local function docker(env: {string:string}, words: {string},
   local cwd = required(env, "GITHUB_WORKSPACE")
   local options: Child.Options
   if capture == true then
-    options = { timeout_ns = Child.FOREVER, cwd = cwd, env = docker_environment(env), input = input, stdout = "capture" }
+    options = { timeout_ns = limit_ns or Child.FOREVER, cwd = cwd, env = docker_environment(env), input = input, stdout = "capture" }
   else
-    options = { timeout_ns = Child.FOREVER, cwd = cwd, env = docker_environment(env), input = input }
+    options = { timeout_ns = limit_ns or Child.FOREVER, cwd = cwd, env = docker_environment(env), input = input }
   end
   -- Named by the words before its first option, which hold no secret.
   local label = "docker"
@@ -158,11 +165,39 @@ local function docker(env: {string:string}, words: {string},
   local result, trouble = Child.run(argv, options)
   if result == nil then return 1, label .. ": " .. tostring(trouble), "" end
   if result.ok then return 0, "", result.stdout or "" end
+  if result.timed_out then return 1, label .. ": out of time", "" end
   if result.signal then
     return Child.shell_status(result), label .. ": signal " .. tostring(result.signal), ""
   end
   local code = Child.shell_status(result)
   return code, label .. ": exit " .. tostring(code), ""
+end
+
+--- How long a failed build waits before it is made again, each time it is.
+local RETRY_NS <const>: {integer} = { Clock.seconds(30), Clock.seconds(120) }
+
+--- The last moment of a build's work, from its start, that a docker run
+--- may be made again: ci-images.yml's jobs end at 20 minutes, and a build
+--- with nothing wrong takes under one.
+local RETRY_UNTIL_NS <const> = Clock.seconds(15 * 60)
+
+--- The moment of a build's work, from its start, that a docker run is
+--- ended at, so that the job says why it failed before its own limit ends
+--- it.
+local END_NS <const> = Clock.seconds(18 * 60)
+
+local REAL_TIME <const>: Images.Pace = {
+  now_ns = Clock.monotonic_ns,
+  sleep = function(ns: integer) assert(Clock.sleep(ns)) end,
+}
+
+--- How long to wait before a failed run is made again, where `made` runs
+--- have failed and `spent_ns` has passed since the first began, or nil
+--- where it is not made again.
+function Images.wait_ns(made: integer, spent_ns: integer): integer?
+  local wait = RETRY_NS[made]
+  if wait == nil or spent_ns + wait > RETRY_UNTIL_NS then return nil end
+  return wait
 end
 
 --- The snapshot of the Ubuntu archive a fresh build installs from: the
@@ -179,18 +214,45 @@ end
 --- that moves the pins to it. Each architecture's job resolves the tag
 --- itself, so a tag that moves between them gives the joined index two
 --- bases; each job's summary line names its own, so the edit can see it.
-function Images.build(env: {string:string}): Images.Outcome
+---
+--- A docker run that fails, the look at FRESH_FROM's tag too, is made
+--- again, twice at most, as [`Images.wait_ns`] says, on the clock `pace`
+--- (the real one where nil): the archive's snapshot service and the
+--- registries fail for minutes at times. Docker's status does not tell
+--- that from a mistake in a Dockerfile, which is so built up to three
+--- times before it is refused.
+function Images.build(env: {string:string}, pace?: Images.Pace): Images.Outcome
+  local clock = pace or REAL_TIME
+  local began = clock.now_ns()
+  local function insisted(words: {string}, capture: boolean): integer, string, string
+    local function run(): integer, string, string
+      return docker(env, words, nil, capture, math.max(END_NS - (clock.now_ns() - began), 1))
+    end
+    local code, trouble, report = run()
+    local made = 1
+    -- 127: there is no docker, now or later.
+    while code ~= 0 and code ~= 127 do
+      local wait = Images.wait_ns(made, clock.now_ns() - began)
+      if wait == nil then break end
+      local _, _ = Seams.calls().fs_put(Fs.stderr, "images: " .. trouble .. "; made again in " ..
+          tostring(wait // Clock.seconds(1)) .. " s\n")
+      clock.sleep(wait)
+      made = made + 1
+      code, trouble, report = run()
+    end
+    return code, trouble, report
+  end
   local from = env["FRESH_FROM"] or ""
   local fresh: Images.Fresh? = nil
   if from ~= "" then
     local _ = required(env, "VARIANT")
-    local code, trouble, report = docker(env, { "buildx", "imagetools", "inspect", from }, nil, true)
+    local code, trouble, report = insisted({ "buildx", "imagetools", "inspect", from }, true)
     if code ~= 0 then return { code = code, trouble = trouble } end
     local digest = Images.digest(report)
     if digest == nil then return { code = 1, trouble = "no digest for " .. from } end
     fresh = { base = from .. "@" .. digest, snapshot = Images.snapshot_of(Clock.now_ns() // 1000000000) }
   end
-  local code, trouble = docker(env, Images.build_argv(env, fresh))
+  local code, trouble = insisted(Images.build_argv(env, fresh), false)
   if code ~= 0 or fresh == nil then return { code = code, trouble = trouble } end
   local image = required(env, "IMAGE")
   local said = image .. " " .. required(env, "ARCH") .. ": built fresh from `" .. fresh.base .. "`"
@@ -248,7 +310,9 @@ local function command(name: string, argv: {string},
 end
 
 function Images.build_command(argv: {string}): integer
-  return command("image-build", argv, Images.build)
+  return command("image-build", argv, function(env: {string:string}): Images.Outcome
+    return Images.build(env)
+  end)
 end
 
 function Images.publish_command(argv: {string}): integer

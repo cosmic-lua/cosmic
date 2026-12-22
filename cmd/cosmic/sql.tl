@@ -515,7 +515,7 @@ end
 --- is no SQL, whatever space or SQL comments come before it (a statement
 --- that opens with `--` is read as an option unless `--` ends the options before it); a query of
 --- `sqlite_schema` lists what it would, and, where `build_directory` says the
---- database is one of the build directory's, `cosmic db` what each table holds.
+--- database is one of the build directory's, `cosmic cache` the databases.
 local function dot_hint(statement: string, build_directory: boolean): string
   local rest = statement
   while true do
@@ -526,11 +526,11 @@ local function dot_hint(statement: string, build_directory: boolean): string
   if rest:sub(1, 1) ~= "." then return "" end
   return "; a statement opening with `.` is the sqlite3 shell's, not SQL: " ..
     "`SELECT name FROM sqlite_schema WHERE type='table'` names the tables" ..
-    (if build_directory then ", and `cosmic db` says what each holds" else "" end)
+    (if build_directory then ", and `cosmic cache` lists the databases" else "" end)
 end
 
 --- Whether `path`, a database `cosmic sql` reads, is one of the build
---- directory of `root`'s, which `cosmic db` reports on, however it was named:
+--- directory of `root`'s, which `cosmic cache` lists, however it was named:
 --- by default, by `--build`, or as a file.
 local function in_build_directory(root: string, path: string): boolean
   local directory, _ = build_paths.optional(root)
@@ -1208,7 +1208,7 @@ function sql.run(argv: {string}, root?: string, output?: sql.Output, stdin?: bar
 end
 
 --- The `sql` verb as [`cmd/cosmic/verb_list.tl`] lists it. Never stale-checked,
---- unlike `db`, not even after a refused command line: a staleness check
+--- not even after a refused command line: a staleness check
 --- stages the tree, and this verb reads the build directory's databases
 --- and nothing of the tree (cmd/cosmic/verbs_store_test.tl's
 --- test_sql_never_stages_the_tree).

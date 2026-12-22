@@ -101,13 +101,13 @@ local env = Env.all()
 for name, value in pairs(relaunch.env) do env[name] = value end
 local argv = { table.unpack(relaunch.argv) }
 argv[#argv + 1] = "help"
-argv[#argv + 1] = "db"
+argv[#argv + 1] = "uses"
 local result = assert(Child.run(argv,
   { env = env, fds = relaunch.fds, cwd = dir, stdout = "capture", stderr = "capture",
     timeout_ns = Clock.seconds(10) }))
 assert(Fs.remove_tree(dir))
 local out = result.stdout or ""
-print(out:match("^usage: cosmic db[^\n]*"))
+print(out:match("^usage: cosmic uses[^\n]*"))
 local verbs = 0
 for line in out:gmatch("[^\n]+") do
   if line:sub(1, 8) == "`cosmic " then verbs = verbs + 1 end
@@ -117,7 +117,7 @@ print(out:find("help: ", 1, true) == nil, result.stderr == "")
 ```
 
 ```output
-usage: cosmic db [path...]
+usage: cosmic uses <symbol> [path...] | --unused [path...]
 1 verb
 true	true
 ```
@@ -173,10 +173,9 @@ hi
 ```
 
 `test`, `fix` and `todos list` take paths the same way. `uses` takes paths
-after its symbol, and `db` counts only the rows about the sources under
-them. `docs` takes
-words to search for, `sql` one statement, `refresh` the datasets to fetch,
-`bom` nothing, `pack` a file, and `help` a verb.
+after its symbol. `docs` takes
+words to search for, `sql` one statement, `bom` and `pack` a file,
+`cache clean` the names of caches, and `help` a verb.
 
 [`cosmic.child`]: ../../cosmic/child/init.tl
 [`Proc.relaunch`]: ../../cosmic/proc.tl

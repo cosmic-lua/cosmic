@@ -16,7 +16,7 @@
 --- snapshot here moves when `bin/vendor onecrl` takes the feed's newest
 --- into vendor/onecrl, for a pull request.
 ---
---- `cosmic refresh` checks the changeset it fetches before it reads it
+--- `cosmic pack --refresh` checks the changeset it fetches before it reads it
 --- (a file given with `--onecrl` is the caller's, read as it is)
 --- ([`onecrl.check`]): its `metadata.signature`, a P-384 content
 --- signature under a chain that Mozilla's content-signing root
@@ -26,7 +26,7 @@
 --- cannot require this module) fetches the snapshot and the chain its
 --- signature names, [`vendor/onecrl/onecrl.chain`], and checks neither; the
 --- tree's test (internal/build/onecrl_test.tl) checks the snapshot under that chain
---- as `cosmic refresh` does, so a snapshot no signer vouches for fails
+--- as `cosmic pack --refresh` does, so a snapshot no signer vouches for fails
 --- before it lands.
 
 local Codec = require("cosmic.codec")
@@ -126,7 +126,9 @@ end
 
 --- Every certificate the changeset `text` revokes, in its order: a
 --- change of an issuer and a serial number, or of a subject and a key's
---- hash. A change marked `enabled: false` revokes nothing. Nil and why
+--- hash. A change marked `enabled: false` revokes nothing, nor does one
+--- marked `deleted: true`, a tombstone, which is no part of what the
+--- changeset's signature signs ([`onecrl.signed_message`]). Nil and why
 --- when `text` is no changeset, or a change names neither pair whole.
 function onecrl.parse(text: string): {onecrl.Entry}?, string
   -- Read as JSON values, not through [`cosmic.shape`]: a boot loads this module and has no build to resolve a
@@ -146,31 +148,33 @@ function onecrl.parse(text: string): {onecrl.Entry}?, string
     if change == nil then
       return nil, ("not a OneCRL changeset: $.changes[%d]: %s"):format(i - 1, change_why)
     end
-    local enabled = change["enabled"]
-    if enabled ~= nil and not rawequal(enabled, Json.null) and not (enabled is boolean) then
-      return nil, ("not a OneCRL changeset: $.changes[%d].enabled: want boolean, got %s"):format(i - 1,
-        kind_of(enabled))
-    end
-    local names: mut {string: string} = {}
-    for _, name in ipairs({ "issuerName", "serialNumber", "subject", "pubKeyHash" }) do
-      local got, why_not = text_field(change, name, i - 1)
-      if why_not ~= "" then
-        return nil, why_not
+    if change["deleted"] ~= true then
+      local enabled = change["enabled"]
+      if enabled ~= nil and not rawequal(enabled, Json.null) and not (enabled is boolean) then
+        return nil, ("not a OneCRL changeset: $.changes[%d].enabled: want boolean, got %s"):format(i - 1,
+          kind_of(enabled))
       end
-      if got ~= nil then
-        names[name] = got
+      local names: mut {string: string} = {}
+      for _, name in ipairs({ "issuerName", "serialNumber", "subject", "pubKeyHash" }) do
+        local got, why_not = text_field(change, name, i - 1)
+        if why_not ~= "" then
+          return nil, why_not
+        end
+        if got ~= nil then
+          names[name] = got
+        end
       end
-    end
-    if enabled ~= false then
-      local issuer, serial = bytes(names["issuerName"]), bytes(names["serialNumber"])
-      local subject, hash = bytes(names["subject"]), bytes(names["pubKeyHash"])
-      if issuer ~= nil and serial ~= nil then
-        found[#found + 1] = { kind = "serial", name = issuer, value = serial }
-      elseif subject ~= nil and hash ~= nil and #hash == 32 then
-        found[#found + 1] = { kind = "key", name = subject, value = hash }
-      else
-        return nil, ("change %d names neither an issuer and a serial number nor a subject " ..
-          "and a key's SHA-256, in base64"):format(i)
+      if enabled ~= false then
+        local issuer, serial = bytes(names["issuerName"]), bytes(names["serialNumber"])
+        local subject, hash = bytes(names["subject"]), bytes(names["pubKeyHash"])
+        if issuer ~= nil and serial ~= nil then
+          found[#found + 1] = { kind = "serial", name = issuer, value = serial }
+        elseif subject ~= nil and hash ~= nil and #hash == 32 then
+          found[#found + 1] = { kind = "key", name = subject, value = hash }
+        else
+          return nil, ("change %d names neither an issuer and a serial number nor a subject " ..
+            "and a key's SHA-256, in base64"):format(i)
+        end
       end
     end
   end
@@ -400,7 +404,7 @@ end
 --- Writes `found` into the `ca_revoked` table of the database `db` holds
 --- as `qualifier`, which must hold no rows yet: one row per distinct
 --- entry, in the order of their bytes, so the same entries make the
---- same table. `cosmic refresh` writes a snapshot it fetched through
+--- same table. `cosmic pack --refresh` writes a snapshot it fetched through
 --- this too.
 function onecrl.put(db: Sqlite.Handle, qualifier: string, found: {onecrl.Entry}): boolean, string
   -- SQLite orders and dedupes them: the new checker types no `table.sort` call.

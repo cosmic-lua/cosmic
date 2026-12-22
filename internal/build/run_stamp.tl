@@ -8,6 +8,8 @@
 --- The key here is a digest of what those are made from, taken after the stage and before any derive:
 ---
 --- - every staged file, link file, tool file, zone and web asset;
+--- - the inputs and the plan the last build left: a build that was refused, of a tree put back since, leaves others, and
+---   the checks of the tree read what each compile of the plan kept ([`internal.build.tree_checks.checked`]);
 --- - the links' digest, over the rows the last build planned;
 --- - the identities of the running binary: what compiles, writes, links against and boots;
 --- - the module the run names.
@@ -60,7 +62,9 @@ local inputs_sql <const> = "SELECT lower(hex(sha256(" ..
   Stamp.joined("path || ' ' || kind || ' ' || sha256", "linked", "path") .. " || char(10) || " ..
   Stamp.joined("path || ' ' || sha256", "tool", "path") .. " || char(10) || " ..
   Stamp.joined("name || ' ' || lower(hex(sha256(data)))", "zoneinfo", "name") .. " || char(10) || " ..
-  Stamp.joined("name || ' ' || sha256", "web_assets", "name") .. ")))"
+  Stamp.joined("name || ' ' || sha256", "web_assets", "name") .. " || char(10) || " ..
+  Stamp.joined("path || ' ' || source_hash", "inputs", "path") .. " || char(10) || " ..
+  Stamp.joined("path || ' ' || key", "plan", "path") .. ")))"
 
 --- The file of `dir` that keeps the last good run of `target`.
 local function file_of(dir: string, target: string): string

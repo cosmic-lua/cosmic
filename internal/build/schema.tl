@@ -435,7 +435,7 @@ function schema.hold(db: Sqlite.Handle): (Build) | (nil, Failure)
 end
 
 --- The query that gives one digest of the data tables a binary carries
---- that `cosmic refresh` replaces without moving its runtime identity
+--- that `cosmic pack --refresh` replaces without moving its runtime identity
 --- (core/store.c, `runtime`): every zone by name and bytes, every CA
 --- root by digest, label and bytes, every web asset by name, version and
 --- digest, in key order, under the schema

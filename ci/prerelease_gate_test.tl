@@ -1,3 +1,4 @@
+local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local GithubApi = require("ci.github_api")
 local PrereleaseGate = require("ci.prerelease_gate")
@@ -69,19 +70,23 @@ local function test_a_run_of_a_commit_in_mains_history_is_written_out(tmp: strin
     ["/branches/main"] = branch_at(tip),
     ["/compare/" .. head .. "..." .. tip .. "?per_page=1"] = '{"status":"ahead"}',
     [releases_path] = releases_of(head),
+    ["/compare/" .. older .. "..." .. head .. "?per_page=1"] = '{"status":"ahead"}',
     ["/commits/" .. head] = committed,
   })
   local said = PrereleaseGate.gate(context(client, output))
   assert(said:find("publish follows", 1, true), said)
   assert(assert(Fs.read(output)) == "run_id=7\nhead_sha=" .. head .. "\nrelease=20261219-" .. head .. "\n")
   assert(table.concat(calls, "|") == "GET /actions/runs/7|GET /branches/main|GET /compare/" ..
-      head .. "..." .. tip .. "?per_page=1|GET " .. releases_path .. "|GET /commits/" .. head, table.concat(calls, "|"))
-  -- The tip itself, already the newest release's, needs no comparison.
+      head .. "..." .. tip .. "?per_page=1|GET " .. releases_path .. "|GET /compare/" .. older .. "..." ..
+      head .. "?per_page=1|GET /commits/" .. head, table.concat(calls, "|"))
+  -- The tip itself, already a newest release's, needs no comparison with
+  -- that release, nor with main.
   local at_tip = tmp .. "/tip"
   client, calls = fake({ ["/actions/runs/7"] = run_of(tip, "schedule", "success"), ["/branches/main"] = branch_at(tip),
-    [releases_path] = releases_of(tip), ["/commits/" .. tip] = committed })
+    [releases_path] = releases_of(tip), ["/compare/" .. older .. "..." .. tip .. "?per_page=1"] = '{"status":"ahead"}',
+    ["/commits/" .. tip] = committed })
   PrereleaseGate.gate(context(client, at_tip, tip))
-  assert(#calls == 4, table.concat(calls, "|"))
+  assert(#calls == 5 and not table.concat(calls, "|"):find(tip .. "..." .. tip, 1, true), table.concat(calls, "|"))
   assert(assert(Fs.read(at_tip)) == "run_id=7\nhead_sha=" .. tip .. "\nrelease=20261219-" .. tip .. "\n")
 end
 
@@ -157,7 +162,7 @@ local function test_a_commit_older_than_the_newest_release_is_refused(tmp: strin
     local client = fake(answers(status, releases_of()))
     local said = PrereleaseGate.gate(context(client, output))
     assert(said:find("^::warning::prerelease skipped: ") ~= nil, said)
-    assert(said:find("older than the newest release's, " .. older, 1, true), said)
+    assert(said:find("older than a newest release's, " .. older, 1, true), said)
     assert(PrereleaseGate.command({}, context(client, output)) == 0)
   end
   assert(not assert(Fs.status(output)).exists, "an output was written")
@@ -178,11 +183,18 @@ local function test_a_commit_older_than_the_newest_release_is_refused(tmp: strin
     assert(tostring(why) ~= "", tostring(why))
   end
   assert(not assert(Fs.status(output)).exists, "an output was written")
-  -- The newest release is by day: the release of `older`, published
-  -- later on an older day, is not it, so `head` (the 12-19 one) is.
-  local client, calls = fake(answers("behind", releases_of(head)))
-  PrereleaseGate.gate(context(client, output))
-  assert(not table.concat(calls, "|"):find(older, 1, true), table.concat(calls, "|"))
+  -- A tag's day need not grow along history: each release of the two
+  -- newest days counts, so `older`, of a day before `head`'s release's
+  -- but newer by history, refuses `head`. A third day's is not asked.
+  local third = string.rep("e", 40)
+  local days = '[{"tag_name":"20261219-' .. head .. '","draft":false,"published_at":"2026-12-19T09:00:00Z"},' ..
+    '{"tag_name":"20261218-' .. older .. '","draft":false,"published_at":"2026-12-19T10:00:00Z"},' ..
+    '{"tag_name":"20261101-' .. third .. '","draft":false,"published_at":"2026-11-01T10:00:00Z"}]'
+  local client, calls = fake(answers("behind", days))
+  said = PrereleaseGate.gate(context(client, output))
+  assert(said:find("^::warning::prerelease skipped: ") ~= nil and said:find(older, 1, true) ~= nil, said)
+  assert(not table.concat(calls, "|"):find(third, 1, true), table.concat(calls, "|"))
+  assert(not assert(Fs.status(output)).exists, "an output was written")
   -- A commit newer than the newest release's passes.
   client = fake(answers("ahead", releases_of()))
   PrereleaseGate.gate(context(client, tmp .. "/ahead"))
@@ -191,4 +203,26 @@ local function test_a_commit_older_than_the_newest_release_is_refused(tmp: strin
   client, calls = fake(answers("behind", "[]"))
   PrereleaseGate.gate(context(client, tmp .. "/none"))
   assert(#calls == 5, table.concat(calls, "|"))
+end
+
+--- `main-history` holds HEAD_SHA to main's history, as the gate does,
+--- and fails where it is off main.
+local function test_main_history_holds_the_head_to_mains_history()
+  local answers = { ["/branches/main"] = branch_at(tip),
+    ["/compare/" .. head .. "..." .. tip .. "?per_page=1"] = '{"status":"ahead"}' }
+  local code = -1
+  assert(Env.with("REPOSITORY", "owner/repo", function()
+    assert(Env.with("HEAD_SHA", head, function()
+      code = PrereleaseGate.history_command({}, (fake(answers)))
+      assert(code == 0, "a commit in main's history was refused")
+      answers["/compare/" .. head .. "..." .. tip .. "?per_page=1"] = '{"status":"diverged"}'
+      code = PrereleaseGate.history_command({}, (fake(answers)))
+      assert(code == 1, "a commit off main passed")
+    end))
+    assert(Env.with("HEAD_SHA", nil, function()
+      assert(PrereleaseGate.history_command({}, (fake(answers))) == 1, "no HEAD_SHA passed")
+    end))
+  end))
+  local ok, why = pcall(PrereleaseGate.in_history, fake(answers), "owner/repo", "main", "named")
+  assert(not ok and tostring(why):find("not a commit", 1, true) ~= nil, tostring(why))
 end

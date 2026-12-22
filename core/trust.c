@@ -330,8 +330,8 @@ static const char *load_roots (lua_State *L) {
   }
   sqlite3_finalize(stmt);
   if (trouble == NULL && trusted == 0) {
-    trouble = "no CA roots: the binary's database holds none; `cosmic refresh cacert "
-      "--binary <this program> -o <copy>` writes a copy that has them";
+    trouble = "no CA roots: the binary's database holds none; `cosmic pack "
+      "<this program> -o <copy> --refresh cacert` writes a copy that has them";
   }
   carried_roots = trusted;
   if (trouble == NULL) trouble = load_revoked(db);
@@ -603,7 +603,7 @@ static int failed (lua_State *L, const char *why) {
 
 /* check_certificate(der): true, "" when AWS-LC reads `der` as one
  * X.509 certificate, as [`load_roots`] reads each of `ca_roots`; false
- * and why when it does not. What `cosmic refresh` holds a
+ * and why when it does not. What `cosmic pack --refresh` holds a
  * new bundle to, so a root the binary would drop is refused before it
  * is written. Raises when AWS-LC had no memory to read it, which
  * core/allocation_test.tl walks. */

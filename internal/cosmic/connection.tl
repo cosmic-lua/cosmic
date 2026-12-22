@@ -16,6 +16,10 @@ local raw = require("internal.cosmic.socket")
 local tls = require("internal.cosmic.tls")
 local Waits = require("internal.cosmic.waits")
 
+--- Waits for a connection's socket: whatever closes it (this module, after
+--- Poll.closing, or the collector) does so through the core, which notes it.
+local owned_wait = assert(Waits.owned, "net: cosmic.poll sets owned as it loads")
+
 --- Called once a call has read or written: a peer that keeps a socket
 --- full, or empty, lets none of them wait, and would hold the run. Not
 --- before, for the calling task's [`SocketConn.set_timeout`] and the call
@@ -32,17 +36,20 @@ local WRITE_SLICE <const> = 64 * 1024
 --- behind another call's hand-over before it waits too.
 local OUTGOING_MOST <const> = 64 * 1024
 
+--- The words of a wait for another call's flush outside a task.
+local OUTSIDE <const> = "net: a wait over a carrier runs only in a task of Poll.run"
+
 --- How often [`SocketConn.wait_gone`] asks whether the peer has gone,
 --- where the system has no event that says it (macOS).
 local GONE_SLICE_NS <const> = Clock.ms(250)
 
 --- Waits for `fd` to be readable, or writable, at most `timeout_ns`, which
---- the caller has held to what a wait can last, through [`Poll.wait`]: in a
+--- the caller has held to what a wait can last, as [`Poll.wait`] does: in a
 --- task of a run, through it; anywhere else, holding the thread, until a
 --- signal the innermost [`Signal.guard`] caught ends it ("interrupted").
 local function waited(fd: integer, writable: boolean, timeout_ns: integer?): boolean, string
-  local ready, why = Poll.wait(fd, if writable then sys.POLLOUT else sys.POLLIN end, timeout_ns)
-  if not ready then return false, why.message end
+  local ready, why = owned_wait(fd, if writable then sys.POLLOUT else sys.POLLIN end, timeout_ns)
+  if not ready then return false, why end
   return true, ""
 end
 
@@ -121,7 +128,7 @@ local class SocketConn is Duplex
   mut sent: integer
   --- Internal: the calls waiting for another's [`flush`] to end. No
   --- caller reads or writes it.
-  flushed: mut {Poll.Notifier: boolean}
+  flushed: Poll.Waiters
   --- Internal: whether a call is handing `outgoing` to the carrier, so
   --- that another call's records wait behind it rather than cut into
   --- it. No caller reads or writes it.
@@ -150,6 +157,9 @@ local class SocketConn is Duplex
   function flush(self, deadline: integer?, whole: boolean): boolean, string
     local carrier, session = self.carrier, self.session
     if carrier == nil or session == nil then return true, "" end
+    -- Another task may have closed the connection, and freed its session,
+    -- while this one gave way or waited.
+    if not self.open then return false, "net: the connection is closed" end
     local out = session:drain()
     if out ~= "" then
       local outgoing = self.outgoing
@@ -173,19 +183,13 @@ local class SocketConn is Duplex
         else
           self.sent = self.sent + #chunk
         end
-        for notifier in pairs(self.flushed) do
-          notifier:notify_all()
-        end
+        self.flushed:wake()
       elseif not whole and self.queued - self.sent <= OUTGOING_MOST then
         return true, ""
       else
-        if not Poll.in_task() then
-          return false, "net: a wait over a carrier runs only in a task of Poll.run"
-        end
-        local notifier = Poll.notifier()
-        self.flushed[notifier] = true
-        local ok, why = notifier:wait(Clock.left(deadline))
-        self.flushed[notifier] = nil
+        -- With no time left it still gives the call that hands over one turn.
+        local left = Clock.left(deadline)
+        local ok, why = self.flushed:wait(if left == 0 then 1 else left end)
         if ok == nil then
           if whole then self.write_failure = why.message end
           return false, why.message
@@ -235,6 +239,56 @@ local class SocketConn is Duplex
   function carried(self): Carrier?
     if self.session ~= nil then return nil end
     return self.carrier
+  end
+
+  --- Internal: writes what the connection takes at once of the bytes
+  --- `from` to `to` of `data`, and says how many: 0 where none, until
+  --- [`stirred`]. For a caller that is no task, and so writes and reads
+  --- in turns, over a socket alone. A failure is every write's after.
+  function offer(self, data: string, from: integer, to: integer): (integer) | (nil, Failure)
+    if not self.open then return nil, Failure.of_words("net: the connection is closed") end
+    if self.write_failure ~= "" then return nil, Failure.of_words(self.write_failure) end
+    local trouble: string
+    local session = self.session
+    if session ~= nil then
+      local took, why, stop = session:write(data, from, to - from + 1)
+      if took ~= nil then return took end
+      if stop ~= tls.FAILED and stop ~= tls.ENDED then return 0 end
+      if stop == tls.FAILED then self:alert() end
+      trouble = if stop == tls.ENDED then "tls: the peer ended the session" else why end
+    else
+      local sent, why, errno = raw.send(self.fd, data, from, to)
+      if sent ~= nil then return sent end
+      if errno == raw.EAGAIN then return 0 end
+      trouble = why
+    end
+    self.write_failure = trouble
+    return nil, Failure.of_words(trouble)
+  end
+
+  --- Internal: waits, at most `timeout_ns`, for the socket to have room
+  --- to write or, with `reading`, bytes to read.
+  function stirred(self, reading: boolean, timeout_ns: integer?): (true) | (nil, Failure)
+    return Poll.wait(self.fd, if reading then sys.POLLIN | sys.POLLOUT else sys.POLLOUT end, timeout_ns)
+  end
+
+  --- Internal: whether the connection is open with nothing to read,
+  --- asked without a wait or, over a socket, a turn of the run. One that
+  --- is not is of no more use: a byte may be taken from it.
+  function quiet(self): boolean
+    if self.carrier ~= nil then
+      self:set_timeout(0)
+      local got, why = self:read(1)
+      return got == nil and why.kind == "timeout"
+    end
+    if not self.open or self.read_failure ~= "" or self.write_failure ~= "" then return false end
+    local session = self.session
+    if session ~= nil then
+      local data, _, stop = session:read(1)
+      return data == nil and stop == tls.READ
+    end
+    local data, _, errno = sys.read(self.fd, 1)
+    return data == nil and errno == raw.EAGAIN
   end
 
   --- Sets how long a `read` or a `write` waits, in nanoseconds, from 0;
@@ -815,19 +869,13 @@ local record Connection
 
   --- Waits for `fd` to be readable, or writable, at most `timeout_ns`.
   waited: function(fd: integer, writable: boolean, timeout_ns: integer?): boolean, string
-
-  --- The descriptor of `conn` where it is an open socket's connection in
-  --- the clear, neither direction failed: all it reads and writes is
-  --- what the descriptor does, with no TLS session or carrier between.
-  --- Nil for any other.
-  plain_fd: function(conn: Conn): integer?
 end
 
 function Connection.new(socket: raw_socket.Socket, timeout_ns: integer?, dialed?: boolean): SocketConn
   local conn: SocketConn = {
     socket = socket, fd = socket:fd(), dialed = dialed, open = true, limit = timeout_ns,
     read_failure = "", write_failure = "", skip = nil, session = nil, listener = nil, carrier = nil,
-    outgoing = {}, flushing = false, queued = 0, sent = 0, flushed = {}, named_peer = nil, named_at = nil }
+    outgoing = {}, flushing = false, queued = 0, sent = 0, flushed = Poll.waiters(OUTSIDE), named_peer = nil, named_at = nil }
   return conn
 end
 
@@ -836,14 +884,14 @@ function Connection.passed(socket: raw_socket.Socket, peer: raw_socket.Address?,
   local conn: SocketConn = {
     socket = socket, fd = socket:fd(), dialed = nil, open = true, limit = timeout_ns,
     read_failure = "", write_failure = "", skip = nil, session = nil, listener = nil, carrier = nil,
-    outgoing = {}, flushing = false, queued = 0, sent = 0, flushed = {}, named_peer = peer, named_at = at }
+    outgoing = {}, flushing = false, queued = 0, sent = 0, flushed = Poll.waiters(OUTSIDE), named_peer = peer, named_at = at }
   return conn
 end
 
 function Connection.over(carrier: Carrier, listener?: raw_socket.Address, timeout_ns?: integer): SocketConn
   local conn: SocketConn = {
     socket = nil, fd = -1, dialed = nil, open = true, limit = timeout_ns, read_failure = "", write_failure = "", skip = nil, session = nil,
-    listener = listener, carrier = carrier, outgoing = {}, flushing = false, queued = 0, sent = 0, flushed = {},
+    listener = listener, carrier = carrier, outgoing = {}, flushing = false, queued = 0, sent = 0, flushed = Poll.waiters(OUTSIDE),
     named_peer = nil, named_at = nil }
   return conn
 end
@@ -869,14 +917,6 @@ end
 
 function Connection.waited(fd: integer, writable: boolean, timeout_ns: integer?): boolean, string
   return waited(fd, writable, timeout_ns)
-end
-
-function Connection.plain_fd(conn: SocketConn): integer?
-  if conn.socket == nil or conn.carrier ~= nil or conn.session ~= nil or not conn.open then
-    return nil
-  end
-  if conn.read_failure ~= "" or conn.write_failure ~= "" then return nil end
-  return conn.fd
 end
 
 return Connection
