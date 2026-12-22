@@ -2504,8 +2504,10 @@ COSMIC_SYSCALL(spawn, 1) {
   }
   /* The checked core's fault point "restore_dumpable" stands for a kernel
    * that refuses to put it back, in any start, so that a test with no
-   * user to give a child reaches what ends one. */
-  if (COSMIC_FAULT("restore_dumpable")) {
+   * user to give a child reaches what ends one; "abandon_start" stands
+   * for that and for a sandbox that outlasts [`REAP_NS`] too. */
+  bool outlasts = COSMIC_FAULT("abandon_start");
+  if (outlasts || COSMIC_FAULT("restore_dumpable")) {
     restore_error = EPERM;
   } else if (dumpable >= 0) {
     int current = prctl(PR_GET_DUMPABLE, 0, 0, 0, 0);
@@ -2529,8 +2531,15 @@ COSMIC_SYSCALL(spawn, 1) {
      * [`REAP_NS`]. */
     if (o.unveiling) {
       if (pid > 0) cosmic_reap(pid);
-      if (init > 0 && !end_sandbox(init, program, monotonic_ns() + REAP_NS) && sandbox_room())
-        pairs[pair_count++] = (struct sandbox_pair){ init, program, true };
+      bool ended = init <= 0;
+      if (!ended && outlasts) {
+        kill(init, SIGKILL);
+      } else if (!ended) {
+        int ignored;
+        ended = end_sandbox(init, program, monotonic_ns() + REAP_NS);
+        if (!ended && program > 0 && waitpid(program, &ignored, WNOHANG) != 0) program = -1;
+      }
+      if (!ended && sandbox_room()) pairs[pair_count++] = (struct sandbox_pair){ init, program, true };
       if (root_dir[0] != '\0') rmdir(root_dir);
     } else if (pid > 0) {
       if (process_group) kill(-pid, SIGKILL);

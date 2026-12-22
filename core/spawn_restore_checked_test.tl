@@ -4,6 +4,7 @@
 --- module requires `checked`, and `nest`, as an unveiled child gets a root
 --- of its own.
 
+local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Fake = require("cosmic.fake")
 local sys = require("cosmic.sys")
@@ -77,4 +78,29 @@ end
 --- unsandboxed) has one to end here.
 local function test_a_start_with_a_user_that_cannot_restore_this_process_leaves_no_child(tmp: string)
   leaves_no_child(tmp, false, if sys.getuid() == 65533 then 65531 else 65533 end)
+end
+
+--- A sandbox the failed start could not wait for, as one stuck in the
+--- kernel, is recorded, and a later wait reaps its program and its init.
+local function test_a_failed_start_that_outlasts_its_wait_is_reaped_later(tmp: string)
+  local probe = assert(Fake.build(tmp .. "/fake", "internal.build.syscalls_tool_fake"))
+  local before = children()
+  local waited = assert(process.spawn({ path = probe, argv = { probe, "sleep", "30000" }, cwd = "/" }))
+  testing.fail_at("abandon_start")
+  local pid, why = process.spawn({ path = probe, argv = { probe, "sleep", "30000" }, cwd = "/",
+    sandbox = { unveil = root_fixture.of { reads = { probe, "/proc", "/dev/null" } } } })
+  assert(not testing.fail_at(), "the start never restored this process: " .. tostring(why))
+  assert(pid == nil, "the start did not fail")
+  local recorded = #process.sandbox_inits()
+  local deadline = Clock.monotonic_ns() + Clock.seconds(20)
+  while #process.sandbox_inits() > 0 and Clock.monotonic_ns() < deadline do
+    assert(process.waitpid(waited, true))
+    assert(Clock.sleep(Clock.ms(5)))
+  end
+  local left = #process.sandbox_inits()
+  assert(sys.kill(waited, sys.SIGKILL))
+  assert(process.waitpid(waited, false))
+  if recorded == 0 then Test.skip("the kernel refused the unveiled start: " .. tostring(why)) end
+  assert(left == 0, "the init was never reaped")
+  assert(children() == before, "a child was left: " .. tostring(children()))
 end
