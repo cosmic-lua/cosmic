@@ -8,6 +8,7 @@ local Poll = require("cosmic.poll")
 local Signal = require("cosmic.signal")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
+local silent_fixture = require("internal.build.silent_fixture")
 local sys = require("cosmic.sys")
 
 --- Each listener here is on the worker's own loopback; ::1 fails at
@@ -16,35 +17,7 @@ local sys = require("cosmic.sys")
 --- second address of it, at the same port as one at 127.0.0.1.
 Test.policy{ loopback = { "127.0.0.1", "127.0.0.2" } }
 
---- Closes what `held` holds.
-local function close_all(held: {function()})
-  for _, close in ipairs(held) do
-    close()
-  end
-end
-
---- A listener at 127.0.0.1 whose backlog is full, no one accepting, so
---- that a connection to it gets no reply, as Linux leaves one; `held`
---- gets the closers of what it opened. Skips where the kernel resets
---- such a connection instead (macOS).
-local function silent_or_skip(held: mut {function()}): Net.Address
-  if assert(sys.uname()).sysname ~= "Linux" then
-    Test.skip("only Linux leaves a connection past a full backlog unanswered")
-  end
-  local server = assert(Net.listen(Net.tcp("127.0.0.1", 0), { backlog = 1 }))
-  held[#held + 1] = function() assert(server:close()) end
-  for _ = 1, 16 do
-    local conn, why = Net.connect(server.address, { timeout_ns = Clock.ms(50) })
-    if conn == nil then
-      if why.message:find(Poll.TIMEOUT, 1, true) ~= nil then return server.address end
-      break
-    end
-    held[#held + 1] = function() local _, _ = conn:close() end
-  end
-  close_all(held)
-  Test.skip("this kernel answers a connection past a full backlog (tcp_abort_on_overflow, say)")
-  return server.address
-end
+local close_all, silent_or_skip = silent_fixture.close_all, silent_fixture.silent_or_skip
 
 --- An address that does not answer costs one attempt delay, not the
 --- timeout: the next address is started beside it and wins.

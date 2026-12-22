@@ -34,8 +34,9 @@
 ---    grant of that address.
 --- 4. The `connect` is given all of them and the one `connect` timeout,
 ---    and races them ([`Relay.dial`]), so one that does not answer costs an
----    attempt delay; the program is told of one failure, naming every
----    address tried, only when all failed.
+---    attempt delay; the program is told of one failure, only when none
+---    was reached, naming the addresses that refused, and as a timeout
+---    where any did not answer in time.
 --- 5. The program is told it has succeeded, and the first bytes it sends
 ---    are read as a TLS ClientHello when they are one: a hello that
 ---    carries Encrypted Client Hello or encrypted SNI, one whose server
@@ -764,7 +765,7 @@ local function address_of(run: Running, name: string, kind: Wire.Kind, port: int
     -- relay may connect to it (a proxy on loopback or a private network is the
     -- usual one) without the program being granted it, which would let the
     -- program ask the proxy for any host. Every address of its name is trusted
-    -- so, and tried in order; the decision line names the one connected to.
+    -- so, and raced; the decision line names the one connected to.
     -- A name that resolves to a metadata or an unspecified address is not
     -- (no proxy is named so, and the answer is the DNS's, not the caller's):
     -- https_proxy, or a grant, must give that address itself.
@@ -799,12 +800,17 @@ function Relay.dial(host: string, addresses: {string}, port: integer, timeout_ns
   return conn, ""
 end
 
---- Where `conn` leads, for the log: the numeric address it reached, or
---- `name` where its peer reset it since, which leaves no address to tell.
-local function reached(conn: Net.Conn, name: string, port: integer): string
+--- Where `conn` leads, for the log: the one of `addresses` it reached, or
+--- all of them where its peer reset it since, which leaves none to tell.
+local function reached(conn: Net.Conn, addresses: {string}, port: integer): string
   local peer, _ = conn:peer()
   local host = if peer ~= nil then peer.host else nil end
-  return target(host or name, port)
+  if host ~= nil then return target(host, port) end
+  local all: mut {string} = {}
+  for _, address in ipairs(addresses) do
+    all[#all + 1] = target(address, port)
+  end
+  return table.concat(all, " or ")
 end
 
 --- The part of a CONNECT through an upstream the relay reads: its status
@@ -1202,7 +1208,7 @@ local function serve_connection(run: Running, protocol: string, client: Net.Conn
       return
     end
     run.live[id] = { client, conn }
-    far, how = conn, "via " .. reached(conn, req.host, req.port)
+    far, how = conn, "via " .. reached(conn, found.addresses, req.port)
   else
     local up = through
     local found = address_of(run, up.host, "name", up.port, true)
@@ -1228,7 +1234,7 @@ local function serve_connection(run: Running, protocol: string, client: Net.Conn
       return
     end
     far, first = conn, rest
-    how = ("through the upstream proxy %s, which resolves %s"):format(reached(conn, up.host, up.port), req.host)
+    how = ("through the upstream proxy %s, which resolves %s"):format(reached(conn, found.addresses, up.port), req.host)
   end
   -- Step 5. A connection made after `stop` is closed, not served.
   if run.stopping then

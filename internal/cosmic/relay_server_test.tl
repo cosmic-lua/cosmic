@@ -7,6 +7,7 @@ local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Relay = require("internal.cosmic.relay_server")
 local Test = require("cosmic.test")
+local silent_fixture = require("internal.build.silent_fixture")
 local await = require("internal.build.await_fixture").await
 
 Test.policy{ loopback = { "127.0.0.1" } }
@@ -512,6 +513,17 @@ local function test_a_name_none_of_whose_addresses_answer_is_refused_once_naming
     local _, _ = other:close()
     finish(rig)
   end)
+end
+
+--- One timeout bounds the race of all the addresses, however many do not
+--- answer.
+local function test_the_connect_timeout_bounds_every_address_together()
+  local held: mut {function()} = {}
+  local silent = silent_fixture.silent_or_skip(held)
+  local port = assert(silent.port)
+  local none, why = Relay.dial("multi.test", { "127.0.0.1", "127.0.0.1", "127.0.0.1" }, port, Clock.ms(600))
+  assert(none == nil and why == "multi.test:" .. tostring(port) .. ": " .. Poll.TIMEOUT, why)
+  silent_fixture.close_all(held)
 end
 
 local function test_the_hosts_own_addresses_are_never_connected_to(tmp: string)
@@ -1351,7 +1363,7 @@ local function test_the_upstreams_own_address_needs_no_grant_and_is_the_programs
   end)
 end
 
-local function test_an_upstream_proxy_is_reached_at_any_of_its_addresses(tmp: string)
+local function test_an_upstream_proxys_addresses_all_go_to_connect(tmp: string)
   Poll.run(function()
     local through = proxy("200")
     local asked: mut {string} = {}
