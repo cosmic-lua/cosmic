@@ -1480,7 +1480,8 @@ end
 -- whose source is no path (fuse-overlayfs, mergerfs, which shortens its
 -- branches' names); nor is a branch of a FUSE union named with its mode
 -- (`/a=RW`), a source shown by a mount that is itself a source, or a
--- write to an overlay's upper directory where the cap names the overlay.
+-- write to an overlay's upper directory where the cap names the overlay,
+-- nor a hard link of a loop mount's backing file.
 -- Waits on a way to ask the kernel which directory a mount shows
 -- (overlayfs and FUSE show theirs only by name).
 
@@ -1736,7 +1737,7 @@ local function mount_at(path: string, by_point: {string:Mount}): Mount?
   local at = path
   while true do
     local mount = by_point[at]
-    if mount ~= nil or at == "/" then return mount end
+    if mount ~= nil or at == "/" or at == "." then return mount end
     at = Fs.dirname(at)
   end
 end
@@ -1846,7 +1847,7 @@ local function linked_name_meets_cap(grants: {rules.Path}, names: {string}, real
     -- One beneath another that shows the same directory by the same name is read with it.
     local covered = false
     local at = names[i]!
-    while at ~= "/" and names[i] == reals[i] and not covered do
+    while at ~= "/" and at ~= "." and names[i] == reals[i] and not covered do
       at = Fs.dirname(at)
       covered = plain[at] == true
     end
@@ -1877,7 +1878,12 @@ local function linked_name_meets_cap(grants: {rules.Path}, names: {string}, real
       if mount.readonly or ONE_NAME[mount.kind] ~= nil then return end
       own[#own + 1] = { path = path, mount = mount }
       written_on[mount.dev] = true
-      for _, source in ipairs(mount.written) do
+      for _, written in ipairs(mount.written) do
+        -- An overlay's upper directory holds the part granted at the same place.
+        local source = written
+        if mount.kind == "overlay" then
+          source = joined(written, tail_of(joined(mount.root, tail_of(path, mount.point)), "/"))
+        end
         local source_mount = mount_at(source, by_point)
         if source_mount ~= nil then
           own[#own + 1] = { path = source, mount = source_mount }
@@ -1902,7 +1908,11 @@ local function linked_name_meets_cap(grants: {rules.Path}, names: {string}, real
   for i, path in ipairs(names) do
     if reals[i] ~= path then
       for _, at in ipairs(cap_paths) do
-        if within(at, path) then held[#held + 1] = joined(reals[i]!, tail_of(at, path)) end
+        if within(at, path) then
+          held[#held + 1] = joined(reals[i]!, tail_of(at, path))
+        elseif within(path, at) then
+          held[#held + 1] = reals[i]!
+        end
       end
     end
   end
@@ -2015,25 +2025,44 @@ local function linked_name_meets_cap(grants: {rules.Path}, names: {string}, real
 end
 
 --- Why another grant that gives more than a cap reaches the directory a
---- grant shows at the cap's name from elsewhere (`from`), or nil: the cap
---- holds that directory only where the first grant shows it.
+--- grant shows from elsewhere (`from`) at the cap's name or beneath it, by
+--- its own name or another mount's (`mounts`), or nil: the cap holds that
+--- directory only where the first grant shows it. A cap of the name reached
+--- that gives no more holds it there too.
 local function shown_source_meets_cap(grants: {rules.Path}, names: {string}, reals: {string}, caps: {rules.Cap},
-                                      named: function(string): string): string?
+                                      mounts: {Mount}, named: function(string): string): string?
   for i, path in ipairs(names) do
     if reals[i] ~= path then
       for _, cap in ipairs(caps) do
         local at = named(cap.at_most)
+        local source: string? = nil
         if within(at, path) then
-          local source = joined(reals[i]!, tail_of(at, path))
-          for k, grant in ipairs(grants) do
-            local meets = within(source, reals[k]!) or within(reals[k]!, source)
-            -- A grant that shows it at the cap's name too is cut there, by the merge or by the cap's bind.
-            local cut = within(names[k]!, at) or
-              (within(at, names[k]!) and joined(reals[k]!, tail_of(at, names[k]!)) == source)
-            if meets and not cut and gives_more(grant, cap) then
-              return "grant \"" .. grant.path .. "\" reaches " .. source .. ", which grant \"" .. grants[i]!.path ..
-                "\" shows at cap \"" .. cap.at_most .. "\": a cap meets a grant by name; cap " .. source ..
-                " too, or give the grant no letter the cap leaves out"
+          source = joined(reals[i]!, tail_of(at, path))
+        elseif within(path, at) then
+          source = reals[i]
+        end
+        if source ~= nil then
+          local places: mut {string} = { source }
+          for _, alias in ipairs(cap_aliases(source, mounts)) do
+            places[#places + 1] = alias
+          end
+          for _, place in ipairs(places) do
+            local covered = false
+            for _, other in ipairs(caps) do
+              if within(place, named(other.at_most)) and not gives_more({ path = place, letters = other.letters }, cap) then
+                covered = true
+              end
+            end
+            for k, grant in ipairs(grants) do
+              local meets = within(place, reals[k]!) or within(reals[k]!, place)
+              -- A grant that shows it at the cap's name too is cut there, by the merge or by the cap's bind.
+              local cut = within(names[k]!, at) or
+                (within(at, names[k]!) and joined(reals[k]!, tail_of(at, names[k]!)) == place)
+              if meets and not covered and not cut and gives_more(grant, cap) then
+                return "grant \"" .. grant.path .. "\" reaches " .. place .. ", which grant \"" .. grants[i]!.path ..
+                  "\" shows where cap \"" .. cap.at_most .. "\" holds it: a cap meets a grant by name; cap " .. place ..
+                  " too, or give the grant no letter the cap leaves out"
+              end
             end
           end
         end
@@ -2141,7 +2170,7 @@ function rules.caps_unreached(merged: rules.Policy, base?: string): string?
       end
     end
   end
-  local shown_why = shown_source_meets_cap(grants, names, reals, caps, named)
+  local shown_why = shown_source_meets_cap(grants, names, reals, caps, mounts, named)
   if shown_why ~= nil then return shown_why end
   return linked_name_meets_cap(grants, names, reals, caps, mounts, named)
 end

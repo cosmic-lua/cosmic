@@ -77,15 +77,30 @@ local function test_a_cap_beneath_a_grant_from_elsewhere_meets_the_names_there(t
   assert(sys.link(base .. "/source/sub/file", base .. "/source/other/file"))
   refused({ grants = { { path = base .. "/shown", from = base .. "/source", letters = "rwc" },
     { at_most = base .. "/shown/sub", letters = "r" } } }, base .. "/source/other/file", base .. "/source/sub/file")
-  if Sandbox.on_macos() then return end
-  -- The source granted by its own name writes what the cap holds; read alone, it is held.
-  local shown: Sandbox.Grant = { path = base .. "/shown", from = base .. "/source", letters = "r" }
-  local cap: Sandbox.Grant = { at_most = base .. "/shown/sub", letters = "r" }
-  for _, path in ipairs({ base .. "/source", base .. "/source/sub" }) do
-    local why = unreached({ grants = { shown, { path = path, letters = "rw" }, cap } })
-    assert(why:find("reaches " .. base .. "/source/sub, which grant", 1, true) ~= nil, path .. ": " .. why)
-    local reads = unreached({ grants = { shown, { path = path, letters = "r" }, cap } })
-    assert(reads == "", path .. ": " .. reads)
+end
+
+--- Seatbelt holds a cap by its real path, so macOS shows no directory at another's name.
+local function test_a_grant_of_the_source_another_grant_shows_beneath_a_cap_is_refused(tmp: string)
+  if Sandbox.on_macos() then Test.skip("a grant's \"from\" is Linux's") end
+  local base = assert(sys.realpath(tmp))
+  assert(Fs.mkdirs(base .. "/shown/sub"))
+  assert(Fs.mkdirs(base .. "/source/sub"))
+  -- A cap beneath the place shown, at it, and above it.
+  for _, case in ipairs({ { "/shown/sub", "/source/sub" }, { "/shown", "/source" }, { "", "/source" } }) do
+    local cap: Sandbox.Grant = { at_most = base .. "/over" .. case[1]!, letters = "r" }
+    assert(Fs.mkdirs(base .. "/over/shown/sub"))
+    local shown: Sandbox.Grant = { path = base .. "/over/shown", from = base .. "/source", letters = "r" }
+    local source = base .. case[2]!
+    for _, path in ipairs({ base .. "/source", base .. "/source/sub" }) do
+      local why = unreached({ grants = { shown, { path = path, letters = "rw" }, cap } })
+      assert(why:find("reaches " .. source .. ", which grant", 1, true) ~= nil, path .. ": " .. why)
+      local reads = unreached({ grants = { shown, { path = path, letters = "r" }, cap } })
+      assert(reads == "", path .. ": " .. reads)
+    end
+    -- Capped by its own name too, it is held.
+    local both = unreached({ grants = { shown, { path = base .. "/source", letters = "rw" }, cap,
+      { at_most = source, letters = "r" } } })
+    assert(both == "", both)
   end
 end
 

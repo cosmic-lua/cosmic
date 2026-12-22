@@ -84,6 +84,9 @@ test_child.register("aliases", function(args: {string}): integer
     print("skip=mount " .. args[10]! .. "/bound: " .. tostring(bound_why))
     return 0
   end
+  -- A bind of a directory that a grant shows beneath the cap from elsewhere.
+  print("source=" .. unreached({ grants = { { path = capped, from = args[9]!, letters = "r" },
+    { path = args[10]!, letters = "rw" }, cap } }))
   print("linked=" .. unreached({ grants = { { path = above, letters = "r" }, { path = args[10]!, letters = "rw" }, cap } }))
   return 0
 end)
@@ -121,6 +124,7 @@ local function test_a_grant_of_a_bind_alias_of_a_capped_dir_is_refused(tmp: stri
     assert((got[name] or ""):find("a mount that shows cap", 1, true) ~= nil, name .. ": " .. said)
   end
   assert((got["linked"] or ""):find("holds/bound/config, another name of", 1, true) ~= nil, said)
+  assert((got["source"] or ""):find("holds/bound, which grant", 1, true) ~= nil, said)
   -- An alias granted no more than the cap gives is held, and so is one capped by its own name, and a sibling.
   assert(got["plain"] == "" and got["capped"] == "" and got["sibling"] == "", said)
 end
