@@ -559,6 +559,7 @@ local function test_a_refused_fetch_leaves_the_pack_another_process_keeps(tmp: s
     { ref = SECOND, lines = cut, locked = false, says = "sent a pack without " .. SECOND },
     { ref = THIRD, lines = cut .. pkt("shallow " .. blob .. "\n"), locked = false, says = blob .. ", which is no commit" },
     { ref = THIRD, lines = cut .. pkt("unshallow " .. FIRST .. "\n"), locked = false, says = "uncut " .. FIRST },
+    { ref = THIRD, lines = pkt("unshallow " .. THIRD .. "\n") .. cut, locked = false, says = "uncut " .. THIRD },
   }
   for i, case in ipairs(cases) do
     -- The rival's files, as its own fetch of the same pack writes them.
@@ -591,10 +592,10 @@ local function test_a_refused_fetch_leaves_the_pack_another_process_keeps(tmp: s
   end
 end
 
---- A new cut is in `shallow` before its pack is in the store, so a fetch
---- that stops between the two leaves no commit uncut without its parents:
---- here a directory holds the pack's name, and the pack cannot take it.
-local function test_fetch_writes_a_cut_before_its_pack(tmp: string)
+--- A pack that cannot be written leaves `shallow` as it was, unlocked: a
+--- cut that named a commit the store lacks would hide the history from
+--- each later fetch. Here a directory holds the pack's name.
+local function test_fetch_leaves_the_cuts_where_no_pack_can_be_written(tmp: string)
   local source = assert(Git.open(scratch(tmp)))
   local root = tmp .. "/r"
   empty(root)
@@ -606,16 +607,19 @@ local function test_fetch_writes_a_cut_before_its_pack(tmp: string)
       packed_after(pkt("shallow " .. THIRD .. "\n") .. "0000", pack) },
   })
   assert(none == nil, "a pack was kept in place of a directory")
-  assert(Fs.read(root .. "/.git/shallow") == THIRD .. "\n", tostring(why))
+  assert(not assert(Fs.status(root .. "/.git/shallow")).exists, tostring(why))
+  assert(not assert(Fs.status(root .. "/.git/shallow.lock")).exists, tostring(why))
 end
 
---- A pack another process kept after this handle listed the packs counts:
---- a server that is told of a cut commit sends its parents without it.
+--- A pack and a cut another process made after this handle read the store
+--- count: a server that is told of a cut commit sends its parents without it.
 local function test_fetch_sees_a_pack_kept_since_the_last_read(tmp: string)
   local source = assert(Git.open(scratch(tmp)))
   local root = tmp .. "/r"
   empty(root)
   local repo = assert(Git.open(root))
+  -- The handle reads `shallow`, then lists the packs.
+  assert(repo:index_pack(seal({}, 0)) == 0)
   assert(not repo:has(THIRD))
   local refs = { { "refs/heads/main", THIRD } }
   assert(assert(Git.open(root)):fetch(URL, { "refs/heads/main" }, {
@@ -623,13 +627,15 @@ local function test_fetch_sees_a_pack_kept_since_the_last_read(tmp: string)
     script = { advertised_with(refs, CAPS),
       packed_after(pkt("shallow " .. THIRD .. "\n") .. "0000", cut_pack(source, THIRD)) },
   }))
+  local sent: mut {string} = {}
   local got, why = repo:fetch(URL, { "refs/heads/main" }, {
-    timeout_ns = Clock.seconds(30), depth = 5,
+    timeout_ns = Clock.seconds(30), depth = 5, sent = sent,
     script = { advertised_with(refs, CAPS),
       packed_after(pkt("unshallow " .. THIRD .. "\n") .. "0000", (assert(source:pack({ SECOND }, {})))) },
   })
   assert(got ~= nil, tostring(why))
-  assert(#assert(repo:log({ from = THIRD })) == 3)
+  assert(sent[2]!:find(pkt("shallow " .. THIRD .. "\n"), 1, true) ~= nil, sent[2]!)
+  assert(#assert(repo:log({ from = THIRD })) == 3 and not repo:is_shallow())
 end
 
 --- A shallow remote's cut is the store's cut too: the fetch keeps a
