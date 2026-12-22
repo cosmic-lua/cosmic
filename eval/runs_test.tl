@@ -1,6 +1,7 @@
---- [`runs.tl`]: the database of rounds, in memory (in a file for the old tables): a round and its arms, a run put and found again, a round that
---- goes on, an arm whose binary changed, a fixture or AGENTS.md that changed, a database that cannot say, the old
---- tables brought to the new, and what an earlier round says.
+--- [`runs.tl`]: the database of rounds, in memory (in a file for `--against`): a round and its arms, a run put and
+--- found again, a round that goes on, an arm whose binary changed, a fixture or AGENTS.md that changed, a database
+--- that cannot say, and what an earlier round says.
+local Fs = require("cosmic.fs")
 local Runs = require("eval.runs")
 local Sqlite = require("cosmic.sqlite")
 local results = require("internal.build.results")
@@ -74,18 +75,41 @@ local function test_a_round_goes_on_but_not_with_another_binary()
   assert(Runs.stopped(db, "r1") == nil)
 end
 
-local function test_an_earlier_round_is_found_by_tool_with_its_causes_and_the_newest_other_round_is_the_default()
-  local db = open()
+local function test_an_earlier_round_is_found_by_tool_with_its_causes_and_the_newest_other_round_is_the_default(tmp: string)
+  local path = tmp .. "/runs.db"
+  local db = assert(Runs.open(path))
   local arm: Runs.Arm = { name = "a", sha = "s1", path = "/c" }
   assert(Runs.begin(db, { id = "old", model = "m", reps = 1, fixture = "f" }, { arm }))
   assert(Runs.put(db, "old", arm, "m", result("a", "t", 1, "pass", 2)))
   assert(Runs.put(db, "old", arm, "m", result("a", "u", 1, "fail", 1)))
   assert(Runs.begin(db, { id = "new", model = "m", reps = 1, fixture = "f" }, { arm }))
-  -- A round with no runs is not one to set a report against.
-  assert(Runs.latest(db, "new") == "old" and Runs.latest(db, "old") == nil)
-  local earlier = assert(Runs.earlier(db, "old"))
+  assert(db:close())
+  local earlier = assert(Runs.against(path, nil, "new"))
   local a = assert(earlier["a"])
   assert(a.refused == 3 and a.runs == 2 and a.causes["lang: x"] == 3 and a.layers["lang"] == 3)
+  assert(assert(assert(Runs.against(path, "old", "old"))["a"]).refused == 3)
+  -- A round with no runs is not one to set a report against.
+  local none, none_why = Runs.against(path, nil, "old")
+  assert(none == nil and none_why == "it holds no other round", tostring(none_why))
+  local empty, empty_why = Runs.against(path, "new", "old")
+  assert(empty == nil and empty_why:find("round new has no runs", 1, true) ~= nil, tostring(empty_why))
+end
+
+local function test_a_file_that_is_no_runs_database_is_refused_as_one(tmp: string)
+  local json = tmp .. "/results.json"
+  assert(Fs.write(json, '[{"tool":"a","task":"t","refused":3,"causes":{"lang: x":2},"layers":{"lang":2}}]\n'))
+  local found, why = Runs.against(json, nil, "r1")
+  assert(found == nil and why:find("not a database", 1, true) ~= nil, tostring(why))
+  local named, named_why = Runs.against(json, "old", "r1")
+  assert(named == nil and named_why:find("not a database", 1, true) ~= nil, tostring(named_why))
+  assert(Runs.against(tmp .. "/none.db", nil, "r1") == nil)
+  -- A database of something else is told from one that holds no other round.
+  local other = assert(Sqlite.open(tmp .. "/other.db", { writable = true }))
+  assert(other:exec("CREATE TABLE t (id INTEGER)"))
+  assert(other:close())
+  local no_rounds, no_rounds_why = Runs.against(tmp .. "/other.db", nil, "r1")
+  assert(no_rounds == nil and no_rounds_why:find("its rounds cannot be read: ", 1, true) == 1 and
+      no_rounds_why:find("no such table: rounds", 1, true) ~= nil, tostring(no_rounds_why))
 end
 
 local function test_a_round_goes_on_only_with_its_fixture_its_agents_md_and_its_seed()
@@ -138,38 +162,4 @@ local function test_the_rounds_and_arms_are_the_shared_tables_and_an_earlier_rou
   assert(extra[1]!:text(1) == "low" and extra[1]!:integer(2) == 1)
   assert(Runs.put(db, "r1", arm, "m", result("a", "t", 1, "pass", 1)))
   assert(assert(assert(Runs.earlier(db, "r1"))["a"]).sha == "s1")
-end
-
-local function test_a_database_of_the_old_tables_is_brought_to_the_new(tmp: string)
-  local path = tmp .. "/runs.db"
-  local old = assert(Sqlite.open(path, { writable = true }))
-  assert(old:exec([[
-CREATE TABLE rounds (id TEXT PRIMARY KEY, started_ns INTEGER NOT NULL, finished_ns INTEGER, stopped TEXT);
-CREATE TABLE eval_rounds (round TEXT PRIMARY KEY, model TEXT NOT NULL, reps INTEGER NOT NULL, fixture TEXT NOT NULL);
-CREATE TABLE arms (round TEXT NOT NULL, name TEXT NOT NULL, binary TEXT NOT NULL, path TEXT NOT NULL, effort TEXT,
-  drop_bullets TEXT, commands INTEGER, PRIMARY KEY (round, name));
-INSERT INTO rounds VALUES ('r1', 1, NULL, NULL);
-INSERT INTO eval_rounds VALUES ('r1', 'm', 1, 'f');
-INSERT INTO arms VALUES ('r1', 'a', 's1', '/c', 'low', 'Host.sed', 0);
-]]))
-  assert(old:close())
-  local db = assert(Runs.open(path))
-  -- The round goes on with the fields its arm was noted with, and with what it says of AGENTS.md now.
-  local round: Runs.Round = { id = "r1", model = "m", reps = 1, fixture = "f", without_agents_md = true }
-  assert(Runs.begin(db, round, { { name = "a", sha = "s1", path = "/c", effort = "low", drop = "Host.sed" } }))
-  local refused, _ = Runs.begin(db, round, { { name = "a", sha = "s1", path = "/c" } })
-  assert(refused == nil)
-  -- A round of runs from before --seed was kept cannot go on: its template tasks ran on their old targets.
-  assert(Runs.put(db, "r1", { name = "a", sha = "s1", path = "/c" }, "m", result("a", "t", 1, "pass", 0)))
-  assert(db:exec("UPDATE eval_rounds SET seed = NULL"))
-  local legacy, legacy_why = Runs.begin(db, round, {})
-  assert(legacy == nil and legacy_why:find("began before --seed was kept", 1, true) ~= nil, tostring(legacy_why))
-  assert(db:exec("UPDATE eval_rounds SET seed = 0"))
-  local kept, _ = Runs.begin(db, { id = "r1", model = "m", reps = 1, fixture = "f" }, {})
-  assert(kept == nil)
-  local shape = assert(db:rows("SELECT group_concat(name, ',') FROM pragma_table_info('arms')"))
-  assert(shape[1]!:text(1) == "round,name,binary,path", shape[1]!:text(1))
-  assert(db:close())
-  -- Opened again, there is nothing to bring over.
-  assert(assert(Runs.open(path)):close())
 end
