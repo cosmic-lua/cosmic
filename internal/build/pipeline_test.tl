@@ -763,10 +763,10 @@ local function test_a_guide_is_refused_at_the_guide_s_own_lines()
   assert(made == nil, "a guide with errors is refused")
   local helpers = " of the helpers internal/build/doctest/generate.tl adds,"
   for _, want in ipairs({
-      ":42:9: variable `b` shadows", ": 1 error of shadows in its scopes on line 42,",
+      ":42:7: variable `b` shadows the variable `b` declared at 41:7 ", ": 1 error of shadows in its scopes on line 42,",
       ": the helpers internal/build/doctest/generate.tl adds to every guide, generated line 2:25: `\"x\"` is `string`",
       ": 1 error of not_assignable in its bodies on generated line 2" .. helpers,
-      ":40:22: `\"y\"` is `string`", ": 1 error of not_assignable in its bodies on line 40,", ":41:9: unused variable b",
+      ":40:20: `\"y\"` is `string`", ": 1 error of not_assignable in its bodies on line 40,", ":41:7: unused variable b",
   }) do
     assert(why:find("\n" .. file .. want, 1, true) ~= nil, want .. "\nis not in\n" .. why)
   end
