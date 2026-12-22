@@ -473,7 +473,9 @@ calls (`mount`, `umount2`, `unshare`, `setns`, `chroot`) are real in
 every core, and have no [`cosmic.sys`] wrapper, because the sandbox
 tests need them on every core. They grant nothing a program could not
 do by starting `mount` or `unshare`. the kernel, and the filter of any
-sandbox the caller is in, are what refuse them.
+sandbox the caller is in, are what refuse them. Its `hold_waits` is real
+too, for [`cosmic.clock.testing`]: it swaps the functions that read a
+clock or wait, in the caller's own Lua state alone.
 
 ### the database
 
@@ -2103,6 +2105,7 @@ with the status `proposed`.
 
 [`Child.start`]: ../cosmic/child/init.tl
 [`core/http.h`]: ../core/http.h
+[`cosmic.clock.testing`]: ../cosmic/clock/testing.tl
 [`cosmic.codec`]: ../cosmic/codec.tl
 [`cosmic.compress`]: ../cosmic/compress.tl
 [`cosmic.coverage`]: ../cosmic/coverage.tl

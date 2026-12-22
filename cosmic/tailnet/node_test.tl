@@ -8,6 +8,7 @@
 
 local Acme = require("cosmic.acme")
 local Bench = require("cosmic.bench")
+local HeldClock = require("cosmic.clock.testing")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Control = require("cosmic.tailnet.control")
@@ -1173,6 +1174,7 @@ end
 --- A peer control adds reaches the node, and one it removes no longer
 --- does: the map's change reconfigures WireGuard and the socket.
 local function test_a_map_change_adds_and_removes_a_peer()
+  local _time <close> = HeldClock.hold()
   local world = new_world()
   Poll.run(function()
     local a = assert(Tailnet.start(options(world, "a", 1), WAIT))
@@ -1269,6 +1271,7 @@ end
 --- answers 410) is asked again with the same key, which control now
 --- holds registered: the node comes up, with no second login URL.
 local function test_a_failed_followup_asks_again_with_the_same_key()
+  local _time <close> = HeldClock.hold()
   local world = new_world()
   world.gone_followups = 1
   local urls: mut {string} = {}
@@ -1328,6 +1331,7 @@ end
 --- the fresh login URL control answers, and comes up once the person
 --- approves that one.
 local function test_an_expired_login_url_tells_a_fresh_one()
+  local _time <close> = HeldClock.hold()
   local world = new_world()
   world.expired_links = 2
   local urls: mut {string} = {}
@@ -1371,6 +1375,7 @@ end
 --- asked again on a new connection, after one that fails to connect:
 --- control answers the login URL anew, told once, and waited on again.
 local function test_a_followup_lost_before_approval_waits_again()
+  local _time <close> = HeldClock.hold()
   local world = new_world()
   world.lost_followups = 1
   world.failed_connects = 1
@@ -1390,6 +1395,7 @@ end
 --- that fails, are asked again after a wait: the node comes up once the
 --- person approves, told the URL once.
 local function test_a_repeated_followup_and_a_failed_ask_are_asked_again()
+  local _time <close> = HeldClock.hold()
   local world = new_world()
   world.repeated_followups = 1
   world.failed_asks = 1
@@ -1408,6 +1414,7 @@ end
 --- Followups that keep failing are asked again with waits that grow, and
 --- `start` fails once its limit passes, saying why.
 local function test_failing_followups_back_off_until_the_limit()
+  local _time <close> = HeldClock.hold()
   local world = new_world()
   world.lost_followups = 1000
   Poll.run(function()
@@ -1450,6 +1457,7 @@ end
 --- no rule opens is never reached, while the node's own connections out
 --- still get their replies.
 local function test_the_packet_filter_holds_incoming_connections()
+  local _time <close> = HeldClock.hold()
   local world = new_world()
   world.filter = '[{"SrcIPs":["*"],"DstPorts":[{"IP":"100.64.0.1","Ports":{"First":80,"Last":80}}]}]'
   Poll.run(function()
@@ -1808,12 +1816,14 @@ end
 
 --- A report control fails to take is sent again.
 local function test_a_failed_report_is_sent_again()
+  local _time <close> = HeldClock.hold()
   a_service_reaches_control(function(world: World) world.failed_updates = 1 end)
 end
 
 --- What changes while the node has no connection to control is told to
 --- it once the node has connected again.
 local function test_a_change_while_disconnected_reaches_control()
+  local _time <close> = HeldClock.hold()
   a_service_reaches_control(function(world: World)
     for _, p in ipairs(world.pollers) do
       p.closed = true
@@ -1867,6 +1877,7 @@ end
 --- the register fails `up` in time, and the node may be brought up
 --- again. The map poll's own logins are bounded too.
 local function test_up_bounds_the_login()
+  local _time <close> = HeldClock.hold()
   local world = new_world()
   world.hang = true
   Poll.run(function()
@@ -1918,6 +1929,7 @@ end
 --- the login's own limit waits the whole wait before it asks again,
 --- not its backoff.
 local function test_a_poll_login_waits_out_a_long_rate_limit()
+  local _time <close> = HeldClock.hold()
   local world = new_world()
   Poll.run(function()
     local a = assert(Tailnet.start(options(world, "a", 1), WAIT))
@@ -1995,6 +2007,7 @@ end
 --- A peer whose key the map says has expired is left out of WireGuard
 --- and of the socket: nothing reaches it.
 local function test_an_expired_peer_is_left_out()
+  local _time <close> = HeldClock.hold()
   local world = new_world()
   Poll.run(function()
     local a = assert(Tailnet.start(options(world, "a", 1), WAIT))
@@ -2056,21 +2069,26 @@ local function a_lapsed_peer_is_left_out(skew_ns: integer, left_ns: integer)
 end
 
 local function test_a_peer_whose_key_expiry_passed_is_left_out()
+  local _time <close> = HeldClock.hold()
   a_lapsed_peer_is_left_out(0, -Clock.hours(1))
 end
 
+--- On the host's clock, by which the node always wakes a little past the
+--- expiry; a held clock stops exactly at it.
 local function test_a_peer_whose_key_expires_between_maps_is_left_out()
   a_lapsed_peer_is_left_out(0, Clock.seconds(1))
 end
 
 --- The peer's key has time left on the node's clock, none on control's.
 local function test_a_peers_key_expiry_is_read_on_controls_clock()
+  local _time <close> = HeldClock.hold()
   a_lapsed_peer_is_left_out(Clock.hours(1), Clock.seconds(1))
 end
 
 --- A wall clock that moves leaves the skew of control's unknown: the
 --- node polls anew for it, and drops no peer by the old one.
 local function test_a_moved_clock_expires_no_peer()
+  local _time <close> = HeldClock.hold()
   local world = new_world()
   world.control_skew_ns = 0
   world.own_expiry_hidden = true
@@ -2103,6 +2121,7 @@ end
 --- names no peer, only where the handshake came from: the socket takes
 --- it there, and the handshake that follows, with the cookie, completes.
 local function test_a_cookie_reply_reaches_the_peer_under_load()
+  local _time <close> = HeldClock.hold()
   local world = new_world()
   Poll.run(function()
     local a = assert(Tailnet.start(options(world, "a", 1), WAIT))
@@ -2214,8 +2233,10 @@ local function two_nodes_over_the_real_magicsock(home_delay_ns: integer, own_hom
     assert(assert(status.self).relay == "one" and assert(status.self).online)
     -- A ping of b, by name or address, answers; a direct pong says where from.
     eventually(function(): boolean
+      local asked = Clock.monotonic_ns()
       local pong = assert(a:ping("b", "disco", Clock.ms(500)))
-      assert(pong.latency_ns > 0)
+      -- A held clock may stand still while the pong comes.
+      assert(pong.latency_ns > 0 or Clock.monotonic_ns() == asked)
       return pong.endpoint ~= nil and pong.endpoint!:find("^127%.0%.0%.1:") ~= nil
     end, "a direct pong")
     assert(a:ping(b:addresses()[1]!))
@@ -2268,6 +2289,7 @@ end
 --- As above, with control slow to put each reported home in the maps:
 --- up waits for control to take the home.
 local function test_two_nodes_with_control_slow_to_name_homes()
+  local _time <close> = HeldClock.hold()
   two_nodes_over_the_real_magicsock(Clock.seconds(1))
 end
 
@@ -2275,6 +2297,7 @@ end
 --- naming it in a node's own map: up waits for control to take its
 --- report, not for its own map.
 local function test_two_nodes_when_control_hides_their_own_homes()
+  local _time <close> = HeldClock.hold()
   two_nodes_over_the_real_magicsock(Clock.seconds(1), true)
 end
 
@@ -2282,6 +2305,7 @@ end
 --- peer that held a WireGuard session with it before: the peer takes
 --- the new disco key in its map as a restart, and handshakes anew.
 local function test_a_restarted_node_is_reached_again_at_once()
+  local _time <close> = HeldClock.hold()
   two_nodes_over_the_real_magicsock(0, false, true)
 end
 
@@ -2561,6 +2585,7 @@ end
 
 --- The map's `Expired` flag on the node itself renews its key.
 local function test_a_key_expired_while_running_is_renewed()
+  local _time <close> = HeldClock.hold()
   renewed_while_running("flag", "auth,auth,expired,auth")
 end
 
@@ -2568,6 +2593,7 @@ end
 --- meanwhile, and has them back once they do: nothing tells it, until
 --- then, of a peer control removed.
 local function test_a_node_that_waits_on_a_sign_in_has_no_peers()
+  local _time <close> = HeldClock.hold()
   local world = new_world()
   Poll.run(function()
     local a = assert(Tailnet.start(options(world, "a", 1), WAIT))
@@ -2612,6 +2638,7 @@ end
 --- A node whose expired key control will not renew, with no sign-in to
 --- wait on, has no peers either, however long it asks.
 local function test_a_node_whose_renewal_is_refused_has_no_peers()
+  local _time <close> = HeldClock.hold()
   local world = new_world()
   world.refuse_renewals = 1000
   Poll.run(function()
@@ -2668,30 +2695,35 @@ end
 
 --- The map's KeyExpiry passing renews the key, as real control says it.
 local function test_a_key_expiry_passing_renews_the_key()
+  local _time <close> = HeldClock.hold()
   renewed_while_running("time", "auth,auth,expired,auth")
 end
 
 --- A refused register of the new key is tried again, still naming the
 --- old, so that the node stays the same.
 local function test_a_refused_renewal_is_tried_again_naming_the_old_key()
+  local _time <close> = HeldClock.hold()
   renewed_while_running("refused", "auth,auth,expired,refused,auth")
 end
 
 --- A KeyExpiry that passes on the node's clock before control expires
 --- the key ends each poll until control does, then the key is renewed.
 local function test_a_key_expiry_passed_early_is_renewed_once_control_agrees()
+  local _time <close> = HeldClock.hold()
   renewed_while_running("early", "auth,auth,none[,none]*,expired,auth")
 end
 
 --- A KeyExpiry passed on the node's clock but not on control's, as the
 --- map's ControlTime gives it, leaves the poll alone.
 local function test_a_key_expiry_is_read_on_controls_clock()
+  local _time <close> = HeldClock.hold()
   renewed_while_running("behind", "auth,auth,expired,auth")
 end
 
 --- A KeyExpiry still ahead on the node's clock but passed on control's
 --- renews the key.
 local function test_a_key_expiry_passed_on_controls_clock_renews_the_key()
+  local _time <close> = HeldClock.hold()
   renewed_while_running("ahead", "auth,auth,expired,auth")
 end
 
