@@ -350,7 +350,7 @@ function Proxy.report(node: Tailnet.Node, stats?: Proxy.Stats): string
     local address = p.addresses[1]
     if p.active and address ~= nil then
       pings[#pings + 1] = Poll.spawn(function()
-        local pong, _ = node:ping(address, PING_NS)
+        local pong, _ = node:ping(address, "disco", PING_NS)
         if pong ~= nil then
           local via = if pong.endpoint ~= nil then "direct" else "derp" end
           rtt[p.id] = ("%d ms %s"):format(pong.latency_ns // Clock.ms(1), via)

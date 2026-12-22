@@ -175,6 +175,9 @@ local record Status
   sent_bytes: integer
   --- Whether it has a session to send under now.
   established: boolean
+  --- Whether the handshake of its current session was hybrid; false
+  --- where it has no session.
+  hybrid: boolean
 end
 
 --- What a device has done.
@@ -204,6 +207,8 @@ local record Keypair
   filter: Replay.Filter
   --- Whether this side began its handshake.
   initiator: boolean
+  --- Whether its handshake was hybrid.
+  hybrid: boolean
   --- When it was made, on the device's clock.
   created: integer
   --- The index this side chose, which the peer's messages name.
@@ -299,6 +304,10 @@ local record Peer
   mut last_sent_handshake?: integer
   --- Its sessions.
   mut current?: Keypair
+  --- The current session as [`Device.restarted`] found it: the peer may
+  --- hold it no more, so nothing is sent under it until the peer sends
+  --- under it.
+  mut doubted?: Keypair
   --- The session before the current one, still opened under.
   mut previous?: Keypair
   --- The session this side answered and has not yet heard under.
@@ -752,7 +761,7 @@ local class Device
     local first, second = Noise.keys(state)
     local keypair: Keypair = {
       send_key = if initiator then first else second end, receive_key = if initiator then second else first end,
-      send_nonce = 0, filter = Replay.new(), initiator = initiator, created = self.clock(), local_index = index,
+      send_nonce = 0, filter = Replay.new(), initiator = initiator, hybrid = state.hybrid, created = self.clock(), local_index = index,
       remote_index = state.remote_index!,
     }
     peer.handshake = nil
@@ -793,7 +802,7 @@ local class Device
   --- Internal: `peer`'s current session, where it is fit to send under.
   function sendable(self, peer: Peer): Keypair?
     local keypair = peer.current
-    if keypair == nil or not math.ult(keypair.send_nonce, REJECT_AFTER_MESSAGES) or
+    if keypair == nil or keypair == peer.doubted or not math.ult(keypair.send_nonce, REJECT_AFTER_MESSAGES) or
         self.clock() - keypair.created >= REJECT_AFTER_TIME then
       return nil
     end
@@ -894,7 +903,7 @@ local class Device
     self:drop_keypair(peer.previous)
     self:drop_keypair(peer.current)
     self:drop_keypair(peer.next)
-    peer.previous, peer.current, peer.next = nil, nil, nil
+    peer.previous, peer.current, peer.next, peer.doubted = nil, nil, nil, nil
     self:drop_handshake_index(peer)
     peer.handshake = nil
     peer.state = "zeroed"
@@ -1084,6 +1093,10 @@ local class Device
     end
     local peer = entry.peer
     peer.endpoint = endpoint
+    if peer.doubted == keypair then
+      peer.doubted = nil
+      self:send_staged(peer)
+    end
     if self:received_with(peer, keypair) then
       self:handshake_complete(peer)
       self:send_staged(peer)
@@ -1274,6 +1287,27 @@ local class Device
     self.peers[public] = nil
   end
 
+  --- Tells the device that the peer `public` may have restarted, and so
+  --- forgotten its sessions: the next packet to it begins a handshake at
+  --- once, where one sent under a dead session waits 15 s for WireGuard's
+  --- timers. What the peer sends under a session still opens, and shows
+  --- that it holds that one, which is then sent under again: a session
+  --- the restarted peer made before this call is kept. Packets that
+  --- wait for a handshake have it begun anew here. Nothing where there is
+  --- no such peer; raises as [`send`] does.
+  function restarted(self, public: string)
+    local peer = self.peers[public]
+    if peer == nil or self.closed then return end
+    peer.doubted = peer.current
+    -- The last went to the process before, so REKEY_TIMEOUT does not
+    -- hold the next back.
+    peer.last_sent_handshake = nil
+    if #peer.staged == 0 then return end
+    self:enter()
+    local ok, err = xpcall(self.send_initiation, traced, self, peer, false)
+    self:settle(ok, err)
+  end
+
   --- The public key of the peer whose AllowedIPs hold `destination`, an
   --- address's 4 or 16 bytes: where [`send`] sends a packet to it.
   --- Nil where no peer's do.
@@ -1287,9 +1321,11 @@ local class Device
   function peer(self, public: string): Status?
     local peer = self.peers[public]
     if peer == nil then return nil end
+    local current = peer.current
     return {
       endpoint = peer.endpoint, last_handshake_ns = peer.last_handshake_ns, received_bytes = peer.received,
-      sent_bytes = peer.sent, established = peer.current ~= nil,
+      sent_bytes = peer.sent, established = current ~= nil and current ~= peer.doubted,
+      hybrid = current ~= nil and current.hybrid,
     }
   end
 
