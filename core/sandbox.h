@@ -115,26 +115,17 @@ struct spawn_plan {
 #endif
   int unveiling;
   int offline;
-  int noexec_scratch;
   /* With `offline`, the relay's channel (a parent descriptor, or -1 for
    * no relay) and the two ports its listeners are bound at
    * (core/sandbox_root.c's `relay_listeners`). */
   int relay_channel;
   int relay_ports[2];
-  /* A policy's sandbox (`staged` (core/sandbox_root.c), `build_root` (core/sandbox_root.c)): the child gives its
-   * failures' stages, and its own procfs and tmpfs are Landlock-granted
-   * (core/sandbox_root.c's `own_rules`). */
-  int strict;
   /* An unveiled child that builds no root: a pid namespace and a procfs
    * of its own over the host's filesystem (core/sandbox_root.c's `mount_proc_only`). */
   int proc_only;
-  /* The size of the /tmp of a strict root's own, or 0 for none. */
+  /* The size of the /tmp of the root's own, or 0 for none. */
   unsigned long tmp_bytes;
   int tmp_exec;
-  /* Whether a root that is not strict may show the host's /proc,
-   * read-only, where the kernel refuses a procfs of its own
-   * (core/sandbox_root.c's `place_proc`). */
-  int host_proc;
   /* Whether a unix socket is allowed below Landlock ABI 9 on the strength
    * of the root alone (core/sandbox_rules.c's [`grants_ruleset`], a `u` grant): `build_root` (core/sandbox_root.c) then
    * fails the start for a path it binds that is a directory, or a socket
@@ -220,9 +211,7 @@ struct spawn_plan {
 /* Where in building a sandbox a child failed, which its errno alone
  * does not say: the status pipe carries the stage above the errno's
  * bits, for any start with a sandbox, and `spawn` reads both back: it
- * names the stage beside the errno, and for a strict start (`spawn`'s
- * `strict`), and for STAGE_RELAY and STAGE_PROC, which any start may
- * meet, the remedy too. A failure of the program's own exec, or of
+ * names the stage beside the errno, and the remedy. A failure of the program's own exec, or of
  * a path the start opened before it forked, has no stage. */
 enum {
   STAGE_NAMESPACE = 1, /* a user, pid, mount or network namespace, or mapping its ids */

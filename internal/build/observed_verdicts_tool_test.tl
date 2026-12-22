@@ -76,7 +76,6 @@ local function project_in(tmp: string, source: string): Project
   assert(Fs.write(root .. "/reads_test.tl", source))
   local env = Test.environment()
   env["COSMIC_TEST_SANDBOX"] = "0"
-  env["COSMIC_SANDBOX"] = nil
   env["COSMIC_TEST_ALL"] = nil
   local cache = tmp .. "/cache/verdicts.db"
   env["COSMIC_VERDICT_CACHE"] = cache

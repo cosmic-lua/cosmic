@@ -78,8 +78,8 @@
 --- Where no worker can be started under a policy (macOS, a host refusing
 --- user namespaces or Landlock, a root that cannot map the user a policy
 --- runs as), or `COSMIC_TEST_SANDBOX=0` turns it off, the run says
---- so, and why, and runs each unsandboxed; with `COSMIC_TEST_SANDBOX=1`,
---- `COSMIC_SANDBOX=must` or `COSMIC_CI_REQUIRE_SANDBOX=1` it fails
+--- so, and why, and runs each unsandboxed; with `COSMIC_TEST_SANDBOX=1`
+--- or `COSMIC_CI_REQUIRE_SANDBOX=1` it fails
 --- there instead. Such a run keys and stands as a sandboxed one does, by
 --- declared inputs, and gives each worker the environment a sandbox
 --- would; its worker sees the tree where it is, so its key holds that
@@ -2949,8 +2949,8 @@ local record Run
   --- neither held nor a leg's.
   mut promises?: {string}
   mut leg?: string
-  --- Whether the run is held to the sandbox (COSMIC_TEST_SANDBOX=1,
-  --- COSMIC_SANDBOX=must or COSMIC_CI_REQUIRE_SANDBOX=1): it fails a test
+  --- Whether the run is held to the sandbox (COSMIC_TEST_SANDBOX=1
+  --- or COSMIC_CI_REQUIRE_SANDBOX=1): it fails a test
   --- that made no call to `assert`.
   mut held?: boolean
   mut sandboxed?: boolean
@@ -3126,8 +3126,7 @@ local function choose_sandbox(ctx: Run): integer?
   -- otherwise be a skip no one reads. Any other run that is not held leaves
   -- them, since a project may set COSMIC_TEST_PROMISES for another reason.
   local promises: {string} = {}
-  ctx.held = sandbox_mode == "on" or Env.read("COSMIC_SANDBOX") == "must" or
-    Env.read("COSMIC_CI_REQUIRE_SANDBOX") == "1"
+  ctx.held = sandbox_mode == "on" or Env.read("COSMIC_CI_REQUIRE_SANDBOX") == "1"
   local leg = Env.read("COSMIC_TEST_LEG") or ""
   if ctx.held == true or leg ~= "" then
     local read, promises_trouble = host_names.read_promises(Env.read("COSMIC_TEST_PROMISES") or "")
@@ -3152,7 +3151,6 @@ local function choose_sandbox(ctx: Run): integer?
   -- through a file COSMIC_VERDICT_CACHE names ([`shared_verdicts.chosen`]):
   -- no sandbox held what its tests read, so what it reached is another
   -- checkout's to stand on only where both were asked to.
-  local must_mode = Env.read("COSMIC_SANDBOX") == "must"
   local unenforced = "each test is keyed by what it declares, which nothing holds it to"
   local sandboxed, sandbox_summary = false, ""
   -- A run started, however deep, in a worker a Landlock ruleset holds
@@ -3181,10 +3179,7 @@ local function choose_sandbox(ctx: Run): integer?
       return 1
     end
     if sandboxed then
-      -- The runtime holds whether it is held to confining what it starts
-      -- ([`confine.must_confine`]), which a test's verdict turns on.
-      ctx.runtime = test_key.sandboxed_runtime(assert(ctx.runtime), assert(ctx.harness).modules,
-        must_mode)
+      ctx.runtime = test_key.sandboxed_runtime(assert(ctx.runtime), assert(ctx.harness).modules)
       sandbox_summary = "; sandboxed, under a policy"
       log:say("test: sandbox: each worker is held to its inputs, the tree at " ..
           test_sandbox.tree)
@@ -3192,7 +3187,6 @@ local function choose_sandbox(ctx: Run): integer?
       -- A run held to sandboxing fails where no worker can be, rather than
       -- run them without and pass having confined nothing.
       local held = if sandbox_mode == "on" then test_sandbox.switch .. "=1" elseif
-        must_mode then "COSMIC_SANDBOX=must" elseif
         Env.read("COSMIC_CI_REQUIRE_SANDBOX") == "1" then "COSMIC_CI_REQUIRE_SANDBOX=1" else nil end
       if held ~= nil then
         local _, _ = work.close(handle)
@@ -3212,7 +3206,7 @@ local function choose_sandbox(ctx: Run): integer?
   end
   local shares = sandboxed or shared_verdicts.chosen()
   if not sandboxed then
-    ctx.runtime = test_key.declared_runtime(assert(ctx.runtime), must_mode)
+    ctx.runtime = test_key.declared_runtime(assert(ctx.runtime))
     sandbox_summary = sandbox_summary .. ", keyed by declared inputs" ..
       (if shares then "" else ", sharing no verdicts" end)
   end

@@ -53,34 +53,6 @@ local cases: {string:function({string}): integer} = {
       either(function(): integer? return Steps.writable("/proc/self/uid_map") end, "own-writable", "own-read-only") or
       unless(function(): integer? return Steps.writable("/proc/sys/vm/swappiness") end, "sys-read-only") or 0
   end,
-  -- Leaves in its /tmp `words[1]` files, a tree `words[2]` directories
-  -- deep, and a directory of no mode holding another and a file.
-  litter = function(words: {string}): integer
-    for i = 1, int(words[1]!) do
-      local fd, why = sys.open("/tmp/f" .. tostring(i), sys.O_WRONLY | sys.O_CREAT, 0x180)
-      if fd == nil then return Steps.fail("/tmp/f" .. tostring(i), why) end
-      local _, _ = sys.close(fd)
-    end
-    for _, dir in ipairs({ "/tmp/locked", "/tmp/locked/sub", "/tmp/locked/sub/sub" }) do
-      local made, why = sys.mkdir(dir)
-      if not made then return Steps.fail(dir, why) end
-    end
-    local wrote = Steps.write("/tmp/locked/f", "f")
-    if wrote ~= nil then return wrote end
-    for _, dir in ipairs({ "/tmp/locked/sub/sub", "/tmp/locked/sub", "/tmp/locked" }) do
-      local set, why = sys.chmod(dir, 0)
-      if not set then return Steps.fail(dir, why) end
-    end
-    local there, refusal = sys.chdir("/tmp")
-    if not there then return Steps.fail("/tmp", refusal) end
-    for _ = 1, int(words[2]!) do
-      local made, why = sys.mkdir("d")
-      if not made then return Steps.fail("a deep tree", why) end
-      local entered, trouble = sys.chdir("d")
-      if not entered then return Steps.fail("a deep tree", trouble) end
-    end
-    return 0
-  end,
   -- Its ids, capabilities, user map and mounts, each section named, and
   -- the Uid that program `words[1]`, a setuid copy of this fake, runs as.
   ids = function(words: {string}): integer

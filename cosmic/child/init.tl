@@ -9,7 +9,7 @@
 --- runs the program with no shell, and options for the environment, the
 --- directory, the descriptors and a timeout. A bare name in `argv[1]` is
 --- not searched on PATH ([`Proc.find`] finds it), except under a
---- `policy` or a `sandbox`.
+--- `policy`.
 ---
 --- A child owns a new process group by default, and its Handle owns
 --- that group: once a wait, a timeout, or a close returns, no
@@ -20,8 +20,8 @@
 --- here and reaped here too, even on a host whose PID 1 never reaps.
 --- A descendant that leaves the group (`setsid`) leaves supervision
 --- with it. Start a child with `process_group = false` for one meant
---- to outlive the call that started it. A child started with a
---- `sandbox` that unveils, or one the test runner confines, starts a
+--- to outlive the call that started it. On Linux a child
+--- held to a `policy` whose `isolate` has "file" or "proc" starts a
 --- session, and so a group, of its own whatever `process_group` says, in
 --- a pid namespace of its own that ends when it does: nothing it starts
 --- outlives it there.
@@ -41,8 +41,8 @@
 --- captured pipe cannot hold up a wait.
 ---
 --- A child started with [`Child.start`] keeps running if a signal ends this process, which then never closes
---- its handle -- unless it asks for `ends_with_parent`, or a `sandbox` that unveils holds it, whose pid
---- namespace ends with this process. Only [`Child.run`] holds SIGHUP,
+--- its handle -- unless it asks for `ends_with_parent`, or a `policy` gives it a pid
+--- namespace of its own, which ends with this process. Only [`Child.run`] holds SIGHUP,
 --- SIGINT and SIGTERM for you. A supervisor takes a [`Signal.guard`] and asks
 --- `g:cancelled()` after each round of [`Child.wait_any`] or
 --- `h:try_wait`, which do not read the guard. Once one is caught, it
@@ -180,58 +180,6 @@ local record Result
   --- grants) died while the child ran, and the child was ended with SIGKILL
   --- for it, since its connections had no way out left; nil otherwise.
   relay_died?: boolean
-end
-
---- The paths a sandbox gives a child ([`Sandbox.unveil`]), each
---- absolute; at most 256 in all.
-local record Unveil
-  --- The files and directories the child has, read-only.
-  reads: {string}
-  --- The ones it has to change too.
-  writes?: {string}
-  --- For a path of `reads` or `writes`, by that path as given, the
-  --- absolute name it is bound at in the child's root instead of its
-  --- own: not /, and no link to it is made there. Nil for none.
-  at?: {string:string}
-  --- Where /proc is given and the kernel refuses the child a procfs of
-  --- its own (a container masking parts of /proc), whether its root
-  --- shows the host's /proc instead, read-only: the host's processes
-  --- and state. Nil or false fails the start there.
-  host_proc?: boolean
-end
-
---- What a child, and every process it starts, is held to from its exec
---- on: Linux, where unprivileged user namespaces are allowed. Elsewhere,
---- or where the kernel refuses one, the start fails, with no fallback.
-local record Sandbox
-  --- What alone of the filesystem the child has: a root of its own
-  --- holding these paths, each at the name it resolves to or the one
-  --- `at` gives it, a /proc of its own pid namespace where /proc is
-  --- given and the kernel allows one, and a /tmp of its own unless one
-  --- is given -- and nothing else. The child is pid 2 of a pid namespace
-  --- of its own, whose init ends when it does, ending whatever it left
-  --- running there; and it leads a session, and so a process group, of
-  --- its own whatever `process_group` says.
-  unveil?: Unveil
-  --- With `unveil`, fresh writable scratch at /noexec, mounted noexec:
-  --- files there cannot execute, including through aliases. Reading,
-  --- interpreting or copying their bytes elsewhere is still allowed.
-  --- No unveiled path or alias may occupy / or /noexec or beneath it.
-  --- This option does not change ordinary /tmp policy. Unsupported
-  --- creation fails.
-  noexec_scratch?: boolean
-  --- A network namespace of its own, with nothing but a loopback.
-  offline?: boolean
-  --- With `unveil` and `group`, the user the child runs as in place of
-  --- this process's root, as an unprivileged caller's child runs, and
-  --- so confines one of its own at any depth: this process must hold
-  --- CAP_SETUID, CAP_SETGID and CAP_SETFCAP where it and `group` are
-  --- mapped, and the start fails EPERM where it does not. Nil runs the
-  --- child as this process's own user. Not 0.
-  user?: integer
-  --- The group the child runs as with `user`, which each needs the
-  --- other, with no supplementary group. Not 0.
-  group?: integer
 end
 
 --- Where a child's stdin comes from, beside a descriptor number.
@@ -373,8 +321,6 @@ local record Options
   --- asked to end (a server, a database) wants more; the wait ends as soon
   --- as the child exits, but a close in a finalizer holds the thread for it.
   grace_ns?: integer
-  --- What the child is held to (see [`Sandbox`]); nil for nothing.
-  sandbox?: Sandbox
   --- A [`cosmic.sandbox`] policy the child is held to, met or the start
   --- fails (nil, and a message naming what is missing and how to give it).
   --- The policy is merged ([`Sandbox.union`], which resolves its
@@ -664,8 +610,7 @@ local record Options
   --- process Seatbelt already holds fails closed, as its profile is refused
   --- there, and nothing runs.
   ---
-  --- Not with `sandbox`, whose root of its own it does not build. Where
-  --- the platform has neither Landlock and seccomp nor Seatbelt the start
+  --- Where the platform has neither Landlock and seccomp nor Seatbelt the start
   --- fails. Nothing is printed about grants.
   policy?: Rules.Policy
   --- More policies the child is held to, as layers stacked on `policy`:
@@ -698,8 +643,7 @@ local record Options
   --- the file. No effect where the program runs as this process's
   --- user.
   own_database?: boolean
-  --- The IDs and privilege limits for this launch. Excludes `policy` and
-  --- sandbox unveil, offline, user and group. Child setup errors precede exec;
+  --- The IDs and privilege limits for this launch. Excludes `policy`. Child setup errors precede exec;
   --- a parent dumpability restoration error can follow exec and ends
   --- the owned child before reporting failure.
   credentials?: Credentials
@@ -2155,8 +2099,6 @@ local record Child
   type Dial = Dial
   type Credentials = Credentials
   type RelayLog = RelayLog
-  type Sandbox = Sandbox
-  type Unveil = Unveil
   type TryWait = TryWait
   type DrainOptions = DrainOptions
   type DrainKind = DrainKind
@@ -2291,7 +2233,6 @@ local function validate(argv: {string}, opts: Options)
       error("child: policy and env exclude each other: the policy's env and set_env are the " ..
           "child's whole environment", 3)
     end
-    if opts.sandbox ~= nil then error("child: policy and sandbox exclude each other", 3) end
     if opts.credentials ~= nil then
       error("child: policy and credentials exclude each other: a policy's program never runs " ..
           "as root, and where this process is root the policy chooses its user", 3)
@@ -2303,28 +2244,6 @@ local function validate(argv: {string}, opts: Options)
     if user == nil or group == nil or
         user < 1 or user > 4294967294 or group < 1 or group > 4294967294 then
       error("child: credentials need integer user and group from 1 to 4294967294", 3)
-    end
-    local sandbox = opts.sandbox
-    if sandbox ~= nil and (sandbox.unveil ~= nil or sandbox.offline == true or
-        sandbox.user ~= nil or sandbox.group ~= nil) then
-      error("child: credentials exclude sandbox unveil, offline, user and group", 3)
-    end
-  end
-  local opts_sandbox = opts.sandbox
-  if opts_sandbox ~= nil then
-    local noexec_scratch = opts_sandbox.noexec_scratch
-    if noexec_scratch == true and opts_sandbox.unveil == nil then
-      error("child: noexec_scratch requires unveil", 3)
-    end
-  end
-  local sandbox = opts.sandbox
-  local unveil = sandbox and sandbox.unveil
-  if unveil ~= nil then
-    for _, list in ipairs({ unveil.reads or {}, unveil.writes or {} }) do -- checked: condition_type, literal_needs_type
-      for _, path in ipairs(list) do
-        without_nul(path, "an unveiled path")
-        if path:sub(1, 1) ~= "/" then error("child: an unveiled path must be absolute", 3) end -- untyped: call
-      end
     end
   end
 end
@@ -2486,13 +2405,10 @@ end
 
 --- Whether `opts.cwd` is given and missing as this process sees it --
 --- not there, rather than closed to it -- so that a start that failed
---- ENOENT or ENOTDIR failed on it. Not for a sandbox that unveils, whose
---- child finds the directory in a root of its own, where `at` may bind
---- it under another name.
+--- ENOENT or ENOTDIR failed on it.
 local function missing_cwd(opts: Options): boolean
   local cwd = opts.cwd
-  local sandbox = opts.sandbox
-  if cwd == nil or (sandbox ~= nil and sandbox.unveil ~= nil) then return false end
+  if cwd == nil then return false end
   local there, _, errno = sys.stat(cwd)
   return there == nil and (errno == sys.ENOENT or errno == sys.ENOTDIR)
 end
@@ -2573,11 +2489,17 @@ end
 --- The most links a path is followed through, as the kernel's MAXSYMLINKS.
 local MAX_LINKS <const> = 40
 
---- The places a root makes no link at: its own /tmp, /noexec, /proc and
+--- The places a root makes no link at: its own /tmp, /proc and
 --- /dev links into /proc (core/spawn.c's `unmirrored`, which also skips
 --- every place beneath /proc).
-local OWN_PLACES <const>: {string:boolean} = { ["/tmp"] = true, ["/noexec"] = true, ["/dev/fd"] = true,
+local OWN_PLACES <const>: {string:boolean} = { ["/tmp"] = true, ["/dev/fd"] = true,
   ["/dev/stdin"] = true, ["/dev/stdout"] = true, ["/dev/stderr"] = true, ["/proc"] = true }
+
+--- Whether `bind` is the root's own /proc, a procfs made there and not
+--- the host's (core/sandbox_root.c's `place_proc`).
+local function own_proc(bind: raw_process.Bind): boolean
+  return bind.path == "/proc" and bind.at == nil
+end
 
 --- The links the root `root` describes makes, each place to where it
 --- leads, as core/spawn.c's [`host_links`] makes them. `resolved` holds
@@ -2590,13 +2512,13 @@ local OWN_PLACES <const>: {string:boolean} = { ["/tmp"] = true, ["/noexec"] = tr
 --- on the way does not resolve, which fails the start.
 local function host_links(root: raw_process.Unveil, resolved: {string:string}): {string:string}?
   local function holds_an_at(place: string): boolean
-    for _, bind in ipairs(root.binds or {}) do
+    for _, bind in ipairs(root.binds) do
       if bind.at ~= nil and beneath(bind.at, place) then return true end
     end
     return false
   end
   local links: mut {string:string} = {}
-  for _, bind in ipairs(root.binds or {}) do
+  for _, bind in ipairs(root.binds) do
     local real = resolved[bind.path]
     if bind.at == nil and real ~= nil then
       local current = bind.path
@@ -2642,10 +2564,10 @@ local function root_shows(root: raw_process.Unveil, name: string, real: string):
   local placed: mut {Placed} = { { at = "/proc", host = false } }
   if root.tmp ~= nil then placed[#placed + 1] = { at = "/tmp", host = false } end
   local resolved: mut {string:string} = {}
-  for _, bind in ipairs(root.binds or {}) do
+  for _, bind in ipairs(root.binds) do
     if bind.at ~= nil then
       placed[#placed + 1] = { at = bind.at, host = false }
-    else
+    elseif not own_proc(bind) then
       local bound, _ = sys.realpath(bind.path)
       if bound == nil then return false end
       placed[#placed + 1] = { at = bound, host = true }
@@ -3163,7 +3085,7 @@ local function held_root(merged: Rules.Policy, base?: string, idmap: {integer: b
   -- The hash below is of that descriptor, so the root must bind from it.
   if database_bound ~= nil then
     local from_it = false
-    for _, bind in ipairs(made.binds or {}) do
+    for _, bind in ipairs(made.binds) do
       if bind.fd == database_bound then from_it = true end
     end
     if not from_it then
@@ -3228,8 +3150,8 @@ local function grants_of(merged: Rules.Policy, base?: string, file: boolean, cor
     end
   end
   if root ~= nil then
-    for _, read in ipairs(root.reads) do
-      if read == "/proc" then layer[#layer + 1] = { path = "/proc", access = "r" } end
+    for _, bind in ipairs(root.binds) do
+      if own_proc(bind) then layer[#layer + 1] = { path = "/proc", access = "r" } end
     end
     if root.tmp ~= nil then
       layer[#layer + 1] = { path = "/tmp", access = if root.tmp_exec == true then "rwxc" else "rwc" end }
@@ -3251,9 +3173,7 @@ local function count_refused(merged: Rules.Policy, nest: boolean, file: boolean,
   local made_tmp = if setup_of(merged).tmp == true and not file then 1 else 0 end
   local handed = (if nest then 0 else #grants end) + made_tmp
   local laid = if boots then #layer + made_tmp else 0 end
-  -- A root's reads, writes and binds are one list of spawn's (core/spawn.c `read_unveil`).
-  local unveiled = 0
-  if root ~= nil then unveiled = #root.reads + #(root.writes or {}) + #(root.binds or {}) end
+  local unveiled = if root ~= nil then #root.binds else 0 end
   local most_held = math.max(handed, laid, unveiled)
   if most_held > MAX_GRANTS then
     return "sandbox: grants: with the paths the start adds (the program's start files, its core, a " ..
@@ -3501,7 +3421,7 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   local sandbox: raw_process.Sandbox = { grants = if not nest then grants else nil end,
     resolved = if not nest then {} else nil end, promises = promises,
     rlimits = rlimits,
-    sockets = sockets, offline = inet or unix, online = online, strict = file or proc or inet or unix,
+    sockets = sockets, offline = inet or unix, online = online,
     whole = if setup_of(merged).whole == true then true else nil end,
     proc = proc and not file, user = if user ~= nil and drop == nil then user.uid else nil end,
     group = if user ~= nil and drop == nil then user.gid else nil end }
@@ -4385,16 +4305,6 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
       made, why = held_to(argv, opts, policy, relays == true)
     end
     if made == nil then return nil, Failure.within(why!, "child: start") end
-    -- The program is told what it is held to ([`Sandbox.held`]), at the names it sees, against the directory it
-    -- starts in.
-    -- A value passed through or set by the policy is not left in its place: the start names it or nothing.
-    local base, _ = sys.realpath(opts.cwd or ".")
-    local text = if base ~= nil then require("cosmic.sandbox").held_text(policy, base, require("cosmic.sandbox").held()) else "" end
-    if text ~= "" then
-      made.env["COSMIC_SANDBOX_HELD"] = text
-    else
-      made.env["COSMIC_SANDBOX_HELD"] = nil
-    end
     held = made
   end
   local grouped = opts.process_group ~= false
@@ -4414,16 +4324,6 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
     return refuse("start: sandbox: " .. slots_trouble)
   end
   local sandbox: raw_process.Sandbox? = nil
-  local opts_sandbox = opts.sandbox
-  if opts_sandbox ~= nil then
-    local given = opts_sandbox.unveil
-    sandbox = { offline = opts_sandbox.offline == true,
-      noexec_scratch = opts_sandbox.noexec_scratch == true, user = opts_sandbox.user,
-      group = opts_sandbox.group }
-    if given ~= nil then
-      sandbox.unveil = { reads = given.reads or {}, writes = given.writes or {}, at = given.at, host_proc = given.host_proc } -- checked: condition_type, field_fixed, literal_needs_type
-    end
-  end
   local credentials: raw_process.Credentials?
   local opts_credentials = opts.credentials
   if opts_credentials ~= nil then
@@ -4674,21 +4574,19 @@ function Child.layers(argv: {string}, opts: Options): (Rules.Layers) | (nil, Fai
     if held.layer ~= nil then boot[#boot + 1] = made end
   end
   local unveiled = sandbox.unveil ~= nil or sandbox.proc == true
-  -- What a strict unveiled child's ruleset is given of its own in the
-  -- child (core/sandbox_root.c's `own_rules`): its procfs to read, and
-  -- the tmpfs `tmp` mounts at /tmp.
-  if sandbox.strict == true and unveiled then
-    local unveil = sandbox.unveil
-    local own_proc = sandbox.proc == true
-    if unveil ~= nil then
-      for _, read in ipairs(unveil.reads) do
-        if read == "/proc" then own_proc = true end
-      end
+  -- What an unveiled child's ruleset is given of its own in the child
+  -- (core/sandbox_root.c's `own_rules`): its procfs to read, and the
+  -- tmpfs `tmp` mounts at /tmp.
+  local unveil = sandbox.unveil
+  local shows_proc = sandbox.proc == true
+  if unveil ~= nil then
+    for _, bind in ipairs(unveil.binds) do
+      if own_proc(bind) then shows_proc = true end
     end
-    if own_proc then landlock[#landlock + 1] = { path = "/proc", letters = "r" } end
-    if unveil ~= nil and unveil.tmp ~= nil then
-      landlock[#landlock + 1] = { path = "/tmp", letters = if unveil.tmp_exec == true then "rwxc" else "rwc" end }
-    end
+  end
+  if shows_proc then landlock[#landlock + 1] = { path = "/proc", letters = "r" } end
+  if unveil ~= nil and unveil.tmp ~= nil then
+    landlock[#landlock + 1] = { path = "/tmp", letters = if unveil.tmp_exec == true then "rwxc" else "rwc" end }
   end
   local last = if held.layer ~= nil then boot else landlock end
   local runs = held.layer == nil

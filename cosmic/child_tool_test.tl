@@ -2,8 +2,7 @@
 --- past its launcher, where a shell would need the system's. They declare
 --- `tool`: a file run builds the tree the file sits in, which loads far
 --- more of the program than a `lua` declaration holds. The cases whose
---- child is sandboxed are in cosmic/child_sandbox_tool_test.tl, which needs
---- a sandbox the host gives, and what a platform with none does is here.
+--- child is sandboxed are in cosmic/child_policy_isolate_test.tl.
 --- The cases whose child only runs a chunk are in cosmic/child_lua_test.tl;
 --- the cases that start nothing are in cosmic/child_test.tl.
 
@@ -12,7 +11,6 @@ local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
 local Clock = require("cosmic.clock")
 local Test = require("cosmic.test")
-local confine = require("internal.build.confine")
 local child_lua_fixture = require("internal.build.child_lua_fixture")
 local child_tool_fixture = require("internal.build.child_tool_fixture")
 local tool_fixture = require("internal.build.tool_fixture")
@@ -54,7 +52,7 @@ local sleeping, AGAIN = child_tool_fixture.sleeping, child_lua_fixture.AGAIN
 
 --- A child that catches nothing is ended by a timeout's SIGTERM, not
 --- left for the SIGKILL after the grace period. The same of a child in a
---- sandbox of its own is in cosmic/child_sandbox_tool_test.tl.
+--- sandbox of its own is in cosmic/child_policy_isolate_test.tl.
 local function test_a_timeout_ends_a_child_that_catches_nothing()
   local r = assert(Child.run(lua(sleeping(100000), nil,
     { timeout_ns = Clock.ms(200), process_group = false })))
@@ -291,27 +289,6 @@ local function test_stopping_a_reaped_child_names_the_module()
   assert(h:wait())
   local stopped, why = h:stop()
   assert(stopped == nil and why.message == "child: process already reaped", tostring(why))
-end
-
---- Where the platform has no sandbox for a child (anything but Linux), a
---- start with a `sandbox` fails and says why, as a kernel that cannot
---- sandbox refuses. A platform that has one runs the child, in
---- cosmic/child_sandbox_tool_test.tl.
-local function test_a_sandboxed_child_is_refused_where_the_platform_has_no_sandbox(tmp: string)
-  if assert(sys.uname()).sysname == "Linux" then
-    Test.skip("a platform with a sandbox answers this where a test requires one")
-  end
-  local reads = confine.itself()
-  reads[#reads + 1] = tmp
-  local r, trouble = Child.run(lua("local _ = 1", nil,
-    { timeout_ns = Child.FOREVER, cwd = tmp, sandbox = { unveil = { reads = reads }, offline = true } }))
-  assert(r == nil, "a child started in a sandbox where the platform has none")
-  -- Only as a kernel that cannot sandbox refuses.
-  local refused = false
-  for _, errno in ipairs({ sys.ENOSYS, sys.EPERM, sys.EACCES, sys.EINVAL, sys.ENOSPC }) do
-    if trouble.message == "child: start: " .. sys.errno_message(errno) then refused = true end
-  end
-  assert(refused, trouble)
 end
 
 --- A caught signal ends a wait, timed or not, and the child with it:

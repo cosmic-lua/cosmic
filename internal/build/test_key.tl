@@ -3207,17 +3207,15 @@ function test_key.runtime_of(): Runtime?, string
   return { identity = identity, runtime = identity .. " tables " .. tables }, ""
 end
 
---- `runtime` with the part a sandboxed run adds: whether it is held to
---- confining what it starts ([`confine.must_confine`]), which a test's
---- verdict turns on, and the code that makes a worker's policy. The
+--- `runtime` with the part a sandboxed run adds: the code that makes a worker's policy. The
 --- runtime holds what every worker's policy has alike, the isolation and
 --- the promises ([`test_policy.common`]), and that code (`made`, the
 --- digests of the harness's modules), so an edit to a grant runs the
 --- tests again without a bump of the epoch. A verdict so reached is kept
 --- apart from one reached without a sandbox, by a runtime of its own, so
 --- neither stands for the other.
-function test_key.sandboxed_runtime(runtime: string, made: {string:string}, held: boolean): string
-  return runtime .. " sandboxed" .. (if held then " must" else "" end) .. " policy " ..
+function test_key.sandboxed_runtime(runtime: string, made: {string:string}): string
+  return runtime .. " sandboxed policy " ..
     hashing.hex_sha256(test_policy.common() .. "\0" ..
         (made["internal.build.test_policy"] or "") .. "\0" .. (made["internal.build.test_sandbox"] or ""))
 end
@@ -3226,8 +3224,8 @@ end
 --- COSMIC_TEST_SANDBOX and the " sandboxed" mark of the other already
 --- tell these verdicts from a sandboxed run's; the tag says so in the key
 --- itself (internal/build/declared_unenforced_test.tl).
-function test_key.declared_runtime(runtime: string, held: boolean): string
-  return runtime .. " declared" .. (if held then " must" else "" end)
+function test_key.declared_runtime(runtime: string): string
+  return runtime .. " declared"
 end
 
 --- A finished test whose verdict waits to be kept ([`test_key.keep`]).

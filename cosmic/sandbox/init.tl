@@ -10,8 +10,8 @@
 ---   joins the letters of a path, unions the lists, and refuses two values
 ---   for one `set_env` name or one limit.
 --- - [`Sandbox.intersect`] is what stacked layers hold: only what each
----   allows. [`Sandbox.held`] is that for what holds this process: the
----   policy its start named and its own restrictions.
+---   allows. [`Sandbox.held`] is that for what [`Sandbox.restrict`] holds
+---   this process to.
 --- - [`Sandbox.allows`] says whether a policy gives letters at a path.
 --- - [`Sandbox.permits`] says whether a policy lets a program read, write,
 ---   run, create or remove a path by its real name ([`Sandbox.real`]), for
@@ -671,94 +671,8 @@ end
 --- in the order it was given them.
 local restricted: mut {Sandbox.Policy} = {}
 
---- The variable a policy's start names what its program is held to in ([`Sandbox.held_text`]).
-local HELD_VARIABLE <const> = "COSMIC_SANDBOX_HELD"
-
---- The most bytes of [`Sandbox.held_text`]: past it a start names nothing, so a policy of thousands of grants does
---- not crowd the program's environment, which the kernel caps at 128 KiB a variable.
-local HELD_TEXT_MOST <const> = 32768
-
---- `path` as an absolute path, against the absolute directory `base`.
-local function held_path(path: string, base: string): string
-  if path:sub(1, 1) == "/" then return path end
-  if path == "." then return base end
-  if path:sub(1, 2) == "./" then path = path:sub(3) end
-  if base == "/" then return "/" .. path end
-  return base .. "/" .. path
-end
-
---- What [`Sandbox.held_text`] wrote, read back as a policy: nil for text that is empty or that it would not have
---- written (a line of another kind, letters or a limit a policy refuses), so a variable a caller set by hand names
---- nothing rather than half of something.
-local function read_held_text(text: string): Sandbox.Policy?
-  if text == "" then return nil end
-  local promises: {string: Sandbox.Promise} = { fork = "fork", jit = "jit", fattr = "fattr", nest = "nest",
-    setid = "setid" }
-  local grants: mut {Sandbox.Grant} = {}
-  local limits: Sandbox.Limits = {}
-  for line in (text .. "\n"):gmatch("(.-)\n") do
-    local kind, rest = line:match("^(%l+) (.+)$")
-    if kind == nil or rest == nil then return nil end
-    if kind == "path" or kind == "cap" then
-      local letters, path = rest:match("^(%l+) (/.*)$")
-      if letters == nil or path == nil then return nil end
-      if kind == "path" then
-        grants[#grants + 1] = { path = path, letters = letters }
-      else
-        grants[#grants + 1] = { at_most = path, letters = letters }
-      end
-    elseif kind == "calls" then
-      local promise = promises[rest]
-      if promise == nil then return nil end
-      grants[#grants + 1] = { calls = promise }
-    elseif kind == "limit" then
-      local name, value = rest:match("^(%l[%l_]*) (%d+)$")
-      local amount = math.tointeger(tonumber(value))
-      -- A limit named twice is no text [`Sandbox.held_text`] writes.
-      if amount == nil then
-        return nil
-      elseif name == "open_files" and limits.open_files == nil then
-        limits.open_files = amount
-      elseif name == "file_bytes" and limits.file_bytes == nil then
-        limits.file_bytes = amount
-      elseif name == "cpu_seconds" and limits.cpu_seconds == nil then
-        limits.cpu_seconds = amount
-      elseif name == "processes" and limits.processes == nil then
-        limits.processes = amount
-      else
-        return nil
-      end
-    else
-      return nil
-    end
-  end
-  local policy: Sandbox.Policy = { grants = grants, limits = limits }
-  if not rules.check(policy).ok then return nil end
-  local merged, _ = rules.merge(policy)
-  return merged
-end
-
---- What the start that ran this process named it held to ([`Sandbox.held_text`]), read once as the module loads:
---- the variable stays, so a program this one starts with no policy of its own, which the same hold holds, names it too.
-local started_held <const>: Sandbox.Policy? = read_held_text(sys.getenv(HELD_VARIABLE) or "")
-
---- What [`Sandbox.held`] answers, made again only as a restriction adds a layer: a start asks it each time.
-local held_now: Sandbox.Policy? = started_held
-
---- Makes [`held_now`] again, from the start's claim and every restriction.
-local function held_again()
-  local layers: mut {Sandbox.Policy} = {}
-  if started_held ~= nil then layers[1] = started_held end
-  for _, policy in ipairs(restricted) do
-    layers[#layers + 1] = policy
-  end
-  if #layers == 0 then
-    held_now = nil
-    return
-  end
-  local held, _ = rules.intersect(table.unpack(layers))
-  held_now = held
-end
+--- What [`Sandbox.held`] answers, made again as a restriction adds a layer.
+local held_now: Sandbox.Policy? = nil
 
 --- Records `merged`, which [`Sandbox.restrict`] just held this process
 --- to (its paths, caps, calls and limits), with `extra` grants beside its
@@ -783,98 +697,20 @@ local function record_held(merged: Sandbox.Policy, extra: {Sandbox.Path})
     grants[#grants + 1] = { calls = promise }
   end
   local held, _ = rules.merge({ grants = grants, limits = merged.limits })
-  if held ~= nil then restricted[#restricted + 1] = held end
-  held_again()
+  if held == nil then return end
+  restricted[#restricted + 1] = held
+  held_now = rules.intersect(table.unpack(restricted))
 end
 
---- What this process is held to: the intersection ([`Sandbox.intersect`]) of what the start that ran it named
---- ([`Sandbox.held_text`]: a [`Child.start`] of a policy names it) and of every policy [`Sandbox.restrict`] held it
---- to, or nil for none of them. Each restriction is recorded with its relative paths made absolute against the
+--- What this process holds itself to: the intersection ([`Sandbox.intersect`]) of every policy [`Sandbox.restrict`]
+--- held it to, or nil for none. Each restriction is recorded with its relative paths made absolute against the
 --- directory the call was made in, which is where the kernel opened them, and on macOS with the runtime's own
---- grants the profile adds (the store's files, this program's and its core's). What a start names is its policy's
---- paths, caps, calls and limits, at the names the program sees them by, and not what the start grants beside them
---- (the files the program needs to start, `tmp`'s directory); it is the start's claim, read from the environment
---- (COSMIC_SANDBOX_HELD), so it tells a program what it was put under, to explain a refusal, and is no proof that
---- the kernel holds it: a process a caller named it to falsely is one that caller could leave unheld all the same.
---- A start whose policy writes too long a text names nothing.
+--- grants the profile adds (the store's files, this program's and its core's). It does not name a policy
+--- [`Child.start`] put this process under: what starts a program tells it what it needs to know of that.
 ---
----     print(Sandbox.held()) -- nil, in a process no start named held and never restricted
+---     print(Sandbox.held()) -- nil, in a process never restricted
 function Sandbox.held(): Sandbox.Policy?
   return held_now
-end
-
---- Whether `path` is `within` or beneath it, both absolute.
-local function beneath(path: string, within: string): boolean
-  return path == within or within == "/" or path:sub(1, #within + 1) == within .. "/"
-end
-
---- The text a start of `policy` names its program held to, in COSMIC_SANDBOX_HELD ([`Sandbox.held`]): its paths
---- and caps, made absolute against `base` (the absolute directory the program starts in) and at the names the
---- program sees them by (a grant's `path`, not its `from`), its calls and its limits, each a line. Where `outer`,
---- what the caller is held to, is given, the text is what both hold: a grant of `from` is told as the policy gives
---- it, since `outer` names the host's path, and a cap of `outer` only where it is beneath a path the policy gives.
---- Paths meet by name, links not followed. "" where nothing can be told: a policy that does not merge, a `base`
---- that is not absolute, a path that holds a newline, or a text past 32 KiB. [`Child.start`] calls it with
---- [`Sandbox.held`].
----
----     print(Sandbox.held_text({ grants = { { path = "data", letters = "r" } } }, "/srv")) -- path r /srv/data
-function Sandbox.held_text(policy: Sandbox.Policy, base: string, outer?: Sandbox.Policy): string
-  local merged, _ = rules.merge(policy)
-  if merged == nil or base:sub(1, 1) ~= "/" then return "" end
-  local grants: mut {Sandbox.Grant} = {}
-  local mapped: mut {Sandbox.Path} = {}
-  local own_paths: mut {string} = {}
-  for _, grant in ipairs(rules.paths(merged)) do
-    local path = held_path(grant.path, base)
-    own_paths[#own_paths + 1] = path
-    if grant.from ~= nil then
-      mapped[#mapped + 1] = { path = path, letters = grant.letters }
-    else
-      grants[#grants + 1] = { path = path, letters = grant.letters }
-    end
-  end
-  for _, cap in ipairs(rules.caps(merged)) do
-    grants[#grants + 1] = { at_most = held_path(cap.at_most, base), letters = cap.letters }
-  end
-  for _, promise in ipairs(rules.calls(merged)) do
-    grants[#grants + 1] = { calls = promise }
-  end
-  local seen: Sandbox.Policy? = { grants = grants, limits = merged.limits }
-  if outer ~= nil then seen = rules.intersect(outer, assert(seen)) end
-  if seen == nil then return "" end
-  local lines: mut {string} = {}
-  for _, list in ipairs({ rules.paths(seen), mapped }) do
-    for _, grant in ipairs(list) do
-      lines[#lines + 1] = "path " .. grant.letters .. " " .. grant.path
-    end
-  end
-  for _, cap in ipairs(rules.caps(seen)) do
-    for _, path in ipairs(own_paths) do
-      if beneath(cap.at_most, path) then
-        lines[#lines + 1] = "cap " .. cap.letters .. " " .. cap.at_most
-        break
-      end
-    end
-  end
-  for _, promise in ipairs(rules.calls(seen)) do
-    lines[#lines + 1] = "calls " .. promise
-  end
-  local limits = seen.limits or {}
-  local function limit(name: string, amount?: integer)
-    if amount == nil then return end
-    local line = "limit " .. name .. " " .. tostring(amount)
-    lines[#lines + 1] = line
-  end
-  limit("open_files", limits.open_files)
-  limit("file_bytes", limits.file_bytes)
-  limit("cpu_seconds", limits.cpu_seconds)
-  limit("processes", limits.processes)
-  for _, line in ipairs(lines) do
-    if line:find("\n", 1, true) ~= nil then return "" end
-  end
-  local text = table.concat(lines, "\n")
-  if #text > HELD_TEXT_MOST then return "" end
-  return text
 end
 
 --- The rlimits a policy's `limits` hold each of its processes to, by the

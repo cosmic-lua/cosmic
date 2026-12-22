@@ -322,7 +322,7 @@ local function test_a_worker_is_started_as_its_command_line_says()
   assert(assert(options.env)["PATH"] == "/bin" and assert(options.env)["COVERAGE"] == "1")
   assert(assert(options.env)["COSMIC_COVERAGE_STARTUP"] == "1")
   assert(assert(options.fds)[worker.report_fd] == "capture" and assert(options.fds)[254] == 7)
-  assert(options.process_group == true and options.sandbox == nil and options.stdin == "null")
+  assert(options.process_group == true and options.policy == nil and options.stdin == "null")
   -- Held by its start's ruleset alone, or by none.
   for hold, flag in pairs({ mounts = "--worker", none = "--worker" } as {string:string}) do -- checked: cast_refused
     local held = worker.invocation({

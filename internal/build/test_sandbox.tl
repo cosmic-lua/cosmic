@@ -77,7 +77,6 @@
 --- Its verdict is keyed by what it was
 --- given ([`internal.build.declared_key`]), not by what it read.
 
-local Child = require("cosmic.child")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local build_paths = require("internal.build.paths")
@@ -113,7 +112,11 @@ local record test_sandbox
 
   --- How one worker is sandboxed.
   record Plan
-    sandbox: Child.Sandbox
+    --- The host paths it is given read-only, and the ones it may change.
+    reads: {string}
+    writes: {string}
+    --- The name each of them has in its root where that is not its own.
+    at: {string:string}
     --- Its environment, before the runner adds its own (the relaunch
     --- contract, coverage from the first instruction): what a test's
     --- read of a variable gives, and so what its key holds.
@@ -132,8 +135,7 @@ local record test_sandbox
     --- nil where it keeps the runner's, as a worker whose module does
     --- not declare `tool` does.
     program?: string
-    --- The host
-    --- paths among `sandbox.unveil.reads` that are run, which the policy
+    --- The paths among `reads` that are run, which the policy
     --- grants `x` as well: the program and its core, and what its module
     --- declares it reads of the tree or the host (`o/bin` for `tool`) that
     --- the mode of a file lets run.
@@ -572,8 +574,7 @@ end
 --- The plan holds the paths of a worker started under a [`cosmic.sandbox`]
 --- policy ([`internal.build.test_policy`]) but for what a policy gives of itself --
 --- the system's (its profile "system"), a /proc of the sandbox's own -- and
---- the user it runs as, which a policy chooses. Its `sandbox` holds the
---- paths alone (`unveil`), and `runs` says which reads are run.
+--- the user it runs as, which a policy chooses. `runs` says which reads are run.
 function test_sandbox.plan(root: string, scratch: string, effective: test_inputs.Effective,
                            environment: {string:string}, closure_store?: string,
                            projection?: string): test_sandbox.Plan
@@ -876,9 +877,9 @@ function test_sandbox.plan(root: string, scratch: string, effective: test_inputs
   -- core and the database, which [`internal.build.test_policy`]'s `held` counts on
   -- the merged policy, where [`internal.build.test_key`] refuses a worker past the most.
   local over = math.max(0, #reads + #writes - UNVEIL_MAX)
-  -- Offline, always: a module declares only loopback addresses, which
-  -- the worker's own loopback carries as the host's would. Keying it is
-  -- sound so:
+  -- The worker has a network of its own, always ([`internal.build.test_policy`]):
+  -- a module declares only loopback addresses, which that network's
+  -- loopback carries as the host's would. Keying it is sound so:
   --
   -- - a new network namespace reaches only the worker's own processes,
   --   and an abstract unix socket is its namespace's alone
@@ -891,10 +892,9 @@ function test_sandbox.plan(root: string, scratch: string, effective: test_inputs
   -- A test that needed a service of the host's on its loopback fails,
   -- rather than standing on a verdict that service gave.
   return {
-    -- The host's /proc, read-only, where the kernel refuses a procfs of
-    -- the worker's own, only where the run opts in.
-    sandbox = { unveil = { reads = reads, writes = writes, at = at,
-      host_proc = Env.read("COSMIC_SANDBOX_HOST_PROC") == "1" }, offline = true },
+    reads = reads,
+    writes = writes,
+    at = at,
     env = test_sandbox.environment(environment, effective),
     over = over,
     trouble = if refused ~= "" then refused elseif made then "" else "a cache it declares: " .. trouble end,
@@ -919,17 +919,16 @@ end
 --- with no `trouble` is rebound; the copy shares nothing with `plan`.
 function test_sandbox.rebind(plan: test_sandbox.Plan, from: string, scratch: string,
                              effective: test_inputs.Effective): test_sandbox.Plan
-  local unveil = assert(plan.sandbox.unveil)
   local reads: mut {string} = {}
-  for _, path in ipairs(unveil.reads) do
+  for _, path in ipairs(plan.reads) do
     reads[#reads + 1] = path
   end
   local writes: mut {string} = {}
-  for _, path in ipairs(unveil.writes or {}) do
+  for _, path in ipairs(plan.writes) do
     writes[#writes + 1] = if path == from then scratch else path end
   end
   local at: mut {string:string} = {}
-  for path, inside in pairs(unveil.at or {}) do
+  for path, inside in pairs(plan.at) do
     at[path == from and scratch or path] = inside -- checked: and_ternary
   end
   local env: mut {string:string} = {}
@@ -942,7 +941,9 @@ function test_sandbox.rebind(plan: test_sandbox.Plan, from: string, scratch: str
   end
   local made, trouble = make_own_cores(effective, scratch)
   return {
-    sandbox = { unveil = { reads = reads, writes = writes, at = at }, offline = plan.sandbox.offline },
+    reads = reads,
+    writes = writes,
+    at = at,
     env = env,
     over = plan.over,
     trouble = if made then "" else "a cache it declares: " .. trouble end,

@@ -217,9 +217,8 @@ end
 
 --- A NUL byte in a word, the directory or the environment is refused
 --- before a start: the system would read the word as ending there, so
---- the child would run with words other than those asked; and
---- noexec_scratch is refused without the unveil that holds it.
-local function test_a_nul_byte_and_a_lone_noexec_scratch_are_refused()
+--- the child would run with words other than those asked.
+local function test_a_nul_byte_is_refused()
   local record Case
     says: string
     argv: {string}
@@ -237,9 +236,6 @@ local function test_a_nul_byte_and_a_lone_noexec_scratch_are_refused()
     Test.raises(function() local _, _ = Child.start(case.argv, case.opts) end,
       "child: " .. case.says .. " contains a NUL byte")
   end
-  Test.raises(function()
-    local _, _ = Child.start({ "/never-started" }, { timeout_ns = Child.FOREVER, sandbox = { noexec_scratch = true } })
-  end, "child: noexec_scratch requires unveil")
 end
 
 --- Bad IDs and namespace combinations are rejected before opening any
@@ -254,15 +250,6 @@ local function test_credentials_reject_invalid_ids_and_namespace_options()
     Test.raises(function()
       local _, _ = Child.start({ "/never-started" }, { timeout_ns = Child.FOREVER, credentials = credentials })
     end, "credentials need integer user and group")
-  end
-  for _, sandbox in ipairs({ -- checked: cast_refused
-      { unveil = { reads = {} } }, { offline = true }, { user = 1 }, { group = 1 }, -- checked: literal_needs_type
-  } as {Child.Sandbox}) do
-    local ok, why = pcall(function()
-      local _, _ = Child.start({ "/never-started" },
-        { timeout_ns = Child.FOREVER, credentials = { user = 1, group = 1 }, sandbox = sandbox })
-    end)
-    assert(not ok and tostring(why):find("credentials exclude sandbox", 1, true) ~= nil, tostring(why))
   end
   local ok, why = pcall(function()
     local _, _ = Child.start({ "/never-started" },
