@@ -6,7 +6,6 @@ local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Relay = require("internal.cosmic.relay_server")
 local Test = require("cosmic.test")
-local Udp = require("internal.build.udp_fixture")
 
 Test.policy{ loopback = { "127.0.0.1" } }
 
@@ -591,7 +590,7 @@ end
 local function test_a_lookup_that_is_not_answered_times_out(tmp: string)
   Poll.run(function()
     -- A socket nothing reads: the query is sent and never gets a reply.
-    local silent = assert(Udp.bind("127.0.0.1", 0))
+    local silent = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
     local silent_port = silent.address.port
     assert(silent_port, "the socket is bound")
     local rig = start(tmp, { grants = { "slow.test:80" }, timeouts = { resolve = Clock.ms(200) },
@@ -603,7 +602,7 @@ local function test_a_lookup_that_is_not_answered_times_out(tmp: string)
     local socks, code = socks_to(rig, "slow.test", 80)
     assert(code == 6, code)
     local _, _ = socks:close()
-    silent:close()
+    local _, _ = silent:close()
     finish(rig)
   end)
 end
@@ -613,7 +612,7 @@ end
 --- relay stops without waiting for the lookup's time.
 local function test_a_lookup_that_is_not_answered_stalls_only_its_own_connection(tmp: string)
   Poll.run(function()
-    local silent = assert(Udp.bind("127.0.0.1", 0))
+    local silent = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
     local silent_port = silent.address.port
     assert(silent_port, "the socket is bound")
     local server = origin(echo)
@@ -646,7 +645,7 @@ local function test_a_lookup_that_is_not_answered_stalls_only_its_own_connection
     local stopped = (Clock.monotonic_ns() - stopping) // 1000000
     assert(stopped < 1500, "the relay took " .. tostring(stopped) .. " ms to stop with a lookup pending")
     waiting:cancel()
-    silent:close()
+    local _, _ = silent:close()
   end)
 end
 
@@ -654,7 +653,7 @@ end
 --- while another connection's lookup gets its reply at once.
 local function test_a_lookup_out_of_time_is_refused_while_another_is_answered(tmp: string)
   Poll.run(function()
-    local silent = assert(Udp.bind("127.0.0.1", 0))
+    local silent = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
     local silent_port = silent.address.port
     assert(silent_port, "the socket is bound")
     local server = origin(echo)
@@ -679,7 +678,7 @@ local function test_a_lookup_out_of_time_is_refused_while_another_is_answered(tm
     assert(line:find("^HTTP/1.1 504 ") and line:find("resolving slow.test timed out after 300 milliseconds", 1, true), line)
     assert(waiting:join())
     local _, _ = conn:close()
-    silent:close()
+    local _, _ = silent:close()
     finish(rig, server)
   end)
 end

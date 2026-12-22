@@ -132,11 +132,9 @@ local scratch_sweep = require("internal.build.scratch_sweep")
 local Proc = require("cosmic.proc")
 local Sqlite = require("cosmic.sqlite")
 local lua_tail = require("internal.build.lua_tail")
-local raw_text = require("internal.cosmic.text")
 local sys = require("cosmic.sys")
 local clock = require("internal.build.clock")
 local progress = require("internal.build.progress")
-local coverage_report = require("internal.build.coverage")
 local c_functions = require("internal.build.c_functions")
 local c_check = require("internal.build.c")
 local dispatch_sites = require("internal.build.dispatch_sites")
@@ -148,6 +146,7 @@ local GrammarMode = require("internal.build.grammar_mode")
 local plural = require("internal.build.plural")
 local reboot = require("internal.build.reboot")
 local rebuild_lock = require("internal.build.rebuild_lock")
+local retire = require("internal.build.retire")
 local tree = require("internal.build.tree")
 local work = require("internal.build.work")
 local writer = require("internal.build.writer")
@@ -167,6 +166,9 @@ local host_requires = require("internal.build.host_requires")
 local worker = require("internal.build.test_worker")
 local results = require("internal.build.results")
 local test_key = require("internal.build.test_key")
+local TestCoverage = require("internal.build.test_coverage")
+local TestHits = require("internal.build.test_hits")
+local TestSelection = require("internal.build.test_selection")
 local type State = require("internal.build.test_state")
 
 local logger = require("internal.build.logger")
@@ -178,8 +180,6 @@ local bind = require("internal.build.bind")
 local hex_sha256 = hashing.hex_sha256
 
 local type Recording = State.Recording
-local type Placed = State.Placed
-local type Placing = State.Placing
 local type Job = State.Job
 local type Unmet = State.Unmet
 
@@ -190,40 +190,6 @@ local record test
   --- How many tests this run ran, and how many it settled from a
   --- verdict that still stood ([`internal.build.test_state`]'s [`Tally`]).
   type Tally = State.Tally
-
-  --- Every test id (`"path name"`) whose standing verdict credits a
-  --- given run, by that run's `run_at_ns`: what this run still owes
-  --- `hits`, gathered while replaying verdicts and resolved against
-  --- `hits_by_test` in one query per run credited, after the loop.
-  type Credited = mut {integer: mut {string}}
-
-  --- What calls of [`test.decode_hits`] have folded. The first key is a module's head in a row of hits (its path and
-  --- what its lines are numbered in), the second its lines as the row writes them. The value is what folding them
-  --- left in `stale` for the path, or "" where it left nothing.
-  type Folded = mut {string: mut {string: string}}
-
-  --- What [`test.write_module_coverage`] wrote: `lines` rows, one for each executable line, `hit` of them hit.
-  record Written
-    hit: integer
-    lines: integer
-  end
-
-  --- One of the shares `--shard I/N` splits a run's chosen tests into
-  --- ([`test.shard`], [`test.dealt`]).
-  record Shard
-    --- Which share, from 1.
-    index: integer
-    --- How many shares there are.
-    count: integer
-  end
-
-  --- What [`test.explained`] returns.
-  record Explained
-    --- The lines to show, in order.
-    lines: {string}
-    --- The selectors that matched a refused file.
-    matched: {string:boolean}
-  end
 
   --- What `cosmic test --bench` asks of the run ([`test.Options`]'s `bench`).
   record BenchAsk
@@ -242,7 +208,7 @@ local record test
     limits: State.Limits
     --- What [`test_sandbox.mode`] answered.
     sandbox_mode: string
-    --- The selectors, each as [`test.selector`] spells it.
+    --- The selectors, each as [`internal.build.test_selection`]'s `selector` spells it.
     selectors: {string}
     --- Whether a verdict that stands is run again all the same (`--all`, `--profile`, `--bench`, `--fuzz-deep`).
     forced: boolean
@@ -258,7 +224,7 @@ local record test
     bail: boolean
     --- Whether the run lists what a passing test printed beneath it (`--show-output`).
     show_output: boolean
-    shard?: Shard
+    shard?: TestSelection.Shard
     --- The coverage floors the run was given (`--min`, `--min-file`); nil for neither.
     floors?: test_report.Floors
     --- The directory, absolute, each worker writes its profile into; nil for none.
@@ -277,368 +243,6 @@ end
 local function words(why: Failure?): string
   if why == nil then return "" end
   return why.message
-end
-
---- A selector without its trailing slashes and leading "./".
-local function normalized(selector: string): string
-  if selector == "" then return selector end
-  selector = selector:gsub("/+$", "")
-  while selector:sub(1, 2) == "./" do selector = selector:sub(3) end
-  return selector
-end
-
---- A selector's module part and the one test it names, if any. A
---- selector whose last `:` has something before it and a Lua name
---- after it names that test, as the runner identifies it -- `test_*`,
---- or an example's name, with or without `Example.` -- in the one
---- module the part before names by its module name or source path; any
---- other selector, `C:\dir` or `a:b/c` among them, is a path or module
---- whole.
-local function split(selector: string): string, string?
-  local module, name = selector:match("^(.+):Example%.([%a_][%w_]*)$")
-  if module == nil then module, name = selector:match("^(.+):([%a_][%w_]*)$") end
-  if module == nil then return selector, nil end
-  return module, name
-end
-
---- The command line's `word` as a selector of the tree at `root`: a path relative to the root (`.` for the root
---- itself), without trailing slashes or a leading `./`, and the test it names after a `:`, if any.
-function test.selector(word: string, root: string): string
-  local module, name = split(word)
-  local selector = normalized(module)
-  local absolute, _ = Fs.absolute(selector)
-  if absolute == root then
-    selector = "."
-  elseif absolute ~= nil then
-    selector = normalized(absolute)
-  end
-  local rest, _ = Fs.relative(selector, root)
-  if rest ~= nil then
-    selector = rest
-  end
-  if name ~= nil then selector = selector .. ":" .. name end
-  return selector
-end
-
---- The selectors that name a file or directory nothing is at. They match no test module whatever the build finds, so
---- the run refuses before it compiles the tree (a checked build of it took 97 s). A module name, which only the
---- build resolves, and a path the filesystem cannot be asked about go on to [`select_tests`].
-function test.absent(selectors: {string}, root: string): {string}
-  local absent: mut {string} = {}
-  for _, selector in ipairs(selectors) do
-    local path = split(selector)
-    if path:find("/", 1, true) ~= nil or path:sub(-3) == ".tl" then
-      local there, _ = Fs.status(root .. "/" .. path)
-      if there ~= nil and not there.exists then absent[#absent + 1] = selector end
-    end
-  end
-  return absent
-end
-
---- Whether every selector names files of tests, not a directory: a path or module of a file, or a test in one. A
---- selector of the root (`.`) or of a directory under it selects a part of the tree.
-function test.names_files(selectors: {string}, root: string): boolean
-  if #selectors == 0 then return false end
-  for _, selector in ipairs(selectors) do
-    local path = split(selector)
-    if path == "." then return false end
-    local there, _ = Fs.status(root .. "/" .. path)
-    if there ~= nil and there.is_dir then return false end
-  end
-  return true
-end
-
---- The module name a refused file would have: its path without `.tl`, the slashes dots. A refusal line carries only the
---- file, so a selector that names the module is matched against this.
-local function module_of_file(file: string): string
-  return (file:gsub("%.tl$", ""):gsub("/", "."))
-end
-
---- How many test files [`test.unmatched`] names beside a selector.
-local shown_near = 5
-
---- The test files beside the file `selector` names, a path of the tree at `root` ending in `.tl`, that most likely
---- test what it meant, from its directory's `*_test.tl` files: first each whose name begins with the file's stem and
---- `_` (`host_names_` of `host_names_test.tl` or `host_names.tl`), then each that requires the module the file is
---- ([`internal.build.host_names`]), each group by name; only where there is none of either, each whose name begins with the
---- stem's first word and `_` (`host_`). None for any other selector.
-function test.near(selector: string, root: string): {string}
-  local path = split(selector)
-  if path:sub(-3) ~= ".tl" then return {} end
-  local directory = Fs.dirname(path)
-  local base = Fs.basename(path)
-  local stem = base:gsub("_test%.tl$", ""):gsub("%.tl$", "")
-  local first = stem:match("^([^_]+)") or ""
-  if first == "" then return {} end
-  local module = module_of_file((if directory == "." then "" else directory .. "/" end) .. stem)
-  local listed, _ = Fs.list(if directory == "." then root else root .. "/" .. directory end)
-  local named: mut {string} = {}
-  local requiring: mut {string} = {}
-  local alike: mut {string} = {}
-  for _, name in ipairs(listed or {}) do
-    if name:sub(-8) == "_test.tl" and name ~= base then
-      local file = if directory == "." then name else directory .. "/" .. name end
-      if name:sub(1, #stem + 1) == stem .. "_" then
-        named[#named + 1] = file
-      else
-        local text, _ = Fs.read(root .. "/" .. file)
-        if text ~= nil and text:find('require("' .. module .. '")', 1, true) ~= nil then
-          requiring[#requiring + 1] = file
-        elseif name:sub(1, #first + 1) == first .. "_" then
-          alike[#alike + 1] = file
-        end
-      end
-    end
-  end
-  table.sort(named)
-  table.sort(requiring)
-  table.sort(alike)
-  local near: mut {string} = {}
-  for _, file in ipairs(named) do
-    near[#near + 1] = file
-  end
-  for _, file in ipairs(requiring) do
-    near[#near + 1] = file
-  end
-  if #near == 0 then near = alike end
-  return near
-end
-
---- Whether `word` names the test `name`: it is that name, or that name without the prefix of its kind, with spaces for
---- its underscores or not (`test_adds_two`, `adds_two` and `adds two` name `test_adds_two`). `Example.<name>` names only
---- an example (`example`), whose own name has no prefix.
-function test.names(word: string, name: string, example: boolean): boolean
-  local called = word:match("^Example%.(.*)$")
-  if called ~= nil then return example and called == name end
-  word = word:gsub(" ", "_")
-  if word == name then return true end
-  for _, prefix in ipairs(test_names.prefixes) do
-    if name == prefix .. word then return true end
-  end
-  return false
-end
-
---- The tests of `modules` that `accepts` takes, each as `<file>:<name>`.
-local function tests_where(modules: {Module}, accepts: function(m: Module, name: string): boolean): {string}
-  local out: mut {string} = {}
-  for _, m in ipairs(modules) do
-    for _, name in ipairs(m.tests) do
-      if accepts(m, name) then out[#out + 1] = m.file .. ":" .. name end
-    end
-  end
-  return out
-end
-
---- `selectors`, with each that names no module of `modules`, no file the compile `refused` and no path at `root`
---- replaced by the tests of `testy`, the modules that hold tests, that it names ([`test.names`]), each as
---- `<file>:<name>`. One that names none stays as it is. Also whether any was looked for so.
-local function by_name(selectors: {string}, modules: {Module}, testy: {Module}, refused: {string},
-                       root: string): {string}, boolean
-  local out: mut {string} = {}
-  local looked = false
-  for _, selector in ipairs(selectors) do
-    local tests: {string} = {}
-    if (selector:find("^[%w_ ]+$") ~= nil or selector:find("^Example%.[%w_]+$") ~= nil) and
-        #test.refusals_of(refused, { selector }) == 0 then
-      local there, _ = Fs.status(root .. "/" .. selector)
-      local taken = there ~= nil and there.exists
-      for _, m in ipairs(modules) do
-        if test.matches(selector, m.path, m.file) then taken = true end
-      end
-      if not taken then
-        looked = true
-        tests = tests_where(testy, function(m: Module, name: string): boolean
-          return test.names(selector, name, m.kind == "example")
-        end)
-      end
-    end
-    if #tests == 0 then tests = { selector } end
-    for _, one in ipairs(tests) do
-      out[#out + 1] = one
-    end
-  end
-  return out, looked
-end
-
---- The refusal of a run whose `selectors` match no test module, with the tests each most likely meant (the files
---- [`test.near`] finds, or the tests of `modules` whose name holds the selector's last word), at most [`shown_near`] of
---- them and how many more. It ends with the forms a selector takes.
-function test.unmatched(selectors: {string}, root: string, modules?: {Module}): string
-  local parts: mut {string} = {}
-  for _, selector in ipairs(selectors) do
-    local near: mut {string} = {}
-    local found = test.near(selector, root)
-    local word = selector:gsub(" ", "_"):match("[%w_]+$")
-    if #found == 0 and modules ~= nil and word ~= nil then
-      found = tests_where(modules, function(_: Module, name: string): boolean
-        return name:find(word, 1, true) ~= nil
-      end)
-    end
-    for index = 1, math.min(#found, shown_near) do
-      near[index] = found[index]
-    end
-    local more = #found - #near
-    parts[#parts + 1] = if #near == 0 then selector else
-      selector .. " (tests nearby: " .. table.concat(near, ", ") ..
-        (if more > 0 then " and " .. tostring(more) .. " more" else "" end) .. ")" end
-  end
-  return "test: no test module matches: " .. table.concat(parts, ", ") ..
-    "; name a file, a directory, a module, a test (test_x), or a test of a file (x_test.tl:test_x)"
-end
-
---- How many of a module's test names a refused name is shown beside.
-local shown_names = 10
-
---- The names of `names` a mistyped `name` most likely meant, at most
---- `shown_names` of them: the longest prefix shared with it first,
---- then in order by name.
-function test.nearest(name: string, names: {string}): {string}
-  local function shared(other: string): integer
-    local length = 0
-    while length < #name and length < #other and
-        name:byte(length + 1) == other:byte(length + 1) do
-      length = length + 1
-    end
-    return length
-  end
-  local ranked: mut {string} = {}
-  for i, other in ipairs(names) do
-    ranked[i] = other
-  end
-  table.sort(ranked, function(a: string, b: string): boolean
-    local left, right = shared(a), shared(b)
-    if left ~= right then return left > right end
-    return a < b
-  end)
-  local out: mut {string} = {}
-  for i, name_here in ipairs(ranked) do
-    if i > shown_names then break end
-    out[#out + 1] = name_here
-  end
-  return out
-end
-
---- Whether one test module is named by a selector. A module name and its
---- source path match exactly; a directory matches only at a `/` boundary.
---- This keeps `test foo` from also selecting `foobar_test.tl`. A selector
---- naming one test (`split`) matches its module only exactly.
-function test.matches(selector: string, path: string, file: string): boolean
-  local module, name = split(selector)
-  selector = normalized(module)
-  if selector == path or selector == file then return true end
-  if name ~= nil then return false end
-  if selector == "." then return true end
-  return Fs.within(file, selector)
-end
-
---- Whether a selector chooses the test `name` of one test module: every
---- test of a module it matches, or only the one it names.
-function test.selects(selector: string, path: string, file: string, name: string): boolean
-  local _, named = split(selector)
-  return test.matches(selector, path, file) and (named == nil or named == name)
-end
-
---- The positions in the compile's refusals `lines` ([`importer.Result`]'s `refused`, each beginning with its file) of
---- those a run fails for: all of them for a run that names no test, and for one that does the refusals of the files its
---- selectors choose. A test module that requires a refused module is refused itself, which a selector that names it says,
---- so a refusal elsewhere in the tree is no failure of that run.
-local function failing(lines: {string}, selectors: {string}): {integer:boolean}
-  local chosen: mut {integer:boolean} = {}
-  for position, line in ipairs(lines) do
-    local file = line:match("^([^:\n]+)") or line
-    local named = #selectors == 0
-    for _, selector in ipairs(selectors) do
-      if test.matches(selector, module_of_file(file), file) then
-        named = true
-      end
-    end
-    if named then chosen[position] = true end
-  end
-  return chosen
-end
-
---- Of the compile's refusals `lines`, those a run fails for ([`failing`]).
-function test.refusals_of(lines: {string}, selectors: {string}): {string}
-  local chosen = failing(lines, selectors)
-  local out: mut {string} = {}
-  for position, line in ipairs(lines) do
-    if chosen[position] == true then out[#out + 1] = line end
-  end
-  return out
-end
-
---- What a run shows of the compile's refusals `lines` it fails for ([`failing`]): the diagnostics of the files refused
---- for what they hold, those the chosen lines rest on among them, apart from the files left out only for requiring one
---- ([`refusals.cascade`]). `roots` is [`importer.Result`]'s `refusal_roots`.
-function test.cascade(lines: {string}, roots: {string:{integer}}, selectors: {string}): Refusals.Cascade
-  return Refusals.cascade(lines, roots, failing(lines, selectors))
-end
-
---- What a run that names files shows of the compile's refusals `lines` ([`importer.Result`]'s `refused`) for the
---- `selectors` that match a refused file, by path or by module name. First the refusals that hold those files out
---- (`roots`, [`importer.Result`]'s `refusal_roots`, gives their positions in `lines`), then the lines of the files
---- themselves, each line once. A file that requires a refused module has one line, so a dependent never buries the
---- diagnostic it rests on. Also the selectors that matched such a file.
-function test.explained(lines: {string}, roots: {string:{integer}}, selectors: {string}): test.Explained
-  local explained: mut {string:boolean} = {}
-  local named: mut {integer:boolean} = {}
-  local held: mut {integer:boolean} = {}
-  for position, line in ipairs(lines) do
-    local file = line:match("^([^:\n]+)") or line
-    for _, selector in ipairs(selectors) do
-      if test.matches(selector, module_of_file(file), file) then
-        explained[selector] = true
-        named[position] = true
-      end
-    end
-    if named[position] == true then
-      for _, root in ipairs(roots[file] or { position }) do
-        held[root] = true
-      end
-    end
-  end
-  local out: mut {string} = {}
-  for position, line in ipairs(lines) do
-    if held[position] == true then out[#out + 1] = line end
-  end
-  for position, line in ipairs(lines) do
-    if named[position] == true and held[position] ~= true then out[#out + 1] = line end
-  end
-  return { lines = out, matched = explained }
-end
-
---- The share `text`, `--shard`'s value, names: `I/N`, whole numbers with
---- 1 <= I <= N. Nil and why for anything else.
-function test.shard(text: string): test.Shard?, string
-  local trouble = "--shard must be I/N, whole numbers with 1 <= I <= N, not " .. text
-  local i, n = text:match("^(%d+)/(%d+)$")
-  if i == nil or n == nil then return nil, trouble end
-  local index, count = math.tointeger(tonumber(i)), math.tointeger(tonumber(n))
-  if index == nil or count == nil or index < 1 or index > count then
-    return nil, trouble
-  end
-  return { index = index, count = count }, ""
-end
-
---- Of `ids`, the tests a run chose, each `"<module> <name>"`, the ones
---- `shard` runs: each test goes to the share its id's SHA-256 names
---- (its first four bytes, modulo N), so the N shares of one choice run
---- each test exactly once and a module's tests are spread across them.
---- A test's share turns on its own id alone: a test added or removed
---- moves no other test to another share, so the same share of another
---- tree (the merge queue entry's base) holds the same tests and its
---- verdicts stand here. The shares hold about as many tests each (at
---- three shares of some 12,500 tests, within a few dozen of each
---- other), not to within one, and a share of a few tests may hold none. It never
---- turns on what a run recorded of their cost, which another host's run
---- need not have read alike: so every share of one tree deals the same.
-function test.dealt(ids: {string}, shard: test.Shard): {string:boolean}
-  local out: mut {string:boolean} = {}
-  for _, id in ipairs(ids) do
-    local first = string.unpack(">I4", Hash.sha256(id))
-    if first is integer and first % shard.count == shard.index - 1 then out[id] = true end
-  end
-  return out
 end
 
 local text = bind.text
@@ -748,632 +352,6 @@ function test.prune_history(handle: Sqlite.Handle, run: integer): boolean, strin
   return true, ""
 end
 
---- A map entry carried with its key, so a sorted walk of the keys needs no second lookup.
-local record Keyed<T>
-  key: string
-  value: T
-end
-
---- Orders [`Keyed`] entries by key; the keys of one map are distinct.
-local function by_key<T>(a: Keyed<T>, b: Keyed<T>): boolean
-  return a.key < b.key
-end
-
---- How many hexadecimal digits of a module's source hash a row of hits
---- names its text by: two texts of one module that share a prefix this long
---- are not met by chance, and a row names one for every module it holds.
-local identity_digits <const> = 16
-
---- The text each module of `modules` is, by path, as a row of hits names
---- it ([`row_line`]): a prefix of its source hash. A path no module
---- has (the core's C) is not among them: its lines are those of the core
---- the runtime every key holds is.
-function test.identities(modules: {Module}): {string:string}
-  local out: mut {string:string} = {}
-  for _, m in ipairs(modules) do
-    out[m.path] = m.source_hash:sub(1, identity_digits)
-  end
-  return out
-end
-
---- The bytecode each module's instructions are numbered in, by path, as a row of a pure store's import names it
---- ([`row_line`]): a prefix of the digest of its bytecode stripped (`stripped`, [`closure_store.Basis`]'s), which
---- [`lua_tail.numbered`] is a function of. Never a prefix of a source hash but by a chance of one in 2^64, so a tool
---- that reads a row's numbers as lines alone, older than rows of instructions, finds it names another text and
---- drops it as such, rather than crediting an instruction's number as a line.
-local function code_identities(stripped: {string:string}): {string:string}
-  local out: mut {string:string} = {}
-  for path, digest in pairs(stripped) do
-    out[path] = digest:sub(1, identity_digits)
-  end
-  return out
-end
-
---- The lines of a set as a row writes them, spelled in C.
-local line_runs = raw_text.runs
-
---- One module's line of a test's row of hits, as `hits_by_test` holds it:
---- the path, a space, what its lines are
---- numbered in (`named`: [`test.identities`]' entry, "-" for a path that is
---- no module, or [`code_identities`]' for a pure store's import), a
---- tab, then the lines it hit, ascending, comma-separated, each run of adjacent lines as its first, a `+` and how
---- many follow it (`5+3` is lines 5 to 8), and a line alone as itself (the core's `runs`). A path
---- holds no tab or newline but may hold a space, so the text is read as the
---- last word alone, and only as `identity_digits` hex digits or "-"
---- ([`text_of`]). A line numbers what a text held: a
---- comment that moves a harness module's lines moves no key
---- ([`test_key.harness`] is of stripped bytecode), so a standing row can
---- name lines the text has since moved, and [`test.decode_hits`] credits a
---- line only where its text is still this run's. A pure store's import
---- names its stripped bytecode instead, and its lines are instructions'
---- ordinals, each past [`lua_tail.ordinal_base`], as its worker reported
---- them, which no text moves: the decoding run places them.
-local function row_line(named: string, path: string, lines: {integer:boolean}): string
-  return path .. " " .. named .. "\t" .. line_runs(lines) .. "\n"
-end
-
---- The text a lines' head names (as [`row_line`] writes it): a module's
---- `identity_digits` hex digits, or "-" for a path that is no module, after
---- the path and a space. A head that ends in neither is a row from before
---- rows named their text, the whole of it the path, which names no text
---- (nil), so an old row's path that holds a space is never misread.
-local hex_text <const> = "^(.+) (" .. string.rep("%x", identity_digits) .. ")$"
-local function text_of(head: string): string, string?
-  local path, named = head:match(hex_text)
-  if path ~= nil and named ~= nil then return path, named end
-  local plain = head:match("^(.+) %-$")
-  if plain ~= nil then return plain, "-" end
-  return head, nil
-end
-
---- The number each run of digits [`test.decode_hits`] has met spells: the rows of a run name millions of lines in a
---- few thousand different numbers, each of which `tonumber` then reads once.
-local numbers_met: mut {string:integer} = {}
-
---- The number `digits` spells, read once a process ([`numbers_met`]).
-local function number_of(digits: string): integer
-  local number = numbers_met[digits]
-  if number == nil then
-    number = math.tointeger(tonumber(digits)) or 0
-    numbers_met[digits] = number
-  end
-  return number
-end
-
---- The first line of a row whose modules' lines are written as distances, each from the one before it, as the
---- shared verdicts keep them ([`internal.build.shared_verdicts`]): a row this checkout took from there is kept as it came,
---- under this line, and is never written out in full. No module's line is read as it, since it holds no tab.
-local distances_mark <const> = "lines as distances\n"
-
---- [`test.decode_hits`] of the lines of a row, without its first line where it has one: `distances` says whether a
---- module's lines are written as distances. Returns the lines but those of a path `unowned` names, as written.
-local function fold_row(encoded: string, distances: boolean, hits: Coverage.Tally, identities: {string:string},
-                        stale: mut {string:string}, unowned?: Coverage.Hits,
-                        lines_of?: function(string): {integer}?, string, codes?: {string:string},
-                        folded?: test.Folded): string
-  local kept: mut {string} = {}
-  for head, lines in encoded:gmatch("([^\t\n]+)\t([^\n]*)\n") do
-    local path, named = text_of(head)
-    local known = identities[path]
-    local code = if codes ~= nil then codes[path] else nil end
-    local owned = unowned == nil or unowned[path] == nil
-    if owned then kept[#kept + 1] = head .. "\t" .. lines .. "\n" end
-    local met: mut {string:string}? = nil
-    if owned and folded ~= nil then
-      local of_head: mut {string:string} = folded[head] or {}
-      folded[head] = of_head
-      met = of_head
-      local left = of_head[lines]
-      if left ~= nil then
-        -- What it left in `stale` the first time, said again: another line of the path may have said otherwise since.
-        if left ~= "" then stale[path] = left end
-        owned = false
-      end
-    end
-    if owned then
-      local left = ""
-      local numbered = known ~= nil and code ~= nil and named == code
-      local placing: {integer}? = nil
-      local unplaced = "the module has no instructions to place them by"
-      if numbered and lines_of ~= nil then
-        local found, why = lines_of(path)
-        placing = found
-        if found == nil then unplaced = why end
-      end
-      -- What a line of this module's is, settled once for them all: a number is read millions of times a run.
-      local as_written = known == nil
-      local own_text = not numbered and named == known
-      local per_line = hits[path]
-      local last = 0
-      -- A line alone, or a run of them as [`row_line`] writes it; where lines are distances, a run's first is its
-      -- distance from the line before it, the last of the run before.
-      for first_digits, more_digits in lines:gmatch("(%d+)%+?(%d*)") do
-        local first = number_of(first_digits)
-        if distances then first = last + first end
-        local final = if more_digits == "" then first else first + number_of(more_digits) end
-        last = final
-        for line = first, final do
-          local at: integer? = nil
-          if as_written or (own_text and line <= lua_tail.ordinal_base) then
-            at = line
-          elseif numbered then
-            at = if placing ~= nil and line > lua_tail.ordinal_base then
-              placing[line - lua_tail.ordinal_base] else nil end
-            if at == nil then
-              if placing ~= nil and line > lua_tail.ordinal_base then
-                unplaced = "instruction " .. tostring(line - lua_tail.ordinal_base) .. " is past the module's " ..
-                  tostring(#placing)
-              elseif placing ~= nil then
-                unplaced = "line " .. tostring(line) .. " is not an instruction's number"
-              end
-              left = "were not placed at its lines: " .. unplaced
-              stale[path] = left
-            end
-          else
-            left = test_report.other_text
-            stale[path] = left
-          end
-          if at ~= nil then
-            local into = per_line or {}
-            if per_line == nil then
-              hits[path] = into
-              per_line = into
-            end
-            into[at] = true
-          end
-        end
-      end
-      if met ~= nil then met[lines] = left end
-    end
-  end
-  return table.concat(kept)
-end
-
---- Folds every line `encoded` (a row [`test.take_hits`] wrote) names into
---- `hits`, but for a module of `identities` whose line names another text,
---- or none (a row written before rows named their text): its lines would
---- land on the wrong ones of this run's text. A module's line that names the
---- bytecode `codes` says it is ([`code_identities`]) holds
---- instructions' ordinals (a pure store's import), whatever its text: the key
---- the row stands under holds that bytecode, so the ordinals number the
---- instructions of this run's text alike, and `lines_of` places each at the
---- line this run's text has it on, as [`test.place_hits`] does. Each module
---- whose lines are dropped goes in `stale`, with why
---- ([`test_report.other_text`], or why an ordinal was not placed), which
---- makes the run's figure partial. A path that is no module is folded as it
---- stands: the key holds its text. Returns the lines of `encoded` but those
---- of a path `unowned` names, as written. A row whose first line says its lines are distances
---- ([`test.decode_kept`] returns one) is read so, and comes back under that line.
----
---- `folded` holds the module's lines earlier calls folded. Pass one table only to calls that share every other
---- argument but `encoded`: a line met again is then not read a second time, since it would set the same entries of
---- `hits` and of `stale`. Most of a test's row is the lines every test hits of the modules every test loads, so the
---- rows of a suite repeat them.
----
---- `folded` is for rows of lines written in full: it is not asked about a row of distances, whose lines read
---- otherwise.
-function test.decode_hits(encoded: string, hits: Coverage.Tally, identities: {string:string},
-                          stale: mut {string:string}, unowned?: Coverage.Hits,
-                          lines_of?: function(string): {integer}?, string, codes?: {string:string},
-                          folded?: test.Folded): string
-  if encoded:sub(1, #distances_mark) == distances_mark then
-    return distances_mark .. fold_row(encoded:sub(#distances_mark + 1), true, hits, identities, stale, unowned,
-      lines_of, codes)
-  end
-  return fold_row(encoded, false, hits, identities, stale, unowned, lines_of, codes, folded)
-end
-
---- Folds a row as the shared verdicts keep it ([`shared_verdicts.Found`]'s `kept`: each module's lines as
---- distances) into `hits`, as [`test.decode_hits`] does, in one pass over its lines: a line `met` holds costs a
---- lookup, and only one it does not is read. Pass one `met` only to calls that share every argument after it. A
---- run stands on thousands of rows that repeat most of their lines, and a row of a hundred lines names few that no
---- earlier row held. Returns the row for this checkout to keep: the lines as they came, but those of a path
---- `unowned` names, under the line that says they are distances, so nothing writes their numbers out.
-function test.decode_kept(kept: string, met: mut {string: State.SharedLine}, hits: Coverage.Tally,
-                          identities: {string:string}, stale: mut {string:string}, unowned?: Coverage.Hits,
-                          lines_of?: function(string): {integer}?, string, codes?: {string:string}): string
-  local out: mut {string} = { distances_mark }
-  for line in kept:gmatch("[^\n]*\n") do
-    local known = met[line]
-    if known == nil then
-      local left: mut {string:string} = {}
-      local as_kept = fold_row(line, true, hits, identities, left, unowned, lines_of, codes)
-      local path, why = next(left)
-      known = { text = as_kept, path = path, left = why }
-      met[line] = known
-    end
-    -- What it left in `stale` the first time, said again: another line of the path may have said otherwise since.
-    local path, why = known.path, known.left
-    if path ~= nil and why ~= nil then stale[path] = why end
-    out[#out + 1] = known.text
-  end
-  return table.concat(out)
-end
-
---- The key of what `credited` makes of the rows it names: the tests each run credits, and the texts and bytecode
---- (`identities`, `codes`) their lines are numbered against, which are all [`fold_credits`] reads besides the rows.
-local function credit_key(credited: test.Credited, identities: {string:string}, codes: {string:string}): string
-  local runs: mut {integer} = {}
-  for run_at_ns in pairs(credited) do
-    runs[#runs + 1] = run_at_ns
-  end
-  table.sort(runs)
-  local parts: mut {string} = { "credit-v1" }
-  for _, run_at_ns in ipairs(runs) do
-    local ids: mut {string} = {}
-    for index, id in ipairs(credited[run_at_ns] or {}) do
-      ids[index] = id
-    end
-    table.sort(ids)
-    parts[#parts + 1] = tostring(run_at_ns) .. "\t" .. table.concat(ids, "\0")
-  end
-  for _, map in ipairs({ identities, codes }) do
-    local names: mut {string} = {}
-    for path in pairs(map) do
-      names[#names + 1] = path
-    end
-    table.sort(names)
-    local rows: mut {string} = {}
-    for index, path in ipairs(names) do
-      rows[index] = path .. "\0" .. (map[path] or "")
-    end
-    parts[#parts + 1] = table.concat(rows, "\0")
-  end
-  return hex_sha256(table.concat(parts, "\n"))
-end
-
---- Resolves every run `credited` names against `hits_by_test`,
---- folding the lines its named tests hit into `hits`: only the run-wide
---- union of hit lines per module matters to [`write_coverage`], never
---- which test hit which line. One query per run credited, each naming
---- only the tests this run actually still owes it, rather than one per
---- standing verdict. A module whose lines a row numbers in a text other
---- than `identities` names is dropped and named in `stale`, and an instruction's ordinal of the bytecode `codes`
---- names placed at its line by `lines_of` ([`test.decode_hits`]).
-local function fold_credits(handle: Sqlite.Handle, credited: test.Credited,
-                            hits: Coverage.Tally, identities: {string:string},
-                            stale: mut {string:string}, lines_of: function(string): {integer}?, string,
-                            codes: {string:string}): string
-  local folded: test.Folded = {}
-  -- The rows this checkout took from the shared verdicts, which repeat most of their lines as those of one run do.
-  local met: mut {string: State.SharedLine} = {}
-  for run_at_ns, tests in pairs(credited) do
-    local placeholders: mut {string} = {}
-    local args: mut {Sqlite.Value} = { { integer = run_at_ns } }
-    for index, id in ipairs(tests) do
-      placeholders[index] = "?" .. tostring((index + 1))
-      args[#args + 1] = text(id)
-    end
-    local rows, trouble = handle:rows(
-      "SELECT hits FROM hits_by_test WHERE ran_at_ns = ?1 " ..
-        "AND test IN (" .. table.concat(placeholders, ", ") .. ")", args)
-    if rows == nil then
-      return tostring(trouble)
-    end
-    for _, row in ipairs(rows) do
-      local encoded = row:text(1)
-      if encoded:sub(1, #distances_mark) == distances_mark then
-        local _ = test.decode_kept(encoded:sub(#distances_mark + 1), met, hits, identities, stale, nil, lines_of, codes)
-      else
-        local _ = test.decode_hits(encoded, hits, identities, stale, nil, lines_of, codes, folded)
-      end
-    end
-  end
-  return ""
-end
-
---- The meta row that keeps the union [`credit_hits`] last made.
-local credit_memo <const> = "credit_union"
-
---- Folds the lines the runs `credited` names into `hits` as [`fold_credits`] does, from the union an earlier run kept
---- where the credits, texts and bytecode are the same ([`credit_key`]): a warm suite credits some ten thousand rows
---- of lines that repeat, which took a quarter of its time to read again. The union is kept as one row of lines, as
---- [`test.decode_hits`] reads them, under a first line that is its key, then each module it names `stale` and why,
---- then an empty line. A run that finds no union of its key makes it, folding what it credits into an empty table
---- first, and keeps it for the next; one that cannot keep it has lost the next run some time, and nothing else.
---- Returns why it could not, or "", and the key, "" where nothing is credited.
-local function credit_hits(handle: Sqlite.Handle, credited: test.Credited,
-                           hits: Coverage.Tally, identities: {string:string},
-                           stale: mut {string:string}, lines_of: function(string): {integer}?, string,
-                           codes: {string:string}): string, string
-  if next(credited) == nil then return "", "" end
-  local key = credit_key(credited, identities, codes)
-  local kept, _ = handle:rows("SELECT value FROM meta WHERE key = ?1", { text(credit_memo) })
-  local memo = if kept ~= nil and kept[1] ~= nil then kept[1]:text(1) else "" end
-  local header = key .. "\n"
-  if memo:sub(1, #header) ~= header then
-    local fresh: Coverage.Tally = {}
-    local left: mut {string:string} = {}
-    local trouble = fold_credits(handle, credited, fresh, identities, left, lines_of, codes)
-    if trouble ~= "" then return trouble, "" end
-    local paths: mut {string} = {}
-    for path in pairs(fresh) do
-      paths[#paths + 1] = path
-    end
-    table.sort(paths)
-    local notes: mut {string} = {}
-    local lines: mut {string} = {}
-    local plain = true
-    for path, why in pairs(left) do
-      if path:find("[\t\n]") ~= nil or why:find("[\t\n]") ~= nil then plain = false end
-      notes[#notes + 1] = path .. "\t" .. why .. "\n"
-    end
-    table.sort(notes)
-    for _, path in ipairs(paths) do
-      local credited_lines = assert(fresh[path], "a path listed from the credits is in them")
-      if next(credited_lines) ~= nil then
-        lines[#lines + 1] = row_line(identities[path] or "-", path, credited_lines)
-      end
-    end
-    memo = header .. table.concat(notes) .. "\n" .. table.concat(lines)
-    if plain then
-      local _, _ = handle:run("INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
-        { text(credit_memo), text(memo) })
-    end
-  end
-  local separator = assert(memo:find("\n\n", #header, true), "a credit union holds an empty line after its notes")
-  for path, why in memo:sub(#header + 1, separator):gmatch("([^\t\n]+)\t([^\n]*)\n") do
-    stale[path] = why
-  end
-  local _ = test.decode_hits(memo:sub(separator + 2), hits, identities, stale, nil, nil, codes)
-  return "", key
-end
-
---- The keys of `set`, ascending.
-local function sorted_lines(set: {integer: any}): {integer}
-  local out: mut {integer} = {}
-  for line in pairs(set) do
-    out[#out + 1] = line
-  end
-  table.sort(out)
-  return out
-end
-
---- Writes `coverage`'s rows of every module `each` visits (by path and source
---- hash) for `run_at_ns` with one statement, as [`coverage_report.lines_of`]
---- returns them one module at a time: each executable line, 1 where `hits` has
---- it and else 0. The lines are those the syntax tree gives of each source
---- ([`internal.build.coverage.syntax_lines`]), kept by its hash in the working database's
---- `executable`, which SQLite spreads into rows (`json_each`) rather than Lua
---- making and sorting a table for each of a thousand modules: some 0.45 s of
---- a run that ran one test. A module whose source the cache does not hold
---- yet is read first by `ensure`, which keeps it and returns why it could
---- not, or "". Returns the counts of what it wrote, or nil and why it wrote
---- none.
-function test.write_module_coverage(handle: Sqlite.Handle,
-                                    each: function(function(string, string): boolean, string): boolean, string,
-                                    ensure: function(string): string,
-                                    hits: Coverage.Hits, run_at_ns: integer): test.Written?, string
-  local made, made_trouble = handle:exec(
-    "CREATE TEMP TABLE IF NOT EXISTS run_modules (path TEXT PRIMARY KEY, source_hash TEXT NOT NULL) " ..
-      "WITHOUT ROWID; CREATE TEMP TABLE IF NOT EXISTS run_hits (path TEXT NOT NULL, line INTEGER NOT NULL, " ..
-      "PRIMARY KEY (path, line)) WITHOUT ROWID; DELETE FROM temp.run_modules; DELETE FROM temp.run_hits")
-  if not made then return nil, tostring(made_trouble) end
-  local prepared_modules, modules_trouble = handle:prepare(
-    "INSERT INTO temp.run_modules (path, source_hash) VALUES (?1, ?2)")
-  if prepared_modules == nil then return nil, tostring(modules_trouble) end
-  local into_modules: Sqlite.Statement = prepared_modules
-  local prepared_hits, hits_trouble = handle:prepare("INSERT OR IGNORE INTO temp.run_hits (path, line) VALUES (?1, ?2)")
-  if prepared_hits == nil then
-    into_modules:close()
-    return nil, tostring(hits_trouble)
-  end
-  local into_hits: Sqlite.Statement = prepared_hits
-  local filled, fill_trouble = each(function(path: string, hash: string): boolean, string
-    local ok, trouble = into_modules:run({ path, hash })
-    if not ok then return false, tostring(trouble) end
-    for line, hit in pairs(hits[path] or {}) do
-      if hit then
-        ok, trouble = into_hits:run({ path, line })
-        if not ok then return false, tostring(trouble) end
-      end
-    end
-    return true, ""
-  end)
-  into_modules:close()
-  into_hits:close()
-  if not filled then return nil, fill_trouble end
-  local missing, missing_trouble = handle:rows(
-    "SELECT m.path FROM temp.run_modules m LEFT JOIN executable e ON e.source_hash = m.source_hash " ..
-      "WHERE e.source_hash IS NULL ORDER BY m.path")
-  if missing == nil then return nil, tostring(missing_trouble) end
-  for _, row in ipairs(missing) do
-    local trouble = ensure(row:text(1))
-    if trouble ~= "" then return nil, trouble end
-  end
-  local written, write_trouble = handle:run(
-    "INSERT INTO coverage (ran_at_ns, path, line, hit) " ..
-      "SELECT ?1, m.path, j.value, EXISTS (SELECT 1 FROM temp.run_hits h WHERE h.path = m.path AND h.line = j.value) " ..
-      "FROM temp.run_modules m JOIN executable e ON e.source_hash = m.source_hash, " ..
-      "json_each('[' || replace(e.lines, ' ', ',') || ']') j ORDER BY m.path, j.value",
-    { { integer = run_at_ns } })
-  if not written then return nil, tostring(write_trouble) end
-  -- How many rows that wrote, and how many of them are hit, counted from the rows themselves: asking `run_hits` which
-  -- of its lines a module's executable lines hold spreads the module's lines again for each line hit.
-  local totals, totals_trouble = handle:rows(
-    "SELECT count(*), coalesce(sum(c.hit), 0) FROM coverage c JOIN temp.run_modules m ON m.path = c.path " ..
-      "WHERE c.ran_at_ns = ?1", { { integer = run_at_ns } })
-  local cleaned, clean_trouble = handle:exec("DELETE FROM temp.run_modules; DELETE FROM temp.run_hits")
-  if totals == nil then return nil, tostring(totals_trouble) end
-  if not cleaned then return nil, tostring(clean_trouble) end
-  local counted = totals[1]
-  if counted == nil then return nil, "the count of the rows written came back empty" end
-  return { hit = counted:integer(2), lines = counted:integer(1) }, ""
-end
-
---- Every line [`internal.build.coverage`] found for every non-vendor module
---- `modules` holds, added as a new snapshot for `run_at_ns`. Rows are
---- never replaced, only later pruned by [`prune_history`], so a file's
---- coverage trend over the kept window of runs is a plain query away
---- rather than only the latest run's numbers.
----
---- Also writes, for every test that ran, which of the lines it hit into
---- `hits_by_test`, one row a test, tagged with the test's identity
---- ("path name", as `by_test` is keyed) and its hits as [`test.take_hits`]
---- wrote them when it finished. A test whose verdict stood is not in
---- `by_test`, since its row from the run that produced the verdict
---- still stands for it.
----
---- The lines each module has to hit are those of the text the checker read ([`coverage.lines_of`]).
----
---- `native_lines` are the core's own C lines ([`Coverage.native_lines`]),
---- or none when the tree is not the one that C belongs to. Returns the
---- overall hit and executable-line counts, over every module written
---- for this run, for the run's own summary, and a trouble message.
-local function write_coverage(handle: Sqlite.Handle, modules: {Module},
-                              native_lines: Coverage.Hits,
-                              hits: Coverage.Hits,
-                              by_test: {string: string},
-                              run_at_ns: integer): integer, integer, string
-  local totals = { hit = 0, lines = 0 }
-  local recorded, run_trouble = handle:run(
-    "INSERT OR REPLACE INTO test_runs (ran_at_ns) VALUES (?1)",
-    { { integer = run_at_ns } })
-  if not recorded then
-    return 0, 0, tostring(run_trouble)
-  end
-  -- One statement a module: its lines as a JSON array, ascending, and
-  -- whether each was hit as a string of 0s and 1s, which SQLite spreads into
-  -- rows in a loop of its own (`json_each`) rather than Lua binding four
-  -- values and stepping for each of some two hundred thousand.
-  local coverage, prepare_trouble = handle:prepare(
-    "INSERT INTO coverage (ran_at_ns, path, line, hit) " ..
-      "SELECT ?1, ?2, j.value, CAST(substr(?4, j.key + 1, 1) AS INTEGER) FROM json_each(?3) j")
-  if coverage == nil then
-    return 0, 0, tostring(prepare_trouble)
-  end
-  local per_test, test_trouble = handle:prepare(
-    "INSERT INTO hits_by_test (ran_at_ns, test, hits) VALUES (?1, ?2, ?3)")
-  if per_test == nil then
-    coverage:close()
-    return 0, 0, tostring(test_trouble)
-  end
-  -- The core's own C sits among the modules by path: a core that
-  -- observes it reports every line a block begins on, and a line is hit
-  -- when some window's hits name it (see [`Coverage.native_lines`]).
-  local by_source: mut {string: Module} = {}
-  local sorted_native: mut {Keyed<{integer:boolean}>} = {}
-  for _, m in ipairs(modules) do
-    by_source[m.path] = m
-  end
-  for path, native in pairs(native_lines) do
-    if by_source[path] == nil then
-      sorted_native[#sorted_native + 1] = { key = path, value = native }
-    end
-  end
-  -- `coverage` is WITHOUT ROWID, keyed (ran_at_ns, path, line):
-  -- rows written in key order append at the right edge of the B-tree
-  -- instead of splitting pages at random positions, which alone is
-  -- most of the cost of writing them in hash order.
-  table.sort(sorted_native, by_key)
-  local test_rows: mut {Keyed<string>} = {}
-  for test_name, test_hits in pairs(by_test) do
-    test_rows[#test_rows + 1] = { key = test_name, value = test_hits }
-  end
-  table.sort(test_rows, by_key)
-  local write_rows = function(): boolean, string
-    -- The modules in one statement; the core's C one at a time below.
-    local wrote, module_trouble = test.write_module_coverage(handle,
-      function(visit: function(string, string): boolean, string): boolean, string
-        for _, m in ipairs(modules) do
-          local visited, visit_trouble = visit(m.path, m.source_hash)
-          if not visited then return false, visit_trouble end
-        end
-        return true, ""
-      end,
-      function(path: string): string
-        local m = by_source[path]
-        if m == nil then return path .. ": not a module of this run" end
-        local found, trouble = coverage_report.lines_of(handle, m, hits)
-        if found == nil then return m.file .. ": " .. trouble end
-        return ""
-      end,
-      hits, run_at_ns)
-    if wrote == nil then return false, module_trouble end
-    totals.hit = totals.hit + wrote.hit
-    totals.lines = totals.lines + wrote.lines
-    for _, native in ipairs(sorted_native) do
-      local path = native.key
-      local hit_here = hits[path] or {}
-      local per_line: coverage_report.LineHits = {}
-      for line in pairs(native.value) do
-        per_line[line] = hit_here[line] == true -- checked: view_written
-      end
-      local lines = sorted_lines(per_line) -- checked: any_use
-      if #lines > 0 then
-        local flags: mut {string} = {}
-        for _, line in ipairs(lines) do
-          if per_line[line] == true then
-            flags[#flags + 1] = "1"
-            totals.hit = totals.hit + 1
-          else
-            flags[#flags + 1] = "0"
-          end
-        end
-        totals.lines = totals.lines + #lines
-        local ok, write_trouble = coverage:run({ run_at_ns, path, "[" .. table.concat(lines, ",") .. "]",
-          table.concat(flags) })
-        if not ok then
-          return false, tostring(write_trouble)
-        end
-      end
-    end
-    for _, test_row in ipairs(test_rows) do
-      local test_name = test_row.key
-      local ok, write_trouble = per_test:run({ run_at_ns, test_name, test_row.value })
-      if not ok then
-        return false, tostring(write_trouble)
-      end
-    end
-    return true, ""
-  end
-  -- Keep the prepared statements from escaping when reporting a module's
-  -- lines itself throws. Turn that exception into the same infrastructure
-  -- error returned by an unsuccessful insert so the caller aborts the whole
-  -- recording transaction.
-  local made, trouble = false, ""
-  local called, raised = pcall(function() made, trouble = write_rows() end)
-  coverage:close()
-  per_test:close()
-  if not called then
-    return 0, 0, tostring(raised)
-  end
-  if not made then
-    return 0, 0, trouble
-  end
-  return totals.hit, totals.lines, ""
-end
-
---- A snapshot of `coverage`: the run that wrote it, and how many of its lines that run hit, of how many.
-local record Snapshot
-  ran_at_ns: integer
-  hit: integer
-  lines: integer
-end
-
---- The meta row that says what the newest snapshot holds: its [`Snapshot`], then the key its rows follow from.
-local snapshot_memo <const> = "coverage_snapshot"
-
---- The newest snapshot of `coverage`, where it is the one [`keep_snapshot`] recorded under `key`: what a run of that
---- key would write again, some two hundred thousand rows. Nil where it is another's, a run that recorded none or an
---- older tool's among them.
-local function standing_snapshot(handle: Sqlite.Handle, key: string): Snapshot?
-  local row, _ = handle:one("SELECT value, (SELECT max(ran_at_ns) FROM coverage) FROM meta WHERE key = ?1",
-    { text(snapshot_memo) })
-  if row == nil then return nil end
-  local ran_at_ns, hit, lines, kept = row:text(1):match("^(%d+) (%d+) (%d+) (%x+)$")
-  if ran_at_ns == nil or kept ~= key or row:as_text(2) ~= ran_at_ns then return nil end
-  return { ran_at_ns = assert(math.tointeger(tonumber(ran_at_ns))), hit = assert(math.tointeger(tonumber(hit))),
-    lines = assert(math.tointeger(tonumber(lines))) }
-end
-
---- Records that `snapshot` follows from `key`, for [`standing_snapshot`]. One that cannot be has the next run write
---- its rows again, and costs nothing else.
-local function keep_snapshot(handle: Sqlite.Handle, snapshot: Snapshot, key: string)
-  local _, _ = handle:run("INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)", { text(snapshot_memo),
-    text(string.format("%d %d %d %s", snapshot.ran_at_ns, snapshot.hit, snapshot.lines, key)) })
-end
-
 --- What names this checkout among the shared rows: an id made the
 --- first time its build.db is asked for one and kept in its `meta`,
 --- so a checkout made again at the same path is another checkout, and
@@ -1390,7 +368,7 @@ end
 
 --- Records one test settled from its standing verdict (`found`, whose
 --- lookup says it stands: [`test_key.lookup`]).
-local function stand(rec: Recording, credited: test.Credited, m: Module,
+local function stand(rec: Recording, credited: TestHits.Credited, m: Module,
                      name: string, id: string, found: test_key.Lookup)
   local key, stood = assert(found.key), assert(found.own)
   rec.tally.cached = rec.tally.cached + 1
@@ -1432,14 +410,14 @@ local function instruction_lines_of(rec: Recording, path: string): {integer}?, s
   return lines, ""
 end
 
---- [`code_identities`] of this run's basis, remembered in `rec`; none where the run has no basis yet (it is
+--- `code_identities` ([`internal.build.test_hits`]) of this run's basis, remembered in `rec`; none where the run has no basis yet (it is
 --- unsandboxed), which numbers no instruction.
 local function codes_of(rec: Recording): {string:string}
   local known = rec.codes
   if known ~= nil then return known end
   local basis = rec.basis
   if basis == nil then return {} end
-  local made = code_identities(basis.stripped)
+  local made = TestHits.code_identities(basis.stripped)
   rec.codes = made
   return made
 end
@@ -1449,14 +427,14 @@ end
 --- share it: [`test_key.lookup`]): as this run's own, with the lines that
 --- run hit, so a later run of this checkout stands on it without the
 --- shared cache. Its row is kept as the shared verdicts hold it
---- ([`test.decode_kept`]), the lines of a module numbered in another text
+--- ([`internal.build.test_hits`]'s `decode_kept`), the lines of a module numbered in another text
 --- among them, so a later run standing on it drops them and says so again.
 local function share(rec: Recording, m: Module, name: string, id: string,
                      found: test_key.Lookup)
   local key, elsewhere = assert(found.key), assert(found.elsewhere)
   rec.tally.cached = rec.tally.cached + 1
   rec.tally.shared = rec.tally.shared + 1
-  rec.by_test[id] = test.decode_kept(elsewhere.kept, rec.shared_folded, rec.hits, rec.identities, rec.stale,
+  rec.by_test[id] = TestHits.decode_kept(elsewhere.kept, rec.shared_folded, rec.hits, rec.identities, rec.stale,
     rec.unowned, function(path: string): {integer}?, string
       return instruction_lines_of(rec, path)
     end, codes_of(rec))
@@ -1471,175 +449,8 @@ local function share(rec: Recording, m: Module, name: string, id: string,
   end
 end
 
---- A module's hit lines as a row of `hits_by_test` holds them
---- ([`row_line`]), kept in `spelled` by the table
---- [`worker.decode`] shares among the reports that held them. Where the
---- report wrote the lines as the row does (`runs`, [`worker.Report`]'s),
---- the row is that text; else the core spells the lines.
-local function spell(spelled: mut {{integer:boolean}:string}, path: string, -- declared: key_type
-                     per_line: {integer:boolean}, named: string, runs?: string): string
-  local row = spelled[per_line]
-  if row == nil then
-    row = if runs ~= nil then path .. " " .. named .. "\t" .. runs .. "\n" else row_line(named, path, per_line) end
-    spelled[per_line] = row
-  end
-  return row
-end
-
---- Folds one half of a finished worker's hits, those its load made or
---- those its test did (`taken`, a table [`worker.decode`] shares, never
---- changed here), into `hits` but for the modules `unowned` names (the
---- core's), and returns that half of the test's own `hits_by_test` row, a
---- [`row_line`] a module, each naming the text `identities` says it is.
---- A test's row is its load's half, then its test's: a module the load and
---- the test both hit has a line in each.
----
---- `placed` is what [`test.place_hits`] returned for `taken`, and where a
---- module's lines were placed, those are what is folded. Its row keeps the
---- instructions' ordinals as reported, named by the bytecode `codes` says
---- the module is: the test's key holds that bytecode, so
---- [`test.decode_hits`] places each at the line of the text of the run that
---- stands on it, where a line placed here could have moved. A module
---- `codes` names nothing of is spelled at its placed lines.
----
---- A worker's load hits are the same lines in every worker of a module, so each is
---- folded once and spelled once, whatever the number of tests: the work
---- of one test is its own few lines. `folded` and `spelled` remember
---- which tables have been, and are one run's, since a table folded into
---- another run's `hits` is not in this one's. `runs` holds the lines of a
---- module as the report wrote them ([`worker.Report`]'s `load_runs` or
---- `test_runs`), which its row is spelled of.
----
---- Where `packed_out` is given, each module's line goes there too, packed as the shared verdicts keep it
---- ([`shared_verdicts.packed_line`]): `packs` holds each line packed, by the line as `spelled` holds it, so a line
---- is packed once a run, and a lookup of it hashes no text again.
-function test.take_hits(hits: Coverage.Tally, unowned: Coverage.Hits,
-                        folded: mut {{integer:boolean}:boolean}, -- declared: key_type
-                        spelled: {{integer:boolean}:string}, -- declared: key_type
-                        taken: Coverage.Hits, identities: {string:string}, placed?: Coverage.Hits,
-                        codes?: {string:string}, runs?: {string:string},
-                        packs?: mut {string:string}, packed_out?: mut {string}): string
-  local out: mut {string} = {}
-  local placed_or_taken = placed or taken
-  -- A row holds its modules in the order of their paths as strings.
-  local paths: mut {string} = {}
-  for path in pairs(taken) do
-    if unowned[path] == nil then paths[#paths + 1] = path end
-  end
-  table.sort(paths)
-  for _, path in ipairs(paths) do
-    local per_line = assert(taken[path], "a path listed from the hits is in them")
-    local lines = placed_or_taken[path] or per_line
-    if not folded[lines] then
-      folded[lines] = true
-      local into = hits[path] or {}
-      hits[path] = into
-      for line in pairs(lines) do
-        into[line] = true
-      end
-    end
-    local code = if codes ~= nil then codes[path] else nil end
-    -- The reported lines come with their text where the report wrote it so; placed ones are sorted.
-    local written = if runs ~= nil then runs[path] else nil end
-    local row: string
-    if lines ~= per_line and code ~= nil then
-      row = spell(spelled, path, per_line, code, written)
-    elseif lines == per_line then
-      row = spell(spelled, path, lines, identities[path] or "-", written)
-    else
-      row = spell(spelled, path, lines, identities[path] or "-")
-    end
-    out[#out + 1] = row
-    if packs ~= nil and packed_out ~= nil then
-      local packed = packs[row]
-      if packed == nil then
-        packed = shared_verdicts.packed_line(row)
-        packs[row] = packed
-      end
-      packed_out[#packed_out + 1] = packed
-    end
-  end
-  return table.concat(out)
-end
-
 --- How many loads' hits `finish` remembers taken: the workers of a few modules finish in turn.
 local loads_kept <const> = 8
-
---- How many tables of one module's hits [`test.place_hits`] remembers placed: a load's are the same table in every
---- worker of a module, and the workers of a few modules finish in turn.
-local placed_kept <const> = 8
-
---- `hits`, as a worker reported them, with the line of each instruction of a chunk numbered by instruction
---- ([`lua_tail.numbered`]: an imported module of a pure store), a line past [`lua_tail.ordinal_base`], placed at the
---- source line `lines_of` says that instruction is on. Placed by this run's text, whose bytecode the store was
---- numbered from: the store's address holds that bytecode stripped, so a store standing at it numbers the same
---- instructions alike, and the lines placed are this run's text's, which [`test.take_hits`] folds into the run's
---- figure; the row it spells keeps the ordinals. It returns `hits` itself where no line is past the base, and for a
---- module's table the same placed table while `placed` remembers it, so [`take_hits`] folds a load's lines once. A module whose instructions
---- `lines_of` cannot place (nil and why), or a line past the instructions it places, is returned without its
---- numbered lines, never on the wrong ones, and named with why in `unplaced`; then the result is not `whole`, and
---- the test's row lacks lines it reached, so the runner keeps no verdict of it. Only a module of the run, a path of
---- `modules`, is placed: a chunk a test numbers itself names none, and its lines are kept as no module's are.
---- `largest` holds a module's largest line where the report read it ([`worker.Report`]'s `load_largest` and
---- `test_largest`): such lines are not walked to find one past the base.
-function test.place_hits(hits: Coverage.Hits, modules: {string:string}, lines_of: function(string): {integer}?, string,
-                         placed: mut {string:mut {Placed}}, unplaced: mut {string:string},
-                         largest?: {string:integer}): Placing
-  local numbered: mut {string} = {}
-  for path, per_line in pairs(hits) do
-    if modules[path] == nil then continue end
-    local highest = if largest ~= nil then largest[path] else nil end
-    if highest ~= nil then
-      if highest > lua_tail.ordinal_base then numbered[#numbered + 1] = path end
-      continue
-    end
-    for line in pairs(per_line) do
-      if line > lua_tail.ordinal_base then
-        numbered[#numbered + 1] = path
-        break
-      end
-    end
-  end
-  if #numbered == 0 then return { hits = hits, whole = true } end
-  local all_placed = true
-  local out: mut {string:{integer:boolean}} = {}
-  for path, per_line in pairs(hits) do
-    out[path] = per_line
-  end
-  for _, path in ipairs(numbered) do
-    local per_line = assert(hits[path], "a path listed from hits is in hits")
-    local known = placed[path] or {}
-    placed[path] = known
-    local found: Placed? = nil
-    for _, entry in ipairs(known) do
-      if entry.from == per_line then found = entry end
-    end
-    if found == nil then
-      local made: mut {integer:boolean} = {}
-      local whole = true
-      local lines, why = lines_of(path)
-      for line in pairs(per_line) do
-        if line <= lua_tail.ordinal_base then
-          made[line] = true
-        elseif lines ~= nil and lines[line - lua_tail.ordinal_base] ~= nil then
-          made[assert(lines[line - lua_tail.ordinal_base])] = true
-        else
-          whole = false
-          if unplaced[path] == nil then
-            unplaced[path] = if lines == nil then why else "instruction " ..
-                tostring(line - lua_tail.ordinal_base) .. " is past the module's " .. tostring(#lines) end
-          end
-        end
-      end
-      if #known >= placed_kept then table.remove(known, 1) end
-      found = { from = per_line, to = made, whole = whole }
-      known[#known + 1] = found
-    end
-    out[path] = found.to
-    if not found.whole then all_placed = false end
-  end
-  return { hits = out, whole = all_placed }
-end
 
 --- The line each function of the module `path` is defined on ([`lua_tail.defined_lines`]), as
 --- [`instruction_lines_of`] reads it.
@@ -1651,10 +462,10 @@ local function defined_lines_of(rec: Recording, path: string): {integer:integer}
 end
 
 --- `said` with each frame of a traceback that names a function of a numbered chunk (`function <module:ordinal>`, the
---- ordinal past [`lua_tail.ordinal_base`]: a pure store's import, [`test.place_hits`]) said at the module's file, by
---- `files`, and the line this run's text defines that function on, by `defined_of`. For what is shown alone: no key
---- holds the line. A frame it cannot place is left as it is. A message says no position in such a chunk
---- (`module:-1:`), which has no line information.
+--- ordinal past [`lua_tail.ordinal_base`]: a pure store's import, `place_hits` of [`internal.build.test_hits`]) said at
+--- the module's file, by `files`, and the line this run's text defines that function on, by `defined_of`. For what is
+--- shown alone: no key holds the line. A frame it cannot place is left as it is. A message says no position in such a
+--- chunk (`module:-1:`), which has no line information.
 function test.placed_positions(said: string, files: {string:string},
                                defined_of: function(string): {integer:integer}?, string): string
   return (said:gsub("<([%w_%.]+):(%d+)>", function(named: string, digits: string): string
@@ -1691,23 +502,6 @@ local function placed_positions(rec: Recording, said: string): string
   return test.placed_positions(said, rec.files, function(path: string): {integer:integer}?, string
     return defined_lines_of(rec, path)
   end)
-end
-
---- The errors of a run whose workers reported hits of the modules `unplaced` names that [`test.place_hits`] could
---- not place, each with why, by path.
-function test.unplaced_errors(unplaced: {string:string}): {string}
-  local paths: mut {string} = {}
-  for path in pairs(unplaced) do
-    paths[#paths + 1] = path
-  end
-  table.sort(paths)
-  local out: mut {string} = {}
-  for _, path in ipairs(paths) do
-    local why = assert(unplaced[path], "a path listed from unplaced is in it")
-    out[#out + 1] = "coverage: the hits of " .. path .. " are not placed at its lines: " .. why ..
-      "; no verdict of a test that reached them is kept"
-  end
-  return out
 end
 
 --- Folds the violations a finished worker reported into the run's, by
@@ -2012,10 +806,10 @@ local function finish(rec: Recording, job: Job, result: Child.Result?,
       if known.from == reported.load_hits then taken = known end
     end
     if taken == nil then
-      local placing = test.place_hits(reported.load_hits, rec.identities, lines_of, rec.placed, rec.unplaced,
+      local placing = TestHits.place_hits(reported.load_hits, rec.identities, lines_of, rec.placed, rec.unplaced,
         reported.load_largest)
       local load_packed: mut {string} = {}
-      local row = test.take_hits(rec.hits, rec.unowned, rec.folded, rec.spelled, reported.load_hits, rec.identities,
+      local row = TestHits.take_hits(rec.hits, rec.unowned, rec.folded, rec.spelled, reported.load_hits, rec.identities,
         placing.hits, codes_of(rec), reported.load_runs, rec.packs, load_packed)
       taken = { from = reported.load_hits, whole = placing.whole, row = row, packed = table.concat(load_packed) }
       -- A report with no hits of a load has a table of its own, which no other report shares.
@@ -2024,10 +818,10 @@ local function finish(rec: Recording, job: Job, result: Child.Result?,
         rec.loads_taken[#rec.loads_taken + 1] = taken
       end
     end
-    local tested = test.place_hits(reported.test_hits, rec.identities, lines_of, rec.placed, rec.unplaced,
+    local tested = TestHits.place_hits(reported.test_hits, rec.identities, lines_of, rec.placed, rec.unplaced,
       reported.test_largest)
     local test_packed: mut {string} = { taken.packed }
-    rec.by_test[id] = taken.row .. test.take_hits(rec.hits, rec.unowned, rec.folded, rec.spelled,
+    rec.by_test[id] = taken.row .. TestHits.take_hits(rec.hits, rec.unowned, rec.folded, rec.spelled,
       reported.test_hits, rec.identities, tested.hits, codes_of(rec), reported.test_runs, rec.packs, test_packed)
     rec.packed_by_test[id] = test_packed
     -- A row that lacks lines the test reached would credit too few to every run that stands on it, saying
@@ -2883,16 +1677,16 @@ local record Run
   -- What the verb was told ([`test.Options`]).
   mut root?: string
   mut limits?: State.Limits
-  mut shard?: test.Shard
+  mut shard?: TestSelection.Shard
   mut sandbox_mode?: string
   mut selectors?: {string}
-  --- The selectors whose files' refusals the run fails for: `selectors`, or none, which is every refusal, where one is a
-  --- test's name, since a file that did not compile may hold a test of that name ([`select_tests`]).
+  --- The selectors whose files' refusals the run fails for: `selectors`, or none, which is every refusal, where one is
+  --- a test's name, since a file that did not compile may hold a test of that name ([`select_tests`]).
   mut judged_by?: {string}
   --- The compile's refusals this run fails for ([`importer.Result`]'s `refused`): those of the files
   --- `judged_by` chooses.
   mut refusals?: {string}
-  --- How `refusals` are shown ([`test.cascade`]).
+  --- How `refusals` are shown ([`internal.build.test_selection`]'s `cascade`).
   mut cascade?: Refusals.Cascade
   mut forced?: boolean
   mut consult?: boolean
@@ -2976,7 +1770,7 @@ local record Run
   mut previous?: {string:boolean}
   mut verdicts?: {string:State.Verdict}
   mut epoch?: string
-  mut credited?: test.Credited
+  mut credited?: TestHits.Credited
 
   -- What the run tallies and reports ([`make_recording`]).
   mut tally?: State.Tally
@@ -3019,6 +1813,18 @@ local function prune_trees(root: string)
   end
 end
 
+--- Removes the cores the launcher keeps that no start has used for thirty days ([`internal.build.retire`]'s `cores`),
+--- from the cache this program's own core runs from, saying so when it removes any. It fails no run.
+local function prune_cores()
+  local core, _ = sys.core_path()
+  -- A core run from elsewhere, as a raw one of a build is, names no cache to look in.
+  if core == nil or Fs.basename(core):find("^core%-") == nil then return end
+  local removed = retire.cores(Fs.dirname(core), Fs.basename(core), Clock.now_ns() // Clock.seconds(1))
+  if #removed > 0 then
+    log:say("test: removed " .. plural.count(#removed, "cached core") .. " no start used for thirty days")
+  end
+end
+
 --- Removes the scratch directories earlier runs left in the temporary
 --- directory ([`internal.build.scratch_sweep`]), saying so when it removes any. It
 --- fails no run.
@@ -3054,6 +1860,7 @@ local function hold_checkout(ctx: Run): integer?
   local deadline_s = assert(ctx.limits).deadline_s
   if deadline_s ~= nil then assert(ctx.limits).deadline_ns = began + Clock.seconds(deadline_s) end
   prune_trees(root)
+  prune_cores()
   prune_scratch()
   local standing, standing_trouble = tree.standing(root)
   if standing == nil then
@@ -3266,9 +2073,11 @@ local function select_tests(ctx: Run): integer?
       testy[#testy + 1] = m
     end
   end
-  local selectors, looked = by_name(assert(ctx.selectors), result.modules, testy, result.refused, assert(ctx.root))
+  local asked = assert(ctx.selectors)
+  local by_name = TestSelection.by_name(asked, result.modules, testy, result.refused, assert(ctx.root))
+  local selectors = by_name or asked
   ctx.selectors = selectors
-  ctx.judged_by = if looked then {} else selectors end
+  ctx.judged_by = if by_name ~= nil then {} else asked end
   -- Each selector must match a test module on its own: one mistyped
   -- among good ones would otherwise narrow the run without a word, and
   -- one naming a test must find it there.
@@ -3283,7 +2092,7 @@ local function select_tests(ctx: Run): integer?
     if #m.tests == 0 then
       -- A test module with no test, once named, matches and has nothing to run: it is not a missing module.
       for _, selector in ipairs(selectors) do
-        if test.matches(selector, m.path, m.file) then
+        if TestSelection.matches(selector, m.path, m.file) then
           matched[selector] = true
           found[selector] = true
         end
@@ -3293,11 +2102,11 @@ local function select_tests(ctx: Run): integer?
       for _, name in ipairs(m.tests) do
         local wanted = #selectors == 0
         for _, selector in ipairs(selectors) do
-          if test.matches(selector, m.path, m.file) then
+          if TestSelection.matches(selector, m.path, m.file) then
             matched[selector] = true
             module_of[selector] = m
           end
-          if test.selects(selector, m.path, m.file, name) then
+          if TestSelection.selects(selector, m.path, m.file, name) then
             found[selector] = true
             wanted = true
           end
@@ -3330,14 +2139,14 @@ local function select_tests(ctx: Run): integer?
     if #unmatched > 0 then
       -- A module the compile refused (the new checker's) has no tests to match: its refusals say why, those it rests
       -- on first.
-      local explained = test.explained(result.refused, result.refusal_roots or {}, unmatched)
+      local explained = TestSelection.explained(result.refused, result.refusal_roots or {}, unmatched)
       local refused = explained.matched
       local absent: mut {string} = {}
       for _, selector in ipairs(unmatched) do
         if refused[selector] ~= true then absent[#absent + 1] = selector end
       end
       if #absent > 0 then
-        log:complain(test.unmatched(absent, assert(ctx.root), testy))
+        log:complain(TestSelection.unmatched(absent, assert(ctx.root), testy))
       end
       for _, line in ipairs(explained.lines) do
         log:complain(line)
@@ -3350,9 +2159,8 @@ local function select_tests(ctx: Run): integer?
     end
     for _, selector in ipairs(unfound) do
       local m = assert(module_of[selector])
-      local _, wanted = split(selector)
-      local name = assert(wanted)
-      local near = test.nearest(name, m.tests)
+      local name = assert(TestSelection.split(selector).test)
+      local near = TestSelection.nearest(name, m.tests)
       log:complain("test: no test in " .. m.path .. " is named " .. name .. "; it has " ..
           table.concat(near, ", ") .. (if #m.tests > #near then ", ..." else "" end))
     end
@@ -3371,7 +2179,7 @@ local function select_tests(ctx: Run): integer?
     return 1
   end
   -- A share of the chosen tests (`--shard`), dealt over all of them
-  -- ([`test.dealt`]): the other shares, run elsewhere, run the rest.
+  -- ([`internal.build.test_selection`]'s `dealt`): the other shares, run elsewhere, run the rest.
   if shard ~= nil then
     local ids: mut {string} = {}
     for _, m in ipairs(selected_modules) do
@@ -3379,7 +2187,7 @@ local function select_tests(ctx: Run): integer?
         ids[#ids + 1] = m.path .. " " .. name
       end
     end
-    local dealt = test.dealt(ids, shard)
+    local dealt = TestSelection.dealt(ids, shard)
     local kept: mut {Module} = {}
     for _, m in ipairs(selected_modules) do
       local names: mut {string} = {}
@@ -3502,7 +2310,8 @@ local function make_recording(ctx: Run)
     show_output = ctx.show_output == true, shown = {}, printed = 0,
     failed = {}, skips = {}, unchecked = {}, deliberate = {}, stopped = {}, cases_checked = 0, cases_skipped = {}, held = ctx.held == true, promises = ctx.promises or {}, leg = ctx.leg or "", nas = {}, unmet = {}, answered = {},
     hits = hits, by_test = by_test, packed_by_test = {}, packs = {}, unowned = unowned,
-    identities = test.identities(assert(ctx.result).modules), stale = {}, timed = false, own_tree = ctx.own_tree == true, tally = tally, not_run = 0,
+    identities = TestHits.identities(assert(ctx.result).modules), stale = {}, timed = false, own_tree = ctx.own_tree == true,
+    tally = tally, not_run = 0,
     owed = { kept = {}, used = {}, failed = {}, stores = {} }, shared_keys = {},
     consult_shared = ctx.consult == true,
     accept_foreign = ctx.accept_foreign == true and ctx.consult == true and ctx.sandboxed == true,
@@ -3783,14 +2592,13 @@ local function look_up_verdicts(ctx: Run)
   log:say(string.format(keying .. "%s keyed by their declared inputs in %.1f ms (%s read)",
     plural.count(tests, "test"), test_key.digests_of(rec).spent_ns / 1e6,
     plural.count(test_key.digests_of(rec).read, "file")))
-  local unkeyed: mut {Keyed<string>} = {}
-  for path, why in pairs(rec.unkeyed) do
-    unkeyed[#unkeyed + 1] = { key = path, value = why }
+  local unkeyed: mut {string} = {}
+  for path in pairs(rec.unkeyed) do
+    unkeyed[#unkeyed + 1] = path
   end
-  table.sort(unkeyed, by_key)
-  for _, entry in ipairs(unkeyed) do
-    log:say(keying .. entry.key .. " has no key, so its tests run every time: " ..
-        entry.value)
+  table.sort(unkeyed)
+  for _, path in ipairs(unkeyed) do
+    log:say(keying .. path .. " has no key, so its tests run every time: " .. rec.unkeyed[path]!)
   end
 end
 
@@ -3990,7 +2798,7 @@ end
 
 --- The executable lines of each file the snapshot of `coverage` that `run_at_ns` wrote holds, and how
 --- many were hit: the figures a per-file floor holds the run to. A standing
---- verdict's lines are among them ([`credit_hits`]), so a run that stood
+--- verdict's lines are among them (`credit_hits` of [`internal.build.test_hits`]), so a run that stood
 --- entirely on verdicts has the same figures as the runs that earned them,
 --- but for a module whose lines have moved since (`stale`).
 local function file_lines(handle: Sqlite.Handle, run_at_ns: integer): {test_report.FileLines}?, string
@@ -4030,13 +2838,14 @@ local function settle(ctx: Run)
   end
   ctx.total = tally.ran + tally.cached + tally.na
 
-  local credit_trouble, credit = credit_hits(records, assert(ctx.credited), hits, rec.identities, rec.stale,
+  local credited, credit_trouble = TestHits.credit_hits(records, assert(ctx.credited), hits, rec.identities, rec.stale,
     function(path: string): {integer}?, string return instruction_lines_of(rec, path) end, codes_of(rec))
-  if credit_trouble ~= "" then
+  if credited == nil then
     errors[#errors + 1] = "coverage credit: " .. credit_trouble
   end
+  local credit = credited or ""
   -- A row of a test that ran keeps none of the lines it could not place, so the run that ran it says so.
-  for _, said in ipairs(test.unplaced_errors(rec.unplaced)) do
+  for _, said in ipairs(TestHits.unplaced_errors(rec.unplaced)) do
     errors[#errors + 1] = said
   end
 
@@ -4131,19 +2940,18 @@ local function settle(ctx: Run)
   local by_test = assert(ctx.by_test)
   local snapshot_key = if credit ~= "" and tally.ran == 0 and next(by_test) == nil then
     hex_sha256("snapshot-v2\n" .. credit .. "\n" .. assert(ctx.runtime) .. "\n" .. (rec.compiler or "")) else "" end
-  local snapshot = if snapshot_key ~= "" then standing_snapshot(records, snapshot_key) else nil end
+  local snapshot = if snapshot_key ~= "" then TestCoverage.standing_snapshot(records, snapshot_key) else nil end
   local cov_trouble = ""
   if snapshot == nil then
-    local wrote_hit, wrote_lines, write_trouble = write_coverage(records, result.modules, assert(ctx.native_lines), hits,
+    local wrote, write_trouble = TestCoverage.write_coverage(records, result.modules, assert(ctx.native_lines), hits,
       by_test, ctx.run_at_ns)
     cov_trouble = write_trouble
-    local wrote: Snapshot = { ran_at_ns = ctx.run_at_ns, hit = wrote_hit, lines = wrote_lines }
-    if cov_trouble ~= "" then
+    if wrote == nil then
       errors[#errors + 1] = "coverage: " .. cov_trouble
     elseif snapshot_key ~= "" then
-      keep_snapshot(records, wrote, snapshot_key)
+      TestCoverage.keep_snapshot(records, wrote, snapshot_key)
     end
-    snapshot = wrote
+    snapshot = wrote or { ran_at_ns = ctx.run_at_ns, hit = 0, lines = 0 }
   end
   local cov_hit, cov_total = snapshot.hit, snapshot.lines
   -- Before the working database closes: the per-file figures are its rows.
@@ -4212,8 +3020,8 @@ local function settle(ctx: Run)
   -- than aborting the whole run the way an unrelated compile error still
   -- does. They are said ahead of the failures, the diagnostics the
   -- others rest on first ([`report`]).
-  ctx.refusals = test.refusals_of(result.refused, assert(ctx.judged_by))
-  ctx.cascade = test.cascade(result.refused, result.refusal_roots or {}, assert(ctx.judged_by))
+  ctx.refusals = TestSelection.refusals_of(result.refused, assert(ctx.judged_by))
+  ctx.cascade = TestSelection.cascade(result.refused, result.refusal_roots or {}, assert(ctx.judged_by))
 
   ctx.cov_line = test_report.coverage(cov_hit, cov_total, ctx.floors, rec.stale)
 end
@@ -4323,9 +3131,9 @@ local function say_timings(ctx: Run): string
   return ""
 end
 
---- Keeps the time of each test a run (not a bench run) ran in the results store ([`internal.build.results`]): a round of
---- one arm, "this", or "checked" for a checked run, so [`results.test_times`] finds a slow test across runs. A
---- store that cannot be written is said and is no failure of the run: the tests' verdicts stand without it.
+--- Keeps the time of each test a run (not a bench run) ran in the results store ([`internal.build.results`]): a round
+--- of one arm, "this", or "checked" for a checked run, so [`results.test_times`] finds a slow test across runs. A store
+--- that cannot be written is said and is no failure of the run: the tests' verdicts stand without it.
 local function keep_test_times(ctx: Run)
   local rec, handle = assert(ctx.rec), ctx.handle
   if ctx.bench ~= nil or handle == nil or #rec.ran_times == 0 then return end
@@ -4407,7 +3215,7 @@ end
 --- module the run is judged by ([`Run.judged_by`]) was refused, since a run that names none of the refused is not about
 --- them. A run that looked for a test by its name says that files were refused, which nothing else has shown.
 local function stopped_at(ctx: Run, code: integer): integer
-  if code == 1 and #test.refusals_of(assert(ctx.result).refused, assert(ctx.judged_by)) > 0 then
+  if code == 1 and #TestSelection.refusals_of(assert(ctx.result).refused, assert(ctx.judged_by)) > 0 then
     if #assert(ctx.judged_by) == 0 and #assert(ctx.selectors) > 0 then
       log:complain("test: some files did not compile, and a test in one of them is not found by its name: " ..
           "`cosmic check .` says why")
@@ -4418,9 +3226,8 @@ local function stopped_at(ctx: Run, code: integer): integer
 end
 
 --- Prints the tests [`select_tests`] chose on stdout, each as the selector that runs it, and returns the exit code: 0,
---- [`exit_status.uncompiled`] where a file the run is judged by ([`Run.judged_by`]) did not compile, whose tests the list
---- lacks, or 5
---- where stdout cannot be written.
+--- [`exit_status.uncompiled`] where a file the run is judged by ([`Run.judged_by`]) did not compile, whose tests the
+--- list lacks, or 5 where stdout cannot be written.
 local function list_tests(ctx: Run): integer
   local _, _ = work.close(assert(ctx.handle))
   local modules, selected_tests = assert(ctx.selected_modules), assert(ctx.selected_tests)
@@ -4435,7 +3242,7 @@ local function list_tests(ctx: Run): integer
     log:complain("test: --list: " .. tostring(why))
     return 5
   end
-  local refused = test.refusals_of(assert(ctx.result).refused, assert(ctx.judged_by))
+  local refused = TestSelection.refusals_of(assert(ctx.result).refused, assert(ctx.judged_by))
   for _, line in ipairs(refused) do
     log:complain(line)
   end
@@ -4444,7 +3251,7 @@ local function list_tests(ctx: Run): integer
 end
 
 --- Builds the tree at `options.root` and runs every test it
---- discovered that its selectors choose ([`test.selects`]), printing its
+--- discovered that its selectors choose ([`internal.build.test_selection`]'s `selects`), printing its
 --- summary and returning the exit code: 0
 --- when every test passed. Each phase above does one part, in order,
 --- and the first to return an exit code ends the run.

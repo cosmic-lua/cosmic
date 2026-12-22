@@ -23,6 +23,7 @@ lang/boundaries.tl
 lang/boundary_checks.tl
 lang/check/calls.tl
 lang/check/context.tl
+lang/check/entry.tl
 lang/check/fields.tl
 lang/check/functions.tl
 lang/check/generic_calls.tl
