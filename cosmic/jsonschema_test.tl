@@ -145,7 +145,7 @@ local function test_comparing_a_long_number_is_bounded()
   local ok, why = s:check(long)
   assert(not ok and assert(why).message:find("the check took more than", 1, true) ~= nil, tostring(why))
   assert(schema_of('{"minimum":5,"multipleOf":8,"type":"integer"}'):check(long))
-  -- The digits of a schema's own bound count too, and values of ordinary size cost a step a comparison.
+  -- The digits of a schema's own bound count too, and two values of ordinary size are compared for equality in one step.
   local fives: mut {Json.Value} = {}
   for i = 1, 600 do
     fives[i] = i

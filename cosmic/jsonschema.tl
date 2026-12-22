@@ -37,14 +37,13 @@
 --- twice anywhere in the schema, by `$anchor` or `$dynamicAnchor`: in data (a `default`), and in a schema under a
 --- property named for a keyword, too.
 ---
---- A failure's `path` is the JSON Pointer of the value that broke the schema ("" for the whole value, "/n" above),
---- and its message says what is wrong and which keyword says so. A value nested past 64 levels, or a `$ref` that
---- leads back to itself without reading into the value, fails rather than recurse for good. So does a check past
---- 200000 steps, the most a schema whose `anyOf` or `$ref` branch on each other is given; a number of thousands of
---- digits takes more than one each time it is compared or divided. Either fails the whole
---- check: a schema under `not`, `if`, `oneOf` or `contains` that ran out is not taken as one that does not match.
---- Only another branch of an `anyOf` that matches makes up for one that nested too deep. A schema of more than 10000
---- parts is refused.
+--- A failure's `path` is the JSON Pointer of the value that broke the schema ("" for the whole value, "/n" above), and
+--- its message says what is wrong and which keyword says so. A value nested past 64 levels, or a `$ref` that leads back
+--- to itself without reading into the value, fails rather than recurse for good. So does a check past 200000 steps, the
+--- most a schema whose `anyOf` or `$ref` branch on each other is given; two items compared for `uniqueItems` are one,
+--- and a number of many digits takes more each time it is compared or divided. Either fails the whole check: a schema
+--- under `not`, `if`, `oneOf` or `contains` that ran out is not taken as one that does not match. Only another branch
+--- of an `anyOf` that matches makes up for one that nested too deep. A schema of more than 10000 parts is refused.
 ---
 --- A value is checked as it is in Lua: a JSON `null` is a value only where it was decoded with `null_value =
 --- Json.null`. Decoded without it, a member that is `null` is absent, and is checked so, as the code that reads the
@@ -68,8 +67,9 @@ end
 --- How deep a value, or a chain of `$ref`, is followed.
 local MAX_DEPTH <const> = 64
 
---- The most steps one check takes (a schema visited at a place, or two values compared, and more for a number of many
---- digits), so a schema whose `anyOf` or `$ref` branch on each other ends rather than run for an exponential time.
+--- The most steps one check takes (a schema visited at a place, or two values compared for equality, and more for a
+--- number of many digits), so a schema whose `anyOf` or `$ref` branch on each other ends rather than run for an
+--- exponential time.
 local MAX_STEPS <const> = 200000
 
 --- The most schemas one compile reads.
