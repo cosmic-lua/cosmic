@@ -187,7 +187,7 @@ file part is spooled to a private file under a random name, removed when the
 handler returns unless it moves the file. The client's file name is for
 display only: it is cut to its last component.
 
-Three limits apply, and the smallest wins:
+These limits bound the size of the whole body and of a file; the smallest wins:
 
 - **`max_bytes`**, the largest body a route reads. It is 64 KiB for a form
   or a JSON body and 16 MiB for a multipart one. A route changes it in its
@@ -202,6 +202,11 @@ Three limits apply, and the smallest wins:
   `body_limit` as high as its `max_bytes`; the rest of the app keeps the
   smaller limit ([the deployment guide](web-deploy.md) shows where
   `limits` goes).
+
+Three more `input_options` fields bound what a multipart body holds, and
+past any of them the response is a 413 too: `max_files` (10 file parts),
+`max_parts` (100 parts, files and text together) and `max_field_bytes` (1
+MiB for one text part).
 
 The test client calls the app in-process and does not meet the server's
 limit; [`Web.with_server`] serves the app on the loopback and does. A test

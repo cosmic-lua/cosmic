@@ -13,7 +13,7 @@ local fanout = require("internal.build.compile_fanout")
 
 local record ReadFan
   --- Reads each of `due`, triples of a file's name, its text and the key of its read, in copies of this process, as a run
-  --- over the whole tree reads it (the plurals too), and keeps each read in `memo` under `kind` and its key, so the run's
+  --- over the whole tree reads it, and keeps each read in `memo` under `kind` and its key, so the run's
   --- own look-up of it is a hit. A copy leaves its reads in a file of its own, and nothing else of a copy reaches the
   --- run: a file a copy did not read, or could not parse, the run reads itself. Returns how many reads it kept.
   fan: function(memo: Sqlite.Handle, kind: string, due: {{string}}): integer
@@ -52,7 +52,7 @@ function ReadFan.fan(memo: Sqlite.Handle, kind: string, due: {{string}}): intege
       local done, value = pcall(function(): string?
         local chunk, _ = SyntaxNode.parse(source, file)
         if chunk == nil then return nil end
-        return ReadMemo.encode(FixRead.off(file, chunk, source, {}, {}, {}))
+        return ReadMemo.encode(FixRead.off(file, chunk, source, {}, {}, true))
       end)
       if done and value ~= nil then
         out[#out + 1] = framed(key) .. framed(value)

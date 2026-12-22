@@ -1,0 +1,517 @@
+--- The parts of `cosmic tailscale` that share one node between commands
+--- ([`cmd/cosmic/tailnet.tl`] reads the command line): the unix socket
+--- a running proxy also listens at, `run`, which gives a program the
+--- proxy's variables, and `connect`, a pipe to one port.
+---
+--- THE SOCKET is `proxy.sock` in the node's state, a directory of its
+--- user's alone (0700), so it asks for no password. One process at a
+--- time runs a node: whoever listens there runs it, and `run` and
+--- `connect` go through that one.
+---
+--- `run` serves a proxy of its own at a port the kernel chose, with a
+--- password drawn for that run and given to the program alone, in its
+--- environment. What the tailnet does not name goes out by the machine's
+--- own network, as a tool given a proxy sends it every connection.
+
+local Failure = require("cosmic.failure")
+local Child = require("cosmic.child")
+local Clock = require("cosmic.clock")
+local Codec = require("cosmic.codec")
+local Env = require("cosmic.env")
+local Fs = require("cosmic.fs")
+local Net = require("cosmic.net")
+local Poll = require("cosmic.poll")
+local Proxy = require("cosmic.tailnet.proxy")
+local Rand = require("cosmic.rand")
+local RelayConfig = require("internal.cosmic.relay_config")
+local Signal = require("cosmic.signal")
+local Tailnet = require("cosmic.tailnet")
+local bare = require("internal.build.bare")
+local sys = require("cosmic.sys")
+local pipe = require("internal.build.sandbox_connect")
+
+local record shared
+  --- The node a command is about.
+  record Node
+    hostname: string
+    --- The state's directory; nil for an ephemeral node, which no other
+    --- command shares.
+    state?: string
+    ephemeral?: boolean
+    control_url?: string
+    --- Whether its hostname is kept as the default of later commands once
+    --- it has joined: one given, at its default state.
+    kept?: boolean
+  end
+  --- One command's hold of a node, as [`shared.hold`] makes it.
+  interface Held
+    --- Finds the node, waiting until it is up: whether there is one.
+    --- Where that takes longer than `timeout_ns` (nil for no limit),
+    --- false, and the search goes on.
+    take: function(Held, timeout_ns?: integer): boolean
+    --- Connects through the node, found again where its process ended.
+    reach: function(Held, host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
+    --- Lets the node go, ending one started here.
+    close: function(Held)
+    --- Whether another process runs the node.
+    mut borrowed: boolean
+    --- Why the last [`take`] found none.
+    mut why: string
+  end
+  --- What `run` needs of a node: [`Tailnet.Node`], or a test's.
+  interface Joining is Proxy.Node
+    up: function(Joining, timeout_ns?: integer): (true) | (nil, Failure)
+    close: function(Joining)
+  end
+  --- Makes a node, not joined yet, and what tells its tailnet's suffix.
+  type Make = function(of: shared.Node, err: function(line: string)): Joining, (function(): string)
+  --- The longest a tunnel of the node's own user may go with no byte: an
+  --- ssh session is left open for days.
+  idle_ns: integer
+end
+
+--- How long `connect` waits for the far side to take the connection.
+local CONNECT_NS <const> = Clock.seconds(30)
+
+shared.idle_ns = Clock.hours(7 * 24)
+
+--- The file that keeps the last hostname given; nil where there is no
+--- data directory. No node's state has its name: a hostname holds no dot.
+local function last_path(): string?
+  local dir, _ = Fs.data_dir("cosmic", { make = false })
+  if dir == nil then return nil end
+  return dir .. "/tailnet/last.hostname"
+end
+
+--- The hostname [`shared.remember`] kept; nil for none.
+function shared.last(): string?
+  local path = last_path()
+  local text = if path ~= nil then Fs.read(path, 256) else nil end
+  if text == nil then return nil end
+  return text:match("^%w[%w-]*")
+end
+
+--- Keeps `hostname` as the default of later commands: a convenience, so
+--- a failure is let go.
+function shared.remember(hostname: string)
+  local path = last_path()
+  if path ~= nil then local _, _ = Fs.write(path, hostname .. "\n") end
+end
+
+--- The address of the socket the node's running process listens at.
+function shared.socket(state: string): Net.Address
+  return Net.unix(state .. "/proxy.sock")
+end
+
+--- The socket of a node, and the lock its holder has.
+local class Claim is Net.Acceptor
+  listener: Net.Listener
+  --- The lock's descriptor; nil once closed.
+  mut lock?: integer
+
+  function accept(self, wait_ns?: integer): (Net.Conn) | (nil, Failure)
+    return self.listener:accept(wait_ns)
+  end
+
+  --- The socket first: whoever has the lock next makes its own.
+  function close(self): (true) | (nil, Failure)
+    local lock = self.lock
+    if lock == nil then return true end
+    self.lock = nil
+    local ok, why = self.listener:close()
+    local _, _ = sys.close(lock)
+    if ok == nil then return nil, why end
+    return true
+  end
+
+  function __close(self)
+    local _, _ = self:close()
+  end
+end
+
+--- Whether `conn` was accepted at the node's socket, so from its own user.
+function shared.is_own(conn: Net.Conn): boolean
+  local at, _ = conn:address()
+  return at ~= nil and at.kind == "unix"
+end
+
+--- Whether a process runs the node of `state` now.
+function shared.running(state: string): boolean
+  local conn, _ = Net.connect(shared.socket(state), { timeout_ns = Clock.seconds(3) })
+  if conn == nil then return false end
+  local _, _ = conn:close()
+  return true
+end
+
+--- Waits until the process that holds the node of `state` serves its
+--- socket, which it does once the node is up, telling `err` where that
+--- takes long: true, or false and why ("cancelled", or it has ended).
+function shared.up(state: string, err: function(line: string)): boolean, Failure
+  local conn, why = Net.connect(shared.socket(state), { timeout_ns = Clock.seconds(3) })
+  if conn == nil then return false, why end
+  local held <close> = conn
+  -- A SOCKS5 greeting, which a proxy answers without a dial.
+  local sent, unsent = held:write("\5\1\0")
+  if sent == nil then return false, unsent end
+  held:set_timeout(Clock.seconds(2))
+  local early, slow = held:read(2)
+  if early == nil and slow.kind == "timeout" then
+    err("cosmic: tailscale: waiting for the `cosmic tailscale` that runs this node to join the tailnet")
+    held:set_timeout(nil)
+    local late, silent = held:read(2)
+    if late == nil then return false, silent end
+    if late == false then return false, Failure.new("it has ended") end
+    return true, Failure.new("")
+  end
+  if early == nil then return false, slow end
+  local answer = early
+  if answer == false then return false, Failure.new("it has ended") end
+  return true, Failure.new("")
+end
+
+--- What [`shared.listen`] says where a process holds the node.
+local HELD <const> = "a process holds this node"
+
+--- Whether `why` is [`shared.listen`]'s where a process holds the node.
+function shared.taken(why: Failure): boolean
+  return why.message == HELD
+end
+
+--- Listens at the node's socket, the state's directory made where it is
+--- missing: the listener, or nil and why ([`shared.taken`] where a
+--- process holds the node). The holder is known by a lock on the file
+--- `lock` beside the socket, which its end lets go however it ends: a
+--- socket file alone cannot tell a holder from what one left.
+function shared.listen(state: string): (Net.Acceptor) | (nil, Failure)
+  local made, why = Fs.mkdirs(state, 448)
+  if made ~= nil then made, why = Fs.private_dir(state) end
+  if made == nil then return nil, why! end
+  local path = state .. "/lock"
+  local fd, unopened, errno = sys.open(path, sys.O_RDWR | sys.O_CREAT | sys.O_NOFOLLOW, 384)
+  if fd == nil then return nil, Failure.of_errno(errno, unopened, path) end
+  local locked, unlocked, errno2 = sys.flock(fd, "exclusive", 0)
+  if not locked then
+    local _, _ = sys.close(fd)
+    if errno2 == sys.EAGAIN or sys.errno_name(errno2) == "ETIMEDOUT" then
+      return nil, Failure.new(HELD)
+    end
+    return nil, Failure.of_errno(errno2, unlocked, path)
+  end
+  local listener, refused = Net.listen(shared.socket(state), { mode = 384, stale = "replace" })
+  if listener == nil then
+    local _, _ = sys.close(fd)
+    return nil, refused
+  end
+  local claim: Claim = { address = listener.address, listener = listener, lock = fd }
+  return claim
+end
+
+--- Says a line on `err` as this verb's, escaped: it may quote what
+--- control, a client or a peer sent.
+function shared.sayer(err: function(line: string)): function(line: string)
+  return function(line: string)
+    err("cosmic: tailscale: " .. bare.escape(line, { strict_utf8 = true }))
+  end
+end
+
+--- A node as every command starts one: its sign-in URL and its log on `err`.
+function shared.node(of: shared.Node, err: function(line: string)): Tailnet.Node
+  local say = shared.sayer(err)
+  return Tailnet.new{
+    hostname = of.hostname, state = of.state, ephemeral = of.ephemeral, control_url = of.control_url,
+    on_login_url = function(url: string)
+      -- Not opened in `browse`'s browser: its PAC file is not served
+      -- until the node is up, which this sign-in is for.
+      say("to sign this node in, visit " .. url)
+    end,
+    log = say,
+  }
+end
+
+--- Serves `serve` at `listener`, each connection in a task of its own,
+--- until the returned function is called, which ends them all.
+local function accepting(listener: Net.Acceptor, serve: function(conn: Net.Conn)): function()
+  local stopped = false
+  local open: mut {Poll.Task: boolean} = {}
+  local acceptor = Poll.spawn(function()
+    while true do
+      local conn, why = listener:accept()
+      if conn == nil then
+        if stopped or why.kind == "cancelled" then return end
+        -- No descriptor left, say: one may close meanwhile.
+        local slept, _ = Clock.sleep(Clock.ms(100))
+        if not slept then return end
+      else
+        local task: Poll.Task?
+        task = Poll.spawn(function()
+          do
+            local held <close> = conn
+            serve(held)
+          end
+          open[assert(task)] = nil
+        end)
+        open[task] = true
+      end
+    end
+  end)
+  return function()
+    stopped = true
+    local _, _ = listener:close()
+    acceptor:kill()
+    local left: mut {Poll.Task} = {}
+    for task in pairs(open) do
+      left[#left + 1] = task
+    end
+    for _, task in ipairs(left) do
+      task:kill()
+    end
+  end
+end
+
+--- Serves a proxy over `dial` for the one program `argv`, and runs it to
+--- its end with the proxy's variables: its status, as [`run`] gives it.
+--- `on_start` is given the program once it runs. Runs in a task.
+function shared.launch(dial: Proxy.Dial, argv: {string}, err: function(line: string),
+                       on_start?: function(child: Child.Handle)): integer
+  local status: integer = bare.undone
+  local own, why = Net.listen(Net.tcp("127.0.0.1", 0))
+  if own == nil then
+    err("cosmic: tailscale: " .. tostring(why))
+    return bare.undone
+  end
+  local bytes, dry = Rand.entropy(24)
+  if bytes == nil then
+    err("cosmic: tailscale: " .. tostring(dry))
+    return bare.undone
+  end
+  local token = Codec.hex(bytes)
+  local stop = accepting(own, function(conn: Net.Conn)
+    Proxy.serve(conn, {
+      dial = Proxy.or_direct(dial), password = token, timeouts = { idle = shared.idle_ns },
+      log = shared.sayer(err),
+    })
+  end)
+  local env = Env.all()
+  env["TS_AUTHKEY"] = nil
+  env["TS_AUTH_KEY"] = nil
+  for name, value in pairs(RelayConfig.proxy_env({}, own.address.port, token)) do
+    env[name] = value
+  end
+  -- In this process's group: the terminal's foreground, whose Ctrl-C it gets itself.
+  local started, unstarted = Child.start(argv, { timeout_ns = Child.FOREVER, env = env, process_group = false })
+  if started == nil then
+    err("cosmic: tailscale: " .. tostring(unstarted))
+    status = 126
+  else
+    if on_start ~= nil then on_start(started) end
+    -- Not `wait`, which ends the program at a signal the guard holds.
+    local _, _ = Child.wait_any({ started })
+    local result, lost = started:wait()
+    if result == nil then
+      err("cosmic: tailscale: " .. tostring(lost))
+    else
+      status = result.code or (128 + (result.signal or 0))
+    end
+  end
+  stop()
+  return status
+end
+
+--- The node of one `run`: another process's, reached by its socket, or
+--- one this run started, which other commands share.
+local class Hold is shared.Held
+  of: shared.Node
+  err: function(line: string)
+  make: shared.Make
+  --- The way to the node; nil before the first [`take`], and while a
+  --- later one is made.
+  mut dial?: Proxy.Dial
+  mut node?: shared.Joining
+  mut stop_sharing?: function()
+  --- The [`take`] under way, which each caller waits for.
+  mut taking?: Poll.Task
+
+  --- Finds the node's process and waits until it is up, or else starts
+  --- the node here: whether there is a node, and why not in `why`.
+  function find(self): boolean
+    local state = self.of.state
+    local listener: Net.Acceptor? = nil
+    while state ~= nil do
+      local made, why = shared.listen(state)
+      if made ~= nil then
+        listener = made
+        break
+      end
+      if not shared.taken(why) then
+        self.err("cosmic: tailscale: other commands cannot share this node: " .. tostring(why))
+        break
+      end
+      local up, gone = shared.up(state, self.err)
+      if up then
+        self.dial, self.borrowed = Proxy.through(shared.socket(state)), true
+        return true
+      end
+      if gone.kind == "cancelled" or not Clock.sleep(Clock.ms(50)) then
+        self.why = "cancelled"
+        return false
+      end
+    end
+    local node, suffix = self.make(self.of, self.err)
+    self.node = node
+    local joined, why = node:up()
+    if joined == nil then
+      self.node = nil
+      node:close()
+      if listener ~= nil then local _, _ = listener:close() end
+      self.why = tostring(why)
+      return false
+    end
+    if self.of.kept == true then shared.remember(self.of.hostname) end
+    local dial = Proxy.tailnet(node, suffix)
+    self.dial, self.borrowed = dial, false
+    if listener ~= nil then
+      -- Once the node is up: until then a command that shares it waits.
+      self.stop_sharing = accepting(listener, function(conn: Net.Conn)
+        Proxy.serve(conn, { dial = dial, timeouts = { idle = shared.idle_ns } })
+      end)
+    end
+    return true
+  end
+
+  --- [`find`], once for all who ask meanwhile.
+  function take(self, timeout_ns?: integer): boolean
+    local task = self.taking
+    if task == nil then
+      self.dial = nil
+      task = Poll.spawn(function()
+        local _ = self:find()
+        self.taking = nil
+      end)
+      self.taking = task
+    end
+    if task:join(timeout_ns) == nil then self.why = "it has not joined the tailnet yet" end
+    return self.dial ~= nil
+  end
+
+  --- Connects through the node. Where the process that ran it has ended,
+  --- the node is found again, or started here, and asked once more.
+  function reach(self, host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
+    local dial, borrowed = self.dial, self.borrowed
+    if dial ~= nil then
+      local conn, why = dial(host, port, timeout_ns)
+      if conn ~= nil then return conn end
+      if not borrowed or Proxy.is_outside(why) then return nil, why end
+      -- Another call may have found the node again meanwhile.
+      if self.dial == dial and shared.running(self.of.state!) then return nil, why end
+    end
+    if (self.dial == nil or self.dial == dial) and not self:take(timeout_ns) then
+      return nil, Failure.new("no node to reach the tailnet by: " .. self.why)
+    end
+    return assert(self.dial)(host, port, timeout_ns)
+  end
+
+  function close(self)
+    local task = self.taking
+    if task ~= nil then
+      task:cancel()
+      local _, _ = task:join()
+    end
+    local stop = self.stop_sharing
+    if stop ~= nil then stop() end
+    local node = self.node
+    if node ~= nil then node:close() end
+  end
+end
+
+local function standard_make(of: shared.Node, err: function(line: string)): shared.Joining, (function(): string)
+  local node = shared.node(of, err)
+  return node, function(): string return Proxy.suffix(node) end
+end
+
+--- A hold of the node `of`, which nothing has looked for yet. `make`
+--- stands in for a test's node. Each of its calls runs in a task.
+function shared.hold(of: shared.Node, err: function(line: string),
+                     make?: shared.Make): shared.Held
+  local hold: Hold = { of = of, err = err, make = make or standard_make, dial = nil, borrowed = false, node = nil,
+    stop_sharing = nil, taking = nil, why = "" }
+  return hold
+end
+
+--- Runs `argv`, `argv[1]` the program's path, with the proxy's variables
+--- until it ends: its status, 128 and the signal's number where one
+--- ended it. The node is the one a process already runs, or one started
+--- here, which other commands share while the program runs. A SIGHUP or
+--- SIGTERM is passed to the program; a SIGINT is not, as a terminal
+--- gives it to the program itself. `make` stands in for a test's node.
+function shared.run(of: shared.Node, argv: {string}, err: function(line: string),
+                    make?: shared.Make): integer
+  local guard, unguarded = Signal.guard()
+  if guard == nil then
+    err("cosmic: tailscale: " .. tostring(unguarded))
+    return bare.undone
+  end
+  local status: integer = bare.undone
+  local child: Child.Handle? = nil
+  local hold = shared.hold(of, err, make)
+  Poll.within(function()
+    local working = Poll.spawn(function()
+      if hold:take() then
+        status = shared.launch(function(host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
+          return hold:reach(host, port, timeout_ns)
+        end, argv, err, function(started: Child.Handle) child = started end)
+      elseif guard:count() == 0 then
+        shared.sayer(err)(hold.why)
+      end
+    end)
+    local watching = Poll.spawn(function()
+      while true do
+        local signal, _ = guard:wait()
+        if signal == nil then return end
+        local running = child
+        if running == nil then
+          status = 128 + signal
+          working:cancel()
+        elseif signal ~= 2 then
+          local _, _ = running:stop(signal)
+        end
+      end
+    end)
+    local _, _ = working:join()
+    watching:cancel()
+    hold:close()
+  end)
+  local _, _ = guard:release()
+  return status
+end
+
+--- Joins `io` (standard input and output) to `port` of `host` through
+--- the process that runs the node of `state`: 0 once both sides have
+--- ended, 1 where the connection failed, 5 where no process runs the node.
+function shared.connect(state: string, host: string, port: integer, err: function(line: string), io?: pipe.Io): integer
+  local here = io or pipe.standard_io(0, 1)
+  local status: integer = bare.failed
+  local ok, raised = pcall(Poll.within, function()
+    if not shared.up(state, err) then
+      err("cosmic: tailscale: no `cosmic tailscale` runs this node now: start `cosmic tailscale proxy` or `browse` first")
+      status = bare.undone
+      return
+    end
+    local where = bare.escape(host) .. ":" .. tostring(port)
+    local conn, why = Proxy.through(shared.socket(state))(host, port, CONNECT_NS)
+    if conn == nil then
+      err("cosmic: tailscale: " .. where .. ": " .. bare.escape(tostring(why)))
+      return
+    end
+    local carried, trouble = pipe.splice(conn, "", here, function(_: string) end)
+    if not carried then
+      err("cosmic: tailscale: " .. where .. ": " .. trouble)
+      return
+    end
+    status = bare.ok
+  end)
+  if here.restore ~= nil then here.restore() end
+  if not ok then error(raised, 0) end
+  return status
+end
+
+return shared

@@ -13,9 +13,9 @@
 ---    `Origin` header (the `Referer`'s origin where there is no `Origin`)
 ---    must be the origin the request was made to, or one of
 ---    `trusted_origins`; `Origin: null` is refused unless `"null"` is
----    listed; `Sec-Fetch-Site: cross-site` is refused whatever `Origin`
----    says. A request with neither header (curl, a server) passes this
----    layer.
+---    listed; `Sec-Fetch-Site: cross-site` is refused unless the
+---    `Origin` is one of `trusted_origins`. A request with neither header
+---    (curl, a server) passes this layer.
 --- 2. **A synchronizer token.** The secret is 32 random bytes in the session
 ---    under [`Session.CSRF_KEY`], drawn by the first [`Csrf.token`]. A page
 ---    carries a masked copy (a fresh one per call, so a compressed response

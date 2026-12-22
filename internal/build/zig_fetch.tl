@@ -257,11 +257,11 @@ function ZigFetch.fetch(urls: {string}, path: string, sha256: string,
   for _, url in ipairs(urls) do
     lines[#lines + 1] = "\n  " .. url .. ": " .. (last[url] or "not tried")
   end
-  local why = "every source failed after "
+  local why = "every source failed"
   if out_of_time then
-    why = "mirrors out of time; every source failed after "
+    why = "mirrors out of time; every source failed"
   end
-  return false, why .. tostring(tally.attempts) .. " attempts:" .. table.concat(lines)
+  return false, why .. " (attempts: " .. tostring(tally.attempts) .. "):" .. table.concat(lines)
 end
 
 --- Downloads, verifies and extracts zig `version`'s release for `host`,

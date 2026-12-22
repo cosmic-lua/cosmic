@@ -176,7 +176,10 @@ function tree_build.sealed_launch(db: Build, unsealed: {string:boolean},
   local seen: mut {string: boolean} = {}
   for _, row in ipairs(rows) do
     local named = false
-    for line in String.lines(row:text(2)) do
+    local source = row:text(2)
+    -- The lines are read only of a source that holds either name.
+    local holds = source:find("COSMIC_PORTABLE_", 1, true) ~= nil or source:find('"--artifact', 1, true) ~= nil
+    for line in String.lines(if holds then source else "" end) do
       if line:find("^%s*%-%-") == nil and
           (line:find("COSMIC_PORTABLE_", 1, true) ~= nil or line:find('"--artifact', 1, true) ~= nil) then
         named = true
