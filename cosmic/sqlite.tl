@@ -1785,6 +1785,22 @@ local record Sqlite
   type Connection = raw_sqlite.Handle
 end
 
+--- Sets the permission bits of the file `side`, a resolved path, to
+--- `mode`, without opening it ([`file_mode`] says why) and with no link
+--- at its name followed: true, or false and the errno.
+local function side_mode(side: string, mode: integer): boolean, integer
+  local st, _, errno = sys.lstat(side)
+  if st == nil then return false, errno end
+  if st.mode == 0x8000 | mode then return true, 0 end
+  local directory, name = side:match("^(.*/)([^/]+)$")
+  if directory == nil or name == nil then return false, sys.EINVAL end
+  local dir, _, dir_errno = sys.open_dir(directory)
+  if dir == nil then return false, dir_errno end
+  local set, _, set_errno = sys.chmodat(dir, name, mode)
+  local _, _ = sys.close(dir)
+  return set, if set then 0 else set_errno end
+end
+
 --- Gives the database file at `path` the permission bits `mode`
 --- before it opens. A missing one, where `create`, is made empty with an
 --- exclusive create (which follows no link) and set to `mode` through
@@ -1793,8 +1809,12 @@ end
 --- `mode` by name, following a link as the open does, unless it has
 --- those bits already. Then any `-wal`, `-shm` or `-journal` file
 --- beside the file a link leads to, where SQLite keeps them, and which
---- may outlive the file they were made for, is set to `mode` through a
---- descriptor opened with no link followed: one that is a link fails.
+--- may outlive the file they were made for, is set to `mode` by name,
+--- no link followed: one that is a link, or no regular file, fails.
+--- None of them is ever opened here, even to read: SQLite's locks are
+--- fcntl locks, and closing any descriptor of a file drops every one
+--- this process holds on it, those of its other connections to the same
+--- database among them.
 --- A link to a missing file fails, where `create`: SQLite would make
 --- its target with the umask's bits. Anything else that is not there to
 --- set, or is no regular file, is left for the open to refuse with
@@ -1828,18 +1848,12 @@ local function file_mode(path: string, mode: integer, create: boolean): (true) |
       if not set then return nil, Failure.system(errno, path) end
     end
   end
-  local real, _, _ = sys.realpath(path)
-  local beside = real or path
+  local real, _, real_errno = sys.realpath(path)
+  if real == nil then return nil, Failure.system(real_errno, path) end
   for _, suffix in ipairs({ "-wal", "-shm", "-journal" }) do
-    local side = beside .. suffix
-    local fd, _, errno = sys.open(side, sys.O_RDONLY | sys.O_NOFOLLOW | sys.O_NONBLOCK | sys.O_NOCTTY)
-    if fd == nil then
-      if errno ~= sys.ENOENT then return nil, Failure.system(errno, side) end
-    else
-      local set, _, set_errno = sys.fchmod(fd, mode)
-      local _, _ = sys.close(fd)
-      if not set then return nil, Failure.system(set_errno, side) end
-    end
+    local side = real .. suffix
+    local set, errno = side_mode(side, mode)
+    if not set and errno ~= sys.ENOENT then return nil, Failure.system(errno, side) end
   end
   return true
 end
@@ -1898,8 +1912,9 @@ end
 --- with those bits before SQLite opens it, by an exclusive create that
 --- follows no link (until its bits are set the umask may hold back
 --- some, never add one), and an existing file is set to them. So is
---- any `-wal`, `-shm` or `-journal` file already beside it, opened
---- following no link: one that is a link fails. SQLite gives the
+--- any `-wal`, `-shm` or `-journal` file already beside it, following
+--- no link: one that is a link, or no regular file, fails. The locks this
+--- process's other connections to the file hold stay held. SQLite gives the
 --- `-wal`, `-shm` and journal files it makes later the main file's
 --- bits. A failed create or `chmod` is nil and why, naming the path.
 --- `mode` that is not an integer from 0 to 0x1ff with the owner's read
