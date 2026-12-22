@@ -2053,11 +2053,11 @@ local function test_spawn_credentials_reject_incomplete_and_reserved_ids()
       { user = 1, group = -1 }, { user = 4294967295, group = 1 },
       { user = 1.5, group = 1 } as raw_process.Credentials, -- checked: cast_refused
   } as {raw_process.Credentials}) do
-    local ok, why = pcall(process.spawn, { path = "/never-started", argv = { "/never-started" }, -- checked: overload_none
+    local ok, why = pcall(process.spawn, { path = "/never-started", argv = { "/never-started" },
       credentials = credentials })
     assert(not ok and tostring(why):find("credentials", 1, true) ~= nil, tostring(index) .. ": " .. tostring(why))
   end
-  local ok, why = pcall(process.spawn, { path = "/never-started", argv = { "/never-started" }, -- checked: overload_none
+  local ok, why = pcall(process.spawn, { path = "/never-started", argv = { "/never-started" },
     sandbox = { offline = true }, credentials = { user = 1, group = 1 } })
   assert(not ok and tostring(why):find("credentials: exclude", 1, true) ~= nil, tostring(why))
 end
@@ -2075,9 +2075,10 @@ end
 
 --- What spawn raises for `sandbox` taken as a raw table, malformed.
 local function refused_sandbox(fields: any): string
-  local ok, trouble = pcall(process.spawn, { path = "/missing", argv = { "/missing" }, -- checked: overload_none
-    sandbox = fields })
-  assert(not ok, "spawn took a malformed sandbox")
+  -- `pcall` in a chunk loaded as text, which no checker reads: the checker refuses a malformed `sandbox` where it reads the call.
+  local call = assert(load("return pcall(...)"))
+  local ok, trouble = call(process.spawn, { path = "/missing", argv = { "/missing" }, sandbox = fields })
+  assert(ok == false, "spawn took a malformed sandbox")
   return tostring(trouble)
 end
 
@@ -2164,7 +2165,7 @@ local function test_noexec_scratch_requires_a_boolean_and_unveiling()
   }) do
     assert(trouble:find("noexec_scratch must be a boolean", 1, true) ~= nil, trouble)
   end
-  local ok, trouble = pcall(process.spawn, { path = "/missing", argv = { "/missing" }, -- checked: overload_none
+  local ok, trouble = pcall(process.spawn, { path = "/missing", argv = { "/missing" },
     sandbox = { noexec_scratch = true } })
   assert(not ok and tostring(trouble):find("noexec_scratch requires unveil", 1, true) ~= nil,
     tostring(trouble))

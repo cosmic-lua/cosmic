@@ -311,8 +311,9 @@ local function test_an_unveiled_child_has_only_what_it_was_given(tmp: string)
   local nothing, _, nothing_errno = process.spawn({ path = probe, argv = { probe }, cwd = tmp,
     sandbox = { unveil = { reads = {}, writes = {} } } })
   assert(nothing == nil and nothing_errno == sys.ENOENT, "an empty unveiling leaves no program")
-  assert(not pcall(process.spawn, { path = probe, argv = { probe }, -- checked: overload_none
-    sandbox = { unveil = { reads = { "relative" } } } }), "an unveiled path must be absolute")
+  local unveiled, _ = pcall(process.spawn, { path = probe, argv = { probe },
+    sandbox = { unveil = { reads = { "relative" } } } })
+  assert(not unveiled, "an unveiled path must be absolute")
 end
 
 --- Starts `probe` on the case `args`, confined to [`probe_reads`], offline unless
@@ -458,7 +459,7 @@ local function test_an_idmapped_bind_is_the_users_where_it_is_mapped(tmp: string
   local user = if sys.getuid() == 65533 then 65531 else 65533 end
   -- `proc` takes a user as `unveil` does: a caller that may not map it
   -- has the start refused, never the arguments.
-  local started, proc_pid = pcall(process.spawn, { path = probe, argv = { probe, "print", "hi" }, -- checked: overload_none
+  local started, proc_pid = pcall(process.spawn, { path = probe, argv = { probe, "print", "hi" },
      sandbox = { proc = true, user = user, group = user } })
   assert(started, "a user is refused with proc: " .. tostring(proc_pid))
   if proc_pid is integer then assert(process.waitpid(proc_pid, false)) end

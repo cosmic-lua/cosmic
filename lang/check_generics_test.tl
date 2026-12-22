@@ -187,6 +187,9 @@ local function test_a_union_or_any_expected_fixes_a_parameter_no_argument_does()
   -- Not where another argument may fix the parameter too: that one does, or the call is left to say it cannot.
   refused("local function show(x: any): string return type(x) end\nlocal xs: mut {integer} = { 1 }\n" ..
       "print(show(pick(empty(), xs)))\n", "cannot_infer")
+  -- A type that is known goes to each argument that is the parameter alone.
+  assert(type_of("local ys: mut {string} = pick(empty(), empty())\n", "ys") == "mut {string}")
+  refused("local ys: mut {string} = pick(empty(), 1)\n", "infer_conflict")
   -- Two members of the array kind leave it open.
   refused("local v: mut {integer} | mut {string} = empty()\n", "cannot_infer")
   refused("local function show(x: any): string return type(x) end\nlocal s = show(empty())\nlocal t = empty()\n",

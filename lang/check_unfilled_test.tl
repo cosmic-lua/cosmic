@@ -100,6 +100,13 @@ local function test_one_of_several_locals_may_be_unfilled()
   refused("local a, b = {}, 2\nprint(#a, b)\n", "literal_needs_type", "`a` is read before anything is stored in it")
 end
 
+local function test_a_store_of_several_targets_gives_each_table_its_type()
+  typed("local c = {}\nc.x, c.y = 1, 2\n", "c", "mut {string: integer}")
+  typed("local a, b = {}, {}\na.x, b.y = 1, \"s\"\n", "b", "mut {string: string}")
+  typed("local t = {}\nlocal n = 0\nn, t[\"a\"] = 3, true\nprint(n)\n", "t", "mut {string: boolean}")
+  refused("local c = {}\nc.x, c.y = 1, \"s\"\n", "not_assignable")
+end
+
 local function test_a_passed_table_takes_the_type_the_parameter_wants()
   accepted("local function fill(t: mut {string})\n  t[#t + 1] = \"a\"\nend\nlocal out = {}\nfill(out)\n")
 end

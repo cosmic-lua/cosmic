@@ -31,7 +31,8 @@ end
 --- Whether `sandbox` is refused as an argument, which raises before any
 --- start.
 local function raises(probe: string, sandbox: raw_process.Sandbox): boolean
-  return not pcall(process.spawn, { path = probe, argv = { probe }, sandbox = sandbox }) -- checked: overload_none
+  local started, _ = pcall(process.spawn, { path = probe, argv = { probe }, sandbox = sandbox })
+  return not started
 end
 
 --- A child's `user` is given with its `group` and `unveil`, and is not
@@ -53,7 +54,7 @@ end
 local function test_an_idmapped_bind_is_refused_without_a_user(tmp: string)
   local probe = probe_in(tmp)
   assert(sys.mkdir(tmp .. "/closed", 0x1c0))
-  local ok, trouble = pcall(process.spawn, { path = probe, argv = { probe }, -- checked: overload_none
+  local ok, trouble = pcall(process.spawn, { path = probe, argv = { probe },
     sandbox = { unveil = { reads = { probe }, writes = {}, binds = { { path = tmp .. "/closed", idmap = true } } } } })
   assert(not ok and tostring(trouble):find("idmap requires a user", 1, true) ~= nil, tostring(trouble))
 end
@@ -99,7 +100,7 @@ local function test_a_sandbox_the_platform_lacks_is_refused(tmp: string)
     { proc = true, user = user, group = user },
   }
   for index, sandbox in ipairs(sandboxes) do
-    local ok, pid, trouble, errno = pcall(process.spawn, { path = probe, argv = { probe }, cwd = tmp, -- checked: overload_none
+    local ok, pid, trouble, errno = pcall(process.spawn, { path = probe, argv = { probe }, cwd = tmp,
        sandbox = sandbox })
     assert(ok, "a start of a sandbox the platform lacks is refused, not raised, " .. tostring(index) .. ": " .. tostring(pid))
     assert(pid == nil and (errno == sys.ENOSYS or errno == sys.EPERM or errno == sys.EACCES or

@@ -333,6 +333,39 @@ local function test_a_gsub_call_refined_to_one_overload_is_checked_against_that_
   assert(got == "", "got " .. got)
 end
 
+local function test_a_gsub_of_one_table_overload_is_held_to_the_key_it_is_read_by()
+  -- With only one overload declared, the table is still read by the first capture, which `()` makes an integer.
+  local lines: mut {string} = {}
+  for line in (stdlib() .. "\n"):gmatch("([^\n]*)\n") do
+    if line:find("^    gsub: ") == nil or line:find("repl: {string:", 1, true) ~= nil then
+      lines[#lines + 1] = line
+    end
+  end
+  local function gsub(pattern: string): string
+    local source = "local m: {string: string} = { a = \"b\" }\nlocal s = (\"abc\"):gsub(\"" .. pattern .. "\", m)\nprint(s)\n"
+    local r = Programs.standard(prelude(), table.concat(lines, "\n"), source)
+    assert(#r.before == 0, table.concat(r.before, " "))
+    return Programs.codes(r)
+  end
+  assert(gsub("a") == "", gsub("a"))
+  assert(gsub("()") ~= "", "a position read as a key of strings")
+end
+
+local function test_an_iterator_called_directly_answers_nil_at_the_end()
+  local _ = lines_have({
+    { source = "local a: string? = io.lines(\"x\")()", codes = "" },
+    { source = "local b: string = io.lines(\"x\")()", codes = "nil_not_allowed" },
+    { source = "local c: string = (\"a\"):gmatch(\"a\")()", codes = "nil_not_allowed" },
+    { source = "local d, e = (\"a=1\"):gmatch(\"(%w)=(%w)\")()", codes = "" },
+    { source = "local f: string = d", codes = "nil_not_allowed" },
+    -- a `for` ends there, so its variables are never nil
+    { source = "for w in (\"a\"):gmatch(\"a\") do local s: string = w end", codes = "" },
+    { source = "for k, v in (\"a=1\"):gmatch(\"(%w)=(%w)\") do local s: string = k .. v end", codes = "" },
+    { source = "for l in io.lines(\"x\") do local s: string = l end", codes = "" },
+    { source = "for i, w in ipairs({ \"a\" }) do local n: integer = i local s: string = w end", codes = "" },
+  })
+end
+
 local function test_collectgarbage_step_answers_whether_the_cycle_ended_and_a_setting_or_a_mode_the_previous_one()
   local r = lines_have({
     { source = "local ended = collectgarbage(\"step\", 0)", codes = "" },
