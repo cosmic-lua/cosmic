@@ -317,6 +317,20 @@ local function edit_invalidates_a_warm_dependent(file: string)
     "the changed declaration did not reach the checker: " .. trouble)
 end
 
+--- A module of a directory with an `init.tl` is private to it, and may answer two results: with that file gone it is held as
+--- any other, and a warm compile refuses it as a cold one does.
+local function test_a_module_no_longer_private_is_compiled_again()
+  local bar = "local record Bar\nend\nfunction Bar.of(s: string): string, string\n  return s, \"\"\nend\nreturn Bar\n"
+  local root = assert(write_fixture("no-longer-private", { ["foo/init.tl"] = "local record Foo\nend\nreturn Foo\n", ["foo/bar.tl"] = bar }))
+  assert(importer_fixture.compile_fixture(root))
+  assert(Fs.remove(root .. "/foo/init.tl"))
+  local result, warm = importer_fixture.compile_fixture(root)
+  assert(result == nil and warm:find("Bar.of: an exported function answers one result", 1, true) ~= nil, warm)
+  local fresh = assert(write_fixture("never-private", { ["foo/bar.tl"] = bar }))
+  local _, cold = importer_fixture.compile_fixture(fresh)
+  assert(warm == cold, cold)
+end
+
 --- An edit that changes the public type of a declaration of a binding must invalidate a warm dependent.
 local function test_declaration_edit_invalidates_a_warm_dependent()
   edit_invalidates_a_warm_dependent("types.d.tl")
@@ -836,6 +850,49 @@ local function test_a_build_asked_for_again_is_the_one_before_only_while_nothing
   assert(Fs.remove(root .. "/y.tl"))
   local gone = compile_again(root)
   assert(#gone.modules == 1, "a file gone was served")
+end
+
+--- Compiles a tree of `texts`, which is accepted, and again with `text` as its `file`: the reason it is then refused.
+local function refused_after(name: string, texts: {string: string}, file: string, text: string): string
+  local root = assert(write_fixture(name, texts))
+  assert(importer_fixture.compile_fixture(root))
+  assert(Fs.write(root .. "/" .. file, text))
+  local result, warm = importer_fixture.compile_fixture(root)
+  assert(result == nil, "a warm compile kept what a cold one refuses")
+  local left: mut {string: string} = {}
+  for path, held in pairs(texts) do
+    left[path] = held
+  end
+  left[file] = text
+  local fresh = assert(write_fixture(name .. "-cold", left))
+  local _, cold = importer_fixture.compile_fixture(fresh)
+  assert(warm == cold, "warm: " .. warm .. "\ncold: " .. cold)
+  return warm
+end
+
+--- A stage of a template written in a call names a function by its import path, which the source need not require.
+local function test_a_stage_whose_function_changed_type_is_compiled_again()
+  local m = "local record M\nend\nfunction M.f(s: string): string\n  return s\nend\nreturn M\n"
+  local why = refused_after("stage-of-a-template", {
+    ["m.tl"] = m,
+    ["user.tl"] = "local Template = require(\"cosmic.template\")\nlocal function show(b: string): string\n" ..
+      "  return Template.text(\"{{.b | m.f}}\", { b = b })\nend\nreturn show\n",
+  }, "m.tl", (m:gsub("s: string%): string\n  return s", "n: integer): string\n  return tostring(n)")))
+  assert(why:find("user.tl", 1, true) ~= nil and why:find("not_assignable", 1, true) ~= nil, why)
+end
+
+--- Where modules lead to one another, which alias of one another names first decides which of its aliases reaches itself.
+local function test_a_module_of_a_circle_is_compiled_again_with_any_other()
+  local function a(named: string): string
+    return "local type M = require(\"m\")\nlocal record A\n  t?: M." .. named .. "\nend\n" ..
+      "function A.f(s: string): string\n  return s\nend\nreturn A\n"
+  end
+  local why = refused_after("circle-of-a-stage", {
+    ["a.tl"] = a("J"),
+    ["m.tl"] = "local Template = require(\"cosmic.template\")\nlocal record M\n  type J = string | {string: function(): K}\n  type K = J?\nend\n" ..
+      "function M.g(b: string): string\n  return Template.text(\"{{.b | a.f}}\", { b = b })\nend\nreturn M\n",
+  }, "a.tl", a("K"))
+  assert(why:find("alias_cycle", 1, true) ~= nil, why)
 end
 
 --- Mutually recursive declaration types are valid input to the checker. A
@@ -2136,7 +2193,7 @@ local function identity_fixture(case: string): string
     ["cosmic/fs.tl"] = module_requiring({}),
     ["cosmic/removed.tl"] = module_requiring({}),
     ["internal/build/importer.tl"] = module_requiring({ "internal.build.analysis_schema", "internal.build.plans", "internal.build.withheld", "internal.build.tree",
-      "internal.build.work", "internal.build.positions", "internal.cosmic.symbols", "internal.build.caches" }),
+      "internal.build.work", "internal.cosmic.symbols", "internal.build.caches" }),
     ["internal/build/plans.tl"] = module_requiring({ "internal.build.withheld", "internal.build.bind" }),
     ["internal/build/derivation.tl"] = module_requiring({ "internal.build.analysis_schema", "internal.build.cache_names", "internal.build.bind" }),
     ["internal/build/analysis_schema.tl"] = module_requiring({}),
@@ -2147,7 +2204,6 @@ local function identity_fixture(case: string): string
     ["internal/build/tree.tl"] = module_requiring({ "cosmic.fs" }),
     ["internal/build/work.tl"] = module_requiring({ "internal.build.analysis_schema", "internal.build.todo_scan" }),
     ["internal/build/todo_scan.tl"] = module_requiring({}),
-    ["internal/build/positions.tl"] = module_requiring({}),
     ["internal/cosmic/symbols.tl"] = module_requiring({}),
     ["internal/build/caches.tl"] = module_requiring({ "cosmic.fs", "internal.build.cache_names", "build.zig" }),
     ["internal/build/zig.tl"] = module_requiring({ "cosmic.fs" }),
@@ -2188,8 +2244,7 @@ end
 
 --- An edit to a module a compile and a parse do not run to decide what
 --- they store -- the working database's staging and records, the build's
---- reports, the check that fails a whole build before any key is looked
---- up, the host's caches and internal/build/zig.tl, which the caches reach, the
+--- reports, the host's caches and internal/build/zig.tl, which the caches reach, the
 --- catalog of removed names, which only a refusal quotes, though
 --- internal.build.withheld requires it -- compiles and parses nothing again: it moves
 --- neither the compiler's identity nor the analyzer's.
@@ -2197,7 +2252,7 @@ local function test_compiler_identity_leaves_out_what_shapes_no_compile()
   local root = identity_fixture("identity-leaves-out")
   local original = identities_of(root)
   assert(identities_of(root)[1] == original[1], "a second open moved the identity")
-  for _, path in ipairs({ "internal/build/importer.tl", "internal/build/work.tl", "internal/build/todo_scan.tl", "internal/build/positions.tl",
+  for _, path in ipairs({ "internal/build/importer.tl", "internal/build/work.tl", "internal/build/todo_scan.tl",
       "internal/cosmic/symbols.tl", "internal/build/caches.tl", "internal/build/zig.tl",
       "cosmic/fs.tl", "cosmic/removed.tl" }) do
     edit(root, path)
@@ -2303,8 +2358,7 @@ local function test_the_compiler_modules_are_closed_under_require()
     ["internal.build.identity"] = "fingerprints the tool and defines its identities",
     ["internal.build.work"] = "stages the tree and keeps the records; " ..
       "the schema a parse's rows are shaped by is internal.build.analysis_schema's",
-    ["internal.build.positions"] = "fails a whole build before any key is looked up, and stores nothing",
-    ["internal.build.library_record"] = "reads what the binary records of the library for that check of positions, which fails a " ..
+    ["internal.build.library_record"] = "reads what the binary records of the library for the check of positions, which fails a " ..
       "whole build before any key is looked up, and stores nothing",
     ["internal.build.pipeline"] = "the compile with the new checker, keyed by the code that reads it " ..
       "(`code_identity.coded`) and not by the compiler's identity, which a default run keeps",
@@ -2505,7 +2559,7 @@ local function test_the_analyzer_modules_are_closed_under_require()
     assert(listed[name] ~= true, name .. ", which no parse runs, is in importer.analyzer_modules, so an edit to it " ..
         "would parse the tree again: " .. table.concat(modules, ", "))
   end
-  -- The privacy-by-position check, which only the importer calls, is in neither identity.
+  -- The privacy-by-position check, which no parse runs, is not: a compile's key asks it whether a module is private.
   assert(listed["internal.build.positions"] ~= true, table.concat(modules, ", "))
   -- The analysis schema is; the rest of the working database and the caches themselves, which reach internal/build/zig.tl, are not.
   assert(listed["internal.build.analysis_schema"] == true, table.concat(modules, ", "))

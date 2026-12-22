@@ -301,6 +301,18 @@ local function test_a_grant_of_tmp_with_x_makes_the_sandboxs_own_tmp_executable(
     grants = at.grants }
   local named = ChildPolicy.under(at.probe, elsewhere, at.work, { "env-of", "TMPDIR" })
   assert(named.said == "TMPDIR=/tmp\n", named.said)
+  -- One in a directory granted w and c stays, but not where the grant reads alone.
+  -- Its own name in the root, since one beneath /tmp stays whatever grants it.
+  local dir = assert(Fs.absolute(tmp)) .. "/granted"
+  assert(Fs.mkdirs(dir .. "/temp"))
+  local function named_under(want: string, ...: Sandbox.Grant)
+    local inside: Sandbox.Policy = { isolate = { "file" }, setup = { tmp = true, set_env = { TMPDIR = "/granted/temp" } },
+      grants = ChildPolicy.with(at.grants, ...) }
+    local said = ChildPolicy.under(at.probe, inside, at.work, { "env-of", "TMPDIR" }).said
+    assert(said == "TMPDIR=" .. want .. "\n", said)
+  end
+  named_under("/granted/temp", { path = "/granted", from = dir, letters = "rwxc" })
+  named_under("/tmp", { path = "/granted", from = dir, letters = "rx" })
   for _, bad in ipairs({ "/tmp/../etc", "/tmp/./x", "/tmp/a/../b" }) do
     local odd_dir: Sandbox.Policy = { isolate = { "file" }, setup = { tmp = true, set_env = { TMPDIR = bad } },
       grants = at.grants }

@@ -202,9 +202,9 @@ local function test_flags_change_case_newlines_and_spacing()
   assert(first("a\\ b[ ]c", "a b c", "x") == "a b c")
   assert(first("a#b", "a#b") == "a#b")
   assert(re("a", "imsx").flags == "imsx")
-  Test.raises(function() local _ = Regex.compile("a", "q") end, "the flags are i, m, s, u and x")
+  Test.raises(function() local _, _ = Regex.compile("a", "q") end, "the flags are i, m, s, u and x")
   -- At the caller's line, not the library's.
-  Test.raises(function() local _ = Regex.compile("a", "q") end, "cosmic.regex_test:")
+  Test.raises(function() local _, _ = Regex.compile("a", "q") end, "cosmic.regex_test:")
 end
 
 local function test_case_folding_reaches_past_ascii()

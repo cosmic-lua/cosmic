@@ -3,6 +3,7 @@
 --- end against frames written by hand, as a peer that breaks RFC 6455
 --- would send them.
 
+local HeldClock = require("cosmic.clock.testing")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local type Failure = require("cosmic.failure")
@@ -344,6 +345,7 @@ local function test_a_flood_of_empty_fragments_is_refused()
 end
 
 local function test_a_peer_that_never_answers_going_away_holds_the_stop_no_longer()
+  local _time <close> = HeldClock.hold()
   local started = Clock.monotonic_ns()
   local status = 0
   assert(Server.serve{
@@ -415,6 +417,7 @@ end
 --- A peer that sends nothing is asked whether it is there, and closed
 --- once it does not answer: it would hold its connection for ever.
 local function test_a_silent_peer_is_pinged_and_then_closed()
+  local _time <close> = HeldClock.hold()
   local why: Failure? = nil
   local handle = function(req: Server.Request): Server.Reply
     return WebSocket.accept(req, function(ws: WebSocket.Socket)
@@ -435,6 +438,7 @@ end
 
 --- A quiet peer that answers pings is kept past any number of them.
 local function test_a_quiet_peer_that_answers_pings_is_kept()
+  local _time <close> = HeldClock.hold()
   assert(Server.serving({ handle = echo({ timeout_ns = Clock.ms(200) }) }, function(address: Net.Address)
     local p <close> = raw_peer(address, handshake("/"))
     assert(p:head() == 101)
@@ -451,6 +455,7 @@ end
 
 --- A message that comes slower than `timeout_ns` a piece is no silence.
 local function test_a_message_in_slow_pieces_is_received()
+  local _time <close> = HeldClock.hold()
   assert(Server.serving({ handle = echo({ timeout_ns = Clock.ms(400) }) }, function(address: Net.Address)
     local p <close> = raw_peer(address, handshake("/"))
     assert(p:head() == 101)
@@ -468,6 +473,7 @@ end
 --- A close sent while the ping of a quiet receive waits behind a long
 --- send leaves that ping unsent, and the receive to read the client's own.
 local function test_a_close_as_a_ping_waits_its_turn_still_hears_the_client()
+  local _time <close> = HeldClock.hold()
   local kind: string? = nil
   local large = ("x"):rep(12 * 1024 * 1024)
   local handle = function(req: Server.Request): Server.Reply
