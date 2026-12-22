@@ -666,7 +666,7 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
   local forge_of_session: AgentGithub.Forge? = nil
   if github ~= nil then
     local session_id = assert(id)
-    forge_of_session = { ...AgentGithub.fixed(github, here), pushed = pushed,
+    forge_of_session = { ...github, pushed = pushed,
       keep = function(repo: string, branch: string, oid: string): (true) | (nil, Failure)
         return Sessions.keep_push(db, session_id, repo, branch, oid)
       end }
@@ -1495,7 +1495,14 @@ local function hold_git(r: Run, sub: string, got: Flags.Parsed): Policy.Held?, s
   local locks = data .. "/agent"
   local made, made_why = Fs.mkdirs(locks, 0x1c0)
   if not made then return none(locks .. ": " .. tostring(made_why)) end
-  return Policy.hold_git(cwd(r), locks)
+  local opened: mut {string} = {}
+  for _, given in ipairs(got.all["--grant"] or {}) do
+    local grant = Sandbox.split_grant(given)
+    -- One that is not there is refused where the policy is made.
+    local real, _ = Fs.absolute(if grant.path:sub(1, 1) == "/" then grant.path else cwd(r) .. "/" .. grant.path end)
+    if real ~= nil and grant.letters:find("[wc]") ~= nil then opened[#opened + 1] = real end
+  end
+  return Policy.hold_git(cwd(r), locks, opened)
 end
 
 local SUBCOMMANDS <const>: {string: function(Run, Flags.Parsed): integer} = {

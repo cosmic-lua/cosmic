@@ -1325,11 +1325,12 @@ local function test_config_paths_names_includes_and_hooks(tmp: string)
   write("a", "[core]\n\thooksPath = .githooks\n[include]\n\tpath = b\n\tpath = gone\n\tpath = /dev/zero\n" ..
       "[includeIf \"onbranch:never\"]\n\tpath = c\n")
   write("b", "[include]\n\tpath = a\n")
-  write("c", "[core]\n\thooksPath = /srv/hooks\n\thooksPath =\n")
+  write("c", "[core]\n\thooksPath = :(optional)/srv/hooks\n\thooksPath =\n\tworktree = ../..\n")
   local paths = assert(Git.config_paths({ tmp .. "/a", tmp .. "/none" }))
   local want = { tmp .. "/a", tmp .. "/b", tmp .. "/gone", "/dev/zero", tmp .. "/c", tmp .. "/none" }
   assert(table.concat(paths.files, "\n") == table.concat(want, "\n"), table.concat(paths.files, "\n"))
   assert(table.concat(paths.hooks, " ") == ".githooks /srv/hooks", table.concat(paths.hooks, " "))
+  assert(#paths.worktrees == 1 and paths.worktrees[1] == "../..")
   local refusals: {string: string} = { ["[core"] = "which git refuses too", ["[include]\npath = ~nobody/x\n"] = "another user",
     ["[core]\nhooksPath = ~nobody/x\n"] = "another user", [("#"):rep(1024 * 1024 + 1)] = "larger than 1 MiB" }
   for text, want_why in pairs(refusals) do

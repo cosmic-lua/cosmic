@@ -25,6 +25,7 @@ local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Merge = require("cosmic.merge")
+local Proc = require("cosmic.proc")
 local Rand = require("cosmic.rand")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
@@ -250,6 +251,9 @@ local record Git
     --- relative one from the top of the worktree, or in a bare repository
     --- from its own directory.
     hooks: {string}
+    --- Each value of `core.worktree`: git takes a relative one from the
+    --- repository's own directory.
+    worktrees: {string}
   end
 
   --- What [`Repo.fetch`] brought.
@@ -881,6 +885,21 @@ local function include_holds(cond: string, from: ConfigSource): boolean
   return false
 end
 
+--- A path a config value names, for [`Git.config_paths`]: git 2.52's
+--- `:(optional)` dropped, and `~/`, or `~name/` of this process's user, read
+--- as HOME. One that still starts with `~` names another user's home.
+local function config_path(value: string): string
+  local path = value:gsub("^:%(optional%)", "")
+  local name, rest = path:match("^~([^/]+)(.*)$")
+  if name ~= nil and rest ~= nil then
+    local user, _ = Proc.user(name)
+    if user ~= nil and user.uid == sys.geteuid() then
+      path = "~" .. (if rest == "" then "/" else rest end)
+    end
+  end
+  return expand_home(path)
+end
+
 --- The most bytes of a config file [`Git.config_paths`] reads.
 local MOST_CONFIG <const> = 1024 * 1024
 
@@ -936,7 +955,7 @@ local function parse_config(text: string, into: Config, from: ConfigSource): (tr
           if from.depth >= MAX_INCLUDE_DEPTH then
             return refuse("config includes nest deeper than git allows", from.file)
           end
-          local target = expand_home(value)
+          local target = if named ~= nil then config_path(value) else expand_home(value) end
           if named ~= nil and target:sub(1, 1) == "~" then
             return refuse("an include under another user's home, which is not looked up: " .. target, from.file)
           end
@@ -6666,6 +6685,14 @@ local function user_config_files(): {string}
   return files
 end
 
+--- The system's config files: git reads the one it was built to, which this
+--- process cannot ask it for.
+local function system_config_files(): {string}
+  local given = Env.get("GIT_CONFIG_SYSTEM")
+  if given ~= nil and given ~= "" then return { given } end
+  return { "/etc/gitconfig", "/opt/homebrew/etc/gitconfig", "/usr/local/etc/gitconfig" }
+end
+
 --- What [`Git.open`] does, its repository as this module makes it.
 function Late.open(path?: string, plain?: boolean): (Repository) | (nil, Failure)
   local start, atrouble = Fs.absolute(path or ".")
@@ -6812,17 +6839,24 @@ end
 --- Every `includeIf` is followed, whether its condition holds now or not,
 --- since a branch switched to later may make it hold. `files` are read as
 --- git reads them, one that is not there passed over; where nil, they are
---- the system's /etc/gitconfig and the user's own. A file git would refuse,
---- one past 1 MiB, or a path under another user's home (`~name/`), is
---- refused.
+--- the system's (GIT_CONFIG_SYSTEM, else /etc/gitconfig and Homebrew's) and
+--- the user's own. What GIT_CONFIG_COUNT or a command line sets is not read.
+--- A file git would refuse, one past 1 MiB, or a path under another user's
+--- home (`~name/`), is refused.
 ---
 ---     local paths = assert(Git.config_paths({ ".git/config" }))
 ---     for _, dir in ipairs(paths.hooks) do print("hooks are run from " .. dir) end
 function Git.config_paths(files?: {string}): (Git.ConfigPaths) | (nil, Failure)
+  local asked: mut {string} = {}
+  for _, list in ipairs(if files ~= nil then { files } else { system_config_files(), user_config_files() } end) do
+    for _, file in ipairs(list) do
+      asked[#asked + 1] = file
+    end
+  end
   local config: Config = {}
   local named: IncludeNames = { files = {}, seen = {} }
   local included: IncludeCount = { files = 0 }
-  for _, file in ipairs(files or { "/etc/gitconfig", table.unpack(user_config_files()) }) do
+  for _, file in ipairs(asked) do
     if named.seen[file] ~= true then
       named.seen[file] = true
       named.files[#named.files + 1] = file
@@ -6836,13 +6870,13 @@ function Git.config_paths(files?: {string}): (Git.ConfigPaths) | (nil, Failure)
   end
   local hooks: mut {string} = {}
   for _, dir in ipairs(config["core.hookspath"] or {}) do
-    local at = expand_home(dir)
+    local at = config_path(dir)
     if at:sub(1, 1) == "~" then
       return refuse("core.hooksPath under another user's home, which is not looked up: " .. dir)
     end
     if at ~= "" then hooks[#hooks + 1] = at end
   end
-  return { files = named.files, hooks = hooks }
+  return { files = named.files, hooks = hooks, worktrees = config["core.worktree"] or {} }
 end
 
 return Git
