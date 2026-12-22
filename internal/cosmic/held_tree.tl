@@ -3,7 +3,8 @@
 --- beside the last. Each part of a path is opened from the one above,
 --- never through a link, and a directory held from an earlier path is
 --- used again only while it is still the one at its name: one moved away
---- meanwhile, or replaced by a link, is not followed.
+--- meanwhile, or replaced by a link, is not followed. The top alone is
+--- not looked at again: moved away, it takes the writes with it.
 
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")

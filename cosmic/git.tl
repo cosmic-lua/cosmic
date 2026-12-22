@@ -5546,14 +5546,13 @@ local class Repository is Git.Repo
   --- path is reached from the one above ([`internal.cosmic.held_tree`]),
   --- never through a link. The caller holds the index's lock,
   --- `index_lock`, which gets the new index: true when it was written,
-  --- false when the index does not change; the caller commits or drops
-  --- the lock either way. Each
-  --- write is staged beside its path first, so a failure while staging
-  --- (a full disk) changes nothing; a file that becomes a directory has
-  --- the directory staged whole under a name of its own beside it. A
-  --- failure after that, while files are removed or renamed into place,
-  --- can leave the worktree partly written; the staged names it holds
-  --- are taken out where they can be.
+  --- false when the index does not change; the caller commits or drops the
+  --- lock either way. Each write is staged beside its path first, so a
+  --- failure while staging (a full disk) changes nothing; a file that
+  --- becomes a directory has the directory staged whole under a name of its
+  --- own beside it. A failure after that, while files are removed or
+  --- renamed into place, can leave the worktree partly written; the staged
+  --- names it holds are taken out where they can be.
   function checkout_tree(self, old: {string:Git.TreeEntry}, new: {string:Git.TreeEntry}, verb: string,
                          index_lock: string, fresh?: boolean): (boolean) | (nil, Failure)
     -- A worktree just made holds nothing to keep: its HEAD names the
