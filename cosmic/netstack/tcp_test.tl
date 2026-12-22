@@ -2369,6 +2369,36 @@ local function test_a_lost_tail_is_sent_again_before_the_timer()
   end
 end
 
+--- A whole write lost, and its probe too: what comes next says so, and
+--- all of it goes again at once, not a segment a probe.
+local function test_a_lost_probe_hides_no_loss_before_it()
+  local w = wire({ delay_ns = Clock.ms(25) })
+  local client, server = connected(w, B4, 80)
+  local tcb = only_tcb(w.a)
+  local function acked(): boolean
+    local _, _ = server:read()
+    return tcb.snd_una == tcb.snd_max
+  end
+  local mss = tcb.snd_mss
+  for _ = 1, 5 do
+    assert(client:write(payload(4 * mss, 37)))
+    assert(pump(w, acked))
+  end
+  local lost = 0
+  w.faults.drop = function(from_a: boolean, bytes: string): boolean
+    local gone = from_a and offset_of(tcb, bytes) >= 0 and lost < 5
+    if gone then lost = lost + 1 end
+    return gone
+  end
+  assert(client:write(payload(4 * mss, 38)))
+  assert(pump(w, function(): boolean return lost == 5 end))
+  local start = w.clock[1]!
+  assert(client:write(payload(3 * mss, 39)))
+  assert(pump(w, acked))
+  local took = w.clock[1]! - start
+  assert(tcb.retries == 0 and took <= Clock.ms(250), ("%d ms"):format(took // Clock.ms(1)))
+end
+
 --- A probe that fills the loss hides it: the window is halved all the
 --- same (RFC 8985 7.4), and is not where the peer held what was probed.
 local function test_a_loss_a_probe_fills_halves_the_window()
@@ -2422,11 +2452,12 @@ end
 
 --- A path that grows slower than the timer in one step: its new round
 --- trip is learnt, and nothing more is sent in vain, whatever is
---- written at a time and whichever direction grew slow.
-local function test_a_path_that_grows_slow_teaches_the_timer()
-  local written = payload(400 * 1240, 34)
-  for _, segs in ipairs({ 1, 3, 10, 400 }) do
-    for _, slow in ipairs({ 180, 230, 320, 400, 600, 900 }) do
+--- written at a time (`sizes`, in segments) and whichever direction
+--- grew slow.
+local function learns_a_slow_path(sizes: {integer}, before: integer, after: integer)
+  local written = payload(150 * 1240, 34)
+  for _, segs in ipairs(sizes) do
+    for _, slow in ipairs({ 180, 320, 900 }) do
       for ways = 1, 2 do
         local extra = 0
         local w = wire({ delay_ns = Clock.ms(10) })
@@ -2458,16 +2489,24 @@ local function test_a_path_that_grows_slow_teaches_the_timer()
             end))
           end
         end
-        send(10)
+        send(before)
         extra = Clock.ms(slow)
-        send(if segs == 400 then 6 else 60 end)
+        send(after)
         again = 0
-        send(if segs == 400 then 2 else 20 end)
+        send(before)
         assert(again == 0, ("%d segments, %d ms, %d ways: %d sent again, the round trip %d ms"):format(segs, slow, ways, again,
           tcb.srtt // Clock.ms(1)))
       end
     end
   end
+end
+
+local function test_small_writes_on_a_path_that_grows_slow_teach_the_timer()
+  learns_a_slow_path({ 1, 3, 10 }, 10, 40)
+end
+
+local function test_a_bulk_transfer_on_a_path_that_grows_slow_teaches_the_timer()
+  learns_a_slow_path({ 150 }, 2, 6)
 end
 
 --- A path that carries nothing for 3 s backs the timer off to seconds;

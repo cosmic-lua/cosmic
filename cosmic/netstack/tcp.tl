@@ -903,7 +903,9 @@ local class Tcb
 
   --- The next hole to send again in SACK recovery (RFC 6675 NextSeg
   --- (1)): the stream offsets of its start and end, equal for none. The
-  --- end counts the FIN where it goes too.
+  --- end counts the FIN where it goes too. One sent again and lost
+  --- comes first, and leaves `high_rxt`: holes before a lost probe may
+  --- not have gone yet.
   function next_hole(self): (integer, integer)
     local from, to = self.rack:take_lost()
     if from < to then return from, to end
@@ -920,7 +922,8 @@ local class Tcb
         local whole = math.min(self.snd_mss, self.written - x, top - x)
         if a - x >= whole // 4 then whole = math.min(whole, a - x) end
         local fin = x + whole == self.written and top > self.written and self:fin_goes(self.written)
-        return x, x + whole + (if fin then 1 else 0 end)
+        self.high_rxt = x + whole + (if fin then 1 else 0 end)
+        return x, self.high_rxt
       end
       if ends[i]! > x then x = ends[i]! end
     end
@@ -930,8 +933,9 @@ local class Tcb
   --- Sends the stream from `from` to `to` again, the FIN past what was
   --- written.
   function send_again(self, from: integer, to: integer, now: integer, probe: boolean)
-    self:transmit(from, math.min(to, self.written) - from)
-    self.rack:resent(from, to, now, probe)
+    local data_to = math.min(to, self.written)
+    self:transmit(from, data_to - from)
+    self.rack:resent(from, to, data_to, now, probe)
     -- The oldest has a whole RTO from here to be acked (RFC 6675 5).
     if from == self.una_at or probe then self.rto_at = nil end
     self:start_rto(now)
@@ -954,7 +958,6 @@ local class Tcb
       local from, to = self:next_hole()
       if from >= to then break end
       self:send_again(from, to, now, false)
-      self.high_rxt = math.max(self.high_rxt, to)
       pipe = pipe + to - from
       forced = false
       self:start_probe(now)

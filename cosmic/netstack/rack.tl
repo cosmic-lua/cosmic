@@ -16,6 +16,8 @@ local record Again
   mut from: integer
   --- Just past its last byte.
   to: integer
+  --- Just past its data, before `to` where the FIN went too.
+  data_to: integer
   --- When it went.
   time: integer
   --- Its place in the order all went in.
@@ -84,12 +86,12 @@ local class Times
     return self.times[self:burst(to)] or 0
   end
 
-  --- Notes that the bytes from `from` to `to` went again at `now`, as a
-  --- tail loss probe where `probe`.
-  function resent(self, from: integer, to: integer, now: integer, probe: boolean)
+  --- Notes that the bytes from `from` to `to`, its data up to `data_to`,
+  --- went again at `now`, as a tail loss probe where `probe`.
+  function resent(self, from: integer, to: integer, data_to: integer, now: integer, probe: boolean)
     self.order = self.order + 1
     self.again[#self.again + 1] = {
-      from = from, to = to, time = now, order = self.order, lost = false, probe = probe,
+      from = from, to = to, data_to = data_to, time = now, order = self.order, lost = false, probe = probe,
     }
   end
 
@@ -128,9 +130,9 @@ local class Times
             local mid = (lo + hi) // 2
             if starts[mid]! <= r.from then lo = mid + 1 else hi = mid end
           end
-          -- A peer may not say that it holds a FIN, one past the data.
+          -- A peer may not say that it holds a FIN.
           local stop = if lo > 1 then stops[lo - 1]! else 0 end
-          come = stop > r.from and stop >= r.to - 1
+          come = stop > r.from and stop >= r.data_to
         end
         if come then
           -- Lost, by what came after it, and here before one sent again
