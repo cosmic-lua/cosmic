@@ -121,6 +121,8 @@ local record PullItem
   state: string
   title: string
   draft: boolean
+  --- Nobody may comment on it, so the trains could keep no mark on it.
+  locked?: boolean
   labels: {Label}
   --- Nil where the account is gone.
   user?: PullUser
@@ -497,13 +499,20 @@ local function took_apart(c: Train.Context, name: string, members: {Member}, run
   end
   -- Each says whether it is a suspect too, so one that cannot be told stops the step.
   local failed = "Off " .. linked(c, name) .. ", which failed. Smaller trains now find the change at fault."
+  local moved_on: mut {integer} = {}
+  for _, number in ipairs(open) do
+    if held[number] == nil then moved_on[#moved_on + 1] = number end
+  end
   for _, pull in ipairs(pulls) do
+    local repo = pull.head.repo
     if held[pull.number] ~= nil then
       tell(c, pull.number, failed, false, mark_line("suspect", pull.head.sha))
-    elseif not pull.draft and standing(c, pull.number, pull.head.sha) == "suspect" then
+    elseif repo ~= nil and repo.full_name == c.repository and not pull.draft and
+        standing(c, pull.number, pull.head.sha) == "suspect" then
       tell(c, pull.number, "Waits for the next train.", false, "")
     end
   end
+  tell_each(c, moved_on, "Off " .. linked(c, name) .. ", which failed with an older push of this change.")
   return "its pull requests are suspects (" .. tostring(#members) .. ")"
 end
 
@@ -564,6 +573,7 @@ end
 --- said there again.
 local function waits(c: Train.Context, pull: PullItem): string?, boolean
   if pull.draft then return "it is a draft", false end
+  if pull.locked == true then return "its conversation is locked", false end
   local repo = pull.head.repo
   if repo == nil or repo.full_name ~= c.repository then
     return "its branch is not in this repository", false

@@ -242,7 +242,7 @@ end
 local function test_a_pull_request_that_is_not_ready_stays_out()
   local w = world()
   w.get["git/matching-refs/heads/train/run-"] = "[]"
-  open(w, { 1, 2, 3, 4 })
+  open(w, { 1, 2, 3, 4, 5 })
   local checks = "/check-runs?check_name=%s&filter=latest&per_page=100"
   w.get["commits/aa3" .. checks:format("gate")] = CHECK:format("failure", "github-actions")
   w.get["commits/aa3" .. checks:format("ci")] = '{"check_runs":[]}'
@@ -250,7 +250,8 @@ local function test_a_pull_request_that_is_not_ready_stays_out()
   w.get["commits/aa4" .. checks:format("ci")] = '{"check_runs":[]}'
   w.get["pulls?state=open&base=main&sort=created&direction=asc&per_page=100"] = "[" ..
     pull(1):gsub('"draft":false', '"draft":true') .. "," ..
-    pull(2):gsub("owner/repo", "fork/repo") .. "," .. pull(3) .. "," .. pull(4) .. "]"
+    pull(2):gsub("owner/repo", "fork/repo") .. "," .. pull(3) .. "," .. pull(4) .. "," ..
+    pull(5):gsub('"draft":false', '"draft":false,"locked":true') .. "]"
   local said = step(w)
   assert(said:find("no train", 1, true) ~= nil, said)
   assert(#w.pushes == 0 and #w.api == 0, said)
@@ -538,6 +539,18 @@ local function test_a_second_failure_halves_the_train()
   -- One on the next train is a suspect still, for a train that is built anew.
   assert(assert(w.api[5]):find("<!-- suspect aa1 -->\\nOn [", 1, true) ~= nil and #w.api == 6, w.api[5])
   assert(said:find("train/run-77-1 holds 2: #1, #2", 1, true) ~= nil, said)
+end
+
+--- One pushed to while its train of several ran is no suspect, and hears that it is off.
+local function test_one_pushed_to_since_is_no_suspect()
+  local w = world()
+  open(w, { 1, 2 })
+  train(w, { 1, 2 }, "completed", "failure", 2)
+  w.git["log -1 --format=%B c1"] = "Fix (#1)\n\nLanded-from: #1 at 0de\n"
+  step(w)
+  assert(assert(w.api[1]):find("POST issues/2/comments", 1, true) == 1 and assert(w.api[1]):find("<!-- suspect aa2 -->", 1, true) ~= nil)
+  assert(assert(w.api[2]):find("POST issues/1/comments", 1, true) == 1 and
+      assert(w.api[2]):find("failed with an older push", 1, true) ~= nil and w.api[2]!:find("suspect", 1, true) == nil, w.api[2])
 end
 
 --- One that fails alone is put off, and is told what failed: long
