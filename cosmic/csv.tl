@@ -413,6 +413,9 @@ function Csv.load(handle: Sqlite.Handle, name: string, source: Csv.Source): (Csv
   if name:find("\0", 1, true) ~= nil then
     return refuse("the table name holds a NUL byte")
   end
+  counts = counts + 1
+  local own = "cosmic_csv_load_" .. tostring(counts)
+  local scratch = "temp." .. identifier(own)
   local parameter: string
   local text, path = source.text, source.path
   if text ~= nil then
@@ -420,7 +423,9 @@ function Csv.load(handle: Sqlite.Handle, name: string, source: Csv.Source): (Csv
     if nul ~= nil then
       return refuse("the CSV text holds a NUL byte at byte " .. tostring(nul))
     end
-    parameter = "data=" .. literal(text)
+    -- The handle holds the text, so SQLite neither parses it as SQL nor
+    -- keeps it in the temp schema.
+    parameter = "held=" .. own
   elseif path ~= nil then
     if path:find("\0", 1, true) ~= nil then
       return refuse("the path holds a NUL byte")
@@ -429,14 +434,15 @@ function Csv.load(handle: Sqlite.Handle, name: string, source: Csv.Source): (Csv
   else
     error("csv: load reads a path or a text, one of them", 2)
   end
-  counts = counts + 1
-  local scratch = "temp." .. identifier("cosmic_csv_load_" .. tostring(counts))
+  if text ~= nil then handle.connection:csv_text(own, text) end
   local ok, trouble = handle:exec("SAVEPOINT cosmic_csv_load")
   if not ok then
+    if text ~= nil then handle.connection:csv_text(own) end
     return refuse(tostring(trouble), path)
   end
   local function undone(why: string): nil, Failure
     local _, _ = handle:exec("ROLLBACK TO cosmic_csv_load; RELEASE cosmic_csv_load")
+    if text ~= nil then handle.connection:csv_text(own) end
     return refuse(why, path)
   end
   parameter = parameter .. ", delimiter=" .. literal(delimiter)
@@ -479,6 +485,7 @@ function Csv.load(handle: Sqlite.Handle, name: string, source: Csv.Source): (Csv
   if not ok then
     return undone(tostring(trouble))
   end
+  if text ~= nil then handle.connection:csv_text(own) end
   return { count = copied, keys = keys, columns = names }
 end
 

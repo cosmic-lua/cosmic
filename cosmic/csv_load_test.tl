@@ -99,6 +99,7 @@ local function test_a_csv_table_refuses_what_it_is_not_given(tmp: string)
     { "", "give filename= or data=" },
     { "data='a', filename='b'", "give filename= or data=" },
     { "data='a', data='b'", "given twice" },
+    { "held=a", "no text is held as 'a'" },
     { "data='a', header=yes", "'header=yes' is not filename=, data= or delimiter=" },
     { "data='a', delimiter='ab'", "the delimiter is one byte" },
     { "data='a', delimiter=''", "the delimiter is one byte" },
@@ -116,6 +117,26 @@ local function test_a_csv_table_refuses_what_it_is_not_given(tmp: string)
   assert(quoted(db, "SELECT c0 FROM temp.w") == "a")
   assert(db:exec("CREATE VIRTUAL TABLE temp.x USING csv( data = \"\"\"a'\"\"|c\" , delimiter = |)"), "spaces, and quotes of either kind")
   assert(quoted(db, "SELECT c0, c1 FROM temp.x") == "a'|c")
+  assert(db:close())
+end
+
+--- `load` has the connection hold its text, which a table keeps while it is made anew: here because another connection
+--- changed the file's schema, which has SQLite read the temp schema again too.
+local function test_a_csv_table_reads_a_held_text_until_it_is_dropped(tmp: string)
+  local path = tmp .. "/held.db"
+  local db = assert(Sqlite.open(path, { writable = true }))
+  db.connection:csv_text("t", "a,b\n1,2\n")
+  assert(db:exec("CREATE VIRTUAL TABLE temp.x USING csv(held=t)"))
+  local other = assert(Sqlite.open(path, { writable = true }))
+  assert(other:exec("CREATE TABLE more (a)"))
+  assert(quoted(db, "SELECT count(*) FROM main.more") == "0")
+  assert(quoted(db, "SELECT c0, c1 FROM temp.x") == "a|b;1|2")
+  db.connection:csv_text("t")
+  assert(quoted(db, "SELECT c0, c1 FROM temp.x") == "a|b;1|2")
+  local ok, why = db:exec("CREATE VIRTUAL TABLE temp.y USING csv(held=t)")
+  assert(not ok and tostring(why):find("no text is held as 't'", 1, true) ~= nil, tostring(why))
+  Test.raises(function() db.connection:csv_text("t", "a\0") end, "no NUL")
+  assert(other:close())
   assert(db:close())
 end
 
