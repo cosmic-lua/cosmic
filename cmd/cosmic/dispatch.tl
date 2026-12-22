@@ -814,7 +814,7 @@ function Dispatch.main(argv: {string}): integer
     for option in pairs(require("cmd.cosmic.help").as_option) do
       spelled[#spelled + 1] = option
     end
-    log:complain("no such option: " .. verb .. require("cmd.cosmic.help").meant(verb, spelled))
+    log:complain("no such option: " .. verb .. require("cosmic.flags").meant(verb, spelled))
     log:complain("`cosmic help` is the whole discovery surface")
     return 2
   end
@@ -850,7 +850,7 @@ function Dispatch.main(argv: {string}): integer
         if untyped[known] == nil then typed[#typed + 1] = known end
       end
       local what = if verb == "" then "an empty word names none" else
-        verb .. require("cmd.cosmic.help").meant(verb, typed) end
+        verb .. require("cosmic.flags").meant(verb, typed) end
       log:complain("no such verb or file: " .. what .. "; see `cosmic help`")
       return 2
     end

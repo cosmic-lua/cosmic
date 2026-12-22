@@ -151,11 +151,12 @@ end
 --- connects to, rather than the relay: each whose host is an address of a
 --- peer in `status` (the node's), or a peer's MagicDNS name
 --- (`db.tail1234.ts.net:5432`), one under the node's MagicDNS suffix.
---- The node's own name, a peer's name outside that suffix, an address
+--- A peer's name outside that suffix, an address
 --- outside Tailscale's ranges and a bare name (`db:5432`, a DNS name of
---- the host's network) go through the relay as any target does.
---- An address of Tailscale's ranges that is no peer's is
---- [`tailnet.stray`]'s.
+--- the host's network) go through the relay as any target does, and so
+--- does `*`, for whatever host is asked for by it.
+--- An address of Tailscale's ranges, or a name under the suffix, that is
+--- no peer's is [`tailnet.stray`]'s.
 --- @param connect {string} The targets
 --- @param status TsStatus.Status The node's status
 --- @return {string} The targets routed, in canonical text
@@ -174,27 +175,6 @@ function tailnet.routed(connect: {string}, status: TsStatus.Status): {string}
   return out
 end
 
---- The targets of `connect` whose host is a numeric address of
---- Tailscale's ranges (100.64.0.0/10, fd7a:115c:a1e0::/48) that no peer
---- in `status` has now: the node's own, or one a peer had when a tag was
---- resolved and has since left. A start given a node refuses them,
---- rather than have the relay send them to the host's network, where
---- that range may be a carrier's.
---- @param connect {string} The targets
---- @param status TsStatus.Status The node's status
---- @return {string} The targets no peer has, in canonical text
-function tailnet.stray(connect: {string}, status: TsStatus.Status): {string}
-  local out: mut {string} = {}
-  for _, text in ipairs(connect) do
-    local parsed, _ = Grant.parse(text)
-    if parsed ~= nil and Address.parse(parsed.host) ~= nil and tailnet_target(parsed.host, "1") ~= nil and
-        tailnet.peer_address(status, parsed.host) == nil then
-      out[#out + 1] = parsed.text
-    end
-  end
-  return out
-end
-
 --- `name` as names are compared: in lower case, with no final dot.
 local function plain_name(name: string): string
   return (name:lower():gsub("%.$", ""))
@@ -204,7 +184,8 @@ end
 --- `status`. Control names every peer, and could name one `api.github.com`:
 --- a name outside the suffix is taken for the public DNS's, not a peer's.
 --- The suffix is control's word too, so this holds a control server that
---- names its peers wrongly, not one that claims `github.com` as its suffix.
+--- names its peers wrongly; one that claims `github.com` as its suffix is
+--- held by a start that pins its suffix ([`Child.Options.tailnet_suffix`]).
 local function under_suffix(name: string, status: TsStatus.Status): boolean
   local suffix = plain_name(status.magic_dns_suffix)
   local ending = "." .. suffix
@@ -245,6 +226,29 @@ function tailnet.peer_address(status: TsStatus.Status, host: string): string?
     end
   end
   return nil
+end
+
+--- The targets of `connect` that name the node's tailnet, but no peer in
+--- `status` now: an address of Tailscale's ranges (100.64.0.0/10,
+--- fd7a:115c:a1e0::/48), or a name beneath the status's MagicDNS suffix.
+--- It is the node's own, or one of a peer that has left, or that control
+--- does not show. A start given a node refuses them, rather than have the
+--- relay send them to the host's network, where that range may be a
+--- carrier's, and whatever answers the name is no peer.
+--- @param connect {string} The targets
+--- @param status TsStatus.Status The node's status
+--- @return {string} The targets no peer has, in canonical text
+function tailnet.stray(connect: {string}, status: TsStatus.Status): {string}
+  local out: mut {string} = {}
+  for _, text in ipairs(connect) do
+    local parsed, _ = Grant.parse(text)
+    if parsed ~= nil and tailnet.peer_address(status, parsed.host) == nil then
+      local ours = if Address.parse(parsed.host) ~= nil then tailnet_target(parsed.host, "1") ~= nil else
+        under_suffix(plain_name(parsed.host), status) end
+      if ours then out[#out + 1] = parsed.text end
+    end
+  end
+  return out
 end
 
 --- Whether `routed` ([`tailnet.routed`]'s) holds `host` at `port`, `host`

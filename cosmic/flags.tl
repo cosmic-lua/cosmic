@@ -37,6 +37,7 @@
 
 local Distance = require("internal.cosmic.distance")
 local Fs = require("cosmic.fs")
+local String = require("cosmic.string")
 local source_run = require("internal.cosmic.source_run")
 local type Doc = require("cosmic.doc")
 local type Stream = require("cosmic.stream")
@@ -333,14 +334,6 @@ local function is_required(entry: boolean | Flags.Option): boolean
   return entry.required == true
 end
 
---- `words` joined as a sentence lists them: "a", "a or b", "a, b or c".
-local function either(words: {string}): string
-  if #words <= 1 then
-    return words[1] or ""
-  end
-  return table.concat(words, ", ", 1, #words - 1) .. " or " .. words[#words]
-end
-
 --- What a whole number within `range` is, as a refusal and help say it: "a whole number from 1
 --- to 9", "at least 1", "at most 9", or none.
 local function range_text(range: Flags.Range): string
@@ -366,7 +359,7 @@ local function refusal_of(name: string, entry: Flags.Option, value: string): str
       if choice == value then found = true end
     end
     if not found then
-      return name .. " takes " .. either(choices) .. ", not " .. shown, nil
+      return name .. " takes " .. String.listed(choices, "or") .. ", not " .. shown, nil
     end
   end
   local range = entry.integer
@@ -440,10 +433,15 @@ function Flags.nearest(word: string, names: {string}): {string}
   return out
 end
 
---- What a refusal of `word` ends with when `names` holds any near it
---- ([`Flags.nearest`]): "; did you mean build?", or "; did you mean one of
---- build, built?". "" when none is near.
-local function meant(word: string, names: {string}): string
+--- What a refusal of a mistyped `word` ends with when `names` holds any near
+--- it by [`Flags.nearest`]'s rule: "; did you mean build?", or "; did you
+--- mean one of build, built?". "" when none is near.
+---
+---     Flags.meant("biuld", { "build", "test" })  -- => "; did you mean build?"
+--- @param word string The word given
+--- @param names {string} The names it could have been
+--- @return string The ending, or ""
+function Flags.meant(word: string, names: {string}): string
   local found = Flags.nearest(word, names)
   if #found == 0 then
     return ""
@@ -598,7 +596,7 @@ local function read(argv: {string}, from: integer, spec: {string:boolean | Flags
       local name = named[typed] or typed
       local entry = spec[name]
       if entry == nil then
-        return nil, "no such option: " .. name .. meant(name, known)
+        return nil, "no such option: " .. name .. Flags.meant(name, known)
       elseif entry is Flags.Option and entry.moved ~= nil then
         return nil, "no such option: " .. typed .. "; " .. entry.moved
       elseif takes_value(entry) then
@@ -612,7 +610,7 @@ local function read(argv: {string}, from: integer, spec: {string:boolean | Flags
         flag(name)
       end
     elseif named[word:sub(1, 2)] == nil then
-      return nil, "no such option: " .. word .. meant(word, known)
+      return nil, "no such option: " .. word .. Flags.meant(word, known)
     else
       local at = 2
       while at <= #word do
@@ -623,9 +621,9 @@ local function read(argv: {string}, from: integer, spec: {string:boolean | Flags
         if letter == "=" then
           return nil, "-" .. word:sub(at - 1, at - 1) .. " takes no value"
         elseif not letter:match("^%w$") then
-          return nil, "no such option: " .. word .. meant(word, known)
+          return nil, "no such option: " .. word .. Flags.meant(word, known)
         elseif entry == nil then
-          return nil, "no such option: " .. typed .. " in " .. word .. meant(word, known)
+          return nil, "no such option: " .. typed .. " in " .. word .. Flags.meant(word, known)
         elseif entry is Flags.Option and entry.moved ~= nil then
           return nil, "no such option: " .. typed .. "; " .. entry.moved
         elseif takes_value(entry) then
@@ -960,7 +958,7 @@ local function option_rows(spec: {string:boolean | Flags.Option}): {Row}
     local about = if entry is Flags.Option then entry.about else nil end
     local notes: mut {string} = {}
     if entry is Flags.Option then
-      if entry.choices ~= nil then notes[#notes + 1] = either(entry.choices) end
+      if entry.choices ~= nil then notes[#notes + 1] = String.listed(entry.choices, "or") end
       local range = entry.integer
       if range ~= nil then notes[#notes + 1] = range_text(range) end
       if entry.default ~= nil then notes[#notes + 1] = "default: " .. entry.default end
@@ -1762,7 +1760,7 @@ function Flags.dispatch(argv: {string}, from: integer,
         held[#held + 1] = other
       end
       local what = if next(topics) ~= nil then "no such command or topic: " else "no such command: " end
-      return nil, what .. asked .. meant(asked, held)
+      return nil, what .. asked .. Flags.meant(asked, held)
     end
     local asked_help, asked_trouble = command_help(program, asked, commands, documented)
     if asked_help == nil then
@@ -1827,7 +1825,7 @@ function Flags.dispatch(argv: {string}, from: integer,
       local typed = other.typed or held
       if typed ~= "" and other.hidden ~= true then known[#known + 1] = typed end
     end
-    return nil, "no such command: " .. name .. meant(name, known)
+    return nil, "no such command: " .. name .. Flags.meant(name, known)
   end
   -- The words the command keeps are not its spec's to read.
   local own = argv
@@ -2102,7 +2100,7 @@ function Flags.one_stdin(values: {string:string}, names: {string}): string
   end
   if #named < 2 then return "" end
   table.sort(named)
-  local listed = table.concat(named, ", ", 1, #named - 1) .. " and " .. assert(named[#named], "two at least")
+  local listed = String.listed(named)
   if #named == 2 then
     return listed .. " both read standard input, which is read once; give one of them a file"
   end

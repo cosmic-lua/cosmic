@@ -1260,6 +1260,12 @@ unpacks the archive with [`cosmic.archive`], and rewrites the tree to
 exactly the kept files. it needs no `curl`, `tar` or `unzip`. it runs
 from any directory, since a standalone run loads nothing of the tree
 but the one file.
+to move a tree to another release, set its `PIN`'s version, url and
+strip, set its digest to zeros, and run `bin/vendor <name>`: it refuses
+the download and names the digest it got, which goes in the `PIN` once it
+is held against what upstream publishes. this works for a release asset
+too. the old digest left in place would match a cached download of the
+old release, where both files have one name.
 
 `patch/<name>/` holds records. each is an exact `find`, a `replace`,
 and a `note` saying why it exists. `bin/zig build` runs
@@ -1272,7 +1278,7 @@ zig keys a C object by its source's path, so it compiles a vendored
 file once for all of them. a record whose anchor does not match fails
 the build by name.
 
-vendored: Lua 5.5, the SQLite amalgamation and twelve of its ext/misc
+vendored: Lua 5.5, the SQLite amalgamation and eight of its ext/misc
 extensions, miniz, bzip2, xz's liblzma (decoder and LZMA2
 encoder), zstd, c-ares, curl, yyjson, expat, nanopb, sha1dc,
 mimalloc, AWS-LC, Mozilla's CA bundle, the IANA time zone database's compiled
