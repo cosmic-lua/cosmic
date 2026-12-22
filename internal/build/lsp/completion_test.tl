@@ -1081,8 +1081,16 @@ local function test_a_record_function_the_checker_refuses_a_method_call_of_is_no
     change(root, "rows.tl", rows .. "local _ = r:\n"), ask(3, root, "rows.tl", 2, 12),
     open(root, "other.tl", head .. "local _ = r\n" .. tail),
     change(root, "other.tl", head .. "local _ = r:\n" .. tail), ask(4, root, "other.tl", 11, 12),
+    -- A union has the members all its types have, and a function of a record is a member of none.
+    open(root, "either.tl", rows .. "local record S\nend\nlocal function f(v: R | S, o: R?)\n  print(v)\n  print(o)\nend\nf(r)\n"),
+    change(root, "either.tl", rows .. "local record S\nend\nlocal function f(v: R | S, o: R?)\n  print(v:)\n  print(o)\nend\nf(r)\n"),
+    ask(5, root, "either.tl", 5, 10),
+    change(root, "either.tl", rows .. "local record S\nend\nlocal function f(v: R | S, o: R?)\n  print(v)\n  print(o:)\nend\nf(r)\n"),
+    ask(6, root, "either.tl", 6, 10),
   })
   assert(has(items(ran, 2), { "area", "w" }) == "", answer(ran, 2) .. ran.err)
+  assert(has(items(ran, 5), { "grow" }) == "", answer(ran, 5) .. ran.err)
+  assert(has(items(ran, 6), { "grow" }) == "grow", answer(ran, 6) .. ran.err)
   for _, id in ipairs({ 3, 4 }) do
     local found = items(ran, id)
     assert(has(found, { "size", "grow", "w" }) == "grow", answer(ran, id) .. ran.err)

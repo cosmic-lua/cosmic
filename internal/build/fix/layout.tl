@@ -369,8 +369,10 @@ local function laid_out(source: string, placed: {Placed}, shebang: string?, toke
   end
 
   --- The leftmost column that a line of each region has in the source, by the region's first token: the lines that
-  --- begin with a token of it, and in a kept body those of its comments that line up with no token after it.
+  --- begin with a token of it that continues it ([`Roles.continues`]), and those of its comments that line up with no
+  --- token after them.
   local leftmost: mut {integer: integer} = {}
+  local previous = 0
   for _, one in ipairs(placed) do
     if one.newlines > 0 and not one.comma and one.item.kind ~= "eof" then
       local t = one.item.token
@@ -380,8 +382,11 @@ local function laid_out(source: string, placed: {Placed}, shebang: string?, toke
         col = one.from - 1
       end
       local region = if t > 0 then Roles.region(roled, t) else 0 end
-      if region ~= 0 then leftmost[region] = math.min(leftmost[region] or col, col) end
+      if region ~= 0 and Roles.continues(roled, t, previous) then
+        leftmost[region] = math.min(leftmost[region] or col, col)
+      end
     end
+    if one.item.kind == "token" and not one.comma then previous = one.item.token end
   end
   --- How far the lines of the region of token `t` move: as the statement that holds them, or less far left where that
   --- would put one of them left of column 0, so that they all keep their offsets from one another.
@@ -430,6 +435,9 @@ local function laid_out(source: string, placed: {Placed}, shebang: string?, toke
         Continuation.row_shift(cursor, anchor) else cursor.shifts[anchor] or 0 end
     elseif levels.starts[at] == true then
       shift = token_column(at, prev_token) - (x - 1)
+    elseif Roles.continues(roled, at, prev_token) then
+      -- Inside a type that goes on over several lines, it is one of those lines.
+      shift = region_shift(at)
     end
     return math.max(0, from - 1 + shift)
   end

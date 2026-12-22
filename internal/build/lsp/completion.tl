@@ -355,6 +355,17 @@ local function receiver_of(t: Types.Type?): Types.Decl?, boolean
   return nil, false
 end
 
+--- Whether `t` is a union of several types besides `nil`. The members of the first are offered of it, but a method call
+--- reaches no function of its record ([`receiving`]), which is no member that every type of the union has.
+local function united(t: Types.Type?): boolean
+  if t == nil or t.tag ~= "union" then return false end
+  local types = 0
+  for _, member in ipairs(t.members) do
+    if member.tag ~= "nil" then types = types + 1 end
+  end
+  return types > 1
+end
+
 --- Whether `t` is a function that takes a value of `decl` first.
 local function takes_first(t: Types.Type, decl: Types.Decl): boolean
   if t.tag ~= "fn" then return false end
@@ -865,9 +876,10 @@ local function typed_params(t: Types.Type?, drop: boolean, written?: {string}): 
   return names
 end
 
---- The members offered after a separator.
+--- The members offered after a separator. `text` says that `decl` holds the functions of `string`, and `several` that the
+--- receiver is a union of `decl` with other types ([`united`]).
 local function member_items(request: Request, d: hover.Docs, decl: Types.Decl, value: boolean, context: Context,
-                            out: mut {protocol.CompletionItem}, edit: protocol.Range, text?: boolean)
+                            out: mut {protocol.CompletionItem}, edit: protocol.Range, text?: boolean, several?: boolean)
   local tally = request.checker.source.tally
   local members = rows_of(request, decl, value)
   local from_rows = members ~= nil
@@ -893,6 +905,7 @@ local function member_items(request: Request, d: hover.Docs, decl: Types.Decl, v
     -- A `:` reads a method, and a `.` no function that a call by `:` alone reaches.
     if matches(member.name, context.prefix) and
         (if context.method then member.method else member.called ~= true end) and
+        not (member.called == true and several == true) and
         (request.options.only == nil or request.options.only == member.name) then
       wanted[#wanted + 1] = member
     end
@@ -1400,7 +1413,7 @@ function completion.at(checker: check.Checker, d: hover.Docs, document: check.Do
         if context.types then
           nested_items(request, typed.decl, context, out, edit)
         else
-          member_items(request, d, typed.decl, typed.value, context, out, edit)
+          member_items(request, d, typed.decl, typed.value, context, out, edit, false, united(typed.type))
         end
       end
       -- A string, and a value of an enum (a string with a name), have the functions of `string` as methods.

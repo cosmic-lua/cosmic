@@ -292,6 +292,10 @@ local record Driver
   --- The place in the file of the `length` bytes at `offset` of the text `result`'s tree was read from
   --- ([`Driver.Outcome.text`]), as [`SourceParse.placed`] tells one.
   placed: function(result: Outcome, offset: integer, length: integer): SourceParse.Placed
+
+  --- `words`, a message or a fix of the checker's, with each place they name (`declared at 3:14`, "nested in `R` (3:14)")
+  --- told as the line and column `place` returns for it.
+  retold: function(words: string, place: function(y: integer, x: integer): (integer, integer)): string
 end
 
 Driver.source = SourceParse.source
@@ -433,18 +437,25 @@ function Driver.placed(result: Driver.Outcome, offset: integer, length: integer)
   return stepped(result.source, SourceParse.placed(result.splices, result.source.text, offset, length))
 end
 
---- `words`, of an error of `result`, with each place they name (`declared at 3:14`, "nested in `R` (3:14)") told as an
---- error's own place is.
-local function retold(result: Driver.Outcome, words: string): string
+function Driver.retold(words: string, place: function(y: integer, x: integer): (integer, integer)): string
   local function placed(head: string, y: string, x: string): string
     local row, column = math.tointeger(tonumber(y)), math.tointeger(tonumber(x))
-    local start = if row ~= nil then result.chunk.tokens.line[row] else nil end
-    if start == nil or column == nil then return head .. y .. ":" .. x end
-    local at = Driver.placed(result, start + column - 1, 0)
-    return head .. tostring(at.y) .. ":" .. tostring(at.x)
+    if row == nil or column == nil then return head .. y .. ":" .. x end
+    local to_row, to_column = place(row, column)
+    return head .. tostring(to_row) .. ":" .. tostring(to_column)
   end
   local told = words:gsub("(declared at )(%d+):(%d+)", placed)
   return (told:gsub("(` %()(%d+):(%d+)%f[)]", placed))
+end
+
+--- `words`, of an error of `result`, with each place they name told as an error's own place is.
+local function in_file(result: Driver.Outcome, words: string): string
+  return Driver.retold(words, function(y: integer, x: integer): (integer, integer)
+    local start = result.chunk.tokens.line[y]
+    if start == nil then return y, x end
+    local at = Driver.placed(result, start + x - 1, 0)
+    return at.y, at.x
+  end)
 end
 
 --- The problem for an error: its fix is the words of [`cosmic.removed`] where it is about a name cosmic withholds
@@ -476,7 +487,7 @@ local function error_of(result: Driver.Outcome, stage: string, code: string, msg
       local o = Driver.placed(result, other.offset, other.length)
       other = { y = o.y, x = o.x, offset = o.offset, length = o.length }
     end
-    msg, fix = retold(result, msg), retold(result, fix)
+    msg, fix = in_file(result, msg), in_file(result, fix)
   end
   return {
     kind = "error", stage = stage, code = code, msg = msg, fix = instead or fix, y = y, x = x, offset = offset,

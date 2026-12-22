@@ -272,6 +272,12 @@ local function test_a_kept_body_moved_past_the_margin_keeps_the_offsets_of_its_l
   -- The lines of a type that goes on over several move together too.
   lays("        local f: function(\n  a: integer,\n    b: integer\n  ) = g\n",
     "local f: function(\na: integer,\n  b: integer\n) = g\n")
+  -- A comment among them is one of them.
+  lays("        local f: function(\n  a: integer,\n    -- c\n  b: integer\n  ) = g\n",
+    "local f: function(\na: integer,\n  -- c\nb: integer\n) = g\n")
+  -- The token the type begins with is placed as code is, and holds back none of the lines after it.
+  lays("    local f:\nfunction(\n      a: integer,\n      b: integer\n    ) = g\n",
+    "local f:\n  function(\n  a: integer,\n  b: integer\n) = g\n")
 end
 
 local function test_a_comment_in_a_kept_body_and_a_nested_declaration_are_kept_too()
