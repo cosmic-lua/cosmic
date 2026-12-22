@@ -588,7 +588,7 @@ local function test_a_client_s_websockets_count_with_its_streams()
         return Sse.EventStream(req, assert(hub:subscribe({ "t" })))
       end),
       Web.get("/ws", function(req: Web.Request): Web.Response
-        return WebSocket.accept(req.raw, function(ws: WebSocket.Socket)
+        return Web.websocket(req, function(ws: WebSocket.Socket)
           local _, _ = ws:receive()
         end)
       end),

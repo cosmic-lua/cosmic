@@ -107,6 +107,9 @@ local function assertion(key: Key, handle: string, challenge: string, flags?: in
   }
 end
 
+--- The OpenID Connect provider an app takes logins of besides.
+local ISSUER <const> = "https://id.example.com"
+
 --- The time a test's app reads, which the test moves.
 local record Time
   mut now: integer
@@ -147,12 +150,23 @@ local function rig_of(extra?: Extra): Rig
         if who == nil then return Web.text("nobody") end
         return Web.text(who.user_handle .. (if who.user_verified then " verified" else "" end))
       end),
+      -- What a login with a provider leaves in the session.
+      Web.post("/oidc", function(req: Web.Request): Web.Response
+        Session.of(req):set("_oidc", { claims = { iss = ISSUER, sub = "user-1" }, at = time.now })
+        return Web.empty()
+      end),
+      Web.get("/oidc", function(req: Web.Request): Web.Response
+        local who = Web.who(req).oidc
+        return Web.text(if who ~= nil then who.subject else "nobody" end)
+      end),
     },
     middleware = {
       Session.middleware{
         store = e.sessions or SessionCookie.store{ keys = { Secret.generate() } },
         now = function(): integer return time.now end,
       },
+      Web.oidc{ issuer = ISSUER, client_id = "app", redirect_uri = ORIGIN .. "/auth/callback",
+        now = function(): integer return time.now end },
       Web.passkeys{
         rp_id = RP, rp_name = "Example", origin = ORIGIN, store = store, prefix = e.prefix,
         max_age = e.max_age, require_verification = e.require_verification,
@@ -605,6 +619,21 @@ local function test_a_login_regenerates_the_session()
   assert(client:get("/"):text() == "handle-ada verified")
   -- Both sessions are Ada's: the registration's and the login's.
   assert(#assert(SessionSqlite.list(sessions, rig.time.now, { subject = Codec.base64url("handle-ada") })) == 2)
+end
+
+--- A login with a passkey may be another person's than the one a provider
+--- logged in, so [`Web.who`] finds the last alone. A registration is for the
+--- user the app named, who stays logged in both ways.
+local function test_a_login_takes_the_place_of_a_provider_s_and_a_registration_does_not()
+  local rig = rig_of()
+  local key = key_new()
+  local client = browser(rig.app)
+  assert(client:post("/oidc").status == 204)
+  assert(client:get("/oidc"):text() == "user-1")
+  assert(register(client, key, "ada").status == 201)
+  assert(client:get("/oidc"):text() == "user-1" and client:get("/"):text() == "handle-ada verified")
+  assert(log_in(client, key, "handle-ada").status == 200)
+  assert(client:get("/oidc"):text() == "nobody" and client:get("/"):text() == "handle-ada verified")
 end
 
 local function test_logout_ends_the_session()
