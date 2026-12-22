@@ -352,8 +352,23 @@ static int testing_open_descriptors (lua_State *L) {
   return 1;
 }
 
+/* Whether `stmt` is the lookup by name the store keeps for its database
+ * (COSMIC_STORE_STATEMENTS). */
+static bool kept_statement (lua_State *L, sqlite3_stmt *stmt) {
+  if (lua_getfield(L, LUA_REGISTRYINDEX, COSMIC_STORE_STATEMENTS) != LUA_TTABLE) {
+    lua_pop(L, 1);
+    return false;
+  }
+  bool kept = false;
+  if (lua_rawgetp(L, -1, sqlite3_db_handle(stmt)) == LUA_TUSERDATA)
+    kept = *(sqlite3_stmt **)lua_touserdata(L, -1) == stmt;
+  lua_pop(L, 2);
+  return kept;
+}
+
 /* open_statements(): how many statements are prepared and not yet
- * finalized, across every database the store searches. */
+ * finalized, across every database the store searches, but for the
+ * lookup by name the store keeps for each for the life of the state. */
 static int testing_open_statements (lua_State *L) {
   lua_Integer open = 0;
   int count = cosmic_store_count(L);
@@ -361,7 +376,7 @@ static int testing_open_statements (lua_State *L) {
     sqlite3 *db = cosmic_store_database(L, i);
     for (sqlite3_stmt *s = db == NULL ? NULL : sqlite3_next_stmt(db, NULL);
          s != NULL; s = sqlite3_next_stmt(db, s)) {
-      open++;
+      if (!kept_statement(L, s)) open++;
     }
   }
   lua_pushinteger(L, open);
