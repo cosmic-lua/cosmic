@@ -153,11 +153,11 @@ local function test_a_pin_is_held_to_with_or_without_a_chain()
   end)
 end
 
---- Dials 127.0.0.1 named twice as `localhost` over TLS, trusting `ca`,
+--- Dials `addresses`, 127.0.0.1 twice by default, as `localhost` over TLS, trusting `ca`,
 --- where the server closes the first `dropped` connections before it
 --- answers and presents `pair` on the rest: the dial's failure, "" for
 --- none, and the connections the server took.
-local function dialed_twice(dropped: integer, pair: Tls.Pair, client: Tls.Client): string, integer, integer
+local function dialed_twice(dropped: integer, pair: Tls.Pair, client: Tls.Client, addresses?: {string}): string, integer, integer
   local taken, port = 0, 0
   local failed = ""
   local certs = Tls.certs(Tls.static({ pair }))
@@ -168,7 +168,7 @@ local function dialed_twice(dropped: integer, pair: Tls.Pair, client: Tls.Client
     local _, _ = conn:write("hi")
   end, function(at: integer)
     port = at
-    local conn, why = Net.dial("localhost", at, { addresses = { "127.0.0.1", "127.0.0.1" }, tls = client,
+    local conn, why = Net.dial("localhost", at, { addresses = addresses or { "127.0.0.1", "127.0.0.1" }, tls = client,
       timeout_ns = Clock.seconds(20) })
     if conn == nil then
       failed = tostring(why)
@@ -189,6 +189,13 @@ local function test_a_dial_whose_handshake_is_dropped_tries_the_next_address()
   local all, both, port = dialed_twice(2, A, trusting())
   local first, second = all:match("^localhost:" .. tostring(port) .. ": 127%.0%.0%.1: tls: ([^;]+);.*; 127%.0%.0%.1: tls: ([^;]+);")
   assert(both == 2 and first ~= nil and second ~= nil, all)
+end
+
+--- An address that failed before the one whose handshake did is named
+--- with it, in the order they were tried.
+local function test_a_dial_whose_last_handshake_is_dropped_names_the_addresses_before()
+  local failed, taken, port = dialed_twice(1, A, trusting(), { "::1", "127.0.0.1" })
+  assert(taken == 1 and failed:match("^localhost:" .. tostring(port) .. ": ::1: [^;]+; 127%.0%.0%.1: tls: ") ~= nil, failed)
 end
 
 --- A certificate that does not verify is the host's answer: no other

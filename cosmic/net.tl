@@ -1436,8 +1436,8 @@ local class Untried
     return (assert(table.remove(if six then self.six else self.four end, 1), "net: no address is left to try"))
   end
 
-  --- Puts `addresses`, taken before and not known to fail, back before
-  --- the rest, the first one's family next.
+  --- Puts `addresses`, none of them known to fail, before the rest, the
+  --- first one's family next.
   function restore(self, addresses: {string})
     local first = addresses[1]
     if first == nil then return end
@@ -1472,13 +1472,15 @@ local class Racing
   end
 end
 
---- What a race to connect made: the socket and the address it reached,
---- or the kind of failure, "timeout", "cancelled" or "other"; and why, "" for
---- nothing: of a socket, why the addresses tried and passed over failed.
+--- What a race to connect made: a socket, or nil where it made none.
 local record Raced
   socket?: raw_socket.Socket
+  --- The address `socket` reached.
   host?: string
+  --- Why there is no socket; with one, why the addresses tried before it
+  --- failed, "" where none did.
   trouble: string
+  --- "timeout", "cancelled" or "other", where there is no socket.
   kind?: Failure.Kind
 end
 
@@ -1691,8 +1693,8 @@ end
 --- With `opts.tls` the connection that won is secured, as
 --- [`Net.connect`]'s is, against `opts.server_name` or `host`. Where the
 --- server closes or resets it in the handshake, or `opts.timeout_ns`
---- ends the handshake with `opts.connect_ns` not over, the addresses not
---- yet known to fail are raced in turn; a handshake that fails in any
+--- ends the handshake, and `opts.connect_ns` is not over, the addresses
+--- not yet known to fail are raced in turn; a handshake that fails in any
 --- other way, a certificate that does not verify above all, ends the
 --- dial. The lookup is waited for whole (no Resolution Delay), and the
 --- families are ordered from the resolver's first address, which the

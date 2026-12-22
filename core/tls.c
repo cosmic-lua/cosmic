@@ -1107,7 +1107,7 @@ static int tls_session (lua_State *L) {
 }
 
 /* handshake(): true once the handshake is done; false, why and what
- * stopped it otherwise, as `unfinished` says. */
+ * stopped it otherwise, as `unfinished` says, `lost` last. */
 static int session_handshake (lua_State *L) {
   struct session *s = checked_session(L);
   int ret = SSL_do_handshake(s->ssl);
