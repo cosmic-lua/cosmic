@@ -234,9 +234,10 @@ every test. the others run only the tests whose sandboxed verdict does
 not stand from an earlier run ([`ci/orchestration.tl`]'s
 `stands`).
 
-zig ships no address sanitizer runtime for any target. intended: an
+zig ships no address sanitizer runtime for any target. whether an
 address-sanitized job runs on a real clang, outside the pinned
-toolchain, with that caveat stated. intended: a `cosmic-debug` asset,
+toolchain, is open
+([0005](decisions/0005-memory-safety-lane.md)). intended: a `cosmic-debug` asset,
 the sanitized build, is published beside the release. it waits for a
 way to distribute one fat, cross-platform debug build. being unstripped, it
 is then built at one fixed path on every runner, so no runner's path
@@ -1958,8 +1959,8 @@ target. a name marked intended is no module yet.
   the sandbox core needs, `shm`, `instrument`, `html`, `css`, `js`.
   of these, `html` is built ([`cosmic.html`]).
 
-what comes next, and the open questions that stand in the way, are
-in [roadmap.md](roadmap.md).
+the open questions are the records of [decisions/](decisions/README.md)
+with the status `proposed`.
 
 [`artifact.split`]: ../internal/build/artifact.tl
 [`bin/cosmic-bootstrap`]: ../bin/cosmic-bootstrap

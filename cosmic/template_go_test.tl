@@ -26,8 +26,8 @@
 --- - JavaScript template literals with no slot at all: TestErrors 2;
 --- - TestFindEndTag cases about a tag name cosmic does not special-case: 4;
 --- - the escapers themselves (JS, CSS, URL normalising, srcset filtering):
----   js_test.go, css_test.go, url_test.go, html_test.go: cosmic has none
----   (doc/roadmap.md) or tests them in cosmic.html.
+---   js_test.go, css_test.go, url_test.go, html_test.go: cosmic
+---   has no such escaper, or tests it in cosmic.html.
 ---
 --- Where cosmic differs from Go on purpose: it does not rewrite literal
 --- text (Go turns a literal `<` in RCDATA into `&lt;` and removes comments),
