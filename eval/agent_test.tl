@@ -4,6 +4,7 @@ local Agent = require("eval.agent")
 local AgentMcp = require("cosmic.agent.mcp")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
+local Runs = require("eval.runs")
 local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
 
@@ -49,6 +50,9 @@ local function test_the_command_line_names_tools_a_fixture_and_tasks()
   assert(assert(options({ "--tool", "a=/c", "--fixture", "/f", "--out", "/o" }).tools[1]).effort == nil)
   assert(assert(options({ "--tool", "a=cosmic", "--fixture", "/f", "--out", "/o" }).tools[1]).path == "cosmic")
   assert(Agent.parse({ "--tool", "a=/c", "--effort", "a=hard", "--fixture", "/f", "--out", "/o" }) == nil)
+  -- A value another replaces is still one the option takes.
+  assert(Agent.parse({ "--tool", "a=/c", "--effort", "hard", "--effort", "a=low", "--fixture", "/f", "--out", "/o",
+    "--testdata", "/td" }) == nil)
   -- An option may name a tool given after it, but not one that is not given.
   assert(assert(options({ "--effort", "a=low", "--tool", "a=/c", "--fixture", "/f", "--out", "/o" }).tools[1]).effort == "low")
   for _, option in ipairs({ "--effort", "--drop", "--against-as" }) do
@@ -227,7 +231,7 @@ local function test_a_report_of_no_task_is_its_totals()
       "$0.250 in all\n", report)
 end
 
---- `--control` names a tool given before it; the report puts each other tool against the controls' spread, and
+--- `--control` names a tool; the report puts each other tool against the controls' spread, and
 --- shows the tuned tasks apart from the held-out ones.
 local function test_a_report_puts_a_tool_against_its_controls_and_the_held_out_tasks_apart()
   local controlled = assert(options({ "--tool", "a=/c", "--tool", "b=/c", "--control", "a", "--fixture", "/f", "--out", "/o" }).controls)
@@ -1235,6 +1239,7 @@ local RUN_TEXT <const> = "Run a program.\n- Host.sed(x): a\n- Host.sort(y): b\n-
 --- where `takes`: what it answered, the text it wrote, and the command lines it ran.
 local function ablated(drop: string?, takes: boolean): (boolean, string, string?, {string})
   local wrote: string? = nil
+  local path = ""
   local ran: mut {string} = {}
   local system: Agent.System = {
     retarget = function(_: string, _: string, _: string) end,
@@ -1254,15 +1259,15 @@ local function ablated(drop: string?, takes: boolean): (boolean, string, string?
         stderr = "" }
     end,
     spent = function(_: string, _: string): Agent.Spent? return nil end,
-    put = function(path: string, text: string)
-      assert(path == "/o/a/run_text.txt", path)
-      wrote = text
+    put = function(to: string, text: string)
+      path, wrote = to, text
     end,
     serve = function(_: {string}, _: string, _: string, _: integer): (string, function()) | (nil, string)
       return nil, "none"
     end,
   }
   local ok, why = Agent.ablate({ name = "a", path = "/c", drop = drop, commands = true }, "/o", system, {})
+  if ok ~= nil then assert(ok.run_text == (if drop ~= nil then path else nil end), ok.run_text) end
   return ok ~= nil, tostring(why), wrote, ran
 end
 
@@ -1270,8 +1275,11 @@ local function test_dropped_bullets_are_taken_out_of_the_tools_own_run_text()
   local ok, why, wrote, ran = ablated("Host.sed,`..`", true)
   assert(ok, why)
   assert(wrote == "Run a program.\n- Host.sort(y): b\nlast", wrote)
+  -- Another text is another file: a refused call changes none that a running arm reads.
+  local _, _, _, other = ablated("Host.sort", true)
+  assert(#other == 2 and other[2] ~= ran[2], other[2])
   assert(#ran == 2 and ran[1] == "/c agent prompt --commands" and
-      ran[2] == "/c agent prompt --run-text /o/a/run_text.txt --commands", table.concat(ran, "; "))
+      ran[2]!:find("^/c agent prompt %-%-run%-text /o/a/run_text%-%x+%.txt %-%-commands$") ~= nil, table.concat(ran, "; "))
   local none, _, nothing, idle = ablated(nil, true)
   assert(none and nothing == nil and #idle == 0)
   -- Two prefixes may start the same bullet.
@@ -1309,9 +1317,10 @@ local function test_a_run_the_database_refuses_once_is_put_again()
   assert(ok == nil and why == "database is locked" and tries == 5 and told == 4, tostring(tries))
 end
 
---- What `agent ask` is given for a task of `name`, for a tool with a dropped bullet.
+--- What `agent ask` is given for the task `name`, for a tool with a run text of its own.
 local function asked_for(name: string): string
-  local o = options({ "--tool", "t=/c", "--drop", "Host.sed", "--fixture", "/f", "--out", "/o", "--tasks", name, "--reps", "1" })
+  local o = options({ "--tool", "t=/c", "--fixture", "/f", "--out", "/o", "--tasks", name, "--reps", "1" })
+  o = { ...o, tools = { { name = "t", path = "/c", run_text = "/o/t/text" } } }
   local asked = ""
   local system: Agent.System = {
     retarget = function(_: string, _: string, _: string) end,
@@ -1332,7 +1341,68 @@ local function asked_for(name: string): string
 end
 
 local function test_a_task_that_changes_sources_is_granted_them_and_a_dropped_bullet_gives_a_text()
-  assert(asked_for("append-many"):find("--grant .:rwxc --run-text /o/t/run_text.txt Add the line", 1, true) ~= nil,
+  assert(asked_for("append-many"):find("--grant .:rwxc --run-text /o/t/text Add the line", 1, true) ~= nil,
     asked_for("append-many"))
   assert(asked_for("todos"):find("--grant", 1, true) == nil)
+  -- Each task on the fixture that is checked by the hash of a source changes one.
+  for _, task in ipairs(Agent.tasks) do
+    if task.fixture == nil then
+      local hashed = task.check:find("sha256sum", 1, true) ~= nil
+      assert(hashed == (task.edits_sources == true), task.name)
+    end
+  end
+end
+
+--- A round of one run by [`Agent.main`] with `more` on its command line, in `tmp`: its exit status, how often the agent
+--- was asked, and how often the round paused, which calls `paused`.
+local function round_of(tmp: string, more: {string}, paused?: function()): (integer, integer, integer)
+  assert(Fs.write(tmp .. "/cosmic", "a binary"))
+  local asked, pauses = 0, 0
+  local system: Agent.System = {
+    retarget = function(_: string, _: string, _: string) end,
+    fresh = function(prefix: string): string return "/tmp/" .. prefix .. "1" end,
+    discard = function(_: string) end,
+    run = function(argv: {string}, _: string, _: {string: string}?, _: integer): Agent.Output
+      if argv[3] == "ask" then asked = asked + 1 end
+      local said = if argv[3] == "prompt" then '<tool name="run">\n' .. RUN_TEXT .. "\n</tool>\n" else "x.tl:1\n" end
+      return { code = 0, stdout = said, stderr = "" }
+    end,
+    spent = function(_: string, _: string): Agent.Spent? return nil end,
+    put = function(path: string, text: string)
+      assert(Fs.write(path, text))
+    end,
+    serve = function(_: {string}, _: string, _: string, _: integer): (string, function()) | (nil, string)
+      return nil, "none"
+    end,
+  }
+  local argv: mut {string} = { "--tool", "a=" .. tmp .. "/cosmic", "--fixture", "/f", "--out", tmp .. "/out", "--tasks",
+    "todos", "--reps", "1" }
+  for _, word in ipairs(more) do
+    argv[#argv + 1] = word
+  end
+  local code = Agent.main(argv, { system = system, env = { ANTHROPIC_API_KEY = "k" }, pause = function()
+    pauses = pauses + 1
+    if paused ~= nil then paused() end
+  end })
+  return code, asked, pauses
+end
+
+local function test_a_round_with_a_mistyped_drop_asks_no_agent(tmp: string)
+  local code, asked = round_of(tmp, { "--drop", "Host.nope" })
+  assert(code == 2 and asked == 0, tostring(code) .. " " .. tostring(asked))
+end
+
+local function test_a_round_keeps_a_paid_run_whose_row_was_refused_once(tmp: string)
+  local path = tmp .. "/runs.db"
+  local db = assert(Runs.open(path))
+  assert(db:exec("CREATE TRIGGER refuse BEFORE INSERT ON runs BEGIN SELECT RAISE(ABORT, 'refused'); END"))
+  local code, asked, pauses = round_of(tmp, { "--db", path }, function()
+    assert(db:exec("DROP TRIGGER refuse"))
+  end)
+  assert(code == 0 and asked == 1 and pauses == 1, tostring(code) .. " " .. tostring(asked) .. " " .. tostring(pauses))
+  assert(#assert(Runs.results(db, "out")) == 1)
+  local _, _ = db:close()
+  -- The round that goes on asks for it no more.
+  local _, again = round_of(tmp, { "--db", path })
+  assert(again == 0)
 end

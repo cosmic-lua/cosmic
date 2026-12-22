@@ -26,7 +26,7 @@
 --- A task with `choices` is a template: each run draws its target (the directory it reads, say) from them by `--seed`
 --- (0 where not given), the task and the rep, so its reps meet different targets and a prompt cannot fit one
 --- answer's shape. Two rounds of one seed draw the same targets; a round goes on only with its seed.
---- `--drop NAME=Host.sed,Json.read` runs the tool NAME with those bullets left out of the run text
+--- `--drop NAME=Host.check,Host.edit` runs the tool NAME with those bullets left out of the run text
 --- (`agent ask --run-text`, given the tool's own text less them): a bullet starts with the text, and a prefix that
 --- starts none is refused before the first run. `--effort NAME=low` runs the agent of the tool NAME
 --- with `--effort low`, and `--effort low` every tool not named so: one binary under two names compares two efforts.
@@ -140,6 +140,8 @@ local record Agent
     path: string
     --- The run text bullets left out of its run tool (`--drop`), as the comma-apart starts of each; nil for none.
     drop?: string
+    --- The file of the run text its runs give the agent ([`Agent.ablate`]); nil for the tool's own text.
+    run_text?: string
     --- How hard its agent thinks (`--effort`); nil for the agent's default.
     effort?: string
     --- True to let its agent's snippets run programs (`--commands`), in the agent's sandbox, with the tool itself
@@ -219,6 +221,13 @@ local record Agent
     serve: function(argv: {string}, cwd: string, ready: string, seconds: integer): (string, function()) | (nil, string)
     --- Writes the tool `from` at `to`, executable, as one built from the tree at `root` (its real path).
     retarget: function(from: string, to: string, root: string)
+  end
+
+  --- What [`Agent.main`] runs in: the system, the environment, and the pause between two tries to commit a run.
+  record World
+    system: System
+    env: {string: string}
+    pause: function()
   end
 
   --- What a round keeps of its runs, where it keeps them: the result a run already has, which a round that goes on
@@ -1174,11 +1183,15 @@ function Agent.parse(argv: {string}): Agent.Options?, string
     end
   end
   -- What `option` gives each tool: the value of NAME=VALUE for the tool it names, a bare VALUE for every other.
-  local function by_tool(option: string): ({string: string}) | (nil, string)
+  -- `takes` says whether a VALUE is one the option takes, and `wanted` what those are.
+  local function by_tool(option: string, takes: function(string): boolean, wanted: string): ({string: string}) | (nil, string)
     local every: string? = nil
     local own: mut {string: string} = {}
     for _, value in ipairs(got.all[option] or {}) do
       local name, rest = value:match("^([%w_-]+)=(.+)$")
+      if not takes(rest or value) then
+        return nil, option .. " takes " .. wanted .. ": " .. value
+      end
       if name == nil or rest == nil then
         every = value
       elseif paths[name] == nil then
@@ -1194,20 +1207,14 @@ function Agent.parse(argv: {string}): Agent.Options?, string
     end
     return own
   end
-  local efforts, effort_why = by_tool("--effort")
+  local efforts, effort_why = by_tool("--effort", function(level: string): boolean
+    return EFFORTS[level] == true
+  end, "low, medium, high, xhigh or max, or NAME=LEVEL")
   if efforts == nil then return nil, effort_why end
-  for _, level in pairs(efforts) do
-    if EFFORTS[level] ~= true then
-      return nil, "--effort takes low, medium, high, xhigh or max, or NAME=LEVEL: " .. level
-    end
-  end
-  local drops, drop_why = by_tool("--drop")
+  local drops, drop_why = by_tool("--drop", function(bullets: string): boolean
+    return bullets:find("[^,]") ~= nil
+  end, "BULLET,BULLET,... or NAME=BULLET,...")
   if drops == nil then return nil, drop_why end
-  for _, bullets in pairs(drops) do
-    if bullets:find("[^,]") == nil then
-      return nil, "--drop takes BULLET,BULLET,... or NAME=BULLET,...: " .. bullets
-    end
-  end
   local commands: mut {string: boolean} = {}
   for _, name in ipairs(got.all["--commands"] or {}) do
     commands[name] = true
@@ -1323,18 +1330,14 @@ function Agent.without_bullets(text: string, spec: string): (string) | (nil, str
   return kept
 end
 
---- Where the run text of the tool `name` is kept, less its dropped bullets, for its runs' `--run-text`.
-local function run_text_path(out: string, name: string): string
-  return out .. "/" .. name .. "/run_text.txt"
-end
-
---- Writes the run text of `tool` less the bullets its `drop` names, for its runs to give the agent; nothing for a tool
---- with no `drop`. The text is the tool's own, as its `agent prompt` prints it. Nil and why where a prefix starts no
+--- `tool` with its `run_text`: a file, written beneath `out`, of its run text less the bullets its `drop` names; `tool`
+--- itself where it has no `drop`. The text is the tool's own, as its `agent prompt` prints it, and the file is named by
+--- the text's sha256, so a call that is refused later changes no text a running arm reads. Nil and why where a prefix starts no
 --- bullet of it, or where the tool does not take the text it is given (a release with no `--run-text`): told before the
 --- first run, so neither costs a round.
-function Agent.ablate(tool: Agent.Tool, out: string, system: Agent.System, base: {string: string}): (true) | (nil, string)
+function Agent.ablate(tool: Agent.Tool, out: string, system: Agent.System, base: {string: string}): (Agent.Tool) | (nil, string)
   local spec = tool.drop
-  if spec == nil then return true end
+  if spec == nil then return tool end
   local env = env_of(base, "", out .. "/" .. tool.name .. "/data", out .. "/" .. tool.name .. "/home", nil)
   --- The run tool's text, the last part of what `agent prompt` prints with `more` added.
   local function shown(more: {string}): (string) | (nil, string)
@@ -1353,14 +1356,14 @@ function Agent.ablate(tool: Agent.Tool, out: string, system: Agent.System, base:
   if whole == nil then return nil, "--drop: tool " .. tool.name .. ": " .. whole_why end
   local kept, kept_why = Agent.without_bullets(whole, spec)
   if kept == nil then return nil, "--drop: tool " .. tool.name .. ": " .. kept_why end
-  local path = run_text_path(out, tool.name)
+  local path = out .. "/" .. tool.name .. "/run_text-" .. Hash.hex_sha256(kept):sub(1, 16) .. ".txt"
   system.put(path, kept)
   local taken, taken_why = shown({ "--run-text", path })
   if taken == nil then return nil, "--drop: tool " .. tool.name .. ": " .. taken_why end
   if taken ~= kept then
     return nil, "--drop: tool " .. tool.name .. " does not show the text it was given"
   end
-  return true
+  return { ...tool, run_text = path }
 end
 
 --- `text` quoted for bash.
@@ -1546,9 +1549,9 @@ function Agent.execute(options: Agent.Options, system: Agent.System, key: string
             argv[#argv + 1] = "--grant"
             argv[#argv + 1] = ".:rwxc"
           end
-          if tool.drop ~= nil then
+          local given = tool.run_text
+          if given ~= nil then
             argv[#argv + 1] = "--run-text"
-            local given = run_text_path(options.out, tool.name)
             argv[#argv + 1] = given
           end
           local servers = task.servers
@@ -2300,11 +2303,12 @@ local function in_processes(argv: {string}, names: {string}, jobs: integer, log:
       end
       local script = again.script
       if script ~= nil then words[#words + 1] = script end
+      words[#words + 1] = "--arm"
+      words[#words + 1] = name
+      -- Last, as a `--` among them ends the options.
       for _, w in ipairs(argv) do
         words[#words + 1] = w
       end
-      words[#words + 1] = "--arm"
-      words[#words + 1] = name
       local handle, why = Child.start(words, { cwd = again.cwd, env = env, fds = again.fds, stdin = "null",
         stdout = "inherit", stderr = "inherit", timeout_ns = Child.FOREVER })
       if handle == nil then
@@ -2337,8 +2341,8 @@ local function in_processes(argv: {string}, names: {string}, jobs: integer, log:
   return true
 end
 
---- How often a run's row is put before the round gives up, and the pause between two tries: the database's own wait for
---- a lock is a minute, so a lock is waited for over five.
+--- How often a run's row is put before the round gives up, and the pause between two tries. The database waits a minute
+--- for a lock in each try, so a lock held for less than five minutes loses no run.
 local PUT_TRIES <const> = 5
 local PUT_PAUSE <const> = Clock.seconds(5)
 
@@ -2354,8 +2358,9 @@ function Agent.keep(put: function(): (true) | (nil, string), failed: function(st
   return nil, "not tried"
 end
 
---- Runs the evals `argv` asks for: 0 when every graded run passed, 1 when one did not, 2 for a bad command line.
-function Agent.main(argv: {string}): integer
+--- Runs the evals `argv` asks for: 0 when every graded run passed, 1 when one did not, 2 for a bad command line. A test
+--- gives `given`, the world to run them in.
+function Agent.main(argv: {string}, given?: Agent.World): integer
   local options, why = Agent.parse(argv)
   if options == nil then
     local _, _ = Fs.put(Fs.stderr, "eval/agent: " .. why .. "\n")
@@ -2365,11 +2370,14 @@ function Agent.main(argv: {string}): integer
     local _, _ = Fs.put(Fs.stderr, "eval/agent: " .. text .. "\n")
     return 2
   end
-  local key = Env.get("ANTHROPIC_API_KEY") or Env.get("HARNESS_ANTHROPIC_API_KEY") or ""
-  if key == "" then return complain("set ANTHROPIC_API_KEY or HARNESS_ANTHROPIC_API_KEY") end
   local out = options.out
+  local world: Agent.World = given or { system = real(out), env = Env.all(), pause = function()
+    local _, _ = Clock.sleep(PUT_PAUSE)
+  end }
+  local key = world.env["ANTHROPIC_API_KEY"] or world.env["HARNESS_ANTHROPIC_API_KEY"] or ""
+  if key == "" then return complain("set ANTHROPIC_API_KEY or HARNESS_ANTHROPIC_API_KEY") end
   assert(Fs.mkdirs(out))
-  local system = real(out)
+  local system = world.system
   local round = options.round or out:match("([^/]+)/*$") or "round"
   -- A line for each step, from each process: what a round that ended without a word was doing.
   local function log(line: string)
@@ -2400,7 +2408,9 @@ function Agent.main(argv: {string}): integer
       if not said then return complain(noted) end
       local frozen, freeze_why = Agent.freeze(tool, out, noted)
       if frozen == nil then return complain(freeze_why) end
-      running[#running + 1] = frozen.tool
+      local ablated, ablate_why = Agent.ablate(frozen.tool, out, system, world.env)
+      if ablated == nil then return complain(ablate_why) end
+      running[#running + 1] = ablated
       arms[#arms + 1] = frozen.arm
       by_name[tool.name] = frozen.arm
       selected[#selected + 1] = tool.name
@@ -2411,12 +2421,6 @@ function Agent.main(argv: {string}): integer
       end
     else
       running[#running + 1] = tool
-    end
-  end
-  for _, tool in ipairs(running) do
-    if by_name[tool.name] ~= nil then
-      local ablated, ablate_why = Agent.ablate(tool, out, system, Env.all())
-      if ablated == nil then return complain(ablate_why) end
     end
   end
   local began, began_why = Runs.begin(db, { id = round, model = options.model, reps = options.reps,
@@ -2463,16 +2467,16 @@ function Agent.main(argv: {string}): integer
           return Runs.put(db, round, arm, options.model, result)
         end, function(refused: string)
           log("not committed: " .. tool.name .. " " .. result.task .. " " .. tostring(result.rep) .. ": " .. refused)
-          local _, _ = Clock.sleep(PUT_PAUSE)
+          world.pause()
         end)
-        assert(kept, kept_why)
+        assert(kept, "a graded run is in its .txt file alone: " .. tostring(kept_why))
       end,
     }
     local run_options: Agent.Options = { tools = running, fixture = options.fixture, out = out, tasks = options.tasks,
       reps = options.reps, model = options.model, timeout = options.timeout,
       without_agents_md = options.without_agents_md, against = options.against, controls = options.controls,
       testdata = options.testdata, arms = options.arms, seed = options.seed }
-    local results = Agent.execute(run_options, system, key, Env.all(), function(path: string, text: string)
+    local results = Agent.execute(run_options, system, key, world.env, function(path: string, text: string)
       assert(Fs.write(path, text))
       local grade = text:match("^grade: (%S+)") or "?"
       -- A line as each run ends, so a long round shows it moves.

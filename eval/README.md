@@ -505,13 +505,13 @@ run the database holds, and runs again each run that was "broken". Each arm's bi
 a round refuses an arm whose binary is not the one it began with (a new round id in the same `--out` copies each
 binary again). A round also goes on only with the model, reps, `--fixture` and `--no-agents-md` it began with, and a
 database that cannot say whether a run was made (it is locked, say) ends the round rather than pay for the run again. A graded run
-the database refuses is put again, five times over, before the round gives up.
+the database refuses is put again, five tries in all, before the round gives up.
 `<out>/round.log` says what each step did.
 
 `--jobs N` runs N arms at once, each in a process of its own (`--arm NAME` runs one arm alone and writes only the
 database, for a round spread over calls; it exits 0 when it stops early, as the database notes the stop, so any other
 exit is a crash, and the round that started it writes no report). `--drop BULLETS` (or `--drop NAME=BULLETS`) leaves bullets out of the run
-text of an arm, by their first words, such as `--drop Host.sed,Host.sort`: the ablation of a
+text of an arm, by their first words, such as `--drop Host.check,Host.edit`: the ablation of a
 bullet is a round that differs from another in this flag alone. The round gives the arm its own text less them (`cosmic
 agent ask --run-text`), and refuses, before the first run, words that start no bullet, and a binary with no
 `--run-text`. `--against RUNS.db` sets the report against an earlier
