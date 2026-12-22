@@ -103,7 +103,13 @@
 --- as the visitor. A link from another site still opens the page.
 --- A connection a sandboxed child takes from [`cosmic.net.passage`]
 --- whose starter served it with `whois` says who the peer is itself:
---- that whois counts, whatever the options, and no daemon is asked.
+--- that whois counts, and no daemon or node is asked. It counts for as
+--- long as the connection lasts, so a capability the policy takes back
+--- still counts on a connection kept open, with no limit of time but
+--- the starter's closing it. The starter decides there what `node`, `whois`,
+--- `client`, `socket`, `service` and `cache_ns` decide elsewhere, so
+--- those options do nothing for such a connection; `required` and
+--- `hosts` still do.
 --- `via = "funnel"` opens the site to the internet as well. A request
 --- through Funnel has no identity; [`Web.tailnet_funnel`] tells it
 --- apart, so a public app can set `required = false` and still know who
@@ -171,7 +177,8 @@ local record Tailnet
     --- node:listen(80) }`): a request that came in at one of its
     --- listeners is who the node's own map says the connection's address
     --- is, which WireGuard vouches for; one that came in anywhere else
-    --- has none. Its capabilities are those granted where it came in: at
+    --- has none, but for a connection passed with a whois
+    --- ([`cosmic.net.passage`]), which is who that says. Its capabilities are those granted where it came in: at
     --- a Service's listener ([`cosmic.tailnet.Node.listen_service`]), a
     --- grant whose `dst` is the Service (`svc:hub`) gives them, and one
     --- that names the node or its tag does not. Its replies are not
@@ -242,6 +249,29 @@ end
 local record Cache
   mut entries: mut {string: Kept}
   mut held: integer
+end
+
+--- A passed connection's whois: the text its starter wrote, and what it holds.
+local record Told
+  text: string
+  who: Tailscale.WhoIs
+end
+
+--- The whois a request's connection was passed with ([`Tailscale.whois_decode`]
+--- of `text`), decoded once for the connection: kept under `peer`, the one
+--- table the server gives every request of it, and dropped with that. The
+--- text is compared too, so a table shared by two connections names each
+--- by its own. A text that holds no whois is not kept.
+local function decoding(): function(text: string, peer: Net.Address?): (Tailscale.WhoIs) | (nil, Failure)
+  local told: mut {Net.Address: Told} = setmetatable({}, { __mode = "k" })
+  return function(text: string, peer: Net.Address?): (Tailscale.WhoIs) | (nil, Failure)
+    local kept = if peer ~= nil then told[peer] else nil end
+    if kept ~= nil and kept.text == text then return kept.who end
+    local who, why = Tailscale.whois_decode(text)
+    if who == nil then return nil, why end
+    if peer ~= nil then told[peer] = { text = text, who = who } end
+    return who
+  end
 end
 
 --- `cache` with room for one more address at `now`.
@@ -388,6 +418,7 @@ function Tailnet.middleware(opts?: Tailnet.Options): Types.Middleware
       return node:whois(address, at)
     end, o.cache_ns or 0)
   end
+  local decoded = decoding()
   local required = o.required ~= false
   local named = o.socket
   if named ~= nil and (type(named) ~= "string" or named == "") then
@@ -508,7 +539,7 @@ function Tailnet.middleware(opts?: Tailnet.Options): Types.Middleware
         -- saying who the peer is: a sandboxed child has no daemon or
         -- node to ask, and the starter, which holds the tailnet, asked.
         if passed ~= "null" then
-          local who, why = Tailscale.whois_decode(passed)
+          local who, why = decoded(passed, peer)
           if who == nil then return unasked(req, why) end
           identity = of_whois(who)
         end

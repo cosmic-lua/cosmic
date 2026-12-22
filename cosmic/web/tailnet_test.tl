@@ -5,6 +5,7 @@ local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Net = require("cosmic.net")
+local Passage = require("cosmic.net.passage")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local Server = require("cosmic.http.server")
@@ -814,4 +815,75 @@ local function test_a_passed_connection_is_who_its_starter_said()
   assert(bad.status == 503, tostring(bad.status))
   assert(#seen.asked == 0, table.concat(seen.asked, ","))
   assert(#seen.lines == 1 and Array.at(seen.lines, 1):find("tailscale: whois", 1, true) ~= nil, table.concat(seen.lines, "|"))
+end
+
+--- The whois a starter passed is decoded once for all the requests of its
+--- connection, whose peer is one table: each gets the same capabilities
+--- table. Another connection's is its own, and so is another whois under
+--- the same peer.
+local function test_a_passed_whois_is_decoded_once_for_its_connection()
+  local seen: mut {Web.TailnetIdentity} = {}
+  local app = Web.app{
+    middleware = { Web.tailnet() },
+    routes = { Web.get("/", function(req: Web.Request): Web.Response
+      local who = assert(Web.who(req).tailnet)
+      seen[#seen + 1] = who
+      return Web.text("ok")
+    end) },
+  }
+  local function asked(whois: string, peer?: Net.Address): Web.TailnetIdentity
+    local raw: Server.Request = { gone = function(): boolean return false end,
+      wait_gone = function(_?: integer): boolean return false end, method = "GET", target = "/", path = "/",
+      query = "", version = "HTTP/1.1", headers = { host = "laptop" }, body = Stream.from_string(""), length = 0,
+      peer = peer, whois = whois }
+    assert(app.handle(raw).status == 200)
+    return seen[#seen]!
+  end
+  local will, db = Tailscale.whois_encode(WILL), Tailscale.whois_encode(DB)
+  local one, two = Net.tcp("100.64.0.9", 50123), Net.tcp("100.64.0.9", 50123)
+  local first = asked(will, one)
+  assert(rawequal(asked(will, one).caps, first.caps), "decoded again")
+  local other = asked(db, two)
+  assert(other.login_name == "tagged-devices" and rawequal(asked(db, two).caps, other.caps))
+  assert(rawequal(asked(will, one).caps, first.caps), "another connection's whois put it out")
+  assert(asked(db, one).login_name == "tagged-devices", "a whois names the peer of another")
+  assert(asked(will).login_name == "will@example.com", "a connection with no peer")
+end
+
+--- Two requests over one passed connection, through the server, share one
+--- decoded whois.
+local function test_the_server_gives_a_passed_connections_requests_one_whois()
+  local seen: mut {Web.TailnetIdentity} = {}
+  local app = Web.app{
+    middleware = { Web.tailnet() },
+    routes = { Web.get("/", function(req: Web.Request): Web.Response
+      local who = assert(Web.who(req).tailnet)
+      seen[#seen + 1] = who
+      return Web.text("ok")
+    end) },
+  }
+  local gate <close> = assert(Passage.open())
+  local listener = assert(Passage.listen(assert(sys.dup(gate.child_fd))))
+  gate:started()
+  local served, why = Server.serve{
+    listening = { listener },
+    handle = app.handle,
+    on_start = function(): (true) | (nil, Failure)
+      local tcp = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+      local _ = Poll.spawn(function()
+        gate:serve(tcp, { whois = function(_: Net.Conn): (Tailscale.WhoIs | false) | (nil, Failure)
+          return WILL
+        end })
+      end)
+      local _ = Poll.spawn(function()
+        local conn = assert(Net.connect(tcp.address, { timeout_ns = Clock.seconds(5) }))
+        assert(conn:write("GET / HTTP/1.1\r\nHost: laptop\r\n\r\nGET / HTTP/1.1\r\nHost: laptop\r\nConnection: close\r\n\r\n"))
+        while conn:read(4096) is string do end
+        assert(conn:close() and listener:close() and tcp:close())
+      end)
+      return true
+    end,
+  }
+  assert(served == nil and why.kind == "closed", tostring(why))
+  assert(#seen == 2 and rawequal(seen[1]!.caps, seen[2]!.caps), "decoded once for each request")
 end
