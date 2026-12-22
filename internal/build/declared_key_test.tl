@@ -1071,6 +1071,10 @@ local function test_a_program_splits_into_what_a_process_tells_by_name(tmp: stri
   assert(Fs.write(root .. "/plain", "no artifact"))
   local none, why = declared_key.program_parts(declared_key.digests(root), root .. "/plain")
   assert(none == nil and why:find("no artifact", 1, true) ~= nil, why)
+  -- A line of the kept parts is a name's, so a program that carries one of two lines has none.
+  program_at(path, "core", { writer = "w", main = "m" }, "bytecode one", "cosmic.two\nlines")
+  local split, split_why = declared_key.program_parts(declared_key.digests(root), path)
+  assert(split == nil and split_why:find("holds a newline", 1, true) ~= nil, split_why)
 end
 
 --- The parts of a program are worked out once: a later run takes them from what this one keeps (`kept`), since an

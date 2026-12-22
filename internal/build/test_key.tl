@@ -1278,8 +1278,9 @@ end
 -- A run that shares verdicts ([`shared_verdicts`]) shares what they read with them, so a checkout with no record of
 -- its own, as each of CI's is, stands on another's. Under COSMIC_TEST_OBSERVED=0 none does: the run says only what
 -- would have stood.
--- A run that a test started keeps no reads and stands on none, but where COSMIC_TEST_OBSERVED=1 asks for it: it runs a
--- fixture's tests, most of them once, and the program's parts would cost it more than they save.
+-- A run that a test started takes no account of reads ([`observes`]): it runs a fixture's tests, most of them once, and
+-- the program's parts would cost it more than they save.
+-- TODO: carry the parts in the launcher's seed, so that such a run digests none.
 -- None stands where o/bin holds any other program, which its key would hold by its rest alone.
 -- A process that cannot tell what it read (core/coverage.c) is a read of every module: another program (`sh`, `git`),
 -- one killed, one its sandbox keeps from the directory of the reports.
@@ -1372,10 +1373,16 @@ local record Observed
   mut read?: shared_verdicts.Read
 end
 
---- Whether this run takes account of what its tests read of the program: every run but one a test started (it alone is
---- given COSMIC_TEST_LAUNCHER, [`launcher_env`]), and that one where COSMIC_TEST_OBSERVED is set.
-local function observes(): boolean
-  return Env.read("COSMIC_TEST_LAUNCHER") == nil or Env.read("COSMIC_TEST_OBSERVED") ~= nil
+--- Whether this run takes account of what its tests read of the program: every run but one given COSMIC_TEST_LAUNCHER,
+--- as one a test starts is ([`launcher_env`]). That one does where COSMIC_TEST_OBSERVED is set, and where an earlier run
+--- kept a test's reads: a failure must forget them ([`observed_keep`]), or a later run stands on the pass before it.
+local function observes(rec: Recording): boolean
+  if Env.read("COSMIC_TEST_LAUNCHER") == nil or Env.read("COSMIC_TEST_OBSERVED") ~= nil then
+    return true
+  end
+  if next(observed_of(rec).known) ~= nil then return true end
+  local shared = rec.shared
+  return shared ~= nil and shared_verdicts.holds_reads(shared)
 end
 
 --- For a test `m`'s `id` that is to run: where it runs the program, its key with the program's modules left out,
@@ -1384,12 +1391,11 @@ end
 --- that does not run the program, or where the program has no parts.
 local function observed_lookup(rec: Recording, m: Module, id: string, may_stand: boolean, consult: boolean): Observed
   local out: Observed = {}
-  if not observes() then return out end
   local effective = assert(rec.effective[m.path])
   if not effective.tool and tool_use(rec, m) ~= "allowed" then return out end
   -- A host cache keeps what another test's processes made, and what they read to make it: what this one's tell is then
   -- not all their outcome turns on. Every other worker has a HOME of its own.
-  if #(effective.caches or {}) > 0 then return out end
+  if #(effective.caches or {}) > 0 or not observes(rec) then return out end
   local parts = parts_of(rec)
   if parts == nil then return out end
   -- The program's other paths (a core it relaunches) whole, as its key holds them.

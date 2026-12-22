@@ -26,8 +26,9 @@ local class Project
   cache: string
   env: mut {string:string}
 
-  --- What a run of the project's tests prints; `name` names the file it is kept in.
-  function run(self, name: string): string
+  --- What a run of the project's tests prints; `name` names the file it is kept in, and the run fails where
+  --- `fails` says so.
+  function run(self, name: string, fails?: boolean): string
     local output = self.root .. "/../" .. name .. ".out"
     local fd = assert(Fs.open_write(output)):release()
     local start = Test.cosmic({ "test", "--jobs", "1", "reads_test.tl" },
@@ -35,7 +36,7 @@ local class Project
     local result = assert(Child.run(start.argv, start.options))
     assert(Fs.close(fd))
     local text = assert(Fs.read(output))
-    assert(result.ok, text)
+    assert(result.ok == (fails ~= true), text)
     return text
   end
 end
@@ -98,12 +99,6 @@ local function test_a_test_stands_on_the_modules_it_read(tmp: string)
   -- Kept under its key: a third run stands on that, as it would on any verdict.
   local third = project:run("third")
   assert(third:find("0 ran, 2 stood", 1, true) and not third:find("observed reads:", 1, true), third)
-  -- A run a test started takes no account of what its tests read, unless it is asked to.
-  project.env["COSMIC_TEST_OBSERVED"] = nil
-  change(project, "DELETE FROM verdicts")
-  local unasked = project:run("unasked")
-  assert(unasked:find("2 ran, 0 stood", 1, true) and not unasked:find("observed reads:", 1, true), unasked)
-  project.env["COSMIC_TEST_OBSERVED"] = "1"
   -- A failure kept under its key is never stood over.
   change(project, "UPDATE verdicts SET passed = 0")
   local failed = project:run("failed")
@@ -148,6 +143,51 @@ local function test_a_test_stands_on_what_another_checkout_read(tmp: string)
   edit(project.cache, other_key .. "; UPDATE observed_v1 SET digest = 'moved'")
   local other = project:run("other")
   assert(other:find("2 ran, 0 stood", 1, true), other)
+end
+
+--- The test that starts the program, which fails where the file at `flag` is there: no key holds that file.
+local function flagged_source(flag: string): string
+  return (reads_source:gsub("local function test_reads_the_program_file.*", ""):gsub("local Proc = [^\n]*\n", "")
+    :gsub("  local started", "  assert(not assert(Fs.status(\"" .. flag .. "\")).exists, \"flagged\")\n%0"))
+end
+
+--- A run given COSMIC_TEST_LAUNCHER, as one a test starts is, takes no account of what its tests read; but where an
+--- earlier run did, in this checkout or in the shared verdicts, its failure forgets the pass that run kept.
+local function test_a_run_a_test_starts_only_forgets_what_was_read(tmp: string)
+  local flag = assert(Fs.absolute(tmp)) .. "/flag"
+  local project = project_in(tmp, flagged_source(flag))
+  -- Any seed: one of no program's is ignored.
+  project.env["COSMIC_TEST_LAUNCHER"] = "x"
+  project.env["COSMIC_TEST_OBSERVED"] = nil
+  local first = project:run("first")
+  assert(first:find("1 ran, 0 stood", 1, true), first)
+  change(project, "DELETE FROM verdicts")
+  local unasked = project:run("unasked")
+  assert(unasked:find("1 ran, 0 stood", 1, true) and not unasked:find("observed reads:", 1, true), unasked)
+  for _, held in ipairs({ "in this checkout", "in the shared verdicts" }) do
+    project.env["COSMIC_TEST_OBSERVED"] = "1"
+    change(project, "DELETE FROM verdicts")
+    local kept = project:run("kept")
+    assert(kept:find("1 ran, 0 stood", 1, true), kept)
+    -- Kept under another key, as before an edit to a module the test does not read: the failure's own names no pass.
+    edit(project.cache, "UPDATE declared_v1 SET key = 'was ' || key; UPDATE observed_v1 SET verdict = 'was ' || verdict")
+    if held == "in the shared verdicts" then
+      edit(support.build_dir(project.root) .. "/build.db", "DELETE FROM observed_verdicts")
+    else
+      edit(project.cache, "DELETE FROM observed_v1")
+    end
+    project.env["COSMIC_TEST_OBSERVED"] = nil
+    project.env["COSMIC_TEST_ALL"] = "1"
+    assert(Fs.write(flag, ""))
+    local failed = project:run("failed", true)
+    assert(failed:find("flagged", 1, true), failed)
+    project.env["COSMIC_TEST_ALL"] = nil
+    project.env["COSMIC_TEST_OBSERVED"] = "1"
+    edit(support.build_dir(project.root) .. "/build.db", "DELETE FROM verdicts")
+    local after = project:run("after", true)
+    assert(after:find("flagged", 1, true), held .. ": " .. after)
+    assert(Fs.remove(flag))
+  end
 end
 
 --- A host cache may hold what another test's processes read to fill it.
