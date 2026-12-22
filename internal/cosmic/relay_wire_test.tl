@@ -712,7 +712,7 @@ local function test_client_hello_says_what_is_not_tls()
     "\128\46\2\3\1",
     "\128\46\1\2\1",
     "\23\2hello",
-    "\21x",
+    "\21xyz",
   }
   for _, input in ipairs(cases) do
     local r = client_hello(input)
@@ -1184,9 +1184,20 @@ local function test_a_warning_alert_of_any_version_before_a_hello_is_refused()
   end
 end
 
+--- Java reads a hello from a record longer than TLS allows.
+local function test_a_hello_in_an_overlong_record_after_an_alert_is_refused()
+  for _, major in ipairs({ 3, 4 }) do
+    for _, size in ipairs({ 16385, 20000, 65535 }) do
+      local r = client_hello(tls_record(21, 1, "\1\90", major) .. tls_record(22, 1, "\1" .. ("\0"):rep(size - 1)))
+      assert(r.status == "malformed", ("%d %d: %s"):format(major, size, r.status))
+    end
+  end
+end
+
 --- A MongoDB message of 788 to 792 bytes begins with its length, little
 --- end first (14 03 00 00 to 18 03 00 00), then its request's number: the
---- header of a TLS record, but for what comes after the record.
+--- header of a TLS record, but for what comes after the record. One of 790
+--- reads as a handshake record, and is refused as a malformed hello.
 local function test_a_length_prefixed_binary_message_is_not_tls()
   for size = 788, 792 do
     if size ~= 790 then

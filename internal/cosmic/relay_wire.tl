@@ -1302,8 +1302,8 @@ end
 
 --- Whether the bytes of `data` from `at` are an alert record that holds a
 --- warning, whatever its version, or nil while too few are there to say.
---- Go's and Java's servers skip one of any major version, and nothing else
---- of a major version that is not 3.
+--- Between them, Go's and Java's servers skip one of any major version, and
+--- nothing else of a major version that is not 3.
 local function warning_alert(data: string, at: integer): boolean?
   for i, want in ipairs({ 21, -1, -1, 0, 2, 1 }) do
     local got = data:byte(at + i - 1)
@@ -1315,9 +1315,10 @@ end
 
 --- Whether the bytes of `data` from `at`, where a record ended, begin
 --- another a server may read a hello from or skip, or nil while too few
---- are there to say: a handshake record of a ClientHello (or of nothing, or
---- of a HelloRequest) of any version, any other TLS record of major version
---- 3, a warning alert, or an SSLv2-format hello.
+--- are there to say: a handshake record of a ClientHello or a HelloRequest,
+--- of any version and any length (Java reads one past 2^14), an empty one
+--- or any other TLS record of major version 3, a warning alert, or an
+--- SSLv2-format hello.
 local function record_follows(data: string, at: integer): boolean?
   local have = #data - at + 1
   if have < 1 then return nil end
@@ -1327,9 +1328,10 @@ local function record_follows(data: string, at: integer): boolean?
     return data:byte(at + 2) == 1 and data:byte(at + 3) == 3
   end
   if kind == 22 then
+    if have < 5 then return nil end
+    if data:byte(at + 1) == 3 and u16(data, at + 3) == 0 then return true end
     if have < 6 then return nil end
-    local length = u16(data, at + 3)
-    return length == 0 or (length <= 16384 and String.byte_at(data, at + 5) <= 1)
+    return String.byte_at(data, at + 5) <= 1
   end
   if kind < 20 or kind > 24 then return false end
   if have < 2 then return nil end
@@ -1341,13 +1343,14 @@ end
 --- (`kind` 20 to 24 at `pos`: an alert, a change_cipher_spec, application
 --- data, a heartbeat). A server may skip one and read a hello after it,
 --- which the relay would carry unread: OpenSSL skips an empty
---- change_cipher_spec of any minor version, Go and Java a warning alert of
---- any version. So one that another record follows is `malformed`. The same
+--- change_cipher_spec of any minor version, Go or Java a warning alert of
+--- each. So one that another record follows is `malformed`. The same
 --- bytes also begin messages of other protocols (a little-endian length of
 --- 788, 14 03 00 00), which are `not_tls` where what follows the record is
 --- no record. Such a message is still refused where its bytes there read as
 --- one, and, at the hello's deadline, where it is shorter than the record
---- its first bytes announce.
+--- its first bytes announce; and one that begins 22 3 (a length of 790) is
+--- a handshake record, which [`record_header`] judges.
 local function other_record(data: string, pos: integer, kind: integer): Header
   local have = #data - pos + 1
   local not_tls: Header = { refusal = { status = "not_tls", consumed = 0,
