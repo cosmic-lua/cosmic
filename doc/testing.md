@@ -1421,18 +1421,25 @@ end
 ```
 
 The clock stands still while code runs, and goes to the nearest deadline
-once every task waits. So a slow host fails no test, and the test can
-name the exact time that passed. To let time pass, call [`Clock.sleep`].
+once every task waits. So a slow host makes no timeout early, and the test
+can name the exact time that passed. To let time pass, call [`Clock.sleep`].
+A wait on a descriptor outside a task ends on a whole millisecond, as it
+does on the host's clock.
+
+Take the hold before [`Poll.run`]. It raises in a run, since the tasks
+would go on past the hold with deadlines of the held clock.
 
 The held clock reaches what waits through [`cosmic.clock`] and
-[`cosmic.poll`]. These need the host's clock:
+[`cosmic.poll`]. Some waits need the host's clock:
 
-- A child process. The clock runs at the host's speed while this process
-  has one, so a test that starts a program saves no time.
-- A program that is not a child of the test. The clock can pass a deadline
-  before that program answers, so do not hold it there.
-- A wait in the kernel or in a C library: SQLite's lock wait outside a
-  task, and curl's timers.
+- A child process, or a task that waits on a request of [`cosmic.http`].
+  The clock runs at the host's speed meanwhile, so the test is right and
+  saves no time.
+- A program that is not a child of the test, and a name server that does
+  not answer. The clock can pass a deadline before the answer, so do not
+  hold it there.
+- A wait that holds the whole thread in C: SQLite's lock wait outside a
+  task. It takes real time, and the held clock does not count it.
 - Work that never stops. No time passes until every task waits.
 
 A test moved to a held clock can stop catching its bug. Break the code it
@@ -1644,6 +1651,7 @@ Other rules:
 [`cosmic.flags.testing`]: ../cosmic/flags/testing.tl
 [`cosmic.flags`]: ../cosmic/flags.tl
 [`cosmic.fuzz`]: ../cosmic/fuzz.tl
+[`cosmic.http`]: ../cosmic/http/init.tl
 [`cosmic.layout`]: ../cosmic/layout.tl
 [`cosmic.poll`]: ../cosmic/poll.tl
 [`cosmic.sandbox`]: ../cosmic/sandbox/init.tl
@@ -1722,6 +1730,7 @@ Other rules:
 [`lang/check_assigned_fuzz_test.tl`]: ../lang/check_assigned_fuzz_test.tl
 [`lang/check_flow_fuzz_test.tl`]: ../lang/check_flow_fuzz_test.tl
 [`lang/check_total_fuzz_test.tl`]: ../lang/check_total_fuzz_test.tl
+[`Poll.run`]: ../cosmic/poll.tl
 [`Proc.relaunch`]: ../cosmic/proc.tl
 [`results.test_times`]: ../internal/build/results.tl
 [`Store.withheld`]: ../cosmic/store.tl

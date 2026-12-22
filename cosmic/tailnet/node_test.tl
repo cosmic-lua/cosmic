@@ -1814,8 +1814,9 @@ local function test_a_peer_whose_key_expiry_passed_is_left_out()
   a_lapsed_peer_is_left_out(0, -Clock.hours(1))
 end
 
+--- On the host's clock, by which the node always wakes a little past the
+--- expiry; a held clock stops exactly at it.
 local function test_a_peer_whose_key_expires_between_maps_is_left_out()
-  local _time <close> = HeldClock.hold()
   a_lapsed_peer_is_left_out(0, Clock.seconds(1))
 end
 
@@ -1973,9 +1974,10 @@ local function two_nodes_over_the_real_magicsock(home_delay_ns: integer, own_hom
     assert(assert(status.self).relay == "one" and assert(status.self).online)
     -- A ping of b, by name or address, answers; a direct pong says where from.
     eventually(function(): boolean
+      local asked = Clock.monotonic_ns()
       local pong = assert(a:ping("b", Clock.ms(500)))
-      -- A held clock stands still while the pong comes.
-      assert(pong.latency_ns >= 0)
+      -- A held clock may stand still while the pong comes.
+      assert(pong.latency_ns > 0 or Clock.monotonic_ns() == asked)
       return pong.endpoint ~= nil and pong.endpoint!:find("^127%.0%.0%.1:") ~= nil
     end, "a direct pong")
     assert(a:ping(b:addresses()[1]!))
@@ -2022,7 +2024,6 @@ end
 --- between them works at once after both are up, and disco then finds
 --- the direct path, the endpoints each told control.
 local function test_two_nodes_over_the_real_magicsock()
-  local _time <close> = HeldClock.hold()
   two_nodes_over_the_real_magicsock(0)
 end
 

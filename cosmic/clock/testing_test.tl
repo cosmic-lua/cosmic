@@ -1,10 +1,12 @@
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local Http = require("cosmic.http")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local Testing = require("cosmic.clock.testing")
+local Waits = require("internal.cosmic.waits")
 
 Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" } }
 
@@ -86,4 +88,49 @@ local function test_a_close_puts_the_system_calls_back()
     assert(sys.clock_gettime ~= clock and sys.nanosleep ~= sleep and sys.poll ~= poll and sys.epoll_wait ~= epoll_wait)
   end
   assert(sys.clock_gettime == clock and sys.nanosleep == sleep and sys.poll == poll and sys.epoll_wait == epoll_wait)
+end
+
+--- Poll waits in whole milliseconds, which the clock is not rounded to.
+local function test_a_deadline_within_a_millisecond_is_met_exactly()
+  local time <close> = Testing.hold()
+  Poll.run(function() assert(Clock.sleep(500001)) end)
+  assert(time:passed() == 500001, tostring(time:passed()))
+end
+
+local function test_a_busy_task_gives_way_though_the_clock_stands_still()
+  local _time <close> = Testing.hold()
+  local others = false
+  Poll.run(function()
+    local _ = Poll.spawn(function() others = true end)
+    local began = host_ns()
+    local give_way = assert(Waits.give_way)
+    while not others and host_ns() - began < Clock.seconds(5) do give_way() end
+    assert(others, "the busy task kept the thread")
+  end)
+end
+
+--- curl keeps a request's limit by the host's clock, so the held one keeps pace with it, and no timer beside it is early.
+local function test_the_clock_runs_with_the_host_while_a_request_waits()
+  local time <close> = Testing.hold()
+  local early = false
+  Poll.run(function()
+    local silent <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0), { timeout_ns = Clock.seconds(5) }))
+    local timer = Poll.spawn(function()
+      if Clock.sleep(Clock.minutes(10)) then early = true end
+    end)
+    local url = ("http://127.0.0.1:%d/"):format(assert(silent.address.port))
+    local got, why = Http.get(url, { timeout_ns = Clock.ms(300) })
+    assert(got == nil and why.kind == "timeout", tostring(why))
+    assert(not early, "a timer of ten minutes ended")
+    timer:cancel()
+  end)
+  assert(time:passed() >= Clock.ms(200) and time:passed() < Clock.minutes(1), tostring(time:passed()))
+end
+
+local function test_a_hold_in_a_run_and_a_sleep_past_the_clocks_end_raise()
+  Poll.run(function()
+    Test.raises(function() local _ = Testing.hold() end, "before Poll.run")
+  end)
+  local _time <close> = Testing.hold()
+  Test.raises(function() local _ = Clock.sleep(math.maxinteger) end, "would never end")
 end

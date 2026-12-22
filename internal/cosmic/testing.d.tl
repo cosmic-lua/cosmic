@@ -150,17 +150,20 @@ local record testing
   --- a test that a Seatbelt profile hides other processes.
   process_seen: function(pid: integer): string?, string?, integer?, boolean
 
-  --- Puts these in [`cosmic.sys`] in place of its functions of the same
-  --- names, until [`release_waits`]; real in every core. Raises where some
-  --- are in place already. For [`cosmic.clock.testing`]. Code that took a
-  --- function of [`cosmic.sys`] in a local before keeps the host's.
+  --- Puts these in the place of the functions of the same names of
+  --- [`cosmic.sys`] and, the last two, [`internal.cosmic.http`], until
+  --- [`release_waits`]; real in every core. Raises where some are in place
+  --- already. For [`cosmic.clock.testing`]. Code that took one of the
+  --- functions in a local before keeps the host's.
   hold_waits: function(
     clock_gettime: function(clock: integer): (integer) | (nil, string, integer),
     nanosleep: function(ns: integer): (true) | (false, string, integer),
     poll: function(fds: {integer}, events: {integer}, timeout_ms: integer): ({integer}) | (nil, string, integer),
-    epoll_wait: function(epfd: integer, timeout_ms: integer): ({integer}) | (nil, string, integer))
+    epoll_wait: function(epfd: integer, timeout_ms: integer): ({integer}) | (nil, string, integer),
+    pump_fds: function(): {integer}, {integer}, integer,
+    pump: function(): boolean?, string)
 
-  --- Gives [`cosmic.sys`] its own functions back.
+  --- Puts back the functions [`hold_waits`] took out.
   release_waits: function()
 
   --- Whether this process has a child it has not reaped, running or

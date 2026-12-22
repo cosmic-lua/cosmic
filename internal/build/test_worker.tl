@@ -998,12 +998,16 @@ function worker.observed(): worker.ChildLoads
   return { processes = 1, modules = modules, all = all }
 end
 
+--- Taken as the module loads, so that a test which holds the clock
+--- ([`cosmic.clock.testing`]) is still timed by the host's.
+local host_clock <const> = sys.clock_gettime
+
 --- The monotonic clock, in nanoseconds, straight from the binding.
 --- internal.build.declared_key spells the same five lines, as cosmic.clock's
 --- monotonic_ns does: a harness module reaches the clock through the raw
 --- binding, and cosmic.clock is no library module the harness may load.
 local function monotonic_ns(): integer
-  local reading, trouble = sys.clock_gettime(sys.CLOCK_MONOTONIC)
+  local reading, trouble = host_clock(sys.CLOCK_MONOTONIC)
   if reading == nil then error("clock_gettime(CLOCK_MONOTONIC): " .. trouble, 2) end
   return reading
 end

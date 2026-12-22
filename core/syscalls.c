@@ -332,45 +332,59 @@ static int has_child (lua_State *L) {
   return 1;
 }
 
-/* What [`hold_waits`] stands in for, in the order of its arguments. */
-static const char *const waits[] = {"clock_gettime", "nanosleep", "poll", "epoll_wait"};
+/* What a hold stands in for, in the order of its arguments. */
+static const struct {
+  const char *module, *name;
+} waits[] = {
+  {"cosmic.sys", "clock_gettime"}, {"cosmic.sys", "nanosleep"},           {"cosmic.sys", "poll"},
+  {"cosmic.sys", "epoll_wait"},    {"internal.cosmic.http", "pump_fds"}, {"internal.cosmic.http", "pump"},
+};
 #define WAITS ((int)(sizeof waits / sizeof *waits))
 
-/* The registry key of the functions [`cosmic.sys`] had before a hold. */
+/* The registry key of the list of functions a hold took out. */
 static const char held_waits = 0;
 
-/* Puts the four functions given in the table [`cosmic.sys`], in place of its
- * own. The callers read the table at each call, so a program that never
- * holds the clock pays nothing for this. */
+/* Pushes the loaded module that has the `i`th wait; raises where it is not loaded. */
+static void push_waits_module (lua_State *L, int i) {
+  luaL_getsubtable(L, LUA_REGISTRYINDEX, LUA_LOADED_TABLE);
+  if (lua_getfield(L, -1, waits[i].module) != LUA_TTABLE) luaL_error(L, "hold_waits: %s is not loaded", waits[i].module);
+  lua_remove(L, -2);
+}
+
+/* Puts the functions given in the tables of the modules that have them, in
+ * place of their own. The callers read those tables at each call, so a
+ * program that never holds the clock pays nothing for this. */
 static int hold_waits (lua_State *L) {
   for (int i = 0; i < WAITS; i++) luaL_checktype(L, i + 1, LUA_TFUNCTION);
   lua_settop(L, WAITS);
   if (lua_rawgetp(L, LUA_REGISTRYINDEX, &held_waits) != LUA_TNIL) return luaL_error(L, "hold_waits: held already");
-  luaL_getsubtable(L, LUA_REGISTRYINDEX, LUA_LOADED_TABLE);
-  if (lua_getfield(L, -1, "cosmic.sys") != LUA_TTABLE) return luaL_error(L, "hold_waits: cosmic.sys is not loaded");
-  int sys = lua_gettop(L);
-  lua_createtable(L, 0, WAITS);
+  lua_createtable(L, WAITS, 0);
+  int own = lua_gettop(L);
   for (int i = 0; i < WAITS; i++) {
-    lua_getfield(L, sys, waits[i]);
-    lua_setfield(L, -2, waits[i]);
+    push_waits_module(L, i);
+    lua_getfield(L, -1, waits[i].name);
+    lua_rawseti(L, own, i + 1);
+    lua_pop(L, 1);
   }
   lua_rawsetp(L, LUA_REGISTRYINDEX, &held_waits);
   for (int i = 0; i < WAITS; i++) {
+    push_waits_module(L, i);
     lua_pushvalue(L, i + 1);
-    lua_setfield(L, sys, waits[i]);
+    lua_setfield(L, -2, waits[i].name);
+    lua_pop(L, 1);
   }
   return 0;
 }
 
-/* Gives [`cosmic.sys`] back what [`hold_waits`] took; nothing where none is held. */
+/* Puts back what [`hold_waits`] took out; nothing where none is held. */
 static int release_waits (lua_State *L) {
   lua_settop(L, 0);
   if (lua_rawgetp(L, LUA_REGISTRYINDEX, &held_waits) != LUA_TTABLE) return 0;
-  luaL_getsubtable(L, LUA_REGISTRYINDEX, LUA_LOADED_TABLE);
-  lua_getfield(L, -1, "cosmic.sys");
   for (int i = 0; i < WAITS; i++) {
-    lua_getfield(L, 1, waits[i]);
-    lua_setfield(L, 3, waits[i]);
+    push_waits_module(L, i);
+    lua_rawgeti(L, 1, i + 1);
+    lua_setfield(L, -2, waits[i].name);
+    lua_pop(L, 1);
   }
   lua_pushnil(L);
   lua_rawsetp(L, LUA_REGISTRYINDEX, &held_waits);
