@@ -466,7 +466,8 @@ local function requirer(codes, label)
     local record = codes[name]
     if not record then
       -- A module of the tree that no line of the seed list names fails far from its cause, so say where the line goes.
-      local ok, result = pcall(require, name)
+      -- Called by its name, not handed to `pcall`: core/surface.c serves the raw tables to no other call.
+      local ok, result = pcall(function() return require(name) end)
       if ok then return result end
       local path = name:gsub('%.', '/')
       local file = path .. '.tl'

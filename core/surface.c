@@ -656,23 +656,48 @@ static int open_compiled (lua_State *L) {
  * public modules that wrap them. */
 static const char internal_prefix[] = "internal.cosmic";
 
+/* Whether the tree's own code asked for the module that the running
+ * surface_require is to load: a chunk named with '@', as the store and
+ * the compiler name theirs and surface_load never does, which called
+ * `require` itself, by that name. The tree spells no other call of it
+ * (lang/parser.tl refuses a name that is no literal, and `require` as a
+ * value). So `require` that a loaded chunk handed to a tree function, which
+ * calls it as `f(item)`, raises to it as an `xpcall` handler, or reaches
+ * it as a metamethod or an iterator, is not the tree's call, and
+ * neither is one through any C function, `pcall` among them. A
+ * stripped dump keeps no upvalue's name, so a global of its is a
+ * "field" to lua_getinfo. With no Lua function below, the caller is the
+ * core's own C on the main thread, or a coroutine whose body is
+ * `require` itself, which any chunk can make. */
+static bool asked_by_tree (lua_State *L) {
+  lua_Debug ar;
+  int level = 1;
+  for (;; level++) {
+    if (!lua_getstack(L, level, &ar)) {
+      bool main_thread = lua_pushthread(L) == 1;
+      lua_pop(L, 1);
+      return main_thread;
+    }
+    if (!lua_getinfo(L, "S", &ar)) return false;
+    if (strcmp(ar.what, "C") != 0) break;
+  }
+  if (level != 1 || ar.source[0] != '@') return false;
+  if (!lua_getstack(L, 0, &ar) || !lua_getinfo(L, "n", &ar)) return false;
+  return ar.name != NULL && strcmp(ar.name, "require") == 0 &&
+         (strcmp(ar.namewhat, "global") == 0 ||
+          strcmp(ar.namewhat, "field") == 0);
+}
+
 /* Lua's `require` (upvalue 1), except that a module under
- * `internal.cosmic` is refused to a chunk the global `load` built. The
- * checker refuses such a `require` in a project's code
- * (internal/build/project_refusals.tl), but no checker read the text a program
- * hands to `load`, which may name any module through a `require` its
- * environment holds. The caller is the first Lua function below this
- * call, so `pcall(require, name)` is held too, and so is a coroutine
- * whose body is `require`; the chunks the store and
- * the compiler load are named with '@', and surface_load never names one
- * so. A public module that requires its raw table on such a chunk's
- * behalf is its own caller, and is served. What counts is the source a
- * chunk carries, which a stripped dump drops ("=?", refused) and bytecode
- * attached unchecked may name as it likes; such bytecode is trusted
- * whole already. The gate trusts the caller's frame, so a tree function
- * that calls a function its caller handed it with a string its caller
- * chose (`cb(name)`, an `xpcall` handler over a raised string) would
- * lend that function its trust: the tree passes no such pair. */
+ * `internal.cosmic` is served to the tree's own code alone
+ * (asked_by_tree). The checker refuses such a `require` in a project's
+ * code (internal/build/project_refusals.tl), but no checker read the text
+ * a program hands to `load`, which may name any module through a
+ * `require` its environment holds. A public module that requires its raw
+ * table on such a chunk's behalf is its own caller, and is served. What
+ * counts is the source a chunk carries, which a stripped dump drops ("=?",
+ * refused) and bytecode attached unchecked may name as it likes; such
+ * bytecode is trusted whole already. */
 static int surface_require (lua_State *L) {
   const char *name = luaL_checkstring(L, 1);
   size_t prefix = sizeof internal_prefix - 1;
@@ -683,19 +708,7 @@ static int surface_require (lua_State *L) {
    * names luaL_requiref gave them. */
   if (internal || strcmp(name, LUA_LOADLIBNAME) == 0 ||
       strcmp(name, LUA_GNAME) == 0) {
-    lua_Debug ar;
-    /* With no Lua function below, the caller is the core's own C on the
-     * main thread, or a coroutine whose body is `require` itself, which
-     * any chunk can make. */
-    bool trusted = lua_pushthread(L) == 1;
-    lua_pop(L, 1);
-    for (int level = 1; lua_getstack(L, level, &ar); level++) {
-      if (!lua_getinfo(L, "S", &ar)) break;
-      if (strcmp(ar.what, "C") == 0) continue;
-      trusted = ar.source[0] == '@';
-      break;
-    }
-    if (!trusted)
+    if (!asked_by_tree(L))
       return luaL_error(L, "require(\"%s\"): internal.cosmic, `package` and "
                            "`_G` are the tool's own, and a chunk that load built "
                            "may not require them: require the public module "

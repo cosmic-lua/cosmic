@@ -118,8 +118,18 @@ static _Noreturn void no_algorithm (lua_State *L, const char *name) {
   abort();
 }
 
+/* The algorithm name argument `arg` holds. One with a NUL in it is no
+ * name and raises: the lookup stops at the first NUL, and would read
+ * "sha256\0x" as "sha256". */
+static const char *checked_name (lua_State *L, int arg) {
+  size_t len;
+  const char *name = luaL_checklstring(L, arg, &len);
+  if (strlen(name) != len) luaL_error(L, "hash: no such digest algorithm");
+  return name;
+}
+
 static int hash_hasher (lua_State *L) {
-  const char *name = luaL_checkstring(L, 1);
+  const char *name = checked_name(L, 1);
   if (cosmic_is_blake2s(name)) {
     struct hasher *h = new_hasher(L, HASHER_BLAKE2S);
     cosmic_blake2s_init(&h->operation.blake2s, COSMIC_BLAKE2S_MAX, NULL, 0);
@@ -132,7 +142,7 @@ static int hash_hasher (lua_State *L) {
 }
 
 static int hash_hmac_hasher (lua_State *L) {
-  const char *name = luaL_checkstring(L, 1);
+  const char *name = checked_name(L, 1);
   size_t key_len;
   const char *key = luaL_checklstring(L, 2, &key_len);
   if (cosmic_is_blake2s(name)) {
@@ -352,7 +362,7 @@ static int hashed (lua_State *L, const char *name, int status,
 }
 
 static int hash_digest (lua_State *L) {
-  const char *name = luaL_checkstring(L, 1);
+  const char *name = checked_name(L, 1);
   size_t len;
   const char *data = luaL_checklstring(L, 2, &len);
   unsigned char digest[COSMIC_DIGEST_MAX];
@@ -362,7 +372,7 @@ static int hash_digest (lua_State *L) {
 }
 
 static int hash_hmac (lua_State *L) {
-  const char *name = luaL_checkstring(L, 1);
+  const char *name = checked_name(L, 1);
   size_t key_len;
   const char *key = luaL_checklstring(L, 2, &key_len);
   size_t len;
