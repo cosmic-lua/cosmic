@@ -9,10 +9,11 @@ local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
 local Proxy = require("cosmic.tailnet.proxy")
-local Help = require("cmd.cosmic.help.tailscale")
 local tailnet = require("cmd.cosmic.tailnet")
-local verb_spec = require("cmd.cosmic.verb_spec")
 local bare = require("internal.build.bare")
+local type shared = require("cmd.cosmic.tailnet_run")
+local Help = require("cmd.cosmic.help.tailscale")
+local verb_spec = require("cmd.cosmic.verb_spec")
 local Test = require("cosmic.test")
 
 Test.policy{ loopback = { "127.0.0.1" }, profiles = { "system" } }
@@ -24,6 +25,7 @@ local record Host
   forced?: string
   programs?: {string}
   secrets?: mut {string: string}
+  last?: string
 end
 
 --- A run of `argv` with `files` to read: its exit code, the plan it
@@ -40,6 +42,17 @@ local function run(argv: {string}, files?: {string: string}, host?: Host): integ
       return text, ""
     end,
     data_dir = function(): string?, string return "/home/u/.local/share/cosmic", "" end,
+    last = function(): string? return h.last end,
+    launch = function(node: shared.Node, words: {string}, _: function(line: string)): integer
+      local line = "launch " .. node.hostname .. " " .. table.concat(words, "|")
+      said[#said + 1] = line
+      return 7
+    end,
+    join = function(state: string, to: string, port: integer, _: function(line: string)): integer
+      local line = ("join %s %s %d"):format(state, to, port)
+      said[#said + 1] = line
+      return bare.ok
+    end,
     serve = function(plan: tailnet.Plan, _: function(line: string)): integer
       served = plan
       return bare.ok
@@ -107,6 +120,48 @@ local function test_refusals()
     assert(code == bare.refused and plan == nil and said:find("usage: cosmic tailscale proxy", 1, true) ~= nil,
       table.concat(line, " ") .. ": " .. said)
   end
+end
+
+local function test_run_leaves_the_programs_words_alone()
+  local git: Host = { programs = { "/usr/bin/git" }, last = "laptop" }
+  local code, _, said = run({ "tailscale", "run", "git", "--version", "--state" }, nil, git)
+  assert(code == 7 and said == "launch laptop /usr/bin/git|--version|--state", said)
+  for _, line in ipairs({
+      { "tailscale", "run", "--hostname", "other", "--", "git", "--", "x" },
+      { "tailscale", "run", "--hostname=other", "git", "--", "x" },
+  }) do
+    local code2, _, said2 = run(line, nil, git)
+    assert(code2 == 7 and said2 == "launch other /usr/bin/git|--|x", said2)
+  end
+  local code3, _, said3 = run({ "tailscale", "run", "nowhere" }, nil, git)
+  assert(code3 == 127 and said3:find("no program nowhere", 1, true) ~= nil, said3)
+  for _, line in ipairs({ { "tailscale", "run" }, { "tailscale", "run", "--" }, { "tailscale", "run", "--bogus", "git" },
+      { "tailscale", "run", "--hostname" } }) do
+    local code4, _, said4 = run(line, nil, git)
+    assert(code4 == bare.refused and said4:find("usage: cosmic tailscale run", 1, true) ~= nil, said4)
+  end
+end
+
+local function test_connect_takes_a_host_and_a_port()
+  local code, _, said = run({ "tailscale", "connect", "hub", "22" }, nil, { last = "laptop" })
+  assert(code == 0 and said == "join /home/u/.local/share/cosmic/tailnet/laptop hub 22", said)
+  local wrong: {{string}} = { {}, { "hub" }, { "hub", "ssh" }, { "hub", "0" }, { "hub", "65536" }, { "hub", "22", "x" } }
+  for _, words in ipairs(wrong) do
+    local code2, _, said2 = run({ "tailscale", "connect", table.unpack(words) })
+    assert(code2 == bare.refused and said2:find("usage: cosmic tailscale connect", 1, true) ~= nil, said2)
+  end
+end
+
+--- The last hostname given is the default, but one of a state elsewhere
+--- is not kept for a default.
+local function test_the_last_hostname_is_the_default()
+  local _, plan = run({ "tailscale", "proxy" }, nil, { last = "laptop" })
+  assert(plan ~= nil and plan.hostname == "laptop" and plan.state == "/home/u/.local/share/cosmic/tailnet/laptop" and
+      plan.kept ~= true)
+  local _, given = run({ "tailscale", "proxy", "--hostname", "other" }, nil, { last = "laptop" })
+  assert(given ~= nil and given.hostname == "other" and given.kept == true)
+  local _, elsewhere = run({ "tailscale", "proxy", "--hostname", "other", "--state", "/s" })
+  assert(elsewhere ~= nil and elsewhere.kept ~= true)
 end
 
 local function test_browse_on_macos()

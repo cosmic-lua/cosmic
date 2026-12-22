@@ -47,6 +47,11 @@ local plural = require("internal.build.plural")
 local record sandbox_connect
   --- The process's own standard input and output as [`Io`], given the descriptors.
   standard_io: function(input: integer, output: integer): sandbox_connect.Io
+  --- Passes standard input to `conn` and `conn` to standard output until
+  --- both have ended, `first` the connection's first bytes, already read;
+  --- closes `conn`. False and why where either side failed. Runs in a task.
+  splice: function(conn: Net.Conn, first: string, io: sandbox_connect.Io,
+                   trace: function(step: string)): boolean, string
   --- Where the client reads, writes and complains.
   record Io
     --- A variable of the environment, or nil.
@@ -252,7 +257,7 @@ local function carry(conn: Net.Conn, first: string, io: sandbox_connect.Io, trac
       if not sent then
         -- Whether this is a fault or the far side's closing is known once
         -- the other task has read to the end of what it sends.
-        write_failed = "writing to the relay: " .. tostring(send_why)
+        write_failed = "writing to the connection: " .. tostring(send_why)
         return
       end
     end
@@ -268,7 +273,7 @@ local function carry(conn: Net.Conn, first: string, io: sandbox_connect.Io, trac
       trace("down: waiting for the relay")
       local more, why = conn:read(CHUNK)
       trace("down: read " .. (if more is string then plural.count(#more, "byte") else "end or failure: " .. tostring(why) end))
-      if more == nil then return fail("reading from the relay: " .. tostring(why)) end
+      if more == nil then return fail("reading from the connection: " .. tostring(why)) end
       if more == false then
         -- The far side has ended what it sends: ours hears it as the end of
         -- standard output.
@@ -422,5 +427,6 @@ function sandbox_connect.run(args: {string}, io?: sandbox_connect.Io): integer
 end
 
 sandbox_connect.standard_io = standard_io
+sandbox_connect.splice = carry
 
 return sandbox_connect
