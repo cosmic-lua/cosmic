@@ -418,6 +418,15 @@ local function test_a_failed_build_is_said_again_at_the_end(tmp: string)
   assert(again.result.ok, again.err)
   Fixture.contains(again.out, "error: the build broke")
   lacks(again.out, "compiling")
+  lacks(again.out, "the tree does not build")
+  -- One whose tree the compiler refuses, which bin/zig exits 5 for, is named so: a train is taken apart by it.
+  Fixture.write(fake .. "/bin/zig", "#!/bin/sh\nexit 5\n", 493)
+  local refused_temp = tmp .. "/refused-temp"
+  assert(Fs.mkdirs(refused_temp))
+  local refused = Fixture.call("refused", append(base, { "platform", "build" }), project, tmp .. "/logs",
+    context(fake, refused_temp, { TARGET = "x86_64-linux-musl", GITHUB_ACTIONS = "true" }), Clock.seconds(20))
+  assert(not refused.result.ok)
+  Fixture.contains(refused.out, "::error title=core build and boot%3A the tree does not build::")
   -- A build a signal ends, saying nothing, is said to have been ended.
   Fixture.write(fake .. "/bin/zig", "#!/bin/sh\nkill -KILL $$\n", 493)
   local quiet_temp = tmp .. "/quiet-temp"
@@ -460,6 +469,7 @@ local function test_a_local_build_copies_the_project_cache_into_o(tmp: string)
   assert(Fs.write(fake .. "/AGENTS.md", "fixture\n"))
   Fixture.write(fake .. "/bin/zig", [[#!/bin/sh
 printf '%s' "$COSMIC_ZIG_CACHE" > "$COSMIC_ZIG_CACHE/named"
+printf '%s' "$COSMIC_BOOT_WHOLE" > "$COSMIC_ZIG_CACHE/whole"
 exit 9
 ]], 493)
   local runner_temp = tmp .. "/runner-temp"
@@ -474,6 +484,8 @@ exit 9
   local copy = assert(Fs.absolute(fake)) .. "/o/zig-cache"
   assert(assert(Fs.read(copy .. "/o/entry")) == "compiled", "the project cache was not copied into o/")
   assert(assert(Fs.read(copy .. "/named")) == copy, "the build did not use the copy")
+  -- A tree with a refused file gets no tool on CI (internal/build/boot.tl).
+  assert(assert(Fs.read(copy .. "/whole")) == "1", "the boot was not told to refuse a tree that is not whole")
   assert(assert(Fs.status(from .. "/named")).exists == false, "the build wrote the cache it copied")
 end
 

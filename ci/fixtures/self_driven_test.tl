@@ -113,6 +113,19 @@ local function test_the_product_boots_its_own_tree_to_itself(tmp: string)
   -- The same tool but for the path it was built from: the prefix, the modules, their bytecode and every other row.
   assert(Fixture.stripped(written, tmp .. "/stripped.db") == Fixture.stripped(product, tmp .. "/stripped.db"),
     "the tool a boot the product drove wrote is not the product but for the path it was built from")
+
+  -- CI's boot of a tree with a refused file, a test alone, writes no tool and exits 5 (ci/orchestration.tl's
+  -- `TREE_REFUSED`); a boot of one's own writes it.
+  Fixture.write(tree .. "/internal/build/zz_refused_test.tl",
+    "local function test_refused()\n  local x: integer = \"no\"\n  assert(x)\nend\n")
+  local refused = Fixture.call_with_environment("self-driven-refused",
+    { tree .. "/bin/zig", "build", "boot", "-Dboot-cores=all" }, tree, diagnostics, Fixture.environment({
+      COSMIC_BOOTSTRAP = product,
+      COSMIC_PORTABLE_CACHE = tmp .. "/portable-cache",
+      COSMIC_BOOT_WHOLE = "1",
+    }), Clock.seconds(120))
+  assert(refused.result.code == 5, "a tree with a refused test: exit status was " .. tostring(refused.result.code) ..
+      ", want 5: " .. Fixture.read(refused.err))
 end
 
 --- The caller prepares terminals before confinement; no policy grants
