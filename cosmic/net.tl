@@ -1477,8 +1477,8 @@ local record Raced
   socket?: raw_socket.Socket
   --- The address `socket` reached.
   host?: string
-  --- Why there is no socket; with one, why the addresses tried before it
-  --- failed, "" where none did.
+  --- Why there is no socket; with one, why the other addresses that
+  --- failed did, "" where none did.
   trouble: string
   --- "timeout", "cancelled" or "other", where there is no socket.
   kind?: Failure.Kind
@@ -1693,8 +1693,9 @@ end
 --- With `opts.tls` the connection that won is secured, as
 --- [`Net.connect`]'s is, against `opts.server_name` or `host`. Where the
 --- server closes or resets it in the handshake, or `opts.timeout_ns`
---- ends the handshake, and `opts.connect_ns` is not over, the addresses
---- not yet known to fail are raced in turn; a handshake that fails in any
+--- ends the handshake, and the time to connect (`opts.connect_ns`, or
+--- else `opts.timeout_ns`) is not over, the addresses not yet known to
+--- fail are raced in turn; a handshake that fails in any
 --- other way, a certificate that does not verify above all, ends the
 --- dial. The lookup is waited for whole (no Resolution Delay), and the
 --- families are ordered from the resolver's first address, which the

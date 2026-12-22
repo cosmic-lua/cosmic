@@ -156,7 +156,7 @@ end
 --- Dials `addresses`, 127.0.0.1 twice by default, as `localhost` over TLS, trusting `ca`,
 --- where the server closes the first `dropped` connections before it
 --- answers and presents `pair` on the rest: the dial's failure, "" for
---- none, and the connections the server took.
+--- none, the connections the server took, and its port.
 local function dialed_twice(dropped: integer, pair: Tls.Pair, client: Tls.Client, addresses?: {string}): string, integer, integer
   local taken, port = 0, 0
   local failed = ""
