@@ -3,12 +3,13 @@
 --- ServerInfo, which a Go program outside the tree wrote with
 --- golang.org/x/crypto/nacl/box and the derp package; every frame a
 --- server sends, decoded; and two clients relaying through a server
---- written here, over loopback, in the clear.
+--- of [`internal.build.derp_fixture`], over loopback, in the clear.
 
 local Cipher = require("cosmic.cipher")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Derp = require("cosmic.tailnet.derp")
+local DerpWire = require("internal.cosmic.derp_wire")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
@@ -19,6 +20,7 @@ local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local Tls = require("cosmic.tls")
+local derp_fixture = require("internal.build.derp_fixture")
 
 Test.policy{ cpu_features = true, loopback = { "127.0.0.1" }, grants = { { path = "testdata/tls", letters = "r" } } }
 
@@ -43,14 +45,10 @@ local CLIENT_PUBLIC <const> = unhex("d89e3bad79437dbed9f843418304f460ff05c7fe81f
 local SERVER_PUBLIC <const> = unhex("79a631eede1bf9c98f12032cdeadd0e7a079398fc786b88cc846ec89af85a51a")
 
 -- derp.WriteFrame(FrameClientInfo, the client's key and box.Seal(NONCE,
--- json.Marshal(ClientInfo{Version: 2, CanAckPings: true}), ...)), then
--- the same with AppName "cosmic".
+-- json.Marshal(ClientInfo{Version: 2, CanAckPings: true}), ...)).
 local GO_CLIENT_INFO <const> = unhex("0200000068d89e3bad79437dbed9f843418304f460ff05c7fe81fe4a9577a804cb9367ff66" ..
     "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b73eb018bfc9ed10b0a3ea48ed5ef38bcc9d2320b66066db6872a60289dbb1bd8a" ..
     "b514539bdc4992a44ca3cda969ba76a4")
-local GO_CLIENT_INFO_APP <const> = unhex("020000007bd89e3bad79437dbed9f843418304f460ff05c7fe81fe4a9577a804cb9367ff66" ..
-    "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7bca72f3e7a5eb5f503d9bf72ec7ebbc19d2320b66066db6872a60289dbb1bd8a" ..
-    "b514539bdc4992a44ca3cda969ba76f556af575240668a4393fb9891284d48f846a4d9")
 -- ServerInfo{Version: 2} and {Version: 2, TokenBucketBytesPerSecond:
 -- 1000, TokenBucketBytesBurst: 2000}, sealed by the server to the client.
 local GO_SERVER_INFO <const> = unhex("0300000035a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b73d788f24ce2bab26b6" ..
@@ -70,7 +68,7 @@ local GO_NOT_PREFERRED <const> = unhex("070000000100")
 local UPGRADED <const> = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: DERP\r\nConnection: Upgrade\r\n\r\n"
 
 local function server_key_frame(): string
-  return Derp.frame(Derp.SERVER_KEY, Derp.MAGIC .. SERVER_PUBLIC)
+  return DerpWire.frame(DerpWire.SERVER_KEY, DerpWire.MAGIC .. SERVER_PUBLIC)
 end
 
 --- A Writer that keeps what is written.
@@ -107,19 +105,9 @@ end
 local function test_client_info_is_gos()
   assert(CLIENT.public.bytes == CLIENT_PUBLIC)
   assert(SERVER.public.bytes == SERVER_PUBLIC)
-  local info = assert(Derp.client_info(CLIENT, SERVER_PUBLIC, nil, NONCE))
-  assert(Derp.frame(Derp.CLIENT_INFO, info) == GO_CLIENT_INFO)
-  local named = assert(Derp.client_info(CLIENT, SERVER_PUBLIC, "cosmic", NONCE))
-  assert(Derp.frame(Derp.CLIENT_INFO, named) == GO_CLIENT_INFO_APP)
-end
-
-local function test_client_info_refuses_a_bad_app_name_and_low_order_key()
-  Test.raises(function() local _, _ = Derp.client_info(CLIENT, SERVER_PUBLIC, "tab\there") end, "app_name")
-  Test.raises(function()
-    local _, _ = Derp.client_info(CLIENT, SERVER_PUBLIC, string.rep("a", 33))
-  end, "app_name")
-  local info, _ = Derp.client_info(CLIENT, string.rep("\0", 32))
-  assert(info == nil)
+  local box_key = assert(Cipher.box_key(CLIENT, SERVER.public))
+  local info = DerpWire.client_info(CLIENT, box_key, NONCE)
+  assert(DerpWire.frame(DerpWire.CLIENT_INFO, info) == GO_CLIENT_INFO)
 end
 
 --- A client over bytes in memory: the server's side is `from_server`,
@@ -162,19 +150,19 @@ local function test_frames_received()
   local v4 = string.rep("\0", 10) .. "\xff\xff" .. "\192\0\2\7"
   local v6 = "\x20\x01\x0d\xb8" .. string.rep("\0", 11) .. "\1"
   local stream = GO_SERVER_INFO ..
-    Derp.frame(0x7f, "ignored") ..
-    Derp.frame(Derp.RECV_PACKET, peer .. "packet") ..
-    Derp.frame(Derp.RECV_PACKET, "short") ..
-    Derp.frame(Derp.KEEP_ALIVE, "") ..
-    Derp.frame(Derp.PING, seq(8, 1)) ..
-    Derp.frame(Derp.PONG, seq(8, 9)) ..
-    Derp.frame(Derp.PEER_GONE, peer) ..
-    Derp.frame(Derp.PEER_GONE, peer .. "\1") ..
-    Derp.frame(Derp.PEER_PRESENT, peer) ..
-    Derp.frame(Derp.PEER_PRESENT, peer .. v4 .. "\0\80" .. "\1" .. "\6cosmic") ..
-    Derp.frame(Derp.PEER_PRESENT, peer .. v6 .. "\1\187") ..
-    Derp.frame(Derp.HEALTH, "duplicate") ..
-    Derp.frame(Derp.RESTARTING, string.pack(">I4I4", 1500, 3000)) ..
+    DerpWire.frame(0x7f, "ignored") ..
+    DerpWire.frame(DerpWire.RECV_PACKET, peer .. "packet") ..
+    DerpWire.frame(DerpWire.RECV_PACKET, "short") ..
+    DerpWire.frame(DerpWire.KEEP_ALIVE, "") ..
+    DerpWire.frame(DerpWire.PING, seq(8, 1)) ..
+    DerpWire.frame(DerpWire.PONG, seq(8, 9)) ..
+    DerpWire.frame(DerpWire.PEER_GONE, peer) ..
+    DerpWire.frame(DerpWire.PEER_GONE, peer .. "\1") ..
+    DerpWire.frame(DerpWire.PEER_PRESENT, peer) ..
+    DerpWire.frame(DerpWire.PEER_PRESENT, peer .. v4 .. "\0\80" .. "\1" .. "\6cosmic") ..
+    DerpWire.frame(DerpWire.PEER_PRESENT, peer .. v6 .. "\1\187") ..
+    DerpWire.frame(DerpWire.HEALTH, "duplicate") ..
+    DerpWire.frame(DerpWire.RESTARTING, string.pack(">I4I4", 1500, 3000)) ..
     GO_SERVER_INFO_RATE
   local client <close>, sent = client_over(stream)
   taken(sent)
@@ -196,7 +184,7 @@ local function test_frames_received()
   m = assert(client:receive())
   assert(m.kind == "peer_present" and m.peer == peer and m.address == nil)
   m = assert(client:receive())
-  assert(m.address == "192.0.2.7" and m.port == 80 and m.flags == Derp.PRESENT_REGULAR and m.app_name == "cosmic")
+  assert(m.address == "192.0.2.7" and m.port == 80 and m.flags == 1 and m.app_name == "cosmic")
   m = assert(client:receive())
   assert(m.address == "2001:db8::1" and m.port == 443 and m.flags == nil)
   m = assert(client:receive())
@@ -234,8 +222,8 @@ local function test_send_all_is_one_write()
   local one, two = string.rep("a", 600), string.rep("b", 600)
   assert(client:send_all({ { SERVER_PUBLIC, one }, { SERVER_PUBLIC, two }, { SERVER_PUBLIC, string.rep("c", 900) } }))
   assert(#sent.parts == 1, tostring(#sent.parts))
-  assert(taken(sent) == Derp.frame(Derp.SEND_PACKET, SERVER_PUBLIC .. one) ..
-      Derp.frame(Derp.SEND_PACKET, SERVER_PUBLIC .. two))
+  assert(taken(sent) == DerpWire.frame(DerpWire.SEND_PACKET, SERVER_PUBLIC .. one) ..
+      DerpWire.frame(DerpWire.SEND_PACKET, SERVER_PUBLIC .. two))
   assert(client:drops() == 1)
 end
 
@@ -245,10 +233,10 @@ local function test_peer_present_leaves_out_a_bad_app_name()
   local peer = seq(32, 0x80)
   local v4 = string.rep("\0", 10) .. "\xff\xff" .. "\192\0\2\7"
   local before = peer .. v4 .. "\0\80" .. "\1"
-  local stream = Derp.frame(Derp.PEER_PRESENT, before .. "\6cos") ..
-    Derp.frame(Derp.PEER_PRESENT, before .. "\33" .. string.rep("a", 33)) ..
-    Derp.frame(Derp.PEER_PRESENT, before .. "\3a\tb") ..
-    Derp.frame(Derp.PEER_PRESENT, before .. "\32" .. string.rep("a", 32))
+  local stream = DerpWire.frame(DerpWire.PEER_PRESENT, before .. "\6cos") ..
+    DerpWire.frame(DerpWire.PEER_PRESENT, before .. "\33" .. string.rep("a", 33)) ..
+    DerpWire.frame(DerpWire.PEER_PRESENT, before .. "\3a\tb") ..
+    DerpWire.frame(DerpWire.PEER_PRESENT, before .. "\32" .. string.rep("a", 32))
   local client <close> = client_over(stream)
   for _ = 1, 3 do
     local m = assert(client:receive())
@@ -286,7 +274,7 @@ end
 --- silent for Derp.DEAD_NS) ends the client, as Go's client keeps every
 --- read's error.
 local function test_a_receive_that_times_out_ends_the_client()
-  local keep_alive = Derp.frame(Derp.KEEP_ALIVE, "")
+  local keep_alive = DerpWire.frame(DerpWire.KEEP_ALIVE, "")
   local reader: Scripted = { at = 1, skip = nil, steps = {
     { chunk = UPGRADED .. server_key_frame() .. keep_alive:sub(1, 3) }, { failure = Failure.cancelled() },
     { chunk = keep_alive:sub(4) }, { failure = Failure.timeout() }, { chunk = keep_alive },
@@ -389,7 +377,7 @@ end
 --- writes the pong and returns the ping.
 local function test_a_ping_waiting_to_be_answered_is_kept()
   Poll.run(function()
-    local client <close>, sent = gated_over(Derp.frame(Derp.PING, seq(8, 1)))
+    local client <close>, sent = gated_over(DerpWire.frame(DerpWire.PING, seq(8, 1)))
     local gate = Poll.notifier()
     sent.gate = gate
     local writer = Poll.spawn(function() assert(client:send(SERVER_PUBLIC, "hello derp")) end)
@@ -423,9 +411,21 @@ local function test_a_refused_upgrade_fails()
   local reader = Stream.from_string("HTTP/1.1 426 Upgrade Required\r\nContent-Length: 0\r\n\r\n")
   local client, why = Derp.client(reader, capture(), CLIENT)
   assert(client == nil and why.message:find("426", 1, true) ~= nil, tostring(why))
-  reader = Stream.from_string(UPGRADED .. Derp.frame(Derp.SERVER_KEY, "NOTMAGIC" .. SERVER_PUBLIC))
+  reader = Stream.from_string(UPGRADED .. DerpWire.frame(DerpWire.SERVER_KEY, "NOTMAGIC" .. SERVER_PUBLIC))
   client, why = Derp.client(reader, capture(), CLIENT)
-  assert(client == nil and why!.message ~= "")
+  assert(client == nil and why!.message:find("greeting is not its key", 1, true) ~= nil, tostring(why))
+  reader = Stream.from_string(UPGRADED:gsub("Upgrade: DERP", "Upgrade: websocket") .. server_key_frame())
+  client, why = Derp.client(reader, capture(), CLIENT)
+  assert(client == nil and why!.message:find("websocket", 1, true) ~= nil, tostring(why))
+end
+
+--- A server's key of low order, which shares no secret, is refused, given
+--- by the caller or by the server.
+local function test_a_server_key_of_low_order_is_refused()
+  local zeros = string.rep("\0", 32)
+  local greeting = DerpWire.frame(DerpWire.SERVER_KEY, DerpWire.MAGIC .. zeros)
+  assert(Derp.client(Stream.from_string(UPGRADED .. greeting), capture(), CLIENT) == nil)
+  assert(Derp.client(Stream.from_string(greeting), capture(), CLIENT, { server_key = zeros }) == nil)
 end
 
 --- With the server's key known, the login goes with the request and the
@@ -444,108 +444,15 @@ local function test_fast_start()
   assert(other == nil and why.message ~= "")
 end
 
---- Whether `bytes` went to `conn`: a client of the server may leave at
---- any time.
-local function sent(conn: Net.Conn, bytes: string): boolean
-  local ok, _ = conn:write(bytes)
-  return ok == true
-end
-
---- A DERP server for the tests: in the clear, one region, no mesh. It
---- relays SendPacket frames, pings each client once logged in, and tells
---- the others when a client leaves.
-local class FakeServer
-  secret: Key.Secret
-  --- Each client's connection by its key.
-  clients: mut {string: Net.Conn}
-  --- What each client sent besides packets, by key: "pong", "preferred".
-  heard: mut {string: {string}}
-  --- Whether a request asked for a fast start.
-  mut fast: boolean
-  --- The request line of the last request.
-  mut request_line: string
-
-  function serve(self, conn: Net.Conn)
-    local buffer = ""
-    while not buffer:find("\r\n\r\n", 1, true) do
-      local chunk, _ = conn:read()
-      if chunk == nil or chunk == false then return end
-      buffer = buffer .. chunk
-    end
-    local head_end = buffer:find("\r\n\r\n", 1, true)!
-    local head = buffer:sub(1, head_end)
-    self.request_line = head:match("^[^\r]*")!
-    assert(head:find("Upgrade: DERP", 1, true) ~= nil, head)
-    local fast = head:find("Derp-Fast-Start: 1", 1, true) ~= nil
-    if fast then self.fast = true end
-    if not fast then assert(conn:write(UPGRADED)) end
-    if not sent(conn, Derp.frame(Derp.SERVER_KEY, Derp.MAGIC .. self.secret.public.bytes)) then
-      return
-    end
-    local frames = Derp.frames(conn, nil, buffer:sub(head_end + 4))
-    local login, _ = frames:next()
-    if not (login is Derp.Frame) then return end
-    assert(login.type == Derp.CLIENT_INFO)
-    local key = login.payload:sub(1, 32)
-    local box = assert(Cipher.box_key(self.secret, assert(Key.public("x25519", key))))
-    local json = assert(Cipher.open("xsalsa20-poly1305", box, login.payload:sub(33, 56), login.payload:sub(57)))
-    local info = Json.decode_object(json)!
-    assert(info["version"] == 2 and info["CanAckPings"] == true, json)
-    self.clients[key] = conn
-    local heard: mut {string} = {}
-    self.heard[key] = heard
-    local nonce = string.rep("\7", 24)
-    if not sent(conn, Derp.frame(Derp.SERVER_INFO, nonce .. Cipher.seal("xsalsa20-poly1305", box, nonce, '{"version":2}'))) then
-      return
-    end
-    if not sent(conn, Derp.frame(Derp.PING, "pingpong")) then return end
-    while true do
-      local frame = frames:next()
-      if frame == nil or frame == false then break end
-      if frame.type == Derp.SEND_PACKET then
-        local dst = frame.payload:sub(1, 32)
-        local to = self.clients[dst]
-        if to ~= nil then
-          local _, _ = to:write(Derp.frame(Derp.RECV_PACKET, key .. frame.payload:sub(33)))
-        else
-          if not sent(conn, Derp.frame(Derp.PEER_GONE, dst .. "\1")) then return end
-        end
-      elseif frame.type == Derp.PONG then
-        heard[#heard + 1] = "pong " .. frame.payload
-      elseif frame.type == Derp.NOTE_PREFERRED then
-        local note = "preferred " .. tostring(frame.payload:byte()!)
-        heard[#heard + 1] = note
-      elseif frame.type == Derp.PING then
-        if not sent(conn, Derp.frame(Derp.PONG, frame.payload)) then return end
-      end
-    end
-    self.clients[key] = nil
-    for _, other in pairs(self.clients) do
-      local _, _ = other:write(Derp.frame(Derp.PEER_GONE, key .. "\0"))
-    end
-  end
-end
-
---- Runs `body` with the port of a fake server listening on loopback.
-local function with_server(body: function(port: integer, server: FakeServer))
+--- Runs `body` with the port of a DERP server listening on loopback.
+local function with_server(body: function(port: integer, server: derp_fixture.FakeDerp))
   Poll.run(function()
-    local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
-    local server: FakeServer = { secret = Key.generate("x25519"), clients = {}, heard = {}, fast = false,
-      request_line = "" }
     local tasks: mut {Poll.Task} = {}
-    local acceptor = Poll.spawn(function()
-      while true do
-        local conn = listener:accept()
-        if conn == nil then return end
-        local task = Poll.spawn(function()
-          local c <close> = conn
-          server:serve(c)
-        end)
-        tasks[#tasks + 1] = task
-      end
-    end)
-    body(listener.address.port!, server)
-    acceptor:cancel()
+    local server = derp_fixture.start_derp(function(f: function())
+      local task = Poll.spawn(f)
+      tasks[#tasks + 1] = task
+    end, { notices = true })
+    body(server.port, server)
     for _, task in ipairs(tasks) do
       task:cancel()
     end
@@ -565,7 +472,7 @@ local CONTROL <const>: {string: boolean} = { server_info = true, ping = true, ke
 --- Two clients log in to a server over loopback, relay packets both
 --- ways, answer its ping, and one hears when the other leaves.
 local function test_two_clients_relay_through_a_server()
-  with_server(function(port: integer, server: FakeServer)
+  with_server(function(port: integer, server: derp_fixture.FakeDerp)
     local url = "http://127.0.0.1:" .. tostring(port)
     local alice_key, bob_key = Key.generate("x25519"), Key.generate("x25519")
     local alice = assert(Derp.connect(url, alice_key, { preferred = true }))
@@ -601,7 +508,7 @@ end
 
 --- Sends from several tasks at once reach the peer whole.
 local function test_concurrent_sends_are_written_whole()
-  with_server(function(port: integer, _server: FakeServer)
+  with_server(function(port: integer, _server: derp_fixture.FakeDerp)
     local url = "http://127.0.0.1:" .. tostring(port)
     local alice_key, bob_key = Key.generate("x25519"), Key.generate("x25519")
     local alice <close> = assert(Derp.connect(url, alice_key))
@@ -629,7 +536,7 @@ local function test_concurrent_sends_are_written_whole()
 end
 
 local function test_fast_start_over_loopback()
-  with_server(function(port: integer, server: FakeServer)
+  with_server(function(port: integer, server: derp_fixture.FakeDerp)
     local url = "http://127.0.0.1:" .. tostring(port)
     local first = assert(Derp.connect(url, Key.generate("x25519")))
     local key = first.server_key
@@ -642,10 +549,26 @@ end
 
 --- A URL's path and query are asked for as they are written.
 local function test_connect_asks_for_the_urls_path_and_query()
-  with_server(function(port: integer, server: FakeServer)
+  with_server(function(port: integer, server: derp_fixture.FakeDerp)
     local _client <close> = assert(Derp.connect("http://127.0.0.1:" .. tostring(port) .. "/derp?probe=1",
       Key.generate("x25519")))
     assert(server.request_line == "GET /derp?probe=1 HTTP/1.1", server.request_line)
+  end)
+end
+
+--- A node is dialed in the clear with `http`, its cert name not looked
+--- at; a URL says itself how it is dialed.
+local function test_connect_to_a_node_in_the_clear()
+  with_server(function(port: integer, server: derp_fixture.FakeDerp)
+    local node: Derp.Node = {
+      name = "900a", region_id = 900, host_name = "127.0.0.1", cert_name = "sha256-raw:ab", stun_port = -1,
+      stun_only = false, derp_port = port, insecure_for_tests = false, can_port80 = false,
+    }
+    local client <close> = assert(Derp.connect(node, CLIENT, { http = true }))
+    assert(client.server_key == server.secret.public.bytes and server.request_line == "GET /derp HTTP/1.1")
+    Test.raises(function()
+      local _, _ = Derp.connect("http://127.0.0.1", CLIENT, { http = true })
+    end, "opts.http")
   end)
 end
 
@@ -663,8 +586,7 @@ end
 --- Runs `body` with the port of a fake server serving testdata/tls's
 --- a.pem, for `localhost` and `*.a.test` but no IP address, over TLS.
 local function with_tls_server(body: function(port: integer))
-  local server: FakeServer = { secret = Key.generate("x25519"), clients = {}, heard = {}, fast = false,
-    request_line = "" }
+  local server = derp_fixture.server({ notices = true })
   assert(Net.serve{
     listeners = { Net.tcp("127.0.0.1", 0) },
     tls = Tls.certs(Tls.static({ { cert = fixture("a.pem"), key = fixture("a.key") } })),

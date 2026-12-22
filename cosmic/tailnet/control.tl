@@ -50,6 +50,7 @@ local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Compress = require("cosmic.compress")
 local ControlMap = require("cosmic.tailnet.control_map")
+local Exchange = require("cosmic.tailnet.exchange")
 local Failure = require("cosmic.failure")
 local H2 = require("cosmic.http.h2")
 local Json = require("cosmic.json")
@@ -80,8 +81,6 @@ local MESSAGE_MOST <const> = 16 * 1024 * 1024
 --- of thousands of nodes.
 -- TODO: decode a map message as it streams, for a tailnet whose map is past these bounds.
 local DECODED_MOST <const> = 64 * 1024 * 1024
---- The most bytes of the HTTP/1.1 response to the upgrade or to `/key`.
-local HEAD_MOST <const> = 64 * 1024
 --- How long a map stream may go with no message before it is taken for
 --- dead: Go's watchdog. Control sends a keep-alive about every minute.
 local WATCHDOG_NS <const> = 120 * 1000000000
@@ -322,13 +321,6 @@ local function target(url: string, fallback?: boolean): (Target) | (nil, Failure
   return nil, refuse("the URL's scheme is " .. parts.scheme .. ", not http or https")
 end
 
---- The Host header of `host` at `port` by `scheme`.
-local function authority(host: string, port: integer, scheme: string): string
-  local name = if host:find(":", 1, true) ~= nil then "[" .. host .. "]" else host end
-  if (scheme == "https" and port == 443) or (scheme == "http" and port == 80) then return name end
-  return name .. ":" .. tostring(port)
-end
-
 --- A connection to `host` at `attempt`, over TLS for https: its
 --- addresses raced as [`Net.dial`] does, all within the timeout.
 local function dial(host: string, attempt: Attempt, opts: Control.Options): (Net.Conn) | (nil, Failure)
@@ -350,35 +342,6 @@ local function dial(host: string, attempt: Attempt, opts: Control.Options): (Net
   return conn
 end
 
---- What a one-off HTTP/1.1 exchange returns: the response and the
---- bytes read past its head.
-local record Exchanged
-  response: Message.Response
-  rest: string
-end
-
---- Writes `request` and reads one response; a 1xx response's head alone.
-local function exchange(conn: Net.Conn, request: string, timeout_ns: integer): (Exchanged) | (nil, Failure)
-  local ok, why = conn:write(request)
-  if ok == nil then return nil, why end
-  local reader = Message.response_reader({ head_bytes = HEAD_MOST, body_bytes = BODY_MOST })
-  local deadline = Clock.monotonic_ns() + timeout_ns
-  while true do
-    if Clock.monotonic_ns() > deadline then
-      return nil, refuse("the server did not answer in time")
-    end
-    local chunk, why2 = conn:read()
-    if chunk == nil then return nil, why2 end
-    local read = if chunk == false then reader:finish() else reader:feed(chunk) end
-    if read.status == "done" then
-      local rest = if chunk == false then "" else chunk:sub(read.next) end
-      return { response = assert(read.response), rest = rest }
-    elseif read.status ~= "more" then
-      return nil, refuse("the server's HTTP response does not read: " .. read.reason)
-    end
-  end
-end
-
 --- The server's Noise key, from `GET /key?v=<version>` at `host`.
 local function fetch_key(host: string, attempt: Attempt, opts: Control.Options): (Key.Public) | (nil, Failure)
   local conn, why = dial(host, attempt, opts)
@@ -386,15 +349,12 @@ local function fetch_key(host: string, attempt: Attempt, opts: Control.Options):
   local version = opts.version or Control.CAPABILITY_VERSION
   local request = assert(Message.format_request({
     method = "GET", target = "/key?v=" .. tostring(version),
-    headers = { Host = authority(host, attempt.port, attempt.scheme), Connection = "close" },
+    headers = { Host = Exchange.authority(host, attempt.port, attempt.scheme == "https"), Connection = "close" },
   }))
-  local got, why2 = exchange(conn, request, opts.timeout_ns or Clock.seconds(30))
+  local got, why2 = Exchange.run(conn, conn, request, 200, opts.timeout_ns or Clock.seconds(30))
   local _, _ = conn:close()
   if got == nil then return nil, why2 end
-  if got.response.status ~= 200 then
-    return nil, refuse(("GET /key answered %d"):format(got.response.status))
-  end
-  local body = got.response.body
+  local body = got.body
   local decoded = Json.decode(body)
   local o = Json.object_of(decoded)
   if o == nil then
@@ -513,27 +473,18 @@ local function upgrade(host: string, attempt: Attempt, control: Key.Public, opts
   local request = assert(Message.format_request({
     method = "POST", target = "/ts2021",
     headers = {
-      Host = authority(host, attempt.port, attempt.scheme), Upgrade = "tailscale-control-protocol",
+      Host = Exchange.authority(host, attempt.port, attempt.scheme == "https"), Upgrade = "tailscale-control-protocol",
       Connection = "upgrade", ["X-Tailscale-Handshake"] = Codec.base64(init.message),
     },
     body = "",
   }))
-  local got, why2 = exchange(conn, request, opts.timeout_ns or Clock.seconds(30))
-  if got == nil then
+  local rest, why2 = Exchange.upgrade(conn, conn, request, "tailscale-control-protocol",
+    opts.timeout_ns or Clock.seconds(30))
+  if rest == nil then
     local _, _ = conn:close()
-    return nil, why2
+    return nil, Failure.within(why2, "tailnet.control: the upgrade")
   end
-  local response = got.response
-  if response.status ~= 101 then
-    local _, _ = conn:close()
-    return nil, refuse(("the server answered the upgrade with %d, not 101"):format(response.status))
-  end
-  local next_protocol = response.headers["upgrade"] or ""
-  if next_protocol:lower() ~= "tailscale-control-protocol" then
-    local _, _ = conn:close()
-    return nil, refuse(("the server switched to %q, not tailscale-control-protocol"):format(next_protocol))
-  end
-  local secured, why3 = Noise.finish(init, Stream.prepend(got.rest, conn), conn)
+  local secured, why3 = Noise.finish(init, Stream.prepend(rest, conn), conn)
   if secured == nil then
     local _, _ = conn:close()
     return nil, why3
