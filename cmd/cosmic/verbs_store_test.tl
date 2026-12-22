@@ -181,6 +181,34 @@ local function test_help_refuses_its_line_ending_in_its_usage(tmp: string)
   end
 end
 
+--- `help <verb> <word>` prints the help of a command the verb reads itself (`todos add`), and says of a verb with
+--- none that its page is all there is.
+local function test_help_of_a_word_after_a_verb_with_no_subcommands(tmp: string)
+  local add = verbs_fixture.run(tmp, { "help", "todos", "add" })
+  assert(add.code == 0 and add.stdout:find("^usage: cosmic todos add ") ~= nil, add.stdout .. add.stderr)
+  local list = verbs_fixture.run(tmp, { "help", "todos", "list" })
+  assert(list.code == 0 and list.stdout == verbs_fixture.run(tmp, { "help", "todos" }).stdout, list.stdout .. list.stderr)
+  local unknown = verbs_fixture.run(tmp, { "help", "todos", "ad" })
+  assert(unknown.code == 2 and unknown.stderr:find("no such command: ad", 1, true) ~= nil, unknown.stderr)
+  for word, page in pairs({ ["mcp"] = "mcp", ["run"] = "run", ["pack"] = "pack", ["exit"] = "exit", ["-e"] = "eval" }) do
+    local none = verbs_fixture.run(tmp, { "help", word, "tools" })
+    assert(none.code == 2 and none.stderr:find(word .. " has no command with help of its own, so not tools; `cosmic help " ..
+        page .. "` is all of its help; usage: ", 1, true) ~= nil, none.stderr)
+  end
+  local empty = verbs_fixture.run(tmp, { "help", "mcp", "" })
+  assert(empty.code == 2 and empty.stderr:find("mcp has no command named by an empty word; usage: ", 1, true) ~= nil,
+    empty.stderr)
+  -- Words after the command are refused, not handed to it: it could run.
+  local written = tmp .. "/written.db"
+  local runs = verbs_fixture.run(tmp, { "help", "todos", "--", "index", written, "--" })
+  assert(runs.code == 2 and runs.stderr:find("todos index is asked about alone, not with ", 1, true) ~= nil,
+    runs.stderr)
+  assert(not assert(Fs.status(written)).exists, "help ran the command")
+  local mistyped = verbs_fixture.run(tmp, { "help", "tset", "x" })
+  assert(mistyped.code == 2 and mistyped.stderr:find("no such verb: tset; did you mean test?", 1, true) ~= nil,
+    mistyped.stderr)
+end
+
 --- `fetch` and `bom` take their modes as subcommands: help reaches each, a word no subcommand names is the
 --- default's, and a refusal ends in the subcommand's own usage.
 local function test_fetch_and_bom_take_their_modes_as_subcommands(tmp: string)
