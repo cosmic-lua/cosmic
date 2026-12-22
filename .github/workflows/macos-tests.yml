@@ -48,10 +48,10 @@
         },
 
         # As fuzz.yml's build: zig reads a restored file as a changed one
-        # (ci/zig_restat.tl).
+        # (ci/zig_restat.tl). With every platform's core, as the leg promises.
         {
           name: "build and boot",
-          run: "cosmic-ci zig-restat && cd .. && COSMIC_ZIG_CACHE=\"$COSMIC_ZIG_CACHE_SEED/zig-cache\" bin/zig build boot",
+          run: "cosmic-ci zig-restat && cd .. && COSMIC_ZIG_CACHE=\"$COSMIC_ZIG_CACHE_SEED/zig-cache\" bin/zig build boot -Dboot-cores=all",
         },
 
         # $TESTS unquoted, for a word each; read from the environment, so

@@ -300,8 +300,8 @@ first, with macOS: a manual run
 daily run does. without `macos` a branch's manual run runs no macOS.
 while you work on it, run only the tests you need there:
 `gh workflow run macos-tests.yml --ref <branch> -f tests="cosmic/net_test.tl"`. it takes some 5 minutes. read
-its log's last lines for how many tests ran: one that needs what macOS lacks is
-skipped, and the run is green.
+its log's last lines for how many tests ran: one that needs what macOS lacks does
+not run, and the run is green.
 
 a train tests each change with the others in it, so it can fail where each
 change passed alone. every job runs, and a suite runs every
