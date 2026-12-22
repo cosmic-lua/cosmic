@@ -15,9 +15,10 @@
   # check passed, whoever pushes it, and a push to train/** reports that
   # check: so the App's token can land a commit that no person saw. A push
   # by the job's own token starts no run, so nothing it pushes gets that
-  # check, and a pull request it opens runs its checks once a person
-  # approves the run on its page. The repository's settings let Actions
-  # create pull requests (Actions, General, Workflow permissions).
+  # check, and a pull request it opens runs its checks once someone who
+  # may write to the repository approves the run on its page. The
+  # repository's settings must let Actions create pull requests (Actions,
+  # General, Workflow permissions): where they do not, `open` fails.
   #
   # The agent runs as a user of its own, which may not sudo, in a copy
   # of the checkout it owns (.github/scripts/review-user.sh): as the
@@ -121,7 +122,8 @@
       if: "github.ref == 'refs/heads/main' && !cancelled() && needs.review.result != 'skipped'",
       "runs-on": "ubuntu-24.04",
       # To push each fix's branch and open its pull request. The last step
-      # alone is handed the token, and the checkout keeps none.
+      # alone is handed the token in its environment; the checkout, which
+      # takes it by default, keeps none.
       permissions: {contents: "write", "pull-requests": "write"},
       "timeout-minutes": 15,
       steps: [

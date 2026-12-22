@@ -17,7 +17,8 @@
 --- - a title of one line, a body of bounded size.
 ---
 --- A fix that fails one is skipped, with a warning, and the rest are
---- opened. A push makes its branch and refuses one that exists already
+--- opened; one that was pushed and could not be opened fails the job once
+--- the rest were tried. A push makes its branch and refuses one that exists already
 --- (a lease on no value), so no earlier branch, nor its pull request,
 --- takes commits. It reads FIXES (the directory the artifact was downloaded
 --- to), REPOSITORY, GITHUB_WORKSPACE (the checkout), GH_TOKEN and
@@ -141,7 +142,7 @@ function ReviewOpen.open(c: ReviewOpen.Context): string
   local list = assert(FIXES:decode_into((assert(Fs.read(listed))))).fixes
   local bundle = c.fixes .. "/fixes.bundle"
   assert(c.git({ "bundle", "verify", "--quiet", bundle }).ok, "the fixes' bundle does not verify against main")
-  local opened = 0
+  local opened, unopened = 0, 0
   local said: mut {string} = {}
   for i, fix in ipairs(list) do
     local why = malformed(fix)
@@ -160,7 +161,10 @@ function ReviewOpen.open(c: ReviewOpen.Context): string
     if why == nil then
       local made, trouble = GithubApi.object(c.client, "POST", "repos/" .. c.repository .. "/pulls",
         { title = fix.title, head = fix.branch, base = "main", body = fix.body, draft = true })
-      if made == nil then why = "opening the pull request failed: " .. trouble end
+      if made == nil then
+        why = "opening the pull request failed: " .. trouble
+        unopened = unopened + 1
+      end
     end
     local named = fix.branch:sub(1, 120)
     if why ~= nil then
@@ -171,6 +175,9 @@ function ReviewOpen.open(c: ReviewOpen.Context): string
       said[#said + 1] = named .. ": opened"
     end
   end
+  -- A branch with no pull request is seen by no one, and its name is taken.
+  assert(unopened == 0, "fixes were pushed and not opened, as the warnings above say (" .. tostring(unopened) ..
+      "): do the repository's settings let Actions create pull requests?")
   return "opened " .. tostring(opened) .. " of the fixes (" .. tostring(#list) .. ")" ..
     (if #said > 0 then ": " .. table.concat(said, ", ") else "" end)
 end
