@@ -414,7 +414,7 @@ local function plain(path: string): string
 end
 
 --- The archive's files PIN keeps: by archive path, the path each lands
---- at under the tree. `cosmic refresh` picks a fetched release's files
+--- at under the tree. `cosmic pack --refresh` picks a fetched release's files
 --- out of its archive with this too, by the rules its PIN names.
 function Vendor.kept(pin: Vendor.Pin, entries: {Archive.Entry}): {string:string}?, string
   local out: mut {string:string} = {}

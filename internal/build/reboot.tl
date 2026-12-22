@@ -1338,7 +1338,7 @@ end
 
 --- The staleness guard for a verb that runs `internal.build.*` Teal this binary
 --- embedded at its own boot before, or without, compiling the tree
---- itself -- `docs`, `uses`, `db`, `help`, `todos`, `fix`, and the
+--- itself -- `docs`, `uses`, `help`, `todos`, `fix`, and the
 --- `fresh` ones, `lsp` among them ([`cmd/cosmic/verb_spec.tl`]). `fix` compiles
 --- the tree after this check, with the code the check holds to it. Inside
 --- cosmic's own tree, an edit to that Teal is otherwise invisible
@@ -1390,7 +1390,7 @@ end
 --- databases alone, and `cosmic lsp`, which runs for good and so reads
 --- them at every stage and hover once a boot or a rebuild has moved the
 --- tool on, finds no module in the one and no docs in the other. `sql`
---- and `db` show the rows as stored, taking them to mean nothing.
+--- shows the rows as stored, taking them to mean nothing.
 ---
 --- Where the tree is not cosmic's own (a project, or `ci/`), the tool is
 --- held instead to the checkout it was built from, when it is that

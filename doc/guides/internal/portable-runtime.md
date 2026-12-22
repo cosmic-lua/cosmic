@@ -414,8 +414,8 @@ prefix, its host core put back and every range checked against its digest
 
 ## rebuild without replacing cores
 
-Running a Teal file, `cosmic test`, and the verbs `fix`, `docs`, `uses`, `db`,
-`todos`, `bom`, `refresh` and `help` compare fingerprints in cosmic's own tree through
+Running a Teal file, `cosmic test`, and the verbs `fix`, `docs`, `uses`,
+`todos`, `bom`, `pack` and `help` compare fingerprints in cosmic's own tree through
 [`internal.build.reboot`](../../../internal/build/reboot.tl) before going on. A Teal-only change can
 reuse the validated prefix. The rebuild projects a new database, combines it
 with that prefix, atomically replaces the logical artifact, and re-executes the

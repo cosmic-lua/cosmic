@@ -21,8 +21,9 @@ directory is `$XDG_CACHE_HOME/cosmic/trees/<key>`. When
 directory is under it ([`internal/build/paths.tl`]).
 
 [`bin/cosmic`] runs the tool from the build directory, from any
-directory. It boots first if there is no tool yet. `bin/cosmic db` says
-what the build directory's databases hold.
+directory. It boots first if there is no tool yet. `bin/cosmic cache`
+prints the paths and sizes of the build directory and the shared
+caches, and `bin/cosmic cache clean` removes them.
 
 The tool holds the core for this host only. To build a program that
 runs on every target, `cosmic build` needs every release core.

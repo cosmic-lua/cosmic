@@ -1,4 +1,4 @@
---- `cosmic refresh`: a copy of a cosmic binary whose data is newer.
+--- What `cosmic pack --refresh` does ([`cmd.cosmic.pack`]): a copy of a cosmic binary whose data is newer.
 ---
 --- A binary carries data the build read from the tree -- the CA roots
 --- it trusts ([`internal.build.roots`]), the time zones [`cosmic.time`] falls back
@@ -7,7 +7,7 @@
 --- with each dataset replaced from a newer release, and puts it back
 --- behind the same head -- launcher, cores and manifest byte for byte --
 --- in a new file: the tool itself by default, or any program `cosmic
---- build` wrote (`--binary`), since both carry the same tables. The
+--- build` wrote, since both carry the same tables. The
 --- binary it reads is never written.
 ---
 --- Each dataset is one entry of `datasets`: the component its
@@ -28,13 +28,9 @@
 --- were, and the table comes out as it was.
 
 local Archive = require("cosmic.archive")
-local Verb = require("cmd.cosmic.help.refresh")
-local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
-local Defer = require("cosmic.defer")
 local Hash = require("cosmic.hash")
 local Http = require("cosmic.http")
-local Proc = require("cosmic.proc")
 local Shape = require("cosmic.shape")
 local Sqlite = require("cosmic.sqlite")
 local Failure = require("cosmic.failure")
@@ -44,19 +40,13 @@ local Vendor = require("internal.build.vendor")
 local artifact = require("internal.build.artifact")
 local type raw_store = require("internal.cosmic.store")
 local bind = require("internal.build.bind")
-local clock = require("internal.build.clock")
 local onecrl = require("internal.build.onecrl")
 local roots = require("internal.build.roots")
 local work = require("internal.build.work")
 
-local logger = require("internal.build.logger")
-local log = logger.log
-local verb_spec = require("cmd.cosmic.verb_spec")
 local plural = require("internal.build.plural")
 
 local record refresh
-  --- The verb's registration: see cmd/cosmic/verb_spec.tl.
-  mut spec: verb_spec.Spec
   --- Whether `a` and `b` name the same file: never true when either is missing.
   same_file: function(a: string, b: string): boolean
 
@@ -98,12 +88,11 @@ local record refresh
     --- `path`, read and checked; `scratch` is a directory it may unpack
     --- into.
     read: function(path: string, scratch: string): refresh.Release?, string
-    --- Whether its versions are integers that only grow (OneCRL's
-    --- timestamps): a release whose version is lower than the one the
-    --- binary records is refused, fetched or given, since it replaces
-    --- the dataset whole, and a stale or replayed copy would drop what
-    --- the newer one holds.
-    ordered?: boolean
+    --- Why a release of version `now` does not replace the one of version `was`, or "": it is older. A release
+    --- replaces its dataset whole, so a stale or replayed copy, fetched or given, would undo what the newer one
+    --- says. nil for a dataset whose versions are not compared. The second result is what to say of a release
+    --- whose order is not known, or "".
+    older?: function(now: string, was: string): (string, string)
   end
 
   --- Which of an archive's files a vendored tree keeps, as its PIN
@@ -184,6 +173,22 @@ function refresh.next_page(link: string?): string?
   return nil
 end
 
+--- What orders the version of a CA bundle among those of its kind: an NSS release by its numbers, a bundle curl
+--- published by its date. "" for the kind of any other, which nothing orders.
+local function cacert_order(version: string): string, integer
+  local major, minor, patch = version:match("^NSS_(%d+)_(%d+)_?(%d*)_RTM$")
+  if major ~= nil then
+    -- One number orders them: no part of a version reaches 1000.
+    return "nss", (math.tointeger(tonumber(major)) or -1) * 1000000 +
+      (math.tointeger(tonumber(minor)) or 0) * 1000 + (math.tointeger(tonumber(patch)) or 0)
+  end
+  local year, month, day = version:match("^(%d%d%d%d)%-(%d%d)%-(%d%d)$")
+  if year ~= nil and month ~= nil and day ~= nil then
+    return "date", math.tointeger(tonumber(year .. month .. day)) or 0
+  end
+  return "", 0
+end
+
 --- The newest NSS release among the tags `refs` lists (GitHub's
 --- matching-refs JSON): the `NSS_<major>_<minor>[_<patch>]_RTM` tag of the
 --- greatest version, or nil when it lists none.
@@ -191,11 +196,8 @@ function refresh.newest_nss(refs: string): string?
   local newest: string? = nil
   local best = -1
   for tag in refs:gmatch('"ref"%s*:%s*"refs/tags/(NSS_[%d_]+_RTM)"') do
-    local major, minor, patch = tag:match("^NSS_(%d+)_(%d+)_?(%d*)_RTM$")
-    -- One number orders them: no part of a version reaches 1000.
-    local key = (math.tointeger(tonumber(major)) or -1) * 1000000 +
-      (math.tointeger(tonumber(minor)) or 0) * 1000 + (math.tointeger(tonumber(patch)) or 0)
-    if major ~= nil and key > best then
+    local kind, key = cacert_order(tag)
+    if kind == "nss" and key > best then
       newest, best = tag, key
     end
   end
@@ -268,8 +270,27 @@ local function fetch_text(url: string): string?, string
   return got.body, ""
 end
 
+--- How [`refresh.Dataset`]'s `older` says that `what` of version `now` is older than the binary's, of version `was`.
+local function stale(what: string, now: string, was: string): string
+  return ("the %s's version %s is older than the binary's %s: a stale or replayed copy would drop what the binary's holds")
+    :format(what, now, was)
+end
+
+--- [`refresh.Dataset`]'s `older` of the CA roots: an older bundle would trust again a root Mozilla dropped since. An
+--- NSS release and a dated bundle say nothing of each other's age, and a file may name no version (certdata.txt names
+--- none), so such a file is taken, and the line that says so says that its age is not known.
+function refresh.cacert_older(now: string, was: string): (string, string)
+  local kind, at = cacert_order(now)
+  local was_kind, was_at = cacert_order(was)
+  if kind == "" or kind ~= was_kind then
+    return "", "it may be older than the binary's " .. was .. ": the two versions have no order"
+  end
+  return if at < was_at then stale("CA bundle", now, was) else "" end, ""
+end
+
 local cacert: refresh.Dataset = {
   name = "cacert",
+  older = refresh.cacert_older,
   fetch = function(scratch: string): refresh.Source?, string
     -- Every page: GitHub lists at most 100 refs a page, in name order,
     -- and the newest release is not the last name.
@@ -378,7 +399,15 @@ local cacert: refresh.Dataset = {
 
 local revocations: refresh.Dataset = {
   name = "onecrl",
-  ordered = true,
+  older = function(version: string, carried: string): (string, string)
+    -- Timestamps, which only grow.
+    local now, was = math.tointeger(tonumber(version)), math.tointeger(tonumber(carried))
+    if now == nil then
+      return ("the changeset's version %s is no number: its order against the binary's %s is unknown"):format(
+        version, carried), ""
+    end
+    return if was ~= nil and now < was then stale("changeset", version, carried) else "" end, ""
+  end,
   fetch = function(scratch: string): refresh.Source?, string
     local text, trouble = fetch_text(onecrl_feed .. "?_expected=0")
     if text == nil then
@@ -753,21 +782,18 @@ local function apply(db: Sqlite.Handle, dataset: refresh.Dataset, source: refres
   if was == nil then
     return nil, was_trouble
   end
-  local version, url = was.version, was.url
+  local version, url, note = was.version, was.url, ""
   if sha256 ~= was.sha256 then
     version = if source.version ~= "" then source.version else release.version end
     if version == "" then
       version = "sha256:" .. sha256:sub(1, 12)
     end
     url = if source.url ~= "" then source.url else "file:" .. Fs.basename(source.path) end
-    local now, then_ = math.tointeger(tonumber(version)), math.tointeger(tonumber(was.version))
-    if dataset.ordered == true and now == nil then
-      return nil, ("the changeset's version %s is no number: its order against the binary's %s is unknown"):format(
-        version, was.version)
-    end
-    if dataset.ordered == true and then_ ~= nil and now ~= nil and now < then_ then
-      return nil, ("the changeset's version %s is older than the binary's %s: a stale or replayed copy would " ..
-        "drop what the binary's holds"):format(version, was.version)
+    local older = dataset.older
+    if older ~= nil then
+      local why, unordered = older(version, was.version)
+      if why ~= "" then return nil, why end
+      note = unordered
     end
   end
   local made, made_trouble = db:transact(function(): (true) | (nil, Failure)
@@ -786,6 +812,7 @@ local function apply(db: Sqlite.Handle, dataset: refresh.Dataset, source: refres
   end
   local change = if sha256 == was.sha256 then version .. " (as it was)" else was.version .. " -> " .. version end
   local line = ("%s %s, %s"):format(dataset.name, change, plural.count(release.count, "row"))
+  if note ~= "" then line = line .. "\n  " .. note end
   for _, why in ipairs(release.left_out) do
     line = line .. "\n  left out " .. why
   end
@@ -937,139 +964,5 @@ function refresh.binary(binary: string, out: string, chosen: {refresh.Dataset},
   end
   return lines, ""
 end
-
---- `cosmic refresh`'s command line: see [`cmd.cosmic.help.refresh`].
-local function run(argv: {string}): integer
-  local started = Clock.monotonic_ns()
-  -- A failure's complaint says why; only a run that passed is summarized.
-  local function passed(detail: string): integer
-    local _, _ = logger.summary("refresh", detail .. ", " .. clock.took(started))
-    return 0
-  end
-  local refuse = Flags.refuser(Verb, "cosmic refresh", function(line: string)
-    log:complain("refresh: " .. line)
-  end)
-  local parsed, parse_trouble = Flags.parse(argv, 2, assert(Verb.spec))
-  if parsed == nil then
-    return refuse(parse_trouble)
-  end
-  local out = parsed.values["-o"]
-  if out == nil then
-    return refuse("-o names the file to write")
-  end
-  if out == "-" then
-    return refuse("-o names a file, not - (standard output), which takes the report of what changed")
-  end
-  local by_name: mut {string:refresh.Dataset} = {}
-  for _, dataset in ipairs(refresh.datasets) do
-    by_name[dataset.name] = dataset
-  end
-  local wanted: mut {string:boolean} = {}
-  local sources: mut {string:string} = {}
-  for _, word in ipairs(parsed.words) do
-    if by_name[word] == nil then
-      return refuse("no such dataset: " .. word)
-    end
-    wanted[word] = true
-  end
-  local one_read = Flags.one_stdin(parsed.values, { "--binary", "--cacert", "--onecrl", "--tzdata" })
-  if one_read ~= "" then
-    return refuse(one_read)
-  end
-  -- A file given as "-" is standard input, which is kept in a file of its own first: a dataset is read by path,
-  -- an archive's members among them, and so is the binary.
-  local spooled: Flags.Spool? = nil
-  local _ <close> = Defer.new(function()
-    local spool = spooled
-    if spool ~= nil then spool:close() end
-  end)
-  -- A binary from standard input is written as one is run, mode 0755, which its copy keeps.
-  local function from_stdin(name: string): string?, string
-    local bytes, why = Flags.read("-")
-    if bytes == nil then return nil, name .. ": " .. why end
-    -- Named for the option, as the bill of materials records a file it read by its name ("file:cacert").
-    local spool, spool_why = Flags.spool(bytes, name:sub(3), if name == "--binary" then 0x1ed else nil end)
-    if spool == nil then return nil, name .. ": " .. spool_why end
-    spooled = spool
-    return spool.path, ""
-  end
-  for _, dataset in ipairs(refresh.datasets) do
-    local given = parsed.values["--" .. dataset.name]
-    if given == "-" then
-      local spool_path, spool_why = from_stdin("--" .. dataset.name)
-      if spool_path == nil then
-        log:complain("refresh: " .. spool_why)
-        return 1
-      end
-      given = spool_path
-    end
-    if given ~= nil then
-      local path, trouble = Fs.absolute(given)
-      if path == nil then
-        log:complain("refresh: " .. tostring(trouble))
-        return 1
-      end
-      sources[dataset.name] = path
-      wanted[dataset.name] = true
-    end
-  end
-  -- Neither a name nor a file: every dataset, from upstream.
-  local chosen: mut {refresh.Dataset} = {}
-  for _, dataset in ipairs(refresh.datasets) do
-    if next(wanted) == nil or wanted[dataset.name] == true then
-      chosen[#chosen + 1] = dataset
-    end
-  end
-  local binary = parsed.values["--binary"]
-  if binary == "-" then
-    local spool_path, spool_why = from_stdin("--binary")
-    if spool_path == nil then
-      log:complain("refresh: " .. spool_why)
-      return 1
-    end
-    binary = spool_path
-  end
-  -- The running binary is the file startup retained a descriptor on,
-  -- where one is: a binary renamed over this one after launch -- a package
-  -- upgrade -- is not refreshed in its place. Where none is retained, it
-  -- is the file its path names.
-  local held: raw_store.ArtifactFile? = nil
-  if binary == nil then
-    local running, trouble = Proc.executable()
-    if running == nil then
-      log:complain("refresh: " .. tostring(trouble))
-      return 1
-    end
-    binary = running
-    local file, _ = artifact.trusted_file(true)
-    held = file
-  end
-  if refresh.same_file(binary, out) then
-    log:complain("refresh: " .. out .. " is the binary it refreshes, which is never written")
-    return 1
-  end
-  local lines, trouble = refresh.binary(binary, out, chosen, sources, next(wanted) == nil, held)
-  if lines == nil then
-    log:complain("refresh: " .. trouble)
-    return 1
-  end
-  for _, line in ipairs(lines) do
-    log:say(line)
-  end
-  return passed("wrote " .. out)
-end
-
---- The `refresh` verb as [`cmd/cosmic/verb_list.tl`] lists it. What it copies is
---- a binary, not the tree, but its own code is the tree's: a stale tool
---- rebuilds first, as `bom` does.
-refresh.spec = {
-  name = "refresh",
-  guide = "none: refreshes the vendored CA bundle for the tree's maintainers, described by `cosmic help refresh`",
-  tests = { "cmd.cosmic.refresh_test", "cmd.cosmic.refresh_tool_test", "cmd.cosmic.refresh_store_test" },
-  run = function(argv: {string}): integer return run(argv) end,
-  bare = false,
-  takes = "the datasets to fetch",
-  fresh = true,
-}
 
 return refresh

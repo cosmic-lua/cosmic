@@ -12,7 +12,7 @@ the code itself.
 
 Each project has a build directory outside its checkout, and in it
 `build.db`, the working database every build and test run writes.
-`cosmic db` prints its path. `cosmic sql --build '<statement>'`, run in the
+`cosmic cache` prints its path. `cosmic sql --build '<statement>'`, run in the
 project's root, runs one read-only SQL statement against it and prints a
 header line and a row a line, separated by tabs (`--to csv` or
 `--to ndjson` for another format). A line on standard error says how many

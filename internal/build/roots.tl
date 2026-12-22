@@ -5,7 +5,7 @@
 --- the label the store gives it, and the date after which Mozilla trusts
 --- it for no server certificate issued (`distrust_after`), which
 --- [`core/trust.c`] enforces as it verifies a chain. A PEM bundle (curl's
---- cacert.pem, a file `cosmic refresh --cacert` is given) is read too,
+--- cacert.pem, a file `cosmic pack --cacert` is given) is read too,
 --- and names no such date.
 ---
 --- The database carries the bundle once, as DER, for every core the
@@ -226,7 +226,7 @@ end
 --- Writes `found` into the `ca_roots` table of the database `db` holds
 --- as `qualifier`, which must hold no rows yet: one row per distinct
 --- certificate, in digest order. `ca_roots` is a rowid table, so the
---- order rows go in is the order of the file's bytes. `cosmic refresh`
+--- order rows go in is the order of the file's bytes. `cosmic pack --refresh`
 --- writes a bundle it fetched through this too, so the same roots make
 --- the same table either way.
 function roots.put(db: Sqlite.Handle, qualifier: string, found: {roots.Root}): boolean, string
@@ -258,7 +258,7 @@ end
 --- a binary never ships trusting nothing by accident. A root the TLS
 --- stack cannot read ([`Http.check_certificate`]) fails it too, naming
 --- the root: [`core/trust.c`] would drop it as it loads them, so the
---- binary would trust less than its tree says. `cosmic refresh` leaves
+--- binary would trust less than its tree says. `cosmic pack --refresh` leaves
 --- such a root out of a fetched bundle; the tree's own holds none.
 function roots.fill(db: Sqlite.Handle, root: string, qualifier: string): boolean, string
   local path = root .. "/" .. bundle

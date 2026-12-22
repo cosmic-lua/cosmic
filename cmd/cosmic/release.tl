@@ -431,7 +431,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   --- The options of opening an asset. SHA256SUMS names the digest each
   --- download is checked against, so it trusts the minimal roots
   --- (and $SSL_CERT_FILE's), not every root the binary carries, as
-  --- `cosmic refresh` does.
+  --- `cosmic pack --refresh` does.
   local function opening(): Http.OpenOptions
     return { timeout_ns = Http.FOREVER, script = scripted(), follow = true,
       redirect_protocols = https_only, roots = "minimal", classical = classical }

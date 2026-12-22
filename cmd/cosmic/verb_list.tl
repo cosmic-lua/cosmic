@@ -40,6 +40,10 @@ local record verb_list
   --- Every verb, in the order of [`verb_list.groups`]: the order help prints them in.
   order: {string}
 
+  --- The verbs of earlier releases, each with what does its job now: a line that gives one, or `help` of one, is
+  --- refused with it.
+  removed: {string: string}
+
   --- The verbs that run at the root of the tree they are started in ([`cmd.cosmic.tree_root`]), each by which of its
   --- words are paths to read from where it was started: all of them ("all"), all but the first ("rest"), only those
   --- naming something that exists ("named"), or none that matter ("none": `docs`). `sql` looks in the working
@@ -49,16 +53,23 @@ local record verb_list
 end
 
 verb_list.tree_paths = {
-  test = "named", fix = "all", build = "all", db = "all", uses = "rest", todos = "named",
+  test = "named", fix = "all", build = "all", uses = "rest", todos = "named",
   docs = "none",
 }
 
 verb_list.groups = {
   { "Running code", "run", "standalone", "eval", "version", "sandbox", "agent" },
-  { "Project", "test", "fix", "build", "db", "lsp" },
-  { "Quick tools", "sql", "cache", "json", "hash", "codec", "archive", "fetch", "time", "rand", "qr", "profile", "acme", "tailscale", "tailnet", "mcp", "compile" },
+  { "Project", "test", "fix", "build", "lsp" },
+  { "Quick tools", "sql", "json", "hash", "codec", "archive", "fetch", "time", "rand", "qr", "profile", "acme", "tailscale", "tailnet", "mcp", "compile" },
   { "Lookup", "docs", "uses", "todos", "help" },
-  { "This binary", "pack", "bom", "refresh", "release" },
+  { "This binary", "pack", "bom", "release", "cache" },
+}
+
+verb_list.removed = {
+  refresh = "`cosmic pack [<file>] -o <copy> --refresh all` writes a copy with newer certificates and time zones; " ..
+    "--refresh cacert,tzdata chooses datasets, and --cacert, --onecrl and --tzdata read one from a file",
+  db = "`cosmic cache` names the databases and their sizes, `cosmic sql --build` lists the tables of build.db, and " ..
+    "`cosmic sql --build 'SELECT name, sum(pgsize) FROM dbstat GROUP BY name'` says what each costs in bytes",
 }
 
 --- The verbs of `groups` in turn: slot 1 of a group is its title, and its verbs follow.
@@ -109,10 +120,6 @@ verb_list.verbs = {
     command = function(): Flags.Command return require("cmd.cosmic.help.build") end,
     spec = function(): verb_spec.Spec return require("cmd.cosmic.build").spec end,
   },
-  db = {
-    command = function(): Flags.Command return require("cmd.cosmic.help.db") end,
-    spec = function(): verb_spec.Spec return require("cmd.cosmic.db").spec end,
-  },
   lsp = {
     command = function(): Flags.Command return require("cmd.cosmic.help.lsp") end,
     spec = function(): verb_spec.Spec return require("cmd.cosmic.lsp").spec end,
@@ -121,10 +128,6 @@ verb_list.verbs = {
   sql = {
     command = function(): Flags.Command return require("cmd.cosmic.help.sql") end,
     spec = function(): verb_spec.Spec return require("cmd.cosmic.sql").spec end,
-  },
-  cache = {
-    command = function(): Flags.Command return require("cmd.cosmic.help.cache") end,
-    spec = function(): verb_spec.Spec return require("cmd.cosmic.cache").spec end,
   },
   json = {
     command = function(): Flags.Command return require("cmd.cosmic.help.json") end,
@@ -207,13 +210,13 @@ verb_list.verbs = {
     command = function(): Flags.Command return require("cmd.cosmic.help.bom") end,
     spec = function(): verb_spec.Spec return require("cmd.cosmic.bom").spec end,
   },
-  refresh = {
-    command = function(): Flags.Command return require("cmd.cosmic.help.refresh") end,
-    spec = function(): verb_spec.Spec return require("cmd.cosmic.refresh").spec end,
-  },
   release = {
     command = function(): Flags.Command return require("cmd.cosmic.help.release") end,
     spec = function(): verb_spec.Spec return require("cmd.cosmic.release").spec end,
+  },
+  cache = {
+    command = function(): Flags.Command return require("cmd.cosmic.help.cache") end,
+    spec = function(): verb_spec.Spec return require("cmd.cosmic.cache").spec end,
   },
 }
 

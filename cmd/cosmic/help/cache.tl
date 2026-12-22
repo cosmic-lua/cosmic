@@ -1,18 +1,35 @@
---- `cosmic cache trim compiles PATH --since-ns N` keeps supported compile
---- and parse rows last used at or after N, a Unix nanosecond timestamp.
---- `trim verdicts PATH... --since-ns N` keeps an unreached cache whole;
---- `--whole` instead preserves all active verdict rows without vacuuming.
---- Paths are explicit and absolute. This running binary owns the formats
---- and never discovers, stages or rebuilds the candidate project.
---- Unknown schemas and unreadable files are retained. `--restored PATH`
---- compares retained compile keys against a pre-run snapshot without
---- deleting that snapshot. `--json` prints one versioned report with
---- per-file results, a complete canonical save digest when available,
---- and the fresh compile count when requested and established.
---- Writers must remain stopped through maintenance and the caller's save.
---- An incomplete WAL checkpoint, read or write suppresses the save digest.
---- Exit 0 means complete, 1 incomplete maintenance, 2 a refused command
---- line, and 5 output that could not be written. Diagnostics go to stderr; no summary is printed.
+--- `cosmic cache`: lists what cosmic keeps outside your project and can
+--- make or fetch again, one line for each place: its size, its name and its
+--- path. `cosmic cache clean [name...]` removes it.
+---
+--- - `tree` is this project's build directory: its databases, which are
+---   listed after it (`tree/build.db`), its tool and its programs. The next
+---   build makes it again.
+--- - `cores`, `build`, `verdicts`, `standalone`, `version`, `zig`,
+---   `zig-global`, `zig-project`, `vendor`, `vendor-libs` and `bootstrap`
+---   are caches that all projects share. The next run that needs one makes or downloads it again.
+--- - `trees` is the build directories of other projects. `clean` removes
+---   them only when you name it.
+--- - `agent` is the home of the agent's programs. `cosmic agent policy
+---   clear-home` empties it, and `clean` does not. `evals` holds results,
+---   and `clean` leaves it too.
+--- - A name that starts with `$` is a variable that puts a cache at a path
+---   you chose. `clean` does not remove that path.
+---
+--- `clean` with no name removes `tree` and the shared caches. It prints a
+--- line for each directory it removed, and for each it left with why. It
+--- removes nothing while another run of `test`, `build` or a rebuild of
+--- the tool uses a build directory in your cache, or in the one that
+--- `COSMIC_BUILD_HOME` names. It does not see other runs, such as a
+--- download by [`bin/zig`], which then starts over.
+---
+--- `clean` removes only what cosmic makes. A directory with the name of a
+--- cache stays when it holds anything else, when it holds a path that a
+--- `COSMIC_` or `ZIG_` variable names, when it or the directory it is in
+--- is a link, or when other users can write there.
+---
+--- `cosmic cache` stages and builds nothing, so it works in a project that
+--- does not build. The project is found as `test` finds it.
 --- @public
 
 local Flags = require("cosmic.flags")
@@ -22,15 +39,22 @@ local since: Flags.Option = { value = "N", about = "keep rows used at or after t
 local json: Flags.Option = { about = "print one versioned JSON maintenance report" }
 
 local command: Flags.Command = {
-  about = "trim the shared caches named",
-  usage = "trim <compiles|verdicts> ...",
+  about = "list or remove what cosmic caches",
+  usage = "[clean [name...]]",
   examples = {
-    { line = "trim compiles --since-ns 1700000000000000000 /var/cache/cosmic/compiles.db", about = "drop compile rows last used before that time" },
+    { line = "", about = "each cache, with its size and path" },
+    { line = "clean", about = "remove this project's build directory and the shared caches" },
+    { line = "clean tree", about = "remove this project's build directory alone" },
   },
   subcommands = {
+    list = { typed = "", about = "each cache, with its size and path", usage = "" },
+    clean = { about = "remove the caches named, or this project's build directory and the shared caches",
+      usage = "[name...]" },
+    -- What CI's cache steps run ([`ci/cache_trim.tl`]), on the pinned release: the formats are this binary's.
     trim = {
       about = "trim the cache files named",
       usage = "<compiles|verdicts> ...",
+      hidden = true,
       subcommands = {
         compiles = {
           about = "keep the compile and parse rows used since a time",
