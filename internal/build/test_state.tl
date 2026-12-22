@@ -434,6 +434,8 @@ local record test_state
     mut program_parts?: declared_key.ProgramParts
     mut program_parts_tried?: boolean
     mut observed?: Observed
+    --- Whether this run takes account of those reads ([`internal.build.test_key`]'s `observes`), nil until asked.
+    mut observing?: boolean
     unkeyed: mut {string:string}
     --- Whether each module's workers can be kept from running this
     --- program (`can_forbid`), by module path.

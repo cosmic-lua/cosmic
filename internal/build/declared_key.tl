@@ -586,8 +586,8 @@ end
 --- The digest of every row the SQLite database `database` holds, and
 --- its schema, but for the `meta` rows the condition `kept` (over `key`
 --- and `value`) is false of: each table's rows in order of
---- how their cells are spelled ([`spelled_cell`]), so the digest turns on what the rows are, not on
---- the pages they were written to. A virtual table is left to the shadow
+--- how their cells are spelled ([`spelled_cell`]), so the digest turns
+--- on what the rows are, not on the pages they were written to. A virtual table is left to the shadow
 --- tables that hold its rows. Nil and why where it cannot be read.
 ---
 --- Where `apart` is given, the rows of each table are left out of the
@@ -834,7 +834,10 @@ end
 
 --- The parts of the program at `path`, which `st` describes ([`declared_key.program_parts`]), or nil and why. Remembered
 --- as [`program`] is, so a run after an edit to a test, which moves no program, digests none of it.
--- TODO: digest the program and its parts in one pass: a run that needs both of a new program digests its database twice.
+
+-- TODO: digest the program and its parts in one pass: a run that needs both of a new program digests its database
+-- twice. It waits on nothing.
+
 local function remembered_parts(digests: declared_key.Digests, path: string,
                                 st: sys.Stat): declared_key.ProgramParts?, string
   local spelled = remembered(digests, parts_name(path), st, function(data: string): string
@@ -1805,7 +1808,8 @@ end
 
 --- The program at `path` in two parts: what every run of it reads, and the rest of what it carries by the names a
 --- process tells a read of it by ([`ProgramParts`]). Nil and why where it is no regular file, no artifact, or its
---- parts cannot be told ([`parts_of_data`]). Remembered in `digests`, from run to run too ([`declared_key.kept`]), by what `lstat` says of the file.
+--- parts cannot be told ([`parts_of_data`]). Remembered in `digests`, from run to run too ([`declared_key.kept`]), by
+--- what `lstat` says of the file.
 function declared_key.program_parts(digests: declared_key.Digests, path: string): declared_key.ProgramParts?, string
   local st, stat_trouble = sys.stat(path)
   if st == nil then return nil, path .. ": " .. stat_trouble end

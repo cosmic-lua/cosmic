@@ -3813,6 +3813,11 @@ end
 --- An incomplete run contributes no passes or coverage, but its completed
 --- failures disprove old passes. Keep only those tombstones after rolling
 --- back the run, and remove only their keys from the shared cache.
+
+-- TODO: forget what the failed tests read too: the rollback takes back the DELETE of [`test_key.keep`]'s
+-- `observed_verdicts` rows, so a later run whose key moved can stand on the pass before the failure. Delete the
+-- `owed.unread` rows beside the tombstones here, and where a finished run aborts. It waits on nothing.
+
 local function cancel_records(ctx: Run)
   local rec, handle = assert(ctx.rec), assert(ctx.handle)
   local ok, trouble = work.rollback(handle)

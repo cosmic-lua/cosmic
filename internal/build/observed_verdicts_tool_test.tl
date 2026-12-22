@@ -151,11 +151,10 @@ local function flagged_source(flag: string): string
     :gsub("  local started", "  assert(not assert(Fs.status(\"" .. flag .. "\")).exists, \"flagged\")\n%0"))
 end
 
---- A run given COSMIC_TEST_LAUNCHER, as one a test starts is, takes no account of what its tests read; but where an
---- earlier run did, in this checkout or in the shared verdicts, its failure forgets the pass that run kept.
-local function test_a_run_a_test_starts_only_forgets_what_was_read(tmp: string)
-  local flag = assert(Fs.absolute(tmp)) .. "/flag"
-  local project = project_in(tmp, flagged_source(flag))
+--- A run given COSMIC_TEST_LAUNCHER, as one a test starts is, takes no account of what its tests read while no such
+--- reads are kept.
+local function test_a_run_a_test_starts_keeps_no_reads(tmp: string)
+  local project = project_in(tmp, flagged_source(assert(Fs.absolute(tmp)) .. "/flag"))
   -- Any seed: one of no program's is ignored.
   project.env["COSMIC_TEST_LAUNCHER"] = "x"
   project.env["COSMIC_TEST_OBSERVED"] = nil
@@ -164,30 +163,39 @@ local function test_a_run_a_test_starts_only_forgets_what_was_read(tmp: string)
   change(project, "DELETE FROM verdicts")
   local unasked = project:run("unasked")
   assert(unasked:find("1 ran, 0 stood", 1, true) and not unasked:find("observed reads:", 1, true), unasked)
-  for _, held in ipairs({ "in this checkout", "in the shared verdicts" }) do
-    project.env["COSMIC_TEST_OBSERVED"] = "1"
-    change(project, "DELETE FROM verdicts")
-    local kept = project:run("kept")
-    assert(kept:find("1 ran, 0 stood", 1, true), kept)
-    -- Kept under another key, as before an edit to a module the test does not read: the failure's own names no pass.
-    edit(project.cache, "UPDATE declared_v1 SET key = 'was ' || key; UPDATE observed_v1 SET verdict = 'was ' || verdict")
-    if held == "in the shared verdicts" then
-      edit(support.build_dir(project.root) .. "/build.db", "DELETE FROM observed_verdicts")
-    else
-      edit(project.cache, "DELETE FROM observed_v1")
-    end
-    project.env["COSMIC_TEST_OBSERVED"] = nil
-    project.env["COSMIC_TEST_ALL"] = "1"
-    assert(Fs.write(flag, ""))
-    local failed = project:run("failed", true)
-    assert(failed:find("flagged", 1, true), failed)
-    project.env["COSMIC_TEST_ALL"] = nil
-    project.env["COSMIC_TEST_OBSERVED"] = "1"
-    edit(support.build_dir(project.root) .. "/build.db", "DELETE FROM verdicts")
-    local after = project:run("after", true)
-    assert(after:find("flagged", 1, true), held .. ": " .. after)
-    assert(Fs.remove(flag))
-  end
+end
+
+--- A failure in a run given COSMIC_TEST_LAUNCHER forgets the pass an earlier run kept with what it read, where
+--- `forget` leaves that pass alone in one of the two places it is kept.
+local function check_forgets(tmp: string, forget: function(project: Project))
+  local flag = assert(Fs.absolute(tmp)) .. "/flag"
+  local project = project_in(tmp, flagged_source(flag))
+  project.env["COSMIC_TEST_LAUNCHER"] = "x"
+  local kept = project:run("kept")
+  assert(kept:find("1 ran, 0 stood", 1, true), kept)
+  -- Kept under another key, as before an edit to a module the test does not read: the failure's own names no pass.
+  edit(project.cache, "UPDATE declared_v1 SET key = 'was ' || key; UPDATE observed_v1 SET verdict = 'was ' || verdict")
+  forget(project)
+  project.env["COSMIC_TEST_OBSERVED"] = nil
+  project.env["COSMIC_TEST_ALL"] = "1"
+  assert(Fs.write(flag, ""))
+  local failed = project:run("failed", true)
+  assert(failed:find("flagged", 1, true), failed)
+  project.env["COSMIC_TEST_ALL"] = nil
+  edit(support.build_dir(project.root) .. "/build.db", "DELETE FROM verdicts")
+  project.env["COSMIC_TEST_OBSERVED"] = "1"
+  local after = project:run("after", true)
+  assert(after:find("flagged", 1, true), after)
+end
+
+local function test_a_nested_failure_forgets_what_this_checkout_kept(tmp: string)
+  check_forgets(tmp, function(project: Project) edit(project.cache, "DELETE FROM observed_v1") end)
+end
+
+local function test_a_nested_failure_forgets_what_the_shared_verdicts_keep(tmp: string)
+  check_forgets(tmp, function(project: Project)
+    edit(support.build_dir(project.root) .. "/build.db", "DELETE FROM observed_verdicts")
+  end)
 end
 
 --- A host cache may hold what another test's processes read to fill it.

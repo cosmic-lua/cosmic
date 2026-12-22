@@ -1278,12 +1278,14 @@ end
 -- A run that shares verdicts ([`shared_verdicts`]) shares what they read with them, so a checkout with no record of
 -- its own, as each of CI's is, stands on another's. Under COSMIC_TEST_OBSERVED=0 none does: the run says only what
 -- would have stood.
--- A run that a test started takes no account of reads ([`observes`]): it runs a fixture's tests, most of them once, and
--- the program's parts would cost it more than they save.
--- TODO: carry the parts in the launcher's seed, so that such a run digests none.
+-- A run that a test started takes no account of reads until some are kept ([`observes`]): it runs a fixture's tests,
+-- most of them once, and the program's parts would cost it more than they save.
 -- None stands where o/bin holds any other program, which its key would hold by its rest alone.
 -- A process that cannot tell what it read (core/coverage.c) is a read of every module: another program (`sh`, `git`),
 -- one killed, one its sandbox keeps from the directory of the reports.
+--
+-- TODO: carry the parts in the launcher's seed ([`declared_key.launcher_seed`]), as the program's identity is, so that a
+-- run a test starts digests none and every run can take account of reads. It waits on nothing.
 
 --- How long a row of `observed_verdicts` is kept: two weeks.
 local observed_kept_ns <const> = 14 * 24 * 3600 * 1000000000
@@ -1323,14 +1325,14 @@ local function observed_of(rec: Recording): State.Observed
   local _, _ = rec.records:run("DELETE FROM observed_verdicts WHERE run_at_ns < ?1",
     { { integer = rec.run_at_ns - observed_kept_ns } })
   local known: mut {string:State.ObservedPass} = {}
-  local rows, _ = rec.records:rows("SELECT rest_key, names, digest, run_at_ns, elapsed_ns FROM observed_verdicts")
+  local rows, trouble = rec.records:rows("SELECT rest_key, names, digest, run_at_ns, elapsed_ns FROM observed_verdicts")
   for _, row in ipairs(rows or {}) do
     known[row:text(1)] = { names = row:text(2), digest = row:text(3), run_at_ns = row:integer(4),
       elapsed_ns = row:integer(5) }
   end
   local stands = Env.read("COSMIC_TEST_OBSERVED") ~= "0"
   local made: State.Observed = { known = known, stands = stands, ran = 0, would = 0, told = 0, all = {}, names = 0,
-    unkept = "" }
+    unkept = if rows == nil then tostring(trouble) else "" end }
   rec.observed = made
   return made
 end
@@ -1375,14 +1377,20 @@ end
 
 --- Whether this run takes account of what its tests read of the program: every run but one given COSMIC_TEST_LAUNCHER,
 --- as one a test starts is ([`launcher_env`]). That one does where COSMIC_TEST_OBSERVED is set, and where an earlier run
---- kept a test's reads: a failure must forget them ([`observed_keep`]), or a later run stands on the pass before it.
+--- kept a test's reads, in this checkout or the shared verdicts, or none can be told: a failure must forget them
+--- ([`observed_keep`]), or a later run stands on the pass before it. Worked out once a run.
 local function observes(rec: Recording): boolean
-  if Env.read("COSMIC_TEST_LAUNCHER") == nil or Env.read("COSMIC_TEST_OBSERVED") ~= nil then
-    return true
+  local observing = rec.observing
+  if observing == nil then
+    observing = Env.read("COSMIC_TEST_LAUNCHER") == nil or Env.read("COSMIC_TEST_OBSERVED") ~= nil
+    if not observing then
+      local kept, shared = observed_of(rec), rec.shared
+      observing = next(kept.known) ~= nil or kept.unkept ~= "" or
+        (shared ~= nil and shared_verdicts.holds_reads(shared))
+    end
+    rec.observing = observing
   end
-  if next(observed_of(rec).known) ~= nil then return true end
-  local shared = rec.shared
-  return shared ~= nil and shared_verdicts.holds_reads(shared)
+  return observing
 end
 
 --- For a test `m`'s `id` that is to run: where it runs the program, its key with the program's modules left out,
