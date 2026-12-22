@@ -67,6 +67,7 @@ local product_paths <const>: {string} = {
   "ci/cosmic-driver.pin", ".github/workflows/ci.yml", "ci/jobs.tl", "ci/fixtures/", "ci/testdata/portable/", "ci/fixture.tl", "ci/orchestration.tl",
   "ci/artifact_row.tl", "ci/launch.tl", "ci/launcher_fixture.tl", "ci/launcher_setup.tl", "ci/product_setup.tl",
   "ci/runtime_setup.tl", "test/portable/", "bin/cosmic-bootstrap", "bin/zig", "bin/zig.pin", "build.zig",
+  "internal/build/aws_lc.zig", "internal/build/vendor_libs.zig",
 }
 
 function ChangedPaths.reaching_product(listed: string): string?
