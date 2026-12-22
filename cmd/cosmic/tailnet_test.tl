@@ -76,8 +76,15 @@ local function run(argv: {string}, files?: {string: string}, host?: Host): integ
       end
       return nil
     end,
+    snap = function(path: string): string?
+      return if path:find("^/snap/") ~= nil then "/home/u/snap/chromium/common" else nil end
+    end,
+    policy = function(path: string): string?
+      if h.forced ~= nil and path:find("google-chrome", 1, true) ~= nil then return h.forced end
+      return nil
+    end,
     darwin = function(): boolean return h.darwin == true end,
-    forced = function(domain: string): string?
+    forced = function(domain: string, _: string): string?
       if h.forced ~= nil and h.forced:find(domain, 1, true) ~= nil then return h.forced end
       return nil
     end,
@@ -226,6 +233,136 @@ local function test_browse_refusals()
   assert(next(secrets) == nil, "a refused line makes no password")
 end
 
+local function test_browse_on_linux()
+  local state <const> = "/home/u/.local/share/cosmic/tailnet/cosmic-proxy"
+  local chrome <const> = "/etc/opt/chrome/policies/managed/corp.json"
+  local _, first = run({ "tailscale", "browse" }, nil, { programs = { "/usr/bin/firefox", "/usr/bin/brave-browser" } })
+  assert(first ~= nil and first.browser![1] == "/usr/bin/brave-browser" and first.profile == state .. "/browser")
+  local _, fox = run({ "tailscale", "browse" }, nil, { programs = { "/usr/bin/firefox" } })
+  assert(fox ~= nil and fox.browser![1] == "/usr/bin/firefox" and fox.profile == state .. "/firefox")
+  local _, snap = run({ "tailscale", "browse" }, nil, { programs = { "/snap/bin/chromium" } })
+  assert(snap ~= nil and snap.profile == "/home/u/snap/chromium/common/cosmic-tailnet/cosmic-proxy")
+  -- One whose policy sets a proxy is passed over, and refused where it is named or alone.
+  local _, other = run({ "tailscale", "browse" }, nil,
+    { programs = { "/usr/bin/google-chrome", "/usr/bin/firefox" }, forced = chrome })
+  assert(other ~= nil and other.browser![1] == "/usr/bin/firefox")
+  for _, line in ipairs({ { "tailscale", "browse" }, { "tailscale", "browse", "--browser", "google-chrome" } }) do
+    local code, _, said = run(line, nil, { programs = { "/usr/bin/google-chrome" }, forced = chrome })
+    assert(code == bare.undone and said:find(chrome .. " sets the browser's proxy", 1, true) ~= nil, said)
+  end
+end
+
+local function test_a_snap_is_known_by_its_program(tmp: string)
+  local script, other, core = tmp .. "/chromium-browser", tmp .. "/google-chrome", tmp .. "/chromium"
+  assert(Fs.write(script, "#!/bin/sh\nexec /snap/bin/chromium \"$@\"\n"))
+  assert(Fs.write(other, "#!/bin/bash\nexec x\n"))
+  assert(Fs.write(core, "\127ELF /snap/bin/chromium"))
+  assert(tailnet.snap_of("/snap/bin/firefox", "/home/u") == "/home/u/snap/firefox/common")
+  assert(tailnet.snap_of("/var/lib/snapd/snap/bin/brave", "/home/u") == "/home/u/snap/brave/common")
+  assert(tailnet.snap_of(script, "/home/u") == "/home/u/snap/chromium/common")
+  assert(tailnet.snap_of("/snap/bin/firefox_beta", "/home/u") == "/home/u/snap/firefox_beta/common")
+  -- As on a real machine, where the snap's name is itself a link to snapd's program.
+  assert(Fs.mkdirs(tmp .. "/snap/bin"))
+  assert(Fs.symlink(core, tmp .. "/snap/bin/opera"))
+  assert(tailnet.snap_of(tmp .. "/snap/bin/opera", "/home/u") == "/home/u/snap/opera/common")
+  assert(Fs.symlink("/snap/bin/chromium", tmp .. "/link"))
+  assert(tailnet.snap_of(tmp .. "/link", "/home/u") == "/home/u/snap/chromium/common")
+  assert(Fs.write(tmp .. "/noted", "#!/bin/sh\n# unlike /snap/bin/firefox\nexec x\n"))
+  assert(tailnet.snap_of(tmp .. "/noted", "/home/u") == nil)
+  assert(tailnet.snap_of(other, "/home/u") == nil and tailnet.snap_of(core, "/home/u") == nil)
+  assert(Env.with("HOME", "/home/u", function()
+    assert(tailnet.standard.snap(script) == "/home/u/snap/chromium/common")
+  end))
+end
+
+--- Each browser's own directories are read, and no other's.
+local function test_a_policy_on_linux(tmp: string)
+  local places: {{string}} = {
+    { "/usr/bin/google-chrome", "/etc/opt/chrome/policies/managed", "ProxyMode" },
+    { "/opt/google/chrome/chrome", "/etc/opt/chrome/policies/managed", "ProxySettings" },
+    { "/usr/bin/chromium", "/etc/chromium/policies/managed", "ProxyServer" },
+    { "/snap/bin/chromium", "/etc/chromium-browser/policies/managed", "ProxyMode" },
+    { "/usr/bin/brave-browser", "/etc/brave/policies/managed", "ProxyMode" },
+    { "/usr/bin/microsoft-edge-stable", "/etc/opt/edge/policies/managed", "ProxyMode" },
+    { "/usr/bin/vivaldi-stable", "/etc/vivaldi/policies/managed", "ProxyMode" },
+    { "/usr/bin/vivaldi", "/etc/chromium/policies/managed", "ProxyMode" },
+    { "/usr/bin/firefox", "/etc/firefox/policies", "Proxy" },
+    { "/usr/bin/firefox", "/usr/lib64/firefox/distribution", "network.proxy.type" },
+    { "/usr/bin/firefox", "/usr/lib/firefox/distribution", "Proxy" },
+  }
+  for i, place in ipairs(places) do
+    local program, dir, key = place[1]!, place[2]!, place[3]!
+    local root = tmp .. "/" .. tostring(i)
+    assert(Fs.mkdirs(root .. dir))
+    assert(Fs.write(root .. dir .. "/a.json", '{"HomepageLocation": "x"}'))
+    assert(tailnet.policy_of(program, root) == nil, program)
+    local file = root .. dir .. (if program:find("firefox") ~= nil then "/policies.json" else "/b.json" end)
+    assert(Fs.write(file, '{"' .. key .. '": {}}'))
+    assert(tailnet.policy_of(program, root) == file, program .. " " .. dir)
+    assert(tailnet.policy_of("/usr/bin/other", root) == nil)
+    assert(tailnet.policy_of("/usr/bin/x-" .. (if program:find("brave") ~= nil then "firefox" else "brave" end), root) == nil)
+    -- A browser named by a link is held by its own policy.
+    assert(Fs.symlink(program, root .. "/x-www-browser"))
+    assert(tailnet.policy_of(root .. "/x-www-browser", root) == file, program)
+  end
+  -- A browser's name that leads to a program of another name.
+  assert(Fs.mkdirs(tmp .. "/etc/brave/policies/managed"))
+  assert(Fs.write(tmp .. "/etc/brave/policies/managed/a", '{"ProxyMode": "direct"}'))
+  assert(Fs.symlink("wrapper", tmp .. "/brave-browser"))
+  assert(tailnet.policy_of(tmp .. "/brave-browser", tmp) == tmp .. "/etc/brave/policies/managed/a")
+  -- Firefox reads no other file of its directory.
+  assert(Fs.mkdirs(tmp .. "/etc/firefox/policies"))
+  assert(Fs.write(tmp .. "/etc/firefox/policies/policies.json.bak", '{"policies": {"Proxy": {}}}'))
+  assert(tailnet.policy_of("/usr/bin/firefox", tmp) == nil)
+  -- A Firefox of its own directory, by a link to it.
+  assert(Fs.mkdirs(tmp .. "/opt/distribution"))
+  assert(Fs.write(tmp .. "/opt/firefox", ""))
+  assert(Fs.write(tmp .. "/opt/distribution/policies.json", '{"policies": {"Proxy": {}}}'))
+  assert(Fs.symlink("opt/firefox", tmp .. "/firefox"))
+  assert(Fs.symlink(tmp .. "/opt/firefox", tmp .. "/whole"))
+  for _, link in ipairs({ "/firefox", "/whole" }) do
+    assert(tailnet.policy_of(tmp .. link, tmp) == tmp .. "/opt/distribution/policies.json", link)
+  end
+  assert(tailnet.standard.policy(tmp .. "/firefox") == tmp .. "/opt/distribution/policies.json")
+end
+
+local function test_firefox_on_macos(tmp: string)
+  local app = tmp .. "/Firefox.app"
+  local held = app .. "/Contents/Resources/distribution"
+  assert(Fs.mkdirs(held))
+  assert(Fs.write(held .. "/policies.json", '{"policies": {"Proxy": {}}}'))
+  for _, name in ipairs({ app, app .. "/", app .. "/Contents/MacOS/firefox" }) do
+    assert(tailnet.standard.forced("org.mozilla.firefox", name) == held .. "/policies.json", name)
+  end
+  local _, plan = run({ "tailscale", "browse", "--browser", "Firefox" }, nil, { darwin = true })
+  assert(plan ~= nil and plan.profile!:find("/firefox$") ~= nil, plan and plan.profile)
+  assert(Fs.symlink(app .. "/Contents/MacOS/firefox", tmp .. "/browser"))
+  for _, name in ipairs({ "Firefox", "Firefox Nightly", tmp .. "/browser" }) do
+    local code = run({ "tailscale", "browse", "--browser", name }, nil,
+      { darwin = true, forced = "/Library/Managed Preferences/org.mozilla.firefox.plist" })
+    assert(code == bare.undone, name)
+  end
+end
+
+--- Firefox is given its proxy in its profile, and its own flags.
+local function test_firefox_is_opened()
+  local root = assert(Fs.absolute(assert(Fs.mkdtemp("cosmic-tailnet-firefox-"))))
+  assert(Fs.symlink("firefox", root .. "/x-www-browser"))
+  assert(Fs.write(root .. "/firefox", "#!/bin/sh\nprintf '%s\\n' \"$@\" > '" .. root .. "/out'\n"))
+  assert(Fs.chmod(root .. "/firefox", 448))
+  local said: mut {string} = {}
+  tailnet.show({ listen = Net.tcp("127.0.0.1", 1080), shown = "127.0.0.1:1080", hostname = "laptop", state = root,
+    ephemeral = false, browser = { root .. "/x-www-browser" }, profile = root .. "/profile" }, "http://laptop/",
+    function(line: string) said[#said + 1] = line end)
+  assert(#said == 0, table.concat(said, "; "))
+  assert(assert(Fs.read(root .. "/out", 4096)) == "--profile\n" .. root .. "/profile\nhttp://laptop/\n")
+  local settings = assert(Fs.read(root .. "/profile/user.js", 4096))
+  assert(settings:find('"network.proxy.type", 2)', 1, true) ~= nil and
+      settings:find('"browser.fixup.dns_first_for_single_words", true)', 1, true) ~= nil, settings)
+  assert(settings:find('"network.proxy.autoconfig_url", "http://127.0.0.1:1080/proxy.pac"', 1, true) ~= nil, settings)
+  assert(Fs.remove_tree(root))
+end
+
 --- Each browser is held to its own policy, whatever the case or path it
 --- is named by, and one with no known policy to none.
 local function test_each_browser_has_its_own_policy()
@@ -335,5 +472,7 @@ local function test_a_policy_that_sets_the_proxy()
   assert(tailnet.forced_in({ root .. "/nowhere", root }, "com.google.Chrome") == root .. "/com.google.Chrome.plist")
   assert(tailnet.forced_in({ root }, "com.brave.Browser") == nil)
   assert(tailnet.forced_in({ root }, "com.microsoft.Edge") == nil)
+  assert(Fs.write(root .. "/org.mozilla.firefox.plist", "bplist00 ... Proxy Mode"))
+  assert(tailnet.forced_in({ root }, "org.mozilla.firefox") == root .. "/org.mozilla.firefox.plist")
   assert(Fs.remove_tree(root))
 end
