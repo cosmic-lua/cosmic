@@ -1,0 +1,13 @@
+file: src/lstrlib.c
+note: a search goes from a place its pattern fails at to the next place its first item matches (52 to 56), not to the next byte. Upstream calls match() at each byte, so `s:gsub("%s", "")` over a text of few blanks spends its time on calls that fail at once. MatchState holds that first item, and the bytes it matches once the search has passed over enough of them.
+--- find
+  FailedRun failed[MAXFAILED];
+  lua_State *L;
+--- replace
+  FailedRun failed[MAXFAILED];
+  const char *lead;  /* the item each match starts with; NULL if not looked for, 'p_end' if none */
+  const char *lead_end;
+  int npassed;  /* bytes the item was tried on, up to LEADTRIES */
+  unsigned char leadset[(UCHAR_MAX + 1) / CHAR_BIT];  /* what it matches, after LEADTRIES */
+  lua_State *L;
+--- end

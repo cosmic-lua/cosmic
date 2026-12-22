@@ -1,0 +1,65 @@
+file: src/lstrlib.c
+note: the first item is looked for when a match has failed, not here, so a search that matches where it starts pays nothing.
+--- find
+  ms->nfailed = 0;
+}
+--- replace
+  ms->nfailed = 0;
+  ms->lead = NULL;
+}
+
+
+/* bytes a first item is tried on before the set of what it matches is made */
+#define LEADTRIES	256
+
+
+/*
+** The first place from 's' on where the pattern at 'p', which has failed
+** at the byte before 's', could match: 's' itself where its matches need
+** not start with an item of their own, 'src_end' where the item matches
+** nowhere. The match that failed read the item, so 'classend' raises
+** nothing here.
+*/
+static const char *next_start (MatchState *ms, const char *s, const char *p) {
+  if (ms->lead == NULL) {
+    ms->lead = ms->p_end;
+    ms->npassed = 0;
+    while (*p == '(')  /* a capture starts where its first item does */
+      p += (*(p + 1) == ')') ? 2 : 1;
+    if (p < ms->p_end && *p != ')' && !(*p == '$' && p + 1 == ms->p_end) &&
+        !(*p == L_ESC && (*(p + 1) == 'b' || *(p + 1) == 'f' ||
+                          isdigit(cast_uchar(*(p + 1)))))) {
+      const char *ep = classend(ms, p);
+      if (*ep != '*' && *ep != '?' && *ep != '-') {  /* matches a byte? */
+        ms->lead = p;
+        ms->lead_end = ep;
+      }
+    }
+  }
+  p = ms->lead;
+  if (p == ms->p_end || s >= ms->src_end) return s;
+  if (ms->lead_end == p + 1 && *p != '.') {  /* one byte? */
+    s = cosmic_find_byte(s, cast_uchar(*p), ct_diff2sz(ms->src_end - s));
+    return (s != NULL) ? s : ms->src_end;
+  }
+  while (ms->npassed < LEADTRIES) {
+    if (s == ms->src_end || singlematch(ms, s, p, ms->lead_end)) return s;
+    s++;
+    if (++ms->npassed == LEADTRIES) {
+      int c;
+      memset(ms->leadset, 0, sizeof(ms->leadset));
+      for (c = 0; c <= UCHAR_MAX; c++) {
+        char byte = cast_char(c);
+        MatchState one;
+        one.src_end = &byte + 1;
+        if (singlematch(&one, &byte, p, ms->lead_end))
+          ms->leadset[c / CHAR_BIT] |= cast_uchar(1 << (c % CHAR_BIT));
+      }
+    }
+  }
+  while (s < ms->src_end &&
+         !(ms->leadset[cast_uchar(*s) / CHAR_BIT] & (1 << (cast_uchar(*s) % CHAR_BIT))))
+    s++;
+  return s;
+}
+--- end

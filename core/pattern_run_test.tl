@@ -1,4 +1,5 @@
 --- A pattern search tries no repeat again at a place where it has failed (patch/lua/48-pattern-run-state.txt and those
+--- after it), and passes over the places its first item does not match (patch/lua/52-pattern-start-state.txt and those
 --- after it): it finds what trying every start finds, and its work is in proportion to the text where the pattern has no
 --- `%b`, no repeat before a back reference and no more than 16 repeats that fail.
 
@@ -64,31 +65,69 @@ local function test_a_search_finds_what_trying_each_start_finds()
   end
 end
 
---- What `gsub` and `gmatch` do, by each start: a match that is empty where the last one ended is passed over.
+--- Patterns by what their first item is: a byte, a class, a set, one in captures, one that may be passed over, and what
+--- is no item at all.
+local STARTS <const> = { "a", "ab", "a+b", "a$", "(a)(b)", "((a)b)", "()a", "()", "(()a)b", "%a", "%A%a", "%s", "%S+", "%z", "%%",
+  "%$", "%.", "%d%d", "[abc]", "[^%z\1-\250]", "[%s%d]+x", "[]]", "[^]]", "[%]a-]", "[\200-\255]", "\255", "\0", "\0a", ".", "..$",
+  "$", "$a", "($)", "($)a", "a*", "a?b", "a-b", "%a*%d", "(%d?)a", "%bab", "%f[%a]%a", "(%f[%d])%d", "(a)%1", "(%a)%1",
+  "[%a]b*%s", "(%s)(%s)" }
+
+--- What `gsub` and `gmatch` do, by each start: a match that is empty where the last one ended is passed over. The text
+--- with a byte 1 for each match, and how many matches there are.
+local function walked(text: string, pattern: string): string, integer
+  local out: mut {string} = {}
+  local count = 0
+  local at, last = 1, 0
+  while at <= #text + 1 do
+    local from, to = text:find("^" .. pattern, at)
+    if from ~= nil and to ~= nil and to + 1 ~= last then
+      out[#out + 1] = "\1"
+      count = count + 1
+      at, last = to + 1, to + 1
+    else
+      local kept = text:sub(at, at)
+      out[#out + 1] = kept
+      at = at + 1
+    end
+  end
+  return table.concat(out), count
+end
+
+--- Checks `gsub` and `gmatch` of `pattern` over `text` by [`walked`].
+local function walks_as_each_start(text: string, pattern: string)
+  local said = ("%q in %q"):format(pattern, text)
+  local want, matches = walked(text, pattern)
+  local got, count = text:gsub(pattern, function(): string return "\1" end)
+  assert(count == matches, said)
+  assert(got == want, said)
+  local seen = 0
+  for _ in text:gmatch(pattern) do seen = seen + 1 end
+  assert(seen == matches, said)
+end
+
 local function test_a_walk_of_the_matches_is_that_of_each_start()
   for _, text in ipairs(texts()) do
-    for _, pattern in ipairs(PATTERNS) do
-      local out: mut {string} = {}
-      local spans: mut {string} = {}
-      local at, last = 1, 0
-      while at <= #text + 1 do
-        local from, to = text:find("^" .. pattern, at)
-        if from ~= nil and to ~= nil and to + 1 ~= last then
-          out[#out + 1] = "<" .. text:sub(from, to) .. ">"
-          spans[#spans + 1] = text:sub(from, to)
-          at, last = to + 1, to + 1
-        else
-          out[#out + 1] = text:sub(at, at)
-          at = at + 1
-        end
-      end
-      local said = ("%q in %q"):format(pattern, text)
-      local got, count = text:gsub(pattern, function(): string return "\1" end)
-      assert(count == #spans, said)
-      assert(got == (table.concat(out):gsub("<[^>]*>", "\1")), said)
-      local seen = 0
-      for _ in text:gmatch(pattern) do seen = seen + 1 end
-      assert(seen == #spans, said)
+    for _, pattern in ipairs(PATTERNS) do walks_as_each_start(text, pattern) end
+  end
+end
+
+--- A long search makes a set of the bytes the first item matches: these texts are long enough for that, and two hold
+--- every byte.
+local function test_a_long_search_finds_what_trying_each_start_finds()
+  local every: mut {string} = {}
+  for c = 0, 255 do
+    local byte = string.char(c)
+    every[#every + 1] = byte
+  end
+  local bytes = table.concat(every)
+  local long <const> = { bytes .. bytes .. "ab \0a", ("-"):rep(300) .. bytes:reverse(),
+    ("-"):rep(600) .. "aab]12x \200\255$a  ", ("-"):rep(256) .. "a", ("-"):rep(257), ("a-"):rep(300) .. "ab" }
+  for _, text in ipairs(long) do
+    for _, pattern in ipairs(STARTS) do
+      walks_as_each_start(text, pattern)
+      local from, to = text:find(pattern)
+      local want_from, want_to = first(text, pattern, 1)
+      assert(from == want_from and to == want_to, pattern)
     end
   end
 end
@@ -117,4 +156,6 @@ local function test_a_malformed_pattern_raises_from_its_first_start()
   end
   local unread = "a+%"
   assert(("bbb"):find(unread .. "") == nil)
+  assert(("b"):rep(600):find(unread .. "") == nil)
+  Test.raises(function() local _ = (("b"):rep(600) .. "a"):find(unread .. "") end)
 end

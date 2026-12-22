@@ -1,0 +1,7 @@
+file: src/lstrlib.c
+note: find and match go to the next place that can match.
+--- find
+    } while (s1++ < ms.src_end && !anchor);
+--- replace
+    } while (s1 < ms.src_end && !anchor && (s1 = next_start(&ms, s1 + 1, p)) != NULL);
+--- end

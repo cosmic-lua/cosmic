@@ -1,0 +1,16 @@
+file: src/lstrlib.c
+note: gsub goes to the next place that can match, as find does, and adds what it passes over to the result at once. It stops after one try of an anchored pattern, so it looks for no other place then.
+--- find
+    else if (src < ms.src_end)  /* otherwise, skip one character */
+      luaL_addchar(&b, *src++);
+    else break;  /* end of subject */
+    if (anchor) break;
+--- replace
+    else if (anchor || src == ms.src_end) break;
+    else {  /* otherwise, skip to where it can match */
+      const char *next = next_start(&ms, src + 1, p);
+      luaL_addlstring(&b, src, ct_diff2sz(next - src));
+      src = next;
+    }
+    if (anchor) break;
+--- end
