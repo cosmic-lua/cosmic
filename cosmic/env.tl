@@ -10,6 +10,8 @@ local record Env
   enum Name
     --- "0" refuses a stale tool where it would boot.
     "COSMIC_AUTO_BOOT"
+    --- "1" has a boot write no tool from a tree with any refused file, a test's among them, as CI does.
+    "COSMIC_BOOT_WHOLE"
     --- The nonce of the session file a replaced `cosmic lsp` hands its successor.
     "COSMIC_LSP_HANDOFF"
     --- "0" turns the build's caches off.

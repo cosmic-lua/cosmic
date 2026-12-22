@@ -24,11 +24,15 @@
 --- - a train that main moved past, by one landed by hand, is dropped, and
 ---   built again;
 --- - one whose run is going is left to it;
---- - one whose run failed for the first time has its failed jobs run again;
+--- - one whose run failed for the first time has its failed jobs run again,
+---   but for one with a file the compiler refused: that is taken apart at
+---   once, since the same tree is refused again, and main, which passed, holds
+---   none. A break that keeps the boot's own code from loading says no such
+---   thing, and is run again;
 --- - one that passed moves main (never forced: git refuses it where main
 ---   moved), unless one of its pull requests was closed, pushed to or
 ---   made a draft since: then the train is dropped, and built again;
---- - one that failed twice, or whose push started no run, is taken apart.
+--- - one that failed twice, that does not build, or whose push started no run, is taken apart.
 ---   Its pull requests become suspects, and the next train is the first half
 ---   of the suspects, until the one that fails is alone in a train. That one
 ---   is put off, with a comment that says what failed;
@@ -576,7 +580,7 @@ local function failures(c: Train.Context, run: RunItem?): string
     (if #lines == 0 then "\n\nNo job said which test failed, so the runner may be at fault." else quoted(table.concat(lines, "\n")) end)
 end
 
---- Takes apart the train `name` of `members`, whose run `run` failed twice, or never
+--- Takes apart the train `name` of `members`, whose run `run` failed for good, or never
 --- started: its pull requests are the suspects, and no other is. One that
 --- was withdrawn, locked or pushed to since is neither. `share` is what the
 --- smaller trains run of the checked suites, and `note` what is said besides
@@ -602,7 +606,7 @@ local function took_apart(c: Train.Context, name: string, members: {Member}, run
     end
     -- A step that stopped after it put this off has said why.
     if standing(c, pull.number, pull.head.sha).state ~= "off" then
-      put_off(c, pull, "This change failed the train's tests twice, alone on main: " .. failures(c, run) .. note)
+      put_off(c, pull, "This change failed the train's run, alone on main: " .. failures(c, run) .. note)
     end
     return "put off, since it fails alone: #" .. tostring(only.number)
   end
@@ -1175,10 +1179,14 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
     end
     return name .. (if why == "" then " landed: " .. sha else " passed, and is built again: " .. why end), ""
   end
+  local failed = PrereleaseSweep.failed_messages(c.client, c.repository, run.id)
+  -- Every job stopped before its tests, so none of them asks for a wide share.
+  if failed.unbuilt then
+    return name .. " does not build: " .. took_apart(c, name, members, run, pulls, share, ""), ""
+  end
   if run.run_attempt == 1 and ran_again(c, run) then
     return nil, name .. " failed its first attempt: its failed jobs run again"
   end
-  local failed = PrereleaseSweep.failed_messages(c.client, c.repository, run.id)
   local again = widened(share, failed)
   local blame = as_main_fails(c, name, members, failed, pulls, again)
   if blame.waiting ~= "" then return nil, blame.waiting end

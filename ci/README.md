@@ -441,6 +441,9 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   only to a train's commit, so its check of what changed holds main's whole
   tree. A test that fails stops no other (no `--bail`): the changes of a
   train are several, and one run of a suite names each to leave out.
+  But where the compiler refuses a file of the tree, each job that builds ends
+  at its boot, in minutes (`COSMIC_BOOT_WHOLE=1`), and the train is taken
+  apart after that one run.
 - **a push to main** runs what fills the caches: a pull request's two jobs
   and the native suites of `linux-aarch64` and `alpine-x86_64`. Each suite
   saves its leg's verdicts, compiles and zig outputs, and `check` the memo of

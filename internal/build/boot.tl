@@ -9,6 +9,7 @@
 
 local Clock = require("cosmic.clock")
 local Compress = require("cosmic.compress")
+local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Log = require("cosmic.log")
 local GrammarMode = require("internal.build.grammar_mode")
@@ -195,9 +196,9 @@ local function stage(root: string, working: build_paths.Layout, output: build_pa
     return nil, outcome.refused and (moved_paths == nil or #moved_paths == 0)
   end
   -- The new checker goes on past a module it refuses, to tell every refusal; a tool is not written from a tree it refused,
-  -- unless it refused only files the tool carries none of ([`refusals.uncarried_only`]): tests, a root script, another app.
+  -- unless it refused only files the tool carries none of ([`refusals.boot_goes_on`]): tests, a root script, another app.
   local refused = result.refused
-  if refusals.uncarried_only(refused, result.refusal_roots) then
+  if refusals.boot_goes_on(refused, result.refusal_roots, Env.get("COSMIC_BOOT_WHOLE")) then
     log:complain(refusals.text(refused, result.refusal_roots or {}))
     log:complain("boot: " .. refusals.written_without_uncarried())
   elseif #refused > 0 then

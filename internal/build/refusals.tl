@@ -176,6 +176,14 @@ function refusals.uncarried_only(lines: {string}, roots?: {string:{integer}}): b
   return true
 end
 
+--- Whether a boot that refused `lines` writes the tool all the same: where all are of files the tool carries none of
+--- ([`refusals.uncarried_only`]), but not where `whole`, COSMIC_BOOT_WHOLE's value, is "1". CI sets that: each of its
+--- jobs boots first, so one whose tree holds a refused file ends there, in minutes, rather than after a suite that
+--- cannot pass.
+function refusals.boot_goes_on(lines: {string}, roots?: {string:{integer}}, whole?: string): boolean
+  return whole ~= "1" and refusals.uncarried_only(lines, roots)
+end
+
 --- Whether every refusal of `lines`, and every file `roots` holds out, is of a file apart from the tool
 --- ([`identity.apart_from_tool`]: a scratch script at the root, another app under `cmd/`), which no module of the tree
 --- but another such file may require: the rest of the tree built, and a projection written from it is whole but for

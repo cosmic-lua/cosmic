@@ -615,7 +615,7 @@ local function test_one_pushed_to_since_is_no_suspect()
 end
 
 --- A failed job `id` named `name` of run `run`, whose annotations are `messages`.
-local function failed_job(w: World, run: integer, id: integer, name: string, messages: {string})
+local function failed_job(w: World, run: integer, id: integer, name: string, messages: {string}, title?: string)
   -- The gate fails with any other.
   w.get["actions/runs/" .. tostring(run) .. "/jobs?filter=latest&per_page=100"] = '{"jobs":[' ..
     (if name == "ci" then "" else '{"id":99,"name":"ci","conclusion":"failure"},' end) ..
@@ -623,9 +623,34 @@ local function failed_job(w: World, run: integer, id: integer, name: string, mes
   w.get["check-runs/99/annotations?per_page=100"] = "[]"
   local notes: mut {string} = {}
   for _, message in ipairs(messages) do
-    notes[#notes + 1] = '{"annotation_level":"failure","message":"' .. message .. '"}'
+    notes[#notes + 1] = '{"annotation_level":"failure","title":"' .. (title or "local suite") .. '","message":"' .. message .. '"}'
   end
   w.get["check-runs/" .. tostring(id) .. "/annotations?per_page=100"] = "[" .. table.concat(notes, ",") .. "]"
+end
+
+--- A train whose tree holds a file the compiler refuses is taken apart after
+--- its first run, and a lone pull request put off with no run of main alone.
+--- Its suspects run the share it ran, no wider, though a macOS job failed.
+--- A test that prints what such a boot says is a test that failed.
+local function test_a_train_that_does_not_build_is_taken_apart_at_once()
+  local line <const> = "cosmic: cosmic/a_test.tl: the compiler refused it"
+  for i, members in ipairs({ { 1, 2 }, { 1 } }) do
+    local w = world()
+    open(w, members)
+    train(w, members, "completed", "failure", 1)
+    failed_job(w, 3, 8, "macos-aarch64", { line }, "core build and boot: the tree does not build")
+    local said = step(w)
+    assert(said:find("train/run-5-1 does not build: ", 1, true) == 1, said)
+    assert(at(w.api, "POST actions/runs/3/rerun-failed-jobs") == nil and at(w.ran, "commit --no-verify --quiet --allow-empty") == nil, said)
+    local told = assert(w.api[1])
+    assert(told:find(if i == 1 then "<!-- suspect aa1 2 -->" else "<!-- off aa1 -->" end, 1, true) ~= nil, told)
+  end
+  local w = world()
+  open(w, { 1, 2 })
+  train(w, { 1, 2 }, "completed", "failure", 1)
+  failed_job(w, 3, 8, "product", { line, "cosmic: boot: the tree did not build, so no tool is written from it" })
+  step(w)
+  assert(#w.api == 1 and at(w.api, "POST actions/runs/3/rerun-failed-jobs") == 1, table.concat(w.api, "|"))
 end
 
 local ALONE <const> = "a10e"
