@@ -173,11 +173,11 @@ local function test_a_session_over_memory_carries_its_bytes_by_feed_and_drain()
   server:free()
 end
 
---- The library reads ahead: records fed at once are read one by one
---- with no READ between them, and a bad record among them, fed before
---- `feed_end`, fails for what is wrong with it, not as an end with no
---- close_notify.
-local function test_records_read_ahead_are_read_in_turn_and_a_bad_one_says_why()
+--- The library reads ahead: records fed at once are read together, as
+--- far as `max` goes, and a bad record behind them, fed before
+--- `feed_end`, fails at the next read for what is wrong with it, not as
+--- an end with no close_notify.
+local function test_records_read_ahead_are_read_together_and_a_bad_one_says_why()
   local server = assert(tls.session(assert(tls.config({ { cert = fixture("a.pem"), key = fixture("a.key") } })), false))
   local client = assert(tls.session(assert(tls.client(fixture("ca.pem"))), false, "localhost"))
   local client_done, server_done = false, false
@@ -198,13 +198,86 @@ local function test_records_read_ahead_are_read_in_turn_and_a_bad_one_says_why()
   local last = records:byte(#records)!
   server:feed(records:sub(1, -2) .. string.char(last ~ 1))
   server:feed_end()
-  assert(server:read(100) == "one")
-  assert(server:read(100) == "two")
+  assert(server:read(4) == "onet")
+  assert(server:read(100) == "wo")
+  -- The bad record was met behind "wo" and its alert sent, so a write
+  -- fails before the read that says why.
+  local unsent, shut, stopped = server:write("answer", 1)
+  assert(unsent == nil and stopped == tls.FAILED, shut)
   local cut, said, failed = server:read(100)
   assert(cut == nil and failed == tls.FAILED, said)
   assert(said:find("no close_notify", 1, true) == nil, said)
   client:free()
   server:free()
+end
+
+--- Reads `client` to its failure, waiting on `socket`: what it gave,
+--- in how many reads, and why it failed.
+local function read_out(client: tls.Session, socket: raw_socket.Socket): string, integer, string
+  local got: mut {string} = {}
+  while true do
+    local data, why, stop = client:read(1 << 20)
+    if data ~= nil then
+      got[#got + 1] = data
+    elseif stop == tls.READ then
+      assert(socket_fixture.wait(socket:fd(), false, 5000))
+    else
+      assert(stop == tls.FAILED, why)
+      return table.concat(got), #got, why
+    end
+  end
+end
+
+--- A read that joins a whole record to the start of a cut one leaves the
+--- socket's end behind them to the next read, which fails for it: met in
+--- the join, it would be lost behind the whole record's bytes.
+local function test_a_socket_end_behind_a_cut_record_is_the_next_read_failure()
+  local client_socket <close>, server_socket = connected()
+  local client = assert(tls.session(assert(tls.client(false)), client_socket:fd()))
+  local server = assert(tls.session(assert(tls.config({ { cert = fixture("a.pem"), key = fixture("a.key") } })), false))
+  local client_done, server_done = false, false
+  for _ = 1, 1000 do
+    local c, _, _ = client:handshake()
+    if socket_fixture.wait(server_socket:fd(), false, 10) then
+      server:feed((assert(sys.read(server_socket:fd(), 65536))))
+    end
+    local d, _, _ = server:handshake()
+    client_done, server_done = c, d
+    local reply = server:drain()
+    if reply ~= "" then assert(raw.send(server_socket:fd(), reply, 1) == #reply) end
+    if client_done and server_done then break end
+  end
+  assert(client_done and server_done)
+  assert(server:write("whole", 1) == 5)
+  assert(server:write("cut", 1) == 3)
+  local records = server:drain():sub(1, -5)
+  assert(raw.send(server_socket:fd(), records, 1) == #records)
+  server:free()
+  assert(server_socket:close())
+  local got, _, why = read_out(client, client_socket)
+  assert(got == "whole", got)
+  assert(why == "tls: the peer's socket ended with no close_notify", why)
+  client:free()
+end
+
+--- A client takes several records with one receive and gives them with
+--- one read.
+local function test_a_client_reads_records_together()
+  local client_socket <close>, server_socket = connected()
+  local client = assert(tls.session(assert(tls.client(false)), client_socket:fd()))
+  local server = assert(tls.session(assert(tls.config({ { cert = fixture("a.pem"), key = fixture("a.key") } })), server_socket:fd()))
+  handshaken(client, client_socket:fd(), server, server_socket:fd())
+  local sent = ("0123456789abcdef"):rep(3 * 1024)
+  local from = 1
+  while from <= #sent do from = from + assert(server:write(sent, from)) end
+  server:free()
+  assert(server_socket:close())
+  assert(socket_fixture.wait(client_socket:fd(), false, 5000))
+  local got, reads, why = read_out(client, client_socket)
+  assert(why == "tls: the peer's socket ended with no close_notify", why)
+  assert(got == sent)
+  assert(reads < 3, "the three records took " .. tostring(reads) .. " reads")
+  client:free()
 end
 
 --- A session over a socket has no bytes to feed or drain.

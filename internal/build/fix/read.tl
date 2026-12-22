@@ -32,8 +32,8 @@ local record FixRead
     ready: mut {string: {near.Candidate}}, plurals: mut {string: PluralSites.Plurals}?): ReadMemo.Read
 
   --- Takes what was read off `file`, whose text is `source` ([`off`], or a memo of it), into the tables a run keeps of
-  --- every file.
-  take: function(file: string, source: string, read: ReadMemo.Read, facts: mut {string: Links.Facts},
+  --- every file: into `facts` only where it is given, since a read the links recall later need not be made into facts.
+  take: function(file: string, source: string, read: ReadMemo.Read, facts: mut {string: Links.Facts}?,
     ready: mut {string: {near.Candidate}}, plurals: mut {string: PluralSites.Plurals}?)
 end
 
@@ -92,9 +92,9 @@ function FixRead.off(file: string, chunk: Ast.Chunk, source: string, facts: mut 
   return read
 end
 
-function FixRead.take(file: string, source: string, read: ReadMemo.Read, facts: mut {string: Links.Facts},
+function FixRead.take(file: string, source: string, read: ReadMemo.Read, facts: mut {string: Links.Facts}?,
                       ready: mut {string: {near.Candidate}}, plurals: mut {string: PluralSites.Plurals}?)
-  facts[file] = SyntaxLinks.facts_of(read.settled, source)
+  if facts ~= nil then facts[file] = SyntaxLinks.facts_of(read.settled, source) end
   local candidates = read.candidates
   if candidates ~= nil then ready[file] = candidates end
   local requires = read.requires

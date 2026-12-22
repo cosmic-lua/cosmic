@@ -6,16 +6,14 @@
 --- Where the base comes from, in order:
 ---
 --- 1. `COSMIC_CEILINGS_BASE`: a commit CI names, the merge base of the run's commit with main (.github/workflows/ci.yml, from
----    `driver.tl ceilings-base`), for a branch push, a manual run of a branch and the merge queue alike. The queue's own base
----    (`merge_group.base_sha`, `COSMIC_CI_BASE_SHA`) is no base here: it is the commit of the entry ahead, which already
----    holds that entry's markers, so a marker added by one entry would pass the entries behind it. A name that is no commit is
----    a failure, not a skip.
+---    `driver.tl ceilings-base`), for a pull request, a train (a push of a branch other than main) and a manual run
+---    of a branch alike. A name that is no commit is a failure, not a skip.
 --- 2. In a checkout of a developer, `git merge-base HEAD origin/main`.
 ---
 --- Where no base can be named the check does not hold the file, and says why in its note, but only where none can
 --- exist: a tree that is no git checkout, a checkout with no `origin/main` to grow from, and, in CI, the runs of main itself
---- (the scheduled run, a manual run of main and a push to main), whose changes the merge queue held to their base before
---- they landed. In every other CI run (a branch push, the merge queue, a manual run of a branch) a missing base fails the check: a skip there would let a
+--- (the scheduled run, a manual run of main and a push to main), whose changes a train held to their base before
+--- they landed. In every other CI run (a pull request, a train, a manual run of a branch) a missing base fails the check: a skip there would let a
 --- raise through whenever the base could not be found, and a CI run is repeated at no cost. Where a base is named, its
 --- commit is fetched from an https origin (one commit deep where the checkout is shallow) if the checkout lacks it, and a
 --- base that cannot be read fails.
@@ -262,7 +260,7 @@ local function named(env: {string:string}, names: {string}): string
 end
 
 --- Whether a run of CI is the run of main itself, which has no base to hold: the scheduled run, and a push to main or a
---- manual run of it, whose change the merge queue held to its base. A manual run of a branch holds a change and is not.
+--- manual run of it, whose change a train held to its base. A manual run of a branch holds a change and is not.
 local function mains_own(env: {string:string}): boolean
   local event = named(env, { "COSMIC_CI_EVENT", "GITHUB_EVENT_NAME" })
   if event == "schedule" then
@@ -577,7 +575,7 @@ function CeilingsBase.check(root: string, env: {string:string}, source: Ceilings
   if base == "" then
     if in_ci then
       if mains_own(env) then
-        return skipped("this is a run of main itself, whose changes the merge queue held to their base")
+        return skipped("this is a run of main itself, whose changes a train held to their base")
       end
       return failed("CI names no base (COSMIC_CEILINGS_BASE) for this run, which holds a change; " ..
           "a run that cannot find its base fails and is run again, since skipping the check there would let a raise through")

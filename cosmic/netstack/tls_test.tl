@@ -116,6 +116,43 @@ local function test_a_name_the_certificate_does_not_hold_is_refused()
     table.concat(said, ","))
 end
 
+--- A handshake refused before it starts leaves no session for the calls
+--- after it to go through: they fail, and send nothing in the clear.
+local function test_a_connection_tls_could_not_start_on_sends_nothing_after()
+  local read: string | false = false
+  over_stacks(function(conn: Net.Conn)
+    local got, why = conn:read()
+    if got == nil then error(tostring(why)) end
+    read = got
+  end, function(conn: Net.Conn)
+    -- A client that verifies, given no name to verify against.
+    local ok, refused = conn:start_tls(trusting())
+    assert(not ok and refused:find("needs a server name", 1, true) ~= nil, refused)
+    local wrote, why = conn:write("secret")
+    assert(not wrote and tostring(why) == refused, tostring(why))
+    local data, again = conn:read()
+    assert(data == nil and tostring(again) == refused, tostring(again))
+  end)
+  assert(read == false, "the peer read what went out in the clear")
+end
+
+--- The same of a server whose certificates do not load.
+local function test_a_connection_whose_certificates_do_not_load_sends_nothing_after()
+  local read: string | false = false
+  over_stacks(function(conn: Net.Conn)
+    local bad = Tls.certs(Tls.static({ { cert = "no certificate", key = "no key" } }))
+    local ok, refused = conn:serve_tls(bad)
+    assert(not ok)
+    local wrote, why = conn:write("secret")
+    assert(not wrote and tostring(why) == refused, tostring(why))
+  end, function(conn: Net.Conn)
+    local got, why = conn:read()
+    if got == nil then error(tostring(why)) end
+    read = got
+  end)
+  assert(read == false, "the peer read what went out in the clear")
+end
+
 local function test_a_shutdown_right_after_a_large_write_ends_cleanly()
   local big = string.rep("0123456789abcdef", 64 * 1024)
   over_stacks(function(conn: Net.Conn)

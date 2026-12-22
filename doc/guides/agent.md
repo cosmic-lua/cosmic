@@ -147,9 +147,10 @@ taken out; a line `... N more changes not shown` counts the rest.
 The `teal`, `console` and `diff` fences show 12 lines at most. A line
 `... N more lines` says how many more there are. An older session's
 `read` and `write` show one line, such as `read README.md`. A fence is longer than any
-run of backticks inside it, so no line closes it early. Control bytes
-but tab and newline are taken out of all of it, so nothing moves the
-cursor or sends escape sequences to your terminal. A line and column
+run of backticks inside it, so no line closes it early. Control
+characters but tab and newline, and those that turn text around, are
+taken out of all of it, so nothing moves the cursor, sends escape
+sequences to your terminal or shows in another order than it is. A line and column
 in an error count in the program as the model wrote it, not as shown.
 
 The answer goes to standard output, so

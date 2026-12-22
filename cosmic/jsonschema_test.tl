@@ -261,6 +261,55 @@ local function test_a_check_that_branches_for_ever_ends()
   assert(assert(dup).message:find("are the same", 1, true) ~= nil)
 end
 
+--- A value the check runs out of levels in is refused under each keyword that reads a schema's failure as "does not
+--- match", as it is where it has the levels: `bad` holds where a chain of `next` ends in `secret`.
+local function test_running_out_of_levels_fails_the_whole_check()
+  local bad = '{"$ref":"#/$defs/bad"}'
+  for _, rule in ipairs({
+      '"not":' .. bad,
+      '"if":' .. bad .. ',"then":false',
+      '"oneOf":[true,' .. bad .. ']',
+      '"allOf":[{"anyOf":[{"not":' .. bad .. '},false]}]',
+      '"properties":{"list":{"contains":' .. bad .. ',"minContains":0,"maxContains":0}}',
+  }) do
+    local s = schema_of('{"$defs":{"bad":{"anyOf":[{"type":"object","required":["secret"]},' ..
+        '{"type":"object","required":["next"],"properties":{"next":' .. bad .. "}}]}}," .. rule .. "}")
+    for _, depth in ipairs({ 1, 10, 19, 20, 21, 22, 30, 50 }) do
+      local text = ('{"next":'):rep(depth) .. '{"secret":true}' .. ("}"):rep(depth)
+      if rule:find("list", 1, true) ~= nil then text = '{"list":[' .. text .. "]}" end
+      assert(not s:check(decoded(text)), ("%s takes the value at depth %d"):format(rule, depth))
+    end
+    -- What one check ran out of is not held against the next.
+    assert(s:check(decoded('{"list":[]}')), rule)
+  end
+end
+
+--- A branch of an `anyOf` that matches decides, before or after one that runs out of levels.
+local function test_a_matching_branch_makes_up_for_one_that_ran_out_of_levels()
+  local deep = decoded(('{"next":'):rep(50) .. "{}" .. ("}"):rep(50))
+  local chain = '{"$defs":{"t":{"allOf":[{"properties":{"next":{"$ref":"#/$defs/t"}}}]}},"anyOf":[%s]}'
+  local t = '{"$ref":"#/$defs/t"}'
+  assert(schema_of(chain:format(t .. ',{"type":"object"}')):check(deep))
+  assert(schema_of(chain:format('{"type":"object"},' .. t)):check(deep))
+  local ok, why = schema_of(chain:format(t .. ',{"type":"array"}')):check(deep)
+  assert(not ok and assert(why).message:find("nested past 64", 1, true) ~= nil)
+end
+
+--- Every check of an object reads all its names, so they count as steps: two branches that hold one another double the
+--- checks of a wide object at each level above it.
+local function test_the_names_of_a_wide_object_count_as_steps()
+  local s = schema_of('{"$defs":{"t":{"anyOf":[' ..
+      '{"required":["a"],"properties":{"n":{"$ref":"#/$defs/t"}}},' ..
+      '{"required":["b"],"properties":{"n":{"$ref":"#/$defs/t"}}}]}},"$ref":"#/$defs/t"}')
+  local wide: mut {string} = {}
+  for i = 1, 2000 do
+    wide[i] = ('"k%d":1'):format(i)
+  end
+  local value = decoded(('{"a":1,"b":1,"n":'):rep(10) .. "{" .. table.concat(wide, ",") .. "}" .. ("}"):rep(10))
+  local ok, why = s:check(value)
+  assert(not ok and assert(why).message:find("steps", 1, true) ~= nil, tostring(why))
+end
+
 local function test_a_value_nested_too_deep_fails()
   local v: Json.Value = 1
   for _ = 1, 70 do

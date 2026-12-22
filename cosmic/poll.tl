@@ -1,6 +1,8 @@
 --- Tasks that wait on descriptors and time together: many functions
 --- running in one thread, each running until it waits, while the others
---- run in turn -- the loop a server serves many connections on.
+--- run in turn -- the loop a server serves many connections on. A read
+--- or a write of a [`Net.Conn`] may let them run though it need not wait,
+--- where its task has held the thread for a millisecond.
 ---
 ---     Poll.run(function()
 ---       local worker = Poll.spawn(function()
@@ -149,6 +151,12 @@ Poll.INTERRUPTED = "interrupted"
 --- How long a wait outside a task polls at a time where the guards' wake
 --- pipe cannot tell it of a signal, as the core's own waits do.
 local SIGNAL_SLICE_MS <const> = 100
+
+--- How long a task may go on through calls that found no need to wait
+--- before one of them gives the others a turn ([`Waits.give_way`]): long
+--- beside the turn's own cost, a few microseconds, and short enough that
+--- hundreds of such tasks leave the others served within a second.
+local HELD_MOST_NS <const> = Clock.ms(1)
 
 --- How many emptied descriptor entries a run keeps to take again.
 local SPARE_MOST <const> = 64
@@ -669,6 +677,9 @@ local record Loop
   --- top, or when the heap is rebuilt without them.
   mut stale: integer
   mut seq: integer
+  --- When the task running now first called [`Waits.give_way`] since it was
+  --- resumed; nil before it does.
+  mut held_since?: integer
   --- Set while the run closes its tasks, when nothing may start or wait.
   mut closing?: boolean
   --- On Linux, the epoll instance its descriptors are watched in, made at the run's first poll and closed with it (one
@@ -1096,6 +1107,7 @@ end
 --- Resumes `task` with a wait's result and settles what it did next:
 --- ended, parked in a wait, or raised.
 local function step(task: State, ok: boolean, why: string)
+  running().held_since = nil
   local resumed, err: boolean, any
   if task.started then
     resumed, err = coroutine.resume(task.co, ok, why) -- checked: overload_none -- untyped: call
@@ -1423,6 +1435,23 @@ end
 Waits.parks = function(): boolean
   local task = own_task()
   return task ~= nil and not task.killed and coroutine.isyieldable()
+end
+
+Waits.give_way = function()
+  local loop = ongoing.loop
+  if loop == nil then return end
+  local now = Clock.monotonic_ns()
+  local since = loop.held_since
+  if since == nil then
+    loop.held_since = now
+    return
+  end
+  if now - since < HELD_MOST_NS then return end
+  local task = own_task()
+  if task == nil or task.killed or not coroutine.isyieldable() then return end
+  -- A wait that is over already: it ends after the next poll, so what a
+  -- descriptor or the clock has for the others comes first.
+  local _, _ = park(task, { task = task, expiry_ok = true }, 0)
 end
 
 Waits.delay = function(ns: integer): (true) | (nil, Failure)

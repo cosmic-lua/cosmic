@@ -29,7 +29,8 @@
   "on": {
     push: {
       "branches-ignore": [
-        "gh-readonly-queue/**",
+        # A change's own branch ran this.
+        "train/**",
         # The weekly review's fixes, written by an agent that read text it
         # did not write: this job's token writes packages.
         "weekly-review/**",
