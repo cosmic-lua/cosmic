@@ -153,10 +153,10 @@ function Unfilled.stores(ctx: Ctx, s: Ast.Assign): {Unfilled.Store}
   return out
 end
 
---- Whether the statement `s` gives another target than that of `store` a value that names its table. The table holds a value
---- once the statement has run, and in a loop before it runs again, so what [`Unfilled.hold`] says it holds, which is
---- nothing, is no type for another target to keep.
-function Unfilled.let_out(s: Ast.Assign, store: Unfilled.Store): boolean
+--- Whether the statement `s` gives a target other than that of `store` a value that names its table. [`Unfilled.hold`] types
+--- the table as holding nothing. That is false once the statement has run, so the value of another target is not checked with
+--- it.
+function Unfilled.named_elsewhere(s: Ast.Assign, store: Unfilled.Store): boolean
   local function named(n: Ast.Node): boolean
     return n.kind == "Name" and n.binding == store.id
   end

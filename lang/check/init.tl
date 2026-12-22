@@ -1520,9 +1520,10 @@ local function check_assignment(ctx: Ctx, s: Ast.Assign): Values?
       end
       local provisional = Unfilled.provisional(ctx, (into.kind == "Index") and Writes.is_append(into), key_of(into))
       -- The key of another target may be what read the local, and gave it a type or refused it.
-      -- TODO: check the value again once the table has its type: a function in it (`a.x = function(): string? return a["x"] end`)
-      -- and a second pass of a loop (`a.x = #(a.x or "s")`) read what was stored, where the first check finds nothing.
-      if provisional ~= nil and ctx.unfilled[store.id] ~= nil and not Unfilled.let_out(s, store) then
+      -- TODO: check the value again once the table has its type. A function in it (`a.x = function(): string? return a["x"] end`),
+      -- a second pass of a loop (`a.x = #(a.x or "s")`) and a call that keeps the table (`a.x = keep(a)`) read what was
+      -- stored, where the first check finds nothing.
+      if provisional ~= nil and ctx.unfilled[store.id] ~= nil and not Unfilled.named_elsewhere(s, store) then
         Unfilled.hold(ctx, store.id, provisional)
         held[#held + 1] = store
       end
