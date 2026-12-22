@@ -100,6 +100,8 @@ local function test_each_failure_is_said_once_with_mains_state()
   has(text, "a.tl:1:2: no (unused)\n  failed on: check\n\na.tl:9:2: no (unused)\n  failed on: check\n\n")
   has(text, "\ncancelled, out of time, or failed with no line that says why (read the log): product\n")
   has(text, "\nin main's run, cancelled, out of time, or failed with no line that says why: alpine-x86_64\n")
+  answers["repos/o/r/actions/runs/5/jobs?filter=latest&per_page=100"] = '{"jobs":[{"id":51,"name":"macos-aarch64","conclusion":"cancelled"}]}'
+  has(Failed.report(client_of(answers), "o/r", 7), "\nin main's run, cancelled, out of time, or failed with no line that says why: macos-aarch64\n")
   has(text, "4 failures, 2 tests among them; main's run shows 1 of those failed too\n")
   assert(text:find("took 15 ms", 1, true) == nil and text:find("exited with code", 1, true) == nil, text)
 end

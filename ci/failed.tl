@@ -51,7 +51,7 @@ local record Said
   faults: mut {string:Fault}
   --- The keys of `faults`, in the order the jobs said them.
   order: mut {string}
-  --- The jobs that failed and said nothing of why, were ended by GitHub, or have not ended.
+  --- The jobs that failed and said nothing of why, were cancelled, ran out of time, or have not ended.
   silent: mut {string}
   --- The jobs that said as many lines as GitHub keeps of a step.
   full: mut {string}
@@ -148,7 +148,8 @@ end
 --- What `driver.tl failed` prints of the run `id` of `repository`. Raises
 --- where GitHub refuses a request.
 function Failed.report(client: GithubApi.Client, repository: string, id: integer): string
-  local text = assert(GithubApi.get(client, "repos/" .. repository .. "/actions/runs/" .. tostring(id)))
+  local text, why = GithubApi.get(client, "repos/" .. repository .. "/actions/runs/" .. tostring(id))
+  if text == nil then error(why, 0) end
   local run = assert(RUN:decode_into(text))
   local out: mut {string} = { "run " .. described(run) }
   local failed = PrereleaseSweep.failed_messages(client, repository, id)
