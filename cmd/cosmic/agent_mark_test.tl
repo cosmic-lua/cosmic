@@ -1,11 +1,10 @@
 --- On macOS, the end of a `cosmic agent` run ends what a sandboxed MCP
---- server left behind (cmd/cosmic/agent.tl's `mark_run`), whatever
---- --sandbox says: nothing else there outlives a server that would
+--- server left behind (cmd/cosmic/agent.tl's `mark_run`), under --sandbox
+--- read and off as under write: nothing else there outlives a server that would
 --- (`setsid` after a fork). Linux ends a server's processes with its pid
 --- namespace.
 
 local Child = require("cosmic.child")
-local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Net = require("cosmic.net")
@@ -28,19 +27,9 @@ local LEAVES <const> = "use POSIX; if (fork) { select(undef, undef, undef, 0.02)
   " POSIX::setsid(); close STDIN; close STDOUT; close STDERR;" ..
   " open F, '>', \"$ARGV[0].new\"; print F $$; close F; rename \"$ARGV[0].new\", $ARGV[0]; sleep 120"
 
---- Whether `pid` names no process, waiting up to 5 s for it to go.
-local function goes(pid: integer): boolean
-  local deadline = Clock.monotonic_ns() + Clock.seconds(5)
-  while true do
-    local alive, _, errno = sys.kill(pid, 0)
-    if not alive and errno == sys.ESRCH then return true end
-    if Clock.monotonic_ns() >= deadline then return false end
-    assert(Clock.sleep(Clock.ms(20)))
-  end
-end
-
-local function test_a_runs_end_ends_what_its_mcp_server_left(tmp: string)
-  SeatbeltFixture.macos_only("an MCP server")
+--- Runs an ask under `--sandbox` `mode` whose server leaves a process,
+--- and holds that the run's end ended it.
+local function left_is_ended(tmp: string, mode: string)
   local base = assert(Fs.absolute(tmp))
   local work, home, state = base .. "/work", base .. "/home", base .. "/state"
   for _, dir in ipairs({ work, home, state }) do
@@ -70,7 +59,7 @@ local function test_a_runs_end_ends_what_its_mcp_server_left(tmp: string)
       body = agent_fixture.streamed(assert(Json.encode(reply))) }
   end }, function(address: Net.Address)
     env["ANTHROPIC_BASE_URL"] = "http://127.0.0.1:" .. tostring(address.port)
-    local started = Test.cosmic({ "agent", "ask", "--new", "--sandbox", "off", "--mcp", base .. "/mcp.json", "hi" },
+    local started = Test.cosmic({ "agent", "ask", "--new", "--sandbox", mode, "--mcp", base .. "/mcp.json", "hi" },
       { env = env, cwd = work, timeout_ns = Child.FOREVER, stdin = "null", stdout = "capture", stderr = "capture" })
     ran = assert(Child.run(started.argv, started.options))
   end))
@@ -78,8 +67,18 @@ local function test_a_runs_end_ends_what_its_mcp_server_left(tmp: string)
   local text, _ = Fs.read(pidfile)
   local err = result.stderr or ""
   local left = assert(math.tointeger(tonumber(text or "")), "the server left no process: " .. err)
-  local gone = goes(left)
+  local gone, _ = SeatbeltFixture.goes(left)
   if not gone then local _, _ = sys.kill(left, sys.SIGKILL) end
   assert(gone, "the process outlived the run: " .. err)
   assert(result.code == 0 and err:find("the run left running", 1, true) ~= nil, err)
+end
+
+local function test_an_end_under_sandbox_off_ends_what_a_server_left(tmp: string)
+  SeatbeltFixture.macos_only("an MCP server")
+  left_is_ended(tmp, "off")
+end
+
+local function test_an_end_under_sandbox_read_ends_what_a_server_left(tmp: string)
+  SeatbeltFixture.macos_only("an MCP server")
+  left_is_ended(tmp, "read")
 end

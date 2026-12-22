@@ -230,8 +230,8 @@ local class Listener is Net.Acceptor
       end
       if not taken or errno == raw.EPROTO then
         -- The starter has gone, or its frame gave no end this process can
-        -- hold: the starter is told that one is done with all the same, and
-        -- only one that has gone cannot be.
+        -- hold: the starter is told that one is done with all the same, which
+        -- fails where it has gone (a Gate never closes one way alone).
         self.owed = self.owed + 1
         local heard, _ = self:tell()
         if not heard then

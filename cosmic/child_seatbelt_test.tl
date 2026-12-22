@@ -501,18 +501,6 @@ local function test_an_xcrun_shim_starts_the_tool_it_runs(tmp: string)
   expect(result.ok and (result.stdout or ""):find("^git version") ~= nil, result)
 end
 
---- Whether `pid` names no process now, waiting up to 5 s for it to go
---- (an orphan killed is reaped by launchd).
-local function goes(pid: integer): boolean
-  local deadline = Clock.monotonic_ns() + Clock.seconds(5)
-  while true do
-    local alive, _, errno = sys.kill(pid, 0)
-    if not alive and errno == sys.ESRCH then return true end
-    if Clock.monotonic_ns() >= deadline then return false end
-    assert(Clock.sleep(Clock.ms(20)))
-  end
-end
-
 --- A program that leaves its group and session (setsid after a fork)
 --- outlives its run, as nothing on macOS ends it; the run's mark finds and
 --- ends it, and no process the mark's policies do not hold: one held by
@@ -547,7 +535,8 @@ local function test_a_mark_ends_what_left_the_run_and_nothing_else(tmp: string)
   local plain = assert(Child.start({ "/bin/sleep", "60" }, { timeout_ns = Child.FOREVER }))
   local ended = assert(Sandbox.end_marked(mark))
   assert(ended >= 1, "ended " .. tostring(ended))
-  assert(goes(left), "the escapee outlived the mark")
+  local gone, gone_why = SeatbeltFixture.goes(left)
+  assert(gone, gone_why)
   local other_alive, _ = sys.kill(other.pid, 0)
   local plain_alive, _ = sys.kill(plain.pid, 0)
   for _, child in ipairs({ other, plain }) do
@@ -590,6 +579,9 @@ local function test_a_held_program_starts_no_setuid_program_and_no_job(tmp: stri
       stdin = "null", timeout_ns = Clock.seconds(5) })
   end
   local submit: {string} = { "/bin/launchctl", "submit", "-l", label, "--", "/usr/bin/touch", made }
+  -- launchctl itself runs there, so what refuses the job is Seatbelt.
+  local starts = run({ "/bin/launchctl", "version" }, policy)
+  expect(starts.ok, starts)
   local result = run(submit, policy)
   assert(Clock.sleep(Clock.seconds(1)))
   removed()

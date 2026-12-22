@@ -19,6 +19,20 @@ function seatbelt_fixture.macos_only(held?: string)
   end
 end
 
+--- Whether `pid` names no process now, waiting up to 5 s for it to go
+--- (an orphan killed is reaped by launchd).
+function seatbelt_fixture.goes(pid: integer): boolean, string
+  local deadline = Clock.monotonic_ns() + Clock.seconds(5)
+  while true do
+    local alive, _, errno = sys.kill(pid, 0)
+    if not alive and errno == sys.ESRCH then return true, "" end
+    if Clock.monotonic_ns() >= deadline then
+      return false, "process " .. tostring(pid) .. " is there after 5 s"
+    end
+    assert(Clock.sleep(Clock.ms(20)))
+  end
+end
+
 --- What Seatbelt denied lately, as the system's log names it, which says
 --- what a profile lacks. The read is bounded to 4 s, well under the 10 s of the tests that call it, so
 --- a check that fails on a busy runner still reports its own message.
