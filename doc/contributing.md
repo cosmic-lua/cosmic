@@ -244,7 +244,7 @@ removed lines in `git diff origin/main...HEAD | grep '^-.*TODO:'`.
 main moves only to a commit whose `ci` check passed, and only a train's
 push reports one before the commit lands. a train is a branch `train/N`
 on main's tip that holds several reviewed changes, one commit each. its
-push runs the full tests once for all of them ([`.github/workflows/ci.yml`]);
+push runs the train's tests once for all of them ([`.github/workflows/ci.yml`]);
 when they pass, main moves to that very commit, and each pull request in
 it is closed. train.yml builds and lands the trains, from the pull requests
 that are ready and whose checks passed ([`ci/README.md`]). a push to any other branch runs no CI: the checks above, run
@@ -284,15 +284,16 @@ on a failure, find the cause, fix it in the worktree, re-run the checks
 and push. never skip or disable a test to get green.
 
 a train runs every Linux leg's native suite, linux-x86_64's
-assemble and regressions, the checked suite, the checked narrowing run, the
-root caller's tests, and the format check of what its changes
-touched. the other legs' regressions and the product suite run in
-the daily run and before a prerelease. it runs no macOS: macOS's leg runs in main's daily
-scheduled run and its manual ones
-alone, so a failure only macOS shows turns main's next prerelease red after
-the change lands; fix it, or revert the change, at once. a change macOS may
-handle otherwise (the core's C, the sandbox, the launcher, the product or its
-fixtures) runs CI on its branch first, with macOS: a manual run
+assemble and regressions, the root caller's tests, and the format check of
+what its changes touched. of the checked suite and the checked narrowing run
+it runs one share of four, the next train the next, and the whole checked
+suite where a change reaches the core's build ([`ci/train_suites.tl`]). the
+other legs' regressions and the product suite run in the daily run and before
+a prerelease. it runs macOS's native suite only where a change reaches the
+core's build or a file that names macOS, so any other failure only macOS shows
+turns main's next prerelease red after the change lands; fix it, or revert the
+change, at once. a change to the launcher, the product or its fixtures, which
+macOS may handle otherwise, runs CI on its branch first, with macOS: a manual run
 (`workflow_dispatch` on the branch, from the Actions tab or
 `gh workflow run ci.yml --ref <branch> -f macos=true`) runs what main's
 daily run does. without `macos` a branch's manual run runs no macOS.
@@ -300,14 +301,18 @@ daily run does. without `macos` a branch's manual run runs no macOS.
 a train tests each change with the others in it, so it can fail where each
 change passed alone. every job runs, and a suite runs every
 test, so one run names most failures. the train is halved until the change that
-fails is alone. a change left out for a conflict, or for
+fails is alone. a break in a share of the checked suites may land with a train that ran
+another share, and fail a later one: main is then tested alone, and where it
+fails too, nobody's change is put off. the failed pull requests wait, a comment on them
+says what main fails and what landed since it last passed, and the one that
+repairs main boards before them. a change left out for a conflict, or for
 an error in code it did not touch, has met another change: once that one
 has landed, bring main in as "open the PR" says and fix what the checks
 report. a flake or a runner's loss is not this: find its cause as above.
 
 a change to a file under .github/workflows/ lands by hand, since the App that
 pushes the trains may not change one: put it on main as one commit, push that
-as `train/<words>` (never `run-`, and never a name used before), and once
+as `train/<words>` (never `run-` or `main-`, and never a name used before), and once
 that push's `ci` passed, push the very commit to main, unforced.
 
 once it has merged, clean up:
@@ -398,6 +403,7 @@ the tool named can be older than the tree's generator.
 [`ci/cosmic-driver.pin`]: ../ci/cosmic-driver.pin
 [`ci/README.md`]: ../ci/README.md
 [`ci/run-local`]: ../ci/run-local
+[`ci/train_suites.tl`]: ../ci/train_suites.tl
 [`core/bridge.lua`]: ../core/bridge.lua
 [`doc/c.md`]: c.md
 [`doc/design.md`]: design.md

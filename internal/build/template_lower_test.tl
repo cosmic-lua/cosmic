@@ -115,6 +115,10 @@ local function test_a_function_takes_a_template_where_its_first_parameter_is_dec
   local takers = TemplateLower.takers("m", chunk)
   assert(takers["say"] == "text" and takers["plain"] == nil and takers["more"] == nil and
       takers["needs"] == nil)
+  -- A function of another record is no field of the module, whatever its name.
+  local other = 'local T = require("cosmic.template")\nlocal M = {}\nlocal H = {}\n' ..
+    'function H.say(text: T.Source, data?: any) end\nfunction M.say(text: string, data?: any) end\nreturn M\n'
+  assert(next(TemplateLower.takers("m", Parser.parse(Lexer.lex(other, "m.tl"), "m.tl", "tl").chunk)) == nil)
   -- The module of templates names its own record.
   local own = 'local record Template type Source = string end\n' ..
     'function Template.text(src: Template.Source, data?: any): string return "" end\nreturn Template\n'

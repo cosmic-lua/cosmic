@@ -31,10 +31,14 @@
 --- sends one end over the channel (`sendfds`), and writes one line on the
 --- other before any byte of the connection:
 ---
----     <peer host> <peer port> <at host> <at port>\n
+---     <peer host> <peer port> <at host> <at port>[ <whois>]\n
 ---
 --- naming the peer and the address it reached, which the child's
---- connection answers as its `peer` and `address`. The child writes one
+--- connection answers as its `peer` and `address`. Where [`Gate.serve`]
+--- is given `whois`, the line ends with who the peer is, as
+--- [`cosmic.tailscale.Tailscale.whois_encode`] writes it, or `null`
+--- for no node of the tailnet; [`cosmic.web.Web.tailnet`] reads it in the
+--- child, which has no tailnet node of its own to ask. The child writes one
 --- `+` on the channel for each end it receives; the starter holds the
 --- end it sent until then, as macOS shuts a socket in flight that no
 --- process holds, and passes no more once 64 ends wait for that. Where the starter
@@ -51,13 +55,15 @@ local Failure = require("cosmic.failure")
 local type Net = require("cosmic.net")
 local type Stream = require("cosmic.stream")
 local Poll = require("cosmic.poll")
+local type Tailscale = require("cosmic.tailscale")
 local raw = require("internal.cosmic.socket")
 local Splice = require("internal.cosmic.splice")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 
---- The most bytes of the line that opens a passed connection.
-local MOST_LINE <const> = 256
+--- The most bytes of the line that opens a passed connection, whois
+--- included: a connection whose line would be longer is not passed.
+local MOST_LINE <const> = 16384
 
 --- The longest host the line names; a longer one is named `-`.
 local MOST_HOST <const> = 64
@@ -102,6 +108,14 @@ local record ServeOptions
   --- [`cosmic.tailnet`] node's listener, [`Node.whois`] says who that is.
   --- Nil admits every connection.
   accept?: function(conn: Net.Conn): boolean
+  --- Who a connection admitted comes from, told to the child on its
+  --- opening line ([`cosmic.net.passage`]): over a [`cosmic.tailnet`]
+  --- node's listener, [`Node.whois`] of its `peer` and `address`
+  --- hosts. False, or a whois whose `own` is true, is told as no node
+  --- of the tailnet; nil and a Failure, or a raise, closes the
+  --- connection, as an app that cannot tell who asks admits nobody.
+  --- Nil tells the child nothing of who.
+  whois?: function(conn: Net.Conn): (Tailscale.WhoIs | false) | (nil, Failure)
 end
 
 --- The child's side: a listener over the channel at a descriptor, whose
@@ -150,14 +164,14 @@ local class Listener is Net.Acceptor
         return self:opened(socket)
       end
       if errno == raw.EPROTO then
-        return nil, Failure.new("passage: the starter closed the passage")
+        return nil, Failure.closed("passage: the starter closed the passage")
       end
       if errno ~= raw.EAGAIN then return nil, Failure.new("passage: " .. tostring(errno)) end
       local left: integer? = if deadline ~= nil then math.max(deadline - Clock.monotonic_ns(), 0) else nil end
       local ready, failure = Poll.readable(self.socket:fd(), left)
       if not ready then return nil, failure end
     end
-    return nil, Failure.new("passage: the listener is closed")
+    return nil, Failure.closed("passage: the listener is closed")
   end
 
   --- Internal: tells the starter an end was taken, with one `+`, so that
@@ -199,7 +213,10 @@ local class Listener is Net.Acceptor
       return nil, Failure.new("passage: a connection's opening line is longer than " .. String.counted(MOST_LINE, "byte"))
     end
     local line = table.concat(got)
-    local peer_host, peer_port, at_host, at_port = line:match("^(%S+) (%d+) (%S+) (%d+)$")
+    local peer_host, peer_port, at_host, at_port, whois = line:match("^(%S+) (%d+) (%S+) (%d+) (.+)$")
+    if peer_host == nil then
+      peer_host, peer_port, at_host, at_port = line:match("^(%S+) (%d+) (%S+) (%d+)$")
+    end
     local peer_number, at_number = math.tointeger(tonumber(peer_port)), math.tointeger(tonumber(at_port))
     if peer_host == nil or peer_number == nil or at_number == nil or at_host == nil or peer_number > 65535 or
         at_number > 65535 then
@@ -207,7 +224,8 @@ local class Listener is Net.Acceptor
       return nil, Failure.new("passage: a connection opened with no line naming its peer")
     end
     -- The bytes after the line are the connection's: none was read past it.
-    local conn = Connection.passed(socket, address_of(peer_host, peer_number), address_of(at_host, at_number), self.limit)
+    local conn = Connection.passed(socket, address_of(peer_host, peer_number), address_of(at_host, at_number), self.limit,
+      whois)
     return conn
   end
 
@@ -333,8 +351,20 @@ local class Gate
   end
 
   --- Internal: sends the child one end of a new pair, opened with the
-  --- line naming `peer` and `at`; the other end, or nil and why.
-  function handed(self, peer: Net.Address?, at: Net.Address?): (Net.Conn) | (nil, Failure)
+  --- line naming `peer` and `at`, and `whois` where given; the other
+  --- end, or nil and why.
+  function handed(self, peer: Net.Address?, at: Net.Address?, whois?: string): (Net.Conn) | (nil, Failure)
+    local peer_host, peer_port = host_of(peer)
+    local at_host, at_port = host_of(at)
+    local line = ("%s %d %s %d"):format(peer_host, peer_port, at_host, at_port)
+    if whois ~= nil then line = line .. " " .. whois end
+    if line:find("\n", 1, true) ~= nil then
+      return nil, Failure.new("passage: a whois holds a line break")
+    end
+    if #line >= MOST_LINE then
+      return nil, Failure.new("passage: a connection's opening line would be longer than " ..
+          String.counted(MOST_LINE, "byte"))
+    end
     if self.closed then return nil, Failure.new("passage: the gate is closed") end
     if self.gone then return nil, Failure.new("passage: the child's end is gone") end
     -- A child slow to accept is waited on, as a full channel is.
@@ -368,9 +398,7 @@ local class Gate
     self.held[#self.held + 1] = far
     self:listening()
     local conn = Connection.new(near, LINE_NS)
-    local peer_host, peer_port = host_of(peer)
-    local at_host, at_port = host_of(at)
-    local wrote, failure = conn:write(("%s %d %s %d\n"):format(peer_host, peer_port, at_host, at_port))
+    local wrote, failure = conn:write(line .. "\n")
     if wrote == nil then
       local _, _ = conn:close()
       return nil, failure
@@ -379,11 +407,25 @@ local class Gate
   end
 
   --- Internal: passes `conn` to the child, unless `serving` has ended, and
-  --- carries it until both directions end.
-  function pass(self, conn: Net.Conn, serving: Serving)
+  --- carries it until both directions end; with `whois`, telling the
+  --- child who it comes from, or closing it where that cannot be told.
+  function pass(self, conn: Net.Conn, serving: Serving, whois?: function(conn: Net.Conn): (Tailscale.WhoIs | false) | (nil, Failure))
+    local told: string? = nil
+    if whois ~= nil then
+      local who, _ = whois(conn)
+      if who == nil then return end
+      if who == false or who.own then
+        told = "null"
+      else
+        -- Required here, so that a child that only listens loads none of it.
+        local Encoder = require("cosmic.tailscale")
+        told = Encoder.whois_encode(who)
+      end
+    end
+    if serving.ended then return end
     local peer, _ = conn:peer()
     local at, _ = conn:address()
-    local inside, _ = self:handed(peer, at)
+    local inside, _ = self:handed(peer, at, told)
     if inside == nil then return end
     if serving.ended then
       local _, _ = inside:close()
@@ -405,17 +447,21 @@ local class Gate
   --- Accepts connections at `listener` and passes each to the child, in a
   --- task of its own, until the child ends (its end of the channel closes,
   --- once [`started`], or it writes anything but one `+` per end sent),
-  --- [`close`] is called, or this task is cancelled;
+  --- [`close`] is called, `listener` is closed for good, or this task is
+  --- cancelled;
   --- then every connection this call carries, or is still admitting, is
   --- closed. `opts.accept` is asked of each connection first, before any
   --- byte reaches the child: one it answers false for, or raises for, is
-  --- closed. A failed `accept` of the listener is waited out (a timeout at
-  --- once, any other a tenth of a second later) and asked again, as
-  --- [`Net.serve`] does. At most 64 connections are passed at once; past
+  --- closed; then `opts.whois`, whose answer the child is told. A failed
+  --- `accept` of the listener is waited out (a timeout at once, any other
+  --- a tenth of a second later) and asked again, as
+  --- [`Net.serve`] does, but for one closed for good ([`Failure.closed`]),
+  --- which ends serving. At most 64 connections are passed at once; past
   --- that the next waits to be accepted. The listener stays the caller's.
   --- In a task of [`Poll.run`].
   function serve(self, listener: Net.Acceptor, opts?: ServeOptions)
     local accept = if opts ~= nil then opts.accept else nil end
+    local whois = if opts ~= nil then opts.whois else nil end
     local serving: Serving = { ended = false, busy = 0, live = {}, tasks = {}, backs = {} }
     self.serving[serving] = true
     if self.gone then
@@ -430,7 +476,7 @@ local class Gate
         else
           local conn, failure = listener:accept()
           if conn == nil then
-            if failure.kind == "cancelled" then return end
+            if failure.kind == "cancelled" or failure.kind == "closed" then return end
             if failure.kind ~= "timeout" then
               local slept, _ = Clock.sleep(Clock.ms(100))
               if not slept then return end
@@ -445,7 +491,7 @@ local class Gate
                 admitted = asked and answer == true
               end
               if admitted and not serving.ended then
-                local _, _ = pcall(self.pass, self, conn, serving)
+                local _, _ = pcall(self.pass, self, conn, serving, whois)
               end
               local _, _ = conn:close()
               serving.live[conn] = nil

@@ -51,7 +51,7 @@ these argues with the principle, not with the reviewer.
    is a value.
    a [`cosmic.failure`] keeps the words, the path where there is one,
    the errno where a system call failed, and a `kind` (`other`,
-   `system`, `parse`, `library`, `timeout`, `cancelled`, `mismatch`), so a caller
+   `system`, `parse`, `library`, `timeout`, `cancelled`, `mismatch`, `closed`), so a caller
    acts on the cause and never matches the words. a call that asks
    whether something is there returns that as a value ([`Fs.status`]'s
    `exists`, [`Store.holds`]), not as a failure. the stdlib moves to this
@@ -228,9 +228,11 @@ boot would carry: the host's alone, or every one under
 `-Dboot-cores=all`, which CI passes. the scheduled
 runs, a manual run and main's push build that checked artifact on every platform
 leg, and verify its embedded core bytes. a train does both on
-linux-x86_64 alone. on all these runs, the `checked` job on linux-x86_64's host runs the
+linux-x86_64 alone. the `checked` job on linux-x86_64's host runs the
 test suite on the checked core under a 2100-second limit, with full
-undefined-behavior checking and coverage collection enabled. main's
+undefined-behavior checking and coverage collection enabled: whole on the
+scheduled runs and a manual one, one share of four on a train that leaves the
+core's build alone ([`ci/train_suites.tl`]), and not on main's push. main's
 weekly run and a manual one with `every_test` run
 every test. the others run only the tests whose sandboxed verdict does
 not stand from an earlier run ([`ci/orchestration.tl`]'s
@@ -1525,8 +1527,8 @@ modules, tests, examples, guide examples and `.d.tl` files. the forms
 are `global x`, `global function`, `global record`, `global
 interface`, `global enum`, `global type`, and a `function f()` with no
 local `f` in scope, which writes a global. a module's compile key
-holds its kind, its source, the keys of the modules it requires, and
-the compiler's identity. a global reaches other modules by none of
+holds its kind, its source, what it names of the modules it requires
+([`internal.build.compile_reads`]), and the compiler's identity. a global reaches other modules by none of
 those. so a cached compile could stand after the module that declares
 the global changed. everything a module sees comes through a
 `require`, which the key covers. a Lua runtime trick the checker
@@ -2022,6 +2024,7 @@ with the status `proposed`.
 [`ci/cosmic-driver.pin`]: ../ci/cosmic-driver.pin
 [`ci/host_id.tl`]: ../ci/host_id.tl
 [`ci/orchestration.tl`]: ../ci/orchestration.tl
+[`ci/train_suites.tl`]: ../ci/train_suites.tl
 [`ci/place_tree.tl`]: ../ci/place_tree.tl
 [`core/bigint.c`]: ../core/bigint.c
 [`core/bridge.lua`]: ../core/bridge.lua
@@ -2128,6 +2131,7 @@ with the status `proposed`.
 [`doc/guides/project.md`]: guides/project.md
 [`doc/performance/aws-lc.md`]: performance/aws-lc.md
 [`Fs.status`]: ../cosmic/fs.tl
+[`internal.build.compile_reads`]: ../internal/build/compile_reads.tl
 [`internal.build.identity.apart_from_tool`]: ../internal/build/identity.tl
 [`internal.build.pipeline`]: ../internal/build/pipeline.tl
 [`internal.build.refusals.uncarried_only`]: ../internal/build/refusals.tl

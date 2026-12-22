@@ -114,6 +114,9 @@
 --- asked about that address the response is 503, as above. On the
 --- loopback this guards only against Serve's own forwards, since any
 --- local process can write the header there.
+--- A connection a sandboxed child takes from [`cosmic.net.passage`]
+--- whose starter served it with `whois` says who the peer is itself:
+--- that whois counts, whatever the options, and no daemon is asked.
 --- `via = "funnel"` opens the site to the internet as well. A request
 --- through Funnel carries none of the headers and has no identity;
 --- [`Web.tailnet_funnel`] tells it apart, so a public app can set
@@ -584,7 +587,17 @@ function Tailnet.middleware(opts?: Tailnet.Options): Types.Middleware
       local at = req.raw.listener
       local own = req.app.serve_socket
       local filed = at ~= nil and at.kind == "unix" and own ~= nil and at.path == own
-      if filed then
+      local passed = req.raw.whois
+      if passed ~= nil then
+        -- A connection the starter handed over (cosmic.net.passage),
+        -- saying who the peer is: a sandboxed child has no daemon or
+        -- node to ask, and the starter, which holds the tailnet, asked.
+        if passed ~= "null" then
+          local who, why = Tailscale.whois_decode(passed)
+          if who == nil then return unasked(req, why) end
+          identity = of_whois(who)
+        end
+      elseif filed then
         -- The socket Web.serve opened for the daemon's Serve, in a
         -- directory only the daemon and this user can reach: the
         -- daemon's headers say who asked, with the capabilities it was

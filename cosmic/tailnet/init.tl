@@ -539,13 +539,13 @@ local class Listener is Net.Acceptor
     local deadline: integer? = nil
     if limit ~= nil then deadline = Clock.monotonic_ns() + limit end
     while true do
-      if not self.open then return nil, Failure.new("tailnet: the listener is closed") end
+      if not self.open then return nil, Failure.closed("tailnet: the listener is closed") end
       local inner = self.inner
       if inner ~= nil then
         local conn, why = inner:accept(Clock.left(deadline))
         if conn ~= nil then return conn end
         -- A service's listener moved to new addresses: the wait goes on there.
-        if not self.open then return nil, Failure.new("tailnet: the listener is closed") end
+        if not self.open then return nil, Failure.closed("tailnet: the listener is closed") end
         if self.inner == inner then return nil, why end
       else
         local failure = self.failure

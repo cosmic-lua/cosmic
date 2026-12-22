@@ -2,8 +2,9 @@
 --- ([`cosmic.tailnet`]) and a proxy into it ([`cosmic.tailnet.proxy`]),
 --- for a machine where Tailscale is not installed. `cosmic tailscale
 --- browse` serves the same and opens a browser with a profile of its own
---- at it. `run` gives a program the proxy's variables, and `connect` is a
---- pipe to one port ([`cmd.cosmic.tailnet_run`]). The help page
+--- at it. `run` gives a program the proxy's variables, `connect` is a
+--- pipe to one port, and `forward` gives a tailnet port one of the
+--- loopback ([`cmd.cosmic.tailnet_run`]). The help page
 --- ([`cmd.cosmic.help.tailscale`]) says what each does, and
 --- [`cmd/cosmic/tailscale.tl`] loads this module for those commands
 --- alone: the others ask the machine's own node.
@@ -82,6 +83,9 @@ local record verb
     --- Joins standard input and output to a port for `connect`
     --- ([`shared.connect`]): the exit code.
     join: function(state: string, host: string, port: integer, err: function(line: string)): integer
+    --- Joins ports of the loopback to the tailnet's for `forward`
+    --- ([`shared.forward`]): the exit code.
+    forward: function(node: shared.Node, routes: {shared.Route}, err: function(line: string)): integer
     --- Runs the plan until it stops, saying why on `err` where it failed:
     --- the exit code.
     serve: function(plan: verb.Plan, err: function(line: string)): integer
@@ -187,7 +191,7 @@ function verb.doors(plan: verb.Plan, listener: Net.Acceptor, err: function(line:
     err("cosmic: tailscale: another `cosmic tailscale` command runs this node: stop it first, or give another --hostname")
     return nil
   end
-  err("cosmic: tailscale: `run` and `connect` cannot use this proxy: " .. tostring(why))
+  err("cosmic: tailscale: other commands cannot use this proxy: " .. tostring(why))
   return { listener }
 end
 
@@ -336,6 +340,7 @@ local standard: verb.Io = {
   last = shared.last,
   launch = shared.run,
   join = shared.connect,
+  forward = shared.forward,
   find = function(name: string): string?
     local path, _ = Proc.find(name)
     if path == nil or Fs.stat(path) == nil then return nil end
@@ -473,6 +478,30 @@ end
 
 verb.standard = standard
 
+--- The port `text` names, 1 to 65535; nil for no such number.
+local function port_of(text?: string): integer?
+  if text == nil or text:find("^%d%d?%d?%d?%d?$") == nil then return nil end
+  local port = math.tointeger(tonumber(text))
+  if port == nil or port < 1 or port > 65535 then return nil end
+  return port
+end
+
+--- What `[port:]host:port` asks to forward, an IPv6 host in brackets, its
+--- port here the far one where it names none; nil where it is no such word.
+local function route_of(word: string): shared.Route?
+  local here, rest = word:match("^(%d+):(.+:%d+)$")
+  local host, far = (rest or word):match("^(.+):(%d+)$")
+  local port = port_of(far)
+  if host == nil or port == nil then return nil end
+  local at = if here ~= nil then port_of(here) else port end
+  local bare_host = host:match("^%[([%x:.]+)%]$")
+  if bare_host == nil and (host:find("[%[%]:%s/@]") ~= nil or host:find("^%d+$") ~= nil) then
+    return nil
+  end
+  if at == nil then return nil end
+  return { at = at, host = bare_host or host, port = port }
+end
+
 --- `cosmic tailscale run`: the program's own words are left as they are.
 local function run_program(io: verb.Io, parsed: Flags.Parsed, complain: function(line: string)): integer
   local words = parsed.rest or {}
@@ -491,7 +520,7 @@ end
 --- `cosmic tailscale proxy ...`, or another command that joins a
 --- tailnet: checks the line Flags.dispatch read and does what it asks;
 --- the exit code as the help page says.
---- @param line the line, its path `proxy`, `browse`, `run` or `connect`
+--- @param line the line, its path `proxy`, `browse`, `run`, `connect` or `forward`
 --- @param io what it reads and runs; the process's own when nil
 function verb.run(line: verb_spec.Read, io?: verb.Io): integer
   local to = io or standard
@@ -500,13 +529,30 @@ function verb.run(line: verb_spec.Read, io?: verb.Io): integer
   if sub == "run" then return run_program(to, parsed, complain) end
   if sub == "connect" then
     local host, port = parsed.words[1], parsed.words[2]
-    local number = if port ~= nil and port:find("^%d+$") ~= nil then math.tointeger(tonumber(port)) else nil end
-    if host == nil or host == "" or number == nil or number < 1 or number > 65535 or #parsed.words > 2 then
+    local number = port_of(port)
+    if host == nil or host == "" or number == nil or #parsed.words > 2 then
       return refuse(complain, "connect takes a host and a port, as ssh's ProxyCommand gives them: connect %h %p", sub)
     end
     local node, astray = node_of(to, parsed)
     if node == nil then return refuse(complain, astray.why, sub) end
     return to.join(node.state!, host, number, to.err)
+  end
+  if sub == "forward" then
+    local routes: mut {shared.Route} = {}
+    for _, word in ipairs(parsed.words) do
+      local route = route_of(word)
+      if route == nil then
+        return refuse(complain, "forward takes [port:]host:port, such as db:5432 or 15432:db:5432, not " ..
+            bare.escape(word), sub)
+      end
+      routes[#routes + 1] = route
+    end
+    if #routes == 0 then
+      return refuse(complain, "forward takes [port:]host:port, one or more", sub)
+    end
+    local node, astray = node_of(to, parsed)
+    if node == nil then return refuse(complain, astray.why, sub) end
+    return to.forward(node, routes, to.err)
   end
   local plan, miss = plan_of(to, sub, parsed)
   if plan == nil then

@@ -1,3 +1,4 @@
+local Failures = require("ci.failures")
 local Fs = require("cosmic.fs")
 local Unentered = require("ci.unentered")
 
@@ -52,4 +53,11 @@ local function test_the_command_fails_for_a_function_no_share_entered()
   assert(Fs.write(dir .. "/share-1.txt", "not a list\n"))
   assert(Unentered.command({ dir }) == 1)
   assert(Unentered.command({}) == 2)
+end
+
+--- The finding is one ci/train.tl knows for a test's, and an annotation in a job.
+local function test_a_finding_is_said_to_the_train()
+  local line = Unentered.finding("core/a.c:f", 3, false)
+  assert(Failures.pick(line)[1] == line and line:find("core/a.c:f: a C function no test enters", 1, true) ~= nil, line)
+  assert(Unentered.finding("core/a.c:f", 3, true) == "::error::" .. line)
 end

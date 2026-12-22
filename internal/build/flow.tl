@@ -23,14 +23,7 @@
 --- `format` refuses a text outside the subset, and one whose layout
 --- would leave it, read as another value, lose a comment or change again
 --- on a second pass, rather than write it.
----
---- A program edits a text through its tree: `parse` it, find a member
---- (`get`), replace or add one (`set`), or write a whole new value over
---- it (`update`), and `render` it; what it did not touch keeps its
---- bytes. `from` builds a tree from Teal values alone, and `value` reads
---- one back.
 
-local Diff = require("cosmic.diff")
 local Json = require("cosmic.json")
 local String = require("cosmic.string")
 
@@ -45,9 +38,6 @@ local record flow
     mut items?: mut {flow.Item}
     --- Whether a container stays on one line.
     mut inline?: boolean
-    --- For a container `from` built or `update` changed, the widest line
-    --- it stays on one line within, decided where it is rendered.
-    mut width?: integer
     --- A comment on a multi-line container's opening line.
     mut comment?: string
     --- The comments and blank lines after its last member.
@@ -73,26 +63,7 @@ local record flow
     comment?: string
     foot: {string}
   end
-
-  --- How `from` and `update` build what they add.
-  record Options
-    --- Keys an object lists first, in this order; any other follows,
-    --- in byte order. A workflow's, a job's and a step's keys in the
-    --- order GitHub's documentation writes them, by default.
-    order?: {string}
-    --- The widest line a container is kept on one line within, its
-    --- indentation included (100 by default).
-    width?: integer
-  end
 end
-
---- The order GitHub's documentation writes a workflow's, a job's and a
---- step's keys in, which `from` and `update` add keys in by default.
-local WORKFLOW_ORDER <const>: {string} = {
-  "name", "description", "on", "permissions", "env", "defaults", "concurrency", "inputs", "outputs",
-  "jobs", "id", "if", "needs", "uses", "runs-on", "runs", "using", "environment", "container", "strategy",
-  "timeout-minutes", "continue-on-error", "working-directory", "shell", "with", "run", "steps",
-}
 
 --- How deep containers may nest, as `cosmic.json` reads them by default.
 local MAX_DEPTH <const> = Json.default_depth
@@ -310,20 +281,6 @@ local function key_text(key: string): string
   return quote(key)
 end
 
---- A scalar node for a string, a boolean, an integer the subset writes
---- (at most 15 digits), or [`Json.null`]. Raises for any other value.
-function flow.scalar(value: any): flow.Node
-  if value is string then
-    return { kind = "scalar", text = quote(value) }
-  elseif value == Json.null or value is boolean then
-    return { kind = "scalar", text = if value == Json.null then "null" else tostring(value) end }
-  elseif math.type(value) == "integer" and #tostring(value):gsub("^%-", "") <= 15 then
-    return { kind = "scalar", text = tostring(value) }
-  end
-  error("flow.scalar: " .. tostring(value) .. " is no string, boolean, integer of at most 15 digits " ..
-      "or Json.null", 2)
-end
-
 --- A parse failure is raised as its message after this prefix, which
 --- `parse` catches and returns; any other error passes on.
 local FAILURE <const> = "\0flow\0"
@@ -520,7 +477,7 @@ parse_value = function(r: Reader): flow.Node
   if c == "{" or c == "[" then
     return parse_container(r)
   elseif c == '"' or c == "'" then
-    return flow.scalar(read_string(r))
+    return { kind = "scalar", text = quote(read_string(r)) }
   end
   return { kind = "scalar", text = read_word(r) }
 end
@@ -568,22 +525,19 @@ local function inline_text(node: flow.Node): string
 end
 
 --- Whether a node is written on one line: a scalar, an empty container
---- with no comments, or one written that way that holds only such --
---- and, for one that `width` holds (see [`Node.width`]), whose text fits
---- in it from `column` with `after` more bytes after it.
-local function one_line(node: flow.Node, column: integer, after: integer): boolean
+--- with no comments, or one written that way that holds only such.
+local function one_line(node: flow.Node): boolean
   if node.kind == "scalar" then return true end
   if node.comment ~= nil or #tidy(node.tail, true, true) > 0 then return false end
   local items = members(node)
   if #items == 0 then return true end
   if node.inline ~= true then return false end
   for _, item in ipairs(items) do
-    if item.comment ~= nil or #tidy(item.before, true, true) > 0 or not one_line(item.value, 0, 0) then
+    if item.comment ~= nil or #tidy(item.before, true, true) > 0 or not one_line(item.value) then
       return false
     end
   end
-  local width = node.width
-  return width == nil or column + #inline_text(node) + after <= width
+  return true
 end
 
 local function comment_lines(out: mut {string}, entries: {string}, pad: string)
@@ -599,10 +553,9 @@ local function continue_last(out: mut {string}, text: string)
 end
 
 --- Appends `node`'s text to `out`, whose last line it continues; `pad`
---- is its line's indentation, and `after` how many bytes follow it on
---- its last line (a member's comma).
-local function write(out: mut {string}, node: flow.Node, pad: string, after: integer)
-  if one_line(node, #assert(out[#out], "flow: write continues a line"), after) then
+--- is its line's indentation.
+local function write(out: mut {string}, node: flow.Node, pad: string)
+  if one_line(node) then
     continue_last(out, inline_text(node))
     return
   end
@@ -616,7 +569,7 @@ local function write(out: mut {string}, node: flow.Node, pad: string, after: int
     comment_lines(out, tidy(item.before, index == 1, false), inner)
     local key = item.key
     table.insert(out, inner .. (if key ~= nil then key_text(key) .. ": " else "" end))
-    write(out, item.value, inner, 1)
+    write(out, item.value, inner)
     local item_comment = item.comment
     continue_last(out, "," .. (if item_comment ~= nil then " " .. item_comment else "" end))
   end
@@ -629,7 +582,7 @@ function flow.render(doc: flow.Doc): string
   local out: mut {string} = {}
   comment_lines(out, tidy(doc.head, true, false), "")
   out[#out + 1] = ""
-  write(out, doc.root, "", 0)
+  write(out, doc.root, "")
   local comment = doc.comment
   if comment ~= nil then continue_last(out, " " .. comment) end
   comment_lines(out, tidy(doc.foot, false, true), "")
@@ -701,323 +654,6 @@ function flow.is_flow(text: string): boolean
     end
   end
   return false
-end
-
---- Whether `value` is a Lua table `from` writes as an array: one
---- `cosmic.json` marked, or a non-empty sequence.
-local function is_array(value: any): boolean
-  if not value is {any: any} then return false end -- declared: key_type
-  if Json.is_array(value) then return true end
-  local count = 0
-  for _ in pairs(value) do -- checked: any_use
-    count = count + 1
-  end
-  if value is {any} then return count > 0 and count == #value end -- checked: is_on_record
-  return false
-end
-
---- An object's keys in the order `opts` writes them.
-local function ordered(value: {string: any}, opts: flow.Options): {string}
-  local rank: mut {string: integer} = {}
-  for i, key in ipairs(opts.order or WORKFLOW_ORDER) do
-    rank[key] = i
-  end
-  local keys: mut {string} = {}
-  for key in pairs(value) do
-    if not key is string then
-      error("flow.from: an object key " .. tostring(key) .. " is no string", 0)
-    end
-    if key == "<<" then error("flow.from: the key <<, which YAML 1.1 reads as a merge", 0) end
-    keys[#keys + 1] = key
-  end
-  table.sort(keys, function(a: string, b: string): boolean
-    local ra, rb = rank[a], rank[b]
-    if ra ~= nil and rb ~= nil then return ra < rb end
-    if ra ~= nil or rb ~= nil then return ra ~= nil end
-    return a < b
-  end)
-  return keys
-end
-
---- The tree of `value`, `depth` containers down.
-local function build(value: any, opts: flow.Options, depth: integer): flow.Node
-  if not value is {any: any} or value == Json.null then -- declared: key_type
-    return flow.scalar(value)
-  end
-  if depth >= MAX_DEPTH then
-    error("flow.from: containers nested deeper than " .. tostring(MAX_DEPTH) .. ", or a table that holds itself", 0)
-  end
-  local items: mut {flow.Item} = {}
-  local node: flow.Node = { kind = "object", items = items, tail = {}, width = opts.width or 100 }
-  if is_array(value) and value is {any} then -- checked: is_on_record
-    node.kind = "array"
-    for _, each in ipairs(value) do
-      table.insert(items, { value = build(each, opts, depth + 1), before = {} })
-    end
-  elseif value is {string: any} then -- checked: is_on_record
-    for _, key in ipairs(ordered(value, opts)) do
-      table.insert(items, { key = key, value = build(value[key], opts, depth + 1), before = {} })
-    end
-  end
-  local scalars = true
-  for _, item in ipairs(items) do
-    if item.value.kind ~= "scalar" then scalars = false end
-  end
-  node.inline = scalars
-  return node
-end
-
---- The tree of a Teal value: a table `cosmic.json` would write as an
---- object or an array, and scalars `scalar` takes. An object's keys
---- come in `opts.order`, and a container of scalars alone is kept on one
---- line where it fits `opts.width` in the column it is rendered at.
---- Raises for a value it cannot write.
-function flow.from(value: any, opts?: flow.Options): flow.Node
-  return build(value, opts or {}, 0)
-end
-
---- A new text of a Teal value, with no comments: `from`, rendered.
-function flow.write(value: any, opts?: flow.Options): string
-  return flow.render({ head = {}, root = flow.from(value, opts), foot = {} })
-end
-
---- A node's value, as `cosmic.json` reads it ([`Json.null`] for null), or
---- nil and why it reads as none.
-function flow.value(node: flow.Node): Json.Value?, string
-  local value, why = Json.decode(inline_text(node), { json5 = true, null_value = Json.null })
-  if value == nil then return nil, tostring(why) end
-  return value, ""
-end
-
---- The member of `node` down `path`, a key for each object and an index
---- for each array, or nil where there is none.
-function flow.get(node: flow.Node, ...: string | integer): flow.Node?
-  local at = node
-  for _, step in ipairs({ ... }) do
-    local found: flow.Node? = nil
-    for index, item in ipairs(at.items or {}) do
-      if (at.kind == "object" and item.key == step) or (at.kind == "array" and index == step) then
-        found = item.value
-        break
-      end
-    end
-    if found == nil then return nil end
-    at = found
-  end
-  return at
-end
-
---- Sets `node`'s member `key` (an object's key, or an array's index, up
---- to one past its last) to `new` (`from` makes one of a Teal value). A
---- member already there keeps its comments; a new one goes at the end.
---- A `node` written on one line stays there only while it fits 100
---- columns. Raises when `node` is no container, or `key` does not fit it.
--- TODO: hold a one-line container above `node` to the width too, which
--- `set` cannot reach from `node`: take the path from the root, as `get`
--- does, once a program sets a member inside a one-line container.
-function flow.set(node: flow.Node, key: string | integer, new: flow.Node)
-  if node.kind == "object" and key is string then
-    local items = members(node)
-    for _, item in ipairs(items) do
-      if item.key == key then
-        item.value = new
-        return
-      end
-    end
-    items[#items + 1] = { key = key, value = new, before = {} }
-    if node.inline == true then node.width = node.width or 100 end
-  elseif node.kind == "array" and key is integer and key >= 1 and key <= #members(node) + 1 then
-    local items = members(node)
-    local member = items[key]
-    if member ~= nil then
-      member.value = new
-    else
-      items[#items + 1] = { value = new, before = {} }
-    end
-    if node.inline == true then node.width = node.width or 100 end
-  else
-    error("flow.set: " .. tostring(key) .. " is no member a " .. tostring(node.kind) .. " can have", 2)
-  end
-end
-
---- A value's encoding, to tell members apart by; a member whose text
---- reads as no value gets one no value can have.
-local function encoded(value: any, trouble: string, index: integer): string
-  if trouble ~= nil and trouble ~= "" then return "\0" .. tostring(index) end -- checked: compare_disjoint
-  local text, _ = Json.encode_any(value)
-  return text or "\0" .. tostring(index)
-end
-
---- What names a member across a change to it: an object's `id`, `name`
---- or the action its `uses` names, without the version after `@` -- a
---- step, a job, a matrix leg -- or nil.
-local function identity(value: any): string?
-  if not value is {string: any} then return nil end -- checked: is_on_record
-  for _, field in ipairs({ "id", "name" }) do
-    local found = value[field]
-    if found is string then return field .. "\0" .. found end
-  end
-  local uses = value.uses -- checked: map_field
-  if uses is string then return "uses\0" .. uses:gsub("@.*$", "") end -- untyped: call
-  return nil
-end
-
---- The item at `position` of `items`, a position `paired` took from the bounds of `items`.
-local function item_at(items: {flow.Item}, position: integer): flow.Item
-  return (assert(items[position], "a position is within the items"))
-end
-
---- Passes of the diff search `paired` allows at most, which bounds its time on two long arrays that share little.
-local MAX_PASSES <const> = 1000
-
---- Pairs the members of `old` with the values of `new` as a diff does.
---- Members equal in both anchor the pairing: the common start and end
---- first, then the longest common runs in order. Between two anchors, a
---- run of the same length on both sides is paired in order (members
---- changed in place). In a run of another length a member is paired, in
---- order, with the one its `identity` names, and the rest are dropped
---- from `old` and added from `new`. The result maps `new`'s indexes to
---- the old item, or nil for one to add.
-local function paired(old: {flow.Item}, new: {any}): {integer: flow.Item}
-  local a, b: mut {string}, mut {string} = {}, {}
-  local old_values: mut {integer: Json.Value} = {}
-  for i, item in ipairs(old) do
-    local value, trouble = flow.value(item.value)
-    if value ~= nil then old_values[i] = value end
-    a[i] = encoded(value, trouble, i)
-  end
-  for j, value in ipairs(new) do
-    b[j] = encoded(value, "", j)
-  end
-  local out: mut {integer: flow.Item} = {}
-  -- The common start and end, which most changes leave most of.
-  local lo = 1
-  while lo <= #a and lo <= #b and a[lo] == b[lo] do
-    out[lo] = item_at(old, lo)
-    lo = lo + 1
-  end
-  local hi_a, hi_b = #a, #b
-  while hi_a >= lo and hi_b >= lo and a[hi_a] == b[hi_b] do
-    out[hi_b] = item_at(old, hi_a)
-    hi_a, hi_b = hi_a - 1, hi_b - 1
-  end
-  local function between(i1: integer, i2: integer, j1: integer, j2: integer)
-    if i2 - i1 == j2 - j1 then
-      for k = 0, i2 - i1 - 1 do
-        out[j1 + k] = item_at(old, i1 + k)
-      end
-      return
-    end
-    local next_old = i1
-    for j = j1, j2 - 1 do
-      local want = identity(new[j])
-      if want ~= nil then
-        for i = next_old, i2 - 1 do
-          if identity(old_values[i]) == want then
-            out[j] = item_at(old, i)
-            next_old = i + 1
-            break
-          end
-        end
-      end
-    end
-  end
-  -- The members the middles hold in common, as [`Diff.lines`] finds them: a run of them between two changes
-  -- anchors the pairing, and what lies between two anchors is paired by `between`.
-  local i, j = lo, lo
-  local gi, gj = lo, lo
-  local function anchor(count: integer)
-    if count <= 0 then return end
-    between(gi, i, gj, j)
-    for k = 0, count - 1 do
-      out[j + k] = item_at(old, i + k)
-    end
-    i, j = i + count, j + count
-    gi, gj = i, j
-  end
-  local function lines_of(items: {string}, from: integer, to: integer): string
-    local text: mut {string} = {}
-    for k = from, to do
-      local item = assert(items[k], "a position is within the items")
-      text[#text + 1] = item .. "\n"
-    end
-    return table.concat(text)
-  end
-  -- The search may take as many passes as the middles have members, up to `MAX_PASSES`: it then finds the fewest
-  -- changes unless the middles share almost nothing and are very long, where a valid pairing is enough.
-  local passes = math.max(1, math.min(hi_a + hi_b - 2 * lo + 2, MAX_PASSES))
-  for _, hunk in ipairs(Diff.lines(lines_of(a, lo, hi_a), lines_of(b, lo, hi_b), { context = 0, cost = passes })) do
-    local first_old = lo - 1 + (if hunk.old_count == 0 then hunk.old_start + 1 else hunk.old_start end)
-    local first_new = lo - 1 + (if hunk.new_count == 0 then hunk.new_start + 1 else hunk.new_start end)
-    anchor(first_old - i)
-    i, j = first_old + hunk.old_count, first_new + hunk.new_count
-  end
-  anchor(hi_a + 1 - i)
-  between(gi, hi_a + 1, gj, hi_b + 1)
-  return out
-end
-
---- `update`'s walk.
-local function update(node: flow.Node, value: any, o: flow.Options, depth: integer): flow.Node
-  if not value is {any: any} or value == Json.null then -- declared: key_type
-    local new = flow.scalar(value)
-    if node.kind == "scalar" and node.text == new.text then return node end
-    return new
-  end
-  if depth >= MAX_DEPTH then
-    error("flow.update: containers nested deeper than " .. tostring(MAX_DEPTH) .. ", or a table that holds itself", 0)
-  end
-  local array = is_array(value) or (node.kind == "array" and next(value) == nil) -- checked: overload_none -- untyped: call
-  if (array and node.kind ~= "array") or (not array and node.kind ~= "object") then
-    return build(value, o, depth)
-  end
-  local was = inline_text(node)
-  local kept: mut {flow.Item} = {}
-  if array and value is {any} then -- checked: is_on_record
-    local pairing = paired(members(node), value)
-    for index, each in ipairs(value) do
-      local item = pairing[index]
-      if item ~= nil then
-        item.value = update(item.value, each, o, depth + 1)
-        kept[#kept + 1] = item
-      else
-        kept[#kept + 1] = { value = build(each, o, depth + 1), before = {} }
-      end
-    end
-  elseif value is {string: any} then -- checked: is_on_record
-    local seen: mut {string: boolean} = {}
-    for _, item in ipairs(members(node)) do
-      local member_key = item.key
-      if member_key ~= nil and value[member_key] ~= nil then
-        item.value = update(item.value, value[member_key], o, depth + 1)
-        kept[#kept + 1] = item
-        seen[member_key] = true
-      end
-    end
-    for _, key in ipairs(ordered(value, o)) do
-      if seen[key] ~= true then
-        kept[#kept + 1] = { key = key, value = build(value[key], o, depth + 1), before = {} }
-      end
-    end
-  end
-  node.items = kept
-  -- One written on one line and changed stays there only while it
-  -- fits; one left as it was keeps its line, however long.
-  if node.inline == true and inline_text(node) ~= was then node.width = o.width or 100 end
-  return node
-end
-
---- `node` with `value` written over it, changed in place: an object's
---- member both hold keeps its place and comments and takes the new
---- value, the same way down; one only `node` holds goes, its comments
---- with it; one only `value` holds is added at the end, in `opts.order`.
---- An array's members are paired as `paired` says, so a member added or
---- removed leaves the others' comments with them. A container written on
---- one line stays there only while it fits `opts.width`. Where the two
---- are not both objects or both arrays, the result is `from(value)`.
---- The order applies to every object, a step's `with` and `env` too.
-function flow.update(node: flow.Node, value: any, opts?: flow.Options): flow.Node
-  return update(node, value, opts or {}, 0)
 end
 
 return flow

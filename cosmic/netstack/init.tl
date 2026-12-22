@@ -448,7 +448,7 @@ local class Listener
     local wait = wait_ns or self.limit
     local deadline: integer? = if wait ~= nil then Clock.monotonic_ns() + wait else nil end
     while true do
-      if not self.open then return nil, Failure.new("netstack: the listener is closed") end
+      if not self.open then return nil, Failure.closed("netstack: the listener is closed") end
       while #self.queue > 0 do
         local tcb = table.remove(self.queue, 1)!
         self.pending = self.pending - 1

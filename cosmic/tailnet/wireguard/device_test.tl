@@ -312,6 +312,37 @@ local function test_a_persistent_keepalive_starts_and_holds_a_session()
   assert(from_a >= 1)
 end
 
+--- A raise in the keepalive sent, as it is turned on or later, leaves
+--- the next one due.
+local function test_a_raise_in_a_persistent_keepalive_leaves_the_next_due()
+  local a_key, b_key = Key.generate("x25519"), Key.generate("x25519")
+  local now = 1000 * SECOND
+  local raise = true
+  local sent: mut {string} = {}
+  local a = Wireguard.new({
+    secret = a_key, clock = function(): integer return now end,
+    wall_clock = function(): integer
+      if raise then error("clock", 0) end
+      return 1700000000 * SECOND + now
+    end,
+    send = function(d: string) sent[#sent + 1] = d end, deliver = function(_p: string) end,
+  })
+  local public = b_key.public.bytes
+  local ok, err = pcall(function()
+    assert(a:set_peer(public, { allowed_ips = { "100.64.0.2/32" }, keepalive = 25 }))
+  end)
+  assert(not ok and err == "clock" and #sent == 0)
+  assert(a:deadline() == now + 25 * SECOND)
+  now = now + 25 * SECOND
+  local ticked, why = pcall(a.tick, a)
+  assert(not ticked and why == "clock" and #sent == 0)
+  assert(a:deadline() == now + 25 * SECOND)
+  raise = false
+  now = now + 25 * SECOND
+  a:tick()
+  assert(#sent == 1 and Noise.kind(sent[1]!) == Noise.INITIATION)
+end
+
 local function test_a_configured_endpoint_takes_the_first_datagram()
   local w = wire()
   assert(w.a:send(Packet.ip(A4, B4, UDP, "1")))

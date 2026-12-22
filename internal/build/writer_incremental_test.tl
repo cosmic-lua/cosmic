@@ -397,7 +397,7 @@ end
 
 --- An edit to one module's body leaves to the base each module whose key it
 --- does not move: every module but the one edited, since a module that requires it
---- reads no body of it ([`internal.build.shape_key`]).
+--- reads no body of it ([`internal.build.compile_reads`]).
 local function test_an_edit_to_one_module_takes_the_unrelated_from_the_base(tmp: string)
   write_tree(tmp .. "/t", initial, "")
   local handle = assert(work.open(tmp .. "/t"))

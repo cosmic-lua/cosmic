@@ -792,6 +792,8 @@ local class Device
     elseif timer == "zero_key_material" then
       self:zero(peer)
     elseif peer.keepalive > 0 then
+      -- The next is due even where sending this one raises.
+      self:traversal(peer)
       self:send_keepalive(peer)
     end
   end
@@ -1108,9 +1110,12 @@ local class Device
     if psk ~= nil then peer.psk = psk end
     if config.hybrid ~= nil then peer.hybrid = config.hybrid! end
     if keepalive ~= nil then
-      local was = peer.keepalive
+      local on = peer.keepalive == 0 and keepalive > 0
+      -- Its timer first, so that a raise in sending the one below leaves
+      -- the next due.
+      if on then self:arm(peer, "persistent_keepalive", self.clock() + keepalive * SECOND) end
       peer.keepalive = keepalive
-      if was == 0 and keepalive > 0 then
+      if on then
         self:enter()
         local ok, err = pcall(self.send_keepalive, self, peer)
         self:settle(ok, err)
