@@ -115,12 +115,15 @@ end
 
 --- In a user and mount namespace of its own, mounts an overlay at `args[4]` of lower directory `args[2]` and upper
 --- directory `args[3]`, beneath the cap `args[1]` (work directory `args[5]`), and a bind that a later mount at
---- `args[6]` hides; says what [`Sandbox.caps_unreached`] makes of a writable grant of the overlay
---- (`overlay=<why>`), of a sibling of the cap that holds none (`sibling=<why>`), and of the hidden bind's place
---- (`hidden=<why>`), or `skip=<why>` where the namespace or the overlay cannot be made. CLONE_NEWUSER 0x10000000,
---- CLONE_NEWNS 0x20000; MS_BIND 4096, MS_REC 16384, MS_PRIVATE 262144.
+--- `args[6]` hides; and beneath `args[7]` read-only overlays whose second lower directory lies beneath the cap, named
+--- by `lowerdir+=` (`plus`), with an escaped `:` in its name (`escaped`) and through a link (`linked`), and a bind of
+--- the cap moved beneath a later mount (`moved`). Says what [`Sandbox.caps_unreached`] makes of a writable grant of
+--- each (`<name>=<why>`), of a sibling of the cap that holds none (`sibling=<why>`), and of the hidden bind's place
+--- (`hidden=<why>`), or `skip=<why>` where the namespace or a mount cannot be made. CLONE_NEWUSER 0x10000000,
+--- CLONE_NEWNS 0x20000; MS_BIND 4096, MS_MOVE 8192, MS_REC 16384, MS_PRIVATE 262144, MS_RDONLY 1.
 test_child.register("overlay", function(args: {string}): integer
   local capped, lower, upper, point, work, hiding = args[1]!, args[2]!, args[3]!, args[4]!, args[5]!, args[6]!
+  local more = args[7]!
   local uid, gid = sys.getuid(), sys.getgid()
   local shared, shared_why = testing.unshare(0x10000000 | 0x20000)
   if not shared then
@@ -157,26 +160,58 @@ test_child.register("overlay", function(args: {string}): integer
     print("skip=mount " .. hiding .. ": " .. tostring(bound_why or covered_why))
     return 0
   end
+  local layered: {{string}} = {
+    { "plus", "lowerdir+=" .. lower .. ",lowerdir+=" .. capped .. "/plus" },
+    { "escaped", "lowerdir=" .. lower .. ":" .. capped .. "/a\\:b" },
+    { "linked", "lowerdir=" .. lower .. ":" .. more .. "/link/linked" },
+  }
+  for _, each in ipairs(layered) do
+    local done, why = testing.mount("overlay", more .. "/" .. each[1]!, "overlay", 1, each[2]!)
+    if not done then
+      print("skip=mount " .. each[1]! .. " overlay: " .. tostring(why))
+      return 0
+    end
+  end
+  -- A bind of the cap at moving/alias, in a tmpfs then moved beneath a tmpfs mounted after it.
+  local function step(source: string?, at: string, kind: string?, flags: integer): boolean
+    local done, why = testing.mount(source, at, kind, flags)
+    if not done then print("skip=mount " .. at .. ": " .. tostring(why)) end
+    return done == true
+  end
+  if not step("tmpfs", more .. "/moving", "tmpfs", 0) then return 0 end
+  assert(Fs.mkdirs(more .. "/moving/alias"))
+  if not (step(capped, more .. "/moving/alias", nil, 4096) and step("tmpfs", more .. "/moved", "tmpfs", 0)) then
+    return 0
+  end
+  assert(Fs.mkdirs(more .. "/moved/at"))
+  if not step(more .. "/moving", more .. "/moved/at", nil, 8192) then return 0 end
   local cap: Sandbox.Grant = { at_most = capped, letters = "r" }
   local above = Fs.dirname(capped)
+  for _, name in ipairs({ "plus", "escaped", "linked", "moved" }) do
+    print(name .. "=" .. unreached({ grants = { { path = above, letters = "r" },
+      { path = more .. "/" .. name, letters = "rw" }, cap } }))
+  end
   print("overlay=" .. unreached({ grants = { { path = above, letters = "r" }, { path = point, letters = "rw" }, cap } }))
   print("sibling=" .. unreached({ grants = { { path = above, letters = "r" }, { path = lower, letters = "rw" }, cap } }))
   print("hidden=" .. unreached({ grants = { { path = above, letters = "r" }, { path = hiding, letters = "rwc" }, cap } }))
   return 0
 end)
 
---- An overlay whose upper directory lies beneath a cap shows the capped files at its own point, which the cap does
---- not meet by name: a writable grant of it is refused. A mount a later one hides shows nothing, so a grant of the
+--- An overlay whose upper or lower directory lies beneath a cap shows the capped files at its own point, which the
+--- cap does not meet by name: a writable grant of it is refused, however the overlay names the directory. So is one
+--- of a bind of the cap moved beneath a mount made after it, which mountinfo lists first. A mount a later one hides shows nothing, so a grant of the
 --- place that hides it is not.
 local function test_a_grant_of_an_overlay_of_a_capped_dir_is_refused(tmp: string)
   local base = assert(sys.realpath(tmp))
-  local capped = base .. "/data/.git"
+  local capped, more = base .. "/data/.git", base .. "/more"
   for _, dir in ipairs({ capped .. "/upper", base .. "/lower", base .. "/work", base .. "/merged",
-      base .. "/hiding/inner" }) do
+      base .. "/hiding/inner", capped .. "/plus", capped .. "/a:b", capped .. "/linked", more .. "/plus",
+      more .. "/escaped", more .. "/linked", more .. "/moving", more .. "/moved" }) do
     assert(Fs.mkdirs(dir))
   end
+  assert(sys.symlink(capped, more .. "/link"))
   local started = Test.cosmic(test_child.words(base, "cosmic.sandbox_caps_file_test", "overlay",
-    { capped, base .. "/lower", capped .. "/upper", base .. "/merged", base .. "/work", base .. "/hiding" }),
+    { capped, base .. "/lower", capped .. "/upper", base .. "/merged", base .. "/work", base .. "/hiding", more }),
     { timeout_ns = Child.FOREVER, stdout = "capture", stderr = "stdout" })
   local result = assert(Child.run(started.argv, started.options))
   local said = result.stdout or ""
@@ -187,6 +222,8 @@ local function test_a_grant_of_an_overlay_of_a_capped_dir_is_refused(tmp: string
   for name, why in said:gmatch("(%w+)=([^\n]*)") do
     got[name] = why
   end
-  assert((got["overlay"] or ""):find("a mount that shows cap", 1, true) ~= nil, said)
+  for _, name in ipairs({ "overlay", "plus", "escaped", "linked", "moved" }) do
+    assert((got[name] or ""):find("a mount that shows cap", 1, true) ~= nil, name .. ": " .. said)
+  end
   assert(got["sibling"] == "" and got["hidden"] == "", said)
 end
