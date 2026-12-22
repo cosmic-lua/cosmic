@@ -28,14 +28,15 @@
 ---   requests are suspects no more;
 --- - one whose run is going is left to it;
 --- - one whose run failed for the first time has its failed jobs run again,
----   but for one with a file the compiler refused: that is taken apart at
+---   but for one that would fail again. One with a file the compiler refused is taken apart at
 ---   once, since the same tree is refused again, and main, which passed, holds
 ---   none. A break that keeps the boot's own code from loading says no such
----   thing, and is run again;
+---   thing, and is run again. One of which two jobs failed the same test is a second failure
+---   already: a flake seldom hits two;
 --- - one that passed moves main (never forced: git refuses it where main
 ---   moved), unless one of its pull requests was closed, pushed to or
 ---   made a draft since: then the train is dropped, and built again;
---- - one that failed twice, that does not build, or whose push started no run, is taken apart.
+--- - one that failed twice, or once in two jobs' same test, that does not build, or whose push started no run, is taken apart.
 ---   Its pull requests become suspects, and the next trains hold a half
 ---   of the suspects each, until the one that fails is alone in a train. That one
 ---   is put off, with a comment that says what failed. Where one was pushed to
@@ -43,7 +44,7 @@
 --- - one that fails as main does alone blames nobody: its pull requests are
 ---   held until main moves, or three hours, and only others board, one of
 ---   which may repair main. Main alone is tested, as the branch `train/main-<run id>-<attempt>`,
----   where a lone pull request failed twice, or only the checked suites did:
+---   where a lone pull request failed so, or only the checked suites did:
 ---   a train runs one share of those (ci/train_suites.tl), so a break may
 ---   have landed in a train that ran another share. It runs every test of
 ---   what the failed train ran, and its own failed jobs again once where one
@@ -1100,6 +1101,25 @@ local function answered(job: PrereleaseSweep.FailedJob): boolean
   return #tests_of(job) > 0
 end
 
+--- The first test that two of the jobs `failed` name, without the gate, "" for none: each ran on a
+--- machine of its own, so it most likely fails there again.
+local function failed_in_two(failed: PrereleaseSweep.Failed): string
+  local first: mut {string:string} = {}
+  for _, job in ipairs(failed.jobs) do
+    if job.name ~= GATE then
+      for _, line in ipairs(tests_of(job)) do
+        if line:find("^test: %u+  ") ~= nil then
+          local test = test_named(line)
+          local other = first[test]
+          if other ~= nil and other ~= job.name then return test end
+          first[test] = job.name
+        end
+      end
+    end
+  end
+  return ""
+end
+
 --- Whose fault a failure is.
 local enum Fault
   "main"
@@ -1389,7 +1409,7 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
   if failed.unbuilt then
     return { over = true, said = name .. " does not build: " .. took_apart(c, name, members, run, pulls, share, "", aboard) }
   end
-  if run.run_attempt == 1 and ran_again(c, run) then
+  if run.run_attempt == 1 and failed_in_two(failed) == "" and ran_again(c, run) then
     return { over = false, said = name .. " failed its first attempt: its failed jobs run again" }
   end
   local again = widened(share, failed)

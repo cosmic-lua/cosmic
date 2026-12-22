@@ -632,6 +632,38 @@ local function test_one_pushed_to_since_is_no_suspect()
   end
 end
 
+--- Where two jobs fail the same test, no job runs again: the train is taken
+--- apart at once, and a lone pull request is held to main alone. Two tests of
+--- a name's start, the gate's word and what is no test are no such proof.
+local function test_a_test_two_jobs_fail_is_not_run_again()
+  local c <const> = "test: FAIL  a.b_test test_c: no"
+  local cases: {{string}} = {
+    { "linux-aarch64", c, "test: FAIL  a.b_test test_c: after 12 ms", "" },
+    { "linux-x86_64-checked-2of4", c, c, "" },
+    { "linux-aarch64", c, "test: FAIL  a.b_test test_cc: no", "again" },
+    { "linux-aarch64", c, "test: FAIL  a.d_test test_c: no", "again" },
+    { "ci", c, c, "again" },
+    { "linux-aarch64", "error: no", "error: no", "again" },
+    { "linux-aarch64", c, "", "again" },
+  }
+  for i, case in ipairs(cases) do
+    local w = world()
+    open(w, { 1, 2 })
+    train(w, { 1, 2 }, "completed", "failure", 1)
+    w.get["actions/runs/3/jobs?filter=latest&per_page=100"] = '{"jobs":[{"id":8,"name":"linux-x86_64","conclusion":"failure"},' ..
+      '{"id":9,"name":"' .. assert(case[1]) .. '","conclusion":"failure"}]}'
+    for id = 8, 9 do
+      local message = assert(case[id - 6])
+      w.get["check-runs/" .. tostring(id) .. "/annotations?per_page=100"] = if message == "" then "[]"
+        else '[{"annotation_level":"failure","message":"' .. message .. '"}]' end
+    end
+    local said = step(w)
+    local where = "case " .. tostring(i) .. ": " .. said
+    assert((at(w.api, "POST actions/runs/3/rerun-failed-jobs") ~= nil) == (case[4] == "again"), where)
+    assert((said:find("suspects (2)", 1, true) ~= nil) == (case[4] == ""), where)
+  end
+end
+
 --- A failed job `id` named `name` of run `run`, whose annotations are `messages`.
 local function failed_job(w: World, run: integer, id: integer, name: string, messages: {string}, title?: string)
   -- The gate fails with any other.
