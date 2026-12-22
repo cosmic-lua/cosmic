@@ -323,8 +323,8 @@ end
 --- still ends, answered or failed: no query is left with no timer to end
 --- it. The server answers each query with the response code `rcode`: 0
 --- ends the query, and 2, a server's failure, has c-ares send it again.
---- Some run is sent it `sends` times: not each, as a slow one may spend a
---- try on c-ares's timer.
+--- Some run is sent it `sends` times or more: not each, as a refusal or a
+--- slow run may spend a try.
 local function ends_whichever_allocation_fails(rcode: integer, sends: integer)
   local server <close> = assert(Udp.bind("127.0.0.1", 0))
   local servers = "127.0.0.1:" .. tostring(server.address.port)
@@ -381,7 +381,7 @@ local function ends_whichever_allocation_fails(rcode: integer, sends: integer)
     walked = walked + 1
   end
   assert(walked > 0, "a lookup of records allocates")
-  assert(most == sends, ("the query was sent %d times"):format(most))
+  assert(most >= sends, ("the query was sent %d times"):format(most))
   AllocationFixture.assert_c_heap(bytes, blocks, "a record lookup with one refusal")
 end
 
