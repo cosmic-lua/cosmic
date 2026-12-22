@@ -1703,6 +1703,21 @@ local function test_every_job_gates_the_run()
   end
 end
 
+--- What a manual run was given is text anyone who starts it chose: a script that holds the expression runs it as
+--- code. A step takes an input from its environment.
+local function test_no_script_holds_an_input()
+  for path, workflow in pairs(decoded_workflows()) do
+    for job_name, job in pairs(workflow.jobs) do
+      for _, step in ipairs(job.steps) do
+        for expression in (step.run or ""):gmatch("%${{(.-)}}") do
+          assert(expression:find("inputs", 1, true) == nil, path .. " " .. job_name .. "'s step " .. tostring(step.name) ..
+              " holds an input in its script: give it to the step in `env`, and read the variable")
+        end
+      end
+    end
+  end
+end
+
 --- GitHub's default policy for a public repository starts no
 --- pull_request_target run: each ends in startup_failure, with no job and
 --- no log, so the check it holds never runs. A workflow takes pull_request instead.

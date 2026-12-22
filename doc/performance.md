@@ -24,6 +24,15 @@ and `--json` prints every sample. To see what the host's own noise gives,
 compare a commit with itself. Set `--rounds` before a compare, not after
 its first result, and do not run it again until it says what was hoped for.
 
+A thread in a shared container has no quiet host, and none that is arm64 or a
+Mac. `bench.yml` compares a branch on a GitHub runner, started by hand:
+
+```text
+gh workflow run bench.yml --ref <branch> -f platform=linux-aarch64 -f benches="cosmic/json_test.tl cosmic/fs_test.tl:bench_list_1000_files"
+```
+
+NUMBERS
+
 What a build read and compiled is a count, not a time: the test of
 `internal/build/tool_cost_tool_test.tl` holds that a build nothing moved
 for reads and compiles nothing, and that an edit of one module's body
