@@ -1,15 +1,23 @@
---- `driver.tl identity-run -- EXECUTABLE [ARG...]`: runs a command that
---- signs in to the Claude API by workload identity federation
---- (cosmic.agent.auth), for agent-eval.yml. No Claude key is stored: the
---- command trades the job's GitHub OIDC token, in the file
---- ANTHROPIC_IDENTITY_TOKEN_FILE names, for a Claude token.
+--- `driver.tl identity-run -- EXECUTABLE [ARG...]`: runs a command with
+--- a Claude access token kept in a file, for agent-eval.yml. No Claude
+--- key is stored: this trades the job's GitHub OIDC token for the access
+--- token by workload identity federation (cosmic.agent.auth), and the
+--- command finds the token's file in ANTHROPIC_AUTH_TOKEN_FILE.
 ---
---- A GitHub token lives 5 minutes, so this writes a fresh one every 4
---- while the command runs, trying each mint 3 times. The command runs
---- without the variables that mint GitHub tokens for any audience
---- (ACTIONS_ID_TOKEN_REQUEST_*). A SIGHUP, SIGINT or SIGTERM (the job
---- cancelled) ends it, and this exits as a shell does for a command the
---- signal ended.
+--- The trade is made here, and not by the command, because a GitHub token
+--- may be traded once, and an eval asks from a new process each time. An
+--- access token lives at most twice what is left of the 5 minutes of the
+--- GitHub token it was traded for, so this writes a new one every 3
+--- minutes, from a new GitHub token, trying each sign-in 3 times.
+---
+--- The command runs without the variables that mint GitHub tokens for any
+--- audience (ACTIONS_ID_TOKEN_REQUEST_*). The file is in a new directory
+--- under the temporary directory, not RUNNER_TEMP: the agent's sandbox
+--- lets a model's program read the parent of a `bin` on PATH, and
+--- RUNNER_TEMP/bin is on it. A SIGHUP, SIGINT or SIGTERM (the job
+--- cancelled) ends the command, and this exits as a shell does for a
+--- command the signal ended.
+local Auth = require("cosmic.agent.auth")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
@@ -35,6 +43,12 @@ local record Identity
   record Host
     --- One GET of `url` with `headers`: the status and the body, or nil and why.
     get: function(url: string, headers: {string:string}): Http.Body?, string
+    --- Trades the GitHub token `jwt` for an access token by the federation `env` names, or nil and why.
+    trade: function(env: {string:string}, jwt: string): string?, string
+    --- A new directory only this user may read, or nil and why.
+    fresh: function(): string?, string
+    --- Removes the directory `dir` and what it holds.
+    discard: function(dir: string)
     --- Starts `argv` with `env` as its whole environment, or nil and why.
     start: function(argv: {string}, env: {string:string}): Started?, string
     --- The monotonic clock, in nanoseconds.
@@ -48,10 +62,10 @@ local record Identity
     --- Writes `line` and a newline to standard error.
     warn: function(line: string)
   end
-  --- Mints a GitHub OIDC token for the Claude API and writes it to
+  --- Mints a GitHub OIDC token, trades it and writes the access token to
   --- `file`, trying 3 times: true, or false and why the last try failed.
-  mint: function(env: {string:string}, host: Host, file: string): boolean, string
-  --- Runs `argv` with a fresh token kept in RUNNER_TEMP/claude-identity/token: its
+  sign_in: function(env: {string:string}, host: Host, file: string): boolean, string
+  --- Runs `argv` with a fresh access token kept in a file: its
   --- exit status, 128 and the signal's number where a signal ended it, or
   --- 1 where it could not start.
   run: function(argv: {string}, env: {string:string}, host: Host): integer
@@ -59,16 +73,16 @@ local record Identity
   command: function(argv: {string}): integer
 end
 
---- How often a fresh token is written: under a GitHub token's 5 minutes.
-local REFRESH_NS <const> = Clock.minutes(4)
+--- How often a new access token is written: one lives about 10 minutes, so an ask started on it has 7 left.
+local REFRESH_NS <const> = Clock.minutes(3)
 
---- How soon a refresh that failed is made again: inside the 5 minutes of the last token written.
+--- How soon a refresh that failed is made again.
 local AGAIN_NS <const> = Clock.seconds(20)
 
 --- How long one wait for the command lasts, between looks for a signal.
 local SLICE_NS <const> = Clock.seconds(1)
 
---- How many times a mint is tried, and the wait between tries.
+--- How many times a sign-in is tried, and the wait between tries.
 local TRIES <const> = 3
 local RETRY_NS <const> = Clock.seconds(5)
 
@@ -78,8 +92,8 @@ local AUDIENCE <const> = "https://api.anthropic.com"
 local URL <const> = "ACTIONS_ID_TOKEN_REQUEST_URL"
 local BEARER <const> = "ACTIONS_ID_TOKEN_REQUEST_TOKEN"
 
---- One try of a mint.
-local function mint_once(env: {string:string}, host: Identity.Host, file: string): boolean, string
+--- One try of a sign-in.
+local function sign_in_once(env: {string:string}, host: Identity.Host, file: string): boolean, string
   local url = (env[URL] or "") .. "&audience=" .. AUDIENCE
   local response, trouble = host.get(url, { Authorization = "bearer " .. (env[BEARER] or "") })
   if response == nil then return false, trouble end
@@ -88,18 +102,21 @@ local function mint_once(env: {string:string}, host: Identity.Host, file: string
   if answer == nil then return false, "the answer is no JSON object: " .. tostring(unread) end
   local token = answer["value"]
   if not token is string or token == "" then return false, "the answer names no token" end
-  host.say("::add-mask::" .. token)
+  local access, untraded = host.trade(env, token)
+  if access == nil then return false, untraded end
+  -- On a line of its own, whatever the command has written: GitHub reads no mask within a line.
+  host.say("\n::add-mask::" .. access)
   -- Fs.write goes through a temporary file and a rename: the command never reads half a token.
-  local wrote, why = Fs.write(file, token, 0x180)
+  local wrote, why = Fs.write(file, access, 0x180)
   if not wrote then return false, tostring(why) end
   return true, ""
 end
 
-function Identity.mint(env: {string:string}, host: Identity.Host, file: string): boolean, string
+function Identity.sign_in(env: {string:string}, host: Identity.Host, file: string): boolean, string
   local trouble = ""
   for try = 1, TRIES do
     if try > 1 then host.sleep(RETRY_NS) end
-    local ok, why = mint_once(env, host, file)
+    local ok, why = sign_in_once(env, host, file)
     if ok then return true, "" end
     trouble = why
   end
@@ -122,10 +139,10 @@ local function supervise(env: {string:string}, host: Identity.Host, file: string
       return 1
     end
     if host.now() >= due then
-      local again, refused = Identity.mint(env, host, file)
+      local again, refused = Identity.sign_in(env, host, file)
       due = host.now() + (if again then REFRESH_NS else AGAIN_NS end)
       if not again then
-        host.warn("identity-run: could not refresh the identity token: " .. refused)
+        host.warn("identity-run: could not refresh the access token: " .. refused)
       end
     end
   end
@@ -138,22 +155,16 @@ function Identity.run(argv: {string}, env: {string:string}, host: Identity.Host)
       return 1
     end
   end
-  local temp = env["RUNNER_TEMP"] or ""
-  if temp == "" then
-    host.warn("identity-run: RUNNER_TEMP is not set: the job runs on no GitHub runner")
-    return 1
-  end
-  -- In a directory of its own: the agent's sandbox reads the whole directory the token is in (cmd/cosmic/agent.tl).
-  local dir = temp .. "/claude-identity"
-  local made, unmade = Fs.mkdirs(dir, 0x1c0)
-  if not made then
-    host.warn("identity-run: " .. dir .. ": " .. tostring(unmade))
+  local dir, unmade = host.fresh()
+  if dir == nil then
+    host.warn("identity-run: " .. unmade)
     return 1
   end
   local file = dir .. "/token"
-  local minted, trouble = Identity.mint(env, host, file)
-  if not minted then
-    host.warn("identity-run: could not mint the identity token: " .. trouble)
+  local signed, trouble = Identity.sign_in(env, host, file)
+  if not signed then
+    host.discard(dir)
+    host.warn("identity-run: could not sign in: " .. trouble)
     return 1
   end
   local given: mut {string:string} = {}
@@ -162,7 +173,7 @@ function Identity.run(argv: {string}, env: {string:string}, host: Identity.Host)
   end
   given[URL] = nil
   given[BEARER] = nil
-  given["ANTHROPIC_IDENTITY_TOKEN_FILE"] = file
+  given["ANTHROPIC_AUTH_TOKEN_FILE"] = file
   local started, failed = host.start(argv, given)
   local status = 1
   if started == nil then
@@ -171,16 +182,33 @@ function Identity.run(argv: {string}, env: {string:string}, host: Identity.Host)
     status = supervise(env, host, file, started)
     started.close()
   end
-  local _, _ = Fs.remove(file)
+  host.discard(dir)
   return status
 end
 
 --- One GET over the network.
 local function fetched(url: string, headers: {string:string}): Http.Body?, string
   -- `classical`: GitHub's API offered no hybrid ML-KEM key exchange (2026-12-08).
-  local got, why = Http.get(url, { headers = headers, timeout_ns = Clock.seconds(30), classical = true })
+  local got, why = Http.get(url, { headers = headers, timeout_ns = Clock.seconds(10), classical = true })
   if got == nil then return nil, tostring(why) end
   return got, ""
+end
+
+--- The trade, by the agent's own sign-in, which says it as the header of a request.
+local function traded(env: {string:string}, jwt: string): string?, string
+  local sign, why = Auth.from(function(name: string): string?
+    if name == "ANTHROPIC_IDENTITY_TOKEN" then return jwt end
+    if name == "ANTHROPIC_IDENTITY_TOKEN_FILE" or name == "ANTHROPIC_API_KEY" or name == "ANTHROPIC_AUTH_TOKEN" then
+      return nil
+    end
+    return env[name]
+  end, env["ANTHROPIC_BASE_URL"] or AUDIENCE)
+  if sign == nil then return nil, why end
+  local headers, refused = sign()
+  if headers == nil then return nil, refused end
+  local token = (headers["authorization"] or ""):match("^Bearer (.+)$")
+  if token == nil then return nil, "the trade gave no bearer token" end
+  return token, ""
 end
 
 --- Starts `argv` on this host, in the checkout (`cosmic-ci` itself runs in a staged copy of the driver): its program is
@@ -218,6 +246,15 @@ function Identity.command(argv: {string}): integer
   local guard <close> = assert(Signal.guard())
   local status = Identity.run(argv, Env.all(), {
     get = fetched,
+    trade = traded,
+    fresh = function(): string?, string
+      local dir, why = Fs.mkdtemp("claude-token")
+      if dir == nil then return nil, tostring(why) end
+      return dir, ""
+    end,
+    discard = function(dir: string)
+      local _, _ = Fs.remove_tree(dir)
+    end,
     start = begin,
     now = Clock.monotonic_ns,
     sleep = function(ns: integer)

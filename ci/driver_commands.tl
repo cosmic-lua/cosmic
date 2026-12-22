@@ -187,7 +187,7 @@ local commands: {string:Command} = {
     usage = "", handler = Images.publish_command },
   ["zig-mirrors"] = { about = "fail where internal/build/zig_fetch.tl's mirrors differ from those zig publishes",
     usage = "", handler = ZigMirrors.command },
-  ["identity-run"] = { about = "run a command with a GitHub OIDC token it may trade for a Claude token, kept fresh, for agent-eval.yml",
+  ["identity-run"] = { about = "run a command with a Claude access token, traded for the job's GitHub OIDC token and kept fresh in a file, for agent-eval.yml",
     usage = "-- EXECUTABLE [ARG...]", handler = Identity.command },
   report = { about = "print CI's recent runs' times and suites, from GitHub's API",
     usage = "[options]", spec = Report.spec(), options = Report.command },

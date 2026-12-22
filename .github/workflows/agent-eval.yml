@@ -8,16 +8,18 @@
   # transcripts of doc/guides/agent.md. The report is the run's summary; the
   # transcripts and runs.db are its artifact, public as the repository is.
   #
-  # There is no Claude API key: the agent trades the job's GitHub OIDC
-  # token for a Claude token by workload identity federation. The Console
+  # There is no Claude API key: `cosmic-ci identity-run` trades the
+  # job's GitHub OIDC token for a Claude token by workload identity
+  # federation (ci/identity.tl), and keeps it fresh in a file. The Console
   # rule must take this workflow's tokens from main (`job_workflow_ref`
   # cosmic-lua/cosmic/.github/workflows/agent-eval.yml@refs/heads/main); its id,
-  # the organization's and the service account's are repository variables.
+  # the organization's and the service account's are repository variables. It
+  # must cover one workspace alone, as none is named here.
   # The cosmic workspace's spend limit is the cap, with this job's timeout.
   #
-  # The programs a model writes run in the agent's own sandbox, with no
-  # network and none of this job's environment, and the job holds no
-  # GitHub token that writes.
+  # The programs a model writes run in the agent's own sandbox, which holds
+  # neither the token's file nor this job's environment; one guide step
+  # alone gives them the network. The job holds no GitHub token that writes.
   "on": {
     workflow_dispatch: {
       inputs: {
@@ -46,7 +48,12 @@
       # id-token: the GitHub OIDC token that the agent trades for a Claude token.
       permissions: {contents: "read", "id-token": "write"},
       "timeout-minutes": 120,
-      env: {EVAL_DIR: "/tmp/agent-eval"},
+      env: {
+        EVAL_DIR: "/tmp/agent-eval",
+        ANTHROPIC_FEDERATION_RULE_ID: "${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}",
+        ANTHROPIC_ORGANIZATION_ID: "${{ vars.ANTHROPIC_ORGANIZATION_ID }}",
+        ANTHROPIC_SERVICE_ACCOUNT_ID: "${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}",
+      },
       steps: [
         {
           uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
@@ -62,19 +69,31 @@
 
         {
           name: "run the round",
-          run: "cosmic-ci identity-run -- sh .github/scripts/agent-eval.sh run",
+          "timeout-minutes": 75,
+          run: "cosmic-ci identity-run -- sh .github/scripts/agent-eval.sh round",
           env: {
-            ANTHROPIC_FEDERATION_RULE_ID: "${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}",
-            ANTHROPIC_ORGANIZATION_ID: "${{ vars.ANTHROPIC_ORGANIZATION_ID }}",
-            ANTHROPIC_SERVICE_ACCOUNT_ID: "${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}",
             EVAL_TASKS: "${{ inputs.tasks }}",
             EVAL_REPS: "${{ inputs.reps }}",
           },
         },
 
         {
+          name: "record the guide's transcripts",
+          "timeout-minutes": 15,
+          run: "cosmic-ci identity-run -- sh .github/scripts/agent-eval.sh guide",
+        },
+
+        # Whatever the steps above came to, a cancel and a limit reached
+        # too: the runs they made are paid for.
+        {
+          name: "gather the results",
+          if: "always()",
+          run: "sh .github/scripts/agent-eval.sh gather",
+        },
+
+        {
           name: "keep the results",
-          if: "!cancelled()",
+          if: "always()",
           uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", # v7.0.2
           with: {
             name: "agent-eval",

@@ -1401,34 +1401,49 @@ local function round_of(tmp: string, more: {string}, paused?: function()): (inte
   return code, asked, pauses, line
 end
 
---- With no key, the runs get federation's variables and no empty key, which would sign before them; with neither, no
---- round starts.
-local function test_a_round_with_no_key_signs_in_by_federation(tmp: string)
+--- With no key, each run is signed by the token then in the file, and given no empty key, which would sign before it;
+--- with neither, no round starts. A run the API refused, whose request no answer came to, is broken and the round is
+--- not whole.
+local function test_a_round_with_no_key_signs_each_run_by_the_token_file(tmp: string)
   assert(Fs.write(tmp .. "/cosmic", "a binary"))
+  local file = tmp .. "/token"
   local given: mut {{string: string}} = {}
+  local refused = false
   local system: Agent.System = {
     retarget = function(_: string, _: string, _: string) end,
     fresh = function(prefix: string): string return "/tmp/" .. prefix .. "1" end,
     discard = function(_: string) end,
     run = function(argv: {string}, _: string, env: {string: string}?, _: integer): Agent.Output
-      if argv[3] == "ask" and env ~= nil then given[#given + 1] = env end
+      if argv[3] == "ask" and env ~= nil then
+        given[#given + 1] = env
+        assert(Fs.write(file, "two"))
+        if refused then return { code = 1, stdout = "", stderr = "HTTP 403" } end
+      end
       return { code = 0, stdout = "x.tl:1\n", stderr = "" }
     end,
-    spent = function(_: string, _: string): Agent.Spent? return nil end,
+    spent = function(_: string, _: string): Agent.Spent?
+      if not refused then return nil end
+      return { requests = 1, input = 0, output = 0, cache_read = 0, cache_write = 0, cost = 0, seconds = 0, tools = 0,
+        runs = 0, refused = 0, codes = {}, first_read = 0, causes = {}, layers = {}, guesses = {}, resends = 0, sorts = 0,
+        helpers = {} }
+    end,
     put = function(_: string, _: string) end,
     serve = function(_: {string}, _: string, _: string, _: integer): (string, function()) | (nil, string)
       return nil, "none"
     end,
   }
-  local argv: {string} = { "--tool", "a=" .. tmp .. "/cosmic", "--fixture", "/f", "--out", tmp .. "/out", "--tasks",
-    "todos", "--reps", "1" }
-  assert(Agent.main(argv, { system = system, env = { ANTHROPIC_API_KEY = "" }, pause = function()
-  end }) == 2)
-  assert(#given == 0)
-  assert(Agent.main(argv, { system = system, env = { ANTHROPIC_API_KEY = "", ANTHROPIC_FEDERATION_RULE_ID = "rule" },
-    pause = function() end }) == 0)
-  local env = assert(given[1])
-  assert(env["ANTHROPIC_API_KEY"] == nil and env["ANTHROPIC_FEDERATION_RULE_ID"] == "rule")
+  local function round(name: string, env: {string: string}): integer
+    return Agent.main({ "--tool", "a=" .. tmp .. "/cosmic", "--fixture", "/f", "--out", tmp .. "/" .. name, "--tasks",
+      "todos", "--reps", "2" }, { system = system, env = env, pause = function() end })
+  end
+  assert(round("none", { ANTHROPIC_API_KEY = "" }) == 2 and #given == 0)
+  assert(Fs.write(file, "one"))
+  assert(round("signed", { ANTHROPIC_API_KEY = "", ANTHROPIC_AUTH_TOKEN_FILE = file }) == 0)
+  assert(#given == 2 and given[1]!["ANTHROPIC_AUTH_TOKEN"] == "one" and given[2]!["ANTHROPIC_AUTH_TOKEN"] == "two")
+  assert(given[1]!["ANTHROPIC_API_KEY"] == nil)
+  refused = true
+  assert(round("refused", { ANTHROPIC_API_KEY = "", ANTHROPIC_AUTH_TOKEN_FILE = file }) == 3)
+  assert(#given == 3, "a refused round went on: " .. tostring(#given))
 end
 
 local function test_a_round_with_a_mistyped_drop_asks_no_agent(tmp: string)
