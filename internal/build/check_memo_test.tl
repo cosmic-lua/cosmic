@@ -292,6 +292,48 @@ local function test_past_the_bytes_kept_the_least_lately_used_go(tmp: string)
   assert(not check_memo.share(nil))
 end
 
+--- A shared file with a damaged page is emptied by the run that meets it, at a lookup or a write, and the next run's
+--- rows stand in it again.
+local function test_a_damaged_shared_file_is_emptied(tmp: string)
+  local path = tmp .. "/checks.db"
+  local keys: mut {string} = {}
+  for i = 1, 40 do
+    local key = "key" .. tostring(i)
+    keys[#keys + 1] = key
+  end
+  local function damage()
+    local _ = shared_run(path, 1 * day, keys, {}, nil, 500)
+    assert(not check_memo.share(nil))
+    local bytes = assert(Fs.read(path))
+    assert(#bytes > 4 * 4096)
+    assert(Fs.write(path, bytes:sub(1, 4096) .. ("\xff"):rep(#bytes - 4096)))
+  end
+  local function empty(): boolean
+    local file = assert(Sqlite.open(path))
+    local names = assert(file:rows("SELECT name FROM sqlite_schema"))
+    assert(file:close())
+    return #names == 0
+  end
+  local function stands(): boolean
+    local _ = shared_run(path, 2 * day, { "again" }, {})
+    local found = shared_run(path, 3 * day, {}, { "again" })
+    assert(not check_memo.share(nil))
+    return found["again"] == true
+  end
+  damage()
+  assert(check_memo.share(path, { code = "a" }))
+  local db = assert(Sqlite.memory())
+  assert(check_memo.prepare(db, "k"))
+  assert(check_memo.get(db, "k", "key1") == nil)
+  assert(empty(), "a lookup left the file damaged")
+  check_memo.finish(db, "k", 2 * day)
+  assert(db:close())
+  assert(stands())
+  damage()
+  local _ = shared_run(path, 2 * day, { "key1" }, {})
+  assert(empty() and stands(), "a write left the file damaged")
+end
+
 --- Rows are shared at the cache directory's place, wherever the compiles are; a run told to share none shares no rows.
 local function test_rows_are_shared_in_the_cache_directory(tmp: string)
   assert(check_memo.shared_path({ COSMIC_BUILD_CACHE = "0", XDG_CACHE_HOME = tmp .. "/cache" }) == nil)

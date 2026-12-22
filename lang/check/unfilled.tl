@@ -21,6 +21,15 @@ local report = Naming.report
 local show = Context.show
 
 local record Unfilled
+  --- The first store of a statement into an unfilled local.
+  record Store
+    target: Ast.Exp
+    id: integer
+    --- Which target of the statement it is.
+    at: integer
+    --- The empty literal the local was made from.
+    lit: Ast.Table
+  end
 end
 
 local FIX = "declare the type: `local name: mut {T} = {}` (or `mut {K: V}`), or store a value first"
@@ -116,21 +125,63 @@ local function stored(ctx: Ctx, id: integer, value: Type): Type?
   return TableLiterals.widened(ctx, value, nil)
 end
 
---- The first store of the statement `s` (`a[k] = v` or `a.k = v`, one target and one value) into an unfilled local: its
---- target and the local's id, or nil where `s` is no such store.
-function Unfilled.store_target(ctx: Ctx, s: Ast.Assign): Ast.Exp?, integer?
-  if ctx.unfilled_n == 0 or #s.targets ~= 1 or #s.values ~= 1 then
-    return nil, nil
+--- The first stores of the statement `s` (`a[k] = v` or `a.k = v`, one of several targets or the only one) into the
+--- unfilled locals it stores in, one for each local, in the order of the targets. A later target of the same local is a
+--- store in the table the first gave a type.
+function Unfilled.stores(ctx: Ctx, s: Ast.Assign): {Unfilled.Store}
+  local out: mut {Unfilled.Store} = {}
+  if ctx.unfilled_n == 0 then
+    return out
   end
-  local target = s.targets[1]
-  if target.kind ~= "Index" and target.kind ~= "Field" then
-    return nil, nil
+  -- A local that is a target itself is another value after the statement, so no store in it says what it holds.
+  local seen: mut {integer: boolean} = {}
+  for _, target in ipairs(s.targets) do
+    local id = unfilled_name(ctx, target)
+    if id ~= nil then
+      seen[id] = true
+    end
   end
-  local id = unfilled_name(ctx, target.object)
-  if id == nil then
-    return nil, nil
+  for at, target in ipairs(s.targets) do
+    if target.kind == "Index" or target.kind == "Field" then
+      local id = unfilled_name(ctx, target.object)
+      if id ~= nil and seen[id] ~= true then
+        seen[id] = true
+        out[#out + 1] = { target = target, id = id, at = at, lit = assert(ctx.unfilled[id], "unfilled") }
+      end
+    end
   end
-  return target, id
+  return out
+end
+
+--- Whether the statement `s` gives a target other than that of `store` a value that names its table. [`Unfilled.hold`] types
+--- the table as holding nothing. That is false once the statement has run, so the value of another target is not checked with
+--- it.
+function Unfilled.named_elsewhere(s: Ast.Assign, store: Unfilled.Store): boolean
+  local function named(n: Ast.Node): boolean
+    return n.kind == "Name" and n.binding == store.id
+  end
+  for i, value in ipairs(s.values) do
+    -- The last value may be a call that gives the targets past it theirs.
+    local others = i ~= store.at or (i == #s.values and #s.targets > i)
+    if others and Ast.any(value, named) then
+      return true
+    end
+  end
+  return false
+end
+
+--- Holds the unfilled local `id` at the type `t` while the values of its first store are checked; [`Unfilled.release`]
+--- makes it unfilled again.
+function Unfilled.hold(ctx: Ctx, id: integer, t: Type)
+  ctx.unfilled[id] = nil
+  ctx.unfilled_n = ctx.unfilled_n - 1
+  ctx.vars[id] = t
+end
+
+function Unfilled.release(ctx: Ctx, id: integer, lit: Ast.Table)
+  ctx.unfilled[id] = lit
+  ctx.unfilled_n = ctx.unfilled_n + 1
+  ctx.vars[id] = ctx.invalid
 end
 
 --- Fills the local `id` from the first value stored in it: an array where the store appends or its key is a whole number, a

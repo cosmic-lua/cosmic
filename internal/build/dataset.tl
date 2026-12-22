@@ -524,8 +524,8 @@ local DELIMITERS <const>: {string:string} = { csv = ",", tsv = "\t" }
 
 --- `text`, a csv or tsv, copied into the table `name` through
 --- [`Csv.load`], which reads it in C, from `path` when it is a regular file
---- of `text`'s size, and else from `text`, which SQLite reads as SQL text
---- first. Nil and why for anything `load` refuses.
+--- of `text`'s size, and else from `text`, of which SQLite holds a copy
+--- while it loads. Nil and why for anything `load` refuses.
 local function copied(handle: Sqlite.Handle, name: string, format: string, text: string,
                       raw: boolean, path: string?): dataset.Table?, string
   local source: Csv.Source = { raw = raw, delimiter = DELIMITERS[format] }

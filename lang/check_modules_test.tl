@@ -29,6 +29,13 @@ local function accepted(source: string, modules?: {string: string}, declared?: {
   assert(#r.before == 0 and #r.errors == 0, table.concat(r.before, " ") .. why .. " in\n" .. source)
 end
 
+--- Checks that `source` has no error and prints `want`.
+local function stands(source: string, want: string, modules: {string: string})
+  local done = Programs.execute(source, false, modules)
+  local said = tostring(done.fault) .. " " .. Programs.codes(done.run) .. " in\n" .. source
+  assert(done.ran and done.fault == nil and table.concat(done.printed, ",") == want, said)
+end
+
 --- A class with methods, a static that takes a value of it first, a static that does not, and a constructor.
 local COUNTER <const> = [[
 local class Counter
@@ -406,8 +413,8 @@ local b: Box<integer> = BoxM.of(5)
 return b
 ]]
 
-local function test_a_function_of_a_generic_class_that_takes_a_value_of_it_is_not_yet_a_method()
-  refused("local Box = require(\"box\")\nlocal b = Box.of(3)\nlocal n = b:size()\n", "field_unknown", nil, { box = BOXMOD })
+local function test_a_function_of_a_generic_class_that_takes_a_value_of_it_is_a_method()
+  stands("local Box = require(\"box\")\nlocal b = Box.of(3)\nlocal n: integer = b:size()\nprint(n)\n", "1", { box = BOXMOD })
   accepted("local Box = require(\"box\")\nlocal b = Box.of(3)\nlocal n: integer = Box.size(b)\n", { box = BOXMOD })
 end
 
@@ -438,9 +445,10 @@ end
 return Pair
 ]]
 
-local function test_a_function_of_a_generic_record_that_takes_a_value_of_it_has_the_fix_of_a_record()
-  refused("local Pair = require(\"pair\")\nlocal p = Pair.of(1)\nlocal q = p:swap()\n", "field_unknown",
-    "declare `Pair` as a class, or declare `swap` as a function field", { pair = PAIR })
+local function test_a_function_of_a_generic_record_that_takes_a_value_of_it_is_called_as_a_method()
+  stands("local Pair = require(\"pair\")\nlocal p = Pair.of(1)\nlocal q: integer = p:swap().a\nprint(q)\n", "1", { pair = PAIR })
+  refused("local Pair = require(\"pair\")\nlocal p = Pair.of(1)\nlocal q: string = p:swap().a\n", "not_assignable", nil,
+    { pair = PAIR })
 end
 
 -- a function field the values hold --------------------------------------------------------------------------

@@ -11,7 +11,6 @@ local Codec = require("cosmic.codec")
 local Derp = require("cosmic.tailnet.derp")
 local DerpWire = require("internal.cosmic.derp_wire")
 local Failure = require("cosmic.failure")
-local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
 local Key = require("cosmic.key")
@@ -21,6 +20,7 @@ local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local Tls = require("cosmic.tls")
 local derp_fixture = require("internal.build.derp_fixture")
+local TlsFixture = require("internal.build.tls_fixture")
 
 Test.policy{ cpu_features = true, loopback = { "127.0.0.1" }, grants = { { path = "testdata/tls", letters = "r" } } }
 
@@ -601,11 +601,6 @@ local function test_connect_to_a_node_in_the_clear()
   end)
 end
 
---- The fixture `name` of testdata/tls.
-local function fixture(name: string): string
-  return (assert(Fs.read("testdata/tls/" .. name)))
-end
-
 --- The SHA-256 of the DER of the first certificate of `pem`, hex.
 local function pem_sha256(pem: string): string
   local body = pem:match("%-%-%-%-%-BEGIN CERTIFICATE%-%-%-%-%-(.-)%-%-%-%-%-END")!
@@ -618,7 +613,7 @@ local function with_tls_server(body: function(port: integer))
   local server = derp_fixture.server({ notices = true })
   assert(Net.serve{
     listeners = { Net.tcp("127.0.0.1", 0) },
-    tls = Tls.certs(Tls.static({ { cert = fixture("a.pem"), key = fixture("a.key") } })),
+    tls = Tls.certs(Tls.static({ TlsFixture.pair("a") })),
     on_error = function(_: string) end,
     serve = function(conn: Net.Conn)
       if not conn:handshake() then return end
@@ -638,7 +633,7 @@ end
 --- dials nothing.
 local function test_connect_to_a_node_verifies_its_cert_name()
   with_tls_server(function(port: integer)
-    local trusting = assert(Tls.client({ roots = "none", ca = fixture("ca.pem"), classical = true }))
+    local trusting = assert(Tls.client({ roots = "none", ca = TlsFixture.read("ca.pem"), classical = true }))
     local function node(cert_name: string, ipv4?: string): Derp.Node
       return {
         name = "900a", region_id = 900, host_name = "127.0.0.1", cert_name = cert_name, ipv4 = ipv4, ipv6 = "none",
@@ -649,10 +644,10 @@ local function test_connect_to_a_node_verifies_its_cert_name()
     assert(client:close())
     local none, why = Derp.connect(node("derp.b.test"), Key.generate("x25519"), { tls = trusting })
     assert(none == nil and why.message ~= "")
-    local pinned = "sha256-raw:" .. pem_sha256(fixture("a.pem")):upper()
+    local pinned = "sha256-raw:" .. pem_sha256(TlsFixture.read("a.pem")):upper()
     client = assert(Derp.connect(node(pinned), Key.generate("x25519")))
     assert(client:close())
-    none, why = Derp.connect(node("sha256-raw:" .. pem_sha256(fixture("b.pem"))), Key.generate("x25519"))
+    none, why = Derp.connect(node("sha256-raw:" .. pem_sha256(TlsFixture.read("b.pem"))), Key.generate("x25519"))
     assert(none == nil and why!.message:find("is not the one its cert name gives", 1, true) ~= nil, tostring(why))
     none, why = Derp.connect(node(pinned, "none"), Key.generate("x25519"))
     assert(none == nil and why!.message:find("both IPv4 and IPv6", 1, true) ~= nil, tostring(why))
