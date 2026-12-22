@@ -1367,7 +1367,8 @@ the grammar is Teal's, made smaller and explicit.
   so a read of it is always optional.
 - there is no `global` and no `#!` first line.
 - there is no `a and b or c` for a choice: `if ... then ... else ...
-  end` is an expression.
+  end` is an expression. a throwaway chunk of `cosmic -e` (or
+  `cosmic -`) is let off this one.
 - there is no call with a string argument without parentheses.
 - `pcall` and `coroutine.wrap` are typed, and the alternatives of a
   `pcall` are read with `match`.
