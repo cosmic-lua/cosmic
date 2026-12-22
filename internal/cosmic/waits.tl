@@ -11,6 +11,9 @@ local record Waits
   mut parks?: function(): boolean
   --- Parks the calling task for `ns` nanoseconds, of any length.
   mut delay?: function(ns: integer): (true) | (nil, Failure)
+  --- The number of the run in progress, which no other of the process
+  --- has; 0 outside one.
+  mut run?: function(): integer
 end
 
 return Waits

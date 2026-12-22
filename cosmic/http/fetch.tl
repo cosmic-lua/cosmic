@@ -27,6 +27,7 @@ local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local Tls = require("cosmic.tls")
 local Url = require("cosmic.url")
+local Waits = require("internal.cosmic.waits")
 
 --- The function of [`Http.Options.dial`].
 local type Dial = function(host: string, port: integer): (Net.Conn) | (nil, Failure)
@@ -410,8 +411,8 @@ local record Idle
   conn: Net.Conn
   use: Use
   since: integer
-  --- One of the run that dialed it, which no other run may wait on.
-  run: Poll.Notifier
+  --- The run that dialed it ([`Waits.run`]).
+  run: integer
 end
 
 --- The kept connections, the longest idle first.
@@ -449,17 +450,22 @@ local function same_use(a: Use, b: Use): boolean
     a.classical == b.classical
 end
 
+--- The run in progress, by number.
+local function this_run(): integer
+  local run = Waits.run
+  return if run ~= nil then run() else 0 end
+end
+
 --- Whether the connection of `entry` is still open with nothing to read.
 --- A byte that came with no request asking for it, such as a 408 before
 --- the server closed, would be read as the next request's response. One
 --- of an earlier run is not good: what carried it, a stack or a relay,
 --- may have ended with that run, and looks quiet.
 local function quiet(entry: Idle): boolean
+  if entry.run ~= this_run() then return false end
   local conn = entry.conn
   local still = false
   local _, _ = pcall(function()
-    -- Raises in a run that is not its own.
-    local _, _ = entry.run:wait(0)
     conn:set_timeout(0)
     local got, why = conn:read(1)
     still = got == nil and why.kind == "timeout"
@@ -486,7 +492,7 @@ end
 --- Keeps `conn`, idle from now, for a request of the same `use` in the
 --- run of `run`, the one that dialed it: another run may read the end of
 --- its response.
-local function keep(conn: Net.Conn, use: Use, run: Poll.Notifier)
+local function keep(conn: Net.Conn, use: Use, run: integer)
   local entry: Idle = { conn = conn, use = use, since = Clock.monotonic_ns(), run = run }
   idle[#idle + 1] = entry
   if #idle > MOST_IDLE then discard(table.remove(idle, 1)!.conn) end
@@ -626,7 +632,7 @@ local function over_dial(hop: Hop, opts: Fetch.Options, dial: Dial, names: {stri
   local body = sent.body
   local streamed = body ~= nil and not (body is string)
   -- Of the run that dialed the connection of the request.
-  local run = Poll.notifier()
+  local run = this_run()
   local request: H1.Request = {
     method = hop.method, target = path_of(parts), fields = lines_of(hop, names),
     body = body, length = sent.length, peer = ("%s port %d"):format(parts.host, port),
@@ -644,7 +650,7 @@ local function over_dial(hop: Hop, opts: Fetch.Options, dial: Dial, names: {stri
     else
       local made, why = dialed(hop, opts, dial)
       if made == nil then return nil, why end
-      conn, run = made, Poll.notifier()
+      conn, run = made, this_run()
     end
     local answer, why, unanswered = H1.send(conn, request)
     if answer ~= nil then
@@ -686,7 +692,7 @@ function Fetch.open(url: string, method: string, sent: Fetch.Sent, opts: Fetch.O
   local dial = opts.dial
   -- Resolved against itself for its dot segments, as curl sends it and as
   -- a redirect's is.
-  local parts, bad = Url.parse(Url.resolve(url, url))
+  local parts, bad = Url.parse(if url:find("/.", 1, true) ~= nil then Url.resolve(url, url) else url end)
   if parts == nil then return nil, bad end
   if parts.scheme ~= "http" and parts.scheme ~= "https" then
     return nil, Failure.new(("http: the URL's scheme is %q, neither http nor https"):format(parts.scheme))

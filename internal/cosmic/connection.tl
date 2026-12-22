@@ -37,6 +37,9 @@ local GONE_SLICE_NS <const> = Clock.ms(250)
 --- task of a run, through it; anywhere else, holding the thread, until a
 --- signal the innermost [`Signal.guard`] caught ends it ("interrupted").
 local function waited(fd: integer, writable: boolean, timeout_ns: integer?): boolean, string
+  -- Asked not to wait, by a caller whose call the descriptor just
+  -- refused: no turn of the run is taken to hear it again.
+  if timeout_ns == 0 then return false, Poll.TIMEOUT end
   local ready, why = Poll.wait(fd, if writable then sys.POLLOUT else sys.POLLIN end, timeout_ns)
   if not ready then return false, why.message end
   return true, ""
