@@ -2,7 +2,7 @@
 --- `test --bench --json ...` it prints one bench's object, a second an operation, so the new side is always faster.
 --- Where TEST_AGAINST_FAKE_HOLD names a file, it writes its pid there and sleeps until it is ended instead, so a
 --- test can end the compare while a child of it runs. Where TEST_AGAINST_FAKE_CWD names a file, it writes the
---- directory it runs in there first.
+--- directory it runs in there first. Where TEST_AGAINST_FAKE_ONCE names a file, a second start exits 9.
 
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
@@ -13,6 +13,12 @@ local cases: {string:function({string}): integer} = {
     local cwd = Env.get("TEST_AGAINST_FAKE_CWD")
     if cwd ~= nil and cwd ~= "" then
       local failed = Steps.write(cwd, Fs.absolute(".")!)
+      if failed ~= nil then return failed end
+    end
+    local once = Env.get("TEST_AGAINST_FAKE_ONCE")
+    if once ~= nil and once ~= "" then
+      if Fs.read(once) ~= nil then return 9 end
+      local failed = Steps.write(once, "started")
       if failed ~= nil then return failed end
     end
     local hold = Env.get("TEST_AGAINST_FAKE_HOLD")

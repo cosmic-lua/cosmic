@@ -14,13 +14,7 @@ local record Case
   want: string
 end
 
---- The parse of `source`, which is held to the cover check.
-local function parse(source: string, dialect?: Ast.Dialect): Parser.Parsed
-  local parsed = Parser.parse(Lexer.lex(source, "t.tl"), "t.tl", dialect or "tl")
-  local ok, why = Cover.check(source, parsed)
-  assert(ok, why .. " in " .. source)
-  return parsed
-end
+local parse = Cover.parsed
 
 --- The parse of `source`, which has no error.
 local function clean(source: string, dialect?: Ast.Dialect): Parser.Parsed

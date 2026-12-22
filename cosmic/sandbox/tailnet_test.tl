@@ -224,9 +224,11 @@ local function test_a_node_routes_the_targets_of_its_peers()
     "100.64.0.99:1", "*:443", "10.0.0.1:22", "100.128.0.1:1", "evil.tail1234.ts.net:1" }, status())
   assert(table.concat(got, " ") == "100.64.0.3:5432 [fd7a:115c:a1e0::3]:5432 100.64.0.2:* db2.tail1234.ts.net:5432 " ..
       "db1.tail1234.ts.net:22", table.concat(got, " "))
-  -- An address of the tailnet's ranges no peer has now is the start's to refuse.
-  local stray = tailnet.stray({ "100.64.0.1:1", "100.64.0.99:1", "100.128.0.1:1", "100.64.0.3:22" }, status())
-  assert(table.concat(stray, " ") == "100.64.0.1:1 100.64.0.99:1", table.concat(stray, " "))
+  -- An address or a name of the tailnet's that no peer has now is the start's to refuse.
+  local stray = tailnet.stray({ "100.64.0.1:1", "100.64.0.99:1", "100.128.0.1:1", "100.64.0.3:22",
+    "db2.tail1234.ts.net:22", "Gone.tail1234.TS.net.:22", "box.tail1234.ts.net:1", "eviltail1234.ts.net:1", "example.com:443" },
+    status())
+  assert(table.concat(stray, " ") == "100.64.0.1:1 100.64.0.99:1 gone.tail1234.ts.net:22 box.tail1234.ts.net:1", table.concat(stray, " "))
   assert(tailnet.routes(got, "DB2.tail1234.ts.net.", 5432), "a name is met in any case, with a final dot or not")
   assert(tailnet.routes(got, "100.64.0.3", 5432) and not tailnet.routes(got, "100.64.0.3", 5433))
   assert(tailnet.routes(got, "fd7a:115c:a1e0::3", 5432) and tailnet.routes(got, "100.64.0.2", 1))
@@ -278,4 +280,44 @@ local function test_a_start_takes_one_source_of_the_tailnet(tmp: string)
     timeout_ns = Child.FOREVER, policy = { grants = { { connect = "tag:db:5432" } } }, tailscale = gone, tailnet = node,
   })
   assert(child == nil and refused!.message:find("tailscale and tailnet", 1, true) ~= nil, refused)
+end
+
+--- A node that is not up: it lists no peer, and has no suffix.
+local class DownNode is TsStatus.Dialer
+  function status(self): (Tailscale.Status) | (nil, Failure)
+    return { ...status({}), backend_state = "NeedsLogin", magic_dns_suffix = "" }
+  end
+
+  function dial_duplex(self, _host: string, _port: integer, _timeout_ns: integer): (Stream.Duplex) | (nil, Failure)
+    return nil, Failure.new("not dialled")
+  end
+end
+
+--- A start whose node is not running is refused, though its policy names a
+--- peer by its name alone, which would pass for a name of the host's DNS.
+local function test_a_start_refuses_a_node_that_is_not_running()
+  local node: DownNode = {}
+  local child, refused = Child.start({ "/bin/true" }, { timeout_ns = Child.FOREVER, tailnet = node,
+    policy = { grants = { { connect = "db1.tail1234.ts.net:5432" } } } })
+  assert(child == nil and refused!.message:find("not running (its state is NeedsLogin)", 1, true) ~= nil, refused)
+end
+
+--- A start whose node does not have the suffix it pins is refused before
+--- anything runs; a pin that is empty, or that holds no node, raises.
+local function test_a_start_refuses_a_node_without_the_pinned_suffix()
+  local node: StandInNode = {}
+  local policy: Sandbox.Policy = { grants = { { connect = "db1.tail1234.ts.net:5432" } } }
+  local child, refused = Child.start({ "/bin/true" }, {
+    timeout_ns = Child.FOREVER, policy = policy, tailnet = node, tailnet_suffix = "tail9.ts.net",
+  })
+  assert(child == nil and refused!.message:find('not the "tail9.ts.net" that tailnet_suffix pins', 1, true) ~= nil, refused)
+  local raising: {string: Child.Options} = {
+    ["give tailnet and a policy"] = { timeout_ns = Child.FOREVER, policy = policy, tailnet_suffix = "tail1234.ts.net" },
+    ["pins the node"] = { timeout_ns = Child.FOREVER, tailnet = node, tailnet_suffix = "tail1234.ts.net" },
+    ["is empty"] = { timeout_ns = Child.FOREVER, policy = policy, tailnet = node, tailnet_suffix = "" },
+  }
+  for text, opts in pairs(raising) do
+    local ran, raised = pcall(function() local _, _ = Child.start({ "/bin/true" }, opts) end)
+    assert(not ran and tostring(raised):find(text, 1, true) ~= nil, tostring(raised))
+  end
 end

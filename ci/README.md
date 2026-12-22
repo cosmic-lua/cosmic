@@ -180,8 +180,8 @@ the checked suite and the other fixtures, which `assemble` and `fixtures`
 still run. On four cores, with the zig caches warm, it takes about 3 minutes
 (157 s of them the fixture); `ci/run-local self-rebuild` runs it again on the
 last candidate, for a fixture edit. It remakes the product and the runtime, so run `assemble` again before a later `fixtures` or `portable`. A change to `internal/build/reboot`,
-`internal/build/identity`, the seed or the startup handshake passed the suite and
-`fix --check` and failed this fixture in PR CI (PRs #4561 and #4563).
+`internal/build/identity`, the seed or the startup handshake can pass the suite
+and `cosmic check` and still fail this fixture.
 
 Like gating CI, run-local sets `COSMIC_CI_FIXED_POINT=skip` unless the
 caller sets it, so `fixtures` skips the fixed-point regression. Gating CI
@@ -323,7 +323,7 @@ ci.yml, with its leg actions, runs:
 - `checks-seal`: [`ci/checks_seal.tl`]
 - `ref-caches`: [`ci/ref_caches.tl`]
 - `github-reach`: [`ci/github.tl`]
-- `zig-prune`, `zig-restat` (fuzz.yml, macos-tests.yml and tailnet-interop.yml run this one):
+- `zig-prune`, `zig-restat` (fuzz.yml and tailnet-interop.yml run this one):
   [`ci/zig_prune.tl`] and [`ci/zig_restat.tl`]
 - `ceilings-base`: [`ci/ceilings_base.tl`]
 - `leg-host-id`: [`ci/host_id.tl`]
@@ -342,14 +342,17 @@ The other workflows, by job, run:
 - promote.yml `promote`: `release-promote`, [`ci/release_promote.tl`]
 - train.yml `train`: `train`, [`ci/train.tl`]
 - find.yml `choose` and `at`: `find-jobs`, [`ci/find.tl`], and `platform`
+- tests.yml `tests`: `platform`
 - fuzz.yml `fuzz`: `fuzz` and `fuzz-cancelled`, [`ci/fuzz.tl`]
 - ci-images.yml: `image-build` and `image-publish`, [`ci/images.tl`]
 - zig-mirrors.yml `check`: `zig-mirrors`, [`ci/zig_mirrors.tl`]
+- bench.yml `bench`: `ceilings-base` and `zig-restat`
 - agent-eval.yml `eval`: `identity-run`, [`ci/identity.tl`]
 
-A person runs `report` ([`ci/report.tl`]) and `train-by-hand`
-([`ci/train.tl`]); `bin/cosmic check .` runs `check-islands`
-([`ci/islands.tl`]).
+A person runs `report` ([`ci/report.tl`]), `failed` ([`ci/failed.tl`]: what
+the jobs of a red run said failed, and which tests main's newest full run
+failed too) and `train-by-hand` ([`ci/train.tl`]); `bin/cosmic check .` runs
+`check-islands` ([`ci/islands.tl`]).
 
 ## the workflow
 
@@ -446,7 +449,9 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   apart after that one run. Any other failure has its failed
   jobs run again once, as it may be a flake. A flake seldom hits two machines,
   so where every test that failed did so in two jobs, the first failure counts.
-  Then find.yml looks for the change at fault ([`ci/find.tl`]): it runs the tests that failed
+  A train of several does not wait for its other jobs then: the next run of train.yml, which any
+  run of ci that ends starts, cancels them.
+  Then find.yml looks for the change at fault ([`ci/find.tl`]): it runs the tests that failed, or those that two jobs failed,
   on main and on each of the train's commits, all at once, some 5 minutes. A change
   that a test fails with, and passes before, is put off, and the
   others ride the next train together. Where it names none, a first failure's
@@ -632,6 +637,12 @@ a re-run of either job more than seven days later cannot download them.
 last week; a run whose artifacts expired it reports from its step times
 alone.
 
+For a question about many runs, `driver.tl runs` ([`ci/runs.tl`]) prints one CSV
+line for each run of the last days, which `cosmic sql` reads:
+
+    bin/cosmic ci/driver.tl runs --days 7 --event push > runs.csv
+    bin/cosmic sql "SELECT conclusion, count(*), avg(seconds) FROM runs GROUP BY 1" runs.csv
+
 A download that fails its job (the `ci` join's products and
 prerelease.yml's) is tried
 twice, because the artifact service fails a request now and then and a
@@ -669,6 +680,7 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/driver.tl`]: driver.tl
 [`ci/driver_commands.tl`]: driver_commands.tl
 [`ci/driver_fixture.tl`]: driver_fixture.tl
+[`ci/failed.tl`]: failed.tl
 [`ci/failures.tl`]: failures.tl
 [`ci/find.tl`]: find.tl
 [`ci/fuzz.tl`]: fuzz.tl
@@ -691,6 +703,7 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/run-local`]: run-local
 [`ci/run_local.tl`]: run_local.tl
 [`ci/run_local_proof.tl`]: run_local_proof.tl
+[`ci/runs.tl`]: runs.tl
 [`ci/strict-files.txt`]: strict-files.txt
 [`ci/suite_output.tl`]: suite_output.tl
 [`ci/train.tl`]: train.tl

@@ -19,6 +19,7 @@ local Test = require("cosmic.test")
 local unix_socket = require("internal.build.unix_socket")
 local type raw_process = require("internal.cosmic.process")
 local Fake = require("cosmic.fake")
+local SyscallsFixture = require("internal.build.syscalls_fixture")
 -- Required, so the fake's main is of this test's closure.
 local _fake = require("internal.build.syscalls_fake")
 
@@ -81,12 +82,7 @@ local function raises(fn: any, ...: any): string
   return tostring(why)
 end
 
---- Opens `path` for writing, creating it, and returns the descriptor.
-local function create(path: string): integer
-  local fd, trouble = sys.open(path, sys.O_CREAT | sys.O_RDWR | sys.O_TRUNC, 420)
-  assert(fd ~= nil, trouble)
-  return fd
-end
+local create = SyscallsFixture.create
 
 --- core_path names the core this process runs, by its real path, and opens nothing: no descriptor is left open past
 --- the ones open before it.

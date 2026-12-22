@@ -68,11 +68,13 @@ its request to the CA, `classical` for what it serves.
   (rsa_pkcs1_sha1, ecdsa_sha1), to sign with and to verify a peer's.
   SHA-1's collisions are practical. TLS 1.3 never agrees on SHA-1, so
   this matters for TLS 1.2.
-- **certificates**: the peer's chain is checked against Mozilla's root
-  bundle in the binary's own database. the signatures in a chain are
-  ECDSA or RSA, as the certificate authority chose. not quantum-safe,
-  but a signature only has to hold during the handshake, so a later
-  quantum computer cannot use a recording.
+- **certificates**: the peer's chain is checked against roots from
+  Mozilla's bundle in the binary's own database: by default those of the
+  authorities that issue for most of the web ([`Http.minimal_roots`]).
+  the signatures in a chain are ECDSA or RSA, as the certificate
+  authority chose. not quantum-safe, but a signature only has to hold
+  during the handshake, so a later quantum computer cannot use a
+  recording.
 - **pins**: [`cosmic.http`]'s `pin` and [`Tls.ClientOptions`]'s `pin`
   are the SHA-256 of the certificate's SubjectPublicKeyInfo.
   quantum-safe.
@@ -257,6 +259,7 @@ simulations and tests.
 [`Hash.blake2s`]: ../cosmic/hash.tl
 [`Hash.hkdf`]: ../cosmic/hash.tl
 [`Hash.siphash`]: ../cosmic/hash.tl
+[`Http.minimal_roots`]: ../cosmic/http/init.tl
 [`Jose.Alg`]: ../cosmic/jose.tl
 [`Key.Alg`]: ../cosmic/key.tl
 [`Rand.entropy`]: ../cosmic/rand.tl

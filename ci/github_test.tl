@@ -35,9 +35,7 @@ local function host_with(script: {{string}}): Github.Host, {string}
   return host, sent
 end
 
-local function has(text: string, needle: string)
-  assert(text:find(needle, 1, true), "lacks " .. needle .. ":\n" .. text)
-end
+local has = TestSupport.must_hold
 
 --- A lookup GETs the path with the token the environment holds and
 --- returns the object it got.

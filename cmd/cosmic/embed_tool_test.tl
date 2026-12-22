@@ -29,6 +29,7 @@ local String = require("cosmic.string")
 local Clock = require("cosmic.clock")
 local support = require("internal.build.test_support_fixture")
 local verbs_fixture = require("cmd.cosmic.verbs_fixture")
+local ToolFixture = require("internal.build.tool_fixture")
 
 --- This program's database, which every executable's is joined from.
 --- The programs these tests run are built `--host`, so no launcher --
@@ -746,10 +747,7 @@ return function(): integer
 end
 ]]
 
-local function run_program(path: string): Child.Result
-  return (assert(Child.run({ path }, {
-    stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) })))
-end
+local run_program = ToolFixture.run_program
 
 --- `--host` writes this core itself with the program inside: the kernel
 --- runs it directly, and it names the same runtime identity as the core

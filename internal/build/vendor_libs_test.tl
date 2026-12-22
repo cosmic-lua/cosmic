@@ -1,5 +1,5 @@
 --- What internal/build/vendor_libs.tl keys, packs and reads: the libraries and
---- trees it names are build.zig's, its key moves with what the libraries
+--- trees it names are internal/build/vendor_libs.zig's, its key moves with what the libraries
 --- are compiled from and with nothing else, and the bundles it packs are
 --- the same bytes each time.
 
@@ -10,12 +10,14 @@ local Http = require("cosmic.http")
 local Test = require("cosmic.test")
 local VendorLibs = require("internal.build.vendor_libs")
 
-Test.policy{ grants = { { path = "build.zig", letters = "r" }, { path = "core", letters = "r" } } }
+Test.policy{ grants = { { path = "build.zig", letters = "r" }, { path = "internal/build/vendor_libs.zig", letters = "r" }, { path = "internal/build/aws_lc.zig", letters = "r" }, { path = "core", letters = "r" } } }
 
---- The text of build.zig's function `name`.
+local build_file <const> = "internal/build/vendor_libs.zig"
+
+--- The text of vendor_libs.zig's function `name`.
 local function function_source(name: string): string
-  local source = assert(Fs.read("build.zig"))
-  local from = assert(source:find("\nfn " .. name .. "(", 1, true))
+  local source = assert(Fs.read(build_file))
+  local from = assert(source:find("fn " .. name .. "(", 1, true))
   local to = assert(source:find("\n}\n", from, true))
   return source:sub(from, to)
 end
@@ -25,10 +27,41 @@ local function vendor_libraries_source(): string
   return function_source("vendorLibraries")
 end
 
---- The libraries are build.zig's `vendor_library_names`, in its order,
---- which build.zig holds `vendorLibraries` to.
-local function test_the_libraries_are_build_zigs()
-  local source = assert(Fs.read("build.zig"))
+--- What the libraries compile from and with is in the files the key reads: vendor_libs.zig imports no other of the
+--- tree's and reads no build option and no environment, and build.zig makes the release libraries with
+--- `releaseLibraries` alone, which takes the patched trees and a target's id and gives back files. Nor does build.zig name a
+--- search prefix, which every compile takes, or the graph's list of the files its steps make. These rules read the text:
+--- they find an edit that forgets the key, not every way zig has to change a step.
+local function test_the_libraries_compile_from_keyed_files_alone()
+  local source = assert(Fs.read(build_file))
+  local imports: mut {string} = {}
+  for name in source:gmatch('@import%("([^"]+)"%)') do
+    imports[#imports + 1] = name
+  end
+  assert(table.concat(imports, " ") == "std aws_lc.zig", table.concat(imports, " "))
+  local lists = assert(Fs.read("internal/build/aws_lc.zig"))
+  assert(lists:find("@import", 1, true) == nil and lists:find("@embedFile", 1, true) == nil, "aws_lc.zig reads another file")
+  for _, reader in ipairs({ "b%.option%(", "standardTargetOptions", "standardOptimizeOption", "@embedFile", "readFile", "cwd%(%)", "environ", "b%.release" }) do
+    assert(source:find(reader) == nil, build_file .. " reads " .. reader)
+  end
+  local build = assert(Fs.read("build.zig"))
+  assert(build:find("vendor_libs.releaseLibraries(b, trees, t.id)", 1, true) ~= nil)
+  assert(source:find("pub fn releaseLibraries(b: *std.Build, trees: []const u8, id: u32) []const std.Build.LazyPath {", 1, true) ~= nil,
+    "releaseLibraries takes or gives more than the key covers")
+  for _, way in ipairs({ "addSearchPrefix", "search_prefixes", "generated_files", "sysroot" }) do
+    assert(build:find(way, 1, true) == nil, "build.zig reaches the release libraries by " .. way .. ", which no key reads")
+  end
+  local _, named = build:gsub("vendor_libs%.vendorLibraries", "")
+  assert(named == 1, "build.zig names vendorLibraries " .. tostring(named) .. " times: the checked core's alone is not keyed")
+  for call in build:gmatch("vendorLibraries%(([^\n]*)") do
+    assert(call:find("^b, checked_target, sanitized_configuration, ") ~= nil, "a release library not of releaseLibraries: " .. call)
+  end
+end
+
+--- The libraries are vendor_libs.zig's `vendor_library_names`, in its order,
+--- which it holds `vendorLibraries` to.
+local function test_the_libraries_are_vendor_libs_zigs()
+  local source = assert(Fs.read(build_file))
   local from = assert(source:find("const vendor_library_names = ", 1, true))
   local to = assert(source:find("};", from, true))
   local names: mut {string} = {}
@@ -38,7 +71,7 @@ local function test_the_libraries_are_build_zigs()
   assert(table.concat(names, " ") == table.concat(VendorLibs.libraries, " "), table.concat(names, " "))
 end
 
---- Each patched tree `vendorLibraries` compiles from is one the key names.
+--- Each patched tree `vendorLibraries` compiles from is one the key names, and so is each vendor_libs.zig reads.
 local function test_the_trees_are_those_the_libraries_compile_from()
   local named: mut {string:boolean} = {}
   for _, tree in ipairs(VendorLibs.trees) do
@@ -46,23 +79,26 @@ local function test_the_trees_are_those_the_libraries_compile_from()
   end
   local count = 0
   for field in vendor_libraries_source():gmatch("sources%.([%w_]+)") do
-    if field ~= "own" and field ~= "config" then
+    if field ~= "config" then
       count = count + 1
       local tree = field:gsub("_", "-")
       assert(named[tree] == true, "vendorLibraries compiles from " .. tree .. ", which the key does not name")
     end
   end
   assert(count >= #VendorLibs.trees, tostring(count))
+  local read = 0
+  for tree in assert(Fs.read(build_file)):gmatch('patched%(b, trees, "([^"]+)"%)') do
+    read = read + 1
+    assert(named[tree] == true, build_file .. " reads " .. tree .. ", which the key does not name")
+  end
+  assert(read == #VendorLibs.trees, tostring(read))
 end
 
---- The files and directories under core/ that `vendorLibraries` and the functions it makes a release library with name are
---- those the key reads, all of them and no other. `checkedLibc` is left out, as the next test holds.
+--- The files and directories under core/ that vendor_libs.zig names are those the key reads, all of them and no other,
+--- but core/checked-libc/, as the next test holds.
 local function test_the_core_files_the_libraries_read_are_keyed()
-  local text = vendor_libraries_source()
-  for _, name in ipairs({ "vendorPart", "harden", "configHeaders", "darwinCompat" }) do
-    text = text .. function_source(name)
-  end
-  local seen: mut {string:boolean} = {}
+  local text = assert(Fs.read(build_file))
+  local seen: mut {string:boolean} = { ["core/checked-libc"] = true }
   local named: mut {string} = {}
   for path in text:gmatch('"(core[^"]*)"') do
     if seen[path] == nil then
@@ -70,7 +106,20 @@ local function test_the_core_files_the_libraries_read_are_keyed()
       named[#named + 1] = path
     end
   end
-  for _, call in ipairs({ "own%.file%(", "configFile%(b, ", "b%.path%(" }) do
+  -- A path that no quoted text names is not seen below: `configFile`'s own parameter alone.
+  local _, unseen = text:gsub('%f[%w_]b%.path%([^"]', "")
+  assert(unseen == 1, tostring(unseen) .. " paths of the tree are named by a variable")
+  -- A list of C files is read from a patched tree, its `root`. Without one zig reads it from the tree's own.
+  local lists = 0
+  for list in text:gmatch("addCSourceFiles(%b())") do
+    lists = lists + 1
+    assert(list:find(".root = ", 1, true) ~= nil, "a list of C files names no root: " .. list:sub(1, 80))
+  end
+  assert(lists > 0, build_file .. " adds no list of C files")
+  local _, outside = text:gsub("cwdRelativePath", "")
+  assert(outside == 1, build_file .. " names a path outside the tree beside a patched tree's")
+  assert(text:find("src_path", 1, true) == nil and text:find("cwd_relative", 1, true) == nil, build_file .. " names a path by its parts, unseen below")
+  for _, call in ipairs({ "configFile%(b, ", "b%.path%(" }) do
     for path in text:gmatch(call .. '"([^"]*)"') do
       assert(path:sub(1, 5) == "core/", path .. " is compiled into a library but not keyed")
     end
@@ -118,6 +167,7 @@ local function tree(tmp: string): string, string
     assert(Fs.mkdirs(root .. dir))
   end
   assert(Fs.write(root .. "/build.zig", "build"))
+  assert(Fs.write(root .. "/internal/build/vendor_libs.zig", "flags"))
   assert(Fs.write(root .. "/internal/build/aws_lc.zig", "sources"))
   assert(Fs.write(root .. "/build.zig.zon", "zon"))
   assert(Fs.write(root .. "/bin/zig.pin", "zig"))
@@ -136,8 +186,8 @@ local function tree(tmp: string): string, string
   return root, table.concat(lines)
 end
 
---- The key moves with a configuration header, a patched tree, build.zig,
---- AWS-LC's file lists and the zig library's patches, and stands across an edit of the core's
+--- The key moves with a configuration header, a patched tree, vendor_libs.zig,
+--- AWS-LC's file lists and the zig library's patches, and stands across an edit of build.zig or of the core's
 --- own C, Teal or headers, which the libraries are not compiled from.
 local function test_the_key_moves_with_the_libraries_inputs_only(tmp: string)
   local root, manifest = tree(tmp)
@@ -148,6 +198,8 @@ local function test_the_key_moves_with_the_libraries_inputs_only(tmp: string)
   assert(Fs.write(root .. "/core/socket.h", "#define S 2\n"))
   assert(Fs.write(root .. "/core/new.h", "#define N 1\n"))
   assert(VendorLibs.key(root, manifest) == key, "an edit of the core's own C moved the key")
+  assert(Fs.write(root .. "/build.zig", "build 2"))
+  assert(VendorLibs.key(root, manifest) == key, "an edit of build.zig moved the key")
   local function moves(what: string)
     local moved = assert(VendorLibs.key(root, manifest))
     assert(moved ~= key, what .. " did not move the key")
@@ -160,8 +212,8 @@ local function test_the_key_moves_with_the_libraries_inputs_only(tmp: string)
   end
   manifest = manifest:gsub("zstd%-aaaa", "zstd-bbbb")
   moves("a patched tree")
-  assert(Fs.write(root .. "/build.zig", "build 2"))
-  moves("build.zig")
+  assert(Fs.write(root .. "/internal/build/vendor_libs.zig", "flags 2"))
+  moves("vendor_libs.zig")
   assert(Fs.write(root .. "/internal/build/aws_lc.zig", "sources 2"))
   moves("AWS-LC's file lists")
   assert(Fs.write(root .. "/patch/zig-lib/std/x.zig.patch", "patch 2"))

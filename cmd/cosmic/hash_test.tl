@@ -19,6 +19,7 @@ local hash = require("cmd.cosmic.hash")
 local support = require("internal.build.test_support_fixture")
 local Test = require("cosmic.test")
 local type Failure = require("cosmic.failure")
+local ShapeFixture = require("internal.build.shape_fixture")
 
 Test.policy{ cpu_features = true }
 
@@ -32,13 +33,7 @@ local ROW <const> = Shape.record_of("Row")
 
 --- `--json`'s lines, each checked against [`Row`].
 local function rows_of(text: string): {Row}
-  local rows: mut {Row} = {}
-  for line in text:gmatch("([^\n]*)\n") do
-    local row, why = ROW:decode_into(line)
-    assert(row ~= nil, tostring(why) .. ": " .. text)
-    rows[#rows + 1] = row
-  end
-  return rows
+  return ShapeFixture.lines(text, ROW.spec)
 end
 
 --- One run: `words` after `cosmic hash`, and `stdin` standing in for

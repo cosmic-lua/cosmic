@@ -1,6 +1,6 @@
 version 3.7.2
 url https://github.com/microsoft/mimalloc/archive/refs/tags/v3.7.2.tar.gz
-sha256 c3b0725b34ab44761e39a3654429809c3f1f3061e446c3f9cbd984ebffc6bd28
+sha256 17dc88504eeb6afd06608fb3ee9ded73e1b482a8a606fbccf195a0fd3200b7eb
 strip mimalloc-3.7.2/
 keep LICENSE
 keep include/**.h

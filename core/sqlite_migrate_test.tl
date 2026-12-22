@@ -3,16 +3,11 @@
 
 local Failure = require("cosmic.failure")
 local Sqlite = require("cosmic.sqlite")
+local SqliteFixture = require("internal.build.sqlite_fixture")
 
---- The one text cell `sql` returns on `db`.
-local function answer(db: Sqlite.Handle, sql: string): string
-  return assert(assert(db:rows(sql))[1]):text(1)
-end
+local answer = SqliteFixture.answer
 
---- The one integer cell `sql` returns on `db`.
-local function figure(db: Sqlite.Handle, sql: string): integer
-  return assert(assert(db:rows(sql))[1]):integer(1)
-end
+local figure = SqliteFixture.figure
 
 local FIRST <const> = "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL)"
 local SECOND <const> = "ALTER TABLE notes ADD COLUMN made INTEGER; CREATE INDEX notes_made ON notes (made)"

@@ -43,6 +43,7 @@ local Sqlite = require("cosmic.sqlite")
 local build_schema = require("internal.build.schema")
 local type Build = build_schema.Build
 local String = require("cosmic.string")
+local Url = require("cosmic.url")
 local bind = require("internal.build.bind")
 local plural = require("internal.build.plural")
 
@@ -481,14 +482,6 @@ function bom.notices(db: Build): string?, string
   return table.concat(parts, "\n"), ""
 end
 
---- `value` with every byte a URL query value may not hold as itself
---- written as `%XX`.
-local function escaped(value: string): string
-  return (value:gsub("[^%w%-%._~]", function(c: string): string
-    return string.format("%%%02X", (assert(c:byte(), "gsub hands over one byte")))
-  end))
-end
-
 --- The rows as a CycloneDX 1.6 document, `subject` naming what they
 --- are the materials of. A component's archive hash goes with the
 --- distribution reference it came from: it is upstream's as published,
@@ -512,8 +505,8 @@ function bom.cyclonedx(rows: {bom.Row}, subject: string, version: string): strin
       ["bom-ref"] = row.name,
       name = row.name,
       version = row.version,
-      purl = "pkg:generic/" .. escaped(row.name) .. "@" .. escaped(row.version) ..
-        "?download_url=" .. escaped(row.url),
+      purl = "pkg:generic/" .. Url.escape(row.name) .. "@" .. Url.escape(row.version) ..
+        "?download_url=" .. Url.escape(row.url),
       licenses = { { expression = row.license } },
       externalReferences = { reference },
     }

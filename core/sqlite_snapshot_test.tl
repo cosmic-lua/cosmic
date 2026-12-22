@@ -5,16 +5,14 @@
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
+local SqliteFixture = require("internal.build.sqlite_fixture")
 
 --- The permission bits of the file at `path`.
 local function bits(path: string): integer
   return assert(Fs.stat(path)).mode & 0xfff
 end
 
---- The one integer cell `sql` returns on `db`.
-local function figure(db: Sqlite.Handle, sql: string): integer
-  return assert(assert(db:rows(sql))[1]):integer(1)
-end
+local figure = SqliteFixture.figure
 
 --- The names in `dir` but the database `live.db` and its side files,
 --- sorted, joined by spaces.

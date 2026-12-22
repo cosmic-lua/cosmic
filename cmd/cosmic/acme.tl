@@ -87,7 +87,7 @@ end
 
 --- Mode 0600: a key file only its owner reads.
 local OWNER_ONLY <const> = 0x180
---- Mode 0644: a certificate chain anyone reads.
+--- Mode 0644: a certificate chain anyone reads, where it replaces no file.
 local READABLE <const> = 0x1a4
 
 local function default_run(argv: {string}): boolean, string
@@ -316,7 +316,7 @@ local function issue(to: verb.Io, complain: function(line: string), parsed: Flag
     return bare.undone
   end
   if out == nil then return bare.written(complain, to.out(chain)) end
-  local ok, write_why = to.write(out, chain, READABLE)
+  local ok, write_why = to.write(out, chain, Fs.output_mode(out) or READABLE)
   if not ok then
     -- The certificate is issued, and a server limits how often: print it rather than lose it.
     complain(write_why .. "; the chain follows on standard output instead")

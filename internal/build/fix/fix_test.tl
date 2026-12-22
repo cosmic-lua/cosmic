@@ -11,8 +11,8 @@ local type link_text = require("internal.cosmic.link_text")
 local type docs = require("internal.build.docs")
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
-local Ast = require("lang.ast")
 local Format = require("internal.build.fix.format")
+local FormatFixture = require("internal.build.fix.format_fixture")
 local laid = require("internal.build.fix.laid")
 local SyntaxNode = require("internal.build.syntax_node")
 local support = require("internal.build.test_support_fixture")
@@ -813,11 +813,7 @@ local function laid_in(tmp: string, name: string, source: string, checking: bool
 end
 
 --- A layout that is `text`, whatever the source: a faulty formatter.
-local function giving(text: string): Format.Layouter
-  return function(_source: string, _name: string, _dialect?: Ast.Dialect): string?, string
-    return text, ""
-  end
-end
+local giving = FormatFixture.giving
 
 --- A plain run writes the layout of a file and what it left is laid out: laying it out again writes nothing.
 local function test_a_file_not_laid_out_is_written(tmp: string)

@@ -19,8 +19,8 @@ end
 local HEAD <const> = 'local Shape = require("cosmic.shape")\n'
 
 local function test_a_leaf_of_shape_cannot_be_assigned_from_another_module()
-  local ok, said = checking(HEAD .. "Shape.string = { check = function(_value: any, path: string): string?, string " ..
-      'return "forged", path end }\n')
+  local ok, said = checking(HEAD .. "Shape.string = { check = function(_value: any): (true, string) | (false, Shape.Miss) " ..
+      'return true, "forged" end }\n')
   assert(not ok and said:find("field_fixed", 1, true) ~= nil, said)
   local build_ok, build_said = checking(HEAD .. "Shape.build = Shape.build\n")
   assert(not build_ok and build_said:find("field_fixed", 1, true) ~= nil, build_said)

@@ -8,6 +8,7 @@
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local Codec = require("cosmic.codec")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Net = require("cosmic.net")
@@ -385,23 +386,97 @@ local function test_an_abort_behind_a_steady_upload_stops_the_turn(tmp: string)
   assert(bodies < 30, tostring(bodies))
 end
 
---- A held session reads the file `--run-text` names outside its working directory.
-local function test_a_held_session_reads_its_run_text(tmp: string)
-  local base = assert(Fs.absolute(searchable.open(tmp)))
-  assert(Fs.write(base .. "/run.txt", "RUN-TEXT-MARK"))
-  local body = ""
+--- What a held `ask` of `args` sent its API, which replies by `reply` (a turn that ends, where nil), and how it ended.
+--- Skips the test where this host cannot hold the session.
+local function asked(tmp: string, args: {string}, reply?: function(body: string): string): (Ran, {string})
+  local bodies: mut {string} = {}
   local ran: Ran? = nil
   local _served = assert(Server.serving({ handle = function(req: Server.Request): Server.Reply
-    body = assert(Stream.read_all(req.body))
-    return { status = 200, headers = { ["Content-Type"] = "text/event-stream" },
-      body = agent_fixture.streamed(assert(Json.encode(agent_fixture.text_reply("done")))) }
+    local body = assert(Stream.read_all(req.body))
+    bodies[#bodies + 1] = body
+    local said = if reply ~= nil then reply(body) else assert(Json.encode(agent_fixture.text_reply("done"))) end
+    return { status = 200, headers = { ["Content-Type"] = "text/event-stream" }, body = agent_fixture.streamed(said) }
   end }, function(address: Net.Address)
-    ran = agent(tmp, { "ask", "--run-text", "../run.txt", "hi" }, { ANTHROPIC_API_KEY = "k",
+    ran = agent(tmp, args, { ANTHROPIC_API_KEY = "k",
       ANTHROPIC_BASE_URL = "http://127.0.0.1:" .. tostring(address.port) })
   end))
   local result = assert(ran)
   if result.err:find("the session's sandbox", 1, true) ~= nil and ChildPolicy.unsandboxable(result.err) then
     Test.skip(result.err)
   end
-  assert(result.code == 0 and body:find("RUN-TEXT-MARK", 1, true) ~= nil, tostring(result.code) .. ": " .. result.err)
+  return result, bodies
+end
+
+--- A held session reads the file `--run-text` names outside its working directory.
+local function test_a_held_session_reads_its_run_text(tmp: string)
+  local base = assert(Fs.absolute(searchable.open(tmp)))
+  assert(Fs.write(base .. "/run.txt", "RUN-TEXT-MARK"))
+  local result, bodies = asked(tmp, { "ask", "--run-text", "../run.txt", "hi" })
+  assert(result.code == 0 and (bodies[1] or ""):find("RUN-TEXT-MARK", 1, true) ~= nil,
+    tostring(result.code) .. ": " .. result.err)
+end
+
+--- A held session reads the images and clips its options name, wherever they are and whatever links lead there.
+local function test_a_held_session_reads_the_images_and_clips_it_is_given(tmp: string)
+  local base = assert(Fs.absolute(searchable.open(tmp)))
+  assert(Fs.mkdirs(base .. "/shots"))
+  assert(Fs.mkdirs(base .. "/work"))
+  assert(Fs.mkdirs(base .. "/other"))
+  local names = { "../shots/a.png", "../link.png", "../dir/c.png", "inside.png", base .. "/shots/e.png",
+    "pics/f.png", "../other/../shots/g.png", "../in/h.png", "chain.png" }
+  local images: mut {string} = {}
+  for i, file in ipairs({ "a", "b", "c", "d", "e", "f", "g", "h", "i" }) do
+    local image = "\137PNG\r\n\26\n" .. file:rep(9)
+    images[i] = image
+    assert(Fs.write(base .. (if file == "h" then "/work/" else "/shots/" end) .. file .. ".png", image))
+  end
+  assert(Fs.symlink("shots/b.png", base .. "/link.png"))
+  assert(Fs.symlink("shots", base .. "/dir"))
+  assert(Fs.symlink("../shots/d.png", base .. "/work/inside.png"))
+  assert(Fs.symlink("../shots", base .. "/work/pics"))
+  assert(Fs.symlink("work", base .. "/in"))
+  assert(Fs.symlink("shots/i.png", base .. "/mid.png"))
+  assert(Fs.symlink("../mid.png", base .. "/work/chain.png"))
+  local args: mut {string} = { "ask" }
+  for i, name in ipairs(names) do
+    if i % 2 == 0 then
+      args[#args + 1] = "--image=" .. name
+    else
+      args[#args + 1] = "--image"
+      args[#args + 1] = name
+    end
+  end
+  -- After `--`, words are the prompt's as they are.
+  args[#args + 1] = "--"
+  args[#args + 1] = "--image"
+  args[#args + 1] = "inside.png"
+  local result, bodies = asked(tmp, args)
+  assert(result.code == 0, tostring(result.code) .. ": " .. result.err)
+  assert((bodies[1] or ""):find("--image inside.png", 1, true) ~= nil, bodies[1])
+  for i, image in ipairs(images) do
+    assert((bodies[1] or ""):find(Codec.base64(image), 1, true) ~= nil, names[i])
+  end
+  -- The Messages API takes no sound, so the session refuses a clip once it has read it.
+  assert(Fs.write(base .. "/clip.wav", "RIFF\0\0\0\0WAVEfmt "))
+  local clip = asked(tmp, { "ask", "--audio", "../clip.wav", "hi" })
+  assert(clip.code ~= 0 and clip.err:find("audio", 1, true) ~= nil and clip.err:find("No such file", 1, true) == nil,
+    clip.err)
+end
+
+--- An image in the working directory stays the agent's to change, named through a link outside it too.
+local function test_an_image_in_the_working_directory_stays_writable(tmp: string)
+  local base = assert(Fs.absolute(searchable.open(tmp)))
+  assert(Fs.mkdirs(base .. "/work"))
+  local image = base .. "/work/shot.png"
+  assert(Fs.write(image, "\137PNG\r\n\26\n" .. "rest"))
+  assert(Fs.symlink("work/shot.png", base .. "/link.png"))
+  local result = asked(tmp, { "ask", "--sandbox", "write", "--image", "shot.png", "--image", "../link.png", "hi" }, function(body: string): string
+    if body:find("tool_result", 1, true) ~= nil then
+      return (assert(Json.encode(agent_fixture.text_reply("done"))))
+    end
+    local call: Json.Value = { content = { { type = "tool_use", id = "t1", name = "run",
+      input = { code = 'Fs.write("shot.png", "changed")!' } } }, stop_reason = "tool_use" }
+    return (assert(Json.encode(call)))
+  end)
+  assert(result.code == 0 and Fs.read(image) == "changed", tostring(result.code) .. ": " .. result.out .. result.err)
 end
