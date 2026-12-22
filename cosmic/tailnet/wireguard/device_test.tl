@@ -758,3 +758,72 @@ local function test_stale_heap_entries_are_dropped()
   assert(d.wakes_size <= 64, tostring(d.wakes_size))
   assert(d:deadline() == now + 1000 * SECOND - 5000)
 end
+
+--- Callbacks owed while others are made, so that some always wait, leave
+--- nothing behind once made.
+local function test_callbacks_that_call_back_leave_no_entries()
+  local a_key, b_key = Key.generate("x25519"), Key.generate("x25519")
+  local devices: mut {string: Wireguard.Device} = {}
+  local packet = Packet.ip(A4, B4, UDP, "again")
+  local left, most = 0, 0
+  local a = Wireguard.new({
+    secret = a_key, deliver = function(_p: string) end,
+    send = function(d: string)
+      local device = devices["a"]!
+      if left > 0 then
+        left = left - 1
+        assert(device:send(packet))
+      end
+      local held = 0
+      for _ in pairs(device.out) do
+        held = held + 1
+      end
+      if held > most then most = held end
+      devices["b"]!:receive(d, "a")
+    end,
+  })
+  local b = Wireguard.new({
+    secret = b_key, send = function(d: string) devices["a"]!:receive(d, "b") end, deliver = function(_p: string)
+    end,
+  })
+  devices["a"], devices["b"] = a, b
+  assert(a:set_peer(b_key.public.bytes, { allowed_ips = { "100.64.0.2/32" } }))
+  assert(b:set_peer(a_key.public.bytes, { allowed_ips = { "100.64.0.1/32" } }))
+  assert(a:send(packet))
+  left = 2000
+  a:enter()
+  assert(a:send(packet) and a:send(packet))
+  a:leave()
+  assert(left == 0 and most <= 4, tostring(most) .. " entries held at once")
+  assert(next(a.out) == nil and #a.spare <= 64)
+end
+
+--- What waits for a session does not keep a long write of which it is a
+--- small part, and a session that ends with some of it unsent leaves the
+--- rest for the next.
+local function test_what_is_staged_is_cut_out_and_outlives_a_session()
+  local w = wire()
+  local whole = Packet.ip(A4, B4, UDP, string.rep("d", 1000))
+  local write = string.rep("w", 100000) .. whole:sub(41) .. string.rep("w", 100000)
+  assert(w.a:send(whole:sub(1, 40), write, 100001, 100000 + #whole - 40))
+  local peer = w.a.peers[w.b_key.public.bytes]!
+  assert(#peer.staged == 1 and peer.staged[1]!.rest == whole:sub(41))
+  pump(w)
+  assert(#w.at_b == 1 and w.at_b[1]!.packet == whole)
+  advance(w, 6 * SECOND)
+  -- One message short of the last a session seals.
+  peer.current!.send_nonce = -(1 << 13) - 2
+  for i = 1, 3 do
+    local p = Packet.ip(A4, B4, UDP, tostring(i))
+    w.a:stage(peer, p, "", 1, 0)
+  end
+  w.a:enter()
+  w.a:send_staged(peer)
+  w.a:leave()
+  assert(#peer.staged == 2, "the two past the session's last message wait")
+  pump(w)
+  assert(#w.at_b == 4 and #peer.staged == 0)
+  for i = 1, 3 do
+    assert(w.at_b[i + 1]!.packet == Packet.ip(A4, B4, UDP, tostring(i)))
+  end
+end

@@ -549,6 +549,10 @@ local function test_ranges_of_packets_read_as_the_stream()
     local before, after = i * 7, if i % 2 == 0 then 0 else 2 * size end
     local packet = string.rep("h", before) .. data:sub(at, at + size - 1) .. string.rep("t", after)
     tcb:accept_in_order(packet, before + 1, before + size)
+    if i == 4 then
+      local last = tcb.recv_last
+      assert(tcb.recv[last] == packet and tcb.recv_from[last] == before + 1, "most of its packet is kept in place")
+    end
     at = at + size
   end
   for i = tcb.recv_first, tcb.recv_last do

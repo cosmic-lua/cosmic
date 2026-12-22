@@ -80,6 +80,9 @@ local DEFAULT_READ <const> = 64 * 1024
 --- Packets a stack made without `output` holds unsent before it drops
 --- what it sends: TCP sends again what is lost.
 local OUT_QUEUE <const> = 4096
+--- Entries of its queue a stack keeps to fill again: more than a burst
+--- queues at once, mostly.
+local MAX_SPARE <const> = 64
 --- Datagrams a UDP socket holds unread before it drops what comes.
 local DATAGRAM_QUEUE <const> = 256
 --- The first port of the ephemeral range (RFC 6335).
@@ -115,9 +118,10 @@ local record Options
   --- In place of `output`: called with each packet in two parts, `head`
   --- and then bytes `first` to `last` of `rest`, so that a way out that
   --- copies the packet anyway (a cipher's seal) need not have it joined
-  --- first. `rest` is what was written to a connection, whole, of which a
-  --- segment carries that range; it is "", from 1 to 0, where `head` is
-  --- all of the packet. A stack takes one of the two, not both.
+  --- first. `rest` may hold far more than the packet's range of it, such
+  --- as all of a write to the connection, so what keeps it a while should
+  --- cut the range out; it is "", from 1 to 0, where `head` is all of the
+  --- packet. A stack takes one of the two, not both.
   output_parts?: function(head: string, rest: string, first: integer, last: integer)
   --- How many more packets to `destination` (an address's 4 or 16
   --- bytes) `output` (or [`output_parts`]) takes now without dropping
@@ -660,8 +664,10 @@ local class Stack
   --- Internal: the SipHash key of [`isn`].
   secret: string
   --- Internal: packets waiting to go, from `out_first` to `out_last`.
-  --- The entries past them are spare, for [`send`] to fill again.
   out: mut {integer: Queued}
+  --- Internal: up to [`MAX_SPARE`] entries taken off `out`, for [`send`]
+  --- to fill again.
+  spare: mut {Queued}
   --- Internal: see `out`.
   mut out_first: integer
   --- Internal: see `out`.
@@ -716,13 +722,15 @@ local class Stack
       return
     end
     local at = self.out_last + 1
-    local q = self.out[at]
+    local more = rest or ""
+    local from, to = first or 1, last or #more
+    local q = table.remove(self.spare)
     if q == nil then
-      q = { head = head, rest = "", first = 1, last = 0, destination = destination }
-      self.out[at] = q
+      q = { head = head, rest = more, first = from, last = to, destination = destination }
+    else
+      q.head, q.rest, q.first, q.last, q.destination = head, more, from, to, destination
     end
-    q.head, q.destination = head, destination
-    if rest ~= nil then q.rest, q.first, q.last = rest, first or 1, last or #rest end
+    self.out[at] = q
     self.out_last = at
     self.counts.sent = self.counts.sent + 1
     if self.room ~= nil then self.pending[destination] = (self.pending[destination] or 0) + 1 end
@@ -734,12 +742,12 @@ local class Stack
     local at = self.out_first
     local q = self.out[at]!
     local head, rest, first, last = q.head, q.rest, q.first, q.last
-    -- The entry is filled again; what it held is not kept till then.
-    q.head, q.rest, q.first, q.last = "", "", 1, 0
-    if at == self.out_last then
-      self.out_first, self.out_last = 1, 0
-    else
-      self.out_first = at + 1
+    self.out[at] = nil
+    self.out_first = at + 1
+    if #self.spare < MAX_SPARE then
+      -- What it held is not kept till it is filled again.
+      q.head, q.rest = "", ""
+      self.spare[#self.spare + 1] = q
     end
     if self.room ~= nil then
       local to = q.destination
@@ -1513,7 +1521,7 @@ function Netstack.new(opts: Options): (Stack) | (nil, Failure)
       time_wait_ns = opts.time_wait_ns or Clock.seconds(1), min_rto_ns = opts.min_rto_ns or Clock.ms(200),
       delayed_ack_ns = opts.delayed_ack_ns or Clock.ms(40), keepalive_ns = keepalive_ns, sack = opts.sack ~= false,
     },
-    draw = draw, secret = secret, out = {}, out_first = 1, out_last = 0, depth = 0, flushing = false, tcbs = {},
+    draw = draw, secret = secret, out = {}, spare = {}, out_first = 1, out_last = 0, depth = 0, flushing = false, tcbs = {},
     listeners = {}, bound = {}, held = {}, sockets = {}, timers = {}, timers_size = 0, timers_kept = 0, time_waiting = 0, time_wait_limit = time_wait_limit, out_waiters = Poll.waiters(tcp.OUTSIDE), ticker = Tickers.new(), closed = false,
     link = UNLINKED,
   }

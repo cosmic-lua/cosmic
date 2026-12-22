@@ -100,6 +100,8 @@ local UNDER_LOAD_AFTER_TIME <const> = SECOND
 --- Packets a peer holds while it has no session, the oldest dropped
 --- first (wireguard-go's QueueStagedSize).
 local STAGED <const> = 128
+--- Callback records a device keeps to fill again.
+local MAX_SPARE <const> = 64
 --- The largest plaintext a transport message carries.
 local MAX_CONTENT <const> = 65535 - Noise.KEEPALIVE_SIZE - 8
 local ZERO_TIMESTAMP <const> = string.rep("\0", 12)
@@ -429,9 +431,11 @@ local class Device
   --- Internal: until when it is under load.
   mut load_until: integer
   --- Internal: callbacks owed, in order, from `out_first` to
-  --- `out_last`. The entries past them are spare, for [`owe`] to fill
-  --- again.
+  --- `out_last`.
   out: mut {integer: Out}
+  --- Internal: up to [`MAX_SPARE`] entries taken off `out`, for [`owe`]
+  --- to fill again.
+  spare: mut {Out}
   --- Internal: the first of `out` not yet made.
   mut out_first: integer
   --- Internal: the last of `out`.
@@ -460,12 +464,13 @@ local class Device
   function owe(self, deliver: boolean, data: string, public?: string, endpoint?: string)
     local last = self.out_last + 1
     self.out_last = last
-    local o = self.out[last]
+    local o = table.remove(self.spare)
     if o == nil then
-      self.out[last] = { deliver = deliver, data = data, public = public, endpoint = endpoint }
+      o = { deliver = deliver, data = data, public = public, endpoint = endpoint }
     else
       o.deliver, o.data, o.public, o.endpoint = deliver, data, public, endpoint
     end
+    self.out[last] = o
   end
 
   --- Internal: one of its own calls ends; at the outermost, makes the
@@ -480,16 +485,16 @@ local class Device
     while self.out_first <= self.out_last do
       local at = self.out_first
       local o = self.out[at]!
-      local data, public, endpoint = o.data, o.public, o.endpoint
-      -- The entry is filled again; the packet is not kept till then.
-      o.data = ""
-      if at == self.out_last then
-        self.out_first, self.out_last = 1, 0
-      else
-        self.out_first = at + 1
+      local deliver, data, public, endpoint = o.deliver, o.data, o.public, o.endpoint
+      self.out[at] = nil
+      self.out_first = at + 1
+      if #self.spare < MAX_SPARE then
+        -- The packet is not kept till the entry is filled again.
+        o.data = ""
+        self.spare[#self.spare + 1] = o
       end
       local ok, err: boolean, string?
-      if o.deliver then
+      if deliver then
         ok, err = xpcall(self.deliver_out, traced, data, public!)
       else
         ok, err = xpcall(self.send_out, traced, data, public, endpoint)
@@ -866,10 +871,13 @@ local class Device
   end
 
   --- Internal: puts the packet of `head` and then bytes `first` to `last`
-  --- of `rest` in `peer`'s queue, dropping the oldest when full.
+  --- of `rest` in `peer`'s queue, dropping the oldest when full. The range
+  --- is cut out where it is the lesser part of `rest`, which may wait long.
   function stage(self, peer: Peer, head: string, rest: string, first: integer, last: integer)
     local staged = peer.staged
     if #staged >= STAGED then table.remove(staged, 1) end
+    local length = last - first + 1
+    if length < #rest // 2 then rest, first, last = rest:sub(first, last), 1, length end
     staged[#staged + 1] = { head = head, rest = rest, first = first, last = last }
   end
 
@@ -1398,7 +1406,7 @@ function Wireguard.new(opts: Options): Device
     clock = clock, wall_clock = opts.wall_clock or Clock.now_ns, send_out = opts.send,
     deliver_out = opts.deliver, draw = Rand.new(seed), index_draw = index_draw, load_limit = opts.under_load or 128, peers = {},
     allowed = AllowedIps.new(), wakes = {}, wakes_size = 0, wakes_limit = MIN_WAKES,
-    sending = { head = "", rest = "", first = 1, last = 0 }, indices = {}, load_start = clock(), load_count = 0, load_until = 0, out = {},
+    sending = { head = "", rest = "", first = 1, last = 0 }, indices = {}, load_start = clock(), load_count = 0, load_until = 0, out = {}, spare = {},
     out_first = 1, out_last = 0,
     depth = 0, flushing = false, cookie_secret = nil, cookie_secret_set = nil, ticker = Tickers.new(),
     closed = false, forgotten = {}, forgotten_pruned = clock(),

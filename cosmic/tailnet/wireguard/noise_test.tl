@@ -343,6 +343,31 @@ local function test_a_tampered_initiation_fails_to_open()
   assert(Noise.read_initiation(other, initiation) == nil)
 end
 
+--- A step of the answering side that fails leaves the handshake for one
+--- that does not.
+local function test_a_failed_step_of_the_responder_leaves_the_handshake()
+  local v = VECTORS["plain"]!
+  local static = x25519(v.responder_static)
+  local initiation = unhex(v.initiation)
+  local state = assert(Noise.read_initiation(static, initiation))
+  local static_static = assert(Noise.static_static(static, state.remote_static!))
+  -- The sealed timestamp's last byte, before the two macs.
+  local at = #initiation - 32
+  local flipped = initiation:sub(1, at - 1) .. string.char(string.byte(initiation, at)! ~ 1) .. initiation:sub(at + 1)
+  local got, why = Noise.finish_initiation(state, flipped, static_static)
+  assert(got == nil and why == "the timestamp does not open")
+  assert(Codec.hex(assert(Noise.finish_initiation(state, initiation, static_static))) == v.timestamp)
+  local input: Noise.ResponseInput = {
+    ephemeral = x25519(v.responder_ephemeral), index = v.responder_index, psk = psk_of(v),
+  }
+  local remote = state.remote_ephemeral
+  state.remote_ephemeral = string.rep("\0", 32)
+  assert(Noise.response(state, input) == nil, "a key of low order is answered")
+  state.remote_ephemeral = remote
+  local message = assert(Noise.response(state, input))
+  assert(Codec.hex((Noise.add_macs(message, Noise.mac1_key(unhex(v.initiator_public))))) == v.response)
+end
+
 local function test_a_cookie_reply_and_mac2_match_wireguard_go()
   local responder = unhex(COOKIE.responder_public)
   local initiation = unhex(COOKIE.initiation)

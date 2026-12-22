@@ -263,3 +263,34 @@ local function test_addresses_are_those_of_the_header()
     assert(Packet.addresses(bad) == nil, "taken: " .. bad)
   end
 end
+
+--- A queue that never empties holds only what waits, whatever went
+--- through it.
+local function test_the_packet_queue_holds_only_what_waits()
+  local stack = assert(Netstack.new({ addresses = { "100.64.0.1" } }))
+  local request = echo("\100\64\0\2", "\100\64\0\1", 8, "\0\1\0\1hi")
+  stack:input(request)
+  for _ = 1, 1000 do
+    stack:input(request)
+    assert(stack:next_packet(0))
+  end
+  local held = 0
+  for _ in pairs(stack.out) do
+    held = held + 1
+  end
+  assert(held == 1 and #stack.spare <= 64, tostring(held) .. " held, " .. tostring(#stack.spare) .. " spare")
+end
+
+--- A queue entry filled again for a packet with no rest has none of the
+--- one before, which may be another connection's data.
+local function test_a_queue_entry_filled_again_keeps_nothing()
+  local stack = assert(Netstack.new({ addresses = { "100.64.0.1" } }))
+  stack:send("\100\64\0\2", "head", "a secret", 3, 8)
+  local head, rest, first, last = stack:pop()
+  assert(head .. rest:sub(first, last) == "headsecret" and #stack.spare == 1)
+  assert(stack.spare[1]!.head == "" and stack.spare[1]!.rest == "")
+  stack:send("\100\64\0\3", "whole")
+  assert(#stack.spare == 0)
+  head, rest, first, last = stack:pop()
+  assert(head == "whole" and rest == "" and first == 1 and last == 0)
+end
