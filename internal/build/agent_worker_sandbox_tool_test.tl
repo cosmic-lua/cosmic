@@ -155,16 +155,21 @@ local function test_a_program_written_to_tmpdir_runs_and_its_directory_goes_with
     local said = answer["value"]
     assert(said is string, shown(answer))
     local at = said:match("^ran\n(.+)$")
-    assert(at ~= nil and Fs.dirname(at) == home and Fs.basename(at):match("^agent%-tmp%.%w+$") ~= nil, shown(answer))
-    return at
+    assert(at ~= nil and Fs.basename(at) == "tmp", shown(answer))
+    local held = Fs.dirname(at)
+    assert(Fs.dirname(held) == home and Fs.basename(held):match("^agent%-tmp%.%w+$") ~= nil, shown(answer))
+    return held
   end
   local first, second = Worker.new(), Worker.new()
   local one = temp_of(first)
   assert(assert(Fs.stat(one)).mode & 0x1ff == 0x1c0, "open to its user alone")
   assert(not assert(Fs.status(home .. "/agent-tmp.dead00")).exists, "one no agent holds is removed")
   assert(not assert(Fs.status(home .. "/agent-tmp.shut00")).exists, "one closed to its user is too")
+  -- A command that makes its TMPDIR anew keeps it when another worker starts.
+  assert(Fs.remove_tree(one .. "/tmp"))
+  assert(Fs.mkdirs(one .. "/tmp"))
   local two = temp_of(second)
-  assert(one ~= two and assert(Fs.status(one)).exists, "a live worker's stays")
+  assert(one ~= two and assert(Fs.status(one .. "/tmp")).exists, "a live worker's stays")
   assert(temp_of(first) == one, "it lasts as long as the worker")
   -- Closed to writing and to listing: gone with the worker all the same.
   assert(Fs.mkdirs(one .. "/shut/in"))

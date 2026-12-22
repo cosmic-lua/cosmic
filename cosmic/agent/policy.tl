@@ -80,7 +80,7 @@
 --- --network.
 ---
 --- With --commands under --sandbox write, TMPDIR is a directory in that
---- home (agent-tmp.XXXXXX), made for the session's run worker and removed
+--- home (agent-tmp.XXXXXX/tmp), made for the session's run worker and removed
 --- with it ([`cosmic.agent.worker`]), so a test or a build that writes a
 --- program to its temporary directory runs it. /tmp itself runs no file.
 --- As the rest of the home, it is there for the commands of the other

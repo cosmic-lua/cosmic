@@ -33,7 +33,7 @@
 --- policy (`--sandbox off`) it has the agent's whole environment, the API key included, and so does what it runs.
 ---
 --- With commands, under a policy whose HOME it may write and run in (cosmic.agent.policy's kept home), its TMPDIR is a
---- directory of its own there, `agent-tmp.` and six random characters, open to its user alone (0700): a test or a build
+--- directory of its own there, `agent-tmp.XXXXXX/tmp`, open to its user alone (0700): a test or a build
 --- that writes a program to its temporary directory can run it, which the sandbox's /tmp refuses. It is removed with
 --- the worker; one that an agent killed meanwhile left is removed when the next worker starts.
 
@@ -164,6 +164,9 @@ end
 --- What the name of a worker's temporary directory begins with, before six random characters.
 local TEMP <const> = "agent-tmp."
 
+--- What in it is TMPDIR: not itself, so a command that removes its TMPDIR and makes it anew leaves the lock in place.
+local TEMP_DIR <const> = "/tmp"
+
 --- How long a new temporary directory waits for another agent's sweep that looks at it, in ms.
 local TEMP_WAIT_MS <const> = 2000
 
@@ -246,7 +249,7 @@ local function sweep_temps(home: string)
 end
 
 --- A new temporary directory in `home`, made and removed through no link, since a command can write `home`. Where the
---- file system locks no directory, it is held unlocked: no sweep can lock it there either, so none removes it.
+--- file system fails to lock it, it is held unlocked: a sweep's lock most likely fails there too, and then removes none.
 --- TODO: keep a sweep off a live worker's directory where two hosts share the home and each keeps its locks to itself
 --- (Linux's NFS client does, for a directory's), once an agent's home is meant to be shared so.
 local function new_temp(home: string): (Worker.Temp) | (nil, Failure)
@@ -264,7 +267,13 @@ local function new_temp(home: string): (Worker.Temp) | (nil, Failure)
       local lock_error = if locked then "" else sys.errno_name(lock_errno) end
       local taken = lock_error == "ETIMEDOUT" or lock_error == "EINTR"
       local there, _ = sys.lstat(path)
-      if there ~= nil and not taken then return { path = path, fd = fd } end
+      if there ~= nil and not taken then
+        local temp: Worker.Temp = { path = path, fd = fd }
+        local inner, inner_why = Fs.mkdirs(path .. TEMP_DIR, 0x1c0)
+        if inner then return temp end
+        drop_temp(temp)
+        return nil, inner_why
+      end
       if not locked then why = Failure.of_errno(lock_errno, lock_why, path) end
       local _, _ = sys.close(fd)
     end
@@ -385,7 +394,7 @@ local function started(set: Worker.Set, opts: Worker.Options): (Stream.Lines) | 
       end
       temp = made
       local setup = held.setup or {}
-      local set_env: mut {string: string} = { TMPDIR = made.path }
+      local set_env: mut {string: string} = { TMPDIR = made.path .. TEMP_DIR }
       for name, value in pairs(setup.set_env or {}) do
         if name ~= "TMPDIR" then set_env[name] = value end
       end
