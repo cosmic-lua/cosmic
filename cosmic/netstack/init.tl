@@ -36,7 +36,7 @@
 ---
 --- No fragment is sent or reassembled: a datagram is held to the MTU,
 --- and a fragment that comes is dropped. TCP takes RFC 9293 with MSS and
---- window scaling, NewReno, and a TIME-WAIT of [`Netstack.Options.time_wait_ns`].
+--- window scaling, NewReno, and a TIME-WAIT of 1 second.
 ---
 --- [`cosmic.http`]'s client sends a request over a stack connection
 --- when [`Http.Options.dial`] is the stack's `dial`.
@@ -151,22 +151,12 @@ local record Options
   --- What each TCP connection holds of what was written and not acked:
   --- 256 KiB by default.
   send_bytes?: integer
-  --- How long TIME-WAIT lasts, and FIN-WAIT-2 after a close: 1 second
-  --- by default, short as tsnet's are, since a tunnel's peers rarely
-  --- reuse a pair of ports at once.
-  time_wait_ns?: integer
   --- How many connections TIME-WAIT holds at once: 4096 by default.
   --- A connection that would enter TIME-WAIT past them ends at once,
   --- as Linux's past tcp_max_tw_buckets, so a peer that closes many
   --- connections holds no more. A peer re-sending its FIN restarts
   --- TIME-WAIT, up to 4 times its length.
   time_wait_limit?: integer
-  --- The shortest retransmission timeout: 200 ms by default, as Linux
-  --- and gVisor have it.
-  min_rto_ns?: integer
-  --- How long an ACK of a lone segment waits for another to ride
-  --- with: 40 ms by default.
-  delayed_ack_ns?: integer
   --- How long a TCP connection is quiet before it sends a keepalive
   --- probe, and how long between probes; past 9 unanswered it fails
   --- "connection timed out", so that one whose peer vanished without a
@@ -1511,8 +1501,7 @@ function Netstack.new(opts: Options): (Stack) | (nil, Failure)
     clock = opts.clock or Clock.monotonic_ns, output = opts.output, output_parts = opts.output_parts, room = opts.room, on_error = opts.on_error, fault = nil, stalled = {}, stalling = {}, pending = {},
     options = {
       receive_bytes = receive_bytes, send_bytes = send_bytes, mss = mtu - 40,
-      time_wait_ns = opts.time_wait_ns or Clock.seconds(1), min_rto_ns = opts.min_rto_ns or Clock.ms(200),
-      delayed_ack_ns = opts.delayed_ack_ns or Clock.ms(40), keepalive_ns = keepalive_ns, sack = opts.sack ~= false,
+      keepalive_ns = keepalive_ns, sack = opts.sack ~= false,
     },
     draw = draw, secret = secret, out = {}, spare = {}, out_first = 1, out_last = 0, depth = 0, flushing = false, tcbs = {},
     listeners = {}, bound = {}, held = {}, sockets = {}, timers = {}, timers_size = 0, timers_kept = 0, time_waiting = 0, time_wait_limit = time_wait_limit, out_waiters = Poll.waiters(tcp.OUTSIDE), ticker = Tickers.new(), closed = false,
