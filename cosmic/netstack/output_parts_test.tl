@@ -55,7 +55,7 @@ end
 
 local function test_a_stack_takes_output_or_output_parts_not_both()
   Test.raises(function()
-    local _ = Netstack.new({
+    local _, _ = Netstack.new({
       addresses = { "100.64.0.1" }, output = function(_: string) end,
       output_parts = function(_: string, _: string, _: integer, _: integer) end,
     })

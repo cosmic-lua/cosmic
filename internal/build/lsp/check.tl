@@ -800,6 +800,16 @@ function check.diagnose(checker: Checker, document: Document, encoding: string):
     if checked.generated then return 1 end
     return syntax_read.unspliced(checked.splices, math.min(math.max(at, 1), #checked.text + 1))
   end
+  --- `message` with each place it names told as the document's, which the checked text's are not where calls were completed in it.
+  local function in_document(message: string): string
+    if checked.generated or #checked.splices == 0 then return message end
+    return Driver.retold(message, function(y: integer, x: integer): (integer, integer)
+      local start = starts[y]
+      if start == nil then return y, x end
+      local at = lines.position(text_lines, document_byte(start + x - 1), "utf-8")
+      return at.line + 1, at.character + 1
+    end)
+  end
   --- The diagnostic of `refusal`: over the span the checker gave it, or the word at its line and column where it gave none.
   local function add(refusal: plan.Refusal)
     local line = math.min(math.max(refusal.line, 1), #starts)
@@ -830,7 +840,7 @@ function check.diagnose(checker: Checker, document: Document, encoding: string):
       -- A build refuses a warning as it does an error; the editor shows which it is.
       severity = if refusal.severity == "warning" then 2 elseif refusal.severity == "hint" then 4 else 1 end,
       source = "cosmic",
-      message = refusal.message,
+      message = in_document(refusal.message),
       code = refusal.code,
       relatedInformation = related,
     }

@@ -140,6 +140,19 @@ local function test_a_place_after_a_resolved_shape_call_is_the_documents_own()
   assert(edge(told, "start").character == (line:find('"x"', 1, true) or 0) - 1,
     tostring(edge(told, "start").character) .. " " .. told.message)
   assert(ran.tally.whole_splices == 1, tostring(ran.tally.whole_splices))
+  -- The places a message names are the document's too.
+  local words = 'local spec = Shape.record_of("R") local a = 1 local a = 2 local record Q record In end end ' ..
+    "local v: In? = nil print(spec, a, v, Q)"
+  local named = served(root, { initialize(root), open(root, "named.tl",
+    'local Shape = require("cosmic.shape")\nlocal record R\n  n: integer\nend\n' .. words .. "\n") })
+  local all = ""
+  for _, one in ipairs(nth(named, 1)) do
+    all = all .. one.message .. "\n"
+  end
+  for _, wanted in ipairs({ "declared at 5:" .. tostring((assert(words:find("a = 1", 1, true)))) .. " ",
+      "nested in `Q` (5:" .. tostring((assert(words:find("In end", 1, true)))) .. ")" }) do
+    assert(all:find(wanted, 1, true) ~= nil, wanted .. "\n" .. all)
+  end
 end
 
 --- A module in the new grammar (`mut`, `name?: T`) that a dependent reads through its stub.

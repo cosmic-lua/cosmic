@@ -98,27 +98,18 @@ local function test_a_precompressed_reply_is_not_compressed_again_by_the_server(
   local plain = Assets.memory({ ["notes.txt"] = CSS })
   local other = Web.app{ routes = { StaticFiles.mount("/static", { source = plain }) } }
   local source = assert(Assets.memory({ ["css/app.css"] = CSS }, { zstd = true }):get("css/app.css"))
-  local troubles: mut {string} = {}
   local function check(handle: function(Server.Request): Server.Reply, path: string, accept: string,
                        want: string?, body: string)
-    local failed = false
-    assert(Server.serve({
-      listeners = { Net.tcp("127.0.0.1", 0) }, handle = handle, compress = true,
-      on_error = function(trouble: string) troubles[#troubles + 1] = trouble end,
-      on_ready = function(addresses: {Net.Address}, server: Net.Server)
-        local head, got = exchange(assert(addresses[1]),
-          "GET " .. path .. " HTTP/1.1\r\nHost: t\r\nConnection: close\r\nAccept-Encoding: " .. accept ..
-            "\r\n\r\n")
-        local coding = head:lower():match("\r\ncontent%-encoding: ([^\r]*)")
-        failed = not (coding == want and expanded(coding, got) == body)
-        if want == "zstd" then failed = failed or got ~= source.zstd end
-        server:stop()
-      end,
-    }))
-    assert(not failed, path .. " as " .. accept)
+    local troubles = assert(Server.serving({ handle = handle, compress = true }, function(address: Net.Address)
+      local head, got = exchange(address,
+        "GET " .. path .. " HTTP/1.1\r\nHost: t\r\nConnection: close\r\nAccept-Encoding: " .. accept .. "\r\n\r\n")
+      local coding = head:lower():match("\r\ncontent%-encoding: ([^\r]*)")
+      assert(coding == want and expanded(coding, got) == body, path .. " as " .. accept)
+      if want == "zstd" then assert(got == source.zstd, "the stored bytes") end
+    end))
+    assert(#troubles == 0, troubles[1])
   end
   check(app.handle, "/static/css/app.css", "zstd, gzip", "zstd", CSS)
   check(app.handle, "/static/css/app.css", "gzip", "gzip", CSS)
   check(other.handle, "/static/notes.txt", "gzip", "gzip", CSS)
-  assert(#troubles == 0, troubles[1])
 end

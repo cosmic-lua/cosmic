@@ -1921,7 +1921,8 @@ local function test_a_loop_over_the_keys_of_an_array_writes_them_only_while_it_l
   local head = "local xs: mut {integer} = {}\nlocal v: integer = 3\nlocal m: integer? = nil\n" ..
     "local function shrink(): integer?\n  xs[#xs] = nil\n  return nil\nend\n"
   local function in_loop(header: string, body: string): string
-    return codes_of(head .. header .. "\n" .. body .. "\nend\n")
+    return codes_of("local class Guard\n  function __close(self)\n  end\nend\nlocal guard: Guard = {}\n" .. head .. header .. "\n" ..
+        body .. "\nend\n")
   end
   assert(in_loop("for n = 1, #xs do", "  xs[n] = v") == "")
   -- a nil may take an element out of the middle
@@ -1940,7 +1941,7 @@ local function test_a_loop_over_the_keys_of_an_array_writes_them_only_while_it_l
   assert(has(in_loop("for n = 1, #xs do", "  local ys: mut {integer} = xs\n  ys[#ys] = nil\n  xs[n] = v"), "array_hole"))
   -- a generic `for` calls its iterator, and a `<close>` local its `__close`, neither of which is a call to read
   assert(has(in_loop("for n = 1, #xs do", "  xs[n] = v\n  for _ in shrink do\n  end"), "array_hole"))
-  assert(has(in_loop("for n = 1, #xs do", "  xs[n] = v\n  local closing <close> = nil"), "array_hole"))
+  assert(has(in_loop("for n = 1, #xs do", "  xs[n] = v\n  local closing <close> = guard"), "array_hole"))
   -- the index of an inner loop is no key of the array the outer one counts
   assert(has(in_loop("for n = 1, #xs do", "  for k = 1, 2 do\n    xs[k] = v\n  end"), "array_hole"))
   -- a loop that counts something else, or from before the first key, or past the end, or backwards
@@ -2112,7 +2113,8 @@ end
 
 -- An array holds the keys 1 to `#t`, so a test of its length against a literal shows the elements a read of it names, until
 -- code runs that may shorten an array.
-local LENGTH_HEAD <const> = "local xs: {integer} = { 1, 2, 3 }\nlocal ys: {integer} = {}\nlocal zs: mut {integer} = { 1, 2 }\n" ..
+local LENGTH_HEAD <const> = "local class Guard\n  function __close(self)\n  end\nend\nlocal guard: Guard = {}\n" ..
+  "local xs: {integer} = { 1, 2, 3 }\nlocal ys: {integer} = {}\nlocal zs: mut {integer} = { 1, 2 }\n" ..
   "local function touch()\nend\nlocal function none(): integer?\n  return nil\nend\nlocal n: integer = 0\n"
 
 local function reads(body: string, want: string)
@@ -2213,17 +2215,17 @@ local function test_code_that_may_shorten_an_array_ends_what_a_length_test_showe
   -- a generic `for` calls its iterator, and a `<close>` local runs its handler where its scope ends
   reads_after("  for _ in none do\n  end\n", "index_may_be_nil")
   reads_after("  for _ in ipairs(ys) do\n  end\n", "index_may_be_nil")
-  reads("if #zs > 0 then\n  do\n    local c <close> = nil\n  end\n  n = zs[1]\nend\n", "index_may_be_nil")
-  reads("while n < 3 do\n  local c <close> = nil\n  if #zs == 0 then\n    break\n  end\n  n = n + 1\nend\nn = zs[1]\n",
+  reads("if #zs > 0 then\n  do\n    local c <close> = guard\n  end\n  n = zs[1]\nend\n", "index_may_be_nil")
+  reads("while n < 3 do\n  local c <close> = guard\n  if #zs == 0 then\n    break\n  end\n  n = n + 1\nend\nn = zs[1]\n",
     "index_may_be_nil")
-  reads("if #zs > 0 then\n  do\n    local c <close> = nil\n    if #zs > 0 then\n      n = zs[1]\n    end\n  end\nend\n",
+  reads("if #zs > 0 then\n  do\n    local c <close> = guard\n    if #zs > 0 then\n      n = zs[1]\n    end\n  end\nend\n",
     "index_may_be_nil")
-  reads("repeat\n  local c <close> = nil\nuntil #zs > 0\nn = zs[1]\n", "index_may_be_nil")
+  reads("repeat\n  local c <close> = guard\nuntil #zs > 0\nn = zs[1]\n", "index_may_be_nil")
   -- the value a generic `for` closes is closed where the loop ends, a `break` included
   reads("if #zs > 0 then\n  for _ in none do\n    if #zs > 0 then\n      break\n    end\n  end\n  n = zs[1]\nend\n",
     "index_may_be_nil")
   -- a function made inside the scope of a `<close>` local runs in a scope of its own
-  reads("do\n  local c <close> = nil\n  local read = function(a: {integer}): integer\n    if #a > 0 then\n      return a[1]\n    end\n" ..
+  reads("do\n  local c <close> = guard\n  local read = function(a: {integer}): integer\n    if #a > 0 then\n      return a[1]\n    end\n" ..
       "    return 0\n  end\nend\n", "")
   -- a function made there may run when the array is shorter
   reads("if #zs > 0 then\n  local read = function(): integer\n    return zs[1]\n  end\nend\n", "index_may_be_nil")
@@ -2278,7 +2280,7 @@ local function test_a_nil_test_of_an_element_shows_no_more_than_the_key_it_reads
   reads("if zs[1] ~= nil then\n  local ws: mut {integer} = zs\n  ws[#ws] = nil\n  n = zs[1]\nend\n", "index_may_be_nil")
   reads("if zs[1] ~= nil then\n  for _ in none do\n  end\n  n = zs[1]\nend\n", "index_may_be_nil")
   reads("if zs[1] ~= nil then\n  local read = function(): integer\n    return zs[1]\n  end\nend\n", "index_may_be_nil")
-  reads("if zs[1] ~= nil then\n  do\n    local c <close> = nil\n  end\n  n = zs[1]\nend\n", "index_may_be_nil")
+  reads("if zs[1] ~= nil then\n  do\n    local c <close> = guard\n  end\n  n = zs[1]\nend\n", "index_may_be_nil")
   reads("local i = 1\nwhile zs[i] ~= nil do\n  touch()\n  n = n + zs[i]\n  i = i + 1\nend\n", "nil_not_allowed")
   reads("if xs[1] ~= nil then\n  xs = ys\n  n = xs[1]\nend\n", "index_may_be_nil")
   reads("local alias = xs\nif xs[1] ~= nil then\n  n = alias[1]\nend\n", "index_may_be_nil")

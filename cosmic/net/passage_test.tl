@@ -72,10 +72,11 @@ local function test_a_sent_end_is_held_until_the_child_takes_it()
     assert(near:write("ok"))
     assert(exactly(far, 2) == "ok")
     assert(near:close() and far:close())
-    -- A word for an end never sent is a broken protocol too.
-    assert(raw.send(listener.socket:fd(), "+") == 1)
+    -- A word for an end never sent is a broken protocol too. Both words
+    -- go at once: the first lets go of the only end, and a dial that gave
+    -- way meanwhile would leave no one to hear a second.
+    assert(raw.send(listener.socket:fd(), "++") == 2)
     local third = assert(gate:dial())
-    assert(raw.send(listener.socket:fd(), "+") == 1)
     while not gate.gone do assert(Clock.sleep(Clock.ms(5))) end
     assert(third:close())
   end)
@@ -129,7 +130,8 @@ local function test_an_untold_end_is_told_of_later()
   assert(none == nil and why.kind == "timeout", tostring(why))
   assert(listener.owed == 0 and drained() == 1, "the next accept told of the end")
   assert(conn:close())
-  assert(near:close() == true and far:close() == true)
+  assert(near:close())
+  assert(far:close())
 end
 
 --- A frame whose end the child cannot take (here two at once, cut short
@@ -230,7 +232,8 @@ local function test_a_line_of_no_length_is_refused()
     assert(raw.send(near:fd(), opening) == #opening)
     local none, why = listener:accept()
     assert(none == nil and tostring(why):find("no length of its line", 1, true) ~= nil, opening .. ": " .. tostring(why))
-    assert(near:close() == true and far:close() == true)
+    assert(near:close())
+    assert(far:close())
   end
 end
 

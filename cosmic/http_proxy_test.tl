@@ -78,7 +78,7 @@ end
 --- A program that is no task uploads through an https proxy to an https
 --- origin that is slow to read: it waits, and the body goes whole. An
 --- answer that comes with the body unread is heard at once. The program
---- is a client of the default ([`cosmic.http`] through curl, or in Teal).
+--- is a client of the default.
 local function test_a_large_upload_outside_a_task_goes_through_an_https_proxy(tmp: string)
   local fixtures = "testdata/tls/"
   local script = tmp .. "/post.tl"
@@ -115,18 +115,18 @@ end
         local back = Poll.spawn(function()
           local _, _ = Stream.copy(far, conn)
         end)
-        local _, _ = Stream.copy(conn, far)
-        back:cancel()
+        local ended = Stream.copy(conn, far)
+        -- An origin that takes no more may have answered: what it said
+        -- goes on to its end.
+        if ended ~= nil then back:cancel() end
         local _, _ = back:join()
         return
       end
       if head:find("^POST /refused") ~= nil then
         assert(conn:write("HTTP/1.1 413 Content Too Large\r\nContent-Length: 0\r\n\r\n"))
         -- The body stays unread; the first of these connections is open
-        -- while the client hears the answer, and the second closes at once.
-        if head:find("^POST /refused%-open") ~= nil then
-          local _, _ = Clock.sleep(Clock.seconds(1))
-        end
+        -- while the client hears the answer, and the second closes soon.
+        local _, _ = Clock.sleep(if head:find("^POST /refused%-open") ~= nil then Clock.seconds(1) else Clock.ms(400) end)
         return
       end
       local _, _ = Clock.sleep(Clock.ms(500))

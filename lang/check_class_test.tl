@@ -409,11 +409,38 @@ end
 
 -- `<close>` ---------------------------------------------------------------------------------------------------
 
-local function test_a_close_local_holds_nil_or_a_class_that_declares_close()
+local function test_a_close_local_holds_a_class_that_declares_close_and_never_nil()
   local head = "local class Guard\n  n: integer\n  function __close(self)\n  end\nend\n" ..
     "local class Plain\n  n: integer\nend\n"
-  accepted(head .. "local g <close>: Guard = { n = 1 }\nlocal h <close>: Guard? = nil\nlocal i <close> = nil\n" ..
+  accepted(head .. "local g <close>: Guard = { n = 1 }\n" ..
       "local function make(): Guard\n  return { n = 2 }\nend\nlocal j <close> = make()\n")
+  -- Lua closes nothing for nil, so a value that was not made would pass unseen: `!` raises there, and a test narrows
+  local open = "local function open(on: boolean): Guard?\n  if on then\n    return { n = 1 }\n  end\n  return nil\nend\n"
+  accepted(head .. open .. "local h <close> = open(true)!\n")
+  accepted(head .. open .. "local v = open(true)\nif v ~= nil then\n  local h <close> = v\nend\n")
+  refused(head .. open .. "local h <close> = open(true)\n", "close_not_closable", "`h` is a `<close>` local of `Guard?`, which may be nil")
+  refused(head .. "local h <close>: Guard? = nil\n", "close_not_closable", "which may be nil")
+  -- the fix names the type to declare where one is written, and no second `!`
+  local function fix_of(source: string): string
+    local r = Programs.run(head .. open .. source)
+    assert(Programs.codes(r) == "close_not_closable", Programs.codes(r))
+    return assert(r.errors[1]).fix
+  end
+  assert(fix_of("local h <close>: Guard? = open(true)!\n") == "declare it `Guard`")
+  assert(fix_of("local h <close>: Guard? = open(true)\n"):find("`open%(true%)!`.*declare the local `Guard`") ~= nil)
+  accepted(head .. "local function two(): (integer, Guard)\n  return 1, { n = 1 }\nend\nlocal n, h <close> = two()\nprint(n)\n")
+  local untyped = Programs.run("local h <close>\n")
+  assert(Programs.codes(untyped) == "local_untyped", Programs.codes(untyped))
+  assert(assert(untyped.errors[1]).fix == "give it a value: a `<close>` local is never assigned")
+  -- the warning of one that nothing reads names no discard, which would leave the value open
+  local answering = "local function start(): (Guard) | (nil, string)\n  return nil, \"off\"\nend\n"
+  for _, w in ipairs(Programs.run(head .. answering .. "local h <close> = start()\n").result.warnings) do
+    assert(w.fix:find("discard", 1, true) == nil, w.fix)
+  end
+  for _, declared in ipairs({ "Guard?", "Guard" }) do
+    assert(fix_of("local h <close>: " .. declared .. "\n"):find("give it a value of type `Guard`", 1, true) ~= nil)
+  end
+  refused(head .. "local i <close> = nil\n", "close_not_closable", "which may be nil")
   refused(head .. "local p <close>: Plain = { n = 1 }\n", "close_not_closable",
     "`p` is a `<close>` local of `Plain`, and the class `Plain` declares no `__close`")
   refused(head .. "local p <close>: Plain? = nil\n", "close_not_closable")
@@ -564,7 +591,7 @@ end
 local function test_a_close_local_holds_a_userdata_record_that_declares_close_as_a_method()
   -- from any module: the declaration is taken as true, in the core's or a program's
   for _, module in ipairs({ "dev", "internal.cosmic.dev" }) do
-    accepted(with_dev(module, "local h <close> = dev.open()\nlocal g <close> = dev.make()\n" ..
+    accepted(with_dev(module, "local h <close> = dev.open()!\nlocal g <close> = dev.make()\n" ..
         "local function f(handle: dev.Handle)\n  local x <close> = handle\nend\n"), nil, { [module] = DEV })
   end
 end

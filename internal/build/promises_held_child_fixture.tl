@@ -8,6 +8,7 @@ local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
+local root_fixture = require("internal.build.root_fixture")
 local type raw_process = require("internal.cosmic.process")
 
 local process = require("internal.cosmic.process")
@@ -75,24 +76,19 @@ end
 --- shows the fake alone, and Landlock's ruleset over it, in a network
 --- namespace of its own where `offline`.
 function promises_held_child_fixture.rooted(probe: string, offline: boolean): raw_process.Sandbox
-  return { strict = true, offline = offline, promises = {},
-    unveil = { reads = { probe, "/proc", "/dev/null" } },
+  return { offline = offline, promises = {},
+    unveil = root_fixture.of{ reads = { probe, "/proc", "/dev/null" }, bare = true },
     grants = { { path = probe, access = "rx" } } }
 end
 
 --- `rooted`, whose root shows a /tmp of its own of a mebibyte, and each of
 --- `shown`, files or directories of the host, at their own names.
 function promises_held_child_fixture.rooted_with(probe: string, shown: {string}): raw_process.Sandbox
-  local sandbox = promises_held_child_fixture.rooted(probe, true)
-  local unveil = assert(sandbox.unveil)
-  local reads: mut {string} = {}
-  for _, path in ipairs(unveil.reads) do
-    reads[#reads + 1] = path
-  end
+  local reads: mut {string} = { probe, "/proc", "/dev/null" }
   for _, path in ipairs(shown) do
     reads[#reads + 1] = path
   end
-  return { ...sandbox, unveil = { ...unveil, reads = reads, tmp = 1 << 20 } }
+  return { ...promises_held_child_fixture.rooted(probe, true), unveil = root_fixture.of{ reads = reads } }
 end
 
 --- A socket file of the host, made in a directory of `tmp`'s that holds

@@ -75,6 +75,7 @@
 --- @public
 
 local Child = require("cosmic.child")
+local Defer = require("cosmic.defer")
 local Signal = require("cosmic.signal")
 local sys = require("cosmic.sys")
 local TermFilter = require("cosmic.sandbox.term_filter")
@@ -332,7 +333,9 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
   -- that cannot watch it (no descriptor for the pipe) looks each round
   -- alone.
   local winch, _ = Signal.watch(sys.SIGWINCH)
-  local _winch_held <close> = winch
+  local _winch_held <close> = Defer.new(function()
+    if winch ~= nil then local _, _ = winch:close() end
+  end)
   local keys_open = keys
   local signals = 0
   local seen_rows, seen_columns = rows, columns

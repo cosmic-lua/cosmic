@@ -74,6 +74,10 @@
 ---                                          model after the tool running,
 ---                                          and skips the calls after it
 ---     {"type":"follow_up","text":"..."}    during a turn: runs after it
+---                                          (a prompt and a follow_up may
+---                                          carry "attachments", a list of
+---                                          images and sounds, each a
+---                                          file's bytes in base64)
 ---     {"type":"abort"}                     stops the turn at the next
 ---                                          step (SIGINT stops a tool or
 ---                                          a request at once)
@@ -98,6 +102,7 @@ local Attachment = require("cosmic.agent.attachment")
 local OpenRouter = require("cosmic.agent.openrouter")
 local Provider = require("cosmic.agent.provider")
 local Child = require("cosmic.child")
+local Codec = require("cosmic.codec")
 local Verb = require("cmd.cosmic.help.agent")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
@@ -170,26 +175,60 @@ end
 
 local subcommands = Verb.subcommands or {}
 
--- What standard input holds past the last line read.
+-- What standard input holds past the last line read: `pending`, then the chunks of `unended`, none of which holds a
+-- newline, nor does `pending` while there is one. A line of many megabytes (an rpc prompt with images) is so joined
+-- once, not at each chunk.
 local pending = ""
+local unended: mut {string} = {}
+
+--- Joins `unended` to `pending`.
+local function join_pending()
+  if #unended == 0 then return end
+  pending = pending .. table.concat(unended)
+  unended = {}
+end
+
+-- How long a turn waits for the rest of a line that has begun, in all. Each byte that comes earns a microsecond back,
+-- so an upload of 1 MB a second or more is waited for to its end, and a client that stops, or trickles, holds a turn
+-- for about half a second a line. One call reads for no longer than that either, so that signals and the tool that
+-- asks meanwhile are heeded.
+local LINE_WAIT_NS <const> = Clock.ms(500)
+local BYTE_EARNS_NS <const> = 1000
+-- What is left of LINE_WAIT_NS for the line begun.
+local line_wait_ns = LINE_WAIT_NS
+
+--- Reads what standard input has, waiting for it: false at its end.
+local function take_chunk(): boolean
+  local chunk, _ = Fs.take(Fs.stdin, 64 * 1024)
+  if chunk == nil or chunk == "" then return false end
+  unended[#unended + 1] = chunk
+  line_wait_ns = math.min(LINE_WAIT_NS, line_wait_ns + #chunk * BYTE_EARNS_NS)
+  if chunk:find("\n", 1, true) ~= nil then join_pending() end
+  return true
+end
+
+--- The whole line `pending` begins with, taken from it, or nil.
+local function take_line(): string?
+  local nl = pending:find("\n", 1, true)
+  if nl == nil then return nil end
+  local line = pending:sub(1, nl - 1)
+  pending = pending:sub(nl + 1)
+  line_wait_ns = LINE_WAIT_NS
+  return line
+end
 
 local function read_line(prompt: string): string?
   if Proc.is_tty(Fs.stdin) then local _, _ = Fs.put(Fs.stdout, prompt) end
   while true do
-    local nl = pending:find("\n", 1, true)
-    if nl ~= nil then
-      local line = pending:sub(1, nl - 1)
-      pending = pending:sub(nl + 1)
-      return line
-    end
-    local chunk, _ = Fs.take(Fs.stdin, 4096)
-    if chunk == nil or chunk == "" then
+    local line = take_line()
+    if line ~= nil then return line end
+    if not take_chunk() then
+      join_pending()
       if pending == "" then return nil end
-      local line = pending
+      local last = pending
       pending = ""
-      return line
+      return last
     end
-    pending = pending .. chunk
   end
 end
 
@@ -200,26 +239,29 @@ local function wait(ns: integer): boolean
     if left <= 0 then return false end
     local ready, _ = Poll.readable(Fs.stdin, left)
     if not ready then return false end
-    local chunk, _ = Fs.take(Fs.stdin, 4096)
     -- The end is for read_line to see.
-    if chunk == nil or chunk == "" then return true end
-    pending = pending .. chunk
+    if not take_chunk() then return true end
   end
   return true
 end
 
+--- A line that has begun is read to its end while it keeps coming (LINE_WAIT_NS): a pipe holds 64 KiB, so a line of
+--- many megabytes would otherwise take a step of the turn for each, with an abort behind it unread. The wait holds the
+--- thread, and yields to no other task: a tool's calls ask here too, and of two tasks woken by one chunk the second
+--- would block in its read.
 local function typed(): string?
-  while pending:find("\n", 1, true) == nil do
-    local ready, _ = Poll.readable(Fs.stdin, 0)
-    if not ready then return nil end
-    local chunk, _ = Fs.take(Fs.stdin, 4096)
-    if chunk == nil or chunk == "" then return nil end
-    pending = pending .. chunk
+  local last = Clock.monotonic_ns() + LINE_WAIT_NS
+  while true do
+    local line = take_line()
+    if line ~= nil then return line end
+    local begun = pending ~= "" or #unended > 0
+    local before = Clock.monotonic_ns()
+    if before >= last then return nil end
+    local most = if begun then math.max(0, math.min(line_wait_ns, last - before)) else 0 end
+    local ready, _ = sys.poll({ Fs.stdin }, { sys.POLLIN }, most // Clock.ms(1))
+    if begun then line_wait_ns = line_wait_ns - (Clock.monotonic_ns() - before) end
+    if ready == nil or (ready[1] or 0) == 0 or not take_chunk() then return nil end
   end
-  local nl = assert(pending:find("\n", 1, true))
-  local line = pending:sub(1, nl - 1)
-  pending = pending:sub(nl + 1)
-  return line
 end
 
 local function hold(): verb.Hold
@@ -1084,6 +1126,26 @@ local function resume(r: Run, got: Flags.Parsed): integer
   end, true)
 end
 
+--- The files rpc command `c` carries in `attachments`, each its bytes in base64; nil and why for one that is none of
+--- the kinds [`cosmic.agent.attachment`] takes. How many a prompt takes is the session's to say.
+local function attachments_of(c: {string: Json.Value}): {Attachment.Item}?, string
+  local given = c["attachments"]
+  if given == nil then return {}, "" end
+  local list = Json.array_of(given)
+  if list == nil then return nil, "attachments is a list of files, each its bytes in base64" end
+  local items: mut {Attachment.Item} = {}
+  for i, text in ipairs(list) do
+    local at = "attachment " .. tostring(i)
+    if not text is string then return nil, at .. " is not a string of base64" end
+    local bytes, bad = Codec.unbase64(text)
+    if bytes == nil then return nil, at .. " is not base64: " .. tostring(bad) end
+    local item, why = Attachment.new(bytes)
+    if item == nil then return nil, at .. ": " .. why end
+    items[#items + 1] = item
+  end
+  return items, ""
+end
+
 local function rpc(r: Run, got: Flags.Parsed): integer
   if #got.words > 0 then
     r.complain("rpc: takes no words; " .. Flags.usage(Verb, "cosmic agent", { "rpc" }))
@@ -1114,7 +1176,7 @@ local function rpc(r: Run, got: Flags.Parsed): integer
         if line == nil then return stopping end
         local c = command(line)
         local text = c and c["text"]
-        if c ~= nil and c["type"] == "steer" and text is string then
+        if c ~= nil and c["type"] == "steer" and text is string and c["attachments"] == nil then
           steers[#steers + 1] = text
         elseif c ~= nil and c["type"] == "abort" then
           stopping = true
@@ -1134,15 +1196,19 @@ local function rpc(r: Run, got: Flags.Parsed): integer
       if c ~= nil then
         local kind, text = c["type"], c["text"]
         local go: Go? = nil
-        if (kind == "prompt" or kind == "steer" or kind == "follow_up") and text is string and
+        local refusal = "not a command: prompt, steer, follow_up (each with text; prompt and follow_up with " ..
+          "attachments, if any), abort or resume"
+        if kind == "steer" and c["attachments"] ~= nil then
+          refusal = "steer takes no attachments: send them with a prompt or a follow_up"
+        elseif (kind == "prompt" or kind == "steer" or kind == "follow_up") and text is string and
             not text:match("^%s*$") then
-          go = prompting(text)
+          local items, why = attachments_of(c)
+          if items == nil then refusal = why else go = prompting(text, items) end
         elseif kind == "resume" then
           go = resuming
         end
         if go == nil then
-          emit(r, { type = "error", error = "not a command: prompt, steer, follow_up (each with text), abort " ..
-              "or resume" })
+          emit(r, { type = "error", error = refusal })
         else
           stopping = false
           local ok, trouble = turn(r, s, events, go, poll, steers)
@@ -1356,15 +1422,12 @@ local record Holding
   unheld: boolean
 end
 
---- The session's own policy ([`Policy.session`]) for `got` in `here`. It
---- runs unheld under --sandbox off, with an MCP server whose config runs
---- it unsandboxed, and where the run itself refuses its options (which it
---- then says why); it is refused where a part of the policy cannot be had.
-local function session_policy(r: Run, got: Flags.Parsed, here: string): Holding
-  local tools, _ = policy_of(r, got, here)
-  if tools == nil then return { why = "", unheld = true } end
-  local servers, _ = mcp_servers(r, got)
-  if servers == nil then return { why = "", unheld = true } end
+--- The session's own policy ([`Policy.session`]) for `got` in `here`,
+--- whose tools `tools` holds, with the MCP servers `servers`. It runs
+--- unheld with a server whose config runs it unsandboxed; it is refused
+--- where a part of the policy cannot be had.
+local function session_policy(r: Run, got: Flags.Parsed, here: string, tools: Sandbox.Policy,
+                              servers: {AgentMcp.Server}): Holding
   local connect: mut {string} = {}
   local api = target_of(r.io.env("ANTHROPIC_BASE_URL") or "https://api.anthropic.com")
   if api ~= nil then connect[#connect + 1] = api end
@@ -1429,13 +1492,18 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string): Holding
   for _, context in ipairs(Prompt.contexts(here, r.complain)) do
     reads[#reads + 1] = context.path
   end
+  -- The secrets go by a descriptor (Auth.hand), not by the environment.
+  local kept: mut {string: boolean} = { COSMIC_AGENT_HELD = true }
+  for _, name in ipairs(Auth.SECRETS) do
+    kept[name] = true
+  end
   local env: mut {string} = {}
   for name, _ in pairs(Env.all()) do
-    if RELAY_SETS[name] ~= true and name ~= "COSMIC_AGENT_HELD" then env[#env + 1] = name end
+    if RELAY_SETS[name] ~= true and kept[name] ~= true then env[#env + 1] = name end
   end
   table.sort(env)
   local held_to, why = Policy.session(tools, { keeps = keeps, reads = reads, connect = connect, env = env,
-    servers = held_servers })
+    set_env = { [Auth.KEYS_VARIABLE] = tostring(Auth.KEYS_FD) }, servers = held_servers })
   return { policy = held_to, why = why, unheld = false }
 end
 
@@ -1446,15 +1514,29 @@ end
 --- terminal, a file open for writing alone), and SIGHUP, SIGINT and SIGTERM are
 --- passed on ([`cosmic.sandbox.held_run`]). Where the session cannot be held it runs
 --- unheld for --sandbox off and an MCP server that runs unsandboxed
---- (saying why for the server), and is refused otherwise.
+--- (saying why for the server), and is refused otherwise: so too where the
+--- tools' policy or the MCP config fails to be read, as the run would read
+--- it anew and go on unheld if it then could.
 local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
   if r.io.env("COSMIC_AGENT_HELD") == "1" or Sandbox.on_macos() then return nil end
   local here = cwd(r)
-  local holding = session_policy(r, got, here)
+  local name = argv[2] or "agent"
+  local tools, tools_why = policy_of(r, got, here)
+  if tools == nil then
+    if tools_why == "" then return nil end
+    r.complain(name .. ": " .. tools_why)
+    return bare.refused
+  end
+  local servers, servers_why = mcp_servers(r, got)
+  if servers == nil then
+    r.complain(name .. ": " .. servers_why)
+    return bare.refused
+  end
+  local holding = session_policy(r, got, here, tools, servers)
   local held_to = holding.policy
   if held_to == nil then
     if holding.unheld then
-      if holding.why ~= "" then r.complain("the session runs unheld: " .. holding.why) end
+      r.complain("the session runs unheld: " .. holding.why)
       return nil
     end
     r.complain("the session's sandbox: " .. holding.why)
@@ -1465,8 +1547,14 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
     r.complain("the session's sandbox: this program: " .. tostring(missing))
     return bare.refused
   end
+  local handed, hand_why = Auth.hand()
+  if handed == nil then
+    r.complain("the session's sandbox: " .. tostring(hand_why))
+    return bare.refused
+  end
   local result, trouble = HeldRun.run({ program, table.unpack(argv) }, { policy = held_to, cwd = here,
-    timeout_ns = Child.FOREVER })
+    fds = handed.fds, timeout_ns = Child.FOREVER })
+  handed.release()
   if result == nil then
     local said = tostring(trouble)
     -- A wait that failed is of a session that started: not a refusal of its sandbox.
@@ -1725,13 +1813,20 @@ local SUBCOMMANDS <const>: {string: function(Run, Flags.Parsed): integer} = {
 --- @param argv the command line, `agent` at slot 1
 --- @param io where it reads and writes; the process's own when nil
 function verb.run(argv: {string}, io?: verb.Io): integer
-  -- The process's own run moves its secrets out of the memory another
-  -- process reads of its environment (D077: on macOS any process of the
-  -- user that no sandbox holds reads it through KERN_PROCARGS2), before
-  -- anything starts.
-  if io == nil then Auth.hide_secrets() end
   local to = io or standard
   local complain = bare.complainer("agent", to.err)
+  -- The process's own run takes the secrets another agent handed it, and
+  -- moves its own out of the memory another process reads of its
+  -- environment (D077: on macOS any process of the user that no sandbox
+  -- holds reads it through KERN_PROCARGS2), before anything starts.
+  if io == nil then
+    local taken, take_why = Auth.take()
+    if taken == nil then
+      complain("the credentials: " .. tostring(take_why))
+      return bare.refused
+    end
+    Auth.hide_secrets()
+  end
   local sub = argv[2]
   local described = if sub == nil then nil else subcommands[sub] end
   if sub == nil or described == nil then

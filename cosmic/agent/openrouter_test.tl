@@ -67,7 +67,9 @@ local function test_a_conversation_is_written_as_chat_messages()
   assert(has(text, '"stream_options":{"include_usage":true}'), text)
   assert(has(text, '"cache_control":{"type":"ephemeral"}'), text)
   assert(has(text, '"tool_calls":[{"function":{"arguments":"{\\"a\\":1}","name":"run"},"id":"c1","type":"function"}]'), text)
-  assert(has(text, '{"content":"Error: bad","role":"tool","tool_call_id":"c1"}'), text)
+  -- The end of the conversation is marked for the cache.
+  assert(has(text, '{"content":[{"cache_control":{"type":"ephemeral"},"text":"Error: bad","type":"text"}],' ..
+      '"role":"tool","tool_call_id":"c1"}'), text)
   assert(not has(text, "thinking"), text)
   local plain = assert(Json.encode(OpenRouter.provider.body({ model = "x/y", effort = "low", system = "a",
     where = "b", tools = Json.array({}), messages = {}, max_tokens = 5, stream = false })))
@@ -229,24 +231,95 @@ local function test_reasoning_pieces_of_other_types_stay_apart()
 end
 
 local function test_a_session_is_named_and_googles_models_are_marked_for_the_cache()
+  local said: {Json.Value} = { { role = "user", content = "hello" } }
   local input: Provider.Input = { model = "google/gemini-2.5-flash", effort = "low", system = "sys", where = "here",
-    tools = Json.array({}), messages = {}, max_tokens = 5, stream = true, session = "cosmic-agent-7" }
+    tools = Json.array({}), messages = said, max_tokens = 5, stream = true, session = "cosmic-agent-7" }
   local text = assert(Json.encode(OpenRouter.provider.body(input)))
   assert(has(text, '"session_id":"cosmic-agent-7"') and has(text, '"cache_control":{"type":"ephemeral"}'), text)
+  -- The system prompt alone is marked.
+  assert(has(text, '{"content":"hello","role":"user"}'), text)
   -- Another maker caches on its own: no mark, and no session where none is kept.
   local plain = assert(Json.encode(OpenRouter.provider.body({ model = "openai/gpt-5", effort = "low", system = "sys",
-    where = "", tools = Json.array({}), messages = {}, max_tokens = 5, stream = true })))
+    where = "", tools = Json.array({}), messages = said, max_tokens = 5, stream = true })))
   assert(not has(plain, "cache_control") and not has(plain, "session_id"), plain)
-  -- Anthropic's models are asked to mark the end of the conversation too, but not of a request for a summary, which
-  -- no request reads on from.
+  -- Anthropic's models have the end of the conversation marked too, on its last part, but not in a request for a
+  -- summary, which no request reads on from.
   local claude: Provider.Input = { model = "anthropic/claude-haiku-4.5", effort = "low", system = "sys", where = "",
-    tools = Json.array({}), messages = {}, max_tokens = 5, stream = true }
-  assert(OpenRouter.provider.body(claude)["cache_control"] ~= nil)
-  assert(assert(OpenRouter.provider.summary)(claude)["cache_control"] == nil)
-  assert(OpenRouter.provider.body(input)["cache_control"] == nil)
+    tools = Json.array({}), messages = assert(Json.decode_array('[{"role":"user","content":[' ..
+        '{"type":"text","text":"first"}]},{"role":"assistant","content":"yes"},{"role":"user","content":[' ..
+        '{"type":"text","text":"look"},{"type":"image","source":{"type":"url","url":"https://x.example/a.png"}}]}]')),
+    max_tokens = 5, stream = true }
+  local MARK <const> = '"cache_control":{"type":"ephemeral"}'
+  local asked = OpenRouter.provider.body(claude)
+  local whole = assert(Json.encode(asked))
+  assert(asked["cache_control"] == nil and has(whole, '{"content":"first","role":"user"}'), whole)
+  assert(has(whole, '{' .. MARK .. ',"image_url":{"url":"https://x.example/a.png"},"type":"image_url"}'), whole)
+  local _, marks = whole:gsub('"cache_control"', "")
+  assert(marks == 2, whole)
+  local _, summed = assert(Json.encode(assert(OpenRouter.provider.summary)(claude))):gsub('"cache_control"', "")
+  assert(summed == 1, tostring(summed))
   local gemma = assert(Json.encode(OpenRouter.provider.body({ model = "google/gemma-3-27b-it", effort = "low",
-    system = "sys", where = "", tools = Json.array({}), messages = {}, max_tokens = 5, stream = true })))
+    system = "sys", where = "", tools = Json.array({}), messages = said, max_tokens = 5, stream = true })))
   assert(not has(gemma, "cache_control"), gemma)
+end
+
+local function test_the_mark_is_on_the_last_words_the_model_did_not_write()
+  local MARKED <const> = '"content":[{"cache_control":{"type":"ephemeral"},"text":"%s","type":"text"}]'
+  local function sent(messages: string): string
+    local given = assert(Json.decode_array(messages))
+    local before = assert(Json.encode(Json.array(given)))
+    local text = assert(Json.encode(OpenRouter.provider.body({ model = "anthropic/claude-haiku-4.5", effort = "low",
+      system = "", where = "", tools = Json.array({}), messages = given, max_tokens = 5, stream = true })))
+    assert(assert(Json.encode(Json.array(given))) == before, "the conversation is left as it was")
+    local _, marks = text:gsub('"cache_control"', "")
+    assert(marks == 1, text)
+    return text
+  end
+  local function marks(messages: string, words: string)
+    local text = sent(messages)
+    assert(has(text, (MARKED:format(words))), text)
+  end
+  marks('[{"role":"user","content":"plain"}]', "plain")
+  marks('[{"role":"user","content":"asked"},{"role":"assistant","content":"said"}]', "asked")
+  -- An empty result is passed over.
+  marks('[{"role":"user","content":"asked"},{"role":"assistant","content":[{"type":"tool_use","id":"c1","name":"run",' ..
+      '"input":{}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"c1","content":""}]}]', "asked")
+  -- From a summary on, where nothing came since.
+  local summed = sent('[{"role":"user","content":"old"},{"role":"assistant","content":[{"type":"compaction",' ..
+      '"content":"SUM"},{"type":"text","text":"ok"}]}]')
+  assert(has(summed, 'SUM","type":"text"}]') and not has(summed, '"old"'), summed)
+end
+
+local function equal(got: string, want: string)
+  assert(got == want, got .. " is not " .. want)
+end
+
+local function test_a_prefix_told_as_read_and_written_counts_once()
+  local function usage_of(model: string, read: integer, written: integer): string
+    local wire = chunk('{"model":"' .. model .. '","choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}') ..
+      chunk('{"choices":[],"usage":{"prompt_tokens":100,"completion_tokens":1,"prompt_tokens_details":{' ..
+          '"cached_tokens":' .. tostring(read) .. ',"cache_write_tokens":' .. tostring(written) .. '}}}') ..
+      "data: [DONE]\n\n"
+    local usage = Json.object_of(assert(OpenRouter.provider.message(reading(wire)))["usage"])
+    assert(usage ~= nil)
+    return ("%s %s %s"):format(tostring(usage["input_tokens"]), tostring(usage["cache_read_input_tokens"]),
+      tostring(usage["cache_creation_input_tokens"]))
+  end
+  -- As Gemini tells the request that makes its cache.
+  equal(usage_of("google/gemini-2.5-flash", 90, 90), "10 90 0")
+  equal(usage_of("google/gemini-2.5-flash", 40, 40), "60 40 0")
+  -- More than the whole prompt can only overlap.
+  equal(usage_of("google/gemini-2.5-flash", 90, 40), "10 90 0")
+  -- Another maker's are apart, alike or not.
+  equal(usage_of("anthropic/claude-haiku-4.5", 30, 30), "40 30 30")
+  equal(usage_of("anthropic/claude-haiku-4.5", 60, 30), "10 60 30")
+end
+
+local function test_a_model_that_stops_with_an_error_says_the_providers_reason()
+  local wire = chunk('{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{"}}]},"finish_reason":"error",' ..
+      '"native_finish_reason":"MALFORMED_FUNCTION_CALL"}]}') .. "data: [DONE]\n\n"
+  local m, why = OpenRouter.provider.message(reading(wire))
+  assert(m == nil and has(why, "stopped with an error (MALFORMED_FUNCTION_CALL)"), why)
 end
 
 --- A reply of `text` alone, as OpenRouter streams it, having read `read` tokens of input, ended for `finish` (stop).

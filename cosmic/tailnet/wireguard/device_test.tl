@@ -170,6 +170,64 @@ local function test_a_packet_sent_in_two_parts_arrives_whole()
   assert(w.a.counts.unrouted == unrouted + 1)
 end
 
+--- A peer said to have restarted takes nothing under the session before:
+--- the next packet to it handshakes at once.
+local function test_a_restarted_peer_is_handshaken_with_at_once()
+  local w = wire()
+  local b = w.b_key.public.bytes
+  assert(w.a:send(Packet.ip(A4, B4, UDP, "one")))
+  pump(w)
+  assert(assert(w.a:peer(b)).established)
+  -- Past the time a responder holds back a second initiation in.
+  advance(w, SECOND)
+  w.a:restarted(b)
+  assert(not assert(w.a:peer(b)).established and #w.flight == 0, "nothing waits, so nothing is sent")
+  assert(w.a:send(Packet.ip(A4, B4, UDP, "two")))
+  assert(#w.flight == 1 and Noise.kind(w.flight[1]!.data) == Noise.INITIATION)
+  pump(w)
+  assert(#w.at_b == 2 and assert(w.a:peer(b)).established)
+  -- One it does not know, or a closed device, is nothing.
+  w.a:restarted(w.a_key.public.bytes)
+  w.a:close()
+  w.a:restarted(b)
+end
+
+--- A session the restarted peer made before the device was told is sent
+--- under again once the peer sends under it, with what waited meanwhile.
+local function test_a_session_a_restarted_peer_sends_under_is_kept()
+  local w = wire()
+  local a = w.a_key.public.bytes
+  assert(w.a:send(Packet.ip(A4, B4, UDP, "one")))
+  pump(w)
+  advance(w, SECOND)
+  w.b:restarted(a)
+  w.drop = function(f: Flight): boolean return not f.from_a end
+  assert(w.b:send(Packet.ip(B4, A4, UDP, "waits")))
+  assert(Noise.kind(w.flight[1]!.data) == Noise.INITIATION)
+  pump(w)
+  assert(#w.at_a == 0)
+  w.drop = nil
+  assert(w.a:send(Packet.ip(A4, B4, UDP, "two")))
+  pump(w)
+  assert(#w.at_b == 2 and assert(w.b:peer(a)).established)
+  assert(#w.at_a == 1 and w.at_a[1]!.packet == Packet.ip(B4, A4, UDP, "waits"))
+  assert(kind_count(w, Noise.RESPONSE, true) == 0 and kind_count(w, Noise.RESPONSE, false) == 1, "one session")
+end
+
+--- Packets that wait on a handshake the peer lost by restarting have it
+--- begun anew at once, not after REKEY_TIMEOUT.
+local function test_a_packet_that_waits_handshakes_anew_as_the_peer_restarts()
+  local w = wire()
+  w.drop = function(_f: Flight): boolean return true end
+  assert(w.a:send(Packet.ip(A4, B4, UDP, "one")))
+  pump(w)
+  w.drop = nil
+  w.a:restarted(w.b_key.public.bytes)
+  assert(#w.flight == 1 and Noise.kind(w.flight[1]!.data) == Noise.INITIATION)
+  pump(w)
+  assert(#w.at_b == 1)
+end
+
 local function test_a_replayed_transport_message_is_refused()
   local w = wire()
   assert(w.a:send(Packet.ip(A4, B4, UDP, "once")))

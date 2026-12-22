@@ -1,6 +1,5 @@
 --- What the tests of cosmic.child that start this program again share
---- (cosmic/child_tool_test.tl and cosmic/child_sandbox_tool_test.tl): the
---- chunks a child runs.
+--- (cosmic/child_tool_test.tl): the chunks a child runs.
 
 local record child_tool_fixture
 end

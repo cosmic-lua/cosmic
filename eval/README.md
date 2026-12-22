@@ -149,8 +149,8 @@ for an arena in a sandbox, and writes `transcript.jsonl`, `stderr`,
 eval/solve "$dir" --model "$model"    # --max-turns 150 --timeout 600 by default
 ```
 
-The sandbox is cosmic.child's (`unveil`, as `cosmic test` holds its
-workers): the solver, and every process it starts, has a root of its own
+The sandbox is a [`cosmic.sandbox`] policy, as `cosmic test` holds its
+workers: the solver, and every process it starts, has a root of its own
 holding only
 
 - the arena's `project/`, `tmp/` (its `TMPDIR`), and `config/` and
@@ -172,31 +172,31 @@ holding only
 
 No checkout of this repository, `~/.claude`, `~/.cache/cosmic`, skills
 directory (`/mnt/skills`, `/home/claude/.claude/skills`), other arena or
-user config is there to read. Its environment is the proxy variables,
-the CA bundle variables, any Anthropic credential or endpoint variable
+user config is there to read. Its environment is the CA bundle variables, any Anthropic credential or endpoint variable
 the host sets, and its own PATH (the arena's `bin/` first), `HOME`,
 `CLAUDE_CONFIG_DIR`, `TMPDIR` and `COSMIC_TEST_SANDBOX=0`, and nothing
 else: the variables a cloud session sets that bring the checkout's instructions or a synced
 skill back in (`CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD`,
 `CLAUDE_ADDITIONAL_DIRECTORIES`, `CLAUDE_CODE_SYNC_SKILLS`) are never
-passed. It does not isolate the network: the solver reaches the API
-through the host's network and proxy, and so could fetch anything the
-proxy allows; the prompt's rule and the transcript still govern that.
-The solver runs as the caller's user, in a user namespace of its own,
-holding no capability, with every path but the arena's four mounted
-read-only. With no capability, cosmic cannot sandbox a test worker
-there (internal/build/test_policy.tl's `unmet`), so the environment also carries
+passed. Its network holds one host, the API's (api.anthropic.com, or
+the one `ANTHROPIC_BASE_URL` names), reached through the sandbox's
+relay, which goes through the host's proxy where the host has one; the
+relay refuses every other host, the CLI's telemetry and updates among
+them. The solver runs as the caller's user, or, for a root caller, as a
+user of the sandbox's own, in a user namespace of its own, holding no
+capability, with every path but the arena's four read-only. A Landlock
+ruleset holds it, under which the kernel refuses a root of its own to a
+test worker it starts, so the environment also carries
 `COSMIC_TEST_SANDBOX=0`: the solver's `cosmic test` runs its workers
 unsandboxed, which it would do anyway, and says so. The grader runs
 under the same pin (below).
 
-The sandbox needs Linux with user namespaces the caller may make: where
-`cosmic test` sandboxes its workers, eval/solve sandboxes the solver. A
-Claude Code cloud session (gVisor, running as root) has them, and the
-solver there is uid 0 of its own namespace; a host whose policy refuses
-them to an unprivileged user (Ubuntu's AppArmor restriction) does not.
-Where the kernel refuses one, or gives the sandbox the host's `/proc`
-in place of one of its own (a container that masks `/proc`), eval/solve
+The sandbox needs Linux with Landlock and user namespaces the caller may
+make: where `cosmic test` sandboxes its workers, eval/solve sandboxes the
+solver. A host whose policy refuses them to an unprivileged user
+(Ubuntu's AppArmor restriction) does not.
+Where the kernel refuses one, or a `/proc` of the sandbox's own (a
+container that masks `/proc`), eval/solve
 fails before the solver starts
 rather than running it unconfined. There, and on macOS, launch by hand
 as below, where the isolation is by convention only: an empty `CLAUDE_CONFIG_DIR` leaves out
@@ -389,10 +389,9 @@ modules only. For each task it
    names.
 
 Both `cosmic test` steps run with `COSMIC_TEST_SANDBOX=0`, and
-`COSMIC_SANDBOX` and `COSMIC_CI_REQUIRE_SANDBOX` removed, whatever the
-grader's own environment holds: the solver is uid 0 of a user namespace
-without capabilities, where cosmic cannot sandbox a worker, so its
-`cosmic test` ran unsandboxed, while the grader's host can sandbox. Left
+`COSMIC_CI_REQUIRE_SANDBOX` removed, whatever the grader's own
+environment holds: a Landlock ruleset holds the solver, where cosmic
+cannot sandbox a worker, so its `cosmic test` ran unsandboxed, while the grader's host can sandbox. Left
 to the host, a test that reached the network or a socket file without
 declaring it in [`Test.policy`] would pass for the solver and fail at
 grading. The hidden tests still declare what they use
@@ -562,4 +561,5 @@ session numbers the guide quotes) go into the guide by hand, as do
 guide's commands, and the fixture to no `TODO`, which the guide, a public
 doc, may not quote. Record again when the guide's steps change.
 
+[`cosmic.sandbox`]: ../cosmic/sandbox/init.tl
 [`eval/guide.tl`]: guide.tl

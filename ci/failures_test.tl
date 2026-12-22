@@ -96,6 +96,16 @@ local function test_keep_annotates_summarizes_and_keeps_the_lines_for_the_failur
       "fixture: format, check failed; what it said of that:\nfix: FAIL  a 100% ```wrong``` line\n", printed)
 end
 
+--- A tree the compiler refuses is named by the title, whatever the lines
+--- say, and by a first line where no other matches.
+local function test_keep_names_a_tree_that_does_not_build_in_the_title(tmp: string)
+  assert(Fs.mkdirs(tmp .. "/cosmic-ci"))
+  local first = "::error title=boot%3A the tree does not build::error: the compiler refuses the tree, so this job ends before its tests\n"
+  assert(in_a_job(tmp, function() Failures.keep("boot", "nothing to see\n", true) end) == first)
+  local out = in_a_job(tmp, function() Failures.keep("boot", "error: it broke\n", true) end)
+  assert(out == first .. "::error title=boot%3A the tree does not build::error: it broke\n", out)
+end
+
 --- Outside a job of GitHub Actions (ci/run-local), the lines are kept for
 --- the failures step, with no annotation or summary.
 local function test_keep_outside_actions_only_keeps_the_lines(tmp: string)

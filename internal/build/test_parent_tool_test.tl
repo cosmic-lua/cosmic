@@ -14,7 +14,7 @@ local Test = require("cosmic.test")
 Test.policy{
   profiles = { "cosmic", "proc" },
   grants = { { path = "o/bin", letters = "rx" }, { path = "/dev/urandom", letters = "r" }, { calls = "nest" } },
-  env = { "COSMIC_SANDBOX", "COSMIC_TEST_SANDBOX" },
+  env = { "COSMIC_TEST_SANDBOX" },
   requires = { "nest" },
 }
 
@@ -43,7 +43,6 @@ local function run_environment(sandbox: string?): {string:string}
   local env = Test.environment()
   env.COSMIC_VERDICT_CACHE = "0" -- checked: map_field
   env.COSMIC_TEST_ALL = nil -- checked: map_field
-  env.COSMIC_SANDBOX = nil -- checked: map_field
   env.COSMIC_TEST_SANDBOX = sandbox -- checked: map_field
   return env
 end

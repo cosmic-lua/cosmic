@@ -835,13 +835,24 @@ end
 
 A `<close>` local is closed when its block ends, however it ends: by its
 last line, a `return` or an error. Closing calls its type's `__close`.
-A `<close>` local may hold nil, which closes nothing, so an opener's
-failure is lost unless its result goes through `assert` first:
+Lua closes nothing for nil, so an opener's failure would be lost, and a
+`<close>` local whose value may be nil is refused (`close_not_closable`).
+Take the value with `!` or `assert`, which raise the failure:
 `local child <close> = assert(Child.start(argv, opts))`. The same line holds a
 [`Signal.guard`], a [`cosmic.net`] socket, an [`Http.open`] response or
 a file [`Fs.open_read`] opened, whose descriptor is its `fd`:
 `local f <close> = assert(Fs.open_read(path))`. [`Fs.read`] reads a whole
-file without one.
+file without one. Where a failure is no error, test the value first:
+
+```teal
+local Fs = require("cosmic.fs")
+
+local opened = Fs.open_read("notes.txt")
+if opened ~= nil then
+  local file <close> = opened
+  print(file.fd)
+end
+```
 
 A type of your own is closable too: declare it a class whose body has
 `function __close(self)`, and make each value as a table literal.
@@ -1082,8 +1093,9 @@ the locals ends this narrowing.
   whose lists are told apart by `false`, as `pcall`'s are, has no such
   value (`alternatives_as_value`).
 - A call that may return a failure cannot be a statement on its own
-  (`failure_ignored`). Bind its results, or discard them on
-  purpose with `local _, _ = f()`.
+  (`failure_ignored`), and neither can `local _ = f()`: one name that
+  nothing reads drops the failure too. Bind its results, or discard
+  them on purpose with `local _, _ = f()`.
 - A call that is the last argument passes on whichever list it returns
   where every parameter it fills is `any`: `print(f())` prints the
   value, or `nil` and the failure. `pcall(f)` returns `true` before

@@ -39,7 +39,7 @@ local function test_nest_is_a_promise_of_a_root_and_pid_namespace_of_its_own(tmp
   local probe = assert(Fake.build(tmp .. "/fake", Fake.REPLY))
   -- It lets signals reach any pid and files rest on mounts, which only a
   -- policy's root and pid namespace hold: no start without them keeps it.
-  for _, sandbox in ipairs({ {}, { strict = true }, { unveil = { reads = { probe } } } }) do -- checked: literal_needs_type
+  for _, sandbox in ipairs({ {}, { offline = true } }) do -- checked: literal_needs_type
     local sandboxed = sandbox as raw_process.Sandbox -- cast: each shape is a partial sandbox -- checked: cast_refused
     sandboxed.promises = { "nest" }
     local started, why = pcall(process.spawn, { path = probe, argv = { probe },
