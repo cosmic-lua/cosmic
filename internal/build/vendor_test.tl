@@ -454,11 +454,11 @@ local function test_a_github_archive_url_names_its_repository_and_ref()
   end
 end
 
---- The command lines make both forms GitHub serves an archive in, from
---- the one ref fetched, under the PIN's strip: git's own gzip, and git's
---- tar through `gzip -n`. (They check the command lines, not GitHub's
---- bytes: the PIN's digests check those at each fetch.)
-local function test_a_github_archive_is_made_in_both_of_githubs_forms()
+--- The command lines make the archive GitHub serves, from the one ref
+--- fetched, under the PIN's strip: git's tar through `gzip -n`. (They
+--- check the command lines, not GitHub's bytes: the PIN's digests check
+--- those at each fetch.)
+local function test_a_github_archive_is_gits_tar_through_gzip()
   local source = assert(Vendor.github_archive("https://github.com/o/r/archive/refs/tags/v1.tar.gz"))
   local commands = Vendor.git_archive_commands("git", "gzip", source, "r-1/", "/c/s")
   local lines: mut {string} = {}
@@ -468,7 +468,6 @@ local function test_a_github_archive_is_made_in_both_of_githubs_forms()
   assert(table.concat(lines, "\n") == table.concat({
     "git init -q /c/s",
     "git -C /c/s fetch -q --depth 1 --no-tags https://github.com/o/r refs/tags/v1",
-    "git -C /c/s -c tar.umask=0002 archive --format=tar.gz --prefix=r-1/ -o /c/s.git.tar.gz FETCH_HEAD",
     "git -C /c/s -c tar.umask=0002 archive --format=tar --prefix=r-1/ -o /c/s.tar FETCH_HEAD",
     "gzip -n -f /c/s.tar",
   }, "\n"), table.concat(lines, "\n"))
