@@ -2007,24 +2007,10 @@ COSMIC_SYSCALL(adopt_unix, 1) {
   return 1;
 }
 
-COSMIC_SYSCALL(sendfds, 2) {
-  int fd = cosmic_checkfd(L, 1);
-  luaL_checktype(L, 2, LUA_TTABLE);
-  size_t count = lua_rawlen(L, 2);
-  luaL_argcheck(L, count >= 1 && count <= RIGHTS_MAX, 2, "expected 1 to 16 descriptors");
-  int descriptors[RIGHTS_MAX];
-  for (size_t i = 0; i < count; i++) {
-    lua_rawgeti(L, 2, (lua_Integer)i + 1);
-    descriptors[i] = cosmic_checkfd(L, -1);
-    int failure = rights_checked(L, 2, descriptors[i]);
-    lua_pop(L, 1);
-    if (failure != 0) return cosmic_fail_effect(L, failure);
-  }
-  int failure = rights_channel(fd);
-  if (failure != 0) return cosmic_fail_effect(L, failure);
+int cosmic_send_rights (int channel, const int *fds, size_t count) {
   union {
     struct cmsghdr alignment;
-    unsigned char bytes[CMSG_SPACE(RIGHTS_MAX * sizeof(int))];
+    unsigned char bytes[CMSG_SPACE(COSMIC_RIGHTS_MOST * sizeof(int))];
   } control;
   memset(&control, 0, sizeof control);
   char marker = '\0';
@@ -2039,23 +2025,40 @@ COSMIC_SYSCALL(sendfds, 2) {
   rights->cmsg_level = SOL_SOCKET;
   rights->cmsg_type = SCM_RIGHTS;
   rights->cmsg_len = (socklen_t)CMSG_LEN(count * sizeof(int));
-  memcpy(CMSG_DATA(rights), descriptors, count * sizeof(int));
+  memcpy(CMSG_DATA(rights), fds, count * sizeof(int));
 #if defined(MSG_NOSIGNAL)
   const int flags = MSG_NOSIGNAL;
 #else
   /* Received or inherited channels need not have been made here, so
    * macOS cannot rely on stream_socket having suppressed SIGPIPE. */
   int on = 1;
-  if (setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on) != 0)
-    return cosmic_fail_effect(L, errno);
+  if (setsockopt(channel, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on) != 0) return errno;
   const int flags = 0;
 #endif
   ssize_t sent;
   do {
-    sent = sendmsg(fd, &message, flags);
+    sent = sendmsg(channel, &message, flags);
   } while (sent < 0 && errno == EINTR);
-  if (sent < 0) return cosmic_fail_effect(L, errno);
-  if (sent != 1) return cosmic_fail_effect(L, EPROTO);
+  if (sent < 0) return errno;
+  return sent == 1 ? 0 : EPROTO;
+}
+
+COSMIC_SYSCALL(sendfds, 2) {
+  int fd = cosmic_checkfd(L, 1);
+  luaL_checktype(L, 2, LUA_TTABLE);
+  size_t count = lua_rawlen(L, 2);
+  luaL_argcheck(L, count >= 1 && count <= RIGHTS_MAX, 2, "expected 1 to 16 descriptors");
+  int descriptors[RIGHTS_MAX];
+  for (size_t i = 0; i < count; i++) {
+    lua_rawgeti(L, 2, (lua_Integer)i + 1);
+    descriptors[i] = cosmic_checkfd(L, -1);
+    int failure = rights_checked(L, 2, descriptors[i]);
+    lua_pop(L, 1);
+    if (failure != 0) return cosmic_fail_effect(L, failure);
+  }
+  int failure = rights_channel(fd);
+  if (failure == 0) failure = cosmic_send_rights(fd, descriptors, count);
+  if (failure != 0) return cosmic_fail_effect(L, failure);
   return cosmic_ok(L);
 }
 
