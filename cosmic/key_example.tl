@@ -24,10 +24,10 @@ end
 
 --- A key saved as PEM and read back: the same key, so the same
 --- thumbprint.
-function Example.read()
+function Example.decode()
   local key = Key.generate("p256")
   local pem = key:pem()
-  local read = assert(Key.read(pem))
+  local read = assert(Key.decode(pem))
   print(pem:match("^[^\n]+"))
   assert(read.public:thumbprint() == key.public:thumbprint())
 end

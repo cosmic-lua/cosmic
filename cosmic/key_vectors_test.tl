@@ -9,6 +9,7 @@ local Der = require("internal.cosmic.der")
 local Hash = require("cosmic.hash")
 local Key = require("cosmic.key")
 local raw_cipher = require("internal.cosmic.cipher")
+local Test = require("cosmic.test")
 local raw_sign = require("internal.cosmic.sign")
 
 --- The operations of each signing algorithm on bytes, through
@@ -296,6 +297,96 @@ local function test_a_key_of_small_order_is_refused_in_every_encoding()
   -- A key of large order beside them still verifies its own signatures.
   local public, message, signature = test_2()
   assert(Sign.ed25519_verify(public, message, signature))
+end
+
+-- Signatures of "r" under TEST 2's key made by hand with its secret, r of
+-- 12345 or 0 and R changed before h was computed from it, so that the
+-- equation times 8 holds for each. The key takes the first alone.
+local function test_an_r_that_is_not_the_encoding_the_equation_gives_is_refused()
+  local public = test_2()
+  for _, case in ipairs({
+      { "as RFC 8032 signs", "ef4f62f8479733ad879cfaced3c89a9c39dd4fc795ef2efa1c3eafe4d729a081" ..
+            "ccc4587f4b5ced5fb7589503952a8e6682497a344cefcc507eeb915d8a330608" },
+      { "R plus a point of order 8", "40a4cf5c611d737a2f1c6fcca84d9cabfed80987f186a5a6c57e629bff1af27f" ..
+            "7784ef7924270a5712654008888ab76e2ffcbae4baf503f7b0382ab462581d08" },
+      { "R neutral, its y p + 1", "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f" ..
+            "0a0403c78756704394a791302d07acbdf846e02e6371010b73f9c021313bde01" },
+      { "R neutral, its sign bit set", "0100000000000000000000000000000000000000000000000000000000000080" ..
+            "bd498620dc071c7bd37de37a8b3208e5475dd11db9151270fb200f690ae0d009" } }) do
+    local name, signature = assert(case[1]), assert(case[2])
+    assert(Sign.ed25519_verify(public, "r", bytes(signature)) == (name == "as RFC 8032 signs"), name)
+  end
+  -- So with a key of large order plus a point of order 8.
+  assert(not Sign.ed25519_verify(bytes("0169d3c02f3edd121cafbe1dfd45c4cf4aac216a79e36e6326419f2a654d2d46"), "r",
+    bytes("c9a3f86aae465f0e56513864510f3997561fa2c9e85ea21dc2292309f3cd6022" ..
+        "59dbf8458f940d078a3574141af49a6b698c9c57a689d786d357cf1bed582f06")), "a key with a part of order 8")
+end
+
+local function test_one_key_signs_the_same_way_each_time()
+  local ed = secret_key("ed25519", string.rep("s", 32))
+  local rsa = Key.generate("rsa")
+  for i = 1, 40 do -- past the 32 uses AWS-LC makes of one RSA blinding
+    local message = ("message %d"):format(i)
+    assert(ed:sign(message) == Sign.ed25519(ed.secret, message))
+    local signature = rsa:sign(message)
+    assert(signature == Sign.rsa(rsa.secret, message))
+    assert(rsa.public:verify(message, signature) and rsa.public:verify_pss(message, rsa:sign_pss(message)))
+  end
+end
+
+--- Signs with its key when it is collected itself.
+local class Late
+  mut key?: Key.Secret
+  said: mut {string}
+  function __gc(self)
+    local key = self.key
+    if key == nil then return end
+    local ok, why = pcall(key.sign, key, "message")
+    local said = if ok then "signed" else tostring(why) end
+    self.said[#self.said + 1] = said
+  end
+end
+
+-- Lua finalizes the newest first, so a key made after what holds it is
+-- wiped before the holder's own finalizer runs.
+local function test_a_key_that_was_collected_signs_nothing()
+  for _, alg in ipairs({ "ed25519", "rsa" }) do
+    local said: mut {string} = {}
+    local function hold()
+      local late: Late = { key = nil, said = said }
+      late.key = Key.generate(if alg == "rsa" then "rsa" else "ed25519" end)
+    end
+    hold()
+    collectgarbage("collect")
+    collectgarbage("collect")
+    assert(#said == 1 and assert(said[1]):find("the key was collected", 1, true) ~= nil, alg .. ": " .. tostring(said[1]))
+  end
+end
+
+-- By hand, so that each function meets one whatever order Lua finalizes in.
+local function test_every_function_refuses_a_collected_signing_key()
+  local ed, rsa = raw_sign.ed25519_key(string.rep("s", 32)), raw_sign.rsa_key(Sign.rsa_secret())
+  for _, key in ipairs({ ed, rsa }) do
+    local gc = assert(getmetatable(key)).__gc
+    gc(key)
+    gc(key)
+  end
+  local says = "the key was collected"
+  Test.raises(function() local _ = raw_sign.ed25519(ed, "message") end, says)
+  Test.raises(function() local _ = raw_sign.ed25519_public(ed) end, says)
+  Test.raises(function() local _ = raw_sign.rsa(rsa, "message") end, says)
+  Test.raises(function() local _ = raw_sign.rsa_pss(rsa, "message") end, says)
+  Test.raises(function() local _ = raw_sign.rsa_public(rsa) end, says)
+end
+
+local function test_a_signing_key_of_another_algorithm_raises()
+  local ed, rsa = raw_sign.ed25519_key(string.rep("s", 32)), raw_sign.rsa_key(Sign.rsa_secret())
+  local says = "a key of another algorithm"
+  Test.raises(function() local _ = raw_sign.rsa(ed, "message") end, says)
+  Test.raises(function() local _ = raw_sign.rsa_pss(ed, "message") end, says)
+  Test.raises(function() local _ = raw_sign.rsa_public(ed) end, says)
+  Test.raises(function() local _ = raw_sign.ed25519(rsa, "message") end, says)
+  Test.raises(function() local _ = raw_sign.ed25519_public(rsa) end, says)
 end
 
 local function test_a_seed_of_the_wrong_length_raises()
@@ -1485,7 +1576,7 @@ local RFC_9935_BOTH_PEM_SHA256 <const> = "4e8c07f6ea2f70f5c8f866be1f9aaf35bf148f
 --- and its public key and the both form of its private key are the
 --- appendix's bytes.
 local function test_the_rfc_9935_example_key_is_byte_exact()
-  local key = assert(Key.read(RFC_9935_SEED_PEM))
+  local key = assert(Key.decode(RFC_9935_SEED_PEM))
   local seed: mut {string} = {}
   for i = 0, 63 do
     seed[#seed + 1] = string.char(i)
@@ -1499,5 +1590,5 @@ local function test_the_rfc_9935_example_key_is_byte_exact()
     Der.element(0x04, Der.sequence(Der.element(0x04, key.secret),
       Der.element(0x04, raw_cipher.mlkem_expanded(key.secret))))))
   assert(Hash.hex_sha256(both) == RFC_9935_BOTH_PEM_SHA256, Hash.hex_sha256(both))
-  assert(assert(Key.read(both)).secret == key.secret)
+  assert(assert(Key.decode(both)).secret == key.secret)
 end

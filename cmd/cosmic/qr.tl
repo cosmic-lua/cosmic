@@ -13,7 +13,7 @@
 --- its code would show nothing.
 ---
 --- `cosmic qr read [file|-]` reads a code back instead: the text or SVG that
---- `cosmic qr` drew, from the file or standard input ([`Qr.read`]), and
+--- `cosmic qr` drew, from the file or standard input ([`Qr.decode_text`]), and
 --- prints what it holds with a newline after it.
 ---
 --- Like `cosmic json` it prints no summary: its standard output is the
@@ -128,7 +128,7 @@ local function read_back(to: verb.Io, complain: function(line: string), file: st
     complain("there is nothing to read")
     return bare.undone
   end
-  local read, read_why = Qr.read(drawing)
+  local read, read_why = Qr.decode_text(drawing)
   if read == nil then
     complain((read_why.message:gsub("^qr: ", "")))
     return bare.failed

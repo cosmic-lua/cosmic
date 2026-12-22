@@ -1,5 +1,5 @@
-/* Ed25519 signatures (RFC 8032) over whole strings, computed by the
- * vendored Monocypher's `crypto_ed25519_*`. */
+/* Ed25519, P-256, RSA and ML-DSA signatures over whole strings, computed
+ * by the vendored AWS-LC. */
 
 #ifndef COSMIC_SIGN_H
 #define COSMIC_SIGN_H
