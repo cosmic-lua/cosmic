@@ -1,65 +1,11 @@
 file: src/lstrlib.c
-note: no pattern has been looked at yet: find_lead reads it after the first start that fails, when match has judged its first item, so a malformed pattern raises what it did.
+note: a search starts with no failed run, and keeps those it makes from one start to the next: gmatch and gsub too, whose text and pattern stay the same.
 --- find
   ms->p_end = p + lp;
 }
 --- replace
   ms->p_end = p + lp;
-  ms->lead = NULL;
-  ms->lead_end = NULL;
-  ms->lead_known = 0;
   ms->backref = 0;
+  ms->nfailed = 0;
 }
-
-
-/*
-** Sets 'lead' where the pattern 'p' opens, captures aside, with a single
-** item that '*', '+' or '-' repeats.
-*/
-static void find_lead (MatchState *ms, const char *p) {
-  const char *ep;
-  ms->lead_known = 1;
-  while (p < ms->p_end && *p == '(')
-    p += (*(p + 1) == ')') ? 2 : 1;
-  if (p >= ms->p_end || *p == ')' || (*p == L_ESC && *(p + 1) == 'b'))
-    return;
-  ep = classend(ms, p);
-  if (ep < ms->p_end && (*ep == '*' || *ep == '+' || *ep == '-')) {
-    ms->lead = p;
-    ms->lead_end = ep;
-  }
-}
-
-
-/*
-** The last start that needs no try after the one at 's' failed. The failed
-** try has tried the rest of the pattern at each place in the run of the
-** item the pattern opens with, and a start inside the run could only try
-** some of those again, so all of it is passed. A try that reached a back
-** reference says nothing of the others: what the rest matches then depends
-** on where the match started. An item that '+' repeats has to match, so the
-** starts it matches at none of are passed as well. The other two look for
-** the run from one start in eight, which keeps the look cheap where there
-** are no runs.
-*/
-static const char *pass_run (MatchState *ms, const char *s, const char *p) {
-  if (!ms->lead_known)
-    find_lead(ms, p);
-  if (ms->lead == NULL || ms->backref)
-    return s;
-  while (singlematch(ms, s, ms->lead, ms->lead_end))
-    s++;
-  if (*ms->lead_end == '+') {
-    while (s + 1 < ms->src_end &&
-           !singlematch(ms, s + 1, ms->lead, ms->lead_end))
-      s++;
-  }
-  return s;
-}
-
-
-#define failed_run(ms,s,p) \
-  (((ms)->lead_known && ((ms)->lead == NULL || \
-    (*(ms)->lead_end != '+' && (((s) - (ms)->src_init) & 7) != 0))) \
-   ? (s) : pass_run(ms, s, p))
 --- end
