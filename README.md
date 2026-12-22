@@ -81,7 +81,8 @@ quarantined: `xattr -d com.apple.quarantine cosmic-macos-arm64` lets
 it run. From a checkout,
 `bin/cosmic release get -o cosmic` does these steps for you: it picks a
 release, downloads it, and checks it against `SHA256SUMS` and
-`source.json` (`bin/cosmic help release`).
+`source.json` (`bin/cosmic help release`). Add `--system linux-x86_64`
+for that system's host program.
 
 ## run a file
 
