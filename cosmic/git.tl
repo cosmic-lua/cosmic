@@ -5720,8 +5720,9 @@ local class Repository is Git.Repo
     -- Nothing untracked may stand where a new file goes, or where one of
     -- its directories goes; each part is looked at from the one above,
     -- and a link where a directory goes is in the way.
-    local held <close>, held_trouble = HeldTree.open(self.worktree)
-    if held == nil then return nil, held_trouble end
+    local opened, held_trouble = HeldTree.open(self.worktree)
+    if opened == nil then return nil, held_trouble end
+    local held <close> = opened
     -- Each directory of a new file already looked at: true where it is
     -- there and stays, false where nothing beneath it can be in the way.
     local passed: mut {string:boolean} = {}
