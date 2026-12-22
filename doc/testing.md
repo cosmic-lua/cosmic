@@ -1599,6 +1599,7 @@ Other rules:
 [`confine.own_proc_given`]: ../internal/build/confine.tl
 [`confine.userns_available`]: ../internal/build/confine.tl
 [`cosmic.bench`]: ../cosmic/bench.tl
+[`cosmic.doc`]: ../cosmic/doc/init.tl
 [`cosmic.fake.steps`]: ../cosmic/fake/steps.tl
 [`cosmic.fake`]: ../cosmic/fake/init.tl
 [`cosmic.flags.testing`]: ../cosmic/flags/testing.tl
