@@ -368,6 +368,13 @@ local function test_each_end_names_the_user_that_owns_the_other(tmp: string)
   local early <close> = assert(Net.connect(p.server.address))
   local waiting, waiting_why = early:peer_user()
   assert(waiting == me, tostring(waiting_why))
+  -- And so it is once this end has ended what it sends.
+  assert(early:shutdown("write"))
+  local ended, ended_why = early:peer_user()
+  assert(ended == me, tostring(ended_why))
+  assert(p.client:shutdown("write"))
+  local half, half_why = p.accepted:peer_user()
+  assert(half == me, "a peer that only ended what it sends: " .. tostring(half_why))
   assert(p.client:close())
   local gone, gone_why = p.client:peer_user()
   assert(gone == nil and tostring(gone_why) == "net: the connection is closed", tostring(gone_why))
@@ -376,6 +383,31 @@ local function test_each_end_names_the_user_that_owns_the_other(tmp: string)
   local client <close> = assert(Net.connect(server.address))
   local accepted <close> = assert(server:accept())
   assert(client:peer_user() == me and accepted:peer_user() == me)
+end
+
+--- A peer that has closed its end names no user: Linux may list
+--- what is left of its socket as root's, which would let any user's client pass
+--- for root by closing once it has sent its request. macOS keeps the
+--- owner until the socket is gone, and may name it.
+local function test_a_peer_that_has_closed_is_no_users()
+  local p <close> = pair()
+  local other <close> = pair()
+  local function no_user(conn: Net.Conn)
+    local uid, why = conn:peer_user()
+    if uid ~= nil then
+      assert(assert(sys.uname()).sysname == "Darwin" and uid == sys.geteuid(), "the peer reads as user " .. tostring(uid))
+    else
+      assert(why.errno == sys.ESRCH, tostring(why))
+    end
+  end
+  assert(p.client:write("request"))
+  assert(p.client:close())
+  no_user(p.accepted)
+  assert(p.accepted:read() == "request")
+  no_user(p.accepted)
+  -- Nor does the listener, still there, answer for an end it accepted.
+  assert(other.accepted:close())
+  no_user(other.client)
 end
 
 --- A closed connection has no peer to name, whichever end closed it.

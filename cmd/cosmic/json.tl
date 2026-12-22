@@ -34,6 +34,9 @@ local bare = require("internal.build.bare")
 local verb_spec = require("cmd.cosmic.verb_spec")
 local plural = require("internal.build.plural")
 
+--- A person at the terminal wrote the query, so it may walk what it asks for; an interrupt ends it.
+local WHOLE <const>: Json.SelectOptions = { max_walked = math.maxinteger }
+
 --- The `cosmic json` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
 local record verb
   --- The verb's registration: see cmd/cosmic/verb_spec.tl.
@@ -325,7 +328,7 @@ local function each_line(request: verb.Request, text: string, to: verb.Io,
       held[#held + 1] = encoded
       return true, 0
     end
-    local selected, select_trouble = Json.select(record, request.query)
+    local selected, select_trouble = Json.select(record, request.query, WHOLE)
     if selected == nil then return false, stop(plain(tostring(select_trouble)), bare.refused) end
     if #selected > 0 then
       found = true
@@ -394,7 +397,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
     complain((request.file or "standard input") .. ": " .. tostring(decode_trouble))
     return bare.undone
   end
-  local selected, select_trouble = Json.select(document, request.query)
+  local selected, select_trouble = Json.select(document, request.query, WHOLE)
   if selected == nil then
     complain(plain(tostring(select_trouble)))
     return bare.refused

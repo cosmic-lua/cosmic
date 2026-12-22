@@ -11,9 +11,9 @@ function Example.three()
   local clean = Merge.three("a\nb\nc\n", "a\nB\nc\n", "a\nb\nC\n")
   print(clean.text, clean.conflicts)
   assert(clean.text == "a\nB\nC\n" and clean.conflicts == 0)
-  local clash = Merge.three("1\n2\n3\n", "1\ntwo\n3\n", "1\ndeux\n3\n", { theirs_name = "fr" })
+  local clash = Merge.three("1\n2\n3\n", "1\ntwo\n3\n", "1\ndeux\n3\n")
   assert(clash.conflicts == 1)
-  assert(clash.text == "1\n<<<<<<< ours\ntwo\n=======\ndeux\n>>>>>>> fr\n3\n")
+  assert(clash.text == "1\n<<<<<<< ours\ntwo\n=======\ndeux\n>>>>>>> theirs\n3\n")
 end
 
 --- The rows of a side-by-side comparison: lines that are the same, replaced, removed or added.

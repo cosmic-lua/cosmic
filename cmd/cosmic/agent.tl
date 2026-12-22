@@ -671,9 +671,11 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
         return Sessions.keep_push(db, session_id, repo, branch, oid)
       end }
   end
+  -- A held session's starter said which instructions files it left out ([`session_policy`]).
+  local skipped = if r.io.env("COSMIC_AGENT_HELD") == "1" then nil else r.complain end
   local s = Agent.new({ model = model, effort = got.values["--effort"], sign = sign, base_url = base,
     provider = chosen.provider, cwd = here,
-    send = r.io.send, system = Prompt.build(here, Prompt.contexts(here),
+    send = r.io.send, system = Prompt.build(here, Prompt.contexts(here, skipped),
       { commands = commands, loads = modules, github = if github ~= nil then github.prefix else nil end }),
     sandbox = if policy == nil then nil else { policy } end, commands = commands, modules = modules,
     worker = if r.io.worker ~= nil then r.io.worker() else Worker.new() end,
@@ -1193,7 +1195,7 @@ local function prompt(r: Run, got: Flags.Parsed): integer
     return bare.refused
   end
   -- The system prompt, then the working directory that follows it.
-  say(r.io, Prompt.build(here, Prompt.contexts(here), { commands = got.set["--commands"] == true,
+  say(r.io, Prompt.build(here, Prompt.contexts(here, r.complain), { commands = got.set["--commands"] == true,
     loads = loads }) .. "\n\n" ..
       Prompt.where(here))
   return bare.ok
@@ -1347,9 +1349,6 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string): Holding
   -- anew at each exchange.
   local named: mut {string} = { got.values["--mcp"] or mcp_config(r), r.io.env("SSL_CERT_FILE") or "",
     r.io.env("GITHUB_APP_KEY_FILE") or "" }
-  for _, context in ipairs(Prompt.contexts(here)) do
-    named[#named + 1] = context.path
-  end
   local token = r.io.env("ANTHROPIC_IDENTITY_TOKEN_FILE") or ""
   if token ~= "" then
     named[#named + 1] = Fs.dirname(if token:sub(1, 1) == "/" then token else here .. "/" .. token end)
@@ -1363,6 +1362,10 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string): Holding
         if status ~= nil and status.exists then reads[#reads + 1] = real end
       end
     end
+  end
+  -- An instructions file by the name it is found by: the root holds a link there, and what it leads to.
+  for _, context in ipairs(Prompt.contexts(here, r.complain)) do
+    reads[#reads + 1] = context.path
   end
   local env: mut {string} = {}
   for name, _ in pairs(Env.all()) do
@@ -1495,7 +1498,14 @@ local function hold_git(r: Run, sub: string, got: Flags.Parsed): Policy.Held?, s
   local locks = data .. "/agent"
   local made, made_why = Fs.mkdirs(locks, 0x1c0)
   if not made then return none(locks .. ": " .. tostring(made_why)) end
-  return Policy.hold_git(cwd(r), locks)
+  local opened: mut {string} = {}
+  for _, given in ipairs(got.all["--grant"] or {}) do
+    local grant = Sandbox.split_grant(given)
+    -- One that is not there is refused where the policy is made.
+    local real, _ = Fs.absolute(if grant.path:sub(1, 1) == "/" then grant.path else cwd(r) .. "/" .. grant.path end)
+    if real ~= nil and grant.letters:find("[wc]") ~= nil then opened[#opened + 1] = real end
+  end
+  return Policy.hold_git(cwd(r), locks, opened)
 end
 
 local SUBCOMMANDS <const>: {string: function(Run, Flags.Parsed): integer} = {
@@ -1538,7 +1548,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   if sub == "serve" then return serve(r, parsed, argv) end
   local git, git_why = hold_git(r, sub, parsed)
   if git == nil and git_why ~= "" then
-    complain(sub .. ": the empty .git the sandbox holds: " .. git_why)
+    complain(sub .. ": holding .git for the sandbox: " .. git_why)
     return bare.refused
   end
   if git ~= nil then

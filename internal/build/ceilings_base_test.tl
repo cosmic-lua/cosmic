@@ -148,16 +148,15 @@ local function test_a_base_that_is_not_a_full_hash_fails(tmp: string)
   assert(#short.lines == 1 and has(short.lines[1], "no full commit hash"), table.concat(short.lines, "\n"))
 end
 
---- The merge queue's own base is the entry ahead, which holds that entry's markers already: no variable of the queue names the
---- base of the markers, whatever else is set, and a run that names none fails closed.
-local function test_the_queues_base_is_no_base_for_the_markers(tmp: string)
+--- No other variable names the base of the markers, whatever else is set, and a run that names none fails closed.
+local function test_no_other_variable_names_the_base_of_the_markers(tmp: string)
   local root = tree_with(tmp)
-  local queue = ci({ COSMIC_CI_EVENT = "merge_group", COSMIC_CI_BASE_SHA = BASE })
-  local verdict = CeilingsBase.check(root, queue, marked_base({}))
+  local train = ci({ COSMIC_CI_EVENT = "pull_request", COSMIC_CI_BASE_SHA = BASE })
+  local verdict = CeilingsBase.check(root, train, marked_base({}))
   assert(#verdict.lines == 1 and has(verdict.lines[1], "CI names no base (COSMIC_CEILINGS_BASE)"), table.concat(verdict.lines, "\n"))
-  -- the base the workflow names for the markers is the one held to, whatever the queue says
+  -- the base the workflow names for the markers is the one held to, whatever else is set
   local other = "1111111111111111111111111111111111111111"
-  local named = ci({ COSMIC_CI_EVENT = "merge_group", COSMIC_CI_BASE_SHA = other, COSMIC_CEILINGS_BASE = BASE })
+  local named = ci({ COSMIC_CI_EVENT = "pull_request", COSMIC_CI_BASE_SHA = other, COSMIC_CEILINGS_BASE = BASE })
   local held = CeilingsBase.check(root, named, marked_base({}))
   assert(#held.lines == 0 and has(held.note, "0123456789ab"), table.concat(held.lines, "\n") .. held.note)
 end
@@ -166,7 +165,7 @@ local function test_a_run_of_ci_that_holds_a_change_and_names_no_base_fails(tmp:
   local root = tree_with(tmp)
   for _, env in ipairs({
       ci({}),
-      ci({ COSMIC_CI_EVENT = "merge_group" }),
+      ci({ COSMIC_CI_EVENT = "pull_request" }),
       ci({ COSMIC_CI_BASE_SHA = "unknown" }),
       ci({ COSMIC_CI_EVENT = "workflow_dispatch" }),
   }) do

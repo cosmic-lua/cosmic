@@ -339,6 +339,17 @@ local function fraction_ns(digits: string): integer
   return assert(Number.integer(digits .. ("0"):rep(9 - #digits)))
 end
 
+--- The nanoseconds the digits of a fraction of a second spell, one to nine of them, or nil for text that
+--- is not. It reads back what [`Time.fraction_text`] writes of a nonzero `ns` given no `digits`.
+---
+---     Time.fraction_ns("5") -- 500000000
+--- @param digits string The digits after a decimal point
+--- @return integer | nil The nanoseconds, 0 to 999999999
+function Time.fraction_ns(digits: string): integer?
+  if #digits < 1 or #digits > 9 or digits:find("[^0-9]") ~= nil then return nil end
+  return fraction_ns(digits)
+end
+
 --- The fraction `ns` nanoseconds past a second writes as: with `digits`
 --- digits, cut toward the past, or with none given as few as hold it,
 --- trailing zeros dropped, and nothing for none.
@@ -346,6 +357,25 @@ local function fraction_text(ns: integer, digits?: integer): string
   local text = ("%09d"):format(ns)
   if digits == nil then return (text:gsub("0+$", "")) end
   return text:sub(1, digits)
+end
+
+--- The digits the fraction `ns` nanoseconds past a second writes as after a decimal point: `digits` of
+--- them, cut toward the past, or with none given as few as hold it, and "" for none. Raises for an `ns`
+--- outside 0 to 999999999 or `digits` outside 0 to 9.
+---
+---     Time.fraction_text(500000000)    -- "5"
+---     Time.fraction_text(500000000, 3) -- "500"
+--- @param ns integer Nanoseconds past a second
+--- @param digits integer | nil How many digits to write
+--- @return string The digits
+function Time.fraction_text(ns: integer, digits?: integer): string
+  if ns < 0 or ns >= NS then
+    error("time: fraction_text takes 0 to 999999999 nanoseconds, not " .. tostring(ns), 2)
+  end
+  if digits ~= nil and (digits < 0 or digits > 9) then
+    error("time: fraction_text writes 0 to 9 digits, not " .. tostring(digits), 2)
+  end
+  return fraction_text(ns, digits)
 end
 
 --- What of a calendar moment [`civil_text`] writes.
@@ -1418,6 +1448,25 @@ local function resolve(c: Time.CivilFields, zone: Time.Zone?, how: Time.Disambig
     end
   end
   return chosen, ""
+end
+
+--- The nanoseconds since 1970 of `s` whole seconds and `ns` nanoseconds past them, or a failure where
+--- that is outside what an integer of nanoseconds holds (1677-09-21 through 2262-04-11). A negative
+--- moment is still whole seconds toward the past and nanoseconds toward the future: -1.5 s is
+--- `Time.instant(-2, 500000000)`. Raises for an `ns` outside 0 to 999999999.
+---
+---     Time.instant(1700000000, 500000000) -- 1700000000500000000
+--- @param s integer Whole seconds since 1970
+--- @param ns integer Nanoseconds past them
+--- @return integer | nil The nanoseconds since 1970
+--- @return Failure | nil Why the moment is outside what an integer holds
+function Time.instant(s: integer, ns: integer): (integer) | (nil, Failure)
+  if ns < 0 or ns >= NS then
+    error("time: instant takes 0 to 999999999 nanoseconds past a second, not " .. tostring(ns), 2)
+  end
+  local at, why = instant(s, ns)
+  if at == nil then return refuse(why) end
+  return at
 end
 
 --- The nanoseconds `c` names on the calendar of `zone`, UTC's by

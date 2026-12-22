@@ -1497,6 +1497,18 @@ local function docs_answer(argv: {string}, from: integer, program: string, comma
   return { code = 0, help = table.concat(lines, "\n") }, ""
 end
 
+-- Whether Flags.dispatch runs one of `commands`, or help, for `word`: a refusal from there ends with
+-- its own usage line.
+local function reaches(commands: {string:Flags.Command}, word?: string): boolean
+  if word == "help" then return true end
+  for held, command in pairs(commands) do
+    if command.typed == "" or (word ~= nil and word ~= "" and (command.typed or held) == word) then
+      return true
+    end
+  end
+  return false
+end
+
 --- Runs the command named at `argv[from]`: parses the words after it
 --- with that command's spec, as `Flags.parse(argv, from + 1, spec)`
 --- would, and returns what its `run` returns. Returns nil and why, and
@@ -1756,6 +1768,9 @@ function Flags.dispatch(argv: {string}, from: integer,
       command, name, first = commands[unnamed], unnamed, from
     end
   end
+  if command == nil and name == "" then
+    return nil, "no such command: an empty word names none"
+  end
   if command == nil then
     local known: mut {string} = { "help" }
     if documented ~= nil and commands["docs"] == nil then known[#known + 1] = "docs" end
@@ -1788,9 +1803,7 @@ function Flags.dispatch(argv: {string}, from: integer,
     if answered == nil then
       -- A line that names none of its subcommands gets the command's own usage, naming them; a
       -- refusal by one of them, or by help, ends with its own.
-      local named = argv[first]
-      local reached = named ~= nil and (subcommands[named] ~= nil or named == "help")
-      local usage = if reached then "" else "; " .. Flags.usage(command, called(program, name, command)) end
+      local usage = if reaches(subcommands, argv[first]) then "" else "; " .. Flags.usage(command, called(program, name, command)) end
       return nil, name .. ": " .. why .. usage
     end
     return answered, ""

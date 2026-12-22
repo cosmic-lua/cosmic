@@ -5,8 +5,8 @@
 
   # Publishes from each ci run on main that tests all four legs, macOS
   # among them, and completed green: the daily scheduled run and a manual
-  # run of main. A push to main runs three legs whole and macOS's suite
-  # alone, and publishes nothing; `follow` starts a manual run after a green push
+  # run of main. A push to main fills the caches,
+  # and publishes nothing; `follow` starts a manual run after a green push
   # where none started in the last six hours, and `sweep`
   # names that run to `gate` and `publish` once it passes, so a prerelease is some
   # hours behind main (a pin moves to the newest). A workflow of its own,

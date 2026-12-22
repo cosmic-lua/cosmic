@@ -102,8 +102,17 @@ local function test_an_identity_that_cannot_be_presented_is_refused()
     { identity = { cert = string.rep("x", (1 << 20) + 1), key = CLIENT.key }, want = "invalid identity: too large" },
   }
   for _, case in ipairs(cases) do
-    -- Refused before any connection: nothing listens at port 9.
-    local got, why = Http.get("https://127.0.0.1:9/", options(case.identity))
-    assert(got == nil and tostring(why):find(case.want, 1, true) ~= nil, why)
+    -- Refused before any connection: nothing listens at port 9. HTTP/2
+    -- refuses in the same words, an http URL too.
+    for _, url in ipairs({ "https://127.0.0.1:9/", "http://127.0.0.1:9/" }) do
+      local versions: {Http.Version} = { "1.1", "2" }
+      for _, version in ipairs(versions) do
+        local got, why = Http.get(url, {
+          timeout_ns = Clock.seconds(20), roots = "none", ca = fixture("ca.pem"), identity = case.identity,
+          version = version,
+        })
+        assert(got == nil and tostring(why):find(case.want, 1, true) ~= nil, version .. " " .. url .. ": " .. tostring(why))
+      end
+    end
   end
 end

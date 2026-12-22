@@ -77,6 +77,22 @@ local cases: {string:function({string}): integer} = {
       Steps.write("/tmp/g", "w") or Steps.print("tmp-written") or
       unless(function(): integer? return Steps.write("sub/g", "x") end, "tree-read-only") or 0
   end,
+  -- What is at each of `words`, unfollowed, a line each: its kind and,
+  -- for a link, where it leads ("none" where nothing is); then the file
+  -- at the last word, read through every link.
+  kinds = function(words: {string}): integer
+    for _, word in ipairs(words) do
+      local st, _ = sys.lstat(word)
+      local said = if st == nil then "none" else st.kind end
+      if st ~= nil and st.kind == "link" then
+        local led, why = sys.readlink(word)
+        said = said .. " " .. (led or why)
+      end
+      local failed = Steps.print(said)
+      if failed ~= nil then return failed end
+    end
+    return Steps.cat(words[#words]!) or 0
+  end,
   -- Its pid, as its /proc says, and that /proc's mounts.
   ["pid-and-mounts"] = function(_: {string}): integer
     return steps_fixture.status_field("Pid") or Steps.cat("/proc/self/mountinfo") or 0
@@ -120,20 +136,8 @@ local cases: {string:function({string}): integer} = {
     end
     return 0
   end,
-  -- Until file `words[4]` is there: moves directory `words[1]` aside to
-  -- `words[2]`, puts a link to `words[3]` in its place, and puts it back,
-  -- as a program writing beneath a grant may while a sandbox starts.
   swap = function(words: {string}): integer
-    local dir, aside, target, stop = words[1]!, words[2]!, words[3]!, words[4]!
-    while true do
-      local stopped, _, _ = sys.access(stop, 0)
-      if stopped then break end
-      assert(sys.rename(dir, aside))
-      assert(sys.symlink(target, dir))
-      assert(sys.unlink(dir))
-      assert(sys.rename(aside, dir))
-    end
-    return 0
+    return Steps.swap(words[1]!, words[2]!, words[3]!, words[4]!)
   end,
   -- Until file `words[3]` is there: moves directory `words[1]` aside to
   -- `words[2]` and back, as a program writing beneath a grant may while

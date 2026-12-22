@@ -463,6 +463,21 @@ function Steps.bind_tcp(host: string, port: integer): integer?
   return Steps.print("bound")
 end
 
+--- Until file `stop` is there: moves directory `dir` aside to `aside`,
+--- puts a link to `target` in its place, and puts it back, as a program
+--- writing beneath a grant may while a sandbox starts.
+function Steps.swap(dir: string, aside: string, target: string, stop: string): integer
+  while true do
+    local stopped, _, _ = sys.access(stop, 0)
+    if stopped then break end
+    assert(sys.rename(dir, aside))
+    assert(sys.symlink(target, dir))
+    assert(sys.unlink(dir))
+    assert(sys.rename(aside, dir))
+  end
+  return 0
+end
+
 --- The permission bits of `path`, in octal, and a newline, to stdout.
 function Steps.mode(path: string): integer?
   local st, trouble = sys.stat(path)

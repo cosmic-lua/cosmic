@@ -131,3 +131,32 @@ local function test_a_fan_keeps_the_files_its_copies_found_laid_out()
   assert(laid.fan(kept, { assert(files[1]), assert(files[2]), assert(files[3]) }) == 0,
     "a file the memo holds was formatted again")
 end
+
+--- A C file found laid out is kept apart from Teal's, under the C layout's own salt: a hit asks no layout, and a file
+--- the layout changes or refuses is laid out again each time.
+local function test_a_c_file_found_laid_out_is_kept_apart_from_teal()
+  local db = assert(Sqlite.memory())
+  local kept = assert(laid.begin_c(db, "c salt"))
+  local asked = 0
+  local function as_it_stands(source: string): string?, string
+    asked = asked + 1
+    return source, ""
+  end
+  local function refusing(_: string): string?, string
+    asked = asked + 1
+    return nil, "refused"
+  end
+  assert(laid.lay_out_c(kept, "int x;\n", as_it_stands) == "int x;\n" and asked == 1)
+  assert(laid.lay_out_c(kept, "int x;\n", refusing) == "int x;\n" and asked == 1, "a hit asked the layout")
+  local out, why = laid.lay_out_c(kept, "int  y;\n", refusing)
+  assert(out == nil and why == "refused" and asked == 2)
+  assert(laid.lay_out_c(kept, "int  y;\n", refusing) == nil and asked == 3, "a refusal was kept")
+  -- Teal's memo holds no C answer, nor another salt's.
+  assert(not held(kept, "c", "int x;\n"), "a C answer was kept as Teal's")
+  laid.finish(kept, false)
+  local other = assert(laid.begin_c(db, "other salt"))
+  assert(laid.lay_out_c(other, "int x;\n", refusing) == nil, "an answer of other code was held")
+  laid.finish(other, false)
+  -- Without a memo the result is the layout's.
+  assert(laid.lay_out_c(nil, "int x;\n", refusing) == nil)
+end

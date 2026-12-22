@@ -420,6 +420,26 @@ local record Fs
   --- A file [`Fs.open_read`] or [`Fs.open_write`] opened.
   type File = File
 
+  --- Bytes read by position, from a string or a file, as
+  --- [`Fs.positional`] and [`Fs.positional_string`] make them. A file is
+  --- read a window at a time, so it is never held whole.
+  record Positional
+    --- How many bytes there are.
+    size: integer
+    --- Up to `count` bytes from the 0-based `offset`, fewer at the end and
+    --- "" past it; or nil and a [`Failure`] when the read fails.
+    read_at: function(offset: integer, count: integer): (string) | (nil, Failure)
+    --- The bytes from `i` to `j`, as `string.sub` takes them. A read that
+    --- fails gives "", and `failed` gives the first such failure, so a
+    --- caller that reads many times checks once.
+    sub: function(i: integer, j: integer): string
+    --- The first failure of a read, or nil.
+    failed: function(): Failure?
+    --- Ends the reads: each read after it fails, since the descriptor
+    --- may name another file by then. It does not close the descriptor.
+    close: function()
+  end
+
   --- The descriptor of standard input, 0: what [`Fs.take`] reads from.
   stdin: integer
   --- The descriptor of standard output, 1: what [`Fs.put`] writes to.
@@ -429,6 +449,125 @@ local record Fs
 end
 
 local chunk_size = 1 << 16
+
+--- The most bytes a file's [`Fs.Positional`] holds at once, but for one
+--- read longer than it.
+local POSITIONAL_WINDOW <const> = 1 << 20
+
+--- The bytes of `s`, by position.
+---
+---     local bytes = Fs.positional_string("hello")
+---     print(bytes.sub(2, 3), bytes.read_at(4, 10)) -- el  o
+--- @param s string The bytes
+--- @return Fs.Positional Reads of them
+function Fs.positional_string(s: string): Fs.Positional
+  local closed = false
+  local failure: Failure? = nil
+  local function shut(): Failure
+    local why = Failure.new("the positional reader is closed")
+    if failure == nil then failure = why end
+    return why
+  end
+  return {
+    size = #s,
+    read_at = function(offset: integer, count: integer): (string) | (nil, Failure)
+      if closed then return nil, shut() end
+      if offset < 0 then
+        local why = Failure.new("a read before the start")
+        if failure == nil then failure = why end
+        return nil, why
+      end
+      if count > #s - offset then count = #s - offset end
+      if count <= 0 then return "" end
+      return s:sub(offset + 1, offset + count)
+    end,
+    sub = function(i: integer, j: integer): string
+      if closed then
+        shut()
+        return ""
+      end
+      return s:sub(i, j)
+    end,
+    failed = function(): Failure? return failure end,
+    close = function() closed = true end,
+  }
+end
+
+--- The first `size` bytes of the file `fd`, by position; `what` names it in
+--- a failure. The descriptor stays its caller's to close, after the reads.
+--- `sub` keeps a window of the file: a read that goes on from the last one
+--- reads a window ahead, and one elsewhere reads what it asks for alone, so
+--- reads that jump about cost no more than they take. `read_at` reads what
+--- it asks for alone.
+---
+---     local file = assert(Fs.open_read(path))
+---     local bytes = Fs.positional(file.fd, assert(Fs.stat(path)).size, path)
+---     local magic = bytes.sub(1, 4)
+---     if bytes.failed() ~= nil then return nil, bytes.failed() end
+--- @param fd integer An open descriptor of the file
+--- @param size integer How many of its bytes to read
+--- @param what string What failures name the file as: its path
+--- @return Fs.Positional Reads of it
+function Fs.positional(fd: integer, size: integer, what: string): Fs.Positional
+  local window = ""
+  local start = 1
+  -- Where the last read ended.
+  local last = 0
+  local closed = false
+  local failure: Failure? = nil
+  local function fail(why: Failure)
+    if failure == nil then failure = why end
+  end
+  local function read_at(offset: integer, count: integer): (string) | (nil, Failure)
+    if closed then
+      local why = Failure.new("the positional reader is closed", what)
+      fail(why)
+      return nil, why
+    end
+    if offset < 0 then
+      local why = Failure.new("a read before the start", what)
+      fail(why)
+      return nil, why
+    end
+    if count > size - offset then count = size - offset end
+    if count <= 0 then return "" end
+    local got, trouble = Fs.take_at(fd, count, offset, what)
+    if got == nil then
+      fail(trouble)
+      return nil, trouble
+    end
+    return got
+  end
+  local function sub(i: integer, j: integer): string
+    if j > size then j = size end
+    if i < 1 then i = 1 end
+    if j < i then return "" end
+    if i >= start and j < start + #window then
+      last = j
+      return window:sub(i - start + 1, j - start + 1)
+    end
+    local n = j - i + 1
+    local onward = i == last + 1 or (i >= start and i < start + #window)
+    last = j
+    local want = if onward then math.max(n, math.min(POSITIONAL_WINDOW, size - i + 1)) else n end
+    local got = read_at(i - 1, want)
+    if got == nil then return "" end
+    window, start = got, i
+    -- A read of just the bytes asked for is that read, not a copy.
+    if #got == n then return got end
+    return window:sub(1, n)
+  end
+  return {
+    size = size,
+    read_at = read_at,
+    sub = sub,
+    failed = function(): Failure? return failure end,
+    close = function()
+      closed = true
+      window = ""
+    end,
+  }
+end
 
 -- cosmic.fs reads and copies with loops of its own, not cosmic.stream's:
 -- it is a harness module (internal/build/harness_epoch.tl's `library`), and
@@ -1408,6 +1547,32 @@ function Fs.take(fd: integer, count: integer): (string) | (nil, Failure)
     return nil, Failure.of_errno(errno, why)
   end
   return data
+end
+
+--- Reads `count` bytes of a descriptor from the 0-based `offset`, all of
+--- them, without moving its offset; a file that ends first is a failure.
+--- `what` names the file in a failure: its path.
+---
+---     local file = assert(Fs.open_read(path))
+---     local magic = assert(Fs.take_at(file.fd, 4, 0, path))
+--- @param fd integer An open descriptor of the file
+--- @param count integer How many bytes to read
+--- @param offset integer Where to read from, 0 for the first byte
+--- @param what string What a failure names the file as: its path
+--- @return string The bytes
+function Fs.take_at(fd: integer, count: integer, offset: integer, what: string): (string) | (nil, Failure)
+  local parts: mut {string} = {}
+  local got = 0
+  while got < count do
+    local data, _, errno = sys.pread(fd, count - got, offset + got)
+    if data == nil then return nil, Failure.system(errno, what) end
+    if #data == 0 then return nil, Failure.new("the file ends early", what) end
+    -- One read of all of it is that string, not a copy.
+    if got == 0 and #data == count then return data end
+    parts[#parts + 1] = data
+    got = got + #data
+  end
+  return table.concat(parts)
 end
 
 --- Closes a descriptor; a file [`Fs.open_read`] or [`Fs.open_write`]

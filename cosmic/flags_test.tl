@@ -1023,6 +1023,41 @@ local function test_an_empty_word_is_a_word_of_the_command_typed_by_no_word()
   assert(ran ~= nil and ran.code == 0 and #words == 1 and words[1] == "", why)
 end
 
+--- Without a command typed by no word, an empty word is refused as one that names no command, and the
+--- refusal says it was empty.
+local function test_an_empty_word_names_no_command()
+  local commands: {string:Flags.Command} = {
+    time = { subcommands = { add = { run = function(_: Flags.Parsed): integer return 0 end } } },
+  }
+  local ran, why = Flags.dispatch({ "time", "" }, 1, commands, "prog")
+  assert(ran == nil and why == "time: no such command: an empty word names none; usage: prog time <add> ...", why)
+  local top, top_why = Flags.dispatch({ "" }, 1, commands, "prog")
+  assert(top == nil and top_why == "no such command: an empty word names none", top_why)
+end
+
+--- A refusal by a subcommand typed by no word ends with its usage line alone, not the command's after it.
+local function test_a_refusal_by_the_subcommand_typed_by_no_word_ends_with_one_usage()
+  local command: Flags.Command = {
+    usage = "[head] <url>",
+    subcommands = {
+      get = { typed = "", usage = "<url>", run = function(_: Flags.Parsed): integer return 0 end },
+      head = { run = function(_: Flags.Parsed): integer return 0 end },
+    },
+  }
+  local ran, why = Flags.dispatch({ "fetch", "--bogus" }, 1, { fetch = command }, "prog")
+  assert(ran == nil and why == "fetch: no such option: --bogus; usage: prog fetch <url>", why)
+  -- A subcommand held under "" but typed by its name is no fallback: a word that names nothing gets the usage.
+  local keyed: Flags.Command = {
+    usage = "<add> ...",
+    subcommands = {
+      [""] = { run = function(_: Flags.Parsed): integer return 0 end },
+      add = { run = function(_: Flags.Parsed): integer return 0 end },
+    },
+  }
+  local bogus, bogus_why = Flags.dispatch({ "tool", "bogus" }, 1, { tool = keyed }, "prog")
+  assert(bogus == nil and bogus_why:find("^tool: no such command: bogus.*; usage: prog tool ") ~= nil, bogus_why)
+end
+
 --- Without a command typed by no word, a first word that names none is refused, and a mistyped spelling is
 --- named.
 local function test_a_spelling_is_among_the_names_a_mistyped_command_meant()

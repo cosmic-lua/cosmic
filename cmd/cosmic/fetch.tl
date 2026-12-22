@@ -251,7 +251,11 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   -- `cosmic fetch head <url>` asks for the status and headers; any other line is a GET.
   local head = read.path[1] == "head"
   local command = if head then head_command else get_command end
-  local refuse = Flags.refuser(command, if head then "cosmic fetch head" else "cosmic fetch" end, complain)
+  local refuser = Flags.refuser(command, if head then "cosmic fetch head" else "cosmic fetch" end, complain)
+  -- head's own refusals are labeled as Flags.dispatch labels its refusals of head's options.
+  local function refuse(why: string): integer
+    return refuser(if head then "head: " .. why else why end)
+  end
   local parsed = read.line
   if #parsed.words ~= 1 then
     return refuse("give one URL, not " .. plural.count(#parsed.words, "word"))
@@ -313,7 +317,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   end
   local as_json = parsed.set["--json"] == true
   if head and next(wants) ~= nil then
-    return refuse("head prints no body, so there is nothing for a digest to check")
+    return refuse("prints no body, so there is nothing for a digest to check")
   end
 
   local roots: (string | {string})? = nil

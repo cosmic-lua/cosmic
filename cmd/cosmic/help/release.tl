@@ -53,7 +53,9 @@
 ---   the pin later, run `cosmic release pin <file>.pin`.
 ---
 --- GH_TOKEN goes with the API's requests when it is set, and every
---- redirect must stay on https.
+--- redirect must stay on https. Requests to GitHub take a classical key
+--- exchange, since GitHub offers no post-quantum one yet: the trust in a
+--- release, and GH_TOKEN, rest on it.
 ---
 --- It prints no summary. It exits 0 when it did what was asked. It exits
 --- 1 when the releases could not be listed, none matches, or one fails
