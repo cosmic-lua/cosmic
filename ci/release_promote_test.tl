@@ -1,4 +1,5 @@
 local GithubApi = require("ci.github_api")
+local Prerelease = require("ci.prerelease")
 local ReleasePromote = require("ci.release_promote")
 
 local base <const> = "https://api.test/repos/owner/repo"
@@ -36,15 +37,22 @@ local function fake(releases: string, latest?: string, status?: integer): Github
   }, seen
 end
 
-local three <const> = '[{"name":"cosmic","state":"uploaded"},{"name":"SHA256SUMS","state":"uploaded"},' ..
-  '{"name":"source.json","state":"uploaded"}]'
+--- Each asset `publish` uploads, uploaded.
+local function uploaded(): string
+  local items: mut {string} = {}
+  for _, name in ipairs(Prerelease.assets()) do
+    items[#items + 1] = '{"name":"' .. name .. '","state":"uploaded"}'
+  end
+  return "[" .. table.concat(items, ",") .. "]"
+end
+local all <const> = uploaded()
 
 --- A release of the list, as JSON.
 local function release(id: integer, tag: string, prerelease: boolean, published: string, assets?: string,
                        draft?: boolean): string
   local at = if published == "" then "null" else '"' .. published .. '"' end
   return '{"id":' .. tostring(id) .. ',"tag_name":"' .. tag .. '","draft":' .. tostring(draft == true) ..
-    ',"prerelease":' .. tostring(prerelease) .. ',"published_at":' .. at .. ',"assets":' .. (assets or three) .. "}"
+    ',"prerelease":' .. tostring(prerelease) .. ',"published_at":' .. at .. ',"assets":' .. (assets or all) .. "}"
 end
 
 local function list(...: string): string
@@ -78,7 +86,7 @@ end
 --- newest prerelease, which is promoted. An asset with no `state` counts.
 local function test_a_newer_prerelease_than_the_promoted_one_is_promoted()
   local tag = "20261212-" .. newer_sha
-  local bare = '[{"name":"cosmic"},{"name":"SHA256SUMS"},{"name":"source.json"}]'
+  local bare = (all:gsub(',"state":"uploaded"', ""))
   local client, seen = fake(list(release(2, tag, true, "2026-12-12T10:00:00Z", bare),
     release(1, "20261205-" .. older_sha, false, "2026-12-05T10:00:00Z")), '{"tag_name":"' .. tag .. '"}')
   local said = ReleasePromote.promote(context(client))
@@ -86,12 +94,15 @@ local function test_a_newer_prerelease_than_the_promoted_one_is_promoted()
   assert(seen.calls[2] == "PATCH /releases/2", table.concat(seen.calls, "|"))
 end
 
---- An asset named twice, or a fourth asset, is no release `publish` made.
+--- An asset named twice, an extra asset, or the three assets of a release from before the host programs, is no
+--- release `publish` makes.
 local function test_a_release_of_other_assets_is_passed_over()
   local twice = '[{"name":"cosmic"},{"name":"cosmic"},{"name":"source.json"}]'
-  local four = '[{"name":"cosmic"},{"name":"SHA256SUMS"},{"name":"source.json"},{"name":"extra"}]'
+  local extra = all:sub(1, -2) .. ',{"name":"extra"}]'
+  local three = '[{"name":"cosmic"},{"name":"SHA256SUMS"},{"name":"source.json"}]'
   local client, seen = fake(list(release(1, "20261205-" .. newer_sha, true, "2026-12-05T10:00:00Z", twice),
-    release(2, "20261205-" .. older_sha, true, "2026-12-05T11:00:00Z", four)))
+    release(2, "20261205-" .. older_sha, true, "2026-12-05T11:00:00Z", extra),
+    release(3, "20261204-" .. older_sha, true, "2026-12-04T11:00:00Z", three)))
   local said = ReleasePromote.promote(context(client))
   assert(said:find("nothing to do", 1, true), said)
   assert(#seen.calls == 1, table.concat(seen.calls, "|"))

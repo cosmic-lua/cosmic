@@ -98,6 +98,10 @@ local exempt: {string: string} = {
   ["core/sandbox_root.c:make_mirrored"] = sandbox_only,
   ["core/syscalls.c:cosmic_mountinfo_local_flock"] = "a release core calls it only for a file on NFS, which no " ..
     "test's host has; the checked core's testing table reaches it (`mountinfo_local_flock`), and its run enters it",
+  ["core/spawn.c:remove_root"] = "a release core calls it only for an unmapped child, which root of a user " ..
+    "namespace that gave CAP_SETFCAP up starts, or for a start that finds no room to record its init; the " ..
+    "checked core's fault points map_root and spawn_pair_room reach it (core/spawn_unmapped_root_checked_test.tl), " ..
+    "and its run enters it",
   ["core/store.c:die_unreadable"] = "the store's own database cannot be read, and the process ends",
   ["core/vfs.c:vfs_delete"] = forwarded,
   ["core/vfs.c:vfs_access"] = forwarded,

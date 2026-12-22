@@ -9,11 +9,16 @@
   # text it did not write, so its job holds no GitHub write token: it
   # commits each fix on a local branch, and the branches leave the job as a
   # git bundle. `open`, on a runner of its own that runs no byte the agent
-  # wrote, mints the whilpbot App token, holds each fix to what the review
-  # may open (ci/review_open.tl), pushes it and opens its pull request.
-  # main's ruleset holds whilpbot as it holds everyone: main moves only to
-  # a commit whose `ci` check passed, which a pull request's run does not
-  # report.
+  # wrote, holds each fix to what the review may open (ci/review_open.tl),
+  # pushes it and opens its pull request, with the job's own token and not
+  # the App's that train.yml mints. Main moves to any commit whose `ci`
+  # check passed, whoever pushes it, and a push to train/** reports that
+  # check: so the App's token can land a commit that no person saw. A push
+  # by the job's own token starts no run, so nothing it pushes gets that
+  # check, and a pull request it opens runs its checks once someone who
+  # may write to the repository approves the run on its page. The
+  # repository's settings must let Actions create pull requests (Actions,
+  # General, Workflow permissions): where they do not, `open` fails.
   #
   # The agent runs as a user of its own, which may not sudo, in a copy
   # of the checkout it owns (.github/scripts/review-user.sh): as the
@@ -113,10 +118,13 @@
 
     open: {
       needs: ["review"],
-      # Main's alone, as review's: it mints a token that writes.
+      # Main's alone, as review's: its token writes.
       if: "github.ref == 'refs/heads/main' && !cancelled() && needs.review.result != 'skipped'",
       "runs-on": "ubuntu-24.04",
-      permissions: {contents: "read"},
+      # To push each fix's branch and open its pull request. The last step
+      # alone is handed the token in its environment; the checkout, which
+      # takes it by default, keeps none.
+      permissions: {contents: "write", "pull-requests": "write"},
       "timeout-minutes": 15,
       steps: [
         {
@@ -141,20 +149,6 @@
           if: "steps.fixes.outcome == 'success'",
           uses: "./.github/actions/cosmic-driver",
         },
-        # Minted last, so it lives only for the step that uses it.
-        {
-          name: "mint the whilpbot token",
-          id: "app",
-          if: "steps.fixes.outcome == 'success'",
-          uses: "actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc", # v3.4.0
-          with: {
-            "app-id": "${{ secrets.APP_ID }}",
-            "private-key": "${{ secrets.APP_KEY }}",
-            repositories: "cosmic",
-            "permission-contents": "write",
-            "permission-pull-requests": "write",
-          },
-        },
         {
           name: "push and open the fixes",
           if: "steps.fixes.outcome == 'success'",
@@ -163,7 +157,7 @@
           env: {
             FIXES: "${{ runner.temp }}/review-fixes",
             REPOSITORY: "${{ github.repository }}",
-            GH_TOKEN: "${{ steps.app.outputs.token }}",
+            GH_TOKEN: "${{ github.token }}",
           },
         },
       ],
