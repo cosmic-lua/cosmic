@@ -21,6 +21,8 @@ local A4 <const> = "100.64.0.1"
 local B4 <const> = "100.64.0.2"
 local A6 <const> = "fd7a:115c:a1e0::1"
 local B6 <const> = "fd7a:115c:a1e0::2"
+--- How many seeds the test of closes in any order runs.
+local SOAKS <const> = 60
 
 --- A packet in flight, and the stack it goes to.
 local record Flight
@@ -1500,47 +1502,49 @@ local function test_probes_are_answered_each_time()
   local _, _ = conn:close()
 end
 
---- Two ends that both timed out, each having taken all the other sent,
---- do not answer each other's ACKs for good.
-local function test_two_ends_gone_back_by_a_timeout_do_not_flood()
-  local w = wire({ delay_ns = 10000000 })
-  local client, server = connected(w, B4, 80)
-  pump(w, function(): boolean return #w.flight == 0 end)
-  local a, b = only_tcb(w.a), only_tcb(w.b)
-  assert(client:write(payload(a.snd_mss + 1, 1)))
-  assert(server:write(payload(b.snd_mss + 1, 2)))
-  local both_back = false
-  local bare = 0
-  w.faults.drop = function(_from_a: boolean, bytes: string): boolean
-    if a.snd_nxt ~= a.snd_max and b.snd_nxt ~= b.snd_max then both_back = true end
-    if #tcp.data(assert(tcp.parse(Packet.payload(assert(Packet.parse(bytes)))))) > 0 then
-      return false
-    end
-    if both_back then bare = bare + 1 end
-    return not both_back
-  end
-  -- Past what is acked, only keepalive probes go, two a minute.
-  local start = w.clock[1]!
-  assert(pump(w, function(): boolean return w.clock[1]! - start > Clock.seconds(600) end, 2000))
-  assert(both_back and bare < 100, tostring(bare))
-end
-
---- Two ends that both timed out, each having taken all the other sent,
---- its bare ACKs lost until then, learn so from the next ACK.
-local function test_two_ends_gone_back_by_a_timeout_learn_all_arrived()
+--- Two ends that each took all the other sent, and heard nothing from
+--- then on till both timed out and went back to send again.
+local function both_gone_back(): (Wire, tcp.Tcb, tcp.Tcb)
   local w = wire({ delay_ns = Clock.ms(10) })
   local client, server = connected(w, B4, 80)
   pump(w, function(): boolean return #w.flight == 0 end)
   local a, b = only_tcb(w.a), only_tcb(w.b)
   assert(client:write(payload(a.snd_mss + 1, 1)))
   assert(server:write(payload(b.snd_mss + 1, 2)))
-  local both_back = false
-  w.faults.drop = function(_from_a: boolean, bytes: string): boolean
-    if a.snd_nxt ~= a.snd_max and b.snd_nxt ~= b.snd_max then both_back = true end
-    return not both_back and #tcp.data(assert(tcp.parse(Packet.payload(assert(Packet.parse(bytes)))))) == 0
+  collect(w)
+  w.faults.drop = function(_from_a: boolean, _bytes: string): boolean return true end
+  assert(pump(w, function(): boolean return a.snd_nxt ~= a.snd_max and b.snd_nxt ~= b.snd_max end, 2000))
+  assert(a.rcv_nxt == b.snd_max and b.rcv_nxt == a.snd_max, "each took all")
+  collect(w)
+  w.faults.drop = nil
+  return w, a, b
+end
+
+--- Two ends gone back by a timeout do not answer each other's ACKs for
+--- good.
+local function test_two_ends_gone_back_by_a_timeout_do_not_flood()
+  local w, _, _ = both_gone_back()
+  local start, before = w.clock[1]!, w.delivered
+  -- Past what is acked, only keepalive probes go, two a minute.
+  assert(pump(w, function(): boolean return w.clock[1]! - start > Clock.seconds(600) end, 2000))
+  assert(w.delivered - before < 100, tostring(w.delivered - before))
+end
+
+--- An ACK that carries nothing, from an end gone back by a timeout, tells
+--- the other that all it sent arrived; so does data sent again, from
+--- before the other's window.
+local function test_ends_gone_back_by_a_timeout_learn_all_arrived()
+  for _, by in ipairs({ "ack", "data" }) do
+    local w, a, b = both_gone_back()
+    if by == "ack" then a:emit_ack() end
+    w.faults.drop = function(from_a: boolean, bytes: string): boolean
+      local size = #tcp.data(assert(tcp.parse(Packet.payload(assert(Packet.parse(bytes))))))
+      return not from_a or (size > 0) ~= (by == "data")
+    end
+    collect(w)
+    pump(w, function(): boolean return b.snd_una == b.snd_max end, 200)
+    assert(b.snd_una == b.snd_max and a.snd_una ~= a.snd_max, by)
   end
-  assert(pump(w, function(): boolean return a.snd_una == a.snd_max and b.snd_una == b.snd_max end, 2000), "all is acked")
-  assert(both_back and a.state == "ESTABLISHED" and b.state == "ESTABLISHED", a.state .. " " .. b.state)
 end
 
 --- What of the window `to` advertised `from` has not used.
@@ -1631,7 +1635,8 @@ end
 
 --- Each end fills the other's window to its edge and ends there, the
 --- last ACKs lost until each holds all of the other's data: the FINs
---- wait for room, and both ends close clean once the readers read.
+--- cross with both windows shut, and both ends close clean though neither
+--- reads until later.
 local function test_two_ends_that_fill_the_window_and_end_there_close()
   for _, receive_bytes in ipairs({ 16384, 262144 }) do
     local w = wire({ delay_ns = Clock.ms(10) }, { receive_bytes = receive_bytes })
@@ -1649,10 +1654,20 @@ local function test_two_ends_that_fill_the_window_and_end_there_close()
     end
     assert(pump(w, function(): boolean return a.rcv_at == size_b and b.rcv_at == size_a end, 5000), "each has the other's data")
     w.faults.drop = nil
+    -- Neither reads for a while: the FINs cross as zero-window probes.
+    local start = w.clock[1]!
     assert(pump(w, function(): boolean
-      local _, _ = read_all(client), read_all(server)
+      if w.clock[1]! - start < Clock.seconds(20) then
+        return a.state == "CLOSED" and b.state == "CLOSED"
+      end
+      return true
+    end, 5000))
+    local got_a, got_b = read_all(client), read_all(server)
+    assert(pump(w, function(): boolean
+      got_a, got_b = got_a + read_all(client), got_b + read_all(server)
       return a.state == "CLOSED" and b.state == "CLOSED"
     end, 5000))
+    assert(got_a == size_b and got_b == size_a, tostring(got_a) .. " and " .. tostring(got_b))
     assert(a.failure == "" and b.failure == "", tostring(receive_bytes) .. ": " .. a.failure .. " " .. b.failure)
   end
 end
@@ -1720,6 +1735,84 @@ local function test_a_close_at_a_full_window_waits_for_a_slow_reader()
       assert(b.failure == "", b.failure)
       assert(read_all(client) == size and client:read() == false, "all, then the end")
     end
+  end
+end
+
+--- One end of a connection of the soak below.
+local record Side
+  conn: Net.Conn
+  tcb: tcp.Tcb
+  --- What it writes in all, when it ends that, and when it first reads.
+  size: integer
+  end_at: integer
+  read_at: integer
+  mut written: integer
+  mut over: boolean
+  mut got: integer
+end
+
+--- Moves `side` on: writes what there is room for, ends, reads.
+local function step(side: Side, now: integer)
+  local n = math.min(side.size - side.written, side.tcb:room())
+  if n > 0 and side.tcb.failure == "" then
+    assert(side.conn:write(payload(n, 1)))
+    side.written = side.written + n
+  end
+  if side.written == side.size and not side.over and now >= side.end_at then
+    side.over = true
+    assert(side.conn:shutdown("write"))
+  end
+  if now >= side.read_at then side.got = side.got + read_all(side.conn) end
+end
+
+--- Two ends that write and close as a seeded source says, over a wire
+--- that loses, repeats and reorders for a while, windows filled to their
+--- edge or a byte off it, readers slow: each reads all the other wrote,
+--- and neither gives the other up.
+local function test_ends_that_fill_windows_and_close_in_any_order_end()
+  for seed = 1, SOAKS do
+    local r = Rand.new(seed)
+    local function one_of(list: {integer}): integer return list[r:int(1, #list)]! end
+    local delay_ns = Clock.ms(one_of({ 0, 10, 60, 300 }))
+    local w = wire({ delay_ns = delay_ns }, {
+      receive_bytes = one_of({ 1024, 4096, 16384, 70000, 262144 }), keepalive_ns = one_of({ 0, Clock.seconds(30) }),
+      sack = r:int(1, 2) == 1,
+    })
+    local client, server = connected(w, B4, 80)
+    assert(pump(w, function(): boolean return #w.flight == 0 end))
+    local start = w.clock[1]!
+    local function side(conn: Net.Conn, tcb: tcp.Tcb, peer: tcp.Tcb): Side
+      return {
+        conn = conn, tcb = tcb,
+        size = math.max(math.min(window_left(tcb, peer), tcb:room()) + one_of({ -900, -1, 0, 0, 1 }), 0),
+        end_at = start + Clock.ms(one_of({ 0, 500, 5000 })), read_at = start + Clock.seconds(one_of({ 0, 1, 20, 90 })),
+        written = 0, over = false, got = 0,
+      }
+    end
+    local a, b = side(client, only_tcb(w.a), only_tcb(w.b)), side(server, only_tcb(w.b), only_tcb(w.a))
+    local loss = one_of({ 0, 0, 5, 20, 40 }) / 100
+    w.faults = { delay_ns = delay_ns, loss = loss, duplicate = loss / 4, reorder = loss / 4 }
+    local calm = start + Clock.seconds(one_of({ 1, 10, 60 }))
+    local function ended(): boolean
+      local now = w.clock[1]!
+      if now >= calm then w.faults = { delay_ns = delay_ns } end
+      step(a, now)
+      step(b, now)
+      return a.tcb.state == "CLOSED" and b.tcb.state == "CLOSED" and a.got == b.size and b.got == a.size
+    end
+    -- To each time a side acts at, though no timer or packet is due by it.
+    local times = { a.end_at, b.end_at, a.read_at, b.read_at }
+    table.sort(times)
+    for _, at in ipairs(times) do
+      pump(w, function(): boolean return ended() or w.clock[1]! >= at end, 60000)
+      advance(w, at)
+    end
+    local all = pump(w, ended, 60000)
+    local said = ("seed %d: %s %s, %s %s, read %d of %d and %d of %d"):format(seed, a.tcb.state, a.tcb.failure,
+      b.tcb.state, b.tcb.failure, a.got, b.size, b.got, a.size)
+    -- A TIME-WAIT of a second may end before the peer's FIN comes again,
+    -- and so reset it; all has been read by then.
+    assert(all and a.tcb.failure ~= "connection timed out" and b.tcb.failure ~= "connection timed out", said)
   end
 end
 

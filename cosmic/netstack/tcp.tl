@@ -936,12 +936,17 @@ local class Tcb
     end
   end
 
+  --- Whether `ack` is of a FIN that a zero-window probe carried.
+  function acks_probe(self, ack: integer): boolean
+    return self.fin_probed and self:max_at() == self.written and ack == add(self.snd_max, 1)
+  end
+
   --- Takes an ACK of `ack` with `window` (the field, unscaled), from a
   --- segment at `seq` carrying `length` sequence numbers. False where
   --- the segment is to be dropped.
   function take_ack(self, seq: integer, ack: integer, field: integer, length: integer, now: integer,
                     sacks?: {integer}): boolean
-    if self.fin_probed and self:max_at() == self.written and ack == add(self.snd_max, 1) then
+    if self:acks_probe(ack) then
       -- The peer took the FIN a zero-window probe carried.
       self.snd_nxt, self.snd_max = ack, ack
     end
@@ -1258,7 +1263,17 @@ local class Tcb
       acceptable = wnd > 0 and ((off >= 0 and off < wnd) or (ends >= 0 and ends < wnd))
     end
     local probed = false
-    if not acceptable and wnd == 0 and off == 0 then
+    -- A segment from before the window whose ACK says more than any
+    -- before is taken for its ACK, as BSD's tcp_input does: the peer may
+    -- not know yet that its last data or FIN came, and sends from
+    -- before it.
+    local stale = not acceptable and off < 0 and off >= -self.receive_bytes and flags & (SYN | RST | ACK) == ACK and
+      state ~= "SYN-RECEIVED" and state ~= "TIME-WAIT" and diff(s.ack, self.snd_una) > 0 and
+      (diff(s.ack, self.snd_max) <= 0 or self:acks_probe(s.ack))
+    if stale then
+      if length > 0 then self.ack_now = true end
+      acceptable, last, fin = true, first - 1, false
+    elseif not acceptable and wnd == 0 and off == 0 then
       -- A shut window takes the ACK and RST of a segment at its edge,
       -- not its data, and a FIN alone, which holds no buffer: a peer
       -- that sends one there acks from after it.
