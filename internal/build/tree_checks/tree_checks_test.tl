@@ -528,6 +528,7 @@ local function test_a_module_building_a_chunk_from_text_outside_the_list_is_refu
   put("internal/build/dofiled.tl", "dofile(\"x.lua\")\n")
   put("internal/build/globals_field.tl", "local f = _G.load(\"return 1\")\nreturn f\n")
   put("internal/build/globals_index.tl", "local f = _G[\"load\"]\nreturn f\n")
+  put("internal/build/globals_spaced.tl", "local f = _G[\"\\zload\"]\nreturn f\n")
   put("internal/build/globals_rawget.tl", "local f = rawget(_G, \"loadfile\")\nreturn f\n")
   put("internal/build/fine.tl", "local t = { load = 1 }\nlocal s = \"load(x)\"\n-- load(x)\n" ..
       "local record R\n  load: function(): integer\nend\nfunction R.load(): integer return 1 end\n" ..
@@ -540,7 +541,8 @@ local function test_a_module_building_a_chunk_from_text_outside_the_list_is_refu
   end
   table.sort(files)
   assert(table.concat(files, " ") == "internal/build/aliased.tl internal/build/called.tl internal/build/dofiled.tl internal/build/file.tl internal/build/globals_field.tl " ..
-      "internal/build/globals_index.tl internal/build/globals_rawget.tl internal/build/passed.tl",
+      "internal/build/globals_index.tl internal/build/globals_rawget.tl internal/build/globals_spaced.tl " ..
+      "internal/build/passed.tl",
     table.concat(found, "\n"))
 end
 

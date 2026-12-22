@@ -346,22 +346,19 @@ end
 
 --- The examples as shown ([`internal.build.example_checks`]) of the projection `db` of the tree at `root`, each one whose key the
 --- build directory's memo holds taken from there; without the memo, or its salt, each is compiled. The salt holds the
---- running core ([`tree_checks.core_digest`]) too, whose carried declarations an example is compiled against.
-local function shown_examples(root: string, db: Build): {string}
+--- running core ([`tree_checks.core_digest`]) too, whose carried declarations an example is compiled against, and
+--- `library` ([`example_checks.library`]), nil where it could not be read.
+local function shown_examples(root: string, db: Build, library: string?): {string}
   local paths = build_paths.resolve(root)
   local memo, _ = Sqlite.open(paths.translate_check, { writable = true })
-  local work, _ = Sqlite.open(paths.working, { schema = work_schema.Database })
   local kept: example_checks.Kept? = nil
-  if memo ~= nil and work ~= nil then
-    local salt, _ = example_checks.salt(db, work)
+  if memo ~= nil and library ~= nil then
+    local salt, _ = example_checks.salt(db, library)
     local core, _ = tree_checked.core_digest()
     local prepared, _ = check_memo.prepare(memo, "example")
     if salt ~= nil and core ~= nil and prepared then
       kept = { memo = memo, salt = Hash.hex_sha256(salt .. "\0" .. core) }
     end
-  end
-  if work ~= nil then
-    local _, _ = work:close()
   end
   local lines = example_checks.run(db, root, nil, kept)
   if kept ~= nil then check_memo.finish(kept.memo, "example") end
@@ -427,6 +424,7 @@ function tree_checks.whole(given: tree_checks.Whole): tree_checks.Found
   local promises: {string} = {}
   local unsealed: {string: boolean} = {}
   local unsealed_trouble = ""
+  local library: string? = nil
   -- All that is read of the working database is read here, while the run holds it: opened again later, it may be a file
   -- that another run beside this one, of another tool, has put in its place.
   local db, projection_trouble = tree_build.projection(root, given.standing, function(working: work_schema.Database)
@@ -436,6 +434,8 @@ function tree_checks.whole(given: tree_checks.Whole): tree_checks.Found
     local read, trouble = tree_build.unsealed(working)
     if read ~= nil then unsealed = read end
     unsealed_trouble = trouble
+    local declared, _ = example_checks.library(working)
+    library = declared
   end)
   if db == nil then
     findings[#findings + 1] = "tree checks: " .. projection_trouble
@@ -512,7 +512,7 @@ function tree_checks.whole(given: tree_checks.Whole): tree_checks.Found
   for _, line in ipairs(found) do
     findings[#findings + 1] = line
   end
-  for _, line in ipairs(shown_examples(root, db)) do
+  for _, line in ipairs(shown_examples(root, db, library)) do
     findings[#findings + 1] = "examples as shown: " .. line
   end
   for _, line in ipairs(tree_ci.ci_testdata(root)) do
@@ -668,17 +668,19 @@ function tree_checks.named(root: string, standing: tree_standing.Standing, named
   local function read(working: work_schema.Database)
     held_markers = marker_findings(root, working, nil, paths)
   end
+  -- Another run beside this one, of another tool, may have put its own file in the place of the one the caller built in:
+  -- the tree is then built again, and the markers read while that build holds the file.
+  local working: work_schema.Database? = nil
   if fresh == true then
+    local there, _ = Sqlite.open(build_paths.resolve(root).working, { schema = work_schema.Database })
+    working = there
+  end
+  if working ~= nil then
+    read(working)
+    local _, _ = working:close()
     local opened, open_trouble = Sqlite.open(build_paths.resolve(root).projection, { schema = build_schema.Build })
     db = opened
     if open_trouble ~= nil then projection_trouble = tostring(open_trouble) end
-    local working, working_trouble = Sqlite.open(build_paths.resolve(root).working, { schema = work_schema.Database })
-    if working == nil then
-      findings[#findings + 1] = "markers: " .. tostring(working_trouble)
-    else
-      read(working)
-      local _, _ = working:close()
-    end
   else
     db, projection_trouble = tree_build.projection(root, standing, read)
   end

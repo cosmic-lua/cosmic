@@ -337,14 +337,15 @@ function tree_readers.stand_ins(db: Build, cases?: {{string}}): {string}
   return out
 end
 
---- Whether `text` holds `word` with no letter, digit or `_` on either side of it, as a token that is the word does: a
---- source that does not is not lexed.
+--- Whether `text` holds `word` with no letter, digit or `_` on either side of it, as a token that is the word does, or
+--- after the escape `\z`, which a string's value leaves out: a source that does not is not lexed.
 local function holds_word(text: string, word: string): boolean
   local from = 1
   while true do
     local first, last = text:find(word, from, true)
     if first == nil or last == nil then return false end
-    if text:find("^[%w_]", last + 1) == nil and (first == 1 or text:find("^[%w_]", first - 1) == nil) then
+    if text:find("^[%w_]", last + 1) == nil and (first == 1 or text:find("^[%w_]", first - 1) == nil or
+        text:sub(math.max(first - 2, 1), first - 1) == "\\z") then
       return true
     end
     from = last + 1

@@ -52,19 +52,25 @@ end
 local KIND <const> = "example"
 
 --- What an example's findings depend on beyond its own text and its file's: the code that compiles it, by the import
---- closure of this module in the projection `db` ([`check_memo.closure_salt`]), and what the standard library declares,
---- by the working database `work` of the tree: each standard-library file's shape ([`internal.build.shape_key`], kept in
---- `shapes`, which a body's edit leaves as it was), each declaration's text, and each header a declaration is made
---- from. Nil and why where either database cannot say.
-function example_checks.salt(db: Build, work: Sqlite.Handle): string?, string
+--- closure of this module in the projection `db` ([`check_memo.closure_salt`]), and `library`, what the standard library
+--- declares ([`example_checks.library`]). Nil and why where the projection cannot say.
+function example_checks.salt(db: Build, library: string): string?, string
   local code, code_trouble = check_memo.closure_salt(db, { "internal.build.example_checks" }, "example 1")
   if code == nil then return nil, code_trouble end
+  return Hash.hex_sha256(code .. "\0" .. library), ""
+end
+
+--- What the standard library declares, by the working database `work` of the tree: each standard-library file's shape
+--- ([`internal.build.shape_key`], kept in `shapes`, which a body's edit leaves as it was), each declaration's text, and
+--- each header a declaration is made from. Nil and why where the database cannot say. It is read while the run that
+--- built the projection holds the database, so it is of the tree the examples come from.
+function example_checks.library(work: Sqlite.Handle): string?, string
   local rows, trouble = work:rows(
     "SELECT DISTINCT i.file, coalesce(s.digest, i.source_hash) FROM inputs i " ..
       "LEFT JOIN shapes s ON s.source_hash = i.source_hash " ..
       "WHERE i.file GLOB 'cosmic/*' OR i.file GLOB 'internal/cosmic/*' OR i.file GLOB 'lang/*.d.tl' OR i.file GLOB 'core/*.h' ORDER BY 1, 2")
   if rows == nil then return nil, "reading the inputs: " .. tostring(trouble) end
-  local parts: mut {string} = { code }
+  local parts: mut {string} = {}
   for _, row in ipairs(rows) do
     parts[#parts + 1] = row:text(1) .. "=" .. row:text(2)
   end

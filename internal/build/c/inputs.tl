@@ -6,8 +6,8 @@
 --- text of the file, the text of each header it includes and the command's defines. The key holds the file and every
 --- header the file could include, along any branch of a conditional: the headers of `dirs` and the file's own directory
 --- are found as the compiler finds them (a quoted name beside the including file first, then each directory in order),
---- by the text of each `#include`, and each is held by the hash of its bytes and the path it was found at (under the tree's root, where it is), so a header
---- added ahead of another in the search order changes the key. A header found nowhere is the compiler's own, by the pinned
+--- by the text of each `#include`, and each is held by the hash of its bytes and the path it was found at, so a header
+--- added ahead of another in the search order changes the key. A path under the tree's root is named from the root. A header found nowhere is the compiler's own, by the pinned
 --- zig's install, which the key's caller names, and is held by its name.
 ---
 --- An include through a macro names every string the macro is defined as anywhere in the headers read and in the command
