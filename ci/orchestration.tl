@@ -1650,7 +1650,7 @@ end
 
 --- The candidate's cores and boot, on a fresh checkout: the `build`
 --- phase without its native suite. It is all the `boot` phase runs, for
---- a job that runs no native suite (ci.yml's `checked`, `checked-shard`,
+--- a job that runs no native suite (ci.yml's `checked`,
 --- `checked-narrowing` and `format`).
 local function boot(p: PlatformContext): integer
   local c = p.operation
@@ -1890,7 +1890,7 @@ local function phase_build(p: PlatformContext): integer
 end
 
 --- What the `checked` phase reads, on a booted tree, where assemble
---- does not run first (ci.yml's `checked-shard` and `checked` jobs): the checked build, and
+--- does not run first (ci.yml's `checked` job): the checked build, and
 --- the target's format decoder where the format-contract fixture would
 --- leave it in the contract. The decoder is only built here, not
 --- checked: that is the fixture's, on every leg.

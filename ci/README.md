@@ -488,30 +488,13 @@ would start no queue run), for a run's first attempt only. The queue
 sometimes drops an entry just as that entry's own run passes, and does not put it back; the entry's
 auto-merge goes with it. [`ci/requeue.tl`] reads the pull request
 the run tested, its timeline and the runs of ci, and puts it back in the
-queue where it is open, not a draft, not in conflict and its commits
-replay onto main (`rebaseable`), the queue itself
+queue where it is open, not a draft, not in conflict, the queue itself
 took it out after that run began and began no later run of it, its head
 is a branch of this repository that a pull request run of it tested
 before it was last added, and this job
 put it back fewer than twice; a pull request still in the queue is read
 again a few times first. [`ci/requeue_test.tl`] drives it against a fake
 client.
-
-`rebaseable` is ci.yml's on a pull request's push, and rebaseable.yml's
-with `--refuse` when a pull request's auto-merge is turned on or it
-enters the merge queue: main can move after the push, and the queue,
-which rebases, would drop a branch that no longer replays and build
-again every entry behind it. [`ci/rebaseable.tl`] reads GitHub's
-`rebaseable`; with `--refuse` it asks GitHub to take such a pull request out of the
-queue and turn its auto-merge off, and fails, saying which ask took. Without
-`--refuse`, it also fails where none of its reads got any reply from GitHub: it is
-the one GitHub API call a pull request's run makes through the pinned driver, so a
-pin that cannot reach api.github.com (its TLS refused) fails there, not in the
-queue. rebaseable.yml runs
-on pull_request, the pull request's own copy of the workflow, for a branch of this
-repository into main alone: GitHub's policy for a public repository starts no
-pull_request_target run. The `ci/` and bootstrap it runs with its write
-token are main's (the event's base commit), not the branch's. [`ci/rebaseable_test.tl`] drives it against a fake client.
 
 `fuzz` and `fuzz-cancelled` are fuzz.yml's, and record no operation.
 `fuzz` runs the sanitized tool (`sanitized/bin/cosmic` in the build
@@ -582,9 +565,7 @@ named `weekly-review/<date>-<words>`, held in the bundle (`git bundle
 verify`, then a fetch of that branch alone), 1 to 20 commits above that
 commit with it in its history, changes nothing under `.github/` or
 `ci/`, nor `bin/cosmic-bootstrap` (the driver CI runs, some of it with
-a token that writes: rebaseable.yml ran a pull request's own `ci/` and
-bootstrap with one on its auto-merge or enqueue until it took main's,
-and ci-images.yml builds `ci/images/` on a push, though it skips
+a token that writes once the fix lands; ci-images.yml builds `ci/images/` on a push, though it skips
 `weekly-review/**`; a fix there is a person's to make), and has a one-line title
 and a bounded body. It is pushed with a lease on no value, so it makes
 the branch and refuses one that exists, the token in git's environment
@@ -630,7 +611,10 @@ macOS among them, for the prerelease. A branch's push runs nothing.
   main (driver.tl changed-paths, `fix --check --changed`, which lays out
   only those and makes every check spanning files, the markers held to
   that base among them, over the whole tree), and runs the root caller's
-  tests. A draft runs the same check, and marking it ready
+  tests. Where the pull request moves the driver's pin or changes a
+  fixture or what runs them ([`ci/changed_paths.tl`]'s `assemble_paths`),
+  `check` also runs linux-x86_64's assemble, which else runs first in the
+  queue, where a break fails every entry behind it too. A draft runs the same check, and marking it ready
   runs nothing. The native
   suite stands on main's verdicts ([`ci/orchestration.tl`]'s
   `standing_events`), so it runs only the tests the change reaches. It
@@ -877,6 +861,7 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/bootstrap_test.tl`]: bootstrap_test.tl
 [`ci/build_paths.tl`]: build_paths.tl
 [`ci/cache_trim.tl`]: cache_trim.tl
+[`ci/changed_paths.tl`]: changed_paths.tl
 [`ci/checks_seal.tl`]: checks_seal.tl
 [`ci/driver.tl`]: driver.tl
 [`ci/driver_fixture.tl`]: driver_fixture.tl
@@ -890,8 +875,6 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/prerelease_gate_test.tl`]: prerelease_gate_test.tl
 [`ci/prerelease_sweep_test.tl`]: prerelease_sweep_test.tl
 [`ci/prerelease_test.tl`]: prerelease_test.tl
-[`ci/rebaseable.tl`]: rebaseable.tl
-[`ci/rebaseable_test.tl`]: rebaseable_test.tl
 [`ci/release_promote_test.tl`]: release_promote_test.tl
 [`ci/report_test.tl`]: report_test.tl
 [`ci/requeue.tl`]: requeue.tl

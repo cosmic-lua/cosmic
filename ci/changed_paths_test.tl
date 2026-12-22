@@ -112,6 +112,25 @@ local function test_what_it_cannot_name_whole_it_names_none(tmp: string)
     GithubFake.text(fake.printed))
 end
 
+--- A pull request runs assemble where a path it changed is one assemble
+--- runs on, or lies under a directory of theirs; a path that only starts
+--- like one does not reach it.
+local function test_assemble_runs_where_a_path_changed_reaches_it(tmp: string)
+  for _, path in ipairs({ "ci/cosmic-driver.pin", "ci/fixtures/format_test.tl", "test/portable/tool.tl" }) do
+    assert(ChangedPaths.reaching_assemble("doc/a.md\0" .. path .. "\0") == path)
+  end
+  for _, listed in ipairs({ "", "ci/fixtures\0", "ci/fixture.tl.md\0", "core/text.c\0" }) do
+    assert(ChangedPaths.reaching_assemble(listed) == nil, listed)
+  end
+  local fake = GithubFake.new(function(_path: string, _nth: integer): string? return nil end)
+  local code = ChangedPaths.changed_paths({ BASE = RECORDED_BASE, OUT = tmp .. "/changed", LIMIT = "400" }, fake.host,
+    function(argv: {string}, _seconds: integer): ChangedPaths.Ran
+      return { ok = true, output = if argv[1] == "diff" then "ci/cosmic-driver.pin\0" else "" end }
+    end)
+  assert(code == 0 and GithubFake.text(fake.outputs) == "paths=" .. tmp .. "/changed\nassemble=run\n",
+    GithubFake.text(fake.outputs))
+end
+
 --- A step with no OUT, or a limit or a wait that is no whole number, is
 --- a mistake in the workflow, and fails.
 local function test_a_step_without_its_settings_fails(tmp: string)

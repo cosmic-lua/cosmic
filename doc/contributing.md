@@ -231,16 +231,6 @@ removed lines in `git diff origin/main...HEAD | grep '^-.*TODO:'`.
   re-run the checks and the TODO listing, and review again if the
   merge conflicted. CI on a
   branch cut from an old main can fail on what main has since fixed.
-- if that merge conflicted, do not push it: the queue lands a branch by
-  rebasing each of its commits onto main, and a merge that resolved a
-  conflict cannot be replayed. put the change on a new branch from
-  `origin/main` as one commit (`git merge --squash`) and open a pull
-  request of that. the pull request's check fails a branch GitHub says
-  does not rebase (`driver.tl rebaseable`); where GitHub has not worked
-  it out, it passes and the queue judges. main can move after that check:
-  rebaseable.yml reads it again when auto-merge is turned on and when the
-  pull request enters the queue, and takes a branch that no longer
-  rebases out of the queue and turns its auto-merge off.
 - `git push -u origin <branch>`, and open the PR as a draft (`gh pr create
   --draft`): its check is a ready one's.
 - title it `area: summary`.

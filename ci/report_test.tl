@@ -69,25 +69,18 @@ local function test_median()
   assert(Report.median({ 4, 1, 3, 2 }) == 2.5)
 end
 
---- A push to main that reuses the queue's run has no platform legs but
---- `reuse` and the `seed` legs, which are none: its wall is no seed's,
---- and it adds no row to the legs' medians. The checked job, beside the
---- legs, is one, and a run's wall where it is the slowest.
-local function test_reuse_and_seed_are_no_platform_jobs()
-  for _, name in ipairs({ "ci", "reuse", "seed", "seed (macos-aarch64, macos-15)",
-      "seed (linux-x86_64-checked, ubuntu-24.04, true)" }) do
-    assert(not Report.is_platform_job(name), name)
-  end
-  for _, name in ipairs({ "linux-x86_64", "macos-aarch64", "linux-x86_64-checked", "seeder" }) do
+--- The join is no platform job, so a run's wall is never its. The checked
+--- job, beside the legs, is one, and a run's wall where it is the slowest.
+local function test_the_join_is_no_platform_job()
+  assert(not Report.is_platform_job("ci"))
+  for _, name in ipairs({ "linux-x86_64", "macos-aarch64", "linux-x86_64-checked" }) do
     assert(Report.is_platform_job(name), name)
   end
   local run: Report.Run = { id = "1", event = "push", branch = "main", sha = "a", conclusion = "success",
     attempt = "1", suites = {}, missing = {}, qualifies = false, why = "", jobs = {
-      { name = "reuse", seconds = 20, steps = {} },
-      { name = "seed (macos-aarch64, macos-15)", seconds = 90, steps = {} },
       { name = "ci", seconds = 120, steps = {} },
     } }
-  assert(Report.slowest(run) == nil, "a seeded run's slowest platform job")
+  assert(Report.slowest(run) == nil, "the join is a run's slowest platform job")
   run.jobs[#run.jobs + 1] = { name = "linux-x86_64", seconds = 60, steps = {} }
   assert(assert(Report.slowest(run)).name == "linux-x86_64")
   run.jobs[#run.jobs + 1] = { name = "linux-x86_64-checked", seconds = 61, steps = {} }

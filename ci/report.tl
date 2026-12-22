@@ -104,8 +104,8 @@ local function count_text(count: integer?): string
   return tostring(count)
 end
 
---- The join job of ci.yml (`ci`): every other job of a run but `reuse`
---- and `seed`'s legs is a job of the platform matrix, named by its leg (or,
+--- The join job of ci.yml (`ci`): every other job of a run
+--- is a job of the platform matrix, named by its leg (or,
 --- on a pull request and in the queue, `check` or `product`, a part of linux-x86_64's)
 --- or a job of the checked suite (`linux-x86_64-checked`, its shares, its
 --- narrowing run), which run beside them.
@@ -275,12 +275,9 @@ function Report.driver_artifacts(text: string): {Report.Artifact}
 end
 
 --- Whether `name` is a platform leg's job, or one of the checked jobs',
---- which run beside the legs and can be a run's slowest: not the join, nor
---- ci.yml's `reuse` lookup or a `seed` leg ("seed (<leg>, <runner>)"),
---- which run in place of the legs on a push to main that reuses the
---- queue's run.
+--- which run beside the legs and can be a run's slowest: not the join.
 function Report.is_platform_job(name: string): boolean
-  return name ~= join_job and name ~= "reuse" and name ~= "seed" and not name:match("^seed %(")
+  return name ~= join_job
 end
 
 local function platform_jobs(run: Report.Run): {Report.Job}

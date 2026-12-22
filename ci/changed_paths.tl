@@ -11,7 +11,9 @@
 --- commit into the checkout (from origin, with the credentials
 --- actions/checkout keeps), writes every path HEAD adds, changes or
 --- removes since it to OUT, one a line, and `paths=<OUT>` to
---- $GITHUB_OUTPUT (standard output, for a run by hand). Where it cannot
+--- $GITHUB_OUTPUT (standard output, for a run by hand). It also writes
+--- `assemble=run` where a path is one assemble reads or runs on
+--- (`assemble_paths`), which a pull request then runs. Where it cannot
 --- -- no base, a fetch or a diff that fails, a path holding a line break,
 --- more than LIMIT paths (400, past which the whole tree's check costs
 --- about as much) -- it writes neither, and the check covers the whole
@@ -46,11 +48,32 @@ local record ChangedPaths
   live_git: function(env: {string:string}): Git
   --- The step, in `env`, with `git` and `host`'s outputs and lines.
   changed_paths: function(env: {string:string}, host: Github.Host, git: Git): integer
+  --- The first of `listed`'s paths (each ended by a NUL) that assemble
+  --- reads or runs on, or nil where none is.
+  reaching_assemble: function(listed: string): string?
   --- `driver.tl changed-paths`, in the process's environment.
   command: function(argv: {string}): integer
 end
 
 local whole <const> = StepEnv.whole
+
+-- What assemble runs on or reads and no other step of a pull request
+-- does: the pinned driver, the fixtures and what sets them up. A path
+-- named here, or one under a directory named (ending in `/`). Not the
+-- rest of the tree, which the queue's `product` job covers.
+local assemble_paths <const>: {string} = {
+  "ci/cosmic-driver.pin", "ci/fixtures/", "ci/fixture.tl", "ci/orchestration.tl",
+  "ci/launcher_setup.tl", "ci/product_setup.tl", "ci/runtime_setup.tl", "test/portable/", "build.zig",
+}
+
+function ChangedPaths.reaching_assemble(listed: string): string?
+  for path in listed:gmatch("[^%z]+") do
+    for _, name in ipairs(assemble_paths) do
+      if path == name or (name:sub(-1) == "/" and path:sub(1, #name) == name) then return path end
+    end
+  end
+  return nil
+end
 
 -- No test runs this, since no test runs the system's git: the tests hold
 -- the argv through a recorded git, and finding git, the time limit and a
@@ -116,6 +139,11 @@ function ChangedPaths.changed_paths(env: {string:string}, host: Github.Host, git
   end
   host.output("paths=" .. out)
   host.print("the format check lays out the " .. String.counted(paths, "path") .. " changed since " .. base)
+  local reached = ChangedPaths.reaching_assemble(listed)
+  if reached ~= nil then
+    host.output("assemble=run")
+    host.print("a pull request runs assemble: " .. reached .. " changed")
+  end
   return 0
 end
 

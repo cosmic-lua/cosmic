@@ -202,22 +202,6 @@
           uses: "./.github/actions/leg-setup",
           with: {leg: "${{ matrix.leg }}", image: "${{ matrix.image }}", shell: "${{ matrix.image && 'leg-shell {0}' || 'sh' }}"},
         },
-        # The merge queue rebases each commit of a branch onto main, and
-        # drops a branch whose merge of main resolved a conflict, though
-        # GitHub calls it mergeable (#4930). Fail that here, on the pull
-        # request, from GitHub's own `rebaseable` (driver.tl rebaseable).
-        # It stops the job on purpose: such a branch is redone on a new
-        # one, whose run tests it. It also fails where none of its reads
-        # got any reply from GitHub: the one GitHub API call a pull
-        # request's run makes through the pinned driver, so a pin that
-        # cannot reach api.github.com fails here, not in the queue.
-        {
-          name: "refuse a branch the merge queue cannot rebase",
-          if: "github.event_name == 'pull_request' && matrix.part == 'check' && steps.setup.outcome == 'success'",
-          shell: "sh",
-          env: {GH_TOKEN: "${{ github.token }}", REPOSITORY: "${{ github.repository }}", NUMBER: "${{ github.event.pull_request.number }}"},
-          run: "cosmic-ci rebaseable",
-        },
         # The host's name and the verdicts its suites stand on
         # (.github/actions/leg-verdicts).
         {
@@ -285,7 +269,8 @@
         # since that base, whose tree the queue held to the check: the
         # check lays out only these and makes every check spanning files
         # over the whole tree (driver.tl changed-paths, `fix --check
-        # --changed`). Where it names none, it covers everything.
+        # --changed`). Where it names none, it covers everything. It also
+        # says where a path is one assemble reads (`assemble`, below).
         {
           name: "name the paths the commit changed",
           id: "changed",
@@ -404,13 +389,17 @@
           if: "runner.os == 'Linux' && (matrix.part == 'all' || matrix.part == 'suite')",
           run: "cosmic-ci platform sandbox",
         },
+        # A pull request builds them, in its `check` job, only where it
+        # changed the driver's pin, a fixture or what runs them (driver.tl
+        # changed-paths): else such a break first failed in the queue, and
+        # with it every entry behind (#5650's, 2026-12-22).
         # main's push builds them for zig's cache alone, whose `full-` entry
         # holds a leg's whole build: the queue's `product` and checked jobs, and the
         # daily run's legs, take their cores from it.
         {
           name: "build local portable and checked artifacts",
           id: "assemble",
-          if: "(matrix.part == 'all' || matrix.part == 'product') || (github.event_name == 'push' && matrix.part == 'suite')",
+          if: "(matrix.part == 'all' || matrix.part == 'product') || (github.event_name == 'push' && matrix.part == 'suite') || (github.event_name == 'pull_request' && steps.changed.outputs.assemble == 'run')",
           run: "cosmic-ci platform assemble",
         },
         # What a save of zig's caches would carry that no build of this tree

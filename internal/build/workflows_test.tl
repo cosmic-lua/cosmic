@@ -362,9 +362,9 @@ end
 --- out main's code, the event's base, never the branch's: the token is
 --- the workflow's, and a branch's author need not hold it (the weekly
 --- review's fixes, ci/review_open.tl). Unnamed, checkout takes the
---- pull request's merge, which holds the branch's code (D026).
+--- pull request's merge, which holds the branch's code (D026). No
+--- workflow has such a job today.
 local function test_a_pull_request_job_that_writes_runs_mains_code()
-  local seen = 0
   for path, workflow in pairs(decoded_workflows()) do
     if workflow["on"]["pull_request"] ~= nil then
       for name, job in pairs(workflow.jobs) do
@@ -378,7 +378,6 @@ local function test_a_pull_request_job_that_writes_runs_mains_code()
         if writes then
           for _, step in ipairs(job.steps) do
             if (step.uses or ""):find("^actions/checkout@") ~= nil then
-              seen = seen + 1
               local ref = with_of(step)["ref"]
               assert(ref == "${{ github.event.pull_request.base.sha }}", path .. ": job " .. name ..
                   " holds a token that writes on pull_request and checks out " .. tostring(ref) ..
@@ -389,7 +388,6 @@ local function test_a_pull_request_job_that_writes_runs_mains_code()
       end
     end
   end
-  assert(seen > 0, "no pull_request job that writes checks out code; rebaseable.yml's does")
 end
 
 --- Whether `workflow` starts on a trigger that runs a branch's code:
@@ -1616,31 +1614,15 @@ end
 --- a push to main alone; or it is steps of a job that always runs, as
 --- ci.yml's provenance join is. A step may still skip on a branch. So
 --- does a job that runs only where a job it needs found something (an
---- output `!= ''`), which a branch push's never does. Two jobs are
---- skipped on a branch all the same, named in SKIPPED_ON_A_BRANCH:
---- ci.yml's `seed`, whose TODO says what would end the exception, and
---- its `reuse`, which runs on a push to main alone: run on a branch push
---- with nothing to do, it held the legs, which need it, for a runner's
---- start (some 6 s, up to about 100 s in a burst). Its `prune` and
---- `invalidate` are too: run on a branch push with every step skipped,
---- each took a runner's start (up to about 170 s in a burst) to show a
---- check that did nothing.
+--- output `!= ''`), which a branch push's never does. The jobs skipped on a
+--- branch all the same are named in SKIPPED_ON_A_BRANCH.
 local BRANCH_SKIPS <const> = { "refs/heads/main", "ref_name == 'main'", "event_name != 'push'" }
 local SKIPPED_ON_A_BRANCH <const>: {string: boolean} = {
-  [DIR .. "/ci.yml seed"] = true,
-  [DIR .. "/ci.yml reuse"] = true,
-  [DIR .. "/ci.yml prune"] = true,
-  [DIR .. "/ci.yml invalidate"] = true,
-  -- The checked suite's shares and the checked narrowing run, of a full run only: a branch push runs no
-  -- checked suite, and the job's boot costs what a runner's start does.
-  [DIR .. "/ci.yml checked-shard"] = true,
-  [DIR .. "/ci.yml checked-narrowing"] = true,
   -- One job builds a branch's images with a token that reads, the other main's with one that writes
   -- packages: a job's permissions take no expression, so a branch push shows `publish` skipped (and
   -- `build`'s if names main only to leave main out).
   [DIR .. "/ci-images.yml build"] = true,
   [DIR .. "/ci-images.yml publish"] = true,
-  [DIR .. "/ci.yml checked-narrowing-merge"] = true,
 }
 
 --- Every job of the run gates it: none continues on error, so a failed
@@ -1654,8 +1636,7 @@ end
 
 --- GitHub's default policy for a public repository starts no
 --- pull_request_target run: each ends in startup_failure, with no job and
---- no log, so the check it holds never runs (rebaseable.yml's did not, from
---- 2026-12-08 to 2026-12-13). A workflow takes pull_request instead.
+--- no log, so the check it holds never runs. A workflow takes pull_request instead.
 local function test_no_workflow_runs_on_pull_request_target()
   for path, workflow in pairs(decoded_workflows()) do
     assert(workflow["on"]["pull_request_target"] == nil,
@@ -1695,14 +1676,13 @@ local type Value = string | boolean
 --- What `${{ <text> }}` gives on a run of `event` to `ref`, for a leg
 --- of `leg`'s values, in as much of GitHub's expression syntax as a
 --- leg's switches use: string literals, `matrix.<key>`,
---- `github.event_name`, `github.ref`, `needs.reuse.outputs.run` (`reuse`,
---- empty unless given) and any other name `named` holds, `==`, `!=`, `!`, `&&`, `||` and parentheses. As GitHub's docs ("Operators") say, '' and false are
+--- `github.event_name`, `github.ref` and any other name `named` holds, `==`, `!=`, `!`, `&&`, `||` and parentheses. As GitHub's docs ("Operators") say, '' and false are
 --- falsy, and `a && b` and `a || b` give an operand, not a boolean.
 --- It compares two strings ignoring case, as GitHub does, so a
 --- literal cased otherwise than the value it names compares as it would
 --- there; a comparison of a string with a boolean, which GitHub coerces
 --- to numbers, it refuses.
-local function evaluate(text: string, leg: {string: string}, event: string, ref: string, reuse?: string,
+local function evaluate(text: string, leg: {string: string}, event: string, ref: string,
                         named?: {string: Value}): Value
   local inner = assert(text:match("^%${{ (.*) }}$"), "not an expression: " .. text)
   local tokens: mut {string} = {}
@@ -1741,8 +1721,6 @@ local function evaluate(text: string, leg: {string: string}, event: string, ref:
       return event
     elseif token == "github.ref" then
       return ref
-    elseif token == "needs.reuse.outputs.run" then
-      return reuse or ""
     end
     local v = if named ~= nil then named[token] else nil end
     if v ~= nil then return v end
@@ -1829,7 +1807,7 @@ local function test_a_manual_run_stands_on_verdicts_unless_it_asks_for_every_tes
     if text ~= nil then
       seen = seen + 1
       for _, case in ipairs(cases) do
-        local got = evaluate(text, {}, case.event, "refs/heads/main", nil,
+        local got = evaluate(text, {}, case.event, "refs/heads/main",
           { ["github.event.schedule"] = case.schedule, ["inputs.every_test"] = case.every })
         assert(got == case.want, id .. " on " .. case.event .. " " .. case.schedule ..
             " every_test=" .. tostring(case.every) .. ": " .. tostring(got))
@@ -2217,7 +2195,8 @@ local function test_the_merge_queue_runs_each_part_in_a_job()
   -- Each job runs its part's phases, as GitHub would choose them.
   local named <const>: {string: Value} = {
     ["runner.os"] = "Linux", ["github.event.schedule"] = "",
-    ["steps.ceilings-base.outputs.sha"] = "base",
+    -- Which runs assemble in a pull request's `check` alone.
+    ["steps.ceilings-base.outputs.sha"] = "base", ["steps.changed.outputs.assemble"] = "run",
   }
   local want <const>: {string: string} = {
     suite = "boot local-suite local-boundary darwin-suite sandbox",
@@ -2233,7 +2212,7 @@ local function test_the_merge_queue_runs_each_part_in_a_job()
       if phase ~= nil and phase ~= "portable-boundary" then
         local runs: Value = true
         if condition ~= nil then
-          runs = evaluate("${{ " .. condition .. " }}", leg, "merge_group", "refs/heads/gh-readonly-queue/main", nil, named)
+          runs = evaluate("${{ " .. condition .. " }}", leg, "merge_group", "refs/heads/gh-readonly-queue/main", named)
         end
         if runs ~= false and runs ~= "" then ran[#ran + 1] = phase end
       end
@@ -2449,7 +2428,8 @@ local function test_check_leaves_the_legs_saves_to_the_suite()
         condition:find("steps.assemble.outcome !=", 1, true) == nil, name .. " saves a boot alone: " .. condition)
   end
   for name, leg in pairs(platform_legs("push")) do
-    local assembles = evaluate("${{ " .. assert(step_with_id(steps, "assemble")["if"]) .. " }}", leg, "push", "refs/heads/main")
+    local assembles = evaluate("${{ " .. assert(step_with_id(steps, "assemble")["if"]) .. " }}", leg, "push", "refs/heads/main",
+      { ["steps.changed.outputs.assemble"] = "" })
     assert((assembles ~= false and assembles ~= "") == (name ~= "check"), name .. " assembles otherwise on main's push")
   end
 end
@@ -2693,7 +2673,7 @@ local function test_a_pull_request_runs_the_suites_and_the_light_check()
   for name, leg in pairs(platform_legs("pr")) do
     local named <const>: {string: Value} = {
       ["runner.os"] = if leg["image"] == "" then "macOS" else "Linux" end, ["github.event.schedule"] = "",
-      ["steps.ceilings-base.outputs.sha"] = "base",
+      ["steps.ceilings-base.outputs.sha"] = "base", ["steps.changed.outputs.assemble"] = "",
     }
     local ran: mut {string} = {}
     for _, step in ipairs(steps) do
@@ -2701,13 +2681,17 @@ local function test_a_pull_request_runs_the_suites_and_the_light_check()
       if phase ~= nil and phase ~= "portable-boundary" then
         local runs: Value = true
         if step["if"] ~= nil then
-          runs = evaluate("${{ " .. step["if"]! .. " }}", leg, "pull_request", "refs/pull/1/merge", nil, named)
+          runs = evaluate("${{ " .. step["if"]! .. " }}", leg, "pull_request", "refs/pull/1/merge", named)
         end
         if runs ~= false and runs ~= "" then ran[#ran + 1] = phase end
       end
     end
     assert(table.concat(ran, " ") == want[name], name .. " runs " .. table.concat(ran, " ") .. " on a pull request")
   end
+  -- Where the paths changed are ones assemble runs on, `check`, whose step names them, runs it too.
+  local assemble = "${{ " .. assert(step_with_id(steps, "assemble")["if"]) .. " }}"
+  assert(evaluate(assemble, platform_legs("pr")["check"]!, "pull_request", "refs/pull/1/merge",
+    { ["steps.changed.outputs.assemble"] = "run" }) == true, "a pull request that moves the pin runs no assemble")
   local changed = step_named(steps, "name the paths the commit changed")
   assert(changed["if"] == "matrix.leg == 'linux-x86_64' && " .. CHECK_PART .. " && (github.event_name == 'merge_group' || " ..
       "github.event_name == 'pull_request') && steps.ceilings-base.outputs.sha != ''" and map_of(changed.env)["BASE"] == "${{ steps.ceilings-base.outputs.sha }}" and
