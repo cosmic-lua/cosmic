@@ -50,10 +50,12 @@ Test.policy{
 
 --- The program: what it does depends on its first argument. "flows" sends
 --- requests at the relay and says what came back, a line `name<TAB>value`
---- each; "wait" sleeps until it is ended.
+--- each; "fetch" GETs a URL as a client that honours the proxy variables;
+--- "wait" sleeps until it is ended.
 local CLIENT <const> = [==[
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
+local Http = require("cosmic.http")
 local Net = require("cosmic.net")
 local sys = require("cosmic.sys")
 
@@ -153,10 +155,21 @@ return function(args)
     local peer = assert(conn:peer())
     say("peer", peer.host .. ":" .. tostring(peer.port))
     local at = assert(conn:address())
-    say("at", at.host .. ":" .. tostring(at.port))
+    say("at", tostring(at.host or at.kind) .. ":" .. tostring(at.port))
     assert(conn:write("child:" .. bytes(conn, 4)))
     conn:close()
     listener:close()
+  elseif args[1] == "fetch" then
+    -- A GET of the URL after it, as a client that honours the proxy
+    -- environment sends it (libcurl's own reading of it, as the curl
+    -- program's): `status` and `body`, or `failed` and why.
+    local got, why = Http.get(args[2], { timeout_ns = Clock.seconds(20) })
+    if got == nil then
+      say("failed", why)
+    else
+      say("status", got.status)
+      say("body", got.body)
+    end
   elseif args[1] == "wait" then
     local _, _ = sys.nanosleep(Clock.seconds(120))
   elseif args[1] == "later" then
@@ -177,7 +190,7 @@ end
 --- this program's core runs it.
 local function sealed_client(tmp: string): string, string
   local chunk = assert(load(CLIENT, "=relay_client"))
-  local requires = { "cosmic.clock", "cosmic.fs", "cosmic.net", "cosmic.net.passage" }
+  local requires = { "cosmic.clock", "cosmic.fs", "cosmic.http", "cosmic.net", "cosmic.net.passage" }
   local path = tmp .. "/client.db"
   local digest = assert(Store.seal(Store.closure(requires), path, { unchecked_bytecode = true, extra = { name = "relay_client",
     bytecode = string.dump(chunk), source = CLIENT, requires = requires } })) -- checked: not_assignable
@@ -867,4 +880,130 @@ local function test_a_passage_hands_the_child_what_the_starter_admits(tmp: strin
   assert(reply == "child:ping", reply)
   assert(fields["peer"] == client, tostring(fields["peer"]) .. " is not " .. client)
   assert(fields["at"] == "127.0.0.2:" .. tostring(listen_port), tostring(fields["at"]))
+end
+
+--- A network of sandboxes: child A's `connect` target `b:8080` is routed
+--- by this process to child B's passage, so A reaches B with no network
+--- of the host's between them; B is told the connection came from `a`.
+--- A route naming no connect target of the policy fails the start.
+local function test_one_child_reaches_another_through_a_route(tmp: string)
+  local database = sealed_client(tmp)
+  local said_a: {string: string}? = nil
+  local said_b: {string: string}? = nil
+  local refusal: string? = nil
+  Poll.run(function()
+    local gate = assert(Passage.open())
+    local b, b_why = Child.start({ assert(Proc.executable()), "passage" }, {
+      policy = { setup = { database = { path = database } } },
+      fds = { [3] = gate.child_fd }, stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60),
+    })
+    gate:started()
+    if b == nil then
+      assert(ChildPolicy.unsandboxable(tostring(b_why)), "the start was refused: " .. tostring(b_why))
+      refusal = tostring(b_why)
+      local _, _ = gate:close()
+      return
+    end
+    local stray, stray_why = Child.run({ assert(Proc.executable()), "targets", "b:8080" }, {
+      policy = { setup = { database = { path = database } }, grants = { { connect = "b:8080" } } },
+      routes = { ["c:8080"] = gate:route() }, stdout = "null", stderr = "null", timeout_ns = Clock.seconds(60),
+    })
+    assert(stray == nil and tostring(stray_why):find('routes "c:8080" is no connect target', 1, true) ~= nil,
+      tostring(stray_why))
+    local wide, wide_why = Child.run({ assert(Proc.executable()), "targets", "b:8080" }, {
+      policy = { setup = { database = { path = database } }, grants = { { connect = "b:*" } } },
+      routes = { ["b:*"] = gate:route() }, stdout = "null", stderr = "null", timeout_ns = Clock.seconds(60),
+    })
+    assert(wide == nil and tostring(wide_why):find("names no single host and port", 1, true) ~= nil, tostring(wide_why))
+    local twice, twice_why = Child.run({ assert(Proc.executable()), "targets", "b:8080" }, {
+      policy = { setup = { database = { path = database } }, grants = { { connect = "b:8080" } } },
+      routes = { ["b:8080"] = gate:route(), ["B.:8080"] = gate:route() }, stdout = "null", stderr = "null",
+      timeout_ns = Clock.seconds(60),
+    })
+    assert(twice == nil and tostring(twice_why):find("name one target", 1, true) ~= nil, tostring(twice_why))
+    local bare, bare_why = Child.run({ assert(Proc.executable()), "targets", "b:8080" }, {
+      policy = { setup = { database = { path = database } } },
+      routes = { ["b:8080"] = gate:route() }, stdout = "null", stderr = "null", timeout_ns = Clock.seconds(60),
+    })
+    assert(bare == nil and tostring(bare_why):find("grants no connect", 1, true) ~= nil, tostring(bare_why))
+    -- A name in another case, with a final dot, is the routed target; a
+    -- granted port no route names is not routed, and never reaches B.
+    local a, a_why = Child.run({ assert(Proc.executable()), "targets", "b:9090", "B.:8080" }, {
+      policy = { setup = { database = { path = database } }, grants = { { connect = "b:8080" }, { connect = "b:9090" } } },
+      routes = { ["b:8080"] = gate:route(Net.tcp("a", 0)) },
+      stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60),
+    })
+    local result_b = assert(b:wait())
+    local _, _ = gate:close()
+    local ran_a = assert(a, a_why)
+    assert(ran_a.ok, "a: exit " .. tostring(ran_a.code) .. ": " .. tostring(ran_a.stderr))
+    assert(result_b.ok, "b: exit " .. tostring(result_b.code) .. ": " .. tostring(result_b.stderr))
+    said_a, said_b = fixture.fields(assert(ran_a.stdout)), fixture.fields(assert(result_b.stdout))
+  end)
+  local refusal_value = refusal
+  if refusal_value ~= nil then Test.skip(refusal_value) end
+  local fields_a, fields_b = assert(said_a), assert(said_b)
+  assert(fields_a["B.:8080"] == "HTTP/1.1 200 Connection established", tostring(fields_a["B.:8080"]))
+  assert(fields_a["B.:8080_echo"] == "child:pin", tostring(fields_a["B.:8080_echo"]))
+  assert(fields_a["b:9090"] ~= "HTTP/1.1 200 Connection established", "an unrouted port was connected")
+  assert(fields_b["peer"] == "a:0", tostring(fields_b["peer"]))
+end
+
+--- What the program says of a GET of `url` (its `fetch` mode), started
+--- under a policy granting `target` with `loopback` as its own network's
+--- addresses: ends the test, skipped, where the host gives no sandbox.
+local function fetched(tmp: string, target: string, url: string, loopback?: {string}): {string:string}
+  local grants: mut {Sandbox.Grant} = { { connect = target } }
+  for _, address in ipairs(loopback or {}) do
+    grants[#grants + 1] = { loopback = address }
+  end
+  local result, why = Child.run({ assert(Proc.executable()), "fetch", url }, {
+    policy = { setup = { database = { path = (sealed_client(tmp)) } }, grants = grants },
+    stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60) })
+  if result == nil then
+    if ChildPolicy.unsandboxable(tostring(why)) then Test.skip(tostring(why)) end
+    error("the start was refused: " .. tostring(why))
+  end
+  assert(result.ok, "exit " .. tostring(result.code) .. ": " .. tostring(result.stderr))
+  return fixture.fields(assert(result.stdout))
+end
+
+--- Runs `body` with an HTTP server at a port of 127.0.0.1 of the worker's
+--- network that responds to every request with "hello from the host".
+local function serving_hello(body: function(port: integer))
+  Net.with_loopback(function(conn: Net.Conn)
+    local seen = ""
+    while not seen:find("\r\n\r\n", 1, true) do
+      local chunk, _ = conn:read(4096)
+      if chunk == nil or chunk == false then break end
+      seen = seen .. chunk
+    end
+    local _, _ = conn:write("HTTP/1.1 200 OK\r\nContent-Length: 19\r\nConnection: close\r\n\r\nhello from the host")
+  end, body)
+end
+
+--- A client that honours the proxy environment reaches a service of the
+--- host's own loopback that a `connect` target names, at 127.0.0.1: the
+--- relay's `NO_PROXY` leaves that address out (internal/cosmic/relay_config.tl's
+--- `proxy_env`), so the request goes to the relay, which reaches the
+--- server in the worker's network; the program's own network does not.
+local function test_a_proxy_client_reaches_a_granted_host_loopback_service(tmp: string)
+  serving_hello(function(port: integer)
+    local said = fetched(tmp, "127.0.0.1:" .. tostring(port), "http://127.0.0.1:" .. tostring(port) .. "/")
+    assert(said["status"] == "200" and said["body"] == "hello from the host",
+      tostring(said["status"]) .. ": " .. tostring(said["body"] or said["failed"]))
+  end)
+end
+
+--- An address the policy declares under `loopback` stays direct: the
+--- client dials it in the program's own network, where nothing listens,
+--- and the relay is never asked (through it the request would get the
+--- relay's 403 response, not a failure to connect).
+local function test_a_declared_loopback_address_stays_direct(tmp: string)
+  serving_hello(function(port: integer)
+    local said = fetched(tmp, "127.0.0.1:" .. tostring(port), "http://127.0.0.2:" .. tostring(port) .. "/", { "127.0.0.2" })
+    local failed = said["failed"] or ""
+    assert(said["status"] == nil and failed:find("onnect", 1, true) ~= nil and failed:find("127.0.0.2", 1, true) ~= nil,
+      tostring(said["status"]) .. ": " .. failed)
+  end)
 end

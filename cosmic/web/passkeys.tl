@@ -58,7 +58,8 @@
 --- it, for every request of the session after while the store keeps the
 --- passkey: removing one ([`Store.remove`]) logs out every session it
 --- logged in, at its next request, though the session and what else it
---- holds stay. The session is bound
+--- holds stay. A login takes the place of one with [`Web.oidc`]; a
+--- registration, whose user the app named, leaves it. The session is bound
 --- ([`Handle:bind_subject`]) to the user handle in base64url.
 ---
 --- [`cosmic.web.session`]'s middleware must run outside this one. Under
@@ -187,7 +188,7 @@ end
 local IDENTITY: Types.Key<Passkeys.Identity> = Identities.PASSKEY
 
 --- The session key of who logged in.
-local KEPT <const> = "_passkey"
+local KEPT <const> = Login.PASSKEY
 --- The session keys of the registrations and logins under way, by
 --- challenge, apart, so a page that waits in autofill for a login can
 --- still register.
@@ -402,7 +403,8 @@ function Passkeys.middleware(opts: Passkeys.Options): Types.Middleware
     }
   end
 
-  --- Logs in with `credential`, in a regenerated session.
+  --- Logs in with `credential`, in a regenerated session. A login of
+  --- [`Web.oidc`] stays: a caller whose user may be another forgets it.
   local function log_in(session: Session.Handle, credential: Webauthn.Credential, verified: boolean)
     session:regenerate()
     local handle = Codec.base64url(credential.user_handle)
@@ -484,6 +486,7 @@ function Passkeys.middleware(opts: Passkeys.Options): Types.Middleware
     if not updated then
       return Response.problem(401, "this passkey is not registered here")
     end
+    Login.forget(session)
     log_in(session, credential, assertion.user_verified)
     local next_path = Login.next_of(req)
     return Response.json({ next = next_path })

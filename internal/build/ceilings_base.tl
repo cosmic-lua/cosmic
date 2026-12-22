@@ -325,7 +325,7 @@ local function marked_lines(text: string, name: string): {string: integer}
     lines[#lines + 1] = line
   end
   for _, mark in ipairs(marks) do
-    local held = strings_blanked((Markers.bare(lines[mark.line] or "")):match("^%s*(.-)%s*$") or "")
+    local held = strings_blanked(Markers.code(lines[mark.line] or ""))
     for _, segment in ipairs(mark.segments) do
       for code, n in pairs(segment.counts) do
         local key = segment.stage .. " " .. code .. "\0" .. held
@@ -354,16 +354,6 @@ local function counted(path: string): boolean
   return path:sub(-3) == ".tl" and path:sub(1, 7) ~= "vendor/"
 end
 
---- Whether `content` mentions a marker's keyword, so may hold a marker.
-local function mentions(content: string, keys: {string}): boolean
-  for _, key in ipairs(keys) do
-    if content:find(key, 1, true) ~= nil then
-      return true
-    end
-  end
-  return false
-end
-
 --- The markers each file holds at `base`, by file and code, read from the commit: the files that mention the keyword,
 --- then their blobs. A file the tree at `root` holds as the base does is read from disk, and lexed only where it is held
 --- or a refusal's words ask. nil and why where the checkout cannot say.
@@ -378,7 +368,6 @@ local function base_marks(root: string, base: string, held: CeilingsBase.Held, s
     if counted(path) then names[#names + 1] = path end
   end
   table.sort(names)
-  local keys = Markers.keys()
   local out: mut {string: {string: integer}} = {}
   local gone: mut {string: integer} = {}
   local unlexed: mut {string: boolean} = {}
@@ -393,7 +382,7 @@ local function base_marks(root: string, base: string, held: CeilingsBase.Held, s
     else
       -- A file the change left as it was holds the markers the tree's holds: no lexing for it.
       local there, _ = Fs.read(root .. "/" .. path)
-      if there ~= nil and mentions(there, keys) then
+      if there ~= nil and Markers.mentions(there) then
         out[path] = held[path]!
       end
     end
@@ -404,7 +393,7 @@ local function base_marks(root: string, base: string, held: CeilingsBase.Held, s
   end
   for _, path in ipairs(changed) do
     local content = assert(contents[path])
-    if mentions(content, keys) then
+    if Markers.mentions(content) then
       local there, _ = Fs.read(root .. "/" .. path)
       local mine = held[path]
       if there == content and mine ~= nil then
@@ -480,10 +469,9 @@ local function marks_rise(root: string, base: string, held: CeilingsBase.Held, s
     local bare = code:match(" (%S+)$") or code
     if anywhere[bare] ~= true and not lexed then
       lexed = true
-      local keys = Markers.keys()
       for path in pairs(based.unlexed) do
         local content, _ = Fs.read(root .. "/" .. path)
-        if content ~= nil and mentions(content, keys) then
+        if content ~= nil and Markers.mentions(content) then
           hold_codes(Markers.counts(content, path))
         end
       end

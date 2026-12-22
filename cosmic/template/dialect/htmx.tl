@@ -28,8 +28,7 @@ local JSON <const>: types.Rule = { class = "json", why = "" }
 --- runs, but a selector chosen by data retargets where a response lands.
 -- TODO: a slot in an attribute selector (`[data-id='{{.id}}']`) or a whole
 -- selector from trusted code is refused; once cosmic.html has a CSS string
--- escaper (the JS and CSS escapers on doc/roadmap.md) the class takes the
--- first, and a typed selector value the second.
+-- escaper, the class takes the first, and a typed selector value the second.
 local SELECTOR <const>: types.Rule = { class = "selector", why = "" }
 
 local def: types.Def = {

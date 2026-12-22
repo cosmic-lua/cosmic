@@ -13,7 +13,7 @@ local type Ctx = Context.Ctx
 local below = Context.below
 local members_of = Context.members_of
 local path_key = Context.path_key
-local peel = Context.peel
+local peel = Ast.peel
 local member_types = Fields.member_types
 local put_in = Lookup.put_in
 

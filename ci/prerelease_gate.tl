@@ -103,7 +103,7 @@ end
 --- (which lists the newest first) of its two newest tag days, newest
 --- first by day and then by the time each was published. Only a tag
 --- `<YYYYMMDD>-<commit>` names a release `publish` made (not
---- vendor-libs-*, nor next-*). A tag's day is its commit's committer
+--- vendor-libs-*). A tag's day is its commit's committer
 --- date, which need not grow along history (a clock off near midnight,
 --- a commit made one day and landed the next), so the newest by day is
 --- not surely the newest by history: each of the two newest days' counts.

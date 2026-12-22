@@ -192,6 +192,7 @@ end
 --- Whether `candidate` is a token of this secret: the right length, the
 --- right alphabet, and, unmasked, equal to `secret` in constant time.
 local function valid(secret: string, candidate: string): boolean
+  -- mutation: redundant: the 64 bytes and round trip below refuse every other length; this one only skips decoding a long candidate
   if #candidate ~= TOKEN_LENGTH then return false end
   local raw, _ = Codec.unbase64url(candidate)
   if raw == nil or #raw ~= 64 or Codec.base64url(raw) ~= candidate then return false end

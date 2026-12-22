@@ -44,6 +44,7 @@ end
 local record Settings
   password?: string
   idle?: integer
+  stats?: Proxy.Stats
 end
 
 local function with_proxy(opts: Settings, body: function(port: integer, dialed: {string}, logged: {string}))
@@ -67,7 +68,8 @@ local function with_proxy(opts: Settings, body: function(port: integer, dialed: 
           logged[#logged + 1] = line
         end,
         pac = function(): string return Proxy.pac("127.0.0.1:1080", "example.ts.net") end,
-        timeouts = { idle = opts.idle },
+        status = function(): string return "the status page\n" end,
+        stats = opts.stats, timeouts = { idle = opts.idle },
       })
     end, function(port: integer) body(port, dialed, logged) end)
   end)
@@ -200,6 +202,7 @@ local function test_pac_matches_tailnet_hosts()
   local pac = Proxy.pac("127.0.0.1:1080", "Example.ts.net")
   assert(pac:find("\"example.ts.net\"", 1, true) and pac:find("100\\.(6[4-9]", 1, true), pac)
   assert(not Proxy.pac("127.0.0.1:1080", ""):find("dnsDomainIs", 1, true))
+  assert(pac:find('isPlainHostName(host) && host !== "localhost" && host.indexOf(":") < 0', 1, true), pac)
 end
 
 --- What `conn` sends until it ends, and whether it ended within the wait.
@@ -252,5 +255,51 @@ local function test_a_dial_outside_the_tailnet_is_forbidden()
     assert(conn:write("CONNECT refused.example.com:443 HTTP/1.1\r\n\r\n"))
     local got = read_until(conn, "\r\n\r\n")
     assert(got:find("^HTTP/1.1 403 ") ~= nil, got)
+  end)
+end
+
+local function test_the_status_page_and_what_it_counts()
+  local stats: Proxy.Stats = { open = 0, served = 0, refused = 0, up = 0, down = 0 }
+  with_proxy({ stats = stats }, function(port: integer)
+    local page <close> = client(port)
+    assert(page:write("GET /status HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"))
+    local got = read_until(page, "the status page")
+    assert(got:find("^HTTP/1.1 200 OK") ~= nil and got:find("text/plain", 1, true) ~= nil, got)
+    local conn <close> = client(port)
+    assert(conn:write("CONNECT wiki:443 HTTP/1.1\r\n\r\nfour"))
+    assert(read_until(conn, "re four"):find("re four", 1, true) ~= nil)
+    assert(conn:shutdown("write"))
+    local _, ended = read_to_end(conn)
+    assert(ended)
+    local gone <close> = client(port)
+    assert(gone:write("CONNECT gone.example.ts.net:443 HTTP/1.1\r\n\r\n"))
+    local _, _ = read_to_end(gone)
+  end)
+  assert(stats.served == 1 and stats.open == 0 and stats.refused == 1, ("%d %d %d"):format(stats.served, stats.open,
+    stats.refused))
+  assert(stats.up == 4 and stats.down == 7, ("%d %d"):format(stats.up, stats.down))
+end
+
+local function test_the_status_page_asks_for_the_password()
+  with_proxy({ password = "sesame" }, function(port: integer, _: {string}, logged: {string})
+    local bare <close> = client(port)
+    assert(bare:write("GET /status HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"))
+    local refused, _ = read_to_end(bare)
+    assert(refused:find("^HTTP/1.1 401 ") ~= nil and refused:find("WWW-Authenticate: Basic", 1, true) ~= nil, refused)
+    assert(#logged == 0, "a request yet to send its credential is no news")
+    local rebound <close> = client(port)
+    assert(rebound:write("GET /status HTTP/1.1\r\nHost: evil.example:1080\r\nAuthorization: Basic " ..
+        Codec.base64("u:sesame") .. "\r\n\r\n"))
+    local other, _ = read_to_end(rebound)
+    assert(other:find("^HTTP/1.1 421 ") ~= nil and not other:find("\r\n\r\n%S"), other)
+    local authed <close> = client(port)
+    assert(authed:write("GET /status HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Basic " ..
+        Codec.base64("u:sesame") .. "\r\n\r\n"))
+    local got, _ = read_to_end(authed)
+    assert(got:find("^HTTP/1.1 200 ") ~= nil and got:find("the status page", 1, true) ~= nil, got)
+    local proxied <close> = client(port)
+    assert(proxied:write("CONNECT wiki:443 HTTP/1.1\r\n\r\n"))
+    assert(read_until(proxied, "\r\n\r\n"):find("^HTTP/1.1 407 ") ~= nil)
+    assert(#logged == 1, "a CONNECT yet to send its credential is no news: " .. table.concat(logged, "; "))
   end)
 end

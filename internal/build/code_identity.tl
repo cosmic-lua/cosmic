@@ -3,7 +3,6 @@
 --- apart from the checker, so that a run whose every module a cache holds names the compile without loading the
 --- checker's hundred modules.
 
-local AnalysisSchema = require("internal.build.analysis_schema")
 local CodeHash = require("internal.build.code_hash")
 local CodeWalk = require("internal.build.code_walk")
 local Hash = require("cosmic.hash")
@@ -14,9 +13,9 @@ local Store = require("cosmic.store")
 local _ = require("internal.build.reads.pipeline")
 
 local record code_identity
-  --- The identity of the code over the modules `source` and `requires` cover, as [`code_identity.coded`] hashes
-  --- it: what [`internal.build.stamps`] keeps as `stamp_coded`.
-  code_of: function(source: function(name: string): string?, requires: function(name: string): {string}): string
+  --- The identity of the code over the modules `read` covers, as [`code_identity.coded`] hashes it: what
+  --- [`internal.build.stamps`] keeps as `stamp_coded`. Nil and why where the walk fails or `read` refuses a module.
+  code_of: function(read: CodeHash.Reader): string?, string
 
   --- The tool string a compile is keyed by, given the one the harness chose ([`internal.build.grammar_mode`]'s `tool`): that and the
   --- identity of the code that reads and checks a source, which is the source, as the running binary carries it,
@@ -32,69 +31,14 @@ local record code_identity
   coded_of: function(tool: string, db: Sqlite.Handle): string?, string
 end
 
---- Where the identity of the code finds a module's source and what it requires.
-local record Reader
-  source: function(name: string): string?
-  requires: function(name: string): {string}
-end
-
 --- The identity of the code that reads and checks ([`code_identity.coded`]), over the modules `reader` covers: each module
 --- of [`internal.build.code_walk`]'s walk from this one by its name and its code text ([`internal.build.code_text`]), so that an edit to a
 --- comment or to layout moves no compile's key. What the walk leaves out of this module's own
---- requires, and why, is [`CodeWalk.type_only`].
-local function identity(reader: Reader): string
+--- requires, and why, is [`CodeWalk.type_only`]. Nil and why where the walk fails or `reader` refuses a module.
+local function identity(reader: CodeHash.Reader): string?, string
   local names, trouble = CodeWalk.reach(CodeWalk.pipeline, reader.requires)
-  assert(names, tostring(trouble))
-  local hash, refused = CodeHash.identity({ names = names, source = function(name: string): string?, string
-    return reader.source(name), ""
-  end })
-  return (assert(hash, refused))
-end
-
---- The code as the running binary carries it.
-local carried_code: Reader = {
-  source = function(name: string): string?
-    local source, _ = Store.source(name)
-    if source == nil then
-      -- Held without its source is no module the identity may leave out.
-      local withheld, trouble = Store.withheld(name)
-      if withheld == nil then error(tostring(trouble), 0) end
-      if withheld is string then error(withheld, 0) end
-    end
-    return source
-  end,
-  requires = function(name: string): {string}
-    local required, _ = Store.requires(name)
-    return required or {}
-  end,
-}
-
---- The code as the working database `db` stages it: a boot runs the tree's own, which the bootstrap release that runs it does
---- not carry. A declaration is no code, and the binary holds no source for one.
-local function staged_code(db: Sqlite.Handle): Reader
-  return {
-    source = function(name: string): string?
-      local rows, _ = db:rows("SELECT source FROM inputs WHERE path = ?1 AND " .. AnalysisSchema.not_declaration("kind") .. " LIMIT 1", { { text = name } })
-      if rows == nil then
-        return nil
-      end
-      local row = rows[1]
-      if row == nil then
-        return nil
-      end
-      return row:text(1)
-    end,
-    requires = function(name: string): {string}
-      local rows, _ = db:rows(
-        "SELECT DISTINCT r.name FROM inputs i JOIN requires r ON r.source_hash = i.source_hash " ..
-          "WHERE i.path = ?1 AND " .. AnalysisSchema.not_declaration("i.kind") .. " ORDER BY r.name", { { text = name } })
-      local out: mut {string} = {}
-      for _, row in ipairs(rows or {}) do
-        out[#out + 1] = row:text(1)
-      end
-      return out
-    end,
-  }
+  if names == nil then return nil, tostring(trouble) end
+  return CodeHash.identity({ names = names, source = reader.source })
 end
 
 --- The identity of the code the running binary carries, which nothing in this process changes: read once, rather than
@@ -105,14 +49,19 @@ end
 
 local carried_identity: Remembered = { code = nil }
 
-function code_identity.code_of(source: function(name: string): string?, requires: function(name: string): {string}): string
-  return identity({ source = source, requires = requires })
+function code_identity.code_of(read: CodeHash.Reader): string?, string
+  return identity(read)
 end
 
 function code_identity.coded(tool: string): string
   local code = carried_identity.code
   if code == nil then
-    code = Stamp.read("stamp_coded") or identity(carried_code)
+    code = Stamp.read("stamp_coded")
+    if code == nil then
+      local worked, trouble = identity(CodeHash.carried(Store.source, Store.withheld))
+      if worked == nil then error(trouble, 0) end
+      code = worked
+    end
     carried_identity.code = code
   end
   return Hash.hex_sha256(tool .. "\0" .. code)
@@ -130,7 +79,9 @@ function code_identity.coded_of(tool: string, db: Sqlite.Handle): string?, strin
   if count == nil or count:integer(1) == 0 then
     return nil, "internal/build/pipeline.tl is not parsed yet, so the code that reads the tree cannot be named"
   end
-  return Hash.hex_sha256(tool .. "\0" .. identity(staged_code(db))), ""
+  local code, code_trouble = identity(CodeHash.staged(db))
+  if code == nil then return nil, code_trouble end
+  return Hash.hex_sha256(tool .. "\0" .. code), ""
 end
 
 return code_identity

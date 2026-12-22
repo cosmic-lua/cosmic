@@ -301,7 +301,7 @@ local function same_files(paths: {test_hold.Path}, path: string): {string}
   local out: mut {string} = {}
   local file, _ = sys.stat(path)
   local named, _ = sys.readlink(path)
-  local core_name = if named ~= nil then named:match("/(core%-[^/]+)$") else nil end
+  local core_name = (named or path):match("/(core%-[^/]+)$")
   for _, grant in ipairs(paths) do
     local there, _ = sys.stat(grant.path)
     if there ~= nil and there.kind == "file" and (file ~= nil and there.dev == file.dev and there.ino == file.ino or
@@ -310,6 +310,31 @@ local function same_files(paths: {test_hold.Path}, path: string): {string}
     end
   end
   return out
+end
+
+--- `paths` with `r` at `core`, the core this process runs, where no grant
+--- names it but one that reads is the same core at another path
+--- ([`same_files`]): the bytes are granted already, and a test reads them
+--- by the name [`Proc.executable`] gives. `paths` as given otherwise.
+--- @param paths a hold's paths
+--- @param core the path of the running core
+--- @return the paths
+function test_hold.with_copy(paths: {test_hold.Path}, core: string): {test_hold.Path}
+  local same: mut {string:boolean} = {}
+  for _, path in ipairs(same_files(paths, core)) do
+    same[path] = true
+  end
+  if same[core] == true then return paths end
+  for _, grant in ipairs(paths) do
+    if same[grant.path] == true and grant.letters:find("r", 1, true) ~= nil then
+      local out: mut {test_hold.Path} = { { path = core, letters = "r" } }
+      for _, given in ipairs(paths) do
+        out[#out + 1] = given
+      end
+      return out
+    end
+  end
+  return paths
 end
 
 --- Why the start's hold is not one the restriction may leave sockets and
@@ -389,12 +414,16 @@ function test_hold.restrict(text: string, fds: {integer}, dropped?: {string}): b
       if there ~= nil and there.kind == "file" then own[#own + 1] = stamp end
     end
   end
+  -- A root caller's start runs a copy of the core (/run/cosmic-sandbox-cores),
+  -- which the hold does not name; it reads as the core it copies does.
+  local core, _ = sys.readlink("/proc/self/exe")
+  local paths = if core == nil then hold.paths else test_hold.with_copy(hold.paths, core) end
   local gone: mut {string:boolean} = {}
   for _, path in ipairs(dropped or {}) do
     gone[path] = true
   end
   local grants: mut {process.Grant} = {}
-  for _, grant in ipairs(test_hold.without(hold.paths, own)) do
+  for _, grant in ipairs(test_hold.without(paths, own)) do
     -- A grant left that runs one of this program's files would let the
     -- test run the tool: refuse it rather than hold the worker short.
     if grant.letters:find("x", 1, true) ~= nil then

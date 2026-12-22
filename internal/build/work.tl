@@ -1780,21 +1780,13 @@ local function links_finder(db: Database): string?, string
   if recorded["links_boot"] == boot_hash and recorded["links_by"] ~= nil then
     return recorded["links_by"], ""
   end
-  local names, reach_trouble = CodeWalk.reach(CodeWalk.links, Store.requires)
+  local carried = CodeHash.carried(Store.source, Store.withheld)
+  local names, reach_trouble = CodeWalk.reach(CodeWalk.links, carried.requires)
   if names == nil then
     return nil, tostring(reach_trouble)
   end
   -- A module of the walk with no source (a native module) is left out of the identity, not hashed as empty.
-  local finder, refused = CodeHash.identity({ names = names, source = function(name: string): string?, string
-    local source, _ = Store.source(name)
-    if source == nil then
-      -- Held without its source is no module the identity may leave out.
-      local withheld, trouble = Store.withheld(name)
-      if withheld == nil then return nil, tostring(trouble) end
-      if withheld is string then return nil, withheld end
-    end
-    return source, ""
-  end })
+  local finder, refused = CodeHash.identity({ names = names, source = carried.source })
   if finder == nil then
     return nil, refused
   end

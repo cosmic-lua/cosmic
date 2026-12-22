@@ -24,7 +24,6 @@ local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
-local Failure = require("cosmic.failure")
 local CodeHash = require("internal.build.code_hash")
 local CodeWalk = require("internal.build.code_walk")
 local Stamp = require("internal.build.stamp")
@@ -62,18 +61,13 @@ local type tree = require("internal.build.tree")
 local record importer
   type Module = plans.Module
 
-  --- Where the code that analyzes is read from, as [`Store.requires`]
-  --- and [`Store.source`] read it of the binary ([`importer.tree_code`]
-  --- reads it of the tree): what a module requires among the modules a
-  --- build plans, of which a declaration alone is none, sorted; and a
-  --- module's source, a declaration's ahead of a module's of the same
-  --- name. `basis` is the runtime basis it runs on: Lua's pin and
+  --- Where the code that analyzes is read from (`read`: [`CodeHash.carried`] for the binary,
+  --- [`CodeHash.staged`] for the tree, [`importer.tree_code`]), and `basis`, the runtime basis it runs on: Lua's pin and
   --- patches and the declarations the new checker types a program with
   --- ([`internal.build.identity`]'s [`Identities.runtime_basis`]).
   record Code
     basis: string
-    requires: function(string): ({string}) | (nil, Failure)
-    source: function(string): (string) | (nil, Failure)
+    read: CodeHash.Reader
   end
 
   record Result
@@ -294,16 +288,16 @@ local analyzer_roots: {string} = CodeWalk.analyzer_roots
 local record Walk
   names: {string}?
   trouble: string
-  --- Whether the walk stopped at a module held without its source ([`Store.withheld`]), not at one it could not read.
+  --- Whether the walk stopped at a module its reader refused ([`CodeHash.Reader`]): one held without its source
+  --- ([`Store.withheld`]), or one it could not read.
   withheld: boolean
 end
 
 local function walk_analyzer(code?: importer.Code): Walk
   -- A name at a time ([`Store.requires`]), not a query of a handle on
   -- the binary's database, which would read every module's rows.
-  local requires = if code ~= nil then code.requires else Store.requires end
-  local source_of = if code ~= nil then code.source else Store.source end
-  local reached, reach_trouble = CodeWalk.reach(CodeWalk.analyzer, requires)
+  local read = if code ~= nil then code.read else CodeHash.carried(Store.source, Store.withheld) end
+  local reached, reach_trouble = CodeWalk.reach(CodeWalk.analyzer, read.requires)
   if reached == nil then
     return { names = nil, trouble = tostring(reach_trouble), withheld = false }
   end
@@ -311,17 +305,13 @@ local function walk_analyzer(code?: importer.Code): Walk
   for _, name in ipairs(reached) do
     -- What the binary holds a module or a declaration of: what
     -- [`Store.source`] returns, of a name no hold holds.
-    local source, _ = source_of(name)
+    local source, refused = read.source(name)
     if source ~= nil then
       names[#names + 1] = name
-    elseif code == nil then
+    elseif refused ~= "" then
       -- A module the binary holds without its source (a pure test store)
       -- is held, not absent: its absence would shorten the set quietly.
-      local withheld, withheld_trouble = Store.withheld(name)
-      if withheld == nil then
-        return { names = nil, trouble = tostring(withheld_trouble), withheld = false }
-      end
-      if withheld is string then return { names = nil, trouble = withheld, withheld = true } end
+      return { names = nil, trouble = refused, withheld = true }
     end
   end
   table.sort(names)
@@ -354,65 +344,7 @@ function importer.tree_code(handle: work.Handle): importer.Code?, string
   if basis == nil then
     return nil, trouble
   end
-  local db = handle.db
-  -- What the binary's `imports` holds ([`internal.build.writer`]): the requires of
-  -- each module the build plans, kept where they name a planned module.
-  -- Every input but a declaration stands for a planned one here: the
-  -- only others left out -- a test or an example the compile refuses,
-  -- and every test and example once the tool's carried database drops
-  -- them -- no analyzer module requires, so the walk from the analyzer
-  -- never reaches them.
-  -- One query reads every edge, the first time a walk asks: a walk asks
-  -- of each module it reaches, and a query a module costs the walk as
-  -- many reads of `inputs` as it reaches modules.
-  local edges: {string: {string}}? = nil
-  local function requires(name: string): ({string}) | (nil, Failure)
-    if edges == nil then
-      local planned = "SELECT path FROM inputs WHERE " .. analysis_schema.not_declaration("kind")
-      local rows, rows_trouble = db:rows(
-        "SELECT DISTINCT i.path, r.name FROM inputs i " ..
-          "JOIN requires r ON r.source_hash = i.source_hash " ..
-          "WHERE i.path IN (" .. planned .. ") AND r.name IN (" .. planned .. ") " ..
-          "ORDER BY i.path, r.name", {})
-      if rows == nil then
-        return nil, rows_trouble
-      end
-      local read: mut {string: mut {string}} = {}
-      for _, row in ipairs(rows) do
-        local path = row:text(1)
-        local required = row:text(2)
-        local known = read[path]
-        if known == nil then
-          read[path] = { required }
-        else
-          known[#known + 1] = required
-        end
-      end
-      edges = read
-    end
-    local names: mut {string} = {}
-    local read = edges
-    if read == nil then return names end
-    for _, required in ipairs(read[name] or names) do
-      names[#names + 1] = required
-    end
-    return names
-  end
-  -- What [`Store.source`] returns: a declaration's source ahead of a
-  -- module's.
-  local function source(name: string): (string) | (nil, Failure)
-    local rows, rows_trouble = db:rows(
-      "SELECT source FROM inputs WHERE path = ?1 " ..
-        "ORDER BY " .. analysis_schema.declaration("kind") .. " DESC LIMIT 1", { text(name) })
-    if rows == nil then
-      return nil, rows_trouble
-    end
-    if #rows == 0 then
-      return nil, Failure.new("no module '" .. name .. "' in the tree")
-    end
-    return rows[1]:text(1)
-  end
-  return { basis = basis, requires = requires, source = source }, ""
+  return { basis = basis, read = CodeHash.staged(handle.db) }, ""
 end
 
 --- The identity of the analyzer `code` holds: the runtime basis it runs
@@ -443,13 +375,13 @@ local function analyzer_named(code?: importer.Code): string?, string
     if walk.withheld then return nil, walk.trouble end
     return CodeHash.whole(), ""
   end
-  local source_of = if code ~= nil then code.source else Store.source end
+  local read = if code ~= nil then code.read else CodeHash.carried(Store.source, Store.withheld) end
   -- Its code text ([`internal.build.code_text`]): an edit to a comment of the analyzer parses only the source it edits.
   return CodeHash.identity({
     names = modules, whole = true,
     head = (if code ~= nil then code.basis else Store.meta("runtime_basis") end) or "",
     source = function(name: string): string?, string
-      local source, _ = source_of(name)
+      local source, _ = read.source(name)
       return source, ""
     end,
   })
@@ -474,7 +406,7 @@ end
 --- the binary's, or in a boot, which carries no database, the tree's.
 local function running_analyzer(handle: work.Handle): string?, string
   local identity = ""
-  if Store.meta("boot_hash") ~= nil then
+  if not Store.booting() then
     local named, named_trouble = analyzer_named()
     if named == nil then return nil, named_trouble end
     identity = named
@@ -567,26 +499,8 @@ end
 --- ([`internal.build.syntax_receivers`], [`internal.build.syntax_contracts`]), by their code text: a boot names them by the tree's
 --- source, a built tool by the source it carries.
 local function receivers_identity(db: Database): string?, string
-  local booting = Store.meta("boot_hash") == nil
-  return CodeHash.identity({ names = CodeWalk.receivers_modules, whole = true, source = function(name: string): string?, string
-    if booting then
-      local rows, trouble = db:rows("SELECT source FROM inputs WHERE path = ?1", { text(name) })
-      if rows == nil then
-        return nil, tostring(trouble)
-      end
-      local first = rows[1]
-      if first == nil then return nil, "" end
-      return first:text(1), ""
-    end
-    local carried, _ = Store.source(name)
-    if carried == nil then
-      -- Held without its source is no binary that lacks the module.
-      local withheld, withheld_trouble = Store.withheld(name)
-      if withheld == nil then return nil, tostring(withheld_trouble) end
-      if withheld is string then return nil, withheld end
-    end
-    return carried, ""
-  end })
+  local read = if Store.booting() then CodeHash.staged(db) else CodeHash.carried(Store.source, Store.withheld) end
+  return CodeHash.identity({ names = CodeWalk.receivers_modules, whole = true, source = read.source })
 end
 
 --- Forgets every compile, and the record-field uses found with it, when the code that finds those uses has changed since:
@@ -691,7 +605,7 @@ end
 -- format is versioned by internal.build.shared_compiles' `parsed_version`.
 local function shared_analyzer(handle: work.Handle, shared: importer.Shared,
                                sources: {Source}): string?, string
-  if Store.meta("boot_hash") ~= nil then
+  if not Store.booting() then
     return running_analyzer(handle)
   end
   local db = handle.db
@@ -996,7 +910,7 @@ function importer.derive(handle: work.Handle, shared?: importer.Shared,
   if taken == nil then
     return nil, derive_trouble
   end
-  if Store.meta("boot_hash") ~= nil then
+  if not Store.booting() then
     if shared ~= nil and #made > 0 then
       local identity, identity_trouble = running_analyzer(handle)
       if identity == nil then
@@ -2122,7 +2036,7 @@ local function prepare_compile(handle: work.Handle, tool: string,
     -- What it is made by is the code that reads: the checker and the readers. A boot runs the tree's own, which the
     -- tool it stands in for does not carry yet, so the tree says what it is; a rebuild runs the tool's.
     local code_identity = require("internal.build.code_identity")
-    if Store.meta("boot_hash") == nil then
+    if Store.booting() then
       local coded, coded_trouble = code_identity.coded_of(tool, handle.db)
       if coded == nil then return nil, coded_trouble end
       tool = coded

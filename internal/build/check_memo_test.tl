@@ -383,7 +383,7 @@ local function test_a_salt_moves_with_the_code_each_module_loads(tmp: string)
     core = "",
   }
   local function salt(): string
-    return check_memo.salt(root, { "lang/check/", "lang/prelude.d.tl" }, "v", reads)
+    return check_memo.salt_of(root, { "lang/check/", "lang/prelude.d.tl" }, "v", reads)
   end
   local base = salt()
   assert(base == salt())
@@ -398,7 +398,7 @@ local function test_a_salt_moves_with_the_code_each_module_loads(tmp: string)
   assert(salt() == base)
   local cored: check_memo.Reads = { requires = reads.requires, bytecode = reads.bytecode, holds = reads.holds,
     source = reads.source, core = "another core" }
-  assert(check_memo.salt(root, { "lang/check/", "lang/prelude.d.tl" }, "v", cored) ~= base,
+  assert(check_memo.salt_of(root, { "lang/check/", "lang/prelude.d.tl" }, "v", cored) ~= base,
     "another core left the salt as it was")
   declared_text = "the declaration of cosmic.sys, edited"
   assert(salt() ~= base, "an edit to a declaration the tool holds left the salt as it was")
@@ -406,7 +406,7 @@ local function test_a_salt_moves_with_the_code_each_module_loads(tmp: string)
   assert(Fs.write(root .. "/lang/prelude.d.tl", "-- two\n"))
   local declared = salt()
   assert(declared ~= base, "an edit to a declaration left the salt as it was")
-  assert(check_memo.salt(root, { "lang/check/", "lang/prelude.d.tl" }, "w", reads) ~= declared,
+  assert(check_memo.salt_of(root, { "lang/check/", "lang/prelude.d.tl" }, "w", reads) ~= declared,
     "another version left the salt as it was")
   unread = "lang.types"
   local unnamed = salt()

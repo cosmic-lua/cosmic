@@ -740,6 +740,43 @@ local function test_regenerate_drops_the_csrf_secret_and_keeps_the_rest()
   assert(client:get("/peek").body == "-/ada")
 end
 
+--- A login that waits (a code exchange) has read a session with no CSRF
+--- secret; one another request draws meanwhile, with a planted cookie, goes
+--- with the login all the same.
+local function test_regenerate_drops_a_csrf_secret_drawn_while_it_waited()
+  local meanwhile: mut {function()} = {}
+  local app = Web.app{
+    middleware = { Session.middleware(options((sqlite_store()))) },
+    routes = {
+      Web.post("/seed/:key", function(req: Web.Request): Web.Response
+        Session.of(req):set(assert(req.params["key"]), "drawn")
+        return Web.text("ok")
+      end),
+      Web.post("/login", function(req: Web.Request): Web.Response
+        local s = Session.of(req)
+        assert(s:get(Session.CSRF_KEY) == nil)
+        assert(meanwhile[1])()
+        s:regenerate()
+        return Web.text("in")
+      end),
+      Web.get("/peek/:key", function(req: Web.Request): Web.Response
+        return Web.text(Session.of(req):get_string(assert(req.params["key"])) or "-")
+      end),
+    },
+  }
+  local client = browser(app)
+  client:post("/seed/start")
+  local planted = assert(client.jar[NAME])
+  meanwhile[1] = function()
+    for _, key in ipairs({ Session.CSRF_KEY, "cart" }) do
+      assert(browser(app):post("/seed/" .. key, { cookies = { [NAME] = planted } }).status == 200)
+    end
+  end
+  assert(client:post("/login").status == 200)
+  assert(client:get("/peek/" .. Session.CSRF_KEY).body == "-")
+  assert(client:get("/peek/cart").body == "drawn", "what else another request wrote stays")
+end
+
 local function test_a_label_is_bounded_text_and_a_no_op_on_a_signed_cookie()
   local reasons: mut {string} = {}
   local app = Web.app{

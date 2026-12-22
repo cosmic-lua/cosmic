@@ -125,15 +125,14 @@ CREATE TABLE IF NOT EXISTS arms (
 
 --- The tables only an eval has, beside the shared `rounds` and `arms`. `agents_md` is 1 where the
 --- round's copies keep AGENTS.md and CLAUDE.md, 0 where they leave them out; `seed` drew the template tasks' targets.
---- Each is NULL for a round noted before its column was.
 local DDL <const> = [[
 CREATE TABLE IF NOT EXISTS eval_rounds (
   round TEXT PRIMARY KEY REFERENCES rounds (id),
   model TEXT NOT NULL,
   reps INTEGER NOT NULL,
   fixture TEXT NOT NULL,
-  agents_md INTEGER,
-  seed INTEGER
+  agents_md INTEGER NOT NULL,
+  seed INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS eval_arms (
   round TEXT NOT NULL,
@@ -211,52 +210,13 @@ local function maybe_text(row: Sqlite.Row, i: integer): string?
   return row:text(i)
 end
 
---- The names of the columns of the table `name` in `db`.
-local function columns(db: Runs.Store, name: string): ({string: boolean}) | (nil, Failure)
-  local found, why = db:rows("SELECT name FROM pragma_table_info(?1)", { { text = name } })
-  if found == nil then return nil, why end
-  local names: mut {string: boolean} = {}
-  for _, row in ipairs(found) do
-    names[row:text(1)] = true
-  end
-  return names
-end
-
---- Brings a database made before `eval_rounds.agents_md`, `eval_rounds.seed` and `eval_arms` to the tables of now: the
---- columns are added, and
---- the eval-only fields an older `arms` held are moved to `eval_arms`, so `arms` is the shared table again.
-local function upgrade(db: Runs.Store): (true) | (nil, Failure)
-  local rounds, rounds_why = columns(db, "eval_rounds")
-  if rounds == nil then return nil, rounds_why end
-  for _, column in ipairs({ "agents_md", "seed" }) do
-    if rounds[column] ~= true then
-      local added, added_why = db:exec("ALTER TABLE eval_rounds ADD COLUMN " .. column .. " INTEGER")
-      if not added then return nil, added_why end
-    end
-  end
-  local arms, arms_why = columns(db, "arms")
-  if arms == nil then return nil, arms_why end
-  if arms["effort"] == true then
-    local copied, copied_why = db:exec("INSERT OR IGNORE INTO eval_arms (round, name, effort, drop_bullets, commands) " ..
-        "SELECT round, name, effort, drop_bullets, commands FROM arms")
-    if not copied then return nil, copied_why end
-    -- Dropped once copied: the table is then the shared one, and a later open has nothing to bring over.
-    local dropped, dropped_why = db:exec("ALTER TABLE arms DROP COLUMN effort; ALTER TABLE arms DROP COLUMN drop_bullets; " ..
-        "ALTER TABLE arms DROP COLUMN commands")
-    if not dropped then return nil, dropped_why end
-  end
-  return true
-end
-
 --- Opens the database at `path`, made with its tables where it is new. Many processes may share it: one for each
 --- arm of a round.
 function Runs.open(path: string): (Runs.Store) | (nil, string)
   local db, why = Sqlite.open(path, { writable = true, wal = true, synchronous = "normal" })
   if db == nil then return nil, "runs database " .. path .. ": " .. tostring(why) end
   local made, made_why = db:transact(function(): (true) | (nil, Failure)
-    local tables, tables_why = db:exec(SHARED .. DDL)
-    if not tables then return nil, tables_why end
-    return upgrade(db)
+    return db:exec(SHARED .. DDL)
   end)
   if not made then
     local _, _ = db:close()
@@ -286,8 +246,7 @@ end
 
 --- Notes the round `round` and its `arms`, or finds them noted by an earlier call, when a round goes on. A round that
 --- goes on with another model, reps, fixture or `--no-agents-md` is refused, with why, and so is an arm whose binary,
---- effort, bullets or commands are not the ones noted: its runs would not measure one thing. All or none. A round
---- noted before `agents_md` or `seed` was kept cannot be held to it, and takes this call's.
+--- effort, bullets or commands are not the ones noted: its runs would not measure one thing. All or none.
 function Runs.begin(db: Runs.Store, round: Runs.Round, arms: {Runs.Arm}): (true) | (nil, string)
   local ok, why = db:transact(function(): (true) | (nil, Failure)
     local noted, noted_why = db:run("INSERT OR IGNORE INTO rounds (id, started_ns) VALUES (?1, ?2)",
@@ -298,20 +257,6 @@ function Runs.begin(db: Runs.Store, round: Runs.Round, arms: {Runs.Arm}): (true)
         "VALUES (?1, ?2, ?3, ?4, ?5, ?6)", { { text = round.id }, { text = round.model }, { integer = round.reps },
           { text = round.fixture }, { integer = keeps_agents_md(round) }, { integer = seed } })
     if not evals then return nil, evals_why end
-    -- A round noted before seed was kept ran each template task on its one old target: going on with drawn targets
-    -- would mix them under one rep.
-    local legacy, legacy_why = db:rows("SELECT 1 FROM eval_rounds WHERE round = ?1 AND seed IS NULL AND " ..
-        "EXISTS (SELECT 1 FROM runs WHERE runs.round = ?1)", { { text = round.id } })
-    if legacy == nil then return nil, legacy_why end
-    if #legacy > 0 then
-      return nil, Failure.new("round " .. round.id .. " began before --seed was kept, on each template task's old " ..
-          "target: begin another round")
-    end
-    -- A round noted before agents_md or seed was kept takes this call's.
-    local filled, filled_why = db:run("UPDATE eval_rounds SET agents_md = coalesce(agents_md, ?2), " ..
-        "seed = coalesce(seed, ?3) WHERE round = ?1", { { text = round.id }, { integer = keeps_agents_md(round) },
-          { integer = seed } })
-    if not filled then return nil, filled_why end
     local held, held_why = db:rows("SELECT model, reps, fixture, agents_md, seed FROM eval_rounds WHERE round = ?1",
       { { text = round.id } })
     if held == nil then return nil, held_why end
@@ -452,15 +397,6 @@ function Runs.arms(db: Runs.Store, round: string): ({string}) | (nil, string)
   return names
 end
 
---- The round noted last, but `except`: the one `--against` reads where none is named, which is not the round that reads.
-function Runs.latest(db: Runs.Store, except: string?): string?
-  local found, _ = db:rows("SELECT id FROM rounds WHERE id IS NOT ?1 AND EXISTS (SELECT 1 FROM runs WHERE runs.round = rounds.id) ORDER BY started_ns DESC, rowid DESC LIMIT 1",
-    { text_or_null(except) })
-  local row = found and found[1]
-  if row == nil then return nil end
-  return row:text(1)
-end
-
 --- What `round` says of each arm: refused snippets, causes and layers, and the binary it ran. An arm none of whose runs kept a spending is left
 --- out. Nil and why for a round with no runs.
 function Runs.earlier(db: Runs.Store, round: string): ({string: Runs.Earlier}) | (nil, string)
@@ -491,6 +427,33 @@ function Runs.earlier(db: Runs.Store, round: string): ({string: Runs.Earlier}) |
     if into ~= nil then into.sha = row:text(2) end
   end
   return by_arm
+end
+
+--- What `--against` reads of the runs database at `path`: what its round `round` says of each arm ([`Runs.earlier`]),
+--- or, where `round` is nil, the round noted last that has runs, but `except`, which is the round that reads. The
+--- database is only read. Nil and why where the file is not a database of rounds or holds no such round.
+function Runs.against(path: string, round: string?, except: string): ({string: Runs.Earlier}) | (nil, string)
+  local db, open_why = Sqlite.open(path)
+  if db == nil then return nil, tostring(open_why) end
+  local which = round
+  if which == nil then
+    local found, why = db:rows("SELECT id FROM rounds WHERE id <> ?1 AND EXISTS (SELECT 1 FROM runs WHERE runs.round = rounds.id) ORDER BY started_ns DESC, rowid DESC LIMIT 1",
+      { { text = except } })
+    if found == nil then
+      local _, _ = db:close()
+      return nil, "its rounds cannot be read: " .. tostring(why)
+    end
+    local row = found[1]
+    if row == nil then
+      local _, _ = db:close()
+      return nil, "it holds no other round"
+    end
+    which = row:text(1)
+  end
+  local earlier, why = Runs.earlier(db, which)
+  local _, _ = db:close()
+  if earlier == nil then return nil, why end
+  return earlier
 end
 
 --- The reason `round` ended before its last run, if it did.

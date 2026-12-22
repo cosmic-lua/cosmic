@@ -77,9 +77,8 @@ end
 --- "files" or "column". A row's message is the literal text of a real
 --- one, its dynamic parts left out, so nearly every one of its
 --- significant words is a word of the message it came from: at least two
---- of them, and all but one or at least three in four ("the JSON column's
---- name holds a NUL byte" shares only "json" and "column" with an
---- invalid JSON message, and is no match). Not all, since a literal glued
+--- of them, and all but one or at least three in four (a row that shares only
+--- "json" and "column" with an invalid JSON message is no match). Not all, since a literal glued
 --- to a dynamic part (`n .. "s found"`) makes a word the message does not
 --- hold. A number or a single letter is no evidence ("listeners is not
 --- 1 or 2" is no match for a message at "line 1, column 2"), so neither

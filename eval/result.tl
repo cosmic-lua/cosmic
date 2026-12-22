@@ -180,7 +180,7 @@ function Result.build(transcript: string?, files: Result.Files, grade: Result.Gr
   if summary ~= nil then
     local flagged: mut {string} = {}
     for line in summary:gmatch("[^\n]+") do
-      if line:sub(1, 8) == "BREACH: " or line:sub(1, 15) == "CONTAMINATION: " then
+      if line:sub(1, 15) == "CONTAMINATION: " then
         flagged[#flagged + 1] = line
       end
     end

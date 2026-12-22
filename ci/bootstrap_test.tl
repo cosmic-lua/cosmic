@@ -75,10 +75,10 @@ local function checkout_file(relative: string): string
 end
 
 --- A pin of `commit` whose release is tagged `<tag_prefix><commit>`:
---- `next-` as the earlier releases are, unless told otherwise.
+--- `20261018-` unless told otherwise.
 local function pin(path: string, commit: string, digest: string, tag_prefix?: string)
   assert(Fs.write(path, commit .. "\n" ..
-      "https://github.com/cosmic-lua/cosmic/releases/download/" .. (tag_prefix or "next-") ..
+      "https://github.com/cosmic-lua/cosmic/releases/download/" .. (tag_prefix or "20261018-") ..
       commit .. "/cosmic\n" .. digest .. "\n"))
 end
 
@@ -189,23 +189,23 @@ local function driver_project(tmp: string): string
   return project
 end
 
---- Both tags name a release: `next-<commit>` and `YYYYMMDD-<commit>`;
---- no other prefix, and no date of another length, is the pin's.
-local function test_bootstrap_accepts_either_tag_form_and_no_other(tmp: string)
+--- A `YYYYMMDD-<commit>` tag names a release; no other prefix (the `next-<commit>` of the earliest releases among
+--- them), and no date of another length, is the pin's.
+local function test_bootstrap_accepts_the_dated_tag_and_no_other(tmp: string)
   local program = assert(Proc.executable())
   local digest = Hash.hex_sha256((assert(Fs.read(program))))
   local commit = string.rep("a", 40)
   local root, cache = bootstrap_root(tmp, commit, digest)
   assert(Fs.write(cache .. "/cosmic-" .. digest, (assert(Fs.read(program))), 0x1ed))
   local n = 0
-  for _, accepted in ipairs({ "next-", "20261018-", "19700101-" }) do
+  for _, accepted in ipairs({ "20261018-", "19700101-" }) do
     n = n + 1
     pin(root .. "/ci/cosmic-driver.pin", commit, digest, accepted)
     local out = tmp .. "/accepted-" .. tostring(n) .. ".out"
     local result = bootstrap(tmp, root, out)
     assert(result.ok, accepted .. ": " .. tostring((assert(Fs.read(out)))))
   end
-  for _, refused_prefix in ipairs({ "latest-", "2026101-", "202610181-", "2026101a-", "-", "", "next-next-",
+  for _, refused_prefix in ipairs({ "next-", "latest-", "2026101-", "202610181-", "2026101a-", "-", "", "next-next-",
       "20261018-next-", "v20261018-" }) do
     n = n + 1
     pin(root .. "/ci/cosmic-driver.pin", commit, digest, refused_prefix)
@@ -213,7 +213,7 @@ local function test_bootstrap_accepts_either_tag_form_and_no_other(tmp: string)
     local result = bootstrap(tmp, root, out)
     assert(not result.ok, refused_prefix .. " was accepted")
   end
-  -- A release of another commit is refused in either form.
+  -- A release of another commit is refused.
   assert(Fs.write(root .. "/ci/cosmic-driver.pin", commit .. "\n" ..
       "https://github.com/cosmic-lua/cosmic/releases/download/20261018-" .. string.rep("b", 40) ..
       "/cosmic\n" .. digest .. "\n"))

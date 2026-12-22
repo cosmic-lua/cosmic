@@ -27,7 +27,12 @@
 --- run to the modules it names: a file, a module name (`tally_test`) or a
 --- directory. `<file or module>:<name>` narrows it to the one test of that
 --- name, a `test_*` or an example's, and a name that no test there has is
---- refused.
+--- refused. A selector that names no module or path is a test's name:
+--- `cosmic test test_words`, or `cosmic test words`, runs each test of
+--- that name in any module, and exits 4 when any file of the tree did not
+--- compile, since that file may hold one too. With `--against`, a test is
+--- named with its file. `--list` prints the tests that the selectors choose,
+--- each as the selector that runs it, and runs none.
 ---
 --- Each test runs in a process of its own. It fails when it runs past its
 --- timeout (`--timeout`; a module's `Test.policy { timeout = n }` makes it
@@ -102,10 +107,13 @@ local command: Flags.Command = {
     { line = "", about = "run every test of the tree" },
     { line = "tally_test.tl", about = "run one file's tests" },
     { line = "tally_test.tl:test_words", about = "run one test" },
+    { line = "test_words", about = "run the tests of this name, whatever file they are in" },
+    { line = "--list", about = "print every test, and run none" },
     { line = "--bench tally_test.tl", about = "time one file's benches" },
     { line = "--fuzz-deep tally_test.tl", about = "check one file's fuzz properties at many inputs" },
     { line = "--bench --against ~/old/cosmic tally_test.tl", about = "compare one file's benches with an old cosmic" },
     { line = "--bench --against main cosmic/json_test.tl", about = "in cosmic's tree, compare with the commit main" },
+    { line = "--mutate cosmic/acme.tl", about = "list the refusals of a module that no test catches" },
   },
   spec = {
     ["--all"] = { about = "run every test, whatever verdict stands for it (COSMIC_TEST_ALL=1); " ..
@@ -124,7 +132,10 @@ local command: Flags.Command = {
         "each bench (default 6, the fewest a stored round needs for --against)" },
     ["--target-ms"] = { value = "ms", integer = { min = 1, max = 60000 }, default = "50", about = "with --bench: " ..
         "the least length of one batch; its n doubles until a batch takes it" },
-    ["--json"] = { about = "with --bench: print one JSON object per bench, a line each, in place of the table" },
+    ["--json"] = { about = "with --bench: print one JSON object per bench, a line each, in place of the table; " ..
+        "stdout holds only these, and what else the run says goes to stderr" },
+    ["--list"] = { about = "print the tests it selects on stdout, one `<file>:<name>` a line, and run none; with " ..
+        "--bench only the benches, with --fuzz-deep only the fuzz properties" },
     ["--against"] = { value = "old", about = "with --bench: time each bench on an old side and on this one, " ..
         "alternating, and say of each whether the new is faster, slower or the same (20 rounds unless --rounds " ..
         "says, at least 6). The old side is a checkout of cosmic or a commit of this checkout's repository " ..
@@ -151,6 +162,13 @@ local command: Flags.Command = {
         "parameter, return value and record field write against its type's kind, run every " ..
         "test, and report the values that fail one; a parameter declared under cosmic/ also " ..
         "fails the test that passes it (COSMIC_TEST_CHECK_TYPES=1)" },
+    ["--mutate"] = { value = "file", about = "for each refusal of this Teal file (an `if` whose body is one " ..
+        "`return nil, ...`, `return false`, `error(...)` or return of a call named for a refusal), turn its " ..
+        "condition off, run the tests whose import closure holds the file (or the selectors) with --bail, and " ..
+        "say on stdout whether a test caught it; `file:12,40` mutates those lines alone. It edits the file in " ..
+        "place and puts it back. A comment line `-- mutation: redundant: <why>` or `-- mutation: race: <why>` " ..
+        "above a refusal accepts its survival. Fails (status 1) where a refusal survives unaccepted, or an " ..
+        "accepted one is caught" },
     ["--jobs"] = { value = "n", integer = { min = 1 }, about = "run n tests at once; by default one for each " ..
         "processor and one more" },
     ["--min"] = { value = "pct", about = "fail the run, as a failing test does (status 1), when the " ..

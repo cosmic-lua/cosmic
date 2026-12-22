@@ -569,8 +569,7 @@ local function test_every_policy_field_has_a_flag()
   end
   -- A grant's path and letters are one option's, its calls `--promise`'s and its connect
   -- `--connect`'s; a profile, env or loopback grant has a sample. `from` has none: it needs
-  -- isolate file and names a host path; it waits on policy files (the
-  -- design's Roadmap).
+  -- isolate file and names a host path; it waits on policy files.
   for _, arm in ipairs(assert(assert(assert(fields["grants"]).of).arms)) do
     for name in pairs(assert(arm.fields)) do
       local words = samples[name]

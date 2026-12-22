@@ -1292,7 +1292,7 @@ COSMIC_SYSCALL(chown, 3) {
  * deleted with, not followed. A name already gone is not a failure.
  * Entries are removed in passes over a rewound directory, so one a pass
  * misses to a concurrent change is found by the next. */
-static int remove_entry (int parent, const char *name, int depth) {
+int cosmic_remove_entry (int parent, const char *name, int depth) {
   if (depth > REMOVE_DEPTH_MAX) return ENAMETOOLONG;
   int fd = openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
   if (fd < 0) {
@@ -1330,7 +1330,7 @@ static int remove_entry (int parent, const char *name, int depth) {
         closedir(dir);
         return EBADF;
       }
-      int number = remove_entry(here, entry->d_name, depth + 1);
+      int number = cosmic_remove_entry(here, entry->d_name, depth + 1);
       if (number != 0) {
         closedir(dir);
         return number;
@@ -1359,7 +1359,7 @@ COSMIC_SYSCALL(remove_tree, 1) {
   memcpy(room, path, length + 1);
   while (length > 1 && room[length - 1] == '/') room[--length] = '\0';
   if (strcmp(room, "/") == 0) return cosmic_fail_effect(L, EINVAL);
-  int number = remove_entry(AT_FDCWD, room, 0);
+  int number = cosmic_remove_entry(AT_FDCWD, room, 0);
   /* A part of the path that is no directory leaves nothing there to
    * remove, as a name that is not there. */
   if (number == ENOTDIR) number = 0;

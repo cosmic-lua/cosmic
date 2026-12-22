@@ -3,6 +3,7 @@
 --- names the case and the rest are that case's words.
 
 local Steps = require("cosmic.fake.steps")
+local steps_fixture = require("internal.build.steps_fixture")
 
 local int = Steps.int
 
@@ -13,7 +14,7 @@ local cases: {string:function({string}): integer} = {
   -- each went.
   relayed = function(words: {string}): integer
     local first, second = int(words[1]!), int(words[2]!)
-    return Steps.sockets_open() or Steps.bind_tcp("127.0.0.1", first) or
+    return steps_fixture.sockets_open() or Steps.bind_tcp("127.0.0.1", first) or
       Steps.connect_tcp("127.0.0.1", first) or Steps.connect_tcp("127.0.0.1", second) or 0
   end,
   sleep = function(words: {string}): integer return Steps.sleep(int(words[1]!)) or 0 end,

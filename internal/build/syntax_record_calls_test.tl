@@ -139,6 +139,14 @@ local function test_splices_ordered_from_the_last_go_in_at_their_offsets()
   assert(RecordCalls.spliced("abc", {}) == "abc")
 end
 
+local function test_of_two_splices_at_one_byte_the_later_in_the_list_comes_first()
+  local splices: {RecordCalls.Splice} = { { at = 3, text = "A" }, { at = 3, text = "B" } }
+  local made = RecordCalls.spliced("abcdef", splices)
+  assert(made == "abcBAdef", made)
+  assert(RecordCalls.unspliced(splices, 4) == nil and RecordCalls.unspliced(splices, 5) == nil)
+  assert(RecordCalls.unspliced(splices, 6) == 4)
+end
+
 local function test_a_place_in_the_spliced_text_is_moved_back_to_the_source_and_one_in_a_splice_has_none()
   local splices: {RecordCalls.Splice} = { { at = 5, text = "<late>" }, { at = 2, text = "<early>" } }
   -- ab<early>cde<late>fg: bytes 1 and 2 stay, 3 to 9 are the first splice, 10 to 12 are c, d and e, 13 to 18 the second

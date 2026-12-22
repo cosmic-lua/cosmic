@@ -24,8 +24,8 @@ local record native
   start: function()
 
   --- Removes the line hook and returns everything hit since the
-  --- matching `start`.
-  stop: function(): Hits
+  --- matching `start`: a fresh table, which the caller may add lines to.
+  stop: function(): mut {string: mut {integer: boolean}}
 
   --- A copy of everything hit so far, without touching the hook or the
   --- collection -- safe to call while collection keeps running, unlike

@@ -155,6 +155,25 @@ local function test_merge_with_a_changed_tracked_file_is_refused(tmp: string)
   assert(c.repo:head() == c.ours[1] and read(c.root, "a.txt") == "dirty\n")
 end
 
+--- A commit whose history shares no commit with HEAD's is refused by merge and rebase alike, and nothing changes.
+local function test_merge_of_an_unrelated_history_is_refused(tmp: string)
+  local other = tmp .. "/theirs"
+  empty(other)
+  local source = assert(Git.open(other))
+  local stranger = commit(source, { { path = "b.txt", text = "b\n" } }, "stranger", THEM)
+  local root = tmp .. "/mine"
+  empty(root)
+  local repo = assert(Git.open(root))
+  local mine = commit(repo, { { path = "a.txt", text = "a\n" } }, "mine", WHO)
+  assert(repo:index_pack((assert(source:pack({ stranger }, {})))))
+  local got, why = repo:merge(stranger, WHO)
+  assert(got == nil and tostring(why):find("shares no history with HEAD", 1, true) ~= nil, tostring(why))
+  got, why = repo:rebase(stranger, WHO)
+  assert(got == nil and tostring(why):find("shares no history with HEAD", 1, true) ~= nil, tostring(why))
+  assert(repo:head() == mine and read(root, "a.txt") == "a\n" and read(root, "b.txt") == nil)
+  clean(repo)
+end
+
 local function test_merge_fast_forwards_and_knows_when_it_is_up_to_date(tmp: string)
   local s = scene(tmp, { { path = "a.txt", text = "a\n" } }, {}, { { { path = "a.txt", text = "a2\n" } } })
   local oid, result = assert(s.repo:merge(s.theirs[1]!, WHO))

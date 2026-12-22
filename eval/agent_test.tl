@@ -827,30 +827,13 @@ local function test_a_timeout_before_the_first_request_is_a_failure_and_goes_on(
   assert(asked == 2 and #results == 2 and assert(results[1]).grade == "fail" and assert(results[2]).stopped == nil)
 end
 
---- `--against` takes an absolute path; a results.json of an earlier round gives each tool's causes, and the report
---- sets this round's beside them, with a cause the round no longer has left in at none.
+--- `--against` takes an absolute path, and the report sets this round's causes beside the earlier round's, with a cause the round no longer has left in at none.
 local function test_a_report_sets_its_causes_beside_an_earlier_rounds()
-  assert(options({ "--tool", "a=/c", "--fixture", "/f", "--out", "/o", "--against", "/r/results.json" }).against ==
-      "/r/results.json")
-  assert(Agent.parse({ "--tool", "a=/c", "--fixture", "/f", "--out", "/o", "--against", "results.json" }) == nil)
-  local before, why = Agent.earlier(
-    '[{"tool":"a","task":"t","refused":3,"causes":{"lang: x":2,"prompt: gone":1},"layers":{"lang":2,"prompt":1}},' ..
-      '{"tool":"a","task":"u","refused":1,"causes":{"lang: x":1},"layers":{"lang":1}},{"tool":"a","task":"v"}]')
-  local a = assert(before, why)["a"]
-  assert(a ~= nil and a.refused == 4 and a.causes["lang: x"] == 3 and a.causes["prompt: gone"] == 1 and a.layers["lang"] == 3)
-  assert(a.runs == 2)
-  -- A tool none of whose runs kept causes is left out, and a count that is no integer is refused.
-  local mixed, _ = Agent.earlier('[{"tool":"a","refused":1,"causes":{"lang: x":1},"layers":{}},{"tool":"b","refused":1}]')
-  assert(mixed ~= nil and mixed["a"] ~= nil and mixed["b"] == nil)
-  for _, text in ipairs({ '[{"tool":"a","refused":1.5,"causes":{}}]', '[{"tool":"a","refused":1,"causes":{"x":"3"}}]',
-      '[{"tool":"a","refused":1,"causes":{},"layers":{"lang":2.0}}]', '[{"refused":1,"causes":{}}]' }) do
-    local got, wrong = Agent.earlier(text)
-    assert(got == nil, text .. " " .. wrong!)
-  end
-  local none, bad = Agent.earlier('[{"tool":"a","task":"t","refused":3}]')
-  assert(none == nil and bad:find("no refusal causes", 1, true) ~= nil, tostring(bad))
-  local broken_text, _ = Agent.earlier("{")
-  assert(broken_text == nil)
+  assert(options({ "--tool", "a=/c", "--fixture", "/f", "--out", "/o", "--against", "/r/runs.db" }).against ==
+      "/r/runs.db")
+  assert(Agent.parse({ "--tool", "a=/c", "--fixture", "/f", "--out", "/o", "--against", "runs.db" }) == nil)
+  local before: {string: Agent.Earlier} = { a = { refused = 4, runs = 2,
+    causes = { ["lang: x"] = 3, ["prompt: gone"] = 1 }, layers = { lang = 3, prompt = 1 } } }
   local o: Agent.Options = { tools = { { name = "a", path = "/a" } }, fixture = "/f", out = "/o", tasks = {}, reps = 1,
     model = "m", timeout = 1 }
   local spent: Agent.Spent = { requests = 1, input = 1, output = 2, cache_read = 3, cache_write = 4, cost = 0.25,

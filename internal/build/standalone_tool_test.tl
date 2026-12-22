@@ -248,7 +248,7 @@ end
 --- file against, so it keeps no compile, and a file run there is checked afresh each time. (One that records one keeps
 --- it: [`cmd/cosmic/standalone_cache_tool_test.tl`].)
 local function test_a_run_with_no_boot_hash_keeps_no_compile(tmp: string)
-  assert(require("cosmic.store").meta("boot_hash") == nil, "a test's closure store records a boot hash")
+  assert(require("cosmic.store").booting(), "a test's closure store records a boot hash")
   local script = tmp .. "/script.tl"
   assert(Fs.write(script, "return function(_argv: {string}): integer return 3 end\n"))
   local started = Test.cosmic({ "--standalone", script }, {
