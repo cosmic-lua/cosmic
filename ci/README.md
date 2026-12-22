@@ -344,9 +344,6 @@ The other workflows, by job, run:
 - fuzz.yml `fuzz`: `fuzz` and `fuzz-cancelled`, [`ci/fuzz.tl`]
 - ci-images.yml: `image-build` and `image-publish`, [`ci/images.tl`]
 - zig-mirrors.yml `check`: `zig-mirrors`, [`ci/zig_mirrors.tl`]
-- review.yml `review`: `review`, [`ci/review.tl`]
-- review.yml `open`: `review-open`, [`ci/review_open.tl`]
-- review-rehearsal.yml: `review-rehearse`, [`ci/review.tl`]
 
 A person runs `report` ([`ci/report.tl`]) and `train-by-hand`
 ([`ci/train.tl`]); `bin/cosmic check .` runs `check-islands`
@@ -677,8 +674,6 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/ref_caches.tl`]: ref_caches.tl
 [`ci/release_promote.tl`]: release_promote.tl
 [`ci/report.tl`]: report.tl
-[`ci/review.tl`]: review.tl
-[`ci/review_open.tl`]: review_open.tl
 [`ci/run-local`]: run-local
 [`ci/run_local.tl`]: run_local.tl
 [`ci/run_local_proof.tl`]: run_local_proof.tl
