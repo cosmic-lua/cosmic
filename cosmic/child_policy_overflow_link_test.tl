@@ -111,13 +111,23 @@ local function test_a_link_nobody_planted_is_not_the_systems(tmp: string)
     Test.skip("this worker is not root: a root run sandboxes its workers as users of their own")
   end
   local base = assert(sys.realpath(tmp))
+  -- Nobody could have made a directory here only where one above is its own or any user's to write: the walk
+  -- up meets one of those.
+  local shared = false
+  local above = base
+  while above ~= "/" do
+    above = Fs.dirname(above)
+    shared = shared or (assert(Fs.stat(above)).mode & 0x12) ~= 0
+  end
+  if not shared then
+    Test.skip("no directory above " .. base .. " that others may write, as /tmp")
+  end
   local planted, secret = base .. "/planted", base .. "/secret"
   assert(Fs.mkdirs(planted))
   assert(Fs.mkdirs(secret))
   assert(Fs.write(secret .. "/key", "TOPSECRET\n"))
   assert(sys.symlink(secret, planted .. "/tools"))
-  -- As a start held as nobody to a writable grant would leave them, in a
-  -- directory others may write above (/tmp): nobody could have made it.
+  -- As a start held as nobody to a writable grant would leave them.
   assert(sys.chmod(planted, 0x1ed))
   assert(sys.chown(planted, 65534, 65534))
   assert(sys.lchown(planted .. "/tools", 65534, 65534))

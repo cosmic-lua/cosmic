@@ -1148,20 +1148,50 @@ static bool own_root_dir (int fd) {
          system.f_type == 0x01021994 /* TMPFS_MAGIC */ && root_mount(fd);
 }
 
-/* Whether the mount `id` shows its file system's root, as the mounts
- * /proc/self/mountinfo lists say: false for a bind of a directory, for
- * an id it does not list and where it cannot be read. */
-static bool mount_shows_root (uint64_t id) {
+/* `path`'s directory, absolute and clean, into `out` (PATH_MAX bytes). */
+static void path_dir (const char *path, char *out) {
+  const char *last = strrchr(path, '/');
+  size_t length = last == NULL || last == path ? 1 : (size_t)(last - path);
+  memcpy(out, path, length);
+  out[length] = '\0';
+}
+
+/* Whether a walk up out of the mount `here` into the mount `above`, by
+ * the `..` of `here`'s root, meets the directory above that root on its
+ * own file system, as /proc/self/mountinfo says: `here` shows its file
+ * system's root or a directory just beneath it, so no directory but that
+ * root lies above (a bind of the host's /usr at a sandbox's /usr); or
+ * `above` is of the same device and shows, where `here` is mounted, the
+ * directory that holds `here`'s root (a bind of /usr/lib64 at /usr/lib64
+ * beneath a bind of /usr at /usr). False for any other bind, for an id it
+ * does not list and where it cannot be read. */
+static bool mount_continues (uint64_t here, uint64_t above) {
   struct mount_line *lines;
   char *text;
   int count = mounts_read(&lines, &text);
-  bool whole = false;
+  const struct mount_line *inner = NULL, *outer = NULL;
   for (int m = 0; m < count; m++) {
-    if (lines[m].id == id) whole = strcmp(lines[m].root, "/") == 0;
+    if (lines[m].id == here) inner = &lines[m];
+    if (lines[m].id == above) outer = &lines[m];
+  }
+  bool continues = false;
+  if (inner != NULL && strchr(inner->root + 1, '/') == NULL) {
+    continues = true;
+  } else if (inner != NULL && outer != NULL && strcmp(inner->dev, outer->dev) == 0) {
+    char held[PATH_MAX], at[PATH_MAX], shown[PATH_MAX];
+    path_dir(inner->root, held);
+    path_dir(inner->point, at);
+    if (within_path(at, outer->point)) {
+      const char *rest = strcmp(outer->point, "/") == 0 ? at : at + strlen(outer->point);
+      if (strcmp(rest, "/") == 0) rest = "";
+      int length = snprintf(shown, sizeof shown, "%s%s", strcmp(outer->root, "/") == 0 && rest[0] != '\0' ? "" :
+                            outer->root, rest);
+      continues = length > 0 && (size_t)length < sizeof shown && strcmp(shown, held) == 0;
+    }
   }
   cosmic_free(lines);
   cosmic_free(text);
-  return whole;
+  return continues;
 }
 
 /* Whether each directory from `dir` up to / is the system's: its owner
@@ -1169,20 +1199,22 @@ static bool mount_shows_root (uint64_t id) {
  * system's owner is the overflow uid, a user the namespace does not map
  * reads so too: one a sandbox held as nobody (host 65534) to a writable
  * grant may have made a directory and a link there, which no namespace
- * that maps neither tells from root's by its owner. Such a user writes
- * only where a directory of its own or one any user writes lies above:
- * the first is one it made where it could write, the second is not the
- * system's. One a system made for it, in directories only root writes,
- * still reads as the system's. The walk fails where it leaves a mount
- * that shows less than its file system's root, a bind: what lies above
- * the bound directory on its own file system is not walked, so it is not
- * the system's (a sandbox's own root binds the host's /usr and /etc so,
- * and no overflow-owned link beneath them is). Where the kernel gives no
- * mount id (STATX_MNT_ID, Linux 5.8), none is.
- * TODO: a file system that shows every file as the overflow uid (NFS
- * all_squash, vfat mounted uid=65534) mounted whole beneath directories
- * only root writes reads as the system's; waits on a test of the file
- * system's kind or a way to tell its owners apart. */
+ * that maps neither tells from root's by its owner. Where that grant lay
+ * beneath a directory of nobody's own or one any user writes (/tmp),
+ * the walk meets it. The walk also fails where it leaves a bind whose
+ * `..` is not the bound directory's own on its file system
+ * ([`mount_continues`]): the directories above it there are not walked.
+ * Where the kernel gives no mount id
+ * (STATX_MNT_ID, Linux 5.8), it fails at the first mount.
+ *
+ * TODO: a directory or file system the system made for host 65534 in
+ * directories only root writes (one root chowned to nobody, a tmpfs
+ * mounted uid=65534, NFS all_squash, vfat uid=65534), which a sandbox
+ * held as nobody may write, reads as the system's, and so does a link it
+ * left there; and so does the root of a file system a bind shows just
+ * beneath, which is not walked. No stat in such a namespace tells host
+ * 65534 from root; waits on a way to tell them apart (an id-mapped mount
+ * of the grant, or refusing every overflow-owned link). */
 static bool system_ancestry (int dir) {
   struct stat root, at_st;
   if (stat("/", &root) != 0) return false;
@@ -1200,7 +1232,7 @@ static bool system_ancestry (int dir) {
     uint64_t here = mount_of(at), above = mount_of(up);
     close(at);
     at = up;
-    if (here == 0 || above == 0 || (here != above && !mount_shows_root(here))) break;
+    if (here == 0 || above == 0 || (here != above && !mount_continues(here, above))) break;
   }
   if (at >= 0) close(at);
   return system;
@@ -1214,10 +1246,10 @@ static bool system_ancestry (int dir) {
  * link moved or hard-linked there is not. */
 static bool system_link (int dir, const struct stat *st) {
   struct stat parent;
-  return (system_owner(st->st_uid) && fstat(dir, &parent) == 0 && system_owner(parent.st_uid) &&
+  return own_root_dir(dir) ||
+         (system_owner(st->st_uid) && fstat(dir, &parent) == 0 && system_owner(parent.st_uid) &&
           (parent.st_mode & (S_IWGRP | S_IWOTH)) == 0 &&
-          ((st->st_uid == 0 && parent.st_uid == 0) || system_ancestry(dir))) ||
-         own_root_dir(dir);
+          ((st->st_uid == 0 && parent.st_uid == 0) || system_ancestry(dir)));
 }
 
 /* paths[i] opened with O_PATH, or -1 with errno, walked from / (a
@@ -1239,7 +1271,8 @@ static bool system_link (int dir, const struct stat *st) {
  * - or it is beneath a grant that writes nothing and it is the
  *   system's ([`system_link`]: /lib on a merged /usr, /var/run; root's,
  *   the overflow uid's in a namespace that maps no root where each
- *   directory up to / is the system's and no bind lies on the way, or
+ *   directory up to / is the system's and no bind of a deeper directory
+ *   lies on the way, or
  *   one in a sandbox's own read-only root), whose `..` climbs so too. A
  *   sandbox that held a root program to a writable grant on a directory
  *   only root writes may have put one there: a later policy cannot tell
