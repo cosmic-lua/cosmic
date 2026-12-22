@@ -216,12 +216,12 @@ local function read(v: Json.Value): string, {Json.Value}?, {string: Json.Value}?
   return "object", nil, nil
 end
 
---- The steps that reading or comparing `v` alone counts past the one any value does: one for each 1024 digits of a long
+--- The steps that reading or comparing `v` alone counts past the one any value does: one for each 64 digits of a long
 --- number, all of which are read.
 local function digits_cost(v: Json.Value): integer
   local big = Json.as_number(v)
   if big == nil then return 0 end
-  return #tostring(big) // 1024
+  return #tostring(big) // 64
 end
 
 --- The kind of JSON value `v` is, as [`read`] says it.
