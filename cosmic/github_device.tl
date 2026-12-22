@@ -36,6 +36,9 @@ local record GithubDevice
     api?: string
     --- Sends a request: [`Http.request`] when nil. A test hands its own.
     request?: Github.Request
+    --- Whether each request, to github.com and to the API, takes a classical key exchange too: true when nil, as
+    --- [`Github.Options.classical`] is and for its reason, so the codes and tokens rest on a classical key exchange.
+    classical?: boolean
     --- [`GithubDevice.reach`]: add the repository to the App's installation on its owner where it is missing,
     --- which changes the person's installation. False by default: reach only reports.
     add?: boolean
@@ -100,8 +103,9 @@ local function send_json(path: string, body: {string: Json.Value}, opts: GithubD
   local send: Github.Request = opts.request or Http.request
   local text, etrouble = Json.encode(body)
   if text == nil then return nil, etrouble end
-  local how: Http.RequestOptions = { timeout_ns = opts.timeout_ns, body = text, follow = false, max_bytes = 64 * 1024, headers = {
-    Accept = "application/json", ["Content-Type"] = "application/json", ["User-Agent"] = "cosmic" } }
+  local how: Http.RequestOptions = { timeout_ns = opts.timeout_ns, body = text, follow = false, classical = opts.classical ~= false,
+    max_bytes = 64 * 1024, headers = {
+      Accept = "application/json", ["Content-Type"] = "application/json", ["User-Agent"] = "cosmic" } }
   local root = ((opts.web or WEB):gsub("/+$", ""))
   local response, trouble = send("POST", root .. path, how)
   if response == nil then
@@ -197,7 +201,7 @@ end
 
 --- `opts` as [`Github.api`] takes them.
 local function on_api(opts: GithubDevice.Options): Github.Options
-  return { timeout_ns = opts.timeout_ns, api = opts.api, request = opts.request }
+  return { timeout_ns = opts.timeout_ns, api = opts.api, request = opts.request, classical = opts.classical }
 end
 
 --- The login of the person `token` acts for: `octocat`.
