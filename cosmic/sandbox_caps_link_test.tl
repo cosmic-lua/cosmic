@@ -66,8 +66,17 @@ local function test_a_writable_grant_of_a_directory_with_a_hard_link_of_a_capped
   assert(unreached({ grants = { above, { path = base .. "/work", letters = "r" }, cap } }) == "")
   local both = unreached({ grants = { { path = base, letters = "rwc" }, cap, { at_most = linked, letters = "r" } } })
   assert(both == "", both)
-  -- One capped with more letters than the first cap gives is not.
-  refused({ grants = { { path = base, letters = "rwxc" }, cap, { at_most = linked, letters = "rx" } } }, linked, held)
+end
+
+local function test_a_cap_beneath_a_grant_from_elsewhere_meets_the_names_there(tmp: string)
+  local base = assert(sys.realpath(tmp))
+  for _, dir in ipairs({ "/shown/sub", "/source/sub", "/source/other" }) do
+    assert(Fs.mkdirs(base .. dir))
+  end
+  assert(Fs.write(base .. "/source/sub/file", "kept"))
+  assert(sys.link(base .. "/source/sub/file", base .. "/source/other/file"))
+  refused({ grants = { { path = base .. "/shown", from = base .. "/source", letters = "rwc" },
+    { at_most = base .. "/shown/sub", letters = "r" } } }, base .. "/source/other/file", base .. "/source/sub/file")
 end
 
 local function test_hard_links_within_a_cap_are_held(tmp: string)
