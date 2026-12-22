@@ -15,6 +15,12 @@ fix` runs it too, over each of those files it is given, so a finding
 fails the local loop first; it keeps a pass in the build directory, and a
 file whose inputs have not changed is not analyzed again.
 
+## calling a vendored library
+
+The release Linux cores can link only the vendored functions that
+[`core/vendor_symbols.zig`] names. When a link fails with `undefined
+symbol: <name>` for one of them, add it to the array there that fits.
+
 ## what `cosmic fix` checks
 
 `cosmic fix` writes each C file back in Lua's own layout
@@ -72,6 +78,7 @@ A change to C also runs [`ci/run-local`] ([`doc/contributing.md`]).
 [`core/fail.h`]: ../core/fail.h
 [`core/guard.h`]: ../core/guard.h
 [`core/syscalls.h`]: ../core/syscalls.h
+[`core/vendor_symbols.zig`]: ../core/vendor_symbols.zig
 [`doc/contributing.md`]: contributing.md
 [`internal/build/c/layout.tl`]: ../internal/build/c/layout.tl
 [`internal/build/c/rules.tl`]: ../internal/build/c/rules.tl
