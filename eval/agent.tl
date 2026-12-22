@@ -40,7 +40,8 @@
 --- user may search, as the server runs as a user of its own. Each run is a fresh copy, `bench-<tool>-<task>-*` in the temp directory, removed
 --- once the run is graded (as is each other directory the evals make), with
 --- `HOME` and `XDG_DATA_HOME` the tool's own under <out>/<tool>. ANTHROPIC_API_KEY, or HARNESS_ANTHROPIC_API_KEY,
---- is the key. <out>/report.md is the report, <out>/results.json each run's numbers, and each run's answer, the
+--- is the key; with neither, the runs sign in by workload identity federation, where its variables are set
+--- (cosmic.agent.auth), as .github/workflows/agent-eval.yml's do. <out>/report.md is the report, <out>/results.json each run's numbers, and each run's answer, the
 --- agent's words, and the grade are in <out>/<tool>/<task>-<rep>.txt. [`agent`] runs this on the pinned
 --- release, in eval/, and the report is the text template eval/report.tmpl. [`Agent.execute`] works through an [`Agent.System`], which a test
 --- replaces with a fake.
@@ -1297,7 +1298,9 @@ local function env_of(base: {string: string}, key: string, data: string, home: s
     local path = e["PATH"]
     e["PATH"] = if path ~= nil and path ~= "" then bin .. ":" .. path else bin end
   end
-  e["ANTHROPIC_API_KEY"] = key
+  -- With no key, the variables of federation in `base` sign the requests.
+  e["ANTHROPIC_API_KEY"] = nil
+  if key ~= "" then e["ANTHROPIC_API_KEY"] = key end
   e["HARNESS_ANTHROPIC_API_KEY"] = nil
   e["XDG_DATA_HOME"] = data
   e["HOME"] = home
@@ -2379,7 +2382,9 @@ function Agent.main(argv: {string}, given?: Agent.World): integer
     local _, _ = Clock.sleep(PUT_PAUSE)
   end }
   local key = world.env["ANTHROPIC_API_KEY"] or world.env["HARNESS_ANTHROPIC_API_KEY"] or ""
-  if key == "" then return complain("set ANTHROPIC_API_KEY or HARNESS_ANTHROPIC_API_KEY") end
+  if key == "" and (world.env["ANTHROPIC_FEDERATION_RULE_ID"] or "") == "" then
+    return complain("set ANTHROPIC_API_KEY or HARNESS_ANTHROPIC_API_KEY, or federation's variables (cosmic docs cosmic.agent.auth)")
+  end
   assert(Fs.mkdirs(out))
   local system = world.system
   local round = options.round or out:match("([^/]+)/*$") or "round"

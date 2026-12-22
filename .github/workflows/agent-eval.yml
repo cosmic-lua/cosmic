@@ -1,0 +1,89 @@
+# Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
+# JSON5 read alike; a longer script lives under .github/scripts/.
+{
+  name: "agent eval",
+
+  # By hand alone, as it spends money: one round of eval/agent on Haiku with
+  # main's binary (about $0.40 for all tasks, 3 runs each, twice), and the
+  # transcripts of doc/guides/agent.md. The report is the run's summary; the
+  # transcripts and runs.db are its artifact, public as the repository is.
+  #
+  # There is no Claude API key: the agent trades the job's GitHub OIDC
+  # token for a Claude token by workload identity federation. The Console
+  # rule must take this workflow's tokens from main (`job_workflow_ref`
+  # cosmic-lua/cosmic/.github/workflows/agent-eval.yml@refs/heads/main); its id,
+  # the organization's and the service account's are repository variables.
+  # The cosmic workspace's spend limit is the cap, with this job's timeout.
+  #
+  # The programs a model writes run in the agent's own sandbox, with no
+  # network and none of this job's environment, and the job holds no
+  # GitHub token that writes.
+  "on": {
+    workflow_dispatch: {
+      inputs: {
+        tasks: {
+          description: "The tasks, by name with commas between, or all",
+          required: false,
+          default: "all",
+        },
+        reps: {
+          description: "Runs of each task with each arm",
+          required: false,
+          default: "3",
+        },
+      },
+    },
+  },
+
+  permissions: {contents: "read"},
+
+  concurrency: {group: "agent-eval", "cancel-in-progress": false},
+
+  jobs: {
+    eval: {
+      if: "github.repository == 'cosmic-lua/cosmic' && github.ref == 'refs/heads/main' && github.ref_protected",
+      "runs-on": "ubuntu-24.04",
+      # id-token: the GitHub OIDC token that the agent trades for a Claude token.
+      permissions: {contents: "read", "id-token": "write"},
+      "timeout-minutes": 120,
+      env: {EVAL_DIR: "/tmp/agent-eval"},
+      steps: [
+        {
+          uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
+          with: {"persist-credentials": false},
+        },
+
+        {uses: "./.github/actions/cosmic-driver"},
+
+        {
+          name: "build the tool and lay the fixture",
+          run: "sh .github/scripts/agent-eval.sh prepare",
+        },
+
+        {
+          name: "run the round",
+          run: "cosmic-ci identity-run -- sh .github/scripts/agent-eval.sh run",
+          env: {
+            ANTHROPIC_FEDERATION_RULE_ID: "${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}",
+            ANTHROPIC_ORGANIZATION_ID: "${{ vars.ANTHROPIC_ORGANIZATION_ID }}",
+            ANTHROPIC_SERVICE_ACCOUNT_ID: "${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}",
+            EVAL_TASKS: "${{ inputs.tasks }}",
+            EVAL_REPS: "${{ inputs.reps }}",
+          },
+        },
+
+        {
+          name: "keep the results",
+          if: "!cancelled()",
+          uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", # v7.0.2
+          with: {
+            name: "agent-eval",
+            path: "/tmp/agent-eval/results/",
+            "retention-days": 30,
+            "if-no-files-found": "ignore",
+          },
+        },
+      ],
+    },
+  },
+}

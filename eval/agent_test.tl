@@ -1401,6 +1401,36 @@ local function round_of(tmp: string, more: {string}, paused?: function()): (inte
   return code, asked, pauses, line
 end
 
+--- With no key, the runs get federation's variables and no empty key, which would sign before them; with neither, no
+--- round starts.
+local function test_a_round_with_no_key_signs_in_by_federation(tmp: string)
+  assert(Fs.write(tmp .. "/cosmic", "a binary"))
+  local given: mut {{string: string}} = {}
+  local system: Agent.System = {
+    retarget = function(_: string, _: string, _: string) end,
+    fresh = function(prefix: string): string return "/tmp/" .. prefix .. "1" end,
+    discard = function(_: string) end,
+    run = function(argv: {string}, _: string, env: {string: string}?, _: integer): Agent.Output
+      if argv[3] == "ask" and env ~= nil then given[#given + 1] = env end
+      return { code = 0, stdout = "x.tl:1\n", stderr = "" }
+    end,
+    spent = function(_: string, _: string): Agent.Spent? return nil end,
+    put = function(_: string, _: string) end,
+    serve = function(_: {string}, _: string, _: string, _: integer): (string, function()) | (nil, string)
+      return nil, "none"
+    end,
+  }
+  local argv: {string} = { "--tool", "a=" .. tmp .. "/cosmic", "--fixture", "/f", "--out", tmp .. "/out", "--tasks",
+    "todos", "--reps", "1" }
+  assert(Agent.main(argv, { system = system, env = { ANTHROPIC_API_KEY = "" }, pause = function()
+  end }) == 2)
+  assert(#given == 0)
+  assert(Agent.main(argv, { system = system, env = { ANTHROPIC_API_KEY = "", ANTHROPIC_FEDERATION_RULE_ID = "rule" },
+    pause = function() end }) == 0)
+  local env = assert(given[1])
+  assert(env["ANTHROPIC_API_KEY"] == nil and env["ANTHROPIC_FEDERATION_RULE_ID"] == "rule")
+end
+
 local function test_a_round_with_a_mistyped_drop_asks_no_agent(tmp: string)
   local code, asked = round_of(tmp, { "--drop", "Host.nope" })
   assert(code == 2 and asked == 0, tostring(code) .. " " .. tostring(asked))
