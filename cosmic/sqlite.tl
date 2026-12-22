@@ -1239,6 +1239,24 @@ local class Handle
     return true
   end
 
+  --- Empties the main database in place: every table, index and row
+  --- goes, and the file stays, an empty database. It reads none of the
+  --- pages it drops, so it also empties a file whose pages are damaged
+  --- ([`Sqlite.CORRUPT`]), which `DROP TABLE` cannot; one whose header is
+  --- no database's ([`Sqlite.NOTADB`]) may fail. SQLite's own locks hold,
+  --- waited for as [`Handle.busy_timeout`] says, so a file another
+  --- connection has open is safe to erase, where removing it is not. It
+  --- cannot be undone. Returns nil and why in a transaction, on a
+  --- read-only handle, or past the wait. A borrowed handle raises.
+  ---
+  ---     local db = assert(Sqlite.open(path, { writable = true, create = false }))
+  ---     assert(db:erase())
+  function erase(self): (true) | (nil, Failure)
+    local outcome = self.connection:erase_result()
+    if outcome.code ~= OK then return nil, failed(outcome) end
+    return true
+  end
+
   --- Waits up to `timeout_ns` at locks, rounded up to milliseconds,
   --- checking the innermost guard's unread signal without taking it: a
   --- signal stops the wait, and the call returns a failure of kind
