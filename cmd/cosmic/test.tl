@@ -299,7 +299,7 @@ local function options_of(argv: {string}): Read
   end
   local list = parsed.set["--list"] == true
   if list then
-    for _, flag in ipairs({ "--against", "--binary", "--json", "--min", "--min-file", "--profile" }) do
+    for _, flag in ipairs({ "--against", "--json", "--min", "--min-file", "--profile" }) do
       if parsed.values[flag] ~= nil or parsed.set[flag] == true then
         log:complain("test: " .. flag .. " is about a run, and --list runs no test: ask for one")
         return { code = 2 }
@@ -360,13 +360,9 @@ local function options_of(argv: {string}): Read
     local target_ms = assert(parsed.integers["--target-ms"], "--target-ms has a default")
     local old = parsed.values["--against"]
     if old ~= nil then
-      return { code = test_against.run({ root = root, selectors = selectors, old = old, binary = parsed.values["--binary"],
+      return { code = test_against.run({ root = root, selectors = selectors, old = old,
         rounds = parsed.integers["--rounds"], target_ms = target_ms,
         target_given = parsed.all["--target-ms"] ~= nil, json = parsed.set["--json"] == true }) }
-    end
-    if parsed.values["--binary"] ~= nil then
-      log:complain("test: --binary names the new side of --against")
-      return { code = 2 }
     end
     -- At least the rounds a band needs, so the round this run keeps can be an `--against bench-<ns>` baseline.
     local rounds = parsed.integers["--rounds"] or test_against.MIN_ROUNDS
@@ -377,7 +373,7 @@ local function options_of(argv: {string}): Read
     -- A deep fuzz run checks what it selects whatever verdict stands: its verdicts are of other inputs.
     forced = true
   else
-    for _, flag in ipairs({ "--rounds", "--target-ms", "--json", "--against", "--binary" }) do
+    for _, flag in ipairs({ "--rounds", "--target-ms", "--json", "--against" }) do
       -- `all` holds what the line gave; `values` holds --target-ms's default too.
       if parsed.all[flag] ~= nil or parsed.set[flag] == true then
         log:complain("test: " .. flag .. " is an option of a bench run, which --bench asks for")

@@ -25,6 +25,9 @@ local record Prerelease
   --- The assets a published prerelease holds, and the order a resumed
   --- draft uploads the missing ones in.
   assets: function(): {string}
+  --- The host programs a published prerelease holds, `cosmic-<system>`,
+  --- in the order SHA256SUMS names them after `cosmic`.
+  hosts: function(): {string}
   --- The `YYYYMMDD` of a committer date as the API writes it
   --- (`YYYY-MM-DDTHH:MM:SSZ`, UTC); raises on any other form.
   commit_day: function(date: string): string
@@ -70,6 +73,12 @@ local record Prerelease
     draft: boolean
     prerelease: boolean
   end
+  --- A host program a lane's executed-host.sha256 names: its asset name
+  --- `cosmic-<system>` and the digest of the bytes the lane ran.
+  record HostLine
+    name: string
+    digest: string
+  end
   --- The key a full run's vendor-libs.pin names, and the assets of its
   --- release: the pin, then each bundle it names.
   record VendorAssets
@@ -101,10 +110,29 @@ end
 
 --- The lane whose bytes every other lane's must equal.
 local baseline_lane <const> = "linux-x86_64"
-local ASSETS <const>: {string} = { "cosmic", "SHA256SUMS", "source.json" }
+
+--- The system of the host program each lane writes and runs (ci/orchestration.tl's phase_host), as
+--- `cosmic pack --arch` names it: the release asset `cosmic-<system>`. Two lanes of one system write the same bytes.
+local LANE_SYSTEMS <const>: {string:string} = { ["alpine-x86_64"] = "linux-x86_64",
+  ["linux-aarch64"] = "linux-aarch64", ["linux-x86_64"] = "linux-x86_64", ["macos-aarch64"] = "macos-arm64" }
+
+--- The host programs a release holds, in the order SHA256SUMS names them: the portable tool with its launcher taken
+--- out (`cosmic pack --without launcher --arch <system>`), so that the kernel runs that system's core with no shell
+--- or cache, keeping the other cores.
+local HOSTS <const>: {string} = { "cosmic-linux-aarch64", "cosmic-linux-x86_64", "cosmic-macos-arm64" }
+
+local ASSETS <const>: {string} = { "cosmic", "cosmic-linux-aarch64", "cosmic-linux-x86_64", "cosmic-macos-arm64",
+  "SHA256SUMS", "source.json" }
+
+--- The assets that are executables: the portable tool and the host programs.
+local BINARIES <const>: {string} = { "cosmic", "cosmic-linux-aarch64", "cosmic-linux-x86_64", "cosmic-macos-arm64" }
 
 function Prerelease.assets(): {string}
   return ASSETS
+end
+
+function Prerelease.hosts(): {string}
+  return HOSTS
 end
 
 --- The type each asset is uploaded as, as gh guessed it from the name.
@@ -136,9 +164,27 @@ function Prerelease.manifest_digest(text: string): string?, string
   return digest, ""
 end
 
---- SHA256SUMS for the staged release.
-function Prerelease.sums(digest: string): string
-  return digest .. "  cosmic\n"
+--- The host program an executed-host.sha256 manifest names: its text, trailing newlines aside, is exactly
+--- `<64 lowercase hex>  cosmic-<system>`, a system of [`Prerelease.hosts`]. nil and why otherwise.
+function Prerelease.host_line(text: string): Prerelease.HostLine?, string
+  local digest, name = substituted(text):match("^([0-9a-f]+)  (cosmic%-[%w%-_]+)$")
+  if digest == nil or name == nil or #digest ~= 64 then
+    return nil, "not `<sha256>  cosmic-<system>`"
+  end
+  for _, host in ipairs(HOSTS) do
+    if host == name then return { name = name, digest = digest }, "" end
+  end
+  return nil, name .. " is no host program a release holds"
+end
+
+--- SHA256SUMS for the staged release: the portable tool first (a reader of its first line alone, as
+--- internal/build/seeded_boot.tl is, finds it), then each host program by `hosts`, its digest by name.
+function Prerelease.sums(digest: string, hosts: {string:string}): string
+  local lines: mut {string} = { digest .. "  cosmic\n" }
+  for _, name in ipairs(HOSTS) do
+    lines[#lines + 1] = assert(hosts[name], "no digest for " .. name) .. "  " .. name .. "\n"
+  end
+  return table.concat(lines)
 end
 
 --- source.json for the staged release: the object laid out as `jq -n`
@@ -162,7 +208,12 @@ function Prerelease.notes(commit: string, digest: string, run_url: string): stri
     "in. The release (SHA-256 `" .. digest .. "`) is those bytes minus that row, normalised by a vacuum and " ..
     "three header counters of the database. " ..
     "Each worker uploaded its executed-byte attestation of them, and the provenance join " ..
-    "verified all four hashes before publication.\n"
+    "verified all four hashes before publication.\n" ..
+    "\n" ..
+    "`cosmic` starts on every system through its shell launcher. Each `cosmic-<system>` is the same tool with " ..
+    "the launcher taken out (`cosmic pack --without launcher --arch <system>`): the kernel runs that system's core " ..
+    "directly, and the other cores stay inside. The worker of that system wrote and ran it, and SHA256SUMS " ..
+    "names each.\n"
 end
 
 --- Whether a release's source.json names `commit` and `digest`, and a
@@ -183,7 +234,7 @@ function Prerelease.source_valid(text: string, commit: string, digest: string,
   return true, ""
 end
 
---- Whether `names`, a release's asset names, are exactly the three a
+--- Whether `names`, a release's asset names, are exactly those a
 --- published prerelease holds.
 function Prerelease.complete_assets(names: {string}): boolean, string
   if #names ~= #ASSETS then
@@ -328,8 +379,8 @@ local function product_directories(products: string): {string}
 end
 
 --- Checks every lane's product, then writes the release under
---- `s.release`: the cosmic executable, SHA256SUMS, source.json and the
---- notes. The executable is the lanes' tool minus the `built_from` row,
+--- `s.release`: the cosmic executable, the host programs, SHA256SUMS,
+--- source.json and the notes. The executable is the lanes' tool minus the `built_from` row,
 --- normalised by a vacuum and three header counters ([`ArtifactRow.with`]);
 --- the lanes agree on those bytes, which `executed-cosmic.sha256` names, and
 --- SHA256SUMS names them. It is run once (`s.smoke`) before anything is
@@ -366,10 +417,37 @@ function Prerelease.stage(s: Prerelease.Stage)
     end
   end
   local sha = assert(digest)
+  -- Each lane's host program: the bytes it ran, and the same bytes as every other lane of its system wrote.
+  local released_database = ArtifactRow.apart(baseline).database
+  local hosts: mut {string:string} = {}
+  local host_bytes: mut {string:string} = {}
+  for _, lane in ipairs(LANES) do
+    local product = s.products .. "/portable-product-" .. lane
+    assert(is_file(product .. "/executed-host.sha256"), product .. ": no file executed-host.sha256")
+    local line, why = Prerelease.host_line(read(product .. "/executed-host.sha256"))
+    assert(line ~= nil, product .. "/executed-host.sha256: " .. why)
+    local name, host_sha = line.name, line.digest
+    assert(name == "cosmic-" .. assert(LANE_SYSTEMS[lane]), product .. ": wrote " .. name .. ", not its own system's")
+    assert(is_file(product .. "/" .. name), product .. ": no file " .. name)
+    local bytes = read(product .. "/" .. name)
+    assert(Hash.hex_sha256(bytes) == host_sha, product .. ": " .. name .. " is not the bytes it executed")
+    -- A host program is the released tool with its launcher out: a host trailer over the same database. Read as data.
+    local apart = ArtifactRow.apart(bytes)
+    assert(apart.magic == "CosmicH1" and apart.database == released_database,
+      product .. ": " .. name .. " is no host program of the released tool")
+    if hosts[name] == nil then
+      hosts[name], host_bytes[name] = host_sha, bytes
+    else
+      assert(hosts[name] == host_sha, product .. ": " .. name .. " differs from another lane's")
+    end
+  end
   assert(Fs.mkdirs(s.release))
   assert(Fs.write(s.release .. "/cosmic", baseline, 0x1ed))
   s.smoke(s.release .. "/cosmic")
-  assert(Fs.write(s.release .. "/SHA256SUMS", Prerelease.sums(sha)))
+  for _, name in ipairs(HOSTS) do
+    assert(Fs.write(s.release .. "/" .. name, assert(host_bytes[name], "no lane wrote " .. name), 0x1ed))
+  end
+  assert(Fs.write(s.release .. "/SHA256SUMS", Prerelease.sums(sha, hosts)))
   assert(Fs.write(s.release .. "/source.json", Prerelease.source_json(s.commit, sha, s.run_url)))
   assert(Fs.write(s.release .. "/notes.md", Prerelease.notes(s.commit, sha, s.run_url)))
 end
@@ -754,8 +832,8 @@ local function same_bytes(expected: string, got: string)
   assert(read(expected) == read(got), got .. " differs from " .. expected)
 end
 
---- The release holds exactly the staged assets: the three names, the
---- staged cosmic and SHA256SUMS byte for byte, and a valid source.json.
+--- The release holds exactly the staged assets: their names, the staged
+--- executables and SHA256SUMS byte for byte, and a valid source.json.
 local function verify_assets(p: Prerelease.Publish, release: integer, digest: string, name: string)
   local names, ids = assets_of(view(p, release))
   local complete, why = Prerelease.complete_assets(names)
@@ -764,7 +842,9 @@ local function verify_assets(p: Prerelease.Publish, release: integer, digest: st
   for _, asset in ipairs(ASSETS) do
     download(p, assert(ids[asset]), asset, destination)
   end
-  same_bytes(p.release .. "/cosmic", destination .. "/cosmic")
+  for _, binary in ipairs(BINARIES) do
+    same_bytes(p.release .. "/" .. binary, destination .. "/" .. binary)
+  end
   same_bytes(p.release .. "/SHA256SUMS", destination .. "/SHA256SUMS")
   source_checked(p, digest, destination .. "/source.json")
 end
@@ -780,12 +860,6 @@ end
 --- the staged ones. Raises on any failure; the line to print on success,
 --- or on a skip ([`ensure_tag`]), a warning annotation.
 function Prerelease.publish(p: Prerelease.Publish): string
-  -- A commit published before the dated tags has its `next-` release:
-  -- that is its prerelease, and a second one would duplicate it.
-  local earlier = "next-" .. p.commit
-  if api_probe(p, "repos/" .. p.repository .. "/releases/tags/" .. earlier) then
-    return "prerelease already published: " .. earlier
-  end
   if p.date == nil then p.date = committed_day(p) end
   local tag = tag_of(p)
   local digest = Hash.hex_sha256(read(p.release .. "/cosmic"))

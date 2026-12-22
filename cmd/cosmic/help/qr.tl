@@ -6,7 +6,7 @@
 ---
 ---     cosmic qr https://example.com/
 ---     echo https://example.com/ | cosmic qr --invert
----     cosmic qr --svg code.svg --level H https://example.com/
+---     cosmic qr --svg -o code.svg --level H https://example.com/
 ---
 --- Drawing:
 ---
@@ -20,14 +20,13 @@
 ---   try the other one.
 --- - `--ascii` draws each module as `##` or two spaces, one line for each
 ---   row, for a font with no block characters.
---- - `--svg <file|->` writes an SVG image to the file, or prints it. It is
----   8 pixels for each module (`--scale N`, 1 to 1000), with a `viewBox`,
----   so it shows at a size and scales without blur. `--title T` says what
----   it shows, for a screen reader.
+--- - `--svg` draws an SVG image. It is 8 pixels for each module
+---   (`--scale N`, 1 to 1000), with a `viewBox`, so it shows at a size and
+---   scales without blur. With no `-o`, a text whose first word is `-` or
+---   ends in `.svg` is refused, as the name of an output: `-o -` draws it.
+--- - `-o <file>` writes the drawing to the file, not to standard output.
 --- - `--level L|M|Q|H` is the error correction (default M: 15% of the code
----   can be lost). `--max-version N` refuses a text that needs a code
----   larger than version N (1 to 40, default 40), to keep the code small
----   enough to scan.
+---   can be lost).
 ---
 --- Reading:
 ---
@@ -41,8 +40,7 @@
 ---
 --- Its standard output is the code, or the text that it read, and it
 --- prints no summary. It exits 0 when it printed or wrote. It exits 1
---- when the text is too large for a code of the allowed versions at the
---- level, or when a drawing holds no code that it can read. It exits 2
+--- when the text is too large for a code at the level, or when a drawing holds no code that it can read. It exits 2
 --- for a command line that it refuses, and 5 for an input it cannot read
 --- or a failed write.
 --- @public
@@ -54,7 +52,7 @@ local command: Flags.Command = {
   usage = "[options] [--] [text...] | read [file|-]",
   examples = {
     { line = "https://example.com/", about = "a QR code in the terminal" },
-    { line = "--svg code.svg https://example.com/", about = "an SVG image" },
+    { line = "--svg -o code.svg https://example.com/", about = "an SVG image" },
     { line = "read code.svg", about = "read one back" },
     { line = "-- read me", about = "a code of the text \"read me\"" },
   },
@@ -67,15 +65,16 @@ local command: Flags.Command = {
       spec = {
         ["--level"] = { value = "level", about = "the error correction level", choices = { "L", "M", "Q", "H" },
           default = "M" },
-        ["--max-version"] = { value = "n", about = "the largest code", integer = { min = 1, max = 40 }, default = "40" },
+        ["--max-version"] = { moved = "a program bounds the code with Qr.encode's max_version" },
         ["--border"] = { value = "n", about = "the light border (the quiet zone) in modules",
           integer = { min = 0, max = 16 }, default = "4" },
         ["--invert"] = { about = "draw the dark modules, for a light terminal or paper" },
         ["--ascii"] = { about = "draw with `##` and spaces, not block characters" },
         ["--color"] = { about = "paint it black on white with ANSI escapes, clear on a terminal of either theme" },
-        ["--svg"] = { value = "file", about = "write an SVG image to the file", dash = "output" },
+        ["--svg"] = { about = "draw an SVG image, not text" },
+        ["-o"] = { value = "file", about = "write the drawing to the file", dash = "output" },
         ["--scale"] = { value = "n", about = "svg: pixels a module", integer = { min = 1, max = 1000 }, default = "8" },
-        ["--title"] = { value = "text", about = "svg: what it shows, for a screen reader" },
+        ["--title"] = { moved = "a program titles the image with Qr.svg's title" },
         ["--read"] = { moved = "`cosmic qr read [file|-]` reads a code back" },
       },
     },

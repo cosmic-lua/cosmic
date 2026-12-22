@@ -263,7 +263,7 @@ end
 --- integer (any bit pattern). `draw` is called twice per attempt, and an
 --- attempt is kept about 78.5% of the time. Raises when either parameter
 --- is not finite or `stddev` is negative; a `stddev` of 0 gives `mean`.
---- It is the sampler of `Source:normal`, exported so a caller with
+--- It is the sampler of [`Source:normal`], exported so a caller with
 --- another bit source (the operating system's entropy) shares it. Its
 --- value goes through the target's `log`.
 --- @param draw function The source of 64 random bits
@@ -280,7 +280,7 @@ end
 --- `scale` (default 1), whose mean is `shape * scale`, by Marsaglia and
 --- Tsang's method, from `draw`, a function returning 64 random bits as a
 --- Lua integer (any bit pattern). Raises unless both parameters are
---- finite and positive. It is the sampler of `Source:gamma`, exported so
+--- finite and positive. It is the sampler of [`Source:gamma`], exported so
 --- a caller with another bit source (the operating system's entropy)
 --- shares it. Its value goes through the target's `log` and, for a shape
 --- below 1, `pow`. A shape far below 1 can underflow a draw to 0, and a

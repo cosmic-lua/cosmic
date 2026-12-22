@@ -87,8 +87,9 @@ to the bytes one operation reads for a rate in GB/s.
   - A binary, for a project. Each binary runs its own copy of the chosen
     test files outside the checkout, so each uses its own built-in
     standard library. In cosmic's own tree a binary is refused, since a
-    copy of a tree test file is checked as a project's file. `--binary`
-    names the new side's binary (this cosmic by default).
+    copy of a tree test file is checked as a project's file. The
+    new side is the cosmic that runs the command: to time another, run
+    that one.
   - A round the results store keeps, `bench-<ns>` as a bench run says it
     kept it, or `bench-<ns>:<arm>` for one arm of a compare's round
     ("this" or else "new" by default). Only this cosmic runs, as the round
@@ -97,7 +98,7 @@ to the bytes one operation reads for a rate in GB/s.
     round. The round's binary runs no more, which halves the time. Its
     samples, not `--rounds`, set how many rounds there are, so a round
     needs 6 or more, as a plain `cosmic test --bench` keeps by default.
-    `--rounds`, `--binary` and another `--target-ms` are refused, and so
+    `--rounds` and another `--target-ms` are refused, and so
     is a round kept before rounds said how they timed. By default each
     bench of the round is compared; one whose file is gone, or with fewer
     than 6 samples, is left out and named. A bench only one side timed
@@ -200,11 +201,11 @@ stands on another checkout's pass.
 
   An earlier build may have left an executable for a program that is not
   written (refused, or its own build failed). That executable is removed
-  from the build directory and, with `--out`, from that directory. The
-  output says so. `--out` removes only a copy that a build of this tree
+  from the build directory and, with `-o`, from that directory. The
+  output says so. `-o` removes only a copy that a build of this tree
   wrote and that is unchanged since. A manifest beside `cosmic.db` names
-  those copies. `--out` never removes a file of the user's. A build
-  without `--out` leaves an earlier `dist/<name>` alone.
+  those copies. `-o` never removes a file of the user's. A build
+  without `-o` leaves an earlier `dist/<name>` alone.
 
   A failure of the environment (no portable core, a build directory that
   cannot be made) removes no executable of its own. But a program refused
@@ -1511,7 +1512,7 @@ To time full test execution, delete only the rows of the `verdicts`
 table in the build directory's `build.db`, and run with
 `COSMIC_VERDICT_CACHE=0`. Keep the staged database. Report the `ran`
 and `stood` counts with the elapsed time. [`doc/performance.md`] covers
-the repository's own timing fixtures, not this recipe.
+the benches of the tool itself.
 
 `bin/cosmic db` names the databases by their paths.
 

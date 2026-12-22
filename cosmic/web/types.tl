@@ -859,6 +859,10 @@ local record Types
     --- The listener the request came to, as [`Server.Request.listener`]
     --- names it; none by default.
     listener?: Net.Address
+    --- The user who connected, as [`Server.Request.peer_user`] names
+    --- them; this process's own by default where `peer` is a unix
+    --- address, and nil elsewhere.
+    peer_user?: integer
   end
 
   --- A reply as a test client saw it.

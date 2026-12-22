@@ -107,9 +107,6 @@ local record verb
   end
 end
 
---- The subcommands, each with the options it takes, as [`cmd.cosmic.help.tailscale`] describes them.
-local subcommands = Verb.subcommands or {}
-
 --- Refuses the line on `complain`: why, then the usage line of the subcommand the words name, outermost first.
 local function refuse(complain: function(line: string), why: string, ...: string): integer
   return Flags.refuser(Verb, "cosmic tailscale", complain)(why, ...)
@@ -861,52 +858,24 @@ local function file_action(to: verb.Io, complain: function(line: string), ts: Ta
   return assert(FILE_ACTIONS[parsed.action])(to, complain, ts, parsed.flags)
 end
 
---- The command line `argv` read against the subcommand it names, or nil and why it is refused.
-local function line_of(argv: {string}): Line?, string
-  local sub = argv[2]
-  local described = if sub ~= nil then subcommands[sub] else nil end
-  if sub == nil or described == nil then
-    return nil, if sub == nil then "name status, whois, cert, ping or file" else "no subcommand " .. sub end
-  end
-  local action, from = "", 3
-  local nested = described.subcommands
-  if nested ~= nil then
-    action = argv[3] or ""
-    local inner = nested[action]
-    if inner == nil then
-      return nil, if action == "" then "name file targets, send, list or get" else "no file action " .. action end
-    end
-    described, from = inner, 4
-  end
-  local none: {string:boolean | Flags.Option} = {}
-  local parsed, trouble = Flags.parse(argv, from, described.spec or none)
-  if parsed == nil then
-    local named = if action ~= "" then sub .. " " .. action else sub end
-    return nil, named .. ": " .. trouble
-  end
-  return { flags = parsed, command = sub, action = action }, ""
+--- The line Flags.dispatch read (`read`), with the subcommand and the `file` action its path names.
+local function line_of(read: verb_spec.Read): Line
+  return { flags = read.line, command = read.path[1] or "", action = read.path[2] or "" }
 end
 
 local SUBCOMMANDS <const>: {string: function(verb.Io, function(string), Tailscale.Client, Flags.Parsed): integer} = {
   status = show_status, whois = show_whois, cert = write_cert, ping = show_ping,
 }
 
---- `cosmic tailscale <status|whois|cert|ping> ...`: asks the daemon and
+--- Runs the subcommand Flags.dispatch read (`read`): asks the daemon and
 --- returns the exit code as the module's header says: 0 ok, 1 a fault in
 --- what it asked about, 2 a command line it refuses, 5 a daemon that could
 --- not be asked or refused, or a read or a write that failed.
---- @param argv the command line, `tailscale` at slot 1
---- @param io where output goes and which daemon is asked; the process's own when nil
-function verb.run(argv: {string}, io?: verb.Io): integer
-  local to = io or standard
+local function run_read(read: verb_spec.Read, to: verb.Io): integer
   local said = bare.complainer("tailscale", to.err)
   -- A complaint can name a peer or a file it sent.
   local function complain(line: string) said(safe(line)) end
-  local got, trouble = line_of(argv)
-  if got == nil then
-    return refuse(complain, trouble, argv[2] or "", argv[3] or "")
-  end
-  local line: Line = got
+  local line = line_of(read)
   local parsed = line.flags
   local socket = parsed.values["--socket"]
   if socket == "" then
@@ -921,6 +890,17 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   return assert(SUBCOMMANDS[line.command])(to, complain, ts, parsed)
 end
 
+--- `cosmic tailscale <status|whois|cert|ping|file> ...`: returns the exit code, as [`run_read`] says.
+--- @param argv the command line, `tailscale` at slot 1
+--- @param io where output goes and which daemon is asked; the process's own when nil
+function verb.run(argv: {string}, io?: verb.Io): integer
+  local to = io or standard
+  return verb_spec.run("tailscale", Verb, argv, function(read: verb_spec.Read): integer
+    return run_read(read, to)
+  end,
+    function(text: string) local _, _ = to.out(text) end, to.err)
+end
+
 --- The `tailscale` verb as [`cmd/cosmic/verb_list.tl`] lists it. It reads no
 --- tree, so it is never stale-checked.
 verb.spec = {
@@ -928,6 +908,7 @@ verb.spec = {
   guide = "more quick tools",
   tests = { "cmd.cosmic.tailscale_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
+  parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
   takes = "status, whois, cert, ping or file, and its options",
   exits = "`tailscale` prints what the daemon answered, and nothing after; it exits 0 when it answered, 1 when the node is not running, no node has the address or name, the node has no name for a certificate, or a file waits on a name already there, 2 when it refuses its command line, 5 when the daemon could not be asked or refused, or a read or a write failed.",

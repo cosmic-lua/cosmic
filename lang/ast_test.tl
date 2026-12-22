@@ -44,11 +44,6 @@ local q = (x is T) and (y as U) and (...) and { 1, k = 2, [3] = f(), function() 
 local spread = { ...x, k = 2 }
 s:m(1).f.g[2]()
 if x then elseif y then else end
-match f() do
-  | (true, v) then print(v)
-  | (false, _) then print(x)
-  | (nil, w) then print(w)
-end
 match x do
   | T t then print(t)
   | _ then print(x)
