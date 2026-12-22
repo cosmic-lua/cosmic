@@ -28,6 +28,9 @@ function eval.run(argv: {string}, name?: string): integer
   require("cmd.cosmic.stale").say_if_stale()
   local type importer = require("internal.build.importer")
   local outcome: importer.Outcome = { refused = false }
+  -- `arg` is what a file run sets: `arg[0]` names the chunk and `arg[1]...` are the words, the same as `...`. It is set
+  -- before the chunk is loaded: one that requires a tree's modules has globals of its own, copied as it loads.
+  require("internal.build.standalone").set_arg(argv, name or "-e")
   -- A chunk that requires a module of the working directory's tree is checked as a file at its root is.
   local loaded: standalone_type.Main?
   local trouble = ""
@@ -50,8 +53,6 @@ function eval.run(argv: {string}, name?: string): integer
     slot = slot + 1
     given = argv[slot]
   end
-  -- `arg` is what a file run sets: `arg[0]` names the chunk and `arg[1]...` are the words, the same as `...`.
-  require("internal.build.standalone").set_arg(argv, name or "-e")
   local returned = loaded(table.unpack(arguments))
   -- A table is an answer, not a status: it is printed as JSON, as an agent's snippet hands back what it returns. A
   -- status (nothing, a number, text) loads no JSON.

@@ -419,24 +419,56 @@ local function inferred_items(ctx: Ctx, e: Ast.Table, to_any: boolean): Type
 end
 
 --- The type of `e`, a literal no type is expected of, or given to `any` (`to_any`). Where it is a literal united as given
---- to a type parameter (`ctx.united_literals`), so is a literal that is an item's value of it, written alone or in
---- parentheses: its items with no common type make their union too (`Json.array({ { 1, Json.null } })`).
+--- to a type parameter (`ctx.united_literals`), so is a literal that is an item's key or value of it, written alone, in
+--- parentheses or as an arm of an `if`: its items with no common type make their union too (`Json.array({ { 1, Json.null } })`).
 function TableLiterals.literal_inferred(ctx: Ctx, e: Ast.Table, to_any: boolean): Type
-  local nested: mut {integer} = {}
+  local nested: {integer} = {}
   if ctx.united_literals[e.id] == true and not to_any then
+    local parts: mut {Ast.Exp} = {}
     for _, item in ipairs(e.items) do
-      local value = peel(item.value)
-      if (value.kind == "Table") and ctx.united_literals[value.id] == nil then
-        ctx.united_literals[value.id] = true
-        nested[#nested + 1] = value.id
+      parts[#parts + 1] = item.value
+      if item.kind == "Keyed" then
+        parts[#parts + 1] = item.key
       end
     end
+    nested = TableLiterals.unite(ctx, parts, true)
   end
   local t = inferred_items(ctx, e, to_any)
-  for _, id in ipairs(nested) do
+  TableLiterals.part(ctx, nested)
+  return t
+end
+
+--- Marks the literals that `values` are as united (`ctx.united_literals`): each that is a table, alone or in parentheses,
+--- and each `if` whose arm is one, with those arms. Where `values` are `items` of a united literal, each `if` is marked,
+--- since values with no common type are united there. Returns the ids it marked, which [`TableLiterals.part`] takes back.
+function TableLiterals.unite(ctx: Ctx, values: {Ast.Exp}, items?: boolean): {integer}
+  local made: mut {integer} = {}
+  local function mark(value: Ast.Exp): boolean
+    local at = peel(value)
+    local holds = at.kind == "Table"
+    if at.kind == "IfExp" then
+      holds = items == true
+      for _, arm in ipairs(at.arms) do
+        holds = mark(arm.value) or holds
+      end
+      holds = mark(at.else_value) or holds
+    end
+    if holds and ctx.united_literals[at.id] == nil then
+      ctx.united_literals[at.id] = true
+      made[#made + 1] = at.id
+    end
+    return holds
+  end
+  for _, value in ipairs(values) do
+    local _ = mark(value)
+  end
+  return made
+end
+
+function TableLiterals.part(ctx: Ctx, ids: {integer})
+  for _, id in ipairs(ids) do
     ctx.united_literals[id] = nil
   end
-  return t
 end
 
 --- The fix for a field `name` that the record `t` inferred for a literal lacks: give it in the literal, or declare a type.

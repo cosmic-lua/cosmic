@@ -553,10 +553,8 @@ local class Datagram
           tostring(most) .. " the MTU holds")
     end
     local length = 8 + #data
-    local head = string.pack(">I2I2I2I2", self.port, port, length, 0)
-    local sum = Packet.sum(head, Packet.pseudo(source, destination, Packet.UDP, length))
-    local check = (~Packet.sum(data, sum)) & 0xffff
-    if check == 0 then check = 0xffff end
+    local check = Packet.transport(source, destination, Packet.UDP,
+      string.pack(">I2I2I2I2", self.port, port, length, 0), data, 1, #data)
     stack.depth = stack.depth + 1
     stack:send(destination, Packet.ip(source, destination, Packet.UDP,
       string.pack(">I2I2I2I2", self.port, port, length, check) .. data))
@@ -954,10 +952,8 @@ local class Stack
       return "an echo request whose reply is past the MTU"
     end
     local rest = payload:sub(5)
-    local back = if #source == 16 then Packet.pseudo(destination, source, Packet.ICMPV6, #payload) else 0 end
-    local sum = Packet.sum(string.pack("BBI2", reply, 0, 0), back)
-    local check = (~Packet.sum(rest, sum)) & 0xffff
     local protocol = if #source == 16 then Packet.ICMPV6 else Packet.ICMP end
+    local check = Packet.transport(destination, source, protocol, string.pack("BBI2", reply, 0, 0), rest, 1, #rest)
     self:send(source, Packet.ip(destination, source, protocol, string.pack(">BBI2", reply, 0, check) .. rest))
     return ""
   end
@@ -1271,24 +1267,22 @@ local class Stack
   --- Starts a TCP connection to `host` (numeric) at `port` and returns it
   --- at once, its SYN sent: its first read or write waits for the
   --- handshake. Nil and a [`Failure`] where the stack has no address of
-  --- `host`'s family. Raises for a `host` that is no numeric address.
+  --- `host`'s family. Raises for a `host` that is no numeric address, a
+  --- `port` not from 1 to 65535, or a `timeout_ns` less than 0.
   function open(self, host: string, port: integer, opts?: DialOptions): (Net.Conn) | (nil, Failure)
-    if Packet.address(host) == nil then
-      error("netstack: " .. host .. " is no numeric address", 2)
-    end
-    if port < 1 or port > 65535 then error("netstack: a port to dial is from 1 to 65535", 2) end
     local conn, why = self:opened(host, port, opts)
     if conn == nil then return nil, why end
     return Connection.over(conn, nil, conn.limit)
   end
 
-  --- Internal: [`open`]'s connection, its carrier.
+  --- Internal: [`open`]'s connection, its carrier. What it raises is put
+  --- on the caller of [`open`] or [`dial`].
   function opened(self, host: string, port: integer, opts?: DialOptions): (Conn) | (nil, Failure)
     opts = opts or {}
     local destination = Packet.address(host)
-    if destination == nil then error("netstack: " .. host .. " is no numeric address", 2) end
-    if port < 1 or port > 65535 then error("netstack: a port to dial is from 1 to 65535", 2) end
-    Poll.checked_ns(opts.timeout_ns, "netstack", "timeout_ns", 2)
+    if destination == nil then error("netstack: " .. host .. " is no numeric address", 3) end
+    if port < 1 or port > 65535 then error("netstack: a port to dial is from 1 to 65535", 3) end
+    Poll.checked_ns(opts.timeout_ns, "netstack", "timeout_ns", 3)
     if self.closed then return nil, Failure.new("netstack: the stack is closed") end
     local source = if #destination == 4 then self.v4 else self.v6 end
     if source == nil then
@@ -1315,11 +1309,9 @@ local class Stack
 
   --- Connects to `host` (numeric) at `port`, waiting for the handshake
   --- as long as `opts.timeout_ns`. Nil and a [`Failure`] where it fails:
-  --- "connection refused" for a reset, "timeout" for no answer.
+  --- "connection refused" for a reset, "timeout" for no answer. Raises as
+  --- [`open`] does.
   function dial(self, host: string, port: integer, opts?: DialOptions): (Net.Conn) | (nil, Failure)
-    local destination = Packet.address(host)
-    if destination == nil then error("netstack: " .. host .. " is no numeric address", 2) end
-    if port < 1 or port > 65535 then error("netstack: a port to dial is from 1 to 65535", 2) end
     local conn, why = self:opened(host, port, opts)
     if conn == nil then return nil, why end
     local tcb = conn.tcb

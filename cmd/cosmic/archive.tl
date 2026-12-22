@@ -8,10 +8,11 @@
 ---
 --- Like `cosmic json` it prints no summary: its standard output is data
 --- (a listing, the paths written) for a pipe or a `$(...)`, and its exit
---- status says how it went: 0 done, 1 a member or an input path
---- that is not there, or files that `extract` or `create` would overwrite without
---- `--force`, 2 a command line, or an archive or input it cannot read
---- or will not unpack. Complaints go to standard error. Its spec's
+--- status says how it went: 0 done, 1 a member that is not in the
+--- archive, a name `--json` cannot write, or files that `extract` or `create` would overwrite without
+--- `--force`, 2 a command line it refuses, 5 an archive, an input or an
+--- output it cannot use, or an archive it will not unpack. Complaints go
+--- to standard error. Its spec's
 --- `bare = true` makes it one of the bare verbs (internal/build/bare.tl).
 
 local Archive = require("cosmic.archive")
@@ -158,13 +159,13 @@ local function with_archive(file: string, to: verb.Io, on_path: function(string)
                             on_stream: function(Stream.Reader): Outcome): Outcome
   if file ~= "-" then return on_path(file) end
   local source, why = to.stdin()
-  if source == nil then return fail(bare.refused, why) end
+  if source == nil then return fail(bare.undone, why) end
   local head, peek_why = peek(source, 4)
-  if head == nil then return fail(bare.refused, trouble_of(file, file, peek_why)) end
+  if head == nil then return fail(bare.undone, trouble_of(file, file, peek_why)) end
   local replay = Stream.prepend(head, source)
   if head ~= "PK\3\4" and head ~= "PK\5\6" then return on_stream(replay) end
   local dir, spool_why = spool(replay)
-  if dir == nil then return fail(bare.refused, spool_why) end
+  if dir == nil then return fail(bare.undone, spool_why) end
   local outcome = on_path(dir .. "/stdin")
   local _, _ = Fs.remove_tree(dir)
   return outcome
@@ -177,28 +178,28 @@ local function with_entries(file: string, to: verb.Io,
                             body: function({Archive.Entry}): Outcome): Outcome
   if file ~= "-" then
     local entries, why = Archive.list(file)
-    if entries == nil then return fail(bare.refused, trouble_of(file, file, tostring(why))) end
+    if entries == nil then return fail(bare.undone, trouble_of(file, file, tostring(why))) end
     return body(entries)
   end
   local source, why = to.stdin()
-  if source == nil then return fail(bare.refused, why) end
+  if source == nil then return fail(bare.undone, why) end
   local head, peek_why = peek(source, 4)
-  if head == nil then return fail(bare.refused, trouble_of(file, file, peek_why)) end
+  if head == nil then return fail(bare.undone, trouble_of(file, file, peek_why)) end
   local replay = Stream.prepend(head, source)
   if head == "PK\3\4" or head == "PK\5\6" then
     local dir, spool_why = spool(replay)
-    if dir == nil then return fail(bare.refused, spool_why) end
+    if dir == nil then return fail(bare.undone, spool_why) end
     local entries, list_why = Archive.list(dir .. "/stdin")
     local _, _ = Fs.remove_tree(dir)
     if entries == nil then
-      return fail(bare.refused, trouble_of(file, dir .. "/stdin", tostring(list_why)))
+      return fail(bare.undone, trouble_of(file, dir .. "/stdin", tostring(list_why)))
     end
     return body(entries)
   end
   local reader, open_why = Archive.open(replay)
-  if reader == nil then return fail(bare.refused, trouble_of(file, file, tostring(open_why))) end
+  if reader == nil then return fail(bare.undone, trouble_of(file, file, tostring(open_why))) end
   local entries, list_why = Archive.list(reader)
-  if entries == nil then return fail(bare.refused, trouble_of(file, file, tostring(list_why))) end
+  if entries == nil then return fail(bare.undone, trouble_of(file, file, tostring(list_why))) end
   return body(entries)
 end
 
@@ -228,7 +229,7 @@ local function list(file: string, as_json: boolean, to: verb.Io): Outcome
         rows[#rows + 1] = row
       end
       local encoded, encode_why = Json.encode(Json.array(rows), { layout = "expanded" })
-      if encoded == nil then return fail(bare.refused, tostring(encode_why)) end
+      if encoded == nil then return fail(bare.failed, tostring(encode_why)) end
       text = encoded .. "\n"
     else
       local lines: mut {string} = {}
@@ -241,7 +242,7 @@ local function list(file: string, as_json: boolean, to: verb.Io): Outcome
       text = if #lines > 0 then (table.concat(lines, "\n") .. "\n") else "" end
     end
     local ok, out_why = to.out(text)
-    if not ok then return fail(bare.refused, bare.lost(out_why)) end
+    if not ok then return fail(bare.undone, bare.lost(out_why)) end
     return fail(bare.ok, "")
   end)
 end
@@ -319,7 +320,7 @@ local function print_written(written: {string}, to: verb.Io): Outcome
   end
   local text = if #lines > 0 then (table.concat(lines, "\n") .. "\n") else "" end
   local ok, out_why = to.out(text)
-  if not ok then return fail(bare.refused, bare.lost(out_why)) end
+  if not ok then return fail(bare.undone, bare.lost(out_why)) end
   return fail(bare.ok, "")
 end
 
@@ -369,21 +370,21 @@ end
 local function plan_move(tree: string, dest: string, force: boolean, rel: string,
                          steps: mut {Step}, why_of: function(string): string): Outcome?
   local names, list_why = names_in(if rel == "" then tree else tree .. "/" .. rel end)
-  if names == nil then return fail(bare.refused, list_why) end
+  if names == nil then return fail(bare.undone, list_why) end
   for _, name in ipairs(names) do
     local child = if rel == "" then name else rel .. "/" .. name end
     local staged, staged_why = sys.lstat(tree .. "/" .. child)
-    if staged == nil then return fail(bare.refused, tree .. "/" .. child .. ": " .. staged_why) end
+    if staged == nil then return fail(bare.undone, tree .. "/" .. child .. ": " .. staged_why) end
     local target = dest .. "/" .. child
     local there, there_why, errno = sys.lstat(target)
     if there == nil then
-      if errno ~= sys.ENOENT then return fail(bare.refused, target .. ": " .. there_why) end
+      if errno ~= sys.ENOENT then return fail(bare.undone, target .. ": " .. there_why) end
       steps[#steps + 1] = { rel = child, replace = false, keep = false, mtime = 0, before = 0, backup = "" }
     elseif staged.kind == "dir" then
       if there.kind == "link" then
-        return fail(bare.refused, why_of("archive: refusing to write through a symlink: " .. child .. "/"))
+        return fail(bare.undone, why_of("archive: refusing to write through a symlink: " .. child .. "/"))
       elseif there.kind ~= "dir" then
-        return fail(bare.refused, why_of("archive: " .. target .. " is not a directory"))
+        return fail(bare.undone, why_of("archive: " .. target .. " is not a directory"))
       end
       local trouble = plan_move(tree, dest, force, child, steps, why_of)
       if trouble ~= nil then return trouble end
@@ -395,11 +396,11 @@ local function plan_move(tree: string, dest: string, force: boolean, rel: string
       return fail(bare.failed, "would overwrite 1 existing path under " .. dest .. " (" ..
           child .. "); nothing written, use --force to replace")
     elseif there.kind == "dir" then
-      return fail(bare.refused, why_of(if staged.kind == "link" then ("archive: " .. target .. " is a directory") else
+      return fail(bare.undone, why_of(if staged.kind == "link" then ("archive: " .. target .. " is a directory") else
         (target .. ": Is a directory") end))
     else
       local special = if staged.kind == "file" then Fs.create_refusal(target) else nil end
-      if special ~= nil then return fail(bare.refused, why_of(tostring(special))) end
+      if special ~= nil then return fail(bare.undone, why_of(tostring(special))) end
       steps[#steps + 1] = { rel = child, replace = true, keep = false, mtime = 0, before = 0, backup = "" }
     end
   end
@@ -503,7 +504,7 @@ local function extract_streamed(file: string, source: Stream.Reader, dest: strin
                                 wanted: {string}, selected: function(string): boolean, limits: Limits,
                                 to: verb.Io): Outcome
   local reader, open_why = Archive.open(source)
-  if reader == nil then return fail(bare.refused, trouble_of(file, file, tostring(open_why))) end
+  if reader == nil then return fail(bare.undone, trouble_of(file, file, tostring(open_why))) end
   local inner: Archive.Reader = reader
 
   local dest_exists = false
@@ -521,13 +522,13 @@ local function extract_streamed(file: string, source: Stream.Reader, dest: strin
   local parents_made, parents_why = Fs.mkdirs(parent)
   if not parents_made then
     local _, _ = inner:close()
-    return fail(bare.refused, trouble_of(file, file, tostring(parents_why)))
+    return fail(bare.undone, trouble_of(file, file, tostring(parents_why)))
   end
   local made_stage, stage_why = sys.mkdtemp(parent .. "/.cosmic-extract-XXXXXX")
   if made_stage == nil then
     local _, _ = inner:close()
     undo_made()
-    return fail(bare.refused, trouble_of(file, file, parent .. ": " .. stage_why))
+    return fail(bare.undone, trouble_of(file, file, parent .. ": " .. stage_why))
   end
   local stage: string = made_stage
   local tree = stage .. "/tree"
@@ -605,7 +606,7 @@ local function extract_streamed(file: string, source: Stream.Reader, dest: strin
   local _, _ = inner:close()
   local finish_why = reading.finish_why
   if finish_why ~= nil then
-    return give_up(fail(bare.refused, trouble_of(file, file, tostring(finish_why))))
+    return give_up(fail(bare.undone, trouble_of(file, file, tostring(finish_why))))
   end
   local missing: mut {string} = {}
   for slot, member in ipairs(wanted) do
@@ -615,7 +616,7 @@ local function extract_streamed(file: string, source: Stream.Reader, dest: strin
     return give_up(fail(bare.failed, named(file) .. ": no such member: " .. table.concat(missing, ", ")))
   end
   if clashes.count > 0 then return give_up(overwrite_refusal(dest, clashes)) end
-  if written == nil then return give_up(fail(bare.refused, why_of(tostring(extract_why)))) end
+  if written == nil then return give_up(fail(bare.undone, why_of(tostring(extract_why)))) end
 
   if not dest_exists then
     local moved, move_why = Fs.rename(tree, dest)
@@ -623,7 +624,7 @@ local function extract_streamed(file: string, source: Stream.Reader, dest: strin
       -- `dest` is a file or a directory that appeared since: say what
       -- a direct extraction would have.
       local made_dest, made_why = Fs.mkdirs(dest)
-      return give_up(fail(bare.refused, trouble_of(file, file, tostring(if made_dest then move_why else made_why end))))
+      return give_up(fail(bare.undone, trouble_of(file, file, tostring(if made_dest then move_why else made_why end))))
     end
     local _, _ = Fs.remove_tree(stage)
     return print_written(written, to)
@@ -634,11 +635,11 @@ local function extract_streamed(file: string, source: Stream.Reader, dest: strin
   local moved = apply_steps(tree, dest, stage .. "/aside", steps)
   if moved.why ~= "" then
     if not moved.whole then
-      return fail(bare.refused, why_of(moved.why .. "; the paths it had moved could not all be put back, " ..
+      return fail(bare.undone, why_of(moved.why .. "; the paths it had moved could not all be put back, " ..
           "and are under " .. stage))
     end
     -- A rename names the staged path it moved from: read as `dest`'s.
-    return give_up(fail(bare.refused, why_of(moved.why)))
+    return give_up(fail(bare.undone, why_of(moved.why)))
   end
   local _, _ = Fs.remove_tree(stage)
   return print_written(written, to)
@@ -665,7 +666,7 @@ local function extract(file: string, dest: string, force: boolean, members: {str
     -- One look first, for what a walk that writes would find too late:
     -- a member that is not in the archive, and files it would replace.
     local entries, why = Archive.list(path)
-    if entries == nil then return fail(bare.refused, trouble_of(file, path, tostring(why))) end
+    if entries == nil then return fail(bare.undone, trouble_of(file, path, tostring(why))) end
     local missing: mut {string} = {}
     for _, member in ipairs(wanted) do
       local found = false
@@ -704,7 +705,7 @@ local function extract(file: string, dest: string, force: boolean, members: {str
       max_entry_bytes = limits.max_entry_bytes,
     })
     if written == nil then
-      return fail(bare.refused, trouble_of(file, path, tostring(extract_why)))
+      return fail(bare.undone, trouble_of(file, path, tostring(extract_why)))
     end
     return print_written(written, to)
   end, function(source: Stream.Reader): Outcome
@@ -735,7 +736,7 @@ local function gather(paths: {string}, skip_file: string?): {Item}?, Outcome
   local left_out: mut {string} = {}
   local function add(name: string, full: string): Outcome?
     local st, why = sys.lstat(full)
-    if st == nil then return fail(bare.failed, full .. ": " .. why) end
+    if st == nil then return fail(bare.undone, full .. ": " .. why) end
     local item: Item = { name = name, full = full, kind = st.kind, mode = st.mode & 0x1ff,
       mtime = st.mtime, size = st.size, target = "" }
     if st.kind == "file" then
@@ -748,20 +749,16 @@ local function gather(paths: {string}, skip_file: string?): {Item}?, Outcome
       end
     elseif st.kind == "link" then
       local target, target_why = Fs.readlink(full)
-      if target == nil then return fail(bare.refused, tostring(target_why)) end
+      if target == nil then return fail(bare.undone, tostring(target_why)) end
       item.target = target
     elseif st.kind ~= "dir" then
-      return fail(bare.refused, full .. ": neither a file, a directory nor a symlink")
+      return fail(bare.undone, full .. ": neither a file, a directory nor a symlink")
     end
     by_name[name] = item
     return nil
   end
   for _, given in ipairs(paths) do
     local name = normal(given)
-    if given == "" or given:sub(1, 1) == "/" or has_dotdot(given) then
-      return nil, fail(bare.refused, given .. ": an absolute path or one with .. would extract outside its " ..
-          "directory; run from the directory it is under")
-    end
     -- `.` is the working directory itself: its contents, named from it.
     local root = name == ""
     if not root then
@@ -788,10 +785,10 @@ local function gather(paths: {string}, skip_file: string?): {Item}?, Outcome
         end
         return false
       end })
-      if listed == nil then return nil, fail(bare.refused, tostring(walk_why)) end
+      if listed == nil then return nil, fail(bare.undone, tostring(walk_why)) end
       local stray = odd[1]
       if stray ~= nil then
-        return nil, fail(bare.refused, given .. "/" .. stray .. ": neither a file, a directory nor a symlink")
+        return nil, fail(bare.undone, given .. "/" .. stray .. ": neither a file, a directory nor a symlink")
       end
       for _, relative in ipairs(listed) do
         seen[#seen + 1] = { relative = relative, kind = "file" }
@@ -809,7 +806,7 @@ local function gather(paths: {string}, skip_file: string?): {Item}?, Outcome
   table.sort(names)
   local own_output = left_out[1]
   if #names == 0 and own_output ~= nil then
-    return nil, fail(bare.refused, own_output .. ": the archive being written is the only path given, and it is left out of itself; " ..
+    return nil, fail(bare.undone, own_output .. ": the archive being written is the only path given, and it is left out of itself; " ..
         "name a file or directory to put in it")
   end
   local items: mut {Item} = {}
@@ -847,6 +844,16 @@ end
 local function create(out: string, paths: {string}, reproducible: boolean, force: boolean, to: verb.Io): Outcome
   local format, format_why = Archive.format_of(out)
   if format == nil then return fail(bare.refused, bare_message(tostring(format_why))) end
+  -- The words are checked before any file is looked at: what they name does not change how they are refused.
+  for _, given in ipairs(paths) do
+    if given == "" then
+      return fail(bare.refused, "create: an empty path; " .. Flags.usage(Verb, "cosmic archive", { "create" }))
+    end
+    if given:sub(1, 1) == "/" or has_dotdot(given) then
+      return fail(bare.refused, given .. ": an absolute path or one with .. would extract outside its " ..
+          "directory; run from the directory it is under")
+    end
+  end
   -- Looked for, then written: a file that appears between the two is replaced, as `extract`'s own look leaves it.
   local there, _ = sys.lstat(out)
   if there ~= nil and not force then
@@ -865,7 +872,7 @@ local function create(out: string, paths: {string}, reproducible: boolean, force
   -- Created only once the items are gathered: its temporary neighbor
   -- would otherwise be gathered with them.
   local writer, writer_why = Archive.create(out, { deterministic = reproducible })
-  if writer == nil then return fail(bare.refused, bare_message(tostring(writer_why))) end
+  if writer == nil then return fail(bare.undone, bare_message(tostring(writer_why))) end
   for _, item in ipairs(packed) do
     local ok, why = true, ""
     if item.kind == "dir" then
@@ -880,17 +887,17 @@ local function create(out: string, paths: {string}, reproducible: boolean, force
     end
     if not ok then
       local _, _ = writer:abort()
-      return fail(bare.refused, item.full .. ": " .. why)
+      return fail(bare.undone, item.full .. ": " .. why)
     end
   end
   local closed, close_why = writer:close()
-  if not closed then return fail(bare.refused, out .. ": " .. tostring(close_why)) end
+  if not closed then return fail(bare.undone, out .. ": " .. tostring(close_why)) end
   local lines: mut {string} = {}
   for _, item in ipairs(packed) do
     lines[#lines + 1] = escaped(item.name)
   end
   local ok, out_why = to.out(if #lines > 0 then (table.concat(lines, "\n") .. "\n") else "" end)
-  if not ok then return fail(bare.refused, bare.lost(out_why)) end
+  if not ok then return fail(bare.undone, bare.lost(out_why)) end
   return fail(bare.ok, "")
 end
 
@@ -905,8 +912,8 @@ local standard: verb.Io = {
 }
 
 --- Runs the subcommand Flags.dispatch read (`read`), reading and writing through `to`: returns the exit code: 0
---- done, 1 a member or input that is not there or files that would be overwritten, 2 a command line or an archive
---- it cannot read or unpack.
+--- done, 1 a member that is not there, a name JSON cannot hold or files that would be overwritten, 2 a command line it refuses, 5 a file it
+--- cannot read, pack, unpack or write.
 local function run_read(read: verb_spec.Read, to: verb.Io): integer
   local complain = bare.complainer("archive", to.err)
   local action = read.path[1] or ""
@@ -936,7 +943,10 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
     for slot = 2, #words do
       members[#members + 1] = words[slot]
     end
-    outcome = extract(archive_file, flags.values["-C"] or ".", flags.set["--force"] == true, members,
+    local into = flags.values["-C"]
+    -- An empty directory (`-C "$unset"`) would put each member under `/`.
+    if into == "" then return refuse("-C: an empty directory name") end
+    outcome = extract(archive_file, into or ".", flags.set["--force"] == true, members,
       { max_bytes = flags.integers["--max-bytes"], max_entry_bytes = flags.integers["--max-entry-bytes"] }, to)
   else
     local output = words[1]
@@ -974,7 +984,7 @@ verb.spec = {
   parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
   takes = "a subcommand and its paths",
-  exits = "`archive` prints its listing or the paths it wrote, and exits 0, 1 or 2 as `json` does for those codes.",
+  exits = "`archive` prints its listing or the paths it wrote, and exits 0 when done, 1 for a member that is not there, a name JSON cannot hold or files it would overwrite, 2 for a command line it refused, 5 for a file it could not read, pack or write, or an archive it refused to unpack.",
   passthrough = "its output is data for a pipe, so its exit status is the verdict (cmd/cosmic/archive_test.tl)",
 }
 

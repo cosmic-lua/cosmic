@@ -244,7 +244,8 @@ end
 --- What makes a connection a start's [`Options.routes`] routes: to
 --- `host` (a name, or a numeric address without brackets) at `port`,
 --- waiting at most `timeout_ns`. The connection, or nil and a
---- [`Failure`] saying why.
+--- [`Failure`], of which the program is told only whether it timed out, was
+--- refused or was unreachable: a dial that is to say more logs it.
 local type Dial = RelayRouteServe.Dial
 
 local record Options
@@ -676,7 +677,10 @@ local record Options
   --- address, or a name under the node's MagicDNS suffix). The node's
   --- keys stay in this process. A start that routes a target runs in a
   --- task of [`Poll.run`], whose task serves the relay until the relay
-  --- ends. Giving both `tailscale` and `tailnet` fails the start.
+  --- ends. Why the node made no connection stays in this process, and
+  --- neither the program nor `relay_log` is told more than that it timed
+  --- out, was refused or was unreachable. Giving both `tailscale` and
+  --- `tailnet` fails the start.
   tailnet?: TsStatus.Dialer
   --- Targets of the policy's `connect` whose connections this process
   --- makes, by the [`Dial`] each names, in place of the host's network:
@@ -4377,7 +4381,7 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
   if pty ~= nil and pty.streams[0] == true then
     terminal = if pty.name ~= nil then pty.name else true end
   end
-  local called, pid, trouble, errno = pcall(raw.spawn, { path = path, argv = run_argv, environment = env, cwd = cwd, -- checked: overload_none -- untyped: call
+  local called, pid, trouble, errno = pcall(raw.spawn, { path = path!, argv = run_argv, environment = env, cwd = cwd,
     stdin = slots[0], stdout = slots[1], stderr = slots[2], process_group = grouped, fds = extra, sandbox = sandbox, credentials = credentials, terminal = terminal, ends_with_parent = opts.ends_with_parent == true or (early ~= nil and held ~= nil and held.seatbelt == true) })
   if not called then
     unwire(wiring, false)
@@ -4400,9 +4404,10 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
     end
     -- The errno stays the cause a caller tests; the words say the step
     -- and why it may have come.
-    local said = "child: start: " .. trouble .. spawn_hint(trouble, errno, held, argv, opts, path, slots)
-    if errno == nil or errno == 0 then return nil, Failure.new(said) end
-    return nil, Failure.system(errno, nil, said)
+    local reason, code = trouble!, errno or 0
+    local said = "child: start: " .. reason .. spawn_hint(reason, code, held, argv, opts, path, slots)
+    if code == 0 then return nil, Failure.new(said) end
+    return nil, Failure.system(code, nil, said)
   end
   local deadline: integer?
   local timeout = opts.timeout_ns

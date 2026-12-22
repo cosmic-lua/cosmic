@@ -44,6 +44,13 @@ local function test_a_template_literal_reads_the_fields_of_the_value_it_is_given
   assert(got == "2 kinds: a=3 b=5 (big)", tostring(got))
 end
 
+--- Literal text and slots are joined 16 slots at a time, so a template takes any number of them.
+local function test_a_template_of_many_slots_gives_each_in_its_order()
+  local got = run(checked(HEAD .. "return Template.text([[" .. ("{{.a}}{{.b}},"):rep(20) .. "\n" ..
+      ("{{.b}}{{.a}}"):rep(150) .. "]], { a = \"x\", b = 7 })\n"))
+  assert(got == ("x7,"):rep(20) .. "\n" .. ("7x"):rep(150), tostring(got))
+end
+
 local function test_a_field_the_value_has_not_got_is_a_type_error_at_the_literal()
   local made = checked(HEAD .. 'local items = { { name = "a" } }\n' ..
       'return Template.text("{{range .items}}{{.nme}}{{end}}", { items = items }) .. tostring(1)\n')
@@ -241,8 +248,8 @@ end
 
 local function test_a_template_names_nothing_that_shadows_a_local_where_it_stands()
   local made = checked(HTML_HEAD .. 'local function f(parts: {string}, d: string, v: integer, html: string): string\n' ..
-      '  local p = Template.html(\'<b title="{{.d}}" hx-get="/x/{{.v}}">{{range .parts}}{{.}}{{end}}{{if .html}}!{{end}}</b>\', ' ..
-      '{ d = d, v = v, parts = parts, html = html })\n  return Html.raw(p)\nend\nreturn f({ "a", "<" }, "t", 2, "h")\n')
+      '  local s1 = v\n  local p = Template.html(\'<b title="{{.d}}" hx-get="/x/{{.v}}">{{range .parts}}{{.}}{{end}}{{if .html}}!{{end}}</b>\', ' ..
+      '{ d = d, v = s1, parts = parts, html = html })\n  return Html.raw(p)\nend\nreturn f({ "a", "<" }, "t", 2, "h")\n')
   local got = run(made)
   assert(got == '<b title="t" hx-get="/x/2">a&lt;!</b>', tostring(got))
 end

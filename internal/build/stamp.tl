@@ -157,8 +157,8 @@ function stamp.read(key: string, db?: Sqlite.Handle): string?
     local databases = Store.databases()
     local binary = databases[#databases]
     if binary ~= nil then
-      -- `stamp_extras` holds a row of each module, which its reader only names a run's keys by
-      -- ([`internal.build.test_key`]'s `extras_digest`), so it is told as no read.
+      -- `stamp_extras` holds a row of each module and declaration, which its reader only names a run's keys by
+      -- ([`internal.build.test_key`]'s `library_digest`), so it is told as no read.
       local _ = artifact.read_as(if key == "stamp_extras" then {} else { "meta " .. key } end, function(): boolean
         value = meta_of(binary, key)
         return value ~= nil

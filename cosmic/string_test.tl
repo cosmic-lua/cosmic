@@ -113,6 +113,13 @@ local function test_counted_pluralizes_all_but_one()
   assert(String.counted(-1, "byte") == "-1 bytes")
 end
 
+local function test_listed_joins_the_last_word_by_the_conjunction()
+  assert(String.listed({}) == "")
+  assert(String.listed({ "a" }) == "a")
+  assert(String.listed({ "a", "b" }) == "a and b")
+  assert(String.listed({ "a", "b", "c" }, "or") == "a, b or c")
+end
+
 local function test_counted_takes_an_irregular_plural()
   assert(String.counted(1, "entry", "entries") == "1 entry")
   assert(String.counted(3, "entry", "entries") == "3 entries")

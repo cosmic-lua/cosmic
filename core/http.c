@@ -368,7 +368,8 @@ static CURLcode use_policy (CURL *easy, SSL_CTX *ssl_ctx) {
   if (!cosmic_tls_policy(ssl_ctx, t != NULL && t->classical)) {
     return CURLE_SSL_CIPHER;
   }
-  SSL_CTX_set_app_data(ssl_ctx, easy);
+  /* verify_peer reads it: NULL where it could not be set. */
+  if (SSL_CTX_set_app_data(ssl_ctx, easy) != 1) return CURLE_OUT_OF_MEMORY;
   SSL_CTX_set_verify(ssl_ctx, SSL_VERIFY_PEER, verify_peer);
   return CURLE_OK;
 }

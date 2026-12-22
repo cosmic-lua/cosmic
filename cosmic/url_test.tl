@@ -95,6 +95,20 @@ local function test_segments_refuse_a_path_not_starting_with_a_slash()
   end
 end
 
+--- What a refusal looks for in the authority, a second `:` or `@`, stands freely after it.
+local function test_parse_looks_for_no_fault_of_the_authority_past_it()
+  for _, rest in ipairs({ "/a:b@c\\[d]", "?a:b@c\\[d]", "#a:b@c\\[d]" }) do
+    for _, authority in ipairs({ "h", "h:80", "h:", "u@h", "u:p@h:80", "[::1]", "u@[::1]:80" }) do
+      local p = assert(Url.parse("http://" .. authority .. rest))
+      assert(p.host == if authority:find("[", 1, true) ~= nil then "::1" else "h" end, p.host)
+      assert(p.port == if authority:find("80", 1, true) ~= nil then 80 else nil end, authority)
+      assert(p.userinfo == authority:match("^(.*)@"), authority)
+      assert(p.path .. "?" .. (p.query or "") .. "#" .. (p.fragment or "") ==
+          (if rest:sub(1, 1) == "/" then rest .. "?#" elseif rest:sub(1, 1) == "?" then rest .. "#" else "?" .. rest end), rest)
+    end
+  end
+end
+
 local function test_parse_reads_every_part()
   local p = assert(Url.parse("HtTp://User:Pw@Example.COM:8080/A%20b/?q=1&r=%41#Frag?x"))
   assert(p.scheme == "http", p.scheme)
@@ -309,6 +323,13 @@ local function test_decode_query_lenient_without_utf8_keeps_stray_percent_and_ra
     assert(none == nil)
   end
   assert(names_values(decoded(text, { lenient = true, utf8 = false })) == "a=\xff%|b=%4")
+end
+
+--- The cap is told before a fault of the pair past it, and empty pieces past it are no pair.
+local function test_decode_query_tells_the_cap_first()
+  local q, why = Url.decode_query("a&%", { max_pairs = 1 })
+  assert(q == nil and tostring(why) == "url: the query holds more pairs than max_pairs (1)", why)
+  assert(names_values(decoded("a&&&", { max_pairs = 1 })) == "a=")
 end
 
 local function test_decode_query_caps_pairs_and_bytes()
