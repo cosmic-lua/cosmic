@@ -247,8 +247,8 @@ local record test_state
     cases_skipped: mut {string}
     --- Whether the run is held ([`Run.held`]).
     held: boolean
-    --- The requirements the run's leg promises and the leg's name ([`Run.promises`], [`Run.leg`]), which a
-    --- held run fails a test for skipping with ([`Test.skip`]'s `need`).
+    --- The requirements the run's leg promises and the leg's name ([`Run.promises`], [`Run.leg`]), which the
+    --- run fails a test for skipping with ([`Test.skip`]'s `need`).
     promises: {string}
     leg: string
     --- Each not applicable test's id and why, in the same shape.

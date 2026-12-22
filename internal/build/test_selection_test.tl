@@ -70,13 +70,17 @@ end
 
 local function test_a_standing_verdict_still_credits_its_coverage(tmp: string)
   local root = project(tmp)
-  for run, expected in ipairs({ "1 ran, 0 stood", "0 ran, 1 stood" }) do
+  -- The third run stands on what the second did, so the second's snapshot is its own.
+  local lines: mut {string} = {}
+  for run, expected in ipairs({ "1 ran, 0 stood", "0 ran, 1 stood", "0 ran, 1 stood" }) do
     local output = tmp .. "/run-" .. tostring(run) .. ".out"
     local result = invoke(root, output, "suite/selected_test.tl")
     local text = assert(Fs.read(output))
     assert(result.ok, text)
     assert(text:find(expected, 1, true), text)
+    lines[#lines + 1] = assert(text:match("test: coverage [^\n]*"), text)
   end
+  assert(lines[3] == lines[2], "the third run's coverage line: " .. table.concat(lines, "; "))
   local db = assert(Sqlite.open(support.build_dir(root) .. "/build.db"))
   local by_run = assert(db:rows(
     "SELECT SUM(hit) FROM coverage WHERE path = 'suite.helper' " ..
@@ -84,7 +88,7 @@ local function test_a_standing_verdict_still_credits_its_coverage(tmp: string)
   local credits = assert(db:rows(
     "SELECT test, hits FROM hits_by_test"))
   assert(db:close())
-  assert(#by_run == 2, "expected a coverage snapshot per run")
+  assert(#by_run == 2, "expected a coverage snapshot of each run but the last, not " .. tostring(#by_run))
   assert(by_run[1]:integer(1) ~= 0 and support.nth(by_run, 2):integer(1) == support.nth(by_run, 1):integer(1),
     "the standing run credited " .. tostring(support.nth(by_run, 2):integer(1)) .. " lines, not " .. tostring(support.nth(by_run, 1):integer(1)))
   assert(#credits == 1, "expected one hits_by_test row for the one test")

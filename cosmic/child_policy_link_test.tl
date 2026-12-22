@@ -66,7 +66,7 @@ end)
 
 --- What "root of a user namespace" says for `grant` with `letters` and `granted`;
 --- the test skips where the namespace or Landlock is missing, and fails
---- a held run on a leg that promises them.
+--- the run of a leg that promises them.
 local function as_root(base: string, grant: string, letters: string, granted: string): string
   local started = Test.cosmic(test_child.words(base, "cosmic.child_policy_link_test", "root of a user namespace",
     { grant, letters, granted }), { timeout_ns = Child.FOREVER, stdout = "capture", stderr = "stdout" })
