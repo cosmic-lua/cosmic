@@ -10,7 +10,7 @@
 --- **Its files.** This file holds the spine of the walk (`expr`, [`lists_of`], the edges out of a condition) and the
 --- statements; the modules of lang/check/ it requires hold the rest, each requiring only those below it:
 --- [`lang.check.context`] (the state of a check), [`lang.check.naming`], then members, refusals, names, values,
---- table_literals, fields, places, writes, tests, functions, operands, calls, narrowing, generic_calls and operators.
+--- table_literals, fields, places, writes, tests, functions, operands, calls, narrowing, generic_calls, operators and entry.
 --- A module below the spine calls the walk through `ctx.walk` ([`Context.Ctx.Walk`]), which [`Check.check`] fills with
 --- the functions of this file; this file calls them so too above where it defines them.
 ---

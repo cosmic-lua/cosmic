@@ -20,8 +20,9 @@ local tq = Context.tq
 local record Entry
 end
 
---- The function `f` as a call of it with the words infers it: `f` itself where it is not generic, else its instance, a type
---- parameter the words say nothing of standing for no type. Nil where no type parameter can be what the words want of it.
+--- The function `f` as a call of it with the words infers it: `f` itself where it is not generic, else its instance. A type
+--- parameter that no word gives a type is `invalid` in it. Nil where the words conflict with its type, or do not meet a
+--- bound.
 local function called(ctx: Ctx, f: Fn): Fn?
   if #f.tparams == 0 then
     return f
@@ -50,24 +51,19 @@ local function called(ctx: Ctx, f: Fn): Fn?
   return Relation.specialize(store, f, given)
 end
 
---- Whether a call of `f` with the words is one it takes.
+--- Whether a call of `f` with the words is one it takes. The table of the words is made for the call, so `f` may write it.
 local function takes_words(ctx: Ctx, f: Fn): boolean
   local store = ctx.store
-  local words = store:array(store.string)
-  local first = f.params[1]
-  if first == nil then
-    local rest = f.rest
-    return rest == nil or rest == store.any or below(ctx, words, rest)
-  end
   for i = 2, #f.params do
     if assert(f.params[i]).omittable ~= true then
       return false
     end
   end
-  local wanted = first.type
+  local first = f.params[1]
+  local wanted = if first ~= nil then first.type else f.rest end
   -- An array of `any` takes the words whatever the variance of a view of an array.
-  return wanted == store.any or (wanted.tag == "array" and wanted.element == store.any) or below(ctx, words, wanted) or
-    below(ctx, store:array(store.string, true), wanted) or below(ctx, store:map(store.integer, store.string), wanted)
+  return wanted == nil or wanted == store.any or (wanted.tag == "array" and wanted.element == store.any) or
+    below(ctx, store:array(store.string, true), wanted) or below(ctx, store:map(store.integer, store.string, true), wanted)
 end
 
 --- Holds the function `overloads`, which `what` names, to the call: the first overload that takes the words is the one
@@ -79,16 +75,27 @@ local function hold(ctx: Ctx, node: Ast.Exp, overloads: {Type}, what: string, fi
     return
   end
   for _, each in ipairs(overloads) do
-    if each.tag ~= "fn" then
+    if each.tag == "union" then
+      -- A `main` that may be one of several functions: the first the run would refuse is named.
+      local before = #ctx.errors
+      for _, member in ipairs(each.members) do
+        if #ctx.errors == before then
+          hold(ctx, node, { member }, what, fix)
+        end
+      end
+      return
+    elseif each.tag ~= "fn" then
       return
     end
     local f = called(ctx, each)
     if f ~= nil and takes_words(ctx, f) then
       local status = store:optional(store:union({ store.number, store.string }))
-      for _, alt in ipairs(f.rets) do
+      for i, alt in ipairs(f.rets) do
         local code = alt.items[1] or alt.tail
+        local declared = each.rets[i]
         if code ~= nil and code ~= store.any and not below(ctx, code, status) then
-          report(ctx, "entry_signature", node, what .. " is " .. tq(ctx, each) .. ", which answers " .. tq(ctx, code) ..
+          report(ctx, "entry_signature", node, what .. " is " .. tq(ctx, each) .. ", which returns " ..
+              Context.quoted(Calls.shown(ctx, each, if declared ~= nil then declared.items[1] or declared.tail or code else code end)) ..
               " where the run reads an exit code", "return an `integer` from 0 to 255, or nothing")
           return
         end
@@ -97,7 +104,8 @@ local function hold(ctx: Ctx, node: Ast.Exp, overloads: {Type}, what: string, fi
     end
   end
   report(ctx, "entry_signature", node, what .. " is " .. tq(ctx, first) ..
-      (if #overloads > 1 then " and " .. tostring(#overloads - 1) .. " more overloads, none of which can" else ", which cannot" end) ..
+      (if #overloads > 1 then " and " .. tostring(#overloads - 1) .. " more " ..
+          (if #overloads == 2 then "overload" else "overloads" end) .. ", none of which can" else ", which cannot" end) ..
       " take the command line's words, `{string}`", fix .. ", or take no parameters")
 end
 
@@ -110,17 +118,21 @@ function Entry.returned(ctx: Ctx, node: Ast.Exp, got: Type)
   local program = ctx.input.module:match("^cmd%.[^.]+%.main$") ~= nil
   -- A file run alone that returns nil is a run that calls nothing; a built program refuses one.
   local value = if program then got else store:non_nil(got) end
-  if value.tag == "fn" then
-    hold(ctx, node, { value }, "the function this entry point returns", "declare it `function(argv: {string}): integer`")
-  elseif program then
+  local members = Context.members_of(store, value)
+  local functions = true
+  for _, member in ipairs(members) do
+    functions = functions and member.tag == "fn"
+  end
+  if program and not functions then
     report(ctx, "entry_signature", node, "a built program calls its main module, and this returns " .. tq(ctx, got) ..
         ", which is no function", "return the function `function(argv: {string}): integer`")
   else
     local before = #ctx.errors
-    for _, member in ipairs(Context.members_of(store, value)) do
+    local which = if #members == 1 then "the" else "a" end
+    for _, member in ipairs(members) do
       -- One mistake is one error: the first member the run would refuse is named.
       if #ctx.errors == before and member.tag == "fn" then
-        hold(ctx, node, { member }, "a function this entry point returns", "declare it `function(argv: {string}): integer`")
+        hold(ctx, node, { member }, which .. " function this entry point returns", "declare it `function(argv: {string}): integer`")
       elseif #ctx.errors == before and member.tag == "named" then
         local overloads: mut {Type} = {}
         for _, m in ipairs(Fields.member_types(ctx, member, "main") or {}) do

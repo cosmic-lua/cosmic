@@ -103,6 +103,16 @@ local function test_a_generic_function_is_held_as_called_with_the_words()
   assert(codes("local function main<T>(argv: {T}, f: function(T)): integer\n  return #argv\nend\nreturn main\n", "lone") ==
       "entry_signature")
   assert(codes("local function main<T>(argv: {T}): {T}\n  return argv\nend\nreturn main\n", "lone") == "entry_signature")
+  -- The words are a table of the call's own, which `main` may write, whichever parameter takes them.
+  for _, params in ipairs({ "<T>(...: T)", "<T>(...: mut {T})", "<T>(argv: mut {integer: T})", "(...: mut {string})",
+      "(argv: mut {integer: string})" }) do
+    local source = "local function main" .. params .. ": integer\n  return 0\nend\nreturn main\n"
+    assert(codes(source, "lone") == "", params .. ": " .. codes(source, "lone"))
+    assert(codes(source, "cmd.tool.main") == "", params .. ": " .. codes(source, "cmd.tool.main"))
+  end
+  -- The message shows the type as it is declared.
+  local said = first("local function main<T>(argv: {string}, more?: T): {T}\n  return {}\nend\nreturn main\n", "lone")
+  assert(said:find("which returns `{T}`", 1, true) ~= nil, said)
 end
 
 local function test_a_main_of_several_overloads_is_held_by_the_one_the_words_choose()
@@ -115,7 +125,7 @@ local function test_a_main_of_several_overloads_is_held_by_the_one_the_words_cho
   end
   assert(held("function(integer): integer", "function({string}): integer") == "")
   local got, msg = held("function(integer): integer", "function(string): integer")
-  assert(got == "entry_signature" and msg:find("1 more overload", 1, true) ~= nil, got .. " " .. msg)
+  assert(got == "entry_signature" and msg:find("1 more overload, none", 1, true) ~= nil, got .. " " .. msg)
   -- the first that takes the words is the one whose answer is read
   assert(held("function({string}): boolean", "function({string}): integer") == "entry_signature")
 end
@@ -125,4 +135,17 @@ local function test_a_union_is_held_by_each_function_in_it()
     "local record N\n  main: function({string}): integer\nend\nlocal function pick(): M | N\n  return m\nend\n" ..
     "local got: M | N = pick()\nreturn got\n"
   assert(codes(two, "lone") == "entry_signature", codes(two, "lone"))
+  -- A field, and a value, that may be one of two functions.
+  local function either(one: string, two_of: string): string
+    return "local type A = " .. one .. "\nlocal type B = " .. two_of .. "\nlocal record M\n  main: A | B\nend\n" ..
+      "local function get(): M\n  return get()\nend\nlocal m: M = get()\n"
+  end
+  local wrong = either("function({string}): integer", "function(integer): integer")
+  local right = either("function({string}): integer", "function(): string")
+  for source, want in pairs({ [wrong] = "entry_signature", [right] = "" }) do
+    assert(codes(source .. "return m\n", "lone") == want, codes(source .. "return m\n", "lone") .. " in\n" .. source)
+    local value = source .. "local f: A | B = m.main\nreturn f\n"
+    assert(codes(value, "lone") == want, codes(value, "lone") .. " in\n" .. value)
+    assert(codes(value, "cmd.tool.main") == want, codes(value, "cmd.tool.main") .. " in\n" .. value)
+  end
 end
