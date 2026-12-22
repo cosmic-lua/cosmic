@@ -247,12 +247,18 @@ end
 function Functions.function_body(ctx: Ctx, params: {Ast.Param}, body: Ast.Block, ft: Type, names: {string}, whole: Ast.Node,
                                  declared: boolean, fn_id: integer, owner: string)
   read_at_creation(ctx, fn_id, whole)
-  -- A quiet walk reports nothing, and the body of a function changes nothing of the code around it but a table that
-  -- has no type yet, which a store in the body gives one.
-  if ctx.quiet > 0 and (ctx.unfilled_n == 0 or not Ast.any(body, function(n: Ast.Node): boolean
-    local id = if n.kind == "Name" then n.binding else nil end
-    return id ~= nil and ctx.unfilled[id] ~= nil
-  end)) then
+  if ctx.quiet > 0 then
+    -- A quiet walk reports nothing, and the body of a function changes nothing of the code around it but a table that has
+    -- no type yet, which it may store the first value in: [`Unfilled`] holds the walk that reports to what this one gave it.
+    if ctx.unfilled_n > 0 then
+      local _ = Ast.any(body, function(n: Ast.Node): boolean
+        local id = if n.kind == "Name" then n.binding else nil end
+        if id ~= nil and ctx.unfilled[id] ~= nil then
+          ctx.passed_over[id] = true
+        end
+        return false
+      end)
+    end
     return
   end
   local f: Fn? = (ft.tag == "fn") and ft or nil -- checked: and_ternary

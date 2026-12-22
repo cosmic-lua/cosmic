@@ -32,7 +32,8 @@ local record Unfilled
   end
 end
 
-local FIX = "declare the type: `local name: mut {T} = {}` (or `mut {K: V}`), or store a value first"
+local DECLARE = "declare the type: `local name: mut {T} = {}` (or `mut {K: V}`)"
+local FIX = DECLARE .. ", or store a value first"
 
 --- Whether the `i`th binding of `s`, a statement that declares locals with no types written, makes an unfilled table: its
 --- value is an empty literal (`local seen = {}`, or `local total, seen = 0, {}`). Returns the literal.
@@ -64,6 +65,20 @@ local function fill(ctx: Ctx, id: integer, t: Type)
   local lit = ctx.unfilled[id]
   if lit == nil then
     return
+  end
+  local asked = ctx.asked_fills[id]
+  if ctx.quiet > 0 then
+    if ctx.passed_over[id] == true then
+      ctx.asked_fills[id] = t
+    end
+  elseif asked ~= nil then
+    ctx.asked_fills[id] = nil
+    if asked ~= t and t.tag ~= "invalid" then
+      -- What the quiet walk settled (the facts at the head of a loop, the calls that run no code) goes by the type it gave.
+      report(ctx, "literal_needs_type", lit, "the first value stored in this table is stored by the body of a function, and the " ..
+          "loop or the `if` around the function uses the table too, so the table takes no type from that value", DECLARE)
+      t = ctx.invalid
+    end
   end
   ctx.unfilled[id] = nil
   ctx.unfilled_literals[lit.id] = nil
@@ -169,13 +184,16 @@ function Unfilled.named(s: Ast.Assign, id: integer, beside: integer?): boolean
 end
 
 --- Walks quietly (`ctx.quiet`), ahead of the walk that reports, and leaves each local that was unfilled before as it was: the
---- walk that reports then reaches a read before a store first, and gives the table the type the quiet walk gave it.
+--- walk that reports then reaches a read before a store first.
 function Unfilled.quietly(ctx: Ctx, walk: function())
   local before: mut {integer: Ast.Table} = {}
   if ctx.unfilled_n > 0 then
     for id, lit in pairs(ctx.unfilled) do
       before[id] = lit
     end
+  end
+  if ctx.quiet == 0 then
+    ctx.passed_over = {}
   end
   ctx.quiet = ctx.quiet + 1
   walk()

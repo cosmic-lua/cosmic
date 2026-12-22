@@ -439,6 +439,10 @@ local record Ctx
   --- make the union of their types, which the parameter is solved as.
   united_literals: mut {integer: boolean}
   mut unfilled_n: integer
+  --- The unfilled locals that the body of a function names which a quiet walk passed over, by id.
+  mut passed_over: mut {integer: boolean}
+  --- What a quiet walk gave each local of `passed_over` after that, by id; invalid where it refused it.
+  asked_fills: mut {integer: Type}
   --- The locals, by id, that a first store by field name (`c.x = v`) made a map of string: a field of one is written and
   --- read as the key of its name ([`lang.check.unfilled`]).
   field_maps: mut {integer: boolean}

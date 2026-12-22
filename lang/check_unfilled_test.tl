@@ -169,18 +169,20 @@ local function test_a_loop_is_refused_alike_with_and_without_a_fact_before_it()
   end
 end
 
---- A function made in a loop may make the first store, before one in the loop itself: the facts the loop settles on and the
---- type the table gets go by the same store.
-local function test_a_first_store_by_a_function_in_a_loop_gives_the_type()
+--- The quiet passes of a loop walk the body of no function, so a first store there may be another than the one they found,
+--- and the table takes no type from it unless both give it the same.
+local function test_a_first_store_by_a_function_in_a_loop_is_held_to_what_the_loop_settled_on()
   local head = "local function mk(): integer | string return \"s\" end\nlocal z: integer | string = 1\nlocal c = 0\n"
   local body = "  local f = function() a.x = mk() end\n  f()\n  a.y = 1\n  z = a.x or 0\nend\n"
   local read = "  c = c + 1\n  local i: integer = z\n  print(i + 1)\n"
-  refused(head .. "local a = {}\nwhile c < 3 do\n" .. read .. body, "not_assignable", "`z` is `integer | string`")
-  refused(head .. "while c < 3 do\n" .. read .. "  local a = {}\n" .. body, "not_assignable", "`z` is `integer | string`")
-  refused(head .. "local a = {}\nfor _ = 1, 3 do\n" .. read .. body, "not_assignable", "`z` is `integer | string`")
-  -- The one store is in the function.
-  accepted("local n = tonumber(\"1\")\nif n == nil then return end\nprint(n)\nlocal a = {}\nfor _ = 1, 2 do\n" ..
-      "  local f = function() a.x = 1 end\n  f()\n  print(a.x)\nend\n")
+  local says = "the first value stored in this table is stored by the body of a function"
+  refused(head .. "local a = {}\nwhile c < 3 do\n" .. read .. body, "literal_needs_type", says)
+  refused(head .. "while c < 3 do\n" .. read .. "  local a = {}\n" .. body, "literal_needs_type", says)
+  refused(head .. "local a = {}\nfor _ = 1, 3 do\n" .. read .. body, "literal_needs_type", says)
+  accepted("local a = {}\nlocal c = 0\nwhile c < 3 do\n  c = c + 1\n  local f = function() a.x = 2 end\n  f()\n  a.y = 1\nend\n")
+  -- A proof of the keys of a loop that does not hold changes what the table is given, and no function does.
+  accepted("local class R\n  n: integer\n  function __tostring(self): string return \"r\" end\nend\nlocal r: R = { n = 1 }\n" ..
+      "local t: mut {integer} = { 1 }\nlocal a = {}\nfor i = 1, #t do\n  print(tostring(r))\n  a.x = t[i] or 1.5\nend\n")
 end
 
 local function test_a_passed_table_takes_the_type_the_parameter_wants()
