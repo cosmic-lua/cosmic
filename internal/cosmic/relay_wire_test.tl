@@ -1131,9 +1131,9 @@ local function test_a_plain_requests_response_is_told_to_close()
   assert(over == nil and tostring(too):find("longer than", 1, true) ~= nil, tostring(too))
 end
 
---- One TLS record: its content type, its minor version and its payload.
-local function tls_record(kind: integer, minor: integer, payload: string): string
-  return string.char(kind, 3, minor) .. string.pack(">s2", payload)
+--- One TLS record: its content type, its minor version, its payload and its major version (3).
+local function tls_record(kind: integer, minor: integer, payload: string, major?: integer): string
+  return string.char(kind, major or 3, minor) .. string.pack(">s2", payload)
 end
 
 --- OpenSSL 3 skips an empty record of type 20 whatever its minor version
@@ -1160,6 +1160,30 @@ local function test_a_record_before_a_hello_is_refused_whatever_its_version_and_
   end
 end
 
+--- Go's and Java's TLS servers skip a warning alert of any major version
+--- and read the hello after it, so one is refused first or second, and
+--- however the bytes are split.
+local function test_a_warning_alert_of_any_version_before_a_hello_is_refused()
+  local hello = Fixture.records(Fixture.hello({ name = "evil.test" }))
+  for _, major in ipairs({ 0, 2, 3, 4, 15, 16, 255 }) do
+    local alert = tls_record(21, 1, "\1\90", major)
+    for _, input in ipairs({ alert .. hello, tls_record(21, 1, "\1\90") .. alert .. hello,
+        alert .. tls_record(21, 1, "\1\90", 4) .. hello, tls_record(20, 9, "") .. alert .. hello }) do
+      assert(client_hello(input).status == "malformed", ("%d: %q"):format(major, input))
+      local reader = Wire.hello_reader()
+      local last: Wire.Hello = { status = "more", consumed = 0 }
+      for i = 1, #input do
+        last = reader:feed(input:sub(i, i))
+      end
+      assert(last.status == "malformed", ("%d, a byte at a time: %q"):format(major, input))
+    end
+  end
+  -- Nothing else of another major version is waited on.
+  for _, input in ipairs({ "\20\0", "\23\2", "\21\4\1\1", "\21\0\0\0\1", "\21\4\1\0\2\2" }) do
+    assert(client_hello(input).status == "not_tls", ("%q"):format(input))
+  end
+end
+
 --- A MongoDB message of 788 to 792 bytes begins with its length, little
 --- end first (14 03 00 00 to 18 03 00 00), then its request's number: the
 --- header of a TLS record, but for what comes after the record.
@@ -1174,6 +1198,10 @@ local function test_a_length_prefixed_binary_message_is_not_tls()
       end
     end
   end
+  -- A byte where the next record would start that is a handshake's, in what is no hello.
+  local message = string.pack("<I4I4I4I4", 788, 9, 0, 2013)
+  message = message:sub(1, 14) .. "\22\7\200\1\2\90" .. ("\0"):rep(768)
+  assert(client_hello(message).status == "not_tls")
   -- A length no TLS record has is decided by the header alone.
   assert(client_hello("\20\3\0\x41\1").status == "not_tls")
 end

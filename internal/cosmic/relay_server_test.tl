@@ -906,12 +906,15 @@ local function test_a_tls_record_before_the_hello_is_refused(tmp: string)
     end)
     local port = server.port
     local rig = start(tmp, { grants = { "svc.test:" .. tostring(port), "127.0.0.1:" .. tostring(port) } })
-    local conn = connect_to(rig, "svc.test:" .. tostring(port))
-    assert(conn:write("\21\3\1\0\2\1\90" .. Fixture.records(Fixture.hello({ name = "evil.test" }))))
-    assert(read_all(conn) == "\21\3\3\0\2\2\40")
-    assert(#lines_with(rig, "content type 21 before the ClientHello") == 1, table.concat(rig.log, "\n"))
-    assert(server.received == "", server.received)
-    local _, _ = conn:close()
+    -- The last is of a major version that is not TLS's, which some servers skip too.
+    for i, before in ipairs({ "\21\3\1\0\2\1\90", "\21\3\1\0\2\1\90\21\4\1\0\2\1\90", "\21\4\1\0\2\1\90" }) do
+      local conn = connect_to(rig, "svc.test:" .. tostring(port))
+      assert(conn:write(before .. Fixture.records(Fixture.hello({ name = "evil.test" }))))
+      assert(read_all(conn) == "\21\3\3\0\2\2\40")
+      assert(#lines_with(rig, "content type 21 before the ClientHello") == i, table.concat(rig.log, "\n"))
+      assert(server.received == "", server.received)
+      local _, _ = conn:close()
+    end
     finish(rig, server)
   end)
 end

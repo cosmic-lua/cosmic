@@ -1300,40 +1300,72 @@ local record Header
   need?: integer
 end
 
---- Judges first bytes that may be the header of a TLS record other than a
---- handshake (`kind` 20 to 24 at `pos`: an alert, a change_cipher_spec,
---- application data, a heartbeat). A server may skip such a record (OpenSSL
---- skips an empty one) and read a hello after it, which the relay would
---- carry unread, so one that another TLS record follows is `malformed`. The
---- same bytes also begin messages of other protocols (a little-endian
---- length of 788, 14 03 00 00), so what follows the record decides: where
---- no record can start there, no server reads a hello, and the bytes are
---- `not_tls`. The record's minor version decides nothing, since OpenSSL
---- reads a first record of any.
+--- Whether the bytes of `data` from `at` are an alert record that holds a
+--- warning, whatever its version, or nil while too few are there to say.
+--- Go's and Java's servers skip one of any major version, and nothing else
+--- of a major version that is not 3.
+local function warning_alert(data: string, at: integer): boolean?
+  for i, want in ipairs({ 21, -1, -1, 0, 2, 1 }) do
+    local got = data:byte(at + i - 1)
+    if got == nil then return nil end
+    if want >= 0 and got ~= want then return false end
+  end
+  return true
+end
+
+--- Whether the bytes of `data` from `at`, where a record ended, begin
+--- another a server may read a hello from or skip, or nil while too few
+--- are there to say: a handshake record of a ClientHello (or of nothing, or
+--- of a HelloRequest) of any version, any other TLS record of major version
+--- 3, a warning alert, or an SSLv2-format hello.
+local function record_follows(data: string, at: integer): boolean?
+  local have = #data - at + 1
+  if have < 1 then return nil end
+  local kind = String.byte_at(data, at)
+  if kind >= 0x80 then
+    if have < 4 then return nil end
+    return data:byte(at + 2) == 1 and data:byte(at + 3) == 3
+  end
+  if kind == 22 then
+    if have < 6 then return nil end
+    local length = u16(data, at + 3)
+    return length == 0 or (length <= 16384 and String.byte_at(data, at + 5) <= 1)
+  end
+  if kind < 20 or kind > 24 then return false end
+  if have < 2 then return nil end
+  if data:byte(at + 1) == 3 then return true end
+  return warning_alert(data, at)
+end
+
+--- Judges first bytes that may be a TLS record other than a handshake
+--- (`kind` 20 to 24 at `pos`: an alert, a change_cipher_spec, application
+--- data, a heartbeat). A server may skip one and read a hello after it,
+--- which the relay would carry unread: OpenSSL skips an empty
+--- change_cipher_spec of any minor version, Go and Java a warning alert of
+--- any version. So one that another record follows is `malformed`. The same
+--- bytes also begin messages of other protocols (a little-endian length of
+--- 788, 14 03 00 00), which are `not_tls` where what follows the record is
+--- no record. Such a message is still refused where its bytes there read as
+--- one, and, at the hello's deadline, where it is shorter than the record
+--- its first bytes announce.
 local function other_record(data: string, pos: integer, kind: integer): Header
-  local function not_tls(): Header
-    return { refusal = { status = "not_tls", consumed = 0,
-      reason = ("a record whose first byte 0x%02x is not a TLS handshake record"):format(kind) }, length = 0 }
-  end
   local have = #data - pos + 1
-  if have < 2 then return { length = 0 } end
-  if data:byte(pos + 1) ~= 3 then return not_tls() end
-  if have < 5 then return { length = 0 } end
-  local length = u16(data, pos + 3)
-  if length > MAX_RECORD then return not_tls() end
-  local after = 5 + length
-  if have < after + 1 then return { length = 0, need = after + 1 } end
-  local following = String.byte_at(data, pos + after)
-  local begins = following == 22
-  if following >= 0x80 then
-    -- An SSLv2-format hello, by the bytes [`record_header`] knows one by.
-    if have < after + 4 then return { length = 0, need = after + 4 } end
-    begins = data:byte(pos + after + 2) == 1 and data:byte(pos + after + 3) == 3
-  elseif following >= 20 and following <= 24 and not begins then
-    if have < after + 2 then return { length = 0, need = after + 2 } end
-    begins = data:byte(pos + after + 1) == 3
+  local not_tls: Header = { refusal = { status = "not_tls", consumed = 0,
+    reason = ("a record whose first byte 0x%02x is not a TLS handshake record"):format(kind) }, length = 0 }
+  local more: Header = { length = 0, need = have + 1 }
+  if have < 2 then return more end
+  if data:byte(pos + 1) ~= 3 then
+    local warning = warning_alert(data, pos)
+    if warning == nil then return more end
+    if not warning then return not_tls end
   end
-  if not begins then return not_tls() end
+  if have < 5 then return more end
+  local length = u16(data, pos + 3)
+  if length > MAX_RECORD then return not_tls end
+  if have < 5 + length then return { length = 0, need = 5 + length + 1 } end
+  local follows = record_follows(data, pos + 5 + length)
+  if follows == nil then return more end
+  if not follows then return not_tls end
   return { refusal = malformed(("a TLS record of content type %d before the ClientHello"):format(kind)), length = 0 }
 end
 

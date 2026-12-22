@@ -45,7 +45,7 @@
 ---    with no server name on a TLS port (443 and 853, or `tls_ports`)
 ---    close the connection, with a TLS alert, and log why. So does a TLS
 ---    record that is no handshake where another record follows it: a server
----    may skip the first and read a hello the relay would not. So does a
+---    may skip the first (a warning alert) and read a hello the relay would not. So does a
 ---    hello the program ends its side before finishing. Bytes that
 ---    are not TLS pass: ssh on port 22 and every other protocol, on any port.
 ---    A client that does not send first (a server that speaks first, like
