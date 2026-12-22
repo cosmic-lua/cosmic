@@ -1,6 +1,8 @@
 --- The environment `load` gives a chunk it is handed none for: the base functions that reach nothing else and the pure
 --- libraries, and no path to `require`, `package` or the globals. A program that needs more passes an environment.
+local Env = require("cosmic.env")
 local Globals = require("internal.cosmic.globals")
+local Svg = require("cosmic.svg")
 local Test = require("cosmic.test")
 
 Test.policy{}
@@ -177,6 +179,34 @@ local function test_a_loaded_chunk_may_not_require_cosmic_internal()
   -- A name that only begins with the prefix's letters is any other module's.
   local ok, value = required_by_loaded("require(name)", "internal.cosmicx", "=loaded")
   assert(not ok and not tostring(value):find("the tool's own", 1, true), tostring(value))
+end
+
+--- Nor may it borrow the trust of a tree function that calls what it is handed: one that calls it with a value it is
+--- handed too ([`Svg.map`]), or that raises again what a function raised ([`Env.with`]), with `require` as the handler of
+--- an `xpcall` around it, which runs on the frame of `error`.
+local function test_a_loaded_chunk_may_not_have_a_tree_function_require_cosmic_internal()
+  -- `require` and no other way to the tables: `package.loaded` of the globals holds them.
+  local globals = Globals.table()
+  local held: mut {string: any} = { require = globals["require"], pcall = globals["pcall"], select = globals["select"] }
+  local mapped = assert(load("local name, map = ... return select(2, pcall(map, { name }, require))", "=loaded", "t",
+      held))
+  local handled = assert(load([=[
+    local name, with = ...
+    -- A refusal raises in the handler, which Lua calls again on the refusal's message: loaded as a module of that
+    -- name, the message ends it there, where a search for it would raise again on a longer one, and so on.
+    local refused = select(2, pcall(require, name))
+    package.loaded[refused] = refused
+    local _, value = xpcall(function()
+      with("COSMIC_LOAD_ENV_TEST", nil, function() error(name, 0) end)
+    end, require)
+    package.loaded[refused] = nil
+    return value
+  ]=], "=loaded", "t", Globals.table()))
+  for _, name in ipairs({ "internal.cosmic.process", "package", "_G" }) do
+    local by_map, by_handler: any, any = mapped(name, Svg.map), handled(name, Env.with)
+    assert(tostring(by_map):find("are the tool's own", 1, true), name .. ": " .. tostring(by_map))
+    assert(tostring(by_handler):find("are the tool's own", 1, true), name .. ": " .. tostring(by_handler))
+  end
 end
 
 --- A chunk named with '@' by `load` is named with '=' instead, which Lua shows the same way.
