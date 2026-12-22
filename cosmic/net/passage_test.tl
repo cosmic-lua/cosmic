@@ -140,18 +140,21 @@ local function test_an_end_the_child_cannot_take_frees_its_place()
     local gate <close> = assert(Passage.open())
     local listener <close> = child_side(gate)
     gate:started()
-    local pair = assert(raw.pair())
-    local near, far = pair[1]!, pair[2]!
-    assert(raw.sendfds(gate.mine:fd(), { near:fd(), far:fd() }))
-    gate.held[1] = far
+    local before = assert(gate:dial())
+    local held = gate.held[1]!
+    local first = assert(listener:accept())
+    while #gate.held > 0 do assert(Clock.sleep(Clock.ms(5))) end
+    -- The frame's place is filled by an end already let go, which closes
+    -- again as nothing.
+    assert(raw.sendfds(gate.mine:fd(), { gate.mine:fd(), gate.mine:fd() }))
+    gate.held[1] = held
     local none, why = listener:accept()
     assert(none == nil and why.kind ~= "closed", tostring(why))
     local after = assert(gate:dial())
     local taken = assert(listener:accept())
     while #gate.held > 0 do assert(Clock.sleep(Clock.ms(5))) end
     assert(not gate.gone)
-    assert(after:close() and taken:close())
-    local _, _ = near:close()
+    assert(before:close() and first:close() and after:close() and taken:close())
   end)
 end
 
