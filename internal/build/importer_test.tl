@@ -2028,6 +2028,43 @@ local function test_a_file_refused_for_a_global_is_told_what_the_checker_says_on
   assert(refused:find("the compiler refused it", 1, true) == nil, refused)
 end
 
+--- A run that names a file stops at the first that does not parse, and tells the same of it: where each module it requires
+--- parses, with all that one reaches, and its declarations stand.
+local function test_a_run_that_names_a_file_with_a_global_is_told_what_the_checker_says_of_it()
+  local function refused(files: {string:string}): string
+    local root = assert(write_fixture("repaired-global-named", files))
+    local handle = assert(work.open(root))
+    assert(work.stage(handle, { own = false }))
+    local outcome: importer.Outcome = { refused = false }
+    local result, trouble = importer.compile_for(handle, "importer-test", "main", nil, outcome)
+    work.close(handle)
+    assert(result == nil and outcome.refused, "the run is refused")
+    return trouble
+  end
+  local main = "local T = require(\"t\")\nlocal n: integer = T.next()\nreturn n\n"
+  local heading = "\nt.tl: with `local` written for `global`, as the fix says, the checker refuses this too\n"
+  local finding = heading .. "t.tl:7:10: `nosuch` is not declared (unknown_variable)"
+  local sound = "local record A\nend\nfunction A.f(n: integer): integer\n  return n\nend\nreturn A\n"
+  local using = "local A = require(\"a\") " .. counting("A.f(nosuch)")
+  local plain = refused({ ["main.tl"] = main, ["t.tl"] = "local _ = 1\n" .. counting("nosuch") })
+  assert(plain:find("t.tl:2:1: `global` declares a global", 1, true) == 1 and plain:find(finding, 1, true) ~= nil, plain)
+  local with = refused({ ["main.tl"] = main, ["a.tl"] = sound, ["t.tl"] = using })
+  assert(with:find(heading, 1, true) ~= nil and with:find("`nosuch` is not declared", 1, true) ~= nil, with)
+  local unsound: {string:{string:string}} = {
+    ["its declarations do not stand"] = { ["a.tl"] = (sound:gsub("n: integer", "n: Nosuch")) },
+    ["it does not parse"] = { ["a.tl"] = sound .. "local x = = 1\n" },
+    ["one it requires does not parse"] = { ["a.tl"] = "local _ = require(\"b\")\n" .. sound, ["b.tl"] = "local x = = 1\n" },
+  }
+  for what, files in pairs(unsound) do
+    local all: mut {string:string} = { ["main.tl"] = main, ["t.tl"] = using }
+    for file, source in pairs(files) do
+      all[file] = source
+    end
+    local said = refused(all)
+    assert(said:find("with `local` written", 1, true) == nil, what .. ": " .. said)
+  end
+end
+
 --- Only a text whose every error is a `global` is read so: after any other error of the parser the tree is no whole
 --- program, and a module that requires one whose declarations do not stand would be told of that one's faults. Each keeps
 --- the parser's line alone. A file that the checker refuses for nothing more says nothing more.

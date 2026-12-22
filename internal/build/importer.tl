@@ -1316,6 +1316,49 @@ local function hold(c: Compiling, path: string, file: string, message: string)
   c.roots_by_file[file] = resting
 end
 
+--- What the checker says of a file refused for a `global` alone ([`Mended`]), read with `local` in its place: the findings the
+--- next run would tell once the fix is made, to put under the parser's line; "" for none. Nothing is
+--- said where `stands` says no of the declarations of a module it requires, which would be told as its own fault.
+local function told_repaired(c: Compiling, one: Mended, stands: function(name: string, built: Pipeline.Built): boolean): string
+  local reading = c.reading
+  local examined = reading.built
+  if examined == nil then
+    -- Options that cannot be made leave the file not checked, its line kept, as a tree that cannot be read does.
+    local options, _ = options_of(reading)
+    if options ~= nil then
+      local made_built, _ = require("internal.build.pipeline").build(c.handle.db, options)
+      reading.built = made_built
+      examined = made_built
+    end
+  end
+  local required, _ = require("internal.build.pipeline").requires(one.file, one.text)
+  if examined == nil or required == nil then return "" end
+  for _, name in ipairs(required) do
+    if not stands(name, examined) then return "" end
+  end
+  local module: Module = {
+    path = one.path, file = one.file, kind = one.kind, source = one.text, source_hash = "", requires = {}, tests = {},
+    inputs = nil, generated = one.generated,
+  }
+  local more = require("internal.build.pipeline").examine(module, examined, c.judged, c.hints, one.text)
+  local head = one.file .. ": the compiler refused it\n"
+  if more:sub(1, #head) == head then
+    more = more:sub(#head + 1)
+  end
+  if more == "" then return "" end
+  return "\n" .. one.file .. ": with `local` written for `global`, as the fix says, the checker refuses this too\n" .. more
+end
+
+--- The file of `one`, a source that does not parse, that `row` names (its path, file, kind and origin), with its repaired text;
+--- nil where it has none.
+local function mended_of(one: derivation.Broken, row: Sqlite.Row, position: integer): Mended?
+  local repaired = one.repaired
+  if repaired == nil then return nil end
+  local origin = row:text(4)
+  return { path = row:text(1), file = row:text(2), kind = row:text(3), text = repaired, position = position,
+    generated = origin == "doctest" or origin == "template" }
+end
+
 --- Holds out each module of a run over the tree whose source does not parse (`broken`), keeping its repaired text to
 --- check once the modules are compiled.
 local function hold_broken(c: Compiling, broken: {derivation.Broken}): boolean, string
@@ -1335,45 +1378,81 @@ local function hold_broken(c: Compiling, broken: {derivation.Broken}): boolean, 
       own_refused[#own_refused + 1] = held_file
       roots_of[row:text(1)] = { #refusals }
       roots_by_file[held_file] = { #refusals }
-      local repaired = one.repaired
-      if repaired ~= nil then
-        local origin = row:text(4)
-        local one_mended: Mended = { path = row:text(1), file = held_file, kind = row:text(3), text = repaired, position = #refusals,
-          generated = origin == "doctest" or origin == "template" }
-        mended[#mended + 1] = one_mended
-      end
+      local again = mended_of(one, row, #refusals)
+      if again ~= nil then mended[#mended + 1] = again end
     end
   end
   return true, ""
 end
 
---- Reads what `target` reaches into `c.needed`. A source `target` reaches that does not parse stops the run; each
---- module of one it does not reach is left out.
-local function reach_target(c: Compiling, target: string, broken: {derivation.Broken}): boolean, string
+--- Whether the declarations of the module `name` stand, asked before any module is compiled: it and all it reaches parse, and
+--- its own check, made here, says so ([`Pipeline.Built.standing`]). A name that is none of the tree's `modules` is the standard
+--- library's, unless its source does not parse.
+local function stands_alone(c: Compiling, built: Pipeline.Built, modules: {Module}, name: string): boolean
+  local by_path: mut {string: Module} = {}
+  for _, m in ipairs(modules) do
+    by_path[m.path] = m
+  end
+  local seen: mut {string: boolean} = { [name] = true }
+  local waiting: mut {string} = { name }
+  while true do
+    local next_name = table.remove(waiting)
+    if next_name == nil then break end
+    if c.failed[next_name] == true then return false end
+    local m = by_path[next_name]
+    local requires: {string} = if m ~= nil then m.requires else {} end
+    for _, required in ipairs(requires) do
+      if seen[required] ~= true then
+        seen[required] = true
+        waiting[#waiting + 1] = required
+      end
+    end
+  end
+  local own = by_path[name]
+  if own == nil then return true end
+  local _ = require("internal.build.pipeline").examine(own, built, c.judged)
+  return built.standing[name] == true
+end
+
+--- Reads what `target` reaches into `c.needed`. A source `target` reaches that does not parse stops the run, told with what the
+--- checker says of its repaired text ([`told_repaired`]); each module of one it does not reach is left out. `modules` are those of
+--- the tree that parse.
+local function reach_target(c: Compiling, target: string, broken: {derivation.Broken}, modules: {Module}): boolean, string
   local handle, outcome, failed, left = c.handle, c.outcome, c.failed, c.left
   local reached, reach_trouble = reach(handle.db, target)
   if reached == nil then
     return false, reach_trouble
   end
   c.needed = reached
-  for _, one in ipairs(broken) do
+  -- Every source that does not parse is out before the first is told: one may require another.
+  local held: mut {{Sqlite.Row}} = {}
+  for i, one in ipairs(broken) do
     -- Each file holding the broken source: files alike are one source.
     local holders, holders_trouble = handle.db:rows(
-      "SELECT path, file FROM inputs WHERE source_hash = ?1 ORDER BY file", { text(one.source_hash) })
+      "SELECT path, file, kind, origin FROM inputs WHERE source_hash = ?1 ORDER BY file", { text(one.source_hash) })
     if holders == nil then
       return false, tostring(holders_trouble)
     end
+    held[i] = holders
+    for _, row in ipairs(holders) do
+      failed[row:text(1)] = true
+    end
+  end
+  for i, one in ipairs(broken) do
+    local holders = assert(held[i], "the files of each source are read above")
     for _, row in ipairs(holders) do
       if reached[row:text(1)] == true then
         if outcome ~= nil then outcome.refused = true end
-        -- TODO: tell what the checker says of a repaired text ([`derivation.Broken`]'s `repaired`) here too, as a run
-        -- over the tree does below, once a run that names a file goes on past the first module it cannot build: it
-        -- stops here, before any module is read.
-        return false, one.message
+        local again = mended_of(one, row, 0)
+        if again == nil then return false, one.message end
+        -- No module is compiled yet, so each that the file requires is examined here.
+        local more = told_repaired(c, again, function(name: string, built: Pipeline.Built): boolean
+          return stands_alone(c, built, modules, name)
+        end)
+        return false, one.message .. more
       end
     end
     for _, row in ipairs(holders) do
-      failed[row:text(1)] = true
       local why = left_out(row:text(2), one.file, one.message)
       left[#left + 1] = why
     end
@@ -1805,49 +1884,20 @@ local function compile_one(c: Compiling, cache: Cache, ordinal: integer, m: Modu
   return true, ""
 end
 
---- Checks each file refused for a `global` alone ([`Mended`]) with `local` in its place, and tells what the checker
---- says of that text under the parser's line: the findings the next run would tell once the fix is made. Nothing is
---- said where it requires a module whose declarations do not stand, which would be told as its own fault.
+--- Checks the repaired text of each file refused for a `global` alone ([`told_repaired`]), once the modules are compiled.
 ---
 --- TODO: check the modules that require such a file against its repaired text too, once a source that does not parse
 --- has a place in the order the modules are compiled in ([`plans.ordered`] plans only what was derived): they are met
 --- before it here, and keep the line of a file not checked.
 local function check_mended(c: Compiling)
-  local reading, failed, handle, result, judged, hints = c.reading, c.failed, c.handle, c.result, c.judged, c.hints
-  local mended = c.mended
-  for _, one in ipairs(mended) do
-    local examined = reading.built
-    if examined == nil then
-      -- Options that cannot be made leave the file not checked, its line kept, as a tree that cannot be read does.
-      local options, _ = options_of(reading)
-      if options ~= nil then
-        local made_built, _ = require("internal.build.pipeline").build(handle.db, options)
-        reading.built = made_built
-        examined = made_built
-      end
-    end
-    local required, _ = require("internal.build.pipeline").requires(one.file, one.text)
-    local sound = examined ~= nil and required ~= nil
-    for _, name in ipairs(required or {}) do
-      if failed[name] == true and (examined == nil or examined.standing[name] ~= true) then
-        sound = false
-      end
-    end
-    if sound and examined ~= nil then
-      local module: Module = {
-        path = one.path, file = one.file, kind = one.kind, source = one.text, source_hash = "", requires = {}, tests = {},
-        inputs = nil, generated = one.generated,
-      }
-      local more = require("internal.build.pipeline").examine(module, examined, judged, hints, one.text)
-      local head = one.file .. ": the compiler refused it\n"
-      if more:sub(1, #head) == head then
-        more = more:sub(#head + 1)
-      end
-      if more ~= "" then
-        local told = assert(table.remove(result.refused, one.position), "the refusal of a file that does not parse is kept")
-        table.insert(result.refused, one.position, told .. "\n" .. one.file .. ": with `local` written for `global`, " ..
-            "as the fix says, the checker refuses this too\n" .. more)
-      end
+  local failed, result = c.failed, c.result
+  for _, one in ipairs(c.mended) do
+    local more = told_repaired(c, one, function(name: string, built: Pipeline.Built): boolean
+      return failed[name] ~= true or built.standing[name] == true
+    end)
+    if more ~= "" then
+      local told = assert(table.remove(result.refused, one.position), "the refusal of a file that does not parse is kept")
+      table.insert(result.refused, one.position, told .. more)
     end
   end
 end
@@ -1933,6 +1983,14 @@ local function compile_all(c: Compiling): boolean, string
   return true, ""
 end
 
+--- Closes the projection the hints opened, once a message earned one.
+local function close_hints(hinting: Hinting)
+  local projection = hinting.projection
+  if projection ~= nil then
+    local _, _ = projection:close()
+  end
+end
+
 --- Plans and compiles an already derived tree. Only the entry points
 --- below own the shared cache; every failure here returns through them.
 local function compile_derived(handle: work.Handle, tool: string,
@@ -1979,8 +2037,11 @@ local function compile_derived(handle: work.Handle, tool: string,
     if not held then return nil, held_trouble end
   end
   if target ~= nil then
-    local reached, reach_trouble = reach_target(c, target, broken or {})
-    if not reached then return nil, reach_trouble end
+    local reached, reach_trouble = reach_target(c, target, broken or {}, modules)
+    if not reached then
+      close_hints(hinting)
+      return nil, reach_trouble
+    end
   end
   local carries = function(name: string): boolean
     -- A declaration has a source but no bytecode.
@@ -2027,11 +2088,7 @@ local function compile_derived(handle: work.Handle, tool: string,
   end
   c.keys = keys
   local made, compile_trouble = compile_all(c)
-  -- The projection the hints opened, once a message earned one.
-  local hinting_projection = hinting.projection
-  if hinting_projection ~= nil then
-    local _, _ = hinting_projection:close()
-  end
+  close_hints(hinting)
   if not made then
     return nil, compile_trouble
   end
