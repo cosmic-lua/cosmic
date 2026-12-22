@@ -150,7 +150,7 @@ end
 --- checkout told it to pass over, one a checkout wrote with other line
 --- ends, one a link leads to, any of a submodule. An ignored file the build does not read, a log, does not
 --- count, nor does what earlier builds wrote under `out` (an absolute
---- path, `cosmic build --out`), nor a change elsewhere in the repository.
+--- path, `cosmic build -o`), nor a change elsewhere in the repository.
 --- Nil and why where there is no repository, no commit, or git cannot be
 --- read: `--stamp` then fails the build rather than write a program that
 --- names no version. Like `git status`, the read may refresh the stat data

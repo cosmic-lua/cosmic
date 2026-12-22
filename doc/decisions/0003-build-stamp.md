@@ -44,7 +44,7 @@ Three facts shape the answer:
    project root, not the repository's top), reads HEAD and its commit, and
    runs `status` once. Every program of that build carries the same stamp.
    A program built with `--host` or `--arch`, and the copy written to
-   `--out`, carry the same database and so the same stamp.
+   `-o`, carry the same database and so the same stamp.
 3. **`+modified` means the files built may not be the commit's.** It is set
    when `status` shows any change under the project root: staged, unstaged,
    unmerged, untracked (not ignored), or a file whose change cosmic.git
@@ -60,7 +60,7 @@ Three facts shape the answer:
    build reads through, and one with a submodule where the build looks,
    since cosmic.git opens no submodule that git made. An ignored file the build
    does not read (`*.log`, `.env`) does not count, nor does a program an
-   earlier build wrote under the `--out` directory, nor a change outside
+   earlier build wrote under the `-o` directory, nor a change outside
    the project root that no link leads the build to.
 4. **`--stamp` fails where it cannot stamp.** Outside a git checkout, in a
    repository with no commit, or when git cannot be read, the build fails

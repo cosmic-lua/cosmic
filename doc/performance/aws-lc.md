@@ -1,10 +1,9 @@
 # AWS-LC as the TLS and crypto library: build cost
 
-This note measures what AWS-LC costs to build and to ship, against the
-Mbed TLS that cosmic vendors. It answers one question: what does
-post-quantum TLS (an ML-KEM hybrid key exchange and ML-DSA certificates)
-cost if cosmic replaces Mbed TLS with AWS-LC? It does not change the
-build.
+cosmic's TLS and crypto library is AWS-LC. This note measures what it
+costs to build and to ship, against Mbed TLS, which cosmic does not
+vendor. It answers one question: what does post-quantum TLS (an ML-KEM
+hybrid key exchange and ML-DSA certificates) cost?
 
 ## What was built
 

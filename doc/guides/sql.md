@@ -573,7 +573,7 @@ blocks drops whole blocks, so filter on columns the block table keeps
 
 ```text
 CREATE TABLE blocks AS
-  SELECT tenant, (seq - 1) / 32 AS n, min(id) AS lo, max(id) AS hi,
+  SELECT tenant, (id - 1) / 32 AS n, min(id) AS lo, max(id) AS hi,
          vector_block(id, embedding, 'int8') AS vectors
   FROM chunks GROUP BY tenant, n;
 
