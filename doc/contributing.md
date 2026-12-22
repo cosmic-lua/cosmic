@@ -308,7 +308,7 @@ change passed alone. every job runs, and a suite runs every
 test, so one run names most failures. but where the compiler refuses a
 file of the tree, each job ends at its boot, in minutes, and names the file. where tests failed,
 they alone run again on each change of the train, in some 5 minutes, and the first one they
-fail with is put off, with a comment; the others ride the next train. where that names none, the train is halved until the change that
+fail with is put off, with a comment; the others ride the next train. where that names none and the train fails again, it is halved until the change that
 fails is alone; where one of them was pushed to since, the rest first ride together once. the other pull requests land meanwhile, on a train of their own. a break in a share of the checked suites may land with a train that ran
 another share, and fail a later one: main is then tested alone, and where it
 fails too, nobody's change is put off. the failed pull requests wait, a comment on them

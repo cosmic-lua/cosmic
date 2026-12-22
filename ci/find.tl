@@ -114,7 +114,8 @@ end
 
 --- What the run of `asked` that ended as `failed` says. A test is a change's
 --- where it passes at the commit before it, fails at that commit, and passes at
---- no later one, which would show a flake. A job that ended and named no test,
+--- no later one, which would show a flake; the last commit has no later one to
+--- show it. A job that ended and named no test,
 --- as one that lost its runner, says nothing of either.
 function Find.read(asked: Find.Asked, failed: PrereleaseSweep.Failed): Find.Found
   local said: mut {string:PrereleaseSweep.FailedJob} = {}

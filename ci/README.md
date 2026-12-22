@@ -448,7 +448,8 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   Then find.yml looks for the change at fault ([`ci/find.tl`]): it runs the tests that failed
   on main and on each of the train's commits, all at once, some 5 minutes. A change
   that a test fails with, and passes before, is put off, and the
-  others ride the next train together. Where it names none, as for a
+  others ride the next train together. Where it names none, a first failure's
+  jobs run again, and after a second one, as for a
   test that only a checked suite fails, the train is halved instead.
   At most two trains go at once ([`ci/train.tl`]). Where one is halved, the pull requests
   that were not on it ride one train, and a half of its own another, on top of

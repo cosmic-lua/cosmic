@@ -18,12 +18,13 @@
 --- then moves to that very commit, so what lands is what was tested. One
 --- run of this command does what the train's state asks for and ends;
 --- train.yml starts it again when any run of ci or find.yml ends, and on a
---- schedule. Nothing is kept between runs but the branch, those comments (no
+--- schedule. Nothing is kept between runs but the branches, those comments (no
 --- commit status: a job that may set one could report the `ci` that main
 --- requires) and main's own commits, so a run that stops anywhere is taken up by the next:
 ---
 --- - a train that main moved past, by another that landed, is dropped, its
----   run is cancelled, and it is built again. One of suspects goes on, as
+---   run is cancelled, and it is built again. One whose change at fault is looked
+---   for goes on until that is known. One of suspects goes on too, as
 ---   what it fails still says who is at fault; where it passes, its pull
 ---   requests are suspects no more;
 --- - one whose run is going is left to it;
@@ -39,9 +40,10 @@
 --- - one of several that failed twice in a native suite's tests has the change at
 ---   fault looked for: main and each of its commits run those tests, all at once
 ---   (ci/find.tl). A change they fail with, and passed before, is put off, with
----   a comment that says what failed, and the others board the next train;
---- - one where that finds none, that does not build, or whose push started no run, is taken apart.
----   Its pull requests become suspects, and the next trains hold a half
+---   a comment that says what failed, and the others board the next train.
+---   Where that names none, a first failure has its jobs run again;
+--- - one that this did not settle, that does not build, or whose push started no
+---   run, is taken apart. Its pull requests become suspects, and the next trains hold a half
 ---   of the suspects each, until the one that fails is alone in a train. That one
 ---   is put off, with a comment that says what failed. Where one was pushed to
 ---   since, most likely the one at fault, the rest first go on together, once;
@@ -1517,7 +1519,7 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
   end
   local final = run.run_attempt > 1 or fails_again(failed)
   local broken = false
-  -- Suspects are what a search could not tell apart. One off was put off by a step that stopped before the branch went.
+  -- Suspects were taken apart where no search told them apart. One off was put off by a step that stopped before the branch went.
   if final and #members > 1 and held ~= "suspect" then
     local search = searched(c, name, sha, members, failed)
     if search.waiting ~= "" then return { over = false, said = search.waiting } end
@@ -1527,10 +1529,10 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
         return { over = true, said = name .. " failed: " .. left_out(c, name, members, pulls, failed, found, by) }
       end
       broken = found.main
-      if past and not broken then return rebuilt() end
       -- No change is at fault, so it may be a flake after all.
       final = broken or run.run_attempt > 1
     end
+    if past and held == "" then return rebuilt() end
   end
   if not final and ran_again(c, run) then
     return { over = false, said = name .. " failed its first attempt: its failed jobs run again" }

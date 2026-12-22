@@ -833,8 +833,8 @@ end
 
 --- A train that main moved past after its search named nobody is built again: nothing runs it again or waits for it.
 local function test_a_searched_train_main_moved_past_is_built_again()
-  for _, status in ipairs({ "completed", "in_progress" }) do
-    local w = search({}, 2)
+  for _, status in ipairs({ "completed", "in_progress", "main" }) do
+    local w = search(if status == "main" then { ["0 main"] = true, ["1 #1"] = true, ["2 #2"] = true, ["3 #3"] = true } else {} end, 2)
     if status == "in_progress" then train(w, { 1, 2, 3 }, status, "", 2) end
     w.git["merge-base --is-ancestor " .. MAIN .. " beef"] = "!"
     local said = step(w)
@@ -1511,6 +1511,20 @@ end
 --- The line that deletes the branch `name`, which stood at `sha`.
 local function deletes(name: string, sha: string): string
   return PUSH .. "--force-with-lease=refs/heads/" .. name .. ":" .. sha .. " " .. TO .. ":refs/heads/" .. name
+end
+
+--- A search whose train is over ends with it, though two trains go: its run is cancelled and its branch deleted.
+local function test_a_search_nobody_waits_for_ends()
+  local w = world()
+  open(w, { 1, 2, 3 })
+  train(w, { 1 }, "in_progress", "", 1)
+  second(w, { 1 }, { 2 }, true, "in_progress", "")
+  w.get["git/matching-refs/heads/find/"] = '[{"ref":"refs/heads/find/4-1","object":{"sha":"' .. ASKS .. '"}}]'
+  w.get["actions/workflows/find.yml/runs?event=push&branch=find/4-1&head_sha=" .. ASKS .. "&per_page=1"] =
+    '{"workflow_runs":[{"id":6,"status":"in_progress","conclusion":null,"run_attempt":1}]}'
+  step(w)
+  assert(#w.api == 1 and at(w.api, "POST actions/runs/6/cancel") == 1, table.concat(w.api, "|"))
+  assert(at(w.ran, deletes("find/4-1", ASKS)) ~= nil and #w.pushes == 1, table.concat(w.ran, "\n"))
 end
 
 --- Suspects hold up no other: the others go on one train, and half the
