@@ -16,6 +16,7 @@ local Failure = require("cosmic.failure")
 local Fields = require("cosmic.http.fields")
 local H2 = require("cosmic.http.h2")
 local Ip = require("internal.cosmic.ip")
+local Json = require("cosmic.json")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
@@ -25,7 +26,7 @@ local Url = require("cosmic.url")
 local record H2Fetch
   --- What [`H2Fetch.open`] reads of [`Http.Options`], which
   --- [`cosmic.http`] checked; it refuses the options this path does not
-  --- take before it calls.
+  --- take ([`H2Fetch.untaken`]) before it calls.
   record Options
     --- The request headers [`cosmic.http`] sends: the caller's, with
     --- the Accept-Encoding that `decompress` adds.
@@ -67,6 +68,31 @@ local record H2Fetch
     url: string
     body: Stream.Reader
   end
+end
+
+--- The options a version 2 request heeds, here or in [`cosmic.http`].
+--- Any other is refused, so one added to [`Http.Options`] is refused
+--- until it is named here.
+local TAKEN <const>: {string: boolean} = {
+  ["body"] = true, ["ca"] = true, ["classical"] = true, ["connect_timeout_ns"] = true, ["decompress"] = true,
+  ["digests"] = true, ["fail_status"] = true, ["follow"] = true, ["headers"] = true, ["identity"] = true,
+  ["max_bytes"] = true, ["max_redirects"] = true, ["method"] = true, ["pin"] = true,
+  ["redirect_protocols"] = true, ["roots"] = true, ["timeout_ns"] = true, ["version"] = true,
+}
+
+--- Why a version 2 request does not take `given`, an [`Http.Options`]:
+--- the first by name of the options `TAKEN` does not hold, or a key that
+--- is no name; "" where it takes them all.
+function H2Fetch.untaken(given: any): string
+  local members = Json.members(given)
+  if members.layout ~= "object" then return "http: opts.version \"2\" takes only named options" end
+  for _, key in ipairs(members.keys) do
+    local name = tostring(key)
+    if TAKEN[name] ~= true then
+      return ("http: opts.version \"2\" does not take opts.%s"):format(name)
+    end
+  end
+  return ""
 end
 
 --- How long connecting may take when `connect_timeout_ns` is nil, as curl's.
