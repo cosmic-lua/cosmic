@@ -3,9 +3,11 @@
 --- cosmic/child_relay_test.tl passes a connection to a sandboxed child.
 
 local Clock = require("cosmic.clock")
+local Failure = require("cosmic.failure")
 local Net = require("cosmic.net")
 local Passage = require("cosmic.net.passage")
 local Poll = require("cosmic.poll")
+local Tailscale = require("cosmic.tailscale")
 local Test = require("cosmic.test")
 local raw = require("internal.cosmic.socket")
 local sys = require("cosmic.sys")
@@ -147,6 +149,64 @@ local function test_serving_admits_refuses_and_ends_with_the_child()
     assert(admitted:read(1) == false, "the carried connection was closed")
     assert(admitted:close())
     assert(inside:close())
+  end)
+end
+
+--- With `whois`, the child is told who each connection comes from on its
+--- opening line: a peer as its whois, false or this node itself as
+--- `null`; one whose whois fails, raises, or is too long to tell never
+--- reaches the child. Without it, nothing is told.
+local function test_serving_tells_the_child_who_the_peer_is()
+  local who: Tailscale.WhoIs = {
+    node = { id = 7, stable_id = "nA", name = "laptop.tail1234.ts.net", host_name = "laptop", os = "macOS",
+      user_id = 42, addresses = { "100.64.0.2" }, tags = {} },
+    user = { id = 42, login_name = "will@example.com", display_name = "Will Me" },
+    tagged = false, caps = { ["example.com/cap/admin"] = { { level = "all" } } }, own = false,
+  }
+  local huge: Tailscale.WhoIs = { ...who, user = { ...who.user, display_name = string.rep("x", 20000) } }
+  Poll.run(function()
+    local server <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+    local gate <close> = assert(Passage.open())
+    local listener <close> = child_side(gate)
+    gate:started()
+    local asked = 0
+    local serving = Poll.spawn(function()
+      gate:serve(server, { whois = function(_: Net.Conn): (Tailscale.WhoIs | false) | (nil, Failure)
+        asked = asked + 1
+        if asked == 1 then return who end
+        if asked == 2 then return false end
+        if asked == 3 then return { ...who, own = true } end
+        if asked == 4 then return nil, Failure.new("tailscale: connect: refused") end
+        if asked == 5 then error("the whois failed") end
+        if asked == 6 then return huge end
+        return who
+      end })
+    end)
+    local function told(): string?
+      local outside = assert(Net.connect(server.address, { timeout_ns = Clock.seconds(5) }))
+      local inside = assert(listener:accept())
+      local whois = inside.whois
+      assert(outside:close() and inside:close())
+      return whois
+    end
+    local first = assert(told())
+    local back = assert(Tailscale.whois_decode(first))
+    assert(back.user.display_name == "Will Me" and back.caps["example.com/cap/admin"] ~= nil, first)
+    assert(told() == "null" and told() == "null")
+    for _ = 4, 6 do
+      local refused = assert(Net.connect(server.address, { timeout_ns = Clock.seconds(5) }))
+      local got, _ = refused:read(1)
+      assert(got == false or got == nil, "an untold connection is closed: " .. tostring(got))
+      assert(refused:close())
+    end
+    -- The next one the child takes is the seventh: none of 4 to 6 reached it.
+    assert(told() == first)
+    serving:cancel()
+    assert(serving:join(Clock.seconds(5)))
+    local near = assert(gate:dial(Net.tcp("100.64.0.2", 1)))
+    local far = assert(listener:accept())
+    assert(far.whois == nil, "a dial tells nothing of who")
+    assert(near:close() and far:close())
   end)
 end
 
