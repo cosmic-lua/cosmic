@@ -1220,7 +1220,7 @@ static int put_break (struct encoding *e, int depth) {
 
 /* Sixteen bytes, as the compiler's vector extension holds them: one
  * SSE2 or NEON register, which every target cosmic ships has, so the
- * scans below take sixteen bytes a step with no runtime dispatch. */
+ * scan below takes sixteen bytes a step with no runtime dispatch. */
 typedef unsigned char bytes16 __attribute__((vector_size(16)));
 
 /* Whether any of the sixteen bytes at `s` must be escaped in a JSON
