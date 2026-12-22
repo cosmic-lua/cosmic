@@ -2,7 +2,7 @@
 --- read a resource or fill a prompt, and prints the response as one line of JSON.
 ---
 --- THE SERVER is a program this starts and speaks to over its stdin and stdout, every word after `--` (a `.tl` file
---- first is run by this program, as `cosmic <file.tl>` runs one), or one at `--url`, over Streamable HTTP, with the
+--- first is run by this program, as `cosmic <file.tl>` runs one, and a name with no slash is found on the PATH), or one at `--url`, over Streamable HTTP, with the
 --- bearer token in the environment variable `--token-env` names (never on the command line, where `ps` shows it),
 --- sent over plain `http://` only to a loopback host. `--timeout` bounds each request over HTTP, and a program's
 --- whole run, its process group ended with it. A word of the action that starts with `-` is read as an option.
@@ -186,8 +186,17 @@ local function session_of(to: verb.Io, request: Request): (McpClient.Session) | 
       argv[1] = exe
     end
   end
+  local interpreted = #argv > 0
   for _, word in ipairs(program) do
     argv[#argv + 1] = word
+  end
+  -- Child refuses an empty name, which [`Proc.find`] raises for.
+  if not interpreted and first ~= "" then
+    local found, absent = Proc.find(first)
+    if found == nil then
+      return nil, Failure.new("no program " .. first .. " to run on the PATH: " .. tostring(absent))
+    end
+    argv[1] = found
   end
   return McpClient.spawn(argv, { env = env, fds = fds, stderr = "inherit", process_group = true,
     timeout_ns = request.timeout_ns })

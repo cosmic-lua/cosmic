@@ -1,8 +1,10 @@
---- `cosmic codec <hex|base64|base64url> [-d] [--wrap N] [--lenient] [file|-]`:
+--- `cosmic codec <hex|base64|base64url> [-d] [--wrap N] [--lenient] [-o file] [file|-]`:
 --- bytes to text and back, for a token or a checksum, with no script
 --- to write. It reads the file, or standard input when the file is `-`
 --- or absent, and writes the encoding on one line and a newline; with
---- `-d` it writes the bytes the text spells, and no newline. The
+--- `-d` it writes the bytes the text spells, and no newline. `-o <file>`
+--- writes to the file, not to standard output, and leaves the file as it
+--- was when the input is refused. The
 --- encodings are those of [`cosmic.codec`] and no others; `-d` is the
 --- one spelling of decode, `base64 -d` and `-D` differing between
 --- platforms. Encoding does not wrap unless `--wrap N` gives the
@@ -25,10 +27,11 @@ local command: Flags.Command = {
   usage = "<hex|base64|base64url> [options] [file|-]",
   examples = {
     { line = "base64 notes.txt", about = "encode a file" },
-    { line = "base64 -d notes.b64", about = "decode it" },
+    { line = "base64 -d notes.b64 -o notes.txt", about = "decode it into a file" },
   },
   spec = {
     ["--decode"] = { about = "decode text to bytes, ignoring whitespace", aliases = { "-d" } },
+    ["-o"] = { value = "file", about = "write to the file, once the whole input is good", dash = "output" },
     ["--wrap"] = { value = "n", about = "wrap encoded text at n columns; no wrapping by default", integer = { min = 1 } },
     ["--lenient"] = { about = "with -d, accept missing base64 padding, or base64url padding" },
   },

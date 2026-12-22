@@ -194,6 +194,10 @@ local record Flags
     --- "commands:", and its usage is `<a|b> ...` when it gives none. A command with these has no `spec` or `rest`
     --- of its own, and holds one at least, or [`Flags.dispatch`] raises; nil for a command that has none.
     subcommands?: {string:Command}
+    --- Where a command that is gone went, for a line that still names it: [`Flags.dispatch`] refuses it with this
+    --- after its name ("no such command: draw; `prog rand` draws one"), and help and usage leave it out. Such a
+    --- command needs no other field, and none is read.
+    moved?: string
     --- Runs the command with what its line held, and returns its exit
     --- status. None for a command only described, as the `cosmic`
     --- verbs in cmd/cosmic/cli.tl are, which [`Flags.dispatch`] refuses to run.
@@ -987,10 +991,21 @@ local function typed_subcommands(command: Flags.Command): {Typed}
   for _, held in ipairs(sorted(keys(subcommands))) do
     local sub = assert(subcommands[held], "a name of subcommands names one")
     local typed = sub.typed or held
-    if typed ~= "" then listed[#listed + 1] = { word = typed, command = sub } end
+    if typed ~= "" and sub.moved == nil then
+      listed[#listed + 1] = { word = typed, command = sub }
+    end
   end
   table.sort(listed, function(a: Typed, b: Typed): boolean return a.word < b.word end)
   return listed
+end
+
+--- `commands` without those that moved, which are refused and not offered.
+local function standing(commands: {string:Flags.Command}): {string:Flags.Command}
+  local kept: mut {string:Flags.Command} = {}
+  for held, command in pairs(commands) do
+    if command.moved == nil then kept[held] = command end
+  end
+  return kept
 end
 
 --- What follows `command` in its usage line: its `usage`; else, for one with subcommands, each word that runs one
@@ -1091,6 +1106,7 @@ function Flags.help(command: Flags.Command, name: string, width?: integer): stri
   elseif width ~= nil and width < 1 then
     error("flags: help's width is not a positive number of columns", 2)
   end
+  if command.moved ~= nil then return name .. " is gone: " .. command.moved end
   -- A subcommand typed by no word runs when the line names none, so its options are shown with the command's own.
   local spec: mut {string: boolean | Flags.Option} = {}
   for option_name, option in pairs(command.spec or {}) do
@@ -1246,7 +1262,7 @@ function Flags.program_help(program: string, commands: {string:Flags.Command},
   local titles: mut {string} = {}
   local every: mut {Row} = {}
   local any_options = false
-  for name in pairs(commands) do
+  for name in pairs(standing(commands)) do
     names[#names + 1] = name
   end
   -- The commands the caller orders come first, in its order.
@@ -1501,6 +1517,8 @@ end
 -- its own usage line.
 local function reaches(commands: {string:Flags.Command}, word?: string): boolean
   if word == "help" then return true end
+  local named = if word ~= nil then commands[word] else nil end
+  if named ~= nil and named.moved ~= nil then return false end
   for held, command in pairs(commands) do
     if command.typed == "" or (word ~= nil and word ~= "" and (command.typed or held) == word) then
       return true
@@ -1603,6 +1621,12 @@ end
 function Flags.dispatch(argv: {string}, from: integer,
                         commands: {string:Flags.Command}, program: string,
                         documented?: Flags.Documented): Flags.Dispatched?, string
+  -- What a word that names a command that is gone is refused with; every other use is of the commands there are.
+  local gone: mut {string:string} = {}
+  for held, command in pairs(commands) do
+    if command.moved ~= nil then gone[held] = command.moved end
+  end
+  if next(gone) ~= nil then commands = standing(commands) end
   if next(commands) == nil then
     error("flags: dispatch needs a command to choose among", 2)
   end
@@ -1710,6 +1734,10 @@ function Flags.dispatch(argv: {string}, from: integer,
       end
       return { code = 0, help = page }, ""
     end
+    local asked_gone = gone[asked]
+    if asked_command == nil and asked_gone ~= nil then
+      return nil, "no such command: " .. asked .. "; " .. asked_gone
+    end
     if asked_command == nil then
       local held: mut {string} = { "help" }
       if documented ~= nil then held[#held + 1] = "docs" end
@@ -1746,6 +1774,10 @@ function Flags.dispatch(argv: {string}, from: integer,
   end
   -- A line that names no command runs the one typed by no word, as a first word that names none does.
   name = name or ""
+  local went = gone[name]
+  if went ~= nil then
+    return nil, "no such command: " .. name .. "; " .. went
+  end
   local command = commands[name]
   -- The slot of the command's first word: after its name, or the word itself where no command is named.
   local first = from + 1
