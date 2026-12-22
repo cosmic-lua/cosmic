@@ -563,8 +563,8 @@ static int reached (int fd, const struct owned *owned, const struct target *targ
  * server too busy to take one more connection reads as none; so does a
  * socket bound by a listener that has not listened yet, on either
  * system: two processes that replace one name at once can take it from
- * each other, but where each holds the directory's lock meanwhile, as
- * cosmic.net's do. The connect is made by the name alone from the directory
+ * each other, unless both hold a lock on the directory, as cosmic.net
+ * tries to. The connect is made by the name alone from the directory
  * the listener holds, so it asks the file the reads see. Between the
  * second read and the unlink another process may put its own socket
  * file at the name, and have it removed: only one that may write the
