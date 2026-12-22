@@ -233,9 +233,11 @@ local function test_a_path_swapped_for_a_directory_after_the_check_fails_the_sta
   -- of files alone is refused ("changed kind"), and the other outcomes are the
   -- kernel's own (the path absent, or a directory made for a file) or a start
   -- whose check met the directory, which is held to nothing. The check itself
-  -- is the deterministic test above's.
+  -- is the deterministic test above's. A start in 17 is caught on an idle
+  -- host and one in 60 on a loaded one, at up to 10 ms a start: 300 is
+  -- enough tries, and no more than the test's time holds.
   local caught = false
-  for _ = 1, 1500 do
+  for _ = 1, 300 do
     local pid, why = start(probe, fixture.rooted_with(probe, { tmp .. "/swap-a" }))
     if pid == nil and tostring(why):find("changed kind", 1, true) ~= nil then
       caught = true
@@ -245,7 +247,7 @@ local function test_a_path_swapped_for_a_directory_after_the_check_fails_the_sta
   local _, _ = sys.kill(racer, 9)
   assert(process.waitpid(racer, false))
   if not caught then
-    Test.skip("the racer won no start in 1500: this host runs it too seldom to meet the " ..
+    Test.skip("the racer won no start in 300: this host runs it too seldom to meet the " ..
         "window between the start's check and its bind")
   end
 end

@@ -269,6 +269,22 @@ local function until_frame(r: Raw, kind: integer, stream?: integer): H2.Frame?
   end
 end
 
+--- Writes the frame `frame` on `r` every `span_ns`, from a task of its own,
+--- until the task is cancelled or the write fails, and counts what it wrote
+--- in `sent`. The server ends the connection on its own time, and a cancel
+--- does not reach a sleep that has just ended, so a write may
+--- meet a connection either side has closed: that is no failure.
+local function every(r: Raw, span_ns: integer, frame: H2.Frame, sent?: mut {integer}): Poll.Task
+  local bytes = H2.frame(frame)
+  return Poll.spawn(function()
+    while Clock.sleep(span_ns) do
+      local wrote, _ = r.conn:write(bytes)
+      if not wrote then return end
+      if sent ~= nil then sent[1] = (sent[1] or 0) + 1 end
+    end
+  end)
+end
+
 local function test_streams_past_the_most_at_once_are_refused()
   local release = { go = false }
   local said = assert(Server.serving({ limits = { streams = 2 }, handle = function(_: Server.Request): Server.Reply
@@ -540,13 +556,7 @@ local function test_a_reply_the_client_gives_no_window_is_reset_after_timeout_ns
     send(r, H2.HEADERS, H2.END_HEADERS | H2.END_STREAM, 1, request_block(r, "/"))
     assert(until_frame(r, H2.HEADERS, 1))
     -- PINGs keep the connection busy, which must not keep the reply waiting.
-    local pinging = Poll.spawn(function()
-      while true do
-        local ok, _ = Clock.sleep(Clock.ms(50))
-        if not ok then return end
-        send(r, H2.PING, 0, 0, "12345678")
-      end
-    end)
+    local pinging = every(r, Clock.ms(50), { type = H2.PING, flags = 0, stream = 0, payload = "12345678" })
     local rst = assert(until_frame(r, H2.RST_STREAM, 1), "the stalled stream is reset")
     assert(string.unpack(">I4", rst.payload) == H2.CANCEL)
     pinging:cancel()
@@ -580,19 +590,13 @@ local function test_a_reply_the_client_takes_a_byte_at_a_time_is_reset_and_the_c
       local r = raw(address, 0)
       send(r, H2.HEADERS, H2.END_HEADERS | H2.END_STREAM, 1, request_block(r, "/"))
       assert(until_frame(r, H2.HEADERS, 1))
-      local credits = 0
-      local crediting = Poll.spawn(function()
-        while true do
-          local ok, _ = Clock.sleep(Clock.ms(20))
-          if not ok then return end
-          credits = credits + 1
-          send(r, H2.WINDOW_UPDATE, 0, 1, string.pack(">I4", 1))
-        end
-      end)
+      local credits: mut {integer} = { 0 }
+      local crediting = every(r, Clock.ms(20),
+        { type = H2.WINDOW_UPDATE, flags = 0, stream = 1, payload = string.pack(">I4", 1) }, credits)
       local rst = assert(until_frame(r, H2.RST_STREAM, 1), "the trickling stream is reset")
       crediting:cancel()
       assert(string.unpack(">I4", rst.payload) == H2.CANCEL)
-      assert(credits < 1000, "the reply was reset before it was whole")
+      assert(credits[1]! < 1000, "the reply was reset before it was whole")
       assert(until_frame(r, H2.GOAWAY), "a GOAWAY")
       assert(until_frame(r, H2.DATA) == nil, "the connection ends")
       local _, _ = r.conn:close()
@@ -654,13 +658,8 @@ local function test_a_reader_whose_pieces_are_taken_a_byte_at_a_time_is_reset()
     end }, function(address: Net.Address)
       local r = raw(address, 0)
       send(r, H2.HEADERS, H2.END_HEADERS | H2.END_STREAM, 1, request_block(r, "/"))
-      local crediting = Poll.spawn(function()
-        while true do
-          local ok, _ = Clock.sleep(Clock.ms(20))
-          if not ok then return end
-          send(r, H2.WINDOW_UPDATE, 0, 1, string.pack(">I4", 1))
-        end
-      end)
+      local crediting = every(r, Clock.ms(20),
+        { type = H2.WINDOW_UPDATE, flags = 0, stream = 1, payload = string.pack(">I4", 1) })
       assert(until_frame(r, H2.RST_STREAM, 1), "the trickling stream is reset")
       crediting:cancel()
       assert(until_frame(r, H2.GOAWAY), "a GOAWAY")
@@ -681,13 +680,8 @@ local function test_a_reply_waits_behind_another_longer_than_timeout_ns()
     for _, id in ipairs({ 1, 3 }) do
       send(r, H2.HEADERS, H2.END_HEADERS | H2.END_STREAM, id, request_block(r, "/"))
     end
-    local crediting = Poll.spawn(function()
-      for _ = 1, 2 * size // credit do
-        local ok, _ = Clock.sleep(Clock.ms(400))
-        if not ok then return end
-        send(r, H2.WINDOW_UPDATE, 0, 0, string.pack(">I4", credit))
-      end
-    end)
+    local crediting = every(r, Clock.ms(400),
+      { type = H2.WINDOW_UPDATE, flags = 0, stream = 0, payload = string.pack(">I4", credit) })
     local got = 0
     while got < 2 * size do
       local data = assert(until_frame(r, H2.DATA), "a reply was cut")

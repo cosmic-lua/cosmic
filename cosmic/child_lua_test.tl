@@ -689,44 +689,61 @@ local function about(began: integer, ns: integer): boolean
   return took >= ns - Clock.ms(10) and took < Clock.seconds(20)
 end
 
---- A start timeout that outlasts the child's own startup, for a test whose
---- child must write before its deadline: 200 ms past twice what a child
---- that does nothing takes to run, which on a slow core (the checked one)
---- can pass a flat 200 ms before the child runs its chunk. What the test
---- measures is the deadline it passes, so it bounds the elapsed time
---- against what this returns.
-local function startup_timeout(): integer
-  local began = Clock.monotonic_ns()
-  assert(Child.run(lua("")))
-  return Clock.ms(200) + 2 * (Clock.monotonic_ns() - began)
+--- What `run` returns for a child that writes its output, then the file
+--- `wrote`, and then sleeps for 30 seconds, given a timeout the child's
+--- own startup did not use up: `run` starts such a child with the timeout
+--- it is passed, checks that the child was ended for it, and returns what
+--- it kept of the output. How long a child takes to start is the host's to
+--- say, so none is guessed: a run whose child had not come to `wrote` is
+--- made again with twice the timeout, up to 3.2 s, which is no startup.
+local function kept_past_startup(wrote: string, run: function(integer): string): string
+  local timeout = Clock.ms(200)
+  while true do
+    local kept = run(timeout)
+    if assert(Fs.status(wrote)).exists or timeout > Clock.seconds(3) then return kept end
+    timeout = timeout * 2
+  end
 end
 
---- A run that times out keeps what it captured before its deadline. The
---- timeout must outlast the child's start and its write
---- ([`startup_timeout`]); how long past them it runs proves nothing more.
-local function test_timeout_keeps_what_was_captured()
-  local r = assert(Child.run(lua(FS .. 'local _, _ = Fs.put(1, "partial") ' .. sleep(30000), nil,
-    { stdout = "capture", timeout_ns = startup_timeout() })))
-  assert(r.timed_out and not r.ok and r.stdout == "partial", tostring(r.stdout))
+--- The source of a child that puts `text` on its stdout, writes the file
+--- `wrote`, and sleeps for 30 seconds.
+local function writes_then_sleeps(text: string, wrote: string): string
+  return FS .. ('local _, _ = Fs.put(1, %q) local _, _ = Fs.write(%q, "") '):format(text, wrote) .. sleep(30000)
+end
+
+--- A run that times out keeps what it captured before its deadline.
+local function test_timeout_keeps_what_was_captured(tmp: string)
+  local wrote = tmp .. "/wrote"
+  local kept = kept_past_startup(wrote, function(timeout: integer): string
+    local r = assert(Child.run(lua(writes_then_sleeps("partial", wrote), nil,
+      { stdout = "capture", timeout_ns = timeout })))
+    assert(r.timed_out and not r.ok, tostring(r.code))
+    return assert(r.stdout)
+  end)
+  assert(kept == "partial", kept)
 end
 
 --- A started child's `timeout_ns` is a deadline from its start, which a
 --- wait with no timeout of its own ends it at, as an expired `wait`
 --- does: the plain wait that blocks on the child, and one that services
 --- its captured output or waits longer than the deadline.
-local function test_a_start_timeout_ends_the_child_a_wait_waits_on()
-  local timeout = startup_timeout()
+local function test_a_start_timeout_ends_the_child_a_wait_waits_on(tmp: string)
+  local wrote = tmp .. "/wrote"
   local began = Clock.monotonic_ns()
-  local plain <close> = assert(Child.start(lua(sleep(30000), nil, { timeout_ns = timeout })))
+  local plain <close> = assert(Child.start(lua(sleep(30000), nil, { timeout_ns = Clock.ms(200) })))
   local r = assert(plain:wait())
   assert(r.timed_out and not r.ok, "the child was not ended for its start's timeout")
-  assert(about(began, timeout), ms_since(began))
-  began = Clock.monotonic_ns()
-  local captured <close> = assert(Child.start(lua(FS .. 'local _, _ = Fs.put(1, "early") ' .. sleep(30000), nil,
-    { stdout = "capture", timeout_ns = timeout })))
-  r = assert(captured:wait(Clock.seconds(10)))
-  assert(r.timed_out and r.stdout == "early", tostring(r.stdout))
-  assert(about(began, timeout), ms_since(began))
+  assert(about(began, Clock.ms(200)), ms_since(began))
+  local kept = kept_past_startup(wrote, function(timeout: integer): string
+    local started = Clock.monotonic_ns()
+    local captured <close> = assert(Child.start(lua(writes_then_sleeps("early", wrote), nil,
+      { stdout = "capture", timeout_ns = timeout })))
+    local ended = assert(captured:wait(Clock.seconds(10)))
+    assert(ended.timed_out)
+    assert(about(started, timeout), ms_since(started))
+    return assert(ended.stdout)
+  end)
+  assert(kept == "early", kept)
   -- A child that exits first is not timed out.
   local quick <close> = assert(Child.start(lua("return 3", nil, { timeout_ns = Clock.seconds(10) })))
   r = assert(quick:wait())
@@ -804,16 +821,19 @@ end
 
 --- A read of a streamed output waits no longer than the child's start
 --- deadline: the child is ended there, and the read ends with its pipe.
-local function test_a_stream_read_ends_a_child_past_its_start_timeout()
-  local timeout = startup_timeout()
-  local h <close> = assert(Child.start(lua(FS .. 'local _, _ = Fs.put(1, "early") ' .. sleep(30000), nil,
-    { stdout = "stream", timeout_ns = timeout })))
-  local began = Clock.monotonic_ns()
-  local out = assert(Stream.read_all(h.stdout_stream as Stream.Reader)) -- checked: cast_refused
-  assert(out == "early", out)
-  assert(about(began, timeout - Clock.ms(50)), ms_since(began))
-  local r = assert(h:wait())
-  assert(r.timed_out)
+local function test_a_stream_read_ends_a_child_past_its_start_timeout(tmp: string)
+  local wrote = tmp .. "/wrote"
+  local kept = kept_past_startup(wrote, function(timeout: integer): string
+    local began = Clock.monotonic_ns()
+    local h <close> = assert(Child.start(lua(writes_then_sleeps("early", wrote), nil,
+      { stdout = "stream", timeout_ns = timeout })))
+    local out = assert(Stream.read_all(h.stdout_stream as Stream.Reader)) -- checked: cast_refused
+    assert(about(began, timeout), ms_since(began))
+    local r = assert(h:wait())
+    assert(r.timed_out)
+    return out
+  end)
+  assert(kept == "early", kept)
 end
 
 --- A write to a stdin stream the child does not read waits no longer
