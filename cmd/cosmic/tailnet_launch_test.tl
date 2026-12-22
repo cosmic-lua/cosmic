@@ -170,3 +170,89 @@ local function test_a_file_that_is_no_program(tmp: string)
   end, maker(false))
   assert(status == 126 and #said == 1, tostring(status))
 end
+
+--- A port of the loopback reaches the tailnet's, refusals are told, and a
+--- signal ends it with status 0.
+local function test_forward_joins_ports()
+  Net.with_loopback(greet, function(far: integer)
+    local said: mut {string} = {}
+    local err = function(line: string) said[#said + 1] = line end
+    local make: shared.Make = function(_: shared.Node, _: function(line: string)): shared.Joining, (function(): string)
+      local node: Joined = {
+        lookup = function(_: Joined, name: string): string?
+          return if name == "hub" then "100.64.0.1" else nil end
+        end,
+        dial = function(_: Joined, _: string, _: integer): (Net.Conn) | (nil, Failure)
+          return Net.connect(Net.tcp("127.0.0.1", far), { timeout_ns = WAIT })
+        end,
+        up = function(_: Joined): (true) | (nil, Failure) return true end,
+        close = function(_: Joined) end,
+      }
+      return node, function(): string return "example.ts.net" end
+    end
+    local of: shared.Node = { hostname = "laptop", ephemeral = true }
+    local ports: {integer} = {}
+    local status = -1
+    local running = Poll.spawn(function()
+      status = shared.forward(of, { { at = 0, host = "hub", port = 22 }, { at = 0, host = "nowhere", port = 1 } }, err,
+        make, function(at: {Net.Address})
+          for _, place in ipairs(at) do
+            assert(place.host == "127.0.0.1", "other machines do not reach it")
+          end
+          ports = { at[1]!.port!, at[2]!.port! }
+        end)
+    end)
+    local deadline = Clock.monotonic_ns() + WAIT
+    while #ports == 0 do
+      assert(Clock.monotonic_ns() < deadline, table.concat(said, "; "))
+      assert(Clock.sleep(Clock.ms(5)))
+    end
+    local conn <close> = assert(Net.connect(Net.tcp("127.0.0.1", ports[1]!), { timeout_ns = WAIT }))
+    assert(conn:read(6) == "hello\n")
+    local none <close> = assert(Net.connect(Net.tcp("127.0.0.1", ports[2]!), { timeout_ns = WAIT }))
+    local ended, _ = none:read(6)
+    assert(not ended is string)
+    assert(said[#said]!:find("nowhere:1: nowhere is no name of the tailnet", 1, true) ~= nil, said[#said])
+    local taken = -1
+    local refused = Poll.spawn(function()
+      taken = shared.forward(of, { { at = ports[1]!, host = "hub", port = 22 } }, err, make)
+    end)
+    assert(refused:join(WAIT))
+    assert(taken == 5 and said[#said]!:find("in use", 1, true) ~= nil, said[#said])
+    assert(sys.kill(sys.getpid(), 15))
+    assert(running:join(WAIT))
+    assert(status == 0, tostring(status))
+    local gone, _ = Net.connect(Net.tcp("127.0.0.1", ports[1]!), { timeout_ns = WAIT })
+    assert(gone == nil)
+  end)
+end
+
+--- A node that cannot join is told and is a failure; a signal while one
+--- joins is a stop.
+local function test_forward_with_no_node()
+  local of: shared.Node = { hostname = "laptop", ephemeral = true }
+  local routes: {shared.Route} = { { at = 0, host = "hub", port = 22 } }
+  local said: mut {string} = {}
+  local err = function(line: string) said[#said + 1] = line end
+  local make: shared.Make = function(_: shared.Node, _: function(line: string)): shared.Joining, (function(): string)
+    local node: Joined = {
+      lookup = function(_: Joined, _: string): string? return nil end,
+      dial = function(_: Joined, _: string, _: integer): (Net.Conn) | (nil, Failure)
+        return nil, Failure.new("stub")
+      end,
+      up = function(_: Joined): (true) | (nil, Failure) return nil, Failure.new("no such key") end,
+      close = function(_: Joined) end,
+    }
+    return node, function(): string return "" end
+  end
+  assert(shared.forward(of, routes, err, make) == 5)
+  assert(#said == 1 and said[1]!:find("no such key", 1, true) ~= nil, table.concat(said, "; "))
+  local status = -1
+  Poll.run(function()
+    local running = Poll.spawn(function() status = shared.forward(of, routes, err, maker(true)) end)
+    assert(Clock.sleep(Clock.ms(50)))
+    assert(sys.kill(sys.getpid(), 15))
+    assert(running:join(WAIT))
+  end)
+  assert(status == 0 and #said == 1, tostring(status) .. ": " .. table.concat(said, "; "))
+end

@@ -1,7 +1,8 @@
 --- The parts of `cosmic tailscale` that share one node between commands
 --- ([`cmd/cosmic/tailnet.tl`] reads the command line): the unix socket
 --- a running proxy also listens at, `run`, which gives a program the
---- proxy's variables, and `connect`, a pipe to one port.
+--- proxy's variables, `connect`, a pipe to one port, and `forward`, which
+--- joins ports of the loopback to ports of the tailnet.
 ---
 --- THE SOCKET is `proxy.sock` in the node's state, a directory of its
 --- user's alone (0700), so it asks for no password. One process at a
@@ -42,6 +43,14 @@ local record shared
     --- Whether its hostname is kept as the default of later commands once
     --- it has joined: one given, at its default state.
     kept?: boolean
+  end
+  --- A port of this machine's loopback that `forward` joins to one of the
+  --- tailnet's.
+  record Route
+    --- The port here; 0 for one the kernel chooses.
+    at: integer
+    host: string
+    port: integer
   end
   --- One command's hold of a node, as [`shared.hold`] makes it.
   interface Held
@@ -478,6 +487,77 @@ function shared.run(of: shared.Node, argv: {string}, err: function(line: string)
     end)
     local _, _ = working:join()
     watching:cancel()
+    hold:close()
+  end)
+  local _, _ = guard:release()
+  return status
+end
+
+--- Listens at each of `routes` on the loopback and joins each connection
+--- to its port of the tailnet, until a signal: 0 then, 5 where the node
+--- could not join or a port could not be listened at. The node is found
+--- as [`shared.run`] finds it. `on_ready` is given where it listens,
+--- in order, once connections are taken.
+function shared.forward(of: shared.Node, routes: {shared.Route}, err: function(line: string),
+                        make?: shared.Make, on_ready?: function(at: {Net.Address})): integer
+  local say = shared.sayer(err)
+  local guard, unguarded = Signal.guard()
+  if guard == nil then
+    say(tostring(unguarded))
+    return bare.undone
+  end
+  local status: integer = bare.undone
+  local hold = shared.hold(of, err, make)
+  Poll.within(function()
+    local listeners: mut {Net.Listener} = {}
+    local stops: mut {function()} = {}
+    local working = Poll.spawn(function()
+      -- Before the node is looked for, so a port in use is found before a sign-in.
+      for _, route in ipairs(routes) do
+        local listener, why = Net.listen(Net.tcp("127.0.0.1", route.at))
+        if listener == nil then
+          say(tostring(why))
+          return
+        end
+        listeners[#listeners + 1] = listener
+      end
+      if not hold:take() then
+        if guard:count() == 0 then say(hold.why) end
+        return
+      end
+      local dial = function(host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
+        return hold:reach(host, port, timeout_ns)
+      end
+      local places: mut {Net.Address} = {}
+      for i, listener in ipairs(listeners) do
+        local route = routes[i]!
+        local stop = accepting(listener, function(conn: Net.Conn)
+          Proxy.forward(conn, route.host, route.port, { dial = dial, log = say, timeouts = { idle = shared.idle_ns } })
+        end)
+        stops[#stops + 1] = stop
+        local at = assert(listener.address.port)
+        places[#places + 1] = listener.address
+        say(("127.0.0.1:%d is %s:%d; any program on this machine may use it"):format(at, route.host, route.port))
+      end
+      status = bare.ok
+      if on_ready ~= nil then on_ready(places) end
+    end)
+    local watching = Poll.spawn(function()
+      local signal, _ = guard:wait()
+      if signal ~= nil then
+        status = bare.ok
+        working:cancel()
+      end
+    end)
+    local _, _ = working:join()
+    if status ~= bare.ok then watching:cancel() end
+    local _, _ = watching:join()
+    for _, stop in ipairs(stops) do
+      stop()
+    end
+    for _, listener in ipairs(listeners) do
+      local _, _ = listener:close()
+    end
     hold:close()
   end)
   local _, _ = guard:release()
