@@ -20,6 +20,7 @@ Test.policy{
     { path = "core/launcher_cache_test.tl", letters = "r" },
     { path = "core/launcher_cache_warm_test.tl", letters = "r" },
     { path = "cosmic/signal_ignored_test.tl", letters = "r" },
+    { path = "internal/build/portable_cost_tool_test.tl", letters = "r" },
     { path = "internal/build/test_policy_plan_portable_tool_test.tl", letters = "r" },
     { path = "/bin/sh", letters = "r" }, { path = "/usr/bin/sh", letters = "r" },
     { path = "/bin/uname", letters = "r" }, { path = "/usr/bin/uname", letters = "r" },
@@ -292,7 +293,8 @@ local function test_the_modules_that_run_the_launcher_grant_its_programs()
       end
     end
   end
-  held({ "internal/build/launcher_test.tl", "core/launcher_cache_test.tl", "core/launcher_cache_warm_test.tl" }, programs)
+  held({ "internal/build/launcher_test.tl", "core/launcher_cache_test.tl", "core/launcher_cache_warm_test.tl",
+    "internal/build/portable_cost_tool_test.tl" }, programs)
   held({ "cosmic/signal_ignored_test.tl", "internal/build/test_policy_plan_portable_tool_test.tl" }, warm_programs)
 end
 

@@ -805,13 +805,6 @@ local identity_test_timeout_ns <const> = Clock.seconds(120)
 -- The identity suite builds the primary project, rebuilds it and runs it
 -- transported; this bound is well past that, and inside the whole file's.
 local identity_per_test_timeout_s <const> = "60"
--- Each performance lifecycle case starts four fixtures and a few checked pairs
--- per phase. CI's ordinary 10 s deadline cut these off on Linux and macOS.
--- Their child is bounded at 45 s, including two seconds of real source
--- timestamp settlement; allow setup and result inspection
--- around it, and two serial tests plus runner setup in the whole-file bound.
-local performance_per_test_timeout_s <const> = "60"
-local performance_test_timeout_ns <const> = Clock.seconds(150)
 -- The checked cosmic's first file in the tree after the checked build
 -- ([`checked_suite`]). A boot names the analyzer as the tool it writes
 -- does (internal/build/importer.tl's `tree_code`), so that file builds nothing
@@ -935,17 +928,14 @@ end
 --- sandboxed, where the leg sandboxes its suites, and whose verdicts are
 --- shared (`fixture`). Each declares with [`Test.policy`] every path it
 --- reads of what [`place`] put at o/fixtures/<product|runtime|launcher|
---- format|performance> of its project -- the product, the runtime
---- setup's directory, the launcher contract's, the format decoders' or
---- the performance inputs -- so its key holds what each holds, not
---- where the leg keeps it. Each is tied to the parts of the product the leg attests
+--- format> of its project -- the product, the runtime setup's
+--- directory, the launcher contract's or the format decoders' -- so
+--- its key holds what each holds, not where the leg keeps it. Each is tied to the parts of the product the leg attests
 --- ([`phase_attest`]) that it exercises: the product's `prefix`, its
 --- launcher, manifest and cores, which [`fixture_test`] gives it, and
 --- the content-keyed artifacts it runs, each by its bytes, so no fixture
 --- stands on a verdict another launcher, core or artifact reached
---- (orchestration_test.tl holds these to the prefix). `performance`
---- instead keys the entire selected program and its controller source, since
---- it exercises carried modules. `product` checks
+--- (orchestration_test.tl holds these to the prefix). `product` checks
 --- the whole product, and declares every file of it; the other fixtures run
 --- artifacts of their own setup, and do not declare the product's
 --- `cosmic`, whose database moves with every edit to the tool's code
@@ -964,7 +954,7 @@ end
 --- only; the ordinary launcher fixture still runs on every platform.
 local SANDBOXED_FIXTURES <const>: {string:boolean} = {
   product = true, runtime = true, launcher = true, launcher_packed = true, launcher_noexec = true,
-  identity = true, performance = true,
+  identity = true,
 }
 
 function Orchestration.sandboxed_fixtures(): {string:boolean}
@@ -1065,7 +1055,7 @@ end
 
 --- What a sandboxed fixture reads of a setup's output, `from` (the
 --- product, the runtime setup's directory, the launcher contract's, the
---- format decoders', the performance inputs), placed at `kind` under
+--- format decoders'), placed at `kind` under
 --- `fixtures` of the build directory of the project it runs in: the fixture declares each path
 --- it reads there with [`Test.policy`], a grant, so its
 --- key holds what each holds, not where the leg keeps it. Only `only`, the
@@ -1247,28 +1237,6 @@ local function fixture_group(c: Context, work: string, spec: FixtureSpec,
     local diagnostics = fixture_diagnostics(work, spec.name)
     return diagnostics .. "/test.out", diagnostics .. "/test.err"
   end)
-end
-
--- Copy the exact selected candidate and controller into declared external
--- inputs. Full program bytes key this fixture: it exercises carried modules,
--- not only the native prefix. Release and checked runs keep distinct inputs.
-local function performance_spec(c: Context, work: string, kind: string, program: string): FixtureSpec
-  return {
-    name = "performance-" .. kind .. "-regression", source = "performance",
-    timeout_ns = performance_test_timeout_ns,
-    extra = { COSMIC_TEST_TIMEOUT = performance_per_test_timeout_s },
-    placements = { { kind = "performance", from = work .. "/performance-" .. kind .. "-inputs" } },
-    setup = function()
-      local inputs = work .. "/performance-" .. kind .. "-inputs"
-      mkdir(inputs)
-      assert(Fs.write(inputs .. "/program", read(program), 0x1ed))
-      write(inputs .. "/perf.tl", read(c.root .. "/internal/build/perf.tl"))
-    end,
-  }
-end
-
-local function performance_fixture(c: Context, work: string, kind: string, program: string): integer
-  return fixture_run_spec(c, work, performance_spec(c, work, kind, program))
 end
 
 --- The checked core, verified on every leg -- its manifest entry in the
@@ -2486,7 +2454,6 @@ local function phase_fixtures(p: PlatformContext): integer
     extra = { COSMIC_TEST_TIMEOUT = identity_per_test_timeout_s },
     placements = { { kind = "product", from = product, only = { "prefix" } },
       { kind = "runtime", from = runtime } } })
-  add(performance_spec(c, work, "release", product .. "/cosmic"))
   s = Orchestration.run_groups(high, low, high_jobs ~= nil)
   if s ~= 0 then return s end
   -- The product fixture ran on these bytes in assemble
@@ -2529,21 +2496,6 @@ local function phase_self_rebuild(p: PlatformContext): integer
   s = fixture_source(p, source)
   if s ~= 0 then return s end
   return self_rebuild_fixture(p, source)
-end
-
---- What ci/run-local's `performance` phase runs: the performance lifecycle regression ([`fixtures/performance_test.tl`]) on
---- the product, made from the booted tree (`build`) as `assemble` makes it, without the rest of `assemble` or `fixtures`.
---- A build-history break in internal/build/perf.tl or the builds rows was found only in PR CI (#4742): this runs it on this
---- machine in a few minutes. The phase makes the product again, so run `assemble` again before a later `fixtures`.
-local function phase_performance(p: PlatformContext): integer
-  -- Made again each time, as `self-rebuild` makes them: a product left by `assemble` or a run before is refused.
-  for _, name in ipairs({ "product", "product-setup" }) do
-    local removed, why = Fs.remove_tree(p.work .. "/" .. name)
-    assert(removed, tostring(why))
-  end
-  assert(ProductSetup.build(p.root, p.product, p.work .. "/product-setup") == p.product,
-    "product setup returned the wrong product")
-  return performance_fixture(p.operation, p.work, "release", p.product .. "/cosmic")
 end
 
 local function phase_attest(p: PlatformContext): integer
@@ -2593,8 +2545,6 @@ local function platform_impl(phase: string, p: PlatformContext): integer
   elseif phase == "checked" then
     return checked_suite(p.operation, p.target, p.work,
       p.contract .. "/format/format-test-" .. p.target)
-  elseif phase == "performance-checked" then
-    return performance_fixture(p.operation, p.work, "checked", BuildPaths.directory(p.root) .. "/sanitized/bin/cosmic")
   elseif phase == "sandbox" then
     return phase_sandbox(p)
   elseif phase == "assemble" then
@@ -2607,8 +2557,6 @@ local function platform_impl(phase: string, p: PlatformContext): integer
     return phase_fixtures(p)
   elseif phase == "self-rebuild" then
     return phase_self_rebuild(p)
-  elseif phase == "performance" then
-    return phase_performance(p)
   elseif phase == "attest" then
     return phase_attest(p)
   elseif phase == "vendor-libs" then
