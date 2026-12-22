@@ -1,5 +1,6 @@
---- What the tests that start this program again as a child share: the
---- chunks a child runs, and what is read of its output.
+--- What the tests that start this program again as a child share: a
+--- chunk that sleeps, a child started with its streams open, and a file
+--- for its output.
 
 local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
