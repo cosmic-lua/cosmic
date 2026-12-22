@@ -593,6 +593,11 @@ local class StandInNode is Tailnet.Node
     return false
   end
 
+  function funnels(self, _address: Net.Address): boolean
+    local _ = self
+    return false
+  end
+
   function owns(self, address: Net.Address): boolean
     return rawequal(address, self.listener)
   end

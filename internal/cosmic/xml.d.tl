@@ -44,6 +44,18 @@ local record xml
   -- `max_text` is less than 1.
   parser: function(namespaces?: boolean, eager?: boolean, max_text?: integer,
                    local_names?: boolean): Parser?, string
+
+  -- Whether `s` is UTF-8 that XML 1.0 can carry: no C0 control but tab,
+  -- line feed and carriage return, and neither U+FFFE nor U+FFFF.
+  carried: function(s: string): boolean
+  -- `s` as character data: `&`, `<` and `>` escaped, which keeps a `]]>`
+  -- out, and a carriage return written as a reference, which a reader
+  -- would otherwise fold into a line feed.
+  escape_text: function(s: string): string
+  -- `s` as an attribute value in double quotes: as text, with `"` escaped,
+  -- and tab and line feed written as references, which a reader would
+  -- otherwise read as spaces.
+  escape_attribute: function(s: string): string
 end
 
 return xml

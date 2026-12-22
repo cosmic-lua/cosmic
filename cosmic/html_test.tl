@@ -431,6 +431,28 @@ local function part_of(s: string | number): string
   return Html.raw_url_part(Html.url_part(s))
 end
 
+--- Every byte, at each place of texts around the 32 bytes the escapers read
+--- at a step, is written as it is alone, and what is around it is kept.
+local function test_escapes_do_not_depend_on_where_a_byte_stands()
+  local named: {string: string} = { ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;", ["'"] = "&#39;" }
+  for b = 0, 255 do
+    local c = string.char(b)
+    local text = named[c] or c
+    local control = b < 32 or b == 127 or c == "`"
+    local attribute = if control then "&#" .. tostring(b) .. ";" else text end
+    for _, before in ipairs({ 0, 1, 30, 31, 32, 33, 63, 64 }) do
+      for _, after in ipairs({ 0, 1, 31, 32, 40 }) do
+        local head, tail = ("h"):rep(before), ("t"):rep(after)
+        assert(Html.raw(Html.escape(head .. c .. tail)) == head .. text .. tail, tostring(b))
+        assert(Html.raw_attr(Html.escape_attr(head .. c .. tail)) == head .. attribute .. tail, tostring(b))
+      end
+    end
+    -- A text of nothing but the byte grows the most a text can.
+    assert(Html.raw(Html.escape(c:rep(5000))) == text:rep(5000), tostring(b))
+    assert(Html.raw_attr(Html.escape_attr(c:rep(5000))) == attribute:rep(5000), tostring(b))
+  end
+end
+
 --- Strings from a fixed generator, spread over every byte, so the
 --- agreement tests need no random source and name the same inputs each run.
 local function sample_strings(count: integer): {string}
