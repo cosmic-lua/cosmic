@@ -519,6 +519,63 @@ local function test_an_error_in_the_stack_raises_with_no_handler()
   assert(#sent_by(stack) == 1, "the stack still sends")
 end
 
+--- A peer that offers a tiny MSS and reports many scattered ranges has
+--- 128 of them kept, which each ACK walks; one that joins a kept range
+--- is still taken.
+local function test_the_ranges_a_peer_reports_are_capped()
+  local w = wire()
+  local _client, _server = connected(w, B4, 80)
+  local tcb = only_tcb(w.a)
+  tcb.snd_mss = 64
+  for i = 1, 1000 do
+    tcb:mark_sacked(i * 200, i * 200 + 64)
+  end
+  assert(#tcb.sacked_at == 128 and tcb.sacked_bytes == 128 * 64, tostring(#tcb.sacked_at))
+  tcb:mark_sacked(264, 300)
+  assert(#tcb.sacked_at == 128 and tcb.sacked_bytes == 128 * 64 + 36, tostring(tcb.sacked_bytes))
+end
+
+--- Data that comes a byte at a time is held in few chunks, and reads
+--- as it came, a read in its midst included.
+local function test_small_segments_join()
+  local w = wire()
+  local _client, server = connected(w, B4, 80)
+  local tcb = only_tcb(w.b)
+  local data = payload(10000, 5)
+  for i = 1, 5000 do
+    tcb:accept_in_order(data:sub(i, i))
+  end
+  assert(tcb.recv_last - tcb.recv_first + 1 == 2, tostring(tcb.recv_last - tcb.recv_first + 1))
+  local first = server:read(4500)
+  for i = 5001, 10000 do
+    tcb:accept_in_order(data:sub(i, i))
+  end
+  assert(tcb.recv_last - tcb.recv_first + 1 == 2, tostring(tcb.recv_last - tcb.recv_first + 1))
+  local rest = server:read()
+  assert(first is string and rest is string and #first == 4500 and first .. rest == data)
+end
+
+--- A connection reset before it is accepted leaves the queue, so that
+--- the one that takes its pair of ports next is accepted once.
+local function test_a_reused_pair_of_ports_is_accepted_once()
+  local w = wire()
+  local listener <close> = assert(w.a:listen(80))
+  local function opened_at(seq: integer)
+    w.a:input(segment_to_a(5555, 80, seq, 0, tcp.SYN, ""))
+    local answer = sent_by(w.a)[1]!
+    w.a:input(segment_to_a(5555, 80, seq + 1, (answer.seq + 1) & 0xffffffff, tcp.ACK, ""))
+  end
+  opened_at(1000)
+  assert(listener.pending == 1)
+  w.a:input(segment_to_a(5555, 80, 1001, 0, tcp.RST, ""))
+  assert(listener.pending == 0 and #listener.queue == 0)
+  opened_at(900000)
+  local _conn = assert(listener:accept(0))
+  local again, why = listener:accept(0)
+  assert(again == nil and why.kind == "timeout", tostring(why))
+  assert(listener.pending == 0)
+end
+
 local function test_an_abort_resets_the_peer()
   local w = wire()
   local client, server = connected(w, B4, 80)

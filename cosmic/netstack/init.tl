@@ -467,8 +467,8 @@ local class Listener
   backlog: integer
   --- Internal: see `port`.
   mut limit?: integer
-  --- Connections established and not yet accepted, in order, by key.
-  queue: mut {string}
+  --- Connections established and not yet accepted, in order.
+  mut queue: mut {tcp.Tcb}
   --- Connections of this listener not yet accepted: handshaking or queued.
   mut pending: integer
   --- Internal: whether it still listens.
@@ -491,10 +491,9 @@ local class Listener
     while true do
       if not self.open then return nil, Failure.new("netstack: the listener is closed") end
       while #self.queue > 0 do
-        local key = table.remove(self.queue, 1)!
+        local tcb = table.remove(self.queue, 1)!
         self.pending = self.pending - 1
-        local tcb = self.stack.tcbs[key]
-        if tcb ~= nil then
+        if tcb.state ~= "CLOSED" then
           local conn: Conn = { stack = self.stack, tcb = tcb, limit = self.limit, skip = nil, closed = false }
           local at = self.address
           for _, a in ipairs(self.all) do
@@ -533,10 +532,10 @@ local class Listener
     for _, tcb in ipairs(mine) do
       stack:cut(tcb, "")
     end
-    for _, key in ipairs(self.queue) do
-      local tcb = stack.tcbs[key]
-      if tcb ~= nil then stack:cut(tcb, "") end
+    for _, tcb in ipairs(self.queue) do
+      stack:cut(tcb, "")
     end
+    self.queue = {}
     stack:settle()
     self.waiters:wake()
     return true
@@ -1433,7 +1432,7 @@ local function link_of(stack: Stack): tcp.Link
       local listener = stack:listener_at(tcb.source, port)
       if listener == nil then return end
       tcb.queued = true
-      listener.queue[#listener.queue + 1] = key
+      listener.queue[#listener.queue + 1] = tcb
       listener.waiters:wake()
     end,
     closed = function(key: string)
@@ -1442,9 +1441,21 @@ local function link_of(stack: Stack): tcp.Link
       stack.tcbs[key] = nil
       if tcb.source ~= stack.v4 and tcb.source ~= stack.v6 then stack:hold(tcb.source, -1) end
       local port = tcb.listener
-      if port ~= nil and not tcb.queued then
-        local listener = stack:listener_at(tcb.source, port)
-        if listener ~= nil then listener.pending = listener.pending - 1 end
+      if port == nil then return end
+      local listener = stack:listener_at(tcb.source, port)
+      if listener == nil then return end
+      if not tcb.queued then
+        listener.pending = listener.pending - 1
+        return
+      end
+      -- One that ends before it is accepted leaves the queue, and with
+      -- it what it had received.
+      for i, waiting in ipairs(listener.queue) do
+        if waiting == tcb then
+          table.remove(listener.queue, i)
+          listener.pending = listener.pending - 1
+          return
+        end
       end
     end,
     time_wait = function(entering: boolean): boolean
