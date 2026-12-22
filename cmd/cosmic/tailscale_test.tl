@@ -14,6 +14,7 @@ local Stream = require("cosmic.stream")
 local Tailscale = require("cosmic.tailscale")
 local Test = require("cosmic.test")
 local tailscale = require("cmd.cosmic.tailscale")
+local verb_spec = require("cmd.cosmic.verb_spec")
 local bare = require("internal.build.bare")
 
 Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" }, requires = { "unix_socket" } }
@@ -100,6 +101,8 @@ local record Ran
   put: mut {string: string}
   --- What standard input holds, where it is not a terminal.
   mut stdin?: string
+  --- The line handed to `join`, where one was.
+  mut joined?: verb_spec.Read
 end
 
 local TARGETS <const> = [=[[
@@ -264,6 +267,10 @@ local function run(tmp: string, words: {string}, status?: string, no_socket?: bo
             local client, why = Tailscale.connect({ socket = opts.socket or path })
             if client == nil then return nil, tostring(why) end
             return client, ""
+          end,
+          join = function(read: verb_spec.Read): integer
+            ran.joined = read
+            return 5
           end,
         })
       end)
@@ -485,7 +492,7 @@ local function test_a_command_line_it_cannot_run_is_refused(tmp: string)
   -- Each line, and the usage its refusal ends with: the subcommand's own, or the verb's where it names none.
   local lines: {{string}} = { {}, { "up" }, { "status", "--kind", "disco" }, { "whois" }, { "status", "x" },
     { "cert", "a", "b" }, { "file", "get" }, { "file", "list", "x" } }
-  local usages: {string} = { "<cert|file|ping|status|whois> ...", "<cert|file|ping|status|whois> ...",
+  local usages: {string} = { "<browse|cert|file|ping|proxy|status|whois> ...", "<browse|cert|file|ping|proxy|status|whois> ...",
     "status [options]", "whois [--json] <address|name>", "status [options]", "cert [options] [domain]",
     "file get [options] <dir>", "file list [options]" }
   for i, words in ipairs(lines) do
@@ -497,13 +504,27 @@ local function test_a_command_line_it_cannot_run_is_refused(tmp: string)
   end
   -- A line that names no subcommand, or one that is none, gets the words every verb refuses those with.
   local none = run(tmp, {}, nil, true)
-  assert(none.err:find("^cosmic: tailscale: needs a command: cert, file, ping, status, whois;") ~= nil, none.err)
+  assert(none.err:find("^cosmic: tailscale: needs a command: browse, cert, file, ping, proxy, status, whois;") ~= nil, none.err)
   local mistyped = run(tmp, { "stauts" })
   assert(mistyped.err:find("^cosmic: tailscale: no such command: stauts; did you mean status%?;") ~= nil, mistyped.err)
   local action = run(tmp, { "file", "lsit" })
   assert(action.err:find("^cosmic: tailscale: file: no such command: lsit; did you mean list%?;") ~= nil, action.err)
   local helped = run(tmp, { "--help" }, nil, true)
   assert(helped.code == 0 and helped.err == "" and #helped.seen == 0, helped.err)
+end
+
+--- `proxy` and `browse` run where no daemon is: their lines go to the
+--- node's own module, whose exit code is the verb's, and no other
+--- command's does.
+local function test_proxy_and_browse_ask_no_daemon(tmp: string)
+  local ran = run(tmp, { "proxy", "--hostname", "laptop" }, nil, true)
+  local joined = ran.joined
+  assert(ran.code == 5 and ran.err == "" and joined ~= nil, tostring(ran.code) .. ": " .. ran.err)
+  assert(joined.line.values["--hostname"] == "laptop")
+  assert(#ran.seen == 0, table.concat(ran.seen, "\n"))
+  local browse = run(tmp, { "browse" }, nil, true).joined
+  assert(browse ~= nil and browse.path[1] == "browse")
+  assert(run(tmp, { "status" }).joined == nil)
 end
 
 --- A daemon that is not there fails the call, exit 5, naming the socket.

@@ -1,8 +1,10 @@
---- `cosmic tailnet proxy`: a node of a tailnet in this process
+--- `cosmic tailscale proxy`: a node of a tailnet in this process
 --- ([`cosmic.tailnet`]) and a proxy into it ([`cosmic.tailnet.proxy`]),
---- for a machine where Tailscale is not installed. `cosmic tailnet
+--- for a machine where Tailscale is not installed. `cosmic tailscale
 --- browse` serves the same and opens a browser with a profile of its own
---- at it. The help page ([`cmd.cosmic.help.tailnet`]) says what each does.
+--- at it. The help page ([`cmd.cosmic.help.tailscale`]) says what each
+--- does, and [`cmd/cosmic/tailscale.tl`] loads this module for those two
+--- commands alone: the others ask the machine's own node.
 ---
 --- The command line is checked before the node starts: `--listen` is a
 --- numeric `host:port` (`[::1]:1080` for IPv6), one off the loopback
@@ -12,11 +14,13 @@
 --- (`~/.local/share/...`), on macOS as on Linux.
 ---
 --- Exit 0 is a stop (SIGINT, SIGTERM), 2 a command line it refuses, 5 a
---- node that could not join or a port that could not be listened at.
---- Complaints go to standard error as `cosmic: tailnet: ...`. Its
---- `spec` (cmd/cosmic/verb_spec.tl) is `bare`.
+--- node that could not join, a port that could not be listened at, or a
+--- password file that could not be read or that its group or others may
+--- read; for `browse`, also no browser found, or a managed policy that
+--- sets its proxy.
+--- Complaints go to standard error as `cosmic: tailscale: ...`.
 
-local Verb = require("cmd.cosmic.help.tailnet")
+local Verb = require("cmd.cosmic.help.tailscale")
 local type Failure = require("cosmic.failure")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -36,10 +40,8 @@ local bare = require("internal.build.bare")
 local sys = require("cosmic.sys")
 local verb_spec = require("cmd.cosmic.verb_spec")
 
---- The `cosmic tailnet` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
+--- `cosmic tailscale proxy` and `browse`: `run` is what [`cmd/cosmic/tailscale.tl`] calls.
 local record verb
-  --- The verb's registration: see cmd/cosmic/verb_spec.tl.
-  mut spec: verb_spec.Spec
   --- What a checked command line asks for.
   record Plan
     --- Where the proxy listens.
@@ -104,8 +106,8 @@ local DOMAINS: {string: string} = {
 }
 
 --- Refuses the line on `complain`: why, then the usage line.
-local function refuse(complain: function(line: string), why: string, sub?: string): integer
-  return Flags.refuser(Verb, "cosmic tailnet", complain)(why, sub or "proxy")
+local function refuse(complain: function(line: string), why: string, sub: string): integer
+  return Flags.refuser(Verb, "cosmic tailscale", complain)(why, sub)
 end
 
 --- Opens `url` in the plan's browser, its PAC file the proxy's, and
@@ -119,7 +121,7 @@ function verb.show(plan: verb.Plan, url: string, err: function(line: string))
   -- An app `open` starts runs in `/`, not here, so its profile's path is whole.
   local whole, whole_why = Fs.absolute(profile)
   if whole == nil then
-    err("cosmic: tailnet: the browser's profile: " .. tostring(if made == nil then made_why else whole_why end))
+    err("cosmic: tailscale: the browser's profile: " .. tostring(if made == nil then made_why else whole_why end))
     return
   end
   local argv: mut {string} = { table.unpack(assert(plan.browser)) }
@@ -139,13 +141,13 @@ function verb.show(plan: verb.Plan, url: string, err: function(line: string))
     stderr = if argv[1] == OPEN then nil else "null" end,
   })
   if child == nil then
-    err("cosmic: tailnet: could not open the browser: " .. tostring(why))
+    err("cosmic: tailscale: could not open the browser: " .. tostring(why))
     return
   end
   local result, _ = child:wait()
   if result ~= nil and not result.ok then
     local how = if result.code ~= nil then "exit " .. tostring(result.code) else "signal " .. tostring(result.signal) end
-    err("cosmic: tailnet: the browser did not open, or failed (" .. how .. ")")
+    err("cosmic: tailscale: the browser did not open, or failed (" .. how .. ")")
   end
 end
 
@@ -160,7 +162,7 @@ end
 local function serve(plan: verb.Plan, err: function(line: string)): integer
   -- Lines quote what control and clients sent.
   local function say(line: string)
-    err("cosmic: tailnet: " .. bare.escape(line, { strict_utf8 = true }))
+    err("cosmic: tailscale: " .. bare.escape(line, { strict_utf8 = true }))
   end
   local node = Tailnet.new{
     hostname = plan.hostname, state = plan.state, ephemeral = plan.ephemeral, control_url = plan.control_url,
@@ -188,11 +190,11 @@ local function serve(plan: verb.Plan, err: function(line: string)): integer
   if listener == nil then
     node:close()
     if plan.browser ~= nil and verb.serves(plan) then
-      err("cosmic: tailnet: a proxy already serves at " .. plan.shown .. ": opening the browser to it (its password is the one it was started with)")
+      err("cosmic: tailscale: a proxy already serves at " .. plan.shown .. ": opening the browser to it (its password is the one it was started with)")
       verb.show(plan, "http://" .. plan.hostname:lower() .. "/", err)
       return bare.ok
     end
-    err("cosmic: tailnet: " .. tostring(refused))
+    err("cosmic: tailscale: " .. tostring(refused))
     return bare.undone
   end
   local browser: Poll.Task? = nil
@@ -213,7 +215,7 @@ local function serve(plan: verb.Plan, err: function(line: string)): integer
         "/status"
       -- Whoever reaches the port acts as the node.
       local open_line = if password == nil then "; any program on this machine may use it" else "" end
-      err(("cosmic: tailnet: %s is on the tailnet as %s; proxy (HTTP CONNECT, SOCKS5) at %s%s%s"):format(
+      err(("cosmic: tailscale: %s is on the tailnet as %s; proxy (HTTP CONNECT, SOCKS5) at %s%s%s"):format(
         plan.hostname, table.concat(node:addresses(), " "), plan.shown, pac_line, open_line))
       if plan.browser ~= nil then
         local url = "http://" .. Proxy.own_name(node, plan.hostname) .. "/"
@@ -229,7 +231,7 @@ local function serve(plan: verb.Plan, err: function(line: string)): integer
     grace_ns = 0,
     -- A failure's stack is many lines.
     on_error = function(trouble: string)
-      err("cosmic: tailnet: " .. bare.escape(trouble, { strict_utf8 = true, keep_tab_newline = true }))
+      err("cosmic: tailscale: " .. bare.escape(trouble, { strict_utf8 = true, keep_tab_newline = true }))
     end,
   }
   if ok == nil then
@@ -416,44 +418,26 @@ end
 
 verb.standard = standard
 
---- `cosmic tailnet proxy ...` or `browse ...`: checks the line and
---- serves the proxy; the exit code as the module's header says.
---- @param argv the command line, `tailnet` at slot 1
+--- `cosmic tailscale proxy ...` or `browse ...`: checks the line
+--- Flags.dispatch read and serves the proxy; the exit code as the
+--- module's header says.
+--- @param line the line, its path `proxy` or `browse`
 --- @param io what it reads and runs; the process's own when nil
-function verb.run(argv: {string}, io?: verb.Io): integer
+function verb.run(line: verb_spec.Read, io?: verb.Io): integer
   local to = io or standard
-  local complain = bare.complainer("tailnet", to.err)
-  local sub = argv[2]
-  local described = if sub ~= nil and Verb.subcommands ~= nil then Verb.subcommands[sub] else nil end
-  if described == nil then
-    return refuse(complain, if sub == nil then "name proxy or browse" else "no subcommand " .. sub end)
-  end
-  local parsed, trouble = Flags.parse(argv, 3, described.spec or {})
-  if parsed == nil then return refuse(complain, sub! .. ": " .. trouble, sub) end
-  local plan, miss = plan_of(to, sub!, parsed)
+  local complain = bare.complainer("tailscale", to.err)
+  local sub, parsed = assert(line.path[1]), line.line
+  local plan, miss = plan_of(to, sub, parsed)
   if plan == nil then
     if miss.code == bare.refused then return refuse(complain, miss.why, sub) end
     complain(miss.why)
     return miss.code
   end
   if plan.browser ~= nil and parsed.values["--password-file"] == nil then
-    to.err("cosmic: tailnet: the browser asks once a session for the proxy's password (any user name), kept in " ..
+    to.err("cosmic: tailscale: the browser asks once a session for the proxy's password (any user name), kept in " ..
         assert(plan.state) .. "/proxy-password")
   end
   return to.serve(plan, to.err)
 end
-
---- The `tailnet` verb as [`cmd/cosmic/verb_list.tl`] lists it. It reads no
---- tree, so it is never stale-checked.
-verb.spec = {
-  name = "tailnet",
-  guide = "more quick tools",
-  tests = { "cmd.cosmic.tailnet_test" },
-  run = function(argv: {string}): integer return verb.run(argv) end,
-  bare = true,
-  takes = "proxy or browse, and its options",
-  exits = "`tailnet` proxy and browse run until stopped; they exit 0 on a stop, 2 when they refuse the command line, 5 when the node could not join, the port could not be listened at, or the password file could not be read or its group or others may read it, and for browse when no browser is found or a managed policy sets its proxy.",
-  passthrough = "it serves until stopped, so its exit status is the verdict (cmd/cosmic/tailnet_test.tl)",
-}
 
 return verb
