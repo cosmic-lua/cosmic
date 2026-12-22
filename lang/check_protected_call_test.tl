@@ -84,9 +84,9 @@ local function test_a_protected_call_takes_a_function_that_answers_any_number_of
       "local okay, a, b = xpcall(many, function(e: any): string return tostring(e) end)\nprint(okay, a, b)\n", "true\tx\ty")
 end
 
---- A function that answers alternatives goes to `pcall` as it is: the call answers `true` before each of its lists, or
+--- A function that returns alternatives goes to `pcall` as it is: the call returns `true` before each of its lists, or
 --- `false` and the error.
-local function test_a_function_that_answers_alternatives_is_called_protected()
+local function test_a_function_that_returns_alternatives_is_called_protected()
   local get = "local function get(n: integer): (integer) | (nil, string, integer)\n  if n > 0 then return n end\n" ..
     "  if n < 0 then error(\"boom\") end\n  return nil, \"none\", 7\nend\n"
   stands(get .. "print(pcall(get, 1))\nprint(pcall(get, 0))\nlocal okay, _ = pcall(get, -1)\nprint(okay)\n", "true\t1,true\tnil\tnone\t7,false")
@@ -95,7 +95,7 @@ local function test_a_function_that_answers_alternatives_is_called_protected()
   refused(get .. "local okay, v = pcall(get, \"x\")\n", "overload_none")
   refused(get .. "local okay, v = pcall(get)\n", "overload_none")
   refused(get .. "pcall(get, 1)\n", "failure_ignored")
-  -- A literal says its lists too, and a handler answers the error.
+  -- A literal says its lists too, and a handler returns the error.
   stands("local okay, v, why = pcall(function(): (integer) | (nil, string)\n  return nil, \"x\"\nend)\nprint(okay, v, why)\n",
     "true\tnil\tx")
   local handler = "local function handler(e: any): integer\n  return 9\nend\n"

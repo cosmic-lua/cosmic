@@ -431,7 +431,7 @@ function TableLiterals.literal_inferred(ctx: Ctx, e: Ast.Table, to_any: boolean)
         parts[#parts + 1] = item.key
       end
     end
-    nested = TableLiterals.unite(ctx, parts)
+    nested = TableLiterals.unite(ctx, parts, true)
   end
   local t = inferred_items(ctx, e, to_any)
   TableLiterals.part(ctx, nested)
@@ -439,13 +439,15 @@ function TableLiterals.literal_inferred(ctx: Ctx, e: Ast.Table, to_any: boolean)
 end
 
 --- Marks the literals that `values` are as united (`ctx.united_literals`): each that is a table, alone or in parentheses,
---- and each `if` whose arm is one, with those arms. Returns the ids it marked, which [`TableLiterals.part`] takes back.
-function TableLiterals.unite(ctx: Ctx, values: {Ast.Exp}): {integer}
+--- and each `if` whose arm is one, with those arms. Where `values` are `items` of a united literal, each `if` is marked,
+--- since values with no common type are united there. Returns the ids it marked, which [`TableLiterals.part`] takes back.
+function TableLiterals.unite(ctx: Ctx, values: {Ast.Exp}, items?: boolean): {integer}
   local made: mut {integer} = {}
   local function mark(value: Ast.Exp): boolean
     local at = peel(value)
     local holds = at.kind == "Table"
     if at.kind == "IfExp" then
+      holds = items == true
       for _, arm in ipairs(at.arms) do
         holds = mark(arm.value) or holds
       end

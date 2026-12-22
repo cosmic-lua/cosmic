@@ -247,7 +247,7 @@ local function test_assert_passes_the_list_that_is_no_failure()
 end
 
 local function test_a_call_that_may_fail_is_passed_whole_where_every_value_is_any()
-  -- `print` takes whichever list the call answers, the failure included, so none is dropped.
+  -- `print` takes whichever list the call returns, the failure included, so none is dropped.
   stands("print(parse(\"4\"))\n", "4")
   stands("print(parse(\"x\"))\n", "nil\tnot a number: x")
   stands("print(select(2, parse(\"x\")))\n", "not a number: x")

@@ -110,12 +110,12 @@ local record Calls
   weak_mode: function(args: {Ast.Exp}): string?
   prepare: function(ctx: Ctx, args: {Ast.Exp}, wants: {integer: Type}?, asserting?: string, early?: {integer: Type},
                     cands?: {Type}, off?: integer): Prepared
-  --- Whether `f` takes each of `lists`, the lists of values a last argument answers, after `n` values (a receiver where
+  --- Whether `f` takes each of `lists`, the lists of values a last argument returns, after `n` values (a receiver where
   --- `off` is 1): every position a list fills is `any`, and every position it leaves may be left out. Whichever list the call
-  --- answers is then passed whole, so a failure in it is passed on and not dropped.
+  --- returns is then passed whole, so a failure in it is passed on and not dropped.
   takes_lists: function(f: Fn, off: integer, n: integer, lists: {Alt}): boolean
-  --- The one overload of `pcall` or `xpcall` that a call of a function that answers alternatives has, which no declaration
-  --- writes: it takes the arguments of the function, and answers `true` before each list the function answers, or `false`
+  --- The one overload of `pcall` or `xpcall` that a call of a function that returns alternatives has, which no declaration
+  --- writes: it takes the arguments of the function, and returns `true` before each list the function returns, or `false`
   --- and the error. Nil for any other call.
   protected: function(ctx: Ctx, node: Ast.Node, args: {Ast.Exp}, prep: Prepared): Fn?
   asserted: function(ctx: Ctx, alts: {Alt}, by_nil?: boolean): Alt?
@@ -546,7 +546,7 @@ function Calls.protected(ctx: Ctx, node: Ast.Node, args: {Ast.Exp}, prep: Prepar
   end
   local handled = callee.text == "xpcall"
   -- A function written in place with every parameter typed has its type alone, so it is typed here where it says that it
-  -- answers alternatives, and the handler beside it where it is written in place too.
+  -- returns alternatives, and the handler beside it where it is written in place too.
   local function typed_at(i: integer): Type?
     local a = args[i]
     if prep.pending[i] == true and a ~= nil and Calls.typed_literal(a) then
@@ -578,7 +578,7 @@ function Calls.protected(ctx: Ctx, node: Ast.Node, args: {Ast.Exp}, prep: Prepar
     if alt == nil then
       return nil
     end
-    -- What the handler answers, or the text Lua gives where the handler itself raises.
+    -- What the handler returns, or the text Lua gives where the handler itself raises.
     local item = alt.items[1]
     why = store:union({ item or (if alt.tail ~= nil then store:optional(alt.tail) else ctx.nil_type end), store.string })
     params[#params + 1] = { type = store:fn({ tparams = {}, params = { { type = store.any } }, rest = nil, rets = { alt } }) }
@@ -1435,7 +1435,7 @@ local function apply_overloads(ctx: Ctx, node: Ast.Node, callee: string, cands: 
         end
         local lists = prep.lists
         if failure == "" and prep.passed == true and lists ~= nil and not Calls.takes_lists(c, off, count, lists) then
-          failure = "the last argument answers one of " .. tostring(#lists) .. " lists of values, which it does not take"
+          failure = "the last argument returns one of " .. tostring(#lists) .. " lists of values, which it does not take"
         end
         if failure == "" and tail ~= nil then
           local pos, want, missing = tail_problem(ctx, c, off, count, tail)

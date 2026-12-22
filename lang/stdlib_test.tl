@@ -351,18 +351,23 @@ local function test_a_gsub_of_one_table_overload_is_held_to_the_key_it_is_read_b
   assert(gsub("()") ~= "", "a position read as a key of strings")
 end
 
-local function test_an_iterator_called_directly_answers_nil_at_the_end()
+local function test_an_iterator_called_directly_returns_nil_at_the_end()
   local _ = lines_have({
     { source = "local a: string? = io.lines(\"x\")()", codes = "" },
     { source = "local b: string = io.lines(\"x\")()", codes = "nil_not_allowed" },
     { source = "local c: string = (\"a\"):gmatch(\"a\")()", codes = "nil_not_allowed" },
     { source = "local d, e = (\"a=1\"):gmatch(\"(%w)=(%w)\")()", codes = "" },
     { source = "local f: string = d", codes = "nil_not_allowed" },
+    { source = "local step, words, start = ipairs({ \"a\" })", codes = "" },
+    { source = "local at, word = step(words, start)", codes = "" },
+    { source = "local word_text: string = word", codes = "nil_not_allowed" },
+    { source = "local next_of, m, from = pairs({ [\"a\"] = 1 })", codes = "" },
+    { source = "local key: string = (next_of(m, from))", codes = "nil_not_allowed" },
     -- a `for` ends there, so its variables are never nil
     { source = "for w in (\"a\"):gmatch(\"a\") do local s: string = w end", codes = "" },
     { source = "for k, v in (\"a=1\"):gmatch(\"(%w)=(%w)\") do local s: string = k .. v end", codes = "" },
     { source = "for l in io.lines(\"x\") do local s: string = l end", codes = "" },
-    { source = "for i, w in ipairs({ \"a\" }) do local n: integer = i local s: string = w end", codes = "" },
+    { source = "for i, w in ipairs({ \"a\" }) do local seen: string = w local where: integer = i end", codes = "" },
   })
 end
 

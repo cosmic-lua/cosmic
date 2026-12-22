@@ -133,7 +133,14 @@ function Unfilled.stores(ctx: Ctx, s: Ast.Assign): {Unfilled.Store}
   if ctx.unfilled_n == 0 then
     return out
   end
+  -- A local that is a target itself is another value after the statement, so no store in it says what it holds.
   local seen: mut {integer: boolean} = {}
+  for _, target in ipairs(s.targets) do
+    local id = unfilled_name(ctx, target)
+    if id ~= nil then
+      seen[id] = true
+    end
+  end
   for at, target in ipairs(s.targets) do
     if target.kind == "Index" or target.kind == "Field" then
       local id = unfilled_name(ctx, target.object)
@@ -144,6 +151,22 @@ function Unfilled.stores(ctx: Ctx, s: Ast.Assign): {Unfilled.Store}
     end
   end
   return out
+end
+
+--- Whether a function written in `values` names the local `id`. It may run once the table holds its first value, so what
+--- [`Unfilled.hold`] says the table holds, which is nothing, is no type to check it with.
+function Unfilled.closed_over(values: {Ast.Exp}, id: integer): boolean
+  local function named(n: Ast.Node): boolean
+    return n.kind == "Name" and n.binding == id
+  end
+  for _, value in ipairs(values) do
+    if Ast.any(value, function(n: Ast.Node): boolean
+      return n.kind == "FunctionLit" and Ast.any(n, named)
+    end) then
+      return true
+    end
+  end
+  return false
 end
 
 --- Holds the unfilled local `id` at the type `t` while the values of its first store are checked; [`Unfilled.release`]

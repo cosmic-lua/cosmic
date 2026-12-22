@@ -62,7 +62,8 @@ local function test_a_string_key_map_field_is_written_as_an_index()
   assert(chained == "local m: {string: {string: integer}} = { inner = { value = 2 } }\nprint(m[\"inner\"]![\"value\"])\n", chained)
 end
 
-local function test_a_map_field_of_what_a_call_answers_is_written_as_an_index()
+--- Pins what the general rule for a field read already gives where the map is what a call returns.
+local function test_a_map_field_of_what_a_call_returns_is_written_as_an_index()
   local id = "local function id<T>(x: T): T\n  return x\nend\nlocal m: {string: integer} = { foo = 4 }\n"
   local text = rewritten(id .. "print(id(m).foo)\n")
   assert(text == id .. "print(id(m)[\"foo\"])\n", text)

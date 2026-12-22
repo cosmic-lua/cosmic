@@ -1084,9 +1084,9 @@ the locals ends this narrowing.
 - A call that may return a failure cannot be a statement on its own
   (`failure_ignored`). Bind its results, or discard them on
   purpose with `local _, _ = f()`.
-- A call that is the last argument passes on whichever list it answers
+- A call that is the last argument passes on whichever list it returns
   where every parameter it fills is `any`: `print(f())` prints the
-  value, or `nil` and the failure. `pcall(f)` answers `true` before
+  value, or `nil` and the failure. `pcall(f)` returns `true` before
   each of the lists of `f`, or `false` and the error.
 
 ```teal

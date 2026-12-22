@@ -105,6 +105,18 @@ local function test_a_store_of_several_targets_gives_each_table_its_type()
   typed("local a, b = {}, {}\na.x, b.y = 1, \"s\"\n", "b", "mut {string: string}")
   typed("local t = {}\nlocal n = 0\nn, t[\"a\"] = 3, true\nprint(n)\n", "t", "mut {string: boolean}")
   refused("local c = {}\nc.x, c.y = 1, \"s\"\n", "not_assignable")
+  -- A table that is a target itself is another value after the statement.
+  refused("local a = {}\na.x, a = 1, 5\n", "literal_needs_type")
+  refused("local a = {}\na, a.x = \"s\", 1\n", "literal_needs_type")
+  refused("local a = {}\nlocal b: mut {string} = {}\na[1], a = 1, b\n", "literal_needs_type")
+end
+
+--- A function in the value stored may run once the table holds that value, so it is not checked against an empty table.
+local function test_a_function_that_reads_the_table_its_statement_first_stores_in_is_refused()
+  refused("local a = {}\na.x = function(): string? return a[\"x\"] end\n", "literal_needs_type")
+  refused("local a = {}\nlocal f: function(): string? = function(): string? return nil end\n" ..
+      "a.x, f = 1, function(): string? return a[\"x\"] end\n", "literal_needs_type")
+  accepted("local a = {}\na.x = function(): string? return nil end\n")
 end
 
 local function test_a_passed_table_takes_the_type_the_parameter_wants()
