@@ -166,7 +166,8 @@ local function test_the_next_run_ends_what_a_killed_run_left(tmp: string)
   local err = result.stderr or ""
   gone(pidfile, err)
   assert(result.code == 0 and err:find("an earlier run left running", 1, true) ~= nil, err)
-  -- One ended only at this run's end makes a repository after this run began, which is told as this run's own.
+  -- One ended only at this run's end makes a repository again as this run begins: told as this run's own where that is
+  -- after its snapshot, and left in place where the snapshot holds it.
   assert(err:find("a command made or changed", 1, true) == nil, "it was not ended first: " .. err)
   assert(not assert(Fs.status(base .. "/work/new/.git")).exists, "the killed run's repository is there: " .. err)
 end
