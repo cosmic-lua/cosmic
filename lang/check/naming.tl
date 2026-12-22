@@ -97,6 +97,15 @@ function Naming.must(ctx: Ctx, node: Ast.Node): Codes.Rewrite?
   return nil
 end
 
+--- The fix that requires the module of `decl` where it is used, or nil when `decl` is this module's own or declared
+--- in a block (its module has an `@`), which no require reaches.
+function Naming.require_fix(ctx: Ctx, decl: Types.Decl): string?
+  if decl.module == ctx.input.module or decl.module:find("@", 1, true) ~= nil then
+    return nil
+  end
+  return "require the module where you use it (`local " .. decl.name .. " = require(\"" .. decl.module .. "\")`)"
+end
+
 --- Reports `code` on the tokens of `node`. A value that may be nil because an assignment dropped what a test had
 --- shown is told that (`narrowing_dropped`), with the assignment as the second place. `rewrite` is the one rewrite of
 --- `node` that puts it right ([`Codes.Rewrite`]), where there is one.
@@ -123,9 +132,9 @@ function Naming.report(ctx: Ctx, code: Code, node: Ast.Node, msg: string, fix: s
       " == nil then " .. Naming.on_nil(ctx, name) .. " end`), or read the value into a new local that nothing assigns (`local v = " ..
       name .. "`) and test that"
   end
+  local place = Lexer.span(tokens, first, last)
   table.insert(ctx.errors, {
-    filename = ctx.filename, code = code, msg = msg, fix = fix, y = Lexer.y(tokens, first), x = Lexer.x(tokens, first),
-    offset = Lexer.offset(tokens, first), length = math.max(0, Lexer.stop(tokens, last) - Lexer.offset(tokens, first)),
+    filename = ctx.filename, code = code, msg = msg, fix = fix, y = place.y, x = place.x, offset = place.offset, length = place.length,
     other = other, types = shown or {}, argument = ctx.argument, rewrite = rewrite,
   })
 end

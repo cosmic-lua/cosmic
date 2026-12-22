@@ -3,6 +3,7 @@
 --- recording of git's output.
 local Github = require("ci.github")
 local GithubApi = require("ci.github_api")
+local GithubFake = require("ci.github_fake")
 local Shape = require("cosmic.shape")
 local TestSupport = require("ci.test_support")
 
@@ -157,4 +158,15 @@ local function test_a_delete_sends_delete()
   has(assert(sent[1]), "\r\nAuthorization: Bearer secret\r\n")
   local deleted, why = host.delete("repos/o/r/actions/caches/8", 30)
   assert(deleted == false and why == "DELETE repos/o/r/actions/caches/8: HTTP 403: Must have admin rights", why)
+end
+
+--- `github-reach` passes at the first answer, and fails where three
+--- requests get none.
+local function test_reach_fails_where_github_never_answers()
+  local late = GithubFake.new(function(_path: string, nth: integer): string?
+    return if nth >= 2 then '{"resources":{}}' else nil end
+  end)
+  assert(Github.reach(late.host) == 0 and #late.sleeps == 1, GithubFake.text(late.printed))
+  local never = GithubFake.new(function(_path: string, _nth: integer): string? return nil end)
+  assert(Github.reach(never.host) == 1 and #never.sleeps == 2, GithubFake.text(never.printed))
 end

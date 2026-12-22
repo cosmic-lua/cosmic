@@ -38,6 +38,12 @@ local record PrereleaseSweep
     --- The time, in seconds since the epoch.
     now: integer
   end
+  --- What the failed jobs of a run said failed, as a set; `bare` where a
+  --- job failed and said nothing.
+  record Failed
+    messages: {string:boolean}
+    bare: boolean
+  end
 end
 
 --- What `sweep` reads of a run in a `.../runs` response.
@@ -113,18 +119,19 @@ local function newest_started(c: PrereleaseSweep.Context, runs: {RunItem}): RunI
   return newest
 end
 
---- The error annotations of the failed jobs of the last attempt of `run`
---- (the lines `driver.tl failures` writes), as a set; empty where a job
---- failed with none (a runner lost, a time limit, a cancel).
-local function failed_messages(c: PrereleaseSweep.Context, run: RunItem): {string:boolean}, boolean
-  local text = assert(GithubApi.get(c.client, "repos/" .. c.repository .. "/actions/runs/" ..
-      tostring(run.id) .. "/jobs?filter=latest&per_page=100"))
+--- The error annotations of the failed jobs of the last attempt of the run `run_id`
+--- (the lines `driver.tl failures` writes); `bare` where a job failed
+--- with none (a runner lost, a time limit, a cancel).
+function PrereleaseSweep.failed_messages(client: GithubApi.Client, repository: string,
+                                         run_id: integer): PrereleaseSweep.Failed
+  local text = assert(GithubApi.get(client, "repos/" .. repository .. "/actions/runs/" ..
+      tostring(run_id) .. "/jobs?filter=latest&per_page=100"))
   local messages: mut {string:boolean} = {}
   local bare = false
   for _, job in ipairs(assert(JOBS:decode_into(text)).jobs) do
     local ended = job.conclusion or "none"
     if ended == "failure" then
-      local said = assert(GithubApi.get(c.client, "repos/" .. c.repository .. "/check-runs/" ..
+      local said = assert(GithubApi.get(client, "repos/" .. repository .. "/check-runs/" ..
           tostring(job.id) .. "/annotations?per_page=100"))
       local any = false
       local notes = assert(Shape.decode_into(said, Shape.list(ANNOTATION.spec)))
@@ -142,7 +149,7 @@ local function failed_messages(c: PrereleaseSweep.Context, run: RunItem): {strin
       bare = true
     end
   end
-  return messages, bare
+  return { messages = messages, bare = bare }
 end
 
 --- Whether the failure of `run` is one the newest earlier failed full run
@@ -161,9 +168,10 @@ local function repeats(c: PrereleaseSweep.Context, run: RunItem, runs: {RunItem}
     end
   end
   if earlier == nil then return false end
-  local now, bare = failed_messages(c, run)
-  if bare or next(now) == nil then return false end
-  local before = failed_messages(c, earlier)
+  local failed = PrereleaseSweep.failed_messages(c.client, c.repository, run.id)
+  local now = failed.messages
+  if failed.bare or next(now) == nil then return false end
+  local before = PrereleaseSweep.failed_messages(c.client, c.repository, earlier.id).messages
   for message in pairs(now) do
     if before[message] ~= true then return false end
   end

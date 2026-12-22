@@ -11,6 +11,7 @@ local Hash = require("cosmic.hash")
 local Net = require("cosmic.net")
 local Netstack = require("cosmic.netstack")
 local Packet = require("cosmic.netstack.packet")
+local Poll = require("cosmic.poll")
 local Rand = require("cosmic.rand")
 local tcp = require("cosmic.netstack.tcp")
 
@@ -348,6 +349,233 @@ local function test_a_dial_to_a_closed_port_is_refused()
   assert(count(w.a) == 0)
 end
 
+--- A TCP segment from B to A over IPv4.
+local function segment_to_a(source_port: integer, port: integer, seq: integer, ack: integer, flags: integer,
+                            data: string): string
+  local source, destination = Packet.address(B4)!, Packet.address(A4)!
+  local head = string.pack(">I2I2I4I4BBI2I2I2", source_port, port, seq, ack, 5 << 4, flags, 65535, 0, 0) .. data
+  local sum = Packet.checksum(head, Packet.pseudo(source, destination, Packet.TCP, #head))
+  return Packet.ip(source, destination, Packet.TCP, head:sub(1, 16) .. string.pack(">I2", sum) .. head:sub(19))
+end
+
+--- The TCP segments among the packets `stack` sent.
+local function sent_by(stack: Netstack.Stack): {tcp.Segment}
+  local out: mut {tcp.Segment} = {}
+  for _, bytes in ipairs(stack:packets()) do
+    local header = assert(Packet.parse(bytes))
+    out[#out + 1] = assert(tcp.parse(bytes, header.first, header.last))
+  end
+  return out
+end
+
+--- A simultaneous open: the peer answers the SYN of a dial with a bare
+--- SYN of its own, then an ACK. The waiting dial returns, and the
+--- connection carries data both ways.
+local function test_a_dial_that_crosses_the_peers_syn_connects()
+  local w = wire()
+  Poll.run(function()
+    local dialed: Net.Conn? = nil
+    local dial = Poll.spawn(function()
+      dialed = assert(w.a:dial(B4, 80, { timeout_ns = Clock.seconds(10) }))
+    end)
+    -- The dial sends its SYN, and waits.
+    assert(Clock.sleep(0))
+    local syn = sent_by(w.a)[1]!
+    assert(syn.flags == tcp.SYN)
+    w.a:input(segment_to_a(80, syn.source_port, 1000, 0, tcp.SYN, ""))
+    local answer = sent_by(w.a)[1]!
+    assert(answer.flags == tcp.SYN | tcp.ACK and answer.seq == syn.seq and answer.ack == 1001)
+    local next_seq = (syn.seq + 1) & 0xffffffff
+    w.a:input(segment_to_a(80, syn.source_port, 1001, next_seq, tcp.ACK, ""))
+    assert(only_tcb(w.a).state == "ESTABLISHED")
+    assert(dial:join(Clock.seconds(5)))
+    local conn = assert(dialed)
+    assert(conn:write("ping"))
+    local ping = sent_by(w.a)[1]!
+    assert(ping.data == "ping" and ping.seq == next_seq, ping.data)
+    w.a:input(segment_to_a(80, syn.source_port, 1001, (next_seq + 4) & 0xffffffff, tcp.ACK, "pong"))
+    assert(conn:read() == "pong")
+    -- A reset ends it: no listener is looked for at its end either.
+    w.a:input(segment_to_a(80, syn.source_port, 1005, (next_seq + 4) & 0xffffffff, tcp.RST | tcp.ACK, ""))
+    assert(count(w.a) == 0)
+  end)
+end
+
+--- A connection closed while its open crosses the peer's SYN ends
+--- whatever the peer then does: it sends its FIN once the handshake
+--- ends, and gives up where the peer never ends it.
+local function test_a_crossed_syn_then_close_ends()
+  for _, by in ipairs({ "handshake", "stale ack", "silence" }) do
+    local w = wire()
+    local conn = assert(w.a:open(B4, 80))
+    local syn = sent_by(w.a)[1]!
+    w.a:input(segment_to_a(80, syn.source_port, 1000, 0, tcp.SYN, ""))
+    local _ = sent_by(w.a)
+    assert(conn:close())
+    assert(#sent_by(w.a) == 0, "the FIN waits for the handshake")
+    local next_seq = (syn.seq + 1) & 0xffffffff
+    if by == "handshake" then
+      w.a:input(segment_to_a(80, syn.source_port, 1001, next_seq, tcp.ACK, ""))
+      local fin = sent_by(w.a)[1]!
+      assert(fin.flags == tcp.FIN | tcp.ACK and fin.seq == next_seq)
+      w.a:input(segment_to_a(80, syn.source_port, 1001, (next_seq + 1) & 0xffffffff, tcp.FIN | tcp.ACK, ""))
+    elseif by == "stale ack" then
+      w.a:input(segment_to_a(80, syn.source_port, 1001, syn.seq, tcp.ACK, ""))
+    end
+    for _ = 1, 100 do
+      local at = w.a:deadline()
+      if at == nil then break end
+      advance(w, at)
+      w.a:tick()
+    end
+    assert(count(w.a) == 0, by)
+  end
+end
+
+--- A stack with a connection to B's port 80, whose way out has no room
+--- and which holds data unsent. Asked for room again, it raises: a
+--- stand-in for a defect in the stack's work on the connection.
+local record Held
+  stack: Netstack.Stack
+  conn: Net.Conn
+  tcb: tcp.Tcb
+  clock: mut {integer}
+  --- An ACK from B that has the stack try to send again.
+  ack: string
+end
+
+local function held_data(on_error?: function(message: string)): Held
+  local clock: mut {integer} = { 1000000000 }
+  local raising = false
+  local stack = assert(Netstack.new({
+    addresses = { A4 }, seed = 1, clock = function(): integer return clock[1]! end, on_error = on_error,
+    room = function(_destination: string): integer
+      if raising then error("boom") end
+      return 0
+    end,
+  }))
+  local conn = assert(stack:open(B4, 80))
+  conn:set_timeout(0)
+  local syn = sent_by(stack)[1]!
+  local next_seq = (syn.seq + 1) & 0xffffffff
+  stack:input(segment_to_a(80, syn.source_port, 1000, next_seq, tcp.SYN | tcp.ACK, ""))
+  assert(conn:write("held"))
+  local _ = sent_by(stack)
+  local made: Held = {
+    stack = stack, conn = conn, tcb = only_tcb(stack), clock = clock,
+    ack = segment_to_a(80, syn.source_port, 1001, next_seq, tcp.ACK, "x"),
+  }
+  raising = true
+  return made
+end
+
+--- An error in the stack's own work on a packet, a timer or room on the
+--- way out ends the connection it was on alone: the call returns,
+--- `on_error` hears of it, and the stack goes on.
+local function test_an_error_in_the_stack_ends_one_connection()
+  for _, by in ipairs({ "input", "tick", "writable", "write" }) do
+    local errors: mut {string} = {}
+    local held = held_data(function(message: string) errors[#errors + 1] = message end)
+    local stack = held.stack
+    if by == "input" then
+      stack:input(held.ack)
+      assert(stack.counts.dropped == 1 and stack.counts.why == "an error in the stack", stack.counts.why)
+    elseif by == "tick" then
+      held.clock[1] = assert(stack:deadline())
+      stack:tick()
+    elseif by == "write" then
+      local ok, why = held.conn:write("more")
+      assert(ok == nil and why.message == "netstack: an error in the stack", tostring(why))
+    else
+      stack:writable()
+    end
+    assert(#errors == 1 and errors[1]!:find("boom", 1, true) ~= nil, by .. ": " .. tostring(#errors) .. " errors")
+    assert(held.tcb.state == "CLOSED" and count(stack) == 0 and stack.depth == 0, by)
+    local why = held.tcb.failure
+    assert(why == "netstack: an error in the stack", why)
+    local _other = assert(stack:open(B4, 81))
+    assert(#sent_by(stack) == 1, "the stack still sends")
+  end
+end
+
+--- A connection an error ends gives no read after it, though data had
+--- come: what was unread may miss a part.
+local function test_an_error_in_the_stack_drops_what_was_unread()
+  local held = held_data(function(_message: string) end)
+  held.tcb:accept_in_order("unread")
+  held.stack:writable()
+  local got, why = held.conn:read()
+  assert(got == nil and why.message == "netstack: an error in the stack", tostring(why))
+end
+
+--- With no `on_error`, the call raises, and the stack still takes the next.
+local function test_an_error_in_the_stack_raises_with_no_handler()
+  local held = held_data()
+  local stack = held.stack
+  local ok, err = pcall(stack.input, stack, held.ack)
+  assert(not ok and tostring(err):find("boom", 1, true) ~= nil, tostring(err))
+  assert(stack.depth == 0 and count(stack) == 0)
+  local _other = assert(stack:open(B4, 81))
+  assert(#sent_by(stack) == 1, "the stack still sends")
+end
+
+--- A peer that offers a tiny MSS and reports many scattered ranges has
+--- 128 of them kept, which each ACK walks; one that joins a kept range
+--- is still taken.
+local function test_the_ranges_a_peer_reports_are_capped()
+  local w = wire()
+  local _client, _server = connected(w, B4, 80)
+  local tcb = only_tcb(w.a)
+  tcb.snd_mss = 64
+  for i = 1, 1000 do
+    tcb:mark_sacked(i * 200, i * 200 + 64)
+  end
+  assert(#tcb.sacked_at == 128 and tcb.sacked_bytes == 128 * 64, tostring(#tcb.sacked_at))
+  tcb:mark_sacked(264, 300)
+  assert(#tcb.sacked_at == 128 and tcb.sacked_bytes == 128 * 64 + 36, tostring(tcb.sacked_bytes))
+end
+
+--- Data that comes a byte at a time is held in few chunks, and reads
+--- as it came, a read in its midst included.
+local function test_small_segments_join()
+  local w = wire()
+  local _client, server = connected(w, B4, 80)
+  local tcb = only_tcb(w.b)
+  local data = payload(10000, 5)
+  for i = 1, 5000 do
+    tcb:accept_in_order(data:sub(i, i))
+  end
+  assert(tcb.recv_last - tcb.recv_first + 1 == 2, tostring(tcb.recv_last - tcb.recv_first + 1))
+  local first = server:read(4500)
+  for i = 5001, 10000 do
+    tcb:accept_in_order(data:sub(i, i))
+  end
+  assert(tcb.recv_last - tcb.recv_first + 1 == 2, tostring(tcb.recv_last - tcb.recv_first + 1))
+  local rest = server:read()
+  assert(first is string and rest is string and #first == 4500 and first .. rest == data)
+end
+
+--- A connection reset before it is accepted leaves the queue, so that
+--- the one that takes its pair of ports next is accepted once.
+local function test_a_reused_pair_of_ports_is_accepted_once()
+  local w = wire()
+  local listener <close> = assert(w.a:listen(80))
+  local function opened_at(seq: integer)
+    w.a:input(segment_to_a(5555, 80, seq, 0, tcp.SYN, ""))
+    local answer = sent_by(w.a)[1]!
+    w.a:input(segment_to_a(5555, 80, seq + 1, (answer.seq + 1) & 0xffffffff, tcp.ACK, ""))
+  end
+  opened_at(1000)
+  assert(listener.pending == 1)
+  w.a:input(segment_to_a(5555, 80, 1001, 0, tcp.RST, ""))
+  assert(listener.pending == 0 and #listener.queue == 0)
+  opened_at(900000)
+  local _conn = assert(listener:accept(0))
+  local again, why = listener:accept(0)
+  assert(again == nil and why.kind == "timeout", tostring(why))
+  assert(listener.pending == 0)
+end
+
 local function test_an_abort_resets_the_peer()
   local w = wire()
   local client, server = connected(w, B4, 80)
@@ -607,8 +835,8 @@ end
 --- A hand-made peer's connection from A, port 5000, to stack B's
 --- listener at 80, window scaling on: B, the Net.Conn B accepted, and
 --- the sequence number at the start of the peer's data.
-local function handshaken(receive_bytes?: integer): Netstack.Stack, Net.Conn, integer
-  local b = assert(Netstack.new({ addresses = { B4, B6 }, seed = 2, receive_bytes = receive_bytes }))
+local function handshaken(receive_bytes?: integer, clock?: function(): integer): Netstack.Stack, Net.Conn, integer
+  local b = assert(Netstack.new({ addresses = { B4, B6 }, seed = 2, receive_bytes = receive_bytes, clock = clock }))
   local listener = assert(b:listen(80))
   local options = string.pack(">BBI2BBBB", 2, 4, 1460, 1, 3, 3, 7)
   b:input(raw(A4, B4, 5000, 80, 1000, 0, tcp.SYN, 65535, "", options))
@@ -1115,6 +1343,85 @@ local function test_a_reset_inside_the_window_in_syn_received_draws_an_ack()
   b:input(raw(A4, B4, 5000, 80, 1001, 0, tcp.RST, 0, ""))
   assert(count(b) == 0 and listener.pending == 0)
   local _, _ = listener:close()
+end
+
+--- RFC 5961 7: resets flooded inside the window draw one challenge
+--- ACK each half second, not one each.
+local function test_challenge_acks_are_rate_limited()
+  local now: mut {integer} = { 1000000000 }
+  local b = assert(Netstack.new({
+    addresses = { B4 }, seed = 2, clock = function(): integer return now[1]! end,
+  }))
+  local listener = assert(b:listen(80))
+  b:input(raw(A4, B4, 5000, 80, 1000, 0, tcp.SYN, 65535, ""))
+  assert(#segments(b:packets()) == 1)
+  -- The peer's SYN sent again draws its SYN-ACK once a half second.
+  now[1] = now[1]! + 500000000
+  for _ = 1, 1000 do
+    b:input(raw(A4, B4, 5000, 80, 1000, 0, tcp.SYN, 65535, ""))
+  end
+  local synacks = segments(b:packets())
+  assert(#synacks == 1 and synacks[1]!.flags == tcp.SYN | tcp.ACK, tostring(#synacks))
+  now[1] = now[1]! + 500000000
+  for _ = 1, 1000 do
+    b:input(raw(A4, B4, 5000, 80, 1011, 0, tcp.RST, 0, ""))
+  end
+  local answers = segments(b:packets())
+  assert(#answers == 1 and answers[1]!.flags == tcp.ACK, tostring(#answers))
+  now[1] = now[1]! + 500000000
+  b:input(raw(A4, B4, 5000, 80, 1011, 0, tcp.RST, 0, ""))
+  b:input(raw(A4, B4, 5000, 80, 1011, 0, tcp.RST, 0, ""))
+  assert(#segments(b:packets()) == 1)
+  assert(only_tcb(b).state == "SYN-RECEIVED")
+  local _, _ = listener:close()
+end
+
+--- Floods of SYNs in and outside the window, ACKs too old, ACKs of what
+--- was never sent and bare ACKs outside the window each draw one ACK a
+--- half second from a connection; data or a FIN sent again draws one
+--- each time.
+local function test_acks_no_data_drew_are_rate_limited()
+  local now: mut {integer} = { 1000000000 }
+  local b, _conn, first = handshaken(nil, function(): integer return now[1]! end)
+  local tcb = only_tcb(b)
+  local una = tcb.snd_una
+  local floods: {string: function(i: integer): string} = {
+    syn = function(i: integer): string
+      return raw(A4, B4, 5000, 80, 900000 + i, 0, tcp.SYN, 65535, "")
+    end,
+    syn_in = function(i: integer): string
+      return raw(A4, B4, 5000, 80, first + i, 0, tcp.SYN, 65535, "")
+    end,
+    old_ack = function(_i: integer): string
+      return raw(A4, B4, 5000, 80, first, una - tcb.max_snd_wnd - 10, tcp.ACK, 65535, "x")
+    end,
+    unsent_ack = function(_i: integer): string
+      return raw(A4, B4, 5000, 80, first, una + 100000, tcp.ACK, 65535, "x")
+    end,
+    stale_ack = function(_i: integer): string
+      return raw(A4, B4, 5000, 80, first - 5000, una, tcp.ACK, 65535, "")
+    end,
+  }
+  for _, name in ipairs({ "syn", "syn_in", "old_ack", "unsent_ack", "stale_ack" }) do
+    now[1] = now[1]! + 500000000
+    for i = 1, 1000 do
+      b:input(floods[name]!(i))
+    end
+    local answers = segments(b:packets())
+    assert(#answers == 1 and answers[1]!.flags == tcp.ACK, name .. ": " .. tostring(#answers))
+  end
+  assert(only_tcb(b).state == "ESTABLISHED")
+  -- Data before the window, its ACK lost, is answered every time.
+  b:input(raw(A4, B4, 5000, 80, first, una, tcp.ACK, 65535, "data"))
+  local _ = b:packets()
+  for _ = 1, 3 do
+    b:input(raw(A4, B4, 5000, 80, first, una, tcp.ACK, 65535, "data"))
+  end
+  assert(#segments(b:packets()) == 3)
+  for _ = 1, 3 do
+    b:input(raw(A4, B4, 5000, 80, first, una, tcp.ACK | tcp.FIN, 65535, ""))
+  end
+  assert(#segments(b:packets()) == 3)
 end
 
 --- TIME-WAITs entered 10 ms apart each end one TIME-WAIT after it began,

@@ -115,31 +115,9 @@ local function epoch_text(ns: integer): string
   end
   local text = ("%d"):format(whole)
   if fraction > 0 then
-    local trimmed = ("%09d"):format(fraction):gsub("0+$", "")
-    text = text .. "." .. trimmed
+    text = text .. "." .. Time.fraction_text(fraction)
   end
   return (if negative then "-" else "" end) .. text
-end
-
--- TODO: [`fraction_ns`], the range bounds below and [`epoch_text`]'s
--- trimming copy cosmic.time's private [`fraction_ns`], `instant` and
--- `fraction_text`. Call them once cosmic.time exports a moment from whole
--- seconds and nanoseconds, and a fraction's digits both ways.
-
---- The first and last moments an integer of nanoseconds holds, as whole
---- seconds and the nanoseconds past them, and how `@` text refuses one
---- outside them.
-local MIN_S <const> = math.mininteger // NS
-local MIN_NS <const> = math.mininteger % NS
-local MAX_S <const> = math.maxinteger // NS
-local MAX_NS <const> = math.maxinteger % NS
-local RANGE <const> = "outside 1677-09-21T00:12:43.145224192Z through " ..
-  "2262-04-11T23:47:16.854775807Z, what an integer of nanoseconds holds"
-
---- The nanoseconds the digits of a fraction of a second spell, one to
---- nine of them: `5` is 500000000.
-local function fraction_ns(digits: string): integer
-  return (assert(math.tointeger(tonumber(digits .. ("0"):rep(9 - #digits))), "one to nine digits spell an integer"))
 end
 
 --- What the text [`verb.parse_input`] reads may spell.
@@ -162,15 +140,14 @@ local function read_input(text: string, zone: Time.Zone?,
         "(the calendar ends in 2262) and 9 of fraction"
     end
     local s = assert(math.tointeger(tonumber(whole)), "at most ten digits spell an integer")
-    local n = if frac == "" then 0 else fraction_ns(frac) end
+    local n = if frac == "" then 0 else assert(Time.fraction_ns(frac), "one to nine digits") end
     if sign == "-" then
       s = -s
       if n > 0 then s, n = s - 1, NS - n end
     end
-    if s < MIN_S or (s == MIN_S and n < MIN_NS) or s > MAX_S or (s == MAX_S and n > MAX_NS) then
-      return nil, RANGE
-    end
-    return { ns = s * NS + n }, ""
+    local ns, why = Time.instant(s, n)
+    if ns == nil then return nil, plain(tostring(why)) end
+    return { ns = ns }, ""
   end
   if text:match("^%d%d%d%d%-%d%d%-%d%d$") then
     local ns, why = Time.parse_date(text, zone)
@@ -195,7 +172,7 @@ local function read_input(text: string, zone: Time.Zone?,
         if digits > 9 then
           return nil, ("fraction: expected 1 to 9 digits, not %d"):format(digits)
         end
-        c.ns = fraction_ns(tail:sub(5))
+        c.ns = assert(Time.fraction_ns(tail:sub(5)), "one to nine digits")
       end
     end
     local ns, from_why = Time.from_civil(c, zone, { disambiguation = how })

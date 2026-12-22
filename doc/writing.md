@@ -284,9 +284,9 @@ pin says "once ci/cosmic-driver.pin names ...", word for word, so the
 change that moves the pin finds it. in a doc comment, a `TODO:` is a
 separate `--` comment set off from the doc by a blank line.
 
-a feature no caller needs yet is no `TODO:`: it goes in
-[`doc/roadmap.md`]. a limit decided for good is a plain comment with the
-reason it stays. a gap named anywhere else (a reply, a summary, a "known
+a feature no caller needs yet is no `TODO:`: log it in the todo folder,
+outside the tree (`cosmic todos --overlay <dir> add`), or leave it out. a
+limit decided for good is a plain comment with the reason it stays. a gap named anywhere else (a reply, a summary, a "known
 limits" line in a PR description) is a `TODO:` not yet written: write it
 in the code first.
 
@@ -336,6 +336,5 @@ resolution and what counts as prose.
 [`cosmic.fs.read`]: ../cosmic/fs.tl
 [`cosmic.test`]: ../cosmic/test.tl
 [`doc/contributing.md`]: contributing.md
-[`doc/roadmap.md`]: roadmap.md
 [`internal/build/harness_epoch.tl`]: ../internal/build/harness_epoch.tl
 [`internal/build/links.tl`]: ../internal/build/links.tl

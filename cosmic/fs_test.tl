@@ -1083,6 +1083,7 @@ local function test_write_refuses_to_replace_a_fifo_or_a_link_to_a_device(tmp: s
       ": a FIFO, which writing a file here would replace with a regular file", tostring(trouble))
   local made, made_trouble = Fs.create(pipe)
   assert(made == nil and tostring(made_trouble) == tostring(trouble), tostring(made_trouble))
+  assert(tostring(Fs.create_refusal(pipe)) == tostring(trouble) and Fs.create_refusal(tmp .. "/none") == nil)
   assert(assert(sys.lstat(pipe)).kind == "fifo", "the FIFO was replaced")
   local link = tmp .. "/null"
   assert(sys.symlink("/dev/null", link))
@@ -1254,4 +1255,60 @@ local function test_an_opened_file_closes_once_at_the_end_of_its_block(tmp: stri
   assert(handed:close())
   assert(Fs.take(fd, 3) == "abc", "closing a released File closed its descriptor")
   assert(Fs.close(fd))
+end
+
+--- A string read by position gives what `string.sub` gives, and `read_at` counts from 0 and ends at "".
+local function test_positional_string_reads_as_sub_and_from_zero()
+  local bytes = Fs.positional_string("hello")
+  assert(bytes.size == 5)
+  assert(bytes.sub(2, 3) == "el" and bytes.sub(4, 99) == "lo" and bytes.sub(3, 2) == "")
+  assert(bytes.read_at(0, 2) == "he" and bytes.read_at(3, 10) == "lo" and bytes.read_at(5, 1) == "")
+  assert(bytes.read_at(1, math.maxinteger) == "ello", "a count past the end is cut at it")
+  assert(bytes.failed() == nil)
+  local before, bwhy = bytes.read_at(-1, 2)
+  assert(before == nil and bytes.failed() == bwhy, "no read counts from the end")
+  bytes.close()
+  local after, why = bytes.read_at(0, 1)
+  assert(after == nil and tostring(why):find("closed", 1, true) ~= nil, tostring(why))
+  assert(bytes.sub(1, 1) == "" and bytes.failed() == bwhy, "a read after close fails, and the first failure sticks")
+end
+
+--- A file read by position gives the bytes of its first `size` bytes, read on or jumped to; a read after
+--- close fails, and the first failure sticks.
+local function test_positional_file_reads_windows_and_jumps(tmp: string)
+  local text = ("0123456789"):rep(300000)
+  assert(Fs.write(tmp .. "/f", text))
+  local file = assert(Fs.open_read(tmp .. "/f"))
+  local bytes = Fs.positional(file.fd, #text - 10, tmp .. "/f")
+  assert(bytes.size == #text - 10)
+  local at = 1
+  while at <= bytes.size do
+    local stop = at + 4095
+    assert(bytes.sub(at, stop) == text:sub(at, math.min(stop, bytes.size)), "on from " .. tostring(at))
+    at = stop + 1
+  end
+  assert(bytes.sub(bytes.size - 3, bytes.size + 50) == text:sub(bytes.size - 3, bytes.size), "no byte past size")
+  assert(bytes.sub(7, 9) == "678" and bytes.sub(2000001, 2000003) == "012", "jumps back and ahead")
+  assert(bytes.read_at(10, 3) == "012" and bytes.read_at(bytes.size - 1, 9) == "9" and bytes.read_at(bytes.size, 1) == "")
+  local before, bwhy = bytes.read_at(-1, 2)
+  assert(before == nil and bytes.failed() == bwhy)
+  bytes.close()
+  assert(bytes.sub(1, 1) == "" and bytes.failed() == bwhy, "the first failure sticks")
+  local after, why = bytes.read_at(0, 1)
+  assert(after == nil and tostring(why):find("closed", 1, true) ~= nil, tostring(why))
+  assert(file:close())
+end
+
+--- `take_at` reads all it asks for from an offset, and a file that ends first is a failure naming it.
+local function test_take_at_reads_all_or_fails(tmp: string)
+  assert(Fs.write(tmp .. "/f", "abcdef"))
+  local file = assert(Fs.open_read(tmp .. "/f"))
+  assert(Fs.take_at(file.fd, 3, 2, "f") == "cde")
+  local short, why = Fs.take_at(file.fd, 9, 2, tmp .. "/f")
+  assert(short == nil and tostring(why):find("ends early", 1, true) ~= nil, tostring(why))
+  local text = tostring(why)
+  local first = text:find(tmp .. "/f", 1, true)
+  assert(first ~= nil, "the failure names the file")
+  assert(text:find(tmp .. "/f", first + 1, true) == nil, "and names it once: " .. text)
+  assert(file:close())
 end

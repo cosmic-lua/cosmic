@@ -152,6 +152,12 @@ local record World
   --- Whether a node's own map leaves out its home region (0), as
   --- Tailscale's control does, naming it only to peers.
   mut own_home_hidden: boolean
+  --- Whether a node's own map leaves out its KeyExpiry, so that it does
+  --- not renew the key its peers see expire.
+  mut own_expiry_hidden: boolean
+  --- Whether a renewal waits on a person, who signs in once this is
+  --- false again.
+  mut renewals_wait: boolean
   --- The DERP map each map carries, as JSON.
   mut derp_json: string
   --- The MagicDNS names hostnames are given, where not the default.
@@ -267,7 +273,7 @@ local function new_world(): World
   return {
     known = {}, pollers = {}, registers = {}, socks = {}, updates = 0, failed_updates = 0, expired = {}, refuse_renewals = 0, gone_followups = 0, lost_followups = 0, repeated_followups = 0, failed_asks = 0, refused_followups = 0, expired_links = 0, fresh_followups = 0, login_url = LOGIN_URL, links_handed = 0, register_keys = {}, failed_connects = 0, unnamed = 0, hang = false, silent_followups = 0,
     caps = {}, no_hybrid = {}, initiations = {}, rate_limited = 0, rate_wait_ns = 0, rate_limited_asks = 0,
-    limits = {}, silent = false, homes_reported = false, home_delay_ns = 0, own_home_hidden = false, names = {}, vip_answers = {}, certs = false, no_dns = false, txt = {},
+    limits = {}, silent = false, homes_reported = false, home_delay_ns = 0, own_home_hidden = false, own_expiry_hidden = false, renewals_wait = false, names = {}, vip_answers = {}, certs = false, no_dns = false, txt = {},
     derp_json = '{"Regions":{"1":{"RegionID":1,"RegionCode":"one","RegionName":"One","Nodes":[]}}}',
     filter = '[{"SrcIPs":["*"],"DstPorts":[{"IP":"*","Ports":{"First":0,"Last":65535}}]},' ..
       '{"SrcIPs":["100.64.0.0/10"],"CapGrant":[{"Dsts":["100.64.0.0/10"],' ..
@@ -275,7 +281,7 @@ local function new_world(): World
   }
 end
 
-local function node_json(n: Known, hide_home?: boolean): string
+local function node_json(n: Known, hide_home?: boolean, hide_expiry?: boolean): string
   local tags: mut {Json.Value} = {}
   for _, t in ipairs(n.tags) do
     tags[#tags + 1] = t
@@ -290,7 +296,7 @@ local function node_json(n: Known, hide_home?: boolean): string
   }
   if #tags > 0 then fields["Tags"] = tags end
   if n.expired then fields["Expired"] = true end
-  if n.key_expiry ~= "" then fields["KeyExpiry"] = n.key_expiry end
+  if n.key_expiry ~= "" and hide_expiry ~= true then fields["KeyExpiry"] = n.key_expiry end
   if #n.endpoints > 0 then
     local endpoints: mut {Json.Value} = {}
     for _, e in ipairs(n.endpoints) do
@@ -364,7 +370,7 @@ local function map_of(world: World, key: string): string
   local peers: mut {string} = {}
   for _, n in ipairs(world.known) do
     if n.key == key then
-      self_json = node_json(n, world.own_home_hidden)
+      self_json = node_json(n, world.own_home_hidden, world.own_expiry_hidden)
       if world.certs then cert_domains = '"' .. n.hostname .. '.example.ts.net"' end
     else
       peers[#peers + 1] = node_json(n)
@@ -473,6 +479,17 @@ local class FakeClient is Control.Client
         display_name = "" }
     end
     local old = opts.old_node
+    if old ~= nil and world.renewals_wait then
+      if opts.followup == nil then
+        world.registers[#world.registers + 1] = "url"
+        return { auth_url = world.login_url, machine_authorized = false, node_key_expired = false, user_id = 0,
+          login_name = "", display_name = "" }
+      end
+      while world.renewals_wait do
+        local slept, why = Clock.sleep(Clock.ms(10))
+        if slept == nil then return nil, why end
+      end
+    end
     if old ~= nil and world.refuse_renewals > 0 then
       world.refuse_renewals = world.refuse_renewals - 1
       world.registers[#world.registers + 1] = "refused"
@@ -649,6 +666,7 @@ local record Extra
   under_load?: integer
   followup_ns?: integer
   sock?: function(Tailnet.SockOptions): (Tailnet.Sock) | (nil, Failure)
+  log?: function(line: string)
 end
 
 local function options(world: World, hostname: string, user: integer, extra?: Extra): Tailnet.Options
@@ -659,7 +677,10 @@ local function options(world: World, hostname: string, user: integer, extra?: Ex
     hostname = hostname, auth_key = e.auth_key or GOOD_KEY, on_login_url = e.on_login_url,
     control_url = e.control_url or "https://control.test", state = state or Store.memory(), ephemeral = state == nil,
     under_load = e.under_load, followup_ns = e.followup_ns,
-    log = function(line: string) lines[#lines + 1] = line end,
+    log = function(line: string)
+      lines[#lines + 1] = line
+      if e.log ~= nil then e.log(line) end
+    end,
     control = function(o: Control.Options): (Control.Client) | (nil, Failure)
       if #world.registers > 0 and world.failed_connects > 0 then
         world.failed_connects = world.failed_connects - 1
@@ -803,6 +824,8 @@ local function test_a_proxy_reaches_a_peer_as_its_node()
           got[#got + 1] = status
           local page = get(conn, "/", "wiki")
           got[#got + 1] = page
+          local report = Proxy.report(alice)
+          got[#got + 1] = report
           local out <close> = assert(Net.connect(Net.tcp("127.0.0.1", port), { timeout_ns = WAIT }))
           assert(out:write("CONNECT 192.0.2.1:80 HTTP/1.1\r\n\r\n"))
           local refused, why = out:read()
@@ -818,7 +841,11 @@ local function test_a_proxy_reaches_a_peer_as_its_node()
   }))
   assert(got[1] == "HTTP/1.1 200 Connection established", got[1])
   assert(got[2] == "alice@example.com alice-laptop.example.ts.net", got[2])
-  assert(got[3]!:find("^HTTP/1.1 403 ") ~= nil, got[3])
+  local report = got[3]!
+  assert(report:find("^alice%-laptop%.example%.ts%.net 100%.64%.0%.%d") ~= nil, report)
+  local line = report:match("\n(wiki%.example%.ts%.net [^\n]*)")
+  assert(line ~= nil and line:find(" derp one ", 1, true) ~= nil and line:find("%d ms ") ~= nil and line:find(" KB ", 1, true) ~= nil, line)
+  assert(got[4]!:find("^HTTP/1.1 403 ") ~= nil, got[4])
 end
 
 --- A node serves HTTPS at its ts.net name, as tsnet's ListenTLS: the
@@ -1111,15 +1138,18 @@ local function test_a_failed_followup_asks_again_with_the_same_key()
   local world = new_world()
   world.gone_followups = 1
   local urls: mut {string} = {}
+  local logged: mut {string} = {}
   Poll.run(function()
     local opts = options(world, "a", 1, {
       auth_key = "", on_login_url = function(url: string) urls[#urls + 1] = url end,
+      log = function(line: string) logged[#logged + 1] = line end,
     })
     local a = assert(Tailnet.start(opts, WAIT))
     assert(#a:addresses() == 2)
     a:close()
   end)
   assert(table.concat(urls, ",") == LOGIN_URL)
+  assert(not table.concat(logged, "\n"):find("410", 1, true), "the 410 of an approval is no news")
   assert(table.concat(world.registers, ",") == "none,followup,none", table.concat(world.registers, ","))
   assert(#world.known == 1)
 end
@@ -1665,6 +1695,93 @@ local function test_an_expired_peer_is_left_out()
   end)
 end
 
+--- A peer whose KeyExpiry passes on control's clock is left out as one
+--- control flags is, though no map flags it: at the map, where it has
+--- passed by then, or between maps, once it does. `skew_ns` is how far
+--- control's clock is ahead of the node's, and `left_ns` how long the
+--- key has left on control's.
+local function a_lapsed_peer_is_left_out(skew_ns: integer, left_ns: integer)
+  local world = new_world()
+  Poll.run(function()
+    local a = assert(Tailnet.start(options(world, "a", 1), WAIT))
+    local b = assert(Tailnet.start(options(world, "b", 2), WAIT))
+    local sock = assert(world.socks[assert(a:netmap()).node_key])
+    eventually(function(): boolean return #sock.peers == 1 end, "b among a's peers")
+    local listener <close> = assert(b:listen(7))
+    do
+      local conn <close> = assert(a:dial("100.64.0.2", 7, { timeout_ns = WAIT }))
+      local _ = conn
+    end
+    world.control_skew_ns = skew_ns
+    local known = world.known[2]!
+    local expiry = Clock.now_ns() + skew_ns + left_ns
+    known.key_expiry = Time.format_rfc3339(expiry)
+    world.own_expiry_hidden = true
+    changed(world)
+    eventually(function(): boolean return assert(a:netmap()).peers[1]!.key_expiry ~= "" end, "the expiry in a's map")
+    if left_ns > 0 then
+      assert(#sock.peers == 1 or Clock.now_ns() + skew_ns >= expiry, "left out before its time")
+    end
+    eventually(function(): boolean return #sock.peers == 0 end, "b out of a's peers")
+    assert(Clock.now_ns() + skew_ns >= expiry)
+    assert(not assert(a:netmap()).peers[1]!.expired)
+    local gone, why = a:dial("100.64.0.2", 7, { timeout_ns = Clock.ms(300) })
+    assert(gone == nil and why.kind == "timeout", tostring(why))
+    -- An extended key is a peer again.
+    known.key_expiry = Time.format_rfc3339(Clock.now_ns() + skew_ns + Clock.hours(1))
+    changed(world)
+    eventually(function(): boolean return #sock.peers == 1 end, "b among a's peers again")
+    local conn <close> = assert(a:dial("100.64.0.2", 7, { timeout_ns = WAIT }))
+    local _, _ = conn, listener
+    a:close()
+    b:close()
+  end)
+end
+
+local function test_a_peer_whose_key_expiry_passed_is_left_out()
+  a_lapsed_peer_is_left_out(0, -Clock.hours(1))
+end
+
+local function test_a_peer_whose_key_expires_between_maps_is_left_out()
+  a_lapsed_peer_is_left_out(0, Clock.seconds(1))
+end
+
+--- The peer's key has time left on the node's clock, none on control's.
+local function test_a_peers_key_expiry_is_read_on_controls_clock()
+  a_lapsed_peer_is_left_out(Clock.hours(1), Clock.seconds(1))
+end
+
+--- A wall clock that moves leaves the skew of control's unknown: the
+--- node polls anew for it, and drops no peer by the old one.
+local function test_a_moved_clock_expires_no_peer()
+  local world = new_world()
+  world.control_skew_ns = 0
+  world.own_expiry_hidden = true
+  Poll.run(function()
+    local a = assert(Tailnet.start(options(world, "a", 1), WAIT))
+    local b = assert(Tailnet.start(options(world, "b", 2), WAIT))
+    local sock = assert(world.socks[assert(a:netmap()).node_key])
+    world.known[2]!.key_expiry = Time.format_rfc3339(Clock.now_ns() + Clock.seconds(1800))
+    changed(world)
+    eventually(function(): boolean return a.peer_expiry ~= nil end, "b's expiry in a's map")
+    -- As if this clock had just been set an hour on.
+    a.skew_ns = Clock.hours(1)
+    a.wall_ahead_ns = a.wall_ahead_ns - Clock.hours(1)
+    a.peer_expiry = Clock.now_ns()
+    local pollers = #world.pollers
+    a:expire_peers()
+    assert(#sock.peers == 1, "b stays a's peer")
+    eventually(function(): boolean
+      return #world.pollers > pollers and math.abs(a.skew_ns) < Clock.seconds(60)
+    end,
+      "a's new poll gives the skew")
+    a:expire_peers()
+    assert(#sock.peers == 1, "b stays a's peer on control's clock")
+    a:close()
+    b:close()
+  end)
+end
+
 --- Under load, WireGuard answers a handshake with a cookie reply, which
 --- names no peer, only where the handshake came from: the socket takes
 --- it there, and the handshake that follows, with the cookie, completes.
@@ -2141,6 +2258,108 @@ end
 --- The map's `Expired` flag on the node itself renews its key.
 local function test_a_key_expired_while_running_is_renewed()
   renewed_while_running("flag", "auth,auth,expired,auth")
+end
+
+--- A node whose expired key waits on a person to sign in has no peers
+--- meanwhile, and has them back once they do: nothing tells it, until
+--- then, of a peer control removed.
+local function test_a_node_that_waits_on_a_sign_in_has_no_peers()
+  local world = new_world()
+  Poll.run(function()
+    local a = assert(Tailnet.start(options(world, "a", 1), WAIT))
+    local c = assert(Tailnet.start(options(world, "c", 2), WAIT))
+    local listener <close> = assert(c:listen(7))
+    local _ = listener
+    eventually(function(): boolean return a:lookup("c") ~= nil end, "c in a's map")
+    do
+      local conn <close> = assert(a:dial("c", 7, { timeout_ns = WAIT }))
+      local _ = conn
+    end
+    local old_key = assert(c:netmap()).node_key
+    local sock = assert(world.socks[old_key])
+    assert(#sock.peers == 1)
+    world.renewals_wait = true
+    world.expired[old_key] = true
+    assert(known_by_key(world, old_key)).expired = true
+    -- To c alone: a would drop it for the flag.
+    local text = map_of(world, old_key)
+    for _, p in ipairs(world.pollers) do
+      if p.key == old_key then
+        p.queue[#p.queue + 1] = text
+        p.notifier:notify_all()
+      end
+    end
+    eventually(function(): boolean return assert(c:status()).backend_state == "NeedsLogin" end, "c waits on a person")
+    assert(#sock.peers == 0 and next(c.configured) == nil)
+    local gone, why = a:dial("100.64.0.2", 7, { timeout_ns = Clock.ms(300) })
+    assert(gone == nil and why.kind == "timeout", tostring(why))
+    world.renewals_wait = false
+    eventually(function(): boolean
+      local conn = a:dial("c", 7, { timeout_ns = Clock.seconds(2) })
+      if conn == nil then return false end
+      local _, _ = conn:close()
+      return true
+    end, "a reaches c again")
+    a:close()
+    c:close()
+  end)
+end
+
+--- A node whose expired key control will not renew, with no sign-in to
+--- wait on, has no peers either, however long it asks.
+local function test_a_node_whose_renewal_is_refused_has_no_peers()
+  local world = new_world()
+  world.refuse_renewals = 1000
+  Poll.run(function()
+    local a = assert(Tailnet.start(options(world, "a", 1), WAIT))
+    local c = assert(Tailnet.start(options(world, "c", 2), WAIT))
+    eventually(function(): boolean return a:lookup("c") ~= nil end, "c in a's map")
+    local old_key = assert(c:netmap()).node_key
+    local sock = assert(world.socks[old_key])
+    assert(#sock.peers == 1)
+    world.expired[old_key] = true
+    assert(known_by_key(world, old_key)).expired = true
+    changed(world)
+    eventually(function(): boolean return world.refuse_renewals < 1000 end, "c asks for a new key")
+    assert(#sock.peers == 0 and next(c.configured) == nil)
+    a:close()
+    c:close()
+  end)
+end
+
+--- A line of the log shows what control sent escaped, valid UTF-8 or
+--- not, and leaves other text alone.
+local function test_the_log_escapes_control_bytes()
+  local lines: mut {string} = {}
+  local opts = options(new_world(), "a", 1)
+  local node = Tailnet.new({ hostname = "a", ephemeral = true, control_url = opts.control_url,
+    log = function(line: string) lines[#lines + 1] = line end })
+  node.log("caf\u{e9} \27[2J\u{9b}K\n")
+  node.log("\155K")
+  assert(lines[1] == "caf\u{e9} \\x1B[2J\\xC2\\x9BK\\x0A", lines[1])
+  assert(lines[2] == "\\x9BK", lines[2])
+end
+
+--- A login URL that is not https, or that a terminal would act on, is
+--- given to no one, and what the log quotes of it is escaped.
+local function test_a_login_url_a_person_should_not_visit_is_refused()
+  for _, url in ipairs({
+      "http://control.test/a/1", "javascript:alert(1)", "https://", "https://control.test/a\27]0;x\7",
+      "https://control.test/\194\155K",
+  }) do
+    local world = new_world()
+    world.login_url = url
+    Poll.run(function()
+      local told = false
+      local opts = options(world, "a", 1, { auth_key = "", on_login_url = function(_: string)
+        told = true
+      end })
+      local node, why = Tailnet.start(opts, WAIT)
+      assert(node == nil and why.message:find("login URL is neither https nor printable ASCII", 1, true) ~= nil, tostring(why))
+      assert(why.message:find("[%c\155]") == nil, "raw control bytes")
+      assert(not told)
+    end)
+  end
 end
 
 --- The map's KeyExpiry passing renews the key, as real control says it.

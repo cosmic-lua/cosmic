@@ -519,6 +519,21 @@ function Url.origin(scheme: string, host: string, port?: integer): string
   return scheme .. "://" .. host .. (if port ~= nil then ":" .. tostring(port) else "" end)
 end
 
+--- `url` as a log or a failure may show it: without its user info,
+--- which may hold a password. It takes what a client makes a request of,
+--- a URL [`Url.parse`] refuses included: one with no scheme, or with one
+--- to three slashes after it.
+---
+---     assert(Url.without_userinfo("http://bob:pw@example.com/a@b") == "http://example.com/a@b")
+---     assert(Url.without_userinfo("bob:pw@example.com") == "example.com")
+--- @param url string The URL
+--- @return string It, with no user info
+function Url.without_userinfo(url: string): string
+  local scheme = url:match("^%a[%w+.%-]*:/+") or ""
+  local rest = url:sub(#scheme + 1):gsub("^[^/?#]*@", "")
+  return scheme .. rest
+end
+
 --- Whether `parts` name a URL whose bytes no one between may read or
 --- change: https, or http to this machine. This machine is a loopback
 --- address in any numeric spelling (127/8, `::1`, `0:0:0:0:0:0:0:1`,

@@ -17,6 +17,7 @@
 --- left as written: it raises if it runs.
 local Ast = require("lang.ast")
 local Lexer = require("lang.lexer")
+local Rewrite = require("lang.rewrite")
 local Scopes = require("lang.scopes")
 
 local type SourceParse = require("internal.build.source_parse")
@@ -239,15 +240,7 @@ function Lower.lower(text: string, name: string, chunk: Ast.Chunk, takes: Source
   table.sort(splices, function(a: SourceParse.Splice, b: SourceParse.Splice): boolean
     return a.offset < b.offset
   end)
-  local parts: mut {string} = {}
-  local from = 1
-  for _, s in ipairs(splices) do
-    parts[#parts + 1] = text:sub(from, s.offset - 1)
-    parts[#parts + 1] = s.text
-    from = s.offset + s.length
-  end
-  parts[#parts + 1] = text:sub(from)
-  return { text = table.concat(parts), splices = splices, refused = refused }
+  return { text = Rewrite.splice(text, splices), splices = splices, refused = refused }
 end
 
 return Lower

@@ -6,6 +6,7 @@ local Ast = require("lang.ast")
 local Declarations = require("lang.declarations")
 local Driver = require("internal.build.driver")
 local Node = require("internal.build.syntax_node")
+local Rewrite = require("lang.rewrite")
 local Scopes = require("lang.scopes")
 local Types = require("lang.types")
 
@@ -83,8 +84,8 @@ local record RecordCalls
   --- Whether the line `text` ends in the comment `marker`, exactly (no more text after it, not inside a string).
   marked: function(text: string, marker: string): boolean
 
-  --- `source` with each of `splices` put in. They come ordered by `at`, the greatest first, which the caller sorts: a
-  --- splice then moves no offset of one still to go in.
+  --- `source` with each of `splices` put in. They come ordered by `at`, the greatest first, which the caller sorts; of
+  --- two at one byte, the later in the list comes first in the text.
   spliced: function(source: string, splices: {Splice}): string
 
   --- The byte of `source` that the byte `offset` of `spliced(source, splices)` was, from 1; nil where the byte is one a
@@ -353,11 +354,13 @@ function RecordCalls.unspliced(splices: {RecordCalls.Splice}, offset: integer): 
 end
 
 function RecordCalls.spliced(source: string, splices: {RecordCalls.Splice}): string
-  local out = source
-  for _, splice in ipairs(splices) do
-    out = out:sub(1, splice.at) .. splice.text .. out:sub(splice.at + 1)
+  -- In the order of the text, the list is read from its end.
+  local ordered: mut {Rewrite.Splice} = {}
+  for i = #splices, 1, -1 do
+    local splice = splices[i]!
+    ordered[#ordered + 1] = { offset = splice.at + 1, length = 0, text = splice.text }
   end
-  return out
+  return Rewrite.splice(source, ordered)
 end
 
 return RecordCalls

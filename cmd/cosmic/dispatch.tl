@@ -647,8 +647,8 @@ function Dispatch.main(argv: {string}): integer
   local verb = if word == nil or word == "-h" or word == "--help" then "help" else word end
   local chosen = spec_of(verb)
   -- TODO: give the rest of the verbs the line Flags.dispatch read (their spec's `parsed`, as time, rand, qr, hash,
-  -- fetch, acme, cache, codec, compile, pack and profile take it) and delete each one's own parse of it: until
-  -- then a line is parsed twice, to the same result. archive, agent, tailscale and release read their
+  -- fetch, acme, cache, archive, codec, compile, pack and profile take it) and delete each one's own parse of it:
+  -- until then a line is parsed twice, to the same result. agent, tailscale and release read their
   -- subcommands themselves still; json reads its raw line for where `--` fell; a tree verb's line is rewritten by
   -- its move after it is read. `sql`, which says more of its usage than one line (a line a subcommand), needs its
   -- subcommands in cmd/cosmic/help/sql.tl first, as `time` has them. A `fresh` verb (`bom`) and `todos` keep
@@ -825,8 +825,9 @@ function Dispatch.main(argv: {string}): integer
       for _, known in ipairs(require("cmd.cosmic.cli").order) do
         if untyped[known] == nil then typed[#typed + 1] = known end
       end
-      log:complain("no such verb or file: " .. verb .. require("cmd.cosmic.help").meant(verb, typed) ..
-          "; see `cosmic help`")
+      local what = if verb == "" then "an empty word names none" else
+        verb .. require("cmd.cosmic.help").meant(verb, typed) end
+      log:complain("no such verb or file: " .. what .. "; see `cosmic help`")
       return 2
     end
   end

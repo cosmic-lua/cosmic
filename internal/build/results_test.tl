@@ -79,30 +79,31 @@ local function test_a_test_round_keeps_each_tests_time(tmp: string)
   local _, _ = db:close()
 end
 
--- Each kind keeps its newest rounds: a prune drops the oldest of one kind, with their rows, and no other kind's.
-local function test_a_prune_keeps_the_newest_rounds_of_one_kind(tmp: string)
+-- Keeping a round drops the oldest of its own kind past results.KEEP, with their rows, and no other kind's.
+local function test_keeping_a_round_drops_only_its_own_kind(tmp: string)
   local binary = tmp .. "/cosmic"
   assert(Fs.write(binary, "bytes"))
   local db = assert(results.open(results.path(tmp)))
-  for i = 1, 5 do
-    assert(results.keep_tests(db, { started_ns = i, arm = "this", path = binary, times = {
-      { path = "a_test.tl", test = "test_x", ns = i, outcome = "pass" } } }))
+  assert(db:run("INSERT INTO rounds (id, started_ns) VALUES ('eval-0', 0)"))
+  local keep_tests, keep_bench = assert(results.KEEP["tests"]), assert(results.KEEP["bench"])
+  for i = 1, keep_bench + 2 do
     assert(results.keep_bench(db, { started_ns = i, timing = TIMING, arms = { { name = "this", path = binary, samples = {
       { bench = "a_test.tl:bench_x", rep = 1, ns_per_op = 1.0, n = 1, bytes = 0 } } } } }))
   end
-  assert(db:run("INSERT INTO rounds (id, started_ns) VALUES ('eval-0', 0)"))
-  assert(results.prune(db, "tests", 2)! == 3)
+  for i = 1, keep_tests + 3 do
+    assert(results.keep_tests(db, { started_ns = i, arm = "this", path = binary, times = {
+      { path = "a_test.tl", test = "test_x", ns = i, outcome = "pass" } } }))
+  end
   local times = assert(results.test_times(db, "a_test.tl", "test_x"))
-  assert(#times == 2 and times[1]!.ns == 5 and times[2]!.ns == 4)
+  assert(#times == keep_tests and times[1]!.ns == keep_tests + 3 and times[#times]!.ns == 4)
   local count = function(sql: string): integer return assert(db:rows(sql))[1]!:integer(1) end
-  assert(count("SELECT count(*) FROM rounds WHERE id LIKE 'bench-%'") == 5)
+  assert(count("SELECT count(*) FROM rounds WHERE id LIKE 'bench-%'") == keep_bench)
+  assert(count("SELECT count(*) FROM rounds WHERE id LIKE 'tests-%'") == keep_tests)
   assert(count("SELECT count(*) FROM rounds WHERE id = 'eval-0'") == 1)
-  assert(count("SELECT count(*) FROM arms WHERE round LIKE 'tests-%'") == 2)
-  assert(count("SELECT count(*) FROM tests") == 1 and count("SELECT count(*) FROM test_runs") == 2)
-  assert(results.prune(db, "tests", 2)! == 0)
-  assert(results.prune(db, "bench", 1)! == 4)
-  assert(count("SELECT count(*) FROM bench_runs") == 1)
-  assert(count("SELECT count(*) FROM bench_rounds") == 1)
+  assert(count("SELECT count(*) FROM arms WHERE round LIKE 'tests-%'") == keep_tests)
+  assert(count("SELECT count(*) FROM tests") == 1 and count("SELECT count(*) FROM test_runs") == keep_tests)
+  assert(count("SELECT count(*) FROM bench_runs") == keep_bench)
+  assert(count("SELECT count(*) FROM bench_rounds") == keep_bench)
   local _, _ = db:close()
 end
 
@@ -119,6 +120,26 @@ local function test_keeping_a_round_drops_the_oldest_past_the_limit(tmp: string)
   local hashed = assert(db:rows("SELECT count(*), min(sha256) FROM binaries"))
   assert(hashed[1]!:integer(1) == 1 and hashed[1]!:text(2) == Hash.hex_sha256("bytes"))
   assert(oldest[1]!:integer(1) == keep and oldest[1]!:integer(2) == 4)
+  local _, _ = db:close()
+end
+
+-- keep_in opens the store in a build directory, keeps the round and names the store; a store it cannot open is said.
+local function test_keep_in_keeps_a_round_in_a_directorys_store(tmp: string)
+  local binary = tmp .. "/cosmic"
+  assert(Fs.write(binary, "bytes"))
+  local round: results.TestRound = { started_ns = 7, arm = "this", path = binary, times = {} }
+  local id, path = results.keep_in(tmp, results.keep_tests, round)
+  assert(id == "tests-7" and path == results.path(tmp), tostring(path))
+  local db = assert(results.open(path))
+  assert(assert(db:rows("SELECT count(*) FROM rounds WHERE id = 'tests-7'"))[1]!:integer(1) == 1)
+  local _, _ = db:close()
+  local missing, why = results.keep_in(tmp .. "/absent", results.keep_tests, round)
+  assert(missing == nil and why:find(tmp .. "/absent/results.db", 1, true) ~= nil, why)
+  local refused, refused_why = results.keep_in(tmp, results.keep_tests,
+    { started_ns = 8, arm = "this", path = tmp .. "/no-binary", times = {} })
+  assert(refused == nil and refused_why:find(tmp .. "/no-binary", 1, true) ~= nil, refused_why)
+  db = assert(results.open(path))
+  assert(assert(db:rows("SELECT count(*) FROM rounds WHERE id = 'tests-8'"))[1]!:integer(1) == 0)
   local _, _ = db:close()
 end
 

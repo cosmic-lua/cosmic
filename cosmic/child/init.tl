@@ -3368,10 +3368,11 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   local sockets: mut {string} = {}
   if unix then sockets[#sockets + 1] = "unix" end
   if inet or online then sockets[#sockets + 1] = "inet" end
-  -- A network namespace of its own with loopback is told by the one it is not, this process's, and the addresses
-  -- it gives: the child's own [`Sandbox.restrict`] compares them with its own before it leaves sockets to this hold.
+  -- A network namespace of its own, which a loopback or a `u` grant gives, is told by the one it is not, this
+  -- process's, and the addresses it gives: the child's own [`Sandbox.restrict`] compares them with its own before
+  -- it leaves sockets to this hold.
   local looped = require("cosmic.sandbox").loopback(merged)
-  if #looped > 0 then
+  if #looped > 0 or unix then
     local outside, _ = sys.readlink("/proc/self/ns/net")
     if outside ~= nil then
       env["COSMIC_SANDBOX_OUTSIDE_NET"] = outside .. " " .. table.concat(looped, " ")

@@ -93,7 +93,8 @@ end
 --- @param content_type string A Content-Type, with or without parameters
 --- @return boolean Whether the type needs the sandbox
 function Mime.scripted(content_type: string): boolean
-  local kind = content_type:gsub(";.*$", ""):gsub("^%s+", ""):gsub("%s+$", ""):lower()
+  -- Each pattern is anchored, so a run of blanks is read once.
+  local kind = (assert(content_type:match("^[^;]*")):match("^.*%S") or ""):gsub("^%s+", ""):lower()
   return kind == "image/svg+xml" or kind == "application/xml" or kind == "text/xml" or
     kind == "application/xhtml+xml"
 end

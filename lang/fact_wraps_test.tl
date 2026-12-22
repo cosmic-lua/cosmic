@@ -24,7 +24,7 @@ local SOURCE <const> = table.concat({
 local function test_each_narrowed_read_is_wrapped_with_its_place()
   local run = Programs.run(SOURCE)
   assert(Programs.codes(run) == "", Programs.codes(run))
-  local wraps = FactWraps.of(run.result.narrowed, SOURCE, "m.tl")
+  local wraps = FactWraps.of(run.result.narrowed, "m.tl")
   local seen = ""
   for _, n in ipairs(run.result.narrowed) do
     seen = seen .. n.text .. "=" .. (wraps[n.id] or "?") .. "\n"
@@ -41,20 +41,28 @@ end
 local function test_a_place_is_one_based_at_the_first_byte_of_the_read()
   local run = Programs.run(SOURCE)
   local first = assert(run.result.narrowed[1])
-  local wraps = FactWraps.of({ first }, SOURCE, "a/b.tl")
+  local wraps = FactWraps.of({ first }, "a/b.tl")
   local wrapped = assert(wraps[first.id])
   assert(wrapped:find("\"a/b.tl:7:12\"$") ~= nil, wrapped)
-  -- The same offset at the start of the text is line 1, column 1.
-  local lone: Check.Narrowed = {
-    id = 1, offset = 1, length = 1, text = "x", taken = { "nil", "boolean" }, strings = nil, classes = nil, tag = nil,
-    tags = nil,
+  -- A read on line 1, and one on a line after a long string that spans lines.
+  local places = {
+    { source = "local function f(x: string?): string if x == nil then return \"\" end return x end", at = "z.tl:1:76" },
+    {
+      source = "local s = [[a\nbb]] local function f(x: string?): string if x == nil then return s end return x end",
+      at = "z.tl:2:80",
+    },
   }
-  assert(FactWraps.of({ lone }, "x", "z.tl")[1] == "\"nil,boolean\", \"x\", nil, nil, nil, nil, \"z.tl:1:1\"")
+  for _, case in ipairs(places) do
+    local placed = Programs.run(case.source)
+    local read = assert(placed.result.narrowed[1])
+    local made = assert(FactWraps.of({ read }, "z.tl")[read.id])
+    assert(made:find("\"" .. case.at .. "\"$") ~= nil, made)
+  end
 end
 
 local function test_the_values_of_a_tag_are_one_string_constant()
   local tagged: Check.Narrowed = {
-    id = 3, offset = 1, length = 1, text = "s", taken = { "nil" }, strings = nil, classes = nil, tag = "kind",
+    id = 3, offset = 1, y = 1, x = 1, length = 1, text = "s", taken = { "nil" }, strings = nil, classes = nil, tag = "kind",
     tags = { "square", "circle" },
   }
   assert(FactWraps.arguments(tagged, "f.tl:1:1") == "\"nil\", \"s\", nil, nil, \"kind\", \"square,circle\", \"f.tl:1:1\"")
@@ -62,7 +70,7 @@ end
 
 local function test_a_string_with_a_newline_or_a_quote_is_one_line_of_lua()
   local odd: Check.Narrowed = {
-    id = 2, offset = 1, length = 1, text = "a\"b\nc", taken = { "nil" }, strings = { "q\"", "n\n" }, classes = nil,
+    id = 2, offset = 1, y = 1, x = 1, length = 1, text = "a\"b\nc", taken = { "nil" }, strings = { "q\"", "n\n" }, classes = nil,
     tag = nil, tags = nil,
   }
   local text = FactWraps.arguments(odd, "f.tl:1:1")

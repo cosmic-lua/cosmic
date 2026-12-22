@@ -353,6 +353,13 @@ local function test_a_trusted_proxy_that_names_no_peer_raises_when_the_app_is_ma
       "::ffff:0:0/96", "::ffff:10.0.0.0/104" }) do
     Web.app({ routes = {}, trusted_proxy = { entry } })
   end
+  for entry, reason in pairs({
+      ["10.0.0.1/8"] = "has bits set past its prefix", ["::ffff:10.0.0.1/104"] = "has bits set past its prefix",
+      ["10.0.0.0/33"] = "has a prefix longer than its address", ["::ffff:0:0/95"] = "shorter than /96",
+  }) do
+    local raised, why = pcall(Web.app, { routes = {}, trusted_proxy = { entry } })
+    assert(not raised and tostring(why):find(reason, 1, true) ~= nil, entry .. ": " .. tostring(why))
+  end
   local zoned, why = pcall(Web.app, { routes = {}, trusted_proxy = { "fe80::1%eth0" } })
   assert(not zoned and tostring(why):find("zone", 1, true) ~= nil, tostring(why))
 end
@@ -375,6 +382,10 @@ local function test_a_prefix_holds_the_peers_it_spells_and_no_others()
     ["2001:db8:1::5"] = true, ["2001:DB8:1:ffff::1"] = true, ["2001:db8:2::5"] = false,
     ["192.0.2.7"] = true, ["192.0.2.8"] = false, ["::ffff:192.0.2.7"] = true,
     ["198.51.100.9"] = true, ["::ffff:198.51.100.9"] = true, ["198.51.101.1"] = false,
+  })
+  believed({ "2001:db8::7/128", "::ffff:10.0.0.1/128" }, "203.0.113.9", {
+    ["2001:db8::7"] = true, ["2001:db8::8"] = false, ["10.0.0.1"] = true, ["::ffff:10.0.0.1"] = true,
+    ["10.0.0.2"] = false,
   })
   believed({ "0.0.0.0/0" }, "2001:db8::99", { ["192.0.2.200"] = true, ["::ffff:192.0.2.200"] = true, ["2001:db8::1"] = false })
   believed({ "::/0" }, "203.0.113.9", { ["2001:db8::1"] = true, ["::1"] = true, ["::ffff:192.0.2.1"] = false, ["192.0.2.1"] = false })

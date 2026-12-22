@@ -241,9 +241,10 @@ local record Raw
   encoder: Hpack.Encoder
 end
 
-local function raw(address: Net.Address): Raw
+local function raw(address: Net.Address, window?: integer): Raw
   local conn = assert(Net.connect(address, { timeout_ns = TIMEOUT }))
-  assert(conn:write(H2.PREFACE .. H2.frame({ type = H2.SETTINGS, flags = 0, stream = 0, payload = "" })))
+  local settings = if window ~= nil then string.pack(">I2I4", 0x4, window) else "" end
+  assert(conn:write(H2.PREFACE .. H2.frame({ type = H2.SETTINGS, flags = 0, stream = 0, payload = settings })))
   return { conn = conn, frames = H2.frames(conn), encoder = Hpack.encoder() }
 end
 
@@ -565,5 +566,346 @@ local function test_a_settings_frame_of_endless_entries_ends_the_connection()
     assert(code == H2.ENHANCE_YOUR_CALM, tostring(code))
     local _, _ = r.conn:close()
   end))
+  assert(#said == 0, table.concat(said, "\n"))
+end
+
+--- A client that takes a reply a byte at a time holds its connection no
+--- longer than one that takes none of it: the reply is reset, and the
+--- connection, which opens no more streams, ends.
+local function test_a_reply_the_client_takes_a_byte_at_a_time_is_reset_and_the_connection_ends()
+  local said = assert(Server.serving({ timeout_ns = Clock.ms(300), idle_ns = Clock.seconds(60),
+    handle = function(_: Server.Request): Server.Reply
+      return { status = 200, body = ("x"):rep(1000) }
+    end }, function(address: Net.Address)
+      local r = raw(address, 0)
+      send(r, H2.HEADERS, H2.END_HEADERS | H2.END_STREAM, 1, request_block(r, "/"))
+      assert(until_frame(r, H2.HEADERS, 1))
+      local credits = 0
+      local crediting = Poll.spawn(function()
+        while true do
+          local ok, _ = Clock.sleep(Clock.ms(20))
+          if not ok then return end
+          credits = credits + 1
+          send(r, H2.WINDOW_UPDATE, 0, 1, string.pack(">I4", 1))
+        end
+      end)
+      local rst = assert(until_frame(r, H2.RST_STREAM, 1), "the trickling stream is reset")
+      crediting:cancel()
+      assert(string.unpack(">I4", rst.payload) == H2.CANCEL)
+      assert(credits < 1000, "the reply was reset before it was whole")
+      assert(until_frame(r, H2.GOAWAY), "a GOAWAY")
+      assert(until_frame(r, H2.DATA) == nil, "the connection ends")
+      local _, _ = r.conn:close()
+    end))
+  assert(#said == 0, table.concat(said, "\n"))
+end
+
+--- A slow client is no stalled one: a reply that takes longer than
+--- `timeout_ns` in all arrives whole where 64 KiB of it at a time do not.
+local function test_a_reply_taken_slowly_but_steadily_outlasts_timeout_ns()
+  local piece, pieces = 64 * 1024, 4
+  local said = assert(Server.serving({ timeout_ns = Clock.ms(1500), handle = function(_: Server.Request): Server.Reply
+    return { status = 200, body = ("x"):rep(piece * pieces) }
+  end }, function(address: Net.Address)
+    local r = raw(address, 0)
+    send(r, H2.WINDOW_UPDATE, 0, 0, string.pack(">I4", piece * pieces))
+    send(r, H2.HEADERS, H2.END_HEADERS | H2.END_STREAM, 1, request_block(r, "/"))
+    local got = 0
+    for _ = 1, pieces do
+      assert(Clock.sleep(Clock.ms(400)))
+      send(r, H2.WINDOW_UPDATE, 0, 1, string.pack(">I4", piece))
+      local want = got + piece
+      while got < want do
+        local data = assert(until_frame(r, H2.DATA, 1), "the reply was cut")
+        got = got + #data.payload
+      end
+    end
+    assert(got == piece * pieces, tostring(got))
+    local _, _ = r.conn:close()
+  end))
+  assert(#said == 0, table.concat(said, "\n"))
+end
+
+--- An ACK of what the server never sent makes work as a PING does.
+local function test_a_flood_of_acks_ends_the_connection()
+  for _, ack in ipairs({ { kind = H2.PING, payload = "12345678" }, { kind = H2.SETTINGS, payload = "" } }) do
+    local said = assert(Server.serving({ handle = function(_: Server.Request): Server.Reply
+      return { status = 200 }
+    end }, function(address: Net.Address)
+      local r = raw(address)
+      local frame = H2.frame({ type = ack.kind, flags = H2.ACK, stream = 0, payload = ack.payload })
+      assert(r.conn:write(frame:rep(1500)))
+      local away = assert(until_frame(r, H2.GOAWAY), "a GOAWAY")
+      local _, code = string.unpack(">I4I4", away.payload)
+      assert(code == H2.ENHANCE_YOUR_CALM, tostring(code))
+      local _, _ = r.conn:close()
+    end))
+    assert(#said == 0, table.concat(said, "\n"))
+  end
+end
+
+--- Replies that each come in small pieces, or one after another, share
+--- the one bound: a byte of window for the piece at hand does not begin it
+--- again.
+local function test_a_reader_whose_pieces_are_taken_a_byte_at_a_time_is_reset()
+  local said = assert(Server.serving({ timeout_ns = Clock.ms(300), idle_ns = Clock.seconds(60),
+    handle = function(_: Server.Request): Server.Reply
+      return { status = 200, body = Stream.from_string(("x"):rep(1000), 1) }
+    end }, function(address: Net.Address)
+      local r = raw(address, 0)
+      send(r, H2.HEADERS, H2.END_HEADERS | H2.END_STREAM, 1, request_block(r, "/"))
+      local crediting = Poll.spawn(function()
+        while true do
+          local ok, _ = Clock.sleep(Clock.ms(20))
+          if not ok then return end
+          send(r, H2.WINDOW_UPDATE, 0, 1, string.pack(">I4", 1))
+        end
+      end)
+      assert(until_frame(r, H2.RST_STREAM, 1), "the trickling stream is reset")
+      crediting:cancel()
+      assert(until_frame(r, H2.GOAWAY), "a GOAWAY")
+      local _, _ = r.conn:close()
+    end))
+  assert(#said == 0, table.concat(said, "\n"))
+end
+
+--- A reply that waits its turn behind another, the client taking its
+--- 64 KiB in each `timeout_ns`, is not held to a pace of its own.
+local function test_a_reply_waits_behind_another_longer_than_timeout_ns()
+  local size, credit = 256 * 1024, 64 * 1024
+  local said = assert(Server.serving({ timeout_ns = Clock.ms(1500), handle = function(_: Server.Request): Server.Reply
+    return { status = 200, body = ("x"):rep(size) }
+  end }, function(address: Net.Address)
+    -- Each stream's window holds its reply: the connection's holds them back.
+    local r = raw(address, size)
+    for _, id in ipairs({ 1, 3 }) do
+      send(r, H2.HEADERS, H2.END_HEADERS | H2.END_STREAM, id, request_block(r, "/"))
+    end
+    local crediting = Poll.spawn(function()
+      for _ = 1, 2 * size // credit do
+        local ok, _ = Clock.sleep(Clock.ms(400))
+        if not ok then return end
+        send(r, H2.WINDOW_UPDATE, 0, 0, string.pack(">I4", credit))
+      end
+    end)
+    local got = 0
+    while got < 2 * size do
+      local data = assert(until_frame(r, H2.DATA), "a reply was cut")
+      got = got + #data.payload
+    end
+    crediting:cancel()
+    local _, _ = r.conn:close()
+  end))
+  assert(#said == 0, table.concat(said, "\n"))
+end
+
+--- What a stalled reply waited is not held against one the client takes
+--- promptly: not after the stalled one was reset, nor as it is, nor once the
+--- client gave it up.
+local function test_a_stalled_reply_costs_a_prompt_one_nothing()
+  local frame = 16384
+  for _, case in ipairs({
+      { late = Clock.ms(1300), credit = Clock.ms(0), cancelled = false },
+      { late = Clock.ms(700), credit = Clock.ms(400), cancelled = false },
+      { late = Clock.ms(0), credit = Clock.ms(200), cancelled = true },
+  }) do
+    local said = assert(Server.serving({ timeout_ns = Clock.seconds(1), idle_ns = Clock.seconds(60),
+      handle = function(req: Server.Request): Server.Reply
+        if req.path == "/late" then assert(Clock.sleep(case.late)) end
+        return { status = 200, body = ("x"):rep(2 * frame + 1) }
+      end }, function(address: Net.Address)
+        local r = raw(address, frame)
+        send(r, H2.HEADERS, H2.END_HEADERS | H2.END_STREAM, 1, request_block(r, "/stalled"))
+        if case.cancelled then
+          assert(Clock.sleep(Clock.ms(700)))
+          send(r, H2.RST_STREAM, 0, 1, string.pack(">I4", H2.CANCEL))
+          assert(Clock.sleep(Clock.ms(900)))
+        end
+        send(r, H2.HEADERS, H2.END_HEADERS | H2.END_STREAM, 3, request_block(r, "/late"))
+        local got = 0
+        while got <= 2 * frame do
+          local data = assert(until_frame(r, H2.DATA), "the prompt reply was cut")
+          if data.stream == 3 then
+            got = got + #data.payload
+            assert(Clock.sleep(case.credit))
+            if got <= 2 * frame then send(r, H2.WINDOW_UPDATE, 0, 3, string.pack(">I4", frame)) end
+          end
+        end
+        if case.cancelled then
+          send(r, H2.HEADERS, H2.END_HEADERS | H2.END_STREAM, 5, request_block(r, "/more"))
+          assert(until_frame(r, H2.HEADERS, 5), "the connection opens no more streams")
+        end
+        local _, _ = r.conn:close()
+      end))
+    assert(#said == 0, table.concat(said, "\n"))
+  end
+end
+
+--- A body of a byte each read, the second of which takes a while.
+local class Pausing is Stream.Reader
+  mut reads: integer
+  skip?: function(Pausing, integer): (true) | (nil, Failure)
+
+  function read(self, _?: integer): (string | false) | (nil, Failure)
+    self.reads = self.reads + 1
+    if self.reads == 2 then assert(Clock.sleep(Clock.ms(500))) end
+    return "x"
+  end
+
+  function close(self): (true) | (nil, Failure)
+    return true
+  end
+end
+
+--- A reply that waited for most of the bound, and was given a byte before
+--- its end, is reset with the rest though its body is being read then.
+local function test_a_byte_before_the_bound_saves_no_reply()
+  local said = assert(Server.serving({ timeout_ns = Clock.seconds(1), idle_ns = Clock.seconds(60),
+    handle = function(_: Server.Request): Server.Reply
+      local body: Pausing = { reads = 0, skip = nil }
+      return { status = 200, body = body }
+    end }, function(address: Net.Address)
+      local r = raw(address, 0)
+      for _, id in ipairs({ 1, 3 }) do
+        send(r, H2.HEADERS, H2.END_HEADERS | H2.END_STREAM, id, request_block(r, "/"))
+      end
+      assert(Clock.sleep(Clock.ms(900)))
+      send(r, H2.WINDOW_UPDATE, 0, 1, string.pack(">I4", 1))
+      assert(until_frame(r, H2.GOAWAY), "a GOAWAY")
+      local begun = Clock.monotonic_ns()
+      assert(until_frame(r, H2.DATA) == nil, "the connection ends")
+      assert(Clock.monotonic_ns() - begun < Clock.ms(900), "a reply went on past the bound")
+      local _, _ = r.conn:close()
+    end))
+  assert(#said == 0, table.concat(said, "\n"))
+end
+
+--- A reply that waits for others to go out, and then finds the window they
+--- took closed, is bounded as one that waited for it from the first.
+local function test_a_window_that_closes_as_a_reply_waits_its_turn_bounds_the_reply()
+  local said = assert(Server.serving({ timeout_ns = Clock.ms(300), idle_ns = Clock.ms(300),
+    handle = function(_: Server.Request): Server.Reply
+      return { status = 200, body = ("x"):rep(8 * 1024 * 1024) }
+    end }, function(address: Net.Address)
+      local r = raw(address, 0x7FFFFFFF)
+      send(r, H2.WINDOW_UPDATE, 0, 0, string.pack(">I4", 1024 * 1024))
+      for _, id in ipairs({ 1, 3 }) do
+        send(r, H2.HEADERS, H2.END_HEADERS | H2.END_STREAM, id, request_block(r, "/"))
+      end
+      assert(until_frame(r, H2.GOAWAY), "a GOAWAY")
+      assert(until_frame(r, H2.PING) == nil)
+      local _, _ = r.conn:close()
+    end))
+  assert(#said == 0, table.concat(said, "\n"))
+end
+
+--- Replies that fill the connection take turns: one that has no end does
+--- not keep another from starting.
+local function test_replies_take_turns_on_a_full_connection()
+  local handle = function(req: Server.Request): Server.Reply
+    if req.path == "/short" then return { status = 200, body = "short" } end
+    return { status = 200, body = Stream.from_string(("x"):rep(64 * 1024 * 1024), 64 * 1024) }
+  end
+  local said = assert(Server.serving({ handle = handle }, function(address: Net.Address)
+    local most = 0x7FFFFFFF
+    local r = raw(address, most)
+    send(r, H2.WINDOW_UPDATE, 0, 0, string.pack(">I4", most - 65535))
+    send(r, H2.HEADERS, H2.END_HEADERS | H2.END_STREAM, 1, request_block(r, "/long"))
+    assert(until_frame(r, H2.DATA, 1))
+    send(r, H2.HEADERS, H2.END_HEADERS | H2.END_STREAM, 3, request_block(r, "/short"))
+    local before = 0
+    while true do
+      local data = assert(until_frame(r, H2.DATA))
+      if data.stream == 3 then break end
+      before = before + #data.payload
+    end
+    assert(before < 32 * 1024 * 1024, ("the short reply waited for %d bytes of the long one"):format(before))
+    local _, _ = r.conn:close()
+  end))
+  assert(#said == 0, table.concat(said, "\n"))
+end
+
+--- A handler still running as the grace ends is ended with its
+--- connection, as over HTTP/1.1, though it takes no notice of a wait
+--- that fails.
+local function test_a_handler_outlives_grace_ns_no_longer_than_its_wait()
+  local started = false
+  local waits = 0
+  local begun = Clock.monotonic_ns()
+  local said = assert(Server.serving({ grace_ns = Clock.ms(100), handle = function(_: Server.Request): Server.Reply
+    started = true
+    for _ = 1, 200 do
+      local _, _ = Clock.sleep(Clock.ms(100))
+      waits = waits + 1
+    end
+    return { status = 200 }
+  end }, function(address: Net.Address)
+    local r = raw(address)
+    send(r, H2.HEADERS, H2.END_HEADERS | H2.END_STREAM, 1, request_block(r, "/"))
+    while not started do assert(Clock.sleep(Clock.ms(5))) end
+  end))
+  assert(#said == 0, table.concat(said, "\n"))
+  assert(waits < 100, "the handler ran on past the grace")
+  assert(Clock.monotonic_ns() - begun < Clock.seconds(10), "the server waited for the handler")
+end
+
+--- A server full of busy connections, a client waiting, takes the place of
+--- the first to go idle, though it was not the one told to go.
+local function test_a_full_server_closes_the_connection_that_goes_idle()
+  local release: mut {string: boolean} = {}
+  local busy = 0
+  local said = assert(Server.serving({ limits = { connections = 2 }, idle_ns = Clock.seconds(60),
+    handle = function(req: Server.Request): Server.Reply
+      busy = busy + 1
+      while req.path ~= "/new" and release[req.path] ~= true do assert(Clock.sleep(Clock.ms(5))) end
+      return { status = 200 }
+    end }, function(address: Net.Address)
+      local told: string? = nil
+      local readers: mut {Poll.Task} = {}
+      for _, path in ipairs({ "/a", "/b" }) do
+        local r = raw(address)
+        send(r, H2.HEADERS, H2.END_HEADERS | H2.END_STREAM, 1, request_block(r, path))
+        readers[#readers + 1] = Poll.spawn(function()
+          if until_frame(r, H2.GOAWAY) ~= nil and told == nil then told = path end
+          while until_frame(r, H2.GOAWAY) ~= nil do end
+          local _, _ = r.conn:close()
+        end)
+      end
+      while busy < 2 do assert(Clock.sleep(Clock.ms(5))) end
+      local new = raw(address)
+      send(new, H2.HEADERS, H2.END_HEADERS | H2.END_STREAM, 1, request_block(new, "/new"))
+      while told == nil do assert(Clock.sleep(Clock.ms(5))) end
+      release[if told == "/a" then "/b" else "/a" end] = true
+      assert(until_frame(new, H2.HEADERS, 1), "the client that waited is served")
+      local _, _ = new.conn:close()
+      release["/a"], release["/b"] = true, true
+      for _, task in ipairs(readers) do
+        assert(task:join(TIMEOUT))
+      end
+    end))
+  assert(#said == 0, table.concat(said, "\n"))
+end
+
+--- `limits.line_bytes` bounds what HTTP/1.1 would write as one line.
+local function test_a_path_or_a_field_past_line_bytes_gets_431()
+  local said = with_client({ limits = { line_bytes = 100 }, handle = function(_: Server.Request): Server.Reply
+    return { status = 200 }
+  end }, function(client: H2.Client)
+    local function status(path: string, value: string): integer
+      local response <close> = assert(client:request({ method = "GET", path = path, authority = "a",
+        headers = { ["x-a"] = value } }))
+      return response.status
+    end
+    assert(status("/", ("v"):rep(94)) == 431)
+    -- "GET " and " HTTP/1.1" with its CRLF are 15 bytes; "x-a: " and a CRLF 7.
+    assert(status("/" .. ("p"):rep(84), ("v"):rep(93)) == 200)
+    assert(status("/" .. ("p"):rep(85), "v") == 431)
+    local long <close> = assert(client:request({ method = "GET", path = "/", authority = ("a"):rep(93) }))
+    assert(long.status == 431)
+    -- Cookies a client sends apart are one line there.
+    local response <close> = assert(client:request({ method = "GET", path = "/", authority = "a",
+      headers = { Cookie = { ("c"):rep(60), ("d"):rep(60) } } }))
+    assert(response.status == 431)
+  end)
   assert(#said == 0, table.concat(said, "\n"))
 end

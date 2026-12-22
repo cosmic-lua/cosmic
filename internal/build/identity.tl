@@ -70,7 +70,7 @@ local record identity
   ---
   --- `stamper` is the code that works out the stamps a tool's database
   --- carries ([`internal.build.stamps`]): that module and everything it requires
-  --- ([`identity.stamper_modules`]), each by its code text, and the core
+  --- ([`identity.modules`]), each by its code text, and the core
   --- image. A tool writes stamps into the database of a tree only where the
   --- tree's stamping code is its own by this identity, so an edit to a
   --- comment in it has no rebuilt tool write its database again.
@@ -194,8 +194,8 @@ end
 --- Whether `file` is a doc this tree extracts runnable examples from --
 --- exactly `doc/guides/*.md`, `doc/guides/internal/*.md` and a program's
 --- own `cmd/<name>/doc/guides/*.md`, never a markdown file anywhere else in
---- the tree ([`doc/design.md`], [`doc/roadmap.md`], and [`doc/writing.md`]
---- are prose with no examples, and stay out of scope on purpose).
+--- the tree ([`doc/design.md`] and [`doc/writing.md`] are prose with no
+--- examples, and stay out of scope on purpose).
 local function is_doc_guide(file: string): boolean
   return file:match("^doc/guides/[^/]+%.md$") ~= nil or file:match("^doc/guides/internal/[^/]+%.md$") ~= nil or
     file:match("^cmd/[^/]+/doc/guides/[^/]+%.md$") ~= nil
@@ -565,8 +565,7 @@ local pins <const> =
   "OR path IN ('lang/prelude.d.tl', 'lang/stdlib.d.tl') OR path GLOB 'patch/lua/*'), '')"
 
 --- What a module of the tree in the working database requires, as
---- `requires` holds of its source: the walk [`identity.compiler_modules`] and
---- [`identity.writer_modules`] take over it.
+--- `requires` holds of its source: the walks of the identities ([`identity.modules`]) take over it.
 local function requires_in(db: Database): CodeWalk.Requires
   -- Every module's names are read at the first walk's first step: a query
   -- for each of the some three hundred modules a walk reaches took a tenth
@@ -635,7 +634,9 @@ local function hash_of(db: Database, names: {string}, extra: string): string?, s
     slots[#slots + 1] = "?" .. tostring(index + 1)
     values[#values + 1] = text(name)
   end
-  local rows, trouble = db:rows("SELECT i.path, i.file, i.source_hash, coalesce(c.code_hash, '') FROM inputs i " ..
+  -- A source is read only where no code hash is kept for it.
+  local rows, trouble = db:rows("SELECT i.path, i.file, i.source_hash, coalesce(c.code_hash, ''), " ..
+      "CASE WHEN c.code_hash IS NULL AND i.file NOT GLOB '*.d.tl' THEN i.source END FROM inputs i " ..
       "LEFT JOIN code_hashes c ON c.source_hash = i.source_hash AND c.by = ?1 WHERE i.path IN (" ..
       table.concat(slots, ", ") .. ") ORDER BY i.path, i.file", values)
   if rows == nil then
@@ -656,10 +657,7 @@ local function hash_of(db: Database, names: {string}, extra: string): string?, s
       -- Its hash is its source's, and no row of `code_hashes`, which holds the code hashes of modules alone.
       code_hash = Hash.hex_sha256("source\n" .. source_hash)
     elseif code_hash == "" then
-      local sources = assert(db:rows("SELECT source FROM inputs WHERE source_hash = ?1 LIMIT 1",
-        { text(source_hash) }))
-      local source = assert(sources[1], "an input's source_hash names its source"):text(1)
-      code_hash = CodeHash.text_hash(source, file)
+      code_hash = CodeHash.text_hash(row:text(5), file)
       found[source_hash] = code_hash
       missed = true
     end
@@ -735,6 +733,99 @@ function identity.compiler_modules(requires: CodeWalk.Requires): ({string}) | (n
   return names
 end
 
+--- Where the writer's identity starts ([`identity.writer_modules`]): what
+--- decides a projection's bytes beside the rows it is filled from, each
+--- of which its signature holds by value or by a key ([`internal.build.writer`]'s
+--- `signature_sql`). Those are internal.build.writer, which fills and vacuums it,
+--- and this module, which computes the fingerprint and the identities it
+--- carries in `meta`. A tool rebuilt by a stale tool carries them as
+--- that tool's code took them, and is told apart from one the tree's
+--- code wrote only by this module's being in the identity
+--- ([`internal.build.reboot`]'s `unsettled`).
+local writer_roots <const>: {string} = { "internal.build.writer", "internal.build.identity" }
+
+--- What a writer root requires that the writer's identity leaves out,
+--- and why none decides a projection's bytes beside its rows. Only a
+--- root's own require is left out: a module that another module of the
+--- identity requires is in it, whichever of these it is.
+local writer_left_out <const>: {string:string} = {
+  ["internal.build.importer"] = "internal.build.writer requires it for its `Result` type alone " ..
+    "(`local type`), which `requires` still records; what its " ..
+    "compiles and parses store reaches a projection as rows the compiler's " ..
+    "identity keys",
+  ["internal.build.work"] = "internal.build.writer uses its transaction lifecycle; staging, scans " ..
+    "and history do not decide projection bytes beside the staged rows",
+}
+
+--- The modules the writer's identity holds, sorted, as `requires`
+--- returns what a module of the tree requires: every one `require`
+--- reaches from `writer_roots`, the standard library's included (down
+--- to the SQLite binding that vacuums a projection and the codec that
+--- decodes the CA roots into it), except what a root itself requires
+--- that `writer_left_out` names. internal/build/importer_test.tl's
+--- `test_the_writer_modules_are_closed_under_require` holds that list
+--- to the roots' requires.
+function identity.writer_modules(requires: CodeWalk.Requires): ({string}) | (nil, Failure)
+  local roots: mut {string:boolean} = {}
+  for _, name in ipairs(writer_roots) do
+    roots[name] = true
+  end
+  return reach(writer_roots, requires, function(name: string, next_name: string): boolean
+    return roots[name] == true and writer_left_out[next_name] ~= nil
+  end)
+end
+
+--- The core image's hash, which the writer's and the stamping code's identities hold: its SQLite writes a projection's
+--- bytes.
+local image <const> = "coalesce((SELECT value FROM meta WHERE key = 'image_hash'), '')"
+
+--- One identity [`identity.record_identities`] records ([`Identities`]): the modules it holds, each by its code text
+--- ([`hash_of`]), then `extra`, an SQL expression.
+local record Recorded
+  key: string
+  modules: function(requires: CodeWalk.Requires): ({string}) | (nil, Failure)
+  extra: string
+end
+
+--- The identities of code, the compiler's first ([`identity.compiler_identity`]). The writer's holds the image, whose
+--- SQLite writes the bytes; the stamping code's ([`internal.build.stamps`] and all it requires) holds it as the writer's
+--- does; the links' ([`internal.build.link_index`] and all it requires) holds the image less the core C no link runs
+--- (`links_image`), so a C-only edit outside `projection_core` resolves no link again. An edit to a module outside the
+--- writer's -- internal.build.todo_scan, the analyzer -- writes the same projection from the same rows, so it moves no
+--- signature.
+local recorded <const>: {Recorded} = {
+  { key = "compiler", modules = identity.compiler_modules, extra = pins },
+  { key = "writer", modules = identity.writer_modules, extra = image },
+  -- TODO: name the stamping code by the modules that work a stamp out and no others, once test_key.harness and
+  -- importer.analyzer_identity live in modules that require only what they run: today the stamping code's identity
+  -- holds all that internal.build.stamps requires, so an edit to the code of any of them has the rebuilt tool write its
+  -- database again.
+  { key = "stamper", modules = function(requires: CodeWalk.Requires): ({string}) | (nil, Failure)
+    return reach({ "internal.build.stamps" }, requires)
+  end, extra = image },
+  { key = "linker", modules = function(requires: CodeWalk.Requires): ({string}) | (nil, Failure)
+    return reach({ "internal.build.link_index" }, requires)
+  end, extra = "coalesce((SELECT value FROM meta WHERE key = '" .. links_image .. "'), '')" },
+}
+
+--- The modules the identity `key` of [`Identities`] holds (compiler, writer, stamper or linker), sorted, as `requires`
+--- returns what a module of the tree requires; nil and why where the walk fails. Raises for another key.
+function identity.modules(key: string, requires: CodeWalk.Requires): ({string}) | (nil, Failure)
+  for _, each in ipairs(recorded) do
+    if each.key == key then return each.modules(requires) end
+  end
+  error("no identity is named " .. key, 2)
+end
+
+--- The identity `each` over what the working database holds now, recorded nowhere.
+local function identity_of(db: Database, each: Recorded, requires: CodeWalk.Requires): string?, string
+  local names, trouble = each.modules(requires)
+  if names == nil then
+    return nil, tostring(trouble)
+  end
+  return hash_of(db, names, each.extra)
+end
+
 --- The compiler's identity ([`Identities.compiler`]) over what the
 --- working database holds now, recorded nowhere: the code text ([`internal.build.code_text`]) of each
 --- of [`identity.compiler_modules`] the tree holds, the declarations the new checker
@@ -782,77 +873,22 @@ end
 --- checks the closed semantic boundary and classifies the coordinator's
 --- imports outside it.
 function identity.compiler_identity(db: Database): string?, string
-  local names, trouble = identity.compiler_modules(requires_in(db))
-  if names == nil then
-    return nil, tostring(trouble)
-  end
-  return hash_of(db, names, pins)
-end
-
---- Where the writer's identity starts ([`identity.writer_modules`]): what
---- decides a projection's bytes beside the rows it is filled from, each
---- of which its signature holds by value or by a key ([`internal.build.writer`]'s
---- `signature_sql`). Those are internal.build.writer, which fills and vacuums it,
---- and this module, which computes the fingerprint and the identities it
---- carries in `meta`. A tool rebuilt by a stale tool carries them as
---- that tool's code took them, and is told apart from one the tree's
---- code wrote only by this module's being in the identity
---- ([`internal.build.reboot`]'s `unsettled`).
-local writer_roots <const>: {string} = { "internal.build.writer", "internal.build.identity" }
-
---- What a writer root requires that the writer's identity leaves out,
---- and why none decides a projection's bytes beside its rows. Only a
---- root's own require is left out: a module that another module of the
---- identity requires is in it, whichever of these it is.
-local writer_left_out <const>: {string:string} = {
-  ["internal.build.importer"] = "internal.build.writer requires it for its `Result` type alone " ..
-    "(`local type`), which `requires` still records; what its " ..
-    "compiles and parses store reaches a projection as rows the compiler's " ..
-    "identity keys",
-  ["internal.build.work"] = "internal.build.writer uses its transaction lifecycle; staging, scans " ..
-    "and history do not decide projection bytes beside the staged rows",
-}
-
---- The modules the writer's identity holds, sorted, as `requires`
---- returns what a module of the tree requires: every one `require`
---- reaches from `writer_roots`, the standard library's included (down
---- to the SQLite binding that vacuums a projection and the codec that
---- decodes the CA roots into it), except what a root itself requires
---- that `writer_left_out` names. internal/build/importer_test.tl's
---- `test_the_writer_modules_are_closed_under_require` holds that list
---- to the roots' requires.
-function identity.writer_modules(requires: CodeWalk.Requires): ({string}) | (nil, Failure)
-  local roots: mut {string:boolean} = {}
-  for _, name in ipairs(writer_roots) do
-    roots[name] = true
-  end
-  return reach(writer_roots, requires, function(name: string, next_name: string): boolean
-    return roots[name] == true and writer_left_out[next_name] ~= nil
-  end)
-end
-
---- The modules the stamping code's identity holds ([`Identities.stamper`]), sorted: internal.build.stamps, which works out the
---- stamps a tool's database carries, and every module it requires, directly or not.
-function identity.stamper_modules(requires: CodeWalk.Requires): ({string}) | (nil, Failure)
-  return reach({ "internal.build.stamps" }, requires)
-end
-
---- The modules the links' code identity holds ([`Identities.linker`]), sorted: internal.build.link_index, which resolves the links
---- of the docs a projection carries, and every module it requires, directly or not.
-function identity.linker_modules(requires: CodeWalk.Requires): ({string}) | (nil, Failure)
-  return reach({ "internal.build.link_index" }, requires)
+  local compiler = assert(recorded[1])
+  assert(compiler.key == "compiler", "the compiler's identity is the first recorded")
+  return identity_of(db, compiler, requires_in(db))
 end
 
 --- The code that finds the links of the files as the tree holds it, recorded nowhere: [`CodeHash.identity`] of each
 --- module `require` reaches from [`internal.build.link_files`] ([`internal.build.code_walk`]'s `links`) over the
---- `requires` the working database holds now, by its Teal source there (a native module, whose input is a declaration
---- or a C header, has none, as in a binary). A tool names that code the same way by what it
+--- `requires` the working database holds now, by its source there, as [`CodeHash.staged`] reads it: as the binary
+--- carries it ([`CodeHash.carried`]). A tool names that code the same way by what it
 --- carries ([`internal.build.work`]'s `links_finder`), so a boot, which runs the tree's own code, names it by this: an
 --- edit elsewhere, to the core's C or another module, reads no file's links again, nor does the next tool the tree's
 --- code is the same in. Where a module the walk reaches has a source not yet parsed, it names the tree's whole hash
 --- instead (`unparsed`), since the walk may have stopped there.
 function identity.links_code(db: Database): string?, string
-  local names, trouble = CodeWalk.reach(CodeWalk.links, requires_in(db))
+  local staged = CodeHash.staged(db)
+  local names, trouble = CodeWalk.reach(CodeWalk.links, staged.requires)
   if names == nil then
     return nil, tostring(trouble)
   end
@@ -876,14 +912,7 @@ function identity.links_code(db: Database): string?, string
     if whole == nil then return nil, whole_trouble end
     return "unparsed " .. whole, ""
   end
-  return CodeHash.identity({ names = names, source = function(name: string): string?, string
-    local rows, rows_trouble = db:rows("SELECT source FROM inputs WHERE path = ?1 AND file GLOB '*.tl' AND file NOT GLOB '*.d.tl' LIMIT 1",
-      { text(name) })
-    if rows == nil then return nil, tostring(rows_trouble) end
-    local row = rows[1]
-    if row == nil then return nil, "" end
-    return row:text(1), ""
-  end })
+  return CodeHash.identity({ names = names, source = staged.source })
 end
 
 --- What `writer_left_out` names, for internal/build/importer_test.tl to hold
@@ -896,23 +925,6 @@ function identity.writer_left_out(): {string:string}
   return copy
 end
 
---- The writer's identity ([`Identities.writer`]) over what the working
---- database holds now, recorded nowhere: the code text of each of
---- [`identity.writer_modules`] the tree holds, and the core image's hash
---- (`image_hash`), whose SQLite writes the bytes. What a module requires
---- is what `requires` holds of its source, as for [`compiler_identity`].
---- An edit to a module outside it -- internal.build.todo_scan,
---- the analyzer -- writes the same projection from the same rows, so
---- it moves no signature and settles no rebuilt tool.
-local function writer_identity(db: Database): string?, string
-  local names, trouble = identity.writer_modules(requires_in(db))
-  if names == nil then
-    return nil, tostring(trouble)
-  end
-  return hash_of(db, names,
-    "coalesce((SELECT value FROM meta WHERE key = 'image_hash'), '')")
-end
-
 --- What a projection is made by beside its rows, less most of the core's own C: the hash of every file of the tool
 --- (`tool`: the Teal of the writer and checker, the build of the core, the vendored pins and patches, the records of the
 --- bill of materials) but the core's own C (`core_sources`), and of the core C a projection's bytes pass through
@@ -920,30 +932,6 @@ end
 --- projection ([`internal.build.writer`]'s `reusable`); nil and why where it cannot be taken.
 function identity.writer_code(db: Database): string?, string
   return identity.hash_over(db, "NOT " .. core_sources .. " OR " .. projection_core)
-end
-
---- The stamping code's identity ([`Identities.stamper`]) over what the working database holds now, recorded nowhere:
---- the code text of each of [`identity.stamper_modules`] the tree holds, and the core image's hash, as
---- [`writer_identity`] takes the writer's.
-local function stamper_identity(db: Database): string?, string
-  local names, trouble = identity.stamper_modules(requires_in(db))
-  if names == nil then
-    return nil, tostring(trouble)
-  end
-  return hash_of(db, names,
-    "coalesce((SELECT value FROM meta WHERE key = 'image_hash'), '')")
-end
-
---- The links' code identity ([`Identities.linker`]) over what the working database holds now, recorded nowhere: the code
---- text of each of [`identity.linker_modules`] the tree holds, and the core image's hash less the core C no link runs
---- (`links_image`), so a C-only edit outside `projection_core` resolves no link again.
-local function linker_identity(db: Database): string?, string
-  local names, trouble = identity.linker_modules(requires_in(db))
-  if names == nil then
-    return nil, tostring(trouble)
-  end
-  return hash_of(db, names,
-    "coalesce((SELECT value FROM meta WHERE key = '" .. links_image .. "'), '')")
 end
 
 --- The runtime basis ([`Identities.runtime_basis`]) over what the working
@@ -964,49 +952,37 @@ end
 --- closure would otherwise stop at its roots, and keys
 --- made under that identity would match no later build's.
 function identity.record_identities(db: Database): identity.Identities?, string
-  local compiler, compiler_trouble = identity.compiler_identity(db)
-  if compiler == nil then
-    return nil, compiler_trouble
-  end
-  local writer, writer_trouble = writer_identity(db)
-  if writer == nil then
-    return nil, writer_trouble
-  end
-  local stamper, stamper_trouble = stamper_identity(db)
-  if stamper == nil then
-    return nil, stamper_trouble
-  end
-  local linker, linker_trouble = linker_identity(db)
-  if linker == nil then
-    return nil, linker_trouble
+  local requires = requires_in(db)
+  local found: mut {string:string} = {}
+  local rows: mut {MetaRow} = {}
+  for _, each in ipairs(recorded) do
+    local value, trouble = identity_of(db, each, requires)
+    if value == nil then
+      return nil, trouble
+    end
+    found[each.key] = value
+    rows[#rows + 1] = { key = each.key, value = value }
   end
   local basis, basis_trouble = identity.runtime_basis(db)
   if basis == nil then
     return nil, basis_trouble
   end
-  local identities: identity.Identities = {
-    compiler = compiler,
-    runtime_basis = basis,
-    writer = writer,
-    stamper = stamper,
-    linker = linker,
-  }
-  local recorded: {MetaRow} = {
-    { key = "compiler", value = identities.compiler },
-    { key = "runtime_basis", value = identities.runtime_basis },
-    { key = "writer", value = identities.writer },
-    { key = "stamper", value = identities.stamper },
-    { key = "linker", value = identities.linker },
-  }
-  for _, pair in ipairs(recorded) do
+  rows[#rows + 1] = { key = "runtime_basis", value = basis }
+  for _, row in ipairs(rows) do
     local ok, why = db:run(
       "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
-      { text(pair.key), text(pair.value) })
+      { text(row.key), text(row.value) })
     if not ok then
       return nil, tostring(why)
     end
   end
-  return identities, ""
+  return {
+    compiler = found["compiler"]!,
+    runtime_basis = basis,
+    writer = found["writer"]!,
+    stamper = found["stamper"]!,
+    linker = found["linker"]!,
+  }, ""
 end
 
 return identity

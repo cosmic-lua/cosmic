@@ -122,6 +122,8 @@ local record WirePeer
   LastSeen?: string
   KeyExpiry?: string
   LastHandshake?: string
+  RxBytes?: integer
+  TxBytes?: integer
 end
 
 --- The part of the status [`Client.whois`] reads: which node
@@ -625,6 +627,7 @@ local function peer_of(wire: WirePeer): Peer
     last_seen = if wire.LastSeen == ZERO_TIME then nil else nonempty(wire.LastSeen) end,
     key_expiry = nonempty(wire.KeyExpiry),
     last_handshake = if wire.LastHandshake == ZERO_TIME then nil else nonempty(wire.LastHandshake) end,
+    rx_bytes = wire.RxBytes, tx_bytes = wire.TxBytes,
   }
 end
 

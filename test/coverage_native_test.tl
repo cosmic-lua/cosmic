@@ -47,21 +47,19 @@ end
 --- of core/crypto.c's functions within this test's own window.
 local function test_function_entries_are_observable_lines()
   local lines = Coverage.native_lines()
-  local entries = Hits.native_entries()
-  for path, here in pairs(entries) do
-    for line in pairs(here) do
-      assert((lines[path] or {})[line] == true, path .. ":" .. tostring(line) .. " is not observable")
-    end
+  local functions = Coverage.native_functions()
+  for _, f in ipairs(functions) do
+    assert((lines[f.path] or {})[f.line] == true, f.path .. ":" .. tostring(f.line) .. " is not observable")
   end
   if next(lines) == nil then
-    assert(next(entries) == nil, "a core without native coverage has no entries")
+    assert(#functions == 0, "a core without native coverage has no functions")
     return
   end
   assert(#Hash.sha256("entries") == 32)
   local hit = Hits.snapshot()["core/crypto.c"] or {}
   local entered = false
-  for line in pairs(entries["core/crypto.c"] or {}) do
-    entered = entered or hit[line] == true
+  for _, f in ipairs(functions) do
+    entered = entered or (f.path == "core/crypto.c" and hit[f.line] == true)
   end
   assert(entered, "hashing entered no function of core/crypto.c")
 end

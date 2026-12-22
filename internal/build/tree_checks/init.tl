@@ -1,7 +1,8 @@
 --- The checks over cosmic's whole tree, which no one module's test can
 --- make: every type an API names a member of its
 --- module, no two doc anchors sharing a name, every
---- reader of the compiler's identity named, every familiar command
+--- reader of the compiler's identity named, every reader of a meta row
+--- a key leaves out named in internal/build/meta_keys.tl, every familiar command
 --- finding what stands in for it, every docs query a compile advertises
 --- resolved, every exported function used somewhere or naming its
 --- caller (`@entry`), every quieted method one a module declares, every member
@@ -133,6 +134,9 @@ local checks: {Check} = {
   end },
   { name = "image_hash readers", run = function(on: Build, _s: Build, _g: Given): {string}
     return tree_readers.meta_readers(on, "image_hash")
+  end },
+  { name = "left-out meta readers", run = function(on: Build, _s: Build, _g: Given): {string}
+    return tree_readers.left_out_readers(on)
   end },
   { name = "text readers", run = function(on: Build, _s: Build, _g: Given): {string}
     return tree_readers.text_readers(on)

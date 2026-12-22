@@ -286,3 +286,72 @@ local function test_an_index_made_once_notes_as_one_made_each_time()
     assert(table.concat(alone, "\n") == table.concat(shared, "\n"), module)
   end
 end
+
+--- The notes of documents in nearly the same words are those a comparison of every pair finds: looking only at the
+--- functions a candidate's rarest words lead to misses none. The documents draw from a few words, so many pairs share
+--- most of theirs, around the share that makes a note.
+local function test_the_rarest_words_find_every_pair_a_full_comparison_does()
+  local vocabulary: mut {string} = {}
+  for i = 1, 14 do
+    local word = "word" .. string.char(96 + i) .. "x"
+    vocabulary[#vocabulary + 1] = word
+  end
+  local seed = 7
+  local function draw(limit: integer): integer
+    seed = (seed * 1103515245 + 12345) % 2147483648
+    return seed % limit + 1
+  end
+  --- A document of distinct words, and the set of them.
+  local function document(): string, {string: boolean}
+    local set: mut {string: boolean} = {}
+    local list: mut {string} = {}
+    for _ = 1, 6 + draw(6) do
+      local word = assert(vocabulary[draw(#vocabulary)])
+      if set[word] ~= true then
+        set[word] = true
+        list[#list + 1] = word
+      end
+    end
+    return table.concat(list, " ") .. ".", set
+  end
+  local library: mut {near.Known} = {}
+  local sets: mut {{string: boolean}} = {}
+  for i = 1, 60 do
+    local text, set = document()
+    local name = "K.f" .. tostring(i)
+    library[#library + 1] = { module = "cosmic.k", symbol = name, source_symbol = name,
+      signature = "function " .. name .. "()", text = text, kind = "function" }
+    sets[#sets + 1] = set
+  end
+  local function size(set: {string: boolean}): integer
+    local n = 0
+    for _ in pairs(set) do
+      n = n + 1
+    end
+    return n
+  end
+  local prepared = near.index(library)
+  local found = 0
+  for c = 1, 40 do
+    local text, mine = document()
+    local candidate: near.Candidate = { source_symbol = "x.g" .. tostring(c), text = text, line = c }
+    local want: mut {string} = {}
+    local a = size(mine)
+    for i, other in ipairs(library) do
+      local theirs = assert(sets[i])
+      local b, together = size(theirs), 0
+      for word in pairs(mine) do
+        if theirs[word] == true then together = together + 1 end
+      end
+      if a >= 6 and b >= 6 and together / (a + b - together) >= 0.75 then
+        want[#want + 1] = tostring(c) .. ": x.g" .. tostring(c) .. ": " .. other.source_symbol ..
+          " (cosmic.k) is documented in nearly the same words; see cosmic docs " .. other.source_symbol
+      end
+    end
+    local got = near.notes("x", { candidate }, library, prepared)
+    assert(table.concat(got, "\n") == table.concat(want, "\n"), text .. "\ngot:\n" .. table.concat(got, "\n") ..
+        "\nwant:\n" .. table.concat(want, "\n"))
+    found = found + #want
+  end
+  assert(found > 0, "no pair was similar: the case tests nothing")
+end

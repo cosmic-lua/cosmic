@@ -1,8 +1,8 @@
 --- @public
 --- What lets cosmic agent push a branch to GitHub and open a pull request of it, in the agent's own process: the
 --- credential, read from the agent's environment, never reaches a snippet or the model. A snippet asks by
---- [`Host.git_push`] and [`Host.github_pr`]; the repository is the worktree's `origin`, which a snippet cannot
---- change, since it holds `.git` to read alone.
+--- [`Host.git_push`] and [`Host.github_pr`]; the repository is the worktree's `origin` as the session began
+--- ([`AgentGithub.fixed`]), which a snippet cannot change.
 ---
 --- One credential is set, of two kinds:
 ---
@@ -26,7 +26,7 @@
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
-local type Git = require("cosmic.git")
+local Git = require("cosmic.git")
 local Github = require("cosmic.github")
 local Key = require("cosmic.key")
 
@@ -41,6 +41,8 @@ local record AgentGithub
     github: Github.Options
     --- How long a push's each request may take.
     timeout_ns: integer
+    --- The repository pushed to, where [`AgentGithub.fixed`] fixed it; the origin at each call where nil.
+    origin?: function(): (Github.Repository) | (nil, Failure)
     --- For tests: the remote's replies to a push, as [`Git.PushOptions`] `script`.
     script?: {string}
     --- For tests with a `script`: what each push request wrote.
@@ -209,6 +211,28 @@ local function origin(repo: Git.Repo): (Github.Repository) | (nil, Failure)
   return pushed
 end
 
+--- `forge`, held to push to the origin the repository around `cwd` has now, whatever git's config says at a later
+--- push: a file the config includes may be one a snippet can write. Where there is no origin on GitHub now, each push
+--- and pull request is refused.
+function AgentGithub.fixed(forge: AgentGithub.Forge, cwd: string): AgentGithub.Forge
+  local repo, why = Git.open(cwd)
+  local found: Github.Repository? = nil
+  if repo ~= nil then
+    found, why = origin(repo)
+  end
+  return { ...forge, origin = function(): (Github.Repository) | (nil, Failure)
+    if found ~= nil then return found end
+    return refuse("as the session began: " .. tostring(why))
+  end }
+end
+
+--- The repository `forge` pushes to from `repo`.
+local function target(forge: AgentGithub.Forge, repo: Git.Repo): (Github.Repository) | (nil, Failure)
+  local fixed = forge.origin
+  if fixed ~= nil then return fixed() end
+  return origin(repo)
+end
+
 --- The origin's default branch, as the clone recorded it: `main` for `refs/remotes/origin/HEAD` naming
 --- `refs/remotes/origin/main`.
 local function default_branch(repo: Git.Repo): (string) | (nil, Failure)
@@ -230,7 +254,7 @@ function AgentGithub.push(forge: AgentGithub.Forge, repo: Git.Repo, branch: stri
   if default == branch then
     return refuse("the branch " .. branch .. " is the origin's default branch")
   end
-  local remote, remote_why = origin(repo)
+  local remote, remote_why = target(forge, repo)
   if remote == nil then return nil, remote_why end
   local head, head_why = repo:head()
   if head == nil then return nil, head_why end
@@ -272,7 +296,7 @@ function AgentGithub.pull(forge: AgentGithub.Forge, repo: Git.Repo, pull: AgentG
     (Github.Pull) | (nil, Failure)
   local why_not = refused_branch(forge, pull.branch)
   if why_not ~= nil then return refuse(why_not) end
-  local remote, remote_why = origin(repo)
+  local remote, remote_why = target(forge, repo)
   if remote == nil then return nil, remote_why end
   local base = pull.base
   if base == nil then

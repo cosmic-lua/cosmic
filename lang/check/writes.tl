@@ -15,7 +15,7 @@ local type Grow = Context.Grow
 local type Privacy = Context.Privacy
 local type Span = Context.Span
 local nilable = Context.nilable
-local peel = Context.peel
+local peel = Ast.peel
 local report = Naming.report
 local show = Context.show
 local subject = Context.subject
@@ -794,19 +794,9 @@ end
 --- Whether the statement `stat` holds a `continue`, which skips the rest of the pass of the loop that holds it. A `continue`
 --- of an inner loop or of a function made in `stat` is counted too: no other statement is read for it.
 function Writes.holds_continue(stat: Ast.Node): boolean
-  local found: mut {boolean} = {}
-  local waiting: mut {Ast.Node} = { stat }
-  while #waiting > 0 and #found == 0 do
-    local node = assert(waiting[#waiting])
-    waiting[#waiting] = nil
-    if node.kind == "Continue" then
-      found[#found + 1] = true
-    end
-    Ast.children(node, function(child: Ast.Node)
-      waiting[#waiting + 1] = child
-    end)
-  end
-  return #found > 0
+  return Ast.any(stat, function(node: Ast.Node): boolean
+    return node.kind == "Continue"
+  end)
 end
 
 --- Whether the statements `body` of a loop write the array held by the local `array`, or take elements from it, other
@@ -816,11 +806,7 @@ end
 --- only a write of an index and `table.remove` change the keys the array has, and `table.insert` and `table.sort` leave the
 --- keys it had.
 function Writes.rewrites_array(ctx: Ctx, body: Ast.Node, array: integer, var: integer): boolean
-  local marks: mut {boolean} = {}
-  local waiting: mut {Ast.Node} = { body }
-  while #waiting > 0 and #marks == 0 do
-    local node = assert(waiting[#waiting])
-    waiting[#waiting] = nil
+  return Ast.any(body, function(node: Ast.Node): boolean
     if node.kind == "Assign" then
       for _, target in ipairs(node.targets) do
         local held = peel(target)
@@ -828,7 +814,7 @@ function Writes.rewrites_array(ctx: Ctx, body: Ast.Node, array: integer, var: in
           local object = peel(held.object)
           local key = peel(held.key)
           if object.kind == "Name" and object.binding == array and not (key.kind == "Name" and key.binding == var) then
-            marks[#marks + 1] = true
+            return true
           end
         end
       end
@@ -840,15 +826,12 @@ function Writes.rewrites_array(ctx: Ctx, body: Ast.Node, array: integer, var: in
         local taken = peel(first)
         if library.kind == "Name" and library.text == "table" and ctx.scoped.resolved[library.id] == nil and
             taken.kind == "Name" and taken.binding == array then
-          marks[#marks + 1] = true
+          return true
         end
       end
     end
-    Ast.children(node, function(child: Ast.Node)
-      waiting[#waiting + 1] = child
-    end)
-  end
-  return #marks > 0
+    return false
+  end)
 end
 
 --- What the loop `loop` knows of the arrays it fills, if its index `var` counts 1, 2, 3 and so on (the caller has seen that
@@ -1060,10 +1043,8 @@ function Writes.view_rewrite(ctx: Ctx, object: Ast.Node): Codes.Rewrite?
   if declared == nil or not (declared.kind == "TypeArray" or declared.kind == "TypeMap") then
     return nil
   end
-  local tokens = ctx.tokens
-  local first = declared.first
-  return { before = "mut ", after = "", place = { y = Lexer.y(tokens, first), x = Lexer.x(tokens, first),
-    offset = Lexer.offset(tokens, first), length = 0 } }
+  local place = Lexer.place(ctx.tokens, declared.first)
+  return { before = "mut ", after = "", place = { y = place.y, x = place.x, offset = place.offset, length = 0 } }
 end
 
 return Writes
