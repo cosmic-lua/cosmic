@@ -6,7 +6,10 @@ local Clock = require("cosmic.clock")
 local Dns = require("cosmic.dns")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
+local Signal = require("cosmic.signal")
+local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
+local Tls = require("cosmic.tls")
 
 Test.policy{ loopback = { "127.0.0.1" } }
 
@@ -112,6 +115,76 @@ local function test_the_addresses_found_say_why_the_dial_failed()
     assert(conn == nil and why.kind == "other" and
         why.message == "dial.example.test:" .. tostring(port) .. ": 127.0.0.1: Connection refused", tostring(why))
   end)
+end
+
+--- So they are at the dial's own deadline, the other lookup still open.
+local function test_a_dial_refused_everywhere_says_so_at_its_deadline()
+  with_server({ after_ns = 0, rcode = 0, address = "127.0.0.1" }, SILENT, function(resolve: Net.ResolveOptions)
+    local listener, port = live()
+    assert(listener:close())
+    local conn, why = Net.dial("dial.example.test", port, { resolve = resolve, timeout_ns = Clock.ms(300) })
+    assert(conn == nil and why.kind == "other" and
+        why.message == "dial.example.test:" .. tostring(port) .. ": 127.0.0.1: Connection refused", tostring(why))
+  end)
+end
+
+--- A handshake dropped at the only address found is the dial's failure,
+--- whether the other family has no address or never answers.
+local function test_a_handshake_dropped_with_no_address_left_is_the_failure()
+  for _, six in ipairs({ { after_ns = 0, rcode = 0 }, SILENT }) do
+    with_server({ after_ns = 0, rcode = 0, address = "127.0.0.1" }, six, function(resolve: Net.ResolveOptions)
+      local listener, port = live()
+      local dropping = Poll.spawn(function()
+        local conn = listener:accept()
+        if conn ~= nil then assert(conn:close()) end
+      end)
+      local client = assert(Tls.client({ verify = false }))
+      local conn, why = Net.dial("dial.example.test", port, { resolve = resolve, tls = client, connect_ns = Clock.ms(400),
+        timeout_ns = Clock.seconds(20) })
+      dropping:cancel()
+      assert(listener:close())
+      assert(conn == nil and why.kind == "other", tostring(why))
+      assert(why.message:find("^dial%.example%.test:" .. tostring(port) .. ": tls: ") ~= nil and
+          why.message:find("; $") == nil and why.message:find(Poll.TIMEOUT, 1, true) == nil, why.message)
+    end)
+  end
+end
+
+--- A cancel ends a dial that has only its lookup to wait for, and so does
+--- a caught signal outside a run.
+local function test_a_dial_in_its_lookup_is_cancelled_or_interrupted()
+  with_server(SILENT, SILENT, function(resolve: Net.ResolveOptions)
+    local kind = ""
+    local dialing = Poll.spawn(function()
+      local conn, why = Net.dial("dial.example.test", 80, { resolve = resolve })
+      if why ~= nil then kind = why.kind end
+      if conn ~= nil then assert(conn:close()) end
+    end)
+    assert(Clock.sleep(Clock.ms(20)))
+    dialing:cancel()
+    local _, _ = dialing:join()
+    assert(kind == "cancelled", kind)
+  end)
+  local silent = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
+  local servers: {Net.Endpoint} = { { host = "127.0.0.1", port = assert(silent.address.port) } }
+  local guard = assert(Signal.guard())
+  assert(sys.kill(sys.getpid(), sys.SIGINT))
+  local conn, why = Net.dial("dial.example.test", 80, { resolve = { servers = servers } })
+  assert(assert(guard:release()) == sys.SIGINT)
+  assert(conn == nil and why.kind == "cancelled" and why.message == "dial.example.test:80: interrupted", tostring(why))
+  local _, _ = silent:close()
+end
+
+--- A lookup's options that cannot be taken raise at the dial's caller.
+local function test_bad_lookup_options_raise_at_the_caller()
+  local none: {Net.Endpoint} = {}
+  local bad: {Net.ResolveOptions} = { { timeout_ns = -1 }, { servers = none } }
+  for _, resolve in ipairs(bad) do
+    local ok, err = pcall(function()
+      local _conn, _why = Net.dial("dial.example.test", 80, { resolve = resolve })
+    end)
+    assert(not ok and tostring(err):find("net_dial_lookup_test", 1, true) ~= nil, tostring(err))
+  end
 end
 
 --- A complete lookup is waited for whole, and one family's failure is the

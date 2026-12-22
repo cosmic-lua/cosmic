@@ -1513,7 +1513,7 @@ local record Raced
   --- The address `socket` reached.
   host?: string
   --- Why there is no socket; with one, why the other addresses that
-  --- failed did, "" where none did.
+  --- failed did, "" where none did, or none was left to try.
   trouble: string
   --- "timeout", "cancelled" or "other", where there is no socket.
   kind?: Failure.Kind
@@ -1537,6 +1537,17 @@ end
 --- back in `left`. Where several are made in one wait, the first started
 --- wins.
 local function race(left: Untried, port: integer, deadline: integer?, delay_ns: integer): Raced
+  -- An answer that came while the caller secured a connection is read
+  -- before the lookup's timers run.
+  local before = left.asking
+  if before ~= nil and #before.fds > 0 then
+    local had, why = Poll.wait_any(before.fds, before.events, 0)
+    if had ~= nil then
+      before:step(before.fds, had)
+    elseif why.kind ~= "timeout" then
+      return { trouble = why.message, kind = why.kind }
+    end
+  end
   local racing <close>: Racing = { sockets = {}, hosts = {}, places = {}, began = {} }
   -- Why each attempt failed, by its place in the order tried.
   local failed: mut {integer: string} = {}
@@ -1568,12 +1579,18 @@ local function race(left: Untried, port: integer, deadline: integer?, delay_ns: 
         return { trouble = asking.trouble, kind = Failure.of_words(asking.trouble).kind }
       end
     end
-    -- Where every address has failed that is the reason, however late.
+    -- Where every address has failed that is the reason, however late, and
+    -- whether or not the lookup has ended.
     if left.asking == nil and left:count() == 0 and #racing.sockets == 0 then
       return { trouble = lost(), kind = "other" }
     end
     local now = Clock.monotonic_ns()
-    if deadline ~= nil and now >= deadline then return timed_out() end
+    if deadline ~= nil and now >= deadline then
+      if left.taken > 0 and left:count() == 0 and #racing.sockets == 0 then
+        return { trouble = lost(), kind = "other" }
+      end
+      return timed_out()
+    end
     local due = math.max(next_at, left.four_at)
     if #racing.sockets >= ATTEMPTS_MOST then
       due = math.max(due, Array.at(racing.began, 1) + ATTEMPT_LEAST_NS)
@@ -1701,7 +1718,7 @@ local function targets(host: string, opts: Net.DialOptions, budget: integer?): (
   local asked = opts.resolve or {}
   local lookup_ns = budget
   local own = asked.timeout_ns
-  Poll.checked_ns(own, "net", "opts.resolve.timeout_ns", 4)
+  Poll.checked_ns(own, "net", "opts.resolve.timeout_ns", 3)
   if own ~= nil and (lookup_ns == nil or own < lookup_ns) then lookup_ns = own end
   if asked.complete == true then
     local found, why = Net.resolve(host, {
@@ -1711,9 +1728,11 @@ local function targets(host: string, opts: Net.DialOptions, budget: integer?): (
     for _, resolved in ipairs(found) do
       listed[#listed + 1] = resolved.address
     end
-    return untried(listed)
+    local all = untried(listed)
+    all.six_next = true
+    return all
   end
-  local servers, taken = servers_text(asked.servers, 4)
+  local servers, taken = servers_text(asked.servers, 3)
   if not taken then return nil, Failure.new("Invalid argument") end
   return {
     four = {}, six = {}, six_next = true, taken = 0, four_at = 0,
@@ -1734,10 +1753,14 @@ local function dialing(host: string, port: integer, opts: Net.DialOptions): (Net
   local client = opts.tls
   -- Why the addresses tried failed.
   local lost: mut {string} = {}
+  -- The failure of the last handshake, the dial's where no address is
+  -- left after it.
+  local unsecured: Failure? = nil
   while true do
     local raced = race(left, port, deadline, opts.attempt_delay_ns or ATTEMPT_DELAY_NS)
     local socket = raced.socket
     if socket == nil then
+      if raced.trouble == "" and unsecured ~= nil then return nil, unsecured end
       lost[#lost + 1] = raced.trouble
       local text = where .. ": " .. table.concat(lost, "; ")
       if raced.kind == "timeout" then return nil, Failure.timeout(text) end
@@ -1751,17 +1774,19 @@ local function dialing(host: string, port: integer, opts: Net.DialOptions): (Net
     local unanswered = conn.unanswered
     local _, _ = conn:close()
     local failure = Failure.of_words(why)
-    if left.taken == 1 and left:count() == 0 and left.asking == nil then
-      return nil, Failure.within(failure, where)
-    end
     if raced.trouble ~= "" then lost[#lost + 1] = raced.trouble end
     local reached = assert(raced.host)
+    local context = where
+    if left.taken > 1 or left:count() > 0 then
+      local before = if #lost > 0 then table.concat(lost, "; ") .. "; " else "" end
+      context = where .. ": " .. before .. reached
+    end
+    unsecured = Failure.within(failure, context)
     -- What a peer said of itself, a certificate that does not verify
     -- above all, is the host's answer, and no other address is asked for a
     -- better one.
     if not unanswered or left:count() == 0 and left.asking == nil or Clock.left(deadline) == 0 then
-      lost[#lost + 1] = reached
-      return nil, Failure.within(failure, where .. ": " .. table.concat(lost, "; "))
+      return nil, unsecured
     end
     lost[#lost + 1] = reached .. ": " .. why
   end

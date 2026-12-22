@@ -82,7 +82,10 @@ local class Asking
       local whole, why, errno = lookup:result()
       if whole ~= nil then
         self:finish("")
-      elseif lookup:searches() and (errno == raw.RESOLVE_NOTFOUND or errno == raw.RESOLVE_NODATA) then
+      elseif lookup:searches() and errno ~= raw.ETIMEDOUT and Clock.left(self.deadline) ~= 0 then
+        -- The search domains are left, and which failure goes on to them is
+        -- c-ares's to say: a lookup in one piece, which asks the name as
+        -- written once more, does.
         self:start(false)
       else
         self:finish(said(why, errno))
