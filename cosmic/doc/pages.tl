@@ -184,6 +184,39 @@ function Pages.type_source(view: View): alias_members.Source<Entry>
 end
 local type_source = Pages.type_source
 
+--- A call as a line of a list names it: its name and signature, `Fs.read(path: string): string`, and a field typed by a
+--- name for a function type as it is declared, `Top.handle: Handler`.
+function Pages.call_line(item: Entry): string
+  local line = shape(item):gsub("^function ", "")
+  if item.kind ~= "field" or line ~= "field " .. item.source_symbol then return line end
+  local parent = parent_of(item.source_symbol)
+  return (if parent ~= "" then parent .. "." else "" end) .. item.signature:gsub("^mut ", "")
+end
+local call_line = Pages.call_line
+
+--- Whether `item` is a field that is called ([`alias_members.is_call`]); nil and why when a database cannot be read.
+function Pages.is_call_field(view: View, item: Entry): boolean?, string
+  return alias_members.is_call(type_source(view), item)
+end
+local is_call_field = Pages.is_call_field
+
+--- Whether `item` is a field a reader calls: one its module hands out itself ([`Shape.into`], [`sys.read`]), or a method of a
+--- record (its first parameter is the record: `Stream.Reader.read(Reader, ...)`). A function a record only holds, for the
+--- module to call ([`Http.Options.dial`]), is none. Nil and why when a database cannot be read.
+function Pages.is_offered(view: View, item: Entry): boolean?, string
+  if item.kind ~= "field" then return false, "" end
+  local handed, trouble = used_as(view, item)
+  if handed == nil and trouble ~= "" then return nil, trouble end
+  if (handed or item.symbol):find(".", 1, true) ~= nil then
+    local first = item.signature:match("^[%w_ ]+%??: function[^(]*%(([%w_.]+)")
+    if first == "self" then first = item.signature:match("%(self: ([%w_.]+)") end
+    if first == nil or last_name(first) ~= last_name(parent_of(item.source_symbol)) then
+      return false, ""
+    end
+  end
+  return is_call_field(view, item)
+end
+
 --- How the page of `short`, or of an alias of it, writes the parameters of its method `member` after the method's
 --- name, the value it is called on left out: `<T>(sql: string): T` of `function map<T>(self, sql: string): T` or of
 --- `map: function<T>(Handle, sql: string): T`. Nil for a member that is no method.
@@ -308,7 +341,9 @@ function Pages.compact_text(view: View, entry: Entry, most: integer): string?, s
     if handed == nil and handed_trouble ~= "" then return nil, handed_trouble end
     local own = (handed or member.symbol):find(".", 1, true) == nil
     if member.kind == "field" and own and named[name] ~= true then
-      if member.signature:match("^[%w_]+: function[<%(]") ~= nil then
+      local called, called_trouble = is_call_field(view, member)
+      if called == nil then return nil, called_trouble end
+      if called then
         calls[#calls + 1] = member
       elseif member.signature:match("^type ") ~= nil then
         kinds[#kinds + 1] = name
@@ -329,7 +364,7 @@ function Pages.compact_text(view: View, entry: Entry, most: integer): string?, s
     local lines: mut {string} = {}
     for _, item in ipairs(calls) do
       local note = if limit > 0 then clipped(first_sentence(item.text), limit) else "" end
-      lines[#lines + 1] = shape(item):gsub("^function ", "") .. (if note ~= "" then " -- " .. note else "" end)
+      lines[#lines + 1] = call_line(item) .. (if note ~= "" then " -- " .. note else "" end)
     end
     page = head .. "\n" .. table.concat(lines, "\n") .. tail
     if #page <= most then return page, "" end
