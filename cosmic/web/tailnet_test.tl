@@ -867,8 +867,8 @@ end
 
 --- Serves an app behind [`Web.tailnet`] at a passage's listener while
 --- `fn` runs with the address the starter accepts at, which passes the
---- connections in turn as those of `whos`. What each request's identity
---- was, in order; the app answers `<version> <login name>`.
+--- connections in turn as those of `whos`. Returns each request's identity,
+--- in order; the app answers `<version> <login name>`.
 local function over_passage(whos: {Tailscale.WhoIs}, fn: function(address: Net.Address)): {Web.TailnetIdentity}
   local seen: mut {Web.TailnetIdentity} = {}
   local app = Web.app{
