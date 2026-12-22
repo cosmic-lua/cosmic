@@ -75,8 +75,9 @@ local MOST_BODY <const> = 60000
 --- Paths a fix must not change: the workflows, and everything CI runs
 --- as its driver rather than as the tree under test. ci/ and
 --- bin/cosmic-bootstrap run with tokens that write once a change merges
---- (prerelease.yml, review.yml's `open`, ci-images.yml, requeue.yml); ci/agents/ is the review's own instructions. A
---- fix there is a person's to make.
+--- (prerelease.yml, review.yml's `open`, ci-images.yml, requeue.yml);
+--- ci/agents/ is the review's own instructions. A fix there is a person's
+--- to make.
 local FORBIDDEN <const> = { "^%.github/", "^ci/", "^bin/cosmic%-bootstrap$" }
 
 --- Why `fix` may not be opened, or nil where it may, before git reads it.

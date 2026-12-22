@@ -112,7 +112,8 @@
     },
     # A platform leg, whole (part `all`) or one part of it. A pull request
     # runs linux-x86_64's native suite and, at once, `check`: the format
-    # check of what it changed and the root caller's tests. The merge queue
+    # check of what it changed and the root caller's tests, with assemble
+    # and the regressions where it changed what they run on. The merge queue
     # runs both, the native suites of the two other Linux legs, `product`
     # (linux-x86_64's assemble and regressions) and the checked jobs. A
     # push to main runs a pull request's jobs and the two other suites, for
@@ -168,8 +169,8 @@
         COSMIC_CI_FIXED_POINT: "${{ (github.event.schedule == '41 3 * * 0' || inputs.fixed_point) && 'run' || 'skip' }}",
         # The self-driven fixture's boot of the tree by the product, which
         # proves it can be the next pin: the daily run and a manual run, not
-        # the queue (some 2 min of its `product` job).
-        COSMIC_CI_SELF_BOOT: "${{ github.event_name == 'merge_group' && 'skip' || 'run' }}",
+        # a pull request or the queue (some 2 min of the job).
+        COSMIC_CI_SELF_BOOT: "${{ (github.event_name == 'merge_group' || github.event_name == 'pull_request') && 'skip' || 'run' }}",
         # The small fixtures run beside the self-driven one, within one
         # worker budget of the leg's processors (phase_fixtures,
         # `fixture_lanes`): the two Linux legs whose fixture step the
@@ -270,7 +271,8 @@
         # check lays out only these and makes every check spanning files
         # over the whole tree (driver.tl changed-paths, `fix --check
         # --changed`). Where it names none, it covers everything. It also
-        # says where a path is one assemble reads (`assemble`, below).
+        # says where a path is one assemble and the regressions run on
+        # (`product`), which such a pull request runs in this job too.
         {
           name: "name the paths the commit changed",
           id: "changed",
@@ -279,6 +281,16 @@
           "continue-on-error": true,
           env: {BASE: "${{ steps.ceilings-base.outputs.sha }}", OUT: "${{ runner.temp }}/changed-paths"},
           run: "cosmic-ci changed-paths",
+        },
+        # The one GitHub API call a pull request's run makes through the
+        # pinned driver, so a pin that cannot reach api.github.com (its TLS
+        # refused) fails here, not at the queue's first call.
+        {
+          name: "reach GitHub through the pinned driver",
+          if: "github.event_name == 'pull_request' && steps.changed.outputs.product == 'run'",
+          shell: "sh",
+          env: {GH_TOKEN: "${{ github.token }}"},
+          run: "cosmic-ci github-reach",
         },
         # To a path of this commit's and leg's own, so a test that turns
         # on the tree's path fails some run (driver.tl place-tree). After
@@ -391,15 +403,14 @@
         },
         # A pull request builds them, in its `check` job, only where it
         # changed the driver's pin, a fixture or what runs them (driver.tl
-        # changed-paths): else such a break first failed in the queue, and
-        # with it every entry behind (#5650's, 2026-12-22).
-        # main's push builds them for zig's cache alone, whose `full-` entry
+        # changed-paths), so a break of those fails there and not in the
+        # queue, where it fails every entry behind it too. main's push builds them for zig's cache alone, whose `full-` entry
         # holds a leg's whole build: the queue's `product` and checked jobs, and the
         # daily run's legs, take their cores from it.
         {
           name: "build local portable and checked artifacts",
           id: "assemble",
-          if: "(matrix.part == 'all' || matrix.part == 'product') || (github.event_name == 'push' && matrix.part == 'suite') || (github.event_name == 'pull_request' && steps.changed.outputs.assemble == 'run')",
+          if: "(matrix.part == 'all' || matrix.part == 'product') || (github.event_name == 'push' && matrix.part == 'suite') || (github.event_name == 'pull_request' && steps.changed.outputs.product == 'run')",
           run: "cosmic-ci platform assemble",
         },
         # What a save of zig's caches would carry that no build of this tree
@@ -411,7 +422,7 @@
         },
         {
           name: "run runtime, launcher, rebuild, and identity regressions",
-          if: "(matrix.part == 'all' || matrix.part == 'product')",
+          if: "(matrix.part == 'all' || matrix.part == 'product') || (github.event_name == 'pull_request' && steps.changed.outputs.product == 'run')",
           run: "cosmic-ci platform fixtures",
         },
         {
@@ -532,8 +543,8 @@
         # cold-cache failure repeated on every run (linux-aarch64's
         # format-contract, 20+ red pushes, #4776). A run that restored
         # such an entry of its core part and failed again saves none, so a
-        # leg red for days adds one entry, not one a run. `check`, which
-        # assembles nothing, leaves the saves to linux-x86_64's suite job.
+        # leg red for days adds one entry, not one a run. `check`, which on
+        # main assembles nothing, leaves the saves to linux-x86_64's suite job.
         {
           name: "save zig build outputs",
           if: "always() && (steps.assemble.outcome == 'success' || steps.boot.outcome == 'success' && steps.assemble.outcome == 'failure' && !startsWith(steps.setup.outputs.build-matched-key, format('{0}part-{1}-', steps.setup.outputs.vendor, steps.setup.outputs.core))) && env.COSMIC_CI_SAVES == 'true' && (github.event.schedule == '41 3 * * 0' || !startsWith(steps.setup.outputs.build-matched-key, format('{0}full-', steps.setup.outputs.vendor)))",

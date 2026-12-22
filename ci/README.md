@@ -565,9 +565,9 @@ named `weekly-review/<date>-<words>`, held in the bundle (`git bundle
 verify`, then a fetch of that branch alone), 1 to 20 commits above that
 commit with it in its history, changes nothing under `.github/` or
 `ci/`, nor `bin/cosmic-bootstrap` (the driver CI runs, some of it with
-a token that writes once the fix lands; ci-images.yml builds `ci/images/` on a push, though it skips
-`weekly-review/**`; a fix there is a person's to make), and has a one-line title
-and a bounded body. It is pushed with a lease on no value, so it makes
+a token that writes once the fix lands; ci-images.yml builds
+`ci/images/` on a push, though it skips `weekly-review/**`; a fix there
+is a person's to make), and has a one-line title and a bounded body. It is pushed with a lease on no value, so it makes
 the branch and refuses one that exists, the token in git's environment
 alone (`GIT_CONFIG_*`, an `http.extraheader`), and opened as a draft
 pull request; one that fails a check is skipped with a warning. It
@@ -612,10 +612,12 @@ macOS among them, for the prerelease. A branch's push runs nothing.
   only those and makes every check spanning files, the markers held to
   that base among them, over the whole tree), and runs the root caller's
   tests. Where the pull request moves the driver's pin or changes a
-  fixture or what runs them ([`ci/changed_paths.tl`]'s `assemble_paths`),
-  `check` also runs linux-x86_64's assemble, which else runs first in the
-  queue, where a break fails every entry behind it too. A draft runs the same check, and marking it ready
-  runs nothing. The native
+  fixture or what runs them ([`ci/changed_paths.tl`]'s `product_paths`),
+  `check` also runs linux-x86_64's assemble and regressions, which else
+  run first in the queue, where a break fails every entry behind it too,
+  and asks GitHub's API for an answer through the driver (`driver.tl
+  github-reach`). A draft runs the same check, and marking it ready runs
+  nothing. The native
   suite stands on main's verdicts ([`ci/orchestration.tl`]'s
   `standing_events`), so it runs only the tests the change reaches. It
   saves nothing.

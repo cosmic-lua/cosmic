@@ -11,6 +11,7 @@ local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Fuzz = require("ci.fuzz")
 local HostId = require("ci.host_id")
+local Github = require("ci.github")
 local Images = require("ci.images")
 local ImagesPrune = require("ci.images_prune")
 local Islands = require("ci.islands")
@@ -135,6 +136,8 @@ local commands: {string:Command} = {
     usage = "PATH [SINCE]", handler = ChecksSeal.command },
   ["queue-ref-caches"] = { about = "fail a merge-queue run whose own ref, GITHUB_REF, holds a cache, which only code it ran could have saved",
     usage = "", handler = QueueRef.ref_caches_command },
+  ["github-reach"] = { about = "fail where the pinned driver gets no answer from GitHub's API",
+    usage = "", handler = Github.reach_command },
   ["queue-head"] = { about = "say which commits a merge-queue run tests (the entry's) and where its pull request's branch is",
     usage = "", handler = QueueRef.head_command },
   ["zig-prune"] = { about = "remove the zig build outputs no manifest of a current step vouches for",

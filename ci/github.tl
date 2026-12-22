@@ -3,6 +3,7 @@
 --- the clock, a wait, and the places a step's words go. The live one asks
 --- the API through [`GithubApi`], whose token comes from GH_TOKEN or
 --- GITHUB_TOKEN in the environment and goes to the API's origin alone.
+local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local StepEnv = require("ci.step_env")
 local GithubApi = require("ci.github_api")
@@ -51,6 +52,11 @@ local record Github
   --- `host.fetch`, with the reason a failed lookup gives printed, so a
   --- step's log says why it asked again.
   ask: function(host: Host, path: string, paginate: boolean, seconds: integer): {string}?
+  --- `driver.tl github-reach`: 1 where GitHub's API answers `host` none of
+  --- three requests, else 0. ci.yml runs it on a pull request that moves
+  --- the driver's pin.
+  reach: function(host: Host): integer
+  reach_command: function(argv: {string}): integer
 end
 
 function Github.is_commit(text: string): boolean
@@ -119,6 +125,22 @@ function Github.live(env: {string:string}, test?: GithubApi.Live): Github.Host
       local _, _ = StepEnv.summary(env, text .. "\n")
     end,
   }
+end
+
+function Github.reach(host: Github.Host): integer
+  for try = 1, 3 do
+    if try > 1 then host.sleep(10) end
+    if Github.ask(host, "rate_limit", false, 30) ~= nil then
+      host.print("github-reach: GitHub's API answers the pinned driver")
+      return 0
+    end
+  end
+  host.print("github-reach: GitHub's API answered the pinned driver none of 3 requests")
+  return 1
+end
+
+function Github.reach_command(_argv: {string}): integer
+  return Github.reach(Github.live(Env.all()))
 end
 
 return Github

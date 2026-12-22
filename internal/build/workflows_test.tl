@@ -358,38 +358,6 @@ local function with_of(step: Step): {string: any}
   return step.with or {}
 end
 
---- A job that runs on a pull request with a token that writes checks
---- out main's code, the event's base, never the branch's: the token is
---- the workflow's, and a branch's author need not hold it (the weekly
---- review's fixes, ci/review_open.tl). Unnamed, checkout takes the
---- pull request's merge, which holds the branch's code (D026). No
---- workflow has such a job today.
-local function test_a_pull_request_job_that_writes_runs_mains_code()
-  for path, workflow in pairs(decoded_workflows()) do
-    if workflow["on"]["pull_request"] ~= nil then
-      for name, job in pairs(workflow.jobs) do
-        local writes = false
-        -- No permissions at either level is the repository's default token, which may write.
-        local named = job.permissions or workflow.permissions
-        if named == nil then writes = true end
-        for _, level in pairs(named or {}) do
-          if level == "write" then writes = true end
-        end
-        if writes then
-          for _, step in ipairs(job.steps) do
-            if (step.uses or ""):find("^actions/checkout@") ~= nil then
-              local ref = with_of(step)["ref"]
-              assert(ref == "${{ github.event.pull_request.base.sha }}", path .. ": job " .. name ..
-                  " holds a token that writes on pull_request and checks out " .. tostring(ref) ..
-                  ", not the base's commit (github.event.pull_request.base.sha)")
-            end
-          end
-        end
-      end
-    end
-  end
-end
-
 --- Whether `workflow` starts on a trigger that runs a branch's code:
 --- a pull request, a merge queue's entry, a manual run (of any branch),
 --- a push of a branch other than main, or a push of a tag.
@@ -489,7 +457,8 @@ local BRANCH_HEADS <const> = { "head.sha", "head_sha", "head_ref", "HEAD_REF", "
 ---
 --- - is held to main by its `if` (`github.ref == 'refs/heads/main'` as a
 ---   top-level `&&` term), or, in a workflow that runs on pull_request
----   alone, checks out the base's commit (the previous test);
+---   alone, checks out the base's commit: unnamed, checkout takes the
+---   pull request's merge, which holds the branch's code (D026);
 --- - checks out no other repository, and no other commit than the run's
 ---   (`ref` unset or `github.sha`, which on main is main's), or the
 ---   base's on pull_request;
@@ -514,8 +483,8 @@ local function test_a_job_that_writes_runs_only_mains_code()
               assert(with["repository"] == nil,
                 named .. " holds a token that writes and checks out another repository")
               local ref = with["ref"]
-              assert(ref == nil or ref == "${{ github.sha }}" or
-                  (pull_only and ref == "${{ github.event.pull_request.base.sha }}"),
+              assert(if pull_only then ref == "${{ github.event.pull_request.base.sha }}"
+                else ref == nil or ref == "${{ github.sha }}" end,
                 named .. " holds a token that writes and checks out " .. tostring(ref) ..
                   ", not the run's commit (github.sha) or a pull request's base")
             end
@@ -2075,9 +2044,9 @@ local function test_each_kind_of_run_has_its_legs()
   -- None of the queue's is macOS's: 25 macOS jobs waiting for five runners held every entry (2026-12-22).
   assert(names_of(queue) == "alpine-x86_64 check linux-aarch64 linux-x86_64 product", "the queue's legs: " .. names_of(queue))
   -- The product's boot of its own tree (the self-driven fixture's) proves the next pin: the daily run and a manual run
-  -- run it, the queue does not.
+  -- run it, a pull request and the queue do not.
   assert(map_of(job_of(ci_workflow().jobs, "platform").env)["COSMIC_CI_SELF_BOOT"] ==
-      "${{ github.event_name == 'merge_group' && 'skip' || 'run' }}", "the queue runs the product's self-boot, or a full run does not")
+      "${{ (github.event_name == 'merge_group' || github.event_name == 'pull_request') && 'skip' || 'run' }}", "the queue runs the product's self-boot, or a full run does not")
   local parts <const>: {string: string} = { check = "check", product = "product" }
   for name, job in pairs(queue) do
     local part = parts[name] or "suite"
@@ -2183,8 +2152,9 @@ local function test_the_merge_queue_runs_each_part_in_a_job()
       "upload the attested product" }) do
     assert(step_named(steps, name)["if"] == WHOLE_LEG, name .. " runs other than in a whole leg")
   end
-  assert(step_named(steps, "run runtime, launcher, rebuild, and identity regressions")["if"] == PRODUCT_PART,
-    "the regressions run other than in a whole leg or `product`")
+  assert(step_named(steps, "run runtime, launcher, rebuild, and identity regressions")["if"] == PRODUCT_PART ..
+      " || (github.event_name == 'pull_request' && steps.changed.outputs.product == 'run')",
+    "the regressions run other than in a whole leg, `product` or a pull request that changed what they run on")
   for _, name in ipairs({ "name the built tool for the root tests", "run the root caller's tests as root" }) do
     assert(step_named(steps, name)["if"] == "matrix.leg == 'linux-x86_64' && " .. CHECK_PART,
       name .. " runs other than in a whole leg or `check`")
@@ -2195,8 +2165,8 @@ local function test_the_merge_queue_runs_each_part_in_a_job()
   -- Each job runs its part's phases, as GitHub would choose them.
   local named <const>: {string: Value} = {
     ["runner.os"] = "Linux", ["github.event.schedule"] = "",
-    -- Which runs assemble in a pull request's `check` alone.
-    ["steps.ceilings-base.outputs.sha"] = "base", ["steps.changed.outputs.assemble"] = "run",
+    -- Which runs the product's parts in a pull request's `check` alone.
+    ["steps.ceilings-base.outputs.sha"] = "base", ["steps.changed.outputs.product"] = "run",
   }
   local want <const>: {string: string} = {
     suite = "boot local-suite local-boundary darwin-suite sandbox",
@@ -2429,7 +2399,7 @@ local function test_check_leaves_the_legs_saves_to_the_suite()
   end
   for name, leg in pairs(platform_legs("push")) do
     local assembles = evaluate("${{ " .. assert(step_with_id(steps, "assemble")["if"]) .. " }}", leg, "push", "refs/heads/main",
-      { ["steps.changed.outputs.assemble"] = "" })
+      { ["steps.changed.outputs.product"] = "" })
     assert((assembles ~= false and assembles ~= "") == (name ~= "check"), name .. " assembles otherwise on main's push")
   end
 end
@@ -2673,7 +2643,7 @@ local function test_a_pull_request_runs_the_suites_and_the_light_check()
   for name, leg in pairs(platform_legs("pr")) do
     local named <const>: {string: Value} = {
       ["runner.os"] = if leg["image"] == "" then "macOS" else "Linux" end, ["github.event.schedule"] = "",
-      ["steps.ceilings-base.outputs.sha"] = "base", ["steps.changed.outputs.assemble"] = "",
+      ["steps.ceilings-base.outputs.sha"] = "base", ["steps.changed.outputs.product"] = "",
     }
     local ran: mut {string} = {}
     for _, step in ipairs(steps) do
@@ -2688,10 +2658,17 @@ local function test_a_pull_request_runs_the_suites_and_the_light_check()
     end
     assert(table.concat(ran, " ") == want[name], name .. " runs " .. table.concat(ran, " ") .. " on a pull request")
   end
-  -- Where the paths changed are ones assemble runs on, `check`, whose step names them, runs it too.
-  local assemble = "${{ " .. assert(step_with_id(steps, "assemble")["if"]) .. " }}"
-  assert(evaluate(assemble, platform_legs("pr")["check"]!, "pull_request", "refs/pull/1/merge",
-    { ["steps.changed.outputs.assemble"] = "run" }) == true, "a pull request that moves the pin runs no assemble")
+  -- Where the paths changed are ones the product's parts run on, `check`, whose step names them, runs those too, and
+  -- asks GitHub for something through the driver.
+  for _, name in ipairs({ "build local portable and checked artifacts", "reach GitHub through the pinned driver",
+      "run runtime, launcher, rebuild, and identity regressions" }) do
+    local condition = "${{ " .. assert(step_named(steps, name)["if"]) .. " }}"
+    for _, product in ipairs({ "run", "" }) do
+      local runs = evaluate(condition, platform_legs("pr")["check"]!, "pull_request", "refs/pull/1/merge",
+        { ["steps.changed.outputs.product"] = product })
+      assert(runs == (product == "run"), name .. " on a pull request that says product=" .. product)
+    end
+  end
   local changed = step_named(steps, "name the paths the commit changed")
   assert(changed["if"] == "matrix.leg == 'linux-x86_64' && " .. CHECK_PART .. " && (github.event_name == 'merge_group' || " ..
       "github.event_name == 'pull_request') && steps.ceilings-base.outputs.sha != ''" and map_of(changed.env)["BASE"] == "${{ steps.ceilings-base.outputs.sha }}" and

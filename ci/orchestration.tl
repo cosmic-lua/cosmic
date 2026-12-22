@@ -2361,7 +2361,7 @@ function Orchestration.run_groups(high: Orchestration.Group,
 end
 
 --- Whether the self-driven fixture's boot of the tree by the product runs (`run`) or not (`skip`), given `env`, the
---- driver's: COSMIC_CI_SELF_BOOT, which ci.yml sets to `skip` in the merge queue alone; unset, `run`.
+--- driver's: COSMIC_CI_SELF_BOOT, which ci.yml sets to `skip` on a pull request and in the merge queue; unset, `run`.
 function Orchestration.self_boot(env: {string:string}): string
   local value = env["COSMIC_CI_SELF_BOOT"] or ""
   if value == "" then return "run" end
