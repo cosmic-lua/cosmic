@@ -166,6 +166,8 @@ local commands: {string:Command} = {
     usage = "", handler = PrereleaseFollow.command },
   ["prerelease-gate"] = { about = "hold the run publish would publish to a green full run of a commit in main's history",
     usage = "", handler = PrereleaseGate.command },
+  ["main-history"] = { about = "hold the commit a workflow_run names to main's history, before a job that writes acts on it",
+    usage = "", handler = PrereleaseGate.history_command },
   ["prerelease-sweep"] = { about = "each hour, publish or retry the newest full run follow started, which fires no workflow_run",
     usage = "", handler = PrereleaseSweep.command },
   ["release-promote"] = { about = "each Monday, make the newest prerelease the latest release",

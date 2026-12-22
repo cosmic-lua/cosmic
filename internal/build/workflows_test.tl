@@ -430,10 +430,16 @@ local function test_a_job_that_reads_a_secret_names_the_main_only_environment()
   assert(environment.deployment == false, "the train job records a deployment every ten minutes")
 end
 
---- The condition that holds a job to main, as one of the `&&` terms at
+--- The conditions that hold a job to main, each one of the `&&` terms at
 --- the top of its `if`: not inside parentheses (`!(a && <it>)`), nor
---- where a top-level `||` could widen it; quoted text is skipped.
+--- where a top-level `||` could widen it; quoted text is skipped. GitHub
+--- compares strings ignoring case, so MAIN_ONLY holds a branch named
+--- Main too; `github.ref_protected`, true where a ruleset holds the ref,
+--- holds it to main alone (the repository's one branch ruleset takes
+--- ~DEFAULT_BRANCH, and no ruleset takes a tag).
 local MAIN_ONLY <const> = "github.ref == 'refs/heads/main'"
+local PROTECTED <const> = "github.ref_protected"
+local MAIN_GUARD <const> = MAIN_ONLY .. " && " .. PROTECTED
 
 local function held_to_main(condition?: string): boolean
   if condition == nil then return false end
@@ -461,23 +467,31 @@ local function held_to_main(condition?: string): boolean
     i = i + 1
   end
   terms[#terms + 1] = text:sub(from)
+  local main, protected = false, false
   for _, term in ipairs(terms) do
-    if (term:gsub("%s+", "")) == (MAIN_ONLY:gsub("%s+", "")) then return true end
+    local bare = term:gsub("%s+", "")
+    main = main or bare == (MAIN_ONLY:gsub("%s+", ""))
+    protected = protected or bare == PROTECTED
   end
-  return false
+  return main and protected
 end
 
 --- Only a top-level `&&` term holds a job to main.
 local function test_held_to_main_reads_only_top_level_terms()
-  assert(held_to_main(MAIN_ONLY))
-  assert(held_to_main("${{ github.repository == 'o/r' && github.ref=='refs/heads/main' }}"))
-  assert(held_to_main(MAIN_ONLY .. " && !cancelled() && needs.review.result != 'skipped'"))
+  assert(held_to_main(MAIN_GUARD))
+  assert(held_to_main("${{ github.repository == 'o/r' && github.ref=='refs/heads/main' && github.ref_protected }}"))
+  assert(held_to_main(MAIN_GUARD .. " && !cancelled() && needs.review.result != 'skipped'"))
   assert(not held_to_main(nil))
-  assert(not held_to_main("!(always() && " .. MAIN_ONLY .. " && true)"))
-  assert(not held_to_main("always() || " .. MAIN_ONLY))
-  assert(not held_to_main("github.ref_name == 'main'"))
-  assert(held_to_main(MAIN_ONLY .. " && (inputs.a || inputs.b) && 'x)' != ''"))
-  assert(not held_to_main("'(' != '' && " .. MAIN_ONLY .. " || always()"))
+  assert(not held_to_main("!(always() && " .. MAIN_GUARD .. " && true)"))
+  assert(not held_to_main("always() || " .. MAIN_GUARD))
+  assert(not held_to_main("github.ref_name == 'main' && " .. PROTECTED))
+  assert(held_to_main(MAIN_GUARD .. " && (inputs.a || inputs.b) && 'x)' != ''"))
+  assert(not held_to_main("'(' != '' && " .. MAIN_GUARD .. " || always()"))
+  -- Either alone is not enough: MAIN_ONLY holds a branch Main too, and
+  -- a protected ref may be another than main.
+  assert(not held_to_main(MAIN_ONLY))
+  assert(not held_to_main(PROTECTED))
+  assert(not held_to_main("(" .. MAIN_ONLY .. ") && " .. "!" .. PROTECTED))
 end
 
 --- What a step that names any of these takes is the branch's head, not
@@ -494,10 +508,11 @@ local BRANCH_HEADS <const> = { "head.sha", "head_sha", "head_ref", "HEAD_REF", "
 --- holds for such a branch only while review_open refuses a fix that
 --- touches .github/ or ci/, which the next test holds. Each such job:
 ---
---- - is held to main by its `if` (`github.ref == 'refs/heads/main'` as a
----   top-level `&&` term), or, in a workflow that runs on pull_request
----   alone, checks out the base's commit: unnamed, checkout takes the
----   pull request's merge, which holds the branch's code (D026);
+--- - is held to main by its `if` (`github.ref == 'refs/heads/main'`
+---   and `github.ref_protected` as top-level `&&` terms), or, in a
+---   workflow that runs on pull_request alone, checks out the base's
+---   commit: unnamed, checkout takes the pull request's merge, which
+---   holds the branch's code (D026);
 --- - checks out no other repository, and no other commit than the run's
 ---   (`ref` unset or `github.sha`, which on main is main's), or the
 ---   base's on pull_request;
@@ -515,7 +530,7 @@ local function test_a_job_that_writes_runs_only_mains_code()
           local named = path .. ": job " .. name
           assert(held_to_main(job["if"]) or pull_only,
             named .. " holds a token that writes and runs on a branch's trigger: hold it to main with an `if` " ..
-              "whose top-level `&&` terms include " .. MAIN_ONLY)
+              "whose top-level `&&` terms include " .. MAIN_ONLY .. " and " .. PROTECTED)
           for _, step in ipairs(job.steps) do
             if (step.uses or ""):find("^actions/checkout@") ~= nil then
               local with = with_of(step)
@@ -702,6 +717,80 @@ local function texts_of(map: {string: any}): {string: string}
     out[k] = if v is string then v else "json:" .. assert(Json.encode_any(v)) end
   end
   return out
+end
+
+--- The commands that hold a workflow_run's head to main's history: a
+--- job that runs one is a gate.
+local GATES <const> = { "cosmic-ci main-history", "cosmic-ci prerelease-gate" }
+
+local function runs_a_gate(steps: {Step}): boolean
+  for _, step in ipairs(steps) do
+    for _, gate in ipairs(GATES) do
+      if (step.run or "") == gate then return true end
+    end
+  end
+  return false
+end
+
+--- A job that holds a token that writes, in a workflow a workflow_run
+--- starts, runs main's copy of the workflow in main's context, but the
+--- run it follows may be of any ref: a run of a tag or a branch named
+--- main shows `head_branch` main too, and GitHub compares strings
+--- ignoring case. So each such job runs main's own code, and takes the
+--- run's head as data:
+---
+--- - it checks out no other repository, and the run's commit (`ref`
+---   unset or `github.sha`, main's), or a commit a gate job it needs
+---   wrote out (`needs.<gate>.outputs.*`), a gate being a job that runs
+---   one of GATES (ci/prerelease_gate.tl);
+--- - a step names the run's head (`workflow_run.head_*`) only in its
+---   env, as data main's code reads: ci/prerelease_follow.tl compares it
+---   with main's tip, and ci-images-publish.yml holds it to main's
+---   history (`cosmic-ci main-history`) before it tags images by it.
+local function test_a_workflow_run_job_that_writes_holds_the_runs_head_to_main()
+  local writers = 0
+  for path, workflow in pairs(decoded_workflows()) do
+    if workflow["on"]["workflow_run"] ~= nil then
+      for name, job in pairs(workflow.jobs) do
+        if job_writes(workflow, job) then
+          writers = writers + 1
+          local named = path .. ": job " .. name
+          local gated_by: mut {string:boolean} = {}
+          for _, need in ipairs(needs_of(job)) do
+            local needed = workflow.jobs[need]
+            if needed ~= nil and runs_a_gate(needed.steps) then gated_by[need] = true end
+          end
+          for _, step in ipairs(job.steps) do
+            if (step.uses or ""):find("^actions/checkout@") ~= nil then
+              local with = with_of(step)
+              assert(with["repository"] == nil, named .. " holds a token that writes and checks out another repository")
+              local ref = with["ref"]
+              local gate = if ref is string then ref:match("^%${{ needs%.([%w_-]+)%.outputs%.[%w_]+ }}$") else nil end
+              assert(ref == nil or ref == "${{ github.sha }}" or (gate ~= nil and gated_by[gate] == true),
+                named .. " holds a token that writes on workflow_run and checks out " .. tostring(ref) ..
+                  ", not main's commit (github.sha) or one a gate job it needs wrote out")
+            end
+            local outside: Step = { uses = step.uses, run = step.run, with = step.with, ["if"] = step["if"] }
+            local text = assert(Json.encode_any(outside))
+            assert(text:find("workflow_run.head_", 1, true) == nil,
+              named .. " holds a token that writes and names the triggering run's head outside a step's env")
+          end
+        end
+      end
+    end
+  end
+  assert(writers > 0, "no job that writes runs on workflow_run; ci-images-publish.yml's does")
+end
+
+--- ci-images-publish.yml tags the images it joins by the triggering
+--- run's head, so it holds that commit to main's history first.
+local function test_ci_images_publish_holds_the_head_to_main_first()
+  local workflow = assert(decoded_workflows()[DIR .. "/ci-images-publish.yml"])
+  local order: mut {string} = {}
+  for _, step in ipairs(assert(workflow.jobs["publish"]).steps) do
+    if step.run ~= nil then order[#order + 1] = step.run end
+  end
+  assert(table.concat(order, "|") == "cosmic-ci main-history|cosmic-ci image-publish", table.concat(order, "|"))
 end
 
 --- A matrix's `include` or `exclude` entries, each value as its text.

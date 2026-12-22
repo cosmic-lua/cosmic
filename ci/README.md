@@ -500,9 +500,20 @@ itself, or one main is `ahead` of in `GET .../compare/<sha>...<main>`.
 Only then does it write `run_id`, `head_sha` and `release` (the
 `<YYYYMMDD>-<commit>` the commit is released as) to `$GITHUB_OUTPUT`,
 which `publish` reads alone; otherwise it fails and nothing is
-published. It reads `REPOSITORY`, `RUN_ID`, `HEAD_SHA`, `GITHUB_OUTPUT`
-and `GH_TOKEN`; [`ci/prerelease_gate_test.tl`] drives it against a fake
-client.
+published. It also holds `HEAD_SHA` to no older than the newest
+releases: each dated release of the two newest tag days on the first page
+of the releases list (a tag's day, its commit's committer date, need not
+grow along history) must be `HEAD_SHA`'s or one it is `ahead` of;
+otherwise the run is skipped with a warning. `publish` checks that again
+just before it un-drafts, and leaves the draft where a newer commit was
+published meanwhile. It reads `REPOSITORY`, `RUN_ID`, `HEAD_SHA`,
+`GITHUB_OUTPUT` and `GH_TOKEN`; [`ci/prerelease_gate_test.tl`] drives it
+against a fake client.
+
+`main-history` holds `HEAD_SHA`, the head of the run a workflow_run
+follows, to main's history in `REPOSITORY` as the gate does, before a job
+that writes acts on it: ci-images-publish.yml runs it before it tags
+images by that commit. It reads `REPOSITORY`, `HEAD_SHA` and `GH_TOKEN`.
 
 `zig-mirrors` is zig-mirrors.yml's `check` job, which runs each Monday
 at 06:47 UTC and on a manual run. It fails where the `MIRRORS` list of

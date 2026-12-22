@@ -28,7 +28,7 @@
 
   jobs: {
     train: {
-      if: "github.ref == 'refs/heads/main' && github.repository == 'cosmic-lua/cosmic'",
+      if: "github.ref == 'refs/heads/main' && github.ref_protected && github.repository == 'cosmic-lua/cosmic'",
       "runs-on": "ubuntu-24.04",
       "timeout-minutes": 15,
       # The App's key is a secret of the environment `train`, which only
