@@ -1511,7 +1511,7 @@ end
 --- processes. Each live run holds its mark's `held` file locked, put in
 --- place already locked, so one not there yet is a mark being made. Lines
 --- saying what was ended; nil and why where a mark's processes could not
---- be ended, which refuses a run that holds its .git.
+--- be ended, or the marks' lock not had.
 local function end_left_marks(locks: string): {string}?, string
   -- One run at a time ends what is left: a mark another run is ending is
   -- locked as a live run's is, and must not be passed over as one.
@@ -1541,7 +1541,7 @@ local function end_left_marks(locks: string): {string}?, string
         if ended == nil then
           local _, _ = sys.close(fd)
           local _, _ = sys.close(guard)
-          return nil, "the processes an earlier sandboxed run left could not all be ended: " .. tostring(why) ..
+          return nil, "the processes an earlier run left could not all be ended: " .. tostring(why) ..
             "; restart the machine, or end the processes started under the sandbox"
         end
         if ended > 0 then
@@ -1588,8 +1588,8 @@ end
 
 --- Marks a run on macOS that holds no .git: under --sandbox read its
 --- commands may leave processes too, and under read or off its MCP servers
---- may, which their own policies hold. What a command under off leaves has
---- no policy to be found by, and stays. Nothing is taken aside at its
+--- may, where a policy holds them that the mark finds
+--- ([`AgentMcp.unmarked`]). What a command under off leaves stays. Nothing is taken aside at its
 --- end that one could outlive, so where the mark cannot be had the run says
 --- so and goes on.
 local function mark_run(r: Run)
@@ -1759,7 +1759,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
       ended_all = false
       complain("the processes the run left could not all be ended: " .. tostring(end_why) ..
           "; the next run ends them first" ..
-          (if git ~= nil then ", and the next run here takes aside what they made" else "" end))
+          (if git ~= nil then ", and the next run here under --sandbox write takes aside what they made" else "" end))
     else
       if ended > 0 then
         complain("ended " .. String.counted(ended, "process", "processes") .. " the run left running")

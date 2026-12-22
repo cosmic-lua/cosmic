@@ -1,8 +1,8 @@
---- On macOS, the end of a `cosmic agent` run ends what a sandboxed MCP
---- server left behind (cmd/cosmic/agent.tl's `mark_run`), under --sandbox
---- read and off as under write: nothing else there outlives a server that would
---- (`setsid` after a fork). Linux ends a server's processes with its pid
---- namespace.
+--- On macOS, the end of a `cosmic agent` run under --sandbox read or off
+--- ends the process a sandboxed MCP server left behind
+--- (cmd/cosmic/agent.tl's `mark_run`): one that left its group and session
+--- (`setsid` after a fork) is ended by nothing else there. Linux ends a
+--- server's processes with its pid namespace.
 
 local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
