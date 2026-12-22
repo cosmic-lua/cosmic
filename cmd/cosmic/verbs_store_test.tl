@@ -380,6 +380,11 @@ local function test_build_takes_paths_to_narrow_it(tmp: string)
   do
     assert(assert(Fs.status(support.build_dir(tree) .. "/bin/bye")).exists)
   end
+  -- A program named whole is the one meant, whatever it is near.
+  assert(Fs.mkdirs(tree .. "/cmd/hit"))
+  assert(Fs.write(tree .. "/cmd/hit/main.tl", "print(1)\n"))
+  local whole = verbs_fixture.expect(tree, "build", { "build", "--host", "hi" }, 1)
+  assert(whole.stderr:find("under hi; did you mean cmd/hi?\n", 1, true) ~= nil, whole.stderr)
 end
 
 local function test_uses_takes_paths_to_narrow_it(tmp: string)
