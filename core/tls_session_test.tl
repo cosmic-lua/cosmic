@@ -399,6 +399,31 @@ local function test_a_strict_client_names_the_opt_in_when_the_server_resets()
     classical_said:find("classical", 1, true) == nil, classical_said)
 end
 
+--- A client that refuses the server's certificate says so though its
+--- alert cannot be sent: the failure is not taken for the connection's,
+--- which another address may do better.
+local function test_a_certificate_refused_where_the_alert_cannot_be_sent()
+  local server_config = assert(tls.config({ TlsFixture.pair("a") }))
+  local client_config = assert(tls.client(TlsFixture.read("ca.pem")))
+  local client_socket <close>, accepted = connected()
+  local server_socket <close> = accepted
+  local client = assert(tls.session(client_config, client_socket:fd(), "other.test"))
+  local server = assert(tls.session(server_config, server_socket:fd()))
+  local _, _, stop = client:handshake()
+  assert(stop == tls.READ)
+  assert(socket_fixture.wait(server_socket:fd(), false, 5000))
+  local _, _, answered = server:handshake()
+  assert(answered == tls.READ)
+  -- Every write of the client fails from here on.
+  assert(raw.shutdown(client_socket:fd(), "write"))
+  assert(socket_fixture.wait(client_socket:fd(), false, 5000))
+  local done, why, stopped, lost = client:handshake()
+  client:free()
+  server:free()
+  assert(not done and stopped == tls.FAILED and lost == false, tostring(why) .. ", lost " .. tostring(lost))
+  assert(tostring(why):find("certificate", 1, true) ~= nil, why)
+end
+
 --- TLS 1.2, which a server takes only where it is classical, agrees
 --- only on an ECDHE key exchange, for forward secrecy, and an AEAD
 --- cipher with a 256-bit key, AES-256-GCM or ChaCha20-Poly1305. A

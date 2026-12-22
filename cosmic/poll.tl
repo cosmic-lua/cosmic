@@ -64,9 +64,10 @@ local record Poll
     --- a task killed, or one a failed run closed where it waited.
     join: function(Task, timeout_ns?: integer): (true) | (nil, Failure)
     --- Ends the task at its next wait: the wait it is in, if any, and
-    --- every one after, fail at once with a Failure of kind "cancelled" --
-    --- but for one in [`Poll.shielded`], which waits on as though the
-    --- task were not cancelled. A task that has ended is left alone.
+    --- every one after, fail at once with a Failure of kind "cancelled",
+    --- and so does a read of a [`Net.Conn`] that would not have waited --
+    --- but for one in [`Poll.shielded`], which goes on as though the task
+    --- were not cancelled. A task that has ended is left alone.
     cancel: function(Task)
     --- Ends the task now, where it waits or before it starts, without
     --- resuming it: the pending `<close>` variables of its own coroutine
@@ -1542,6 +1543,14 @@ Waits.give_way = function()
   -- A wait that is over already: it ends after the next poll, so what a
   -- descriptor or the clock has for the others comes first.
   local _, _ = park(task, { task = task, expiry_ok = true }, 0)
+end
+
+Waits.cancelled = function(): boolean
+  local task = own_task()
+  if task == nil or not task.cancelled or task.shields > 0 then return false end
+  if task.killed or not coroutine.isyieldable() then return false end
+  local _, _ = park(task, { task = task }, 0)
+  return true
 end
 
 Waits.delay = function(ns: integer): (true) | (nil, Failure)

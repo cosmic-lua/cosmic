@@ -3,13 +3,7 @@
 --- the build refuses is internal/build/shape_specs_test.tl's.
 local Json = require("cosmic.json")
 local Shape = require("cosmic.shape")
-
---- The node a record's spec describes.
-local function described<T>(spec: Shape.Spec<T>): Shape.Node
-  local describe = spec.describe
-  assert(describe ~= nil, "a spec that describes nothing")
-  return describe()
-end
+local ShapeFixture = require("internal.build.shape_fixture")
 
 local enum Level
   "debug"
@@ -63,7 +57,7 @@ local GOOD <const> = [[{
 }]]
 
 local function test_the_node_describes_the_fields()
-  local node = described(PROFILE.spec)
+  local node = ShapeFixture.described(PROFILE.spec)
   assert(node.kind == "record" and not node.optional)
   local fields = assert(node.fields)
   local names: mut {string} = {}
@@ -83,7 +77,7 @@ local function test_the_node_describes_the_fields()
     values[#values + 1] = tostring(value)
   end
   assert(level.kind == "one_of" and table.concat(values, ",") == "debug,info,warn")
-  local strict = described(PROFILE:strict().spec)
+  local strict = ShapeFixture.described(PROFILE:strict().spec)
   assert(strict.strict == true and assert(assert(strict.fields)["address"]).strict == true)
 end
 
@@ -183,7 +177,7 @@ local function test_a_union_of_records_is_the_one_whose_own_field_the_value_hold
   -- strict, a record of the union refuses a key it does not name
   local _, extra = GRANTED:strict():decode_into([[{"grants": [{"calls": "fork", "letters": "r"}]}]])
   assert(extra == "Granted: $.grants[0].letters: unknown key", extra)
-  local node = described(GRANTED.spec)
+  local node = ShapeFixture.described(GRANTED.spec)
   local grants = assert(node.fields)["grants"]
   local union = assert(assert(grants).of)
   assert(union.kind == "union" and table.concat(assert(union.by), ",") == "calls,path", union.kind)

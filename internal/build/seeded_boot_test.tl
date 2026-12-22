@@ -9,18 +9,18 @@ local SeededBoot = require("internal.build.seeded_boot")
 local TrainSuites = require("ci.train_suites")
 local exit_status = require("internal.build.exit_status")
 
-Test.policy{ grants = { { path = "build.zig", letters = "r" } } }
+Test.policy{ grants = { { path = "build.zig", letters = "r" }, { path = "internal/build/vendor_libs.zig", letters = "r" } } }
 
---- The records are build.zig's: one line a target of its `targets`, as
+--- The records are the build's: one line a target of vendor_libs.zig's `targets`, as
 --- `targetRecord` formats it for the release configuration, in its order.
 local function test_the_records_are_build_zigs_targets()
-  local source = assert(Fs.read("build.zig"))
+  local source = assert(Fs.read("internal/build/vendor_libs.zig"))
   local lines: mut {string} = {}
   for id, name, os, arch in source:gmatch(
       '%.id = (%d+), %.name = "([^"]+)", %.uname_os = "([^"]+)", %.uname_arch = "([^"]+)"') do
     lines[#lines + 1] = id .. "\t1\trelease\t" .. name .. "\t" .. os .. "\t" .. arch .. "\n"
   end
-  assert(#lines >= 3, "build.zig's targets were not read: " .. tostring(#lines))
+  assert(#lines >= 3, "vendor_libs.zig's targets were not read: " .. tostring(#lines))
   assert(source:find("release_configuration", 1, true) ~= nil)
   assert(table.concat(lines) == SeededBoot.records, table.concat(lines))
 end

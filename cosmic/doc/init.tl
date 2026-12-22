@@ -61,7 +61,9 @@ local modules_of = Search.modules_of
 local named = Search.named
 local named_all = Search.named_all
 local refuse_pure = Search.refuse_pure
+local call_line = Pages.call_line
 local compact_text = Pages.compact_text
+local is_offered = Pages.is_offered
 local render_text = Pages.render_text
 local taking_of = Members.taking_of
 local text = Examples.text
@@ -869,7 +871,8 @@ local BRIEF_NOTE <const> = 100
 --- What a search for `words` finds, a line each and no page: `Module.name(signature) -- first sentence`, for each
 --- function the query names or the search relates to, in the order [`Doc.lookup`] gives, leaving out the modules'
 --- tests and examples. For a name that several modules share ("walk"), or a word to search for, which a page of each
---- would show whole and at length. `found` is false when there is no line; `said` counts them.
+--- would show whole and at length. A field of a function's type is listed where its module hands it out itself, or
+--- where it is a method. `found` is false when there is no line; `said` counts them.
 --- Nil and a [`Failure`] when a database cannot be read.
 function Doc.brief(view: Doc.View, words: {string}): (Doc.Answer) | (nil, Failure)
   -- Several by_name names are each looked up as alone, as [`Doc.answer`] does; other words are one query.
@@ -896,12 +899,17 @@ function Doc.brief(view: Doc.View, words: {string}): (Doc.Answer) | (nil, Failur
   local lines: mut {string} = {}
   local seen: mut {string: boolean} = {}
   for _, entry in ipairs(found) do
-    local listed = (entry.kind == "function" and entry.signature:sub(1, 15) ~= "local function ") or entry.kind == "module"
+    local called, called_why = is_offered(view, entry)
+    if called == nil then return nil, Failure.new(called_why) end
+    local listed = called or (entry.kind == "function" and entry.signature:sub(1, 15) ~= "local function ") or
+      entry.kind == "module"
     local module = entry.module
     if listed and module:sub(-5) ~= "_test" and module:sub(-8) ~= "_example" then
-      local name = if entry.kind == "module" then module else module .. " " .. clipped(entry.signature:gsub("^function ", ""), BRIEF_SIGNATURE) end
-      if seen[name] ~= true then
-        seen[name] = true
+      local name = if entry.kind == "module" then module else module .. " " .. clipped(call_line(entry), BRIEF_SIGNATURE) end
+      -- A method that its record declares and its module defines (`function Watch.close(self: Watch)`) is one line.
+      local key = module .. " " .. entry.symbol
+      if seen[key] ~= true then
+        seen[key] = true
         local note = clipped(first_sentence(entry.text), BRIEF_NOTE)
         lines[#lines + 1] = name .. (if note ~= "" then " -- " .. note else "" end)
       end
@@ -916,7 +924,7 @@ end
 function Doc.listing(brief: Doc.Answer): string?
   local first: string? = nil
   for _, line in ipairs(brief.lines) do
-    first = line:match("^%S+ ([%w_.:]+)%(")
+    first = line:match("^%S+ ([%w_.:]*[%w_])[<%(:?]")
     if first ~= nil then break end
   end
   if first == nil then return nil end

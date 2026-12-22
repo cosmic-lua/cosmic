@@ -6,13 +6,9 @@ local Array = require("cosmic.array")
 local Json = require("cosmic.json")
 local Test = require("cosmic.test")
 local json_query = require("cmd.cosmic.json_query")
+local JsonFixture = require("internal.build.json_fixture")
 
---- The value `text` decodes to, or a failed assertion naming why.
-local function decoded(text: string, opts?: Json.DecodeOptions): Json.Value?
-  local value, err = Json.decode(text, opts)
-  assert(err == nil, "decode failed on " .. text .. ": " .. tostring(err))
-  return value
-end
+local decoded = JsonFixture.decoded
 
 local function encoded(value: any): string
   local text, err = Json.encode_any(value)

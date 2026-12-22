@@ -23,11 +23,11 @@ local Clock = require("cosmic.clock")
 local sys = require("cosmic.sys")
 local artifact = require("internal.build.artifact")
 local build_paths = require("internal.build.paths")
-local confine = require("internal.build.confine")
 local harness_epoch = require("internal.build.harness_epoch")
 local Test = require("cosmic.test")
 local support = require("internal.build.test_support_fixture")
 local await = require("internal.build.await_fixture").await
+local SandboxedFixture = require("internal.build.sandboxed_fixture")
 
 --- What a sandboxed run of `cosmic test` needs of the host, the
 --- program it runs, roots of their own for its workers (`nests`), and
@@ -79,19 +79,7 @@ end
 ]]))
 end
 
---- Ends the running test as skipped ([`Test.skip`]) where a run that said
---- `text` sandboxed no worker. A host that refuses a worker's workers a
---- sandbox of their own -- one running the tests as root, this test's run
---- confined in a sandbox already -- checks nothing here (CI's unprivileged
---- runner nests them), and a platform that sandboxes no worker has none to
---- check.
-local function skip_if_unsandboxed(text: string)
-  if text:find("; sandboxed", 1, true) then return end
-  if assert(sys.uname()).sysname == "Linux" then
-    Test.skip(confine.unsandboxed_reason(text), "nest")
-  end
-  Test.skip("this platform sandboxes no worker")
-end
+local skip_if_unsandboxed = SandboxedFixture.skip_if_unsandboxed
 
 --- The environment a sandboxed run of the suite is started with, its
 --- shared cache at `cache` and `harness_salt` where given.

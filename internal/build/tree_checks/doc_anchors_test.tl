@@ -4,23 +4,14 @@
 
 local fixture = require("internal.build.docs_fixture")
 local tree_docs = require("internal.build.tree_checks.docs")
+local AnchorFixture = require("internal.build.tree_checks.anchor_fixture")
 
 --- Lines as one source file's text.
 local function source(...: string): string
   return table.concat({ ... }, "\n") .. "\n"
 end
 
---- An anchor module of one documented string field, `field`.
-local function anchor(name: string, field: string): string
-  return source(
-    "--- Doc anchors.",
-    "local record " .. name,
-    "  --- what " .. field .. " means here",
-    "  " .. field .. ": string",
-    "end",
-    "local value: " .. name .. " = { " .. field .. " = \"" .. field .. "\" }",
-    "return value")
-end
+local anchor = AnchorFixture.source
 
 local function test_two_anchors_sharing_a_name_are_flagged(dir: string)
   local db = fixture.database(dir, {

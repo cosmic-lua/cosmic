@@ -10,17 +10,13 @@ local Test = require("cosmic.test")
 local Bench = require("cosmic.bench")
 local Rand = require("cosmic.rand")
 local raw = require("internal.cosmic.cipher")
+local CryptoFixture = require("internal.build.crypto_fixture")
 
 local function unhex(hex: string): string
   return (assert(Codec.unhex(hex)))
 end
 
---- `s` with bit `bit` (0 is the lowest bit of the first byte) inverted.
-local function flipped(s: string, bit: integer): string
-  local at = bit // 8 + 1
-  local byte = assert(s:byte(at))
-  return s:sub(1, at - 1) .. string.char(byte ~ (1 << (bit % 8))) .. s:sub(at + 1)
-end
+local flipped = CryptoFixture.flipped
 
 --- Asserts that `sealed` does not open, and that the refusal says why.
 local function refused(key: string, nonce: string, sealed: string, aad: string?, what: string)

@@ -4,13 +4,11 @@ local Array = require("cosmic.array")
 local Ast = require("lang.ast")
 local Node = require("internal.build.syntax_node")
 local Test = require("cosmic.test")
+local SyntaxFixture = require("internal.build.syntax_fixture")
 
 Test.policy{}
 
-local function parsed(source: string): Ast.Chunk
-  local chunk, why = Node.parse(source, "t.tl")
-  return (assert(chunk, why))
-end
+local parsed = SyntaxFixture.parsed
 
 local function test_a_source_with_an_error_is_refused_with_its_first_error_and_its_fix()
   local chunk, why = Node.parse("local x = 1\nif x then\n", "broken.tl")

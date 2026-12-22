@@ -35,9 +35,14 @@
 --- beside the parser's; [`internal.build.error_catalog`] adds the checker's.
 ---
 --- The core never calls `setlocale`, so `%w` in the patterns below is ASCII.
+---
+--- The core reads the common tokens (core/lexer.c): names, operators, brackets, strings with no escape, decimal integers,
+--- line comments and the space between them. What it stops at is read here: each form that is long, that may be refused or
+--- that depends on the token before it.
+local raw = require("internal.cosmic.lexer")
 local SyntaxCodes = require("lang.syntax_codes")
 
-local find, byte, sub, capture, concat = string.find, string.byte, string.sub, string.match, table.concat -- checked: overload_value
+local find, byte, sub, concat = string.find, string.byte, string.sub, table.concat -- checked: overload_value
 local math_type = math.type
 
 local record Lexer
@@ -164,7 +169,7 @@ local record Lexer
     number: mut {integer: number}
     --- The comments before the token, in source order. Absent where there
     --- are none.
-    comments: mut {integer: {Comment}}
+    comments: mut {integer: mut {Comment}}
   end
 
   --- A lexical error. `y`, `x`, `offset` and `length` place the bytes at
@@ -270,72 +275,12 @@ local lua_words: {string} = {
 
 local added_words: {string} = { "match", "continue", "mut", "is", "asserts", "userdata", "as" }
 
-local words: mut {string: boolean} = {}
-for _, w in ipairs(lua_words) do
-  words[w] = true
-end
-for _, w in ipairs(added_words) do
-  words[w] = true
-end
-
 local reserved_set: mut {string: boolean} = {}
-for w in pairs(words) do
+for _, w in ipairs(lua_words) do
   reserved_set[w] = true
 end
-
--- What a byte begins: a name (1), a blank (2), a line break (3), a token of
--- one byte (4), a digit (5), a quote (6), an operator of one byte or two
--- (7), `-` (8), `.` (9), `:` (10) or `[` (11). Any other byte is looked at
--- singly.
-local class: mut {integer: integer} = {}
-for c = byte("a"), byte("z") do -- untyped: call*2
-  class[c] = 1 -- checked: float_key
-end
-for c = byte("A"), byte("Z") do -- untyped: call*2
-  class[c] = 1 -- checked: float_key
-end
-class[byte("_")] = 1 -- untyped: call
-for _, c in ipairs({ 32, 9, 11, 12 }) do
-  class[c] = 2
-end
-class[10] = 3
-class[13] = 3
-for c = byte("0"), byte("9") do -- untyped: call*2
-  class[c] = 5 -- checked: float_key
-end
-class[34] = 6
-class[39] = 6
-
--- The bytes that begin an operator of one byte or two, with the bytes that
--- may follow to make it two.
-local second: {integer: {integer: boolean}} = {
-  [byte("=")] = { [byte("=")] = true }, -- untyped: call*2
-  [byte("~")] = { [byte("=")] = true }, -- untyped: call*2
-  [byte("<")] = { [byte("=")] = true, [byte("<")] = true }, -- untyped: call*3
-  [byte(">")] = { [byte("=")] = true, [byte(">")] = true }, -- untyped: call*3
-  [byte("/")] = { [byte("/")] = true }, -- untyped: call*2
-}
-for c in pairs(second) do
-  class[c] = 7
-end
-class[byte("-")] = 8 -- untyped: call
-class[byte(".")] = 9 -- untyped: call
-class[byte(":")] = 10 -- untyped: call
-class[byte("[")] = 11 -- untyped: call
-
-local bracket_kinds: {string: Lexer.Kind} = {
-  ["("] = "(", [")"] = ")", ["{"] = "{", ["}"] = "}", ["]"] = "]", [","] = ",", ["?"] = "?", [";"] = ";",
-  ["#"] = "op", ["+"] = "op", ["*"] = "op", ["%"] = "op", ["^"] = "op", ["&"] = "op", ["|"] = "op",
-}
-local one_text: mut {integer: string} = {}
-local one_kind: mut {integer: Lexer.Kind} = {}
-for text, kind in pairs(bracket_kinds) do
-  one_text[byte(text)] = text -- untyped: call
-  one_kind[byte(text)] = kind -- untyped: call
-  class[byte(text)] = 4 -- untyped: call
-end
-for _, text in ipairs({ "=", "~", "<", ">", "/" }) do
-  one_text[byte(text)] = text -- untyped: call
+for _, w in ipairs(added_words) do
+  reserved_set[w] = true
 end
 
 local simple_escape: {integer: string} = {
@@ -661,15 +606,13 @@ function Lexer.lex(source: string, name: string): Lexer.Lexed
     kind = {}, text = {}, offset = {}, y = {}, line = {}, yend = {}, xend = {}, value = {}, number = {}, comments = {},
   }
   local kinds, texts, offsets, ys = tokens.kind, tokens.text, tokens.offset, tokens.y
-  local line_offsets, values, comments_at = tokens.line, tokens.value, tokens.comments
+  local line_offsets, values = tokens.line, tokens.value
   tokens.line[#tokens.line + 1] = 1
   local errors: {Lexer.Error} = {}
-  local n = 0
   local len = #source
   local pos = 1
   local line = 1
   local line_start = 1
-  local pending: {Lexer.Comment}? = nil
 
   -- A `#!` first line is the shell's, for a script run by its own name (`#!/usr/bin/env cosmic`), as Lua skips it: it is no
   -- token and no comment, and its line break is read as any other, so every later token keeps its line.
@@ -681,139 +624,87 @@ function Lexer.lex(source: string, name: string): Lexer.Lexed
   -- cascade for the line's bytes. `shebang_after` is the offset the mark's token ends before.
   local shebang_after = if sub(source, 1, 5) == "\239\187\191#!" then 4 else 0 end
 
-  -- Each branch that reads a token gives its `kind`, its `text` and the offset `e` of its last byte, and the foot of
-  -- the loop makes the token. What only some tokens carry is entered here, under the number of the token to come.
-  while pos <= len do
+  -- Each pass reads the one token the core stopped at. A branch gives its `kind`, its `text` and the offset `e` of its
+  -- last byte, and the foot of the loop makes the token. What only some tokens carry is entered here, under the number of
+  -- the token to come.
+  while true do
+    pos, line, line_start = raw.run(source, tokens, reserved_set, pos, line, line_start)
+    if pos > len then
+      break
+    end
+    local n = #kinds
     local b = byte(source, pos) -- untyped: call
-    local c = class[b]
     local first_line = line
     local kind: Lexer.Kind? = nil
     local text = ""
     local e = pos
-    if c == 1 then
-      local word = capture(source, "^[%a_][%w_]*", pos)
-      assert(word ~= nil, "an identifier begins at a byte of class 1")
-      text = word
-      e = pos + #text - 1
-      kind = if words[text] == true then "keyword" else "identifier" end
-    elseif c == 2 then
-      pos = pos + 1
-      if class[byte(source, pos)] == 2 then -- untyped: call
-        pos = find(source, "[^ \t\v\f]", pos + 1) or len + 1
-      end
-    elseif c == 4 then
-      kind = one_kind[b]
-      local fixed = one_text[b]
-      if fixed ~= nil then
-        text = fixed
-      end
-    elseif c == 3 then
-      line = line + 1
-      pos = pos + break_at(source, pos)
-      line_start = pos
-      line_offsets[#line_offsets + 1] = pos
-    elseif c == 7 then
-      kind = "op"
-      local follows = second[b]
-      if follows ~= nil and follows[byte(source, pos + 1)] == true then -- untyped: call
-        e = pos + 1
-        text = sub(source, pos, e)
-      else
-        local fixed = one_text[b]
-        if fixed ~= nil then
-          text = fixed
-        end
-      end
-    elseif c == 8 and byte(source, pos + 1) ~= 45 then -- untyped: call
-      kind = "op"
-      text = "-"
-    elseif c == 8 then
-      -- `--`: a line comment, or a long one the grammar cuts.
+    if b == 45 then
+      -- `--[[`: a long comment, which the grammar cuts.
       local x = pos - line_start + 1
       local _, open_end, level = find(source, "^%[(=*)%[", pos + 2)
-      if open_end ~= nil and level ~= nil then
-        local close = "]" .. level .. "]"
-        local cs, ce = find(source, close, open_end + 1, true)
-        if cs == nil or ce == nil then
-          local text_to_end = sub(source, pos)
-          local yend, yend_start, end_y, end_x = span_end(tokens, text_to_end, pos, line, line_start)
-          kind = "$ERR$"
-          text = text_to_end
-          e = len
-          mark_end(tokens, n + 1, line, x, len - pos + 1, end_y, end_x)
-          add_error(errors, name, "unterminated_long_comment", "unfinished long comment", -- checked: view_as_mut
-            "write line comments, which begin each line with `--`; a long comment is not in the grammar" ..
-              " and this one has no closing `" .. close .. "`", pos, len - pos + 1, line, x)
-          line, line_start = yend, yend_start
-        else
-          local comment_text = sub(source, pos, ce)
-          local comments = pending or {}
-          comments[#comments + 1] = { -- checked: view_written
-            text = comment_text, offset = pos, length = ce - pos + 1, y = line, x = x,
-          }
-          pending = comments
-          add_error(errors, name, "long_comment", "long comments are not in the grammar", -- checked: view_as_mut
-            "write line comments: begin each line of the comment with `--`", pos, ce - pos + 1, line, x)
-          line, line_start = advance_lines(tokens, comment_text, pos, line, line_start)
-          pos = ce + 1
-        end
+      assert(open_end ~= nil and level ~= nil, "the core stops at a long comment")
+      local close = "]" .. level .. "]"
+      local cs, ce = find(source, close, open_end + 1, true)
+      if cs == nil or ce == nil then
+        local text_to_end = sub(source, pos)
+        local yend, yend_start, end_y, end_x = span_end(tokens, text_to_end, pos, line, line_start)
+        kind = "$ERR$"
+        text = text_to_end
+        e = len
+        mark_end(tokens, n + 1, line, x, len - pos + 1, end_y, end_x)
+        add_error(errors, name, "unterminated_long_comment", "unfinished long comment", -- checked: view_as_mut
+          "write line comments, which begin each line with `--`; a long comment is not in the grammar" ..
+            " and this one has no closing `" .. close .. "`", pos, len - pos + 1, line, x)
+        line, line_start = yend, yend_start
       else
-        local ce = (find(source, "[\r\n]", pos + 2) or len + 1) - 1
-        local comments = pending or {}
-        local comment: Lexer.Comment = {
-          text = sub(source, pos, ce), offset = pos, length = ce - pos + 1, y = line, x = x,
-        }
-        comments[#comments + 1] = comment -- checked: view_written
-        pending = comments
+        local comment_text = sub(source, pos, ce)
+        local comments = tokens.comments[n + 1] or {}
+        comments[#comments + 1] = { text = comment_text, offset = pos, length = ce - pos + 1, y = line, x = x }
+        tokens.comments[n + 1] = comments
+        add_error(errors, name, "long_comment", "long comments are not in the grammar", -- checked: view_as_mut
+          "write line comments: begin each line of the comment with `--`", pos, ce - pos + 1, line, x)
+        line, line_start = advance_lines(tokens, comment_text, pos, line, line_start)
         pos = ce + 1
       end
-    elseif c == 6 then
+    elseif b == 34 or b == 39 then
+      -- A string with an escape, or that its line ends.
       local x = pos - line_start + 1
-      local s = find(source, if b == 34 then "[\"\\\r\n]" else "['\\\r\n]" end, pos + 1)
-      if s ~= nil and byte(source, s) == b then -- untyped: call
-        -- No escape and no line break: the common string, on one line.
-        kind = "string"
-        text = sub(source, pos, s)
-        e = s
-        tokens.value[n + 1] = sub(source, pos + 1, s - 1)
-      else
-        local close, stop, bad_at, bad_length, bad_fix = read_string(source, pos, b)
-        local token_text = sub(source, pos, stop)
-        local value: string? = nil
-        if close > 0 and bad_at == 0 then
-          value = decode(sub(source, pos + 1, close - 1))
-        end
-        local yend, yend_start, end_y, end_x = span_end(tokens, token_text, pos, line, line_start)
-        kind = if close > 0 and bad_at == 0 then "string" else "$ERR$" end
-        text = token_text
-        e = stop
-        if value ~= nil then
-          values[n + 1] = value
-        end
-        mark_end(tokens, n + 1, line, x, stop - pos + 1, end_y, end_x)
-        if close == 0 then
-          local quote = if b == 34 then "\"" else "'" end
-          add_error(errors, name, "unterminated_string", "unterminated string", -- checked: view_as_mut
-            "close the string with a matching `" .. quote .. "` before the end of its line; to carry it onto the" ..
-              " next line end this line with `\\`, or write a long string `[[ ... ]]`",
-            pos, stop - pos + 1, line, x)
-        elseif bad_at > 0 then
-          -- The lines the token has are entered by now: the one the bad escape is on is the last that begins before it.
-          local bad_line, bad_start = line, line_start
-          while true do
-            local following = line_offsets[bad_line + 1]
-            if following == nil or following > bad_at then
-              break
-            end
-            bad_line, bad_start = bad_line + 1, following
-          end
-          add_error(errors, name, "bad_escape", -- checked: view_as_mut
-            "invalid escape `\\" .. shown(sub(source, bad_at + 1, bad_at + bad_length - 1)) .. "`",
-            bad_fix, bad_at, bad_length, bad_line, bad_at - bad_start + 1)
-        end
-        line, line_start = yend, yend_start
+      local close, stop, bad_at, bad_length, bad_fix = read_string(source, pos, b)
+      local token_text = sub(source, pos, stop)
+      local value: string? = nil
+      if close > 0 and bad_at == 0 then
+        value = decode(sub(source, pos + 1, close - 1))
       end
-    elseif c == 5 or (c == 9 and (byte(source, pos + 1) or 0) >= 48 and (byte(source, pos + 1) or 0) <= 57) then -- untyped: call*2
+      local yend, yend_start, end_y, end_x = span_end(tokens, token_text, pos, line, line_start)
+      kind = if close > 0 and bad_at == 0 then "string" else "$ERR$" end
+      text = token_text
+      e = stop
+      if value ~= nil then
+        values[n + 1] = value
+      end
+      mark_end(tokens, n + 1, line, x, stop - pos + 1, end_y, end_x)
+      if close == 0 then
+        local quote = if b == 34 then "\"" else "'" end
+        add_error(errors, name, "unterminated_string", "unterminated string", -- checked: view_as_mut
+          "close the string with a matching `" .. quote .. "` before the end of its line; to carry it onto the" ..
+            " next line end this line with `\\`, or write a long string `[[ ... ]]`",
+          pos, stop - pos + 1, line, x)
+      elseif bad_at > 0 then
+        -- The lines the token has are entered by now: the one the bad escape is on is the last that begins before it.
+        local bad_line, bad_start = line, line_start
+        while true do
+          local following = line_offsets[bad_line + 1]
+          if following == nil or following > bad_at then
+            break
+          end
+          bad_line, bad_start = bad_line + 1, following
+        end
+        add_error(errors, name, "bad_escape", -- checked: view_as_mut
+          "invalid escape `\\" .. shown(sub(source, bad_at + 1, bad_at + bad_length - 1)) .. "`",
+          bad_fix, bad_at, bad_length, bad_line, bad_at - bad_start + 1)
+      end
+      line, line_start = yend, yend_start
+    elseif b >= 48 and b <= 57 or b == 46 then
       local ne = numeral_end(source, pos)
       local number_text = sub(source, pos, ne)
       local x = pos - line_start + 1
@@ -845,67 +736,45 @@ function Lexer.lex(source: string, name: string): Lexer.Lexed
       if value ~= nil then
         tokens.number[n + 1] = value
       end
-    elseif c == 9 then
-      if byte(source, pos + 1) == 46 then -- untyped: call
-        kind = "op"
-        e = pos + 1
-        if byte(source, pos + 2) == 46 then -- untyped: call
-          kind = "..."
-          e = pos + 2
-        end
-        text = sub(source, pos, e)
-      else
-        kind = "."
-        text = "."
-      end
-    elseif c == 10 then
-      if byte(source, pos + 1) ~= 58 then -- untyped: call
-        kind = ":"
-        text = ":"
-      else
-        local x = pos - line_start + 1
-        local _, le, label = find(source, "^::[ \t]*([%a_][%w_]*)[ \t]*::", pos)
-        e = le or pos + 1
-        kind = "$ERR$"
-        text = sub(source, pos, e)
-        add_error(errors, name, "label_or_goto", -- checked: view_as_mut
-          if label then "the label `" .. text .. "` is not in the grammar" else "`::` is not in the grammar" end,
-          "delete the label, and write `continue` where a `goto" .. (if label then " " .. label else "" end) ..
-            "` skipped the rest of a pass of a loop; restructure any other jump with an `if` around the code to" ..
-            " skip, or move the code into a function and `return` from it", pos, e - pos + 1, line, x)
-      end
-    elseif c == 11 then
+    elseif b == 58 then
+      local x = pos - line_start + 1
+      local _, le, label = find(source, "^::[ \t]*([%a_][%w_]*)[ \t]*::", pos)
+      e = le or pos + 1
+      kind = "$ERR$"
+      text = sub(source, pos, e)
+      add_error(errors, name, "label_or_goto", -- checked: view_as_mut
+        if label then "the label `" .. text .. "` is not in the grammar" else "`::` is not in the grammar" end,
+        "delete the label, and write `continue` where a `goto" .. (if label then " " .. label else "" end) ..
+          "` skipped the rest of a pass of a loop; restructure any other jump with an `if` around the code to" ..
+          " skip, or move the code into a function and `return` from it", pos, e - pos + 1, line, x)
+    elseif b == 91 then
       local _, open_end, level = find(source, "^%[(=*)%[", pos)
-      if open_end == nil or level == nil then
-        kind = "["
-        text = "["
+      assert(open_end ~= nil and level ~= nil, "the core stops at a long string")
+      local x = pos - line_start + 1
+      local close = "]" .. level .. "]"
+      local cs, ce = find(source, close, open_end + 1, true)
+      local last = ce or len
+      local token_text = sub(source, pos, last)
+      local yend, yend_start, end_y, end_x = span_end(tokens, token_text, pos, line, line_start)
+      local value: string? = nil
+      if cs then
+        local contents = sub(source, open_end + 1 + break_at(source, open_end + 1), cs - 1)
+        if find(contents, "\r", 1, true) then
+          contents = normalised(contents)
+        end
+        value = contents
       else
-        local x = pos - line_start + 1
-        local close = "]" .. level .. "]"
-        local cs, ce = find(source, close, open_end + 1, true)
-        local last = ce or len
-        local token_text = sub(source, pos, last)
-        local yend, yend_start, end_y, end_x = span_end(tokens, token_text, pos, line, line_start)
-        local value: string? = nil
-        if cs then
-          local contents = sub(source, open_end + 1 + break_at(source, open_end + 1), cs - 1)
-          if find(contents, "\r", 1, true) then
-            contents = normalised(contents)
-          end
-          value = contents
-        else
-          add_error(errors, name, "unterminated_long_string", "unterminated long string", -- checked: view_as_mut
-            "close the string with `" .. close .. "`", pos, last - pos + 1, line, x)
-        end
-        kind = if cs then "string" else "$ERR$" end
-        text = token_text
-        e = last
-        if value ~= nil then
-          values[n + 1] = value
-        end
-        mark_end(tokens, n + 1, line, x, last - pos + 1, end_y, end_x)
-        line, line_start = yend, yend_start
+        add_error(errors, name, "unterminated_long_string", "unterminated long string", -- checked: view_as_mut
+          "close the string with `" .. close .. "`", pos, last - pos + 1, line, x)
       end
+      kind = if cs then "string" else "$ERR$" end
+      text = token_text
+      e = last
+      if value ~= nil then
+        values[n + 1] = value
+      end
+      mark_end(tokens, n + 1, line, x, last - pos + 1, end_y, end_x)
+      line, line_start = yend, yend_start
     elseif b == 33 and not not_equal_at(source, pos) and ys[n] == line and
         (kinds[n] == "identifier" or kinds[n] == ")" or kinds[n] == "]") then
       -- A `!` after a name, a call or an index on its line is the "must" of the value: `Fs.read(p)!`. What it
@@ -942,12 +811,7 @@ function Lexer.lex(source: string, name: string): Lexer.Lexed
       add_error(errors, name, "stray_byte", "stray " .. what, fix, pos, e - pos + 1, line, x) -- checked: view_as_mut
     end
     if kind ~= nil then
-      n = n + 1
       kinds[#kinds + 1], texts[#texts + 1], offsets[#offsets + 1], ys[#ys + 1] = kind, text, pos, first_line
-      if pending ~= nil then
-        comments_at[n] = pending
-        pending = nil
-      end
       pos = e + 1
       if pos == shebang_after then
         pos = (find(source, "[\r\n]", pos + 2) or len + 1)
@@ -955,12 +819,8 @@ function Lexer.lex(source: string, name: string): Lexer.Lexed
     end
   end
 
-  n = n + 1
   tokens.kind[#tokens.kind + 1], tokens.text[#tokens.text + 1] = "$EOF$", ""
   tokens.offset[#tokens.offset + 1], tokens.y[#tokens.y + 1] = pos, line
-  if pending ~= nil then
-    tokens.comments[n] = pending
-  end
   -- Source that is not UTF-8 text is refused, once, at its first bad byte. Pure ASCII, nearly every file, holds none.
   if find(source, "[\128-\255]") ~= nil then
     local good, bad = utf8.len(source)

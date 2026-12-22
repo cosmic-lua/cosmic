@@ -141,6 +141,28 @@ local function test_unbase64_lines_skips_mime_line_breaks()
   assert(assert(Codec.unbase64_lines("Zg==\r\n\r\n")) == "f")
 end
 
+--- Texts long enough for the path simdutf takes on AVX-512 and NEON where lines are of one length: it reads ahead by
+--- the first line's length (NEON only up to 256 characters), and at the first block that does not fit, the general
+--- decoder takes over for the rest. Another host decodes the same texts by that decoder alone.
+local function test_unbase64_lines_reads_long_lines_of_uneven_lengths()
+  local bytes = Rand.new(1):bytes(12800)
+  local flat = Codec.base64(bytes)
+  for _, widths in ipairs({ { 128 }, { 200 }, { 512 }, { 1000 }, { 200, 200, 200, 137 }, { 300, 129, 64 }, { 128, 4, 1 } }) do
+    for _, ending in ipairs({ "\n", "\r\n" }) do
+      local lines: mut {string} = {}
+      local at, turn = 1, 0
+      while at <= #flat do
+        local width = widths[turn % #widths + 1]!
+        lines[#lines + 1] = flat:sub(at, at + width - 1)
+        at = at + width
+        turn = turn + 1
+      end
+      local name = table.concat(widths, ",") .. (if ending == "\n" then " LF" else " CRLF" end)
+      assert(assert(Codec.unbase64_lines(table.concat(lines, ending)), name) == bytes, name)
+    end
+  end
+end
+
 local function test_unbase64_lines_refuses_as_unbase64_does_at_the_place_in_the_text()
   local cases: {Refusal} = {
     { text = "Zm9v\r\nZm9", says = "length 7 without its line breaks, not a multiple of 4" },
