@@ -15,7 +15,7 @@ local type TsStatus = require("cosmic.tailscale.node")
 local Web = require("cosmic.web")
 local sys = require("cosmic.sys")
 
---- The last test serves a stand-in daemon on a socket file.
+--- Some tests serve a stand-in daemon on a socket file.
 Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" }, requires = { "unix_socket" } }
 
 --- A user's node, which the policy grants `example.com/cap/admin`.
@@ -765,17 +765,20 @@ local record Switched
   mut login: string
   --- Whether a whois waits before its reply, as it was when asked.
   mut held: boolean
+  --- Whether it refuses to say its status.
+  mut mute: boolean
   --- The addresses asked about, in order.
   mut asked: mut {string}
 end
 
 --- Serves `d` at a socket under `tmp` while `fn` runs with a function
 --- that says whom the app takes the connection from an address for, ""
---- for nobody. A reply is kept for 30 s, so the daemon's node is looked
+--- for nobody and "unasked" for a 503. A reply is kept for 30 s, so the daemon's node is looked
 --- at after each half second.
 local function with_switched(tmp: string, d: Switched, fn: function(who: function(address: string): string))
   local function daemon(req: Server.Request): Server.Reply
     if req.target == "/localapi/v0/status?peers=false" then
+      if d.mute then return { status = 500, body = "no status\n" } end
       return { status = 200, body = '{"Version": "1.90.0", "Self": {"ID": "1", "PublicKey": "' .. d.key .. '"}}' }
     end
     local address = req.target:match("addr=(.*)$") or ""
@@ -802,6 +805,7 @@ local function with_switched(tmp: string, d: Switched, fn: function(who: functio
       fn(function(address: string): string
         local reply = client:get("/", { peer = Net.tcp(address, 50123) })
         if reply.status == 403 then return "" end
+        if reply.status == 503 then return "unasked" end
         return reply.body:match("^%S+") or ""
       end)
       server:stop()
@@ -811,9 +815,10 @@ end
 
 --- A reply is kept no longer than the daemon stays the same node: once
 --- it has joined another tailnet, where the address is another's, the
---- next request asks again, of a stranger's address too.
+--- next request asks again, of a stranger's address too. Where it
+--- cannot be told that it has not, a kept reply does not count.
 local function test_a_kept_reply_ends_with_the_daemons_tailnet(tmp: string)
-  local d: Switched = { key = "nodekey:01", login = "will", held = false, asked = {} }
+  local d: Switched = { key = "nodekey:01", login = "will", held = false, mute = false, asked = {} }
   with_switched(tmp, d, function(who: function(address: string): string)
     assert(who("100.64.0.2") == "will" and who("100.64.0.2") == "will")
     assert(who("100.64.0.4") == "" and who("100.64.0.4") == "")
@@ -825,13 +830,17 @@ local function test_a_kept_reply_ends_with_the_daemons_tailnet(tmp: string)
     -- The same node still: the reply is kept past the next look.
     assert(Clock.sleep(Clock.ms(600)))
     assert(who("100.64.0.2") == "rene" and #d.asked == 4, table.concat(d.asked, ","))
+    d.mute = true
+    assert(Clock.sleep(Clock.ms(600)))
+    local blind = who("100.64.0.2")
+    assert(blind == "unasked" and #d.asked == 4, blind)
   end)
 end
 
 --- A reply the daemon was asked for before it joined another tailnet,
 --- and that arrives after another request saw that it had, is not kept.
 local function test_a_reply_asked_for_before_a_switch_is_not_kept(tmp: string)
-  local d: Switched = { key = "nodekey:01", login = "will", held = true, asked = {} }
+  local d: Switched = { key = "nodekey:01", login = "will", held = true, mute = false, asked = {} }
   with_switched(tmp, d, function(who: function(address: string): string)
     local early = ""
     local waiting = Poll.spawn(function() early = who("100.64.0.2") end)
