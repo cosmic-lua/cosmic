@@ -1,4 +1,4 @@
---- `cosmic profile`: reads the profiles a run with `COSMIC_PROFILE=<dir>` wrote (core/profile.h: one file a
+--- `cosmic profile`: reads the profiles that `cosmic --profile <dir>` wrote (core/profile.h: one file a
 --- process, `<dir>/<pid>.prof`) and prints where their time went: the spans, the functions by their own time and by
 --- time in their stack, the lines, the processes, or folded stacks for a flame graph tool. It only reads.
 ---
@@ -613,6 +613,9 @@ local record Gathered
   skipped: {string}
 end
 
+--- How a refusal of files that are no profile ends: what writes one.
+local RECORDED_BY <const> = "; `cosmic --profile <dir> <file.tl|verb> ...` records profiles in <dir>"
+
 --- The processes the profiles `words` name hold (a directory stands for its `.prof` files, `-` for standard input),
 --- the process `only` alone where it is set; nil and why where one could not be read, a file named itself is no
 --- profile, or none is left. A file of a directory that is no profile is left out, and why is kept.
@@ -644,7 +647,7 @@ local function gather(to: verb.Io, words: {string}, only?: integer): Gathered?, 
       empty = empty + 1
     else
       local p, read_why = verb.read(text, file)
-      if p == nil and listed[i] ~= true then return nil, read_why end
+      if p == nil and listed[i] ~= true then return nil, read_why .. RECORDED_BY end
       if p == nil then
         skipped[#skipped + 1] = read_why
       elseif only == nil or p.pid == only then
@@ -660,7 +663,7 @@ local function gather(to: verb.Io, words: {string}, only?: integer): Gathered?, 
     elseif #skipped > 1 then
       first = (" (%s; and %d more left out)"):format(skipped[1], #skipped - 1)
     end
-    return nil, "no profile in " .. table.concat(words, ", ") .. first
+    return nil, "no profile in " .. table.concat(words, ", ") .. first .. RECORDED_BY
   end
   return { processes = processes, empty = empty, skipped = skipped }, ""
 end
