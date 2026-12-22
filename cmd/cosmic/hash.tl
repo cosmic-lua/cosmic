@@ -7,9 +7,9 @@
 ---
 --- Like `cosmic json` it prints no summary: its standard output is
 --- data (or, with `check`, the per-file lines), and its exit status is
---- the verdict: 0 all well, 1 a check failed or a listed file could not
---- be read, 2 a command line it refused, 5 a file to hash or a sums file it
---- cannot use, or a failed write to standard output. Complaints go to standard
+--- the verdict: 0 all well, 1 a check failed, 2 a command line it
+--- refused, 5 a file to hash, a listed file or a sums file it cannot use, or
+--- a failed write to standard output. Complaints go to standard
 --- error as `cosmic: hash: ...`. Its `spec` (cmd/cosmic/verb_spec.tl) is `bare`.
 ---
 --- `check` differs from GNU's in three ways. A line it cannot read (a
@@ -401,9 +401,8 @@ local function run_read(given: verb_spec.Read, to: verb.Io): integer
   if unread > 0 then
     complain(tostring(unread) .. " listed " .. (if unread == 1 then "file" else "files" end) .. " could not be read")
   end
-  if #sums.bad > 0 then return bare.undone end
   if failed > 0 then return bare.failed end
-  return if unread > 0 then bare.undone else bare.ok end
+  return if unread > 0 or #sums.bad > 0 then bare.undone else bare.ok end
 end
 
 --- `cosmic hash [options] [<file>|-]...` and `cosmic hash check [options] <sums>`:

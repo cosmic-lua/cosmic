@@ -43,7 +43,7 @@
 --- verifies HMACs when it is given a key.
 ---
 --- `cosmic hash` prints no summary: its output is data. It exits 0 when
---- all is well, and 1 when a check failed. It exits 2, with
+--- all is well, and 1 when a digest did not match. It exits 2, with
 --- `cosmic: hash: ...` on standard error, for a command line it refuses, and 5
 --- for a file to hash, a listed file, a sums file (a malformed line too) or a
 --- write to standard output that it cannot use.

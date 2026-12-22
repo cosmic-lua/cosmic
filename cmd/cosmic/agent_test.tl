@@ -526,7 +526,7 @@ local function test_ask_sends_its_images_and_refuses_a_bad_one()
   assert(Fs.write(large, "\137PNG\r\n\26\n" .. string.rep("x", 3800000)))
   local many = cli({ "ask", "--json", "--image", large, "--image", large, "--image", large, "--image", large,
     "--image", large, "x" }, KEYED, {})
-  assert(many.code == Flags.REFUSED and many.out == "" and many.err:find("send fewer", 1, true) ~= nil,
+  assert(many.code == Flags.UNDONE and many.out == "" and many.err:find("send fewer", 1, true) ~= nil,
     many.out .. many.err)
   -- Only ask takes it.
   assert(cli({ "chat", "--image", png }, KEYED, {}).code == Flags.REFUSED)
@@ -618,7 +618,7 @@ local function test_the_command_line_is_refused_where_it_should_be()
       whole.out:find("the docs", 1, true) ~= nil, whole.out .. whole.err)
   assert(cli({ "prompt", "--mcp", mcp .. ".none" }, {}, {}).code == Flags.UNDONE)
   local both = cli({ "prompt" }, { GITHUB_TOKEN = "t", GITHUB_APP_CLIENT_ID = "c" }, {})
-  assert(both.code == Flags.REFUSED and both.err:find("prompt: ", 1, true) ~= nil, both.err)
+  assert(both.code == Flags.UNDONE and both.err:find("prompt: ", 1, true) ~= nil, both.err)
   local extra = cli({ "prompt", "x" }, {}, {})
   assert(extra.code == Flags.REFUSED and extra.err:find("prompt: takes no words; usage: cosmic agent prompt", 1, true) ~=
       nil, extra.err)
