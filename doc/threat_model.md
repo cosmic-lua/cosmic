@@ -132,8 +132,8 @@ known limits:
 - **the environment adds trust.** `SSL_CERT_FILE` names more roots, and
   `COSMIC_CA_ROOTS` widens the default to every root in Mozilla's store.
   whoever sets the program's environment chooses what it trusts.
-- **some clients are classical by default**: [`cosmic.github`], and
-  [`cosmic.tailnet`] to its DERP relays. a recording of such a session
+- **some clients are classical by default**: [`cosmic.github`] and
+  [`cosmic.github_device`], and [`cosmic.tailnet`] to its DERP relays. a recording of such a session
   is open to a future quantum computer where the server offers no
   hybrid.
 - **a caller can turn checks off.** `verify = false` checks no chain and
@@ -233,6 +233,7 @@ stand. a change to the sandbox asks for a macOS run before it lands
 [`core/declarations_test.tl`]: ../core/declarations_test.tl
 [`core/sandbox_rules.c`]: ../core/sandbox_rules.c
 [`cosmic.fuzz`]: ../cosmic/fuzz.tl
+[`cosmic.github_device`]: ../cosmic/github_device.tl
 [`cosmic.github`]: ../cosmic/github.tl
 [`cosmic.sandbox`]: ../cosmic/sandbox/init.tl
 [`cosmic.tailnet`]: ../cosmic/tailnet/init.tl
