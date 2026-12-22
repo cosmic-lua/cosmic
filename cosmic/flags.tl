@@ -1438,6 +1438,20 @@ local function documentation(program: string, commands: {string:Flags.Command},
   return view, ""
 end
 
+--- Whether the usage line `usage` leaves out an option of `spec`, one that is gone aside.
+local function unshown(spec: {string:boolean | Flags.Option}, usage: string): boolean
+  local named: mut {string:boolean} = {}
+  for word in usage:gmatch("%-[%w-]+") do
+    named[word] = true
+  end
+  for name, entry in pairs(spec) do
+    if named[name] ~= true and not (entry is Flags.Option and entry.moved ~= nil) then
+      return true
+    end
+  end
+  return false
+end
+
 --- The help of the command `name`: what [`Flags.help`] writes of it, then the doc comment of its field of the
 --- pages record, where `documented` names one and the field has a comment.
 local function command_help(program: string, name: string, commands: {string:Flags.Command},
@@ -1871,9 +1885,11 @@ function Flags.dispatch(argv: {string}, from: integer,
     return { code = 0, help = help }, ""
   end
   local usage_line = Flags.usage(command, called(program, name, command))
+  -- A program's own `help` command says what it likes of a command typed by no word.
+  local helped = command.typed ~= "" or commands["help"] == nil
   -- `--help` after the program's name asks about the program, so a command typed by no word is asked about by name.
   local asks = if command.typed == "" then program .. " help " .. name else called(program, name, command) .. " --help" end
-  local listed = if next(spec) ~= nil and spec["--help"] == nil and usage_line:find("[options]", 1, true) ~= nil then
+  local listed = if spec["--help"] == nil and helped and unshown(spec, usage_line) then
     "; `" .. asks .. "` lists the options" else "" end
   local parsed, why = read(own, first, spec, { "--help" }, listed)
   if parsed == nil then

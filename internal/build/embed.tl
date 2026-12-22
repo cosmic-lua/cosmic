@@ -886,8 +886,8 @@ local function staged_programs(handle: work.Handle): {Program}?, string
   return programs, ""
 end
 
---- The ending of the refusal of a `path` that holds no program: the program its last name is near, or the programs
---- there are, at most `most` of them.
+--- The ending of the refusal of a `path` that holds no program: the program its last name is, those it is near,
+--- or the programs there are, at most `most` of them.
 local function program_choices(path: string, programs: {Program}): string
   local most <const> = 8
   local directories: mut {string} = {}
@@ -901,8 +901,11 @@ local function program_choices(path: string, programs: {Program}): string
     directory_of[name] = directory
   end
   if #directories == 0 then return "" end
+  local asked = Fs.basename((path:gsub("/main%.tl$", "")))
+  local named = directory_of[asked]
+  if named ~= nil then return "; did you mean " .. named .. "?" end
   local near: mut {string} = {}
-  for _, name in ipairs(Flags.nearest(Fs.basename((path:gsub("/main%.tl$", ""))), names)) do
+  for _, name in ipairs(Flags.nearest(asked, names)) do
     near[#near + 1] = assert(directory_of[name], "a near name is one of names")
   end
   if #near > 0 then return "; did you mean " .. String.listed(near, "or") .. "?" end
