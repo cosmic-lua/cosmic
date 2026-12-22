@@ -51,7 +51,7 @@ local record Said
   faults: mut {string:Fault}
   --- The keys of `faults`, in the order the jobs said them.
   order: mut {string}
-  --- The jobs that failed and said nothing of why, or that did not end by themselves.
+  --- The jobs that failed and said nothing of why, were ended by GitHub, or have not ended.
   silent: mut {string}
   --- The jobs that said as many lines as GitHub keeps of a step.
   full: mut {string}
@@ -59,6 +59,8 @@ end
 
 --- GitHub keeps 10 annotations of a step.
 local KEPT <const> = 10
+--- What is true of each job of [`Said`]'s `silent` that has ended.
+local SILENT <const> = "cancelled, out of time, or failed with no line that says why"
 local KEEPS <const> = "GitHub keeps 10 lines of a step, so "
 
 --- The events whose runs of main run every leg (ci/jobs.tl).
@@ -88,7 +90,7 @@ end
 --- The job each other's failure fails too (ci.yml).
 local JOINS <const>: {string:boolean} = { ci = true, gate = true }
 
---- Whether `name` is that job's. Where a run is cancelled before it starts,
+--- Whether `name` is that job's. Where a run is cancelled before that job starts,
 --- GitHub names it by the expression ci.yml chooses its name with.
 local function is_join(name: string): boolean
   return JOINS[name] == true or name:find("'gate'$") ~= nil
@@ -185,21 +187,20 @@ function Failed.report(client: GithubApi.Client, repository: string, id: integer
   end
   out[#out + 1] = ""
   if #here.silent > 0 then
-    out[#out + 1] = (if ended then "" else "still running, " end) ..
-      "cancelled, out of time, or failed with no line that says why (read the log): " .. table.concat(here.silent, ", ")
+    out[#out + 1] = (if ended then "" else "still running, " end) .. SILENT .. " (read the log): " .. table.concat(here.silent, ", ")
   end
   if #here.full > 0 then
     out[#out + 1] = KEEPS .. "more may have failed on: " .. table.concat(here.full, ", ")
   end
   if #there.silent > 0 then
-    out[#out + 1] = "main's run failed with no line that says why on: " .. table.concat(there.silent, ", ")
+    out[#out + 1] = "in main's run, " .. SILENT .. ": " .. table.concat(there.silent, ", ")
   end
   if #there.full > 0 then
     out[#out + 1] = KEEPS .. "main's run may have failed more on: " .. table.concat(there.full, ", ")
   end
   if #here.order > 0 then
     out[#out + 1] = String.counted(#here.order, "failure") .. (if main ~= nil and tests > 0
-      then ("; of the %s among them, main failed %d too"):format(String.counted(tests, "test"), too) else "" end)
+      then (", %s among them; main's run shows %d of those failed too"):format(String.counted(tests, "test"), too) else "" end)
   end
   return table.concat(out, "\n") .. "\n"
 end

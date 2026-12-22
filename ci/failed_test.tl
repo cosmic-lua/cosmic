@@ -21,7 +21,7 @@ local function client_of(answers: {string:string}): GithubApi.Client
 end
 
 local function run_json(id: integer, event: string, conclusion: string, hour: integer): string
-  return assert(Json.encode_any({ id = id, path = ".github/workflows/ci.yml", event = event, head_branch = "main", status = "completed", conclusion = conclusion,
+  return assert(Json.encode_any({ id = id, path = ".github/workflows/ci.yml", event = event, head_branch = "main", status = "completed", run_attempt = 2, conclusion = conclusion,
     created_at = ("2026-12-22T%02d:00:00Z"):format(hour) }))
 end
 
@@ -94,13 +94,13 @@ local function test_each_failure_is_said_once_with_mains_state()
     { id = 55, name = "gate", said = {} },
   })
   local text = Failed.report(client_of(answers), "o/r", 7)
-  has(text, "main's newest full run: 5 (schedule on main, attempt 1, failure, 2026-12-22T06:00:00Z)\n")
+  has(text, "main's newest full run: 5 (schedule on main, attempt 2, failure, 2026-12-22T06:00:00Z)\n")
   has(text, "test: FAIL  a.b_test test_c: took 12 ms\n  failed on: linux-x86_64, alpine-x86_64\n  main: failed too, on macos-aarch64\n")
   has(text, "test: FAIL  a.b_test test_d: no\n  failed on: linux-x86_64\n  main: that run does not show it failed\n")
   has(text, "a.tl:1:2: no (unused)\n  failed on: check\n\na.tl:9:2: no (unused)\n  failed on: check\n\n")
   has(text, "\ncancelled, out of time, or failed with no line that says why (read the log): product\n")
-  has(text, "main's run failed with no line that says why on: alpine-x86_64\n")
-  has(text, "4 failures; of the 2 tests among them, main failed 1 too\n")
+  has(text, "\nin main's run, cancelled, out of time, or failed with no line that says why: alpine-x86_64\n")
+  has(text, "4 failures, 2 tests among them; main's run shows 1 of those failed too\n")
   assert(text:find("took 15 ms", 1, true) == nil and text:find("exited with code", 1, true) == nil, text)
 end
 
@@ -110,7 +110,7 @@ local function test_a_green_main_shows_no_failure()
   main_runs(answers, {}, { run_json(6, "workflow_dispatch", "success", 8) })
   local text = Failed.report(client_of(answers), "o/r", 7)
   has(text, "test_d: no\n  failed on: linux-x86_64\n  main: that run does not show it failed\n")
-  has(text, "4 failures; of the 2 tests among them, main failed 0 too\n")
+  has(text, "4 failures, 2 tests among them; main's run shows 0 of those failed too\n")
 end
 
 local function test_a_main_with_no_full_run_is_said()
@@ -165,6 +165,9 @@ local function test_a_run_that_did_not_end_well_is_not_said_to_be_clean()
   answers["repos/o/r/actions/runs/7"] = run_json(7, "push", "startup_failure", 9)
   jobs(answers, 7, {})
   has(Failed.report(client_of(answers), "o/r", 7), "no job of it says why it did not pass\n")
+  answers["repos/o/r/actions/runs/7"] = run_json(7, "push", "cancelled", 9)
+  answers["repos/o/r/actions/runs/7/jobs?filter=latest&per_page=100"] = '{"jobs":[{"id":71,"name":"check","conclusion":"cancelled"}]}'
+  has(Failed.report(client_of(answers), "o/r", 7), "\ncancelled, out of time, or failed with no line that says why (read the log): check\n")
 end
 
 --- Main's full runs are ci.yml's, so another workflow's run is compared with none.
