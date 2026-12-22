@@ -545,6 +545,60 @@ local function test_a_bind_is_never_a_link_swapped_in_while_it_starts(tmp: strin
   assert(met > 0, "no start met the swap (" .. tostring(ran) .. " ran)")
 end
 
+--- A bind at its own name is placed where its path was resolved, and
+--- nothing of its place is made in a host directory a bind shows at that
+--- same name (core/sandbox_root.c's make_target): a name missing there was
+--- renamed away since by a program writing beneath a grant, and making it
+--- would make it on the host, where the program's rename back then fails.
+--- A start the rename meets fails instead, and the host's tree is the
+--- program's alone. Where the start is not held to this, the test fails
+--- only when a start meets the rename between the resolution and the
+--- place, which a few hundred starts did on every run so far.
+local function test_a_bind_beneath_a_writable_bind_makes_nothing_on_the_host(tmp: string)
+  local probe = probe_in(tmp)
+  local reads = probe_reads(probe)
+  local base = assert(sys.realpath(tmp))
+  local granted = base .. "/w"
+  for _, dir in ipairs({ granted, granted .. "/d", granted .. "/d/sub" }) do
+    assert(sys.mkdir(dir, 0x1c0))
+  end
+  local sandbox: raw_process.Sandbox = { strict = true,
+    unveil = { reads = reads, writes = { granted }, binds = { { path = granted .. "/d/sub", idmap = false } } } }
+  local function start(): boolean
+    local pid, _, _ = process.spawn({ path = probe, argv = { probe, "exit", "0" }, cwd = "/", sandbox = sandbox })
+    if pid == nil then return false end
+    assert(process.waitpid(pid, false))
+    return true
+  end
+  if not start() then
+    local _, why, errno = process.spawn({ path = probe, argv = { probe, "exit", "0" }, cwd = "/", sandbox = sandbox })
+    refused("unveiling", why, errno)
+    return
+  end
+  local stop = tmp .. "/stop"
+  local renaming = assert(process.spawn({ path = probe,
+    argv = { probe, "rename", granted .. "/d", granted .. "/aside", stop } }))
+  local ran, met = 0, 0
+  local ended: raw_process.ChildStatus? = nil
+  local deadline = Clock.monotonic_ns() + 10 * 1000000000
+  -- Until the rename has met a start, and some starts ran besides; the
+  -- renaming program is stopped whatever a start does, and ends early
+  -- where a start made the name it renames back to.
+  local looped, trouble_looping = pcall(function()
+    while ended == nil and (ran < 300 or met == 0) and Clock.monotonic_ns() < deadline do
+      if start() then ran = ran + 1 else met = met + 1 end
+      local gone, _ = process.waitpid(renaming, true)
+      if gone ~= nil and gone.pid ~= 0 then ended = gone end
+    end
+  end)
+  local stopping, _ = sys.open(stop, sys.O_WRONLY | sys.O_CREAT, 0x180)
+  if stopping ~= nil then local _, _ = sys.close(stopping) end
+  if ended == nil then ended = assert(process.waitpid(renaming, false)) end
+  assert(looped, tostring(trouble_looping))
+  assert(ended!.code == 0, "the renaming program failed: a start made " .. granted .. "/d on the host")
+  assert(met > 0, "no start met the rename (" .. tostring(ran) .. " ran)")
+end
+
 --- A bind with no `at` is placed at the name its path was walked by
 --- (core/sandbox_rules.c's `cosmic_grant_open`), never one a program
 --- writing beneath a grant renamed a directory on its way to meanwhile:
