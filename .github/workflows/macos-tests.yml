@@ -1,0 +1,62 @@
+# Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
+# JSON5 read alike; a longer script lives under .github/scripts/.
+{
+  name: "macos-tests",
+
+  # The tests a branch names, on macOS alone, for a change only macOS can
+  # show right (doc/contributing.md): boot and those tests, where ci.yml's
+  # run with `macos` takes the whole daily run's time for each try. It
+  # stands on no verdict and saves none, nor any cache.
+  "on": {
+    workflow_dispatch: {
+      inputs: {
+        tests: {
+          description: "The test files, or what else `cosmic test` takes, with spaces between",
+          type: "string",
+          required: true,
+        },
+      },
+    },
+  },
+
+  permissions: {contents: "read"},
+
+  jobs: {
+    tests: {
+      "runs-on": "macos-15",
+      "timeout-minutes": 40,
+      defaults: {
+        run: {"working-directory": "ci", shell: "sh"},
+      },
+      steps: [
+        {
+          uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
+        },
+
+        # The pinned zig, the macOS leg's zig build outputs and the CI
+        # driver (.github/actions/leg-setup).
+        {
+          name: "set up the leg",
+          uses: "./.github/actions/leg-setup",
+          with: {leg: "macos-aarch64", shell: "sh"},
+        },
+
+        # As fuzz.yml's build: zig reads a restored file as a changed one
+        # (ci/zig_restat.tl).
+        {
+          name: "build and boot",
+          run: "cosmic-ci zig-restat && cd .. && COSMIC_ZIG_CACHE=\"$COSMIC_ZIG_CACHE_SEED/zig-cache\" bin/zig build boot",
+        },
+
+        # $TESTS unquoted, for a word each; read from the environment, so
+        # that no input is part of the script.
+        {
+          name: "run the tests",
+          "working-directory": ".",
+          env: {TESTS: "${{ inputs.tests }}"},
+          run: "bin/cosmic test ${TESTS:?names no test}",
+        },
+      ],
+    },
+  },
+}

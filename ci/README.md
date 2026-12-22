@@ -323,7 +323,7 @@ ci.yml, with its leg actions, runs:
 - `checks-seal`: [`ci/checks_seal.tl`]
 - `ref-caches`: [`ci/ref_caches.tl`]
 - `github-reach`: [`ci/github.tl`]
-- `zig-prune`, `zig-restat` (fuzz.yml and tailnet-interop.yml run this one):
+- `zig-prune`, `zig-restat` (fuzz.yml, macos-tests.yml and tailnet-interop.yml run this one):
   [`ci/zig_prune.tl`] and [`ci/zig_restat.tl`]
 - `ceilings-base`: [`ci/ceilings_base.tl`]
 - `leg-host-id`: [`ci/host_id.tl`]

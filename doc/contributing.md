@@ -298,6 +298,8 @@ first, with macOS: a manual run
 (`workflow_dispatch` on the branch, from the Actions tab or
 `gh workflow run ci.yml --ref <branch> -f macos=true`) runs what main's
 daily run does. without `macos` a branch's manual run runs no macOS.
+while you work on it, run only the tests you need there:
+`gh workflow run macos-tests.yml --ref <branch> -f tests="cosmic/net_test.tl"`.
 
 a train tests each change with the others in it, so it can fail where each
 change passed alone. every job runs, and a suite runs every
