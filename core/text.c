@@ -1,6 +1,5 @@
 #include "text.h"
 
-#include <ctype.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -366,8 +365,8 @@ static int text_hex (lua_State *L) {
   return 1;
 }
 
-/* Where [`text_unhex`] refused a text: nil and the 1-based place of the
- * first byte that is not a hex digit, or 0 for an odd length. */
+/* Returns nil and `at`: the 1-based place of the byte a text is refused
+ * for, or 0 where no one byte is (each caller says when). */
 static int hex_refuse (lua_State *L, size_t at) {
   lua_pushnil(L);
   lua_pushinteger(L, (lua_Integer)at);
@@ -451,8 +450,8 @@ static int text_url_escape (lua_State *L) {
 /* Pushes the bytes percent-escaped `in[0..len)` spells, each `%` and two
  * hex digits of either case read as the byte they name, and each `+` as a
  * space where `plus`. A `%` not followed by two hex digits stays where
- * `lenient`; else nothing is pushed and the answer is its 1-based place.
- * 0 where the bytes were pushed. */
+ * `lenient`; else the answer is its 1-based place, and what is left on the
+ * stack is not for use. 0 where the bytes were pushed. */
 static size_t url_push_unescaped (lua_State *L, const char *in, size_t len, bool lenient, bool plus) {
   size_t i = 0;
   while (i < len && in[i] != '%' && !(plus && in[i] == '+')) i++;
@@ -535,6 +534,13 @@ static bool url_reg_name (unsigned char c) {
   return url_plain[c] || (c != 0 && strchr("!$&'()*+,;=", c) != NULL);
 }
 
+/* Whether a scheme holds `c`: a letter, and after its first byte a digit,
+ * `+`, `.` or `-` too. */
+static bool url_scheme_byte (unsigned char c, bool first) {
+  if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) return true;
+  return !first && ((c >= '0' && c <= '9') || c == '+' || c == '.' || c == '-');
+}
+
 /* `url_marks(text)`: where the parts of the absolute URL `text` meet, each
  * from 1: the first space or control byte, or 0 for none; the last byte of
  * its scheme, or 0 where it does not start with one and `://`; the last
@@ -549,9 +555,7 @@ static int text_url_marks (lua_State *L) {
   while (unescaped < len && (unsigned char)in[unescaped] > ' ' && in[unescaped] != 0x7f) unescaped++;
   lua_pushinteger(L, unescaped < len ? (lua_Integer)unescaped + 1 : 0);
   size_t scheme = 0;
-  while (scheme < len && (isalpha((unsigned char)in[scheme]) ||
-         (scheme > 0 && (isdigit((unsigned char)in[scheme]) || in[scheme] == '+' || in[scheme] == '.' ||
-          in[scheme] == '-')))) scheme++;
+  while (scheme < len && url_scheme_byte((unsigned char)in[scheme], scheme == 0)) scheme++;
   if (scheme == 0 || len - scheme < 3 || memcmp(in + scheme, "://", 3) != 0) {
     lua_pushinteger(L, 0);
     return 2;

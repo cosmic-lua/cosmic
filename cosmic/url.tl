@@ -173,11 +173,6 @@ function Url.segments(path: string): ({string}) | (nil, Failure)
   return out
 end
 
---- The refusal of a query of more than `max_pairs` pairs.
-local function too_many(max_pairs: integer): (nil, Failure)
-  return refuse(("the query holds more pairs than max_pairs (%d)"):format(max_pairs))
-end
-
 --- `text` as a query string or an urlencoded form body
 --- (`application/x-www-form-urlencoded`, which share a grammar): split on
 --- `&` alone (a `;` is data, as an intermediary that splits on `&` would
@@ -208,13 +203,15 @@ function Url.decode_query(text: string, opts?: Url.QueryOptions): (Url.Query) | 
   local by_name: mut {string: mut {string}} = {}
   local at = 1
   while true do
+    -- Told before the next pair is read, which may be long.
+    if #pairs_ >= max_pairs and text:find("[^&]", at) ~= nil then
+      return refuse(("the query holds more pairs than max_pairs (%d)"):format(max_pairs))
+    end
     local after, name, value = raw.query_pair(text, at, lenient)
     if after == nil then
       if name == 0 then break end
-      if #pairs_ >= max_pairs then return too_many(max_pairs) end
       return refuse(BAD_ESCAPE:format(name))
     end
-    if #pairs_ >= max_pairs then return too_many(max_pairs) end
     if check_utf8 and (not utf8.len(name) or not utf8.len(value)) then
       return refuse(("the name or value of pair %d is not valid UTF-8"):format(#pairs_ + 1))
     end
@@ -289,8 +286,8 @@ local function unescaped_byte(text: string, at: integer): string
 end
 
 --- The host, lowercased, and port of an authority past its user info:
---- bytes `first` to `last` of `text`, the bytes up to `plain` ones a
---- reg-name holds. Nil and why when it is malformed.
+--- bytes `first` to `last` of `text`. `plain` is the last byte of the run
+--- of reg-name bytes it starts with. Nil and why when it is malformed.
 local function read_host(text: string, first: integer, plain: integer, last: integer): (string, integer?) | (nil, Failure)
   local host: string
   local colon = plain + 1
