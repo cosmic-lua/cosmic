@@ -263,6 +263,22 @@ train it is on, and where one puts it off, and why; push a fix, and it boards
 again. make it a draft again to keep a change from landing. do not merge it by the button, and do not turn auto-merge
 on. start a next PR that depends on this one only once it has landed.
 
+a change under .github/workflows/ is put off with a comment, since the App that
+pushes a train may not push one. land it by hand, from a clone, as someone who may
+push to main; `GH_TOKEN` holds a token (`export GH_TOKEN=$(gh auth token)`):
+
+    bin/cosmic ci/driver.tl train-by-hand 123 124
+    bin/cosmic ci/driver.tl train-by-hand train/hand-123-124-1797912345
+
+the first builds a train of the ready, green pull requests it names, on the
+running train if there is one, pushes it, which starts its tests, and prints
+its name. the second, once they passed, moves main to it: only where `ci`
+passed on that very commit, main did not move to anything else, and no pull request in it
+changed since, and never by force. where it refuses, it says why; build the train
+again. never push to main in any other way: GitHub does not stop an
+admin's push of an untested commit. the next train waits for one made by
+hand, and closes its pull requests.
+
 on a failure, find the cause, fix it in the worktree, re-run the checks
 and push. never skip or disable a test to get green.
 

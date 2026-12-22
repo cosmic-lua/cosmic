@@ -14,6 +14,8 @@ local TRAIN_SHA <const> = "beef"
 local record World
   --- The JSON a GET of a path below REPO answers.
   get: mut {string:string}
+  --- The step's clock.
+  mut now: integer
   --- What git answers for a command line: "!" and output for a failure.
   --- A command that needs no answer is in [`SILENT`]; any other fails the test.
   git: mut {string:string}
@@ -32,7 +34,7 @@ local SILENT <const>: {string} = { "fetch --no-tags origin ", "checkout --quiet 
   "merge --squash ", "reset --quiet --hard HEAD", "commit --no-verify --quiet --cleanup=verbatim --author=", "push --no-verify " }
 
 local function world(): World
-  return { get = {}, git = {}, api = {}, ran = {}, unknown = {}, status = {}, pushes = {} }
+  return { now = 1000, get = {}, git = {}, api = {}, ran = {}, unknown = {}, status = {}, pushes = {} }
 end
 
 local function context(w: World): Train.Context
@@ -53,6 +55,12 @@ local function context(w: World): Train.Context
           end
           if path == "collaborators/ann/permission" then body = '{"permission":"write"}' end
           if path == "collaborators/bob/permission" then body = '{"permission":"read"}' end
+          -- No train was made by hand unless the test makes one.
+          if body == nil and path == "git/matching-refs/heads/train/hand-" then body = "[]" end
+          if path == "collaborators/gone/permission" then
+            return { status = 404, headers = {}, body = "{}" }, ""
+          end
+          if path == "collaborators/boss/permission" then body = '{"permission":"admin"}' end
           assert(body ~= nil, "an unexpected GET: " .. path)
           return { status = 200, headers = {}, body = body }, ""
         end
@@ -66,7 +74,7 @@ local function context(w: World): Train.Context
       end,
       fetch = function(_url: string, _to: string): boolean, string return false, "no fetch" end,
     },
-    repository = "owner/repo", name = "run-77-1", most = 3, push_token = "app-token", now = 1000, writers = {},
+    repository = "owner/repo", name = "run-77-1", most = 3, push_token = "app-token", now = w.now, writers = {},
     git = function(argv: {string}, env?: {string:string}): Train.Ran
       local line = table.concat(argv, " ")
       w.ran[#w.ran + 1] = line
@@ -179,6 +187,8 @@ local TO <const> = "https://github.com/owner/repo.git "
 local NEW_TRAIN <const> = PUSH .. "--force-with-lease=refs/heads/train/run-77-1: " .. TO .. "HEAD:refs/heads/train/run-77-1"
 local TO_MAIN <const> = PUSH .. TO .. TRAIN_SHA .. ":refs/heads/main"
 
+local HAND_TO_MAIN <const> = PUSH .. "origin " .. TRAIN_SHA .. ":refs/heads/main"
+
 --- The first train holds each ready pull request as one commit that names
 --- it last, the security ones first, and its push alone holds the App's
 --- token, outside the arguments.
@@ -253,13 +263,22 @@ end
 --- One that an App, or someone who may not push here, opened of a branch in
 --- this repository waits for an approval of its very head by a person who may.
 local function test_a_strangers_pull_request_waits_for_an_approval()
-  local review <const> = '[{"state":"%s","commit_id":"%s","user":{"login":"%s","type":"%s"}}]'
+  local one <const> = '{"state":"%s","commit_id":"%s","user":{"login":"%s","type":"%s"}}'
+  local review <const> = "[" .. one .. "]"
+  local yes = one:format("APPROVED", "aa1", "ann", "User")
   local cases: {{string|boolean}} = {
     { review:format("APPROVED", "aa1", "ann", "User"), true },
     { review:format("COMMENTED", "aa1", "ann", "User"), false },
     { review:format("APPROVED", "older", "ann", "User"), false },
     { review:format("APPROVED", "aa1", "bob", "User"), false },
     { review:format("APPROVED", "aa1", "ann", "Bot"), false },
+    { review:format("APPROVED", "aa1", "gone", "User"), false },
+    { review:format("APPROVED", "aa1", "boss", "User"), true },
+    -- The last word of each counts, and one who asks for changes stops it.
+    { "[" .. yes .. "," .. one:format("CHANGES_REQUESTED", "aa1", "ann", "User") .. "]", false },
+    { "[" .. one:format("CHANGES_REQUESTED", "aa1", "ann", "User") .. "," .. yes .. "]", true },
+    { "[" .. yes .. "," .. one:format("CHANGES_REQUESTED", "older", "boss", "User") .. "]", false },
+    { "[" .. yes .. "," .. one:format("COMMENTED", "aa1", "ann", "User") .. "]", true },
     { "[]", false },
   }
   for _, who in ipairs({ '{"login":"bob","type":"User"}', '{"login":"ann","type":"Bot"}', "null" }) do
@@ -278,6 +297,12 @@ end
 --- A head that was put off stays off; one with another status, or a
 --- `success` set by hand, boards.
 local function test_a_head_put_off_stays_off()
+  -- One set while its train ran keeps the train from landing it.
+  local running = world()
+  open(running, { 1 })
+  stands(running, 1, "failure")
+  train(running, { 1 }, "completed", "success", 1)
+  assert(step(running):find("#1 was put off", 1, true) ~= nil and at(running.ran, TO_MAIN) == nil)
   for state, boards in pairs({ failure = false, success = true, pending = true }) do
     local w = world()
     w.get["git/matching-refs/heads/train/run-"] = "[]"
@@ -313,7 +338,7 @@ local function moving(w: World): Train.Context
 end
 
 --- A train that passed moves main to its commit, never forced, and its
---- branch goes. Each labelled pull request whose very head main holds is
+--- branch goes. Each open pull request whose very head main holds is
 --- then closed, whichever step moved main: one that only quotes such a
 --- line is not.
 local function test_a_train_that_passed_lands()
@@ -523,6 +548,144 @@ local function test_one_that_fails_alone_is_put_off()
   local told = assert(w.api[2])
   assert(told:find("POST issues/1/comments", 1, true) == 1 and told:find("x_test test_y: no", 1, true) ~= nil and
       told:find("actions/runs/3", 1, true) ~= nil and told:find("(cut)", 1, true) ~= nil and #told < 5000, told)
+end
+
+--- Makes `numbers` a train by hand at `hand`, made at second 900, whose run is `status`, `conclusion`.
+local function by_hand(w: World, name: string, numbers: {integer}, status: string, conclusion: string)
+  train(w, numbers, status, conclusion, 1)
+  w.get["git/matching-refs/heads/train/hand-"] = '[{"ref":"refs/heads/' .. name .. '","object":{"sha":"' .. TRAIN_SHA .. '"}}]'
+  w.get["actions/workflows/ci.yml/runs?event=push&branch=" .. name .. "&head_sha=" .. TRAIN_SHA .. "&per_page=1"] =
+    assert(w.get["actions/workflows/ci.yml/runs?event=push&branch=train/run-5-1&head_sha=" .. TRAIN_SHA .. "&per_page=1"])
+  w.get["git/matching-refs/heads/train/run-"] = "[]"
+end
+
+--- [`Train.by_hand`] of `words`, with git's own credentials. A push of main
+--- moves it, as git then sees it.
+local function hand(w: World, ...: string): string
+  local c = context(w)
+  return Train.by_hand({
+    client = c.client, repository = c.repository, name = "", most = 0, push_token = "", now = c.now, writers = {},
+    git = function(argv: {string}, env?: {string:string}): Train.Ran
+      if table.concat(argv, " ") == HAND_TO_MAIN then
+        w.git["merge-base --is-ancestor " .. TRAIN_SHA .. " " .. MAIN] = ""
+      end
+      return c.git(argv, env)
+    end,
+  }, { ... })
+end
+
+--- By hand, one that changes a workflow file, and was put off for it, boards
+--- on the running train, and is pushed to origin with no token.
+local function test_a_train_is_built_by_hand()
+  local w = world()
+  open(w, { 1, 2 })
+  stands(w, 1, "failure")
+  train(w, { 3 }, "in_progress", "", 1)
+  w.git["checkout --quiet --detach --force " .. TRAIN_SHA] = ""
+  w.git["diff --name-only --no-renames -z base aa1"] = ".github/workflows/ci.yml\0"
+  local said = hand(w, "1", "#2")
+  assert(#w.unknown == 0, table.concat(w.unknown, "\n"))
+  assert(said:find("train/hand-1-2-1000 is pushed, on train/run-5-1. ", 1, true) == 1, said)
+  assert(w.ran[#w.ran] == PUSH .. "origin HEAD:refs/heads/train/hand-1-2-1000" and #w.pushes == 0 and #w.api == 0, w.ran[#w.ran])
+  -- One put off for anything else stays off.
+  stands(w, 2, "failure")
+  Test.raises(function() hand(w, "1", "2") end, "#2 was put off")
+  stands(w, 2, "success")
+  -- One that is not ready, or conflicts, stops it, and nothing is said on it.
+  w.git["merge-tree --write-tree --no-messages " .. MAIN .. " aa2"] = "!"
+  w.git["diff --name-only --diff-filter=U"] = "a.tl\n"
+  Test.raises(function() hand(w, "1", "2") end, "#2: This branch conflicts with main")
+  w.get["pulls/2"] = pull(2):gsub('"draft":false', '"draft":true')
+  Test.raises(function() hand(w, "1", "2") end, "#2 cannot board: it is a draft")
+  assert(#w.api == 0)
+end
+
+--- By hand, main moves to a train that passed, never forced, and to no other.
+local function test_a_train_lands_by_hand()
+  local name <const> = "train/hand-1-2-900"
+  local cases: {string:function(World)} = {
+    [""] = function(_w: World) end,
+    ["has not finished"] = function(w: World) by_hand(w, name, { 1, 2 }, "in_progress", "") end,
+    ["failed: "] = function(w: World) by_hand(w, name, { 1, 2 }, "completed", "failure") end,
+    ["stands on a train that has not landed (#4)"] = function(w: World)
+      by_hand(w, name, { 4, 1, 2 }, "completed", "success")
+    end,
+    ["main moved"] = function(w: World)
+      w.git["merge-base --is-ancestor " .. MAIN .. " " .. TRAIN_SHA] = "!"
+    end,
+    ["#2 was closed, pushed to"] = function(w: World)
+      w.get["pulls/2"] = pull(2):gsub("aa2", "newer")
+    end,
+    ["#2 was put off"] = function(w: World) stands(w, 2, "failure") end,
+    ["no passed ci check"] = function(w: World)
+      w.get["commits/" .. TRAIN_SHA .. "/check-runs?check_name=ci&filter=latest&per_page=100"] = '{"check_runs":[]}'
+    end,
+  }
+  for why, change in pairs(cases) do
+    local w = world()
+    open(w, { 1, 2 })
+    by_hand(w, name, { 1, 2 }, "completed", "success")
+    -- The action put #1 off for its workflow file: that holds nothing by hand.
+    w.git["diff --name-only --no-renames -z c1^ c1"] = ".github/workflows/ci.yml\0"
+    w.git["diff --name-only --no-renames -z c2^ c2"] = "a.tl\0"
+    stands(w, 1, "failure")
+    change(w)
+    if why == "" then
+      assert(hand(w, name):find(name .. " landed: beef", 1, true) == 1)
+      assert(at(w.ran, HAND_TO_MAIN) ~= nil and #w.api == 0)
+    else
+      Test.raises(function() hand(w, name) end, why)
+      assert(at(w.ran, HAND_TO_MAIN) == nil, why)
+    end
+  end
+  Test.raises(function() hand(world(), "train/hand-x") end, "there is no train of this name")
+end
+
+--- The action builds no train while one made by hand is to land, and
+--- waits neither for one that failed nor for one that stands on what will
+--- not land.
+local function test_a_train_made_by_hand_goes_first()
+  local function first(name: string, members: {integer}, status: string, conclusion: string, also?: function(World)): boolean
+    local w = world()
+    open(w, { 1 })
+    open(w, { 2 })
+    by_hand(w, name, members, status, conclusion)
+    if also ~= nil then also(w) end
+    local said = step(w)
+    local waited = said:find(name .. " goes first: no train", 1, true) ~= nil
+    assert((said:find("holds 1: #2", 1, true) == nil) == waited, said)
+    return waited
+  end
+  assert(first("train/hand-1-900", { 1 }, "in_progress", ""))
+  assert(first("train/hand-1-900", { 1 }, "completed", "success"))
+  assert(not first("train/hand-1-900", { 1 }, "completed", "failure"))
+  assert(not first("train/hand-1-900", { 4, 1 }, "completed", "success"))
+  -- One too old, or from a clock that is wrong, holds nothing up.
+  assert(not first("train/hand-1-900", { 1 }, "completed", "success", function(w: World)
+    w.now = 900 + 5400
+  end))
+  assert(not first("train/hand-1-99999", { 1 }, "completed", "success"))
+  -- Nor does one that may not land any more; one off main goes.
+  assert(not first("train/hand-1-900", { 1 }, "completed", "success", function(w: World)
+    w.get["pulls/1"] = pull(1):gsub("aa1", "newer")
+  end))
+  local ran: {string} = {}
+  assert(not first("train/hand-1-900", { 1 }, "completed", "success", function(w: World)
+    w.git["merge-base --is-ancestor " .. MAIN .. " " .. TRAIN_SHA] = "!"
+    ran = w.ran
+  end))
+  local deletes <const> = PUSH .. "--force-with-lease=refs/heads/train/hand-1-900:beef " .. TO .. ":refs/heads/train/hand-1-900"
+  assert(at(ran, deletes) ~= nil)
+  -- One that landed goes too, and by hand another waits for one that may land.
+  assert(not first("train/hand-1-900", { 1 }, "completed", "success", function(w: World)
+    w.git["merge-base --is-ancestor " .. TRAIN_SHA .. " " .. MAIN] = ""
+    ran = w.ran
+  end))
+  assert(at(ran, deletes) ~= nil)
+  local w = world()
+  open(w, { 1, 2 })
+  by_hand(w, "train/hand-1-900", { 1 }, "in_progress", "")
+  Test.raises(function() hand(w, "2") end, "train/hand-1-900 goes first")
 end
 
 --- One pushed to since its train began is not blamed for it.

@@ -475,8 +475,11 @@ all that is kept between runs. It uses
 the job's own token for the API and the whilpbot App's for git's pushes
 alone, since a push by the job's own starts no run; the App cannot bypass
 main's ruleset, so GitHub refuses it a commit with no passed `ci` check. A
-`train/` branch of any other name was pushed by hand, and it leaves
-that to its owner. It reads `REPOSITORY`, `RUN_ID`, `RUN_ATTEMPT`, `MOST`, `GITHUB_WORKSPACE`,
+change to a workflow file lands with `train-by-hand` instead, which holds a
+train `train/hand-<numbers>-<time>` to the same rules with the rights and git
+credentials of who runs it, reading `GH_TOKEN` (`doc/contributing.md`,
+"merge"); `train` builds none before it, for up to 90 minutes. A `train/`
+branch of any other name is its owner's. It reads `REPOSITORY`, `RUN_ID`, `RUN_ATTEMPT`, `MOST`, `GITHUB_WORKSPACE`,
 `GH_TOKEN` and `PUSH_TOKEN`; [`ci/train_test.tl`] drives it against a fake
 client and a fake git.
 
