@@ -135,20 +135,8 @@ local cases: {string:function({string}): integer} = {
     end
     return 0
   end,
-  -- Until file `words[4]` is there: moves directory `words[1]` aside to
-  -- `words[2]`, puts a link to `words[3]` in its place, and puts it back,
-  -- as a program writing beneath a grant may while a sandbox starts.
   swap = function(words: {string}): integer
-    local dir, aside, target, stop = words[1]!, words[2]!, words[3]!, words[4]!
-    while true do
-      local stopped, _, _ = sys.access(stop, 0)
-      if stopped then break end
-      assert(sys.rename(dir, aside))
-      assert(sys.symlink(target, dir))
-      assert(sys.unlink(dir))
-      assert(sys.rename(aside, dir))
-    end
-    return 0
+    return Steps.swap(words[1]!, words[2]!, words[3]!, words[4]!)
   end,
   -- Until file `words[3]` is there: moves directory `words[1]` aside to
   -- `words[2]` and back, as a program writing beneath a grant may while
