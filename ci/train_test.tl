@@ -1224,7 +1224,7 @@ local function test_a_bump_that_met_mains_keeps_neither_value()
       bumped .. '" -- on\n'
     w.git["show " .. MAIN .. ":" .. EPOCH_FILE] = epoch_file("aaaaaaaa", "00000000", "11111111")
     w.git["show treeaa1:" .. EPOCH_FILE] = merged
-    w.git['log --reverse --format=%H -S-aaaaaaaa" ' .. MAIN .. " -- " .. EPOCH_FILE] = "ab1e\nab2e\n"
+    w.git['log --max-count=1 --format=%H -S-aaaaaaaa" ' .. MAIN .. " -- " .. EPOCH_FILE] = "ab1e\n"
     w.git["merge-base --is-ancestor ab1e c0de"] = if after == true then "" else "!" end
     local said = step(w)
     if said:find("holds 1: #1", 1, true) ~= nil then return true end
@@ -1242,6 +1242,8 @@ local function test_a_bump_that_met_mains_keeps_neither_value()
   assert(boards("bbbbbbbb", epoch_file("aaaaaaaa", "00000000", "11111111"), true))
   -- A bump that landed with another change, whose commits this branch holds, is not this one's.
   assert(boards("aaaaaaaa", epoch_file("aaaaaaaa", "00000000")) and boards("11111111", epoch_file("aaaaaaaa", "00000000")))
+  -- Unless the branch ends on it, over main's newer one.
+  assert(not boards("11111111", epoch_file("11111111", "00000000")), "it put back a token main retired")
 end
 
 --- One that main holds already is put off; one that git fails for waits,

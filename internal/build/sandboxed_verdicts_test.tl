@@ -195,26 +195,25 @@ end
 --- sample was of names another projection or other digests; and writes none after a sample of the same.
 local function test_a_standing_run_samples_a_store_only_where_one_may_have_moved(tmp: string)
   local _, said, root = seeded(tmp)
-  local dir = support.build_dir(root)
+  local records = support.build_dir(root) .. "/build.db"
   local stores = build_paths.resolve(root).stores
-  local function sampled(moved: boolean): string
-    local db = assert(Sqlite.open(dir .. "/build.db", { writable = true }))
-    if moved then
-      assert(db:exec("UPDATE meta SET value = 'of another' WHERE key = 'store_sample'"))
-    end
+  local function sampled(): string
     local _ = said("0 ran, 3 stood")
+    local db = assert(Sqlite.open(records))
     local row = assert(db:one("SELECT value FROM meta WHERE key = 'store_sample'"), "no sample was recorded")
     assert(db:close())
     return row:text(1)
   end
   -- The first run wrote its stores, which is sample enough of them: the one after it takes the first.
-  local first = sampled(false)
+  local first = sampled()
   -- A sample is written into the stores' directory and removed, which moves its times.
   local before = assert(sys.stat(stores))
-  assert(sampled(false) == first)
+  assert(sampled() == first)
   local same = assert(sys.stat(stores))
   assert(same.mtime == before.mtime and same.mtime_ns == before.mtime_ns, "a sample was taken where nothing moved")
-  assert(sampled(true) == first, "no sample was taken where the last was of another projection")
+  -- A module no test loads moves the projection and no key.
+  assert(Fs.write(root .. "/suite/apart.tl", "local record apart\nend\nreturn apart\n"))
+  assert(sampled() ~= first, "no sample was taken of another projection")
   local after = assert(sys.stat(stores))
   assert(after.mtime ~= before.mtime or after.mtime_ns ~= before.mtime_ns, "the row moved with no sample taken")
 end
