@@ -37,9 +37,9 @@ local function test_standard_input_feeds_list_and_the_json_verb(tmp: string)
   assert(piped.code == 0 and piped.out == "f.txt\n", piped.out .. piped.err)
 end
 
-local function test_a_bad_archive_and_a_bad_command_line_exit_2(tmp: string)
+local function test_a_bad_archive_exits_5_and_a_bad_command_line_2(tmp: string)
   local bad = tool_fixture.cosmic(tmp, { "archive", "list", "-" }, "not an archive")
-  assert(bad.code == 2 and bad.out == "", bad.out)
+  assert(bad.code == 5 and bad.out == "", bad.out)
   assert(bad.err:find("not a recognized archive format", 1, true), bad.err)
   local usage = tool_fixture.cosmic(tmp, { "archive", "unpack", "x" })
   assert(usage.code == 2 and usage.out == "", usage.out)
