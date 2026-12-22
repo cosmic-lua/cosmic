@@ -649,7 +649,7 @@ local function test_a_project_file_named_for_a_module_of_the_language_is_refused
     local _, said = importer_fixture.compile_fixture(named)
     local global_hint = "`" .. name .. "` is a global the language declares, available without `require`"
     assert((said:find(global_hint, 1, true) ~= nil) == hinted, name .. ": " .. tostring(said))
-    assert((said:find("require a module of the project: `bin/cosmic docs` lists them", 1, true) ~= nil) == not hinted,
+    assert((said:find("require a module of the project: `cosmic docs` lists them", 1, true) ~= nil) == not hinted,
       name .. ": " .. tostring(said))
   end
   local other, other_trouble = write_fixture("language-module-unknown", {
@@ -657,7 +657,7 @@ local function test_a_project_file_named_for_a_module_of_the_language_is_refused
   })
   assert(other ~= nil, "could not write fixture: " .. tostring(other_trouble))
   local _, unknown = importer_fixture.compile_fixture(other)
-  assert(unknown:find("require a module of the project: `bin/cosmic docs` lists them", 1, true) ~= nil, tostring(unknown))
+  assert(unknown:find("require a module of the project: `cosmic docs` lists them", 1, true) ~= nil, tostring(unknown))
   -- A name of cosmic's that the binary has no module of is refused at the `require`, as a name of the tree's is, with
   -- no stop of the build that names no place.
   local missing, missing_trouble = write_fixture("cosmic-module-unknown", {
