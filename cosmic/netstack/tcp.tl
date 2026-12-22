@@ -82,9 +82,10 @@ local MAX_ORPHAN_PROBES <const> = 8
 local MAX_SACK_BLOCKS <const> = 4
 --- The least time between two ACKs of one connection that no data drew:
 --- challenge ACKs (RFC 5961 7), and those for a segment outside the
---- window that carries none, as Linux's tcp_invalid_ratelimit. A peer
---- that floods resets, SYNs or stale ACKs draws one ACK each half
---- second, not one each.
+--- window that carries none and is no probe, as Linux's
+--- tcp_invalid_ratelimit. A peer that floods resets, SYNs or stale ACKs
+--- draws one ACK each half second, not one each. Nor is a segment
+--- counted a probe while a timeout has put `snd_nxt` back.
 local CHALLENGE_INTERVAL <const> = 500 * MS
 --- The largest window scale (RFC 7323 2.3).
 local MAX_SCALE <const> = 14
@@ -1192,9 +1193,11 @@ local class Tcb
       local last = off + length - 1
       acceptable = wnd > 0 and ((off >= 0 and off < wnd) or (last >= 0 and last < wnd))
     end
+    local probed = false
     if not acceptable and wnd == 0 and off == 0 then
       -- A shut window takes the ACK and RST of a segment at its edge,
       -- not its data.
+      probed = true
       acceptable, data, fin, length = true, "", false, 0
     end
     if flags & RST ~= 0 then
@@ -1230,9 +1233,20 @@ local class Tcb
         self.wait_at = at
         self:arm(at)
       end
-      if flags & SYN == 0 and (#s.data > 0 or flags & FIN ~= 0) then
+      local again = #s.data > 0 or flags & FIN ~= 0
+      -- A keepalive or zero-window probe: one before the window, its ACK
+      -- neither older than the newest taken nor of what was never sent.
+      -- While a timeout has put snd_nxt back, no segment counts as a
+      -- probe: the answer would itself be before the peer's window and
+      -- look like a probe, and two such ends would answer each other for
+      -- good.
+      local probe = off == -1 and self.snd_nxt == self.snd_max and diff(s.ack, self.snd_una) >= 0 and diff(s.ack, self.snd_max) <= 0
+      if flags & SYN == 0 and (again or probe) then
         -- Data or a FIN sent again, its ACK lost: answered each time,
-        -- as Linux's tcp_oow_rate_limited leaves it.
+        -- as Linux's tcp_oow_rate_limited leaves it. A probe too, though
+        -- Linux limits it: else a flood of the segments below, by
+        -- whoever can forge the peer's address, holds its answers back
+        -- until the peer takes this end for gone.
         self:emit(self.snd_nxt, ACK, "")
       else
         -- A SYN at any sequence number (RFC 5961 4.2), or a bare ACK.
@@ -1280,6 +1294,9 @@ local class Tcb
     self.heard_at = now
     self.probes = 0
     if self.state == "CLOSED" then return end
+    -- A zero-window probe may carry a byte (RFC 9293 3.8.6.1), as BSD's
+    -- does: it is ACKed, the byte not taken.
+    if probed then self.ack_now = true end
     if self:fin_acked() then
       if state == "FIN-WAIT-1" then
         self.state = "FIN-WAIT-2"
