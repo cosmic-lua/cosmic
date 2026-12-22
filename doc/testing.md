@@ -7,7 +7,8 @@ gives the rules an author acts on.
 ## exit status
 
 `cosmic test` exits 0 when every test passed and 1 when a test failed. It
-exits 4 when the tree, or a module a named run needs, did not compile:
+exits 4 when the tree, or a module a named run needs, did not compile (a
+run that gives a test's name alone needs the whole tree):
 
 - the checker refused a module,
 - a file does not parse, or
@@ -36,6 +37,12 @@ nothing has changed, and about 8 minutes in a fresh worktree, where few
 verdicts stand. A run over ten seconds says `test: running n/m tests`
 as it goes.
 
+`bin/cosmic test test_words` (or `words`) runs the tests of that name in
+any file, where no module or path has that name. It exits 4 when any file
+of the tree did not compile, since that file may hold a test of that name.
+`bin/cosmic test --list [selector...]` prints the chosen tests, one
+`<file>:<name>` a line, and runs none.
+
 To check one file in a project, run `cosmic fix <file>`. It builds the
 tree and reports that file's errors, with every project `require` known.
 `cosmic --standalone --check <file>` checks a file alone, outside the
@@ -60,7 +67,9 @@ to the bytes one operation reads for a rate in GB/s.
   runs once as a test. Then, with coverage off, `b.n` doubles until one
   call takes `--target-ms` (50), and `--rounds` (6) calls of that size
   are timed. It prints the fastest and the median ns per operation of
-  each bench, or one JSON object per bench with `--json`.
+  each bench, or one JSON object per bench with `--json`. Then stdout
+  holds only the objects, and the run's other lines go to stderr:
+  `cosmic test --bench --json | cosmic json --lines '$.name'`.
 - `--rounds`, `--target-ms` and `--json` without `--bench` are refused,
   and so is a `--bench` whose selectors name no bench.
 - `cosmic test --bench --against <old> [file or directory...]` compares
@@ -250,8 +259,8 @@ stands on another checkout's pass.
 `--bail` (`COSMIC_TEST_BAIL=1`) starts no test after the first failure.
 The tests already running finish with their own verdicts, and the run
 reports every failure it met and fails. A test never started keeps no
-verdict, pass or fail, and the summary says how many did not run. The
-merge queue's suites use it ([`ci/README.md`]). A run without it runs
+verdict, pass or fail, and the summary says how many did not run. A
+run without it runs
 every test.
 
 `--deadline SECONDS` (`COSMIC_TEST_DEADLINE`) starts no test once that
@@ -703,7 +712,8 @@ A fake that only answers by its first argument needs no module of its
 own: [`Fake.reply`] places the reply fake ([`Fake.REPLY`]) with a
 table of answers. A main that does more is made of the steps of
 [`cosmic.fake.steps`], one case per first argument, as the tree's own
-fakes are.
+fakes are; the few steps only those fakes take are in
+internal/build/steps_fixture.tl.
 
 ### a command line
 
@@ -1084,9 +1094,9 @@ one).
 
 CI runs the whole suite so in the `checked` job's `narrowing` phase
 (`cosmic-ci platform checked-narrowing`): whole
-on main's push and the scheduled run, and in three shares at once
+on the scheduled run and a manual run of main, and in three shares at once
 (`--check-types --shard I/3`, jobs `linux-x86_64-checked-narrowing-1` to
-`-3`) in the merge queue and a manual run of a branch. It stands on the
+`-3`) on a train and a manual run of a branch. It stands on the
 checked verdicts of earlier runs, as the legs' suites stand on theirs
 (ci/README.md's "what runs where"). `bin/cosmic test --check-types` runs
 it anywhere.
@@ -1501,7 +1511,7 @@ To time full test execution, delete only the rows of the `verdicts`
 table in the build directory's `build.db`, and run with
 `COSMIC_VERDICT_CACHE=0`. Keep the staged database. Report the `ran`
 and `stood` counts with the elapsed time. [`doc/performance.md`] covers
-the repository's own timing fixtures, not this recipe.
+the benches of the tool itself.
 
 `bin/cosmic db` names the databases by their paths.
 
@@ -1544,7 +1554,7 @@ token to `retired` and draws a new one;
 `epoch`, keep neither side. Set the bare count, and the test prints a
 fresh value. Two bumps conflict on that line by design.
 
-A merge-queue run that finds the change's keys moved runs those tests,
+A train that finds the change's keys moved runs those tests,
 and the shared verdict cache has no entry under them.
 
 Other rules:
@@ -1581,7 +1591,6 @@ Other rules:
 [`bin/zig`]: ../bin/zig
 [`Check.Checked.narrowed`]: ../lang/check/init.tl
 [`ci/capabilities.json`]: ../ci/capabilities.json
-[`ci/README.md`]: ../ci/README.md
 [`confine.own_proc_given`]: ../internal/build/confine.tl
 [`confine.userns_available`]: ../internal/build/confine.tl
 [`cosmic.bench`]: ../cosmic/bench.tl

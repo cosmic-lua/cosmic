@@ -54,7 +54,7 @@ the checkout is the working directory, on main. use cosmic for the work:
 - make at most 3 fixes, the most severe findings first. each one fixes
   one finding, with a test that fails before the fix.
 - before you start a fix, list the review's own open pull requests:
-  `gh pr list --repo cosmic-lua/cosmic --state open --author app/cosmic-buddy --search 'head:weekly-review/' --limit 100 --json number,title,headRefName`.
+  `gh pr list --repo cosmic-lua/cosmic --state open --search 'head:weekly-review/ (author:app/github-actions OR author:app/cosmic-buddy)' --limit 100 --json number,title,headRefName`.
   read the diff (`gh pr diff <number>`) of any whose title is near your
   finding. where one already fixes it, by what its diff changes and not by
   its title, skip the finding and name that pull request in your reply.

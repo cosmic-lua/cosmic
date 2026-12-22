@@ -199,6 +199,17 @@ local function app_of(p: Provider, extra?: Extra): Web.App
         local shown = if groups ~= nil then " " .. assert(Json.encode(groups)) else "" end
         return Web.text(who.subject .. " " .. (who.email or "") .. " " .. (who.name or "") .. shown)
       end),
+      -- What a login with a passkey leaves in the session, beside the app's own.
+      Web.post("/passkey", function(req: Web.Request): Web.Response
+        local session = Session.of(req)
+        session:set("_passkey", { user = "YQ", credential = "YQ", verified = true, at = p.now })
+        session:set("theme", "kept")
+        return Web.empty()
+      end),
+      Web.get("/passkey", function(req: Web.Request): Web.Response
+        local session = Session.of(req)
+        return Web.text(tostring(session:get("_passkey") ~= nil) .. " " .. (session:get_string("theme") or "-"))
+      end),
       Web.get("/admin", function(_: Web.Request): Web.Response
         return Web.text("the switches")
       end, { middleware = { Web.require_login() } }),
@@ -496,6 +507,18 @@ local function test_a_login_regenerates_the_session()
   assert(client:get("/"):text() == "user-1 ada@example.com Ada")
   local planted = browser(app)
   assert(planted:get("/", { cookies = { ["__Host-session"] = before } }):text() == "nobody")
+end
+
+--- Who a passkey logged in may be another person, so the login forgets
+--- them; what else the session holds stays.
+local function test_a_login_takes_the_place_of_a_passkey_s()
+  local p = provider_new()
+  local client = browser(app_of(p))
+  assert(client:post("/passkey").status == 204)
+  assert(client:get("/passkey"):text() == "true kept")
+  assert(callback(client, start(client, p)).status == 303)
+  assert(client:get("/"):text() == "user-1 ada@example.com Ada")
+  assert(client:get("/passkey"):text() == "false kept")
 end
 
 local function test_a_fifth_login_drops_the_oldest()

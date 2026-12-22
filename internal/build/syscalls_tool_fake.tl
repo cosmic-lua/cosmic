@@ -4,6 +4,7 @@
 
 local Fs = require("cosmic.fs")
 local Steps = require("cosmic.fake.steps")
+local steps_fixture = require("internal.build.steps_fixture")
 local sys = require("cosmic.sys")
 
 local int = Steps.int
@@ -38,7 +39,7 @@ local cases: {string:function({string}): integer} = {
       either(function(): integer? return Steps.present("out/f") end, "outside-seen", "outside-absent") or
       Steps.cat(real .. "/f") or Steps.print("") or
       unless(function(): integer? return Steps.write("link/g", "x") end, "read-only") or
-      Steps.write("w/f", "w") or Steps.cat("w/f") or Steps.status_field("CapEff") or
+      Steps.write("w/f", "w") or Steps.cat("w/f") or steps_fixture.status_field("CapEff") or
       unless(function(): integer?
         return Steps.present("/proc/self/net/dev") or Steps.grep_count("/proc/self/net/dev", ":")
       end, "1") or 0
@@ -55,13 +56,13 @@ local cases: {string:function({string}): integer} = {
   -- Its ids, capabilities, user map and mounts, each section named, and
   -- the Uid that program `words[1]`, a setuid copy of this fake, runs as.
   ids = function(words: {string}): integer
-    return Steps.status_field("Uid") or Steps.status_field("Gid") or Steps.status_field("Groups") or
-      Steps.status_field("CapEff") or Steps.print("uid_map") or Steps.cat("/proc/self/uid_map") or
+    return steps_fixture.status_field("Uid") or steps_fixture.status_field("Gid") or steps_fixture.status_field("Groups") or
+      steps_fixture.status_field("CapEff") or Steps.print("uid_map") or Steps.cat("/proc/self/uid_map") or
       Steps.print("mountinfo") or Steps.cat("/proc/self/mountinfo") or Steps.print("setuid") or
       Steps.run({ words[1]!, "status-field", "Uid" }) or 0
   end,
   ["status-field"] = function(words: {string}): integer
-    return Steps.status_field(words[1]!) or 0
+    return steps_fixture.status_field(words[1]!) or 0
   end,
   -- Says `first` where `words[1]` is there, then `last` where `words[2]` is.
   ["first-and-last"] = function(words: {string}): integer
@@ -76,15 +77,31 @@ local cases: {string:function({string}): integer} = {
       Steps.write("/tmp/g", "w") or Steps.print("tmp-written") or
       unless(function(): integer? return Steps.write("sub/g", "x") end, "tree-read-only") or 0
   end,
+  -- What is at each of `words`, unfollowed, a line each: its kind and,
+  -- for a link, where it leads ("none" where nothing is); then the file
+  -- at the last word, read through every link.
+  kinds = function(words: {string}): integer
+    for _, word in ipairs(words) do
+      local st, _ = sys.lstat(word)
+      local said = if st == nil then "none" else st.kind end
+      if st ~= nil and st.kind == "link" then
+        local led, why = sys.readlink(word)
+        said = said .. " " .. (led or why)
+      end
+      local failed = Steps.print(said)
+      if failed ~= nil then return failed end
+    end
+    return Steps.cat(words[#words]!) or 0
+  end,
   -- Its pid, as its /proc says, and that /proc's mounts.
   ["pid-and-mounts"] = function(_: {string}): integer
-    return Steps.status_field("Pid") or Steps.cat("/proc/self/mountinfo") or 0
+    return steps_fixture.status_field("Pid") or Steps.cat("/proc/self/mountinfo") or 0
   end,
   -- Its pid; whether it killed pid `words[1]`, outside it, and sees it;
   -- its init's name and what its /proc lists.
   outside = function(words: {string}): integer
     local pid = words[1]!
-    return Steps.status_field("Pid") or
+    return steps_fixture.status_field("Pid") or
       either(function(): integer? return Steps.signal("KILL", int(pid)) end, "killed", "spared") or
       either(function(): integer? return Steps.present("/proc/" .. pid) end, "seen", "unseen") or
       Steps.cat("/proc/1/comm") or Steps.list("/proc") or 0
@@ -119,20 +136,8 @@ local cases: {string:function({string}): integer} = {
     end
     return 0
   end,
-  -- Until file `words[4]` is there: moves directory `words[1]` aside to
-  -- `words[2]`, puts a link to `words[3]` in its place, and puts it back,
-  -- as a program writing beneath a grant may while a sandbox starts.
   swap = function(words: {string}): integer
-    local dir, aside, target, stop = words[1]!, words[2]!, words[3]!, words[4]!
-    while true do
-      local stopped, _, _ = sys.access(stop, 0)
-      if stopped then break end
-      assert(sys.rename(dir, aside))
-      assert(sys.symlink(target, dir))
-      assert(sys.unlink(dir))
-      assert(sys.rename(aside, dir))
-    end
-    return 0
+    return Steps.swap(words[1]!, words[2]!, words[3]!, words[4]!)
   end,
   -- Until file `words[3]` is there: moves directory `words[1]` aside to
   -- `words[2]` and back, as a program writing beneath a grant may while

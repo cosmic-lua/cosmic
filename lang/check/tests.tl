@@ -17,7 +17,7 @@ local base_of = Context.base_of
 local below = Context.below
 local members_of = Context.members_of
 local nilable = Context.nilable
-local peel = Context.peel
+local peel = Ast.peel
 local report = Naming.report
 local subject = Context.subject
 local text_of = Context.text_of
@@ -590,24 +590,13 @@ function Tests.table_walker(callee: Ast.Exp?): boolean
 end
 
 function Tests.has_call(ctx: Ctx, node: Ast.Node): boolean
-  local waiting: mut {Ast.Node} = { node }
-  local found = false
-  local function wait(child: Ast.Node)
-    waiting[#waiting + 1] = child
-  end
-  while #waiting > 0 and not found do
-    local at = assert(waiting[#waiting])
-    waiting[#waiting] = nil
-    if (at.kind == "Call" or at.kind == "MethodCall") and ctx.inert[at.id] ~= true then
-      found = true
-    elseif (at.kind == "Binary") and ctx.runs[at.id] == true then
-      found = true
-    elseif at.kind ~= "FunctionLit" then
-      -- A function made here runs when it is called, and that call is a call.
-      Ast.children(at, wait)
-    end
-  end
-  return found
+  return Ast.any(node, function(at: Ast.Node): boolean
+    return ((at.kind == "Call" or at.kind == "MethodCall") and ctx.inert[at.id] ~= true) or
+      ((at.kind == "Binary") and ctx.runs[at.id] == true)
+  end, function(at: Ast.Node): boolean
+    -- A function made here runs when it is called, and that call is a call.
+    return at.kind ~= "FunctionLit"
+  end)
 end
 
 function Tests.closes(ctx: Ctx)

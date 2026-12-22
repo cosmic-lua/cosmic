@@ -16,6 +16,7 @@ local Failure = require("cosmic.failure")
 local Fields = require("cosmic.http.fields")
 local H2 = require("cosmic.http.h2")
 local Ip = require("internal.cosmic.ip")
+local Json = require("cosmic.json")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
@@ -25,7 +26,7 @@ local Url = require("cosmic.url")
 local record H2Fetch
   --- What [`H2Fetch.open`] reads of [`Http.Options`], which
   --- [`cosmic.http`] checked; it refuses the options this path does not
-  --- take before it calls.
+  --- take ([`H2Fetch.untaken`]) before it calls.
   record Options
     --- The request headers [`cosmic.http`] sends: the caller's, with
     --- the Accept-Encoding that `decompress` adds.
@@ -48,6 +49,9 @@ local record H2Fetch
     ca?: string
     --- As [`Http.Options.pin`].
     pin?: string | {string}
+    --- As [`Http.Options.identity`]: the client certificate an https
+    --- server that asks for one sees.
+    identity?: Tls.Pair
     --- Escapes a URL as [`Http.open`] escapes one: a redirect's
     --- Location goes through it.
     escape: function(url: string): string?, string
@@ -64,6 +68,31 @@ local record H2Fetch
     url: string
     body: Stream.Reader
   end
+end
+
+--- The options a version 2 request heeds, here or in [`cosmic.http`].
+--- Any other is refused, so one added to [`Http.Options`] is refused
+--- until it is named here.
+local TAKEN <const>: {string: boolean} = {
+  ["body"] = true, ["ca"] = true, ["classical"] = true, ["connect_timeout_ns"] = true, ["decompress"] = true,
+  ["digests"] = true, ["fail_status"] = true, ["follow"] = true, ["headers"] = true, ["identity"] = true,
+  ["max_bytes"] = true, ["max_redirects"] = true, ["method"] = true, ["pin"] = true,
+  ["redirect_protocols"] = true, ["roots"] = true, ["timeout_ns"] = true, ["version"] = true,
+}
+
+--- Why a version 2 request does not take `given`, an [`Http.Options`]:
+--- the first by name of the options `TAKEN` does not hold, or a key that
+--- is no name; "" where it takes them all.
+function H2Fetch.untaken(given: any): string
+  local members = Json.members(given)
+  if members.layout ~= "object" then return "http: opts.version \"2\" takes only named options" end
+  for _, key in ipairs(members.keys) do
+    local name = tostring(key)
+    if TAKEN[name] ~= true then
+      return ("http: opts.version \"2\" does not take opts.%s"):format(name)
+    end
+  end
+  return ""
 end
 
 --- How long connecting may take when `connect_timeout_ns` is nil, as curl's.
@@ -163,7 +192,7 @@ end
 --- The proxy variable curl would read for `scheme`, where one is set:
 --- core/http.c's `env_proxy`. This path sends through no proxy, so a
 --- request one would carry is refused, not sent direct.
-local function proxied(scheme: string): string?
+function H2Fetch.proxied(scheme: string): string?
   local names = if scheme == "https" then { "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY" }
     else { "http_proxy", "all_proxy", "ALL_PROXY" } end
   for _, name in ipairs(names) do
@@ -197,13 +226,18 @@ end
 --- without IPv6 says less than the IPv4 one after it.
 -- TODO: race the addresses (Happy Eyeballs) once Net.dial lands: tried
 -- one at a time under one deadline, a silent first address spends it all.
-local function connect(parts: Url.Parts, opts: H2Fetch.Options, deadline: integer?): (Net.Conn) | (nil, Failure)
+--- `first` says whether `parts` has the request's first origin: only
+--- that origin is shown `opts.identity`, a redirect back to it included, as curl's `Curl_ssl_easy_config_complete`
+--- does; another origin a redirect leads to does not see it. With `opts.pin`
+--- a redirect to another origin fails, so there is none.
+local function connect(parts: Url.Parts, opts: H2Fetch.Options, first: boolean, deadline: integer?): (Net.Conn) | (nil, Failure)
   local addresses, why = addresses_of(parts.host, deadline)
   if addresses == nil then return nil, why end
   local client: Tls.Client? = nil
   if parts.scheme == "https" then
     local made, unmade = Tls.client({
-      alpn = { "h2" }, roots = opts.roots, ca = opts.ca, pin = opts.pin, classical = opts.classical,
+      alpn = { "h2" }, roots = opts.roots, ca = opts.ca, classical = opts.classical,
+      pin = if first then opts.pin else nil end, identity = if first then opts.identity else nil end,
     })
     if made == nil then return nil, unmade end
     client = made
@@ -290,12 +324,12 @@ end
 
 --- One exchange on a fresh connection.
 local function exchange(parts: Url.Parts, method: string, body: string?, fields: {string:string},
-                        opts: H2Fetch.Options, deadline: integer?): (Exchanged) | (nil, Failure)
+                        opts: H2Fetch.Options, first: boolean, deadline: integer?): (Exchanged) | (nil, Failure)
   local limit = opts.connect_timeout_ns or CONNECT_NS
   -- 0 turns the connect limit off, as on the curl path: the request's
   -- deadline alone bounds it.
   local own = if limit > 0 then deadline_of(limit, Clock.monotonic_ns()) else nil end
-  local conn, why = connect(parts, opts, earlier(own, deadline))
+  local conn, why = connect(parts, opts, first, earlier(own, deadline))
   if conn == nil then return nil, why end
   local client = H2.client(conn, conn)
   local response, refused = client:request({
@@ -332,20 +366,22 @@ function H2Fetch.open(url: string, method: string, body: string?, opts: H2Fetch.
   local fields, unsendable = fields_of(opts.headers, body)
   if fields == nil then return nil, unsendable end
   local hops = 0
+  local first = origin_of(parts)
   while true do
     -- Each hop: a redirect from this machine may lead off it.
     if not Url.loopback(parts.host, true) then
-      local variable = proxied(parts.scheme)
+      local variable = H2Fetch.proxied(parts.scheme)
       if variable ~= nil then
         return nil, Failure.new(("http: opts.version \"2\" sends through no proxy, and %s is set; " ..
           "unset it or drop opts.version"):format(variable))
       end
     end
-    local got, failed = exchange(parts, method, body, fields, opts, deadline)
+    local got, failed = exchange(parts, method, body, fields, opts, origin_of(parts) == first, deadline)
     if got == nil then return nil, failed end
     local client, r = got.client, got.response
     local status = r.status
     local location = r.headers["location"]
+    if location == "" then location = nil end
     local redirect = status == 301 or status == 302 or status == 303 or status == 307 or status == 308
     if not (follow and redirect and location ~= nil) then
       local reader: Body = { response = r, client = client, timer = nil, timed_out = false, closed = false, skip = nil }
@@ -382,6 +418,9 @@ function H2Fetch.open(url: string, method: string, body: string?, opts: H2Fetch.
     if had ~= nil and body == nil then
       fields["content-type"] = nil
       fields["content-length"] = nil
+    end
+    if crossed and opts.pin ~= nil then
+      return nil, Failure.new("http: a redirect to another origin, whose key opts.pin does not pin")
     end
     if crossed then
       if body ~= nil then

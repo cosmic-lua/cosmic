@@ -654,7 +654,7 @@ function Programs.execute(source: string, facts: boolean, modules?: {string: str
   end
   local wraps: {integer: string} = {}
   if facts then
-    wraps = FactWraps.of(run.result.narrowed, source, "t", run.chunk)
+    wraps = FactWraps.of(run.result.narrowed, "t", run.chunk)
   end
   done.lua = generated(run, wraps, kind_only) -- checked: field_fixed
   local loader: function(name: string): any

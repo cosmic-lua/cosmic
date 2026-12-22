@@ -253,6 +253,7 @@ local class UdpSocket
   --- [`Poll.run`] that is cancelled or for a caught signal, else "other". Raises on `data` over 65535 bytes and on an
   --- address of another kind or with a port past 65535.
   function send(self, data: string, to: raw_socket.Address): (true) | (nil, Failure)
+    -- mutation: redundant: raw.sendto (core/socket.c) raises on a datagram over 65535 bytes too
     if #data > DATAGRAM_MAX then
       error("net: a datagram holds at most " .. tostring(DATAGRAM_MAX) .. " bytes", 2)
     end
@@ -1361,7 +1362,7 @@ local function connect_text(address: Net.Address, opts?: Net.ConnectOptions): Ne
   if socket == nil then
     return nil, named(address) .. ": " .. said(assert(attempt.trouble), assert(attempt.errno), address)
   end
-  local conn = Connection.new(socket, timeout_ns)
+  local conn = Connection.new(socket, timeout_ns, true)
   local client = if opts ~= nil then opts.tls else nil end
   if client == nil then return conn, "" end
   local name = opts and opts.server_name or address.host
@@ -1402,6 +1403,16 @@ local ATTEMPT_DELAY_NS <const> = Clock.ms(250)
 local ATTEMPT_DELAY_LEAST_NS <const> = Clock.ms(10)
 local ATTEMPT_DELAY_MOST_NS <const> = Clock.seconds(2)
 
+--- How many attempts one dial keeps waiting at once, so that a name with
+--- many addresses that do not answer holds no more descriptors: with that
+--- many waiting, the next starts once the oldest has had
+--- [`ATTEMPT_LEAST_NS`], and takes its place.
+local ATTEMPTS_MOST <const> = 8
+
+--- How long an attempt waits at least before another takes its place:
+--- past the second after which a SYN that was lost is sent again.
+local ATTEMPT_LEAST_NS <const> = Clock.seconds(2)
+
 --- `addresses` in the order RFC 8305 (section 4) dials them: the
 --- families taken in turn, starting with the first address's, each
 --- family's addresses in the order given, so that a family that does
@@ -1431,6 +1442,8 @@ local class Racing
   sockets: mut {raw_socket.Socket}
   hosts: mut {string}
   places: mut {integer}
+  --- When each started.
+  began: mut {integer}
 
   function __close(self)
     for _, socket in ipairs(self.sockets) do
@@ -1448,12 +1461,13 @@ local record Raced
 end
 
 --- Connects to `port` at each of `hosts` in turn, the next started once
---- `delay_ns` passes with no attempt made or as one fails, all of them
---- waited on together until one is made -- RFC 8305's Happy Eyeballs --
---- or `deadline` (a monotonic time, nil for none) passes. The others are
---- closed. Where several are made in one wait, the first started wins.
+--- `delay_ns` passes with no attempt made or as one fails, at most
+--- [`ATTEMPTS_MOST`] of them waited on together until one is made -- RFC
+--- 8305's Happy Eyeballs -- or `deadline` (a monotonic time, nil for
+--- none) passes. The others are closed. Where several are made in one
+--- wait, the first started wins.
 local function race(hosts: {string}, port: integer, deadline: integer?, delay_ns: integer): Raced
-  local racing <close>: Racing = { sockets = {}, hosts = {}, places = {} }
+  local racing <close>: Racing = { sockets = {}, hosts = {}, places = {}, began = {} }
   -- Why each attempt failed, by its place in the order tried.
   local failed: mut {integer: string} = {}
   local upcoming = 1
@@ -1475,7 +1489,11 @@ local function race(hosts: {string}, port: integer, deadline: integer?, delay_ns
   while true do
     local now = Clock.monotonic_ns()
     if deadline ~= nil and now >= deadline then return timed_out() end
-    if upcoming <= #hosts and (now >= next_at or #racing.sockets == 0) then
+    local due = next_at
+    if #racing.sockets >= ATTEMPTS_MOST then
+      due = math.max(due, Array.at(racing.began, 1) + ATTEMPT_LEAST_NS)
+    end
+    if upcoming <= #hosts and (now >= due or #racing.sockets == 0) then
       local host = Array.at(hosts, upcoming)
       local place = upcoming
       upcoming = upcoming + 1
@@ -1488,6 +1506,13 @@ local function race(hosts: {string}, port: integer, deadline: integer?, delay_ns
         racing.sockets[#racing.sockets + 1] = socket
         racing.hosts[#racing.hosts + 1] = host
         racing.places[#racing.places + 1] = place
+        racing.began[#racing.began + 1] = now
+        if #racing.sockets > ATTEMPTS_MOST then
+          local oldest = assert(table.remove(racing.sockets, 1))
+          failed[assert(table.remove(racing.places, 1))] = assert(table.remove(racing.hosts, 1)) .. ": " .. Poll.TIMEOUT
+          table.remove(racing.began, 1)
+          local _, _ = oldest:close()
+        end
         next_at = now + delay_ns
       end
     elseif #racing.sockets == 0 then
@@ -1496,7 +1521,7 @@ local function race(hosts: {string}, port: integer, deadline: integer?, delay_ns
       local wait: integer? = nil
       if deadline ~= nil then wait = math.max(deadline - now, 0) end
       if upcoming <= #hosts then
-        local until_next = math.max(next_at - now, 0)
+        local until_next = math.max(due - now, 0)
         wait = if wait == nil then until_next else math.min(wait, until_next) end
       end
       local fds, masks: mut {integer}, mut {integer} = {}, {}
@@ -1523,6 +1548,7 @@ local function race(hosts: {string}, port: integer, deadline: integer?, delay_ns
               table.remove(racing.sockets, place)
               table.remove(racing.hosts, place)
               table.remove(racing.places, place)
+              table.remove(racing.began, place)
               if won > place then won = won - 1 end
               local _, _ = socket:close()
               next_at = Clock.monotonic_ns()
@@ -1602,7 +1628,7 @@ local function dialing(host: string, port: integer, opts: Net.DialOptions): (Net
     if raced.kind == "cancelled" then return nil, Failure.cancelled(text) end
     return nil, Failure.new(text)
   end
-  local conn = Connection.new(socket, timeout_ns)
+  local conn = Connection.new(socket, timeout_ns, true)
   local client = opts.tls
   if client == nil then return conn end
   local secured, why = conn:start_tls(client, opts.server_name or host)
@@ -1618,9 +1644,11 @@ end
 --- ([`Net.resolve`]), its addresses ordered IPv6 and IPv4 in turn from
 --- the resolver's first, and each started 250 ms
 --- ([`DialOptions.attempt_delay_ns`]) after the last or as soon as the
---- last fails, every attempt left waiting raced until one is made and
---- the rest closed. So a host whose IPv6 is broken, or a first address
---- that does not answer, costs one attempt delay, not a whole timeout.
+--- last fails, those left waiting raced until one is made and the rest
+--- closed. So a host whose IPv6 is broken, or a first address that does
+--- not answer, costs one attempt delay, not a whole timeout. At most 8
+--- wait at once: past that, the next address waits until the oldest has
+--- had 2 seconds, and takes its place.
 --- With `opts.tls` the connection that won is secured, as
 --- [`Net.connect`]'s is, against `opts.server_name` or `host`; a
 --- handshake that fails ends the dial, as Go's does, and the other
@@ -2146,6 +2174,7 @@ local function serving(spec: Net.ServeSpec): boolean, string
     local _, trouble = guard:close()
     restore_trouble = if trouble ~= nil then trouble.message else "" end
   end
+  -- mutation: race: putting back the signal mask and dispositions fails only where the kernel refuses it
   if restore_trouble ~= "" then return false, "net: signal restore: " .. restore_trouble end
   local unloaded = s.unloaded
   if unloaded ~= nil then return false, unloaded end

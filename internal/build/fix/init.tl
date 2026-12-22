@@ -37,7 +37,7 @@
 --- (`cosmic fix --check --changed $(git diff --name-only main)`): it checks only those, yet reports as a run over the whole
 --- tree would, making every check that spans files over all of it ([`fix.narrowed`]). Where a path named is part of what
 --- checks each file alone (the C rules, the readers of Teal), it covers the whole tree, and says why. A branch's CI runs it
---- in place of the whole tree's check; the merge queue still runs that.
+--- in place of the whole tree's check; main's push still runs that.
 ---
 --- In any project it also holds the links in comments and Markdown to resolving ([`internal.build.links`]): each Teal and C file it
 --- covers, and each Markdown and Zig file, whose layout it never changes. A plain code span that would link to one thing
@@ -114,6 +114,48 @@ local record fix
   --- [`internal.build.fix.format`]'s `format`, as [`format_text`], the way in for what is not inside `internal/build/fix/`, such as the language server's
   --- formatting ([`internal.build.lsp.session`]).
   format_text: function(source: string, name: string): Format.Result
+  --- Whether `line`, a note of [`fix.notes`] in the tree at `root`, fails the run: a note on the standard library
+  --- does in cosmic's own tree (`own`), whatever paths the run covers, as the whole tree's check fails on it; any
+  --- other note is told and passes.
+  note_fails: function(root: string, line: string, own: boolean): boolean
+
+  --- What [`fix.read_teal`] is given: the run's root, its Teal files, the files chosen, whether it only checks, and
+  --- whether the tree is cosmic's own.
+  record TealGiven
+    root: string
+    files: {string}
+    picked: Chosen
+    checking: boolean
+    own: boolean
+    --- Whether the run failed before the Teal: then its memos drop nothing they did not use, as a run that fails keeps
+    --- what a later run may still ask.
+    failed: boolean
+  end
+
+  --- What [`fix.read_teal`] found.
+  record TealRead
+    --- Why each file that could not be read, parsed or laid out was not.
+    failures: {string}
+    --- The files it wrote, or would write.
+    changed: {string}
+    --- The files not laid out, and what laying each out changes, as a unified diff ([`fix.layout_diff`]).
+    unlaid: {string}
+    unlaid_diff: {string: string}
+    --- What the links read of a file whose read the read memo does not keep; the links read the others back from the
+    --- memo, by `read_salt`, nil where it keeps none.
+    facts: {string: links.Facts}
+    read_salt?: string
+    ready: {string: {near.Candidate}}
+    --- What the tree checks' plurals read of each file, for a run over the whole tree.
+    plurals?: {string: tree_checks.Plurals}
+    --- How many files it parsed: none of a tree whose files the read memo and the layout memo hold.
+    parsed: integer
+  end
+
+  --- Reads and lays out the Teal files of a run, writing each not laid out unless it only checks. A run over the whole
+  --- tree keeps what it read off each file laid out as it stands in the read memo, so the next parses only the files
+  --- whose text moved and those that do not parse.
+  read_teal: function(given: TealGiven): TealRead
   --- The files one invocation covers, and the named paths it will not
   --- take: one that is not there, and one that is not a source the verb
   --- handles. A refused path is carried here rather than ending the verb,
@@ -1096,9 +1138,11 @@ end
 --- has run (one that failed, or a `rebuild_here` that made none) has no
 --- symbols of its own yet, which the context says rather than failing
 --- links to them. `close` closes what was opened. A build that fails
---- leaves why in `unbuilt`, and the files it refused, which `refused`
---- names once it has run ([`rebuild.refused`]), are the modules the
---- context says did not build ([`Context.refused`]).
+--- leaves why in `unbuilt`. The files it refused, which `refused`
+--- lists once it has run ([`rebuild.refused`]), are the modules the
+--- context says did not build ([`Context.refused`]). A build that
+--- refused only files apart from the tool built all the same
+--- ([`rebuild.apart`]), and lists them too.
 function fix.link_context(root: string, whole: boolean, own: boolean,
                           rebuild_here: function(string): boolean, string,
                           databases: function(): docs.Sources,
@@ -1112,10 +1156,10 @@ function fix.link_context(root: string, whole: boolean, own: boolean,
       if not rebuilt then
         -- Opened only once the context below is made and holds this source.
         leave_why(assert(source, "the link context opened before it was made"), rebuild_trouble)
-        if refused ~= nil then
-          for _, file in ipairs(refused()) do
-            not_built[file] = true
-          end
+      end
+      if refused ~= nil then
+        for _, file in ipairs(refused()) do
+          not_built[file] = true
         end
       end
     end
@@ -1179,7 +1223,7 @@ function fix.link_context(root: string, whole: boolean, own: boolean,
         parts[#parts + 1] = public .. " binary " .. (Store.meta("boot_hash") or "")
       end
     end
-    if borrowed > 1 or Store.meta("boot_hash") == nil then return nil end
+    if borrowed > 1 or Store.booting() then return nil end
     return Hash.hex_sha256(table.concat(parts, "\n"))
   end
   -- The view opens once a run, so what it says is worked out once.
@@ -1264,6 +1308,15 @@ function fix.notes(root: string, files: {string}, databases: {Sqlite.Handle},
     end
   end
   return out
+end
+
+function fix.note_fails(root: string, line: string, own: boolean): boolean
+  if not own then return false end
+  local named = line:match("^([^:]*):") or ""
+  local absolute, _ = Fs.absolute(named)
+  if absolute == nil then return false end
+  local relative, _ = Fs.relative(absolute, root)
+  return relative ~= nil and tree_checks.standard(relative)
 end
 
 --- What the phases of [`fix_verb`] pass on to each other.
@@ -1501,11 +1554,22 @@ local function lay_out_c(ctx: Fix)
   end
   ctx.c_files = c_files
   local compiled: mut {string} = {}
+  -- What the C layout found laid out is kept as the Teal formatter's is ([`internal.build.fix.laid`]), so a file whose text
+  -- and layout have not changed is not laid out again.
+  local layouts: Sqlite.Handle? = nil
+  local kept: laid.Kept? = nil
+  if #c_files > 0 then
+    local opened, _ = Sqlite.open(build_paths.resolve(root).translate_check, { writable = true })
+    layouts = opened
+    if opened ~= nil then kept = laid.begin_c(opened) end
+  end
+  local layout_failed = false
   for _, file in ipairs(c_files) do
     local source, read_trouble = Fs.read(root .. "/" .. file)
     local out, layout_trouble: string?, string
     if source ~= nil then
-      out, layout_trouble = c_check.laid_out(source)
+      out, layout_trouble = laid.lay_out_c(kept, source, c_check.laid_out)
+      if out == nil then layout_failed = true end
     else
       layout_trouble = tostring(read_trouble)
     end
@@ -1522,6 +1586,12 @@ local function lay_out_c(ctx: Fix)
       end
     end
     if String.ends_with(file, ".c") then compiled[#compiled + 1] = file end
+  end
+  if kept ~= nil then
+    laid.finish(kept, picked.whole == true and picked.every == nil and not layout_failed)
+  end
+  if layouts ~= nil then
+    local _, _ = layouts:close()
   end
   -- What the checks made of the compile of each file is kept in the build directory, so that a file whose inputs have not
   -- changed is not compiled again; without the memo every file is.
@@ -1654,17 +1724,13 @@ end
 --- The kind of the check memo that keeps what was read off each Teal file ([`internal.build.fix.read_memo`]).
 local READS <const> = "read"
 
---- Lays out each Teal file ([`internal.build.fix.format`]), keeping what the parse of its text gives the later phases. A plain run
---- writes the layout of a file that is not laid out and lists it as changed. `--check` writes nothing and fails on the
---- files that are not laid out, naming them ([`internal.build.fix.laid`] holds what a file laid out costs a later run). A file the
---- formatter refuses is never written, and is told with the reason: a failure of a plain run and of a check.
---- A file the new parser does not read fails in the new parser's words, with its fix.
-local function lay_out_teal(ctx: Fix)
-  local files = assert(ctx.files)
-  local failures = copied(assert(ctx.failures))
-  local picked = assert(ctx.picked)
-  local changed = copied(assert(ctx.changed))
-  local checking = ctx.checking == true
+function fix.read_teal(given: fix.TealGiven): fix.TealRead
+  local files = given.files
+  local failures: mut {string} = {}
+  local changed: mut {string} = {}
+  local checking = given.checking
+  local picked = given.picked
+  local parsed = 0
   -- What the links read of each Teal file, from the parse it was read by.
   local facts: mut {string: links.Facts} = {}
   -- What the notes compare of each file.
@@ -1677,7 +1743,7 @@ local function lay_out_teal(ctx: Fix)
   local memo: Sqlite.Handle? = nil
   local kept: laid.Kept? = nil
   if #files > 0 then
-    local opened, _ = Sqlite.open(build_paths.resolve(assert(ctx.root)).translate_check, { writable = true })
+    local opened, _ = Sqlite.open(build_paths.resolve(given.root).translate_check, { writable = true })
     memo = opened
     if memo ~= nil then kept = laid.begin(memo) end
   end
@@ -1704,7 +1770,7 @@ local function lay_out_teal(ctx: Fix)
   if memo ~= nil and kept ~= nil then
     local prepared, _ = check_memo.prepare(memo, READS, true)
     reads_kept = prepared
-    read_salt = ReadMemo.salt(assert(ctx.root))
+    read_salt = ReadMemo.salt(given.root)
   end
   -- A run over the whole tree reads, in copies, the files laid out as they stand that the memo holds no read of.
   if reads_kept and plurals ~= nil and kept ~= nil then
@@ -1721,8 +1787,8 @@ local function lay_out_teal(ctx: Fix)
   local unlaid: mut {string} = {}
   local unlaid_diff: mut {string:string} = {}
   -- A run over the whole tree covers no core Teal to ask about.
-  local own_tree = ctx.standing ~= nil and assert(ctx.standing).own and not picked.whole
-  local root = assert(ctx.root)
+  local own_tree = given.own and not picked.whole
+  local root = given.root
   local function core_teal(file: string): boolean
     return fix.left_unlaid(root, file, own_tree)
   end
@@ -1733,14 +1799,15 @@ local function lay_out_teal(ctx: Fix)
     local held: ReadMemo.Read? = nil
     if reads_kept and source ~= nil then
       local text = check_memo.get(assert(memo), READS, read_key)
-      if text ~= nil then held = ReadMemo.decode(text, source) end
+      -- What its links read stays in the memo until the links ask ([`recall_reads`]): only the rest is decoded.
+      if text ~= nil then held = ReadMemo.decode(text, source, true) end
     end
     if source ~= nil and held ~= nil and laid.format(kept, source, file).text == source then
-      -- What its links read stays in the memo until the links ask ([`recall_reads`]).
-      FixRead.take(file, source, held, {}, ready, plurals)
+      FixRead.take(file, source, held, nil, ready, plurals)
     elseif source == nil then
       failures[#failures + 1] = read_trouble or file .. ": not read"
     else
+      parsed = parsed + 1
       local chunk, refusal = SyntaxNode.parse(source, file)
       if chunk == nil then
         failures[#failures + 1] = refusal
@@ -1779,28 +1846,53 @@ local function lay_out_teal(ctx: Fix)
       local source = if named[file] == true then nil else Fs.read(file) end
       if source ~= nil then
         local text = check_memo.get(assert(memo), READS, check_memo.key(read_salt, "tl", file .. "\0" .. source))
-        local held = if text ~= nil then ReadMemo.decode(text, source) else nil end
-        if held ~= nil then FixRead.take(file, source, held, {}, {}, plurals) end
+        local held = if text ~= nil then ReadMemo.decode(text, source, true) else nil end
+        if held ~= nil then FixRead.take(file, source, held, nil, {}, plurals) end
       end
     end
   end
   if reads_kept then
-    check_memo.finish(assert(memo), READS, nil, not (picked.whole == true and picked.every == nil and #failures == 0), true)
+    check_memo.finish(assert(memo), READS, nil, not (picked.whole == true and picked.every == nil and #failures == 0 and not given.failed), true)
   end
   if kept ~= nil then
-    laid.finish(kept, picked.whole == true and picked.every == nil and #failures == 0)
+    laid.finish(kept, picked.whole == true and picked.every == nil and #failures == 0 and not given.failed)
   end
   if memo ~= nil then
     local _, _ = memo:close()
   end
-  ctx.unlaid = unlaid
-  ctx.unlaid_diff = unlaid_diff
+  return {
+    failures = failures, changed = changed, unlaid = unlaid, unlaid_diff = unlaid_diff, facts = facts,
+    read_salt = if reads_kept then read_salt else nil end, ready = ready, plurals = plurals, parsed = parsed,
+  }
+end
+
+--- Lays out each Teal file ([`internal.build.fix.format`]), keeping what the parse of its text gives the later phases. A plain run
+--- writes the layout of a file that is not laid out and lists it as changed. `--check` writes nothing and fails on the
+--- files that are not laid out, naming them ([`internal.build.fix.laid`] holds what a file laid out costs a later run). A file the
+--- formatter refuses is never written, and is told with the reason: a failure of a plain run and of a check.
+--- A file the new parser does not read fails in the new parser's words, with its fix.
+--- What it read joins the run's failures and changes ([`fix.read_teal`]).
+local function lay_out_teal(ctx: Fix)
+  local read = fix.read_teal({
+    root = assert(ctx.root), files = assert(ctx.files), picked = assert(ctx.picked), checking = ctx.checking == true,
+    own = ctx.standing ~= nil and assert(ctx.standing).own, failed = #assert(ctx.failures) > 0,
+  })
+  local failures = copied(assert(ctx.failures))
+  for _, line in ipairs(read.failures) do
+    failures[#failures + 1] = line
+  end
+  local changed = copied(assert(ctx.changed))
+  for _, file in ipairs(read.changed) do
+    changed[#changed + 1] = file
+  end
+  ctx.unlaid = read.unlaid
+  ctx.unlaid_diff = read.unlaid_diff
   ctx.failures = failures
   ctx.changed = changed
-  ctx.facts = facts
-  if reads_kept then ctx.read_salt = read_salt end
-  ctx.ready = ready
-  ctx.plurals = plurals
+  ctx.facts = read.facts
+  ctx.read_salt = read.read_salt
+  ctx.ready = read.ready
+  ctx.plurals = read.plurals
 end
 
 --- The named files that are no input of the project ([`fix.Chosen`]'s `alone`), which the build never reads and so
@@ -2238,8 +2330,9 @@ end
 
 --- Says the notes the links and the heuristics found. A note is a
 --- heuristic's, and names what to look at; only one on the standard
---- library, in a run over the whole tree, is a failure: the library as
---- it stands earns no note against itself. The notes compare with every
+--- library, in a run of cosmic's own tree, is a failure: the library as
+--- it stands earns no note against itself, and a run over some paths
+--- fails on it as the whole tree's check does. The notes compare with every
 --- database the binary sees ([`Store.databases()`]).
 local function say_notes(ctx: Fix)
   local files = assert(ctx.files)
@@ -2248,19 +2341,13 @@ local function say_notes(ctx: Fix)
   local root = assert(ctx.root)
   local picked = assert(ctx.picked)
   local findings = assert(ctx.findings)
+  local own = ctx.standing ~= nil and assert(ctx.standing).own
   for _, line in ipairs(linked_out.notes) do
     log:say("fix: note  " .. line)
   end
 
   for _, line in ipairs(fix.notes(root, picked.noted or files, Store.databases(), ready)) do
-    local named = line:match("^([^:]*):") or ""
-    local absolute, _ = Fs.absolute(named)
-    local relative: string? = nil
-    if absolute ~= nil then
-      local within, _ = Fs.relative(absolute, root)
-      relative = within
-    end
-    if picked.whole and relative ~= nil and tree_checks.standard(relative) then
+    if fix.note_fails(root, line, own) then
       findings[#findings + 1] = "near: " .. line -- checked: view_written
     else
       log:say("fix: note  " .. line)

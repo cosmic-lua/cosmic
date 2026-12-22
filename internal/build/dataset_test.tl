@@ -215,7 +215,7 @@ local function csv_cells(text: string, raw?: boolean): string
   local db = memory()
   local made = assert(dataset.load(db, "t", rows))
   local picks: mut {string} = {}
-  for index = 1, #made.columns - 1 do
+  for index = 1, #made.columns do
     picks[#picks + 1] = 'typeof("' .. support.nth(made.columns, index) .. '") || \':\' || coalesce("' .. support.nth(made.columns, index) .. '", \'NULL\')'
   end
   return support.nth(grid(db, "SELECT " .. table.concat(picks, " || '|' || ") .. " FROM t"), 1)
@@ -243,16 +243,18 @@ local function test_an_empty_csv_cell_is_null_and_raw_keeps_it_text()
   assert(raw == "text:|text:007|text:1", raw)
 end
 
-local function test_a_csv_row_is_json_of_the_same_values()
-  local rows = assert(dataset.read("csv", 'id,name,note,n\n1,"a ""b""",,2.5\n'))
+local function test_a_csv_has_no_json_column_and_needs_a_header_and_utf8()
   local db = memory()
-  assert(dataset.load(db, "t", rows))
-  local json = grid(db, "SELECT _json FROM t")[1]
-  assert(json == '{"id":1,"n":2.5,"name":"a \\"b\\"","note":null}', json)
-  local raw = assert(dataset.read("csv", "id\n1\n", { raw = true }))
-  local db2 = memory()
-  assert(dataset.load(db2, "t", raw))
-  assert(grid(db2, "SELECT _json FROM t")[1] == '{"id":"1"}')
+  local rows = assert(dataset.read("csv", "id,_json\n1,x\n"))
+  local made = assert(dataset.load(db, "t", rows))
+  assert(table.concat(made.columns, ",") == "id,_json" and not made.whole_rows and next(made.renamed) == nil)
+  assert(grid(db, "SELECT * FROM t")[1] == "i1|x")
+  for _, text in ipairs({ "", "\n\n" }) do
+    local none, why = dataset.load_text(memory(), "t", "csv", text)
+    assert(none == nil and why == "dataset: the csv has no header line to name its columns", why)
+  end
+  local none, why = dataset.load_text(memory(), "t", "tsv", "a\tb\n1\t2\n3\tcaf\xe9\n")
+  assert(none == nil and why == "dataset: the tsv is not UTF-8 at line 3", why)
 end
 
 local function test_tsv_reads_tabs_and_csv_and_tsv_refuse_a_path()
@@ -272,8 +274,8 @@ local function test_duplicate_and_empty_csv_headers_are_renamed_like_json_keys()
   local rows = assert(dataset.read("csv", "a,A,,a,_json\n1,2,3,4,5\n"))
   local db = memory()
   local made = assert(dataset.load(db, "t", rows))
-  assert(table.concat(made.columns, ",") == "a,A_2,_,a_3,_json_2,_json", table.concat(made.columns, ","))
-  assert(grid(db, "SELECT a, A_2, a_3, _, _json_2 FROM t")[1] == "i1|i2|i4|i3|i5")
+  assert(table.concat(made.columns, ",") == "a,A_2,_,a_3,_json", table.concat(made.columns, ","))
+  assert(grid(db, "SELECT a, A_2, a_3, _, _json FROM t")[1] == "i1|i2|i4|i3|i5")
 end
 
 local function test_json_formats_refuse_raw()
@@ -286,14 +288,14 @@ end
 local function test_load_follows_the_rows_own_column_order()
   local rows = assert(dataset.read("csv", "z,a,m\n1,2,3\n"))
   local made = assert(dataset.load(memory(), "t", rows))
-  assert(table.concat(made.columns, ",") == "z,a,m,_json", table.concat(made.columns, ","))
+  assert(table.concat(made.columns, ",") == "z,a,m", table.concat(made.columns, ","))
 end
 
 local function test_a_csv_table_follows_the_header_and_json_stays_sorted()
   local rows = assert(dataset.read("csv", "z,a,m\n1,2,3\n"))
   local db = memory()
   local made = assert(dataset.load(db, "t", rows))
-  assert(table.concat(made.columns, ",") == "z,a,m,_json", table.concat(made.columns, ","))
+  assert(table.concat(made.columns, ",") == "z,a,m", table.concat(made.columns, ","))
   local star, _ = db:rows("SELECT * FROM t")
   assert(star ~= nil and support.nth(star, 1):integer(1) == 1 and support.nth(star, 1):integer(2) == 2 and support.nth(star, 1):integer(3) == 3)
   -- Rows with no order of their own are in byte order.
@@ -306,11 +308,11 @@ local function test_a_csv_table_follows_the_header_and_json_stays_sorted()
   local listed = assert(dataset.read("json", '[{"b": 1, "a": 2}]'))
   listed.columns = { "q", "b", "q" }
   local extra = assert(dataset.load(memory(), "t", listed))
-  assert(table.concat(extra.columns, ",") == "q,b,a,_json", table.concat(extra.columns, ","))
+  assert(table.concat(extra.columns, ",") == "q,b,a", table.concat(extra.columns, ","))
   -- A header alone is a table of empty columns.
   local none = assert(dataset.read("csv", "x,y\n"))
   local empty = assert(dataset.load(memory(), "t", none))
-  assert(table.concat(empty.columns, ",") == "x,y,_json" and empty.count == 0)
+  assert(table.concat(empty.columns, ",") == "x,y" and empty.count == 0)
 end
 
 local function test_a_one_column_csv_keeps_an_interior_blank_line_as_null()
@@ -332,7 +334,7 @@ local function test_a_csv_file_answers_a_sum_by_group()
   local rows = assert(dataset.read("csv", "type,balance\nsavings,10\nchecking,5\nsavings,2.5\nchecking,\n"))
   local db = memory()
   local made = assert(dataset.load(db, "accounts", rows))
-  assert(table.concat(made.columns, ",") == "type,balance,_json")
+  assert(table.concat(made.columns, ",") == "type,balance")
   local totals = assert(db:rows(
     "SELECT type, sum(balance) FROM accounts GROUP BY type ORDER BY type"))
   assert(support.nth(totals, 1):text(1) == "checking" and support.nth(totals, 1):integer(2) == 5)
@@ -349,32 +351,26 @@ local function test_json_rows_have_null_for_a_missing_key_and_byte_order_columns
   assert(dataset.format_of("accounts.jsonl") == "ndjson")
 end
 
---- A csv is copied in C up to the 500 fields json_object takes for
---- `_json`, and read here past them, into the same table.
-local function test_load_text_copies_a_csv_up_to_500_fields()
-  for _, width in ipairs({ 500, 501 }) do
+--- A csv is copied in C at any width but the widest, which is read here,
+--- into the same table; one wider than a table is refused.
+local function test_load_text_takes_a_csv_as_wide_as_a_table()
+  for _, width in ipairs({ 501, 2000, 2001 }) do
     local header, row = {}, {}
     for column = 1, width do
       header[column] = "c" .. tostring(column)
       row[column] = tostring(column)
     end
-    local db = assert(Sqlite.memory())
-    local made = assert(dataset.load_text(db, "t", "csv", table.concat(header, ",") .. "\n" ..
-        table.concat(row, ",") .. "\n"))
-    assert((made.copied == true) == (width == 500), tostring(width) .. " fields: copied " .. tostring(made.copied))
-    assert(#made.columns == width + 1 and made.count == 1)
-    assert(grid(db, "SELECT json_extract(_json, '$.c" .. tostring(width) .. "') FROM t")[1] == "i" .. tostring(width))
+    local db = memory()
+    local made, why = dataset.load_text(db, "t", "csv", table.concat(header, ",") .. "\n" ..
+        table.concat(row, ",") .. "\n")
+    if width > 2000 then
+      assert(made == nil and why == "dataset: too many columns: 2001 distinct keys, and SQLite holds at most " ..
+          "2000 columns in a table", why)
+    else
+      assert(made ~= nil, why)
+      assert(#made.columns == width and made.count == 1 and (made.copied == true) == (width == 501))
+      assert(grid(db, "SELECT c" .. tostring(width) .. " FROM t")[1] == "i" .. tostring(width))
+    end
     assert(db:close())
   end
-end
-
---- `_json` is text, as a stored row's is, whichever way it was loaded:
---- a JSON function nests it as a string.
-local function test_a_copied_csv_json_column_is_text()
-  local db = assert(Sqlite.memory())
-  local made = assert(dataset.load_text(db, "t", "csv", "a,b\n1,x\n"))
-  assert(made.copied == true)
-  assert(grid(db, "SELECT json_object('row', _json) FROM t")[1] == '{"row":"{\\"a\\":1,\\"b\\":\\"x\\"}"}',
-    grid(db, "SELECT json_object('row', _json) FROM t")[1])
-  assert(db:close())
 end

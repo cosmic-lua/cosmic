@@ -36,6 +36,7 @@ local Failure = require("cosmic.failure")
 local Fields = require("cosmic.http.fields")
 local Hash = require("cosmic.hash")
 local Message = require("cosmic.http.message")
+local Ip = require("internal.cosmic.ip")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Rand = require("cosmic.rand")
@@ -154,6 +155,7 @@ local class Socket
       return out
     end
     local parts: mut {string} = { self.buf:sub(self.at) }
+    local asked = false
     while have < n do
       local deadline = self.deadline
       if deadline ~= nil then
@@ -168,11 +170,24 @@ local class Socket
         return nil, failed("the peer ended the connection without a close frame", 1006)
       end
       if chunk == nil then
-        -- A quiet peer is no failure: a socket may idle for hours. Each
-        -- wait is the connection's timeout long, so the close
-        -- handshake's deadline is seen.
+        -- A quiet peer is no failure, for a socket may idle for hours. Each
+        -- wait is the connection's timeout long, so the close handshake's
+        -- deadline is seen.
         if why.kind ~= "timeout" or self.deadline ~= nil then return nil, why end
+        -- One that does not answer a ping either is gone, and would hold
+        -- one of a server's connections for ever.
+        if not self.client then
+          if asked then
+            return nil, Failure.timeout("websocket: the peer did not answer a ping in time")
+          end
+          asked = true
+          local ok, ping_why = self:write_frame(PING, "")
+          -- Refused for a close sent while the ping waited its turn, there
+          -- is the peer's own to read yet.
+          if not ok and not self.close_written then return nil, ping_why end
+        end
       else
+        asked = false
         parts[#parts + 1] = chunk
         have = have + #chunk
       end
@@ -371,9 +386,13 @@ local class Socket
   --- pong dropped here, unseen. Nil and a [`Failure`] where the
   --- connection fails: a frame RFC 6455 refuses (`code` 1002), text
   --- that is not UTF-8 (1007), a message past `max_message_bytes`
-  --- (1009) -- each of which this end closes with that code -- or the
-  --- connection broken (1006), cancelled or closed here. Only one task
-  --- receives at a time: a second raises.
+  --- (1009) -- each of which this end closes with that code -- the
+  --- connection broken (1006), cancelled or closed here, or, on a
+  --- server's socket, a client gone quiet: one that sends nothing for
+  --- `timeout_ns` is sent a ping, and one that sends nothing for as long
+  --- again fails the connection (kind "timeout"). A client's socket waits
+  --- on however quiet its server is. Only one task receives at a time: a
+  --- second raises.
   function receive(self): (Received) | (nil, Failure)
     local ended = self.ended
     if ended ~= nil then return nil, ended end
@@ -493,11 +512,11 @@ local record SocketOptions
   --- past it the socket closes with 1009.
   max_message_bytes?: integer
   --- How long a write, the handshake's answer, and the close handshake
-  --- take at most (30 seconds). A receive waits for the next message as
-  --- long as it takes: a socket has no idle limit, so a server that
-  --- must not be held by quiet clients (each counts against
-  --- `limits.connections`) pings them and closes those that send
-  --- nothing.
+  --- take at most (30 seconds), and how long a server's receive waits on a
+  --- quiet client before it pings it, and then for the answer. A browser
+  --- answers by itself, and this module's client only while it receives:
+  --- one that goes twice the server's `timeout_ns` without a receive or a
+  --- send is taken for gone.
   timeout_ns?: integer
 end
 
@@ -514,9 +533,16 @@ local record AcceptOptions
   --- Origins, as a browser sends them (`https://app.example.com`), whose
   --- pages may open a socket here besides this server's own; `"*"` for
   --- any. A request with no Origin (no browser's) is taken; one whose
-  --- Origin's host and port are not the request's Host, nor listed, gets
-  --- 403.
+  --- Origin's host and port are not `host`, nor listed, gets 403.
   origins?: {string}
+  --- The host and port the browser asked for, where a proxy did not keep
+  --- them in the Host header, which nil reads. [`Web.websocket`] sets it.
+  host?: string
+  --- Whether the browser asked over TLS, so that a page of the same host
+  --- over http://, which a network attacker writes, is refused. Nil is
+  --- whether this connection is TLS, which is false behind a proxy that
+  --- ends it. [`Web.websocket`] sets it.
+  secure?: boolean
   --- More headers for the 101: a `Set-Cookie`.
   headers?: {string: string | {string}}
 end
@@ -636,11 +662,11 @@ end
 --- handshake gets 400 (426 for a version other than 13, 405 for a
 --- method but GET), and one from a page of another origin 403 (see
 --- [`AcceptOptions.origins`]): return the reply from the handler as it
---- is. A [`cosmic.web`] handler passes `req.raw`.
----
----     router:get("/ws", function(req: Web.Request): Web.Response
----       return WebSocket.accept(req.raw, function(ws: WebSocket.Socket) ... end)
----     end)
+--- is. The server holds at most `limits.upgrades` sockets, half its
+--- connections by default, and a [`cosmic.web`] app counts them with its
+--- event streams, for each client too ([`Web.AppSpec.max_streams`]): one
+--- more gets 503. A [`cosmic.web`] handler calls [`Web.websocket`]
+--- instead, which knows the scheme and host a trusted proxy was asked for.
 function WebSocket.accept(req: Server.Request, serve: function(Socket), opts?: AcceptOptions): Server.Reply
   opts = opts or {}
   check_options(opts.max_message_bytes, opts.timeout_ns, 2)
@@ -669,7 +695,8 @@ function WebSocket.accept(req: Server.Request, serve: function(Socket), opts?: A
   end
   local origin = headers["origin"]
   if origin ~= nil then
-    local allowed = same_host(origin, headers["host"] or "", req.tls ~= nil)
+    local secure = if opts.secure ~= nil then opts.secure else req.tls ~= nil end
+    local allowed = same_host(origin, opts.host or headers["host"] or "", secure)
     for _, listed in ipairs(opts.origins or {}) do
       if listed == "*" or listed:lower() == origin:lower() then allowed = true end
     end
@@ -844,7 +871,10 @@ end
 --- [`WebSocket.client`] does over a connection to its host: looks the
 --- host up and tries each of its addresses in turn. Nil and a
 --- [`Failure`] where no connection is made or the handshake fails. A
---- URL with a fragment, or of another scheme, fails.
+--- URL with a fragment, or of another scheme, fails. It goes through no
+--- proxy: where the proxy variable of the URL's scheme is set, `http_proxy`
+--- for `ws://` and `https_proxy` for `wss://` (`no_proxy` is not read), a
+--- socket to a host off this machine fails.
 ---
 ---     local ws = assert(WebSocket.connect("ws://127.0.0.1:8080/echo", { protocols = { "chat" } }))
 function WebSocket.connect(url: string, opts?: DialOptions): (Socket) | (nil, Failure)
@@ -853,13 +883,23 @@ function WebSocket.connect(url: string, opts?: DialOptions): (Socket) | (nil, Fa
   local parts, why = Url.parse(url)
   if parts == nil then return nil, Failure.within(why, "websocket") end
   if parts.scheme ~= "ws" and parts.scheme ~= "wss" then
-    return nil, Failure.new("websocket: " .. url .. " is no ws:// or wss:// URL")
+    return nil, Failure.new("websocket: the URL is no ws:// or wss:// URL")
   end
   if parts.fragment ~= nil then
     return nil, Failure.new("websocket: a WebSocket URL has no fragment")
   end
   if parts.userinfo ~= nil then
     return nil, Failure.new("websocket: a WebSocket URL has no user info")
+  end
+  -- As HTTP/2's path: where a proxy is set, whatever `no_proxy` says,
+  -- only this machine is reached direct.
+  local local_only = Url.loopback(parts.host, true)
+  if not local_only then
+    local variable = require("cosmic.http.h2_fetch").proxied(if parts.scheme == "wss" then "https" else "http" end)
+    if variable ~= nil then
+      return nil, Failure.new(("websocket: WebSocket.connect goes through no proxy, and %s is set; " ..
+        "unset it, or hand WebSocket.client a connection"):format(variable))
+    end
   end
   local default_port = DEFAULT_PORTS[parts.scheme]
   local port: integer = parts.port or default_port or 0
@@ -884,10 +924,13 @@ function WebSocket.connect(url: string, opts?: DialOptions): (Socket) | (nil, Fa
   end
   local last: Failure = Failure.new("websocket: " .. parts.host .. " has no address")
   for _, resolved in ipairs(found) do
-    local conn, connect_why = Net.connect(Net.tcp(resolved.address, port),
-      { timeout_ns = timeout_ns, tls = client, server_name = if client ~= nil then parts.host else nil end })
-    if conn ~= nil then return WebSocket.client(conn, host, target, opts) end
-    last = Failure.within(connect_why, "websocket")
+    -- A DNS answer for *.localhost must not lead off the machine.
+    if not local_only or Ip.loopback(resolved.address) then
+      local conn, connect_why = Net.connect(Net.tcp(resolved.address, port),
+        { timeout_ns = timeout_ns, tls = client, server_name = if client ~= nil then parts.host else nil end })
+      if conn ~= nil then return WebSocket.client(conn, host, target, opts) end
+      last = Failure.within(connect_why, "websocket")
+    end
   end
   return nil, last
 end

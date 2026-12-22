@@ -63,10 +63,7 @@ function Truthy.typed(types: {integer: Types.Type}): function(e: Ast.Exp): boole
     if Truthy.never_false(e) then
       return true
     end
-    local cur: Ast.Node = e
-    while (cur.kind == "Paren") do
-      cur = cur.inner
-    end
+    local cur = Ast.peel(e)
     if REPORTED[cur.kind] ~= true then
       return false
     end

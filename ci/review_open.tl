@@ -4,9 +4,9 @@
 --- `weekly-review/<name>` and says its title and body in files, and that
 --- job packs the branches into a git bundle beside a list of them
 --- (ci/review.tl). This job, on a fresh runner with a clean checkout of
---- the commit of main the review started from and its ci/, mints the whilpbot token, which the agent
---- never held, and holds each fix to what the review may open before it
---- pushes the branch and opens the draft pull request:
+--- the commit of main the review started from and its ci/, holds each fix
+--- to what the review may open before it pushes the branch and opens the
+--- draft pull request, with a token the agent never held:
 ---
 --- - at most 3 fixes, each named `weekly-review/<date>-<words>`;
 --- - each a branch of that commit (HEAD here): it in its history, 1 to 20
@@ -17,7 +17,8 @@
 --- - a title of one line, a body of bounded size.
 ---
 --- A fix that fails one is skipped, with a warning, and the rest are
---- opened. A push makes its branch and refuses one that exists already
+--- opened; one that was pushed and could not be opened fails the job once
+--- the rest were tried. A push makes its branch and refuses one that exists already
 --- (a lease on no value), so no earlier branch, nor its pull request,
 --- takes commits. It reads FIXES (the directory the artifact was downloaded
 --- to), REPOSITORY, GITHUB_WORKSPACE (the checkout), GH_TOKEN and
@@ -75,10 +76,9 @@ local MOST_BODY <const> = 60000
 --- Paths a fix must not change: the workflows, and everything CI runs
 --- as its driver rather than as the tree under test. ci/ and
 --- bin/cosmic-bootstrap run with tokens that write once a change merges
---- (prerelease.yml, review.yml's `open`, ci-images.yml, requeue.yml), and
---- rebaseable.yml ran a branch's own copies with one before it merged,
---- until it took main's; ci/agents/ is the review's own instructions. A
---- fix there is a person's to make.
+--- (prerelease.yml, review.yml's `open`, ci-images.yml);
+--- ci/agents/ is the review's own instructions. A fix there is a person's
+--- to make.
 local FORBIDDEN <const> = { "^%.github/", "^ci/", "^bin/cosmic%-bootstrap$" }
 
 --- Why `fix` may not be opened, or nil where it may, before git reads it.
@@ -142,7 +142,7 @@ function ReviewOpen.open(c: ReviewOpen.Context): string
   local list = assert(FIXES:decode_into((assert(Fs.read(listed))))).fixes
   local bundle = c.fixes .. "/fixes.bundle"
   assert(c.git({ "bundle", "verify", "--quiet", bundle }).ok, "the fixes' bundle does not verify against main")
-  local opened = 0
+  local opened, unopened = 0, 0
   local said: mut {string} = {}
   for i, fix in ipairs(list) do
     local why = malformed(fix)
@@ -161,7 +161,10 @@ function ReviewOpen.open(c: ReviewOpen.Context): string
     if why == nil then
       local made, trouble = GithubApi.object(c.client, "POST", "repos/" .. c.repository .. "/pulls",
         { title = fix.title, head = fix.branch, base = "main", body = fix.body, draft = true })
-      if made == nil then why = "opening the pull request failed: " .. trouble end
+      if made == nil then
+        why = "opening the pull request failed: " .. trouble
+        unopened = unopened + 1
+      end
     end
     local named = fix.branch:sub(1, 120)
     if why ~= nil then
@@ -172,6 +175,9 @@ function ReviewOpen.open(c: ReviewOpen.Context): string
       said[#said + 1] = named .. ": opened"
     end
   end
+  -- A branch with no pull request is seen by no one, and its name is taken.
+  assert(unopened == 0, "fixes were pushed and not opened, as the warnings above say (" .. tostring(unopened) ..
+      "): do the repository's settings let Actions create pull requests?")
   return "opened " .. tostring(opened) .. " of the fixes (" .. tostring(#list) .. ")" ..
     (if #said > 0 then ": " .. table.concat(said, ", ") else "" end)
 end

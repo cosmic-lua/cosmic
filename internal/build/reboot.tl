@@ -663,8 +663,8 @@ local function restamp(handle: work.Handle, argv: {string}): string
   if not closed then
     return close_trouble
   end
-  -- A tool whose own stamping code writes no stamps into its own database (it carries no internal.build.stamps) would be as
-  -- unstamped after as before: it says so, rather than entering a tool that refuses as still unsettled.
+  -- A tool whose own stamping code writes no stamps into its own database (it carries no internal.build.stamps, or records
+  -- no `stamper` identity) would be as unstamped after as before: it says so, rather than entering a tool that refuses as still unsettled.
   local fill = require("internal.build.stamps").fill
   local function fill_or_refuse(db: Sqlite.Handle): boolean, string
     local filled, fill_trouble = fill(db)

@@ -104,7 +104,8 @@ local NS <const> = 1000000000
 --- path, and the leaf holds `opts.host` and is for code signing where
 --- asked. Nil and a [`Failure`] naming the first certificate (1 the
 --- leaf) and what is wrong with it otherwise, a certificate AWS-LC
---- cannot read included. What a certificate is for beyond that (a key
+--- cannot read included, and for a host with an empty label, such as
+--- ".example". What a certificate is for beyond that (a key
 --- usage, a policy) is the caller's to check. Raises on no anchors, an
 --- empty chain, a chain of more than 16 certificates or more than 4096
 --- anchors, an empty host or one holding a NUL, and when there was no
@@ -113,7 +114,13 @@ local NS <const> = 1000000000
 ---     local ok, why = X509.verify(chain, { anchors = { root } })
 function X509.verify(chain: {string}, opts: X509.VerifyOptions): (true) | (nil, Failure)
   if #opts.anchors == 0 then error("x509: opts.anchors names at least one certificate", 2) end
+  -- mutation: redundant: http.verify_chain (core/trust.c) raises the same for an empty chain
   if #chain == 0 then error("x509: the chain holds its leaf at least", 2) end
+  local host = opts.host
+  -- One that starts with a dot would match a leaf of any name under it.
+  if host ~= nil and (host:sub(1, 1) == "." or host:find("..", 1, true) ~= nil) then
+    return nil, Failure.new("x509: opts.host has an empty label, which no certificate names")
+  end
   local at = (opts.at_ns or Clock.now_ns()) // NS
   local ok, why = http.verify_chain(chain, opts.anchors, at, opts.host, opts.code_signing == true)
   if not ok then return nil, Failure.new("x509: " .. why) end
@@ -289,6 +296,7 @@ function X509.read(der: string): (X509.Certificate) | (nil, Failure)
   local first = fields[1]
   if first ~= nil and first.tag == 0xa0 then
     local number = Der.read(first.content, 1)
+    -- mutation: redundant: http.check_certificate (AWS-LC) refuses such a version first
     if number == nil or number.tag ~= 0x02 or #number.content ~= 1 then
       return nil, Failure.new("x509: the version is not an INTEGER")
     end
@@ -300,6 +308,7 @@ function X509.read(der: string): (X509.Certificate) | (nil, Failure)
   local names = if subject ~= nil and subject.tag == 0x30 then attributes(subject.content) else nil end
   if names == nil then return nil, Failure.new("x509: the subject is not a Name") end
   local spki = fields[at + 5]
+  -- mutation: redundant: http.check_certificate (AWS-LC) refuses a certificate with no SubjectPublicKeyInfo first
   if spki == nil or spki.tag ~= 0x30 then
     return nil, Failure.new("x509: no SubjectPublicKeyInfo")
   end

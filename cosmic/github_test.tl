@@ -522,3 +522,38 @@ local function test_delete_asset_by_id()
   local _, gone = Github.delete_asset("t", repo, asset, uploading(404, '{"message": "Not Found"}', uploads))
   assert(gone ~= nil and gone.code == 404, tostring(gone))
 end
+
+--- Github.api reads an object from the API's root, caps the reply at 8 MiB unless the caller names a limit, takes
+--- 204 as `{}` where it is wanted, and fails with the status as the code where it is not.
+local function test_api_reads_an_object_with_a_capped_reply()
+  local sent: mut {Sent} = {}
+  local opts = fake({ { status = 200, body = '{"login": "whilp"}' }, { status = 204, body = "" },
+    { status = 204, body = "" }, { status = 200, body = "[1]" } }, sent)
+  local user = assert(Github.api("GET", "/user", "ghu_x", opts))
+  assert(Json.string_of(user["login"]) == "whilp")
+  assert(sent[1]!.url == "https://api.github.com/user" and sent[1]!.headers["Authorization"] == "Bearer ghu_x")
+  assert(sent[1]!.max_bytes == 8 * 1024 * 1024 and sent[1]!.classical == true, tostring(sent[1]!.max_bytes))
+  local none = assert(Github.api("PUT", "/user/installations/9/repositories/7", "ghu_x", opts, 204))
+  assert(next(none) == nil)
+  local _, odd = Github.api("GET", "/user", "ghu_x", opts)
+  assert(odd ~= nil and odd.code == 204, tostring(odd))
+  local _, list = Github.api("GET", "/user", "", opts)
+  assert(tostring(list):find("not a JSON object", 1, true) ~= nil, tostring(list))
+  assert(sent[4]!.headers["Authorization"] == nil)
+  local small: mut {Sent} = {}
+  local limited = fake({ { status = 200, body = "{}" } }, small)
+  assert(Github.api("GET", "/user", "t", { timeout_ns = limited.timeout_ns, request = limited.request, max_bytes = 4096 }))
+  assert(small[1]!.max_bytes == 4096)
+  for _, bad in ipairs({ "user", "/repos/o/..", "/repos/o/n/%2E%2e/x" }) do
+    local _, why = Github.api("GET", bad, "t", opts)
+    assert(tostring(why):find("a path under the API's root", 1, true) ~= nil, tostring(why))
+  end
+  assert(#sent == 4, "a refused path sends nothing")
+  local _, blank = Github.api("GET", "/user", "t", fake({ { status = 200, body = "" } }, {}))
+  assert(tostring(blank):find("the reply is not JSON", 1, true) ~= nil, tostring(blank))
+  local host: mut {Sent} = {}
+  local enterprise = assert(Github.repository("https://git.example.com/o/n", { "git.example.com" }))
+  local far = fake({ { status = 200, body = '{"id": 1, "title": "t"}' } }, host)
+  local _, _ = Github.pull_state("t", enterprise, 1, { timeout_ns = far.timeout_ns, request = far.request, max_bytes = 4096 })
+  assert(host[1]!.url:find("^https://git.example.com/api/v3/") ~= nil and host[1]!.max_bytes == 4096, host[1]!.url)
+end

@@ -64,7 +64,6 @@ extern int clone (int (*)(void *), void *, int, void *, ...);
 #include <unistd.h>
 #include <sys/utsname.h>
 
-#include "cache_owner.h"
 #include "check.h"
 #include "coverage.h"
 #include "fail.h"
@@ -80,6 +79,7 @@ extern int clone (int (*)(void *), void *, int, void *, ...);
 #include "process.h"
 #include "rand.h"
 #include "retry.h"
+#include "socket.h"
 #include "startup.h"
 #include "store.h"
 
@@ -219,13 +219,43 @@ static int open_through_no_link (const char *path) {
   return -1;
 }
 
+/* Whether `dir`, which the name at `name` in `target` (a path in the root
+ * being built, its first `skip` bytes the root's) is to be made in, is the
+ * host's directory of that same name: shown there by a bind at its own
+ * name, or where that name no longer opens. `target` is written into and
+ * put back.
+ * TODO: compare `dir`'s mount (statx STATX_MNT_ID) with the root's own
+ * mounts too: a program that renames the bound directory away and puts
+ * another directory at its name still has the name made in the first. */
+static bool host_dir_at_own_name (int dir, char *target, size_t skip, char *name) {
+  char saved = name[-1];
+  name[-1] = '\0';
+  int host = open_through_no_link(target[skip] == '\0' ? "/" : target + skip);
+  name[-1] = saved;
+  /* The bind's own path, a prefix of which this is, opened a moment ago:
+   * a prefix gone since was renamed away, so nothing is made. */
+  if (host < 0) return true;
+  struct stat here, there;
+  bool same = fstat(dir, &here) == 0 && fstat(host, &there) == 0 && here.st_dev == there.st_dev &&
+              here.st_ino == there.st_ino;
+  close(host);
+  return same;
+}
+
 /* Makes the place a path is bound at: `target`, a path in the root being
  * built, of which the first `skip` bytes name the root. Each directory
  * on the way is made where it is missing, with the mode of the one it
  * stands for ([`mirrored_mode`]), and its last name a directory, with
  * `directory`, or else an empty file, where it is not there -- going
- * through no link. A link on the way or at its end
- * is refused with ELOOP: a name placed beneath a path bound from the
+ * through no link. A bind at its own name (`own_name`) makes nothing in
+ * the host's directory of the same name, which a bind of that directory
+ * at its own name shows ([`host_dir_at_own_name`]): its path was
+ * resolved there, so a name missing there was renamed away on the host
+ * since, by a program writing beneath a grant, and the start fails with
+ * ENOENT rather than make it on the host. A bind placed `at` another name
+ * is made where its caller names, beneath a bind too: that name was never
+ * the host's, and a test's scratch is placed so. A link on the way or at
+ * its end is refused with ELOOP: a name placed beneath a path bound from the
  * host (`at`) could otherwise lead out through a link there, and make
  * a file where the host has the link's target. `target` is written
  * into and put back. 0, with the place held in an O_PATH descriptor in
@@ -233,7 +263,7 @@ static int open_through_no_link (const char *path) {
  * descriptor ([`build_root`]), not onto the name again, so a link a host
  * process puts on the way between this walk and the mount is not
  * followed either. */
-static int make_target (char *target, size_t skip, int directory, int *held) {
+static int make_target (char *target, size_t skip, int directory, bool own_name, int *held) {
   *held = -1;
   char saved = target[skip];
   target[skip] = '\0';
@@ -250,7 +280,9 @@ static int make_target (char *target, size_t skip, int directory, int *held) {
     if (*name != '\0') {
       next = open_unlinked_directory(dir, name);
       if (next < 0 && errno == ENOENT) {
-        number = make_directory(dir, name, mirrored_mode(target, skip) | 0700);
+        number = own_name && host_dir_at_own_name(dir, target, skip, name)
+                   ? ENOENT
+                   : make_directory(dir, name, mirrored_mode(target, skip) | 0700);
         if (number == 0) next = open_unlinked_directory(dir, name);
       }
       if (number == 0 && next < 0) number = errno;
@@ -268,6 +300,8 @@ static int make_target (char *target, size_t skip, int directory, int *held) {
       if (S_ISLNK(st.st_mode)) number = ELOOP;
     } else if (errno != ENOENT) {
       number = errno;
+    } else if (own_name && host_dir_at_own_name(dir, target, skip, name)) {
+      number = ENOENT;
     } else if (directory) {
       if (mkdirat(dir, name, 0755) != 0 && errno != EEXIST) number = errno;
     } else {
@@ -287,8 +321,11 @@ static int make_target (char *target, size_t skip, int directory, int *held) {
 }
 
 /* Makes a link at `path`, under the root being built, to `to`, making its
- * parents as [`make_target`] does, going through no link and making
- * nothing where something already is: 0, or an errno. */
+ * parents with the mode each stands for, going through no link and making
+ * nothing where something already is: 0, or an errno.
+ * TODO: make no parent in a host directory of the same name, as
+ * [`make_target`] does for a bind at its own name, should a name ever lie
+ * beneath a placed path: `spawn` drops those today (drop_held_names). */
 static int make_link (char *path, size_t skip, const char *to) {
   struct stat st;
   for (char *at = path + skip + 1; *at != '\0'; at++) {
@@ -462,50 +499,12 @@ static int relay_listeners (int channel, const int *ports) {
         listen(fds[i], SOMAXCONN) != 0)
       number = errno;
   }
-  if (!number) {
-    union {
-      struct cmsghdr alignment;
-      unsigned char bytes[CMSG_SPACE(2 * sizeof(int))];
-    } control;
-    memset(&control, 0, sizeof control);
-    char marker = '\0';
-    struct iovec payload = { &marker, 1 };
-    struct msghdr message;
-    memset(&message, 0, sizeof message);
-    message.msg_iov = &payload;
-    message.msg_iovlen = 1;
-    message.msg_control = control.bytes;
-    message.msg_controllen = (socklen_t)CMSG_SPACE(2 * sizeof(int));
-    struct cmsghdr *rights = CMSG_FIRSTHDR(&message);
-    rights->cmsg_level = SOL_SOCKET;
-    rights->cmsg_type = SCM_RIGHTS;
-    rights->cmsg_len = (socklen_t)CMSG_LEN(2 * sizeof(int));
-    memcpy(CMSG_DATA(rights), fds, sizeof fds);
-    ssize_t sent;
-    COSMIC_RETRY(sent, sendmsg(channel, &message, MSG_NOSIGNAL));
-    if (sent < 0) number = errno;
-    else if (sent != 1) number = EPROTO;
-  }
+  if (!number) number = cosmic_send_rights(channel, fds, 2);
   for (int i = 0; i < 2; i++) {
     if (fds[i] >= 0) close(fds[i]);
   }
   close(channel);
   return staged(STAGE_RELAY, number);
-}
-
-/* Whether this process is in a user namespace other than the host's,
- * as cosmic_userns_of_map (core/cache_owner.h) reads its uid_map: a map that is not the
- * host's one line, unreadable text included, is another's. False where
- * there is no map to read, as without /proc. */
-bool inner_user_namespace (void) {
-  int fd = open("/proc/self/uid_map", O_RDONLY | O_CLOEXEC);
-  if (fd < 0) return false;
-  char text[128];
-  ssize_t got = read(fd, text, sizeof text - 1);
-  close(fd);
-  if (got <= 0) return false;
-  text[got] = '\0';
-  return cosmic_userns_of_map(text) == COSMIC_USERNS_YES;
 }
 
 /* In a child whose user namespace is its own and fresh: maps its user
@@ -526,7 +525,11 @@ int map_ids (int unmap_root, const char *uid_map, const char *gid_map, int *mapp
    * ([`map_from_outside`]), which confines at any depth, as any mapped
    * child does; `cosmic test` runs root's sandboxed workers so. */
   *mapped = 1;
-  if ((number = write_whole("/proc/self/uid_map", uid_map)) != 0) {
+  /* The checked core's fault point "map_root" stands for the kernel's
+   * refusal, which needs a root that gave CAP_SETFCAP up to see. */
+  if (unmap_root && COSMIC_FAULT("map_root")) number = EPERM;
+  else number = write_whole("/proc/self/uid_map", uid_map);
+  if (number != 0) {
     if (number != EPERM || !unmap_root) return number;
     *mapped = 0;
   }
@@ -623,17 +626,15 @@ static int place_proc (const char *target, int *own, int strict, int host_proc) 
  * `checked`, it must still be the file `spawn` resolved (device and
  * inode), or the start fails (ESTALE), so the root shows that file, at
  * the name it was given, or nothing.
- * TODO: remove the directory an unmapped child's root is built on once
- * the child ends: its root and its /tmp are that directory, in its
- * parent's TMPDIR, which `spawn`, returning at the child's exec, leaves
- * behind with what the child wrote to its /tmp. Removing it sooner
- * would take the child's mounts from under it, so this waits on the
- * process table's `waitpid` removing a directory its `spawn` handed the
- * reaped child's pid.
+ * An unmapped child's root and its /tmp are that directory, in its
+ * parent's TMPDIR: core/spawn.c removes it once the child's init is
+ * reaped, not sooner, which would take what the child wrote from under
+ * it.
  *
  * A UTS namespace would change nothing a child sees: its host's name
  * and kernel stay what `uname` returns, which no key holds. */
 static int build_root (const char *root, char *const *paths, char *const *names,
+                       char *const *link_places, char *const *link_targets, int link_count,
                        const char *const *at, const int *writable, const int *noexec,
                        const int *idmapped, const struct sandbox_file_id *ids, int count, int mapped,
                        int noexec_scratch, int strict,
@@ -724,7 +725,7 @@ static int build_root (const char *root, char *const *paths, char *const *names,
       return ENAMETOOLONG;
     }
     int held;
-    if ((number = make_target(target, strlen(root), S_ISDIR(st.st_mode), &held)) != 0) {
+    if ((number = make_target(target, strlen(root), S_ISDIR(st.st_mode), at[i] == NULL, &held)) != 0) {
       close(source);
       return number;
     }
@@ -777,12 +778,11 @@ static int build_root (const char *root, char *const *paths, char *const *names,
     close(held);
     if (number != 0) return number;
   }
-  for (int i = 0; i < count; i++) {
-    /* A name a placed path holds is not here: `spawn` dropped it. */
-    if (names[i] == NULL) continue;
-    int length = snprintf(target, sizeof target, "%s%s", root, names[i]);
+  /* A link a placed path holds is not here: `spawn` dropped it. */
+  for (int i = 0; i < link_count; i++) {
+    int length = snprintf(target, sizeof target, "%s%s", root, link_places[i]);
     if (length < 0 || (size_t)length >= sizeof target) return ENAMETOOLONG;
-    if ((number = make_link(target, strlen(root), paths[i])) != 0) return number;
+    if ((number = make_link(target, strlen(root), link_targets[i])) != 0) return number;
   }
   /* With /proc, the links into it a program expects in /dev, as a
    * container's root has them. */
@@ -1192,6 +1192,7 @@ static _Noreturn int start_program (void *argument) {
   } else if (!failure) {
     failure = staged(STAGE_ROOT,
                      build_root(plan->root_dir, plan->resolved_paths, plan->given_names,
+                                plan->link_places, plan->link_targets, plan->link_count,
                                 plan->bound_at, plan->unveiled_writable, plan->unveiled_noexec,
                                 plan->idmap_fds, plan->resolved_ids,
                                 plan->unveil_count, start->mapped, plan->noexec_scratch,

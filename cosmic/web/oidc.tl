@@ -38,8 +38,8 @@
 ---   403, so a page cannot push the logins under way out of the session;
 --- - the path of `redirect_uri` takes the provider's response, trades the
 ---   code for tokens at the token endpoint, checks the ID token, and
----   keeps who logged in in a regenerated session, then sends the browser
----   on to `next`;
+---   keeps who logged in in a regenerated session, in place of who a
+---   passkey logged in before, then sends the browser on to `next`;
 --- - `POST /auth/logout` ends the session, and the login at the provider
 ---   too where `provider_logout` is given. A POST from another site is
 ---   refused 403, as [`cosmic.web.csrf`]'s Origin layer refuses one, with
@@ -203,7 +203,7 @@ local IDENTITY: Types.Key<Oidc.Identity> = Identities.OIDC
 local LOGIN: Types.Key<string> = Request.key("oidc.login")
 
 --- The session key of who logged in.
-local KEPT <const> = "_oidc"
+local KEPT <const> = Login.OIDC
 --- The session key of the logins under way, by state.
 local PENDING <const> = "_oidc_pending"
 --- The most logins under way a session holds, one a tab: the oldest goes.
@@ -730,6 +730,7 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
       return assert(refusal)
     end
     session:regenerate()
+    Login.forget(session)
     session:set(KEPT, { claims = kept, at = now() })
     session:bind_subject(assert(Json.string_of(kept["sub"])))
     return Response.redirect(Response.safe_next(Json.string_of(entry["next"]), "/"))

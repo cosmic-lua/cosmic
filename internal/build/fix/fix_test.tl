@@ -16,6 +16,7 @@ local Format = require("internal.build.fix.format")
 local laid = require("internal.build.fix.laid")
 local SyntaxNode = require("internal.build.syntax_node")
 local support = require("internal.build.test_support_fixture")
+local build_paths = require("internal.build.paths")
 
 --- The element of `list` at `index`, which the case knows is there.
 --- [`fix.chosen`] for `root`, which a tool built from it holds to be cosmic's own where `own`, and which any other is a
@@ -516,6 +517,23 @@ local function test_a_link_into_a_module_the_build_refused_says_it_did_not_build
   assert(said:find("fine.three does not resolve (no declaration, symbol or file by that name)", 1, true), said)
 end
 
+--- A build that refused only a file apart from the tool (a root script, another app under `cmd/`) built all the same:
+--- a link into that file's module still says it did not build, not that it names nothing.
+local function test_a_link_into_a_refused_file_apart_from_the_tool_says_it_did_not_build(tmp: string)
+  local root = assert(Fs.absolute(tmp))
+  assert(Fs.write(root .. "/a.md", "[`scratch.one`] [`fine.three`]\n"))
+  local source = fix.link_context(root, false, true,
+    function(_: string): boolean, string return true, "" end,
+    function(): docs.Sources return { handles = {}, public = {}, opened = {} } end,
+    function(): {string} return { "scratch.tl" } end)
+  local found = fix.links(source.context, { root .. "/a.md" })
+  source.close()
+  local said = table.concat(found.broken, "\n")
+  assert(said:find("scratch.one does not resolve (scratch did not build, so its symbols are unknown; fix it first)", 1,
+    true), said)
+  assert(said:find("fine.three does not resolve (no declaration, symbol or file by that name)", 1, true), said)
+end
+
 --- A link into a module of the tree that built, where the build made for it failed, is not known yet: the symbols are
 --- the last build's, which may predate the module. Where that build succeeds the same link names nothing.
 local function test_a_link_checked_against_the_last_build_is_not_known_yet(tmp: string)
@@ -978,4 +996,60 @@ local function test_the_cores_teal_is_left_unlaid_in_the_own_tree_alone(tmp: str
   for _, file in ipairs(every.files) do
     assert(file:sub(1, 5) ~= "core/", "the whole tree lays out " .. file)
   end
+end
+
+--- A note on the standard library fails a run of cosmic's own tree, whatever paths it covers; a note elsewhere, or in
+--- a project that is not cosmic's own, is told and passes.
+local function test_a_note_on_the_standard_library_fails_only_cosmics_own_tree(tmp: string)
+  assert(Fs.mkdirs(tmp .. "/cosmic") and Fs.mkdirs(tmp .. "/internal/build"))
+  local root = assert(Fs.absolute(tmp))
+  assert(Fs.write(root .. "/cosmic/s.tl", "return {}\n") and Fs.write(root .. "/internal/build/x.tl", "return {}\n"))
+  local on_library = root .. "/cosmic/s.tl:5: S.a: S.b (cosmic.s) is documented in nearly the same words"
+  local elsewhere = root .. "/internal/build/x.tl:5: X.a: S.b (cosmic.s) is documented in nearly the same words"
+  assert(fix.note_fails(root, on_library, true))
+  assert(not fix.note_fails(root, on_library, false), "a project's own cosmic/ failed")
+  assert(not fix.note_fails(root, elsewhere, true), "a note outside the standard library failed")
+end
+
+--- A run over the whole tree keeps what it read off each file laid out as it stands, so the next run parses none of
+--- them: only a file that does not parse, and one whose text moved, are parsed again, and what the memo gives back is
+--- what the parse gave. A run of `--changed` lays out only the files it names, and takes every other file's read from
+--- the memo.
+local function test_a_whole_run_parses_again_only_what_the_read_memo_does_not_hold(tmp: string)
+  local root = tmp .. "/tree"
+  assert(Fs.mkdirs(root .. "/cosmic"))
+  -- The memos are in the tree's build directory, which a build makes.
+  assert(Fs.mkdirs(Fs.dirname(build_paths.resolve(root).translate_check)))
+  local laid_out = "--- Joins two names.\nlocal function join(a: string, b: string): string\n  return a .. b\nend\n\n" ..
+    "return { join = join, n = #arg .. \" files\" }\n"
+  local files = { root .. "/cosmic/a.tl", root .. "/cosmic/b.tl", root .. "/cosmic/c.tl" }
+  assert(Fs.write(support.nth(files, 1), laid_out))
+  assert(Fs.write(support.nth(files, 2), "local x = \n"))
+  assert(Fs.write(support.nth(files, 3), "return 1\n"))
+  local function picked(named: {string}, every?: fix.Chosen): fix.Chosen
+    return { files = named, c_files = {}, flow_files = {}, checked = {}, refused = {}, templates = {}, whole = true,
+      every = every }
+  end
+  local function read(run: fix.Chosen): fix.TealRead
+    return fix.read_teal({ root = root, files = run.files, picked = run, checking = true, own = false, failed = false })
+  end
+  local first = read(picked(files))
+  assert(first.parsed == 3 and #first.failures == 1 and #first.unlaid == 0, tostring(first.parsed))
+  assert(first.plurals ~= nil, "a whole run reads plurals")
+  local candidates = assert(first.ready[support.nth(files, 1)], "a's functions are compared")
+
+  local second = read(picked(files))
+  assert(second.parsed == 1 and #second.failures == 1, "a hit parsed " .. tostring(second.parsed))
+  local kept = assert(second.ready[support.nth(files, 1)], "the memo gives back a's candidates")
+  assert(#kept == #candidates and assert(kept[1]).text == assert(candidates[1]).text, "the memo gives back what was read")
+  assert(second.facts[support.nth(files, 1)] == nil, "what the links read stays in the memo")
+  assert(second.read_salt ~= nil, "the links can recall what the memo keeps")
+
+  assert(Fs.write(support.nth(files, 1), laid_out .. "-- moved\n"))
+  local third = read(picked(files))
+  assert(third.parsed == 2, "a moved text parsed " .. tostring(third.parsed))
+
+  -- `--changed` naming c alone parses none of the others.
+  local changed = read(picked({ support.nth(files, 3) }, picked(files)))
+  assert(changed.parsed == 0, "a run of --changed parsed " .. tostring(changed.parsed))
 end

@@ -1,6 +1,6 @@
 #!/bin/sh
-# Numbers from a Claude Code stream-json transcript, and the tool calls
-# that left the arena or named this repository: see eval/summarize.tl,
+# Numbers from a Claude Code stream-json transcript, and what its tool
+# calls named that a solver must not read: see eval/summarize.tl,
 # which this runs with `cosmic --standalone` on bin/cosmic-bootstrap's
 # cosmic: the pinned release, or $COSMIC_BOOTSTRAP when set.
 #

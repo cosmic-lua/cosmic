@@ -2004,3 +2004,37 @@ local function test_a_request_pipelined_during_a_stream_gets_its_reply()
   assert(seen.seen_ns == nil, "the pipelined request read as the client gone")
   assert(seen.asked > 10, tostring(seen.asked))
 end
+
+--- A client that pipelines faster than it is answered leaves the server
+--- no wait between requests: another client is served meanwhile, not
+--- after the last of them.
+local function test_a_client_that_pipelines_without_pause_does_not_hold_the_others()
+  local most = 1000
+  local flooded = 0
+  local flooded_when_other_served: integer? = nil
+  local said = assert(Server.serving({ handle = function(req: Server.Request): Server.Reply
+    if req.path == "/other" then
+      flooded_when_other_served = flooded
+    elseif req.path == "/flood" then
+      flooded = flooded + 1
+    end
+    return { status = 200 }
+  end }, function(address: Net.Address)
+    local flooding <close> = peer(address)
+    local other <close> = peer(address)
+    -- Both wait for a request, the flooding one first in turn.
+    for _, p in ipairs({ flooding, other }) do
+      assert(p.conn:write("GET / HTTP/1.1\r\nHost: a\r\n\r\n"))
+      assert(reply(p).status == 200)
+    end
+    assert(flooding.conn:write(("GET /flood HTTP/1.1\r\nHost: a\r\n\r\n"):rep(most)))
+    assert(other.conn:write("GET /other HTTP/1.1\r\nHost: a\r\n\r\n"))
+    assert(reply(other).status == 200)
+    for _ = 1, most do
+      assert(reply(flooding).status == 200)
+    end
+  end))
+  assert(#said == 0, table.concat(said, "\n"))
+  assert(flooded == most, tostring(flooded))
+  assert(assert(flooded_when_other_served) < most, "the other client was served after every pipelined request")
+end

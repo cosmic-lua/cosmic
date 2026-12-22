@@ -17,7 +17,7 @@
 --- on a branch `weekly-review/<name>` and writes its title and body under
 --- REVIEW_FIXES; once it ends, [`Review.pack`] bundles those branches,
 --- and review.yml's `open` job, on a runner of its own, holds each to
---- what the review may open and pushes it as whilpbot
+--- what the review may open and pushes it with its own token
 --- (ci/review_open.tl), so what it read reaches a token that writes
 --- only through those checks.
 ---

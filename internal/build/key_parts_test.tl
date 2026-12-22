@@ -33,6 +33,8 @@ local function test_hex_is_codec_hex_and_unhex_inverts_it()
     local decoded, why = key_parts.unhex(bad)
     local direct, _ = Codec.unhex(bad)
     assert(decoded == nil and direct == nil and why ~= "", bad)
+    local odd = #bad % 2 ~= 0
+    assert(why:find(if odd then "odd length" else "is not a hex digit" end, 1, true) ~= nil, why)
   end
 end
 

@@ -21,7 +21,7 @@ local is_enum = Context.is_enum
 local is_text = Context.is_text
 local nearest = Context.nearest
 local nilable = Context.nilable
-local peel = Context.peel
+local peel = Ast.peel
 local quoted = Context.quoted
 local report = Naming.report
 local show = Context.show
@@ -113,11 +113,10 @@ function Fields.field_unknown(ctx: Ctx, node: Ast.Node, t: Type, name: string)
     local held = members_index(ctx, decl, false)
     local selfish = held ~= nil and held.selfish[name] == true
     -- A class has no module among its values, so its fix is the call alone.
-    if decl.kind ~= "class" and through_field and decl.module ~= ctx.input.module and
-        not decl.module:find("@", 1, true) then
+    local required = if decl.kind ~= "class" and through_field then Naming.require_fix(ctx, decl) else nil end
+    if required ~= nil then
       -- A record read through a field holds a module stored there, which a program requires where it uses it.
-      fix = "require the module where you use it (`local " .. decl.name .. " = require(\"" .. decl.module .. "\")`) " ..
-        "instead of reading it through a field; " .. call
+      fix = required .. " instead of reading it through a field; " .. call
     elseif held ~= nil and held.receiving[name] ~= nil then
       -- A method call reaches it on the declaration; a read of it as a value of the record does not.
       fix = "call it as a method, `v:" .. name .. "(...)`, which calls " .. quoted(decl.name .. "." .. name) ..

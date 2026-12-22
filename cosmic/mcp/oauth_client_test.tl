@@ -80,6 +80,8 @@ local record Seen
   mut root_at_path?: boolean
   --- The path a 401 names as `resource_metadata` in root mode (none where nil); the root metadata is served there.
   mut named?: string
+  --- Whether the root metadata names no authorization server.
+  mut no_servers?: boolean
 end
 
 local function json_reply(status: integer, value: {string: Json.Value}): HttpServer.Reply
@@ -127,15 +129,17 @@ local function serving(base: string, seen: Seen): function(HttpServer.Request): 
       return json_reply(200, doc)
     end
     local root = seen.root_resource
+    local named_servers: {Json.Value} = if seen.no_servers == true then {} else { base } end
+    local servers = Json.array(named_servers)
     if root ~= nil and req.path == "/.well-known/oauth-protected-resource" then
-      return json_reply(200, { resource = root, authorization_servers = { base } })
+      return json_reply(200, { resource = root, authorization_servers = servers })
     end
     if root ~= nil and req.path == seen.named then
-      return json_reply(200, { resource = root, authorization_servers = { base } })
+      return json_reply(200, { resource = root, authorization_servers = servers })
     end
     if root ~= nil and req.path == "/.well-known/oauth-protected-resource/mcp" then
       if seen.root_at_path == true then
-        return json_reply(200, { resource = root, authorization_servers = { base } })
+        return json_reply(200, { resource = root, authorization_servers = servers })
       end
       return json_reply(404, { error = "none" })
     end
@@ -405,6 +409,10 @@ local function test_a_client_takes_the_origin_as_the_resource_of_root_metadata()
     local named_none, named_why = client(base .. "/mcp", { 0 }):call("read", {})
     assert(named_none == nil and named_why.message:find("is for", 1, true) ~= nil,
       "metadata a challenge names elsewhere names the origin: " .. tostring(named_why))
+    seen.root_at_path, seen.named, seen.no_servers = false, nil, true
+    local serverless, serverless_why = client(base .. "/mcp", { 0 }):call("read", {})
+    assert(serverless == nil and serverless_why.message:find("names no authorization server", 1, true) ~= nil,
+      tostring(serverless_why))
   end))
 end
 
@@ -447,6 +455,7 @@ local function test_a_client_refuses_unsafe_endpoints_and_a_plain_403()
       { metadata = { token_endpoint = "http://auth.example.com/token" }, said = "is not https" },
       { metadata = { authorization_endpoint = "http://u@127.0.0.1/authorize" }, said = "has a user or a fragment" },
       { metadata = { token_endpoint = base .. "/token#f" }, said = "has a user or a fragment" },
+      { metadata = { token_endpoint = 5 }, said = "names no authorization or token endpoint" },
     }
     for _, case in ipairs(cases) do
       seen.metadata = case.metadata
@@ -527,6 +536,115 @@ local function test_stored_tokens_for_another_resource_are_neither_sent_nor_refr
         save = function(_: string, _: McpOAuth.Tokens) end,
       } })
       assert(live.authorization() == (if refreshes == 0 then nil else "Bearer a" end), resource)
+    end
+  end))
+end
+
+--- Requests that find the token expired at once spend the refresh token once and send the same new one. Where the
+--- refresh is refused, one that waited with a challenge goes on to its own answer to it.
+local function test_requests_that_find_the_token_expired_refresh_it_once()
+  local asked, refused = 0, false
+  assert(HttpServer.serving({
+    handle = function(_: HttpServer.Request): HttpServer.Reply
+      asked = asked + 1
+      -- The others come while this one is unanswered.
+      local _, _ = Poll.notifier():wait(Clock.ms(50))
+      if refused or asked > 1 then return json_reply(400, { error = "invalid_grant" }) end
+      return json_reply(200, { access_token = "new", token_type = "Bearer", expires_in = 5, refresh_token = "r2" })
+    end,
+  }, function(address: Net.Address)
+    local base = "http://127.0.0.1:" .. tostring(address.port)
+    local function expired(): McpOAuth.Auth
+      local kept: McpOAuth.Tokens = { access_token = "old", refresh_token = "r1", expires = 0, scopes = {},
+        issuer = base, token_endpoint = base .. "/token", resource = base .. "/mcp" }
+      return McpOAuth.new(base .. "/mcp", { client_id = "test-client", timeout_ns = WAIT,
+        open = function(_: string): (true) | (nil, Failure) return nil, Failure.new("not shown") end,
+        store = { load = function(_: string): McpOAuth.Tokens? return kept end,
+          save = function(_: string, _: McpOAuth.Tokens) end } })
+    end
+    local held = expired()
+    local sent: mut {string} = {}
+    local tasks: mut {Poll.Task} = {}
+    for i = 1, 3 do
+      local task = Poll.spawn(function()
+        local got = tostring(held.authorization())
+        sent[#sent + 1] = got
+      end)
+      tasks[i] = task
+    end
+    for _, task in ipairs(tasks) do
+      assert(task:join())
+    end
+    assert(asked == 1 and table.concat(sent, "|") == "Bearer new|Bearer new|Bearer new",
+      tostring(asked) .. ": " .. table.concat(sent, "|"))
+    refused, asked = true, 0
+    held = expired()
+    local bearer, answered = "", ""
+    local first = Poll.spawn(function() bearer = tostring(held.authorization()) end)
+    local second = Poll.spawn(function()
+      local remedy, why = held.challenged(403, 'Bearer error="invalid_token"')
+      answered = tostring(remedy) .. ": " .. tostring(why)
+    end)
+    assert(first:join())
+    assert(second:join())
+    assert(asked == 1 and bearer == "nil" and answered:find("nil: .*refused the token") ~= nil,
+      tostring(asked) .. ": " .. bearer .. " " .. answered)
+  end))
+end
+
+--- However the refresh under way ends, none of the requests waiting on it is left waiting: refused with several of them
+--- waiting, its request cancelled (which spends no refresh token for nothing) or its task killed.
+local function test_a_refresh_that_ends_early_leaves_no_request_waiting()
+  local asked, refused = 0, false
+  assert(HttpServer.serving({
+    handle = function(_: HttpServer.Request): HttpServer.Reply
+      asked = asked + 1
+      -- The others come, or this one's request is ended, while it is unanswered.
+      local _, _ = Poll.notifier():wait(Clock.ms(100))
+      if refused then return json_reply(400, { error = "invalid_grant" }) end
+      return json_reply(200, { access_token = "new", token_type = "Bearer", expires_in = 5, refresh_token = "r2" })
+    end,
+  }, function(address: Net.Address)
+    local base = "http://127.0.0.1:" .. tostring(address.port)
+    local function expired(): McpOAuth.Auth
+      local kept: McpOAuth.Tokens = { access_token = "old", refresh_token = "r1", expires = 0, scopes = {},
+        issuer = base, token_endpoint = base .. "/token", resource = base .. "/mcp" }
+      return McpOAuth.new(base .. "/mcp", { client_id = "test-client", timeout_ns = WAIT,
+        open = function(_: string): (true) | (nil, Failure) return nil, Failure.new("not shown") end,
+        store = { load = function(_: string): McpOAuth.Tokens? return kept end,
+          save = function(_: string, _: McpOAuth.Tokens) end } })
+    end
+    local function begun(held: McpOAuth.Auth): Poll.Task
+      local task = Poll.spawn(function() local _ = held.authorization() end)
+      local _, _ = Poll.notifier():wait(Clock.ms(20))
+      return task
+    end
+    refused = true
+    local held = expired()
+    local tasks: mut {Poll.Task} = { begun(held) }
+    for _ = 1, 3 do
+      local task = Poll.spawn(function()
+        local _, _ = held.challenged(403, 'Bearer error="invalid_token"')
+      end)
+      tasks[#tasks + 1] = task
+    end
+    local last = Poll.spawn(function() assert(held.authorization() == nil) end)
+    tasks[#tasks + 1] = last
+    for _, task in ipairs(tasks) do
+      assert(task:join(WAIT))
+    end
+    refused = false
+    for _, end_it in ipairs({ function(task: Poll.Task) task:cancel() end, function(task: Poll.Task)
+      task:kill()
+    end }) do
+      held, asked = expired(), 0
+      local first = begun(held)
+      local got = ""
+      local second = Poll.spawn(function() got = tostring(held.authorization()) end)
+      local _, _ = Poll.notifier():wait(Clock.ms(20))
+      end_it(first)
+      assert(second:join(WAIT))
+      assert(got == "Bearer new" and held.authorization() == "Bearer new", got .. " after " .. tostring(asked))
     end
   end))
 end

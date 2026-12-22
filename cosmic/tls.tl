@@ -83,7 +83,8 @@ end
 --- What obtains the pairs: called as a server starts, again while the
 --- first load is tried again ([`CertsOptions.again`]), and as they near
 --- expiry, with how long the leaves must still be valid for (nil until
---- a load succeeds): a source that keeps certificates
+--- a load succeeds, and where none is due and only those the source
+--- lacks are asked for): a source that keeps certificates
 --- of its own renews one that expires sooner. It returns 1 to 64 pairs,
 --- or nil and why.
 local type Source = function(min_validity_ns?: integer): {Pair}?, string
@@ -114,6 +115,11 @@ local record CertsOptions
   --- server with why. Nil ends it always. A renewal is always tried
   --- again.
   again?: function(): boolean
+  --- Asked after each load that got pairs: why the source lacks others
+  --- it should have (one name's CA failed, say), or nil where it lacks
+  --- none. Those it got are served meanwhile, the why is reported, and
+  --- the source is asked again after `retry_ns` as after a failure.
+  lacking?: function(): string?
   --- Asks each client for a certificate, and verifies it (mutual TLS):
   --- see [`Clients`]. Nil to ask for none.
   clients?: Clients
@@ -164,6 +170,10 @@ local class Certs
   classical: boolean
   --- Internal: the newest configuration, once one is loaded.
   mut current?: raw_tls.Config
+  --- Internal: [`CertsOptions.lacking`]. No caller reads it.
+  lacking?: function(): string?
+  --- Internal: what `lacking` said after the last load; nil for none.
+  mut lacks?: string
   --- Internal: the leaves of the newest pairs, in their order.
   mut held: {Leaf}
   --- Internal: when the next renewal is due, in [`Clock.now_ns`]'s
@@ -216,6 +226,8 @@ local class Certs
     self.held = leaves
     self.due_ns = due
     self.life_ns = life
+    local lacking = self.lacking
+    self.lacks = if lacking ~= nil then lacking() else nil end
     return true, ""
   end
 
@@ -275,7 +287,9 @@ local class Certs
   --- store of its own renews too. A failure goes to `report` and is
   --- tried again after `retry_ns`, doubled after each, the pairs before
   --- served meanwhile. Leaves the source returns already due are served
-  --- and asked for again the same way, reported once.
+  --- and asked for again the same way, reported once. Where the
+  --- source lacks some ([`CertsOptions.lacking`]), the rest are asked for
+  --- the same way, reported each time.
   function keep(self, report: function(trouble: string), stopping: function(): boolean)
     local retry = self.retry_ns
     -- Set while each load returns leaves already due, so that is
@@ -283,14 +297,30 @@ local class Certs
     -- ([`Tls.static`]) does so for the last third of its leaves' life.
     local stale = false
     while not stopping() do
-      local wait = math.min(math.max(self.due_ns - Clock.now_ns(), 0), WAIT_MOST_NS)
+      local lacks = self.lacks
+      if lacks ~= nil then
+        report(lacks)
+        local waited, _ = Clock.sleep(retry)
+        if not waited then return end
+        retry = math.min(retry * 2, RETRY_MOST_NS)
+      end
+      local wait = if lacks ~= nil then 0
+        else math.min(math.max(self.due_ns - Clock.now_ns(), 0), WAIT_MOST_NS) end
+      if stopping() then return end
       if wait > 0 then
         local waited, _ = Clock.sleep(wait)
         if not waited then return end
       else
-        local ok, why = self:load(if self.life_ns > 0 then self.life_ns // 2 else nil end)
+        -- Leaves asked for only beside those lacking, not due, stay as they are.
+        local due = self.due_ns <= Clock.now_ns()
+        local ok, why = self:load(if due and self.life_ns > 0 then self.life_ns // 2 else nil end)
         if stopping() then return end
-        if ok and self.due_ns > Clock.now_ns() then
+        if self.lacks ~= nil then
+          -- A load that failed leaves what was lacking so: that is
+          -- reported and waited on as the loop begins again.
+          if not ok then report(why) end
+          stale = false
+        elseif ok and self.due_ns > Clock.now_ns() then
           retry = self.retry_ns
           stale = false
         else
@@ -459,6 +489,11 @@ local class Client
     if server_name ~= nil and (#server_name < 1 or #server_name > 255 or server_name:find("%z") ~= nil) then
       return nil, "tls: a server name is 1 to 255 bytes, with no NUL"
     end
+    -- One that starts with a dot would verify against a certificate of
+    -- any name under it.
+    if server_name ~= nil and (server_name:sub(1, 1) == "." or server_name:find("..", 1, true) ~= nil) then
+      return nil, "tls: a server name has no empty label: it starts with no dot and holds no two together"
+    end
     return raw.session(self.config, fd, server_name)
   end
 
@@ -594,7 +629,7 @@ function Tls.certs(source: Source, opts?: CertsOptions): Certs
   end
   local certs: Certs = {
     source = source, alpn = alpn, retry_ns = retry, again = o.again, clients = o.clients, classical = o.classical == true,
-    current = nil, held = {},
+    lacking = o.lacking, current = nil, lacks = nil, held = {},
     due_ns = 0, life_ns = 0, now_ns = Clock.now_ns,
   }
   return certs

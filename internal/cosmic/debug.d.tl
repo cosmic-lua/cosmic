@@ -24,8 +24,8 @@ local record native
   start: function()
 
   --- Removes the line hook and returns everything hit since the
-  --- matching `start`.
-  stop: function(): Hits
+  --- matching `start`: a fresh table, which the caller may add lines to.
+  stop: function(): mut {string: mut {integer: boolean}}
 
   --- A copy of everything hit so far, without touching the hook or the
   --- collection -- safe to call while collection keeps running, unlike
@@ -36,11 +36,6 @@ local record native
   --- repository path (core/syscalls.c) the way hits on it are. Empty in
   --- a core built without native coverage.
   lines: function(): Hits
-
-  --- The line each of the core's own C functions begins on, keyed the
-  --- same way: a function was entered when its line is hit. Empty in a
-  --- core built without native coverage.
-  entries: function(): Hits
 
   --- Every process started from now on, and every one those start,
   --- writes the core's C it ran into `directory` as it exits: one file

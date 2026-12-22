@@ -119,9 +119,8 @@ end
 -- tool built by a rebuild compiles and writes what a boot does.
 -- `settles` is whether the edit moves the writer's identity (`internal.build.identity`'s
 -- `writer_modules`), the compiler's (`compiler_modules`) or the code that
--- works out the tool's stamps (internal.build.stamps' `code_of`): the first two hash a
--- module's code text, so only an edit to its code moves them, and the third
--- its source, so a comment does too. Then each
+-- works out the tool's stamps (`internal.build.identity`'s `stamper`): each
+-- hashes a module's code text, so only an edit to its code moves them. Then each
 -- rebuilt tool finds its database built by other code than its own and
 -- builds it again once (`internal.build.reboot`). Outside all three, neither does.
 --

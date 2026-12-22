@@ -11,7 +11,7 @@
 --- until it expires. For sessions that gate authority, use
 --- [`cosmic.web.session.sqlite`], or keep a per-user version in the session
 --- and compare it with the database. The token's `v` field is the version
---- hook for an encrypted store, which doc/roadmap.md lists.
+--- hook for an encrypted store, which nothing needs yet.
 ---
 --- The token is `base64url(payload) "." base64url(mac)`, the payload JSON
 --- `{v, c = created, e = expires, d = values}`, the MAC over the store's

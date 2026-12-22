@@ -155,6 +155,10 @@ local record SyntaxCodes
   scopes: {Row<ScopesCode>}
   --- The rule behind each of the generator's codes, in the order of [`GeneratorCode`].
   generator: {Row<GeneratorCode>}
+
+  --- The fix of the row of `code`, for an emit site that adds nothing to it. It raises where no row has the code or
+  --- the row's fix has a placeholder `<...>`, which the site fills from the program.
+  fix: function(code: string): string
 end
 
 local GRAMMAR <const> = "the syntactic grammar"
@@ -602,5 +606,44 @@ SyntaxCodes.generator = {
     fix = "declare the class at the top level of the file, and name it in the type of the field that holds it",
   },
 }
+
+local function fixes_of(): {string: string}
+  local made: mut {string: string} = {}
+  for _, row in ipairs(SyntaxCodes.lexer) do
+    made[row.code] = row.fix
+  end
+  for _, row in ipairs(SyntaxCodes.parser) do
+    made[row.code] = row.fix
+  end
+  for _, row in ipairs(SyntaxCodes.scopes) do
+    made[row.code] = row.fix
+  end
+  for _, row in ipairs(SyntaxCodes.generator) do
+    made[row.code] = row.fix
+  end
+  return made
+end
+
+local FIXES <const> = fixes_of()
+
+--- Whether `fix` has a placeholder `<...>`: an attribute `<const>` or `<close>` is Lua's own text.
+local function placeholder(fix: string): boolean
+  for word in fix:gmatch("<([%w_ ]+)>") do
+    if word ~= "const" and word ~= "close" then
+      return true
+    end
+  end
+  return false
+end
+
+function SyntaxCodes.fix(code: string): string
+  local fix = FIXES[code]
+  if fix == nil then
+    error("syntax codes: no row has the code " .. string.format("%q", code), 2)
+  elseif placeholder(fix) then
+    error("syntax codes: the fix of " .. string.format("%q", code) .. " has a placeholder, which the site fills", 2)
+  end
+  return fix
+end
 
 return SyntaxCodes

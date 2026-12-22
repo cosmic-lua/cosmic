@@ -189,10 +189,14 @@ local function fuzz_a_staged_extraction_answers_as_a_direct_one_into_the_same_de
       if new then Fuzz.label("into a new destination") end
       if member ~= "" then Fuzz.label("a selected member") end
       if fields[3] ~= nil and fields[3] ~= "" then Fuzz.label("under a limit") end
-      -- TODO: compare the words of a refusal too, once a staged extraction refuses an archive at odds with itself as a
-      -- direct one does: a dir `a` then a file `a`, over a held file `a`, is "DEST/a is not a directory" straight in,
-      -- and "DEST/a: Is a directory" from the stage, which wrote the dir and refused the file.
-      if from_file.code ~= from_stdin.code then
+      -- A refusal says the same of both, but for the archive's name and the destination's path.
+      local function words_of(err: string, dest: string, archive_name: string): string
+        local plain = err:gsub(dest:gsub("%p", "%%%0"), "DEST")
+        return (plain:gsub(archive_name:gsub("%p", "%%%0"), "ARCHIVE"))
+      end
+      local file_words = words_of(from_file.err, direct, file)
+      local stdin_words = words_of(from_stdin.err, staged, "standard input")
+      if from_file.code ~= from_stdin.code or file_words ~= stdin_words then
         return false, ("file: exit %d: %s\nstandard input: exit %d: %s"):format(from_file.code, from_file.err,
           from_stdin.code, from_stdin.err)
       end

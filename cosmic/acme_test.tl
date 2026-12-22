@@ -134,7 +134,35 @@ local function test_an_invalid_challenge_stops_the_issue_and_says_so()
     cleanup = function(_c: Acme.Challenge) cleaned = true end,
   })
   assert(chain == nil and cleaned)
-  assert(tostring(why) == "acme: the authorization of example.com is invalid (Timeout during connect)", tostring(why))
+  assert(tostring(why) == "acme: the authorization of example.com is invalid (\"Timeout during connect\")", tostring(why))
+end
+
+--- What the server says goes on one line of the why, no control
+--- character of it left: a why goes to logs.
+local function test_a_why_quotes_what_the_server_says()
+  local forged = "x\nJan 1 sshd: ok\27[2J" .. string.rep("A", 600)
+  local function safe(why: Failure)
+    local text = tostring(why)
+    assert(text:find("sshd", 1, true) ~= nil and text:find("%c") == nil and #text < 1000, text)
+  end
+  local server = new_server()
+  server.settle = forged
+  local chain, why = client_of(server):issue({ "example.com" }, {
+    key = Key.generate("p256"),
+    present = function(_c: Acme.Challenge): (true) | (nil, Failure) return true end,
+  })
+  assert(chain == nil)
+  safe(why)
+  local refusing = Acme.client({
+    directory = BASE .. "/directory", key = Key.generate("p256"),
+    request = function(_m: string, _u: string, _o: Http.RequestOptions): Http.Body?, string
+      local text = assert(Json.encode({ type = forged, detail = forged }))
+      return { status = 400, headers = {}, body = text }, ""
+    end,
+  })
+  local url, refused = refusing:account()
+  assert(url == nil)
+  safe(refused)
 end
 
 local function test_a_present_that_fails_stops_the_issue()
@@ -161,7 +189,7 @@ local function test_a_bad_nonce_is_sent_again_once_with_the_fresh_one()
   server.refuse_nonces = 2
   local account_less = client_of(server)
   local url, why = account_less:account()
-  assert(url == nil and tostring(why) == "acme: newAccount: badNonce (HTTP 400): stale", tostring(why))
+  assert(url == nil and tostring(why) == "acme: newAccount: badNonce (HTTP 400): \"stale\"", tostring(why))
 end
 
 --- An order names DNS names only, refused before anything is asked of the server.
@@ -215,7 +243,7 @@ local function test_a_wait_that_runs_out_says_what_is_still_pending()
   local authorization = assert(client:authorization(assert(order.authorizations[1])))
   assert(client:respond(assert(authorization.challenges[1])))
   local status, why = client:wait(authorization.url)
-  assert(status == nil and tostring(why) == "acme: " .. authorization.url .. " is still processing after the wait", tostring(why))
+  assert(status == nil and tostring(why) == ("acme: \"%s\" is still processing after the wait"):format(authorization.url), tostring(why))
 end
 
 local function test_a_transport_failure_names_the_step()
@@ -331,7 +359,7 @@ local function test_the_account_payload_says_what_the_caller_agreed_to()
   local server = new_server()
   local key = Key.generate("p256")
   local missing, why = client_of(server, key):account({ only_existing = true })
-  assert(missing == nil and tostring(why) == "acme: newAccount: accountDoesNotExist (HTTP 400): no account for this key", tostring(why))
+  assert(missing == nil and tostring(why) == "acme: newAccount: accountDoesNotExist (HTTP 400): \"no account for this key\"", tostring(why))
   assert(client_of(server, key):account({ contact = { "mailto:a@example.com" }, terms_agreed = true }))
   local made = assert(server.accounts[2])
   assert(made["termsOfServiceAgreed"] == true and made["onlyReturnExisting"] == nil)
@@ -430,7 +458,7 @@ local function test_a_429_past_the_most_it_waits_fails_saying_how_long()
   server.rate_retry_after = "3600"
   local url, why = client_of(server):account({ terms_agreed = true })
   assert(url == nil)
-  assert(tostring(why) == "acme: newAccount: rateLimited (HTTP 429): too many new orders (it asks for 3600 s)", tostring(why))
+  assert(tostring(why) == "acme: newAccount: rateLimited (HTTP 429): \"too many new orders\" (it asks for 3600 s)", tostring(why))
   -- The waits add up: two of 40 s pass a minute in all.
   local again = new_server()
   again.rate_limited = 2
@@ -441,7 +469,7 @@ local function test_a_429_past_the_most_it_waits_fails_saying_how_long()
   local none = new_server()
   none.rate_limited = 1
   local _, bare = client_of(none):account({ terms_agreed = true })
-  assert(tostring(bare) == "acme: newAccount: rateLimited (HTTP 429): too many new orders", bare)
+  assert(tostring(bare) == "acme: newAccount: rateLimited (HTTP 429): \"too many new orders\"", bare)
   local zero = new_server()
   zero.rate_limited = 1
   zero.rate_retry_after = "1"
@@ -518,7 +546,7 @@ local function test_a_429_on_the_directory_and_new_nonce_is_waited_out_too()
       return nonce_server.request(method, url, o)
     end,
   }):account({ terms_agreed = true })
-  assert(tostring(total) == "acme: newAccount: rateLimited (HTTP 429): too many new orders (it asks for 40 s)", tostring(total))
+  assert(tostring(total) == "acme: newAccount: rateLimited (HTTP 429): \"too many new orders\" (it asks for 40 s)", tostring(total))
   -- A 429 to newNonce's HEAD that hands back a nonce is taken at once.
   local handed = new_server()
   local held = false

@@ -459,6 +459,21 @@ local function test_the_server_key_is_never_fetched_in_the_clear()
   end)
 end
 
+--- An `https` URL tries port 443 alone: port 80 in the clear, which
+--- drops the post-quantum TLS around Noise, only where asked.
+local function test_an_https_url_never_upgrades_in_the_clear_unless_asked()
+  Poll.run(function()
+    local opts: Control.Options = { url = "https://127.0.0.1", machine = TailKey.generate(),
+      control_key = TailKey.generate().public, timeout_ns = Clock.seconds(2) }
+    local client, why = Control.connect(opts)
+    assert(client == nil and why!.message:find("(https: ", 1, true) ~= nil, why!.message)
+    assert(why!.message:find("http:", 1, true) == nil, why!.message)
+    local fallen, why2 = Control.connect({ url = opts.url, machine = opts.machine, control_key = opts.control_key,
+      timeout_ns = opts.timeout_ns, cleartext_fallback = true })
+    assert(fallen == nil and why2!.message:find("; http: ", 1, true) ~= nil, why2!.message)
+  end)
+end
+
 --- An `http` URL to a host that is not loopback would fetch the key in
 --- the clear: it is refused before any dial, by server_key and connect.
 local function test_an_http_url_off_loopback_needs_a_given_key()

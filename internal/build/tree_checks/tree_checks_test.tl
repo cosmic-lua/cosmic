@@ -1195,6 +1195,21 @@ local function test_the_plurals_of_some_files_are_the_whole_checks_lines_for_the
   assert(assert(found[2]):find("^ci/rows%.tl:2: .*`rows`") ~= nil, all)
 end
 
+--- The whole tree's check reads the files a run of some paths does: a module of `ci/` is held to the plurals, one under
+--- its `testdata/` is not, so `cosmic fix ci/x.tl` and `cosmic fix --check .` agree on it.
+local function test_the_whole_check_holds_ci_to_the_plurals(dir: string)
+  local counting = source("local n = 2", "return n .. \" rows\"")
+  local db = fixture.database(dir, {
+    ["ci/rows.tl"] = counting,
+    ["ci/testdata/portable/rows.tl"] = counting,
+  })
+  local found = tree_docs.plurals(db, {}, {})
+  local all = table.concat(found, "\n")
+  assert(#found == 1 and assert(found[1]):find("^ci/rows%.tl:2: .*`rows`") ~= nil, all)
+  local some = tree_docs.plurals_of({ { "ci/rows.tl", counting }, { "ci/testdata/portable/rows.tl", counting } }, {})
+  assert(table.concat(some, "\n") == all, "a run of some paths found " .. table.concat(some, "\n"))
+end
+
 --- A file under `ci/testdata` that does not type-check is named with its
 --- line; a test module is not refused for functions nothing calls, any other file for an unused one.
 local function test_ci_testdata_type_errors_are_named(dir: string)

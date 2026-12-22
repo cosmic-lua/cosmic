@@ -2,8 +2,11 @@
 --- ([`internal.build.code_text`]), so that a comment or layout moves no key. A module apart from internal.build.code_walk, which a test's
 --- worker loads with no native module.
 
+local AnalysisSchema = require("internal.build.analysis_schema")
 local Hash = require("cosmic.hash")
 local Store = require("cosmic.store")
+local type Failure = require("cosmic.failure")
+local type Sqlite = require("cosmic.sqlite")
 
 --- The modules an identity names ([`code_hash.identity`]) and where it reads their code.
 local record Named
@@ -19,9 +22,29 @@ local record Named
 end
 
 local record code_hash
+  --- Where an identity reads the code it names, as [`Store.source`] and [`Store.requires`] read the running binary's:
+  --- a module's source, a declaration's ahead of a module's of the same name, nil and "" for a name with none, nil and
+  --- why for one the identity may not leave out (a module held without its source); and what a module requires.
+  record Reader
+    source: function(name: string): string?, string
+    requires: function(name: string): ({string}) | (nil, Failure)
+  end
+
+  --- The code the running binary carries, read through `source` and `withheld` ([`Store.source`] and
+  --- [`Store.withheld`], which a caller names, so that it declares the text it reads, internal/build/reads/) and
+  --- [`Store.requires`].
+  carried: function(source: function(name: string): (string) | (nil, Failure),
+                    withheld: function(name: string): (string | false) | (nil, Failure)): Reader
+
+  --- The code the working database `db` stages: a module's requires among the planned modules (every input but a
+  --- declaration), as the binary a build writes from it records them, read in one query the first time a walk asks;
+  --- and its source as the tree holds it. That is the text the binary carries but for a template or a C header, where
+  --- the binary carries the Teal made from it; no walk of an identity reaches one.
+  staged: function(db: Sqlite.Handle): Reader
+
   --- The identity of the code of `named.names`: a hash of `named.head`, then each module by its name and its code
   --- text ([`internal.build.code_text`]), in the order of the names, so an edit to a comment or to layout moves none. A
-  --- module with no source (a native module, a declaration) is left out, or where `named.whole` is set names the
+  --- module with no source (a native module) is left out, or where `named.whole` is set names the
   --- binary whole ([`code_hash.whole`]). Nil and why where `named.source` refuses a module.
   identity: function(named: Named): string?, string
 
@@ -32,6 +55,62 @@ local record code_hash
   --- The hash of `source`'s code text ([`internal.build.code_text`]), as a module at `path`: what [`code_hash.identity`] names a
   --- module by, and what [`internal.build.identity`] keeps in `code_hashes` for each.
   text_hash: function(source: string, path: string): string
+end
+
+function code_hash.carried(source: function(name: string): (string) | (nil, Failure),
+                           withheld: function(name: string): (string | false) | (nil, Failure)): code_hash.Reader
+  return {
+    source = function(name: string): string?, string
+      local text, _ = source(name)
+      if text ~= nil then return text, "" end
+      local held, trouble = withheld(name)
+      if held == nil then return nil, tostring(trouble) end
+      if held is string then return nil, held end
+      return nil, ""
+    end,
+    requires = Store.requires,
+  }
+end
+
+function code_hash.staged(db: Sqlite.Handle): code_hash.Reader
+  -- A walk asks of each module it reaches: one query reads every edge, where a query a module would read `inputs` as
+  -- many times. An edge to a declaration is none: the binary's `imports` holds an edge between planned modules alone.
+  local edges: {string: {string}}? = nil
+  local planned = "SELECT path FROM inputs WHERE " .. AnalysisSchema.not_declaration("kind")
+  return {
+    source = function(name: string): string?, string
+      local rows, trouble = db:rows("SELECT source FROM inputs WHERE path = ?1 ORDER BY " ..
+          AnalysisSchema.declaration("kind") .. " DESC LIMIT 1",
+        { { text = name } })
+      if rows == nil then return nil, tostring(trouble) end
+      local row = rows[1]
+      if row == nil then return nil, "" end
+      return row:text(1), ""
+    end,
+    requires = function(name: string): ({string}) | (nil, Failure)
+      local read = edges
+      if read == nil then
+        local rows, trouble = db:rows("SELECT DISTINCT i.path, r.name FROM inputs i " ..
+            "JOIN requires r ON r.source_hash = i.source_hash WHERE i.path IN (" .. planned .. ") AND r.name IN (" ..
+            planned .. ") ORDER BY i.path, r.name")
+        if rows == nil then return nil, trouble end
+        local made: mut {string: mut {string}} = {}
+        for _, row in ipairs(rows) do
+          local list = made[row:text(1)] or {}
+          made[row:text(1)] = list
+          local required = row:text(2)
+          list[#list + 1] = required
+        end
+        edges = made
+        read = made
+      end
+      local out: mut {string} = {}
+      for _, required in ipairs(read[name] or out) do
+        out[#out + 1] = required
+      end
+      return out
+    end,
+  }
 end
 
 function code_hash.whole(): string

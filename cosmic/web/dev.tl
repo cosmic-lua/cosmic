@@ -278,7 +278,7 @@ end
 -- some) goes unseen; the next edit shows it.
 -- TODO: watch with inotify (Linux) and kqueue (macOS) once cosmic.fs has a
 -- watch binding, and sleep until an event instead of looking at every file's
--- size and time each interval; doc/roadmap.md lists the binding.
+-- size and time each interval.
 --- What each file under `roots` looks like now, by its path: size and
 --- modification time to the nanosecond, following links. Nil and why where
 --- a root cannot be listed; a root that is not there is empty when

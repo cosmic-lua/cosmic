@@ -223,10 +223,10 @@ null-argument and `_FORTIFY_SOURCE` checks, which musl's lack. a
 header the checked build force-includes would recover them.
 
 `bin/zig build sanitized` boots with that core and embeds it in the
-build directory's `sanitized/bin/cosmic`. main's push, the scheduled
-runs and a manual run build that checked artifact on every platform
-leg, and verify its embedded core bytes. the merge queue does neither.
-on those same runs, the `checked` job on linux-x86_64's host runs the
+build directory's `sanitized/bin/cosmic`. the scheduled
+runs, a manual run and main's push build that checked artifact on every platform
+leg, and verify its embedded core bytes. a train does both on
+linux-x86_64 alone. on all these runs, the `checked` job on linux-x86_64's host runs the
 test suite on the checked core under a 2100-second limit, with full
 undefined-behavior checking and coverage collection enabled. main's
 weekly run and a manual one with `every_test` run
@@ -234,9 +234,10 @@ every test. the others run only the tests whose sandboxed verdict does
 not stand from an earlier run ([`ci/orchestration.tl`]'s
 `stands`).
 
-zig ships no address sanitizer runtime for any target. intended: an
+zig ships no address sanitizer runtime for any target. whether an
 address-sanitized job runs on a real clang, outside the pinned
-toolchain, with that caveat stated. intended: a `cosmic-debug` asset,
+toolchain, is open
+([0005](decisions/0005-memory-safety-lane.md)). intended: a `cosmic-debug` asset,
 the sanitized build, is published beside the release. it waits for a
 way to distribute one fat, cross-platform debug build. being unstripped, it
 is then built at one fixed path on every runner, so no runner's path
@@ -1192,6 +1193,38 @@ list above:
   ([`schema.tables_digest`]). it is computed from the running binary's
   own rows as `cosmic test` starts.
 
+#### the meta rows a key holds
+
+a program's database and a projection (`o/cosmic.db`) each carry a
+`meta` table: one row per key, written by the build. a key of a test
+that runs the program, or that declares the projection, holds these
+rows, but for the ones [`internal/build/meta_keys.tl`] leaves out. some
+rows move with any edit to the tree, not with what the program does:
+`boot_hash`, a digest of every file of the tool's trees but their
+tests, and the projection's `projected` and `projected_code`, the
+signatures of the whole projection (a tool carries `projected` only
+where an older writer wrote its database). they are
+left out whole (`tree_wide`). `built_from` names the checkout's path;
+it is left out but where it is "/tree", the root a sandboxed worker
+sees (`placed`). so an edit that moves no other row of the projection
+does not run again every test that declares `o/cosmic.db`. an edit to a
+module or a test still does: the projection holds every module's rows,
+the tests' too.
+
+the registry names each left-out row with every module that quotes its
+name, tests and fixtures apart, and why none of those reads can turn a
+verdict. [`internal/build/declared_key.tl`] takes the rows it leaves
+out from it, for the program and the projection alike. every other row
+is held. the tree check "left-out meta readers"
+([`internal/build/tree_checks/readers.tl`]) refuses a module that quotes a
+left-out row's name and is not among its readers, and a listed reader
+that no longer quotes it. so a new reader of `boot_hash` cannot make a
+verdict turn on it unseen: the check stops it until the registry names
+it and says why, or holds the row. a read through a name the code
+computes is not seen; for the rows a worker is not always given,
+`meta_readers` (in the same file, over [`internal/build/key_parts.tl`]'s
+map) refuses one of [`Store.meta`].
+
 the sandbox module is built ([`cosmic.sandbox`]). `cosmic test` runs
 each worker sandboxed where the kernel can (above), so a test cannot
 reach the network by accident. it says how it holds the workers as it
@@ -1367,7 +1400,8 @@ the grammar is Teal's, made smaller and explicit.
   so a read of it is always optional.
 - there is no `global` and no `#!` first line.
 - there is no `a and b or c` for a choice: `if ... then ... else ...
-  end` is an expression.
+  end` is an expression. a throwaway chunk of `cosmic -e` (or
+  `cosmic -`) is let off this one.
 - there is no call with a string argument without parentheses.
 - `pcall` and `coroutine.wrap` are typed, and the alternatives of a
   `pcall` are read with `match`.
@@ -1925,8 +1959,8 @@ target. a name marked intended is no module yet.
   the sandbox core needs, `shm`, `instrument`, `html`, `css`, `js`.
   of these, `html` is built ([`cosmic.html`]).
 
-what comes next, and the open questions that stand in the way, are
-in [roadmap.md](roadmap.md).
+the open questions are the records of [decisions/](decisions/README.md)
+with the status `proposed`.
 
 [`artifact.split`]: ../internal/build/artifact.tl
 [`bin/cosmic-bootstrap`]: ../bin/cosmic-bootstrap
@@ -1964,6 +1998,7 @@ in [roadmap.md](roadmap.md).
 [`internal/build/importer.tl`]: ../internal/build/importer.tl
 [`internal/build/key_parts.tl`]: ../internal/build/key_parts.tl
 [`internal/build/link_index.tl`]: ../internal/build/link_index.tl
+[`internal/build/meta_keys.tl`]: ../internal/build/meta_keys.tl
 [`internal/build/patch.tl`]: ../internal/build/patch.tl
 [`internal/build/pipeline.tl`]: ../internal/build/pipeline.tl
 [`internal/build/rebuild_lock.tl`]: ../internal/build/rebuild_lock.tl
@@ -1975,6 +2010,7 @@ in [roadmap.md](roadmap.md).
 [`internal/build/test.tl`]: ../internal/build/test.tl
 [`internal/build/test_key.tl`]: ../internal/build/test_key.tl
 [`internal/build/test_worker.tl`]: ../internal/build/test_worker.tl
+[`internal/build/tree_checks/readers.tl`]: ../internal/build/tree_checks/readers.tl
 [`internal/build/vendor.tl`]: ../internal/build/vendor.tl
 [`cmd/cosmic/verb_list.tl`]: ../cmd/cosmic/verb_list.tl
 [`cmd/cosmic/verb_spec.tl`]: ../cmd/cosmic/verb_spec.tl

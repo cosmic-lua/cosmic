@@ -23,11 +23,12 @@
 --- so a directory swapped for a link after it was opened is not followed. At most a few directories are held
 --- open at once, so a patch that makes thousands of them does not meet the descriptor limit.
 ---
---- A name with a `.git` part is refused, since a hook or a config written there runs later. Directories a
---- delete or an undo empties stay.
+--- A name with a `.git` part is refused, in any spelling a case-folding, HFS+ or NTFS file system reads as
+--- `.git`, since a hook or a config written there runs later. Directories a delete or an undo empties stay.
 
 local Diff = require("cosmic.diff")
 local Failure = require("cosmic.failure")
+local RelativeName = require("internal.cosmic.relative_name")
 local Fs = require("cosmic.fs")
 
 local record Patch
@@ -76,22 +77,18 @@ end
 
 --- The names of `path` as parts, or nil and why it is no path under a root.
 local function parts_of(path: string): ({string}) | (nil, Failure)
-  if path == "" then return nil, Failure.new("patch: a file name is empty") end
-  if path:byte(1) == 47 then
-    return nil, Failure.new("patch: " .. path .. " is an absolute name", path)
+  local out, trouble = RelativeName.parts(path)
+  if out == nil then
+    if trouble == "empty" then return nil, Failure.new("patch: a file name is empty") end
+    local why = if trouble == "absolute" then " is an absolute name"
+      elseif trouble == "leaves" then " leaves the root"
+      else " is not a plain relative name" end
+    return nil, Failure.new("patch: " .. path .. why, path)
   end
-  if path:find("[%z\\]") ~= nil or path:find("^%a:") ~= nil then
-    return nil, Failure.new("patch: " .. path .. " is not a plain relative name", path)
-  end
-  local out: mut {string} = {}
-  for segment in (path .. "/"):gmatch("([^/]*)/") do
-    if segment == ".." then
-      return nil, Failure.new("patch: " .. path .. " leaves the root", path)
-    end
-    if segment:lower() == ".git" then
+  for _, part in ipairs(out) do
+    if RelativeName.is_git(part) then
       return nil, Failure.new("patch: " .. path .. " is inside .git, which holds hooks", path)
     end
-    if segment ~= "" and segment ~= "." then out[#out + 1] = segment end
   end
   if #out == 0 then return nil, Failure.new("patch: " .. path .. " names no file", path) end
   return out

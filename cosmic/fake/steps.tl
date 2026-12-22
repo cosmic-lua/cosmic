@@ -387,16 +387,6 @@ function Steps.grep_count(path: string, text: string): integer?
   return Steps.print(tostring(count))
 end
 
---- The line of /proc/self/status that field `name` starts, to stdout.
-function Steps.status_field(name: string): integer?
-  local status, trouble = Fs.read("/proc/self/status")
-  if status == nil then return Steps.fail("/proc/self/status", tostring(trouble)) end
-  for line in status:gmatch("[^\n]+") do
-    if String.starts_with(line, name .. ":") then return Steps.print(line) end
-  end
-  return Steps.fail("status-field", "no " .. name)
-end
-
 --- Starts `argv` up to `count` times, leaving each running, and says
 --- `started <n>`, and ` then <why>` where a start failed, to stdout.
 function Steps.start_count(count: integer, argv: {string}): integer?
@@ -413,20 +403,6 @@ function Steps.start_count(count: integer, argv: {string}): integer?
     made = made + 1
   end
   return Steps.print("started " .. tostring(made) .. (if refusal ~= "" then " then " .. refusal else "" end))
-end
-
---- `sockets <n>`, the descriptors 3 to 1023 open on a socket, to stdout.
-function Steps.sockets_open(): integer?
-  local count = 0
-  for fd = 3, 1023 do
-    -- fstat raises for the retained artifact descriptor, which is no socket.
-    local ok, stat = pcall(function(): sys.Stat?
-      local got, _ = sys.fstat(fd)
-      return got
-    end)
-    if ok and stat ~= nil and stat.mode & 0xF000 == 0xC000 then count = count + 1 end
-  end
-  return Steps.print("sockets " .. tostring(count))
 end
 
 --- Sets both limits of `name` (as [`Steps.rlimit`] names them) to
@@ -487,13 +463,19 @@ function Steps.bind_tcp(host: string, port: integer): integer?
   return Steps.print("bound")
 end
 
---- Swaps the names of `a` and `b` with each other, without end.
-function Steps.flip(a: string, b: string): integer
+--- Until file `stop` is there: moves directory `dir` aside to `aside`,
+--- puts a link to `target` in its place, and puts it back, as a program
+--- writing beneath a grant may while a sandbox starts.
+function Steps.swap(dir: string, aside: string, target: string, stop: string): integer
   while true do
-    local _, _ = sys.rename(a, a .. ".t")
-    local _, _ = sys.rename(b, a)
-    local _, _ = sys.rename(a .. ".t", b)
+    local stopped, _, _ = sys.access(stop, 0)
+    if stopped then break end
+    assert(sys.rename(dir, aside))
+    assert(sys.symlink(target, dir))
+    assert(sys.unlink(dir))
+    assert(sys.rename(aside, dir))
   end
+  return 0
 end
 
 --- The permission bits of `path`, in octal, and a newline, to stdout.

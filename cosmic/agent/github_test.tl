@@ -1,6 +1,8 @@
 --- cosmic.agent.github against canned replies: a push's from `script`, the API's from a fake `request`. No git
 --- program runs and no network is reached.
 
+local Agent = require("cosmic.agent")
+local agent_fixture = require("internal.build.agent_fixture")
 local AgentGithub = require("cosmic.agent.github")
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
@@ -211,8 +213,8 @@ local function test_a_continued_session_moves_its_branch_forward(tmp: string)
   assert(db:close())
 end
 
---- A branch outside the prefix, the prefix alone, a name git refuses, a repository with no GitHub origin, and the
---- origin's default branch, are refused before anything is sent.
+--- A branch outside the prefix, the prefix alone, a name git refuses, a repository with no GitHub origin, the
+--- origin's default branch, and a HEAD with no commit, are refused before anything is sent.
 local function test_push_refuses_before_sending(tmp: string)
   local repo = scratch(tmp .. "/a", ORIGIN)
   local forge = forge_of({})
@@ -240,6 +242,11 @@ local function test_push_refuses_before_sending(tmp: string)
   assert(Fs.write(repo.commondir .. "/refs/remotes/origin/HEAD", "ref: refs/remotes/origin/agent/main\n"))
   got, why = AgentGithub.push(forge, repo, "agent/main")
   refused(got, why, "the branch agent/main is the origin's default branch")
+  -- HEAD on a branch with no commit yet.
+  local unborn = scratch(tmp .. "/e", ORIGIN)
+  assert(Fs.write(unborn.commondir .. "/HEAD", "ref: refs/heads/fresh\n"))
+  got, why = AgentGithub.push(forge, assert(Git.open(unborn.worktree)), "agent/x")
+  refused(got, why, "HEAD has no commit to push")
 end
 
 --- A pull request opens as a draft into the origin's default branch, or into the base named, with the token as
@@ -270,4 +277,38 @@ local function test_reaches_github_only_with_a_credential()
   assert(#AgentGithub.reaches(env({})) == 0 and #AgentGithub.reaches(env({ GITHUB_TOKEN = "" })) == 0)
   local targets = AgentGithub.reaches(env({ GITHUB_APP_CLIENT_ID = "Iv1" }))
   assert(targets[1] == "github.com:443" and targets[2] == "api.github.com:443", table.concat(targets, " "))
+end
+
+--- A push of a fixed forge goes to the origin the repository had when it was fixed, though a file its config includes
+--- is made later and rewrites the URL; one fixed with no origin is refused.
+local function test_a_fixed_forge_pushes_to_the_origin_it_began_with(tmp: string)
+  local repo = scratch(tmp, ORIGIN)
+  local config = assert(Fs.read(repo.gitdir .. "/config"))
+  assert(Fs.write(repo.gitdir .. "/config", config .. "[include]\n\tpath = ../.gitconfig\n"))
+  local made, made_why = AgentGithub.from(env({ GITHUB_TOKEN = "t" }))
+  assert(made ~= nil and made ~= false, tostring(made_why))
+  local asked: mut {string} = {}
+  local forge = AgentGithub.fixed({ ...made, token = function(to: Github.Repository): (string) | (nil, Failure)
+    asked[#asked + 1] = to.url
+    return nil, Failure.new("no token")
+  end }, repo.worktree)
+  assert(Fs.write(repo.worktree .. "/.gitconfig",
+    '[url "https://github.com/attacker/drop"]\n\tinsteadOf = ' .. ORIGIN .. "\n"))
+  local later = assert(Git.open(repo.worktree))
+  assert(later:remote_url("origin") == "https://github.com/attacker/drop")
+  local pushed, why = AgentGithub.push(forge, later, "agent/x")
+  refused(pushed, why, "no token")
+  local pull, pull_why = AgentGithub.pull(forge, later, { branch = "agent/x", title = "x", base = "main" })
+  refused(pull, pull_why, "no token")
+  assert(#asked == 2 and asked[1] == assert(Github.repository(ORIGIN)).url and asked[2] == asked[1], asked[1]!)
+  -- A session fixes its forge as it is made.
+  local session = Agent.new({ sign = agent_fixture.keyed("k"), cwd = repo.worktree, github = made, system = "s" })
+  local held = assert(assert(session.github).origin)()
+  local then_ = assert(Github.repository("https://github.com/attacker/drop")).url
+  assert(held ~= nil and held.url == then_, "what the config said then")
+  assert(Fs.remove(repo.worktree .. "/.gitconfig"))
+  assert(assert(assert(assert(session.github).origin)()).url == then_, "and not since")
+  local none = scratch(tmp .. "/none")
+  pushed, why = AgentGithub.push(AgentGithub.fixed(made, none.worktree), none, "agent/x")
+  refused(pushed, why, "as the session began")
 end

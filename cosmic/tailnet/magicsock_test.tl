@@ -53,7 +53,9 @@ local class FakeDerp
     if not (login is Derp.Frame) then return end
     local key = login.payload:sub(1, 32)
     local box = assert(Cipher.box_key(self.secret, assert(Key.public("x25519", key))))
-    local json = assert(Cipher.open("xsalsa20-poly1305", box, login.payload:sub(33, 56), login.payload:sub(57)))
+    local json, _ = Cipher.open("xsalsa20-poly1305", box, login.payload:sub(33, 56), login.payload:sub(57))
+    -- A login sealed to another key: the server hangs up.
+    if json == nil then return end
     assert(Json.decode_object(json) ~= nil)
     self.clients[key] = conn
     local nonce = string.rep("\7", 24)
@@ -766,6 +768,68 @@ local function test_replayed_ping_from_many_ports_is_capped()
     sock:on_disco(ping, "127.0.0.1:20001")
     assert(peer.paths["127.0.0.1:20001"] ~= nil)
     sock:close()
+  end)
+end
+
+--- A peer that answers each ping from another address ties none of them
+--- to it: only an answer from a path of its own does.
+local function test_a_pong_ties_a_path_alone()
+  Poll.run(function()
+    local sock = idle_socket({ 900 })
+    local bob = keys()
+    local b_pub = bob.node.public.bytes
+    sock:set_peers({ { public = b_pub, disco = bob.disco.public.bytes, endpoints = { "127.0.0.1:9" }, home_derp = 0 } })
+    local peer = sock.peers[b_pub]!
+    local function answer(source: string)
+      now = now + Clock.seconds(6)
+      sock:on_disco(sealed(bob, sock, { kind = "call_me_maybe", endpoints = { "127.0.0.1:9" } }), nil, 1, b_pub)
+      local tx = assert((next(peer.sent)))
+      sock:on_disco(sealed(bob, sock, { kind = "pong", tx_id = tx, source = "127.0.0.1:1" }), source)
+      assert(peer.sent[tx] == nil, "the pong was not taken")
+    end
+    for i = 1, 20 do
+      answer("127.0.0.1:" .. tostring(20000 + i))
+    end
+    assert(next(sock.by_addr) == nil, "a pong tied an address that is no path")
+    assert(peer.best == "127.0.0.1:9", "the pong still counts for the path it answers")
+    answer("127.0.0.1:9")
+    assert(sock.by_addr["127.0.0.1:9"] == peer and size(sock.by_addr) == 1)
+    sock:close()
+  end)
+end
+
+--- The key of one server of a region is not asked of its others, and
+--- one whose key changed is dialed again with none.
+local function test_a_region_fails_over_past_a_changed_key()
+  Poll.run(function()
+    local port_a, server_a = start_derp()
+    local port_b, server_b = start_derp()
+    local function node(name: string, port: integer): Json.Value
+      return {
+        Name = name, RegionID = 900, HostName = "127.0.0.1", IPv4 = "127.0.0.1", IPv6 = "none", DERPPort = port,
+        STUNPort = -1,
+      }
+    end
+    local sock = assert(Magicsock.new{
+      node = Key.generate("x25519"), disco = Key.generate("x25519"), host = "127.0.0.1", clock = clock,
+      derp_http = true, receive = function(_: string, _: string, _?: string) end,
+    })
+    sock:set_derp_map(assert(Derp.map(Json.encode({ Regions = { ["900"] = {
+      RegionID = 900, RegionCode = "r", RegionName = "R", Nodes = { node("a", port_a), node("b", port_b) },
+    } } })!)))
+    local conn: Magicsock.Conn = { region = 900, queue = {}, last_write = now, closed = false, server_keys = {} }
+    local function dialed(): string
+      local client <close> = assert(sock:dial(conn))
+      return client.server_key
+    end
+    local key_a, key_b = server_a.secret.public.bytes, server_b.secret.public.bytes
+    assert(dialed() == key_a and conn.server_keys["a"] == key_a)
+    -- As if a had restarted with another key.
+    conn.server_keys["a"] = key_b
+    assert(dialed() == key_b, "b takes over")
+    assert(dialed() == key_a, "a is dialed again with no key")
+    sock:close()
+    stop_background()
   end)
 end
 

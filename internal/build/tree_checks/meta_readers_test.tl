@@ -6,6 +6,7 @@
 
 local fixture = require("internal.build.docs_fixture")
 local tree_readers = require("internal.build.tree_checks.readers")
+local type meta_keys = require("internal.build.meta_keys")
 local support = require("internal.build.test_support_fixture")
 
 --- A module of one line, `line`, after its require.
@@ -75,4 +76,32 @@ local function test_a_group_the_map_lacks_is_reported(dir: string)
   local db = fixture.database(dir, { ["internal/build/reader.tl"] = module_of("local x = 1") })
   local found = tree_readers.meta_readers(db, "no_such_group")
   assert(#found == 1 and found[1]:find("^no_such_group is no group of") ~= nil, table.concat(found, "\n"))
+end
+
+--- A module that quotes a row the registry leaves out of a key is refused
+--- unless the row's readers name it, in SQL or through [`Store.meta`],
+--- either quote; one named that no longer quotes it is stale. A comment, a
+--- test and a fixture are no readers.
+local function test_a_reader_of_a_left_out_row_is_named(dir: string)
+  local key = "boot" .. "_hash"
+  -- Spelled apart, so this module's own source reads nothing.
+  local call = "Store.meta"
+  local db = fixture.database(dir, {
+    ["internal/build/sql.tl"] = module_of('local q = "SELECT value FROM meta WHERE key = \'' .. key .. '\'"'),
+    ["internal/build/call.tl"] = module_of("local v = " .. call .. '("' .. key .. '")'),
+    ["internal/build/named.tl"] = module_of("local named = " .. call .. '("' .. key .. '")'),
+    ["internal/build/comment.tl"] = module_of("-- " .. call .. '("' .. key .. '")'),
+    ["internal/build/other_test.tl"] = module_of("local tested = " .. call .. '("' .. key .. '")'),
+    ["internal/build/other_fixture.tl"] = module_of("local fixed = " .. call .. '("' .. key .. '")'),
+  })
+  local rows: {meta_keys.Row} = { { key = key, class = "tree_wide", readers = { "internal.build.named", "internal.build.gone" }, why = "" } }
+  local found = tree_readers.left_out_readers(db, rows)
+  assert(#found == 3, table.concat(found, "\n"))
+  assert(support.nth(found, 1):find("^internal%.build%.call quotes the meta row " .. key) ~= nil, table.concat(found, "\n"))
+  assert(support.nth(found, 2):find("^internal%.build%.sql quotes the meta row " .. key) ~= nil, table.concat(found, "\n"))
+  assert(support.nth(found, 3):find("^internal%.build%.gone is named among the readers") ~= nil, table.concat(found, "\n"))
+  local all = { "internal.build.named", "internal.build.call", "internal.build.sql" }
+  local listed: {meta_keys.Row} = { { key = key, class = "tree_wide", readers = all, why = "" } }
+  local none = tree_readers.left_out_readers(db, listed)
+  assert(#none == 0, table.concat(none, "\n"))
 end

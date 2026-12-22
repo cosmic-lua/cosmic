@@ -286,9 +286,9 @@ end
 
 --- The environment every worker this process starts has
 --- ([`test_key.worker_environment`]), which is what a test's read of a
---- variable gives and so what its key holds (all but COSMIC_TEST_LAUNCHER,
---- which a test may read but which only names the program a key already
---- holds): defined beside it.
+--- variable gives and so what its key holds (all but COSMIC_TEST_LAUNCHER
+--- and COSMIC_TEST_SEALING, which a test may read but which only name the
+--- program a key already holds): defined beside it.
 local worker_view: function(): {string:string}
 
 --- What a lookup made inside [`Store.alone`], which hands nothing back,
@@ -1484,6 +1484,7 @@ function test_key.worker_environment(environment: {string:string}): {string:stri
   -- Nor how this run's own starter keyed the program, which names a file by what `lstat` says of it on this
   -- host: a worker that may run the program is given this run's (launcher_env), held by no key.
   out["COSMIC_TEST_LAUNCHER"] = nil
+  out["COSMIC_TEST_SEALING"] = nil
   -- Nor a rebuild lock handed to this run (internal.build.rebuild_lock): what a
   -- test starts holds none of this run's.
   return rebuild_lock.unhanded(out)
@@ -1860,16 +1861,18 @@ local closure_fill <const>: {string} = {
 --- file ([`artifact.database_in`]): the launcher and the cores ahead of it
 --- are most of an artifact that carries every core, and every run that
 --- seals would read them to drop them. `asked`, where given, is told each
---- range read of the file, for the test that holds it to those. Nil and
+--- range read of the file, for the test that holds it to those, and
+--- `told`, where given, what `fstat` said of the file it read. Nil and
 --- why where the file cannot be opened or read, or is no artifact.
-function test_key.program_database(file: string,
-                                   asked?: function(offset: integer, length: integer)): artifact.Carried?, string
+function test_key.program_database(file: string, asked?: function(offset: integer, length: integer),
+                                   told?: function(st: sys.Stat)): artifact.Carried?, string
   local opened, open_trouble = Fs.open_read(file)
   if opened == nil then return nil, tostring(open_trouble) end
   local program <close> = opened
   local held: integer = program.fd
   local size_of, stat_trouble = sys.fstat(held)
   if size_of == nil then return nil, stat_trouble end
+  if told ~= nil then told(size_of) end
   local read_trouble = ""
   local carried, trouble = artifact.database_in(size_of.size, function(offset: integer, length: integer): string?
     if asked ~= nil then asked(offset, length) end
@@ -1882,6 +1885,18 @@ function test_key.program_database(file: string,
     return nil, trouble .. (if read_trouble ~= "" then ": " .. read_trouble else "" end)
   end
   return carried, ""
+end
+
+--- The SHA-256 in hex of `database`, the database of an artifact `said` names ([`declared_key.said`] of what
+--- `fstat` said of the file it was read from), taken from `seeded` (the run that started this one's
+--- COSMIC_TEST_SEALING, [`launcher_env`]) where that names a file said the same of and a digest: a nested `cosmic
+--- test` would otherwise hash the program's whole database again (~0.1 s a run).
+function test_key.sealing_digest(database: string, said: string, seeded?: string): string
+  if seeded ~= nil and said ~= "" and seeded:sub(1, #said + 1) == said .. " " then
+    local digest = seeded:sub(#said + 2)
+    if #digest == 64 and digest:find("^[0-9a-f]+$") ~= nil then return digest end
+  end
+  return hex_sha256(database)
 end
 
 --- The base each sealed database of a run starts as ([`base_fill`]), by the path of the program's database it was
@@ -1911,7 +1926,12 @@ local function sealing_for(rec: Recording): Sealing?, string
   if file == nil then
     return refuse("this program is no portable artifact to take its database from")
   end
-  local parts, split_trouble = test_key.program_database(file)
+  -- What `fstat` said of the file read, not of its path: a link at the path, or a file renamed over it as it is
+  -- read, names another file than the one whose database is digested.
+  local artifact_said = ""
+  local parts, split_trouble = test_key.program_database(file, nil, function(st: sys.Stat)
+    artifact_said = declared_key.said(st)
+  end)
   if parts == nil then return refuse(file .. ": " .. split_trouble) end
   if parts.host then
     return refuse(file .. ": a host program has no database to seal from")
@@ -1973,7 +1993,9 @@ local function sealing_for(rec: Recording): Sealing?, string
   local path = directory .. "/program.db"
   local written, write_trouble = Fs.write(path, database)
   if not written then return fail(tostring(write_trouble)) end
-  rec.sealing = { directory = directory, program = path, program_digest = hex_sha256(database), wholes = {} }
+  local digest = test_key.sealing_digest(database, artifact_said, Env.read("COSMIC_TEST_SEALING"))
+  rec.sealing = { directory = directory, program = path, program_digest = digest, artifact_said = artifact_said,
+    wholes = {} }
   return rec.sealing, ""
 end
 
@@ -3684,10 +3706,15 @@ end
 --- The environment `s` starts its worker with, with this run's
 --- [`State.Recording`]'s `launcher_seed` as COSMIC_TEST_LAUNCHER where
 --- the worker may run this program whole ([`tool_use`]), so a `cosmic
---- test` it starts takes it rather than read and hash the program again.
---- No key holds it ([`test_key.worker_environment`]): it says only what
---- the key's own `launcher` and `program` already say, by what `lstat` said of the file,
---- which a run that finds the file otherwise reads.
+--- test` it starts takes it rather than read and hash the program again,
+--- and the digest of the program's database its sealed databases are
+--- kept by ([`State.Sealing`]'s) as COSMIC_TEST_SEALING, so that run does
+--- not hash the database again either ([`test_key.sealing_digest`]); only
+--- once a sealed worker of this run has made [`State.Sealing`], so a worker
+--- started before then gives its nested run none, which hashes it.
+--- No key holds either ([`test_key.worker_environment`]): each names the
+--- program by what `stat` said of its file and a digest its bytes give,
+--- which a run that finds the file otherwise reads and digests itself.
 local function launcher_env(s: Starting): {string:string}
   local seed = s.rec.launcher_seed
   local use = tool_use(s.rec, s.job.m)
@@ -3697,6 +3724,10 @@ local function launcher_env(s: Starting): {string:string}
     given[name] = value
   end
   given["COSMIC_TEST_LAUNCHER"] = seed
+  local sealing = s.rec.sealing
+  if sealing ~= nil and sealing.artifact_said ~= "" then
+    given["COSMIC_TEST_SEALING"] = sealing.artifact_said .. " " .. sealing.program_digest
+  end
   return given
 end
 

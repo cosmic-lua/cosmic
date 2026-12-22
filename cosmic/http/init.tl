@@ -853,6 +853,8 @@ local record Http
     --- start of the body (`GET http://a/x: status 410: gone`), the URL as it
     --- was sent, escaped as [`Http.open`] escapes it. False by
     --- default, which returns every status for the caller to check.
+    --- The body's start is ASCII there: any other byte, and a control
+    --- byte, is written `\\xHH`.
     fail_status?: boolean
     --- The schemes a redirect may lead to: "https" alone by default
     --- for an https URL, "http" and "https" for an http one.
@@ -886,7 +888,8 @@ local record Http
     --- each coding the response's `Content-Encoding` names, the last
     --- first. `deflate` is read as zlib (RFC 9110) or, as servers also
     --- send it, raw deflate; `identity` is no coding. A coding none of
-    --- these names fails the open (nil and why, the response closed);
+    --- these names, or more than 5 of them, fails the open (nil and why,
+    --- the response closed);
     --- corrupt data, or bytes after the compressed data, fail the read,
     --- naming the coding. `headers` stay as the server
     --- sent them, so a Content-Length counts the bytes before decoding;
@@ -910,7 +913,8 @@ local record Http
     --- Certificates to trust besides `roots`: PEM, or one DER.
     ca?: string
     --- Public key pins, `sha256//<base64>`, one of which the server's
-    --- key must match.
+    --- key must match. They are the URL's origin's: a redirect to
+    --- another origin fails.
     pin?: string | {string}
     --- A certificate and its key to present to an https server that asks
     --- for one (mutual TLS), as [`Tls.ClientOptions.identity`]: see above.
@@ -924,9 +928,10 @@ local record Http
     --- closed. It sends through no proxy: where the proxy variable curl
     --- would read for the URL's scheme is set (`no_proxy` is not read), a
     --- request to a host off this machine fails, a loopback relay's too.
-    --- It refuses `via`, `script`, `retry`, `pace`, `low_speed_bytes`,
-    --- `low_speed_ns`, `identity`, user info in the URL and a Host header (the URL
-    --- names the host). [`Http.open`] with it runs in a task of
+    --- It refuses `via`, `dial`, `script`, `retry`, `pace`,
+    --- `low_speed_bytes`, `low_speed_ns`, any option it does not know,
+    --- user info in the URL and a Host header (the URL names the host).
+    --- [`Http.open`] with it runs in a task of
     --- [`Poll.run`]; [`Http.get`], [`Http.request`] and [`Http.download`]
     --- start a run where they are called outside one.
     version?: Version
@@ -1161,6 +1166,10 @@ local function skip_decoded(self: Response, n: integer): (true) | (nil, Failure)
   return discard(self.body, n)
 end
 
+--- The most codings of one body, as curl's: each holds a window of up
+--- to 8 MiB, which a few bytes of the body ask for.
+local MOST_CODINGS <const> = 5
+
 --- `response` with its body decoded from each coding its
 --- Content-Encoding names, or nil and why when one is none this reads
 --- (the response is closed then). `response` itself when it names none.
@@ -1179,6 +1188,10 @@ local function decoded(response: Response): Response?, string
     end
   end
   if #codings == 0 then return response, "" end
+  if #codings > MOST_CODINGS then
+    local _, _ = response:close()
+    return nil, "http: the response's Content-Encoding names more codings than the most, " .. tostring(MOST_CODINGS)
+  end
   local body: Stream.Reader = response.body
   for i = #codings, 1, -1 do
     local coding = codings[i]
@@ -1706,13 +1719,13 @@ end
 
 --- The failure of a response whose status is 400 or more, for
 --- `opts.fail_status`: the method, URL, status and the start of the body
---- with its control bytes left out. Closes `response`.
+--- with its control bytes and those past ASCII escaped. Closes `response`.
 local function refused_status(response: Response, method: string, url: string): Failure
   local head, _ = Stream.read_up_to(response, 4096)
   local start = head or ""
   local _, _ = response:close()
-  start = start:gsub("[%z\1-\8\14-\31\127]", ""):gsub("%s+", " "):gsub("^ ", ""):sub(1, 200):gsub(" $", "")
-  local message = method .. " " .. url .. ": status " .. tostring(response.status)
+  start = require("cosmic.http.h2_rules").shown(String.trim((start:gsub("%s+", " "))))
+  local message = method .. " " .. require("cosmic.url").without_userinfo(url) .. ": status " .. tostring(response.status)
   if start ~= "" then message = message .. ": " .. start end
   return Failure.coded(message, response.status)
 end
@@ -1720,21 +1733,30 @@ end
 --- [`opened`] over HTTP/2: `url` escaped, `opts` checked, and `headers`
 --- what [`raw_options`] makes of them.
 local function opened_h2(url: string, opts: Http.Options, sent: Sent?, headers: {string:string}?): (Response) | (nil, Failure)
-  local refused: string? = if opts.via ~= nil then "via" elseif opts.script ~= nil then "script"
-    elseif opts.retry ~= nil then "retry" elseif opts.pace ~= nil then "pace"
-    elseif opts.low_speed_bytes ~= nil then "low_speed_bytes" elseif opts.low_speed_ns ~= nil then "low_speed_ns"
-    elseif opts.identity ~= nil then "identity"
-    else nil end
-  if refused ~= nil then
-    return nil, Failure.new(("http: opts.version \"2\" does not take opts.%s yet"):format(refused))
-  end
   local H2Fetch = require("cosmic.http.h2_fetch")
+  local untaken = H2Fetch.untaken(opts)
+  if untaken ~= "" then return nil, Failure.new(untaken) end
+  -- An identity the TLS stack cannot present fails before anything is
+  -- sent, in core/http.c's words, whatever the URL's scheme.
+  local identity = opts.identity
+  if identity ~= nil then
+    -- core/tls.c's identity_most, which Tls.client does not hold.
+    if #identity.cert > 1 << 20 or #identity.key > 1 << 20 then
+      return nil, Failure.new("invalid identity: too large: past 1 MiB")
+    end
+    -- verify = false: no roots to load, so only the identity can fail.
+    local _, unpresentable = require("cosmic.tls").client({ identity = identity, verify = false })
+    if unpresentable ~= nil then
+      return nil, Failure.new("invalid identity: " .. unpresentable.message)
+    end
+  end
   local method = "GET"
   if sent ~= nil then method = sent.method or (if sent.body ~= nil then "POST" else "GET" end) end
   local got, why = H2Fetch.open(url, method, sent and sent.body, {
     headers = headers, follow = opts.follow, max_redirects = opts.max_redirects,
     redirect_protocols = opts.redirect_protocols, connect_timeout_ns = opts.connect_timeout_ns,
     timeout_ns = opts.timeout_ns, classical = opts.classical, roots = opts.roots, ca = opts.ca, pin = opts.pin,
+    identity = opts.identity,
     escape = sendable,
   })
   if got == nil then return nil, why end
@@ -2206,7 +2228,7 @@ end
 ---
 --- It returns `true`, or nil and a [`Failure`]. An HTTP rejection,
 --- a status `curl -f` fails on too, is of kind "library", its `code` the status and its message
---- `url: HTTP 404`. A checksum mismatch is of kind "mismatch", its path
+--- `url: HTTP 404`, less the user info of `url`. A checksum mismatch is of kind "mismatch", its path
 --- `path` and its message naming the algorithm and both digests. Other failures keep their words, of kind
 --- "cancelled" where a signal stopped it and
 --- "timeout" where a limit ran out, as [`Http.open`] gives them.
@@ -2225,7 +2247,7 @@ function Http.download(url: string, path: string, opts: Http.DownloadOptions): (
   if result.kind == "downloaded" then return true end
   local status = result.status
   if result.kind == "http_status" and status ~= nil then
-    return nil, Failure.coded(url .. ": HTTP " .. tostring(status), status)
+    return nil, Failure.coded(require("cosmic.url").without_userinfo(url) .. ": HTTP " .. tostring(status), status)
   end
   if result.kind == "digest_mismatch" then
     return nil, Failure.mismatch(assert(result.algorithm) .. " mismatch: want " .. assert(result.expected) ..

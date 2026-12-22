@@ -53,6 +53,13 @@ local MAX_WINDOW <const> = 0xffff
 --- KiB window of 1240-byte segments is 212 of them. A peer sending tiny
 --- ones meets this before the window.
 local MAX_HELD <const> = 1024
+--- The most ranges of a peer's SACKs a Tcb keeps: each ACK walks them,
+--- and a peer that offers a tiny MSS could else report thousands.
+local MAX_SACKED <const> = 128
+--- A segment shorter than this joins the last chunk received, and a
+--- chunk takes such joins until it is this long.
+local SMALL_SEGMENT <const> = 256
+local JOINED_CHUNK <const> = 4096
 --- How long a connection held for want of room on the way out
 --- ([`Link.ready`]) waits before it looks again, where the stack has not
 --- woken it sooner.
@@ -70,6 +77,12 @@ local MAX_ORPHAN_PROBES <const> = 8
 --- The most SACK blocks a segment carries: four fill 34 of a header's
 --- 40 bytes of options (RFC 2018 3).
 local MAX_SACK_BLOCKS <const> = 4
+--- The least time between two ACKs of one connection that no data drew:
+--- challenge ACKs (RFC 5961 7), and those for a segment outside the
+--- window that carries none, as Linux's tcp_invalid_ratelimit. A peer
+--- that floods resets, SYNs or stale ACKs draws one ACK each half
+--- second, not one each.
+local CHALLENGE_INTERVAL <const> = 500 * MS
 --- The largest window scale (RFC 7323 2.3).
 local MAX_SCALE <const> = 14
 --- A peer's MSS where its SYN gives none (RFC 9293 3.7.1), by family.
@@ -141,7 +154,8 @@ local record Link
   --- any the stack knew of.
   armed: function(key: string, at: integer)
   --- The Tcb has reached ESTABLISHED from SYN-RECEIVED: a listener's
-  --- accept queue takes it.
+  --- accept queue takes it, or, where this end dialed and the peer's
+  --- bare SYN crossed its own, the dial that waits is woken.
   established: function(key: string)
   --- The Tcb is CLOSED and holds nothing more: the stack forgets it.
   closed: function(key: string)
@@ -341,6 +355,8 @@ local class Tcb
   --- When TIME-WAIT began: a re-sent FIN restarts it, but never past
   --- MAX_TIME_WAITS of its length from here.
   mut wait_since: integer
+  --- When it last sent a reply [`limited`] limits; nil before it has.
+  mut challenged_at?: integer
   mut persist_backoff: integer
   time_wait: integer
   delayed_ack: integer
@@ -631,6 +647,21 @@ local class Tcb
     self:finish(why)
   end
 
+  --- Internal: whether a reply no data drew must wait, one having gone
+  --- within CHALLENGE_INTERVAL; where not, counts one going now.
+  function limited(self, now: integer): boolean
+    local last = self.challenged_at
+    if last ~= nil and now - last < CHALLENGE_INTERVAL then return true end
+    self.challenged_at = now
+    return false
+  end
+
+  --- Internal: sends an ACK no data drew, a challenge ACK (RFC 5961) or
+  --- one for a segment outside the window, unless [`limited`].
+  function challenge(self, now: integer)
+    if not self:limited(now) then self:emit(self.snd_nxt, ACK, "") end
+  end
+
   --- Enters TIME-WAIT, its timer started at `now`; where the stack
   --- holds as many TIME-WAITs as it may, ACKs the peer's FIN and ends
   --- instead, as Linux does past tcp_max_tw_buckets.
@@ -694,10 +725,11 @@ local class Tcb
       if ends[j]! > right then right = ends[j]! end
       j = j + 1
     end
-    -- No more ranges than the send buffer has segments: a peer that
-    -- reports more scattered ones is lying, and what is past them is
-    -- dropped, for a later ACK or the timer.
-    if j == i and #at >= self.send_bytes // self.snd_mss + 1 then return end
+    -- No more ranges than the send buffer has segments, which an honest
+    -- peer never passes, nor than MAX_SACKED, which one may under heavy
+    -- loss of a send buffer past the default. One past them is dropped:
+    -- unless reported again, its segments go twice.
+    if j == i and #at >= math.min(self.send_bytes // self.snd_mss + 1, MAX_SACKED) then return end
     for _ = i, j - 1 do
       self.sacked_bytes = self.sacked_bytes - (ends[i]! - at[i]!)
       table.remove(at, i)
@@ -866,7 +898,7 @@ local class Tcb
                     sacks?: {integer}): boolean
     if diff(ack, self.snd_max) > 0 then
       -- An ACK of what was never sent.
-      self.ack_now = true
+      self:challenge(now)
       return false
     end
     local wnd = field << (if self.scaling then self.snd_scale else 0 end)
@@ -874,7 +906,7 @@ local class Tcb
     if acked < -self.max_snd_wnd then
       -- An ACK too old to be any this end could have drawn (RFC 5961
       -- 5.2): answered with an ACK, the segment dropped.
-      self.ack_now = true
+      self:challenge(now)
       return false
     end
     local old_wnd = self.snd_wnd
@@ -1034,14 +1066,21 @@ local class Tcb
     end
   end
 
-  --- Appends in-order `data` to what the reader has.
+  --- Appends in-order `data` to what the reader has. A small segment
+  --- joins the last chunk while that is short: the window counts bytes
+  --- alone, and a chunk costs more than a few of them.
   function accept_in_order(self, data: string)
     self.rcv_nxt = add(self.rcv_nxt, #data)
     self.rcv_at = self.rcv_at + #data
     if self.read_shut then return end
-    local last = self.recv_last + 1
-    self.recv[last] = data
-    self.recv_last = last
+    local last = self.recv_last
+    local tail = if last >= self.recv_first then self.recv[last] else nil end
+    if tail ~= nil and #data < SMALL_SEGMENT and #tail < JOINED_CHUNK then
+      self.recv[last] = tail .. data
+    else
+      self.recv[last + 1] = data
+      self.recv_last = last + 1
+    end
     self.recv_len = self.recv_len + #data
     self:wake()
   end
@@ -1170,14 +1209,16 @@ local class Tcb
       else
         -- RFC 5961 3.2: a reset in the window, not at its edge, is
         -- answered with an ACK, in SYN-RECEIVED too.
-        self:emit(self.snd_nxt, ACK, "")
+        self:challenge(now)
       end
       return
     end
     if state == "SYN-RECEIVED" and flags & SYN ~= 0 and flags & ACK == 0 and seq == self.irs then
       -- The peer's SYN again: our SYN-ACK was lost. Send it again, but
       -- leave the retransmission timer running, so that a peer re-sending
-      -- its SYN cannot hold a half-open connection past MAX_SYNS.
+      -- its SYN cannot hold a half-open connection past MAX_SYNS. One
+      -- SYN-ACK each CHALLENGE_INTERVAL, as Linux's tcp_check_req.
+      if self:limited(now) then return end
       self.snd_nxt = self.iss
       self:output(now)
       return
@@ -1193,12 +1234,19 @@ local class Tcb
         self.wait_at = at
         self:arm(at)
       end
-      self:emit(self.snd_nxt, ACK, "")
+      if flags & SYN == 0 and (#s.data > 0 or flags & FIN ~= 0) then
+        -- Data or a FIN sent again, its ACK lost: answered each time,
+        -- as Linux's tcp_oow_rate_limited leaves it.
+        self:emit(self.snd_nxt, ACK, "")
+      else
+        -- A SYN at any sequence number (RFC 5961 4.2), or a bare ACK.
+        self:challenge(now)
+      end
       return
     end
     if flags & SYN ~= 0 then
       -- RFC 5961 4.2: a SYN in a synchronized state gets an ACK.
-      self:emit(self.snd_nxt, ACK, "")
+      self:challenge(now)
       return
     end
     if flags & ACK == 0 then return end
@@ -1223,7 +1271,8 @@ local class Tcb
       self.max_snd_wnd = self.snd_wnd
       self.snd_wl1, self.snd_wl2 = seq, s.ack
       self.link.established(self.key)
-      state = "ESTABLISHED"
+      if self.fin_queued then self.state = "FIN-WAIT-1" end
+      state = self.state
       self:start_keepalive(now)
     end
     if not self:take_ack(s.seq, s.ack, s.window, length, now, s.sacks) then
@@ -1535,7 +1584,10 @@ local class Tcb
       return
     end
     self.fin_queued = true
-    if state == "ESTABLISHED" or state == "SYN-RECEIVED" then
+    -- In SYN-RECEIVED the FIN waits for the handshake's end, where RFC
+    -- 9293 3.10.4 would send it at once: until then the SYN-ACK's timer
+    -- runs, and ends the connection where the peer never does.
+    if state == "ESTABLISHED" then
       self.state = "FIN-WAIT-1"
     elseif state == "CLOSE-WAIT" then
       self.state = "LAST-ACK"
@@ -1543,12 +1595,17 @@ local class Tcb
     self:output(now)
   end
 
+  --- Drops what has arrived and is not read.
+  function drop_unread(self)
+    self.recv = {}
+    self.recv_first, self.recv_last, self.recv_skip, self.recv_len = 1, 0, 0, 0
+  end
+
   --- Drops what has arrived and what comes after.
   function shutdown_read(self, now: integer)
     if self.read_shut then return end
     self.read_shut = true
-    self.recv = {}
-    self.recv_first, self.recv_last, self.recv_skip, self.recv_len = 1, 0, 0, 0
+    self:drop_unread()
     self.ack_now = true
     if self.state ~= "CLOSED" then self:output(now) end
   end
@@ -1610,7 +1667,7 @@ function tcp.new(link: Link, key: string, source: string, source_port: integer, 
     recv_len = 0, receive_bytes = opts.receive_bytes, ooo_at = {}, ooo_data = {}, ooo_bytes = 0, ooo_fin = nil, ooo_last = -1,
     fin_received = false, read_shut = false, released = false, unacked = 0, ack_now = false,
     rto_at = nil, persist_at = nil, delack_at = nil, wait_at = nil, keep_at = nil, stalled_at = nil, heard_at = 0, probes = 0,
-    keepalive = opts.keepalive_ns, wait_since = 0, persist_backoff = 0,
+    keepalive = opts.keepalive_ns, wait_since = 0, challenged_at = nil, persist_backoff = 0,
     time_wait = opts.time_wait_ns, delayed_ack = opts.delayed_ack_ns, failure = "", waiters = {}, queued = false,
   }
   return tcb

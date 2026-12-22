@@ -20,8 +20,9 @@
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Http = require("cosmic.http")
-local type Github = require("cosmic.github")
+local Github = require("cosmic.github")
 local Json = require("cosmic.json")
+local JsonApi = require("internal.cosmic.json_api")
 local Oauth = require("cosmic.oauth")
 
 local record GithubDevice
@@ -99,7 +100,7 @@ local function send_json(path: string, body: {string: Json.Value}, opts: GithubD
   local send: Github.Request = opts.request or Http.request
   local text, etrouble = Json.encode(body)
   if text == nil then return nil, etrouble end
-  local how: Http.RequestOptions = { timeout_ns = opts.timeout_ns, body = text, follow = false, headers = {
+  local how: Http.RequestOptions = { timeout_ns = opts.timeout_ns, body = text, follow = false, max_bytes = 64 * 1024, headers = {
     Accept = "application/json", ["Content-Type"] = "application/json", ["User-Agent"] = "cosmic" } }
   local root = ((opts.web or WEB):gsub("/+$", ""))
   local response, trouble = send("POST", root .. path, how)
@@ -114,13 +115,14 @@ end
 local function post(path: string, body: {string: Json.Value}, opts: GithubDevice.Options): ({string: Json.Value}) | (nil, Failure)
   local response, why = send_json(path, body, opts)
   if response == nil then return nil, why end
-  local object = Json.decode_object(response.body)
   if response.status ~= 200 then
+    local object = Json.decode_object(response.body)
     local said = if object ~= nil then Json.string_of(object["error"]) or Json.string_of(object["message"]) else nil end
     return refuse("POST " .. path .. ": status " .. tostring(response.status) .. (if said ~= nil then ", " .. said else "" end))
   end
-  if object == nil then return refuse("POST " .. path .. ": the reply is not a JSON object") end
-  return object
+  local value, bad = JsonApi.value("github", "POST " .. path, response)
+  if value == nil then return nil, bad end
+  return JsonApi.object("github", "POST " .. path, value)
 end
 
 --- The token a reply `got` of `/login/oauth/access_token` grants, made at `now` (Unix seconds).
@@ -193,33 +195,14 @@ function GithubDevice.refresh(client_id: string, refresh: string, opts: GithubDe
   return token_of(got, now or now_s())
 end
 
---- Sends `method` to `path` of the API with `token`: the reply's JSON object, or nil and why. `want` is the status taken (200).
-local function api(method: string, path: string, token: string, opts: GithubDevice.Options, want?: integer):
-    ({string: Json.Value}) | (nil, Failure)
-  local send: Github.Request = opts.request or Http.request
-  local root = ((opts.api or "https://api.github.com"):gsub("/+$", ""))
-  local response, trouble = send(method, root .. path, { timeout_ns = opts.timeout_ns, follow = false, headers = {
-    Authorization = "Bearer " .. token, Accept = "application/vnd.github+json", ["User-Agent"] = "cosmic",
-    ["X-GitHub-Api-Version"] = "2022-11-28" } })
-  if response == nil then
-    local text = tostring(trouble)
-    if token ~= "" then text = text:gsub(token:gsub("%p", "%%%0"), "<token>") end
-    return refuse(method .. " " .. path .. ": " .. text)
-  end
-  if response.status ~= (want or 200) then
-    return refuse(method .. " " .. path .. ": status " .. tostring(response.status))
-  end
-  if response.status == 204 then return {} end
-  local object = Json.decode_object(response.body)
-  if object == nil then
-    return refuse(method .. " " .. path .. ": the reply is not a JSON object")
-  end
-  return object
+--- `opts` as [`Github.api`] takes them.
+local function on_api(opts: GithubDevice.Options): Github.Options
+  return { timeout_ns = opts.timeout_ns, api = opts.api, request = opts.request }
 end
 
 --- The login of the person `token` acts for: `octocat`.
 function GithubDevice.login(token: string, opts: GithubDevice.Options): (string) | (nil, Failure)
-  local object, why = api("GET", "/user", token, opts)
+  local object, why = Github.api("GET", "/user", token, on_api(opts))
   if object == nil then return nil, why end
   local login = Json.string_of(object["login"])
   if login == nil then return refuse("GET /user: the reply has no login") end
@@ -232,7 +215,7 @@ local function pages(path: string, field: string, token: string, opts: GithubDev
     ({{string: Json.Value}}) | (nil, Failure)
   local out: mut {{string: Json.Value}} = {}
   for page = 1, 10 do
-    local got, why = api("GET", path .. "?per_page=100&page=" .. tostring(page), token, opts)
+    local got, why = Github.api("GET", path .. "?per_page=100&page=" .. tostring(page), token, on_api(opts))
     if got == nil then return nil, why end
     local list = Json.array_of(got[field]) or {}
     for _, v in ipairs(list) do
@@ -264,7 +247,7 @@ function GithubDevice.reach(token: string, owner: string, name: string, install:
       return refuse("not a repository: " .. owner .. "/" .. name)
     end
   end
-  local repo, repo_why = api("GET", "/repos/" .. owner .. "/" .. name, token, opts)
+  local repo, repo_why = Github.api("GET", "/repos/" .. owner .. "/" .. name, token, on_api(opts))
   if repo == nil then return nil, repo_why end
   local repo_id = Json.integer_of(repo["id"])
   local owner_object = Json.object_of(repo["owner"]) or {}
@@ -293,8 +276,8 @@ function GithubDevice.reach(token: string, owner: string, name: string, install:
   if opts.add ~= true then
     return { state = "account", installation = found, fix = settings_of(owner, owner_type, found) }
   end
-  local added, _ = api("PUT", "/user/installations/" .. tostring(found) .. "/repositories/" .. tostring(repo_id), token,
-    opts, 204)
+  local added, _ = Github.api("PUT", "/user/installations/" .. tostring(found) .. "/repositories/" .. tostring(repo_id),
+    token, on_api(opts), 204)
   if added ~= nil then return { state = "added", installation = found } end
   return { state = "account", installation = found, fix = settings_of(owner, owner_type, found) }
 end

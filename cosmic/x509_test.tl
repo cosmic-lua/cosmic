@@ -142,6 +142,10 @@ local function test_a_host_must_be_one_the_leaf_names()
     local ok, why = X509.verify(chain, { anchors = { root.der }, at_ns = AT, host = host })
     assert(refused(ok, why, "x509: certificate 1:"), host .. ": " .. tostring(why))
   end
+  for _, host in ipairs({ ".example", ".feeds.example", "one..feeds.example" }) do
+    local ok, why = X509.verify(chain, { anchors = { root.der }, at_ns = AT, host = host })
+    assert(refused(ok, why, "x509: opts.host has an empty label"), host .. ": " .. tostring(why))
+  end
 end
 
 local function test_code_signing_must_be_in_the_leafs_extended_key_usage()
@@ -325,4 +329,10 @@ local function test_read_refuses_an_extension_given_twice()
   -- AWS-LC refuses it first, or the reading does.
   assert(cert == nil and (tostring(why):find("given twice", 1, true) ~= nil or
     tostring(why):find("not an X.509 certificate", 1, true) ~= nil), tostring(why))
+  -- AWS-LC lets an extension it does not cache come twice: the reading alone refuses it.
+  local unknown = x509_fixture.issue({ name = "unknown", serial = 11, extensions = {
+    x509_fixture.extension("1.2.3.4", false, "\5\0"), x509_fixture.extension("1.2.3.4", false, "\5\0"),
+  } })
+  local again, again_why = X509.read(unknown.der)
+  assert(again == nil and tostring(again_why):find("the extension 1.2.3.4 is given twice", 1, true) ~= nil, tostring(again_why))
 end

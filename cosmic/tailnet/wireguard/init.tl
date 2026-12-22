@@ -12,9 +12,10 @@
 ---   datagram to go out, the public key of the peer it is for, and the
 ---   endpoint the device knows for that peer: the one an authenticated
 ---   datagram from it last came from, else the one configured, as
----   WireGuard roams. A caller that routes by public key alone (as
----   Tailscale's magicsock does) may ignore it. A cookie reply goes to
----   the endpoint the handshake came from, with no peer.
+---   WireGuard roams; nil where there is neither. A caller that routes
+---   by public key alone (as Tailscale's magicsock does) may ignore it.
+---   A cookie reply goes to the endpoint the handshake came from, with
+---   no peer.
 --- - [`Device.send`] takes a plaintext IP packet and routes it, by its
 ---   destination, to the peer whose AllowedIPs hold it.
 --- - `deliver`, of [`Wireguard.Options`], is called with each decrypted
@@ -44,7 +45,9 @@
 --- of the call that made it ([`Device.receive`], [`Device.send`],
 --- [`Device.set_peer`], [`Device.tick`], or [`Device.run`], which then
 --- ends), once the device has made the rest of the callbacks it owed;
---- where several raise, the first is raised.
+--- where several raise, the first is raised. Where the device's own work raises, that error is
+--- raised once the callbacks owed are made, and the device takes later
+--- calls as before.
 ---
 --- Peers are configured, never made from an unknown key's handshake;
 --- there is no roaming of the device's own key: make a new device.
@@ -146,7 +149,7 @@ local record PeerConfig
   --- keepalive at once, which starts a handshake.
   keepalive?: integer
   --- A 32-byte preshared key mixed into the handshake; zeros (none) by
-  --- default.
+  --- default. Both sides must hold the same one.
   psk?: string
   --- Whether to use the hybrid post-quantum handshake (ML-KEM-768), as
   --- Tailscale does with a peer whose capability version is 152 or past.
@@ -244,8 +247,6 @@ local record Peer
   mut last_mac1?: string
   --- Its AllowedIPs.
   mut prefixes: {AllowedIps.Prefix}
-  --- Its AllowedIPs as configured.
-  mut prefix_texts: {string}
   --- Where its datagrams go.
   mut endpoint?: string
   --- Seconds between persistent keepalives, 0 for none.
@@ -310,15 +311,19 @@ local record Out
   endpoint?: string
 end
 
+--- The newest initiation time of a removed peer, kept for
+--- REJECT_AFTER_TIME * 3 after it was removed.
+local record Forgotten
+  --- The TAI64N time.
+  timestamp: string
+  --- When the peer was removed, on the device's clock.
+  removed: integer
+end
+
 --- A timer due, of a peer.
 local record Due
   peer: Peer
   timer: Timer
-end
-
---- Whether the unsigned 64-bit `a` is below `b`.
-local function below(a: integer, b: integer): boolean
-  return math.ult(a, b)
 end
 
 --- A WireGuard device, from [`Wireguard.new`].
@@ -379,6 +384,12 @@ local class Device
   ticker: Tickers.Ticker
   --- Internal: whether [`close`] has run.
   mut closed: boolean
+  --- Internal: the newest initiation time taken from each removed peer,
+  --- by public key, so that [`set_peer`] adding it again does not take
+  --- an initiation captured before.
+  forgotten: mut {string: Forgotten}
+  --- Internal: when `forgotten` was last pruned of what is past keeping.
+  mut forgotten_pruned: integer
 
   --- Internal: one of the device's own calls begins.
   function enter(self)
@@ -416,6 +427,20 @@ local class Device
     end
     self.flushing = false
     if raise ~= nil then raise() end
+  end
+
+  --- Internal: ends a call begun with [`enter`] whose body ran under
+  --- `pcall`, given what `pcall` returned: makes the callbacks owed, then
+  --- raises the body's error, if any. A body that raised so still leaves,
+  --- and later calls make their callbacks.
+  function settle(self, ok: boolean, err: any)
+    if ok then
+      self:leave()
+      return
+    end
+    -- The body's error is the one raised; a callback's is dropped.
+    local _, _ = pcall(self.leave, self)
+    error(err, 0)
   end
 
   --- Internal: owes a datagram to `peer`.
@@ -542,6 +567,9 @@ local class Device
     if static_static == nil then return end
     self:drop_handshake_index(peer)
     local index = self:new_index({ peer = peer })
+    -- Held at once, so that a raise below leaves the index for
+    -- drop_handshake_index to free.
+    peer.local_index = index
     local kem: Key.Secret? = nil
     if peer.hybrid then kem = Key.generate("ml-kem-768") end
     local message, state = Noise.initiation({
@@ -550,11 +578,10 @@ local class Device
       kem = kem, retry = marked,
     })
     if message == nil then
-      self.indices[index] = nil
+      self:drop_handshake_index(peer)
       return
     end
     peer.handshake = state
-    peer.local_index = index
     peer.state = "initiation_created"
     local sealed, mac1 = Noise.add_macs(message, peer.mac1_key, self:fresh_cookie(peer))
     peer.last_mac1 = mac1
@@ -571,12 +598,12 @@ local class Device
     if peer.state ~= "initiation_consumed" or state == nil then return end
     self:drop_handshake_index(peer)
     local index = self:new_index({ peer = peer })
+    peer.local_index = index
     local message = Noise.response(state, { ephemeral = Key.generate("x25519"), index = index, psk = peer.psk })
     if message == nil then
-      self.indices[index] = nil
+      self:drop_handshake_index(peer)
       return
     end
-    peer.local_index = index
     peer.state = "response_created"
     local sealed, mac1 = Noise.add_macs(message, peer.mac1_key, self:fresh_cookie(peer))
     peer.last_mac1 = mac1
@@ -642,7 +669,7 @@ local class Device
     if #peer.staged == 0 then return end
     local keypair = peer.current
     local now = self.clock()
-    if keypair == nil or not below(keypair.send_nonce, REJECT_AFTER_MESSAGES) or
+    if keypair == nil or not math.ult(keypair.send_nonce, REJECT_AFTER_MESSAGES) or
         now - keypair.created >= REJECT_AFTER_TIME then
       self:send_initiation(peer, false)
       return
@@ -654,7 +681,7 @@ local class Device
     local taken = 0
     for i, packet in ipairs(staged) do
       local nonce = keypair.send_nonce
-      if not below(nonce, REJECT_AFTER_MESSAGES) then
+      if not math.ult(nonce, REJECT_AFTER_MESSAGES) then
         exhausted = true
         break
       end
@@ -692,7 +719,7 @@ local class Device
   function keep_fresh_sending(self, peer: Peer)
     local keypair = peer.current
     if keypair == nil then return end
-    if below(REKEY_AFTER_MESSAGES, keypair.send_nonce) or
+    if math.ult(REKEY_AFTER_MESSAGES, keypair.send_nonce) or
         (keypair.initiator and self.clock() - keypair.created > REKEY_AFTER_TIME) then
       self:send_initiation(peer, false)
     end
@@ -824,7 +851,7 @@ local class Device
     local now = self.clock()
     local seconds, nanos = string.unpack(">I8I4", timestamp)
     local last_seconds, last_nanos = string.unpack(">I8I4", peer.last_timestamp)
-    if not (below(last_seconds, seconds) or (seconds == last_seconds and below(last_nanos, nanos))) then
+    if not (math.ult(last_seconds, seconds) or (seconds == last_seconds and math.ult(last_nanos, nanos))) then
       return "a replayed initiation"
     end
     local last = peer.last_initiation
@@ -966,6 +993,12 @@ local class Device
     if self.closed then return end
     self.counts.received = self.counts.received + 1
     self:enter()
+    local ok, err = pcall(self.take, self, datagram, endpoint)
+    self:settle(ok, err)
+  end
+
+  --- Internal: the body of [`receive`].
+  function take(self, datagram: string, endpoint: string)
     local why: string
     local kind = Noise.kind(datagram)
     if kind == Noise.TRANSPORT then
@@ -983,7 +1016,6 @@ local class Device
       self.counts.dropped = self.counts.dropped + 1
       self.counts.why = why
     end
-    self:leave()
   end
 
   --- Sends `packet`, a whole IP packet, to the peer whose AllowedIPs
@@ -1011,15 +1043,22 @@ local class Device
       return false
     end
     self:enter()
+    local ok, err = pcall(self.send_to, self, peer, packet, rest)
+    self:settle(ok, err)
+    return true
+  end
+
+  --- Internal: the body of [`send`], once `peer` is found.
+  function send_to(self, peer: Peer, packet: string, rest?: string)
     self:stage(peer, packet, rest)
     self:send_staged(peer)
-    self:leave()
-    return true
   end
 
   --- Adds the peer whose X25519 public key is `public` (32 bytes), or
   --- changes it, as `config` says. Nil and a [`Failure`] for a key not 32
-  --- bytes, a prefix that is none, or a preshared key not 32 bytes.
+  --- bytes, a prefix that is none, a preshared key not 32 bytes, or a
+  --- keepalive out of range. Turning keepalive on sends one at once, so
+  --- it raises as [`send`] does.
   function set_peer(self, public: string, config: PeerConfig): (true) | (nil, Failure)
     local key, bad = Key.public("x25519", public)
     if key == nil then return nil, bad end
@@ -1048,15 +1087,21 @@ local class Device
     if peer == nil then
       peer = {
         public = public, static_static = Noise.static_static(self.secret, public), psk = ZERO_KEY, hybrid = false,
-        mac1_key = Noise.mac1_key(public), cookie_key = Noise.cookie_key(public), prefixes = {}, prefix_texts = {},
+        mac1_key = Noise.mac1_key(public), cookie_key = Noise.cookie_key(public), prefixes = {},
         keepalive = 0, state = "zeroed", last_timestamp = ZERO_TIMESTAMP, staged = {}, staged_rest = {}, timers = {}, attempts = 0,
         need_another_keepalive = false, sent_last_minute_handshake = false, received = 0, sent = 0,
       }
       self.peers[public] = peer
+      local forgotten = self.forgotten[public]
+      if forgotten ~= nil then
+        self.forgotten[public] = nil
+        if self.clock() - forgotten.removed <= REJECT_AFTER_TIME * 3 then
+          peer.last_timestamp = forgotten.timestamp
+        end
+      end
     end
     if prefixes ~= nil then
       peer.prefixes = prefixes
-      peer.prefix_texts = texts!
       self.allowed:set(public, prefixes)
     end
     if config.endpoint ~= nil then peer.endpoint = config.endpoint end
@@ -1067,18 +1112,35 @@ local class Device
       peer.keepalive = keepalive
       if was == 0 and keepalive > 0 then
         self:enter()
-        self:send_keepalive(peer)
-        self:leave()
+        local ok, err = pcall(self.send_keepalive, self, peer)
+        self:settle(ok, err)
       end
     end
     return true
   end
 
   --- Removes the peer `public`, forgetting its sessions and its
-  --- prefixes. Nothing where there is none.
+  --- prefixes. Nothing where there is none. The time of the newest
+  --- initiation taken from it is kept for REJECT_AFTER_TIME * 3, so an
+  --- initiation captured before is refused if it is added again then.
+  --- wireguard-go forgets it: a peer added again there takes any
+  --- timestamp, here only a later one, so a peer whose wall clock went
+  --- back waits for it to pass the one kept.
   function remove_peer(self, public: string)
     local peer = self.peers[public]
     if peer == nil then return end
+    local now = self.clock()
+    if now - self.forgotten_pruned >= REJECT_AFTER_TIME then
+      -- At most once each REJECT_AFTER_TIME, so a netmap that drops many
+      -- peers at once scans the map once.
+      self.forgotten_pruned = now
+      for key, forgotten in pairs(self.forgotten) do
+        if now - forgotten.removed > REJECT_AFTER_TIME * 3 then self.forgotten[key] = nil end
+      end
+    end
+    if peer.last_timestamp ~= ZERO_TIMESTAMP then
+      self.forgotten[public] = { timestamp = peer.last_timestamp, removed = now }
+    end
     self:zero(peer)
     self.allowed:remove(public)
     self.peers[public] = nil
@@ -1119,6 +1181,12 @@ local class Device
   function tick(self)
     if self.closed then return end
     self:enter()
+    local ok, err = pcall(self.expire_due, self)
+    self:settle(ok, err)
+  end
+
+  --- Internal: the body of [`tick`].
+  function expire_due(self)
     local now = self.clock()
     local due: mut {Due} = {}
     for _, peer in pairs(self.peers) do
@@ -1134,7 +1202,6 @@ local class Device
         self:expire(peer, timer)
       end
     end
-    self:leave()
   end
 
   --- Runs the device's timers, in a task of [`Poll.run`], until the
@@ -1173,6 +1240,8 @@ local record Wireguard
   type Entry = Entry
   --- A callback owed: internal.
   type Out = Out
+  --- A removed peer's newest initiation time: internal.
+  type Forgotten = Forgotten
   --- Where a peer's handshake stands: internal.
   type State = State
   --- A peer's timers: internal.
@@ -1201,7 +1270,7 @@ function Wireguard.new(opts: Options): Device
     allowed = AllowedIps.new(), indices = {}, load_start = clock(), load_count = 0, load_until = 0, out = {},
     out_first = 1, out_last = 0,
     depth = 0, flushing = false, cookie_secret = nil, cookie_secret_set = nil, ticker = Tickers.new(),
-    closed = false,
+    closed = false, forgotten = {}, forgotten_pruned = clock(),
   }
 end
 

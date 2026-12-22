@@ -85,9 +85,8 @@ local function test_words_count_once_and_whole()
 end
 
 --- A row sharing two words with the message but holding many it lacks
---- is no match, as Csv.load's "the JSON column's name holds a NUL byte"
---- is none for an invalid JSON message; a lower ranked row that fits is
---- taken instead, and with none, nothing is printed.
+--- is no match; a lower ranked row that fits is taken instead, and with
+--- none, nothing is printed.
 local function test_a_row_with_words_the_message_lacks_is_passed_over()
   local stray: Row = { message = "the zorblax quuxifier name holds a gleeble byte", text = "Stray.",
     module = "zorb", symbol = "Zorb.stray", file = "zorb.tl", line = 3 }

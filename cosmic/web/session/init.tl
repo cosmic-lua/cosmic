@@ -429,6 +429,10 @@ local function make_handle(st: State): Session.Handle
     regenerate = function(_: Session.Handle)
       writable(st)
       delete_value(st, Session.CSRF_KEY)
+      -- Named as removed though this request saw none: a store that merges
+      -- may hold one another request drew since, with a planted cookie.
+      remove_key(st.changes.removed, Session.CSRF_KEY)
+      st.changes.removed[#st.changes.removed + 1] = Session.CSRF_KEY
       st.changes.regenerated = true
       st.data.created = st.now
       st.data.expires = st.now + st.max_age
