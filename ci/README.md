@@ -448,25 +448,29 @@ attempt failed, it re-runs the failed jobs once. It reads `REPOSITORY`,
 drives it against a fake client.
 
 `train` is train.yml's, which runs when a train's run of ci ends and every
-ten minutes. It lands the open pull requests that carry the `train` label,
+ten minutes. It lands the open pull requests that are ready and whose checks passed,
 several at once. Such a train is a branch `train/run-<run id>-<attempt>`: main, with each
 pull request squashed onto it as one commit (`MOST` of them, 16, those labelled
 `security` first), whose message ends in a `Landed-from: #N at <head>` line.
 Its push runs ci.yml whole. Once that run passed, main moves to that very
 commit, never forced, and each pull request is closed with the commit that
 holds it. Where main moved meanwhile, or a pull request was closed, pushed
-to, made a draft or lost the label, the train is built again. A failed run
+to or made a draft, the train is built again. A failed run
 has its failed jobs run again once. A second failure, or a push that started
-no run within half an hour, labels the train's pull requests
-`train-suspect`, and the next train is the first half of the suspects, until
-one fails alone: that one loses the `train` label, with a comment that says
-what failed. One that conflicts with main loses it too, with the files named,
-as does one that changes a file under .github/workflows/, which the App may
-not push. A draft, a branch of a fork, and one whose checks have not passed
-wait. Each pull request holds one comment of the trains', edited as it joins
-a train, leaves one or lands; one that loses the label gets it anew, since
-GitHub tells nobody of an edit. The label holds for what is pushed later as well, so take it off before
-a push that needs a review. The labels, the branch and main's own commits are
+no run within half an hour, makes the train's pull requests suspects, and the
+next train is the first half of the suspects, until one fails alone: that one
+is put off, with a comment that says what failed. One that conflicts with main
+is put off too, with the files named, as is one that changes a file under
+.github/workflows/, which the App may not push. A draft, a branch of a fork,
+and one whose checks have not passed wait, as does one that an App or
+someone who may not push here opened, until someone who may approves its very
+head. What the trains say of a head is its commit status `train`: `failure`
+where it is put off, `error` where it is a suspect. A push makes a new head
+without either, which boards once its checks pass; anyone who may push can
+also set the status, `success` to let a head board again. Each pull request
+holds one comment of the trains', edited as it joins a train, leaves one or
+lands; one that is put off gets it anew, since GitHub tells nobody of an edit.
+The statuses, the branch and main's own commits are
 all that is kept between runs. It uses
 the job's own token for the API and the whilpbot App's for git's pushes
 alone, since a push by the job's own starts no run; the App cannot bypass
