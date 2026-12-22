@@ -28,9 +28,8 @@
 --- - It prints no summary on standard error, except the one that a
 ---   stale result gets (see "Which tree it reads").
 --- - To filter the objects, compose with `cosmic sql`, as `cosmic json`
----   does: `cosmic docs --json Fs.read Fs.write | cosmic sql --from
----   docs=- --as ndjson "SELECT symbol, line FROM docs WHERE kind =
----   'function'"`.
+---   does: `cosmic docs --json Fs.read Fs.write | cosmic sql "SELECT
+---   symbol, line FROM docs WHERE kind = 'function'" docs=- --as ndjson`.
 ---
 --- What a doc is:
 ---

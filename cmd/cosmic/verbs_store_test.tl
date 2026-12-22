@@ -75,8 +75,8 @@ local function test_help_takes_a_verb(tmp: string)
   local late = verbs_fixture.expect(tmp, "help", { "test", "good", "--jobs", "2", "--help" }, 0).stdout
   assert(late:find("`cosmic test", 1, true), late)
   local _ = verbs_fixture.expect(tmp, "help", { "sql", "SELECT 1", "-h" }, 0)
-  -- Not after a "--": there "-h" is the statement, which fails as SQL.
-  local _ = verbs_fixture.expect(tmp, "sql", { "sql", "--", "-h" }, 1)
+  -- Not after a "--": there "-h" is the statement, with no file to ask.
+  local _ = verbs_fixture.expect(tmp, "sql", { "sql", "--", "-h" }, 2)
   local refused = verbs_fixture.expect(tmp, "help", { "help", "tset" }, 2)
   local err = refused.stderr
   assert(err:find("help: no such verb: tset; did you mean test?", 1, true), err)
@@ -479,8 +479,9 @@ local function test_sql_never_stages_the_tree(tmp: string)
     end
     return readdir(...)
   end
+  assert(Fs.write(tmp .. "/one.csv", "n\n1\n"))
   local ok, asked = pcall(function(): string
-    local said = verbs_fixture.expect(tmp, "sql", { "sql", "SELECT 1" }, 0).stdout
+    local said = verbs_fixture.expect(tmp, "sql", { "sql", "SELECT 1", "one.csv" }, 0).stdout
     local _ = verbs_fixture.expect(tmp, "sql", { "sql", "--no-such-flag" }, 2)
     return said
   end)
