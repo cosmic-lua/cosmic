@@ -394,8 +394,12 @@ local class Gate
     local at_host, at_port = host_of(at)
     local line = ("%s %d %s %d"):format(peer_host, peer_port, at_host, at_port)
     if whois ~= nil then line = line .. " " .. whois end
-    if #line >= MOST_LINE or line:find("\n", 1, true) ~= nil then
-      return nil, Failure.new("passage: a connection's opening line would be longer than " .. String.counted(MOST_LINE, "byte"))
+    if line:find("\n", 1, true) ~= nil then
+      return nil, Failure.new("passage: a whois holds a line break")
+    end
+    if #line >= MOST_LINE then
+      return nil, Failure.new("passage: a connection's opening line would be longer than " ..
+          String.counted(MOST_LINE, "byte"))
     end
     if self.closed then return nil, Failure.new("passage: the gate is closed") end
     if self.gone then return nil, Failure.new("passage: the child's end is gone") end
@@ -449,8 +453,9 @@ local class Gate
       if who == false or who.own then
         told = "null"
       else
-        local Whois = require("cosmic.tailscale")
-        told = Whois.whois_encode(who)
+        -- Required here, so that a child that only listens loads none of it.
+        local Encoder = require("cosmic.tailscale")
+        told = Encoder.whois_encode(who)
       end
     end
     if serving.ended then return end
@@ -483,8 +488,9 @@ local class Gate
   --- then every connection this call carries, or is still admitting, is
   --- closed. `opts.accept` is asked of each connection first, before any
   --- byte reaches the child: one it answers false for, or raises for, is
-  --- closed; then `opts.whois`, whose answer the child is told. A failed `accept` of the listener is waited out (a timeout at
-  --- once, any other a tenth of a second later) and asked again, as
+  --- closed; then `opts.whois`, whose answer the child is told. A failed
+  --- `accept` of the listener is waited out (a timeout at once, any other
+  --- a tenth of a second later) and asked again, as
   --- [`Net.serve`] does, but for one closed for good ([`Failure.closed`]),
   --- which ends serving. At most 64 connections are passed at once; past
   --- that the next waits to be accepted. The listener stays the caller's.

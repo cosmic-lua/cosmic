@@ -7,6 +7,7 @@ local Failure = require("cosmic.failure")
 local Net = require("cosmic.net")
 local Passage = require("cosmic.net.passage")
 local Poll = require("cosmic.poll")
+local Server = require("cosmic.http.server")
 local Tailscale = require("cosmic.tailscale")
 local Test = require("cosmic.test")
 local raw = require("internal.cosmic.socket")
@@ -208,6 +209,50 @@ local function test_serving_tells_the_child_who_the_peer_is()
     assert(far.whois == nil, "a dial tells nothing of who")
     assert(near:close() and far:close())
   end)
+end
+
+--- From end to end: an HTTP server in the child, over the passage, gets
+--- the whois the starter told on each request; once the child closes the
+--- passage, the server ends.
+local function test_a_request_over_the_passage_carries_the_whois()
+  local who: Tailscale.WhoIs = {
+    node = { id = 7, stable_id = "nA", name = "laptop.tail1234.ts.net", host_name = "laptop", os = "macOS",
+      user_id = 42, addresses = { "100.64.0.2" }, tags = {} },
+    user = { id = 42, login_name = "will@example.com", display_name = "Will" }, tagged = false, caps = {},
+    own = false,
+  }
+  local gate <close> = assert(Passage.open())
+  local listener = child_side(gate)
+  gate:started()
+  local body = ""
+  local served, why = Server.serve{
+    listening = { listener },
+    handle = function(req: Server.Request): Server.Reply
+      return { status = 200, body = req.whois or "none" }
+    end,
+    on_start = function(): (true) | (nil, Failure)
+      local tcp = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+      local _ = Poll.spawn(function()
+        gate:serve(tcp, { whois = function(_: Net.Conn): (Tailscale.WhoIs | false) | (nil, Failure)
+          return who
+        end })
+      end)
+      local _ = Poll.spawn(function()
+        local conn = assert(Net.connect(tcp.address, { timeout_ns = Clock.seconds(5) }))
+        assert(conn:write("GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"))
+        while true do
+          local data, _ = conn:read(4096)
+          if not data is string then break end
+          body = body .. data
+        end
+        assert(conn:close() and listener:close() and tcp:close())
+      end)
+      return true
+    end,
+  }
+  assert(served == nil and why.kind == "closed", tostring(why))
+  local told = Tailscale.whois_encode(who)
+  assert(body:sub(-#told) == told, body)
 end
 
 --- A connection the listener's predicate is still judging when serving is
