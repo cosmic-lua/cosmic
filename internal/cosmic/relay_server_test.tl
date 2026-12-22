@@ -521,7 +521,9 @@ local function test_the_connect_timeout_bounds_every_address_together()
   local held: mut {function()} = {}
   local silent = silent_fixture.silent_or_skip(held)
   local port = assert(silent.port)
+  local began = Clock.monotonic_ns()
   local none, why = Relay.dial("multi.test", { "127.0.0.1", "127.0.0.1", "127.0.0.1" }, port, Clock.ms(600))
+  assert(Clock.monotonic_ns() - began >= Clock.ms(600), "the dial ended before its time")
   assert(none == nil and why == "multi.test:" .. tostring(port) .. ": " .. Poll.TIMEOUT, why)
   silent_fixture.close_all(held)
 end

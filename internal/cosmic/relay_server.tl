@@ -35,7 +35,7 @@
 --- 4. The `connect` is given all of them and the one `connect` timeout,
 ---    and races them ([`Relay.dial`]), so one that does not answer costs an
 ---    attempt delay; the program is told of one failure, only when none
----    was reached, naming the addresses that refused, and as a timeout
+---    was reached, naming the addresses that failed, and as a timeout
 ---    where any did not answer in time.
 --- 5. The program is told it has succeeded, and the first bytes it sends
 ---    are read as a TLS ClientHello when they are one: a hello that
@@ -765,7 +765,7 @@ local function address_of(run: Running, name: string, kind: Wire.Kind, port: int
     -- relay may connect to it (a proxy on loopback or a private network is the
     -- usual one) without the program being granted it, which would let the
     -- program ask the proxy for any host. Every address of its name is trusted
-    -- so, and raced; the decision line names the one connected to.
+    -- so, and raced; the decision line names the one reached.
     -- A name that resolves to a metadata or an unspecified address is not
     -- (no proxy is named so, and the answer is the DNS's, not the caller's):
     -- https_proxy, or a grant, must give that address itself.
