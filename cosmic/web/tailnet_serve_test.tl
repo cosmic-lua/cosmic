@@ -2,7 +2,7 @@
 --- program listens at a private unix socket and files a Funnel site
 --- that passes every path to it; the stand-in daemon here takes the
 --- configuration, sends a request to the socket as tailscaled would,
---- with the headers that say who asked, and stops the app, which takes
+--- naming the address that asked, and stops the app, which takes
 --- the site down and removes its socket.
 
 local Child = require("cosmic.child")
@@ -23,14 +23,22 @@ Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" }, requires = { "
 
 local STATUS <const> = [[{
   "Version": "1.90.0", "BackendState": "Running", "TailscaleIPs": ["100.64.0.1"],
-  "Self": {"ID": "nSELF", "HostName": "box", "DNSName": "box.tail1234.ts.net.", "OS": "linux",
+  "Self": {"ID": "nSELF", "PublicKey": "nodekey:0a", "HostName": "box", "DNSName": "box.tail1234.ts.net.", "OS": "linux",
     "UserID": 42, "TailscaleIPs": ["100.64.0.1"], "Online": true, "Active": false,
     "ExitNode": false, "ExitNodeOption": false, "Relay": "", "CurAddr": "",
     "LastSeen": "0001-01-01T00:00:00Z"},
   "MagicDNSSuffix": "tail1234.ts.net", "CertDomains": ["box.tail1234.ts.net"]
 }]]
 
---- The app: who asked, by the headers Serve sends, and whether Funnel
+--- Who 100.64.0.3 is: a tagged node, which the policy grants the admin capability.
+local WHOIS <const> = [[{
+  "Node": {"ID": 8, "StableID": "nDB", "Name": "db.tail1234.ts.net.", "User": 9,
+    "Addresses": ["100.64.0.3/32"], "Tags": ["tag:db"]},
+  "UserProfile": {"ID": 9, "LoginName": "tagged-devices", "DisplayName": "Tagged Devices"},
+  "CapMap": {"example.com/cap/admin": [{}]}
+}]]
+
+--- The app: who asked, by the daemon's whois, and whether Funnel
 --- brought the request.
 local APP <const> = [[
 local Tailscale = require("cosmic.tailscale")
@@ -38,17 +46,17 @@ local Web = require("cosmic.web")
 return function(argv: {string}): integer
   local ts = assert(Tailscale.connect({ port = math.tointeger(tonumber(argv[1])), token = "t" }))
   local app = Web.app{
-    middleware = { Web.tailnet({ required = false }) },
+    middleware = { Web.tailnet({ required = false, client = ts }) },
     routes = {
       Web.get("/", function(req: Web.Request): Web.Response
         local who = Web.who(req).tailnet
         local admin = who ~= nil and who.caps["example.com/cap/admin"] ~= nil
-        return Web.text((if who ~= nil then who.login_name else "nobody" end) .. " admin=" .. tostring(admin) ..
+        return Web.text((if who ~= nil then who.node.name else "nobody" end) .. " admin=" .. tostring(admin) ..
           " funnel=" .. tostring(Web.tailnet_funnel(req)))
       end),
     },
   }
-  local ok, why = Web.serve(app, { tailnet = { via = "funnel", client = ts, caps = { "example.com/cap/admin" } } })
+  local ok, why = Web.serve(app, { tailnet = { via = "funnel", client = ts } })
   print("served " .. tostring(ok) .. " " .. (if ok then "" else tostring(why) end))
   return 0
 end
@@ -116,7 +124,8 @@ end
 
 local function answer(d: Daemon, req: Server.Request): Server.Reply
   local target = req.target
-  if target == "/localapi/v0/status" then return { status = 200, body = STATUS } end
+  if target:match("^/localapi/v0/status") ~= nil then return { status = 200, body = STATUS } end
+  if target == "/localapi/v0/whois?addr=100.64.0.3" then return { status = 200, body = WHOIS } end
   if target == "/localapi/v0/watch-ipn-bus?mask=18" then
     d.open = d.open + 1
     local watch: Watch = { daemon = d, started = false, ended = false, skip = nil }
@@ -142,17 +151,16 @@ local function answer(d: Daemon, req: Server.Request): Server.Reply
     end
     -- Asked before d.socket is set, so the test reads its response
     -- only once it is in.
-    d.early = asked(proxy, "Tailscale-User-Login: rene@example.com\r\n" ..
-        'Tailscale-App-Capabilities: {"example.com/cap/admin":[{}]}\r\n')
+    d.early = asked(proxy, "X-Forwarded-For: 100.64.0.3\r\n")
     d.socket = proxy
     return { status = 200 }
   end
   return { status = 404, body = "404 page not found\n" }
 end
 
---- The app files a Funnel site whose one handler is its own private
---- socket and passes on the capabilities named; a request through it
---- names who asked, even one the daemon passes on before it replies to
+--- The app files a Funnel site that passes to its own private socket; a
+--- request through it names who asked, a tagged node here, with its
+--- capabilities, even one the daemon passes on before it replies to
 --- the configuration; one Funnel brought names nobody; and once the app
 --- stops, the site is down and the socket's directory is gone.
 local function test_an_app_through_funnel_is_served_from_a_private_socket(tmp: string)
@@ -183,9 +191,9 @@ local function test_an_app_through_funnel_is_served_from_a_private_socket(tmp: s
     local info = assert(Fs.stat(Fs.dirname(d.socket)))
     note(string.format("%o", info.mode & 511))
     note(d.early)
-    note(asked(d.socket, "Tailscale-User-Login: rene@example.com\r\n" ..
-        'Tailscale-App-Capabilities: {"example.com/cap/admin":[{}]}\r\n'))
-    note(asked(d.socket, "Tailscale-Funnel-Request: ?1\r\n"))
+    note(asked(d.socket, "X-Forwarded-For: 100.64.0.3\r\n"))
+    note(asked(d.socket, "Tailscale-User-Login: rene@example.com\r\n"))
+    note(asked(d.socket, "Tailscale-Funnel-Request: ?1\r\nX-Forwarded-For: 100.64.0.3\r\n"))
     assert(child:stop())
     local result = assert(child:wait(Clock.seconds(30)))
     note((tostring(result.stdout):gsub("%s+$", "")))
@@ -196,15 +204,16 @@ local function test_an_app_through_funnel_is_served_from_a_private_socket(tmp: s
   end))
   assert(table.concat(said, "\n") == table.concat({
     "700",
-    "rene@example.com admin=true funnel=false",
-    "rene@example.com admin=true funnel=false",
+    "db.tail1234.ts.net admin=true funnel=false",
+    "db.tail1234.ts.net admin=true funnel=false",
+    "nobody admin=false funnel=false",
     "nobody admin=false funnel=true",
     "served true",
     "true",
   }, "\n"), table.concat(said, "\n"))
   local filed = '{"Foreground":{"s1":{"AllowFunnel":{"box.tail1234.ts.net:443":true},' ..
     '"TCP":{"443":{"HTTPS":true}},"Web":{"box.tail1234.ts.net:443":{"Handlers":{"/":' ..
-    '{"AcceptAppCaps":["example.com/cap/admin"],"Proxy":"unix:SOCKET"}}}}}}}'
+    '{"Proxy":"unix:SOCKET"}}}}}}}'
   assert(table.concat(d.lines, "; ") == filed .. "; dropped", table.concat(d.lines, "; "))
 end
 
@@ -231,6 +240,6 @@ local function test_a_refused_configuration_fails_the_serve_and_leaves_nothing(t
     said[#said + 1] = shown
   end))
   assert(table.concat(said, "\n") ==
-      "served nil web: tailnet: tailscale: serve-config: Funnel not available (status 403)\ntrue",
+      "served nil web: tailnet: tailscale: /localapi/v0/serve-config: Funnel not available\ntrue",
     table.concat(said, "\n"))
 end

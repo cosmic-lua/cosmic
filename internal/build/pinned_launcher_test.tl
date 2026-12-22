@@ -52,10 +52,10 @@ touch "$RAN_OTHER"
 
 local commit = string.rep("a", 40)
 
---- The three pin lines for `commit`'s release, whose binary is `digest`.
-local function pin_text(digest: string): string
+--- The three pin lines for `commit`'s release, whose binary, `asset` (`cosmic` where nil), is `digest`.
+local function pin_text(digest: string, asset?: string): string
   return commit .. "\nhttps://github.com/cosmic-lua/cosmic/releases/download/20261018-" .. commit ..
-    "/cosmic\n" .. digest .. "\n"
+    "/" .. (asset or "cosmic") .. "\n" .. digest .. "\n"
 end
 
 --- What a test runs the launcher in.
@@ -336,6 +336,38 @@ local function test_a_cached_file_that_cannot_run_is_fetched_again(tmp: string)
   assert(refused.code == 1 and refused.stdout == "", tostring(refused.stdout))
   assert(tostring(refused.stderr):find("is a directory", 1, true), tostring(refused.stderr))
   assert(downloads(p) == 1 and #assert(Fs.list(p.cached)) == 0, "a download landed in the directory")
+end
+
+--- A pin of a host program runs on the system it names, and on another is
+--- refused with nothing downloaded; what follows `cosmic-` in its URL is a
+--- system's name and nothing else.
+local function test_a_host_program_runs_on_its_own_system_alone(tmp: string)
+  local p = project(tmp)
+  assert(Fs.write(p.tmp .. "/fake bin/uname", [[#!/bin/sh
+[ "$*" = -sm ] && echo "$OS $MACHINE"
+]], 0x1ed))
+  local pin = p.launcher .. ".pin"
+  local linux: {string:string} = { OS = "Linux", MACHINE = "x86_64" }
+  for _, asset in ipairs({ "cosmic-macos-arm64", "cosmic-linux-aarch64" }) do
+    assert(Fs.write(pin, pin_text(p.digest, asset)))
+    local refused = run(p, p.tmp, { "test" }, linux)
+    assert(refused.code == 1 and tostring(refused.stderr):find("and this system is linux-x86_64", 1, true) ~= nil,
+      tostring(refused.stderr))
+  end
+  for _, asset in ipairs({ "cosmic-", "cosmic-a/cosmic-linux-x86_64", "cosmic-linux-x86_64?x", "cosmic.old" }) do
+    assert(Fs.write(pin, pin_text(p.digest, asset)))
+    local refused = run(p, p.tmp, { "test" }, linux)
+    assert(refused.code == 1 and tostring(refused.stderr):find("line 2 is not the release", 1, true) ~= nil,
+      asset .. ": " .. tostring(refused.stderr))
+  end
+  assert(downloads(p) == 0, "a refused pin was fetched")
+  local hosts: {string:{string:string}} = { ["linux-x86_64"] = linux,
+    ["linux-aarch64"] = { OS = "Linux", MACHINE = "aarch64" }, ["macos-arm64"] = { OS = "Darwin", MACHINE = "arm64" } }
+  for system, host in pairs(hosts) do
+    assert(Fs.write(pin, pin_text(p.digest, "cosmic-" .. system)))
+    local result = run(p, p.tmp, { "test" }, host)
+    assert(result.code == 0, system .. ": " .. tostring(result.stderr))
+  end
 end
 
 --- The launcher's name is written into the script, so a name a shell

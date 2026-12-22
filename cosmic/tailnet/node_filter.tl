@@ -29,6 +29,7 @@
 local Json = require("cosmic.json")
 local Packet = require("cosmic.netstack.packet")
 local Ip = require("internal.cosmic.ip")
+local PrefixTable = require("internal.cosmic.prefix_table")
 
 --- The protocols of a rule that names none, as Go's filter has them:
 --- TCP, UDP, ICMP and ICMPv6.
@@ -48,42 +49,17 @@ local record Range
   high: string
 end
 
---- One family's prefixes of a set, compiled for lookup: one probe per
---- distinct length, whatever the number of prefixes. Control expands a
---- group into its nodes' addresses, so a rule may name thousands, and a
---- peer no rule names would otherwise cost a scan of them all.
-local record Family
-  --- The masked bytes of each prefix, by length.
-  by_bits: mut {integer: mut {string: boolean}}
-  --- The lengths in use, longest first.
-  lengths: mut {integer}
-end
-
 --- A set of addresses: prefixes and ranges.
 local record Set
-  --- Its prefixes, by address length (4 or 16).
-  families: mut {integer: Family}
+  --- Its prefixes.
+  prefixes: PrefixTable.Table<boolean>
   --- Its ranges.
   ranges: mut {Range}
 end
 
 --- An empty set.
 local function new_set(): Set
-  return { families = { [4] = { by_bits = {}, lengths = {} }, [16] = { by_bits = {}, lengths = {} } }, ranges = {} }
-end
-
---- Puts `prefix` in `set`.
-local function put(set: Set, prefix: Prefix)
-  local family = set.families[#prefix.bytes]!
-  local map = family.by_bits[prefix.bits]
-  if map ~= nil then
-    map[prefix.bytes] = true
-    return
-  end
-  family.by_bits[prefix.bits] = { [prefix.bytes] = true }
-  local lengths = family.lengths
-  lengths[#lengths + 1] = prefix.bits
-  table.sort(lengths, function(x: integer, y: integer): boolean return x > y end)
+  return { prefixes = PrefixTable.new(), ranges = {} }
 end
 
 --- A destination of a rule: its addresses and its ports.
@@ -126,8 +102,8 @@ end
 --- Adds what `text` names to `set`: `*`, an address, a prefix, or a range.
 local function add(set: Set, text: string)
   if text == "*" then
-    put(set, assert(prefix_of("0.0.0.0/0")))
-    put(set, assert(prefix_of("::/0")))
+    PrefixTable.put(set.prefixes, assert(prefix_of("0.0.0.0/0")), true)
+    PrefixTable.put(set.prefixes, assert(prefix_of("::/0")), true)
     return
   end
   local a, b = text:match("^([^-]+)-([^-]+)$")
@@ -139,17 +115,12 @@ local function add(set: Set, text: string)
     return
   end
   local prefix = prefix_of(text)
-  if prefix ~= nil then put(set, prefix) end
+  if prefix ~= nil then PrefixTable.put(set.prefixes, prefix, true) end
 end
 
 --- Whether `set` holds `address`, its bytes.
 local function holds(set: Set, address: string): boolean
-  local family = set.families[#address]
-  if family ~= nil then
-    for _, bits in ipairs(family.lengths) do
-      if family.by_bits[bits]![Ip.mask(address, bits)] == true then return true end
-    end
-  end
+  if PrefixTable.lookup(set.prefixes, address) ~= nil then return true end
   for _, r in ipairs(set.ranges) do
     if #r.low == #address and address >= r.low and address <= r.high then return true end
   end
@@ -226,8 +197,6 @@ local record NodeFilter
   type Range = Range
   --- A set of addresses: internal.
   type Set = Set
-  --- One family's prefixes of a set: internal.
-  type Family = Family
   --- A destination of a rule: internal.
   type Destination = Destination
   --- A grant of capabilities: internal.

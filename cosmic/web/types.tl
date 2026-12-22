@@ -10,6 +10,7 @@ local Shape = require("cosmic.shape")
 local Stream = require("cosmic.stream")
 local type Failure = require("cosmic.failure")
 local type Acme = require("cosmic.acme")
+local type Ip = require("internal.cosmic.ip")
 local type Json = require("cosmic.json")
 local type Tailscale = require("cosmic.tailscale")
 local type Tls = require("cosmic.tls")
@@ -679,34 +680,25 @@ local record Types
     client_streams: mut {string: integer}
     --- The most a client's count in `client_streams` may reach.
     mut client_stream_limit: integer
-    --- The unix socket [`Web.serve`] listens at for the daemon's Serve,
-    --- from when it files the configuration (the daemon may pass a
-    --- request on before it responds) while it serves
-    --- `tailnet = { via = "serve" }`: [`Web.tailnet`]
-    --- trusts the identity headers of a request that came to it, and of
-    --- no other socket but the one its `socket` names.
-    mut serve_socket?: string
-    --- The capabilities the daemon's Serve passes on to `serve_socket`,
-    --- which [`Web.tailnet`] reads from its header there, and no others.
-    mut serve_caps?: {string}
-    --- The listener (by the table itself) each connection names that
-    --- came through [`ServeOptions.listening`] (a stack's, such as a
-    --- [`cosmic.tailnet`] node's): [`Web.tailnet`] with no `node` names no
-    --- one who came in at one, as the machine's daemon knows nothing of a
-    --- stack's addresses. Weak keys.
-    stack_listeners: mut {Net.Address: boolean}
+    --- What [`Web.serve`] opened each listener for, by the table a
+    --- request's `raw.listener` holds, where that says who comes in at
+    --- it: see [`Opened`]. Weak keys.
+    opened: mut {Net.Address: Opened}
     --- The peers of [`AppSpec.trusted_proxy`], as [`Web.app`] read them;
     --- nil where it names none.
     proxies?: Proxies
   end
 
-  --- An address prefix of [`Proxies`].
-  record ProxyPrefix
-    --- The prefix's address, its bits past `bits` zero: 4 bytes for
-    --- IPv4, 16 for IPv6.
-    bytes: string
-    --- How many leading bits of `bytes` an address must share.
-    bits: integer
+  --- What [`App.opened`] says of a listener, which [`Web.tailnet`] reads.
+  enum Opened
+    --- The unix socket of a private directory that the daemon's Serve
+    --- passes requests to (`tailnet = { via = "serve" }`): who asks is
+    --- the last `X-Forwarded-For` entry, which the daemon sets.
+    "serve"
+    --- One of [`ServeOptions.listening`] (a stack's, such as a
+    --- [`cosmic.tailnet`] node's): the machine's daemon knows nothing of
+    --- its addresses, so it names no one there.
+    "stack"
   end
 
   --- The peers [`AppSpec.trusted_proxy`] names.
@@ -714,7 +706,7 @@ local record Types
     --- Whether a connection to a unix-socket listener is the proxy's.
     unix: boolean
     --- The address prefixes; an address is a prefix of all its bits.
-    prefixes: {ProxyPrefix}
+    prefixes: {Ip.Prefix}
   end
 
   --- What [`Web.serve`] takes.
@@ -728,8 +720,9 @@ local record Types
     "listen"
     --- The machine's tailscaled serves HTTPS on the node's name and
     --- passes each request to the server at a unix socket of a private
-    --- directory, saying who sent it ([`cosmic.tailscale.Client.serve`]):
-    --- pair it with [`Web.tailnet`], which reads who at that socket.
+    --- directory, saying which address sent it
+    --- ([`cosmic.tailscale.Client.serve`]): pair it with [`Web.tailnet`],
+    --- which asks who that is.
     "serve"
     --- As "serve", and open to the internet as well (Funnel). A request
     --- from the internet has no identity: see [`Web.tailnet_funnel`].
@@ -745,9 +738,6 @@ local record Types
     --- 0 for one the kernel chooses for each; otherwise the port of the
     --- node's name, which Funnel takes at 443, 8443 or 10000 only.
     port?: integer
-    --- With "serve" or "funnel", the capabilities the daemon passes on
-    --- for [`Web.require_cap`], by name.
-    caps?: {string}
     --- The name to serve, one of [`cosmic.tailscale.node.Status.cert_domains`]:
     --- the node's first by default.
     domain?: string
