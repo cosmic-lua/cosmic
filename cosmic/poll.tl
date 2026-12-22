@@ -1544,6 +1544,14 @@ Waits.give_way = function()
   local _, _ = park(task, { task = task, expiry_ok = true }, 0)
 end
 
+Waits.cancelled = function(): boolean
+  local task = own_task()
+  if task == nil or not task.cancelled or task.shields > 0 then return false end
+  if task.killed or not coroutine.isyieldable() then return false end
+  local _, _ = park(task, { task = task }, 0)
+  return true
+end
+
 Waits.delay = function(ns: integer): (true) | (nil, Failure)
   local left = ns
   while left > Poll.MOST_NS do

@@ -28,6 +28,12 @@ local record Waits
   --- returns at once anywhere [`parks`] is false, and fails for nothing: a
   --- cancel is the next wait's to report.
   mut give_way?: function()
+  --- Whether the calling task is cancelled, outside a [`Poll.shielded`] call:
+  --- asked by what may never wait, and so never fail as a wait does. One
+  --- that is gives the others a turn first, as its next wait would, so a
+  --- loop that takes no notice still lets them run. False anywhere
+  --- [`parks`] is.
+  mut cancelled?: function(): boolean
   --- The number of the run in progress, which no other of the process
   --- has; 0 outside one.
   mut run?: function(): integer
