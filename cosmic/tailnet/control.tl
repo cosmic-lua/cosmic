@@ -478,13 +478,17 @@ local function upgrade(host: string, attempt: Attempt, control: Key.Public, opts
     },
     body = "",
   }))
-  local rest, why2 = Exchange.upgrade(conn, conn, request, "tailscale-control-protocol",
-    opts.timeout_ns or Clock.seconds(30))
-  if rest == nil then
+  local got, why2 = Exchange.run(conn, conn, request, 101, opts.timeout_ns or Clock.seconds(30))
+  if got == nil then
     local _, _ = conn:close()
     return nil, Failure.within(why2, "tailnet.control: the upgrade")
   end
-  local secured, why3 = Noise.finish(init, Stream.prepend(rest, conn), conn)
+  local next_protocol = got.response.headers["upgrade"] or ""
+  if next_protocol:lower() ~= "tailscale-control-protocol" then
+    local _, _ = conn:close()
+    return nil, refuse(("the server switched to %q, not tailscale-control-protocol"):format(next_protocol))
+  end
+  local secured, why3 = Noise.finish(init, Stream.prepend(got.rest, conn), conn)
   if secured == nil then
     local _, _ = conn:close()
     return nil, why3

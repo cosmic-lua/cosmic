@@ -45,7 +45,7 @@ function Exchange.run(reader: Stream.Reader, writer: Stream.Writer, request: str
   local have = 0
   while true do
     if Clock.monotonic_ns() > deadline then
-      return nil, Failure.new("the server did not answer in time")
+      return nil, Failure.timeout("the server did not answer in time")
     end
     local chunk, why = reader:read()
     if chunk == nil then return nil, Failure.within(why, "reading the server's HTTP response") end
@@ -80,20 +80,6 @@ function Exchange.run(reader: Stream.Reader, writer: Stream.Writer, request: str
       return nil, Failure.new("the server's HTTP response does not read: " .. step.reason)
     end
   end
-end
-
---- Writes `request`, which asks to switch to `protocol`, and reads the
---- 101 that does: the bytes read past it, `protocol`'s first, or nil and
---- why the server did not switch.
-function Exchange.upgrade(reader: Stream.Reader, writer: Stream.Writer, request: string, protocol: string,
-                          timeout_ns: integer): (string) | (nil, Failure)
-  local answer, why = Exchange.run(reader, writer, request, 101, timeout_ns)
-  if answer == nil then return nil, why end
-  local switched = answer.response.headers["upgrade"] or ""
-  if switched:lower() ~= protocol:lower() then
-    return nil, Failure.new(("the server switched to %q, not %s"):format(switched, protocol))
-  end
-  return answer.rest
 end
 
 return Exchange

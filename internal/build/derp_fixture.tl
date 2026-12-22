@@ -34,8 +34,8 @@ local class FakeDerp
   heard: mut {string: {string}}
   --- Whether a request asked for a fast start.
   mut fast: boolean
-  --- The request line of the last request.
-  mut request_line: string
+  --- The head of the last request.
+  mut head: string
   --- SendPacket frames it read, relayed or not.
   mut sent: integer
   --- Those it relayed.
@@ -51,7 +51,7 @@ local class FakeDerp
     end
     local head_end = buffer:find("\r\n\r\n", 1, true)!
     local head = buffer:sub(1, head_end)
-    self.request_line = head:match("^[^\r]*")!
+    self.head = head
     assert(head:find("\r\nUpgrade: DERP\r", 1, true) ~= nil, head)
     if head:find("\r\nDerp-Fast-Start: 1\r", 1, true) ~= nil then
       self.fast = true
@@ -126,7 +126,7 @@ function derp_fixture.server(opts?: Options): FakeDerp
   local o: Options = opts or {}
   return {
     port = 0, secret = Key.generate("x25519"), info = o.info or '{"version":2}', notices = o.notices == true, clients = {},
-    heard = {}, fast = false, request_line = "", sent = 0, relayed = 0,
+    heard = {}, fast = false, head = "", sent = 0, relayed = 0,
   }
 end
 

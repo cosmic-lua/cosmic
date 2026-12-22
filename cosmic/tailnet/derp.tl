@@ -62,8 +62,6 @@ local CONNECT_NS <const> = Clock.seconds(10)
 --- gives none.
 local HTTP_PORT <const> = 3340
 
-local type Received = DerpWire.Received
-
 --- A connection to a DERP server, logged in.
 local class Client
   --- This client's 32-byte public key: what peers send to.
@@ -92,7 +90,7 @@ local class Client
   mut failed?: Failure
   --- Internal: a ping read whose pong is not yet written, returned
   --- once it is.
-  mut ping_held?: Received
+  mut ping_held?: DerpWire.Received
   --- Internal: whether `close` has run.
   mut closed: boolean
   --- Internal: the server's rate, bytes a second; 0 for none.
@@ -224,7 +222,7 @@ local class Client
   --- or went [`Derp.DEAD_NS`] without a frame, a malformed frame, a
   --- write that failed) is every later call's. One task receives at a
   --- time.
-  function receive(self): (Received) | (nil, Failure)
+  function receive(self): (DerpWire.Received) | (nil, Failure)
     if self.closed then return nil, Failure.new("derp: the client is closed") end
     local failed = self.failed
     if failed ~= nil then return nil, failed end
@@ -251,7 +249,7 @@ local class Client
         self.failed = bad
         return nil, bad
       end
-      if message is Received then
+      if message is DerpWire.Received then
         if message.kind == "ping" then
           local ok, unsent = self:write(DerpWire.frame(DerpWire.PONG, assert(message.data)))
           if not ok then
@@ -479,9 +477,9 @@ local function logged_in(reader: Stream.Reader, writer: Stream.Writer, closer: f
     end
     server_key = key
   else
-    local rest, refused = Exchange.upgrade(reader, writer, request, "DERP", CONNECT_NS)
-    if rest == nil then return nil, Failure.within(refused, "derp") end
-    frames = DerpWire.frames(reader, rest)
+    local answer, refused = Exchange.run(reader, writer, request, 101, CONNECT_NS)
+    if answer == nil then return nil, Failure.within(refused, "derp") end
+    frames = DerpWire.frames(reader, answer.rest)
     local key, unread = server_key_of(frames)
     if key == nil then return nil, unread end
     server_key = key

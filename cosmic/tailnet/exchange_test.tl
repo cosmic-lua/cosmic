@@ -68,21 +68,13 @@ end
 local function test_an_answer_past_the_limit_fails()
   local sent: Capture = { written = "" }
   local none, why = Exchange.run(Stream.from_string("HTTP/1.1 200 OK\r\n\r\n", 1), sent, "asked", 200, 0)
-  assert(none == nil and why.message:find("in time", 1, true) ~= nil, tostring(why))
+  assert(none == nil and why.kind == "timeout" and why.message:find("in time", 1, true) ~= nil, tostring(why))
 end
 
---- An upgrade gives the bytes past the 101, and fails where the server
---- switched to another protocol or names none.
-local function test_an_upgrade_is_to_the_protocol_asked_for()
-  local function upgrade(header: string): (string) | (nil, Failure)
-    local sent: Capture = { written = "" }
-    local response = "HTTP/1.1 101 Switching Protocols\r\n" .. header .. "\r\nframes"
-    local rest, why = Exchange.upgrade(Stream.from_string(response), sent, "asked", "DERP", LIMIT)
-    if rest == nil then return nil, why end
-    return rest
-  end
-  assert(assert(upgrade("Upgrade: derp\r\n")) == "frames")
-  local none, why = upgrade("Upgrade: websocket\r\n")
-  assert(none == nil and why.message:find('switched to "websocket", not DERP', 1, true) ~= nil, tostring(why))
-  assert(upgrade("") == nil)
+--- A 101 ends at its head: the bytes past it are the next protocol's.
+local function test_an_upgrade_gives_the_bytes_past_the_head()
+  local sent: Capture = { written = "" }
+  local response = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: DERP\r\n\r\nframes"
+  local answer = assert(Exchange.run(Stream.from_string(response), sent, "asked", 101, LIMIT))
+  assert(answer.rest == "frames" and answer.body == "" and answer.response.headers["upgrade"] == "DERP", answer.rest)
 end
