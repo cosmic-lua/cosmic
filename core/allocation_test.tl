@@ -321,8 +321,9 @@ end
 
 --- With one allocation refused and the rest granted, a lookup of records
 --- still ends, answered or failed: no query is left with no timer to end
---- it. The server answers each query, as c-ares may ask again.
-local function test_a_record_lookup_ends_whichever_allocation_fails()
+--- it. The server answers each query with the response code `rcode`: 0
+--- ends the query, and 2, a server's failure, has c-ares send it again.
+local function ends_whichever_allocation_fails(rcode: integer)
   local server <close> = assert(Udp.bind("127.0.0.1", 0))
   local servers = "127.0.0.1:" .. tostring(server.address.port)
   local bytes, blocks = testing.c_heap()
@@ -358,19 +359,29 @@ local function test_a_record_lookup_ends_whichever_allocation_fails()
       local asked = Udp.receive(server, 0)
       if asked ~= nil then
         local query = assert(Dns.decode(asked.data))
-        assert(Udp.send(server, assert(Dns.encode(Dns.reply(query))), asked.address))
+        assert(Udp.send(server, assert(Dns.encode({ ...Dns.reply(query), rcode = rcode })), asked.address))
       end
       local _ = part(advance)
-      assert(Clock.monotonic_ns() < deadline, ("the lookup does not end with allocation %d refused"):format(after))
+      assert(ended or Clock.monotonic_ns() < deadline, ("the lookup does not end with allocation %d refused"):format(after))
     end
     local finished = lookup
     if finished ~= nil then finished:close() end
     lookup = nil
+    -- A lookup that did not begin is the collector's to release, and not in a later run's refusal.
+    collectgarbage("collect")
     if not spent then break end
     walked = walked + 1
   end
   assert(walked > 0, "a lookup of records allocates")
   AllocationFixture.assert_c_heap(bytes, blocks, "a record lookup with one refusal")
+end
+
+local function test_a_record_lookup_answered_ends_whichever_allocation_fails()
+  ends_whichever_allocation_fails(0)
+end
+
+local function test_a_record_lookup_sent_again_ends_whichever_allocation_fails()
+  ends_whichever_allocation_fails(2)
 end
 
 --- A unix listener owns its socket file too: a refusal anywhere leaves
