@@ -674,13 +674,14 @@ local record Net
     handshake_ns?: integer
     --- On stopping, how long open connections have to finish, from 0,
     --- before they are closed and their tasks killed
-    --- ([`Poll.Task.kill`]); nil to wait for every one.
+    --- ([`Poll.Task.kill`]); nil to wait for every one. A load of `tls`
+    --- under way, which the stop cancels, has as long.
     grace_ns?: integer
     --- Called once every listener listens, in a task of the server's
     --- run, with where each listens -- a port the kernel chose for one
     --- at port 0 included -- in the order of `listeners` and then of
     --- `clear`, and the server, to stop it by: once `tls` has first
-    --- loaded too, and not where it was stopped before. It may spawn
+    --- loaded too. A server stopped first never calls it. It may spawn
     --- tasks of its own there, which
     --- [`Net.serve`] waits for too. What it raises, [`Net.serve`] raises,
     --- having closed every listener.
@@ -1771,8 +1772,7 @@ local class Serving
   mut watcher?: Poll.Task
   --- Waits for `waiter` to end, then runs [`on_stop`].
   mut stopper?: Poll.Task
-  --- Waits out the grace while the server drains, then the last of the
-  --- renewer.
+  --- Waits out the grace while the server drains.
   mut grace?: Poll.Task
   --- Loads the certificates of `spec.tls` where none are, then renews
   --- them.
@@ -2023,12 +2023,24 @@ resume_accepting = function(s: Serving)
   end
 end
 
---- Waits for every connection open to finish. The tasks of those left
---- once `grace_ns` has passed, or a signal has ended the grace, are
---- killed where they wait, their connections closed first.
+--- Kills `task` where it waits; what a `<close>` handler of it raises is
+--- reported, without its stack: the handler raised as its coroutine
+--- closed, past any handler that could have traced it.
+local function kill(s: Serving, task: Poll.Task)
+  local killed, trouble: boolean, any = pcall(task.kill, task) -- checked: interface_method_value
+  if not killed then report(s, tostring(trouble)) end
+end
+
+--- Waits for every connection open to finish, and then for the renewer,
+--- which `stop` cancelled. The tasks of those left once `grace_ns` has
+--- passed, or a signal has ended the grace, are killed where they wait,
+--- their connections closed first. The renewer ends here, before the
+--- server's signal guard does: a guard its source holds, as a child it
+--- runs does, closed after that one would deliver the signal again.
 local function drain(s: Serving)
   local stopper = s.stopper
   if stopper ~= nil then local _, _ = stopper:join() end
+  local renewer = s.renewer
   if not s.hurried then
     local grace = s.spec.grace_ns
     local deadline = if grace ~= nil then Clock.monotonic_ns() + grace else nil end
@@ -2036,10 +2048,11 @@ local function drain(s: Serving)
     local grace_task = Poll.spawn(function()
       while true do
         local task = next(s.conns)
-        if task == nil then return end
+        if task == nil then break end
         local ended, _ = task:join(Clock.left(deadline))
         if not ended then return end
       end
+      if renewer ~= nil then local _, _ = renewer:join(Clock.left(deadline)) end
     end)
     s.grace = grace_task
     local _, _ = grace_task:join()
@@ -2056,13 +2069,11 @@ local function drain(s: Serving)
     -- `left` was listed from `s.conns` above; only a task's own exit or this loop removes its entry.
     local conn = assert(s.conns[task], "serve_conn: a listed task lost its connection")
     local _, _ = conn:close()
-    local killed, trouble: boolean, any = pcall(task.kill, task) -- checked: interface_method_value
+    kill(s, task)
     s.conns[task] = nil
     s.open = s.open - 1
-    -- Without its stack: the handler raised as its coroutine closed,
-    -- past any handler that could have traced it.
-    if not killed then report(s, tostring(trouble)) end
   end
+  if renewer ~= nil then kill(s, renewer) end
 end
 
 --- Stops `s` at the first signal its guard takes, and ends its grace at
@@ -2177,15 +2188,6 @@ local function serving(spec: Net.ServeSpec): (true) | (nil, Failure)
   if on_ready ~= nil and not s.loading and not s.stopping then on_ready(addresses, server) end
   local _, _ = waiter:join()
   drain(s)
-  local renewer = s.renewer
-  if renewer ~= nil and not s.hurried then
-    -- A guard the source holds, as a child it runs does, closed after the
-    -- server's would deliver the signal again. The next signal ends the
-    -- wait, as it does the grace.
-    local ending = Poll.spawn(function() local _, _ = renewer:join() end)
-    s.grace = ending
-    local _, _ = ending:join()
-  end
   watcher:cancel()
   -- Released where a signal stopped the server, which has acted on it;
   -- closed otherwise, so one caught in a drain that `stop` began is
@@ -2251,7 +2253,7 @@ end
 --- SIGHUP, SIGINT and SIGTERM stop the server as [`Server.stop`] does: it holds
 --- a [`Signal.guard`] for its run, and the first signal of either kind
 --- stops it. One more while it drains ends `grace_ns` at once, the
---- connections still open killed and closed. Where a signal stopped
+--- connections still open killed and closed, and a load of certificates. Where a signal stopped
 --- it, the guard is released, not closed, so Net.serve returns true
 --- without the signal delivered again; a caller that would know of it,
 --- or die of it, holds a [`Signal.guard`] of its own around the call,

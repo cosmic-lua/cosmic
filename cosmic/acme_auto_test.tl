@@ -442,45 +442,55 @@ local function test_a_signal_during_the_first_load_with_no_clear_listener_is_a_c
   a_signal_during_the_first_load_is_a_clean_stop({})
 end
 
---- A source that holds a signal guard of its own, as one that runs a
---- child does, and closes it only after the server has drained: the signal
---- that stopped the server is not delivered again, which would end this
---- process.
-local function test_a_signal_during_a_load_that_guards_signals_is_not_delivered_again()
-  local closed = false
-  local certs = Tls.certs(function(_min?: integer): {Tls.Pair}?, string
-    local inner = assert(Signal.guard())
-    assert(sys.kill(sys.getpid(), sys.SIGTERM))
-    local _, _ = Clock.sleep(Clock.seconds(30))
-    Poll.shielded(function() assert(Clock.sleep(Clock.ms(20))) end)
-    assert(inner:close())
-    closed = true
-    return nil, "the source gave up"
-  end)
-  assert(Net.serve{ listeners = { Net.tcp("127.0.0.1", 0) }, tls = certs, serve = function(_conn: Net.Conn)
-  end })
-  assert(closed)
-end
-
 --- Closed as its task ends: whether it has.
 local class Ended
   mut ended: boolean
   function __close(self) self.ended = true end
 end
 
---- A source that takes no notice of a stop holds back neither the drain
---- nor its grace: a connection open is ended while the source goes on.
-local function test_a_stop_during_a_load_that_goes_on_still_ends_connections_at_the_grace()
-  local serving: Ended = { ended = false }
-  local begun, ended_first = false, false
+--- A source that holds a signal guard of its own, as one that runs a
+--- child does, and closes it a while after the stop: the signal that
+--- stopped the server is not delivered again, which would end this
+--- process; nor by one that ends the wait for the source.
+local function a_signal_during_a_load_that_guards_signals(hurried: boolean)
+  local closed: Ended = { ended = false }
   local certs = Tls.certs(function(_min?: integer): {Tls.Pair}?, string
+    local _held <close> = closed
+    local _inner <close> = assert(Signal.guard())
+    assert(sys.kill(sys.getpid(), sys.SIGTERM))
+    local _, _ = Clock.sleep(Clock.seconds(30))
     Poll.shielded(function()
-      local until_ns = Clock.monotonic_ns() + Clock.seconds(10)
-      while not serving.ended and Clock.monotonic_ns() < until_ns do
-        assert(Clock.sleep(Clock.ms(1)))
+      assert(Clock.sleep(Clock.ms(20)))
+      if hurried then
+        assert(sys.kill(sys.getpid(), sys.SIGTERM))
+        assert(Clock.sleep(Clock.seconds(30)))
       end
     end)
-    ended_first = serving.ended
+    return nil, "the source gave up"
+  end)
+  assert(Net.serve{ listeners = { Net.tcp("127.0.0.1", 0) }, tls = certs, serve = function(_conn: Net.Conn)
+  end })
+  assert(closed.ended)
+end
+
+local function test_a_signal_during_a_load_that_guards_signals_is_not_delivered_again()
+  a_signal_during_a_load_that_guards_signals(false)
+end
+
+local function test_a_second_signal_ends_a_load_that_guards_signals()
+  a_signal_during_a_load_that_guards_signals(true)
+end
+
+--- A source that takes no notice of a stop holds back neither the drain
+--- nor its grace, which ends a connection open, and the source after it;
+--- waited for, it would outlast this test's time.
+local function test_a_stop_during_a_load_that_goes_on_still_ends_connections_at_the_grace()
+  local serving: Ended = { ended = false }
+  local loading: Ended = { ended = false }
+  local begun = false
+  local certs = Tls.certs(function(_min?: integer): {Tls.Pair}?, string
+    local _held <close> = loading
+    Poll.shielded(function() assert(Clock.sleep(Clock.seconds(30))) end)
     return nil, "the source gave up"
   end)
   assert(Net.serve{
@@ -500,7 +510,7 @@ local function test_a_stop_during_a_load_that_goes_on_still_ends_connections_at_
       end)
     end,
   })
-  assert(ended_first, "the connection was held open until the source ended")
+  assert(serving.ended and loading.ended)
 end
 
 --- An Ed25519 account key there is refused as no account: Let's Encrypt
