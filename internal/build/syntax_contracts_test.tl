@@ -727,6 +727,11 @@ local function test_a_failure_that_no_test_reads_is_refused_where_a_value_is_han
       ["use(f(1) or 0)"] = other, ["local v = f(1) or 0\nuse(v)"] = other, ["local v = (f(1)) or 0\nuse(v)"] = other,
       ["local v = c:from_body() or f(2)\nuse(v)"] = other,
       -- past an `if` expression, and the right of an `and` or an `or`
+      ["use((f(1) or 0) == 1)"] = other, ["use(-(f(1) or 0))"] = other, ["if (f(1) or 0) == 1 then use(1) end"] = other,
+      ["use(if c.n > 0 then f(1) or 0 else 2 end)"] = other,
+      -- the failure lands in no second parameter
+      ["local function both(_v: any, _why?: Failure) end\nboth((f(1)))"] = any,
+      ["local function both(_v: any, _why?: Failure) end\nboth(f(1), nil)"] = any,
       ["use(if c.n > 0 then f(1) else 0 end)"] = any, ["use(c.n > 0 and f(1))"] = any,
       ["local v = (if c.n > 0 then f(1) else nil end) or 0\nuse(v)"] = other, ["local m: integer? = nil\nlocal v = m or f(1) or 0\nuse(v)"] = other,
   }) do
@@ -744,6 +749,8 @@ local function test_a_failure_that_no_test_reads_is_refused_where_a_value_is_han
       -- a condition tests the nil
       "if f(1) or f(2) then use(1) end", "while (f(1) or f(2)) and c.n > 0 do use(1) end", "use(not (f(1) or f(2)))",
       "use(if f(1) or f(2) then 1 else 2 end)", "repeat use(1) until f(1) or f(2)",
+      "use((f(1) or f(2)) ~= nil)", "use(nil == (f(1) or f(2)))", "use((f(1) or f(2)) is integer)", "use((f(1) or f(2)) and 3)",
+      "if (if c.n > 0 then f(1) or f(2) else nil end) then use(1) end", "if (f(1) or f(2)) or c.n > 0 then use(1) end",
   }) do
     local said = after(METHODS, body .. "\n")
     assert(#said == 0, body .. ": " .. table.concat(said, "\n"))
@@ -765,6 +772,7 @@ local function test_a_function_that_never_fails_is_let_off_only_where_a_slot_dec
       ["a function literal "] = "local g = (function(): (integer) | (nil, Failure) return 1 end)\nlocal v, e = g()\nuse(v, e)\n",
       ["a function literal  "] = "local g = { get = function(): (integer) | (nil, Failure) return 1 end }\nlocal v, e = g.get()\nuse(v, e)\n",
       ["a function literal   "] = "use(function(): (integer) | (nil, Failure) return 1 end)\n",
+      ["a function literal    "] = "local v, e = (function(): (integer) | (nil, Failure) return 1 end)()\nuse(v, e)\n",
       ["a function literal"] = "local g = function(): (integer) | (nil, Failure) return 1 end\nlocal v, e = g()\nuse(v, e)\n",
   }) do
     local said = after(UNION, body)
@@ -779,6 +787,10 @@ local function test_a_function_that_never_fails_is_let_off_only_where_a_slot_dec
       source .. "local record D is Source\n  n: integer\n  get: function(D): (integer) | (nil, Failure)\nend\n" ..
         "function D.get(self: D): (integer) | (nil, Failure)\n  return self.n + 1\nend\nlocal _: D = { n = 1, get = D.get }\n",
       "local g: function(): (integer) | (nil, Failure) = function(): (integer) | (nil, Failure) return 1 end\nlocal v, e = g()\nuse(v, e)\n",
+      -- the field of the value's type declares it
+      "local record O\n  get: function(O): (integer) | (nil, Failure)\nend\n" ..
+        "local o: O = { get = function(_: O): (integer) | (nil, Failure) return 1 end }\n" ..
+        "function o.get(_: O): (integer) | (nil, Failure)\n  return 2\nend\n",
       "local record O\n  get: function(O): (integer) | (nil, Failure)\nend\n" ..
         "local _: O = { get = function(_: O): (integer) | (nil, Failure) return 1 end }\n",
   }) do
