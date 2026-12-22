@@ -421,6 +421,8 @@ COSMIC_SYSCALL(shutdown, 2);
  * ---@field result fun(self:Lookup):{Resolved}|nil,string,integer what a lookup of addresses found once a step said it is done, as `lookup` lists the errors; a lookup not done is ETIMEDOUT. Raises for a lookup of records
  * ---@field answer fun(self:Lookup):string|nil,string,integer the response a lookup of records ended with once a step said it is done, a whole DNS message as c-ares writes it again from what it read, or nil, why and the error number as `result` lists them: "name has no record of that type" (RESOLVE_NODATA) where the name has none, "name server failed" (RESOLVE_FAILED) for a response c-ares could not read; a lookup not done is ETIMEDOUT. Raises for a lookup of addresses
  * ---@field incomplete fun(self:Lookup):(string,string,integer)|(nil) the family, "ipv4" or "ipv6", whose query failed (other than by having no such name or no address) while the other's did not, then why and the error number as `result` lists them; nil where none or both did, for a lookup not `complete`, a name the hosts file holds, a numeric address, or before the lookup is done
+ * ---@field partial fun(self:Lookup):{Resolved},boolean,boolean the addresses found so far, of the families whose query is done, then whether the IPv4 one is done and whether the IPv6 one is: at different times only for a lookup `complete` or `apart`. Raises for a lookup of records
+ * ---@field searches fun(self:Lookup):boolean whether a lookup `apart` left search domains unasked, under which a name it did not find may be
  * ---@field close fun(self:Lookup) ends the lookup; nothing once closed
  * ---@field __close fun(self:Lookup) ends it as `close` does
  */
@@ -433,11 +435,12 @@ COSMIC_SYSCALL(shutdown, 2);
  * ---@param hosts? string a hosts file to read in place of the system's
  * ---@param complete? boolean ask each family in a query of its own, so that `incomplete` can name one that failed, and the name as written, under no search domain (each family would walk them on its own, and could answer under another); its addresses are listed IPv4 first
  * ---@param record_type? integer ask the name's records of this type, 1 to 65535, of the internet class, in one query, in place of its addresses: the lookup has an `answer`, not a `result`. Its name is asked under the search domains as an address's is; the hosts file, `complete` and a numeric address's shortcut do not apply. A type out of range raises
+ * ---@param apart? boolean ask each family in a query of its own, so that `partial` can say what one found while the other is still asked, where the name is asked as written before any search domain; it is then asked so alone, and `searches` says whether domains are left. Any other name is looked up as with no `apart`
  * ---@return Lookup|nil lookup the lookup, or nil on failure
  * ---@return string error what went wrong, when lookup is nil
  * ---@return integer errno the error number, when lookup is nil: `RESOLVE_` codes and errnos as `Lookup.result` lists them, ENOMEM, or EINVAL for a name or server list c-ares refuses
  */
-COSMIC_SYSCALL(lookup, 6);
+COSMIC_SYSCALL(lookup, 7);
 
 /*
  * --- The name servers the system's configuration names, as c-ares reads it for `resolve` (resolv.conf; on macOS, the system's DNS configuration first), in its order: c-ares's own list, `host:port` comma-separated, an IPv6 host in brackets, a link-local one followed by `%` and its interface, and a server whose TCP port differs from its UDP one written as a `dns://` URI with a `tcpport` query. With none configured, c-ares's default, 127.0.0.1:53.

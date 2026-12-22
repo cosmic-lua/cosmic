@@ -2342,6 +2342,9 @@ struct resolution {
   int record_type;
   unsigned char *answer;
   size_t answer_size;
+  /* Whether the name was asked as written alone, though it has search
+   * domains to be asked under where it is not found so. */
+  bool searches;
 };
 
 static void resolution_release (void *resource) {
@@ -2474,6 +2477,25 @@ static void resolved_pushed (lua_State *L, int family, const void *address, lua_
   lua_rawseti(L, -2, index);
 }
 
+/* Appends what the queries of `resolution` that are done found to the
+ * empty table on top, as [`resolved_pushed`] does, and returns how
+ * many. */
+static lua_Integer resolved_listed (lua_State *L, const struct resolution *resolution) {
+  lua_Integer count = 0;
+  for (int at = 0; at < RESOLVE_FAMILIES; at++) {
+    const struct family_query *query = &resolution->queries[at];
+    if (!query->done || query->status != ARES_SUCCESS || query->found == NULL) continue;
+    for (struct ares_addrinfo_node *node = query->found->nodes; node != NULL; node = node->ai_next) {
+      if (node->ai_family == AF_INET) {
+        resolved_pushed(L, AF_INET, &((struct sockaddr_in *)node->ai_addr)->sin_addr, ++count);
+      } else if (node->ai_family == AF_INET6) {
+        resolved_pushed(L, AF_INET6, &((struct sockaddr_in6 *)node->ai_addr)->sin6_addr, ++count);
+      }
+    }
+  }
+  return count;
+}
+
 /* Whether `name`, `size` bytes, is one `lookup` refuses before asking:
  * empty, past RESOLVE_NAME_MAX, or holding a NUL or a "%". */
 static bool resolve_refused (const char *name, size_t size) {
@@ -2601,19 +2623,7 @@ static int lookup_result (lua_State *L) {
     if (failed == NULL && lookup_failed_hard(query->status)) failed = query;
   }
   lua_createtable(L, 4, 0);
-  lua_Integer count = 0;
-  for (int at = 0; at < RESOLVE_FAMILIES; at++) {
-    struct family_query *query = &resolution->queries[at];
-    if (query->status != ARES_SUCCESS || query->found == NULL) continue;
-    for (struct ares_addrinfo_node *node = query->found->nodes; node != NULL; node = node->ai_next) {
-      if (node->ai_family == AF_INET) {
-        resolved_pushed(L, AF_INET, &((struct sockaddr_in *)node->ai_addr)->sin_addr, ++count);
-      } else if (node->ai_family == AF_INET6) {
-        resolved_pushed(L, AF_INET6, &((struct sockaddr_in6 *)node->ai_addr)->sin6_addr, ++count);
-      }
-    }
-  }
-  if (count > 0) return 1;
+  if (resolved_listed(L, resolution) > 0) return 1;
   lua_pop(L, 1);
   /* No address: a family's own failure says why before "no such name",
    * and that before "no address". */
@@ -2662,6 +2672,34 @@ static int lookup_incomplete (lua_State *L) {
   return 3;
 }
 
+/* partial: the addresses of the queries done so far, then whether the
+ * IPv4 one is done, and the IPv6 one. */
+static int lookup_partial (lua_State *L) {
+  struct resolution *resolution = lookup_open(L);
+  luaL_argcheck(L, resolution->record_type == 0, 1, "a lookup of records has an answer, not addresses");
+  if (resolution->literal_family != 0) {
+    lua_createtable(L, 1, 0);
+    resolved_pushed(L, resolution->literal_family, resolution->literal, 1);
+    lua_pushboolean(L, true);
+    lua_pushboolean(L, true);
+    return 3;
+  }
+  lua_createtable(L, 4, 0);
+  resolved_listed(L, resolution);
+  /* One query for both families is the first, and the second is done. */
+  bool four = resolution->queries[0].done;
+  lua_pushboolean(L, four);
+  lua_pushboolean(L, resolution->queries[1].done && (four || resolution->queries[0].family != AF_UNSPEC));
+  return 3;
+}
+
+/* searches: whether the name has search domains it was not asked
+ * under. */
+static int lookup_searches (lua_State *L) {
+  lua_pushboolean(L, lookup_open(L)->searches);
+  return 1;
+}
+
 static void lookup_released (struct lookup *lookup) {
   struct resolution *resolution = lookup->resolution;
   lookup->resolution = NULL;
@@ -2683,9 +2721,10 @@ static struct lookup *lookup_push (lua_State *L) {
   lookup->resolution = NULL;
   if (luaL_getmetatable(L, LOOKUP_TYPE) == LUA_TNIL) {
     lua_pop(L, 1);
-    lua_createtable(L, 0, 11);
+    lua_createtable(L, 0, 13);
     static const luaL_Reg methods[] = {
       { "step", lookup_step }, { "wait", lookup_wait },
+      { "partial", lookup_partial }, { "searches", lookup_searches },
       { "result", lookup_result }, { "answer", lookup_answer }, { "incomplete", lookup_incomplete }, { "close", lookup_release }, { "__close", lookup_release },
       { "__gc", lookup_release }, { NULL, NULL },
     };
@@ -2731,12 +2770,36 @@ static int records_begin (const char *name, struct resolution *resolution) {
   return 0;
 }
 
+/* Whether `name` is asked as written before any search domain, which
+ * `channel`'s configuration says: it ends with a dot, has as many dots
+ * as `ndots`, or there is no domain. `resolution->searches` is then
+ * whether the domains are asked after. A configuration that cannot be
+ * read counts as one that searches first. */
+static bool asked_as_written (const char *name, struct resolution *resolution) {
+  size_t size = strlen(name);
+  if (name[size - 1] == '.') return true;
+  int dots = 0;
+  for (size_t at = 0; at < size; at++) {
+    if (name[at] == '.') dots++;
+  }
+  struct ares_options options;
+  memset(&options, 0, sizeof options);
+  int mask = 0;
+  bool first = false;
+  if (ares_save_options(resolution->channel, &options, &mask) == ARES_SUCCESS) {
+    first = options.ndomains == 0 || dots >= options.ndots;
+    resolution->searches = first && options.ndomains > 0;
+  }
+  ares_destroy_options(&options);
+  return first;
+}
+
 /* Starts the lookup `resolution` holds: the channel and the query.
  * `servers` is c-ares's server list, NULL for the system's. 0 or the
  * failure the lookup ends with, as [`resolve_failed`] reads it: a c-ares
  * status, or an errno negated. */
 static int lookup_begin (const char *name, int timeout, const char *servers, const char *hosts,
-                         bool complete, struct resolution *resolution) {
+                         bool complete, bool apart, struct resolution *resolution) {
   /* c-ares needs no library initialization off Windows
    * (ares_library_initialized returns success). */
   struct ares_options options;
@@ -2780,7 +2843,16 @@ static int lookup_begin (const char *name, int timeout, const char *servers, con
   }
   if (servers != NULL && ares_set_servers_ports_csv(resolution->channel, servers) != ARES_SUCCESS) return -EINVAL;
   if (resolution->record_type != 0) return records_begin(name, resolution);
-  /* A complete lookup asks each family in a query of its own, as
+  /* A lookup apart asks the name as written alone, so that both families'
+   * addresses are of one name: a last dot keeps c-ares off the domains. */
+  bool split = complete || (apart && (servers != NULL || asked_as_written(name, resolution)));
+  char written[RESOLVE_NAME_MAX + 2];
+  if (split && !complete && servers == NULL && name[strlen(name) - 1] != '.') {
+    snprintf(written, sizeof written, "%s.", name);
+  } else {
+    snprintf(written, sizeof written, "%s", name);
+  }
+  /* A complete lookup, or one apart, asks each family in a query of its own, as
    * ares_getaddrinfo with AF_UNSPEC folds one family's failure into the
    * other's success; any other asks both in one. A name the hosts file
    * holds (or "localhost") is one query either way: the file answers for
@@ -2789,13 +2861,16 @@ static int lookup_begin (const char *name, int timeout, const char *servers, con
    * first is started: one may end within its call (a hosts file entry,
    * a refused name). */
   int families[RESOLVE_FAMILIES] = { AF_INET, AF_INET6 };
-  int asked = complete ? RESOLVE_FAMILIES : 1;
+  int asked = split ? RESOLVE_FAMILIES : 1;
   for (int at = 0; at < RESOLVE_FAMILIES && asked == RESOLVE_FAMILIES; at++) {
     struct hostent *entry = NULL;
     if (ares_gethostbyname_file(resolution->channel, name, families[at], &entry) == ARES_SUCCESS) asked = 1;
     if (entry != NULL) ares_free_hostent(entry);
   }
-  if (asked == 1) families[0] = AF_UNSPEC;
+  if (asked == 1) {
+    families[0] = AF_UNSPEC;
+    resolution->searches = false;
+  }
   for (int at = 0; at < RESOLVE_FAMILIES; at++) {
     resolution->queries[at].resolution = resolution;
     resolution->queries[at].family = families[at];
@@ -2809,7 +2884,7 @@ static int lookup_begin (const char *name, int timeout, const char *servers, con
     memset(&hints, 0, sizeof hints);
     hints.ai_family = families[at];
     hints.ai_flags = ARES_AI_NOSORT;
-    ares_getaddrinfo(resolution->channel, name, NULL, &hints, resolved, &resolution->queries[at]);
+    ares_getaddrinfo(resolution->channel, asked == 1 ? name : written, NULL, &hints, resolved, &resolution->queries[at]);
   }
   return 0;
 }
@@ -2819,7 +2894,7 @@ static int lookup_begin (const char *name, int timeout, const char *servers, con
  * legs run cosmic/net_resolve_test.tl (ci/darwin-tests.txt), which looks
  * up a name that way and checks the servers listed are those configd
  * gives. */
-COSMIC_SYSCALL(lookup, 6) {
+COSMIC_SYSCALL(lookup, 7) {
   size_t size = 0;
   const char *name = luaL_checklstring(L, 1, &size);
   int timeout = cosmic_checkint(L, 2);
@@ -2829,6 +2904,7 @@ COSMIC_SYSCALL(lookup, 6) {
    * stack is the lookup's. */
   bool hosts_given = !lua_isnoneornil(L, 4);
   bool complete = lua_toboolean(L, 5);
+  bool apart = lua_toboolean(L, 7);
   int record_type = 0;
   if (!lua_isnoneornil(L, 6)) {
     record_type = cosmic_checkint(L, 6);
@@ -2847,7 +2923,7 @@ COSMIC_SYSCALL(lookup, 6) {
     lua_pushvalue(L, owner);
     return 1;
   }
-  int failure = lookup_begin(name, timeout, servers, hosts, complete, resolution);
+  int failure = lookup_begin(name, timeout, servers, hosts, complete, apart, resolution);
   if (failure > 0) return resolve_failed (L, failure);
   if (failure < 0) return cosmic_fail (L, -failure);
   lua_pushvalue(L, owner);
