@@ -889,3 +889,72 @@ local function test_the_grace_begins_once_on_stop_returns()
   })
   assert(answer == "slow", answer)
 end
+
+--- A peer's bytes that are always there already: a task that reads them
+--- never has to wait, and the others run all the same. A read of one byte
+--- each makes the calls many where the bytes are few.
+local function test_a_task_whose_reads_never_wait_lets_the_others_run()
+  local size = 40000
+  local read = 0
+  local read_when_other_ran: integer? = nil
+  Net.with_loopback(function(conn: Net.Conn)
+    assert(conn:write(("x"):rep(size)))
+    assert(conn:shutdown("write"))
+  end, function(port: integer)
+    local conn <close> = assert(Net.connect(Net.tcp("127.0.0.1", port), { timeout_ns = Clock.seconds(5) }))
+    assert(conn:wait_gone(Clock.seconds(5)))
+    local other = Poll.spawn(function() read_when_other_ran = read end)
+    while true do
+      local byte, why = conn:read(1)
+      if byte == nil then error(tostring(why)) end
+      if byte == false then break end
+      read = read + 1
+    end
+    assert(other:join())
+  end)
+  assert(read == size, tostring(read))
+  assert(assert(read_when_other_ran) < size, "the other task ran only once every byte was read")
+end
+
+--- The same of writes a peer's buffer always has room for.
+local function test_a_task_whose_writes_never_wait_lets_the_others_run()
+  local size = 20000
+  local written = 0
+  local written_when_other_ran: integer? = nil
+  Net.with_loopback(function(conn: Net.Conn)
+    local got = assert(Stream.read_all(conn))
+    assert(#got == size, tostring(#got))
+  end, function(port: integer)
+    local conn <close> = assert(Net.connect(Net.tcp("127.0.0.1", port), { timeout_ns = Clock.seconds(5) }))
+    local other = Poll.spawn(function() written_when_other_ran = written end)
+    for _ = 1, size do
+      assert(conn:write("x"))
+      written = written + 1
+    end
+    assert(other:join())
+    assert(conn:shutdown("write"))
+    assert(conn:read() == false)
+  end)
+  assert(assert(written_when_other_ran) < size, "the other task ran only once every byte was written")
+end
+
+--- The turn a call gives the others does not part a `set_timeout` from
+--- the call after it: another task's `set_timeout` is for its own.
+local function test_a_read_keeps_the_timeout_set_before_it_however_long_its_task_ran()
+  Net.with_loopback(function(conn: Net.Conn)
+    assert(#assert(Stream.read_all(conn)) == 1)
+  end, function(port: integer)
+    local conn <close> = assert(Net.connect(Net.tcp("127.0.0.1", port), { timeout_ns = Clock.seconds(5) }))
+    local other = Poll.spawn(function() conn:set_timeout(Clock.seconds(2)) end)
+    -- The write starts the clock the turns are counted by.
+    assert(conn:write("x"))
+    local begun = Clock.monotonic_ns()
+    while Clock.monotonic_ns() - begun < Clock.ms(5) do end
+    conn:set_timeout(Clock.ms(20))
+    local data, why = conn:read()
+    assert(data == nil and why.kind == "timeout", tostring(why))
+    assert(Clock.monotonic_ns() - begun < Clock.seconds(1), "the read took the other task's timeout")
+    assert(other:join())
+    assert(conn:shutdown("write"))
+  end)
+end

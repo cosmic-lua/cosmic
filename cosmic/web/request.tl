@@ -187,30 +187,17 @@ end
 --- address mapped into IPv6 (`::ffff:192.0.2.1`, as a listener on `::`
 --- names an IPv4 peer) as its 4, so that it meets the IPv4 prefixes. Nil
 --- for no address.
-local function mapped_bytes(host: string): {integer}?
+local function mapped_bytes(host: string): string?
   local bytes = Ip.address(host)
-  return if bytes ~= nil then Ip.unmapped(bytes) else nil end
-end
-
---- Whether `octets` lie in `prefix`.
-local function within(octets: {integer}, prefix: Types.ProxyPrefix): boolean
-  if #octets ~= #prefix.octets then return false end
-  local whole = prefix.bits // 8
-  for i = 1, whole do
-    if octets[i] ~= prefix.octets[i] then return false end
-  end
-  local rest = prefix.bits % 8
-  if rest == 0 then return true end
-  local mask = (0xff << (8 - rest)) & 0xff
-  return (octets[whole + 1] or 0) & mask == (prefix.octets[whole + 1] or 0) & mask
+  return if bytes ~= nil then string.char(table.unpack(Ip.unmapped(bytes))) else nil end
 end
 
 --- Whether `host`, a numeric address, lies in a prefix of `proxies`.
 local function proxy_address(proxies: Types.Proxies, host: string): boolean
-  local octets = mapped_bytes(host)
-  if octets == nil then return false end
+  local bytes = mapped_bytes(host)
+  if bytes == nil then return false end
   for _, prefix in ipairs(proxies.prefixes) do
-    if within(octets, prefix) then return true end
+    if #bytes == #prefix.bytes and Ip.mask(bytes, prefix.bits) == prefix.bytes then return true end
   end
   return false
 end
@@ -225,11 +212,11 @@ local function proxy_prefix(entry: string): Types.ProxyPrefix?, string
   local address, bits_text = entry:match("^([^/]*)/(%d+)$")
   local spelled = Ip.address(address or entry)
   if spelled == nil then return nil, "is no address, prefix, \"loopback\" or \"unix\"" end
-  local octets = assert(mapped_bytes(address or entry))
+  local bytes = assert(mapped_bytes(address or entry))
   -- An IPv4 address mapped into IPv6 is matched as IPv4 ([`mapped_bytes`]),
   -- so a prefix of the mapped range is the IPv4 prefix it spells.
-  local shift = #spelled * 8 - #octets * 8
-  local bits = #octets * 8
+  local shift = #spelled * 8 - #bytes * 8
+  local bits = #bytes * 8
   if bits_text ~= nil then
     local given = math.tointeger(tonumber(bits_text))
     if given == nil or given > #spelled * 8 then
@@ -239,12 +226,9 @@ local function proxy_prefix(entry: string): Types.ProxyPrefix?, string
       return nil, "is an IPv4-mapped prefix shorter than /96, which spans more than IPv4: name the IPv4 prefix"
     end
     bits = given - shift
-    for i, byte in ipairs(octets) do
-      local kept = math.max(0, math.min(8, bits - (i - 1) * 8))
-      if byte & (0xff >> kept) ~= 0 then return nil, "has bits set past its prefix" end
-    end
+    if Ip.mask(bytes, bits) ~= bytes then return nil, "has bits set past its prefix" end
   end
-  return { octets = octets, bits = bits }, ""
+  return { bytes = bytes, bits = bits }, ""
 end
 
 --- The peers `list` names, an app's [`Types.AppSpec.trusted_proxy`]: false

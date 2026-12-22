@@ -17,14 +17,14 @@ local Clock = require("cosmic.clock")
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
 
 local environment = startup_fixture.environment
-local relaunch_or_skip = startup_fixture.relaunch_or_skip
+local artifact_relaunch = startup_fixture.artifact_relaunch
 local argv_at = startup_fixture.argv_at
 local run_relaunched = startup_fixture.run_relaunched
 
 --- The core refuses an artifact it cannot name absolutely, before it
 --- reads anything from it, and says why.
 local function test_a_relative_artifact_path_is_refused()
-  local relaunch = relaunch_or_skip()
+  local relaunch = artifact_relaunch()
   local r = run_relaunched(relaunch, { argv_at(relaunch, 1), argv_at(relaunch, 2), "relative/artifact" })
   assert(r.code == 2, "exit " .. tostring(r.code))
   assert((assert(r.stderr)):find("cosmic: portable artifact path is not absolute",
@@ -37,7 +37,7 @@ local SHOW_EXECUTABLE <const> = "print((assert(require('cosmic.proc').executable
 --- <path>` does: the runtime's own arguments follow, and the program
 --- names itself by the same path.
 local function test_the_joined_artifact_argument_starts_as_the_two_argument_form()
-  local relaunch = relaunch_or_skip()
+  local relaunch = artifact_relaunch()
   local core, artifact = argv_at(relaunch, 1), argv_at(relaunch, 3)
   local joined = run_relaunched(relaunch,
     { core, "--artifact=" .. artifact, "-e", SHOW_EXECUTABLE, "a", "b c" })
@@ -53,7 +53,7 @@ end
 --- `--artifact=` naming no path is refused as `--artifact` with no path
 --- after it is, before anything runs.
 local function test_the_joined_artifact_argument_without_a_path_is_refused()
-  local relaunch = relaunch_or_skip()
+  local relaunch = artifact_relaunch()
   local core = argv_at(relaunch, 1)
   for _, argv in ipairs({ { core, "--artifact=", "-e", "print(1)" }, { core, "--artifact" } }) do
     local flag = assert(argv[2], "each argv names the flag")
@@ -70,7 +70,7 @@ end
 --- trailer of its own, saying which field of the contract is missing; only
 --- a host program keeps the argument for itself (cmd/cosmic/embed_tool_test.tl).
 local function test_a_bare_core_refuses_an_artifact_argument_without_the_contract()
-  local relaunch = relaunch_or_skip()
+  local relaunch = artifact_relaunch()
   local core, artifact = argv_at(relaunch, 1), argv_at(relaunch, 3)
   local r = assert(Child.run({ core, "--artifact", artifact, "-e", "print(1)" }, {
     env = startup_fixture.environment(), stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) }))
@@ -83,7 +83,7 @@ end
 --- the kernel cuts a `#!` line past what it reads without a word, and the
 --- program would then run under a name that is not its own.
 local function test_a_joined_artifact_path_naming_another_file_is_refused(tmp: string)
-  local relaunch = relaunch_or_skip()
+  local relaunch = artifact_relaunch()
   local artifact = argv_at(relaunch, 3)
   assert(Fs.write(tmp .. "/other", "not the artifact\n"))
   for _, path in ipairs({ artifact:sub(1, #artifact - 1), tmp .. "/other" }) do
@@ -116,7 +116,7 @@ end
 --- root of its own is such a start: no read-only descriptor may be handed to
 --- it.
 local function test_a_start_told_of_no_descriptor_opens_its_artifact_by_path()
-  local relaunch = relaunch_or_skip()
+  local relaunch = artifact_relaunch()
   local r = run_by_path(relaunch, { argv_at(relaunch, 1), "--artifact", argv_at(relaunch, 3), "-e",
     SHOW_EXECUTABLE, "a" })
   assert(r.ok, "exit " .. tostring(r.code) .. ": " .. tostring(r.stderr))
@@ -126,7 +126,7 @@ end
 --- By path, the artifact must be there to open, and it is still checked
 --- against what the contract says of its core: the core's own digest.
 local function test_a_start_by_path_names_an_artifact_it_can_open(tmp: string)
-  local relaunch = relaunch_or_skip()
+  local relaunch = artifact_relaunch()
   local missing = run_by_path(relaunch, { argv_at(relaunch, 1), "--artifact", tmp .. "/none", "-e",
     "print(1)" })
   assert(missing.code == 2 and missing.stdout == "", tostring(missing.code))
@@ -141,7 +141,7 @@ end
 --- One of the two descriptors named and not the other is no contract:
 --- only neither, which says nothing was handed, is by path.
 local function test_a_start_naming_one_descriptor_alone_is_refused()
-  local relaunch = relaunch_or_skip()
+  local relaunch = artifact_relaunch()
   for _, keep in ipairs({ "COSMIC_PORTABLE_ARTIFACT_FD", "COSMIC_PORTABLE_CORE_FD" }) do
     local r = run_by_path(relaunch, { argv_at(relaunch, 1), "--artifact", argv_at(relaunch, 3), "-e",
       "print(1)" }, keep)

@@ -174,6 +174,13 @@ local record Options
   --- there is room. For a way out with a queue of its own, as a relay's
   --- connection has.
   room?: function(destination: string): integer
+  --- Called with the message of an error the stack's own work raised, a
+  --- defect that a peer's packet may have reached, once the stack has
+  --- dropped the packet and ended the connection at fault; it goes on
+  --- with the others. Where one call meets several, the first is told.
+  --- Nil to have the call raise the error instead, the stack as fit for
+  --- the next.
+  on_error?: function(message: string)
   --- The time, in nanoseconds of a monotonic clock:
   --- [`Clock.monotonic_ns`] by default. A test gives its own.
   clock?: function(): integer
@@ -300,14 +307,15 @@ local class Conn is Connection.Carrier
       if self.closed then return nil, Failure.new("netstack: the connection is closed") end
       local stack = self.stack
       stack.depth = stack.depth + 1
-      local chunk = tcb:take(max_bytes or DEFAULT_READ, stack.clock())
-      stack:leave()
-      if chunk ~= nil then return chunk end
+      local ok, chunk = pcall(tcb.take, tcb, max_bytes or DEFAULT_READ, stack.clock())
+      if not ok then stack:broke(tcb, chunk) end
+      stack:settle()
+      if ok and chunk is string then return chunk end
       if tcb.read_shut or tcb.fin_received then return false end
       if tcb.failure ~= "" then return nil, Failure.of_words(tcb.failure) end
       if tcb.state == "CLOSED" then return false end
-      local ok, why = tcb_wait(tcb, Clock.left(deadline))
-      if ok == nil then return nil, why end
+      local waited, why = tcb_wait(tcb, Clock.left(deadline))
+      if waited == nil then return nil, why end
     end
   end
 
@@ -334,8 +342,10 @@ local class Conn is Connection.Carrier
           at = at + #piece
           local stack = self.stack
           stack.depth = stack.depth + 1
-          tcb:push(piece, stack.clock())
-          stack:leave()
+          local ok, err = pcall(tcb.push, tcb, piece, stack.clock())
+          if not ok then stack:broke(tcb, err) end
+          stack:settle()
+          if not ok then return nil, Failure.of_words(tcb.failure) end
         end
       end
       -- The peer's ACKs may have come within the push (a peer that
@@ -389,11 +399,17 @@ local class Conn is Connection.Carrier
     if self.closed then return false, "netstack: the connection is closed" end
     local stack = self.stack
     stack.depth = stack.depth + 1
-    local now = stack.clock()
-    if how == "read" or how == "both" then self.tcb:shutdown_read(now) end
-    if how == "write" or how == "both" then self.tcb:shutdown_write(now) end
-    stack:leave()
-    self.tcb:wake()
+    local tcb, now = self.tcb, stack.clock()
+    if how == "read" or how == "both" then
+      local ok, err = pcall(tcb.shutdown_read, tcb, now)
+      if not ok then stack:broke(tcb, err) end
+    end
+    if how == "write" or how == "both" then
+      local ok, err = pcall(tcb.shutdown_write, tcb, now)
+      if not ok then stack:broke(tcb, err) end
+    end
+    stack:settle()
+    tcb:wake()
     return true, ""
   end
 
@@ -405,9 +421,11 @@ local class Conn is Connection.Carrier
     self.closed = true
     local stack = self.stack
     stack.depth = stack.depth + 1
-    self.tcb:release(stack.clock())
-    stack:leave()
-    self.tcb:wake()
+    local tcb = self.tcb
+    local ok, err = pcall(tcb.release, tcb, stack.clock())
+    if not ok then stack:broke(tcb, err) end
+    stack:settle()
+    tcb:wake()
     return true
   end
 
@@ -417,8 +435,8 @@ local class Conn is Connection.Carrier
       self.closed = true
       local stack = self.stack
       stack.depth = stack.depth + 1
-      self.tcb:reset("")
-      stack:leave()
+      stack:cut(self.tcb, "")
+      stack:settle()
     end
     return true
   end
@@ -513,13 +531,13 @@ local class Listener
     end
     stack.depth = stack.depth + 1
     for _, tcb in ipairs(mine) do
-      tcb:reset("")
+      stack:cut(tcb, "")
     end
     for _, key in ipairs(self.queue) do
       local tcb = stack.tcbs[key]
-      if tcb ~= nil then tcb:reset("") end
+      if tcb ~= nil then stack:cut(tcb, "") end
     end
-    stack:leave()
+    stack:settle()
     self.waiters:wake()
     return true
   end
@@ -653,6 +671,11 @@ local class Stack
   output_parts?: function(head: string, rest: string)
   --- Internal: see [`Options.room`].
   room?: function(destination: string): integer
+  --- Internal: see [`Options.on_error`].
+  on_error?: function(message: string)
+  --- Internal: the first error the stack's work raised in the call under
+  --- way, for [`settle`]; nil for none.
+  mut fault?: string
   --- Internal: the keys of connections holding data for want of room
   --- on the way out, in the order they are to send, and the set of them.
   mut stalled: mut {string}
@@ -791,7 +814,8 @@ local class Stack
       local tcb = self.tcbs[key]
       if tcb ~= nil and tcb.state ~= "CLOSED" then
         local before = tcb.snd_nxt
-        tcb:output(now)
+        local ok, err = pcall(tcb.output, tcb, now)
+        if not ok then self:broke(tcb, err) end
         if tcb.snd_nxt ~= before then sent[key] = true end
       end
     end
@@ -806,7 +830,7 @@ local class Stack
       first[#first + 1] = key
     end
     self.stalled = first
-    self:leave()
+    self:settle()
   end
 
   --- Internal: ends one of the stack's own calls; at the outermost,
@@ -838,17 +862,56 @@ local class Stack
     self.flushing = false
   end
 
+  --- Internal: notes `err`, which the stack's work raised, and drops the
+  --- connection `tcb` it was on, whose state may be half changed, with
+  --- what it held unread, which may miss a part.
+  function broke(self, tcb: tcp.Tcb?, err: any)
+    if self.fault == nil then self.fault = tostring(err) end
+    if tcb == nil then return end
+    local _, _ = pcall(tcb.finish, tcb, "netstack: an error in the stack")
+    -- Where the error was in ending it, the above does nothing, or raises.
+    if self.tcbs[tcb.key] == tcb then self.tcbs[tcb.key] = nil end
+    tcb:drop_unread()
+    -- A read then fails, not ends as if all had come.
+    tcb.fin_received = false
+    tcb:wake()
+  end
+
+  --- Internal: resets the connection `tcb`, `why` its failure.
+  function cut(self, tcb: tcp.Tcb, why: string)
+    local ok, err = pcall(tcb.reset, tcb, why)
+    if not ok then self:broke(tcb, err) end
+  end
+
+  --- Internal: ends a call as [`leave`] does, then hands the error noted
+  --- by [`broke`], if any, to [`Options.on_error`], or raises it.
+  function settle(self)
+    local fault = self.fault
+    if fault == nil then
+      self:leave()
+      return
+    end
+    self.fault = nil
+    local ok, err = pcall(self.leave, self)
+    local on_error = self.on_error
+    if on_error == nil then error(fault, 0) end
+    on_error(fault)
+    if not ok then error(err, 0) end
+  end
+
   --- Takes `packet`, one whole IP packet from the network. What is not
   --- for the stack, or malformed, is dropped and counted in `counts`.
   function input(self, packet: string)
     self.counts.received = self.counts.received + 1
     self.depth = self.depth + 1
-    local why = self:take(packet)
+    local ok, got = pcall(self.take, self, packet)
+    if not ok then self:broke(nil, got) end
+    local why = if ok and got is string then got else "an error in the stack" end
     if why ~= "" then
       self.counts.dropped = self.counts.dropped + 1
       self.counts.why = why
     end
-    self:leave()
+    self:settle()
   end
 
   --- Internal: takes `packet`; "" where it was taken, else why it was
@@ -949,17 +1012,21 @@ local class Stack
       tcb = nil
     end
     if tcb ~= nil then
-      tcb:input(s, now)
+      local ok, err = pcall(tcb.input, tcb, s, now)
+      if not ok then
+        self:broke(tcb, err)
+        return "an error in the stack"
+      end
       return ""
     end
     local listener = self:listener_at(destination, s.destination_port)
     if listener ~= nil and s.flags & (tcp.SYN | tcp.ACK | tcp.RST) == tcp.SYN then
       if listener.pending >= listener.backlog then return "a full backlog" end
-      listener.pending = listener.pending + 1
       local made = tcp.accepted(self.link, key, destination, source, s, self:isn(key),
         self.options, now, s.destination_port)
       if made.state ~= "CLOSED" then
         self.tcbs[key] = made
+        listener.pending = listener.pending + 1
         if foreign then self:hold(destination, 1) end
       end
       return ""
@@ -1088,9 +1155,10 @@ local class Stack
       end
     end
     for _, tcb in ipairs(due) do
-      tcb:tick(now)
+      local ok, err = pcall(tcb.tick, tcb, now)
+      if not ok then self:broke(tcb, err) end
     end
-    self:leave()
+    self:settle()
   end
 
   --- Runs the stack's timers, in a task of [`Poll.run`], until the stack
@@ -1257,8 +1325,9 @@ local class Stack
       self.options)
     self.tcbs[key] = tcb
     self.depth = self.depth + 1
-    tcp.open(tcb, self.clock())
-    self:leave()
+    local ok, err = pcall(tcp.open, tcb, self.clock())
+    if not ok then self:broke(tcb, err) end
+    self:settle()
     local conn: Conn = { stack = self, tcb = tcb, limit = opts.timeout_ns, skip = nil, closed = false }
     return conn
   end
@@ -1298,9 +1367,9 @@ local class Stack
     self.ticker:stop()
     self.depth = self.depth + 1
     for _, tcb in pairs(self.tcbs) do
-      tcb:reset("netstack: the stack is closed")
+      self:cut(tcb, "netstack: the stack is closed")
     end
-    self:leave()
+    self:settle()
     local listening: mut {Listener} = {}
     for _, listener in pairs(self.listeners) do
       listening[#listening + 1] = listener
@@ -1355,7 +1424,13 @@ local function link_of(stack: Stack): tcp.Link
     established = function(key: string)
       local tcb = stack.tcbs[key]
       if tcb == nil then return end
-      local listener = stack:listener_at(tcb.source, tcb.listener or -1)
+      local port = tcb.listener
+      if port == nil then
+        -- A simultaneous open: this end dialed, and the dial waits.
+        tcb:wake()
+        return
+      end
+      local listener = stack:listener_at(tcb.source, port)
       if listener == nil then return end
       tcb.queued = true
       listener.queue[#listener.queue + 1] = key
@@ -1366,8 +1441,9 @@ local function link_of(stack: Stack): tcp.Link
       if tcb == nil then return end
       stack.tcbs[key] = nil
       if tcb.source ~= stack.v4 and tcb.source ~= stack.v6 then stack:hold(tcb.source, -1) end
-      if tcb.passive and not tcb.queued then
-        local listener = stack:listener_at(tcb.source, tcb.listener or -1)
+      local port = tcb.listener
+      if port ~= nil and not tcb.queued then
+        local listener = stack:listener_at(tcb.source, port)
         if listener ~= nil then listener.pending = listener.pending - 1 end
       end
     end,
@@ -1443,7 +1519,7 @@ function Netstack.new(opts: Options): (Stack) | (nil, Failure)
   local draw = Rand.new(seed)
   local stack: Stack = {
     counts = { received = 0, dropped = 0, sent = 0, unsent = 0, why = "" }, mtu = mtu, v4 = v4, v6 = v6,
-    clock = opts.clock or Clock.monotonic_ns, output = opts.output, output_parts = opts.output_parts, room = opts.room, stalled = {}, stalling = {}, pending = {},
+    clock = opts.clock or Clock.monotonic_ns, output = opts.output, output_parts = opts.output_parts, room = opts.room, on_error = opts.on_error, fault = nil, stalled = {}, stalling = {}, pending = {},
     options = {
       receive_bytes = receive_bytes, send_bytes = send_bytes, mss = mtu - 40,
       time_wait_ns = opts.time_wait_ns or Clock.seconds(1), min_rto_ns = opts.min_rto_ns or Clock.ms(200),

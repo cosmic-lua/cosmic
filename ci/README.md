@@ -342,7 +342,7 @@ cannot be established safely.
 `report [--runs N] [--event E] [--branch B] [--repo OWNER/NAME]
 [--workflow FILE]` is for a person, not a workflow: it reads the last N
 (1 to 100, default 10) completed runs of ci.yml of event E (default
-`merge_group`; a `push`'s default to branch `main`; a branch may hold
+`push`, whose branch is `main` by default, `--branch train/N` for a train; a branch may hold
 `/`) of the repository
 (`$GITHUB_REPOSITORY`, else cosmic-lua/cosmic) through GitHub's REST API
 ([`ci/github_api.tl`], at `$GITHUB_API_URL`, api.github.com by
@@ -452,6 +452,33 @@ attempt failed, it re-runs the failed jobs once. It reads `REPOSITORY`,
 `GITHUB_OUTPUT` and `GH_TOKEN`; [`ci/prerelease_sweep_test.tl`]
 drives it against a fake client.
 
+`train` is train.yml's, which runs when a train's run of ci ends and every
+ten minutes. It lands the open pull requests that carry the `train` label,
+several at once. Such a train is a branch `train/run-<run id>-<attempt>`: main, with each
+pull request squashed onto it as one commit (`MOST` of them, 16, those labelled
+`security` first), whose message ends in a `Landed-from: #N at <head>` line.
+Its push runs ci.yml whole. Once that run passed, main moves to that very
+commit, never forced, and each pull request is closed with the commit that
+holds it. Where main moved meanwhile, or a pull request was closed, pushed
+to, made a draft or lost the label, the train is built again. A failed run
+has its failed jobs run again once. A second failure, or a push that started
+no run within half an hour, labels the train's pull requests
+`train-suspect`, and the next train is the first half of the suspects, until
+one fails alone: that one loses the `train` label, with a comment that says
+what failed. One that conflicts with main loses it too, with the files named,
+as does one that changes a file under .github/workflows/, which the App may
+not push. A draft, a branch of a fork, and one whose checks have not passed
+wait. The label holds for what is pushed later as well, so take it off before
+a push that needs a review. The labels, the branch and main's own commits are
+all that is kept between runs. It uses
+the job's own token for the API and the whilpbot App's for git's pushes
+alone, since a push by the job's own starts no run; the App cannot bypass
+main's ruleset, so GitHub refuses it a commit with no passed `ci` check. A
+`train/` branch of any other name was pushed by hand, and it leaves
+that to its owner. It reads `REPOSITORY`, `RUN_ID`, `RUN_ATTEMPT`, `MOST`, `GITHUB_WORKSPACE`,
+`GH_TOKEN` and `PUSH_TOKEN`; [`ci/train_test.tl`] drives it against a fake
+client and a fake git.
+
 `prerelease-gate` is prerelease.yml's `gate` job, which runs before
 `publish` checks out the commit it would publish, on main's own `ci/`
 and a read-only token. A run's `head_branch` is only the name of the ref
@@ -487,37 +514,6 @@ there is none, nothing is done; `DRY_RUN=true` says what it would promote
 and edits nothing. Its token holds `contents: write` alone. It reads
 `REPOSITORY`, `DRY_RUN` and `GH_TOKEN`; [`ci/release_promote_test.tl`]
 drives it against a fake client.
-
-`requeue` is requeue.yml's, which runs after each merge queue run of ci
-that passed and acts as the whilpbot App (a token of the workflow's own
-would start no queue run), for a run's first attempt only. The queue
-sometimes drops an entry just as that entry's own run passes, and does not put it back; the entry's
-auto-merge goes with it. [`ci/requeue.tl`] reads the pull request
-the run tested, its timeline and the runs of ci, and puts it back in the
-queue where it is open, not a draft, not in conflict and its commits
-replay onto main (`rebaseable`), the queue itself
-took it out after that run began and began no later run of it, its head
-is a branch of this repository that a pull request run of it tested
-before it was last added, and this job
-put it back fewer than twice; a pull request still in the queue is read
-again a few times first. [`ci/requeue_test.tl`] drives it against a fake
-client.
-
-`rebaseable` is ci.yml's on a pull request's push, and rebaseable.yml's
-with `--refuse` when a pull request's auto-merge is turned on or it
-enters the merge queue: main can move after the push, and the queue,
-which rebases, would drop a branch that no longer replays and build
-again every entry behind it. [`ci/rebaseable.tl`] reads GitHub's
-`rebaseable`; with `--refuse` it asks GitHub to take such a pull request out of the
-queue and turn its auto-merge off, and fails, saying which ask took. Without
-`--refuse`, it also fails where none of its reads got any reply from GitHub: it is
-the one GitHub API call a pull request's run makes through the pinned driver, so a
-pin that cannot reach api.github.com (its TLS refused) fails there, not in the
-queue. rebaseable.yml runs
-on pull_request, the pull request's own copy of the workflow, for a branch of this
-repository into main alone: GitHub's policy for a public repository starts no
-pull_request_target run. The `ci/` and bootstrap it runs with its write
-token are main's (the event's base commit), not the branch's. [`ci/rebaseable_test.tl`] drives it against a fake client.
 
 `fuzz` and `fuzz-cancelled` are fuzz.yml's, and record no operation.
 `fuzz` runs the sanitized tool (`sanitized/bin/cosmic` in the build
@@ -588,11 +584,9 @@ named `weekly-review/<date>-<words>`, held in the bundle (`git bundle
 verify`, then a fetch of that branch alone), 1 to 20 commits above that
 commit with it in its history, changes nothing under `.github/` or
 `ci/`, nor `bin/cosmic-bootstrap` (the driver CI runs, some of it with
-a token that writes: rebaseable.yml ran a pull request's own `ci/` and
-bootstrap with one on its auto-merge or enqueue until it took main's,
-and ci-images.yml builds `ci/images/` on a push, though it skips
-`weekly-review/**`; a fix there is a person's to make), and has a one-line title
-and a bounded body. It is pushed with a lease on no value, so it makes
+a token that writes once the fix lands; ci-images.yml builds
+`ci/images/` on a push, though it skips `weekly-review/**`; a fix there
+is a person's to make), and has a one-line title and a bounded body. It is pushed with a lease on no value, so it makes
 the branch and refuses one that exists, the token in git's environment
 alone (`GIT_CONFIG_*`, an `http.extraheader`), and opened as a draft
 pull request; one that fails a check is skipped with a warning. It
@@ -609,7 +603,7 @@ Its two leg jobs (`platform`, and `checked` with its two phases,
 first and last steps through three composite actions:
 `.github/actions/leg-setup` (the container, the pinned zig, the zig
 build outputs and the driver), `.github/actions/leg-verdicts` (the
-host's name, main's verdicts and a failed queue try's) and
+host's name and main's verdicts) and
 `.github/actions/leg-teardown` (the driver's records, the container's
 removal and the tree's move back). A composite action's status
 functions see only its own steps, so leg-teardown reads the job's
@@ -617,79 +611,82 @@ status from an input (`job.status`).
 
 ### what runs where
 
-The merge queue gates a merge. main's push runs the Linux legs whole after
-it. macOS runs in
-neither: the daily run, a manual run of main and one that asks for it
-(`macos`) run its whole leg. A
-branch's push runs nothing.
+A train gates what lands. main's push fills the caches the next runs
+restore. The daily run and a manual run of main test all four legs whole,
+macOS among them, for the prerelease. Any other branch's push runs nothing.
 
-- **a push to a branch** runs no CI. The merge queue tests every change
+- **a push to a branch** that is no train runs no CI. A train tests every change
   before it lands, and the author's local checks (`bin/cosmic fix`,
   `bin/cosmic test`, [`ci/run-local`]) are the branch's (the tree's
   `doc/contributing.md`). A **manual run** (`workflow_dispatch`) of a
   branch runs what main's daily run does but macOS, unless it asks for
-  it (`-f macos=true`), and runs the checked and narrowing suites in the
-  queue's shares.
-- **a pull request** runs, in two jobs at once, the `ci` check the merge
-  queue requires of a pull request before it takes it. `linux-x86_64`
+  it (`-f macos=true`), and runs the checked and narrowing suites in a
+  train's shares. Its gate is named `gate`, not `ci`: nothing checks the
+  caches its ref holds, so it lets no commit onto main.
+- **a pull request** runs two jobs at once, and a gate named `gate`. `linux-x86_64`
   boots the tree and runs its native suite, ci/'s tests among it. `check`
   boots the tree too, checks the tree's
   format over the paths the pull request changed since its merge base with
   main (driver.tl changed-paths, `fix --check --changed`, which lays out
   only those and makes every check spanning files, the markers held to
   that base among them, over the whole tree), and runs the root caller's
-  tests. A draft runs the same check, and marking it ready
-  runs nothing. The native
+  tests. Where the pull request moves the driver's pin or changes a
+  fixture or what runs them ([`ci/changed_paths.tl`]'s `product_paths`),
+  `check` also runs linux-x86_64's assemble and regressions, which else
+  run first on a train, where a break stops every change in it,
+  and asks GitHub's API for an answer through the driver (`driver.tl
+  github-reach`). A draft runs the same check, and marking it ready runs
+  nothing. The native
   suite stands on main's verdicts ([`ci/orchestration.tl`]'s
   `standing_events`), so it runs only the tests the change reaches. It
   saves nothing.
-  A batch's pull request (a branch of this repository named
-  `claude/batch-*`, stacked by `internal/build/batch.tl` from members whose newest
-  `ci` jobs passed) runs no leg, and its gate passes: the
-  merge queue tests the batch on every leg. The skip goes by the
-  branch's name alone. The run it skips takes 22 min (p50) of each
-  batch's way to main.
-- **the merge queue** (`merge_group`) runs a pull request's two jobs; the
+- **a train** (a push to `train/**`) is a branch on main that holds several
+  reviewed changes, one commit each. Main's ruleset takes only a commit
+  whose `ci` check passed, and only a push's gate has that name. Once a
+  train's passes, main moves to that very commit. It runs a pull request's two jobs; the
   native suites of `linux-aarch64` and `alpine-x86_64`; `product`
   (linux-x86_64's assemble and regressions, the self-rebuild one among
   them); and both phases of the checked job. A leg's suite job runs the
   credential proofs too.
-  What only a whole leg runs is met after a change lands, on main's push,
-  and holds up the prerelease: the portable suite, the comparison of the
-  products, and, on linux-aarch64 and alpine-x86_64, assemble and the
-  regressions. linux-aarch64's assemble runs the modules of
-  [`ci/aarch64-linux-tests.txt`] on the checked core; the queue runs them in
+  What only a whole leg runs is met after a change lands, on the daily run
+  or a manual run, and holds up the prerelease: the portable suite, the comparison of the
+  products, and the regressions on linux-aarch64 and alpine-x86_64. Their
+  assemble runs first on main's push. linux-aarch64's assemble runs the modules of
+  [`ci/aarch64-linux-tests.txt`] on the checked core; a train runs them in
   that leg's native suite, on the release core.
-  It runs no macOS: five macOS runners served the queue, main's push and
-  every ready pull request, and on 2026-12-22 nothing landed for an hour
-  while 25 macOS jobs waited. A failure only macOS shows is met by the
+  It runs no macOS: the five macOS runners would serve every run, and
+  nothing would land while jobs waited for one. A failure only macOS shows is met by the
   daily run, and holds up the prerelease too. The checked suite runs
   in three shares at once (`linux-x86_64-checked-1` to `-3`,
-  `cosmic test --shard`), so it is not the entry's longest job. A share
+  `cosmic test --shard`), so it is not the train's longest job. A share
   cannot check the C functions alone: it writes the ones its tests did
   not enter (`COSMIC_TEST_UNENTERED`), and the `ci` gate fails for one
-  no share entered ([`ci/unentered.tl`], `unentered-join`), as
-  main's push, which runs the suite whole, does. The checked
+  no share entered ([`ci/unentered.tl`], `unentered-join`), as the
+  daily run, which runs the suite whole, does. The native suite does not
+  stand in for it: the checked core has some 170 functions that the
+  release build inlines or leaves out. The checked
   narrowing suite runs in three shares too
   (`linux-x86_64-checked-narrowing-1` to `-3`): whole, standing on no
-  verdict, it reached its deadline. An entry takes as long as its longest job. Main moves
-  only through the queue, so its check of what changed holds main's whole
-  tree.
-- **a push to main** runs the three Linux legs whole (the native suite,
-  the credential proofs, assemble, the regressions, the portable suite,
-  the attestation and the product), the
-  checked core's whole suite and the whole suite on a checked run (the
-  `checked` job's two phases), and the gate compares the three products
-  (`COSMIC_CI_PRODUCTS=3`). It publishes nothing yet. It does not repeat
-  the format check, which the queue made of the very commit; the weekly
-  and a manual run check the whole tree's format. Each leg
-  stands on the verdicts its queue job reached for the commit.
+  verdict, it reached its deadline. A train takes as long as its longest job. Main moves
+  only to a train's commit, so its check of what changed holds main's whole
+  tree. A test that fails stops no other (no `--bail`): the changes of a
+  train are several, and one run of a suite names each to leave out.
+- **a push to main** runs what fills the caches: a pull request's two jobs
+  and the native suites of `linux-aarch64` and `alpine-x86_64`. Each suite
+  saves its leg's verdicts, compiles and zig outputs, and `check` the memo of
+  the tree checks. Each suite job also assembles, so a train's `product`
+  and checked jobs and the daily run find their cores built. What it runs that
+  the train did not is those two legs' assemble. It publishes nothing.
 - **the daily scheduled run** and **a manual run** of main (or one with
-  `macos`) run all that and the macOS leg, and the gate compares the four products, which
+  `macos`) run all four legs whole (the native suite, the credential
+  proofs, assemble, the regressions, the portable suite, the attestation and
+  the product) and the `checked` job's two phases, each whole. The gate
+  compares the four products (`COSMIC_CI_PRODUCTS=4`), which
   prerelease.yml publishes: a prerelease is tested on all four legs, and
   some hours behind main (`prerelease-follow`, below). The daily run and a manual run stand on the
-  verdicts main's pushes left, as a push does (`COSMIC_CI_EVENT`), and
-  macOS's leg on the last daily run's; Sunday's,
+  verdicts main's pushes left, as a push does (`COSMIC_CI_EVENT`); a push
+  keeps no row of the portable suite, so that suite runs nearly whole.
+  macOS's leg and the checked suites stand on the last daily run's. Sunday's,
   the weekly run, stands on none, runs the fixed-point regression, and
   builds zig's caches cold. A manual run with `every_test` stands on none
   either, and one with `fixed_point` runs that regression too. macOS
@@ -699,80 +696,29 @@ branch's push runs nothing.
   weekly run, which saves none, catches a test that turns on the path.
 
 Each job is a plain sequence of steps on one runner, and none waits on
-another but the gate; a pull request and the queue split linux-x86_64's leg
-into jobs. Three things are relayed
-between runs, by the relay (relay.yml), a workflow of its own that runs on
-each push to main a minute after the merge, apart from ci.yml's pushes,
-which wait on each other and save only as they end, 15 to 30 minutes
-later. Each of the merge queue's legs, where its native suite passed,
-trims its verdicts to what it used and uploads them with the name of the
-cache its host keeps them in (`queue-verdicts-<leg>`, kept a day;
-`driver.tl verdicts-name`). The relay finds that run (`driver.tl
-queue-run`, the job's `actions: read`), restores main's newest verdicts of
-that cache (`driver.tl verdicts-key`), merges the queue's into them
-(`driver.tl verdicts-merge`, [`ci/queue_verdicts.tl`]) and saves
-them; main's push of the commit takes them in too, before its suites. The
-queue's run saves no cache, its caches scoped to its ref, so without the
-relay the next queue entry stood on main's last save, a commit or more
-behind, and ran its whole native suite where that commit moved a key. A
-row stands only for a test whose key is the same, so the relay decides how
-many tests stand, never whether one is right, and no step of it fails a
-job. No queue run saves a cache, but a queue ref's name comes again
-where a pull request is queued again on the same commit of main, and a
+another but the gate. main's caches are all that one run takes from
+another: no run downloads another run's artifacts. A pull request or a
+train stands on what main's last finished push saved, and a
+train's checked shares on what the last daily run saved. A row stands
+only for a test whose key is the same, so a cache decides how many tests
+stand, never whether one is right.
+
+No train's run saves a cache, but a train may be pushed to again, and a
 run restores its own ref's caches before main's; a cache there was saved
-by code the queue ran, perhaps an earlier head that never merged, whose
+by code an earlier run of the ref ran, whose
 archive a restore extracts over the checkout. So every job that restores
-a cache waits on the `queue-ref` job, which restores none and fails a
-queue run whose ref holds one (`driver.tl queue-ref-caches`), and the
+a cache waits on the `train-ref` job, which restores none and fails a
+train whose ref holds one (`driver.tl ref-caches`), and the
 `ci` gate lists them again once every job has run, for a cache written
 while the run ran. A cache GitHub evicted before the second listing goes
-unseen. The same job's last step (`driver.tl queue-head`) writes to the
-run's summary the pull request the entry is of, the commits it tests and
-the commit the pull request's branch is at, so a run that tested a stale
-copy of a branch shows it at once.
+unseen.
 
-A queue leg that failed uploads the rows it used too
-(`queue-tried-verdicts-<job>`, kept a day). A checked shard and the
-narrowing suite upload theirs whether they pass or fail, and a release
-leg's suite that passed left its rows as `queue-verdicts-<leg>`. The
-next try of the same pull request finds the newest failed run that has
-ended and holds that job's artifact, or else that leg's
-(`driver.tl queue-tried-run`), and merges it in before its suites, so a
-suite the deadline stopped (COSMIC_TEST_DEADLINE) keeps its passes for
-that try. The code a run ran can write any row, so it takes a
-run only where GitHub's record shows that run ran merged code and this
-try's change: the commit its entry was put on is on main (a queue commit
-holds the entries ahead of it too, and one dropped from the queue never
-merges), and its commit changes the same files, by name, name before,
-content and mode, as this try's does (an earlier head of the pull request never
-merges either). The run's `queue-ref` job and the gate's second listing
-must both have passed, and its ref must hold no cache now. Only a run's
-first attempt counts (an attempt again keeps the earlier one's artifacts
-and jobs), and the download takes the one artifact the lookup checked,
-by its id.
-A leg's suite takes in its entry's base run's `queue-verdicts-<leg>` too.
-Each checked and narrowing share takes in the same share's
-`queue-tried-verdicts-<job>` from its entry's base run
-(`driver.tl queue-base-run`). A test's share turns on its id alone
-(`internal/build/test.tl`'s `dealt`), so the same share holds the same
-tests.
-The queue's `check` job, where its check passed, seals the memo of the
-tree checks (the shared rows of `internal/build/check_memo.tl`, in the cache
-directory: `driver.tl checks-seal` keeps the rows the run used, in one
-file with no write-ahead log) and uploads it (`queue-checks-linux-x86_64`);
-the relay downloads it, holds it to a memo with rows, and saves it
-(`checks-linux-x86_64-<sha>`, [`ci/checks_seal.tl`]). The format
-check of a pull request or a queue entry restores the newest, so the tree
-checks check again only the files its rows do not cover: from cold they
-take some 3.5 minutes. Each queue leg also uploads the compiles and
-parses it trimmed (`queue-compiles-<leg>`); the relay, a job a leg, saves
-them (`compiles-<leg>-queue-<sha>`), and main's push boots on them in
-place of the entry it restored, so a pull request or a queue entry that
-boots soon after a merge takes them rather than compiling the tree from
-cold (about a minute).
-No other markers, products or verdicts reach main's push: the queue's
-`product` and checked jobs relay nothing to it, so
-it runs those rows again.
+The format check stands on the memo of the tree checks (the shared rows of
+`internal/build/check_memo.tl`, in the cache directory). `driver.tl
+checks-seal` ([`ci/checks_seal.tl`]) keeps the rows the run used, in one file
+with no write-ahead log, and main's push saves it
+(`checks-linux-x86_64-<sha>`). From cold the tree checks take some 3.5
+minutes.
 
 `COSMIC_CI_SAVES` is `true` only for a push to main and the scheduled runs,
 the only runs that save a cache, and is decided in the top-level `env`. The
@@ -780,8 +726,11 @@ driver does not read it (it is `COSMIC_CI_*`, which a suite's workers are
 never given).
 
 The platform job's `include` is an expression that chooses a list by the
-kind of run (`linux-x86_64` and `check` for a pull request; for the
-queue these, `product` and the two other Linux legs' suites; the three Linux legs whole for a push to main; all four for the daily run and a manual run of main or with `macos`; every leg but macOS for another manual run),
+kind of run (`linux-x86_64` and `check` for a pull request; for a
+train these, `product` and the two other Linux legs' suites; for a push
+to main a train's without `product`; for the daily run and a manual run
+of main or with `macos` all four legs whole; for another manual run every
+leg but macOS),
 each listing every job: an `include` entry naming a leg
 no dimension holds would start that leg anyway (GitHub adds an entry that
 fits no combination as one of its own). Each entry names the job
@@ -790,23 +739,17 @@ fits no combination as one of its own). Each entry names the job
 `suite`, `check` or `product`). internal/build/workflows_test.tl reads each list as
 GitHub would.
 
-A newer manual run supersedes a branch's, but every main run finishes and
+A newer push to a train supersedes its run, and a newer manual run a branch's, but every main run finishes and
 main's pushes run
 one at a time, in one concurrency group, so the caches they save land in
-commit order. The relay (relay.yml) saves apart, a minute after each
-merge, so a leg's push of a commit main has moved past saves no
-verdicts or compiles (`driver.tl main-newest`): its save, made later, would
-be the newest and lack the newer commit's. So the rows the relay does not
-carry (the portable suite's, the regressions') reach a leg's cache from a
-push still at main's head when its leg ends, and run again until one is.
+commit order.
 macOS's rows and compiles come from the daily run alone, the only one that
 runs its leg and saves. GitHub keeps one pending run per group and cancels it when a
 third arrives, so a commit that lands while main is busy and another run
 waits gets no run. The scheduled runs have a group of their own: pending
 behind a push, the next push would cancel one. A manual run has a group per ref: it saves nothing, so in
 main's group it could cancel a pending push, or be cancelled by one.
-Batching the merge queue (its group size, a repository setting) divides
-the queue's and main's runs by the group's size.
+A train divides its own and main's runs by the number of changes it holds.
 
 ### the Linux legs' container
 
@@ -909,7 +852,7 @@ alone.
 A download that fails its job (the `ci` join's products and
 prerelease.yml's) is tried
 twice, because the artifact service fails a request now and then and a
-failure ejects a queue entry. The first try tolerates failure. Where it
+failure fails a whole train. The first try tolerates failure. Where it
 failed, a step removes the target directory and sleeps 30 seconds, and the
 second try runs without that tolerance, so a failure of both fails the
 job. The action retries its own requests and extractions a few seconds
@@ -937,6 +880,7 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/bootstrap_test.tl`]: bootstrap_test.tl
 [`ci/build_paths.tl`]: build_paths.tl
 [`ci/cache_trim.tl`]: cache_trim.tl
+[`ci/changed_paths.tl`]: changed_paths.tl
 [`ci/checks_seal.tl`]: checks_seal.tl
 [`ci/driver.tl`]: driver.tl
 [`ci/driver_fixture.tl`]: driver_fixture.tl
@@ -950,13 +894,8 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/prerelease_gate_test.tl`]: prerelease_gate_test.tl
 [`ci/prerelease_sweep_test.tl`]: prerelease_sweep_test.tl
 [`ci/prerelease_test.tl`]: prerelease_test.tl
-[`ci/queue_verdicts.tl`]: queue_verdicts.tl
-[`ci/rebaseable.tl`]: rebaseable.tl
-[`ci/rebaseable_test.tl`]: rebaseable_test.tl
 [`ci/release_promote_test.tl`]: release_promote_test.tl
 [`ci/report_test.tl`]: report_test.tl
-[`ci/requeue.tl`]: requeue.tl
-[`ci/requeue_test.tl`]: requeue_test.tl
 [`ci/review.tl`]: review.tl
 [`ci/review_open_test.tl`]: review_open_test.tl
 [`ci/review_test.tl`]: review_test.tl
@@ -965,6 +904,7 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/run_local_proof.tl`]: run_local_proof.tl
 [`ci/strict-files.txt`]: strict-files.txt
 [`ci/suite_output.tl`]: suite_output.tl
+[`ci/train_test.tl`]: train_test.tl
 [`ci/unentered.tl`]: unentered.tl
 [`ci/zig_mirrors_test.tl`]: zig_mirrors_test.tl
 [`ci/zig_prune.tl`]: zig_prune.tl

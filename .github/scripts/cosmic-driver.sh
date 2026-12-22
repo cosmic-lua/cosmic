@@ -1,8 +1,8 @@
 #!/bin/sh
 # Bootstraps the pinned CI driver for the workflows' jobs, through the
 # cosmic-driver action (.github/actions/cosmic-driver), which restores
-# its cache and runs this from ci/, or, in ci.yml's merge-queue checks
-# of the queue ref's caches, alone, with no cache restored:
+# its cache and runs this from ci/, or, in ci.yml's checks
+# of a train's ref's caches, alone, with no cache restored:
 #
 #     sh ../.github/scripts/cosmic-driver.sh [zig-cache]
 #
@@ -75,7 +75,7 @@ if [ "${1-}" = zig-cache ]; then
   # saves after them, each leg its own, trimmed to what the run reached
   # where it passed (ci/verdicts.tl). Whether a suite stands on
   # them is ci/orchestration.tl's (`stands`): every leg does, in
-  # a push's run and the merge queue's -- the Linux legs sandboxed, the
+  # a push's run and a pull request's -- the Linux legs sandboxed, the
   # macOS leg keyed by declared inputs unenforced, as the tree's tool
   # and pinned driver key every unsandboxed run -- and none in a manual or
   # scheduled run.

@@ -25,16 +25,6 @@ function artifact_fd_fixture.program_of(relaunch: Proc.Relaunch): string
   return program
 end
 
---- This start's relaunch, skipping the test where it has none (a host
---- program, which no start of the core relaunches).
---- @return the relaunch
-function artifact_fd_fixture.relaunch_or_skip(): Proc.Relaunch
-  local relaunch, _ = Proc.relaunch()
-  if relaunch == nil then Test.skip("this program has no relaunch to try") end
-  local found = assert(relaunch, "Test.skip ends the test where there is no relaunch")
-  return found
-end
-
 --- The descriptor a relaunch hands its child in `slot`.
 --- @param relaunch the relaunch
 --- @param slot the descriptor's number in the child
@@ -147,7 +137,7 @@ end
 --- @param tmp the test's temporary directory
 --- @param policy the policy the calling child runs under, nil for none
 function artifact_fd_fixture.swapped_link_changes_nothing(tmp: string, policy?: Sandbox.Policy)
-  local relaunch = artifact_fd_fixture.relaunch_or_skip()
+  local relaunch = Test.relaunch()
   local slot = artifact_fd_fixture.slot_of(relaunch, "COSMIC_PORTABLE_ARTIFACT_FD")
   local through = "/proc/self/fd/" .. tostring(slot)
   local linked, _ = sys.stat(through)

@@ -2,9 +2,7 @@
 # JSON5 read alike; a longer script lives under .github/scripts/.
 #
 # A leg job's verdicts, after leg-setup (the host's name runs the CI
-# driver): name the host, restore main's newest verdicts for it, and in
-# the merge queue take in what the entry's base's run left and what this
-# pull request's last failed try reached. A job uses it as one step with
+# driver): name the host and restore main's newest verdicts for it. A job uses it as one step with
 # `id: verdicts`; its saves read `key` and `matched-key`. A restore
 # decides how many tests stand, never whether a verdict is right.
 #
@@ -23,17 +21,6 @@
       default: "",
     },
     runner: {description: "The job's runner label", required: true},
-    tried: {description: "The artifact a failed try of this job in the merge queue uploads", required: true},
-    passed: {
-      description: "The artifact a passed try of this leg uploads, where this job reads one; empty for none",
-      required: false,
-      default: "",
-    },
-    base: {
-      description: "The artifact this job takes from its base entry's merge-queue run, where that is not `passed`; empty to take `passed`",
-      required: false,
-      default: "",
-    },
     shell: {
       description: "The shell the job's steps run under (`leg-shell {0}` in a container, else sh)",
       required: false,
@@ -75,84 +62,6 @@
           key: "${{ steps.host-id.outputs.verdicts }}",
           "restore-keys": "${{ steps.host-id.outputs.verdicts }}\n",
         },
-      },
-      # A merge-queue entry takes in the rows its base's queue run left,
-      # or the nearest entry's before it that left some, of a commit the
-      # entry holds (ci/queue_verdicts.tl's `find_base`): it starts as the
-      # base merges or before, ahead of the relay's save as main's. Only a job that names the base's artifact:
-      # a release leg's suite job reads a passed try's (`passed`), and each checked and narrowing share reads the
-      # same share of the base's run (`base`), which holds the same tests
-      # since a test's share turns on its name alone (test.tl's `dealt`).
-      # None of the three fails the job.
-      {
-        name: "find the merge queue's run of this entry's base",
-        id: "base-run",
-        if: "github.event_name == 'merge_group' && (inputs.base != '' || inputs.passed != '')",
-        "working-directory": "ci",
-        shell: "sh",
-        "continue-on-error": true,
-        env: {SHA: "${{ github.event.merge_group.base_sha }}", HEAD: "${{ github.sha }}", ARTIFACT: "${{ inputs.base || inputs.passed }}", GH_TOKEN: "${{ github.token }}"},
-        run: "cosmic-ci queue-base-run",
-      },
-      {
-        name: "download the base's verdicts",
-        id: "base-download",
-        if: "steps.base-run.outputs.artifact != ''",
-        "continue-on-error": true,
-        uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333", # v8.0.2
-        with: {
-          "artifact-ids": "${{ steps.base-run.outputs.artifact }}",
-          "merge-multiple": true,
-          path: "${{ runner.temp }}/base-verdicts",
-          "run-id": "${{ steps.base-run.outputs.run }}",
-          "github-token": "${{ github.token }}",
-        },
-      },
-      {
-        name: "take in the base's verdicts",
-        if: "steps.base-download.outcome == 'success'",
-        "working-directory": "ci",
-        shell: "${{ inputs.shell }}",
-        "continue-on-error": true,
-        run: "cosmic-ci verdicts-merge \"${{ runner.temp }}/base-verdicts\"",
-      },
-      # A merge-queue run takes in what the last failed try of its pull
-      # request, built on main with the same change, reached (ci/queue_verdicts.tl's
-      # `find_tried`): the queue keeps no cache, so this is all a try
-      # the deadline stopped keeps. None of the three fails the job.
-      {
-        name: "find this pull request's last failed try in the merge queue",
-        id: "tried-run",
-        if: "github.event_name == 'merge_group'",
-        "working-directory": "ci",
-        shell: "sh",
-        "continue-on-error": true,
-        env: {HEAD_REF: "${{ github.event.merge_group.head_ref }}", BASE_SHA: "${{ github.event.merge_group.base_sha }}", SHA: "${{ github.sha }}", ARTIFACT: "${{ inputs.tried }}", PASSED_ARTIFACT: "${{ inputs.passed }}", RUN_ID: "${{ github.run_id }}", GH_TOKEN: "${{ github.token }}"},
-        run: "cosmic-ci queue-tried-run",
-      },
-      {
-        name: "download the last failed try's verdicts",
-        id: "tried-download",
-        # By the id the lookup checked: a run attempted again holds a
-        # newer artifact of the same name.
-        if: "steps.tried-run.outputs.artifact != ''",
-        "continue-on-error": true,
-        uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333", # v8.0.2
-        with: {
-          "artifact-ids": "${{ steps.tried-run.outputs.artifact }}",
-          "merge-multiple": true,
-          path: "${{ runner.temp }}/tried-verdicts",
-          "run-id": "${{ steps.tried-run.outputs.run }}",
-          "github-token": "${{ github.token }}",
-        },
-      },
-      {
-        name: "take in the last failed try's verdicts",
-        if: "steps.tried-download.outcome == 'success'",
-        "working-directory": "ci",
-        shell: "${{ inputs.shell }}",
-        "continue-on-error": true,
-        run: "cosmic-ci verdicts-merge \"${{ runner.temp }}/tried-verdicts\"",
       },
     ],
   },

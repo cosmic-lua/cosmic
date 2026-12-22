@@ -69,25 +69,18 @@ local function test_median()
   assert(Report.median({ 4, 1, 3, 2 }) == 2.5)
 end
 
---- A push to main that reuses the queue's run has no platform legs but
---- `reuse` and the `seed` legs, which are none: its wall is no seed's,
---- and it adds no row to the legs' medians. The checked job, beside the
---- legs, is one, and a run's wall where it is the slowest.
-local function test_reuse_and_seed_are_no_platform_jobs()
-  for _, name in ipairs({ "ci", "reuse", "seed", "seed (macos-aarch64, macos-15)",
-      "seed (linux-x86_64-checked, ubuntu-24.04, true)" }) do
-    assert(not Report.is_platform_job(name), name)
-  end
-  for _, name in ipairs({ "linux-x86_64", "macos-aarch64", "linux-x86_64-checked", "seeder" }) do
+--- The join is no platform job, so a run's wall is never its. The checked
+--- job, beside the legs, is one, and a run's wall where it is the slowest.
+local function test_the_join_is_no_platform_job()
+  assert(not Report.is_platform_job("ci") and not Report.is_platform_job("gate"))
+  for _, name in ipairs({ "linux-x86_64", "macos-aarch64", "linux-x86_64-checked" }) do
     assert(Report.is_platform_job(name), name)
   end
   local run: Report.Run = { id = "1", event = "push", branch = "main", sha = "a", conclusion = "success",
     attempt = "1", suites = {}, missing = {}, qualifies = false, why = "", jobs = {
-      { name = "reuse", seconds = 20, steps = {} },
-      { name = "seed (macos-aarch64, macos-15)", seconds = 90, steps = {} },
       { name = "ci", seconds = 120, steps = {} },
     } }
-  assert(Report.slowest(run) == nil, "a seeded run's slowest platform job")
+  assert(Report.slowest(run) == nil, "the join is a run's slowest platform job")
   run.jobs[#run.jobs + 1] = { name = "linux-x86_64", seconds = 60, steps = {} }
   assert(assert(Report.slowest(run)).name == "linux-x86_64")
   run.jobs[#run.jobs + 1] = { name = "linux-x86_64-checked", seconds = 61, steps = {} }
@@ -272,8 +265,8 @@ local function artifact(f: Fake, run: string, runtime: string, harness: string,
 end
 
 local function run_entry(id: integer, conclusion: string, attempt: integer): string
-  return '{"id":' .. tostring(id) .. ',"event":"merge_group","head_branch":' ..
-    q("gh-readonly-queue/main/pr-" .. tostring(id)) .. ',"head_sha":' ..
+  return '{"id":' .. tostring(id) .. ',"event":"push","head_branch":' ..
+    q("train/" .. tostring(id)) .. ',"head_sha":' ..
     q(string.rep(tostring(id % 10), 40)) .. ',"conclusion":' .. q(conclusion) ..
     ',"run_attempt":' .. tostring(attempt) .. "}"
 end
@@ -297,7 +290,7 @@ local function report(f: Fake, args: {string}): Answer, string
   return { code = answered.code, ok = answered.code == 0, stdout = answered.out }, answered.out .. answered.err
 end
 
---- Six merge-queue runs, newest first, four shown (--runs 4):
+--- Six trains' runs, newest first, four shown (--runs 4):
 --- - 40 moved the harness from 30's;
 --- - 30 held 20's: the runs between were cancelled (25) or kept no
 ---   artifact (22), and tell nothing;
@@ -309,7 +302,7 @@ end
 local function test_report_reads_runs_jobs_and_suite_rows(tmp: string)
   local f = fake(tmp)
   answer(f, "repos/" .. repository .. "/actions/workflows/ci.yml/runs?status=completed" ..
-      "&per_page=14&event=merge_group", '{"workflow_runs":' .. list_of({
+      "&per_page=14&event=push&branch=main", '{"workflow_runs":' .. list_of({
         run_entry(40, "success", 1), run_entry(30, "success", 1),
         run_entry(25, "cancelled", 1), run_entry(22, "failure", 1),
         run_entry(20, "success", 2), run_entry(10, "success", 1) }) .. "}")
@@ -333,8 +326,8 @@ local function test_report_reads_runs_jobs_and_suite_rows(tmp: string)
   local function has(needle: string)
     assert(text:find(needle, 1, true), "the report lacks " .. needle .. ":\n" .. text)
   end
-  has("# CI runs: ci.yml, merge_group event, last 4")
-  has("## Run 40 (success, gh-readonly-queue/main/pr-40, attempt 1, 000000000000)")
+  has("# CI runs: ci.yml, push event on main, last 4")
+  has("## Run 40 (success, train/40, attempt 1, 000000000000)")
   has("- Wall: 13m 00s (linux-x86_64, the slowest platform job)")
   has("- Qualifies: no (linux-x86_64 checked: harness moved; linux-x86_64 local: harness moved)")
   has("- Qualifies: yes (runtime and harness epoch and timeout held since run 20)")
@@ -398,9 +391,9 @@ local function test_report_refuses_a_bad_line_and_a_missing_token(tmp: string)
   -- GitHub's refusal is the report's failure, and names its status.
   local failed, why = report(f, { "--runs", "3" })
   assert(failed.code == 1 and why:find("HTTP 404", 1, true) ~= nil, why)
-  -- A branch may hold "/", as a merge queue's and feature/x do.
-  local branched, asked = report(f, { "--branch", "gh-readonly-queue/main/pr-1" })
-  assert(branched.code == 1 and asked:find("&branch=gh-readonly-queue/main/pr-1", 1, true) ~= nil, asked)
+  -- A branch may hold "/", as a train's and feature/x do.
+  local branched, asked = report(f, { "--branch", "train/1" })
+  assert(branched.code == 1 and asked:find("&branch=train/1", 1, true) ~= nil, asked)
   -- Without a client of its own, the report makes the live one from its
   -- environment, which needs a token.
   local got = assert(Flags.parse({}, 1, Report.spec()))

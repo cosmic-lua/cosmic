@@ -10,7 +10,7 @@ end
 
 --- `cosmic -e <chunk> [args...]`: runs `chunk` as the body of a Teal file, against this binary's own standard
 --- library, with no tree around it. The chunk is parsed, checked as strictly as a tree build checks (a warning
---- is refused with an error, but an unused name is let pass) and compiled by [`internal.build.standalone`], which keeps a clean compile as it keeps a file's;
+--- is refused with an error, but an unused name is let pass, as is a `c and x or y`, which a file is refused for) and compiled by [`internal.build.standalone`], which keeps a clean compile as it keeps a file's;
 --- a chunk the checker refuses does not run, and exits 4 ([`exit_status.uncompiled`]) with the checker's own messages. It reaches the standard library as a file does, by
 --- `require("cosmic.json")` with a literal name, and may require the tool's own modules too, which are the
 --- tool's one-liner's to use, and the modules of the working directory's tree, as a file at its root does
@@ -39,7 +39,7 @@ function eval.run(argv: {string}, name?: string): integer
   if loaded == nil then
     local Fs = require("cosmic.fs")
     local _, _ = Fs.put(Fs.stderr, trouble .. "\n")
-    log:complain((name or "-e") .. " runs its chunk as Teal, checked as a file is: see `cosmic help -e`")
+    log:complain((name or "-e") .. " runs its chunk as Teal, checked: see `cosmic help -e`")
     return if outcome.refused then exit_status.uncompiled else 1 end
   end
   local arguments: mut {string} = {}

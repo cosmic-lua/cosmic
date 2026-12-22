@@ -624,7 +624,7 @@ end
 --- name as declared (`Money.format`) or by its last part (`format`), or a file (`doc/a.md`), which only links name.
 --- It reads what the checker resolved, not text, so a word in prose or a field of the same name elsewhere is no
 --- use; a comment's link to it is. Each is a line of [`Shell.grep`]'s shape, the file's line as `text`. None where
---- nothing refers to it; raises where the tree does not build. `uses` builds the tree first where no build has.
+--- nothing refers to it; raises where `cosmic uses` fails. `uses` builds the tree first where no build has.
 --- @entry an agent's snippet calls it by name
 function Host.uses(symbol: string, paths?: {string}): mut {Host.Hit}
   if symbol:sub(1, 1) == "-" then
@@ -656,10 +656,14 @@ end
 --- Each exported function under `paths` (all of the tree where none) that no code outside its own file uses, tests
 --- left out, as `cosmic uses --unused` finds them (a `main` left out too): what could be local or dropped, as
 --- `Module.name` (`Text.center`),
---- in file and line order; raises where the tree does not build.
+--- in file and line order; raises where `cosmic uses` fails.
 --- @entry an agent's snippet calls it by name
 function Host.unused(paths?: {string}): mut {string}
   local ran, found = cosmic_json("uses", "--unused", paths)
+  -- `uses --unused` fails on no path it is given: only where its docs cannot be read, the tool is stale, or the program
+  -- runs past the snippet's time, is ended or prints more than a capture keeps (16 MiB); an empty list would then be a
+  -- wrong answer.
+  -- mutation: race: only a failing host or program reaches it, which no test makes cheaply
   if not ran.ok or ran.cut then error("host: unused: " .. ran.output, 2) end
   local names: mut {string} = {}
   for _, unused in ipairs(found) do

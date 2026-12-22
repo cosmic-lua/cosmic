@@ -212,8 +212,8 @@ local held: Held = { seen = {}, count = 0, key = nil, kept = nil }
 local HELD_MOST <const> = 64
 
 --- What the checker makes of `source`, the file `file`, alone ([`Pipeline.checked_alone`]) as [`standalone.code`] asks:
---- with the tool's own modules where `own`, and an unused name refused where `strict`. nil and why where the options of a
---- file alone cannot be had.
+--- with the tool's own modules where `own`, and an unused name refused where `strict`; `own` and not `strict`, a chunk
+--- of `-e`, also lets a `c and x or y` (and_ternary) pass. nil and why where the options of a file alone cannot be had.
 local function checked(file: string, source: string, own: boolean, strict: boolean): Checker.Alone?, string
   local Pipeline = require("internal.build.pipeline")
   local key = file .. "\0" .. tostring(own) .. tostring(strict)
@@ -236,6 +236,8 @@ local function checked(file: string, source: string, own: boolean, strict: boole
   -- A run is no review: an unused name is let pass, as an agent's snippet lets it pass. `--check`, `cosmic fix`
   -- and a tree's tests still refuse it.
   options.lax = not strict
+  -- A chunk of `-e` is a throwaway no tree keeps: a `c and x or y` in it is let pass too.
+  options.throwaway = own and not strict
   -- A file's entry point is held to a declaration, as `cosmic fix` holds it in a tree; a chunk's exit code is not.
   local entry = not own
   if held.seen[key] == nil then
@@ -354,7 +356,8 @@ function standalone.runs_alone(file: string, source: string): boolean
   return true
 end
 
---- `source`, a chunk of `cosmic -e` named `file`, checked as a file at the root of the working directory's tree is, and compiled to a
+--- `source`, a chunk of `cosmic -e` named `file`, checked as a file at the root of the working directory's tree is (but
+--- for an unused name and a `c and x or y`, which a chunk lets pass), and compiled to a
 --- loaded chunk: it requires that tree's modules ([`internal.build.chunk_requires`]) as well as `cosmic.*` and the tool's own, and each it
 --- reaches is checked with it and runs at its first `require`. Not cached: the modules it reaches may change under it.
 --- `outcome` as [`standalone.code`] says.
@@ -374,6 +377,7 @@ function standalone.compile_nearby(file: string, source: string, outcome?: impor
       return carried(module) or near(module)
     end }
   options.lax = true
+  options.throwaway = true
   local made = Pipeline.checked_alone(file, source, options, nil, false, false)
   local code = made.code
   if code == nil then
