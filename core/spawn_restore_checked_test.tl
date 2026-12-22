@@ -84,6 +84,14 @@ end
 --- kernel, is recorded, and a later wait reaps its program and its init.
 local function test_a_failed_start_that_outlasts_its_wait_is_reaped_later(tmp: string)
   local probe = assert(Fake.build(tmp .. "/fake", "internal.build.syscalls_tool_fake"))
+  local able, refused = process.spawn({ path = probe, argv = { probe, "sleep", "30000" }, cwd = "/",
+    sandbox = { unveil = root_fixture.of { reads = { probe, "/proc", "/dev/null" } } } })
+  if able == nil then
+    Test.skip("the kernel refused the unveiled start: " .. tostring(refused))
+  else
+    assert(sys.kill(able, sys.SIGKILL))
+    assert(process.waitpid(able, false))
+  end
   local before = children()
   local waited = assert(process.spawn({ path = probe, argv = { probe, "sleep", "30000" }, cwd = "/" }))
   testing.fail_at("abandon_start")
@@ -100,7 +108,7 @@ local function test_a_failed_start_that_outlasts_its_wait_is_reaped_later(tmp: s
   local left = #process.sandbox_inits()
   assert(sys.kill(waited, sys.SIGKILL))
   assert(process.waitpid(waited, false))
-  if recorded == 0 then Test.skip("the kernel refused the unveiled start: " .. tostring(why)) end
+  assert(recorded == 1, "the failed start's init was not recorded")
   assert(left == 0, "the init was never reaped")
   assert(children() == before, "a child was left: " .. tostring(children()))
 end
