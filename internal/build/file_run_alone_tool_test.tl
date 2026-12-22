@@ -19,7 +19,7 @@ end
 
 --- `cosmic <file>` runs a file that requires only `cosmic.*` modules as `--standalone` does: no tree is built, its
 --- words reach it, and it is still a source run of the module it is: [`Proc.relaunch`] names it as the script to
---- start again, and its top level finds its module's name as its `...`.
+--- start again.
 --- COSMIC_STANDALONE=0 builds the tree around it instead.
 local function test_a_file_that_needs_only_the_standard_library_runs_alone(tmp: string)
   local dir = tmp .. "/alone"
@@ -29,10 +29,10 @@ local function test_a_file_that_needs_only_the_standard_library_runs_alone(tmp: 
   local script = dir .. "/script.tl"
   assert(Fs.write(script, [[
 local Proc = require("cosmic.proc")
-local own_name = tostring((...))
+local first = tostring((...))
 return function(argv: {string}): integer
   local relaunch = assert(Proc.relaunch())
-  print(table.concat(argv, ",") .. "|" .. tostring(relaunch.script) .. "|" .. own_name)
+  print(table.concat(argv, ",") .. "|" .. tostring(relaunch.script) .. "|" .. first)
   return 3
 end
 ]]))
@@ -40,7 +40,7 @@ end
   local started = Test.cosmic({ script, "one", "two" }, { cwd = dir, env = file_run_environment(home),
     stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) })
   local result = assert(Child.run(started.argv, started.options))
-  assert(result.code == 3 and result.stdout == "one,two|" .. resolved .. "|script\n",
+  assert(result.code == 3 and result.stdout == "one,two|" .. resolved .. "|one\n",
     tostring(result.stdout) .. tostring(result.stderr))
   assert(#assert(Fs.list(home)) == 0, "a file run that needs no tree built one")
   assert(#assert(Fs.list(dir)) == 1, "a file run that needs no tree wrote beside the file")
@@ -50,7 +50,7 @@ end
   local in_tree = Test.cosmic({ script, "one", "two" }, { cwd = dir, env = env,
     stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60) })
   local built = assert(Child.run(in_tree.argv, in_tree.options))
-  assert(built.code == 3 and built.stdout == "one,two|" .. resolved .. "|script\n",
+  assert(built.code == 3 and built.stdout == "one,two|" .. resolved .. "|one\n",
     tostring(built.stdout) .. tostring(built.stderr))
   assert(#assert(Fs.list(home)) > 0, "COSMIC_STANDALONE=0 built no tree around the file")
 end

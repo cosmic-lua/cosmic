@@ -6,6 +6,8 @@ local base <const> = "https://api.test/repos/owner/repo"
 local head <const> = string.rep("a", 40)
 local tip <const> = string.rep("b", 40)
 local older <const> = string.rep("c", 40)
+--- The commit the gate names a release of, as the API answers `commits/<sha>`.
+local committed <const> = '{"commit":{"committer":{"date":"2026-12-19T23:59:59Z"}}}'
 local releases_path <const> = "/releases?per_page=100"
 
 --- A client that answers each path below the repository from `answers`
@@ -67,19 +69,20 @@ local function test_a_run_of_a_commit_in_mains_history_is_written_out(tmp: strin
     ["/branches/main"] = branch_at(tip),
     ["/compare/" .. head .. "..." .. tip .. "?per_page=1"] = '{"status":"ahead"}',
     [releases_path] = releases_of(head),
+    ["/commits/" .. head] = committed,
   })
   local said = PrereleaseGate.gate(context(client, output))
   assert(said:find("publish follows", 1, true), said)
-  assert(assert(Fs.read(output)) == "run_id=7\nhead_sha=" .. head .. "\n")
+  assert(assert(Fs.read(output)) == "run_id=7\nhead_sha=" .. head .. "\nrelease=20261219-" .. head .. "\n")
   assert(table.concat(calls, "|") == "GET /actions/runs/7|GET /branches/main|GET /compare/" ..
-      head .. "..." .. tip .. "?per_page=1|GET " .. releases_path, table.concat(calls, "|"))
+      head .. "..." .. tip .. "?per_page=1|GET " .. releases_path .. "|GET /commits/" .. head, table.concat(calls, "|"))
   -- The tip itself, already the newest release's, needs no comparison.
   local at_tip = tmp .. "/tip"
   client, calls = fake({ ["/actions/runs/7"] = run_of(tip, "schedule", "success"), ["/branches/main"] = branch_at(tip),
-    [releases_path] = releases_of(tip) })
+    [releases_path] = releases_of(tip), ["/commits/" .. tip] = committed })
   PrereleaseGate.gate(context(client, at_tip, tip))
-  assert(#calls == 3, table.concat(calls, "|"))
-  assert(assert(Fs.read(at_tip)) == "run_id=7\nhead_sha=" .. tip .. "\n")
+  assert(#calls == 4, table.concat(calls, "|"))
+  assert(assert(Fs.read(at_tip)) == "run_id=7\nhead_sha=" .. tip .. "\nrelease=20261219-" .. tip .. "\n")
 end
 
 --- A commit main's history does not hold (a run dispatched on a tag or a
@@ -146,6 +149,7 @@ local function test_a_commit_older_than_the_newest_release_is_refused(tmp: strin
       ["/branches/main"] = branch_at(tip),
       ["/compare/" .. head .. "..." .. tip .. "?per_page=1"] = '{"status":"ahead"}',
       [releases_path] = releases,
+      ["/commits/" .. head] = committed,
       ["/compare/" .. older .. "..." .. head .. "?per_page=1"] = '{"status":"' .. status .. '"}',
     }
   end
@@ -182,9 +186,9 @@ local function test_a_commit_older_than_the_newest_release_is_refused(tmp: strin
   -- A commit newer than the newest release's passes.
   client = fake(answers("ahead", releases_of()))
   PrereleaseGate.gate(context(client, tmp .. "/ahead"))
-  assert(assert(Fs.read(tmp .. "/ahead")) == "run_id=7\nhead_sha=" .. head .. "\n")
+  assert(assert(Fs.read(tmp .. "/ahead")) == "run_id=7\nhead_sha=" .. head .. "\nrelease=20261219-" .. head .. "\n")
   -- No release yet: nothing to compare.
   client, calls = fake(answers("behind", "[]"))
   PrereleaseGate.gate(context(client, tmp .. "/none"))
-  assert(#calls == 4, table.concat(calls, "|"))
+  assert(#calls == 5, table.concat(calls, "|"))
 end

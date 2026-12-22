@@ -13,6 +13,12 @@ end
 
 commit_stamp.KEY = "commit_stamp"
 
+--- `YYYYMMDD-<commit>`: how cosmic names a release, the UTC day of the committer date, `seconds` after the epoch, then
+--- the commit.
+local function named(commit: string, seconds: integer): string
+  return Time.format_date(seconds * 1000000000):gsub("-", "") .. "-" .. commit
+end
+
 --- Whether the worktree path `path` (from the top, `/` between parts; a
 --- nested repository ends in `/`) is under `prefix`, the project root
 --- relative to the top: "." holds every path.
@@ -88,8 +94,19 @@ function commit_stamp.read(root: string, out?: string): string?, string
       if counts(path) then modified = true end
     end
   end
-  local day = Time.format_date(commit.committer.time * 1000000000):gsub("-", "")
-  return day .. "-" .. head .. (if modified then "+modified" else "" end), ""
+  return named(head, commit.committer.time) .. (if modified then "+modified" else "" end), ""
+end
+
+--- `YYYYMMDD-<commit>` of the commit the checkout at `root` is at, whatever its files hold: it takes no `status`,
+--- which reads every tracked file. Nil where git cannot say.
+function commit_stamp.head(root: string): string?
+  local repo, _ = require("cosmic.git").open(root, true)
+  if repo == nil then return nil end
+  local head, _ = repo:head()
+  if head == nil or head == false then return nil end
+  local commit, _ = repo:commit_info(head)
+  if commit == nil then return nil end
+  return named(head, commit.committer.time)
 end
 
 return commit_stamp

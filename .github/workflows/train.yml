@@ -3,7 +3,7 @@
 {
   name: "train",
 
-  # Lands the pull requests that carry the `train` label, several at once:
+  # Lands the pull requests that are ready and passed their checks, several at once:
   # each step builds a branch `train/run-<run id>-<attempt>` of them, whose push runs
   # ci.yml whole, moves main to that very commit once it passed, or takes
   # a failed train apart (ci/train.tl). It starts when a train's run of ci
@@ -31,9 +31,14 @@
       if: "github.ref == 'refs/heads/main' && github.repository == 'cosmic-lua/cosmic'",
       "runs-on": "ubuntu-24.04",
       "timeout-minutes": 15,
+      # The App's key is a secret of the environment `train`, which only
+      # main may use (and no longer a repository secret): a workflow pushed
+      # on another branch cannot read it.
+      # No deployment is recorded: the job runs every ten minutes.
+      environment: {name: "train", deployment: false},
       # To read the checks and runs, re-run a train's failed jobs, and
-      # comment on, label and close its pull requests; `issues` to make
-      # a label again that someone deleted.
+      # comment on and close its pull requests. It may set no status and no
+      # check, which could stand in for the `ci` that main requires.
       permissions: {contents: "read", checks: "read", actions: "write", "pull-requests": "write", issues: "write"},
       steps: [
         # main with its history, for the merges.
