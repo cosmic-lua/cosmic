@@ -32,6 +32,7 @@ local rsa_fixture = require("internal.build.rsa_fixture")
 local x509_fixture = require("internal.build.x509_fixture")
 local Bigint = require("cosmic.bigint")
 local Cipher = require("cosmic.cipher")
+local HttpReplyFixture = require("internal.build.http_reply_fixture")
 -- The raw X25519 on bytes, whose allocations are checked here.
 local raw_cipher = require("internal.cosmic.cipher")
 local Codec = require("cosmic.codec")
@@ -1297,11 +1298,7 @@ local function test_json_names_a_record_yyjson_could_not_allocate()
   assert(last >= 4, "format read the text twice and the number once: " .. tostring(last))
 end
 
---- A whole reply: a status line, `head`'s header lines, and `body`.
-local function reply(status: string, head: string, body: string): string
-  return "HTTP/1.1 " .. status .. "\r\n" .. head .. "Content-Length: " ..
-    tostring(#body) .. "\r\nConnection: close\r\n\r\n" .. body
-end
+local reply = HttpReplyFixture.whole
 
 local record Exchange
   name: string

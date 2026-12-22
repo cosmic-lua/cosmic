@@ -1,0 +1,107 @@
+# Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
+# JSON5 read alike; a longer script lives under .github/scripts/.
+{
+  name: "bench",
+
+  # By hand alone (doc/performance.md): times the benches it is given on the
+  # branch it runs on and on another commit, in turns on one runner, and says
+  # of each whether the branch is faster, slower or the same. The whole answer
+  # is the last step's log. It stands on no verdict and saves none, nor any cache.
+  "on": {
+    workflow_dispatch: {
+      inputs: {
+        platform: {
+          description: "The platform to time on",
+          type: "choice",
+          options: ["linux-x86_64", "linux-aarch64", "macos-aarch64"],
+          default: "linux-x86_64",
+        },
+        benches: {
+          description: "The files whose benches to time, or file:bench_name, with spaces between",
+          type: "string",
+          required: true,
+        },
+        against: {
+          description: "The old side: a branch or a whole commit id; empty for where the branch left main",
+          type: "string",
+          required: false,
+          default: "",
+        },
+        rounds: {
+          description: "The rounds, 6 or more: more show a smaller change, and take longer; empty for 20, or 40 on macOS",
+          type: "string",
+          required: false,
+          default: "",
+        },
+      },
+    },
+  },
+
+  permissions: {contents: "read"},
+
+  # A newer try of a branch on a platform replaces the one before.
+  concurrency: {
+    group: "bench-${{ inputs.platform }}-${{ github.ref }}",
+    "cancel-in-progress": true,
+  },
+
+  jobs: {
+    bench: {
+      name: "${{ inputs.platform }}",
+      # On the runner itself, in no container: the legs' containers change
+      # nothing a bench times but what a system call costs.
+      "runs-on": "${{ inputs.platform == 'macos-aarch64' && 'macos-15' || inputs.platform == 'linux-aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}",
+      "timeout-minutes": 90,
+      defaults: {
+        run: {"working-directory": "ci", shell: "sh"},
+      },
+      steps: [
+        {
+          uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
+        },
+
+        # The pinned zig, the leg's zig build outputs and the CI driver
+        # (.github/actions/leg-setup).
+        {
+          name: "set up the leg",
+          uses: "./.github/actions/leg-setup",
+          with: {leg: "${{ inputs.platform }}", shell: "sh"},
+        },
+
+        # The commit the branch left main at (ci/ceilings_base.tl).
+        {
+          name: "find where the branch left main",
+          id: "base",
+          if: "inputs.against == ''",
+          env: {SHA: "${{ github.sha }}", EVENT: "${{ github.event_name }}", REF: "${{ github.ref }}"},
+          run: "cosmic-ci ceilings-base",
+        },
+
+        # What the inputs say reaches the scripts in the environment alone, so
+        # that none of it is part of one.
+        {
+          name: "fetch the old side",
+          id: "old",
+          env: {AGAINST: "${{ inputs.against || steps.base.outputs.sha }}"},
+          run: "sh ../.github/scripts/bench.sh fetch",
+        },
+        {
+          name: "build and boot",
+          run: "sh ../.github/scripts/bench.sh boot",
+        },
+        {
+          name: "time the benches",
+          env: {
+            OLD: "${{ steps.old.outputs.sha }}",
+            BENCHES: "${{ inputs.benches }}",
+            # What each platform's noise asks for (doc/performance.md).
+            ROUNDS: "${{ inputs.rounds || inputs.platform == 'macos-aarch64' && '40' || '20' }}",
+            # How much longer a bench may take there, as on ci.yml's legs (ci/orchestration.tl's `slowdowns`).
+            COSMIC_TEST_SLOWDOWN: "${{ inputs.platform == 'linux-x86_64' && '1' || '3' }}",
+          },
+          run: "sh ../.github/scripts/bench.sh compare",
+        },
+      ],
+    },
+  },
+}

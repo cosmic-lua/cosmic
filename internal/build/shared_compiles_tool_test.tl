@@ -15,7 +15,7 @@ local shared_compiles = require("internal.build.shared_compiles")
 local Test = require("cosmic.test")
 local Clock = require("cosmic.clock")
 local support = require("internal.build.test_support_fixture")
-local nested = require("internal.build.nested_test_fixture")
+local SharedCacheFixture = require("internal.build.shared_cache_fixture")
 
 --- The program itself, which its tests start.
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
@@ -92,13 +92,7 @@ local function checkout(root: string, changed?: {string:string})
   end
 end
 
---- Builds the checkout at `root` (`cosmic test`, which has nothing to
---- run), returning what it printed; it must pass unless `fails`.
-local function build(root: string, env: {string:string}, fails?: boolean): string
-  local ran = nested.run({}, { cwd = root, env = env, timeout_ns = Clock.seconds(60) })
-  assert(ran.result.ok == (fails ~= true), ran.text)
-  return ran.text
-end
+local build = SharedCacheFixture.build
 
 --- The environment the builds of a case run in, sharing through a
 --- cache in `tmp`, and where that cache is.
@@ -112,12 +106,7 @@ local function environment(tmp: string): mut {string:string}, string
   return env, path
 end
 
---- Builds `root` and checks its build line says `wanted`.
-local function built(root: string, env: {string:string}, wanted: string): string
-  local text = build(root, env)
-  assert(text:find(wanted, 1, true), wanted .. "\n" .. text)
-  return text
-end
+local built = SharedCacheFixture.built
 
 --- Every row `sql` finds in the database at `path`, a line each.
 local function dump(path: string, sql: string): string

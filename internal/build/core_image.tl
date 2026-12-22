@@ -5,7 +5,7 @@
 ---
 --- The checked core keeps its DWARF, for its sanitizer's reports. Its
 --- own C and every vendored library's compile with
---- `-fdebug-compilation-dir=.` (build.zig's `debug_dir`), but musl's,
+--- `-fdebug-compilation-dir=.` (vendor_libs.zig's `debug_dir`), but musl's,
 --- which zig builds itself in its global cache with none of our flags,
 --- names the tree root of whichever checkout first built libc there: a
 --- CI run that restores another run's zig cache links a core whose

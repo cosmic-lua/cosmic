@@ -180,8 +180,8 @@ the checked suite and the other fixtures, which `assemble` and `fixtures`
 still run. On four cores, with the zig caches warm, it takes about 3 minutes
 (157 s of them the fixture); `ci/run-local self-rebuild` runs it again on the
 last candidate, for a fixture edit. It remakes the product and the runtime, so run `assemble` again before a later `fixtures` or `portable`. A change to `internal/build/reboot`,
-`internal/build/identity`, the seed or the startup handshake passed the suite and
-`fix --check` and failed this fixture in PR CI (PRs #4561 and #4563).
+`internal/build/identity`, the seed or the startup handshake can pass the suite
+and `cosmic check` and still fail this fixture.
 
 Like gating CI, run-local sets `COSMIC_CI_FIXED_POINT=skip` unless the
 caller sets it, so `fixtures` skips the fixed-point regression. Gating CI
@@ -323,7 +323,7 @@ ci.yml, with its leg actions, runs:
 - `checks-seal`: [`ci/checks_seal.tl`]
 - `ref-caches`: [`ci/ref_caches.tl`]
 - `github-reach`: [`ci/github.tl`]
-- `zig-prune`, `zig-restat` (fuzz.yml, macos-tests.yml and tailnet-interop.yml run this one):
+- `zig-prune`, `zig-restat` (fuzz.yml and tailnet-interop.yml run this one):
   [`ci/zig_prune.tl`] and [`ci/zig_restat.tl`]
 - `ceilings-base`: [`ci/ceilings_base.tl`]
 - `leg-host-id`: [`ci/host_id.tl`]
@@ -342,9 +342,11 @@ The other workflows, by job, run:
 - promote.yml `promote`: `release-promote`, [`ci/release_promote.tl`]
 - train.yml `train`: `train`, [`ci/train.tl`]
 - find.yml `choose` and `at`: `find-jobs`, [`ci/find.tl`], and `platform`
+- tests.yml `tests`: `platform`
 - fuzz.yml `fuzz`: `fuzz` and `fuzz-cancelled`, [`ci/fuzz.tl`]
 - ci-images.yml: `image-build` and `image-publish`, [`ci/images.tl`]
 - zig-mirrors.yml `check`: `zig-mirrors`, [`ci/zig_mirrors.tl`]
+- bench.yml `bench`: `ceilings-base` and `zig-restat`
 - agent-eval.yml `eval`: `identity-run`, [`ci/identity.tl`]
 
 A person runs `report` ([`ci/report.tl`]) and `train-by-hand`

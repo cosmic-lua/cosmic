@@ -16,6 +16,7 @@ local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
 local Fake = require("cosmic.fake")
 local type raw_process = require("internal.cosmic.process")
+local PromisesHeldChildFixture = require("internal.build.promises_held_child_fixture")
 -- Required, so the module whose loader is handed the raw table is of this
 -- test's import closure, and the store has it to hand it from.
 local type _ = require("cosmic.child")
@@ -30,12 +31,7 @@ local process = require("internal.cosmic.process")
 -- Required, so the fake's main is of this test's closure.
 local _ = require("internal.build.promises_child_fake")
 
---- `program` and the case `args` it runs, as its argv.
-local function argv_of(program: string, args: {string}): {string}
-  local argv: mut {string} = { program }
-  for _, word in ipairs(args) do argv[#argv + 1] = word end
-  return argv
-end
+local argv_of = PromisesHeldChildFixture.argv_of
 
 --- What a case left on stdout and stderr, and how its program ended.
 local record Outcome

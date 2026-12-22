@@ -6,7 +6,6 @@
 --- other kind is a fault of the layout, and fails the property: the guard of `format` is what stops a faulty layout
 --- from being written, not what the property relies on. `FUZZ_SEED` and `FUZZ_ITERS` pick the inputs
 --- ([`cosmic.fuzz`]).
-local Ast = require("lang.ast")
 local Check = require("internal.build.fix.layout_check")
 local Equiv = require("internal.build.fix.equiv")
 local Format = require("internal.build.fix.format")
@@ -14,6 +13,7 @@ local Fuzz = require("cosmic.fuzz")
 local Lexer = require("lang.lexer")
 local Programs = require("internal.build.parser_programs")
 local Test = require("cosmic.test")
+local FormatFixture = require("internal.build.fix.format_fixture")
 
 Test.policy{}
 
@@ -111,12 +111,7 @@ local function holds(input: string, name: string): boolean, string
   return true, ""
 end
 
---- A layout that is `laid`, whatever the source: the seam of [`internal.build.fix.format`] for a layout that is faulty.
-local function giving(laid: string): Format.Layouter
-  return function(_source: string, _name: string, _dialect?: Ast.Dialect): string?, string
-    return laid, ""
-  end
-end
+local giving = FormatFixture.giving
 
 --- `text` with the bytes from `from` for `length` bytes cut out.
 local function without(text: string, from: integer, length: integer): string

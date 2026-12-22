@@ -9,10 +9,9 @@
 --- The project is compiled by the tool the test starts, in the new mode.
 local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
-local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
 local nested_test_fixture = require("internal.build.nested_test_fixture")
-local build_paths = require("internal.build.paths")
+local CheckedRunFixture = require("internal.build.checked_run_fixture")
 
 --- The program itself, which this test starts; it carries the declarations of the standard library.
 Test.policy{ profiles = { "cosmic" }, grants = {
@@ -101,18 +100,11 @@ end
 --- Runs `cosmic test` with `words` in `root`, unsandboxed (a sandbox nested in this test's own may be refused where the
 --- host nests only two deep), compiling with the new checker, and returns what it said.
 local function invoke(root: string, tmp: string, words: {string}): Child.Result, string
-  local ran = nested_test_fixture.run(words, { cwd = root, set = { TMPDIR = tmp } })
+  local ran = nested_test_fixture.run_in(root, tmp, words)
   return ran.result, ran.text
 end
 
---- The rows of `type_violations` the project's last checked run kept.
-local function violations(root: string): Sqlite.Rows
-  local db = assert(Sqlite.open(assert(build_paths.directory(root)) .. "/build.db"))
-  local rows = assert(db:rows(
-    "SELECT kind, site, target, declared, actual, count FROM type_violations ORDER BY site"))
-  assert(db:close())
-  return rows
-end
+local violations = CheckedRunFixture.violations
 
 local function test_a_checked_run_reports_the_parameter_that_is_false_at_the_caller(tmp: string)
   local root = project(tmp)

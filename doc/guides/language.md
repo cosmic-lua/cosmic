@@ -550,10 +550,13 @@ section "discarding a failure on purpose".
 
 ## the last expression is the value
 
-An expression that is the last statement of a file's main chunk is its value, as if `return` stood before it: `p.items`
-or `x + 1` on the last line returns what `return p.items` or `return x + 1` would. It is the same in a file, in
-`cosmic -e` and in an agent's snippet. An expression anywhere else is not a statement and the compiler refuses it
-(`not_a_statement`): only a call or an assignment may stand there. A call on the last line is a call as before.
+An expression that is the last statement of a main chunk is its value, as if `return` stood before it: `x + 1` on the
+last line returns what `return x + 1` would. It starts with a name or a `(`: write `return` before a literal, a table or
+a `-`. This holds in `cosmic -e`, in an agent's snippet and in a file. But a file is a module, so what it returns must
+have a declaration: a record, class, interface or enum of the module, a function, or a local declared with its type. A
+bare `x + 1` or `p.items` is refused there (`export_not_declared`). An expression anywhere else is not a statement and
+the compiler refuses it (`not_a_statement`): only a call or an assignment may stand there. A call on the last line is a
+call as before.
 
 ## optionals are written T?
 

@@ -14,6 +14,7 @@ local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local Clock = require("cosmic.clock")
 local support = require("internal.build.test_support_fixture")
+local BytesFixture = require("internal.build.bytes_fixture")
 
 --- The program itself, which its tests start.
 --- `store`: [`embed.tree`] joins every `cosmic.*` module's rows.
@@ -33,15 +34,7 @@ local record Tail
   trailer: string
 end
 
---- The big-endian `width`-byte field at `at` in `s`, as a Lua integer;
---- bytes past the end of `s`, which an earlier edit may have cut, are 0.
-local function field(s: string, at: integer, width: integer): integer
-  local v = 0
-  for i = at, at + width - 1 do
-    v = (v << 8) | (s:byte(i) or 0)
-  end
-  return v
-end
+local field = BytesFixture.field
 
 local function split(bytes: string): Tail
   local trailer = bytes:sub(-TRAILER)
@@ -61,11 +54,7 @@ local function interesting(src: Fuzz.Source, near: integer): integer
     0x7fffffffffffffff, -1, math.mininteger, 0xffffffff, 0x100000000 })
 end
 
---- Overwrites the big-endian `width`-byte field at `at` in `s`.
-local function set_field(s: string, at: integer, width: integer, value: integer): string
-  local packed = string.pack(">i8", value):sub(9 - width)
-  return s:sub(1, at - 1) .. packed .. s:sub(at + width)
-end
+local set_field = BytesFixture.set_field
 
 --- Fields worth aiming at, as {offset in its block, width}: the
 --- trailer's version, its length, and the manifest's and database's

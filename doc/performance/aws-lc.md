@@ -1,10 +1,9 @@
 # AWS-LC as the TLS and crypto library: build cost
 
-This note measures what AWS-LC costs to build and to ship, against the
-Mbed TLS that cosmic vendors. It answers one question: what does
-post-quantum TLS (an ML-KEM hybrid key exchange and ML-DSA certificates)
-cost if cosmic replaces Mbed TLS with AWS-LC? It does not change the
-build.
+cosmic's TLS and crypto library is AWS-LC. This note measures what one
+commit of it (below) costs to build and to ship, against Mbed TLS, which
+cosmic does not vendor. It answers one question: what does post-quantum
+TLS (an ML-KEM hybrid key exchange and ML-DSA certificates) cost?
 
 ## What was built
 
@@ -26,11 +25,10 @@ build.
   `-fno-sanitize=undefined`, drops the `-Wp,` prefix that zig rejects,
   and spells AWS-LC's `-march=armv8.4-a+sha3` (set on its SHA-3 files
   only) as `-mcpu=generic+v8.4a+sha3`.
-- Mbed TLS 4.1.2 from `vendor/mbedtls`: the 63 source files that
-  `build.zig` compiles, with its configuration header (since removed),
-  at `-O3`. The tree has none of the `patch/mbedtls` patches except the
-  `_DARWIN_C_SOURCE` define on macOS. So the arm64 times include the
-  `arm_neon.h` parse that patch 01 removes.
+- Mbed TLS 4.1.2: 63 of its source files, configured for what cosmic
+  needs of a TLS library, at `-O3`, unpatched except for the
+  `_DARWIN_C_SOURCE` define on macOS. So the arm64 times include its
+  parse of `arm_neon.h`.
 - Targets and CPU flags as `build.zig` sets them: `x86_64-linux-musl`
   (`x86_64_v3`), `aarch64-linux-musl` (`generic+v8_2a+dotprod+fullfp16`)
   and `aarch64-macos` (`apple_m1`).

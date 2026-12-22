@@ -8,15 +8,12 @@ local Fs = require("cosmic.fs")
 local Sandbox = require("cosmic.sandbox")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
+local SandboxCapsFixture = require("internal.build.sandbox_caps_fixture")
 
 --- The temporary directory.
 Test.policy{ env = { "TMPDIR" } }
 
---- Why `policy` cannot hold its caps, or "": [`Sandbox.caps_unreached`] of it merged.
-local function unreached(policy: Sandbox.Policy): string
-  local merged = assert(Sandbox.union(policy))
-  return Sandbox.caps_unreached(merged) or ""
-end
+local unreached = SandboxCapsFixture.unreached
 
 --- Asserts that `policy` is refused for another name of the file `held`, reached at `at`.
 local function refused(policy: Sandbox.Policy, at: string, held: string)

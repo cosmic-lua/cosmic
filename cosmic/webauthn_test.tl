@@ -8,6 +8,7 @@ local Codec = require("cosmic.codec")
 local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
 local Rand = require("cosmic.rand")
+local WebauthnFixture = require("internal.build.webauthn_fixture")
 -- The raw signing operations on bytes, which the fixtures build keys of.
 local Sign = require("internal.cosmic.sign")
 local Test = require("cosmic.test")
@@ -26,19 +27,7 @@ local record Key
   mut count: integer
 end
 
---- DER INTEGER of the unsigned big-endian `b`.
-local function der_int(b: string): string
-  local trimmed = b:gsub("^\0+", "")
-  if trimmed == "" then trimmed = "\0" end
-  if (trimmed:byte(1) or 0) >= 0x80 then trimmed = "\0" .. trimmed end
-  return "\2" .. string.char(#trimmed) .. trimmed
-end
-
---- The DER SEQUENCE WebAuthn spells an ES256 signature R then S as.
-local function der_signature(raw: string): string
-  local body = der_int(raw:sub(1, 32)) .. der_int(raw:sub(33, 64))
-  return "\x30" .. string.char(#body) .. body
-end
+local der_signature = WebauthnFixture.der_of
 
 local function key_new(alg: integer): Key
   local secret: string

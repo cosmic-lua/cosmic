@@ -2,8 +2,8 @@
  * A minimal stand-in for the SystemConfiguration framework header zig's
  * macOS sysroot does not ship (it has no framework headers at all, only
  * the libc/libSystem ones AvailabilityMacros.h needs). This is the
- * carve-out AGENTS.md's build.zig comment on "dynamic loading is never
- * wanted" now names: c-ares's ares_sysconfig_mac.c dlopens libSystem
+ * carve-out internal/build/vendor_libs.zig's comment on "dynamic loading is never
+ * wanted" names: c-ares's ares_sysconfig_mac.c dlopens libSystem
  * itself to reach configd's DNS configuration, the same way it would if
  * linked against the real framework, and only needs two flag constants
  * out of the whole header to do it.

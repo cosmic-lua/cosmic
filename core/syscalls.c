@@ -706,6 +706,7 @@ COSMIC_SYSCALL(setwinsize, 3) {
   luaL_argcheck(L, rows >= 0 && rows <= USHRT_MAX, 2, "rows are outside 0..65535");
   luaL_argcheck(L, columns >= 0 && columns <= USHRT_MAX, 3, "columns are outside 0..65535");
   struct winsize size = { .ws_row = (unsigned short)rows, .ws_col = (unsigned short)columns };
+  if (COSMIC_FAULT("TIOCSWINSZ")) return cosmic_fail_effect(L, EIO);
   if (ioctl(fd, TIOCSWINSZ, &size) != 0) return cosmic_fail_effect(L, errno);
   return cosmic_ok(L);
 }

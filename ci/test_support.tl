@@ -21,4 +21,9 @@ function TestSupport.shape_failure(said: string, at: string, expected: string): 
   return said:find(path .. ": " .. rest, 1, true) ~= nil
 end
 
+--- Checks that `text` holds `needle`, saying the whole of it where it does not.
+function TestSupport.must_hold(text: string, needle: string)
+  assert(text:find(needle, 1, true), "lacks " .. needle .. ":\n" .. text)
+end
+
 return TestSupport

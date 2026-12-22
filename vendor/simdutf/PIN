@@ -1,6 +1,6 @@
-version 9.5.0
-url https://github.com/simdutf/simdutf/releases/download/v9.5.0/singleheader.zip
-sha256 8f18779b5605ab3ce2f8e4a1abb409c64253f22403207732365e305d0d6e8025
+version 9.5.1
+url https://github.com/simdutf/simdutf/releases/download/v9.5.1/singleheader.zip
+sha256 883d5cf675d11b382df8c97e903391efac0f28cfb7d1b96a6fde72c454ef8908
 keep simdutf.cpp
 keep simdutf.h
 keep simdutf_c.h

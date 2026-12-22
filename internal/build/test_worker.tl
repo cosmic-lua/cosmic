@@ -1086,7 +1086,7 @@ local function encode_hits(lines: mut {string}, tag: string, hits: Coverage.Hits
     local hit_lines = hits[path]
     if hit_lines == nil then lua_error("a path listed from hits is in hits", 0) end
     -- Each run of consecutive lines as its first, a `+` and how many follow it, as the runner's row spells it
-    -- ([`internal.build.test`]'s `runs_of`), so the runner writes the row of the text it was given. A module with
+    -- ([`internal.cosmic.text`]'s `runs`), so the runner writes the row of the text it was given. A module with
     -- no line hit names none: an empty list of lines is no report.
     local spelled_runs = runs_of(hit_lines)
     if spelled_runs ~= "" then

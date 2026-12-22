@@ -10,10 +10,9 @@ local Hpack = require("cosmic.http.hpack")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local h2_server = require("cosmic.http.h2_server")
+local H2Fixture = require("internal.build.h2_fixture")
 
-local function frame(kind: integer, flags: integer, stream: integer, payload: string): string
-  return H2.frame({ type = kind, flags = flags, stream = stream, payload = payload })
-end
+local frame = H2Fixture.frame
 
 local BLOCK <const> = Hpack.encoder():encode({
   { name = ":method", value = "POST" }, { name = ":scheme", value = "https" },

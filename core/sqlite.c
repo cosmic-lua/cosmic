@@ -26,8 +26,8 @@
 #define NULL_KEY "cosmic.sqlite.NULL"
 
 /* How many databases a connection opened here may attach until it raises
- * the limit: SQLite's own default, well below the ceiling build.zig
- * compiles in (SQLITE_MAX_ATTACHED). */
+ * the limit: SQLite's own default, well below the ceiling
+ * internal/build/vendor_libs.zig compiles in (SQLITE_MAX_ATTACHED). */
 #define ATTACHED_DEFAULT 10
 
 /* How long a handle waits at another connection's lock until it is told
@@ -808,27 +808,21 @@ static const struct function functions[] = {
 };
 
 /* The entry points of SQLite's own extensions, from vendor/sqlite-ext/
- * and compiled into the core (build.zig). Each takes a connection, a
+ * and compiled into the core (vendor_libs.zig). Each takes a connection, a
  * slot for an error message, and a loader's table, which a compiled-in
  * extension ignores. */
 typedef int (*extension_init)(sqlite3 *, char **,
                               const sqlite3_api_routines *);
 int sqlite3_basexx_init (sqlite3 *, char **, const sqlite3_api_routines *);
-int sqlite3_compress_init (sqlite3 *, char **, const sqlite3_api_routines *);
 int sqlite3_decimal_init (sqlite3 *, char **, const sqlite3_api_routines *);
-int sqlite3_ieee_init (sqlite3 *, char **, const sqlite3_api_routines *);
 int sqlite3_series_init (sqlite3 *, char **, const sqlite3_api_routines *);
-int sqlite3_sha_init (sqlite3 *, char **, const sqlite3_api_routines *);
-int sqlite3_shathree_init (sqlite3 *, char **, const sqlite3_api_routines *);
 int sqlite3_totype_init (sqlite3 *, char **, const sqlite3_api_routines *);
 int sqlite3_uint_init (sqlite3 *, char **, const sqlite3_api_routines *);
 int sqlite3_uuid_init (sqlite3 *, char **, const sqlite3_api_routines *);
 
 static const extension_init extensions[] = {
-  sqlite3_basexx_init, sqlite3_compress_init, sqlite3_decimal_init,
-  sqlite3_ieee_init, sqlite3_series_init,
-  sqlite3_sha_init, sqlite3_shathree_init, sqlite3_totype_init,
-  sqlite3_uint_init, sqlite3_uuid_init,
+  sqlite3_basexx_init, sqlite3_decimal_init, sqlite3_series_init,
+  sqlite3_totype_init, sqlite3_uint_init, sqlite3_uuid_init,
 };
 
 int cosmic_sqlite_functions (sqlite3 *db) {

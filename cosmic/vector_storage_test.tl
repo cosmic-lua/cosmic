@@ -20,18 +20,7 @@ local metrics: {Vector.Metric} = { "inner_product", "cosine", "l2" }
 local smaller: {Vector.Storage} = { "f16", "int8" }
 local widened: {Vector.Storage} = { "f32", "int8" }
 
-local record Seed
-  mut state: integer
-end
-
--- A deterministic stream of numbers in [-1, 1), so a failure replays.
-local function stream(seed: integer): function(): number
-  local held: Seed = { state = seed }
-  return function(): number
-    held.state = (held.state * 6364136223846793005 + 1442695040888963407)
-    return ((held.state >> 11) % 2000001) / 1000000 - 1
-  end
-end
+local stream = VectorFixture.stream
 
 local function unit(next_number: function(): number, dims: integer): string
   return Vector.normalize(Vector.pack(VectorFixture.random_vector(next_number, dims)))
