@@ -1025,9 +1025,10 @@ local record Http
     --- closed. It sends through no proxy: where the proxy variable curl
     --- would read for the URL's scheme is set (`no_proxy` is not read), a
     --- request to a host off this machine fails, a loopback relay's too.
-    --- It refuses `via`, `script`, `retry`, `pace`, `low_speed_bytes`,
-    --- `low_speed_ns`, user info in the URL and a Host header (the URL
-    --- names the host). [`Http.open`] with it runs in a task of
+    --- It refuses `via`, `dial`, `script`, `retry`, `pace`,
+    --- `low_speed_bytes`, `low_speed_ns`, any option it does not know,
+    --- user info in the URL and a Host header (the URL names the host).
+    --- [`Http.open`] with it runs in a task of
     --- [`Poll.run`]; [`Http.get`], [`Http.request`] and [`Http.download`]
     --- start a run where they are called outside one.
     version?: Version
@@ -1897,14 +1898,12 @@ end
 --- [`opened`] over HTTP/2: `url` escaped, `opts` checked, and `headers`
 --- what [`raw_options`] makes of them.
 local function opened_h2(url: string, opts: Http.Options, sent: Sent?, headers: {string:string}?): (Response) | (nil, Failure)
-  local refused: string? = if opts.via ~= nil then "via" elseif opts.script ~= nil then "script"
-    elseif opts.retry ~= nil then "retry" elseif opts.pace ~= nil then "pace"
-    elseif opts.low_speed_bytes ~= nil then "low_speed_bytes" elseif opts.low_speed_ns ~= nil then "low_speed_ns"
-    elseif sent ~= nil and reader_of(sent.body) ~= nil then "body as a Stream.Reader"
-    else nil end
-  if refused ~= nil then
-    return nil, Failure.new(("http: opts.version \"2\" does not take opts.%s yet"):format(refused))
+  if sent ~= nil and reader_of(sent.body) ~= nil then
+    return nil, Failure.new("http: opts.version \"2\" does not take opts.body as a Stream.Reader yet")
   end
+  local H2Fetch = require("cosmic.http.h2_fetch")
+  local untaken = H2Fetch.untaken(opts)
+  if untaken ~= "" then return nil, Failure.new(untaken) end
   -- An identity the TLS stack cannot present fails before anything is
   -- sent, in core/http.c's words, whatever the URL's scheme.
   local identity = opts.identity
@@ -1919,7 +1918,6 @@ local function opened_h2(url: string, opts: Http.Options, sent: Sent?, headers: 
       return nil, Failure.new("invalid identity: " .. unpresentable.message)
     end
   end
-  local H2Fetch = require("cosmic.http.h2_fetch")
   local method = "GET"
   if sent ~= nil then method = sent.method or (if sent.body ~= nil then "POST" else "GET" end) end
   local given = sent and sent.body

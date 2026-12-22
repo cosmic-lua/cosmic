@@ -4,6 +4,7 @@
 
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
+local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local H2 = require("cosmic.http.h2")
 local H2Fetch = require("cosmic.http.h2_fetch")
@@ -119,6 +120,37 @@ local function test_fail_status_and_unsupported_options_fail_with_a_reason()
     assert(refused.message:find("opts.retry", 1, true) ~= nil, refused.message)
   end)
   assert(#said == 0, table.concat(said, "\n"))
+end
+
+local function test_an_option_version_2_does_not_take_is_refused_and_nothing_is_sent()
+  local reached, dialed = 0, 0
+  local said = serving(function(_: Server.Request): Server.Reply
+    reached = reached + 1
+    return { status = 200, body = "" }
+  end, function(base: string)
+    local function refused(opts: Http.GetOptions, name: string)
+      local got, why = Http.get(base .. "/", opts)
+      assert(got == nil, name)
+      assert(why.message:find("does not take opts." .. name, 1, true) ~= nil, why.message)
+    end
+    refused({ timeout_ns = TIMEOUT, version = "2", dial = function(_: string, _: integer): (Net.Conn) | (nil, Failure)
+      dialed = dialed + 1
+      return nil, Failure.new("dialed")
+    end }, "dial")
+    refused({ timeout_ns = TIMEOUT, version = "2", via = Net.unix("/nowhere") }, "via")
+    refused({ timeout_ns = TIMEOUT, version = "2", script = { "" } }, "script")
+    refused({ timeout_ns = TIMEOUT, version = "2", pace = Http.pacer(1) }, "pace")
+    refused({ timeout_ns = TIMEOUT, version = "2", low_speed_bytes = 1 }, "low_speed_bytes")
+    refused({ timeout_ns = TIMEOUT, version = "2", low_speed_ns = Clock.seconds(1) }, "low_speed_ns")
+  end)
+  assert(#said == 0, table.concat(said, "\n"))
+  assert(reached == 0 and dialed == 0, ("reached %d, dialed %d"):format(reached, dialed))
+  -- One no declaration names, as an option added later is at first.
+  local later = H2Fetch.untaken({ timeout_ns = 1, version = "2", added_later = true })
+  assert(later:find("does not take opts.added_later", 1, true) ~= nil, later)
+  assert(H2Fetch.untaken({ "dial" }):find("only named options", 1, true) ~= nil)
+  local taken = H2Fetch.untaken({ timeout_ns = 1, version = "2" })
+  assert(taken == "", taken)
 end
 
 local function test_open_outside_a_run_says_where_it_runs()
