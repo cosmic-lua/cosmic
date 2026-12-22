@@ -603,7 +603,7 @@ Its two leg jobs (`platform`, and `checked` with its two phases,
 first and last steps through three composite actions:
 `.github/actions/leg-setup` (the container, the pinned zig, the zig
 build outputs and the driver), `.github/actions/leg-verdicts` (the
-host's name, main's verdicts and a failed queue try's) and
+host's name and main's verdicts) and
 `.github/actions/leg-teardown` (the driver's records, the container's
 removal and the tree's move back). A composite action's status
 functions see only its own steps, so leg-teardown reads the job's
@@ -642,8 +642,8 @@ macOS among them, for the prerelease. A branch's push runs nothing.
   credential proofs too.
   What only a whole leg runs is met after a change lands, on the daily run
   or a manual run, and holds up the prerelease: the portable suite, the comparison of the
-  products, and, on linux-aarch64 and alpine-x86_64, assemble and the
-  regressions. linux-aarch64's assemble runs the modules of
+  products, and the regressions on linux-aarch64 and alpine-x86_64. Their
+  assemble runs first on main's push. linux-aarch64's assemble runs the modules of
   [`ci/aarch64-linux-tests.txt`] on the checked core; the queue runs them in
   that leg's native suite, on the release core.
   It runs no macOS: five macOS runners served the queue, main's push and
@@ -667,8 +667,8 @@ macOS among them, for the prerelease. A branch's push runs nothing.
   and the native suites of `linux-aarch64` and `alpine-x86_64`. Each suite
   saves its leg's verdicts, compiles and zig outputs, and `check` the memo of
   the tree checks. Each suite job also assembles, so the queue's `product`
-  and checked jobs and the daily run find their cores built. It tests nothing the
-  queue did not, and publishes nothing.
+  and checked jobs and the daily run find their cores built. What it runs that
+  the queue did not is those two legs' assemble. It publishes nothing.
 - **the daily scheduled run** and **a manual run** of main (or one with
   `macos`) run all four legs whole (the native suite, the credential
   proofs, assemble, the regressions, the portable suite, the attestation and
@@ -690,7 +690,8 @@ macOS among them, for the prerelease. A branch's push runs nothing.
 Each job is a plain sequence of steps on one runner, and none waits on
 another but the gate. main's caches are all that one run takes from
 another: no run downloads another run's artifacts. A pull request or a
-queue entry stands on what main's last finished push saved. A row stands
+queue entry stands on what main's last finished push saved, and the
+queue's checked shares on what the last daily run saved. A row stands
 only for a test whose key is the same, so a cache decides how many tests
 stand, never whether one is right.
 

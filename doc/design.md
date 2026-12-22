@@ -224,7 +224,7 @@ header the checked build force-includes would recover them.
 
 `bin/zig build sanitized` boots with that core and embeds it in the
 build directory's `sanitized/bin/cosmic`. the scheduled
-runs and a manual run build that checked artifact on every platform
+runs, a manual run and main's push build that checked artifact on every platform
 leg, and verify its embedded core bytes. the merge queue does both on
 linux-x86_64 alone. on all these runs, the `checked` job on linux-x86_64's host runs the
 test suite on the checked core under a 2100-second limit, with full

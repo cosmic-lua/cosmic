@@ -872,14 +872,12 @@ local suite_timeout_ns <const> = Clock.seconds(1200)
 --- `env`, a suite's, with the deadline its `cosmic test` stops starting
 --- tests at (COSMIC_TEST_DEADLINE, internal/build/test.tl): `margin_ns` before
 --- `timeout_ns`, the bound the driver ends it at. The tests running then
---- finish and the run keeps the verdicts it reached, so a suite that
---- runs out of time (every key moved, and nothing stood) leaves the next
---- run something to stand on; ended by the bound, it would keep none.
+--- finish and the run keeps the verdicts it reached, so a suite of main's
+--- that runs out of time (every key moved, and nothing stood) leaves the
+--- next run something to stand on; ended by the bound, it would keep
+--- none. A queue entry's or a pull request's run saves none.
 --- The margin holds the longest a test in flight may take and the run's
 --- settling.
---- In the merge queue, which saves no cache, the pull request's next
---- try takes them in, in each job that runs a suite (ci.yml's "find this
---- pull request's last failed try").
 function Orchestration.deadlined(env: {string:string}, timeout_ns: integer,
                                  margin_ns: integer): {string:string}
   return Maps.with(env, { COSMIC_TEST_DEADLINE = tostring((timeout_ns - margin_ns) // Clock.seconds(1)) })
