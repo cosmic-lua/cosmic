@@ -27,6 +27,10 @@
 --- comment naming the files. One that conflicts only with another in the
 --- train waits for the next train.
 ---
+--- Each pull request holds one comment of the trains', edited as it joins a
+--- train, waits for another or lands. One that is put off gets it anew at the
+--- end instead: GitHub tells nobody of an edit, and its owner must act.
+---
 --- It reads REPOSITORY, RUN_ID, RUN_ATTEMPT, MOST (the most pull requests a
 --- train holds), GITHUB_WORKSPACE (a checkout of main with its history),
 --- GH_TOKEN (the job's own token, for the API) and PUSH_TOKEN (the whilpbot
@@ -130,6 +134,16 @@ local record ChecksAnswer
 end
 local CHECKS <const> = Shape.record_of("ChecksAnswer")
 
+local record UserItem
+  login: string
+end
+local record CommentItem
+  id: integer
+  body?: string
+  user?: UserItem
+end
+local COMMENT <const> = Shape.record_of("CommentItem")
+
 --- main, as each step fetches it.
 local MAIN <const> = "refs/remotes/origin/main"
 
@@ -137,6 +151,12 @@ local WANTED <const> = "train"
 local SUSPECT <const> = "train-suspect"
 --- A pull request with this label boards before the others.
 local FIRST <const> = "security"
+--- The first line of the trains' comment on a pull request, which GitHub does not show.
+local MARK <const> = "<!-- cosmic-train -->\n"
+--- Who writes it, by the job's own token: another's comment that quotes the mark is not it.
+local WRITER <const> = "github-actions[bot]"
+--- How long telling a train's pull requests how it goes may take, in nanoseconds.
+local TOLD_WITHIN <const> = Clock.minutes(1)
 --- The most bytes of a comment that quote what failed.
 local MOST_QUOTED <const> = 4000
 --- The most bytes of a pull request's own messages its commit holds.
@@ -180,16 +200,79 @@ local function change(c: Train.Context, method: string, rest: string, value: any
   assert(reply.status == wanted, method .. " " .. rest .. " answered " .. tostring(reply.status) .. ": " .. reply.body)
 end
 
-local function comment(c: Train.Context, number: integer, text: string)
-  change(c, "POST", "issues/" .. tostring(number) .. "/comments", { body = text }, 201)
+--- Deletes the API's `rest`; one that is not there is no failure.
+local function removed(c: Train.Context, rest: string)
+  local reply = assert(GithubApi.request(c.client, "DELETE", path_of(c, rest)))
+  assert(reply.status == 200 or reply.status == 204 or reply.status == 404,
+    "DELETE " .. rest .. " answered " .. tostring(reply.status) .. ": " .. reply.body)
 end
 
---- Takes `label` off `number`; one that is not there is no failure.
+--- The trains' own comments on `number`, oldest first.
+local function comments_on(c: Train.Context, number: integer): {CommentItem}
+  local pages = assert(GithubApi.pages(c.client, path_of(c, "issues/" .. tostring(number) .. "/comments?per_page=100")))
+  local found: mut {CommentItem} = {}
+  for _, page in ipairs(pages) do
+    for _, item in ipairs((assert(Shape.decode_into(page, Shape.list(COMMENT.spec))))) do
+      local user = item.user
+      if user ~= nil and user.login == WRITER and (item.body or ""):sub(1, #MARK) == MARK then
+        found[#found + 1] = item
+      end
+    end
+  end
+  return found
+end
+
+--- Makes `text` the trains' comment on `number`: in place of the one there,
+--- or, where `anew`, as a new one at the end, which GitHub tells its owner of.
+local function tell(c: Train.Context, number: integer, text: string, anew: boolean)
+  local old = comments_on(c, number)
+  local last = old[#old]
+  if last == nil or anew then
+    change(c, "POST", "issues/" .. tostring(number) .. "/comments", { body = MARK .. text }, 201)
+  elseif last.body ~= MARK .. text then
+    change(c, "PATCH", "issues/comments/" .. tostring(last.id), { body = MARK .. text }, 200)
+  end
+  -- The others: a step that stopped here before left more than one.
+  for i, item in ipairs(old) do
+    if anew or i < #old then removed(c, "issues/comments/" .. tostring(item.id)) end
+  end
+end
+
+--- Tells each of `numbers` how its train goes. The trains do not hang on
+--- it: one that cannot be told is a warning in the log, and none is begun
+--- after [`TOLD_WITHIN`].
+local function tell_each(c: Train.Context, numbers: {integer}, text: string)
+  local ends = Clock.now_ns() + TOLD_WITHIN
+  for _, number in ipairs(numbers) do
+    if Clock.now_ns() > ends then
+      print("::warning::train: GitHub is slow to take comments, so some pull requests were not told")
+      return
+    end
+    local ok, why = pcall(function() tell(c, number, text, false) end)
+    if not ok then
+      local line = tostring(why):gsub("[\r\n].*", "")
+      print("::warning::train: #" .. tostring(number) .. " was not told: " .. line)
+    end
+  end
+end
+
+local function numbers_of(members: {Member}): {integer}
+  local numbers: mut {integer} = {}
+  for _, member in ipairs(members) do
+    numbers[#numbers + 1] = member.number
+  end
+  return numbers
+end
+
+--- The train's branch as a link to its runs of ci, which works before the run is there.
+local function linked(c: Train.Context, name: string): string
+  return "[`" .. name .. "`](https://github.com/" .. c.repository .. "/actions/workflows/ci.yml?query=branch%3A" ..
+    name:gsub("/", "%%2F") .. ")"
+end
+
+--- Takes `label` off `number`.
 local function unlabel(c: Train.Context, number: integer, label: string)
-  local rest = "issues/" .. tostring(number) .. "/labels/" .. label
-  local reply = assert(GithubApi.request(c.client, "DELETE", path_of(c, rest)))
-  assert(reply.status == 200 or reply.status == 404,
-    "DELETE " .. rest .. " answered " .. tostring(reply.status) .. ": " .. reply.body)
+  removed(c, "issues/" .. tostring(number) .. "/labels/" .. label)
 end
 
 --- `text` as a Markdown code block that nothing in it ends, cut to
@@ -208,8 +291,8 @@ end
 local function put_off(c: Train.Context, number: integer, why: string)
   unlabel(c, number, SUSPECT)
   unlabel(c, number, WANTED)
-  comment(c, number, why .. "\n\nThe `" .. WANTED .. "` label is off. Fix this, wait for the pull request's checks, " ..
-      "then add the label again.")
+  tell(c, number, why .. "\n\nThe `" .. WANTED .. "` label is off. Fix this, wait for the pull request's checks, " ..
+      "then add the label again.", true)
 end
 
 local function has_label(pull: PullItem, name: string): boolean
@@ -275,8 +358,9 @@ local function close_landed(c: Train.Context, pulls: {PullItem}): {PullItem}
     if commit == nil then
       rest[#rest + 1] = pull
     else
+      -- Told first: no step reads it again once it is closed.
+      tell_each(c, { pull.number }, "Landed on main as " .. commit .. ".")
       change(c, "PATCH", "pulls/" .. tostring(pull.number), { state = "closed" }, 200)
-      comment(c, pull.number, "Landed on main as " .. commit .. ".")
     end
   end
   return rest
@@ -315,21 +399,25 @@ local function failures(c: Train.Context, run: RunItem?): string
     (if #lines == 0 then "\n\nNo job said which test failed, so the runner may be at fault." else quoted(table.concat(lines, "\n")) end)
 end
 
---- Takes apart the train of `members`, whose run `run` failed twice, or never
+--- Takes apart the train `name` of `members`, whose run `run` failed twice, or never
 --- started: its pull requests are the suspects, and no other is. One that
 --- was withdrawn or pushed to since is neither.
-local function took_apart(c: Train.Context, members: {Member}, run: RunItem?, pulls: {PullItem}): string
+local function took_apart(c: Train.Context, name: string, members: {Member}, run: RunItem?, pulls: {PullItem}): string
   local held: mut {integer:boolean} = {}
+  -- One that lost its label may be told why already, by a step that stopped.
+  local labelled: mut {integer} = {}
   for _, member in ipairs(members) do
     for _, pull in ipairs(pulls) do
-      if pull.number == member.number and pull.head.sha == member.head then
-        held[pull.number] = true
+      if pull.number == member.number then
+        labelled[#labelled + 1] = pull.number
+        if pull.head.sha == member.head then held[pull.number] = true end
       end
     end
   end
   local only = members[1]
   if only ~= nil and #members == 1 then
     if held[only.number] ~= true then
+      tell_each(c, labelled, "Off " .. linked(c, name) .. ", which failed with an older push of this change.")
       return "its one pull request changed since: #" .. tostring(only.number)
     end
     put_off(c, only.number, "This change failed the full tests twice, alone on main: " .. failures(c, run))
@@ -343,6 +431,7 @@ local function took_apart(c: Train.Context, members: {Member}, run: RunItem?, pu
       unlabel(c, pull.number, SUSPECT)
     end
   end
+  tell_each(c, labelled, "Off " .. linked(c, name) .. ", which failed. Smaller trains now find the change at fault.")
   return "its pull requests are suspects (" .. tostring(#members) .. ")"
 end
 
@@ -468,6 +557,7 @@ local function built(c: Train.Context, pulls: {PullItem}): string
   end
   git(c, { "checkout", "--quiet", "--detach", "--force", MAIN })
   local on: mut {string} = {}
+  local aboard: mut {integer} = {}
   -- Half the suspects; the others only where no suspect can board.
   for _, group in ipairs({ suspects, others }) do
     local most = if group == suspects then (#suspects + 1) // 2 else c.most end
@@ -478,6 +568,7 @@ local function built(c: Train.Context, pulls: {PullItem}): string
         local became = board(c, pull, said)
         if became == "on" then
           on[#on + 1] = named
+          aboard[#aboard + 1] = pull.number
         else
           said[#said + 1] = (if became == "waits" then "left for the next train: " else "put off: " end) .. named
         end
@@ -493,6 +584,8 @@ local function built(c: Train.Context, pulls: {PullItem}): string
   assert(pushed(c, "HEAD:" .. branch, branch .. ":"), "the push of the train was refused: " .. branch)
   local holds = "train/" .. c.name .. " holds " .. tostring(#on) .. ": " .. table.concat(on, ", ")
   said[#said + 1] = holds
+  tell_each(c, aboard, "On " .. linked(c, "train/" .. c.name) .. ", which holds " .. table.concat(on, ", ") ..
+      ". It lands when the train's full tests pass.")
   return table.concat(said, "\n")
 end
 
@@ -521,13 +614,17 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
     if at ~= nil and c.now - at < STARTED_WITHIN then
       return nil, name .. " has no run of ci yet"
     end
-    return name .. " started no run of ci: " .. took_apart(c, members, nil, pulls), ""
+    return name .. " started no run of ci: " .. took_apart(c, name, members, nil, pulls), ""
   end
   if run.status ~= "completed" then
     return nil, name .. " is in its run " .. tostring(run.id) .. ": " .. run.status
   end
   if run.conclusion == "success" then
     local why = moved(c, sha, members)
+    if why ~= "" then
+      tell_each(c, numbers_of(members), "Off " .. linked(c, name) .. ", which passed but did not land: " .. why ..
+          ". The next train is built anew.")
+    end
     return name .. (if why == "" then " landed: " .. sha else " passed, and is built again: " .. why end), ""
   end
   if run.run_attempt == 1 then
@@ -539,7 +636,7 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
     assert(again.status < 500 and again.status ~= 429 and again.body:lower():find("rate limit", 1, true) == nil,
       "the re-run answered " .. tostring(again.status) .. ": " .. again.body)
   end
-  return name .. " failed: " .. took_apart(c, members, run, pulls), ""
+  return name .. " failed: " .. took_apart(c, name, members, run, pulls), ""
 end
 
 --- Acts on the trains and builds the next one where none is left, and

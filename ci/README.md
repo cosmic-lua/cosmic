@@ -463,7 +463,9 @@ one fails alone: that one loses the `train` label, with a comment that says
 what failed. One that conflicts with main loses it too, with the files named,
 as does one that changes a file under .github/workflows/, which the App may
 not push. A draft, a branch of a fork, and one whose checks have not passed
-wait. The label holds for what is pushed later as well, so take it off before
+wait. Each pull request holds one comment of the trains', edited as it joins
+a train, leaves one or lands; one that loses the label gets it anew, since
+GitHub tells nobody of an edit. The label holds for what is pushed later as well, so take it off before
 a push that needs a review. The labels, the branch and main's own commits are
 all that is kept between runs. It uses
 the job's own token for the API and the whilpbot App's for git's pushes
