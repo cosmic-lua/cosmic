@@ -480,8 +480,7 @@ end
 --- module that is not `cosmic.*` is refused here and not in the run the
 --- caller may have meant. A file the checker refuses or that does not parse exits [`exit_status.uncompiled`].
 --- `name`, where given, is the module the file is, as a file run that runs it alone names it: its chunk is loaded as
---- that module's, as its tree loads it (a traceback and coverage name the module), and its top level finds the name
---- as its `...`, as `require` hands a module its own.
+--- that module's, as its tree loads it (a traceback and coverage name the module).
 function standalone.run(argv: {string}, why?: string, name?: string): integer
   -- `--check` stands before the file and takes nothing after it: the file is checked as a run checks it, but for an
   -- unused name, which a check refuses as a tree build does, and not run.
@@ -521,7 +520,8 @@ function standalone.run(argv: {string}, why?: string, name?: string): integer
     return 0
   end
   local arguments = standalone.set_arg(argv, file)
-  local main = standalone.entry(chunk(name))
+  -- The words are the `...` of the file's top level, as they are of a chunk of `cosmic -e`.
+  local main = standalone.entry(chunk(table.unpack(argv, 3)))
   if main == nil then
     return 0
   end

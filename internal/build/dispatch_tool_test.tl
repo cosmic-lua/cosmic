@@ -109,7 +109,7 @@ local function test_eval_version_and_run_are_typed_by_their_names(tmp: string)
   local e = ran(tmp, { "eval", 'print(...) return 3', "a" })
   assert(e.code == 3 and e.stdout == "a\n", tostring(e.code) .. tostring(e.stdout) .. tostring(e.stderr))
   local named, short = ran(tmp, { "version" }), ran(tmp, { "--version" })
-  assert(named.code == 0 and named.stdout == short.stdout and (named.stdout or ""):find("^cosmic %x+\n$") ~= nil,
+  assert(named.code == 0 and named.stdout == short.stdout and (named.stdout or ""):find("^cosmic %x+[^\n]*\n$") ~= nil,
     tostring(named.stdout) .. tostring(named.stderr))
   assert(Fs.write(tmp .. "/hi.tl", 'print("hi " .. tostring(arg[1]))\n'))
   local runs: {{string}} = { { "run", "hi.tl", "x" }, { "run", "./hi.tl", "x" }, { "run", "--standalone", "hi.tl", "x" } }

@@ -21,7 +21,8 @@
 --- that. Every projection the build writes carries each of them, and
 --- every tool `boot_hash` and `built_from` (internal.build.writer's
 --- `carried_meta` and its signatures), so presence moves with what the
---- key holds: the writer that made it.
+--- key holds: the writer that made it. `released_as` is in a release's
+--- tool alone, and its one reader at run time only prints it.
 
 local record meta_keys
   --- Why a row is left out of a key.
@@ -74,7 +75,7 @@ meta_keys.rows = {
   {
     key = "built_from", class = "placed",
     readers = {
-      "ci.artifact_row", "ci.fixture", "cmd.cosmic.agent_worker", "cmd.cosmic.dispatch", "cmd.cosmic.stale",
+      "ci.artifact_row", "ci.fixture", "cmd.cosmic.agent_worker", "cmd.cosmic.dispatch", "cmd.cosmic.stale", "cmd.cosmic.version",
       "eval.artifact_row", "internal.build.fresh_tool", "internal.build.identity",
       "internal.build.reboot", "internal.build.tree", "internal.build.writer",
     },
@@ -101,6 +102,13 @@ meta_keys.rows = {
     readers = { "internal.build.writer" },
     why = "the signature of the projection's code, which the writer reads from a projection it wrote, to reuse " ..
       "it for a change to the core's C alone. " .. tree_wide_why,
+  },
+  {
+    key = "released_as", class = "tree_wide",
+    readers = { "ci.artifact_row", "ci.prerelease", "cmd.cosmic.version", "eval.artifact_row" },
+    why = "the name a release was published under, which moves with the commit. ci.prerelease has " ..
+      "ci.artifact_row write it, and refuses to publish a tool that names another tag; eval.artifact_row is the same code. `cosmic --version` " ..
+      "prints it beside the digest of the file's bytes, a value no key holds either",
   },
 }
 
