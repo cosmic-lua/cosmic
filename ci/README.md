@@ -464,13 +464,13 @@ is put off too, with the files named, as is one that changes a file under
 .github/workflows/, which the App may not push. A draft, a branch of a fork,
 and one whose checks have not passed wait, as does one that an App or
 someone who may not push here opened, until someone who may approves its very
-head. What the trains say of a head is its commit status `train`: `failure`
-where it is put off, `error` where it is a suspect. A push makes a new head
-without either, which boards once its checks pass; anyone who may push can
-also set the status, `success` to let a head board again. Each pull request
-holds one comment of the trains', edited as it joins a train, leaves one or
-lands; one that is put off gets it anew, since GitHub tells nobody of an edit.
-The statuses, the branch and main's own commits are
+head. Each pull request holds one comment of the trains', edited as it joins a
+train, leaves one or lands; one that is put off gets it anew, since GitHub
+tells nobody of an edit. A line of it that GitHub does not show names a head
+that is off the trains, or a suspect. A push makes a new head that is neither,
+which boards once its checks pass; whoever may push can delete the comment
+instead. It is no commit status, since a job that may set one could report the
+`ci` that main requires. The comments, the branch and main's own commits are
 all that is kept between runs. It uses
 the job's own token for the API and the whilpbot App's for git's pushes
 alone, since a push by the job's own starts no run; the App cannot bypass

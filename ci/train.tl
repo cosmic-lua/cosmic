@@ -5,9 +5,10 @@
 --- its checks passed, and who opened it may push here: to mark it ready is
 --- to ask for it to land. A fork's never boards. Anyone may open one of a
 --- branch that is here already, so one that an App or a stranger opened
---- waits for an approval of its very head by someone who may push. The commit status `train` on the head is what the trains
---- say of it: `failure` keeps it off, `error` is a suspect. A push makes a
---- new head with neither, and anyone who may push can set either by hand.
+--- waits for an approval of its very head by someone who may push. The trains'
+--- comment on it names, out of sight, a head that is off the trains or a
+--- suspect. A push makes a new head that is neither, and whoever may push
+--- can delete the comment, to let a head board again.
 ---
 --- A train is a branch `train/run-<run id>-<attempt>`: main with each pull
 --- request squashed onto it as one commit, whose message ends in a
@@ -15,7 +16,7 @@
 --- then moves to that very commit, so what lands is what was tested. One
 --- run of this command does what the train's state asks for and ends;
 --- train.yml starts it again when a train's run of ci ends, and on a
---- schedule. Nothing is kept between runs but the branch, the statuses and
+--- schedule. Nothing is kept between runs but the branch, those comments and
 --- main's own commits, so a run that stops anywhere is taken up by the next:
 ---
 --- - a train whose run is going is left to it;
@@ -172,15 +173,6 @@ local record CommentItem
 end
 local COMMENT <const> = Shape.record_of("CommentItem")
 
-local record StatusItem
-  context: string
-  state: string
-end
-local record StatusAnswer
-  statuses: {StatusItem}
-end
-local STATUS <const> = Shape.record_of("StatusAnswer")
-
 local record ReviewItem
   state: string
   commit_id?: string
@@ -191,14 +183,6 @@ local REVIEW <const> = Shape.record_of("ReviewItem")
 --- main, as each step fetches it.
 local MAIN <const> = "refs/remotes/origin/main"
 
---- The commit status the trains keep on a pull request's head.
-local STATUS_NAME <const> = "train"
---- What the trains say of a head: put off, a suspect, or neither.
-local enum Standing
-  "failure"
-  "error"
-  "success"
-end
 --- A pull request with this label boards before the others.
 local FIRST <const> = "security"
 --- The first line of the trains' comment on a pull request, which GitHub does not show.
@@ -263,6 +247,12 @@ local function removed(c: Train.Context, rest: string)
     "DELETE " .. rest .. " answered " .. tostring(reply.status) .. ": " .. reply.body)
 end
 
+--- The second line of the trains' comment, which GitHub does not show either:
+--- `<!-- off SHA -->` or `<!-- suspect SHA -->`, "" for neither.
+local function mark_line(standing: string, sha: string): string
+  return "<!-- " .. standing .. " " .. sha .. " -->\n"
+end
+
 --- The trains' own comments on `number`, oldest first.
 local function comments_on(c: Train.Context, number: integer): {CommentItem}
   local pages = assert(GithubApi.pages(c.client, path_of(c, "issues/" .. tostring(number) .. "/comments?per_page=100")))
@@ -278,15 +268,29 @@ local function comments_on(c: Train.Context, number: integer): {CommentItem}
   return found
 end
 
+--- Where the trains hold the head `sha` of `number`: "off", "suspect", or "" for neither.
+local function standing(c: Train.Context, number: integer, sha: string): string
+  local all = comments_on(c, number)
+  local last = all[#all]
+  if last == nil then return "" end
+  for _, one in ipairs({ "off", "suspect" }) do
+    if (last.body or ""):find(MARK .. mark_line(one, sha), 1, true) == 1 then return one end
+  end
+  return ""
+end
+
 --- Makes `text` the trains' comment on `number`: in place of the one there,
 --- or, where `anew`, as a new one at the end, which GitHub tells its owner of.
-local function tell(c: Train.Context, number: integer, text: string, anew: boolean)
+--- `line` is its [`mark_line`]; nil keeps the one there.
+local function tell(c: Train.Context, number: integer, text: string, anew: boolean, line: string?)
   local old = comments_on(c, number)
   local last = old[#old]
+  local kept = if last == nil then "" else (last.body or ""):sub(#MARK + 1):match("^<!%-%- %a+ %x+ %-%->\n") or "" end
+  local body = MARK .. (line or kept) .. text
   if last == nil or anew then
-    change(c, "POST", "issues/" .. tostring(number) .. "/comments", { body = MARK .. text }, 201)
-  elseif last.body ~= MARK .. text then
-    change(c, "PATCH", "issues/comments/" .. tostring(last.id), { body = MARK .. text }, 200)
+    change(c, "POST", "issues/" .. tostring(number) .. "/comments", { body = body }, 201)
+  elseif last.body ~= body then
+    change(c, "PATCH", "issues/comments/" .. tostring(last.id), { body = body }, 200)
   end
   -- The others: a step that stopped here before left more than one.
   for i, item in ipairs(old) do
@@ -304,7 +308,7 @@ local function tell_each(c: Train.Context, numbers: {integer}, text: string)
       print("::warning::train: GitHub is slow to take comments, so some pull requests were not told")
       return
     end
-    local ok, why = pcall(function() tell(c, number, text, false) end)
+    local ok, why = pcall(function() tell(c, number, text, false, nil) end)
     if not ok then
       local line = tostring(why):gsub("[\r\n].*", "")
       print("::warning::train: #" .. tostring(number) .. " was not told: " .. line)
@@ -326,22 +330,6 @@ local function linked(c: Train.Context, name: string): string
     name:gsub("/", "%%2F") .. ")"
 end
 
---- What the newest `train` status of `sha` says; "" for none, or one that says neither.
-local function standing(c: Train.Context, sha: string): string
-  local text = assert(GithubApi.get(c.client, path_of(c, "commits/" .. sha .. "/status?per_page=100")))
-  for _, status in ipairs((assert(STATUS:decode_into(text))).statuses) do
-    if status.context == STATUS_NAME and (status.state == "failure" or status.state == "error") then
-      return status.state
-    end
-  end
-  return ""
-end
-
---- Sets the `train` status of `sha`, saying `why` in a few words.
-local function set_standing(c: Train.Context, sha: string, state: Standing, why: string)
-  change(c, "POST", "statuses/" .. sha, { context = STATUS_NAME, state = state, description = why }, 201)
-end
-
 --- `text` as a Markdown code block that nothing in it ends, cut to
 --- [`MOST_QUOTED`]: four spaces a line, no other line end than a newline,
 --- and only ASCII where the cut, or the text, is no UTF-8.
@@ -352,15 +340,12 @@ local function quoted(text: string): string
   return "\n\n    " .. (short:gsub("\n", "\n    "))
 end
 
---- Keeps the head of `pull` off the trains, saying `why` on it, in short
---- and whole. The status goes first: a step that stops between leaves the
---- short one, never the comment on every step.
-local function put_off(c: Train.Context, pull: PullItem, short: string, why: string)
+--- Keeps the head of `pull` off the trains, and says `why` on it.
+local function put_off(c: Train.Context, pull: PullItem, why: string)
   -- By hand, whoever runs it reads why, and nothing is built.
   if c.push_token == "" then error("#" .. tostring(pull.number) .. ": " .. why, 0) end
-  set_standing(c, pull.head.sha, "failure", short)
   tell(c, pull.number, why .. "\n\nThis head is off the trains. Push a fix, and it boards again once its checks pass. " ..
-      "Where the change is not at fault, set its `" .. STATUS_NAME .. "` commit status to `success`.", true)
+      "Where the change is not at fault, delete this comment instead.", true, mark_line("off", pull.head.sha))
 end
 
 local function has_label(pull: PullItem, name: string): boolean
@@ -442,13 +427,6 @@ local function workflow_in(c: Train.Context, from: string, to: string): string
   return ""
 end
 
---- Whether the action keeps the head `sha` off, by hand or not. By hand,
---- its `failure` holds no change that `workflow` names a workflow file of:
---- that is what the action says of every such one.
-local function kept_off(c: Train.Context, sha: string, workflow: string): boolean
-  return standing(c, sha) == "failure" and (c.push_token ~= "" or workflow == "")
-end
-
 --- Why `members` may not land as they were tested, "" where they may.
 local function changed(c: Train.Context, members: {Member}): string
   for _, member in ipairs(members) do
@@ -457,8 +435,6 @@ local function changed(c: Train.Context, members: {Member}): string
     if pull.state ~= "open" or pull.draft or pull.base.ref ~= "main" or pull.head.sha ~= member.head then
       return which .. " was closed, pushed to or made a draft"
     end
-    local workflow = if c.push_token == "" then workflow_in(c, member.commit .. "^", member.commit) else "" end
-    if kept_off(c, member.head, workflow) then return which .. " was put off" end
   end
   return ""
 end
@@ -514,22 +490,20 @@ local function took_apart(c: Train.Context, name: string, members: {Member}, run
       return "its one pull request changed since: #" .. tostring(only.number)
     end
     -- A step that stopped after it put this off has said why.
-    if standing(c, pull.head.sha) ~= "failure" then
-      put_off(c, pull, "It failed the full tests twice, alone on main",
-        "This change failed the full tests twice, alone on main: " .. failures(c, run))
+    if standing(c, pull.number, pull.head.sha) ~= "off" then
+      put_off(c, pull, "This change failed the full tests twice, alone on main: " .. failures(c, run))
     end
     return "put off, since it fails alone: #" .. tostring(only.number)
   end
+  -- Each says whether it is a suspect too, so one that cannot be told stops the step.
+  local failed = "Off " .. linked(c, name) .. ", which failed. Smaller trains now find the change at fault."
   for _, pull in ipairs(pulls) do
-    if held[pull.number] ~= nil and standing(c, pull.head.sha) == "failure" then
-      -- Put off by hand while the train ran: it stays off.
-    elseif held[pull.number] ~= nil then
-      set_standing(c, pull.head.sha, "error", "Its train failed; smaller trains find the change at fault")
-    elseif not pull.draft and standing(c, pull.head.sha) == "error" then
-      set_standing(c, pull.head.sha, "success", "No longer a suspect")
+    if held[pull.number] ~= nil then
+      tell(c, pull.number, failed, false, mark_line("suspect", pull.head.sha))
+    elseif not pull.draft and standing(c, pull.number, pull.head.sha) == "suspect" then
+      tell(c, pull.number, "Waits for the next train.", false, "")
     end
   end
-  tell_each(c, open, "Off " .. linked(c, name) .. ", which failed. Smaller trains now find the change at fault.")
   return "its pull requests are suspects (" .. tostring(#members) .. ")"
 end
 
@@ -601,9 +575,9 @@ local function waits(c: Train.Context, pull: PullItem): string?, boolean
   if not may_push(c, pull.user) and not approved(c, pull) then
     return "who opened it may not push here, and nobody who may approved its head", false
   end
-  local stands = standing(c, pull.head.sha)
-  if stands == "failure" and c.push_token ~= "" then return "its head was put off", false end
-  return nil, stands == "error"
+  local stands = standing(c, pull.number, pull.head.sha)
+  if stands == "off" and c.push_token ~= "" then return "its head was put off", false end
+  return nil, stands == "suspect"
 end
 
 --- What became of a pull request the train was given.
@@ -640,10 +614,10 @@ local function board_or_raise(c: Train.Context, pull: PullItem): Boarded
   local base = git(c, { "merge-base", MAIN, head })
   local path = workflow_in(c, base, head)
   if c.push_token == "" then
-    assert(not kept_off(c, head, path), "#" .. tostring(pull.number) .. " was put off: its `" .. STATUS_NAME .. "` status is `failure`")
+    -- The action puts off every change to a workflow file: that holds nothing here.
+    assert(path ~= "" or standing(c, pull.number, head) ~= "off", "#" .. tostring(pull.number) .. " was put off: see the comment on it")
   elseif path ~= "" then
-    put_off(c, pull, "It changes a workflow file, so it lands by hand",
-      "The train cannot push a change to a workflow file. This one lands by hand, " ..
+    put_off(c, pull, "The train cannot push a change to a workflow file. This one lands by hand, " ..
         "with `bin/cosmic ci/driver.tl train-by-hand`, as doc/contributing.md says:" .. quoted(path))
     return "off"
   end
@@ -652,11 +626,11 @@ local function board_or_raise(c: Train.Context, pull: PullItem): Boarded
   if not merged.ok then
     c.git({ "merge", "--squash", head })
     local files = git(c, { "diff", "--name-only", "--diff-filter=U" })
-    put_off(c, pull, "It conflicts with main", "This branch conflicts with main, in:" .. quoted(files))
+    put_off(c, pull, "This branch conflicts with main, in:" .. quoted(files))
     return "off"
   end
   if merged.output:gsub("%s+$", "") == git(c, { "rev-parse", MAIN .. "^{tree}" }) then
-    put_off(c, pull, "It changes nothing", "This branch changes nothing main does not hold already.")
+    put_off(c, pull, "This branch changes nothing main does not hold already.")
     return "off"
   end
   -- A conflict with the train, or nothing left to add to it, is another's
@@ -812,15 +786,6 @@ local function trains(c: Train.Context, kind: string): {Branch}
   return found
 end
 
---- Whether each of `members` is open with the head that is tested.
-local function still_open(c: Train.Context, members: {Member}): boolean
-  for _, member in ipairs(members) do
-    local pull = assert(PULL:decode_into((assert(GithubApi.get(c.client, path_of(c, "pulls/" .. tostring(member.number)))))))
-    if pull.state ~= "open" or pull.draft or pull.head.sha ~= member.head then return false end
-  end
-  return true
-end
-
 --- The first pull request of a train made by hand that its name does not
 --- name, so that is of the train it stands on; nil for none.
 local function under(name: string, members: {Member}): Member?
@@ -850,7 +815,7 @@ local function by_hand_first(c: Train.Context): string
       local members = members_of(c, train.sha)
       if age > -HAND_WITHIN and age < HAND_WITHIN and members ~= nil and under(train.name, members) == nil then
         local run = run_of(c, train.name, train.sha)
-        if (run == nil or run.status ~= "completed" or run.conclusion == "success") and still_open(c, members) then
+        if (run == nil or run.status ~= "completed" or run.conclusion == "success") and changed(c, members) == "" then
           first = train.name
         end
       end
