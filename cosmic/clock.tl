@@ -172,6 +172,11 @@ function Clock.sleep(ns: integer): (true) | (nil, Failure)
   if parks ~= nil and delay ~= nil and parks() then
     return delay(ns)
   end
+  local held_sleep = Waits.held_sleep
+  if held_sleep ~= nil then
+    held_sleep(ns)
+    return true
+  end
   local ok, trouble = sys.nanosleep(ns)
   if not ok then
     return nil, Failure.new("clock: " .. trouble)
@@ -263,7 +268,7 @@ end
 --- read here, so a host with no CPU clock for a thread raises here, as
 --- [`cpu_ns`] does, before the code it would time runs.
 function Clock.span(spans: Clock.Spans, name: string): Clock.Span
-  local opened: Span = { spans = spans, name = name, wall_ns = Clock.monotonic_ns(), cpu_ns = Clock.cpu_ns(),
+  local opened: Span = { spans = spans, name = name, wall_ns = closing_reading(sys.CLOCK_MONOTONIC, "CLOCK_MONOTONIC"), cpu_ns = Clock.cpu_ns(),
     token = sys.profile_span_open(name) }
   return opened
 end
@@ -321,6 +326,18 @@ function Clock.report(spans: Clock.Spans): {string}
       ms_of(total.wall_ns), ms_of(total.cpu_ns))
   end
   return lines
+end
+
+local host_monotonic, host_wall = Clock.monotonic_ns, Clock.now_ns
+
+--- Puts `reading` in the field `name` of `module`, this one, whose fields are fixed to every other caller.
+local function replace(module: any, name: string, reading: function(): integer)
+  if module is mut {string: function(): integer} then rawset(module, name, reading) end -- checked: is_on_record
+end
+
+Waits.read_by = function(monotonic?: function(): integer, wall?: function(): integer)
+  replace(Clock, "monotonic_ns", monotonic or host_monotonic)
+  replace(Clock, "now_ns", wall or host_wall)
 end
 
 return Clock

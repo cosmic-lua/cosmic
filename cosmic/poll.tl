@@ -788,6 +788,23 @@ function Poll.milliseconds(timeout_ns: integer?): integer
   return Clock.ceil(timeout_ns, MS)
 end
 
+--- [`sys.poll`] for `ms` milliseconds, or, while a test holds the clock, for as long on that clock, which `deadline`
+--- is a reading of.
+local function polled_for(fds: {integer}, masks: {integer}, ms: integer, deadline: integer?): ({integer}) | (nil, string, integer)
+  local held_for = Waits.held_for
+  if held_for == nil then return sys.poll(fds, masks, ms) end
+  held_for(function(slice: integer): boolean
+    local revents, _ = sys.poll(fds, masks, slice)
+    if revents == nil then return true end
+    for _, happened in ipairs(revents) do
+      if happened ~= 0 then return true end
+    end
+    return false
+  end, ms, deadline)
+  -- What the look found is there still.
+  return sys.poll(fds, masks, 0)
+end
+
 --- Holds the thread in [`sys.poll`] until one of `fds` has its mask of
 --- `masks`, `timeout_ns` passes, or a signal the innermost guard caught
 --- and has not read ends the wait: the events each descriptor had, by
@@ -823,7 +840,7 @@ local function held_wait(fds: {integer}, masks: {integer}, timeout_ns: integer?)
       with[#with + 1], with_masks[#with_masks + 1] = wake_fd, sys.POLLIN
       polled, polled_masks = with, with_masks
     end
-    local revents, trouble = sys.poll(polled, polled_masks, ms)
+    local revents, trouble = polled_for(polled, polled_masks, ms, deadline)
     if revents == nil then return nil, trouble end
     local had: mut {integer} = {}
     local any = false
@@ -920,7 +937,7 @@ local function held_ready(fds: {integer}, events: {integer}, timeout_ns: integer
   local deadline = if timeout_ns ~= nil then Clock.monotonic_ns() + timeout_ns else nil end
   while true do
     local left = Clock.left(deadline)
-    local revents, trouble = sys.poll(fds, events, Poll.milliseconds(left))
+    local revents, trouble = polled_for(fds, events, Poll.milliseconds(left), deadline)
     if revents == nil then return nil, Failure.new(trouble) end
     for _, happened in ipairs(revents) do
       if happened ~= 0 then return revents end
@@ -1285,7 +1302,7 @@ end
 --- for the union of what its waits ask; each wait is given only the
 --- events it asked for, and those three, as an entry of its own would
 --- be.
-local function poll_once(timeout: integer)
+local function poll_once(timeout: integer): boolean
   local loop = running()
   if loop.slots == 0 and timeout < 0 then
     error("poll: every task waits on another: none can go on", 0)
@@ -1327,6 +1344,7 @@ local function poll_once(timeout: integer)
     end
   end
   wake_hits(hits)
+  return #hits > 0
 end
 
 --- Wakes every time wait whose time has come.
@@ -1360,7 +1378,13 @@ local function turn()
       end
     end
     if loop.live == 0 then break end
-    poll_once(next_timeout())
+    local timeout = next_timeout()
+    local held_for = Waits.held_for
+    if held_for ~= nil and timeout ~= 0 then
+      held_for(poll_once, timeout, if loop.timer_count > 0 then wait_at(loop.timers, 1).at else nil end)
+    else
+      local _ = poll_once(timeout)
+    end
     expire()
   end
 end
@@ -1437,10 +1461,14 @@ Waits.parks = function(): boolean
   return task ~= nil and not task.killed and coroutine.isyieldable()
 end
 
+--- The host's clock, which a turn is measured on even while a test holds the clock: a held one stands still while a
+--- task runs, so a busy one would never give way.
+local host_monotonic = Clock.monotonic_ns
+
 Waits.give_way = function()
   local loop = ongoing.loop
   if loop == nil then return end
-  local now = Clock.monotonic_ns()
+  local now = host_monotonic()
   local since = loop.held_since
   if since == nil then
     loop.held_since = now
