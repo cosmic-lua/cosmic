@@ -201,8 +201,6 @@ end
 local spelled: {string: string} = {
   ["internal/build/key_parts.tl"] = "names the build directory in a verdict key by the name a " ..
     "declaration gives it, `o` below the tree's marker, wherever the host keeps it",
-  ["internal/build/perf.tl"] = "asks a baseline artifact from before internal.build.paths for its build " ..
-    "directory, which that artifact can only name by the rule it was built with",
   ["ci/orchestration.tl"] = "checks that a source archive it made holds no o/, a checkout's " ..
     "build directory by its name in the tree, which ci/ cannot ask internal.build.paths for: it runs " ..
     "on the pinned release from a copy of ci/ alone",
@@ -600,7 +598,6 @@ local text_read_allowed <const>: {string:string} = {
   ["internal.build.stamp"] = "hashes each declaration's source into what binds a tool's stamps to its rows; a store a test is given carries no stamp, and where it withholds a source the binding is not the stamps' and none is answered",
   ["internal.build.standard_text"] = "serves the stub or source of a standard-library module; the pure store holds the stubs a test names and fails for the rest ([`Store.withheld`])",
   ["internal.build.closure_store"] = "reads the projection it writes the stores of, which a test is never given and which no test's store holds",
-  ["internal.build.perf"] = "a standalone script a release program runs; its SQL is the argument of a `cosmic sql` it starts and times against a project's own store, not a read of the store a test is given, and it cannot require a module of the tree it benchmarks",
   ["internal.build.writer"] = "writes the projection from the working database it is handed, whose tables a test's store never holds",
   ["internal.cosmic.symbols"] = "words a hint of a refusal from the docs and examples of the databases it is handed; in a pure store those tables are absent and it raises ([`internal.cosmic.symbols`]'s `refuse_withheld`)",
   ["cosmic.doc"] = "with its parts in cosmic/doc/, answers a caller from the docs, uses, links and examples of the databases it is handed; in a pure store those tables are absent and it raises, naming `store_text`; a standard-library module, which cannot require a module of the build",

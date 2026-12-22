@@ -41,6 +41,28 @@ local function test_without_takes_x_off_the_program_alone(tmp: string)
   assert(table.concat(found, "\n") == table.concat(want, "\n"), table.concat(found, "\n"))
 end
 
+--- A root caller's worker runs a copy of the core under a name no grant
+--- has: the copy reads where the core it copies does, and no other file
+--- is granted for it.
+local function test_a_copy_of_a_granted_core_reads_as_the_core_does(tmp: string)
+  assert(Fs.mkdirs(tmp .. "/cache") and Fs.mkdirs(tmp .. "/run"))
+  local core, copy = tmp .. "/cache/core-1-ab", tmp .. "/run/core-1-ab"
+  assert(Fs.write(core, "same") and Fs.write(copy, "same") and Fs.write(tmp .. "/run/core-1-cd", "other"))
+  local function said(paths: {test_hold.Path}, running: string): string
+    local out: mut {string} = {}
+    for _, grant in ipairs(test_hold.with_copy(paths, running)) do
+      out[#out + 1] = grant.letters .. " " .. grant.path:sub(#tmp + 2)
+    end
+    return table.concat(out, ", ")
+  end
+  local granted: {test_hold.Path} = { { path = core, letters = "rx" } }
+  assert(said(granted, copy) == "r run/core-1-ab, rx cache/core-1-ab", said(granted, copy))
+  assert(said(granted, core) == "rx cache/core-1-ab", said(granted, core))
+  assert(said(granted, tmp .. "/run/core-1-cd") == "rx cache/core-1-ab")
+  assert(said({ { path = core, letters = "x" } }, copy) == "x cache/core-1-ab")
+  assert(said({ { path = tmp .. "/cache", letters = "r" } }, copy) == "r cache")
+end
+
 --- A hold's text reads back as it was written, and a line no hold has is
 --- refused.
 local function test_a_hold_reads_back_as_written()
