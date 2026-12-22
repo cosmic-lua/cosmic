@@ -8,7 +8,9 @@
 --- prerelease.yml's `publish` makes: a tag of the UTC day of its commit
 --- and the commit's 40 hex digits, published (a draft is a prerelease
 --- still being uploaded, or one a run gave up on), holding exactly the
---- three assets `cosmic`, `SHA256SUMS` and `source.json`, each uploaded.
+--- assets `publish` uploads ([`Prerelease.assets`]: `cosmic`, a host
+--- program `cosmic-<system>` for each system, `SHA256SUMS` and
+--- `source.json`), each uploaded.
 --- `publish` makes a release only from a ci run on main that tested all
 --- four legs and passed, so a candidate is a green one; a run still going
 --- has no release yet, and the newest published one is taken. The newest
@@ -26,6 +28,7 @@
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local GithubApi = require("ci.github_api")
+local Prerelease = require("ci.prerelease")
 local Shape = require("cosmic.shape")
 local StepEnv = require("ci.step_env")
 
@@ -58,7 +61,10 @@ end
 local RELEASE <const> = Shape.record_of("ReleaseItem")
 
 --- The assets a published prerelease holds, and no others.
-local required_assets <const>: {string:boolean} = { cosmic = true, SHA256SUMS = true, ["source.json"] = true }
+local required_assets <const>: mut {string:boolean} = {}
+for _, name in ipairs(Prerelease.assets()) do
+  required_assets[name] = true
+end
 
 --- The UTC day `tag` names, where it is `<YYYYMMDD>-<40 lowercase hex>`; nil otherwise.
 function ReleasePromote.tag_day(tag: string): string?
@@ -68,12 +74,12 @@ function ReleasePromote.tag_day(tag: string): string?
 end
 
 --- Whether `release` is one `publish` made and finished: a tag of its
---- form, published, holding the three assets and no others, each uploaded.
+--- form, published, holding its assets and no others, each uploaded.
 local function finished(release: ReleaseItem): boolean
   if release.draft or release.published_at == nil or ReleasePromote.tag_day(release.tag_name) == nil then
     return false
   end
-  if #release.assets ~= 3 then return false end
+  if #release.assets ~= #Prerelease.assets() then return false end
   local seen: mut {string:boolean} = {}
   for _, asset in ipairs(release.assets) do
     if required_assets[asset.name] ~= true or seen[asset.name] == true then return false end
