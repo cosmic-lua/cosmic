@@ -13,8 +13,9 @@
 ---   symbol but a raw [`cosmic.sys`] binding is called that. Within one
 ---   module a backticked name may be a reference to that very sibling, or
 ---   another form of a command two functions each do a part of (`sort -k`
----   beside `sort -V`), so a sibling counts only where it says that it
----   does as the bare command does (``as `which` does``).
+---   beside `sort -V`), so a sibling counts only where it calls the bare
+---   name a command (``a shell's `which` ``, ``the command `which` ``,
+---   ``the `which` command``).
 --- - The two doc comments share most of their words: at least
 ---   `SIMILAR` of the words either uses, each having at least
 ---   `MIN_WORDS` of their own.
@@ -144,13 +145,18 @@ end
 --- Whether `other`'s documentation spells `name` as code on its own or
 --- leading a command line (`` `which` ``, `` `mkdir -p` ``), and `name`
 --- is not one of its own parameters, which it backticks anyway. Where the
---- two are `siblings`, functions of one module, only the bare command
---- after "as" or "like" counts: ``as `which` finds it``.
+--- two are `siblings`, functions of one module, only a bare name called a
+--- command counts: ``where a shell's `which` finds it``. ``Raises as `kill`
+--- does`` is a reference to the sibling.
 local function stands_in(other: near.Known, name: string, siblings: boolean): boolean
   local lower = other.text:lower()
-  local spelled = lower:find("%f[%a]as%s+`" .. escaped(name) .. "`") ~= nil or
-    lower:find("%f[%a]like%s+`" .. escaped(name) .. "`") ~= nil
-  if not siblings then
+  local spelled = false
+  if siblings then
+    local code = "`" .. escaped(name) .. "`"
+    spelled = lower:find("%f[%a]shell's%s+" .. code) ~= nil or
+      lower:find("%f[%a]command%s+" .. code) ~= nil or
+      lower:find(code .. "%s+command%f[%A]") ~= nil
+  else
     spelled = lower:find("`" .. name .. "`", 1, true) ~= nil or
       lower:find("`" .. name .. " -", 1, true) ~= nil
   end

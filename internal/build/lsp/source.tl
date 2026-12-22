@@ -197,7 +197,7 @@ local record source
     name: string
     --- "field", "method", "function" or "value".
     kind: string
-    --- "instance", "value", "both" or "call".
+    --- "instance", "value" or "both".
     scope: string
     --- The type as written, "" for an enum's value.
     type: string

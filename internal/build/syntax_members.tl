@@ -12,9 +12,9 @@
 --- "value" of the type used as a value (the table of its functions), "both". A class's fields and a record's function
 --- fields that take a value of the record first, when no `function R.m` or `R.m = ` statement of the module gives the
 --- table of its functions that name, belong to the instance alone; so does a class's `function R.f`, once more as a method
---- of its values when the class takes no type parameters, as the metatable of its values is. A record's value has no
---- metatable, but `v:m()` is written as the call `R.m(v)` ([`lang.check.members`]): a `function R.m` that takes a value of a
---- record without type parameters first is once more a method, of the scope "call", which only a `:` offers.
+--- of its values when the class takes no type parameters, as the metatable of its values is. That `v:m()`
+--- calls a record's `function R.m` that takes a value of it first ([`lang.check.members`]) is no row: whether it does is for
+--- the checker's types to say.
 local Ast = require("lang.ast")
 local Lexer = require("lang.lexer")
 local Node = require("internal.build.syntax_node")
@@ -113,20 +113,15 @@ function Members.found(chunk: Ast.Chunk): {Members.Found}
     end
   end
 
-  --- Whether the type `written` is the name of the type `held` at `symbol`.
-  local function names_type(written: Ast.Type, held: Declared, symbol: string): boolean
-    if written.kind ~= "TypeName" then return false end
-    local path = table.concat(written.path, ".")
-    return path == symbol or path == held.name.name
-  end
-
   --- Whether the field of the record `held` at `symbol` is one every value holds: a function that takes a value of the
   --- record first, which the module's table of functions does not give.
   local function held_by_values(held: Declared, symbol: string, member: Ast.FieldDecl): boolean
     local t = member.type
     if held.kind ~= "record" or t.kind ~= "TypeFunction" then return false end
     local receiver = t.params[1]
-    if receiver == nil or not names_type(receiver.type, held, symbol) then return false end
+    if receiver == nil or receiver.type.kind ~= "TypeName" then return false end
+    local path = table.concat(receiver.type.path, ".")
+    if path ~= symbol and path ~= held.name.name then return false end
     -- Only the module's own statements about a type declared at its top level are known.
     local names = given[held.name.name]
     if symbol ~= held.name.name or names == nil then return true end
@@ -195,11 +190,6 @@ function Members.found(chunk: Ast.Chunk): {Members.Found}
         add(object.text, name.text, "function", "value", text)
         if held.kind == "class" and held.arity == 0 then
           add(object.text, name.text, "method", "instance", text)
-        end
-        local receiver = stat.fn.params[1]
-        if held.kind == "record" and held.arity == 0 and receiver ~= nil and receiver.type ~= nil and
-            names_type(receiver.type, held, object.text) then
-          add(object.text, name.text, "method", "call", text)
         end
       end
     end

@@ -35,7 +35,7 @@ local function standard(dir: string): {near.Known}
       "local record Proc",
       "end",
       "",
-      "--- Where a program would run from, as `which` or `command -v` finds it.",
+      "--- Where a shell's `which` or `command -v` finds the program `name`.",
       "function Proc.find(name: string): string",
       "  return name",
       "end",
@@ -101,10 +101,10 @@ local function test_a_name_another_module_stands_in_for_is_noted(dir: string)
     notes[2])
 end
 
---- A sibling that says it does as the bare command does stands in for
---- it too; one that names the function as code, or another form of the
---- command, does not.
-local function test_a_sibling_that_does_as_the_command_does_is_noted(dir: string)
+--- A sibling that calls the bare name a command stands in for it too;
+--- one that names the function as code, or another form of the command,
+--- does not.
+local function test_a_sibling_that_names_the_command_is_noted(dir: string)
   local known = standard(dir)
   local which: {near.Candidate} = { { source_symbol = "Proc.which", text = "Finds a program.", line = 7 } }
   local notes = near.notes("cosmic.proc", which, known)
@@ -122,7 +122,11 @@ local function test_a_sibling_that_does_as_the_command_does_is_noted(dir: string
     "  return name",
     "end",
     "",
-    "return Hold") }, { "Hold.take" })
+    "--- Raises as `kill` does, and is refused like `kill`.",
+    "function Hold.drop(name: string)",
+    "end",
+    "",
+    "return Hold") }, { "Hold.take", "Hold.drop" })
   assert(#near.notes("cosmic.hold", {
     { source_symbol = "Hold.kill", text = "Ends it.", line = 3 },
   }, sibling) == 0, "a reference to the function itself")

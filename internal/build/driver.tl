@@ -433,15 +433,18 @@ function Driver.placed(result: Driver.Outcome, offset: integer, length: integer)
   return stepped(result.source, SourceParse.placed(result.splices, result.source.text, offset, length))
 end
 
---- `words`, of an error of `result`, with each place they name (`declared at 3:14`) told as an error's own place is.
+--- `words`, of an error of `result`, with each place they name (`declared at 3:14`, "nested in `R` (3:14)") told as an
+--- error's own place is.
 local function retold(result: Driver.Outcome, words: string): string
-  return (words:gsub("(declared at )(%d+):(%d+)", function(head: string, y: string, x: string): string
+  local function placed(head: string, y: string, x: string): string
     local row, column = math.tointeger(tonumber(y)), math.tointeger(tonumber(x))
     local start = if row ~= nil then result.chunk.tokens.line[row] else nil end
     if start == nil or column == nil then return head .. y .. ":" .. x end
     local at = Driver.placed(result, start + column - 1, 0)
     return head .. tostring(at.y) .. ":" .. tostring(at.x)
-  end))
+  end
+  local told = words:gsub("(declared at )(%d+):(%d+)", placed)
+  return (told:gsub("(` %()(%d+):(%d+)%f[)]", placed))
 end
 
 --- The problem for an error: its fix is the words of [`cosmic.removed`] where it is about a name cosmic withholds

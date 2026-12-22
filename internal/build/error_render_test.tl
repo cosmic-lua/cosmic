@@ -184,6 +184,25 @@ local function test_a_name_the_checker_could_not_resolve_points_at_what_cosmic_d
   local _, _ = db:close()
 end
 
+--- The name is read in the tree, whose text is longer than the file's where a call was completed in it.
+local function test_a_name_after_pieces_put_in_the_text_points_at_what_cosmic_docs_answers_for_it()
+  local hints, db = hinted()
+  local text = "print(1) print(read)\n"
+  local index = Driver.index({ { "m.tl", text } }, nothing)
+  local build = Driver.new({
+    globals = { Driver.declarations("std", "std.d.tl", Programs.library .. "\n", {}) },
+    adjust = nil, external = {}, types = false,
+  })
+  build:provide(Driver.files(index))
+  local put = ", 2, 3, 4, 5, 6, 7"
+  assert(build:replace("m", "print(1" .. put .. ") print(read)\n", nil,
+    { { text = text, splices = { { offset = #"print(1" + 1, length = 0, text = put } } } }) ~= nil)
+  local lines = ErrorRender.lines(assert(build:result("m", true)), hints)
+  assert(#lines == 1 and at(lines, 1):find("m.tl:1:16: ", 1, true) == 1 and
+      at(lines, 1):sub(-#" -- see also in docs: Fs.read") == " -- see also in docs: Fs.read", at(lines, 1))
+  local _, _ = db:close()
+end
+
 local function test_a_call_or_a_field_the_checker_refused_points_at_the_example_that_teaches_the_form()
   local hints, db = hinted()
   local arity = ErrorRender.lines(result_of("local function f(a: integer): integer\n  return a\nend\nprint(f(1, 2))\n"), hints)

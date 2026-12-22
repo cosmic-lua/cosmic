@@ -1013,6 +1013,43 @@ local function test_a_finding_after_a_completed_call_is_told_at_the_files_column
   local at = "declared at 5:" .. tostring(#call + #"local " + 1)
   local _, why = generated(head .. call .. twice .. "\nreturn spec.name\n")
   assert(why:find(at, 1, true) ~= nil, at .. "\n" .. why)
+  -- The place of a type a message names in parentheses.
+  local nested = "local record Q record In end end local v: In? = nil print(v, Q)"
+  local home = "nested in `Q` (5:" .. tostring(#call + (nested:find("In end", 1, true) or 0)) .. ")"
+  local _, says = generated(head .. call .. nested .. "\nreturn spec.name\n")
+  assert(says:find(home, 1, true) ~= nil, home .. "\n" .. says)
+  -- What a project's refusal names.
+  local whole = "local p = package print(p)"
+  local source = head .. call .. whole .. "\nreturn spec.name\n"
+  local plain = options()
+  local made, refusal = Pipeline.generate(module_of("m", "m.tl", "module", source, {}),
+    Pipeline.over({ { "m.tl", source } }, { ["m.tl"] = "module" },
+      { globals = plain.globals, types = true, standard = plain.standard, project = true }))
+  local kept = "m.tl:5:" .. tostring(#call + #"local p = " + 1) .. ": `package` holds"
+  assert(made == nil and refusal:find(kept, 1, true) ~= nil, kept .. "\n" .. refusal)
+end
+
+--- Whether an error is in a body or in the `return` is judged in the text the tree was read from: a call completed before it
+--- on its line does not move it out of either.
+local function test_an_error_after_a_completed_call_is_in_the_body_or_the_return_it_is_in()
+  local head = "local Shape = require(\"cosmic.shape\")\nlocal record R\n  n: integer\nend\n"
+  local call = 'local spec = Shape.record_of("R") '
+  local got = compile_says(head .. call .. "local function f() nosuch() end\nlocal v = get()\nuse(v, f, spec)")
+  assert(got:find("m.tl: the compiler refused it", 1, true) == 1 and
+      got:find("\nm.tl:19: get: its error slot is dropped", 1, true) ~= nil, got)
+  --- Whether the interface of the module `source`, which is refused, stands.
+  local function stands(source: string): boolean
+    local built = Pipeline.over({ { "m.tl", source } }, { ["m.tl"] = "module" }, options())
+    local made, why = Pipeline.generate(module_of("m", "m.tl", "module", source, {}), built)
+    assert(made == nil and why:find("not_assignable", 1, true) ~= nil, why)
+    return built.standing["m"] == true
+  end
+  local bad = 'local n: integer = "x" '
+  assert(stands(head .. call .. "local r: R = { n = 1 } local function f() " .. bad .. "print(n, spec) end f() return r\n"),
+    "an error in a body leaves the interface")
+  assert(not stands(marked(head .. "local function f(r: R): R return r end\n" .. call ..
+      "print(spec) return f({ n = \"x\" })", EXPORT)),
+    "an error in the return is one of the interface")
 end
 
 --- The options of [`options`] with one more module of the library, `cosmic.box`, for a kept checker to lower once.

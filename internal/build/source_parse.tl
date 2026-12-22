@@ -92,7 +92,8 @@ local record SourceParse
     --- The checker's rewrite of the place that puts the error right ([`Codes.Rewrite`]), where it has one.
     rewrite?: Codes.Rewrite
     --- The byte of the text the tree was read from ([`Driver.Outcome.text`]) that the place begins at, where that text is
-    --- not the one the place is told in: for a reader that looks the place up in the tree.
+    --- not the one the place is told in: for a reader that looks the place up in the tree. A syntax error has none, since
+    --- its text has no tree.
     tree_offset?: integer
     --- The module of cosmic ([`cosmic.csv`]) that a name not declared is the capitalized name of (`Csv`), for a caller that
     --- binds the name itself ([`Pipeline.implied`]); nil for any other problem.
