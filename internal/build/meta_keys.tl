@@ -21,7 +21,8 @@
 --- that. Every projection the build writes carries each of them, and
 --- every tool `boot_hash` and `built_from` (internal.build.writer's
 --- `carried_meta` and its signatures), so presence moves with what the
---- key holds: the writer that made it.
+--- key holds: the writer that made it. `released_as` is in a release's
+--- tool alone, and its one reader at run time only prints it.
 
 local record meta_keys
   --- Why a row is left out of a key.

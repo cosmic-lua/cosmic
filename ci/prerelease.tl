@@ -2,8 +2,8 @@
 -- the products every platform leg uploaded name the same bytes, which
 -- each leg executed, and stages the release from them; `publish` makes
 -- that release the immutable <YYYYMMDD>-<commit> prerelease, or verifies the
--- one already there. Neither executes a byte it reads: the candidate
--- product is data here. `publish` drives the GitHub API through
+-- one already there. The candidate product is data here, but for one
+-- sandboxed run of the staged tool ([`Prerelease.smoke`]). `publish` drives the GitHub API through
 -- [`GithubApi`], whose token comes from GH_TOKEN or GITHUB_TOKEN.
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")

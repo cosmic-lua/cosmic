@@ -912,13 +912,17 @@ local function test_publish_refuses_a_tool_that_names_another_release(tmp: strin
   assert(#r.releases == 0 and count(r, "POST") == 0, logged(r))
 end
 
---- Each host program carries the name too, so one staged without it is not published.
-local function test_publish_refuses_a_host_program_with_no_name(tmp: string)
+--- Each host program carries the name too, so one staged under another name, or without one, is not published.
+local function test_publish_refuses_a_host_program_that_does_not_name_the_release(tmp: string)
   local r = repo(tmp)
   local host = r.release .. "/cosmic-macos-arm64"
   assert(ArtifactRow.meta(read(host), tmp .. "/host.db")["released_as"] == tag, "stage left a host program unnamed")
   write(host, ArtifactRow.with(host_bytes("macos-arm64", read(r.release .. "/cosmic")), tmp .. "/host.db", nil, "other"))
   refused("the staged cosmic-macos-arm64 names its release other, not " .. tag, function()
+    publish(r)
+  end)
+  write(host, host_bytes("macos-arm64", product_of(tmp .. "/unnamed")))
+  refused("the staged cosmic-macos-arm64 names its release nil, not " .. tag, function()
     publish(r)
   end)
   assert(#r.releases == 0 and count(r, "POST") == 0, logged(r))

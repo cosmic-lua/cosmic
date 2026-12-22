@@ -374,7 +374,8 @@ The token reaches only the driver's `prerelease-publish` step, whose client
 takes release uploads (uploads.github.com, derived from `GITHUB_API_URL`),
 and to no other host; beyond the actions, the job otherwise runs only the
 scripts that fetch the pinned driver and verify it against the pin. The
-candidate product it downloads is data only, never executed.
+candidate product it downloads is data, but for one run of the staged
+`cosmic help`, sandboxed, before anything is published.
 `prerelease-stage` reads `PRODUCTS` (the downloaded
 `portable-product-<lane>` directories, all four), `RELEASE`,
 `RELEASE_NAME`, `SOURCE_COMMIT` and `SOURCE_RUN_URL`, checks that every
