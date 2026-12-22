@@ -1,6 +1,6 @@
 ---
 name: ship
-description: Take a change from implementation to a pull request in cosmic, following doc/contributing.md -- tested, adversarially reviewed by a separate agent, its TODOs listed -- and set to auto-merge unless told not to. Use when asked to implement and ship a change, or a list of changes as a sequence of PRs or, through subagents, in parallel.
+description: Take a change from implementation to a pull request in cosmic, following doc/contributing.md -- tested, adversarially reviewed by a separate agent, its TODOs listed -- and handed to a train unless told not to. Use when asked to implement and ship a change, or a list of changes as a sequence of PRs or, through subagents, in parallel.
 argument-hint: "[no-automerge] <what to change>"
 ---
 
@@ -9,9 +9,9 @@ argument-hint: "[no-automerge] <what to change>"
 Follow [`doc/contributing.md`] and [`AGENTS.md`] for everything below;
 this file adds the order of work and the review prompt.
 
-Auto-merge is the default. When the arguments start with `no-automerge`,
+Landing in a train is the default. When the arguments start with `no-automerge`,
 or the user asks in any words not to merge automatically, leave the PR
-for a person once CI is green. A leading `automerge` asks for the
+a draft for a person once CI is green. A leading `automerge` asks for the
 default and is dropped from what to change.
 
 ## Sequence
@@ -30,11 +30,10 @@ default and is dropped from what to change.
 4. Take the TODO list from `bin/cosmic todos` (again after merging a
    moved main), push, and open the PR as a draft.
 5. Once the branch's run is green, mark the PR ready (`gh pr ready`)
-   and enable auto-merge. Watch both the branch's run and the merge queue's.
+   and hand it to a train ([`doc/contributing.md`], "merge"). Never
+   merge it by the button or auto-merge.
    On a failure, find the cause and fix it; never skip or disable a test
-   to get green. A queue-only build failure in code the change did not
-   touch: never queue the same head again; see [`doc/contributing.md`]
-   ("merge").
+   to get green.
    Once merged, clean up the worktree and branch.
 6. When the change adds what a `TODO:` waiting on the pin needs, open
    the pin bump once a prerelease holds it; otherwise say the pin was
@@ -80,9 +79,8 @@ implementing subagent of its own, in its own worktree and branch.
 - A subagent cannot start another agent, so it cannot run step 3. Tell
   it to commit, run the checks and hand back "ready for review" without
   pushing. The coordinator starts the reviewer and sends the findings
-  back; only then does the implementer push, open the PR and enable
-  auto-merge. If a PR was pushed before its review, disable its
-  auto-merge until the review is clean.
+  back; only then does the implementer push and open the PR. A PR
+  stays a draft until its review is clean.
 - The coordinator subscribes to each PR, alone, so its events reach one
   session: it fixes or relays CI failures and, once a PR merges, cleans
   up its worktree, branch and build directory.
@@ -91,7 +89,7 @@ implementing subagent of its own, in its own worktree and branch.
   line of
   [`internal/build/harness_epoch.tl`]) go one after another: the later starts
   from main once the earlier merges, or merges `origin/main` as the
-  guide says, since the merge queue drops a PR on any conflict and does
+  guide says, since a train leaves a PR out on any conflict and does
   not update it.
 - Each implementer boots a tree and runs the whole suite, so run no more
   at once than `nproc` reports.

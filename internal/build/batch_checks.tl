@@ -1,13 +1,13 @@
 --- Whether a pull request's checks let internal/build/batch.tl stack it: every
---- `ci` job at its head has finished and passed. macOS's leg is not among
+--- job of its CI at its head has finished and passed. macOS's leg is not among
 --- them: a pull request's run has none, only the daily run, main's
 --- manual ones and a manual run that asks for it (ci.yml).
 ---
 --- The checks are the check runs GitHub lists for the head, one for each
 --- job of each ci run there (only ci.yml runs on a pull request). The
 --- newest run of each name decides: a re-run takes the place of the older
---- one. The `ci` gate alone does not: GitHub adds a run's gate only once
---- its other jobs end, so while a newer run's legs run, the newest `ci`
+--- one. The gate alone (`gate`) does not: GitHub adds a run's gate only once
+--- its other jobs end, so while a newer run's legs run, the newest `gate`
 --- check is still the older run's green one (batch 77 stacked #4484 so).
 local record batch_checks
   record CheckRun
@@ -51,7 +51,7 @@ function batch_checks.refusal(runs: {batch_checks.CheckRun}): string?
     end
   end
   table.sort(names)
-  if newest["ci"] == nil then return "no ci check at its head" end
+  if newest["gate"] == nil then return "no gate check at its head" end
   local running: mut {string} = {}
   for _, name in ipairs(names) do
     if newest[name]!.status ~= "completed" then running[#running + 1] = name end
@@ -59,7 +59,7 @@ function batch_checks.refusal(runs: {batch_checks.CheckRun}): string?
   if #running > 0 then return "its checks are still running: " .. table.concat(running, ", ") end
   -- A job's own failure first: the gate fails whenever one does.
   table.sort(names, function(a: string, b: string): boolean
-    if (a == "ci") ~= (b == "ci") then return b == "ci" end
+    if (a == "gate") ~= (b == "gate") then return b == "gate" end
     return a < b
   end)
   for _, name in ipairs(names) do

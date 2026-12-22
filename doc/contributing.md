@@ -9,7 +9,7 @@ each PR stands alone and passes CI. changes that would conflict go in
 one PR, or in PRs landed one after another, each started from main once
 the one before has merged.
 
-do not stack branches. main squash-merges through the merge queue, so a
+do not stack branches. each change lands as one squashed commit, so a
 stacked child carries its parent's own commits, which duplicate or
 conflict with the parent's squash.
 
@@ -131,8 +131,8 @@ line below it. [`internal/build/markers.tl`] has the rules.
   main, so a marker cannot be added, and one that is written over a
   line that moved is not new. it reads the base with git alone (`git
   grep` and `git cat-file`), with no run of the checker. CI runs it in
-  the merge queue (and on main's runs), against the merge base with
-  main and never the entry ahead in the queue, where it fails when no base
+  a pull request and a train, against the merge base with
+  main, where it fails when no base
   can be found (the step that finds it says why: run the job again), and
   `bin/cosmic fix --check .` runs it locally against `git merge-base HEAD
   origin/main`, saying so when there is no `origin/main` (`git fetch
@@ -231,16 +231,6 @@ removed lines in `git diff origin/main...HEAD | grep '^-.*TODO:'`.
   re-run the checks and the TODO listing, and review again if the
   merge conflicted. CI on a
   branch cut from an old main can fail on what main has since fixed.
-- if that merge conflicted, do not push it: the queue lands a branch by
-  rebasing each of its commits onto main, and a merge that resolved a
-  conflict cannot be replayed. put the change on a new branch from
-  `origin/main` as one commit (`git merge --squash`) and open a pull
-  request of that. the pull request's check fails a branch GitHub says
-  does not rebase (`driver.tl rebaseable`); where GitHub has not worked
-  it out, it passes and the queue judges. main can move after that check:
-  rebaseable.yml reads it again when auto-merge is turned on and when the
-  pull request enters the queue, and takes a branch that no longer
-  rebases out of the queue and turns its auto-merge off.
 - `git push -u origin <branch>`, and open the PR as a draft (`gh pr create
   --draft`): its check is a ready one's.
 - title it `area: summary`.
@@ -250,25 +240,33 @@ removed lines in `git diff origin/main...HEAD | grep '^-.*TODO:'`.
 
 ## merge
 
-main takes changes only through the merge queue, which runs CI on the
-queued merge commit ([`.github/workflows/ci.yml`] runs on
-`merge_group`). a push to a branch runs no CI: the checks above, run
-locally, are the branch's. a pull request runs two jobs, which
-report the `ci` check the queue requires of it. `check` runs `fix --check`
-of what it changed, with the checks spanning files over the whole tree, and
-the root caller's tests. `linux-x86_64` runs the native suite, which stands
-on main's verdicts and so runs only the tests the
-change reaches. once it is ready, mark it so (`gh pr ready`), then enable auto-merge, and watch the
-queue's run.
-start a next PR that depends on this one only once it has merged.
+main moves only to a commit whose `ci` check passed, and only a train's
+push reports one before the commit lands. a train is a branch `train/N`
+on main's tip that holds several reviewed changes, one commit each. its
+push runs the full tests once for all of them ([`.github/workflows/ci.yml`]);
+when they pass, main moves to that very commit, and each pull request in
+it is closed. a push to any other branch runs no CI: the checks above, run
+locally, are the branch's.
+
+a pull request runs two jobs. `check` runs `fix --check` of what it
+changed, with the checks spanning files over the whole tree, and the root
+caller's tests; where the change moves the driver's pin, a fixture or what
+runs them ([`ci/changed_paths.tl`]), it also runs linux-x86_64's assemble
+and regressions, and asks GitHub's API for an answer through the driver.
+`linux-x86_64` runs the native suite, which stands on main's verdicts and
+so runs only the tests the change reaches. its last check is named `gate`,
+not `ci`, since these jobs are not enough to move main. once it is green
+and reviewed, mark the pull request ready (`gh pr ready`): that hands it to
+the next train. do not merge it by the button, and do not turn auto-merge
+on. start a next PR that depends on this one only once it has landed.
 
 on a failure, find the cause, fix it in the worktree, re-run the checks
 and push. never skip or disable a test to get green.
 
-the queue's run tests every Linux leg's native suite, linux-x86_64's
+a train runs every Linux leg's native suite, linux-x86_64's
 assemble and regressions, the checked suite, the checked narrowing run, the
-root caller's tests, and the format check of what the
-change touched. the other legs' regressions and the product suite run in
+root caller's tests, and the format check of what its changes
+touched. the other legs' regressions and the product suite run in
 the daily run and before a prerelease. it runs no macOS: macOS's leg runs in main's daily
 scheduled run and its manual ones
 alone, so a failure only macOS shows turns main's next prerelease red after
@@ -279,18 +277,14 @@ fixtures) runs CI on its branch first, with macOS: a manual run
 `gh workflow run ci.yml --ref <branch> -f macos=true`) runs what main's
 daily run does. without `macos` a branch's manual run runs no macOS.
 
-a queue run tests the change merged with every entry ahead of it, so it
-can fail where the branch's checks passed. when it fails building, on a
-type error in code the change did not touch, it has met another change:
-never queue the same head again. find the entry it met (the error names
-its code); if that entry is still queued, wait for it to land or leave.
-then bring main in as "open the PR" says, fix what the checks report,
-push, and enable auto-merge again. a flake or a runner's loss is not
-this: find its cause as above.
-
-where the queue drops an entry whose own run passed, requeue.yml puts it
-back ([`ci/requeue.tl`]); do not queue it again by hand, which
-races that job.
+a train tests each change with the others in it, so it can fail where each
+change passed alone. every job runs, and a suite runs every
+test, so one run names most failures: leave out the change each one names, and push the rest under the
+next number. a name main has moved past, or one whose run failed for a
+cache its ref held, is not used again. a change left out for a conflict, or for
+an error in code it did not touch, has met another change: once that one
+has landed, bring main in as "open the PR" says and fix what the checks
+report. a flake or a runner's loss is not this: find its cause as above.
 
 once it has merged, clean up:
 
@@ -376,9 +370,9 @@ the tool named can be older than the tree's generator.
 [`bin/verify-codesign`]: ../bin/verify-codesign
 [`bin/zig`]: ../bin/zig
 [`ci/bootstrap-files.txt`]: ../ci/bootstrap-files.txt
+[`ci/changed_paths.tl`]: ../ci/changed_paths.tl
 [`ci/cosmic-driver.pin`]: ../ci/cosmic-driver.pin
 [`ci/README.md`]: ../ci/README.md
-[`ci/requeue.tl`]: ../ci/requeue.tl
 [`ci/run-local`]: ../ci/run-local
 [`core/bridge.lua`]: ../core/bridge.lua
 [`doc/c.md`]: c.md

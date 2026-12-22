@@ -1,6 +1,6 @@
 --- The memo of the tree checks main's push made, sealed for its save (ci.yml's
---- "save the tree checks' memo"), which the next pull requests and queue
---- entries restore. The memo is the shared rows of the candidate's
+--- "save the tree checks' memo"), which the next pull requests and
+--- trains restore. The memo is the shared rows of the candidate's
 --- internal/build/check_memo.tl (its table `check_memo_v1`), in `checks.db` of
 --- the cache directory. A run of the format check writes them in write-ahead
 --- mode and exits with them still in the `-wal` file beside it, which the

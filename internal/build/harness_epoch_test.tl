@@ -84,9 +84,9 @@ end
 --- both sides retired, passes, and the merged tree stands on the
 --- verdicts that side earned without the other's change. Enforcing it
 --- needs what a tree alone does not say -- the tokens other branches
---- hold: have CI's merge queue (ci/orchestration.tl) refuse a change whose `epoch` token its base
---- did not hold but another open pull request's head does, once the
---- queue's driver reads open pull requests.
+--- hold: have what stacks a train refuse a change whose `epoch` token its base
+--- did not hold but another open pull request's head does, once it
+--- reads open pull requests.
 local function epoch_trouble(epoch: string, retired: {string}): string?
   local seen: mut {string:boolean} = {}
   for _, token in ipairs(retired) do
