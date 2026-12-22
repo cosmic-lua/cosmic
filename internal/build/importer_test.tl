@@ -2355,7 +2355,7 @@ local function test_the_compiler_modules_are_closed_under_require()
 end
 
 --- The writer's identity holds what decides a projection's bytes beside
---- the rows it is filled from ([`internal.build.identity`]'s `writer_identity`): all
+--- the rows it is filled from ([`internal.build.identity`]'s `record_identities`, `writer`): all
 --- that internal.build.writer and internal.build.identity reach, but the few requires of
 --- theirs that [`identity.writer_left_out`] names with a reason. Each one
 --- named is still a require of theirs, and reaches the identity no

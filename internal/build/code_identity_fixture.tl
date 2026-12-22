@@ -3,6 +3,7 @@
 
 local Stamp = require("internal.build.stamp")
 local Store = require("cosmic.store")
+local CodeHash = require("internal.build.code_hash")
 local code_identity = require("internal.build.code_identity")
 local importer = require("internal.build.importer")
 -- Required for the closure: working an identity out lexes each module, which a stamped run never does.
@@ -18,26 +19,15 @@ local record code_identity_fixture
   stamps_hold: function()
 end
 
-local function requires(name: string): {string}
-  local required, _ = Store.requires(name)
-  return required or {}
-end
-
 function code_identity_fixture.stamps_hold()
+  local carried = CodeHash.carried(Store.source, Store.withheld)
   local coded = Stamp.read("stamp_coded")
   assert(coded ~= nil, "the running binary carries no stamp of the code that reads and checks")
-  local worked = code_identity.code_of(function(name: string): string?
-    local text, _ = Store.source(name)
-    return text
-  end, requires)
+  local worked = assert(code_identity.code_of(carried))
   assert(worked == coded, "the stamp " .. coded .. " is not what the carried code works out, " .. worked)
   local analyzer = Stamp.read("stamp_analyzer")
   assert(analyzer ~= nil, "the running binary carries no stamp of the analyzer")
-  local named = importer.analyzer_identity({
-    basis = Store.meta("runtime_basis") or "",
-    requires = requires,
-    source = Store.source,
-  })
+  local named = importer.analyzer_identity({ basis = Store.meta("runtime_basis") or "", read = carried })
   assert(named == analyzer, "the stamp " .. analyzer .. " is not what the carried analyzer works out, " .. named)
 end
 

@@ -57,7 +57,7 @@ end
 --- A kept compile no run has used in thirty days is removed by the sweep a fresh compile makes, at most once a day;
 --- one a run reads is dated again, so it stays, and a file of no kept compile's name is left.
 local function test_a_kept_compile_unused_for_thirty_days_is_removed(tmp: string)
-  assert(Store.meta("boot_hash") ~= nil, "the projection records no boot hash")
+  assert(not Store.booting(), "the projection records no boot hash")
   local dir = tmp .. "/cache/cosmic/standalone"
   local function run(name: string, code: integer)
     assert(Fs.write(tmp .. "/" .. name, ("return function(_argv: {string}): integer return %d end\n"):format(code)))
@@ -104,7 +104,7 @@ end
 --- A clean compile of a `-e` chunk is kept, so a second run of it loads no checker; a file of the same text is still
 --- checked as a file, and refused for the tool's own module a chunk may take.
 local function test_a_chunks_compile_is_kept_apart_from_a_files(tmp: string)
-  assert(Store.meta("boot_hash") ~= nil, "the projection records no boot hash")
+  assert(not Store.booting(), "the projection records no boot hash")
   local chunk = 'local exit_status = require("internal.build.exit_status") print(exit_status.uncompiled) return 0'
   assert(Fs.write(tmp .. "/same.tl", chunk))
   local env = { XDG_CACHE_HOME = tmp .. "/cache" }
