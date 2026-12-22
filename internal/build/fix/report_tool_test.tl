@@ -152,3 +152,13 @@ local function test_a_laid_out_file_that_does_not_check_is_not_said_fixed(tmp: s
   assert(out:find("1 file laid out that the build refused", 1, true), out)
   assert(assert(Fs.read(root .. "/bad.tl")) == 'local x: integer = "s"\nprint(x)\n')
 end
+
+--- The root named is the whole tree: its files are said, and kept, by the names a run that names nothing gives them.
+local function test_the_root_named_is_the_whole_tree(tmp: string)
+  local root = tmp .. "/project"
+  assert(Fs.mkdirs(root))
+  assert(Fs.write(root .. "/other.tl", OTHER))
+  assert(Fs.write(root .. "/both.tl", user("two", "    ")))
+  local out = fix(root, false, { "." })
+  assert(out:find("fixed  both.tl\n", 1, true), out)
+end

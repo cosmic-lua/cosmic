@@ -49,7 +49,7 @@ directory with the worktree.
    each with its fix, so run `bin/cosmic fix <file>` on a new file before
    any test or boot.
    Before pushing a change to what the tree checks
-   read, run `bin/cosmic check .`, as CI does: only the whole tree
+   read, run `bin/cosmic check .`: only the whole tree
    runs [`internal/build/tree_checks/`].
 3. A tool older than the tree rebuilds itself when a verb runs (`fix`,
    `test`, `docs` and the rest; not `--version`, `-e` or `-`, which note

@@ -64,6 +64,7 @@ local Clock = require("cosmic.clock")
 local Sqlite = require("cosmic.sqlite")
 local check_memo = require("internal.build.check_memo")
 local inputs = require("internal.build.c.inputs")
+local type landed_base = require("internal.build.landed_base")
 
 local record c
   --- What checking one file came to: its findings, or why it could not
@@ -604,6 +605,10 @@ end
 --- What the memo keeps of a run the analyzer passed: a run that found something is run again, so it says so again.
 local analyzed_clean <const> = "analyzed 1"
 
+--- What the memo keeps of a tree whose every file passed where main's checks ran ([`internal.build.landed`]), under the
+--- keys of all its dumps: that they pass, and nothing of what each defines and refers to.
+local landed_clean <const> = "landed 1"
+
 --- What a run of the analyzer over `file` came to: a finding for each warning it reports (every one fails, as
 --- `-analyzer-werror` and `-Werror` make it), or, where clang failed and named no line, why.
 local function analysis(file: string, result: Child.Result?, trouble: string): c.Outcome
@@ -696,6 +701,59 @@ local function sensitive(root: string, cwd: string, file: string, variant: c.Var
   return visit(if file:sub(1, 1) == "/" then file else cwd .. "/" .. file end, {})
 end
 
+--- Settles in `results` the compiles of `jobs` left to run (those with a key in `keys`) that passed where main's checks ran
+--- ([`internal.build.landed`]), as [`c.check`] says, keeping each in `store`; `reads` is what each compile could read.
+--- `every` holds the keys of the dumps of the whole tree; nil where the run is not over it, or a dump has no key, and
+--- then no dump is settled.
+local function settle_landed(store: Sqlite.Handle, landed: function(): landed_base.Base?, jobs: {c.Job}, files: {string},
+                             keys: mut {integer: string}, reads: {integer: {string}},
+                             results: mut {integer: c.Outcome}, every: string?)
+  local dumps_due = false
+  for j in pairs(keys) do
+    if nth(jobs, j).analyze ~= true then dumps_due = true end
+  end
+  local function settle(j: integer)
+    results[j] = { file = nth(files, nth(jobs, j).file), findings = {} }
+    keys[j] = nil
+  end
+  local function settle_dumps()
+    dumps_due = false
+    for j in ipairs(jobs) do
+      if keys[j] ~= nil and nth(jobs, j).analyze ~= true then settle(j) end
+    end
+  end
+  local tree_key = check_memo.key(landed_clean, "c", every or "")
+  if dumps_due and every ~= nil and check_memo.get(store, "c", tree_key) == landed_clean then
+    settle_dumps()
+  end
+  if next(keys) == nil then return end
+  local base = landed()
+  if base == nil or not base:runs({ "internal.build.c" }) then return end
+  -- The compiler; what every file is held to beside its own reads is the core's declarations, which `runs` compares. A
+  -- header taken out can have another found in its place, or be what a probe (`__has_include`) found.
+  if not base:all({ "bin/zig.pin" }) or not base:keeps({ "%.[ch]$", "^core/", "^vendor/" }) then
+    return
+  end
+  local same_tree = every ~= nil
+  for j, job in ipairs(jobs) do
+    local read = reads[j]
+    local same = read ~= nil and base:all(read)
+    if job.analyze ~= true then
+      if not same then same_tree = false end
+    elseif same then
+      local key = keys[j]
+      if key ~= nil then
+        check_memo.put(store, "c", key, analyzed_clean)
+        settle(j)
+      end
+    end
+  end
+  if dumps_due and same_tree then
+    check_memo.put(store, "c", tree_key, landed_clean)
+    settle_dumps()
+  end
+end
+
 --- Checks every one of `files`, paths relative to `cwd` (by default
 --- `root`, cosmic's own tree), a few compilers at a time. The outcomes
 --- come back in the order of `files`. A header two of them include is
@@ -711,8 +769,13 @@ end
 --- warnings, and what it reports joins the file's findings (rule `analyzer`); the memo keeps a run that found nothing.
 --- With `warned`, every dump is made under the core's warnings as errors too (`cosmic fix` in cosmic's own tree): a file
 --- that warns under a variant fails, naming it, so a warning only another target's branch makes is met locally.
+---
+--- `landed`, asked only where a compile is left to run, gives what main's checks passed: a file whose compile reads what
+--- it read there passes the analyzer, which is not run; and where that is so of every file of the tree, none is compiled,
+--- since a rule reads no file but these ("single-file" reads what they all refer to). One changed file has each file
+--- dumped again, since that rule asks them all, but only the changed ones analyzed.
 function c.check(root: string, files: {string}, cwd?: string, limit?: integer, store?: Sqlite.Handle,
-                 analyze?: {string: boolean}, warned?: boolean): {c.Outcome}
+                 analyze?: {string: boolean}, warned?: boolean, landed?: function(): landed_base.Base?): {c.Outcome}
   cwd = cwd or root
   local declared = declared_in(root)
   local outcomes: mut {c.Outcome} = {}
@@ -771,6 +834,10 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
   -- The key each compile's outcome is kept under, for those whose inputs can be known and that the memo lacks; those it
   -- holds are settled here.
   local keys: mut {integer: string} = {}
+  -- The files each compile that has a key could read, and the key of every dump but one that has none (`unkeyed`).
+  local read_by: mut {integer: {string}} = {}
+  local dump_keys: mut {string} = {}
+  local unkeyed = false
   local stored = false
   if store ~= nil and install ~= nil then
     local prepared, _ = check_memo.prepare(store, "c")
@@ -796,9 +863,13 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
         if first_reader == nil then first_reader = reader end
         readers[which_reader] = reader
       end
-      local read = inputs.key(reader, absolute(file), words, assert(install))
-      if read ~= nil then
+      local read, read_files = inputs.key(reader, absolute(file), words, assert(install))
+      if read == nil then
+        unkeyed = true
+      else
+        read_by[j] = read_files
         local key = check_memo.key(salt, "c", context .. "\0" .. read)
+        if job.analyze ~= true then dump_keys[#dump_keys + 1] = key end
         local text = check_memo.get(store, "c", key)
         local findings, unit: mut {rules.Finding}?, rules.Unit?
         if job.analyze == true then
@@ -821,6 +892,10 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
         end
       end
     end
+  end
+  if store ~= nil and landed ~= nil and cwd == root and next(keys) ~= nil then
+    settle_landed(store, landed, jobs, files, keys, read_by, results,
+      if unkeyed or not whole(cwd, files) then nil else table.concat(dump_keys, "\0") end)
   end
   local function compile(policy?: Sandbox.Policy)
     local running: mut {Child.Handle} = {}

@@ -21,6 +21,7 @@ local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
 local check_memo = require("internal.build.check_memo")
 local fanout = require("internal.build.compile_fanout")
+local type landed_base = require("internal.build.landed_base")
 
 local record laid
   --- A run's use of the memo: its database, which is in a transaction until [`laid.finish`], and the salt its keys hold.
@@ -59,6 +60,12 @@ local record laid
   --- the files it found laid out in a file of its own, and nothing else of a copy reaches the run: a file a copy did
   --- not settle, or settled as not laid out, the run formats itself. Returns how many files the copies settled.
   fan: function(kept: laid.Kept, files: {{string}}): integer
+  --- Keeps, as laid out, each of `files` (pairs of a file's name and its text) that `kept` does not hold and that
+  --- `landed` finds laid out where main's checks ran ([`internal.build.landed`]): the file holds the bytes it held there,
+  --- and so does the code that lays it out. A name is the file's path from the root, and none is a file a run over the
+  --- whole tree leaves unlaid. Asks nothing where fewer than [`fanout.least`] files are due: they are formatted in less
+  --- time than it takes to ask. Returns how many files it settled.
+  settle: function(kept: laid.Kept, files: {{string}}, landed: function(): landed_base.Base?): integer
 end
 
 local KIND <const> = "laid"
@@ -160,7 +167,8 @@ end
 --- the file it formats, and what the formatter makes of it.
 local copy_bytes <const> = 512 * 1024 * 1024
 
-function laid.fan(kept: laid.Kept, files: {{string}}): integer
+--- Those of `files` (pairs of a name and a text) that `kept` does not hold, each with the key it is kept by.
+local function not_held(kept: laid.Kept, files: {{string}}): {{string}}
   local due: mut {{string}} = {}
   for _, pair in ipairs(files) do
     local name, source = pair[1] or "", pair[2] or ""
@@ -169,6 +177,31 @@ function laid.fan(kept: laid.Kept, files: {{string}}): integer
       due[#due + 1] = { name, source, key }
     end
   end
+  return due
+end
+
+function laid.settle(kept: laid.Kept, files: {{string}}, landed: function(): landed_base.Base?): integer
+  local due = not_held(kept, files)
+  if #due < fanout.least then return 0 end
+  local base = landed()
+  if base == nil or not base:runs(MODULES) then return 0 end
+  local names: mut {string} = {}
+  for _, one in ipairs(due) do
+    names[#names + 1] = one[1] or ""
+  end
+  local same = base:same(names)
+  local settled = 0
+  for _, one in ipairs(due) do
+    if same[one[1] or ""] == true then
+      check_memo.put(kept.memo, kept.kind, one[3] or "", "U")
+      settled = settled + 1
+    end
+  end
+  return settled
+end
+
+function laid.fan(kept: laid.Kept, files: {{string}}): integer
+  local due = not_held(kept, files)
   local copies = fanout.copies(#due, Proc.cpu_count(), copy_bytes)
   if copies == 0 then return 0 end
   local dir, _ = Fs.mkdtemp("cosmic-laid-")
