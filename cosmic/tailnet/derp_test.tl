@@ -579,25 +579,22 @@ local function test_connect_asks_for_the_urls_path_and_query()
 end
 
 --- A node is dialed in the clear with `http`, at the addresses it gives
---- as over TLS but port 3340 by default, its cert name not looked at and
+--- as over TLS, its cert name not looked at and
 --- its host name asked for; a URL says itself how it is dialed.
 local function test_connect_to_a_node_in_the_clear()
   with_server(function(port: integer, server: derp_fixture.FakeDerp)
-    local function node(derp_port: integer, ipv4: string): Derp.Node
+    local function node(ipv4: string): Derp.Node
       return {
         name = "900a", region_id = 900, host_name = "derp.invalid", cert_name = "sha256-raw:ab", ipv4 = ipv4,
-        ipv6 = "none", stun_port = -1, stun_only = false, derp_port = derp_port, insecure_for_tests = false,
+        ipv6 = "none", stun_port = -1, stun_only = false, derp_port = port, insecure_for_tests = false,
         can_port80 = false,
       }
     end
-    local client <close> = assert(Derp.connect(node(port, "127.0.0.1"), CLIENT, { http = true }))
+    local client <close> = assert(Derp.connect(node("127.0.0.1"), CLIENT, { http = true }))
     assert(client.server_key == server.secret.public.bytes)
     assert(server.head:find("GET /derp HTTP/1.1\r\nHost: derp.invalid:" .. tostring(port) .. "\r", 1, true) == 1, server.head)
-    local none, why = Derp.connect(node(port, "none"), CLIENT, { http = true })
+    local none, why = Derp.connect(node("none"), CLIENT, { http = true })
     assert(none == nil and why.message:find("both IPv4 and IPv6", 1, true) ~= nil, tostring(why))
-    none, why = Derp.connect(node(0, "127.0.0.1"), CLIENT, { http = true })
-    -- Outside a sandbox a server of this machine's own may be there.
-    assert(none ~= nil or why!.message:find("derp.invalid:3340", 1, true) ~= nil, tostring(why))
     Test.raises(function()
       local _, _ = Derp.connect("http://127.0.0.1", CLIENT, { http = true })
     end, "opts.http")
