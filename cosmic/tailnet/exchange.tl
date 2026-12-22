@@ -32,8 +32,8 @@ end
 
 --- Writes `request` and reads the response, of `status`, its body at
 --- most 1 MiB. Nil and a [`Failure`] for any other status, as soon as
---- the head is read, and once `timeout_ns` has passed at the end of a
---- read, whose own limit is the stream's.
+--- the head is read. No read begins once `timeout_ns` has passed since
+--- the request; how long one lasts is the stream's own limit.
 function Exchange.run(reader: Stream.Reader, writer: Stream.Writer, request: string, status: integer,
                       timeout_ns: integer): (Exchange.Answer) | (nil, Failure)
   local ok, unsent = writer:write(request)
