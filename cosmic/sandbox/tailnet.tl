@@ -150,9 +150,10 @@ end
 --- resolved by [`tailnet.policy`]) that a tailnet node the start is given
 --- connects to, rather than the relay: each whose host is an address of a
 --- peer in `status` (the node's), or a peer's MagicDNS name
---- (`db.tail1234.ts.net:5432`). The node's own name, an address outside
---- Tailscale's ranges and a bare name (`db:5432`, a DNS name of the
---- host's network) go through the relay as any target does.
+--- (`db.tail1234.ts.net:5432`), one under the node's MagicDNS suffix.
+--- The node's own name, a peer's name outside that suffix, an address
+--- outside Tailscale's ranges and a bare name (`db:5432`, a DNS name of
+--- the host's network) go through the relay as any target does.
 --- An address of Tailscale's ranges that is no peer's is
 --- [`tailnet.stray`]'s.
 --- @param connect {string} The targets
@@ -194,16 +195,36 @@ function tailnet.stray(connect: {string}, status: TsStatus.Status): {string}
   return out
 end
 
+--- `name` as names are compared: in lower case, with no final dot.
+local function plain_name(name: string): string
+  return (name:lower():gsub("%.$", ""))
+end
+
+--- Whether `name` ([`plain_name`]'s) is beneath the MagicDNS suffix of
+--- `status`. Control names every peer, and could name one `api.github.com`:
+--- a name outside the suffix is taken for the public DNS's, not a peer's.
+--- The suffix is control's word too, so this holds a control server that
+--- names its peers wrongly, not one that claims `github.com` as its suffix.
+local function under_suffix(name: string, status: TsStatus.Status): boolean
+  local suffix = plain_name(status.magic_dns_suffix)
+  local ending = "." .. suffix
+  return suffix ~= "" and #name > #ending and name:sub(-#ending) == ending
+end
+
 --- The address to connect to for `host` among the peers of `status`: a
 --- numeric `host` that is one of a peer's addresses, itself; a peer's
---- MagicDNS name (lower case, no final dot), the peer's first address of
---- Tailscale's ranges, IPv4 first. Nil for this node's own, and for any
---- other.
+--- MagicDNS name (in any case, with a final dot or not) under the status's
+--- MagicDNS suffix, the peer's first address of Tailscale's ranges, IPv4
+--- first. Nil for this node's own, for a name outside the suffix, whatever
+--- peer has it (a node shared from another tailnet is reached by its
+--- address), and for any other.
 --- @param status TsStatus.Status The node's status
 --- @param host string A numeric address or a name
 --- @return string|nil The address
 function tailnet.peer_address(status: TsStatus.Status, host: string): string?
   local bytes = Address.parse(host)
+  local wanted = plain_name(host)
+  if bytes == nil and not under_suffix(wanted, status) then return nil end
   for _, peer in ipairs(status.peers) do
     if bytes ~= nil then
       for _, address in ipairs(peer.addresses) do
@@ -212,7 +233,7 @@ function tailnet.peer_address(status: TsStatus.Status, host: string): string?
           return if tailnet_target(address, "1") ~= nil then host else nil end
         end
       end
-    elseif peer.dns_name:lower():gsub("%.$", "") == host:lower():gsub("%.$", "") then
+    elseif plain_name(peer.dns_name) == wanted then
       local fallback: string? = nil
       for _, address in ipairs(peer.addresses) do
         if tailnet_target(address, "1") ~= nil then
@@ -235,7 +256,7 @@ end
 --- @return boolean Whether the target is routed
 function tailnet.routes(routed: {string}, host: string, port: integer): boolean
   if Address.parse(host) ~= nil then return Address.granted(host, port, routed) end
-  local name = host:lower():gsub("%.$", "")
+  local name = plain_name(host)
   for _, text in ipairs(routed) do
     local parsed, _ = Grant.parse(text)
     if parsed ~= nil and parsed.kind == "name" and parsed.host == name and (parsed.port == 0 or parsed.port == port) then

@@ -5,17 +5,19 @@
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local Defer = require("cosmic.defer")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
 local ChildPolicy = require("internal.build.child_policy_fixture")
 local searchable = require("internal.build.searchable")
+local fixture = require("cmd.cosmic.sandbox_tool_fixture")
 
 --- The program itself, which runs the verb and is the held program, and `nest`, which the held program promises.
 Test.policy{
   profiles = { "cosmic" },
-  grants = { { path = "o/bin", letters = "rx" }, { calls = "nest" } },
+  grants = { { path = "o/bin", letters = "rx" }, { path = "o/cosmic.db", letters = "r" }, { calls = "nest" } },
   requires = { "sandbox" },
 }
 
@@ -43,4 +45,31 @@ local function test_a_nesting_program_reads_and_writes_files_open_for_one_way_al
   local out, err = assert(Fs.read(tmp .. "/out")), assert(Fs.read(tmp .. "/err"))
   if finished.code == 125 and ChildPolicy.unsandboxable(err) then Test.skip(err) end
   assert(finished.code == 3 and out == "out\nin\n" and err == "err\n", tostring(finished.code) .. ": " .. out .. err)
+end
+
+--- A program `--closure` seals runs in a root of its own, and by its path where it may nest, under a umask that shuts
+--- every other user out: a root caller's child is another user. So it does where a grant holds the directory above.
+local function test_a_sealed_program_runs_in_a_root_of_its_own_whatever_the_umask(tmp: string)
+  local work = tmp .. "/work"
+  assert(Fs.mkdirs(work))
+  assert(Fs.write(work .. "/run.tl", 'print("ran")\n'))
+  searchable.open(tmp)
+  local program = assert(Proc.executable())
+  for _, more in ipairs({ { "--grant", work .. ":r" }, { "--grant", work .. ":r", "--promise=nest" },
+      { "--grant", tmp .. ":r", "--promise=nest" } }) do
+    local words: mut {string} = { "sandbox", "--isolate", "file", "--cwd", work }
+    for _, list in ipairs({ more, { "--closure", "--", program, "run.tl" } }) do
+      for _, word in ipairs(list) do
+        words[#words + 1] = word
+      end
+    end
+    local before = sys.umask(63)
+    local _ <close> = Defer.new(function()
+      local _ = sys.umask(before)
+    end)
+    local ran = fixture.sealing(work, words)
+    if ran.code == 125 and ChildPolicy.unsandboxable(ran.err) then Test.skip(ran.err) end
+    assert(ran.code == 0 and ran.out == "ran\n",
+      table.concat(more, " ") .. ": " .. tostring(ran.code) .. ": " .. ran.out .. ran.err)
+  end
 end

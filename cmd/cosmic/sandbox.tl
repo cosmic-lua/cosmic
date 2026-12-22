@@ -25,7 +25,7 @@
 --- `-`, kept in a file in a directory of the run's own (the program's own
 --- standard input is then at its end). `--modules` and
 --- `--closure` seal one first, through [`Store.seal`], into a directory
---- of the run's own that the program's user can search, removed when it
+--- of the run's own that only the program's user can search, removed when it
 --- ends: the named modules (the first the main, and no requires followed),
 --- or the closure of the literal requires of a script, compiled here, in this unsealed process,
 --- by [`standalone.code`] (what a file run as `--standalone` is) and
@@ -415,22 +415,16 @@ local function absolute(path: string, cwd: string?): string?, string
   return real, ""
 end
 
---- The mode 0755 of a run's directory, in decimal.
-local SEARCHABLE_MODE <const> = 7 * 64 + 5 * 8 + 5
-
 --- A directory of this run's own, which `held` keeps to be removed after the
---- run, that the user the program runs as can search and read: a root
---- caller's program runs as a user of its own, which the 0700 directory
---- [`Fs.mkdtemp`] makes (and the cache's) is shut to. The directory's
---- parents are the temporary directory's, which must be open to that user
---- too; the start says which is not.
+--- run. It stays 0700, as [`Fs.mkdtemp`] makes it: the program sealed there
+--- holds the script's source, which no other user of the host is to read. The
+--- start lets the group a root caller's program runs as (`--user`'s, or one of
+--- its own) read it ([`Child.Options.own_database`]).
 local function scratch(held: mut {string}): string?, string
   if held[1] ~= nil then return held[1], "" end
   local dir, why = Fs.mkdtemp("sandbox-")
   if dir == nil then return nil, tostring(why) end
   held[1] = dir
-  local opened, open_why = sys.chmod(dir, SEARCHABLE_MODE)
-  if not opened then return nil, dir .. ": " .. tostring(open_why) end
   return dir, ""
 end
 
@@ -470,7 +464,7 @@ local record Sealing
 end
 
 --- Standard input, a sealed database `--database -` names, kept as program.db in a directory of this
---- run's own ([`scratch`]) that the program's user can read.
+--- run's own ([`scratch`]).
 local function spooled(stdin: bare.Stdin, held: mut {string}): Sealing
   local bytes, why = bare.read_all(stdin)
   -- A terminal, or nothing piped in, is the command line's to fix.
@@ -480,9 +474,6 @@ local function spooled(stdin: bare.Stdin, held: mut {string}): Sealing
   local path = dir .. "/program.db"
   local wrote, write_why = Fs.write(path, bytes)
   if not wrote then return { why = tostring(write_why), refused = false } end
-  -- 0644, in decimal, whatever the umask: the program's user reads it.
-  local readable, readable_why = sys.chmod(path, 4 * 64 + 4 * 8 + 4)
-  if not readable then return { why = path .. ": " .. tostring(readable_why), refused = false } end
   return { path = path, why = "", refused = false }
 end
 
@@ -740,6 +731,7 @@ local function execute(argv: {string}, io: verb.Io?, held: mut {string}): intege
   if request.explain then
     local text, explain_why = explained(request.argv, {
       policy = policy, fds = request.fds, timeout_ns = Child.FOREVER, cwd = request.cwd, tailscale = machine_tailnet,
+      own_database = held[1] ~= nil,
     })
     if text == nil then
       complain((explain_why:gsub("^child: layers: ", "", 1):gsub("^sandbox: ", "", 1)))
@@ -760,6 +752,7 @@ local function execute(argv: {string}, io: verb.Io?, held: mut {string}): intege
   local result, started = run(request.argv, {
     policy = policy, fds = request.fds, timeout_ns = request.timeout_ns or Child.FOREVER, cwd = request.cwd,
     relay_log = "inherit", ends_with_parent = true, tailscale = machine_tailnet,
+    own_database = held[1] ~= nil,
   })
   if result == nil then
     -- [`request_of`] gives the program a slot, or this process's own file.
