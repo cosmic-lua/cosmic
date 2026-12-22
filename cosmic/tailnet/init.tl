@@ -1322,15 +1322,18 @@ local class Node is WebTailnet.Node
     if stack ~= nil then stack:input(packet, header) end
   end
 
-  --- Internal: whether `header` is of a packet to the node's peerapi. An
-  --- ingress server's comes in whatever the filter's rules say, and no
-  --- other peer's does, so that none can fill the listener's backlog; Go
-  --- lets in any peer, to refuse its request.
+  --- Internal: whether `header` is of a segment that opens a connection
+  --- to the node's peerapi. An ingress server's comes in whatever the
+  --- filter's rules say, and no other peer's does, so that none can fill
+  --- the listener's backlog; Go lets in any peer, to refuse its request.
   function for_peerapi(self, header: Packet.Header): boolean
     local peerapi = self.peerapi
-    if peerapi == nil or header.protocol ~= Packet.TCP or header.last - header.first < 3 then
+    if peerapi == nil or header.protocol ~= Packet.TCP or header.last - header.first < 13 then
       return false
     end
+    -- SYN without ACK. The rest rides on a connection, which may be one
+    -- the node itself made from this port.
+    if header.packet:byte(header.first + 13)! & 0x12 ~= 0x02 then return false end
     return string.unpack(">I2", header.packet, header.first + 2) == peerapi.port and
       self:own_address(#header.destination) == header.destination
   end

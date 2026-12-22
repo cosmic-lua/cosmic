@@ -1580,6 +1580,13 @@ local function test_a_funnel_listener_takes_the_internets_connections()
     end, "every port open")
     local again, why7 = other:dial("site", port, { timeout_ns = Clock.ms(300) })
     assert(again == nil and why7.kind == "timeout", tostring(why7))
+    -- The gate is for what opens a connection: the answer to a dial the
+    -- node made from that port passes as any other.
+    for flags, gated in pairs({ [0x02] = true, [0x12] = false, [0x10] = false }) do
+      local segment = string.pack(">I2I2I4I4BBI2I2I2", 5432, port, 0, 0, 0x50, flags, 1024, 0, 0)
+      local header = assert(Packet.parse(Packet.ip("\100\64\0\2", "\100\64\0\3", Packet.TCP, segment)))
+      assert(site:for_peerapi(header) == gated, tostring(flags))
+    end
     -- A port the policy does not list, and a node with no Funnel at all.
     local none, why3 = site:listen_funnel(80)
     assert(none == nil and why3.message:find("the policy allows 443,8443-8444", 1, true) ~= nil, tostring(why3))
