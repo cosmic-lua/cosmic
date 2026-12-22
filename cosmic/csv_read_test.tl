@@ -12,7 +12,7 @@ local function written(text: string): string
   return path
 end
 
-local function test_read_gives_the_records_parse_gives()
+local function test_read_gives_the_records_decode_gives()
   local text = 'id,name\n1,"Smith, Ann"\n'
   local records = Csv.read(written(text))!
   assert(#records == 2 and records[2][2] == "Smith, Ann")

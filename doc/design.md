@@ -260,10 +260,10 @@ native, per target:
 
 - the Lua VM and SQLite.
 - AWS-LC, which serves TLS and also hashing, HMAC, authenticated
-  encryption, X25519, Ed25519, P-256 ECDSA and RSA signatures and
-  big-integer arithmetic.
-- nanopb for the Protocol Buffers wire format, and sha1dc for SHA-1 with collision detection,
-  as git names objects.
+  encryption, X25519, ML-KEM, big-integer arithmetic, and Ed25519,
+  P-256 ECDSA, RSA and ML-DSA signatures.
+- nanopb for the Protocol Buffers wire format, and sha1dc for SHA-1
+  with collision detection, as git names objects.
 - miniz for deflate, yyjson for JSON, and expat for XML.
 - mimalloc as the Linux cores' malloc: zig's libc malloc keeps every
   page it has used, and mimalloc returns freed pages to the kernel.
@@ -1963,10 +1963,10 @@ target. a name marked intended is no module yet.
   the sandbox core needs, `shm`, `instrument`, `html`, `css`, `js`.
   of these, `html` is built ([`cosmic.html`]).
 
-a function that reads a format is named by what it takes. `read` takes
-a path ([`Csv.read`]). `decode` takes binary bytes ([`X509.decode`]), or
-the text of a format the module also writes ([`Csv.decode`], beside
-[`Csv.encode`]). `parse` takes the text of one it does not.
+a module for a file format names a function that reads it by what the
+function takes. `read` takes a path ([`Csv.read`]). `decode` takes the
+text or bytes themselves ([`Csv.decode`], [`X509.decode`]). `parse` is for
+a syntax rather than a file's format: a URL, a date, a diff.
 
 the open questions are the records of [decisions/](decisions/README.md)
 with the status `proposed`.
@@ -2133,7 +2133,6 @@ with the status `proposed`.
 [`cosmic.web.static`]: ../cosmic/web/static.tl
 [`cosmic.zip`]: ../cosmic/zip.tl
 [`Csv.decode`]: ../cosmic/csv.tl
-[`Csv.encode`]: ../cosmic/csv.tl
 [`Csv.read`]: ../cosmic/csv.tl
 [`doc/guides/project.md`]: guides/project.md
 [`doc/performance/aws-lc.md`]: performance/aws-lc.md

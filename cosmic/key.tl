@@ -288,6 +288,15 @@ local class Public
   end
 end
 
+--- `signer`, the parsed secret of a key of `alg`. Raises, at the caller of
+--- the method that asks, for a table a program wrote as a key without one.
+local function signer_of(alg: Alg, signer: raw_sign.SigningKey?): raw_sign.SigningKey
+  if signer == nil then
+    error(("key: this %s key holds no parsed secret: make it with Key.secret, Key.decode or Key.generate"):format(alg), 3)
+  end
+  return signer
+end
+
 --- A secret key: what [`Key.generate`], [`Key.decode`] and [`Key.secret`]
 --- return.
 local class Secret
@@ -319,11 +328,10 @@ local class Secret
   ---
   ---     local signature = key:sign("message")
   function sign(self, message: string): string
-    local signer = self.signer
-    if signer ~= nil then
-      if self.alg == "ed25519" then return raw_sign.ed25519(signer, message) end
-      return raw_sign.rsa(signer, message)
+    if self.alg == "ed25519" then
+      return raw_sign.ed25519(signer_of(self.alg, self.signer), message)
     end
+    if self.alg == "rsa" then return raw_sign.rsa(signer_of(self.alg, self.signer), message) end
     if self.alg == "p256" then return raw_sign.p256(self.secret, message) end
     local mldsa = MLDSA[self.alg]
     if mldsa ~= nil then return raw_sign.mldsa(mldsa.level, self.secret, message) end
@@ -360,11 +368,10 @@ local class Secret
   ---
   ---     local signature = key:sign_pss("message")
   function sign_pss(self, message: string): string
-    local signer = self.signer
-    if self.alg ~= "rsa" or signer == nil then
+    if self.alg ~= "rsa" then
       error(("key: only an RSA key signs RSASSA-PSS, not %s"):format(self.alg), 2)
     end
-    return raw_sign.rsa_pss(signer, message)
+    return raw_sign.rsa_pss(signer_of(self.alg, self.signer), message)
   end
 
   --- The 32-byte secret this X25519 key and `peer`, the other party's

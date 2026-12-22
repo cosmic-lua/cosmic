@@ -42,7 +42,7 @@ function Example.lines()
   end
 end
 
---- `records` is `parse` with each record's line, so a caller can skip a
+--- `records` is `decode` with each record's line, so a caller can skip a
 --- ragged record, saying where it was, instead of refusing the file as
 --- `table` does.
 function Example.records()

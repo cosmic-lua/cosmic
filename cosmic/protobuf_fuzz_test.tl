@@ -343,7 +343,7 @@ local function fuzz_what_a_writer_writes_is_read_as_written(): Fuzz.Target
   })
 end
 
-local function fuzz_read_varint_is_total_and_reads_what_varint_writes(): Fuzz.Target
+local function fuzz_decode_varint_is_total_and_reads_what_varint_writes(): Fuzz.Target
   return Fuzz.target({
     name = "protobuf varint",
     gen = function(src: Fuzz.Source): string

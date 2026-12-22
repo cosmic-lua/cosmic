@@ -334,6 +334,41 @@ local function test_one_key_signs_the_same_way_each_time()
   end
 end
 
+--- Signs with its key when it is collected itself.
+local class Late
+  mut key?: Key.Secret
+  mut said: {string}
+  function __gc(self)
+    local key = self.key
+    if key == nil then return end
+    local ok, why = pcall(key.sign, key, "message")
+    self.said[#self.said + 1] = if ok then "signed" else tostring(why) end
+  end
+end
+
+-- Lua finalizes the newest first, so a key made after what holds it is
+-- wiped before the holder's own finalizer runs.
+local function test_a_key_that_was_collected_signs_nothing()
+  for _, alg in ipairs({ "ed25519", "rsa" }) do
+    local said: mut {string} = {}
+    local function hold()
+      local late: Late = { key = nil, said = said }
+      late.key = Key.generate(if alg == "rsa" then "rsa" else "ed25519" end)
+    end
+    hold()
+    collectgarbage("collect")
+    collectgarbage("collect")
+    assert(#said == 1 and assert(said[1]):find("the key was collected", 1, true) ~= nil, alg .. ": " .. tostring(said[1]))
+  end
+end
+
+local function test_a_key_written_by_hand_without_its_parsed_secret_says_so()
+  local made = Key.generate("rsa")
+  local key: Key.Secret = { alg = "rsa", secret = made.secret, public = made.public, signer = nil }
+  Test.raises(function() local _ = key:sign("message") end, "this rsa key holds no parsed secret")
+  Test.raises(function() local _ = key:sign_pss("message") end, "this rsa key holds no parsed secret")
+end
+
 local function test_a_signing_key_of_another_algorithm_raises()
   local ed, rsa = raw_sign.ed25519_key(string.rep("s", 32)), raw_sign.rsa_key(Sign.rsa_secret())
   local says = "a key of another algorithm"

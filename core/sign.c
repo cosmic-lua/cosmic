@@ -36,7 +36,13 @@ _Noreturn static void raise_cleared (lua_State *L, const char *message) {
  * secret away. */
 #define SIGNING_KEY_TYPE "cosmic.signing_key"
 
-enum signing_key_kind { KEY_ED25519, KEY_RSA };
+enum signing_key_kind {
+  /* Collected: its secret is wiped. A finalizer elsewhere can hand a
+   * collected key back to Lua, where it signs nothing. */
+  KEY_COLLECTED,
+  KEY_ED25519,
+  KEY_RSA,
+};
 
 struct signing_key {
   enum signing_key_kind kind;
@@ -44,7 +50,7 @@ struct signing_key {
     /* AWS-LC's private key: the seed, then the public key. */
     uint8_t ed25519[ED25519_PRIVATE_KEY_LEN];
     /* NULL until it is read. The library keeps the key's Montgomery
-     * values and its blinding in it, which it draws anew after a fork. */
+     * values and its blinding in it. */
     RSA *rsa;
   } as;
 };
@@ -64,6 +70,8 @@ static struct signing_key *new_signing_key (lua_State *L,
 static struct signing_key *checked_signing_key (lua_State *L,
                                                 enum signing_key_kind kind) {
   struct signing_key *key = luaL_checkudata(L, 1, SIGNING_KEY_TYPE);
+  luaL_argcheck(L, key->kind != KEY_COLLECTED, 1,
+                "sign: the key was collected");
   luaL_argcheck(L, key->kind == kind, 1, "sign: a key of another algorithm");
   return key;
 }
@@ -74,6 +82,7 @@ static int signing_key_gc (lua_State *L) {
     RSA_free(key->as.rsa);
   }
   OPENSSL_cleanse(&key->as, sizeof key->as);
+  key->kind = KEY_COLLECTED;
   return 0;
 }
 

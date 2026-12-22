@@ -195,7 +195,7 @@ local function test_records_answer_each_record_with_its_line()
   assert(records_text("a\tb\n1\t\"\n\"\n", { delimiter = "\t" }) == "1:a|b;2:1|\n")
 end
 
-local function test_records_agree_with_parse_and_table_and_refuse_as_parse_does()
+local function test_records_agree_with_decode_and_table_and_refuse_as_decode_does()
   local text = 'h,g\n1,"x\ny"\n\n3,4\n'
   local rows = assert(Csv.records(text))
   local records = assert(Csv.decode(text))
@@ -276,7 +276,7 @@ local function test_a_one_column_file_reads_an_interior_blank_line_as_an_empty_f
   -- Blank lines before the header are skipped.
   local lead = assert(rows_of("\n\na\n1\n"))
   assert(#lead == 1 and lead[1].a == "1") -- checked: map_field
-  -- parse alone never yields a record of no fields.
+  -- decode alone never yields a record of no fields.
   assert(parsed("a\n1\n\n3\n") == "a;1;3")
 end
 
@@ -343,10 +343,10 @@ local function test_encode_uses_the_delimiter_it_is_given()
   assert(Csv.encode({ { "a.b", "c%d" } }, { delimiter = "." }) == '"a.b".c%d\n')
 end
 
---- A field `parse` would read otherwise: an empty only field would be a
+--- A field `decode` would read otherwise: an empty only field would be a
 --- blank line, a leading byte order mark would be dropped, and a CR
 --- before the line end would go with it.
-local function test_encode_quotes_what_parse_would_otherwise_misread()
+local function test_encode_quotes_what_decode_would_otherwise_misread()
   assert(Csv.encode({ { "h" }, { "" }, { "x" } }) == 'h\n""\nx\n')
   assert(Csv.encode({ { "\xEF\xBB\xBFid", "b" } }) == '"\xEF\xBB\xBFid",b\n')
   assert(Csv.encode({ { "a\r" } }) == '"a\r"\n')
@@ -468,7 +468,7 @@ local function bench_table_1000_quoted_rows(b: Bench.B)
 end
 
 --- Bench: 1000 rows of five fields, one of them quoted.
-local function bench_parse_1000_rows(b: Bench.B)
+local function bench_decode_1000_rows(b: Bench.B)
   local rows: mut {string} = { "id,name,email,score,note" }
   for i = 1, 1000 do
     rows[#rows + 1] = tostring(i) .. ",user" .. tostring(i) .. ",u@example.com," .. tostring(i / 7) .. ',"a, b"'

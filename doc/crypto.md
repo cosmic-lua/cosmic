@@ -5,7 +5,7 @@ entry says whether it resists a quantum computer and what the plan is
 where it does not. [`doc/design.md`] says how the libraries are built
 and bound.
 
-the libraries are two, all vendored and built into the one binary:
+the libraries are two, both vendored and built into the one binary:
 
 - **AWS-LC**: TLS (libssl), and in libcrypto the digests, HMAC, AEAD,
   X25519, Ed25519, P-256, RSA, ML-DSA, ML-KEM and big integers.
