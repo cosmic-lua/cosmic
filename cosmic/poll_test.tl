@@ -5,6 +5,7 @@ local support = require("internal.build.test_support_fixture")
 local Poll = require("cosmic.poll")
 local sys = require("cosmic.sys")
 local Clock = require("cosmic.clock")
+local ClockTesting = require("cosmic.clock.testing")
 local Failure = require("cosmic.failure")
 local Test = require("cosmic.test")
 local Waits = require("internal.cosmic.waits")
@@ -2100,6 +2101,129 @@ local function test_waiters_belong_to_no_run()
       assert(not none and words(late) == Poll.TIMEOUT)
     end)
     assert(woken == 3, tostring(woken))
+  end
+end
+
+--- Tasks whose waits follow one another with limits of every length, some ended before their time by a notice: each
+--- that runs out does so at the very time it was given, and those due together in the order they began. A task's place
+--- among the run's timers outlives its wait, so a later wait of a shorter, a longer or no limit must not end by it.
+local function test_waits_one_after_another_each_end_at_their_own_time()
+  local time <close> = ClockTesting.hold()
+  local TASKS <const>, WAITS <const> = 40, 30
+  local state = 7
+  local function random(most: integer): integer
+    state = (state * 1103515245 + 12345) % 2147483648
+    return state // 65536 % most
+  end
+  local began, ended, noticed = 0, 0, 0
+  local last_due, last_began = 0, 0
+  Poll.run(function()
+    local gate = Poll.notifier()
+    local running = TASKS
+    for _ = 1, TASKS do
+      local _ = Poll.spawn(function()
+        for _ = 1, WAITS do
+          -- Few lengths, so that many are due together.
+          local span = Clock.ms(random(6) * 10)
+          local due = Clock.monotonic_ns() + span
+          began = began + 1
+          local mine = began
+          local ok, why = gate:wait(if random(8) > 0 then span else nil end)
+          if ok == true then
+            noticed = noticed + 1
+          else
+            assert(assert(why).kind == "timeout")
+            ended = ended + 1
+            assert(Clock.monotonic_ns() == due, "a wait ended " .. tostring(Clock.monotonic_ns() - due) .. " ns late")
+            assert(due > last_due or (due == last_due and mine > last_began), "waits due together ended out of order")
+            last_due, last_began = due, mine
+          end
+        end
+        running = running - 1
+      end)
+    end
+    while running > 0 do
+      assert(Clock.sleep(Clock.ms(7)))
+      gate:notify_one()
+      gate:notify_one()
+    end
+  end)
+  assert(ended > 0 and noticed > 0 and ended + noticed == TASKS * WAITS)
+  assert(time:passed() > 0)
+end
+
+--- The same on the host's clock, by which the run may look again before a wait is up: the wait goes on.
+local function test_a_wait_longer_than_the_one_before_it_lasts_its_whole_time()
+  Poll.run(function()
+    local gate = Poll.notifier()
+    local ended = false
+    local task = Poll.spawn(function()
+      assert(gate:wait(Clock.ms(10)))
+      local began = Clock.monotonic_ns()
+      local ok, why = gate:wait(Clock.ms(40))
+      assert(ok == nil and assert(why).kind == "timeout")
+      assert(Clock.monotonic_ns() - began >= Clock.ms(40))
+      ended = true
+    end)
+    assert(Clock.sleep(0))
+    gate:notify_one()
+    assert(task:join())
+    assert(ended)
+  end)
+end
+
+--- A run whose tasks wait on nothing that can come is known at once, though a wait that was over early had a limit
+--- still to come.
+local function test_a_limit_of_a_wait_that_is_over_hides_no_deadlock()
+  local began = Clock.monotonic_ns()
+  local ok, raised = pcall(Poll.run, function()
+    local gate = Poll.notifier()
+    local _ = Poll.spawn(function()
+      assert(gate:wait(Clock.seconds(60)))
+      local _, _ = gate:wait()
+    end)
+    assert(Clock.sleep(0))
+    gate:notify_one()
+  end)
+  assert(not ok and tostring(raised):find("every task waits on another", 1, true) ~= nil, tostring(raised))
+  assert(Clock.monotonic_ns() - began < Clock.seconds(30))
+end
+
+--- Waits of three kinds on one descriptor end in every order, and those left are ended by what they asked alone.
+local function test_a_descriptor_is_polled_for_what_its_waits_left_ask()
+  -- POLLPRI, which a pipe never has.
+  local URGENT <const> = 0x2
+  local ends = assert(sys.pipe())
+  for first = 1, 3 do
+    Poll.run(function()
+      local asks: {integer} = { sys.POLLIN, sys.POLLIN | URGENT, URGENT }
+      local tasks: mut {Poll.Task} = {}
+      local answers: mut {integer: string} = {}
+      for i, asked in ipairs(asks) do
+        tasks[i] = Poll.spawn(function()
+          local ok, why = Poll.wait(ends.reader, asked, Clock.seconds(20))
+          answers[i] = if ok == true then "ready" else words(why) end
+        end)
+      end
+      assert(Clock.sleep(0))
+      assert(tasks[first]):cancel()
+      assert(assert(tasks[first]):join())
+      assert(sys.write(ends.writer, "x"))
+      for i = 1, 2 do
+        assert(assert(tasks[i]):join())
+      end
+      for i = 1, 2 do
+        assert(answers[i] == (if i == first then Poll.CANCELLED else "ready" end), tostring(answers[i]))
+      end
+      if first ~= 3 then
+        assert(answers[3] == nil, "nothing it asked for came")
+        assert(tasks[3]):cancel()
+      end
+      assert(sys.read(ends.reader, 1))
+    end)
+  end
+  for _, fd in ipairs({ ends.reader, ends.writer }) do
+    local _, _ = sys.close(fd)
   end
 end
 
