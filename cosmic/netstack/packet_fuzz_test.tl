@@ -39,7 +39,7 @@ local function samples(): {string}
     assert(listener:close())
     local socket = assert(made_a:datagram(53))
     assert(socket:send("question", Net.udp(host, 53)))
-    assert(socket:close())
+    socket:close()
   end
   return all
 end

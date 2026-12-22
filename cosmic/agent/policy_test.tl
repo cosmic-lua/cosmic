@@ -261,6 +261,59 @@ local function test_a_checkouts_launcher_is_held()
   assert(allows(q, plain .. "/bin/cosmic", "w"), "no bootstrap, no checkout")
 end
 
+--- The commands, and the agent's own process around them, may hold more files open than a policy's default of 1024,
+--- as far as this process may.
+local function test_the_tools_may_hold_many_files_open()
+  local function limit_of(): integer
+    local tools = assert(Policy.of(scratch(), { mode = "write", network = false, grants = {} }))
+    local session = assert(Policy.session(tools, { keeps = {}, reads = {}, connect = {}, env = {}, servers = {} }))
+    local given = assert(assert(tools.limits).open_files)
+    assert(assert(session.limits).open_files == given, tostring(given))
+    local shown = table.concat(Policy.describe(tools), "\n")
+    assert(shown:find("open files: at most " .. tostring(given) .. " in each process", 1, true) ~= nil, shown)
+    return given
+  end
+  local held = assert(sys.getrlimit(sys.RLIMIT_NOFILE))
+  assert(limit_of() == math.min(held.soft, 4096))
+  -- The hard limit may be one the system refuses, as macOS does past kern.maxfilesperproc: the soft one is held.
+  assert(sys.setrlimit(sys.RLIMIT_NOFILE, 200, held.hard))
+  local lowered = limit_of()
+  assert(sys.setrlimit(sys.RLIMIT_NOFILE, held.soft, held.hard))
+  assert(lowered == 200, tostring(lowered))
+end
+
+--- In a checkout, the commands read the pinned release and zig of the user's own cosmic cache, and nothing else of it,
+--- and are told where it is; elsewhere, in mode read or with no home to copy them into, they are given none of it.
+local function test_a_checkout_reads_the_pinned_tools_of_the_users_cache()
+  local dir, plain, cache, home = scratch(), scratch(), scratch(), scratch()
+  assert(Fs.mkdirs(dir .. "/bin"))
+  assert(Fs.write(dir .. "/bin/cosmic-bootstrap", "x"))
+  for _, name in ipairs({ "bootstrap", "zig", "agent" }) do
+    assert(Fs.mkdirs(cache .. "/" .. name))
+  end
+  local function seed_of(p: Sandbox.Policy): string?
+    local setup = p.setup
+    local env = if setup ~= nil then setup.set_env else nil end
+    return if env ~= nil then env["COSMIC_CACHE_SEED"] else nil end
+  end
+  local p = assert(Policy.of(dir, { mode = "write", network = false, grants = {}, home = home, seed = cache,
+    kept_out = { cache } }))
+  assert(seed_of(p) == assert(Fs.absolute(cache)), tostring(seed_of(p)))
+  for _, name in ipairs({ "bootstrap", "zig" }) do
+    local at = cache .. "/" .. name .. "/x"
+    assert(allows(p, at, "r") and not allows(p, at, "w") and not allows(p, at, "x"), name)
+  end
+  assert(not allows(p, cache .. "/agent/x", "r"), "the rest of the cache is not given")
+  local others: {Sandbox.Policy} = {
+    assert(Policy.of(plain, { mode = "write", network = false, grants = {}, home = home, seed = cache })),
+    assert(Policy.of(dir, { mode = "read", network = false, grants = {}, home = home, seed = cache })),
+    (assert(Policy.of(dir, { mode = "write", network = false, grants = {}, seed = cache }))),
+  }
+  for i, other in ipairs(others) do
+    assert(seed_of(other) == nil and not allows(other, cache .. "/zig/x", "r"), tostring(i))
+  end
+end
+
 --- Where there is no .git, the policy holds an empty one read alone.
 local function test_an_absent_dot_git_is_held_empty()
   local dir = scratch()

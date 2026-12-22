@@ -44,6 +44,11 @@ local record testing
   --- on failure; false and ENOSYS where the platform has no option.
   socket_sigpipe: function(fd: integer, enabled: boolean): (true) | (false, string, integer)
 
+  --- Empties this process's capability bounding set, so that a program it
+  --- executes has none, as root too, and is held to files' modes. False, error and errno on failure; false and
+  --- ENOSYS off Linux.
+  drop_capabilities: function(): (true) | (false, string, integer)
+
   --- Sends repeated rights above the public batch limit, to test cleanup
   --- against a hostile sender. Count is 1 through 253; false, error and
   --- errno on a runtime failure. Only the checked core implements it.
@@ -73,7 +78,9 @@ local record testing
   --- start that took the last would (core/spawn.c). "map_root" refuses
   --- a start by root of a user namespace not the host's the map of its
   --- root, as the kernel does once it gave CAP_SETFCAP up, so the child's
-  --- user stays unmapped (core/sandbox_root.c).
+  --- user stays unmapped (core/sandbox_root.c). "remove_root" fails the
+  --- removal of such a child's root as a process with no descriptor left
+  --- would (core/spawn.c).
   fail_at: function(point?: string, skip?: integer): boolean
 
   --- The most bytes the Lua allocator and the core's own C heap

@@ -1,5 +1,12 @@
 --- CI policy around the running driver's build-free cache maintenance.
 --- The driver owns formats; incomplete reports withhold save outputs.
+---
+--- `digest=<hex>` in $GITHUB_OUTPUT is a SHA-256 of the retained rows,
+--- every column but `used_ns`, which each run stamps again. A save's key is
+--- the cache's prefix and that digest, so a run that kept only rows already
+--- saved names that entry's key again and saves nothing new. `fresh=<n>` is
+--- how many retained compiles a copy of what the leg restored lacks. Unknown
+--- tables and unreadable caches are retained and reported.
 local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
 local Launch = require("ci.launch")

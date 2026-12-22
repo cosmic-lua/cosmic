@@ -570,7 +570,7 @@ end
 --- ci-images.yml builds a branch's tree with a token that reads, and
 --- refuses a manual run of a weekly-review/* branch, as its push trigger
 --- ignores them: an agent wrote those branches. Only its main job,
---- which builds nothing else, writes packages.
+--- which builds nothing else, and the join of what it pushed write packages.
 local function test_ci_images_refuses_the_weekly_reviews_branches()
   local workflow = assert(decoded_workflows()[DIR .. "/ci-images.yml"])
   local first = assert(assert(workflow.jobs["build"]).steps[1])
@@ -601,7 +601,7 @@ local function test_ci_images_refuses_the_weekly_reviews_branches()
     for _, level in pairs(job.permissions or {}) do
       if level == "write" then writes = true end
     end
-    assert(not writes or name == "publish", "ci-images.yml's job " .. name .. " writes")
+    assert(not writes or name == "publish" or name == "join", "ci-images.yml's job " .. name .. " writes")
   end
 end
 
@@ -722,15 +722,13 @@ local function texts_of(map: {string: any}): {string: string}
   return out
 end
 
---- The commands that hold a workflow_run's head to main's history: a
---- job that runs one is a gate.
-local GATES <const> = { "cosmic-ci main-history", "cosmic-ci prerelease-gate" }
+--- The command that holds a workflow_run's head to main's history: a
+--- job that runs it is a gate.
+local GATE <const> = "cosmic-ci prerelease-gate"
 
 local function runs_a_gate(steps: {Step}): boolean
   for _, step in ipairs(steps) do
-    for _, gate in ipairs(GATES) do
-      if (step.run or "") == gate then return true end
-    end
+    if step.run == GATE then return true end
   end
   return false
 end
@@ -745,11 +743,10 @@ end
 --- - it checks out no other repository, and the run's commit (`ref`
 ---   unset or `github.sha`, main's), or a commit a gate job it needs
 ---   wrote out (`needs.<gate>.outputs.*`), a gate being a job that runs
----   one of GATES (ci/prerelease_gate.tl);
+---   GATE (ci/prerelease_gate.tl);
 --- - a step names the run's head (`workflow_run.head_*`) only in its
 ---   env, as data main's code reads: ci/prerelease_follow.tl compares it
----   with main's tip, and ci-images-publish.yml holds it to main's
----   history (`cosmic-ci main-history`) before it tags images by it.
+---   with main's tip.
 local function test_a_workflow_run_job_that_writes_holds_the_runs_head_to_main()
   local writers = 0
   for path, workflow in pairs(decoded_workflows()) do
@@ -782,18 +779,7 @@ local function test_a_workflow_run_job_that_writes_holds_the_runs_head_to_main()
       end
     end
   end
-  assert(writers > 0, "no job that writes runs on workflow_run; ci-images-publish.yml's does")
-end
-
---- ci-images-publish.yml tags the images it joins by the triggering
---- run's head, so it holds that commit to main's history first.
-local function test_ci_images_publish_holds_the_head_to_main_first()
-  local workflow = assert(decoded_workflows()[DIR .. "/ci-images-publish.yml"])
-  local order: mut {string} = {}
-  for _, step in ipairs(assert(workflow.jobs["publish"]).steps) do
-    if step.run ~= nil then order[#order + 1] = step.run end
-  end
-  assert(table.concat(order, "|") == "cosmic-ci main-history|cosmic-ci image-publish", table.concat(order, "|"))
+  assert(writers > 0, "no job that writes runs on workflow_run; prerelease.yml's do")
 end
 
 --- A matrix's `include` or `exclude` entries, each value as its text.
@@ -805,6 +791,40 @@ local function entries_of(value: any): {{string: string}}
     out[#out + 1] = texts_of(entry)
   end
   return out
+end
+
+--- ci-images.yml's `join` tags what main's `publish` pushed, once all of
+--- it is there, and names each image and architecture that was built. Both
+--- run on main alone and only where all before them passed, and tag a
+--- weekly fresh build apart from a push's (ci/images.tl's `tag`).
+local function test_ci_images_joins_every_image_it_pushed()
+  local workflow = assert(decoded_workflows()[DIR .. "/ci-images.yml"])
+  local publish, join = assert(workflow.jobs["publish"]), assert(workflow.jobs["join"])
+  local on_main <const> = "github.repository == 'cosmic-lua/cosmic' && github.ref == 'refs/heads/main' && github.ref_protected"
+  assert(join.needs == "publish" and join["if"] == on_main and publish["if"] == on_main,
+    "ci-images.yml's join runs other than after publish passed, on main")
+  assert(publish["continue-on-error"] == nil, "ci-images.yml joins what publish failed to push")
+  local variant = "${{ (github.event_name == 'schedule' || inputs.fresh) && format('fresh-{0}', github.run_id) || '' }}"
+  assert(map_of(workflow.env)["VARIANT"] == variant, "ci-images.yml's fresh builds are tagged otherwise")
+  local ran: mut {string} = {}
+  for _, step in ipairs(join.steps) do
+    if step.run ~= nil then ran[#ran + 1] = step.run end
+    assert(map_of(step.env)["VARIANT"] == nil, "ci-images.yml's join sets a tag of its own")
+  end
+  assert(table.concat(ran, "|") == "cosmic-ci image-publish", table.concat(ran, "|"))
+  local pushed: mut {string: string} = {}
+  for _, entry in ipairs(entries_of(assert(publish.strategy).matrix!["include"])) do
+    local image, arch = assert(entry["image"]), assert(entry["arch"])
+    local before = pushed[image]
+    pushed[image] = if before == nil then arch else before .. " " .. arch end
+  end
+  assert(next(pushed) ~= nil, "ci-images.yml pushes no image")
+  for _, entry in ipairs(entries_of(assert(join.strategy).matrix!["include"])) do
+    local image = assert(entry["image"])
+    assert(pushed[image] == entry["arches"], "ci-images.yml joins other than what it pushed of " .. image)
+    pushed[image] = nil
+  end
+  assert(next(pushed) == nil, "ci-images.yml does not join every image it pushes")
 end
 
 --- A matrix's combinations on a run of `kind` (`train` or `full`,
@@ -1704,8 +1724,7 @@ end
 --- never expands in its name. So a job that runs only on main or on
 --- other events -- one whose `if` names main's ref, or refuses a push --
 --- lives in a workflow a branch push does not start: one on a
---- workflow_run from main (prerelease.yml, ci-images-publish.yml), or on
---- a push to main alone; or it is steps of a job that always runs, as
+--- workflow_run from main (prerelease.yml), or on a push to main alone; or it is steps of a job that always runs, as
 --- ci.yml's provenance join is. A step may still skip on a branch. So
 --- does a job that runs only where a job it needs found something (an
 --- output `!= ''`), which a branch push's never does. The jobs skipped on a
@@ -1713,10 +1732,11 @@ end
 local BRANCH_SKIPS <const> = { "refs/heads/main", "ref_name == 'main'", "event_name != 'push'" }
 local SKIPPED_ON_A_BRANCH <const>: {string: boolean} = {
   -- One job builds a branch's images with a token that reads, the other main's with one that writes
-  -- packages: a job's permissions take no expression, so a branch push shows `publish` skipped (and
+  -- packages: a job's permissions take no expression, so a branch push shows `publish` and `join` skipped (and
   -- `build`'s if names main only to leave main out).
   [DIR .. "/ci-images.yml build"] = true,
   [DIR .. "/ci-images.yml publish"] = true,
+  [DIR .. "/ci-images.yml join"] = true,
   -- A train is the one branch whose push starts ci.yml, and it runs each of these: their ifs name main
   -- to tell its push from a train's (test_a_train_runs_each_part_in_a_job, test_a_train_refuses_its_own_refs_caches).
   [DIR .. "/ci.yml train-ref"] = true,

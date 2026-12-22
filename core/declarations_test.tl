@@ -284,7 +284,8 @@ local makers: {string: function(raw: {string: any}): Made} = {
   html = function(raw: {string: any}): Made
     return { instances = { SafeHtml = call(raw["escape"], "<"), SafeAttr = call(raw["escape_attr"], "<"),
       SafeUrl = call(raw["href"], "/"), SafeUrlPart = call(raw["url_part"], "x"), SafeJson = call(raw["trust_json"], "1"),
-      SafeResourceUrl = call(raw["trust_resource_url"], "/app.js") },
+      SafeResourceUrl = call(raw["trust_resource_url"], "/app.js"), SafeSelector = call(raw["trust_selector"], "p"),
+      SafeTrigger = call(raw["trust_trigger"], "click") },
       release = nothing }
   end,
   http = function(raw: {string: any}): Made
@@ -298,6 +299,9 @@ local makers: {string: function(raw: {string: any}): Made} = {
   end,
   protobuf = function(raw: {string: any}): Made
     return { instances = { Decoded = call(raw["decode"], "\x08\x01", 100, 65536), Building = call(raw["writer"]) }, release = nothing }
+  end,
+  sign = function(raw: {string: any}): Made
+    return { instances = { SigningKey = call(raw["ed25519_key"], ("s"):rep(32)) }, release = nothing }
   end,
   socket = function(raw: {string: any}): Made
     -- A TCP listener on the worker's own loopback: a unix one needs a `u`

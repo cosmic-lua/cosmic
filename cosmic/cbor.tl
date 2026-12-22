@@ -121,51 +121,112 @@ local MAX_DEPTH <const> = 1000
 
 --- A head of `major` with the argument `n`, as short as it can be.
 local function head(major: integer, n: integer): string
-  if n < 0 then error(("cbor: an argument of %d cannot be written"):format(n), 0) end
   local m = major << 5
-  if n < 24 then return string.char(m | n) end
+  if n < 24 then
+    if n < 0 then error(("cbor: an argument of %d cannot be written"):format(n), 0) end
+    return string.char(m | n)
+  end
   if n < 0x100 then return string.char(m | 24, n) end
-  if n < 0x10000 then return string.char(m | 25) .. string.pack(">I2", n) end
-  if n < 0x100000000 then return string.char(m | 26) .. string.pack(">I4", n) end
-  return string.char(m | 27) .. string.pack(">i8", n)
+  if n < 0x10000 then return string.char(m | 25, n >> 8, n & 0xff) end
+  if n < 0x100000000 then return string.pack(">BI4", m | 26, n) end
+  return string.pack(">Bi8", m | 27, n)
 end
 
---- The 16 bits of `x` as a half, where a half holds it exactly.
-local function to_half(x: number): integer?
-  if x ~= x then return 0x7e00 end
-  local sign = if x < 0 or 1 / x < 0 then 0x8000 else 0 end
-  local a = math.abs(x)
-  if a == math.huge then return sign | 0x7c00 end
-  if a == 0 then return sign end
-  for exp = 1, 30 do
-    local mant = a / 2.0 ^ (exp - 25) - 1024
-    if mant >= 0 and mant < 1024 and mant == math.floor(mant) then
-      return sign | (exp << 10) | assert(math.tointeger(mant))
+--- The bytes of the integer `n`.
+local function whole(n: integer): string
+  if n >= 0 then return head(0, n) end
+  return head(1, -1 - n)
+end
+
+--- The bytes of the float `x`, in the shortest width that holds it
+--- exactly.
+local function float(x: number): string
+  local double = string.pack(">d", x)
+  local bits = (string.unpack(">i8", double))
+  local exp = ((bits >> 52) & 0x7ff) - 1023
+  local mant = bits & 0xfffffffffffff
+  local sign = (bits >> 48) & 0x8000
+  if exp == 1024 then
+    return string.pack(">BI2", 0xf9, if mant == 0 then sign | 0x7c00 else 0x7e00 end)
+  end
+  if exp == -1023 and mant == 0 then return string.pack(">BI2", 0xf9, sign) end
+  if exp >= -24 and exp <= 15 then
+    -- A half keeps the top 10 of the 52 bits, and one fewer for each
+    -- power of two below its least normal exponent, -14, where it writes
+    -- the leading 1 out.
+    local dropped = if exp >= -14 then 42 else 28 - exp end
+    if mant & ((1 << dropped) - 1) == 0 then
+      local kept = if exp >= -14 then (exp + 15) << 10 | mant >> 42 else (1 << 52 | mant) >> dropped end
+      return string.pack(">BI2", 0xf9, sign | kept)
     end
   end
-  local sub = a / 2.0 ^ -24
-  if sub < 1024 and sub == math.floor(sub) then return sign | assert(math.tointeger(sub)) end
-  return nil
+  local single = string.pack(">f", x)
+  if (string.unpack(">f", single)) == x then return "\xfa" .. single end
+  return "\xfb" .. double
 end
 
---- Whether `a` sorts before `b` byte by byte, as RFC 8949 section 4.2.1
---- orders keys: `<` on strings follows the C library's collation.
-local function bytewise_less(a: string, b: string): boolean
-  for i = 1, math.min(#a, #b) do
-    local x, y = assert(a:byte(i)), assert(b:byte(i))
-    if x ~= y then return x < y end
-  end
-  return #a < #b
-end
-
+--- Appends the bytes of `item` to `out`, in pieces.
 local function write(item: Cbor.Item, sort: boolean, out: mut {string})
   local kind = item.kind
-  if kind == "integer" then
-    local n = assert(item.integer, "cbor: an integer item has no integer")
-    local spelled = if n >= 0 then head(0, n) else head(1, -1 - n) end
-    out[#out + 1] = spelled
+  if kind == "text" or kind == "bytes" then
+    local s = item.bytes
+    if s == nil then error("cbor: a string item has no bytes", 0) end
+    local piece = head(if kind == "text" then 3 else 2 end, #s)
+    out[#out + 1] = piece
+    out[#out + 1] = s
+  elseif kind == "integer" then
+    local n = item.integer
+    if n == nil then error("cbor: an integer item has no integer", 0) end
+    local piece = whole(n)
+    out[#out + 1] = piece
+  elseif kind == "map" then
+    local entries = item.entries or {}
+    local piece = head(5, #entries)
+    out[#out + 1] = piece
+    if not sort then
+      for _, entry in ipairs(entries) do
+        write(entry.key, false, out)
+        write(entry.value, false, out)
+      end
+      return
+    end
+    local spelled: mut {string} = {}
+    for _, entry in ipairs(entries) do
+      local pieces: mut {string} = {}
+      write(entry.key, true, pieces)
+      write(entry.value, true, pieces)
+      local pair = table.concat(pieces)
+      spelled[#spelled + 1] = pair
+    end
+    -- No item's bytes start another's, so whole entries sort as their keys
+    -- do. `<` is by byte: cosmic runs in the C locale alone, which has no
+    -- other collation.
+    table.sort(spelled)
+    for _, pair in ipairs(spelled) do
+      out[#out + 1] = pair
+    end
+  elseif kind == "array" then
+    local items = item.items or {}
+    local piece = head(4, #items)
+    out[#out + 1] = piece
+    for _, each in ipairs(items) do
+      write(each, sort, out)
+    end
+  elseif kind == "float" then
+    local x = item.number
+    if x == nil then error("cbor: a float item has no number", 0) end
+    local piece = float(x)
+    out[#out + 1] = piece
+  elseif kind == "tag" then
+    local tag, of = item.tag, item.of
+    if tag == nil then error("cbor: a tag item has no tag", 0) end
+    if of == nil then error("cbor: a tag item tags nothing", 0) end
+    local piece = head(6, tag)
+    out[#out + 1] = piece
+    write(of, sort, out)
   elseif kind == "big" then
-    local magnitude = assert(item.bytes, "cbor: a big item has no bytes")
+    local magnitude = item.bytes
+    if magnitude == nil then error("cbor: a big item has no bytes", 0) end
     local trimmed = magnitude:gsub("^\0+", "")
     if #trimmed > 8 then error("cbor: a big item is past 64 bits", 0) end
     local padded = ("\0"):rep(8 - #trimmed) .. trimmed
@@ -177,122 +238,65 @@ local function write(item: Cbor.Item, sort: boolean, out: mut {string})
       local piece = head(major, (string.unpack(">i8", padded)))
       out[#out + 1] = piece
     end
-  elseif kind == "bytes" or kind == "text" then
-    local s = assert(item.bytes, "cbor: a string item has no bytes")
-    local piece = head(if kind == "bytes" then 2 else 3 end, #s) .. s
-    out[#out + 1] = piece
-  elseif kind == "array" then
-    local items = item.items or {}
-    local piece = head(4, #items)
-    out[#out + 1] = piece
-    for _, each in ipairs(items) do
-      write(each, sort, out)
-    end
-  elseif kind == "map" then
-    local entries = item.entries or {}
-    local piece = head(5, #entries)
-    out[#out + 1] = piece
-    local spelled: mut {{string}} = {}
-    for i, entry in ipairs(entries) do
-      local k: mut {string} = {}
-      write(entry.key, sort, k)
-      local v: mut {string} = {}
-      write(entry.value, sort, v)
-      spelled[i] = { table.concat(k), table.concat(v) }
-    end
-    if sort then
-      table.sort(spelled, function(a: {string}, b: {string}): boolean
-        return bytewise_less(assert(a[1]), assert(b[1]))
-      end)
-    end
-    for _, pair in ipairs(spelled) do
-      local joined = assert(pair[1]) .. assert(pair[2])
-      out[#out + 1] = joined
-    end
-  elseif kind == "tag" then
-    local piece = head(6, (assert(item.tag, "cbor: a tag item has no tag")))
-    out[#out + 1] = piece
-    write(assert(item.of, "cbor: a tag item tags nothing"), sort, out)
-  elseif kind == "float" then
-    local x = assert(item.number, "cbor: a float item has no number")
-    local h = to_half(x)
-    if h ~= nil then
-      local piece = string.char(0xf9) .. string.pack(">I2", h)
-      out[#out + 1] = piece
-    elseif (string.unpack(">f", string.pack(">f", x))) == x then
-      local piece = string.char(0xfa) .. string.pack(">f", x)
-      out[#out + 1] = piece
-    else
-      local piece = string.char(0xfb) .. string.pack(">d", x)
-      out[#out + 1] = piece
-    end
   else
-    local v = assert(item.simple, "cbor: a simple item has no value")
-    if v < 24 then
-      local piece = string.char(0xe0 | v)
-      out[#out + 1] = piece
-    elseif v >= 32 and v <= 255 then
-      local piece = string.char(0xf8, v)
-      out[#out + 1] = piece
-    else
+    local v = item.simple
+    if v == nil then error("cbor: a simple item has no value", 0) end
+    if v < 0 or (v >= 24 and v < 32) or v > 255 then
       error(("cbor: a simple value of %d cannot be written"):format(v), 0)
     end
+    local piece = if v < 24 then string.char(0xe0 | v) else string.char(0xf8, v) end
+    out[#out + 1] = piece
   end
+end
+
+--- The bytes of `item` as one string.
+local function spell(item: Cbor.Item, sort: boolean): string
+  local out: mut {string} = {}
+  write(item, sort, out)
+  return table.concat(out)
 end
 
 --- Why the decode under way stopped, set where it raises. A decode
 --- never yields, so one is under way at a time.
 local failure: string? = nil
 
-local function stop(why: string)
+local function stop(why: string): never
   failure = why
   error("cbor: " .. why, 0)
 end
 
---- The decoder's state over `text`.
-local record Reader
-  text: string
-  mut at: integer
-  max_depth: integer
-end
-
-local function byte_at(r: Reader): integer
-  local b = r.text:byte(r.at)
-  if b == nil then stop("the bytes end inside an item") end
-  r.at = r.at + 1
-  return assert(b)
-end
-
-local function take(r: Reader, n: integer): string
-  if n < 0 or n > #r.text - r.at + 1 then stop("a length runs past the end of the bytes") end
-  local out = r.text:sub(r.at, r.at + n - 1)
-  r.at = r.at + n
-  return out
-end
-
---- The argument of a head whose additional information is `ai`: nil
---- for an indefinite length (31), and the 8 bytes as they are for a
---- 64-bit argument past the signed range, as the second value.
-local function argument(r: Reader, ai: integer): integer?, string
-  if ai < 24 then return ai, "" end
-  if ai == 24 then return byte_at(r), "" end
-  if ai == 25 then return (string.unpack(">I2", take(r, 2))), "" end
-  if ai == 26 then return (string.unpack(">I4", take(r, 4))), "" end
-  if ai == 27 then
-    local raw = take(r, 8)
-    if (raw:byte(1) or 0) >= 0x80 then return nil, raw end
-    return (string.unpack(">i8", raw)), ""
+--- Reads the argument of a head whose additional information is `ai` and
+--- whose next byte is at `at`. The first result is where what follows the
+--- argument starts. The second is the argument, nil for an indefinite
+--- length (31) and for a 64-bit one past the signed range. The third is
+--- that last one's 8 bytes, and "" for any other.
+local function argument(text: string, at: integer, ai: integer): integer, integer?, string
+  if ai < 24 then return at, ai, "" end
+  if ai == 24 then
+    local n = text:byte(at)
+    if n == nil then stop("the bytes end inside an item") end
+    return at + 1, n, ""
   end
-  if ai == 31 then return nil, "" end
-  stop(("a head's additional information %d is reserved"):format(ai))
-  return nil, ""
+  if ai == 31 then return at, nil, "" end
+  if ai > 27 then stop(("a head's additional information %d is reserved"):format(ai)) end
+  local after = at + (1 << (ai - 24))
+  if after > #text + 1 then stop("a length runs past the end of the bytes") end
+  if ai == 25 then return after, (string.unpack(">I2", text, at)), "" end
+  if ai == 26 then return after, (string.unpack(">I4", text, at)), "" end
+  local n = (string.unpack(">i8", text, at))
+  if n < 0 then return after, nil, text:sub(at, after - 1) end
+  return after, n, ""
 end
 
---- A length: a definite argument within the bytes left, else a stop.
-local function length(r: Reader, ai: integer): integer?
-  local n, big = argument(r, ai)
-  if big ~= "" then stop("a length runs past the end of the bytes") end
-  return n
+--- Where what a length measures starts, and the length, nil for an
+--- indefinite one. Each thing counted takes `least` bytes or more, so a length
+--- past the bytes left is a lie, and stops before anything is made of it.
+local function length(text: string, at: integer, ai: integer, least: integer): integer, integer?
+  local after, n, big = argument(text, at, ai)
+  if big ~= "" or (n ~= nil and n > (#text - after + 1) // least) then
+    stop("a length runs past the end of the bytes")
+  end
+  return after, n
 end
 
 --- A float of the 16 bits `h` (IEEE 754 half precision).
@@ -311,111 +315,124 @@ local function half(h: integer): number
   return value
 end
 
---- The chunks of an indefinite-length string of `major`, joined.
-local function chunks(r: Reader, major: integer): string
+--- The chunks from `at` of an indefinite-length string of `major`,
+--- joined, and where the bytes after its break start.
+local function chunks(text: string, at: integer, major: integer): string, integer
   local parts: mut {string} = {}
   while true do
-    local b = byte_at(r)
-    if b == 0xff then break end
+    local b = text:byte(at)
+    if b == nil then stop("the bytes end inside an item") end
+    if b == 0xff then return table.concat(parts), at + 1 end
     if b >> 5 ~= major then stop("a chunk of an indefinite string is of another type") end
-    local n = length(r, b & 0x1f)
+    local from, n = length(text, at + 1, b & 0x1f, 1)
     if n == nil then stop("a chunk of an indefinite string is itself indefinite") end
-    local chunk = take(r, assert(n))
+    at = from + n
+    local chunk = text:sub(from, at - 1)
     -- RFC 8949 section 3.2.3: each chunk of a text string is UTF-8 alone.
     if major == 3 and utf8.len(chunk) == nil then stop("a chunk of a text string is not UTF-8") end
     parts[#parts + 1] = chunk
   end
-  return table.concat(parts)
 end
 
---- Whether the next byte is the break that ends an indefinite item,
---- taken if so.
-local function at_break(r: Reader): boolean
-  if r.text:byte(r.at) == 0xff then
-    r.at = r.at + 1
-    return true
-  end
-  return false
-end
-
-local function read(r: Reader, depth: integer): Item
-  local b = byte_at(r)
+--- The item of `text` from `at`, inside `depth - 1` others, and where the
+--- bytes after it start.
+local function read(text: string, at: integer, depth: integer, max_depth: integer): Item, integer
+  local b = text:byte(at)
+  if b == nil then stop("the bytes end inside an item") end
   local major, ai = b >> 5, b & 0x1f
-  if major >= 4 and major <= 6 and depth > r.max_depth then
-    stop(("items nest past max_depth (%d)"):format(r.max_depth))
+  at = at + 1
+  if major >= 4 and major <= 6 and depth > max_depth then
+    stop(("items nest past max_depth (%d)"):format(max_depth))
   end
-  if major == 0 or major == 1 then
-    local n, big = argument(r, ai)
-    if ai == 31 then stop("an integer cannot be indefinite") end
-    if n == nil then return { kind = "big", bytes = big, negative = major == 1 } end
-    if major == 0 then return { kind = "integer", integer = n } end
-    return { kind = "integer", integer = -1 - assert(n) }
-  elseif major == 2 or major == 3 then
-    local n = length(r, ai)
-    local s = if n == nil then chunks(r, major) else take(r, n) end
-    if major == 3 then
-      if utf8.len(s) == nil then stop("a text string is not UTF-8") end
-      return { kind = "text", bytes = s }
-    end
-    return { kind = "bytes", bytes = s }
-  elseif major == 4 then
-    local n = length(r, ai)
-    local items: mut {Item} = {}
+  if major == 2 or major == 3 then
+    local from, n = length(text, at, ai, 1)
+    local s: string
     if n == nil then
-      while not at_break(r) do items[#items + 1] = read(r, depth + 1) end
+      s, at = chunks(text, from, major)
     else
-      -- Each item is at least a byte, so a count past those left is a lie.
-      if n > #r.text - r.at + 1 then stop("a length runs past the end of the bytes") end
-      for _ = 1, n do
-        local each = read(r, depth + 1)
-        items[#items + 1] = each
-      end
+      at = from + n
+      s = text:sub(from, at - 1)
     end
-    return { kind = "array", items = items }
+    if major == 2 then return { kind = "bytes", bytes = s }, at end
+    if utf8.len(s) == nil then stop("a text string is not UTF-8") end
+    return { kind = "text", bytes = s }, at
+  elseif major < 2 then
+    local after, n, big = argument(text, at, ai)
+    if n == nil then
+      if big == "" then stop("an integer cannot be indefinite") end
+      return { kind = "big", bytes = big, negative = major == 1 }, after
+    end
+    return { kind = "integer", integer = if major == 0 then n else -1 - n end }, after
+  elseif major == 4 then
+    local next_at, n = length(text, at, ai, 1)
+    local items: mut {Item} = {}
+    while #items ~= n do
+      if n == nil and text:byte(next_at) == 0xff then
+        next_at = next_at + 1
+        break
+      end
+      local each: Item
+      each, next_at = read(text, next_at, depth + 1, max_depth)
+      items[#items + 1] = each
+    end
+    return { kind = "array", items = items }, next_at
   elseif major == 5 then
-    local n = length(r, ai)
+    local next_at, n = length(text, at, ai, 2)
     local entries: mut {Cbor.Entry} = {}
-    local seen: mut {string: boolean} = {}
-    local function entry()
-      local key = read(r, depth + 1)
-      -- Compared as written back, so that one key spelled two ways (a
-      -- longer head, an indefinite string) is still one key.
-      local out: mut {string} = {}
-      write(key, false, out)
-      local spelled = table.concat(out)
-      if seen[spelled] == true then stop("a map holds a key twice") end
-      seen[spelled] = true
-      local value = read(r, depth + 1)
+    -- The keys met: a text key as its value, any other as the bytes it is
+    -- written back as, so that one key spelled two ways (a longer head, an
+    -- indefinite string) is still one key. An integer key is not its own
+    -- table key: Lua hashes integers with no seed, so chosen ones would all
+    -- fall in one chain and make a map take quadratic time.
+    local texts: mut {string: boolean} = {}
+    local spelled: mut {string: boolean} = {}
+    while #entries ~= n do
+      if n == nil and text:byte(next_at) == 0xff then
+        next_at = next_at + 1
+        break
+      end
+      local key, value: Item, Item
+      key, next_at = read(text, next_at, depth + 1, max_depth)
+      local met: boolean?
+      if key.kind == "text" then
+        local s = key.bytes!
+        met = texts[s]
+        texts[s] = true
+      else
+        local bytes = if key.kind == "integer" then whole(key.integer!) else spell(key, false) end
+        met = spelled[bytes]
+        spelled[bytes] = true
+      end
+      if met == true then stop("a map holds a key twice") end
+      value, next_at = read(text, next_at, depth + 1, max_depth)
       entries[#entries + 1] = { key = key, value = value }
     end
-    if n == nil then
-      while not at_break(r) do entry() end
-    else
-      if n > (#r.text - r.at + 1) // 2 then stop("a length runs past the end of the bytes") end
-      for _ = 1, n do
-        entry()
-      end
-    end
-    return { kind = "map", entries = entries }
+    return { kind = "map", entries = entries }, next_at
   elseif major == 6 then
-    local n, big = argument(r, ai)
+    local after, n, big = argument(text, at, ai)
     if n == nil then
       stop(if big ~= "" then "a tag number past the 64-bit signed range is not taken" else "a tag cannot be indefinite" end)
     end
-    return { kind = "tag", tag = n, of = read(r, depth + 1) }
+    local of, next_at = read(text, after, depth + 1, max_depth)
+    return { kind = "tag", tag = n, of = of }, next_at
   end
-  if ai < 24 then return { kind = "simple", simple = ai } end
-  if ai == 24 then
-    local v = byte_at(r)
-    if v < 32 then stop("a simple value under 32 is spelled in one byte") end
-    return { kind = "simple", simple = v }
-  end
-  if ai == 25 then return { kind = "float", number = half((string.unpack(">I2", take(r, 2)))) } end
-  if ai == 26 then return { kind = "float", number = (string.unpack(">f", take(r, 4))) } end
-  if ai == 27 then return { kind = "float", number = (string.unpack(">d", take(r, 8))) } end
+  if ai < 24 then return { kind = "simple", simple = ai }, at end
   if ai == 31 then stop("a break where no indefinite item is open") end
-  stop(("a head's additional information %d is reserved"):format(ai))
-  return { kind = "simple", simple = 0 }
+  local after, n = argument(text, at, ai)
+  if ai == 24 then
+    local v = assert(n)
+    if v < 32 then stop("a simple value under 32 is spelled in one byte") end
+    return { kind = "simple", simple = v }, after
+  end
+  local x: number
+  if ai == 25 then
+    x = half(assert(n))
+  elseif ai == 26 then
+    x = (string.unpack(">f", text, at))
+  else
+    x = (string.unpack(">d", text, at))
+  end
+  return { kind = "float", number = x }, after
 end
 
 --- The first item of `text` from byte `at` (1, and no less), and where
@@ -431,10 +448,9 @@ function Cbor.decode_first(text: string, at?: integer, opts?: Cbor.DecodeOptions
   if math.type(depth) ~= "integer" or depth < 1 or depth > MAX_DEPTH then
     error(("cbor: max_depth is from 1 to %d"):format(MAX_DEPTH), 2)
   end
-  local r: Reader = { text = text, at = start, max_depth = depth }
   failure = nil
-  local ok, item = pcall(read, r, 1)
-  if ok then return { item = item, next = r.at } end
+  local ok, item, after = pcall(read, text, start, 1, depth)
+  if ok then return { item = item, next = after } end
   local stopped = failure
   if stopped == nil then error(item, 0) end
   failure = nil
@@ -522,9 +538,7 @@ end
 ---
 ---     assert(Cbor.encode(Cbor.array({ Cbor.integer(1), Cbor.text("a") })) == "\x82\x01\x61a")
 function Cbor.encode(item: Cbor.Item, opts?: Cbor.EncodeOptions): string
-  local out: mut {string} = {}
-  write(item, (opts or {}).sort == true, out)
-  return table.concat(out)
+  return spell(item, (opts or {}).sort == true)
 end
 
 return Cbor

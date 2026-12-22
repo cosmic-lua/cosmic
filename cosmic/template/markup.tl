@@ -22,8 +22,8 @@
 ---   `animate`, `animateMotion`, `animateTransform`: they can animate
 ---   `href` to `javascript:`), and what the template's dialects refuse
 ---   ([`cosmic.template.dialect`]): always `hx-on*`, `hx-vars` and
----   `hx-trigger`, which htmx runs as script, and `hx-vals`, `hx-headers`
----   and `hx-request` (JSON it may run) unless the template says `{{use
+---   `hx-ws`, and `hx-trigger` (whose filter htmx runs as script),
+---   `hx-vals`, `hx-headers` and `hx-request` (JSON it may run) unless the template says `{{use
 ---   htmx}}`, all with or without a `data-` prefix. Other attributes that
 ---   frameworks read as code (`x-on:`, `v-on:`, `@click`, `ng-*`) are not
 ---   recognised: they are plain attributes here, and a slot in one is the
@@ -55,7 +55,8 @@
 --- text ends at their end tag, which takes a string or a number and never
 --- markup; in a quoted attribute value (where an attribute a dialect
 --- classifies has its class's slot: a request URL that must be local, the
---- whole value as JSON, or an identifier in a selector, see `ident`); in a
+--- whole value as JSON or a trigger, or an identifier or a string in a
+--- selector, or the whole of one, see `ident` and `quote`); in a
 --- quoted URL attribute value after literal text that fixes where the URL goes (a part, below); and
 --- in a quoted URL attribute value that the slot begins, when the literal
 --- text after it, up to the
@@ -258,12 +259,17 @@ local record Markup
     --- whether the literal text and slots so far end in the middle of an
     --- identifier after a `#` or `.`, where a selector slot may stand.
     mut ident: boolean
+    --- In such a value, the quote (`'` or `"`) of the CSS string the literal
+    --- text so far ends in, where a selector slot may stand too; "" outside
+    --- one; and `unknown`, for the rest of the value, once the tracker cannot
+    --- say (see [`css_text`]).
+    mut quote: string
     --- In such a value, whether literal text ended inside a CSS escape or
     --- a character reference that text after it could finish: no slot
     --- may stand in the rest of the value.
     mut stuck: boolean
-    --- After a `json` slot, which is the whole value: set until the value
-    --- ends.
+    --- After a slot that is the whole value (`json`, `selector_whole`,
+    --- `trigger`, `url_trusted`): set until the value ends.
     mut sole: boolean
     --- Set when non-blank literal text followed such a slot in its value.
     mut sole_trail: boolean
@@ -356,9 +362,9 @@ local record Markup
   --- text or RCDATA element, or "" when they differ otherwise.
   differ: function(a: Place, b: Place): string
 
-  --- Why text may not follow a slot that is the whole value of `attr` on
-  --- `tag` (a JSON slot, or the SafeResourceUrl of a `<script src>` or `<link href>`).
-  sole_trouble: function(tag: string, attr: string): string
+  --- Why text may not follow the slot that is the whole of the value the
+  --- place is in: a safe value of the attribute's own type.
+  sole_trouble: function(p: Place): string
 
   --- Folds the place `b`, which `same` found the same as `a`, into `a`: a
   --- value is fresh only if it is in both, a URL slot or a pending
@@ -384,12 +390,18 @@ local URL_ATTRS <const>: {string: boolean} = {
 -- Browsers do not navigate or load on them; script that reads a `data-*`
 -- attribute owns what it does with the value, as it does for `hx-*`.
 
---- What is wrong with text after a slot that must be the whole value of
---- `attr` on `tag`: a JSON slot, or the SafeResourceUrl of a `<script src>` or a
---- `<link href>`.
-local function sole_trouble(tag: string, attr: string): string
+--- What is wrong with text after a slot that must be the whole value `p` is
+--- in: a JSON slot, a selector's or a trigger's, or the SafeResourceUrl of a
+--- `<script src>` or a `<link href>`.
+local function sole_trouble(p: Place): string
+  local tag, attr = p.tag, p.attr
   if (tag == "script" and attr == "src") or (tag == "link" and attr == "href") then
     return "text after the slot in the '" .. attr .. "' of <" .. tag .. ">: the slot is the whole value, a SafeResourceUrl"
+  end
+  local rule = p.dialect:classify(attr)
+  if rule ~= nil and rule.class ~= "json" then
+    return "text after a slot that begins the '" .. attr .. "' attribute: such a slot is the whole value, a " ..
+      (if rule.class == "trigger" then "trigger made by Htmx.trigger" else "SafeSelector" end)
   end
   return "text after a JSON slot in the '" .. attr .. "' attribute: a JSON slot is the whole value"
 end
@@ -429,7 +441,7 @@ local ANIMATION <const>: {string: boolean} = {
 }
 
 local function start(attributes: dialect.Table): Place
-  return { dialect = attributes, ident = false, stuck = false, sole = false, sole_trail = false, phase = "text", tag = "", attr = "", closing = false, fresh = false, stack = "", murky = false,
+  return { dialect = attributes, ident = false, quote = "", stuck = false, sole = false, sole_trail = false, phase = "text", tag = "", attr = "", closing = false, fresh = false, stack = "", murky = false,
     select = false, frameset = false, fontattr = false, slash = false, after_url = false, colon = false, bare = false, rooted = false,
     lead = "", pinned = false, seg = "", query = false, amp = false, wait = false, equiv = false,
     meta_line = 0, meta_col = 0, late = "", late_line = 0, late_col = 0, raw_tail = "",
@@ -438,7 +450,7 @@ end
 
 local function copy(p: Place): Place
   local off = p.off
-  return { dialect = p.dialect, ident = p.ident, stuck = p.stuck, sole = p.sole, sole_trail = p.sole_trail, phase = p.phase, tag = p.tag, attr = p.attr, closing = p.closing, fresh = p.fresh, stack = p.stack,
+  return { dialect = p.dialect, ident = p.ident, quote = p.quote, stuck = p.stuck, sole = p.sole, sole_trail = p.sole_trail, phase = p.phase, tag = p.tag, attr = p.attr, closing = p.closing, fresh = p.fresh, stack = p.stack,
     murky = p.murky, select = p.select, frameset = p.frameset, fontattr = p.fontattr, slash = p.slash, after_url = p.after_url, colon = p.colon, bare = p.bare,
     rooted = p.rooted, lead = p.lead, pinned = p.pinned, seg = p.seg, query = p.query, amp = p.amp, wait = p.wait, equiv = p.equiv,
     meta_line = p.meta_line, meta_col = p.meta_col, late = p.late, late_line = p.late_line,
@@ -448,11 +460,11 @@ end
 
 local function key(p: Place): string
   local off = p.off
-  return string.format("%s %q %q %s %s %q %s %s %s %s %s %s %s %s %s %s %d %d %q %d %d %q %s %s %s %q %q %s %q %q %s %s %s %s %s %s %s", p.phase, p.tag,
+  return string.format("%s %q %q %s %s %q %s %s %s %s %s %s %s %s %s %s %d %d %q %d %d %q %s %s %s %q %q %s %q %q %s %s %s %s %s %s %s %q", p.phase, p.tag,
     p.attr, p.closing, p.fresh, p.stack, p.murky, p.select, p.frameset, p.fontattr, p.slash, p.after_url, p.colon, p.bare,
     p.rooted, p.equiv, p.meta_line, p.meta_col, p.late, p.late_line, p.late_col, p.raw_tail, p.escaped, p.double, p.split, p.alts,
     off and key(off) or "-", p.pinned, p.lead, p.seg, p.query, p.amp, p.wait,
-    p.ident, p.stuck, p.sole, p.sole_trail)
+    p.ident, p.stuck, p.sole, p.sole_trail, p.quote)
 end
 
 --- The phases in which the tag and whether it is an end tag mean something;
@@ -770,6 +782,7 @@ local function join(a: Place, b: Place)
   end
   a.fresh = a.fresh and b.fresh
   a.ident = a.ident and b.ident
+  if a.quote ~= b.quote then a.quote = "unknown" end
   a.stuck = a.stuck or b.stuck
   a.sole = a.sole or b.sole
   a.sole_trail = a.sole_trail or b.sole_trail
@@ -806,8 +819,11 @@ local function join(a: Place, b: Place)
   a.alts = alts_of(a, set)
 end
 
---- Whether a slot after `text`, literal text of a selector attribute,
---- stands inside a CSS identifier: true where the last byte outside
+--- Reads `text`, literal text of a selector attribute, from a place in the
+--- CSS string `quote` opens ("" outside one, `unknown` where that is not known).
+---
+--- The first result is whether a slot after it stands inside a CSS
+--- identifier: true where the last byte outside
 --- one is a `#` or `.`; nil where every byte is in one, so the answer
 --- is the one before `text`. A CSS escape (`\.`, `\2c `) is a byte of
 --- the identifier, and a character reference (`&#32;`, `&#32`) a byte
@@ -816,40 +832,68 @@ end
 --- (`\`, `\2c` with no space after it) or a reference (`&`, `&#3`)
 --- that the text after it could finish, or holds a `\` before a
 --- reference: then no slot may follow in the value.
-local function selector_ident(text: string): boolean?, boolean
+---
+--- The third is `quote` after `text`. It is `unknown` from a byte that leaves
+--- open whether the text after it is in a string: a reference, which may
+--- be a quote; a newline, which ends a string in error; a `/` outside
+--- one, which may open a comment; and in one a `,` or a `:`, since htmx
+--- cuts the attribute there without reading its strings (querySelectorAllExt,
+--- hx-select-oob, hx-swap-oob, hx-sync), and CSS closes the piece's open
+--- string at its end: `[a=',{{.x}},b']` would be three selectors, the
+--- second all the slot's. A backslash before the byte (`\,`) does not stop
+--- the cut, so in a string or out of one what follows it is in no
+--- identifier either. The author writes the byte in hex (`\3a `).
+local function css_text(text: string, quote: string): boolean?, boolean, string
   local mark: boolean? = nil
   local at, n = 1, #text
   while at <= n do
     local b = text:byte(at)
     if b == 92 then
       local hex = text:match("^%x+", at + 1)
-      if at == n or text:byte(at + 1) == 38 then return false, true end
+      if at == n or text:byte(at + 1) == 38 then return false, true, "unknown" end
       if hex ~= nil then
         local digits = math.min(#hex, 6)
         local after = at + 1 + digits
-        if after > n then return false, true end
+        if after > n then return false, true, "unknown" end
         local ended = text:match("^\r\n", after) or text:match("^[ \t\n\r\f]", after)
         at = after + (if ended ~= nil then #ended else 0 end)
       elseif text:find("^[\n\r\f]", at + 1) then
         mark = false
         at = at + 1
+      elseif text:find("^[,:]", at + 1) then
+        mark = false
+        quote = "unknown"
+        at = at + 2
       else
         at = at + 2
       end
     elseif b == 38 then
       mark = false
+      quote = "unknown"
       local _, stop = text:find("^&#[xX]?%x*;?", at)
       if stop == nil then _, stop = text:find("^&%w*;?", at) end
       at = assert(stop) + 1
-      if at > n and text:byte(n) ~= 59 then return false, true end
+      if at > n and text:byte(n) ~= 59 then return false, true, "unknown" end
     elseif text:find("^[%w_%-\128-\255]", at) then
       at = at + 1
     else
       mark = b == 35 or b == 46
+      local c = text:sub(at, at)
+      if quote == "" then
+        if c == "'" or c == '"' then
+          quote = c
+        elseif c == "/" then
+          quote = "unknown"
+        end
+      elseif c == quote then
+        quote = ""
+      elseif c:find("[,:\n\r\f]") then
+        quote = "unknown"
+      end
       at = at + 1
     end
   end
-  return mark, false
+  return mark, false, quote
 end
 
 --- Whether byte `b` is an HTML space; nil, a read past the end, is not.
@@ -1199,6 +1243,7 @@ local function scan(p: Place, text: string) -- checked: not_assigned
         p.phase = if b == 34 then "value_dq" else "value_sq" end
         p.fresh = true
         p.ident = false
+        p.quote = ""
         p.stuck = false
         p.sole = false
         p.sole_trail = false
@@ -1251,7 +1296,8 @@ local function scan(p: Place, text: string) -- checked: not_assigned
       if URL_ATTRS[p.attr] == true or class == "url" or class == "url_local" then
         track(p, text:sub(i, last))
       elseif class == "selector" then
-        local ident, stuck = selector_ident(text:sub(i, last))
+        local ident, stuck, quote = css_text(text:sub(i, last), p.quote)
+        p.quote = quote
         if ident ~= nil then p.ident = ident end
         if stuck then p.stuck = true end
         if p.stuck then p.ident = false end
@@ -1264,7 +1310,7 @@ local function scan(p: Place, text: string) -- checked: not_assigned
         -- before the node's end could see it, so the refusal is recorded
         -- now, and `feed` places it (`late_line` of -1 until then).
         if p.late == "" then
-          p.late = sole_trouble(p.tag, p.attr)
+          p.late = sole_trouble(p)
           p.late_line = -1
           p.late_col = close
         end
@@ -1273,6 +1319,7 @@ local function scan(p: Place, text: string) -- checked: not_assigned
       p.phase = "before_attr"
       p.fresh = false
       p.ident = false
+      p.quote = ""
       p.stuck = false
       p.sole = false
       p.lead = ""
@@ -1607,11 +1654,22 @@ local function slot(p: Place): types.Slot?, string
       end
       return "json", ""
     elseif class == "selector" then
-      if not p.ident then
+      if p.fresh then
+        return "selector_whole", ""
+      elseif not p.ident and (p.stuck or (p.quote ~= "'" and p.quote ~= '"')) then
         return nil, "a slot in the '" .. attr .. "' attribute is part of a CSS selector, and may stand only inside an " ..
-          "identifier after '#' or '.', as " .. attr .. "=\"#row-{{.id}}\": write the rest of the selector as literal text"
+          "identifier after '#' or '.', as " .. attr .. "=\"#row-{{.id}}\", or inside a quoted string with no ',', ':', " ..
+          "'&' or newline before it, as [data-id='{{.id}}']. htmx cuts at a ',' or ':' even after a backslash: write one " ..
+          "in hex, as '\\2c ' or '\\3a '. Write the rest of the selector as literal text, or give the whole of it as a " ..
+          "SafeSelector (Html.trust_selector)"
       end
       return "selector", ""
+    elseif class == "trigger" then
+      if not p.fresh then
+        return nil, "a slot in the '" .. attr .. "' attribute must be the whole value, a trigger made by Htmx.trigger, as " ..
+          attr .. "=\"{{.trigger}}\": a trigger's '[filter]' is JavaScript, so no part of one is safe"
+      end
+      return "trigger", ""
     end
     return "attr", ""
   elseif phase == "value_unq" or phase == "before_value" then
@@ -1628,7 +1686,7 @@ local function wrote(p: Place, ctx: types.Slot, line: integer, col: integer)
   p.fresh = false
   p.raw_tail = ""
   p.ident = ctx == "selector"
-  p.sole = ctx == "json" or ctx == "url_trusted"
+  p.sole = ctx == "json" or ctx == "url_trusted" or ctx == "selector_whole" or ctx == "trigger"
   local whole = ctx == "url" or ctx == "url_local"
   if ctx ~= "urlpart" then
     -- A part may be empty, so after a whole-URL slot it leaves the text

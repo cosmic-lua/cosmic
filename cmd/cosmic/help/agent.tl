@@ -108,9 +108,9 @@
 --- - Snippets can read and change the working directory. Their programs
 ---   have a home of their own, which outlives each command. They reach
 ---   nothing else, not even the network.
---- - Without `--commands`, no program runs: on Linux the sandbox refuses
----   every file but cosmic's own the right to run. On macOS, or with
----   `--sandbox off`, a snippet may still run one.
+--- - Without `--commands`, no program runs: the sandbox refuses every
+---   file but cosmic's own the right to run. With `--sandbox off`, a
+---   snippet may still run one.
 --- - `--modules` says what snippets load code from: `cosmic`, the
 ---   standard library, and a directory, whose tree's modules they require
 ---   as a file at its root does (`.`, the working directory, by default;
@@ -199,6 +199,9 @@ local budget: Flags.Option = { value = "limits",
 local mcp: Flags.Option = { value = "file",
   about = "the MCP servers snippets may call (default ~/.config/cosmic/mcp.json; see cosmic.agent.mcp)" }
 
+local run_text: Flags.Option = { value = "file",
+  about = "what the model reads of the run tool, in place of the text `cosmic agent prompt` shows" }
+
 --- The options of a command that runs a session.
 local function session_spec(): mut {string: Flags.Option}
   return {
@@ -240,6 +243,7 @@ ask_spec["--image"] = { value = "path", dash = "input", about = "send this image
     "may be repeated, up to 20" }
 ask_spec["--audio"] = { value = "path", dash = "input", about = "send this sound (WAV or MP3, up to 10 MiB) with the prompt, to a model that hears; " ..
     "needs --provider openrouter; may be repeated, up to 5" }
+ask_spec["--run-text"] = run_text
 ask_spec["--json"] = { about = "print each event as a line of JSON, not the model's words" }
 
 local command: Flags.Command = {
@@ -262,7 +266,7 @@ local command: Flags.Command = {
     show = { about = "a kept session as Markdown: the newest in this directory, or --session's",
       spec = { ["--session"] = { value = "id", about = "show the session of this id" }, ["--full"] = { about = "show every line of each tool result and call input" } } },
     prompt = { about = "what the model reads before a prompt: the system prompt, the MCP servers and the run tool's text",
-      spec = { ["--commands"] = commands, ["--modules"] = modules, ["--mcp"] = mcp } },
+      spec = { ["--commands"] = commands, ["--modules"] = modules, ["--mcp"] = mcp, ["--run-text"] = run_text } },
     policy = { about = "the sandbox the tools would run under here; clear-home empties their kept home",
       usage = "[options] [clear-home]",
       spec = { ["--sandbox"] = sandbox, ["--network"] = network, ["--connect"] = connect, ["--grant"] = grant,

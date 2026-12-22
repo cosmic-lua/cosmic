@@ -1,7 +1,7 @@
 --- Fuzz properties for [`cosmic.regex`], which compiles untrusted
 --- patterns and runs them on untrusted text: a drawn pattern finds the
---- match a small backtracking matcher finds, leftmost-first, and `test`
---- agrees with `find`; [`Regex.compile`] and the match it runs are total
+--- match a small backtracking matcher finds, leftmost-first, with its
+--- groups, and `test` agrees with `find`; [`Regex.compile`] and the match it runs are total
 --- on any bytes, and a refusal names a byte of the pattern; and what
 --- [`Regex.escape`] writes matches the text it was written from, whole.
 --- `FUZZ_SEED` and `FUZZ_ITERS` pick the inputs (cosmic/fuzz.tl).
@@ -10,9 +10,9 @@ local Fuzz = require("cosmic.fuzz")
 local Regex = require("cosmic.regex")
 
 --- A node of the patterns the reference matcher reads: a character,
---- `.`, `^`, `$`, a concatenation or alternation of `items`, a group
---- (capturing or not, which the whole match does not see), or a repeat
---- of `items[1]` from `min` to `max` (nil for no end) times.
+--- `.`, `^`, `$`, a concatenation or alternation of `items`, a group that
+--- captures `items[1]` as number `min`, or a repeat of `items[1]` from
+--- `min` to `max` (nil for no end) times.
 local record Node
   kind: string
   char: string
@@ -33,6 +33,8 @@ end
 local class Parser
   text: string
   mut pos: integer
+  --- How many groups that capture have begun.
+  mut groups: integer
 
   function peek(self): string
     return self.text:sub(self.pos, self.pos)
@@ -49,11 +51,18 @@ local class Parser
       return node_of(c, "", {}, 0, nil, true)
     elseif c == "(" then
       self.pos = self.pos + 1
-      if self.text:sub(self.pos, self.pos + 1) == "?:" then self.pos = self.pos + 2 end
+      local number = 0
+      if self.text:sub(self.pos, self.pos + 1) == "?:" then
+        self.pos = self.pos + 2
+      else
+        self.groups = self.groups + 1
+        number = self.groups
+      end
       local inner = self:alt()
       if inner == nil or self:peek() ~= ")" then return nil end
       self.pos = self.pos + 1
-      return inner
+      if number == 0 then return inner end
+      return node_of("group", "", { inner }, number, nil, true)
     end
     return nil
   end
@@ -69,6 +78,12 @@ local class Parser
       min, max = 1, nil
     elseif c == "?" then
       min, max = 0, 1
+    elseif c == "{" then
+      local low, comma, high, close = self.text:match("^{(%d)(,?)(%d?)}()", self.pos)
+      if low == nil then return nil end
+      min = math.tointeger(low) or 0
+      max = if comma == "" then min else math.tointeger(high) end
+      self.pos = close! - 1
     else
       return atom
     end
@@ -105,19 +120,21 @@ local class Parser
   end
 end
 
---- The node `pattern` is, or nil when it is outside the subset.
-local function parse(pattern: string): Node?
-  local p: Parser = { text = pattern, pos = 1 }
+--- The node `pattern` is, and how many groups it has, or nil when it is
+--- outside the subset.
+local function parse(pattern: string): Node?, integer
+  local p: Parser = { text = pattern, pos = 1, groups = 0 }
   local node = p:alt()
-  if node == nil or p.pos ~= #pattern + 1 then return nil end
-  return node
+  if node == nil or p.pos ~= #pattern + 1 then return nil, 0 end
+  return node, p.groups
 end
 
 --- Whether `node` matches `text` from byte `i`, calling `k` with each
 --- place it could stop, in Perl's order of preference, until `k` says
 --- yes. A turn of a repeat that matches empty ends the repeat, and the
---- match goes on after it, as in Perl: `(|a)+` finds "" in "a".
-local function walk(node: Node, text: string, i: integer, k: function(integer): boolean): boolean
+--- match goes on after it, as in Perl: `(|a)+` finds "" in "a". `spans`
+--- holds what each group took so far, as "start-stop".
+local function walk(node: Node, text: string, i: integer, spans: mut {integer: string}, k: function(integer): boolean): boolean
   local kind = node.kind
   if kind == "char" then
     return text:sub(i, i) == node.char and k(i + 1)
@@ -130,22 +147,31 @@ local function walk(node: Node, text: string, i: integer, k: function(integer): 
   elseif kind == "cat" then
     local function from(index: integer, at: integer): boolean
       if index > #node.items then return k(at) end
-      return walk(node.items[index]!, text, at, function(j: integer): boolean
+      return walk(node.items[index]!, text, at, spans, function(j: integer): boolean
         return from(index + 1, j)
       end)
     end
     return from(1, i)
   elseif kind == "alt" then
     for _, branch in ipairs(node.items) do
-      if walk(branch, text, i, k) then return true end
+      if walk(branch, text, i, spans, k) then return true end
     end
     return false
   end
   local item = node.items[1]!
+  if kind == "group" then
+    return walk(item, text, i, spans, function(j: integer): boolean
+      local before = spans[node.min]!
+      spans[node.min] = ("%d-%d"):format(i, j - 1)
+      if k(j) then return true end
+      spans[node.min] = before
+      return false
+    end)
+  end
   local function turn(count: integer, at: integer): boolean
     local function more(): boolean
       if node.max ~= nil and count >= node.max then return false end
-      return walk(item, text, at, function(j: integer): boolean
+      return walk(item, text, at, spans, function(j: integer): boolean
         if j == at and count + 1 >= node.min then return k(j) end
         return turn(count + 1, j)
       end)
@@ -158,22 +184,28 @@ local function walk(node: Node, text: string, i: integer, k: function(integer): 
 end
 
 --- The leftmost-first match of `node` in `text`: its start and the byte
---- after it, or nil.
-local function reference(node: Node, text: string): integer?, integer
+--- after it, or nil, and what each of its `groups` groups took.
+local function reference(node: Node, groups: integer, text: string): integer?, integer, {integer: string}
+  local spans: mut {integer: string} = {}
+  for n = 1, groups do
+    spans[n] = "none"
+  end
   for start = 1, #text + 1 do
     local stop: integer? = nil
-    if walk(node, text, start, function(j: integer): boolean
+    if walk(node, text, start, spans, function(j: integer): boolean
       stop = j
       return true
     end) then
-      return start, stop!
+      return start, stop!, spans
     end
   end
-  return nil, 0
+  return nil, 0, spans
 end
 
 local ATOMS <const> = { "a", "b", "c", ".", "a", "b" }
-local REPEATS <const> = { "*", "+", "?", "*?", "+?", "??" }
+local REPEATS <const> = {
+  "*", "+", "?", "*?", "+?", "??", "*", "+", "?", "{2}", "{0,2}", "{1,3}", "{2,}", "{0,3}?", "{2,4}?",
+}
 
 --- A pattern of the subset, `depth` levels of groups deep at most.
 local function draw_pattern(src: Fuzz.Source, depth: integer): string
@@ -223,11 +255,11 @@ local function fuzz_find_is_what_backtracking_finds(): Fuzz.Target
       local parts = Fuzz.unpack(input)
       if #parts ~= 2 then return true, "" end
       local source, text = parts[1]!, parts[2]!
-      local node = parse(source)
+      local node, groups = parse(source)
       if node == nil or #text > 16 then return true, "" end
       local pattern, why = Regex.compile(source)
       if pattern == nil then return false, "the subset is refused: " .. tostring(why) end
-      local start, stop = reference(node, text)
+      local start, stop, spans = reference(node, groups, text)
       local found = pattern:find(text)
       if pattern:test(text) ~= (found ~= nil) then return false, "test and find disagree" end
       if start == nil then
@@ -243,6 +275,13 @@ local function fuzz_find_is_what_backtracking_finds(): Fuzz.Target
       end
       if found.start ~= start or found.stop ~= stop - 1 then
         return false, ("found %d-%d, backtracking %d-%d"):format(found.start, found.stop, start, stop - 1)
+      end
+      for n = 1, groups do
+        local span = found:span(n)
+        local got = if span == nil then "none" else ("%d-%d"):format(span.start, span.stop) end
+        if got ~= spans[n] then
+          return false, ("group %d took %s, backtracking %s"):format(n, got, spans[n]!)
+        end
       end
       return true, ""
     end,
@@ -262,7 +301,7 @@ local function fuzz_compile_and_find_are_total(): Fuzz.Target
     name = "compile and run a changed pattern",
     requires = { "compiled", "refused" },
     gen = function(src: Fuzz.Source): string
-      local flags = Fuzz.pick(src, { "", "i", "m", "s", "x", "ims", "sx" })
+      local flags = Fuzz.pick(src, { "", "i", "m", "s", "x", "ims", "sx", "u", "iu" })
       local source: string
       if src:int(0, 5) == 0 then
         source = Fuzz.bytes(src, 40)
@@ -345,7 +384,7 @@ end
 local SCAN_ATOMS <const> = {
   "a", "b", "e", "E", "k", "s", "ab", "ERR", "err", ".", "\\w", "\\s", "\\d", "[^a]", "[ab]",
   "[eE]", "\\n", "\\b", "^", "$", " ", "\\A", "\\z", "\\B", "[^\\n]", "(?s:.)", "(?i:err)",
-  "\\x{212a}", "\\x{fffd}", "\\pL", "[kK]", "eRrOrErRoRxxyyzz",
+  "\\W", "[^\\w\\n]", "\\x{212a}", "\\x{fffd}", "\\pL", "[kK]", "eRrOrErRoRxxyyzz",
 }
 
 --- A pattern of SCAN_ATOMS, `depth` levels of groups deep at most.
@@ -401,13 +440,15 @@ end
 --- holds, folded under i, and the lines without it passed over) skip
 --- only what cannot match: a pattern finds what it finds with an
 --- alternative after it that never matches but reads a newline, which
---- leaves it no literal, no literal start and no line to pass over.
+--- leaves it no literal, no literal start and no line to pass over. The
+--- alternative begins twice with that newline, so the pattern has more than
+--- one way to read it, and the list of threads finds what one thread does.
 local function fuzz_scans_skip_only_what_cannot_match(): Fuzz.Target
   return Fuzz.target({
     name = "scans skip only what cannot match",
     requires = { "matched", "missed" },
     gen = function(src: Fuzz.Source): string
-      local flags = Fuzz.pick(src, { "", "i", "m", "im", "s", "ims", "x" })
+      local flags = Fuzz.pick(src, { "", "i", "m", "im", "s", "ims", "x", "u", "iu", "mu" })
       return Fuzz.pack({ flags, draw_scan_pattern(src, 2), draw_scan_text(src), tostring(src:int(1, 400)) })
     end,
     check = function(input: string): boolean, string
@@ -416,7 +457,7 @@ local function fuzz_scans_skip_only_what_cannot_match(): Fuzz.Target
       local flags, source, text = parts[1]!, parts[2]!, parts[3]!
       local init = math.tointeger(parts[4]!) or 1
       local pattern = Regex.compile(source, flags)
-      local plain = Regex.compile("(?:" .. source .. ")|\\z\\n", flags)
+      local plain = Regex.compile("(?:" .. source .. ")|\\z\\n|\\z\\n", flags)
       if pattern == nil or plain == nil then return true, "" end
       for _, from in ipairs({ 1, init }) do
         local got, want = matches_of(pattern, text, from), matches_of(plain, text, from)

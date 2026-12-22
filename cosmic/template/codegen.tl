@@ -5,8 +5,7 @@
 --- this writes: a template has no run-time engine. A slot's value is bound
 --- to a local declared as the union of what the slot's place accepts, so
 --- what the checker refuses there is what the place refuses, and then goes
---- through a small function the module declares first, which tells the
---- members of the union apart:
+--- through the helper of the place, a local the module declares first:
 ---
 ---     text  string | number | html.SafeHtml       escaped, or taken as it is
 ---     attr  string | number | html.SafeAttr       likewise, for an attribute
@@ -15,10 +14,15 @@
 ---     urlpart string | number | html.SafeUrlPart  `html.url_part`, after literal text in a URL
 ---     json  html.SafeJson                         entity-escaped JSON text, the whole value
 ---     url_trusted html.SafeResourceUrl            `<script src>`, `<link href>`: attribute-escaped, the whole value
----     selector string | number                    `html.escape_css_attr`: an identifier in a CSS selector
+---     selector string | number                    `html.escape_css_attr`: an identifier or a string in a CSS selector
+---     selector_whole html.SafeSelector            a selector attribute: attribute-escaped, the whole value
+---     trigger html.SafeTrigger                    `hx-trigger`: likewise
 ---     rtext string | number                       `<title>`, `<textarea>`: escaped, no markup
 ---     ftext string | number                       text in `<svg>`, `<math>`, `<select>`: likewise
 ---     plain string | number                       a `text` template: as it is
+---
+--- In an `html` template that function is one of [`cosmic.template.slots`],
+--- which tells the members apart as it escapes and returns a plain string.
 ---
 --- A `SafeHtml` is markup checked as plain HTML text, so only a `text`
 --- slot takes one: inside `<svg>`, `<math>` or `<select>` the browser
@@ -71,7 +75,8 @@
 --- so a template's variable is never declared under its own name and can
 --- shadow nothing; `v` (a slot's value, in a block of its own, and
 --- `_one`'s parameter), `T` (`_one`'s type parameter), and the helpers
---- `_one`, `_text`, `_rtext`, `_ftext`, `_attr`, `_url`, `_lurl`, `_part`, `_json` and `_sel`; a module that
+--- `_one`, `_text`, `_rtext`, `_ftext`, `_attr`, `_url`, `_lurl`, `_part`, `_json`,
+--- `_sel`, `_wsel`, `_trig` and `_turl`; a module that
 --- is required is named by the last word of its path, or that word, `_`
 --- and a number when the name is taken, reserved, or a keyword, so a name
 --- is never declared twice. A name a
@@ -84,7 +89,8 @@ local types = require("cosmic.template.types")
 --- module is never named.
 local RESERVED <const>: mut {string: boolean} = {}
 for _, word in ipairs({
-    "parts", "render", "d", "v", "T", "_", "_Module", "_module", "_one", "_sure", "_text", "_rtext", "_ftext", "_attr", "_url", "_lurl", "_part", "_json", "_sel", "record", "enum", "type", "global",
+    "parts", "render", "d", "v", "T", "_", "_Module", "_module", "_one", "_sure", "_text", "_rtext", "_ftext", "_attr", "_url", "_lurl", "_part",
+    "_json", "_sel", "_wsel", "_trig", "_turl", "record", "enum", "type", "global",
     "interface", "is", "as", "where", "self", "macroexp",
     -- The standard library and its globals, which a required module must
     -- not shadow (a module named `string` would break every `string.format`
@@ -99,7 +105,38 @@ for _, word in ipairs({
 end
 
 --- The helpers, in the order they are declared.
-local HELPER_ORDER <const>: {types.Slot} = { "plain", "text", "rtext", "ftext", "attr", "url", "url_local", "urlpart", "json", "selector", "url_trusted" }
+local HELPER_ORDER <const>: {types.Slot} = { "plain", "text", "rtext", "ftext", "attr", "url", "url_local", "urlpart",
+  "json", "selector", "selector_whole", "trigger", "url_trusted" }
+
+--- The name of each place's helper; `_text` where none is given.
+local HELPER <const>: {types.Slot: string} = {
+  rtext = "_rtext", ftext = "_ftext", attr = "_attr", url = "_url", url_local = "_lurl", urlpart = "_part",
+  json = "_json", selector = "_sel", selector_whole = "_wsel", trigger = "_trig", url_trusted = "_turl",
+}
+
+--- The function of [`cosmic.template.slots`] each helper is; `plain`, the slot of a `text` template, has none.
+local ESCAPER <const>: {types.Slot: string} = {
+  text = "text", rtext = "plain", ftext = "plain", attr = "attr", url = "url", url_local = "local_url",
+  urlpart = "url_part", json = "json", selector = "css", selector_whole = "selector", trigger = "trigger",
+  url_trusted = "resource_url",
+}
+
+--- What each place takes that is escaped for it.
+local TAKES <const>: {types.Slot: string} = {
+  plain = "string | number", text = "string | number", rtext = "string | number", ftext = "string | number",
+  attr = "string | number", url = "string", url_local = "string", urlpart = "string | number",
+  selector = "string | number",
+}
+
+--- The type of [`cosmic.html`] each place takes as it is.
+local SAFE <const>: {types.Slot: string} = {
+  text = "SafeHtml", attr = "SafeAttr", url = "SafeUrl", url_local = "SafeUrl", urlpart = "SafeUrlPart",
+  json = "SafeJson", selector_whole = "SafeSelector", trigger = "SafeTrigger", url_trusted = "SafeResourceUrl",
+}
+
+local function helper_name(ctx: types.Slot): string
+  return HELPER[ctx] or "_text"
+end
 
 --- A name the template takes, and whether the loop or `with` that made
 --- it has read it.
@@ -284,20 +321,16 @@ local emit: function(g: Gen, body: {types.Node}, dot: Dot)
 
 --- The type a slot at `ctx` accepts, as source.
 local function accepts(g: Gen, ctx: types.Slot): string
-  if ctx == "url" or ctx == "url_local" then
-    return "string | " .. g.html .. ".SafeUrl"
-  elseif ctx == "json" then
-    return g.html .. ".SafeJson"
-  elseif ctx == "url_trusted" then
-    return g.html .. ".SafeResourceUrl"
-  elseif ctx == "urlpart" then
-    return "string | number | " .. g.html .. ".SafeUrlPart"
-  elseif ctx == "attr" then
-    return "string | number | " .. g.html .. ".SafeAttr"
-  elseif ctx == "text" then
-    return "string | number | " .. g.html .. ".SafeHtml"
+  local plain, safe = TAKES[ctx], SAFE[ctx]
+  if safe == nil then
+    return (assert(plain, "a slot that takes no safe value takes text"))
   end
-  return "string | number"
+  return (if plain ~= nil then plain .. " | " else "" end) .. g.html .. "." .. safe
+end
+
+--- The name of [`cosmic.template.slots`], which a module requires once a slot or a condition asks for it.
+local function slots_alias(g: Gen): string
+  return value_alias(g, "cosmic.template.slots")
 end
 
 --- The statement that puts `expr` into the output at a slot. The value
@@ -307,27 +340,10 @@ end
 --- is met, where the field was declared, in another file.
 local function slot_statement(g: Gen, ctx: types.Slot, expr: string): string
   g.helpers[ctx] = true
-  local helper_name = "_text"
-  if ctx == "url" then
-    helper_name = "_url"
-  elseif ctx == "url_local" then
-    helper_name = "_lurl"
-  elseif ctx == "json" then
-    helper_name = "_json"
-  elseif ctx == "selector" then
-    helper_name = "_sel"
-  elseif ctx == "url_trusted" then
-    helper_name = "_turl"
-  elseif ctx == "urlpart" then
-    helper_name = "_part"
-  elseif ctx == "attr" then
-    helper_name = "_attr"
-  elseif ctx == "rtext" then
-    helper_name = "_rtext"
-  elseif ctx == "ftext" then
-    helper_name = "_ftext"
+  if ESCAPER[ctx] ~= nil then
+    slots_alias(g)
   end
-  return "do local v: " .. accepts(g, ctx) .. " = " .. expr .. " " .. APPEND .. helper_name .. "(v) end"
+  return "do local v: " .. accepts(g, ctx) .. " = " .. expr .. " " .. APPEND .. helper_name(ctx) .. "(v) end"
 end
 
 --- A fresh name for dot.
@@ -339,7 +355,8 @@ end
 --- The condition that `expr` holds in a template: it is not nil, not false and not empty (`""`, or a table with no
 --- key), as [`html.filled`] says.
 local function filled(g: Gen, expr: string): string
-  return value_alias(g, "cosmic.html") .. ".filled(" .. expr .. ")"
+  local holder = if g.mode == "html" then slots_alias(g) else value_alias(g, "cosmic.html") end
+  return holder .. ".filled(" .. expr .. ")"
 end
 
 --- Writes an `if` or a `with`, or a `range`.
@@ -505,54 +522,37 @@ emit = function(g: Gen, body: {types.Node}, dot: Dot)
   end
 end
 
---- The helper `ctx` names, as source.
+--- The helper of the slots at `ctx`, as source: in an `html` template the function of [`cosmic.template.slots`] that
+--- escapes for the place, which the code calls by a local.
 local function helper(g: Gen, ctx: types.Slot): string
-  local html = g.html
-  if ctx == "plain" then
-    return "local function _text(v: string | number): string if v is number then return tostring(v) end " ..
-      "return v end"
-  elseif ctx == "text" then
-    return "local function _text(v: string | number | " .. html .. ".SafeHtml): string " ..
-      "if v is string then return " .. html .. ".raw(" .. html .. ".escape(v)) end " ..
-      "if v is number then return tostring(v) end return " .. html .. ".raw(v) end"
-  elseif ctx == "rtext" or ctx == "ftext" then
-    return "local function _" .. ctx .. "(v: string | number): string " ..
-      "if v is number then return tostring(v) end return " .. html .. ".raw(" .. html .. ".escape(v)) end"
-  elseif ctx == "attr" then
-    return "local function _attr(v: string | number | " .. html .. ".SafeAttr): string " ..
-      "if v is string then return " .. html .. ".raw_attr(" .. html .. ".escape_attr(v)) end " ..
-      "if v is number then return tostring(v) end return " .. html .. ".raw_attr(v) end"
-  elseif ctx == "urlpart" then
-    return "local function _part(v: string | number | " .. html .. ".SafeUrlPart): string " ..
-      "local p: " .. html .. ".SafeUrlPart if v is string then p = " .. html .. ".url_part(v) " ..
-      "elseif v is number then p = " .. html .. ".url_part(v) else p = v end " ..
-      "return " .. html .. ".raw(" .. html .. ".escape(" .. html .. ".raw_url_part(p))) end"
-  elseif ctx == "url_local" then
-    return "local function _lurl(v: string | " .. html .. ".SafeUrl): string " ..
-      "if v is string then return " .. html .. ".raw_attr(" .. html .. ".escape_attr(" .. html ..
-      ".raw_url(" .. html .. ".local_href(v)))) end return " .. html .. ".raw_attr(" .. html .. ".escape_attr(" ..
-      html .. ".raw_url(v))) end"
-  elseif ctx == "json" then
-    return "local function _json(v: " .. html .. ".SafeJson): string " ..
-      "return " .. html .. ".raw(" .. html .. ".escape(" .. html .. ".raw_json(v))) end"
-  elseif ctx == "url_trusted" then
-    return "local function _turl(v: " .. html .. ".SafeResourceUrl): string " ..
-      "return " .. html .. ".raw_attr(" .. html .. ".escape_attr(" .. html .. ".raw_resource_url(v))) end"
-  elseif ctx == "selector" then
-    return "local function _sel(v: string | number): string " ..
-      "return " .. html .. ".raw_attr(" .. html .. ".escape_css_attr(v)) end"
+  local escaper = ESCAPER[ctx]
+  if escaper == nil then
+    return "local function _text(v: string | number): string if v is number then return tostring(v) end return v end"
   end
-  return "local function _url(v: string | " .. html .. ".SafeUrl): string " ..
-    "if v is string then return " .. html .. ".raw_attr(" .. html .. ".escape_attr(" .. html ..
-    ".raw_url(" .. html .. ".href(v)))) end return " .. html .. ".raw_attr(" .. html .. ".escape_attr(" ..
-    html .. ".raw_url(v))) end"
+  return "local " .. helper_name(ctx) .. " = " .. slots_alias(g) .. "." .. escaper
+end
+
+--- Adds to `head` what a stage (`_one`) and a tested value (`_sure`) go through, where the template has one: in an
+--- `html` template the functions of [`cosmic.template.slots`], and in a `text` one, which does not require it, its own.
+local function value_helpers(g: Gen, head: mut {string})
+  if g.staged then
+    local one = if g.mode == "html" then "local _one = " .. slots_alias(g) .. ".one" else
+      "local function _one<T>(v: T): T return v end" end
+    head[#head + 1] = one
+  end
+  if g.tested then
+    local sure = if g.mode == "html" then "local _sure = " .. slots_alias(g) .. ".sure" else
+      "local function _sure<T>(v: T?): T return (must(v)) end" end
+    head[#head + 1] = sure
+  end
 end
 
 --- The names of the generated code that are not fields, apart from the required modules' aliases: what an inline
 --- template's function renames, so that none shadows a local where its call stands.
 local OWN <const>: {string: boolean} = {
   parts = true, d = true, v = true, p = true, _one = true, _sure = true, _text = true, _rtext = true, _ftext = true,
-  _attr = true, _url = true, _lurl = true, _part = true, _json = true, _sel = true, _turl = true,
+  _attr = true, _url = true, _lurl = true, _part = true, _json = true, _sel = true, _wsel = true,
+  _trig = true, _turl = true,
 }
 
 --- `src`, generated source, with each name in `names` (and `d` followed by digits) given the prefix `__tpl_`, where it
@@ -639,20 +639,19 @@ function Codegen.generate(template: types.Template): string
   end
 
   local head: mut {string} = {}
+  if g.mode == "html" and (g.staged or g.tested) then
+    slots_alias(g)
+  end
   for _, path in ipairs(g.imports.order) do
     local alias = assert(g.imports.alias_of[path], "alias_for names every path it orders")
     head[#head + 1] = (if g.imports.as_value[path] == true then "local " else "local type " end) .. alias ..
       " = require(\"" .. path .. "\")"
   end
-  if g.staged then
-    head[#head + 1] = "local function _one<T>(v: T): T return v end"
-  end
-  if g.tested then
-    head[#head + 1] = "local function _sure<T>(v: T?): T return (must(v)) end"
-  end
+  value_helpers(g, head)
   for _, ctx in ipairs(HELPER_ORDER) do
     if g.helpers[ctx] == true then
-      head[#head + 1] = helper(g, ctx)
+      local made = helper(g, ctx)
+      head[#head + 1] = made
     end
   end
   local signature = "(" .. (if main_used then "d" else "_" end) .. ": " .. type_alias .. "." .. template.type_name ..
@@ -692,34 +691,38 @@ function Codegen.inline(template: types.Template): string
     imports = { order = {}, alias_of = {}, taken = {}, as_value = {} }, html = "", helpers = {}, staged = false,
     tested = false, dots = 0, root = { name = "d", used = false }, vars = {}, bound = {}, defines = {} }
   if template.mode == "html" then
-    g.html = value_alias(g, "cosmic.html")
+    -- Slots name its types alone: `fill` makes the text the SafeHtml.
+    g.html = alias_for(g, "cosmic.html")
   end
   emit(g, template.body, g.root)
   to_line(g, template.lines)
   put(g, "return table.concat(parts) end")
-  local head: mut {string} = { "function(" .. (if g.root.used then "d" else "_" end) .. "): string" }
-  -- An html template names cosmic.html in its helpers and conditions; one with neither (no slot, no `if`) needs it not.
   local body: mut {string} = {}
   for i, piece in ipairs(g.pieces) do
     body[#body + 1] = g.patched[i] or piece
   end
   local written = table.concat(body)
-  local bare = template.mode == "html" and next(g.helpers) == nil and not written:find(g.html .. ".", 1, true)
+  local head: mut {string} = { "function(" .. (if g.root.used then "d" else "_" end) .. "): string" }
+  -- A stage reads its module's value; only a slot that takes a safe value names a type of cosmic.html's.
+  local typed = false
+  for ctx in pairs(g.helpers) do
+    typed = typed or SAFE[ctx] ~= nil
+  end
+  if g.mode == "html" and (g.staged or g.tested) then
+    slots_alias(g)
+  end
   for _, path in ipairs(g.imports.order) do
     local alias = assert(g.imports.alias_of[path], "alias_for names every path it orders")
-    if not (bare and path == "cosmic.html") then
-      head[#head + 1] = "local " .. alias .. " = require(\"" .. path .. "\")"
+    local by_value = g.imports.as_value[path] == true
+    if by_value or typed then
+      head[#head + 1] = (if by_value then "local " else "local type " end) .. alias .. " = require(\"" .. path .. "\")"
     end
   end
-  if g.staged then
-    head[#head + 1] = "local function _one<T>(v: T): T return v end"
-  end
-  if g.tested then
-    head[#head + 1] = "local function _sure<T>(v: T?): T return (must(v)) end"
-  end
+  value_helpers(g, head)
   for _, ctx in ipairs(HELPER_ORDER) do
     if g.helpers[ctx] == true then
-      head[#head + 1] = helper(g, ctx)
+      local made = helper(g, ctx)
+      head[#head + 1] = made
     end
   end
   head[#head + 1] = PIECES

@@ -567,7 +567,7 @@ local function x5c_refusal(statement: Cbor.Item, x5c: Cbor.Item, data: string, h
     return "the packed attestation is not signed with ES256, ES384, ES512, EdDSA or RS256"
   end
   local leaf = assert(chain[1])
-  local cert, unreadable = X509.read(leaf)
+  local cert, unreadable = X509.decode(leaf)
   if cert == nil then return "the attestation certificate: " .. unreadable.message end
   if cert.key ~= how.key then
     return "the attestation certificate's key is not one its alg signs with"

@@ -189,3 +189,24 @@ local function test_a_held_session_writes_to_a_file_open_for_writing_alone(tmp: 
   end
   assert(result.code == 2 and said:find("no credential", 1, true) ~= nil, tostring(result.code) .. ": " .. said)
 end
+
+--- A held session reads the file `--run-text` names outside its working directory.
+local function test_a_held_session_reads_its_run_text(tmp: string)
+  local base = assert(Fs.absolute(searchable.open(tmp)))
+  assert(Fs.write(base .. "/run.txt", "RUN-TEXT-MARK"))
+  local body = ""
+  local ran: Ran? = nil
+  local _served = assert(Server.serving({ handle = function(req: Server.Request): Server.Reply
+    body = assert(Stream.read_all(req.body))
+    return { status = 200, headers = { ["Content-Type"] = "text/event-stream" },
+      body = agent_fixture.streamed(assert(Json.encode(agent_fixture.text_reply("done")))) }
+  end }, function(address: Net.Address)
+    ran = agent(tmp, { "ask", "--run-text", "../run.txt", "hi" }, { ANTHROPIC_API_KEY = "k",
+      ANTHROPIC_BASE_URL = "http://127.0.0.1:" .. tostring(address.port) })
+  end))
+  local result = assert(ran)
+  if result.err:find("the session's sandbox", 1, true) ~= nil and ChildPolicy.unsandboxable(result.err) then
+    Test.skip(result.err)
+  end
+  assert(result.code == 0 and body:find("RUN-TEXT-MARK", 1, true) ~= nil, tostring(result.code) .. ": " .. result.err)
+end

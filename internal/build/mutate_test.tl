@@ -33,7 +33,6 @@ local function test_sites_are_the_ifs_whose_body_is_one_refusal()
   end
   -- Not line 11 (a return of a value), 12 (a comment) or 14 (two statements).
   assert(table.concat(lines, ",") == "4,5,10,13", table.concat(lines, ","))
-  assert(sites[1]!.last == 4 and sites[2]!.last == 8, "a block's last line is its end")
   assert(sites[3]!.accepted == "redundant" and sites[3]!.why == "the caller refuses it first")
   assert(sites[1]!.accepted == nil and sites[4]!.accepted == nil)
 end
@@ -84,12 +83,56 @@ local function test_a_verdict_reads_the_run()
   assert(mutate.judged(site, { ok = false, timed_out = false, code = 5, output = "boom" }).kind == "error")
 end
 
---- What looks like a refusal and is none: a statement with an `end` or `else` of its own, a return of a value named
---- like a refusal, a line inside a long string.
+--- The forms a refusal takes: an `elseif`'s, one with a blank line before its `end`, one whose text holds `then` and
+--- `end`, one whose condition is on more lines than one, and two on one line.
+local FORMS <const> = [==[
+local function f(x: string, y: integer): string?, string
+  if y == 1 then
+    print(x)
+  elseif y == 2 then
+    return nil, "two"
+  -- mutation: race: only a race reaches it
+  elseif y == 3 then return nil, "three"
+  end
+  if y == 4 then
+    return nil, "then the end"
+
+  end
+  if x == "a" or
+      x == "b" -- the second
+  then
+    return nil, "a or b"
+  end
+  if y == 5 then return m.refusal("five") elseif y == 6 then return m:problem("six") end
+  --[[
+  if y == 7 then return nil, "seven" end
+  ]]
+  return x, ""
+end
+]==]
+
+local function test_each_form_of_a_refusal_is_a_site()
+  local sites = mutate.sites(FORMS)
+  local found: mut {string} = {}
+  for i, site in ipairs(sites) do
+    found[i] = tostring(site.line) .. " " .. FORMS:sub(site.from, site.to)
+  end
+  assert(table.concat(found, "; ") == "4 y == 2; 7 y == 3; 9 y == 4; 13 x == \"a\" or\n      x == \"b\"; 18 y == 5; 18 y == 6",
+    table.concat(found, "; "))
+  assert(sites[2]!.accepted == "race" and sites[1]!.accepted == nil)
+  local text = mutate.mutant(FORMS, sites[1]!)
+  assert(text:find("\n  elseif (y == 2) and false then\n", 1, true) ~= nil, text)
+  text = mutate.mutant(FORMS, sites[4]!)
+  assert(text:find("if (x == \"a\" or\n      x == \"b\") and false -- the second\n  then\n", 1, true) ~= nil, text)
+end
+
+--- What looks like a refusal and is none: an `else` that does more, a return of a value named like a refusal, a call of
+--- a method named `error`, a line inside a long string.
 local function test_lookalikes_are_no_sites()
   for _, text in ipairs({
-      "if x then return nil, (function() return 1 end)() end\n",
-      "if x then return nil else return 1 end\n",
+      "if x then print(x) else return nil end\n",
+      "if x then log:error(x) end\n",
+      "if x then return end\n",
       "if x then return failover_host end\n",
       "if x then return false or y end\n",
       "local t = [[\nif x then return nil end\n]]\n",
@@ -97,7 +140,7 @@ local function test_lookalikes_are_no_sites()
     assert(#mutate.sites(text) == 0, text)
   end
   local commented = mutate.sites("if x then return nil end -- why\nif y then -- why\n  return fail(y)\nend\n")
-  assert(#commented == 2 and commented[2]!.last == 4, "a refusal with a comment beside it was missed")
+  assert(#commented == 2, "a refusal with a comment beside it was missed")
 end
 
 --- A finding on a line that ends inside a long string cannot be held by a trailing marker: none is written.
@@ -112,23 +155,52 @@ local function test_a_child_takes_no_reboot_mark()
   assert(env["COSMIC_REBOOTED"] == nil and env["COSMIC_REBOOTED_TOOL"] == nil and env["PATH"] == "/bin")
 end
 
---- The tests chosen are the test modules whose imports reach the module, nearest first; in cosmic's own tree, less a
---- fixture of the CI driver, which `cosmic test` there never runs.
-local function test_the_closure_holds_the_importers_nearest_first(tmp: string)
+--- The tests are the modules whose imports reach the module, those that import it first, then those named like it; in
+--- cosmic's own tree also those that start the program, and no fixture of the CI driver.
+local function test_the_tests_are_chosen_nearest_first(tmp: string)
   local path = tmp .. "/cosmic.db"
   local db = assert(Sqlite.open(path, { writable = true }))
-  assert(db:exec([[
-CREATE TABLE modules (path TEXT PRIMARY KEY, file TEXT, kind TEXT);
+  assert(db:exec([==[
+CREATE TABLE modules (path TEXT PRIMARY KEY, file TEXT, kind TEXT, source BLOB);
 CREATE TABLE imports (path TEXT, requires TEXT);
-INSERT INTO modules VALUES ('a', 'a.tl', 'module'), ('b', 'b.tl', 'module'), ('a_test', 'a_test.tl', 'test'),
-  ('z_test', 'z_test.tl', 'test'), ('ci.fixtures.f_test', 'ci/fixtures/f_test.tl', 'test'), ('c_test', 'c_test.tl', 'test');
-INSERT INTO imports VALUES ('b', 'a'), ('a_test', 'a'), ('z_test', 'b'), ('ci.fixtures.f_test', 'a');
-]]))
+INSERT INTO modules SELECT column1, column2, column3, deflate(column4) FROM (VALUES
+  ('serve', 'cmd/cosmic/serve.tl', 'module', ''), ('main', 'cmd/cosmic/main.tl', 'module', ''),
+  ('serve_test', 'cmd/cosmic/serve_test.tl', 'test', ''), ('main_test', 'cmd/cosmic/main_test.tl', 'test', ''),
+  ('serve_more_test', 'cmd/cosmic/serve_more_test.tl', 'test', ''),
+  ('ci.fixtures.f_test', 'ci/fixtures/f_test.tl', 'test', ''),
+  ('alone_test', 'cosmic/serve_alone_test.tl', 'test', ''),
+  ('serve_tool_test', 'cmd/cosmic/serve_tool_test.tl', 'test', 'Test.policy{ profiles = { "system", "cosmic" } }'),
+  ('other_tool_test', 'cmd/cosmic/other_tool_test.tl', 'test', 'Test.policy{ timeout = 3, profiles = {
+    "cosmic" } }'));
+INSERT INTO imports VALUES ('main', 'serve'), ('serve_test', 'serve'), ('main_test', 'main'),
+  ('serve_more_test', 'main'), ('ci.fixtures.f_test', 'serve');
+]==]))
   assert(db:close())
-  local found = assert(mutate.closure_tests(path, "a.tl", true))
-  assert(table.concat(found, ",") == "a_test.tl,z_test.tl", table.concat(found, ","))
-  local project = assert(mutate.closure_tests(path, "a.tl", false))
-  assert(table.concat(project, ",") == "a_test.tl,ci/fixtures/f_test.tl,z_test.tl", table.concat(project, ","))
-  local none, _ = mutate.closure_tests(path, "nope.tl", true)
-  assert(none == nil, "a file that is no module has no closure")
+  local function told(stages: {{string}}): string
+    local out: mut {string} = {}
+    for i, stage in ipairs(stages) do
+      out[i] = table.concat(stage, ",")
+    end
+    return table.concat(out, "; ")
+  end
+  local own = told((assert(mutate.chosen(path, "cmd/cosmic/serve.tl", true))))
+  assert(own == "cmd/cosmic/serve_test.tl; cmd/cosmic/serve_more_test.tl,cmd/cosmic/serve_tool_test.tl; " ..
+      "cmd/cosmic/main_test.tl; cmd/cosmic/other_tool_test.tl", own)
+  local project = told((assert(mutate.chosen(path, "cmd/cosmic/serve.tl", false))))
+  assert(project == "cmd/cosmic/serve_test.tl,ci/fixtures/f_test.tl; cmd/cosmic/serve_more_test.tl; " ..
+      "cmd/cosmic/main_test.tl", project)
+  local none, _ = mutate.chosen(path, "nope.tl", true)
+  assert(none == nil, "a file that is no module has no tests")
+end
+
+--- The modules of a run's failed tests, each once, whatever else the run printed.
+local function test_a_runs_failed_modules_are_read()
+  local failed = mutate.failed_modules("test: sandbox\ntest: FAIL  a.b_test test_x: no\n  test: FAIL  c_test t\n" ..
+      "test: FAIL  a.b_test test_y: no\ntest: FAIL  bad_test: the module failed to load\ntest: 2 of 3 tests failed\n")
+  local names: mut {string} = {}
+  for name in pairs(failed) do
+    names[#names + 1] = name
+  end
+  table.sort(names)
+  assert(table.concat(names, ",") == "a.b_test,bad_test", table.concat(names, ","))
 end

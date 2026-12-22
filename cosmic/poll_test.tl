@@ -733,6 +733,23 @@ local function test_answer_wakes_the_waits_on_a_descriptor_with_its_events(tmp: 
   local _, _ = sys.close(writer)
 end
 
+--- A task has ended once it returned, was killed, or its run is over by a
+--- raise, asked in the run or past it.
+local function test_a_task_says_whether_it_has_ended()
+  local waiting: Poll.Task? = nil
+  local raised, _ = pcall(Poll.run, function()
+    local returns = Poll.spawn(function() end)
+    local killed = Poll.spawn(function() local _, _ = Clock.sleep(Clock.seconds(60)) end)
+    waiting = Poll.spawn(function() local _, _ = Clock.sleep(Clock.seconds(60)) end)
+    assert(not returns:has_ended() and not killed:has_ended())
+    assert(returns:join())
+    killed:kill()
+    assert(returns:has_ended() and killed:has_ended() and not waiting!:has_ended())
+    error("over")
+  end)
+  assert(not raised and waiting!:has_ended())
+end
+
 --- A killed task is ended where it waits and never resumed: its
 --- `<close>` variables are closed, its joiners' joins fail with
 --- CANCELLED, and neither its descriptor turning ready nor its timeout

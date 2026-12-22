@@ -1219,15 +1219,13 @@ local class Node is WebTailnet.Node
   end
 
   --- Internal: a packet the stack sends, in two parts: its head, and the
-  --- rest WireGuard seals after it with no join (a TCP segment's data,
-  --- else ""). Only UDP flows are noted, and those come whole.
-  function outbound(self, packet: string, rest: string)
-    if rest == "" then
-      local header = Packet.parse(packet)
-      if header ~= nil then NodeFilter.note_out(self.filter, header) end
-    end
+  --- bytes `first` to `last` of `rest`, which WireGuard seals after it
+  --- with no join (a TCP segment's data). Only UDP flows are noted, and
+  --- those come whole.
+  function outbound(self, head: string, rest: string, first: integer, last: integer)
+    if last < first then NodeFilter.note_out(self.filter, head) end
     local device = self.device
-    if device ~= nil then device:send(packet, rest) end
+    if device ~= nil then device:send(head, rest, first, last) end
   end
 
   --- Internal: how many more packets to `destination` the socket takes
@@ -1246,7 +1244,7 @@ local class Node is WebTailnet.Node
     local header = Packet.parse(packet)
     if header == nil or not NodeFilter.allows_in(self.filter, header) then return end
     local stack = self.stack
-    if stack ~= nil then stack:input(packet) end
+    if stack ~= nil then stack:input(packet, header) end
   end
 
   --- Internal: has `listener` listen on `stack`, and notes the addresses
@@ -1315,7 +1313,9 @@ local class Node is WebTailnet.Node
   function build(self, addresses: {string}): (true) | (nil, Failure)
     local stack, why = Netstack.new({
       addresses = addresses, keepalive_ns = self.options.keepalive_ns,
-      output_parts = function(head: string, rest: string) self:outbound(head, rest) end,
+      output_parts = function(head: string, rest: string, first: integer, last: integer)
+        self:outbound(head, rest, first, last)
+      end,
       room = function(destination: string): integer return self:room(destination) end,
       on_error = function(message: string) self:stack_error(message) end,
     })

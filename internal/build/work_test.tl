@@ -1180,6 +1180,14 @@ local function test_an_edit_to_a_file_the_seed_lists_moves_the_image(tmp: string
   assert(work.close(handle))
 end
 
+--- A run reads the working database through a map of the file, not by a read of each page.
+local function test_the_working_database_is_read_through_a_map(tmp: string)
+  local handle = assert(work.open(tmp))
+  local size = support.nth(assert(handle.db:rows("PRAGMA mmap_size")), 1):integer(1)
+  assert(size >= 1 << 30, "the map holds " .. tostring(size) .. " bytes")
+  assert(work.close(handle))
+end
+
 --- The schema the checker reads a handle's SQL against is the statements a file is made of, joined, the analysis's
 --- among them.
 local function test_the_schema_is_the_statements_joined(_: string)

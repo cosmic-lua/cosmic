@@ -2612,7 +2612,7 @@ local class Repository is Git.Repo
   --- when an object is then not found.
   mut pack_trouble?: Failure
 
-  function list_packs(self): ({Pack}) | (nil, Failure)
+  function list_packs(self): {Pack}
     local packs = self.packs
     if packs ~= nil then return packs end
     local found: mut {Pack} = {}
@@ -2641,9 +2641,8 @@ local class Repository is Git.Repo
   end
 
   --- Where a pack holds `oid`: the first that does, false where none does.
-  function find_packed(self, oid: string): (Stored | false) | (nil, Failure)
-    local packs, trouble = self:list_packs()
-    if packs == nil then return nil, trouble end
+  function find_packed(self, oid: string): Stored | false
+    local packs = self:list_packs()
     local raw = raw_of(oid)
     for _, p in ipairs(packs) do
       local offset = pack_find(p, raw)
@@ -2765,8 +2764,7 @@ local class Repository is Git.Repo
     if loose == nil then return nil, ltrouble end
     local object: Git.Object? = if loose ~= false then loose else nil end
     if object == nil then
-      local stored, ptrouble = self:find_packed(oid)
-      if stored == nil then return nil, ptrouble end
+      local stored = self:find_packed(oid)
       if stored ~= false then
         local found, trouble = self:read_packed(stored.pack, stored.offset, depth)
         if found == nil then return nil, trouble end
@@ -2807,8 +2805,7 @@ local class Repository is Git.Repo
       local st, _ = sys.lstat(dir .. "/" .. oid:sub(1, 2) .. "/" .. oid:sub(3))
       if st ~= nil then return true end
     end
-    local stored, _ = self:find_packed(oid)
-    return stored ~= nil and stored ~= false
+    return self:find_packed(oid) ~= false
   end
 
   function read_kind(self, oid: string, kind: Git.Kind): (Git.Object) | (nil, Failure)
@@ -2929,8 +2926,7 @@ local class Repository is Git.Repo
         end
       end
     end
-    local packs, ptrouble = self:list_packs()
-    if packs == nil then return nil, ptrouble end
+    local packs = self:list_packs()
     local even = prefix:sub(1, #prefix // 2 * 2)
     local raw_low = raw_of(even .. string.rep("0", 40 - #even))
     for _, p in ipairs(packs) do
@@ -4491,8 +4487,7 @@ local class Repository is Git.Repo
     local places: mut {string:Stored} = {}
     local at_place: mut {string:string} = {}
     for _, oid in ipairs(oids) do
-      local stored, trouble = self:find_packed(oid)
-      if stored == nil then return nil, trouble end
+      local stored = self:find_packed(oid)
       if stored ~= false then
         places[oid] = stored
         at_place[place_key(stored.pack, stored.offset)] = oid

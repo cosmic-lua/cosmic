@@ -115,8 +115,8 @@ local function include_dirs(root: string, cwd: string): {string}
   for _, dir in ipairs({
       "core", "vendor/lua/src", "vendor/sqlite", "vendor/miniz",
       "vendor/aws-lc/include", "vendor/aws-lc", "vendor/bzip2", "vendor/xz/src/liblzma/api", "vendor/cares/include", "vendor/curl/include",
-      "vendor/yyjson/src", "vendor/zstd/lib", "vendor/expat/lib", "vendor/monocypher/src",
-      "vendor/monocypher/src/optional", "vendor/nanopb", "vendor/sha1dc", "vendor/mimalloc/include",
+      "vendor/yyjson/src", "vendor/zstd/lib", "vendor/expat/lib",
+      "vendor/nanopb", "vendor/sha1dc", "vendor/mimalloc/include",
   }) do
     out[#out + 1] = prefix .. dir
   end

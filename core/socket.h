@@ -21,6 +21,8 @@
 #ifndef COSMIC_SOCKET_H
 #define COSMIC_SOCKET_H
 
+#include <sys/socket.h>
+
 #include "lua.h"
 #include "syscalls.h"
 
@@ -43,15 +45,21 @@ int cosmic_open_socket (lua_State *L);
  * leaving `fd` the caller's to close. */
 void cosmic_socket_push (lua_State *L, int fd);
 
-/* The most descriptors one [`cosmic_send_rights`] sends. */
-#define COSMIC_RIGHTS_MOST 253
+/* The room [`cosmic_send_rights`] needs to send `count` descriptors: a
+ * type, for a variable of the caller's. */
+#define COSMIC_RIGHTS_ROOM(count) \
+  union { \
+    struct cmsghdr alignment; \
+    unsigned char bytes[CMSG_SPACE((count) * sizeof(int))]; \
+  }
 
-/* Sends copies of the `count` descriptors `fds`, 1 to COSMIC_RIGHTS_MOST,
+/* Sends copies of the `count` descriptors `fds`, 1 at least, through
+ * `room`, a [`COSMIC_RIGHTS_ROOM`] for as many or more,
  * over the Unix stream socket `channel`, as one NUL marker byte with
  * SCM_RIGHTS: 0, or the errno that refused it, EPROTO where the marker
  * was not sent whole. A peer gone fails EPIPE without SIGPIPE. Calls
  * nothing of Lua's, and only what a child between clone and exec may. */
-int cosmic_send_rights (int channel, const int *fds, size_t count);
+int cosmic_send_rights (int channel, const int *fds, size_t count, void *room);
 
 #endif
 
@@ -297,7 +305,7 @@ COSMIC_SYSCALL(recv, 2);
 COSMIC_SYSCALL(unix_stream, 1);
 
 /*
- * --- Sends a batch of descriptor copies over a Unix stream socket. The caller retains ownership of its descriptors. The channel carries only batches sent with this call: one NUL marker byte and SCM_RIGHTS ancillary data per batch. A retained artifact descriptor or an alias of it raises. A closed descriptor fails EBADF; a non-Unix channel fails EAFNOSUPPORT, and another socket kind fails EPROTOTYPE. A peer gone fails EPIPE without SIGPIPE. Keep each original open until the receiver has taken its copy: macOS's sweep of descriptors in flight shuts a socket no process holds (its reads end, its waiting bytes are dropped), even one a message still carries.
+ * --- Sends a batch of descriptor copies over a Unix stream socket. The caller retains ownership of its descriptors. The channel carries only batches sent with this call: one NUL marker byte and SCM_RIGHTS ancillary data per batch. A retained artifact descriptor or an alias of it raises. A closed descriptor fails EBADF; a non-Unix channel fails EAFNOSUPPORT, and another socket kind fails EPROTOTYPE. A peer gone fails EPIPE without SIGPIPE. Send a socket with [`internal.cosmic.handoff`], which holds it as this needs. Keep each original open until the receiver has taken its copy: macOS's sweep of descriptors in flight shuts a socket no process holds (its reads end, its waiting bytes are dropped), even one a message still carries.
  * ---@param fd integer the connected Unix stream descriptor
  * ---@param fds {integer} the descriptors to duplicate for the receiver, from 1 to 16
  * ---@return boolean ok false on failure: EAGAIN when the socket takes none now

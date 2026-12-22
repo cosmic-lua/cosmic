@@ -92,7 +92,8 @@ local zig_dirs <const>: {string} = { "^[bchopz]$", "^tmp$", "^args$", "^cosmic%-
 --- Every shared cache, by the module that writes it: [`internal.build.launcher`] (`cores`),
 --- [`internal.build.shared_compiles`] and [`internal.build.check_memo`] (`build`),
 --- [`internal.build.shared_verdicts`], [`internal.build.standalone`], [`cmd.cosmic.version`], internal/build/zig.tl,
---- [`internal.build.vendor`], [`internal.build.vendor_libs`] and [`bin/cosmic-bootstrap`]. A new one is added here.
+--- [`internal.build.vendor`], [`internal.build.vendor_libs`], [`bin/cosmic-bootstrap`] and [`bin/cosmic`] (`outputs`).
+--- A new one is added here.
 --- A database has SQLite's files and copies that were set aside beside it.
 local shared: {Shared} = {
   { name = "cores", variable = "COSMIC_PORTABLE_CACHE", files = { "^core%-[%x%-]+$" }, dirs = {} },
@@ -110,7 +111,7 @@ local shared: {Shared} = {
     "^certdata%.txt$", "^onecrl%.json$", "^onecrl%.chain$", "^CaseFolding%.txt$", "^DerivedGeneralCategory%.txt$",
     "^Scripts%.txt$", "^urltestdata%.json$" } },
   { name = "vendor-libs", files = { "^" .. ("%x"):rep(64) .. "%.tar%.zst$" }, dirs = { "^" .. ("%x"):rep(64) .. "$" } },
-  { name = "bootstrap", files = { "^cosmic%-%x+$", "^entry%-%x+$" }, dirs = {} },
+  { name = "bootstrap", files = { "^cosmic%-%x+$", "^entry%-%x+$" }, dirs = { "^outputs$" } },
 }
 
 --- What a directory set aside to be removed has after its name, before the process's id.
@@ -168,7 +169,8 @@ local function trees(base: string, own?: string): {string}
   local out: mut {string} = {}
   local seen: mut {string:boolean} = {}
   if own ~= nil then seen[own] = true end
-  for _, entry in ipairs(Fs.list(base) or {}) do
+  local entries, _ = Fs.list(base)
+  for _, entry in ipairs(entries or {}) do
     local name = entry:match("^(.-)%.pruning%-%d+$") or entry
     local path = base .. "/" .. name
     if seen[path] == nil and is_tree(path, entry ~= name) then
@@ -182,7 +184,8 @@ end
 --- Whether a removal of `path` that was cut short left part of it aside.
 local function has_aside(path: string): boolean
   local name = Fs.basename(path)
-  for _, entry in ipairs(Fs.list(Fs.dirname(path)) or {}) do
+  local entries, _ = Fs.list(Fs.dirname(path))
+  for _, entry in ipairs(entries or {}) do
     if is_aside(entry, name) then return true end
   end
   return false
@@ -212,7 +215,8 @@ end
 --- The mount points of this process, from Linux's /proc; none elsewhere.
 local function mounts(): {string}
   local out: mut {string} = {}
-  for line in (Fs.read("/proc/self/mountinfo") or ""):gmatch("[^\n]+") do
+  local text, _ = Fs.read("/proc/self/mountinfo")
+  for line in (text or ""):gmatch("[^\n]+") do
     local at = line:match("^%d+ %d+ %S+ %S+ (%S+)")
     if at ~= nil then
       out[#out + 1] = at:gsub("\\(%d%d%d)", function(octal: string): string
@@ -324,7 +328,8 @@ local function bytes_at(path: string): integer
   if st == nil then return 0 end
   if st.kind ~= "dir" then return st.size end
   local total = 0
-  for _, name in ipairs(Fs.walk(path) or {}) do
+  local names, _ = Fs.walk(path)
+  for _, name in ipairs(names or {}) do
     local file, _ = sys.lstat(path .. "/" .. name)
     if file ~= nil then total = total + file.size end
   end
@@ -344,7 +349,8 @@ function cache_places.size(place: Place, root: string, environment?: {string:str
     total = total + bytes_at(path)
     if place.rule ~= "kept" then
       local parent, name = Fs.dirname(path), Fs.basename(path)
-      for _, entry in ipairs(Fs.list(parent) or {}) do
+      local entries, _ = Fs.list(parent)
+      for _, entry in ipairs(entries or {}) do
         if is_aside(entry, name) then total = total + bytes_at(parent .. "/" .. entry) end
       end
     end
@@ -408,7 +414,8 @@ end
 local function sweep(path: string, into: Removal): boolean
   local parent, name = Fs.dirname(path), Fs.basename(path)
   local swept, whole = false, true
-  for _, entry in ipairs(Fs.list(parent) or {}) do
+  local entries, _ = Fs.list(parent)
+  for _, entry in ipairs(entries or {}) do
     local aside = parent .. "/" .. entry
     if is_aside(entry, name) and there(aside) then
       local why = unsafe(aside)

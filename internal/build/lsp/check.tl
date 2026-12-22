@@ -49,6 +49,7 @@ local Json = require("cosmic.json")
 local Node = require("internal.build.syntax_node")
 local Pipeline = require("internal.build.pipeline")
 local ShapeSpecs = require("internal.build.syntax_shape_specs")
+local type SourceParse = require("internal.build.source_parse")
 local Sqlite = require("cosmic.sqlite")
 local Template = require("cosmic.template")
 local TreeProgram = require("internal.build.tree_program")
@@ -85,6 +86,9 @@ local record check
     --- ([`reads_of`]), and the hash of the text it was read of.
     mut scanned: {string}?
     mut scanned_hash: string?
+    --- The parse [`requires_of_open`] made of its text for the check about to be made of it, which takes it in place of a
+    --- parse of its own ([`checked_of`]); nil once taken.
+    mut reading: SourceParse.Reading?
     --- The result of its last check, for the questions asked of its types ([`check.read`]), while its [`Basis`] stands.
     --- It is the session's and not the working database's, since the text is the editor's and not a staged file's. Only
     --- the documents most recently asked of keep one ([`KEPT_AT_MOST`]).
@@ -242,7 +246,8 @@ end
 --- the root where `outside`.
 function check.document(uri: string, name: string, text: string, outside?: boolean): Document
   return { uri = uri, text = text, name = name, outside = outside == true, hash = nil, published = nil,
-    published_basis = nil, requires = nil, scanned = nil, scanned_hash = nil, kept = nil, parsed = nil }
+    published_basis = nil, requires = nil, scanned = nil, scanned_hash = nil, reading = nil,
+    kept = nil, parsed = nil }
 end
 
 --- Whether `document` is no module a build at the root reads
@@ -532,6 +537,8 @@ local function checked_of(checker: Checker, document: Document): Checked
   local none: {ShapeSpecs.Splice} = {}
   local generated = document.name:match("%.tmpl$") ~= nil
   local text = document.text
+  local kept = document.reading
+  document.reading = nil
   -- A document the refusal names is told that alone, at its first line ([`source.refusal`]); every other is told the stage's
   -- text before what its own check finds. A file the build does not read is told none, as the refusal is not of it: a fixture
   -- under `testdata/` ([`internal.build.tree_program.skipped`]), and, not checked here at all, one that is no module file (a static
@@ -567,7 +574,10 @@ local function checked_of(checker: Checker, document: Document): Checked
   local listed = source.module(checker.source, document.name)
   if listed ~= nil then path, kind = listed.path, listed.kind end
   local own_tree = source.standing(checker.source).own
-  local planned = syntax_read.plan_of(document.name, text, path, kind, own_tree, generated)
+  -- One parse of the text serves what it requires, its plan and the program: the plan's rows are read off it before the
+  -- program sets its names' bindings again.
+  local parse: SourceParse.Reading = if kept ~= nil and kept.text == text then kept else { text = text, parsed = Node.parsed(text, document.name) } end
+  local planned = syntax_read.plan_of(document.name, text, path, kind, own_tree, generated, parse)
   remember(checker, document, planned.requires, planned.parsed and not generated, planned.chunk, planned.known)
   local refusals = planned.refusals
   local subject = planned.plan
@@ -585,10 +595,10 @@ local function checked_of(checker: Checker, document: Document): Checked
   local dialect: Ast.Dialect = "tl"
   if document.name:match("%.d%.tl$") ~= nil then dialect = "decl" end
   local given = Driver.source(path, document.name, text, dialect, kind == "test")
-  if held.document(program, given) == nil then
+  if held.document(program, given, parse) == nil then
     -- The program lost the module of the document before this one: a new program reads nothing it held.
     program = program_of(checker, path)
-    assert(held.document(program, given), "the checker's program has no module " .. path)
+    assert(held.document(program, given, parse), "the checker's program has no module " .. path)
   end
   local tally = checker.source.tally
   local resolution = syntax_read.splices(program.build, document.name, text, path, function()
@@ -634,8 +644,9 @@ end
 
 --- The modules the open document `other` requires now, of its text: not those of its last check, which a text edited since
 --- has not moved. A template is read as the Teal it compiles to. A text that does not parse requires none, and its key
---- moves when it does.
-local function requires_of_open(other: Document): {string}
+--- moves when it does. With `keep`, for the document about to be checked, a parse made here is kept for that check
+--- ([`check.Document.reading`]).
+local function requires_of_open(other: Document, keep?: boolean): {string}
   local hash = hash_of(other)
   local scanned = other.scanned
   if scanned ~= nil and other.scanned_hash == hash then return scanned end
@@ -645,9 +656,10 @@ local function requires_of_open(other: Document): {string}
     text = compiled or ""
   end
   local names: mut {string} = {}
-  local chunk, _ = Node.parse(text, other.name)
-  if chunk ~= nil then
-    for _, site in ipairs(Node.require_sites(chunk)) do
+  local parsed = Node.parsed(text, other.name)
+  if keep == true then other.reading = { text = text, parsed = parsed } end
+  if #parsed.errors == 0 then
+    for _, site in ipairs(Node.require_sites(parsed.chunk)) do
       names[#names + 1] = site.name
     end
   end
@@ -727,7 +739,7 @@ local function checked_now(checker: Checker, document: Document): Checked
   checker.ran[document.name] = (checker.ran[document.name] or 0) + 1
   local hints = hints_key(checker)
   -- What the text requires is what the check will find ([`requires_of_open`]).
-  local reads = reads_of(checker, requires_of_open(document))
+  local reads = reads_of(checker, requires_of_open(document, true))
   local digest = digest_of(checker, reads)
   local checked = checked_of(checker, document)
   -- The basis after the check, which may move the epoch (`remember`, [`program_of`]): the next ask is of the same program.

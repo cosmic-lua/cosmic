@@ -73,6 +73,26 @@ local function test_a_config_it_cannot_follow_is_refused_naming_what(tmp: string
   assert(none == nil and tostring(why):find("missing.json", 1, true) ~= nil, tostring(why))
 end
 
+--- The run's mark is granted to a server started under a policy, and to it alone; a server whose policy reads the
+--- mark's directory, or that has none, is named as one the mark does not find.
+local function test_a_server_under_a_policy_reads_the_runs_mark(tmp: string)
+  local data = tmp .. "/data"
+  assert(Fs.mkdirs(data))
+  local mark = assert(Sandbox.mark(data))
+  local script = Json.quote("read line; true < " .. mark.marked .. " && echo marked >&2; true < " .. mark.unmarked ..
+      " && echo hidden >&2; exit 3")
+  local servers = assert(loaded(tmp, '{"servers": {"held": {"command": ["/bin/sh", "-c", ' .. script .. ']}, ' ..
+      '"off": {"command": ["/x"], "sandbox": "off"}, "url": {"url": "https://x"}, ' ..
+      '"wide": {"command": ["/x"], "policy": {"grants": [{"path": ' .. Json.quote(data) .. ', "letters": "r"}]}}}}'))
+  assert(table.concat(AgentMcp.unmarked(servers, mark), " ") == "off wide")
+  local set = AgentMcp.new(servers, tmp, mark)
+  local _, why = AgentMcp.tools(set, "held")
+  AgentMcp.close(set)
+  local said = tostring(why)
+  assert(said:find("\nmarked\n", 1, true) ~= nil and said:find("hidden", 1, true) == nil, said)
+  Sandbox.unmark(mark)
+end
+
 local function test_a_server_not_configured_is_named_so(tmp: string)
   local set = AgentMcp.new({}, tmp)
   local tools, why = AgentMcp.tools(set, "nope")

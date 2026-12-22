@@ -22,12 +22,19 @@
 --- is removed on every path out, and one a dead process left behind is
 --- removed by the next install after locking its owner file.
 ---
+--- Where COSMIC_CACHE_SEED is an absolute path, it names another cosmic
+--- cache directory, read alone, whose install of the same name (`zig/<name>`
+--- there) is copied instead, with no download ([`ZigFetch.seeded`]): `cosmic
+--- agent` names the person's own cache so, whose commands have a home, and so
+--- a cache, of their own ([`cosmic.agent.policy`]).
+---
 --- It exits 0 once `<install>/zig` is in place. Otherwise it writes why
 --- on stdout, for internal/build/zig.tl to report as its own trouble, and exits 1
 --- (2 for words it cannot read).
 
 local Archive = require("cosmic.archive")
 local Clock = require("cosmic.clock")
+local Env = require("cosmic.env")
 local type Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
@@ -295,12 +302,41 @@ local function unpack(work: string, version: string, host: string,
   return extracted, ""
 end
 
+--- Copies the install named `name` of the cosmic cache directory `seed` into
+--- `work`, returning the copy; nil where it has none, or one that cannot be
+--- copied whole, which it says on standard error. The install is trusted as
+--- the cache of whoever names the seed is: it is not checked against the pin
+--- again. The patched libraries beside it (`lib-<key>`) are left, since zig.tl
+--- writes the one the tree asks for, and so are the names that start with a
+--- dot, the scratch and stamps of runs that may be going there.
+function ZigFetch.seeded(work: string, seed: string, name: string): string?
+  local from = seed .. "/zig/" .. name
+  local zig, _ = Fs.status(from .. "/zig")
+  if zig == nil or not zig.exists then return nil end
+  local names, _ = Fs.list(from)
+  local to = work .. "/seeded"
+  local made, _ = Fs.mkdirs(to)
+  if names == nil or not made then return nil end
+  for _, entry in ipairs(names) do
+    if entry:find("^lib%-") == nil and entry:sub(1, 1) ~= "." then
+      local copied, why = Fs.copy_tree(from .. "/" .. entry, to .. "/" .. entry)
+      if not copied then
+        local _, _ = Fs.put(Fs.stderr, "internal/build/zig_fetch.tl: could not copy " .. from .. ", so downloading: " ..
+            tostring(why) .. "\n")
+        return nil
+      end
+    end
+  end
+  return to
+end
+
 --- Fetches zig `version`'s release for `host` into `install`, a
---- directory under `cache`, returning `install/zig`. `sha256` is the
+--- directory under `cache`, returning `install/zig`; where `seed` holds
+--- the install, it is copied instead ([`ZigFetch.seeded`]). `sha256` is the
 --- host's tarball's, from [`bin/zig.pin`]; nil when the pin names none,
 --- which fails with no download.
 function ZigFetch.install(cache: string, install: string, version: string, host: string,
-                          sha256: string?): string?, string
+                          sha256: string?, seed?: string): string?, string
   local zig = install .. "/zig"
   local made, mtrouble = Fs.mkdirs(cache)
   if not made then
@@ -314,7 +350,9 @@ function ZigFetch.install(cache: string, install: string, version: string, host:
   if sha256 == nil or sha256 == "" then
     extracted, trouble = nil, "bin/zig.pin names no sha256 for " .. host
   else
-    extracted, trouble = unpack(work, version, host, sha256)
+    extracted, trouble = nil, ""
+    if seed ~= nil then extracted = ZigFetch.seeded(work, seed, Fs.basename(install)) end
+    if extracted == nil then extracted, trouble = unpack(work, version, host, sha256) end
   end
   if extracted ~= nil then
     -- A concurrent install may have won; its copy is the same bytes,
@@ -345,7 +383,9 @@ function ZigFetch.main(argv: {string}): integer
       "usage: internal/build/zig_fetch.tl <cache> <install> <version> <host> <sha256>")
     return 2
   end
-  local zig, trouble = ZigFetch.install(cache, install, version, host, argv[5])
+  local seed = Env.get("COSMIC_CACHE_SEED") or ""
+  local zig, trouble = ZigFetch.install(cache, install, version, host, argv[5],
+    if seed:sub(1, 1) == "/" then seed else nil end)
   if zig == nil then
     local _, _ = Fs.put(Fs.stdout, trouble)
     return 1

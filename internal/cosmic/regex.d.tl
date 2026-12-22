@@ -24,7 +24,7 @@ local record regex
     each: function(Program, text: string, init?: integer): function(): integer?, integer, {integer}?
   end
 
-  -- The program of `pattern` under `flags` (any of i, m, s, x), its
+  -- The program of `pattern` under `flags` (any of i, m, s, u, x), its
   -- group count and its group numbers by name; or nil, a message and
   -- the 1-based byte of the pattern the message is about. Raises on an
   -- unknown flag.

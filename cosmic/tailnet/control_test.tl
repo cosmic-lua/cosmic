@@ -140,7 +140,7 @@ local function serve_conn(conn: Net.Conn, control: Key.Secret, on_noise: functio
   local init = assert(Codec.unbase64(request.headers["x-tailscale-handshake"]!))
   assert(conn:write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: tailscale-control-protocol\r\n" ..
       "Connection: upgrade\r\n\r\n"))
-  local noise = Noise.accept(Stream.prepend(chunk:sub(read.next), conn), conn, control, { initiation = init })
+  local noise = Noise.accept(init, Stream.prepend(chunk:sub(read.next), conn), conn, control)
   -- A client that sealed to another key is refused, and the connection closed.
   if noise ~= nil then on_noise(noise) end
 end
@@ -435,6 +435,37 @@ local function test_a_quiet_map_stream_trips_the_watchdog()
       end })
     assert(ok == true, why and why.message)
   end)
+end
+
+--- An upgrade refused, or answered with a 101 to another protocol, fails
+--- and closes the connection.
+local function test_an_upgrade_is_to_the_control_protocol()
+  local machine, control = Key.generate("x25519"), Key.generate("x25519")
+  local function refusal(response: string): string
+    local said: mut {string} = {}
+    Poll.run(function()
+      local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0), { timeout_ns = LIMIT }))
+      local server = Poll.spawn(function()
+        local conn <close> = assert(listener:accept())
+        assert((conn:read()) ~= nil)
+        assert(conn:write(response .. "\r\n\r\n"))
+        assert(conn:read() == false, "the client left its connection open")
+      end)
+      local client, why = Control.connect({
+        url = ("http://127.0.0.1:%d"):format(listener.address.port!), machine = machine, control_key = control.public,
+      })
+      assert(client == nil)
+      said[1] = tostring(why)
+      assert(server:join(LIMIT))
+    end)
+    return said[1]!
+  end
+  local other = refusal("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket")
+  assert(other:find('switched to "websocket", not tailscale-control-protocol', 1, true) ~= nil, other)
+  local none = refusal("HTTP/1.1 101 Switching Protocols")
+  assert(none:find('switched to "", not', 1, true) ~= nil, none)
+  local forbidden = refusal("HTTP/1.1 403 Forbidden\r\nContent-Length: 0")
+  assert(forbidden:find("answered 403 Forbidden, not 101", 1, true) ~= nil, forbidden)
 end
 
 --- A server key of low order fails the connect, rather than raise.

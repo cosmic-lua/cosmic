@@ -948,9 +948,9 @@ local function test_varint_writes_the_fewest_bytes()
   assert(Protobuf.varint(math.mininteger) == ("\x80"):rep(9) .. "\x01")
 end
 
-local function test_read_varint_reads_one_and_says_where_it_ends()
+local function test_decode_varint_reads_one_and_says_where_it_ends()
   local function reads(data: string, at: integer?, value: integer, after: integer)
-    local read = assert(Protobuf.read_varint(data, at))
+    local read = assert(Protobuf.decode_varint(data, at))
     assert(read.value == value and read.next == after, ("%q: %d, %d"):format(data, read.value, read.next))
   end
   reads("\x00", nil, 0, 2)
@@ -964,9 +964,9 @@ local function test_read_varint_reads_one_and_says_where_it_ends()
   end
 end
 
-local function test_read_varint_refuses_and_never_raises()
+local function test_decode_varint_refuses_and_never_raises()
   local function refuses(data: string, at: integer?, why: string)
-    local ok, read, read_why = pcall(Protobuf.read_varint, data, at)
+    local ok, read, read_why = pcall(Protobuf.decode_varint, data, at)
     assert(ok and read == nil and read_why == why, tostring(read_why))
   end
   refuses("", nil, "protobuf: the bytes end inside a varint")

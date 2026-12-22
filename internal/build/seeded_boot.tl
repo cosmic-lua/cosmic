@@ -119,7 +119,7 @@ SeededBoot.c_inputs = { "core", "build.zig", "internal/build/aws_lc.zig", "build
 --- The patched trees build.zig installs under the build directory's
 --- `vendor/` (its `vendored` step), which the tree's own checks read.
 SeededBoot.vendored = { "lua", "sqlite", "miniz", "bzip2", "xz", "cares", "curl", "yyjson", "simdutf",
-  "sqlite-ext", "zstd", "expat", "monocypher", "nanopb", "sha1dc", "mimalloc", "aws-lc" }
+  "sqlite-ext", "zstd", "expat", "nanopb", "sha1dc", "mimalloc", "aws-lc" }
 
 --- The release targets as build.zig's `targetRecord` writes them, which
 --- the bridge reads ([`internal/build/boot.tl`]). internal/build/seeded_boot_test.tl holds

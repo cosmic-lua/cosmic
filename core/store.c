@@ -64,7 +64,8 @@ static _Noreturn void die_unreadable (sqlite3 *db) {
 
 /* What this process has read of the binary's own modules, for a test
  * that started it (internal/build/test_worker.tl): each module, stub or
- * declaration it read by name, and whether it read any of them another
+ * declaration it read by name, each other part of the database
+ * ([`observe_part`]), and whether it read any of the first another
  * way -- a scan, a join, the program's bytes -- with what first did, so
  * that a key of the test could hold only what it read. Told to the test
  * as the process ends ([`cosmic_store_write_observed`]). Names are
@@ -116,32 +117,67 @@ static void observe (const char *name) {
   memcpy(observed.names[observed.count++], name, length + 1);
 }
 
+/* Tells a read of `what` named `name`: "table docs", "list modules", "meta
+ * compiled_by". No module's name holds a space, so none is one of these. */
+static void observe_part (const char *what, const char *name) {
+  char part[OBSERVED_NAME];
+  int length = snprintf(part, sizeof part, "%s %s", what, name);
+  if (length < 0 || (size_t)length >= sizeof part) {
+    cosmic_store_observe_all("a name of the program's too long to tell");
+    return;
+  }
+  observe(part);
+}
+
 /* The binary's database's watch (`cosmic_sqlite_hold_to_queries_watched`, [`core/sqlite.c`]):
  * a column of a module's, stub's or declaration's contents read other than
  * by the store's own lookup of one name is a read of every module. The
- * names (`path`), what kind each is and its file are the list of modules,
- * which a key of the rest of the program holds whole. A pragma other than
- * one that reads the schema or says whether the database changed
- * (`data_version`), or `dbstat`, reads every module's pages. */
-static void watch_binary (const char *table, const char *column) {
-  if (observed.by_name) return;
-  /* What sums or checks the database's pages reads every module. */
-  if (strcmp(table, "dbstat") == 0 ||
-      (strcmp(table, "pragma") == 0 && strcmp(column, "query_only") != 0 && strcmp(column, "data_version") != 0 &&
-       strncmp(column, "table_", 6) != 0 && strncmp(column, "index_", 6) != 0)) {
-    char why[128];
-    snprintf(why, sizeof why, "a query read %s %s", table, column);
-    cosmic_store_observe_all(why);
+ * names (`path`), what kind each is and its file are the list of them, told
+ * as "list modules"; and any other table read is told whole, as "table
+ * docs", inside a lookup by name too, which names only what it reads of the
+ * modules, of what they import and of meta. internal/build/declared_key.tl's `program_parts`
+ * digests each by the same name. A pragma other than one that reads the
+ * schema or says whether the database changed (`data_version`), or
+ * `dbstat`, reads every module's pages. */
+static void watch_binary (const char *named, const char *column) {
+  /* A query may name a table in any case, and SQLite gives a table it reads
+   * no column of as the query spells it: told in lower case, as the parts
+   * are named. */
+  char table[OBSERVED_NAME];
+  size_t length = strlen(named);
+  if (length >= sizeof table) {
+    cosmic_store_observe_all("a query read a table of a name too long to tell");
+    return;
+  }
+  for (size_t i = 0; i <= length; i++)
+    table[i] = named[i] >= 'A' && named[i] <= 'Z' ? (char)(named[i] - 'A' + 'a') : named[i];
+  /* Of tables no name tells, inside a lookup by name too. */
+  if (strcmp(table, "join") == 0) {
+    cosmic_store_observe_all("a query joined tables by their columns' names");
     return;
   }
   bool contents = strcmp(table, "modules") == 0 || strcmp(table, "stubs") == 0 ||
                   strcmp(table, "decls") == 0;
-  if (!contents || strcmp(column, "path") == 0 || strcmp(column, "kind") == 0 ||
-      strcmp(column, "file") == 0) {
+  bool summed = strcmp(table, "dbstat") == 0;
+  if (observed.by_name && (contents || summed || strcmp(table, "pragma") == 0 || strcmp(table, "meta") == 0 ||
+                           strcmp(table, "imports") == 0 || strcmp(table, "decl_imports") == 0)) {
+    return;
+  }
+  /* What sums or checks the database's pages reads every module. */
+  if (summed || strcmp(table, "pragma") == 0) {
+    if (!summed && (strcmp(column, "query_only") == 0 || strcmp(column, "data_version") == 0 ||
+                    strncmp(column, "table_", 6) == 0 || strncmp(column, "index_", 6) == 0)) {
+      return;
+    }
+  } else if (!contents) {
+    observe_part("table", table);
+    return;
+  } else if (strcmp(column, "path") == 0 || strcmp(column, "kind") == 0 || strcmp(column, "file") == 0) {
+    observe_part("list", table);
     return;
   }
   char why[128];
-  snprintf(why, sizeof why, "a query read %s.%s", table, column);
+  snprintf(why, sizeof why, "a query read %s%c%s", table, contents ? '.' : ' ', column);
   cosmic_store_observe_all(why);
 }
 
@@ -910,6 +946,7 @@ static int store_source (lua_State *L) {
 /* Pushes one database's meta value and returns 1, or pushes nothing and
  * returns 0 when that key has no row. */
 static int database_meta (lua_State *L, sqlite3 *db, const char *key) {
+  observe_part("meta", key);
   return lookup(L, db, "SELECT value FROM main.meta WHERE key = ?1", key);
 }
 
@@ -1160,9 +1197,11 @@ static int store_requires (lua_State *L) {
   observe(name);
   struct cosmic_guard *guard = cosmic_guard_push(L, release_statement);
   sqlite3_stmt *stmt = NULL;
+  observed.by_name++;
   int rc = sqlite3_prepare_v2(
       db, "SELECT requires FROM main.imports WHERE path = ?1 ORDER BY requires",
       -1, &stmt, NULL);
+  observed.by_name--;
   guard->resource = stmt;
   if (rc != SQLITE_OK) {
     if (out_of_memory(rc)) return luaL_error(L, "not enough memory");

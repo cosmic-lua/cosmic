@@ -30,6 +30,9 @@
 #include "testing.h"
 
 #include <dirent.h>
+#if defined(__linux__)
+#include <sys/prctl.h>
+#endif
 #include <errno.h>
 #include <stdlib.h>
 #include <stddef.h>
@@ -37,6 +40,7 @@
 #include <sys/socket.h>
 #include <string.h>
 
+#include <ares.h>
 #include <openssl/rand.h>
 #include <openssl/x509.h>
 
@@ -239,6 +243,18 @@ void *OPENSSL_memory_realloc (void *block, size_t size) {
   return moved;
 }
 
+/* ---- c-ares's heap (vendor/cares/src/lib/ares_library_init.c) ------- */
+
+/* c-ares allocates through three functions a program may set. Set before
+ * main, so no block is made by one heap and freed by the other, and never
+ * reset: curl's own init and cleanup are counted within this one. As with
+ * AWS-LC, a walk of `fail_allocations` then refuses the library's
+ * allocations, and c_heap counts them. */
+__attribute__((constructor))
+static void count_cares (void) {
+  ares_library_init_mem(ARES_LIB_INIT_ALL, cosmic_malloc, cosmic_free, cosmic_realloc);
+}
+
 /* ---- fault points (core/fault.h) ----------------------------------- */
 
 static struct {
@@ -308,17 +324,32 @@ static int testing_socket_sigpipe (lua_State *L) {
 #endif
 }
 
+/* Empties this process's capability bounding set, so a program it
+ * executes, though root of a user namespace, is held to files' modes. */
+static int testing_drop_capabilities (lua_State *L) {
+#if defined(__linux__)
+  for (int cap = 0; cap < 64; cap++) {
+    if (prctl(PR_CAPBSET_DROP, cap, 0, 0, 0) != 0 && errno != EINVAL) return cosmic_fail_effect(L, errno);
+  }
+  return cosmic_ok(L);
+#else
+  return cosmic_fail_effect(L, ENOSYS);
+#endif
+}
+
 /* Sends a batch above the public 16-right limit. This checked-only
  * hostile sender exercises full rejection cleanup, including Darwin's
  * kernel-installed rights that a short control buffer would hide. */
+#define SENT_RIGHTS_MOST 253
 static int testing_socket_send_rights (lua_State *L) {
   int fd = cosmic_checkfd(L, 1);
   int descriptor = cosmic_checkfd(L, 2);
   int count = cosmic_checkint(L, 3);
-  luaL_argcheck(L, count >= 1 && count <= COSMIC_RIGHTS_MOST, 3, "expected 1 to 253 descriptors");
-  int fds[COSMIC_RIGHTS_MOST];
+  luaL_argcheck(L, count >= 1 && count <= SENT_RIGHTS_MOST, 3, "expected 1 to 253 descriptors");
+  int fds[SENT_RIGHTS_MOST];
   for (int i = 0; i < count; i++) fds[i] = descriptor;
-  int failure = cosmic_send_rights(fd, fds, (size_t)count);
+  COSMIC_RIGHTS_ROOM(SENT_RIGHTS_MOST) room;
+  int failure = cosmic_send_rights(fd, fds, (size_t)count, &room);
   if (failure != 0) return cosmic_fail_effect(L, failure);
   return cosmic_ok(L);
 }
@@ -504,6 +535,7 @@ static const luaL_Reg instruments[] = {
   {"open_statements", testing_open_statements},
   {"open_descriptors", testing_open_descriptors},
   {"socket_sigpipe", testing_socket_sigpipe},
+  {"drop_capabilities", testing_drop_capabilities},
   {"socket_send_rights", testing_socket_send_rights},
   {"c_heap", testing_c_heap},
   {"fail_at", testing_fail_at},

@@ -90,11 +90,11 @@ meta_keys.rows = {
   {
     key = "projected", class = "tree_wide",
     readers = {
-      "internal.build.fix", "internal.build.run_stamp", "internal.build.tree_checks", "internal.build.writer",
+      "internal.build.closure_store", "internal.build.fix", "internal.build.run_stamp", "internal.build.tree_checks", "internal.build.writer",
     },
     why = "the signature of the whole projection, which an edit to a test moves. The writer reads it from a " ..
-      "projection it wrote, to skip writing the same one again; fix, the tree checks and run stamps name a memo " ..
-      "or a cache entry by it. A tool carries it only where an older writer wrote its database. " ..
+      "projection it wrote, to skip writing the same one again; fix, the tree checks, run stamps and the kept basis of a " ..
+      "test's store name a memo or a cache entry by it. A tool carries it only where an older writer wrote its database. " ..
       tree_wide_why,
   },
   {
@@ -128,6 +128,18 @@ function meta_keys.held(): string
   end
   return "key NOT IN (" .. table.concat(wide, ", ") .. ") AND NOT (key IN (" .. table.concat(placed, ", ") ..
     ") AND value <> '/tree')"
+end
+
+--- The SQL condition, over a `meta` row's `key`, of the rows that move
+--- with the tool's own code: identities of its writer, checker and
+--- harness, and its stamps. Few runs of the tool read one, and a process
+--- tells each it reads by name (core/store.c's `watch_binary`), so what a
+--- test read of the program can hold them apart
+--- ([`internal.build.declared_key`]'s `ProgramParts`). None is one a core
+--- reads before it watches (`main` and `core_sha256`, core/main.c).
+function meta_keys.moving(): string
+  return "key IN ('compiled_by', 'compiler', 'linker', 'stamp_analyzer', 'stamp_coded', 'stamp_extras', " ..
+    "'stamp_harness', 'stamp_of', 'stamper', 'writer', 'written_by')"
 end
 
 return meta_keys

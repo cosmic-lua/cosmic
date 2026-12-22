@@ -71,7 +71,7 @@ local function auto_of(dir: string, ca: FakeCa, names?: {string}): Acme.Auto
   return Acme.auto({
     names = names or { "localhost" }, dir = dir, terms_agreed = true,
     directory = BASE .. "/directory", request = ca.request, pause = acme_fixture.no_pause,
-    key = assert(Key.read(fixture("a.key"))),
+    key = assert(Key.decode(fixture("a.key"))),
   })
 end
 

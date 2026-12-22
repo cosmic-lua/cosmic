@@ -247,7 +247,7 @@ on main's tip that holds several reviewed changes, one commit each. its
 push runs the train's tests once for all of them ([`.github/workflows/ci.yml`]);
 when they pass, main moves to that very commit, and each pull request in
 it is closed. train.yml builds and lands the trains, from the pull requests
-that are ready and whose checks passed ([`ci/README.md`]). a push to any other branch runs no CI: the checks above, run
+that are ready and whose checks passed ([`ci/train.tl`]). a push to any other branch runs no CI: the checks above, run
 locally, are the branch's.
 
 a pull request runs two jobs. `check` runs `cosmic check` of what it
@@ -403,6 +403,7 @@ the tool named can be older than the tree's generator.
 [`ci/cosmic-driver.pin`]: ../ci/cosmic-driver.pin
 [`ci/README.md`]: ../ci/README.md
 [`ci/run-local`]: ../ci/run-local
+[`ci/train.tl`]: ../ci/train.tl
 [`ci/train_suites.tl`]: ../ci/train_suites.tl
 [`core/bridge.lua`]: ../core/bridge.lua
 [`doc/c.md`]: c.md

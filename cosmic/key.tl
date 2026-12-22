@@ -41,7 +41,7 @@
 ---     assert(key.public:verify("message", signature))
 ---
 --- - [`Key.generate`] draws a new secret key.
---- - [`Key.read`] reads one from PEM, as [`Secret.pem`] writes it or
+--- - [`Key.decode`] reads one from PEM, as [`Secret.pem`] writes it or
 ---   as OpenSSL does.
 --- - [`Key.secret`] makes one of its secret's bytes.
 --- - [`Key.public`] makes a public key of bytes from anyone.
@@ -146,15 +146,17 @@ local class Public
   --- nothing raises, a signature of the wrong size included; an X25519
   --- or ML-KEM key verifies nothing.
   ---
-  --- - Ed25519 takes the equation RFC 8032 section 5.1.7 gives first:
-  ---   8(S·B - h·A - R) is the neutral point. An S of the group order L
-  ---   or more is refused, so adding L to a valid S makes no second
-  ---   signature; a key or an R that is no point of the curve is
-  ---   refused; a point's encoding RFC 8032 refuses to decode (a y of
-  ---   2^255 - 19 or more, or an x of 0 with the sign bit set) is read as
-  ---   the point it reduces to; and a key of small order, in any of its
-  ---   encodings, is refused, since under the neutral point the
-  ---   signature of R neutral and S 0 would verify every message.
+  --- - Ed25519 takes the stricter equation of RFC 8032 section 5.1.7:
+  ---   R is the encoding of S·B - h·A, byte for byte. So an R that
+  ---   differs from it by a point of small order, which the equation
+  ---   times 8 takes, is refused: a signer that follows RFC 8032 makes
+  ---   none. An S of the group order L or more is refused, so adding L
+  ---   to a valid S makes no second signature; a key that is no point of
+  ---   the curve, or whose encoding RFC 8032 refuses to decode (a y of
+  ---   2^255 - 19 or more, or an x of 0 with the sign bit set), is
+  ---   refused; and so is a key of small order, since under the neutral
+  ---   point the signature of R neutral and S 0 would verify every
+  ---   message.
   --- - P-256 refuses a point off the curve and an R or S of 0 or n or
   ---   more. Both S and n - S verify, as ECDSA has it: a signature is not
   ---   unique to its message, so do not take one as an identifier of what
@@ -286,7 +288,7 @@ local class Public
   end
 end
 
---- A secret key: what [`Key.generate`], [`Key.read`] and [`Key.secret`]
+--- A secret key: what [`Key.generate`], [`Key.decode`] and [`Key.secret`]
 --- return.
 local class Secret
   --- Its algorithm.
@@ -298,6 +300,9 @@ local class Secret
   --- 64-byte seed d || z). Read them
   --- through [`pem`].
   secret: string
+  --- Internal: `secret` as the core signs with it, read once, for an
+  --- Ed25519 or RSA key; nil for the others.
+  signer: raw_sign.SigningKey?
 
   --- The signature of `message`, of any length: 64 bytes for Ed25519;
   --- for P-256, the ECDSA signature of the SHA-256 of `message` as R
@@ -314,9 +319,11 @@ local class Secret
   ---
   ---     local signature = key:sign("message")
   function sign(self, message: string): string
-    if self.alg == "ed25519" then return raw_sign.ed25519(self.secret, message) end
+    if self.alg == "ed25519" then
+      return raw_sign.ed25519(assert(self.signer), message)
+    end
+    if self.alg == "rsa" then return raw_sign.rsa(assert(self.signer), message) end
     if self.alg == "p256" then return raw_sign.p256(self.secret, message) end
-    if self.alg == "rsa" then return raw_sign.rsa(self.secret, message) end
     local mldsa = MLDSA[self.alg]
     if mldsa ~= nil then return raw_sign.mldsa(mldsa.level, self.secret, message) end
     if self.alg == "ml-kem-768" then
@@ -355,7 +362,7 @@ local class Secret
     if self.alg ~= "rsa" then
       error(("key: only an RSA key signs RSASSA-PSS, not %s"):format(self.alg), 2)
     end
-    return raw_sign.rsa_pss(self.secret, message)
+    return raw_sign.rsa_pss(assert(self.signer), message)
   end
 
   --- The 32-byte secret this X25519 key and `peer`, the other party's
@@ -388,7 +395,7 @@ local class Secret
     return shared
   end
 
-  --- The key as PEM, the form [`Key.read`] reads back and a web server
+  --- The key as PEM, the form [`Key.decode`] reads back and a web server
   --- reads a certificate's key in: "EC PRIVATE KEY" (SEC 1) for P-256,
   --- "RSA PRIVATE KEY" (PKCS #1) for RSA, "PRIVATE KEY" (PKCS #8, RFC
   --- 8410) for Ed25519 and X25519, "PRIVATE KEY" (PKCS #8, RFC 9881) for
@@ -447,26 +454,29 @@ local function refusal(raised: any): string
   return "key: " .. (message:match("sign: (.*)$") or message:match("cipher: (.*)$") or message)
 end
 
---- The public bytes of the secret `secret` of `alg`, or nil and why it
---- is refused.
-local function public_of(alg: Alg, secret: string): string?, string
-  local ok, value = pcall(function(): string
-    if alg == "ed25519" then return raw_sign.ed25519_public(secret) end
-    if alg == "x25519" then return raw_cipher.x25519_public(secret) end
-    if alg == "p256" then return raw_sign.p256_public(secret) end
+--- The key of `alg` whose secret is `secret`, or nil and why it is
+--- refused.
+local function make(alg: Alg, secret: string): Secret?, string
+  local function made(public: string, signer?: raw_sign.SigningKey): Secret
+    return { alg = alg, secret = secret, signer = signer, public = { alg = alg, bytes = public } }
+  end
+  local ok, value = pcall(function(): Secret
+    if alg == "ed25519" then
+      local signer = raw_sign.ed25519_key(secret)
+      return made(raw_sign.ed25519_public(signer), signer)
+    end
+    if alg == "rsa" then
+      local signer = raw_sign.rsa_key(secret)
+      return made(raw_sign.rsa_public(signer), signer)
+    end
+    if alg == "x25519" then return made(raw_cipher.x25519_public(secret)) end
+    if alg == "p256" then return made(raw_sign.p256_public(secret)) end
     local mldsa = MLDSA[alg]
-    if mldsa ~= nil then return raw_sign.mldsa_public(mldsa.level, secret) end
-    if alg == "ml-kem-768" then return raw_cipher.mlkem_public(secret) end
-    return raw_sign.rsa_public(secret)
+    if mldsa ~= nil then return made(raw_sign.mldsa_public(mldsa.level, secret)) end
+    return made(raw_cipher.mlkem_public(secret))
   end)
   if not ok then return nil, refusal(value) end
   return value, ""
-end
-
---- The key of the secret `secret`, whose public bytes are `public`.
-local function make(alg: Alg, secret: string, public: string): Key.Secret
-  local key: Secret = { alg = alg, secret = secret, public = { alg = alg, bytes = public } }
-  return key
 end
 
 --- Raises unless `alg` is an algorithm of [`Key.Alg`].
@@ -508,7 +518,7 @@ function Key.generate(alg: Key.Alg, opts?: Key.GenerateOptions): Key.Secret
     if not ok then error(refusal(drawn), 2) end
     secret = drawn
   end
-  return make(alg, secret, (assert(public_of(alg, secret))))
+  return (assert(make(alg, secret)))
 end
 
 --- The key of `alg` over `bytes`, its secret: a 32-byte Ed25519 seed
@@ -524,9 +534,9 @@ end
 ---     local key = assert(Key.secret("ed25519", (assert(Rand.entropy(32)))))
 function Key.secret(alg: Key.Alg, bytes: string): (Key.Secret) | (nil, Failure)
   check_alg(alg)
-  local public, why = public_of(alg, bytes)
-  if public == nil then return nil, Failure.new(why) end
-  return make(alg, bytes, public)
+  local key, why = make(alg, bytes)
+  if key == nil then return nil, Failure.new(why) end
+  return key
 end
 
 --- The public key of `alg` over `bytes`, which may come from anyone, as
@@ -571,13 +581,6 @@ function Key.public(alg: Key.Alg, bytes: string): (Key.Public) | (nil, Failure)
   end
   local key: Public = { alg = alg, bytes = bytes }
   return key
-end
-
---- The key of the secret `secret` of `alg`, or nil and why.
-local function secret_of(alg: Alg, secret: string): Key.Secret?, string
-  local public, why = public_of(alg, secret)
-  if public == nil then return nil, why end
-  return make(alg, secret, public), ""
 end
 
 --- Whether `point` is the P-256 point `own` (uncompressed), itself or
@@ -628,7 +631,7 @@ local function sec1_key(der_bytes: string, curve?: string): Key.Secret?, string
     return nil, "key: an EC key is on P-256, not another curve"
   end
   if #secret.content > 32 then return nil, "key: a P-256 secret is 32 bytes at most" end
-  local key, why = secret_of("p256", string.rep("\0", 32 - #secret.content) .. secret.content)
+  local key, why = make("p256", string.rep("\0", 32 - #secret.content) .. secret.content)
   if key == nil then return nil, why end
   if point ~= "" and not p256_point_is(point, key.public.bytes) then
     return nil, "key: an EC private key's publicKey is not the one its secret derives"
@@ -717,7 +720,7 @@ local function pkcs8_secret(parts: {Der.Element}): Key.Secret?, string
   local oid = if identifiers == nil then nil else identifiers[1] end
   local parameters = if identifiers == nil then nil else identifiers[2] end
   local oid_der = if oid == nil then "" else Der.element(oid.tag, oid.content) end
-  if oid_der == Der.oid(OID_RSA_ENCRYPTION) then return secret_of("rsa", inner.content) end
+  if oid_der == Der.oid(OID_RSA_ENCRYPTION) then return make("rsa", inner.content) end
   if oid_der == Der.oid(OID_EC_PUBLIC_KEY) then
     local curve = if parameters == nil then nil else Der.element(parameters.tag, parameters.content) end
     return sec1_key(inner.content, curve)
@@ -730,7 +733,7 @@ local function pkcs8_secret(parts: {Der.Element}): Key.Secret?, string
     if seed == nil or seed.tag ~= 0x04 or seed.after ~= #inner.content + 1 then
       return nil, ("key: an %s private key is an OCTET STRING of its secret"):format(alg)
     end
-    return secret_of(alg, seed.content)
+    return make(alg, seed.content)
   end
   local mldsa: Alg? = if oid_der == Der.oid(OID_ML_KEM_768) then "ml-kem-768" else mldsa_of(oid_der) end
   if mldsa ~= nil then
@@ -739,7 +742,7 @@ local function pkcs8_secret(parts: {Der.Element}): Key.Secret?, string
     end
     local seed, why = seed_of_private_key(mldsa, inner.content)
     if seed == nil then return nil, why end
-    return secret_of(mldsa, seed)
+    return make(mldsa, seed)
   end
   return nil, "key: a private key is Ed25519, X25519, P-256, RSA, ML-DSA or ML-KEM-768, not another algorithm"
 end
@@ -771,7 +774,7 @@ local function pkcs8_key(der_bytes: string): Key.Secret?, string
   return key, ""
 end
 
---- The labels of the PEM blocks [`Key.read`] reads.
+--- The labels of the PEM blocks [`Key.decode`] reads.
 local KEY_LABELS <const>: {string: boolean} = {
   ["EC PRIVATE KEY"] = true, ["RSA PRIVATE KEY"] = true, ["PRIVATE KEY"] = true,
 }
@@ -791,7 +794,7 @@ local function read_text(text: string): Key.Secret?, string
         return nil, "key: the " .. label .. " block is not base64: " .. tostring(undecoded)
       end
       if label == "PRIVATE KEY" then return pkcs8_key(der_bytes) end
-      if label == "RSA PRIVATE KEY" then return secret_of("rsa", der_bytes) end
+      if label == "RSA PRIVATE KEY" then return make("rsa", der_bytes) end
       return sec1_key(der_bytes)
     end
   end
@@ -816,8 +819,8 @@ end
 --- not read: decrypt it first (`openssl pkey -in key.pem -out
 --- plain.pem`).
 ---
----     local key = assert(Key.read(assert(Fs.read("account.pem"))))
-function Key.read(text: string): (Key.Secret) | (nil, Failure)
+---     local key = assert(Key.decode(assert(Fs.read("account.pem"))))
+function Key.decode(text: string): (Key.Secret) | (nil, Failure)
   local key, why = read_text(text)
   if key == nil then return nil, Failure.new(why) end
   return key

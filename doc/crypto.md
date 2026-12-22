@@ -5,14 +5,13 @@ entry says whether it resists a quantum computer and what the plan is
 where it does not. [`doc/design.md`] says how the libraries are built
 and bound.
 
-the libraries are three, all vendored and built into the one binary:
+the libraries are two, both vendored and built into the one binary:
 
 - **AWS-LC**: TLS (libssl), and in libcrypto the digests, HMAC, AEAD,
-  X25519, P-256, RSA and big integers.
-- **Monocypher**: Ed25519.
+  X25519, Ed25519, P-256, RSA, ML-DSA, ML-KEM and big integers.
 - **sha1dc**: SHA-1 with collision detection, for git objects.
 
-and the core's own C computes what none of them has: SipHash, BLAKE2s,
+and the core's own C computes the rest: SipHash, BLAKE2s,
 and NaCl's XSalsa20 with its HSalsa20 (over AWS-LC's Poly1305), which
 WireGuard and Tailscale's disco and DERP protocols are built on.
 
@@ -83,7 +82,7 @@ its request to the CA, `classical` for what it serves.
 [`cosmic.key`] signs, agrees on secrets and encapsulates them. [`cosmic.acme`],
 [`cosmic.jose`] and [`cosmic.webauthn`] use its keys.
 
-- `ed25519`: Ed25519 signatures (RFC 8032), from Monocypher. not
+- `ed25519`: Ed25519 signatures (RFC 8032), from AWS-LC. not
   quantum-safe.
 - `p256`: ECDSA over P-256 with SHA-256, from AWS-LC. each signature
   draws a new nonce. not quantum-safe.

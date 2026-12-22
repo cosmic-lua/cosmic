@@ -1270,10 +1270,11 @@ end
 
 -- What a run does with its tests that run the program ([`Recording.observed`]). A test that runs the program is
 -- keyed by all it carries, so an edit to any module would run every such test again; most read a few of its
--- modules. Each process of the program tells what it read of them (core/store.c's `cosmic_store_write_observed`),
+-- modules, and few its docs, its index of uses or its catalog, where an edit moves the lines of all after it.
+-- Each process of the program tells what it read of them (core/store.c's `cosmic_store_write_observed`),
 -- each test's worker gathers it ([`worker.Report`]'s `child_loads`), and here a passing test's reads are kept under
--- its key with the program's modules left out ([`declared_key.program_parts`]). A later run that would run the test
--- stands it on that pass where the modules it read are as they were, and keeps the verdict under its whole key.
+-- its key with what a process tells by name left out ([`declared_key.program_parts`]). A later run that would run the
+-- test stands it on that pass where the modules it read are as they were, and keeps the verdict under its whole key.
 -- A run that shares verdicts ([`shared_verdicts`]) shares what they read with them, so a checkout with no record of
 -- its own, as each of CI's is, stands on another's. Under COSMIC_TEST_OBSERVED=0 none does: the run says only what
 -- would have stood.
@@ -1285,7 +1286,6 @@ end
 --- How long a row of `observed_verdicts` is kept: two weeks.
 local observed_kept_ns <const> = 14 * 24 * 3600 * 1000000000
 
---- The program's parts ([`declared_key.program_parts`]), worked out once a run; nil where it cannot be.
 --- Whether o/bin holds nothing but the program at `path`, or is not there: a key that holds only what a test read
 --- of the program's modules holds each of o/bin's programs so, though only `path`'s modules are told by name.
 local function bin_holds_alone(rec: Recording, path: string): boolean
@@ -1301,6 +1301,7 @@ local function bin_holds_alone(rec: Recording, path: string): boolean
     held.ino == running.ino
 end
 
+--- The program's parts ([`declared_key.program_parts`]), worked out once a run; nil where it cannot be.
 local function parts_of(rec: Recording): declared_key.ProgramParts?
   if rec.program_parts_tried ~= true then
     rec.program_parts_tried = true
@@ -1378,6 +1379,9 @@ local function observed_lookup(rec: Recording, m: Module, id: string, may_stand:
   local out: Observed = {}
   local effective = assert(rec.effective[m.path])
   if not effective.tool and tool_use(rec, m) ~= "allowed" then return out end
+  -- A host cache keeps what another test's processes made, and what they read to make it: what this one's tell is then
+  -- not all their outcome turns on. Every other worker has a HOME of its own.
+  if #(effective.caches or {}) > 0 then return out end
   local parts = parts_of(rec)
   if parts == nil then return out end
   -- The program's other paths (a core it relaunches) whole, as its key holds them.
@@ -1406,10 +1410,15 @@ local function observed_keep(rec: Recording, rest_key: string, key: string?, pas
   local observed = observed_of(rec)
   local loads = if report ~= nil then report.child_loads else nil end
   local parts = rec.program_parts
-  if not passed or loads == nil or parts == nil or loads.all ~= "" then
+  local all = if loads ~= nil then loads.all else "" end
+  if loads ~= nil and parts ~= nil and all == "" then
+    local unheld = declared_key.unheld(parts, loads.modules)
+    if unheld ~= nil then all = "it read a part no key holds: " .. unheld end
+  end
+  if not passed or loads == nil or parts == nil or all ~= "" then
     if passed and loads ~= nil then
       observed.told = observed.told + 1
-      observed.all[loads.all] = (observed.all[loads.all] or 0) + 1
+      observed.all[all] = (observed.all[all] or 0) + 1
     end
     local _, _ = rec.records:run("DELETE FROM observed_verdicts WHERE rest_key = ?1", { text(rest_key) })
     local unread = rec.owed.unread or {}
@@ -2672,7 +2681,7 @@ end
 --- verdict is kept only under the digest of what it was given; a store
 --- this checkout has or writes whose bytes differ from what the shared
 --- verdicts keep of its address is an error of the run (`mismatched`),
---- and so is one sampled each run that writes none ([`verify_sample`]).
+--- and so is one sampled by a run that writes none ([`hold_sample`]).
 --- Nil and why where it could not be written.
 local function address_digest(rec: Recording, address: string, names: {string},
                               base: boolean, own?: string): string?, string
@@ -2722,14 +2731,16 @@ end
 --- number among those it keyed, so runs take each in turn; one costs
 --- tens of milliseconds, counted with the keys'. A mismatch is an error
 --- of the run (`mismatched`); no file is left but one kept aside.
-local function verify_sample(rec: Recording)
-  if rec.written > 0 then return end
+--- True where one was held to its digest, and had it.
+local function verify_sample(rec: Recording): boolean
+  if rec.written > 0 then return false end
   local addresses: mut {string} = {}
   for address in pairs(rec.store_digests) do
     addresses[#addresses + 1] = address
   end
-  if #addresses == 0 then return end
+  if #addresses == 0 then return false end
   table.sort(addresses)
+  local errors = #rec.errors
   local started = Clock.monotonic_ns()
   local address = addresses[rec.run % #addresses + 1]
   local path = stores_directory(rec.root) .. "/" .. address .. ".verify.db" -- checked: nil_not_allowed
@@ -2762,6 +2773,34 @@ local function verify_sample(rec: Recording)
   end
   local _, _ = Fs.remove(path)
   charge_keying(rec, started)
+  return #rec.errors == errors
+end
+
+--- The `meta` row of the working database that says what the last sample taken was of ([`hold_sample`]).
+local sample_memo <const> = "store_sample"
+
+--- Holds one store of this run to its digest ([`verify_sample`]), where the run `runs` a test, or where a sample could
+--- find what the last one could not: the projection the stores are written from is another, or the run keyed its
+--- tests by another digest of a store, as where the shared verdicts gave one. So a run after which nothing moved
+--- writes no store, and an edit that moves a store's bytes under one address, whose tests all stand, still meets
+--- a sample. That is one store of all the run keyed: runs that only stand do not take the others in turn, and the
+--- next run that runs a test and writes no store takes one more.
+local function hold_sample(rec: Recording, records: Sqlite.Handle, runs: boolean)
+  if next(rec.store_digests) == nil then return end
+  local projection = closure_store.identity(projection_of(rec))
+  local lines: mut {string} = {}
+  for address, digest in pairs(rec.store_digests) do
+    lines[#lines + 1] = address .. " " .. digest
+  end
+  table.sort(lines)
+  local of = hex_sha256((projection or "") .. "\n" .. table.concat(lines, "\n"))
+  if not runs and projection ~= nil then
+    local row, _ = records:one("SELECT value FROM meta WHERE key = ?1", { text(sample_memo) })
+    if row ~= nil and row:as_text(1) == of then return end
+  end
+  if verify_sample(rec) then
+    local _, _ = records:run("INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)", { text(sample_memo), text(of) })
+  end
 end
 
 --- The digest of the bytes of the closure store a worker of `m`'s tests
@@ -2899,10 +2938,9 @@ end
 --- (`rec.answered`); otherwise none of its tests is started (`rec.unmet`),
 --- as one whose name breaks the table's rules fails (`refused`), one a
 --- platform never has is not applicable (`na`), and one this host lacks is
---- skipped. A `held` run (COSMIC_TEST_SANDBOX=1, COSMIC_SANDBOX=must,
---- COSMIC_CI_REQUIRE_SANDBOX=1) holds the sandbox, and fails a module for
---- an n/a or a skip of a requirement its leg promises (`promises`, the
---- leg's name `leg`), naming the requirement and the leg; an absence of
+--- skipped. An n/a or a skip of a requirement the run's leg promises
+--- (`promises`, the leg's name `leg`; none for a run that is neither held nor
+--- a leg's) fails its module, naming the requirement and the leg; an absence of
 --- one it does not promise fails nothing. `sandbox` returns whether a
 --- worker can be sandboxed here, which a requirement of it asks.
 --- `sandboxed_workers` is whether this run's workers run sandboxed (the
@@ -2911,7 +2949,7 @@ end
 --- settles the requirement of that name ([`host_requires.Context`]'s
 --- `pinned_zig`). The host asked, or nil where no module requires anything.
 function test_key.ask_host(rec: Recording, modules: {Module},
-                           sandbox: function(): host_requires.Sandbox, held: boolean,
+                           sandbox: function(): host_requires.Sandbox,
                            promises: {string}, leg: string,
                            sandboxed_workers: boolean,
                            pinned_zig: function(): string?, string): host_requires.Host?
@@ -2970,9 +3008,9 @@ function test_key.ask_host(rec: Recording, modules: {Module},
         else
           local said = "requires " .. answer.name .. ": " .. answer.why
           local kind = answer.kind
-          if held and kind ~= "refused" and host_names.promised(promises, answer.name) then
+          if kind ~= "refused" and host_names.promised(promises, answer.name) then
             said = said .. " (" .. (if leg == "" then "this run" else "the leg " .. leg end) ..
-              " promises " .. answer.name .. ", and a held run fails what its leg promised)"
+              " promises " .. answer.name .. ", so its absence is a failure)"
             kind = "refused"
           end
           if unmet == nil or UNMET_RANK[kind] > UNMET_RANK[unmet.kind] then -- checked: nil_not_allowed
@@ -3458,14 +3496,14 @@ function test_key.judge(rec: Recording, job: Job, result: Child.Result?,
       " checks through error or pcall calling assert; where this host cannot check it," ..
       " declare `requires` or call Test.skip(reason)"
   end
-  -- A skip that names a requirement the leg promises is a failure of a held run, as a module that requires it
-  -- is: the leg promised the host has what the test found missing.
-  if passed and skipped ~= "" and rec.held then
+  -- A skip that names a requirement the leg promises is a failure, as a module that requires it is: the leg
+  -- promised the host has what the test found missing.
+  if passed and skipped ~= "" then
     for need in (judgement.skip_needs or ""):gmatch("[^,]+") do
       if host_names.promised(rec.promises, need) then
         passed = false
         message = "skipped for " .. need .. ", which " .. (if rec.leg == "" then "this run" else "the leg " .. rec.leg end) ..
-          " promises, and a held run fails what its leg promised (" .. skipped .. ")"
+          " promises, so its absence is a failure (" .. skipped .. ")"
         skipped = ""
         break
       end
@@ -3562,12 +3600,14 @@ function test_key.keep(rec: Recording, job: Job, judged: Judged, elapsed: intege
 end
 
 --- Ends the keying of a run: writes one store again to hold it to the
---- digest the run keyed its tests by ([`verify_sample`]), takes out the
+--- digest the run keyed its tests by, but where the run `runs` no test and
+--- `records` says that nothing moved since the last sample
+--- ([`hold_sample`]), takes out the
 --- database the stores were extracted with, and lets each key look at its
 --- inputs again, since a verdict is kept only under a key its inputs still
 --- reach once its test has run.
-function test_key.close_keying(rec: Recording)
-  verify_sample(rec)
+function test_key.close_keying(rec: Recording, records: Sqlite.Handle, runs: boolean)
+  hold_sample(rec, records, runs)
   drop_extraction(rec)
   declared_key.thaw(digests_of(rec))
 end

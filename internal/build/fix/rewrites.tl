@@ -4,7 +4,7 @@
 --- the refused build staged ([`Pipeline.build`]), so a module is checked with the tree's modules it requires.
 local type Driver = require("internal.build.driver")
 local Pipeline = require("internal.build.pipeline")
-local RecordCalls = require("internal.build.syntax_record_calls")
+local type RecordCalls = require("internal.build.syntax_record_calls")
 local Rewrite = require("lang.rewrite")
 local TreeProgram = require("internal.build.tree_program")
 local Fs = require("cosmic.fs")
@@ -24,28 +24,6 @@ local record FixRewrites
     failures: {string}
     notes: {string}
   end
-end
-
---- `edits`, of a text the build holds as `text` with `splices` put in, moved to their places in `text`, each with the
---- line and column it is on there. An edit that touches a byte a splice put in is left out: the text it was about is not
---- the file's.
-function FixRewrites.unspliced(text: string, edits: {Rewrite.Edit}, splices: {RecordCalls.Splice}): {Rewrite.Edit}
-  if #splices == 0 then return edits end
-  local out: mut {Rewrite.Edit} = {}
-  for _, e in ipairs(edits) do
-    local first = RecordCalls.unspliced(splices, e.offset)
-    -- The last byte of the place (for an empty place, the byte at it) must be the source's too, and as far from the
-    -- first: no splice put in between. An edit whose place holds a splice is left out even where it keeps the text.
-    local last = if e.length > 0 then RecordCalls.unspliced(splices, e.offset + e.length - 1) else first end
-    if first ~= nil and last ~= nil and (e.length == 0 or last - first == e.length - 1) then
-      local before = text:sub(1, first - 1)
-      local _, breaks = before:gsub("\n", "")
-      local line_start = (before:match(".*()\n") or 0) + 1
-      out[#out + 1] = { code = e.code, y = breaks + 1, x = first - line_start + 1, offset = first, length = e.length,
-        before = e.before, after = e.after, text = e.text }
-    end
-  end
-  return out
 end
 
 --- Makes the rewrites of the files of `files` (paths under `root`, as the build names them) in the tree at `root`, its
@@ -116,7 +94,7 @@ function FixRewrites.make(root: string, own: boolean, files: {string}, checking:
           current = now
           return checked(source.module, file, now, now == text)
         end, function(result: Driver.Outcome?): {Rewrite.Edit}
-          return if result ~= nil then FixRewrites.unspliced(current, Pipeline.edits(result), splices) else {} end
+          return if result ~= nil then Pipeline.edits(result, current, splices) else {} end
         end, ROUNDS)
         for _, line in ipairs(Rewrite.told(file, applied.made)) do
           told[#told + 1] = line

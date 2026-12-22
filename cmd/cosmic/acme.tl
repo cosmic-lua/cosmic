@@ -16,7 +16,7 @@
 --- is a key file or holds a private key. When the write fails, the chain,
 --- issued already, is printed instead. Each
 --- key file is PEM as `key` writes it, or as OpenSSL does
---- ([`Key.read`]), P-256 or RSA. The account is made on the first issue
+--- ([`Key.decode`]), P-256 or RSA. The account is made on the first issue
 --- (`--agree-tos` accepts the server's terms; `--contact` names a
 --- `mailto:` URL) and found by its key after.
 ---
@@ -187,7 +187,7 @@ local function read_key(to: verb.Io, complain: function(line: string), parsed: F
     complain(if file == "-" then name .. ": " .. why else why end)
     return nil
   end
-  local key, trouble = Key.read(text)
+  local key, trouble = Key.decode(text)
   if key == nil then
     complain(Flags.input_name(file) .. ": " .. (trouble.message:gsub("^key: ", "")))
     return nil

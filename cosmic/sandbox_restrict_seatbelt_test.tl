@@ -173,7 +173,7 @@ test_child.register("store after restriction", function(_args: {string}): intege
   local restricted, why = Sandbox.restrict({})
   print("restrict=" .. tostring(restricted) .. " " .. (if why == nil then "" else tostring(why) end))
   local Csv = require("cosmic.csv")
-  local rows = assert(Csv.parse("a,b"))
+  local rows = assert(Csv.decode("a,b"))
   print("loaded=true " .. assert(assert(rows[1])[2]))
   return 0
 end)
@@ -309,7 +309,7 @@ assert(db:close())
 assert(Store.attach(copy, { unchecked_bytecode = true }))
 do local ok, trouble = Sandbox.restrict({}); say("restrict", ok, if trouble == nil then "" else tostring(trouble) end) end
 local Csv = require("cosmic.csv")
-say("loaded", true, assert(assert(Csv.parse("a,b"))[1])[2])
+say("loaded", true, assert(assert(Csv.decode("a,b"))[1])[2])
 ]], tmp, build_paths.resolve(".").projection))
   assert(said.lines["mode"] == "wal", said.raw)
   assert(assert(said.lines["restrict"]):find("^nil sandbox: restrict: the store's database .*copy%.db " ..

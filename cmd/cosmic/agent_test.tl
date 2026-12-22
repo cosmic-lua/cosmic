@@ -420,9 +420,7 @@ local function test_the_sandbox_on_the_command_line()
   assert(refused.code == Flags.REFUSED and cli({ "sessions" }, KEYED, {}).out == before.out, refused.err)
   -- policy says what runs.
   local shown = cli({ "policy" }, KEYED, {})
-  local no_bash = if Sandbox.on_macos() then "^programs: none run by Host.bash without %-%-commands, but on macOS" else
-    "^programs: none run without %-%-commands" end
-  assert(shown.out:find(no_bash) ~= nil, shown.out)
+  assert(shown.out:find("^programs: none run without %-%-commands") ~= nil, shown.out)
   local with_bash = cli({ "policy", "--commands" }, KEYED, {})
   assert(with_bash.out:find("^programs: Host.bash runs") ~= nil, with_bash.out)
   -- On macOS a run under --sandbox write marks the processes of its
@@ -502,6 +500,27 @@ local function test_ask_sends_its_images_and_refuses_a_bad_one()
     many.out .. many.err)
   -- Only ask takes it.
   assert(cli({ "chat", "--image", png }, KEYED, {}).code == Flags.REFUSED)
+end
+
+--- `--run-text` gives the model the file's words for the run tool, and `prompt` shows them.
+local function test_a_run_text_file_is_what_the_model_reads_of_run()
+  home = scratch()
+  local file = home .. "/run.txt"
+  assert(Fs.write(file, "my words of run"))
+  local r, a = cli({ "ask", "--run-text", file, "hi" }, KEYED, { text_reply("ok") })
+  assert(r.code == 0, r.err)
+  local tools = assert(Json.encode(sent(a, 1)["tools"]!))
+  assert(tools:find('"description":"my words of run"', 1, true) ~= nil and tools:find("Host", 1, true) == nil, tools)
+  local shown = cli({ "prompt", "--commands", "--run-text", file }, {}, {})
+  assert(shown.out:find('<tool name="run">\nmy words of run\n</tool>', 1, true) ~= nil, shown.out)
+  assert(Fs.write(file, "\n"))
+  for _, sub in ipairs({ "ask", "prompt" }) do
+    local words = if sub == "ask" then { sub, "--run-text", file, "hi" } else { sub, "--run-text", file } end
+    local empty = cli(words, KEYED, {})
+    assert(empty.code == Flags.REFUSED and empty.err:find("it is empty", 1, true) ~= nil, empty.err)
+  end
+  local gone = cli({ "ask", "--run-text", file .. ".none", "hi" }, KEYED, {})
+  assert(gone.code == Flags.REFUSED and gone.err:find("--run-text", 1, true) ~= nil, gone.err)
 end
 
 local function test_ask_refuses_audio_on_the_messages_api_and_a_bad_clip()

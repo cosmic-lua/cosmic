@@ -10,6 +10,7 @@ local Programs = require("lang.check_programs")
 local Receivers = require("internal.build.syntax_receivers")
 local Report = require("internal.build.syntax_report")
 local SyntaxContracts = require("internal.build.syntax_contracts")
+local SyntaxCodes = require("lang.syntax_codes")
 local Types = require("lang.types")
 
 local record Fixture
@@ -95,6 +96,16 @@ local counter: Counter = { value = 0 }
 local standard_library: Standard? = nil
 local bindings: mut {string: string} = {}
 
+--- Whether `code` is of an error of the parser.
+local function of_parser(code: string): boolean
+  for _, row in ipairs(SyntaxCodes.parser) do
+    if row.code == code then
+      return true
+    end
+  end
+  return false
+end
+
 function Fixture.subject(source: string, modules?: {string: string}): Report.Subject
   local standard = standard_library
   if standard == nil then
@@ -137,6 +148,10 @@ function Fixture.subject(source: string, modules?: {string: string}): Report.Sub
   counter.value = counter.value + 1
   local module = "t" .. tostring(counter.value)
   local run = held.run(source, module, given_modules)
+  -- A form the grammar refuses makes a tree with a hole, which no rule judges: the test would hold nothing.
+  for _, code in ipairs(run.before) do
+    assert(not of_parser(code), "the parser refused the program (" .. code .. "):\n" .. source)
+  end
   local types: mut {integer: Types.Type} = {}
   for id, t in pairs(run.lowered.types) do
     types[id] = t

@@ -19,8 +19,8 @@ int cosmic_open_regex (lua_State *L);
  * SQLite's REGEXP. One match at a time may use it. */
 struct cosmic_regex;
 
-/* Compiles `pattern` (`length` bytes) with `flags`, a string of i, m, s
- * and x. NULL with `*error` set to a static message and `*error_at` to
+/* Compiles `pattern` (`length` bytes) with `flags`, a string of i, m, s,
+ * u and x. NULL with `*error` set to a static message and `*error_at` to
  * the 0-based byte it is about where the pattern is refused, or with
  * `*error` NULL where memory ran out. */
 struct cosmic_regex *cosmic_regex_new (const char *pattern, size_t length,

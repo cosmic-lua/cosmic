@@ -61,6 +61,7 @@ test_child.register("stamped again", function(args: {string}): integer
   for _, key in ipairs(stamp_keys) do
     assert(carried[key] ~= "", "the program's database holds no " .. key)
     assert(Stamp.read(key) == carried[key], key .. " is not answered, though the database holds it")
+    assert(Stamp.written(key) == carried[key], key .. " is not the program's own as its build wrote it")
   end
   local launched, _ = Proc.relaunch()
   local file = if launched ~= nil then launched.artifact else nil end

@@ -1504,6 +1504,27 @@ local function test_an_upstream_that_does_not_answer_in_time_is_told_so(tmp: str
   end)
 end
 
+--- An upstream proxy whose connection takes no more bytes is told to the
+--- program as one that closed before the CONNECT was written, not as one
+--- that was asked and did not answer.
+local function test_an_upstream_that_cannot_be_asked_is_told_so(tmp: string)
+  Poll.run(function()
+    local through = origin(drain)
+    local up: Relay.Upstream = { host = "127.0.0.1", port = through.port, no_proxy = {}, addresses = { "127.0.0.1" } }
+    local rig = start(tmp, { grants = { "api.test:443" }, upstream = up,
+      connect = function(address: string, port: integer, timeout_ns: integer): Net.Conn?, string
+        local conn = assert(Net.connect(Net.tcp(address, port), { timeout_ns = timeout_ns }))
+        assert(conn:shutdown("write"))
+        return conn, ""
+      end })
+    local conn, head = connect_to(rig, "api.test:443")
+    local line = status_line(head)
+    assert(line:find("^HTTP/1%.1 502 ") and line:find("the upstream proxy closed before it was asked", 1, true), line)
+    local _, _ = conn:close()
+    finish(rig, through)
+  end)
+end
+
 --- An upstream proxy that closes before the end of its answer's head is
 --- told to the program as one that closed, not as one that took too long.
 local function test_an_upstream_that_closes_before_answering_is_told_so(tmp: string)

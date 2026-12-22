@@ -570,15 +570,24 @@ struct sandbox_pair {
   pid_t init;
   pid_t program;
   /* The directory an unmapped child's root is built on, which holds its
-   * root's mount points and what it wrote to its /tmp, or NULL, and the
-   * device and inode it had when made ([`remove_root`]). libc's, as the
-   * table is.
-   * TODO: remove the roots of children never waited for when the
-   * process exits, which waits on an exit hook of the core's. */
-  char *root;
-  dev_t root_dev;
-  ino_t root_ino;
+   * root's mount points and what it wrote to its /tmp, or NULL. */
+  struct root_directory *root;
 };
+
+/* A directory an unmapped child's root was built on: its absolute path,
+ * the device and inode it had when made, and how many directories
+ * [`hoist`] has named in it. libc's, as the table of pairs is. */
+struct root_directory {
+  struct root_directory *next;
+  dev_t dev;
+  ino_t ino;
+  unsigned hoisted;
+  char path[];
+};
+
+/* The root directories of children that have ended, still to be removed
+ * ([`remove_roots`]). */
+static struct root_directory *left_roots;
 
 /* Every such pair this process has not seen the end of, in `pairs`,
  * `pair_count` of them in room for `pair_room`. Room is made before a
@@ -603,31 +612,35 @@ static bool sandbox_room (void) {
   return true;
 }
 
-/* Sends `init`, an unveiled child's init this process has not reaped,
- * SIGKILL -- its pid is still its own -- which ends every process left
- * in its namespace before the init itself ends, and reaps it, waiting at
- * most a second: whether it was reaped. One that outlasts the second is
- * a process in the namespace the kernel cannot end, stuck in an
- * uninterruptible wait. */
-static bool reap_init (pid_t init) {
+/* This moment on the monotonic clock, in nanoseconds. */
+static int64_t monotonic_ns (void) {
   struct timespec now;
   clock_gettime(CLOCK_MONOTONIC, &now);
-  int64_t deadline = (int64_t)now.tv_sec * 1000000000 + now.tv_nsec + 1000000000;
+  return (int64_t)now.tv_sec * 1000000000 + now.tv_nsec;
+}
+
+/* How long a killed sandbox's processes are waited for: one that
+ * outlasts it is stuck in an uninterruptible wait, which the kernel
+ * cannot end. */
+#define REAP_NS 1000000000
+
+/* Reaps `pid`, a child that was sent SIGKILL or ends with one that was,
+ * waiting until `deadline` ([`monotonic_ns`]) at most: whether it was
+ * reaped, by this or before it. */
+static bool reap_by (pid_t pid, int64_t deadline) {
   /* Its end is waited for on a pidfd where the kernel gives one, and
-   * looked for every tenth of a millisecond where not, until the second
-   * is up, however often a signal breaks the wait. */
-  int watched = (int)syscall(SYS_pidfd_open, init, 0);
-  kill(init, SIGKILL);
+   * looked for every tenth of a millisecond where not, until the
+   * deadline, however often a signal breaks the wait. */
+  int watched = (int)syscall(SYS_pidfd_open, pid, 0);
   bool reaped = false;
   for (;;) {
     int ignored;
-    pid_t answer = waitpid(init, &ignored, WNOHANG);
-    if (answer == init || (answer < 0 && errno == ECHILD)) {
+    pid_t answer = waitpid(pid, &ignored, WNOHANG);
+    if (answer == pid || (answer < 0 && errno == ECHILD)) {
       reaped = true;
       break;
     }
-    clock_gettime(CLOCK_MONOTONIC, &now);
-    int64_t left = deadline - ((int64_t)now.tv_sec * 1000000000 + now.tv_nsec);
+    int64_t left = deadline - monotonic_ns();
     if (left <= 0) break;
     if (watched >= 0) {
       struct pollfd ended = { watched, POLLIN, 0 };
@@ -642,49 +655,311 @@ static bool reap_init (pid_t init) {
   return reaped;
 }
 
-/* Removes the directory `root`, an absolute path, an unveiled child's
- * whose init is reaped, and all of it, where it is still the directory
- * of device `dev` and inode `ino` that was made for it. Its path is
- * resolved again here, and a child given a grant above it could have
- * swapped a directory the path passes through for a link: so the walk
- * starts from a descriptor of the parent, and only once the name in it
- * is that same directory. The walk follows no link and stops at the
- * first entry it cannot remove, leaving it and what it had not reached. */
-static void remove_root (const char *root, dev_t dev, ino_t ino) {
-  const char *slash = strrchr(root, '/');
-  if (slash == NULL || slash[1] == '\0') return;
-  char parent[PATH_MAX];
-  size_t length = slash == root ? 1 : (size_t)(slash - root);
-  if (length >= sizeof parent) return;
-  memcpy(parent, root, length);
-  parent[length] = '\0';
-  int fd = open(parent, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-  if (fd < 0) return;
-  struct stat found;
-  if (fstatat(fd, slash + 1, &found, AT_SYMLINK_NOFOLLOW) == 0 && S_ISDIR(found.st_mode) &&
-      found.st_dev == dev && found.st_ino == ino)
-    (void)cosmic_remove_entry(fd, slash + 1, 0);
-  close(fd);
+/* Ends the sandbox of `init`, an unveiled child's init this process has
+ * not reaped, whose pid is so still its own: SIGKILL ends every process
+ * left in its namespace before the init itself ends. `program` is its
+ * program, or -1 where that is reaped or never started, and is reaped
+ * first: the init waits for every process of its namespace to be reaped
+ * before it ends, and the program is this process's child. Whether the
+ * init was reaped by `deadline`. */
+static bool end_sandbox (pid_t init, pid_t program, int64_t deadline) {
+  kill(init, SIGKILL);
+  if (program > 0) (void)reap_by(program, deadline);
+  return reap_by(init, deadline);
 }
 
-/* Forgets the pair at `at`, whose init is reaped, removing its root's
- * directory ([`remove_root`]): no process of the child's namespaces is
- * left then to write to it. */
-static void forget_pair (size_t at) {
-  if (pairs[at].root != NULL) {
-    remove_root(pairs[at].root, pairs[at].root_dev, pairs[at].root_ino);
-    free(pairs[at].root);
+/* What a removal of root directories may still take before it stops:
+ * `steps`, and the time until `deadline` ([`monotonic_ns`]), after which
+ * `steps` is 0. Another sandbox given the directory above a root may write
+ * there as fast as it is removed, so nothing else ends every removal. */
+struct root_budget {
+  size_t steps;
+  int64_t deadline;
+};
+
+/* A removal of a root directory under way: the directory, what it may
+ * still take, and whether this pass over it has changed anything. */
+struct root_removal {
+  int top;
+  unsigned *hoisted;
+  struct root_budget *budget;
+  bool moved;
+};
+
+/* Takes one step of `removal`, one entry looked at or one name tried:
+ * whether it may be taken. */
+static bool may_step (struct root_removal *removal) {
+  struct root_budget *budget = removal->budget;
+  if (budget->steps > 0 && monotonic_ns() >= budget->deadline) budget->steps = 0;
+  if (budget->steps == 0) return false;
+  budget->steps--;
+  return true;
+}
+
+/* The directory `name` in the one `parent` holds, opened through no link
+ * and made one its owner, whom the child ran as, may list and empty,
+ * whatever mode the child gave it. A process held to promises without
+ * `fattr` is refused the change, and so may be left the directory. The
+ * descriptor, or -1 with errno. */
+static int open_to_empty (int parent, const char *name) {
+  const int flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+  int fd = openat(parent, name, flags);
+  if (fd < 0 && errno == EACCES && fchmodat(parent, name, 0700, AT_SYMLINK_NOFOLLOW) == 0)
+    fd = openat(parent, name, flags);
+  struct stat st;
+  if (fd >= 0 && fstat(fd, &st) == 0 && (st.st_mode & 0700) != 0700) (void)fchmod(fd, 0700);
+  return fd;
+}
+
+/* The listing of the directory `fd` holds, which it takes, -1 where it
+ * was not opened; NULL where there is none. */
+static DIR *listing (int fd) {
+  DIR *dir = fd >= 0 ? fdopendir(fd) : NULL;
+  if (dir == NULL && fd >= 0) close(fd);
+  return dir;
+}
+
+/* The name [`hoist`] gives the `number`th directory it moves. */
+static void hoisted_name (char *name, size_t room, unsigned number) {
+  snprintf(name, room, "hoisted-%u", number);
+}
+
+/* Moves the directory `name`, in the one `fd` holds, to the top of the
+ * root, under the next name nothing there has. */
+static void hoist (struct root_removal *removal, int fd, const char *name) {
+  /* A directory moved to another parent has its `..` written, so it must
+   * be writable itself. */
+  int moving = open_to_empty(fd, name);
+  if (moving >= 0) close(moving);
+  int refused = EEXIST;
+  while ((refused == EEXIST || refused == ENOTEMPTY || refused == ENOTDIR) && may_step(removal)) {
+    char to[32];
+    hoisted_name(to, sizeof to, (*removal->hoisted)++);
+    refused = renameat(fd, name, removal->top, to) == 0 ? 0 : errno;
   }
+  if (refused == 0) removal->moved = true;
+}
+
+/* Empties the directory `name` at the top of the root, moving each
+ * directory in it that is not empty to the top too, and removes it: so
+ * no walk goes deeper than this, however deep a tree the child made. */
+static void remove_directory (struct root_removal *removal, const char *name) {
+  int fd = open_to_empty(removal->top, name);
+  DIR *dir = listing(fd);
+  if (dir == NULL) return;
+  struct dirent *entry;
+  while ((entry = readdir(dir)) != NULL) {
+    if (cosmic_dot_entry(entry->d_name)) continue;
+    if (!may_step(removal)) break;
+    if (unlinkat(fd, entry->d_name, 0) == 0 || unlinkat(fd, entry->d_name, AT_REMOVEDIR) == 0)
+      removal->moved = true;
+    else if (errno == ENOTEMPTY || errno == EEXIST)
+      hoist(removal, fd, entry->d_name);
+  }
+  closedir(dir);
+  if (unlinkat(removal->top, name, AT_REMOVEDIR) == 0) removal->moved = true;
+}
+
+/* One pass over the top of the root: removes each entry there, and each
+ * directory the pass moved there. */
+static void remove_top (struct root_removal *removal) {
+  unsigned next = *removal->hoisted;
+  int fd = openat(removal->top, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  DIR *dir = listing(fd);
+  if (dir == NULL) return;
+  struct dirent *entry;
+  while ((entry = readdir(dir)) != NULL) {
+    if (cosmic_dot_entry(entry->d_name)) continue;
+    if (!may_step(removal)) break;
+    if (unlinkat(fd, entry->d_name, 0) == 0 || unlinkat(fd, entry->d_name, AT_REMOVEDIR) == 0)
+      removal->moved = true;
+    else if (errno == ENOTEMPTY || errno == EEXIST)
+      remove_directory(removal, entry->d_name);
+  }
+  closedir(dir);
+  for (; next != *removal->hoisted && may_step(removal); next++) {
+    char name[32];
+    hoisted_name(name, sizeof name, next);
+    remove_directory(removal, name);
+  }
+}
+
+/* What came of a call to remove a root: it is gone, or another directory
+ * is in its place; its budget ran out; or something refused, which may
+ * pass, as a lack of descriptors does, a process that writes there still,
+ * or a mode a child gave the directory above it. */
+enum root_outcome { ROOT_GONE, ROOT_UNFINISHED, ROOT_REFUSED };
+
+/* What the refusal `number`, met on the way to a root, makes of it. */
+static enum root_outcome refused_root (int number) {
+  return number == ENOENT || number == ENOTDIR || number == ELOOP ? ROOT_GONE : ROOT_REFUSED;
+}
+
+/* Removes `root`, the root of an unveiled child whose init is reaped, and
+ * all of it, where its absolute path still leads to the directory that was
+ * made for it. The path is resolved again here, and a child given a grant
+ * above it could have swapped a directory the path passes through for a
+ * link: so the walk starts from a descriptor of the directory, opened
+ * through no link and known by its inode. An entry that cannot be removed
+ * is passed over, and the rest removed. `budget` is less on return by what
+ * it took ([`may_step`]). A directory put in the root's place between the
+ * look at it and its opening may be given its owner's modes
+ * ([`open_to_empty`]), and an empty one put there later is removed; no
+ * other is changed. A root whose name was given to something else when it
+ * was looked for is not looked for again. */
+static enum root_outcome remove_root (struct root_directory *root, struct root_budget *budget) {
+  const char *slash = strrchr(root->path, '/');
+  if (slash == NULL || slash[1] == '\0') return ROOT_GONE;
+  char parent[PATH_MAX];
+  size_t length = slash == root->path ? 1 : (size_t)(slash - root->path);
+  if (length >= sizeof parent) return ROOT_GONE;
+  memcpy(parent, root->path, length);
+  parent[length] = '\0';
+  /* The checked core's fault point "remove_root" stands for a process
+   * with no descriptor left. */
+  int above = COSMIC_FAULT("remove_root") ? (errno = EMFILE, -1) : open(parent, O_PATH | O_DIRECTORY | O_CLOEXEC);
+  if (above < 0) return refused_root(errno);
+  struct stat found;
+  int top = -1;
+  if (fstatat(above, slash + 1, &found, AT_SYMLINK_NOFOLLOW) == 0) {
+    if (found.st_dev == root->dev && found.st_ino == root->ino) top = open_to_empty(above, slash + 1);
+    else errno = ENOENT;
+  }
+  enum root_outcome outcome = top < 0 ? refused_root(errno) : ROOT_REFUSED;
+  if (top >= 0 && (fstat(top, &found) != 0 || found.st_dev != root->dev || found.st_ino != root->ino)) {
+    close(top);
+    top = -1;
+    outcome = ROOT_GONE;
+  }
+  struct root_removal removal = { top, &root->hoisted, budget, true };
+  /* Again while a pass changes something: a directory's listing may pass
+   * over an entry while others are removed. */
+  while (top >= 0 && removal.moved) {
+    if (unlinkat(above, slash + 1, AT_REMOVEDIR) == 0) {
+      outcome = ROOT_GONE;
+      break;
+    }
+    removal.moved = false;
+    remove_top(&removal);
+    if (budget->steps == 0) {
+      outcome = ROOT_UNFINISHED;
+      break;
+    }
+  }
+  if (top >= 0) close(top);
+  close(above);
+  return outcome;
+}
+
+/* The steps each root is given in the first round of a removal of them
+ * all, twice as many in each round after it. */
+#define ROOT_ROUND_STEPS 256
+
+/* Removes the roots of children that have ended, in up to `steps` steps
+ * and `nanoseconds`, in rounds that give each root as much, so one that
+ * another process keeps filling does not keep the others. What is left
+ * then is left for the next call. */
+static void remove_roots (size_t steps, int64_t nanoseconds) {
+  int64_t deadline = monotonic_ns() + nanoseconds;
+  struct root_directory *refused = NULL;
+  for (size_t round = ROOT_ROUND_STEPS; left_roots != NULL && steps > 0 && monotonic_ns() < deadline;
+       round = round > SIZE_MAX / 2 ? round : round * 2) {
+    for (struct root_directory **at = &left_roots; *at != NULL && steps > 0;) {
+      struct root_directory *root = *at;
+      size_t given = round < steps ? round : steps;
+      struct root_budget budget = { given, deadline };
+      enum root_outcome outcome = remove_root(root, &budget);
+      steps -= given - budget.steps;
+      if (outcome == ROOT_UNFINISHED) {
+        at = &root->next;
+        continue;
+      }
+      *at = root->next;
+      if (outcome == ROOT_GONE) {
+        free(root);
+      } else {
+        root->next = refused;
+        refused = root;
+      }
+    }
+  }
+  struct root_directory **end = &left_roots;
+  while (*end != NULL) end = &(*end)->next;
+  *end = refused;
+}
+
+/* Leaves `root` to be removed ([`remove_roots`]). */
+static void leave_root (struct root_directory *root) {
+  root->next = left_roots;
+  left_roots = root;
+}
+
+/* How long the removal of ended children's roots holds a wait or a start, and this
+ * process's exit or exec, which is the last to try and so takes longer. */
+#define ROOT_START_NS 1000000000
+#define ROOT_LAST_NS INT64_C(10000000000)
+
+void cosmic_remove_left_roots (void) {
+  remove_roots(SIZE_MAX, ROOT_LAST_NS);
+}
+
+/* The most steps one wait takes to remove ended children's roots, so it
+ * takes no longer for a child that wrote many: the next start of an
+ * unveiled child, or this process's exit or exec, removes what is left.
+ * TODO: remove the roots a process left that a signal ended before that,
+ * or that exec'd with such a child running, which waits on a sweep, by a
+ * later start, of the root directories in TMPDIR no process holds. */
+#define ROOT_STEPS_A_WAIT 1024
+
+/* Forgets the pair at `at`, whose init is reaped, leaving its root's
+ * directory to be removed ([`remove_roots`]): no process of the
+ * child's namespaces is left then to write to it. */
+static void forget_pair (size_t at) {
+  struct root_directory *root = pairs[at].root;
+  if (root != NULL) leave_root(root);
   pairs[at] = pairs[--pair_count];
 }
 
-/* Reaps the init of the pair at `at`, whose program is gone
- * ([`reap_init`]). A pair whose init is reaped is forgotten; one whose
+/* At this process's exit ([`keep_root`] asks for it, and [`sys.exit`], which
+ * runs no exit handler, calls it): ends each sandbox whose root is a directory
+ * here, which the kernel would end with this process anyway
+ * (core/sandbox_root.c's `cosmic_sandbox_init`), and removes every such
+ * directory. One whose processes outlast [`REAP_NS`], for all of them
+ * together, keeps its directory, as does one not removed in
+ * [`ROOT_LAST_NS`]. */
+void cosmic_end_sandboxes (void) {
+  int64_t deadline = monotonic_ns() + REAP_NS;
+  for (size_t at = 0; at < pair_count;) {
+    if (pairs[at].root != NULL && end_sandbox(pairs[at].init, pairs[at].program, deadline)) forget_pair(at);
+    else at++;
+  }
+  cosmic_remove_left_roots();
+}
+
+/* The record of the directory `path`, made with `dev` and `ino`, which
+ * is removed at this process's exit at the latest; NULL where there is no
+ * memory for it, which leaves the directory behind. */
+static struct root_directory *keep_root (const char *path, dev_t dev, ino_t ino) {
+  size_t length = strlen(path) + 1;
+  struct root_directory *root = malloc(sizeof *root + length);
+  if (root == NULL) return NULL;
+  root->next = NULL;
+  root->dev = dev;
+  root->ino = ino;
+  root->hoisted = 0;
+  memcpy(root->path, path, length);
+  static bool asked;
+  if (!asked) asked = atexit(cosmic_end_sandboxes) == 0;
+  return root;
+}
+
+/* Ends the sandbox of the pair at `at`, whose program is gone
+ * ([`end_sandbox`]). A pair whose init is reaped is forgotten; one whose
  * init outlasts the second is kept, for [`end_sandbox_inits`] to reap
  * later. */
 static void end_sandbox_init (size_t at) {
   pairs[at].program = -1;
-  if (reap_init(pairs[at].init)) forget_pair(at);
+  if (end_sandbox(pairs[at].init, -1, monotonic_ns() + REAP_NS)) forget_pair(at);
 }
 
 /* Reaps, without waiting, every init whose program is gone and that a
@@ -1575,16 +1850,33 @@ static int add_link (struct link_list *list, const char *place, const char *targ
   return 0;
 }
 
-/* Whether an unveiled path placed at a name of its own (`at`) is at
- * `place` or beneath it, where the root makes a directory for that bind
- * and so can make no link. */
-static int holds_an_at (const struct spawn_options *o, const char *place) {
-  size_t length = strlen(place);
-  for (int i = 0; i < o->unveil_count; i++) {
-    const char *at = o->unveiled_at[i];
-    if (at != NULL && strncmp(at, place, length) == 0 && (at[length] == '\0' || at[length] == '/')) return 1;
+/* The first of `names`, `count` of them sorted, that is `name` or sorts
+ * after it: its index, or `count`. */
+static size_t first_from (const char *const *names, size_t count, const char *name) {
+  size_t low = 0, high = count;
+  while (low < high) {
+    size_t middle = low + (high - low) / 2;
+    if (strcmp(names[middle], name) < 0) low = middle + 1;
+    else high = middle;
   }
-  return 0;
+  return low;
+}
+
+/* Whether an unveiled path placed at a name of its own (`at`), one of
+ * `names`, `count` of them sorted, is at `place` or beneath it, where the
+ * root makes a directory for that bind and so can make no link. */
+static bool holds_an_at (const char *const *names, size_t count, const char *place) {
+  size_t found = first_from(names, count, place);
+  if (found < count && strcmp(names[found], place) == 0) return true;
+  /* Names beneath it need not follow it at once: `/a!` sorts between
+   * `/a` and `/a/b`. */
+  char beneath[PATH_MAX + 1];
+  size_t length = strlen(place);
+  if (length >= PATH_MAX) return false;
+  memcpy(beneath, place, length);
+  memcpy(beneath + length, "/", 2);
+  found = first_from(names, count, beneath);
+  return found < count && strncmp(names[found], beneath, length + 1) == 0;
 }
 
 /* Whether `place` is a link the root does not mirror: one at a name the
@@ -1623,6 +1915,15 @@ static int host_links (const struct spawn_options *o, struct spawn_root *r) {
   struct link_list list = { NULL, 0, 0, NULL, 0, 0 };
   int failure = 0;
   char current[PATH_MAX], place[PATH_MAX], led[PATH_MAX], next[PATH_MAX];
+  /* The names binds are placed at (`at`), sorted once, so a start with
+   * thousands of grants does not compare every link with every one. */
+  size_t at_count = 0;
+  const char **at_names = cosmic_malloc((size_t)o->unveil_count * sizeof *at_names);
+  if (at_names == NULL) return ENOMEM;
+  for (int i = 0; i < o->unveil_count; i++) {
+    if (o->unveiled_at[i] != NULL) at_names[at_count++] = o->unveiled_at[i];
+  }
+  qsort(at_names, at_count, sizeof *at_names, compare_names);
   for (int i = 0; !failure && i < o->unveil_count; i++) {
     const char *given = r->given_names[i];
     if (given == NULL) continue;
@@ -1652,7 +1953,7 @@ static int host_links (const struct spawn_options *o, struct spawn_root *r) {
        * /proc, and a directory for a bind at a name of its own: no link
        * can stand there. A link into procfs (/proc/self, /dev/fd) leads to
        * the parent's pid, which the child's own procfs does not have. */
-      if (unmirrored(place) || holds_an_at(o, place)) break;
+      if (unmirrored(place) || holds_an_at(at_names, at_count, place)) break;
       if (realpath(place, led) == NULL) {
         failure = errno;
         break;
@@ -1665,6 +1966,7 @@ static int host_links (const struct spawn_options *o, struct spawn_root *r) {
     }
     if (!failure && whole) failure = add_link(&list, current, r->resolved_paths[i]);
   }
+  cosmic_free(at_names);
   /* Each pair is a place and where it leads, side by side, so a sort by
    * place keeps them together. */
   char **linked = NULL;
@@ -1698,37 +2000,84 @@ static int host_links (const struct spawn_options *o, struct spawn_root *r) {
   return failure;
 }
 
-/* Drops each link whose place a placed path holds: the path itself, or
- * a directory above it (`/` holds every name), which shows the host's
- * own there already (core/sandbox_root.c's `build_root`). The placed
- * paths are sorted once, and each ancestor of a place is looked up in
- * them, so a start with thousands of grants does not compare every link
- * with every path. Returns 0 or ENOMEM. */
-static int drop_held_names (const struct spawn_options *o, struct spawn_root *r) {
-  if (r->link_count == 0) return 0;
-  const char **placed = cosmic_malloc((size_t)o->unveil_count * sizeof *placed);
-  if (placed == NULL) return ENOMEM;
-  int root = 0;
-  for (int i = 0; i < o->unveil_count; i++) {
-    placed[i] = o->unveiled_at[i] != NULL ? o->unveiled_at[i] : r->resolved_paths[i];
-    root = root || strcmp(placed[i], "/") == 0;
+/* A name a path is placed at in the root, and which path: the order
+ * they are placed in. */
+struct placed_name {
+  const char *name;
+  int index;
+};
+
+/* By name, and one placed at another's name after it, which covers it. */
+static int compare_placed_names (const void *a, const void *b) {
+  const struct placed_name *x = a, *y = b;
+  int order = strcmp(x->name, y->name);
+  return order != 0 ? order : (x->index > y->index) - (x->index < y->index);
+}
+
+/* The path placed at the directory `name`, among `placed`, `count` of
+ * them sorted: the last placed there, or -1. */
+static int placed_at (const struct placed_name *placed, int count, const char *name) {
+  int low = 0, high = count;
+  while (low < high) {
+    int middle = low + (high - low) / 2;
+    if (strcmp(placed[middle].name, name) <= 0) low = middle + 1;
+    else high = middle;
   }
-  qsort(placed, (size_t)o->unveil_count, sizeof *placed, compare_names);
+  return low > 0 && strcmp(placed[low - 1].name, name) == 0 ? placed[low - 1].index : -1;
+}
+
+/* The placed path that shows the directory `name` is in: the one placed
+ * at its nearest directory above, or, with `itself`, at `name`; -1 where
+ * the root's own directories hold it. */
+static int shown_by (const struct placed_name *placed, int count, const char *name, bool itself) {
   char prefix[PATH_MAX];
+  size_t length = strlen(name);
+  if (length >= sizeof prefix) return -1;
+  memcpy(prefix, name, length + 1);
+  int found = itself ? placed_at(placed, count, prefix) : -1;
+  for (size_t n = length; found < 0 && n-- > 1;) {
+    if (prefix[n] != '/') continue;
+    prefix[n] = '\0';
+    found = placed_at(placed, count, prefix);
+  }
+  return found < 0 && length > 1 ? placed_at(placed, count, "/") : found;
+}
+
+/* Whether the path `from`, bound at `at`, shows `path` at `name`, a name
+ * beneath `at`: whether the rest of each is the same. */
+static bool shows (const char *from, const char *at, const char *path, const char *name) {
+  /* `/` ends in the slash that parts it from what is beneath it. */
+  size_t above = strcmp(from, "/") == 0 ? 0 : strlen(from);
+  size_t over = strcmp(at, "/") == 0 ? 0 : strlen(at);
+  return strncmp(path, from, above) == 0 && path[above] == '/' && strcmp(path + above, name + over) == 0;
+}
+
+/* What the placed paths, whose names are sorted once here so a start
+ * with thousands of grants does not compare every name with every path,
+ * say of the names among them. A link whose place one holds -- the path
+ * itself, or a directory above it (`/` holds every name) -- is dropped:
+ * the path shows the host's own there already (core/sandbox_root.c's
+ * `build_root`). And a path whose name another placed above it shows it at
+ * already ([`shows`]) is marked (core/sandbox.h's `shown`). Returns 0 or ENOMEM. */
+static int settle_names (const struct spawn_options *o, struct spawn_root *r) {
+  struct placed_name *placed = cosmic_malloc((size_t)o->unveil_count * sizeof *placed);
+  if (placed == NULL) return ENOMEM;
+  for (int i = 0; i < o->unveil_count; i++) {
+    placed[i].name = o->unveiled_at[i] != NULL ? o->unveiled_at[i] : r->resolved_paths[i];
+    placed[i].index = i;
+  }
+  qsort(placed, (size_t)o->unveil_count, sizeof *placed, compare_placed_names);
+  for (int i = 0; i < o->unveil_count; i++) {
+    const char *name = o->unveiled_at[i] != NULL ? o->unveiled_at[i] : r->resolved_paths[i];
+    int by = shown_by(placed, o->unveil_count, name, false);
+    r->resolved_ids[i].shown =
+      by >= 0 && shows(r->resolved_paths[by],
+                       o->unveiled_at[by] != NULL ? o->unveiled_at[by] : r->resolved_paths[by],
+                       r->resolved_paths[i], name);
+  }
   int kept = 0;
   for (int i = 0; i < r->link_count; i++) {
-    const char *name = r->link_places[i];
-    int held = root;
-    size_t length = strlen(name);
-    memcpy(prefix, name, length + 1);
-    for (size_t n = 1; !held && n <= length; n++) {
-      if (name[n] != '/' && name[n] != '\0') continue;
-      prefix[n] = '\0';
-      const char *key = prefix;
-      held = bsearch(&key, placed, (size_t)o->unveil_count, sizeof *placed, compare_names) != NULL;
-      prefix[n] = name[n];
-    }
-    if (held) continue;
+    if (shown_by(placed, o->unveil_count, r->link_places[i], true) >= 0) continue;
     r->link_places[kept] = r->link_places[i];
     r->link_targets[kept] = r->link_targets[i];
     kept++;
@@ -2015,7 +2364,7 @@ static int resolve_root (const char **path_given, const char **cwd_given, struct
     }
   }
   if (!prepare_error && o->unveil_count > 0) prepare_error = host_links(o, r);
-  if (!prepare_error && o->unveil_count > 0) prepare_error = drop_held_names(o, r);
+  if (!prepare_error && o->unveil_count > 0) prepare_error = settle_names(o, r);
   if (!prepare_error && o->unveiling && !o->proc_only) {
     const char *base = getenv("TMPDIR");
     if (base == NULL || base[0] != '/') base = "/tmp";
@@ -2095,6 +2444,8 @@ static int spawn_answer (lua_State *L, int status_read, pid_t pid, const char *r
     if (pid > 0) cosmic_reap(pid);
 #if defined(__linux__)
     if (pid > 0) sandbox_reaped(pid);
+    /* A start that failed leaves no root to the next, where it can. */
+    remove_roots(SIZE_MAX, ROOT_START_NS);
 #endif
     int number = received == sizeof child_error ? child_error : (read_error != 0 ? read_error : EIO);
 #if defined(__linux__)
@@ -2252,6 +2603,9 @@ COSMIC_SYSCALL(spawn, 1) {
   if (o.unveiling || o.offline || o.credentials || o.granting) return cosmic_fail(L, ENOSYS);
 #else
   if (o.unveiling && !sandbox_room()) return cosmic_fail(L, errno);
+  /* What the waits left of ended children's roots goes before another is
+   * made, so they do not add up. */
+  if (o.unveiling) remove_roots(SIZE_MAX, ROOT_START_NS);
   /* A test worker a Landlock ruleset holds is started with
    * COSMIC_TEST_HELD naming its module (internal/build/confine.tl's
    * `held_variable`), and every process it starts inherits the hold. The
@@ -2630,31 +2984,31 @@ COSMIC_SYSCALL(spawn, 1) {
     /* Room was made before the child started, but a finalizer the Lua
      * calls since then ran could have spawned into it: where there is
      * none left and no more to be had, the start fails, its init and
-     * program ended and reaped rather than left unrecorded, where nothing
-     * would ever reap the init. The program is reaped first: an init
-     * ended by SIGKILL waits for every process of its namespace to be
-     * reaped before it ends, and the program is this process's child.
-     * One that outlasts reap_init's second is left, as there is no room
-     * to record it. The checked core's fault point "spawn_pair_room"
-     * stands for the lack of room. */
+     * program ended and reaped ([`end_sandbox`]) rather than left
+     * unrecorded, where nothing would ever reap the init. One that
+     * outlasts [`REAP_NS`] is left, as there is no room to record it. The
+     * checked core's fault point "spawn_pair_room" stands for the lack of
+     * room. */
     bool room = init > 0 && !COSMIC_FAULT("spawn_pair_room") &&
                 (pair_count < pair_room || sandbox_room());
     if (room) {
       /* A mapped child's root is a tmpfs of its own namespace, so the
        * directory under it is empty here and goes now; an unmapped
-       * one's is the directory itself, kept until its init is reaped. A
-       * copy refused for lack of memory leaves it behind. */
-      char *kept = NULL;
+       * one's is the directory itself, kept until its init is reaped. */
+      struct root_directory *kept = NULL;
       if (root_dir[0] != '\0' && rmdir(root_dir) != 0 && (errno == ENOTEMPTY || errno == EEXIST))
-        kept = strdup(root_dir);
+        kept = keep_root(root_dir, root.root_dev, root.root_ino);
       root_dir[0] = '\0';
-      pairs[pair_count++] = (struct sandbox_pair){ init, program, kept, root.root_dev, root.root_ino };
+      pairs[pair_count++] = (struct sandbox_pair){ init, program, kept };
       if (program < 0) end_sandbox_init(pair_count - 1);
     } else if (init > 0) {
-      kill(init, SIGKILL);
-      if (program > 0) cosmic_reap(program);
-      bool reaped = reap_init(init);
-      if (reaped && root_dir[0] != '\0') remove_root(root_dir, root.root_dev, root.root_ino);
+      bool reaped = end_sandbox(init, program, monotonic_ns() + REAP_NS);
+      struct root_directory *left =
+        reaped && root_dir[0] != '\0' ? keep_root(root_dir, root.root_dev, root.root_ino) : NULL;
+      if (left != NULL) {
+        leave_root(left);
+        remove_roots(SIZE_MAX, ROOT_START_NS);
+      }
       /* A program that never started has said why, which spawn_answer
        * reports. */
       if (program > 0) {
@@ -2692,6 +3046,7 @@ COSMIC_SYSCALL(waitpid, 2) {
 #if defined(__linux__)
   if (answer > 0) sandbox_reaped(answer);
   end_sandbox_inits();
+  if (answer > 0) remove_roots(ROOT_STEPS_A_WAIT, ROOT_START_NS);
 #endif
   lua_pushinteger(L, answer);
   lua_rawset(L, -5);
@@ -3035,9 +3390,11 @@ COSMIC_SYSCALL(fork, 1) {
   cosmic_profile_forked(pid);
 #if defined(__linux__)
   if (pid == 0) {
-    /* The pairs are the parent's children, not this process's: a wait
-     * here ends none of them. */
+    /* The pairs are the parent's children, not this process's, and so are
+     * the roots of those that ended: a wait or an exit here ends and
+     * removes none of them. */
     pair_count = 0;
+    left_roots = NULL;
     /* Nor are the parent's /proc handles its own. */
     inspected_by = 0;
     if (scoped && (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 ||

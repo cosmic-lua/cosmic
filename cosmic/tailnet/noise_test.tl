@@ -95,7 +95,7 @@ local function wires(v: NoiseVector, dir: string): string
   local init = Noise.initiate(machine, control.public, v.version,
     { ephemeral = assert(Key.secret("x25519", unhex(v.client_ephemeral))) })
   local to_client = Stream.collect()
-  local server = assert(Noise.accept(Stream.from_string(init.message), to_client, control,
+  local server = assert(Noise.accept(init.message, Stream.from_string(""), to_client, control,
     { ephemeral = assert(Key.secret("x25519", unhex(v.server_ephemeral))) }))
   local to_server = Stream.collect()
   local client = assert(Noise.finish(init, Stream.from_string(to_client:result()), to_server))
@@ -143,7 +143,7 @@ local function test_server_matches_go()
     local control = assert(TailKey.parse_private(v.control_private))
     local machine = assert(TailKey.parse_private(v.machine_private))
     local sink = Stream.collect()
-    local conn = assert(Noise.accept(Stream.from_string(unhex(v.initiation) .. wires(v, "c2s")), sink, control,
+    local conn = assert(Noise.accept(unhex(v.initiation), Stream.from_string(wires(v, "c2s")), sink, control,
       { ephemeral = assert(Key.secret("x25519", unhex(v.server_ephemeral))) }))
     assert(Codec.hex(sink:result()) == v.response, where .. ": response")
     assert(Codec.hex(conn.handshake_hash) == v.handshake_hash, where .. ": handshake hash")
@@ -169,7 +169,7 @@ local function client_reading(after: function(server: Noise.Conn, sent: Stream.C
   local machine, control = TailKey.generate(), TailKey.generate()
   local init = Noise.initiate(machine, control.public, 130)
   local to_client = Stream.collect()
-  local server = assert(Noise.accept(Stream.from_string(init.message), to_client, control))
+  local server = assert(Noise.accept(init.message, Stream.from_string(""), to_client, control))
   local response = to_client:result()
   return assert(Noise.finish(init, Stream.from_string(response .. after(server, to_client)), Stream.collect()))
 end
@@ -178,7 +178,7 @@ local function test_a_tampered_frame_ends_reading()
   local machine, control = TailKey.generate(), TailKey.generate()
   local init = Noise.initiate(machine, control.public, 130)
   local to_client = Stream.collect()
-  local server = assert(Noise.accept(Stream.from_string(init.message), to_client, control))
+  local server = assert(Noise.accept(init.message, Stream.from_string(""), to_client, control))
   assert(server:write("first"))
   assert(server:write("second"))
   local all = to_client:result()
@@ -263,7 +263,7 @@ local function test_a_timeout_inside_a_frame_loses_no_bytes()
   local machine, control = TailKey.generate(), TailKey.generate()
   local init = Noise.initiate(machine, control.public, 130)
   local to_client = Stream.collect()
-  local server = assert(Noise.accept(Stream.from_string(init.message), to_client, control))
+  local server = assert(Noise.accept(init.message, Stream.from_string(""), to_client, control))
   local response = to_client:result()
   assert(server:write("hello, frame"))
   local frame = to_client:result():sub(#response + 1)
@@ -288,12 +288,19 @@ local function test_handshake_refusals()
   -- A server holding another key: the response does not open.
   local init2 = Noise.initiate(machine, control.public, 130)
   local wrong = Stream.collect()
-  local server, why2 = Noise.accept(Stream.from_string(init2.message), wrong, other)
+  local server, why2 = Noise.accept(init2.message, Stream.from_string(""), wrong, other)
   refused(server, why2, "does not open")
-  -- A short initiation: an error frame goes back, as Go's.
-  local back = Stream.collect()
-  local short = Noise.accept(Stream.from_string(""), back, control, { initiation = "short" })
-  assert(short == nil and back:result():sub(1, 1) == "\x03")
+  -- An initiation of the wrong size, type or length: an error frame goes
+  -- back, as Go's.
+  local good = init2.message
+  for want, bad in pairs({
+      size = "short", type = good:sub(1, 2) .. "\2" .. good:sub(4), length = good:sub(1, 4) .. "\95" .. good:sub(6),
+  }) do
+    local back = Stream.collect()
+    local conn, why3 = Noise.accept(bad, Stream.from_string(""), back, control)
+    refused(conn, why3, want)
+    assert(back:result():sub(1, 1) == "\x03")
+  end
   local used = Noise.initiate(machine, control.public, 1)
   local _ = Noise.finish(used, Stream.from_string(""), Stream.collect())
   Test.raises(function()
@@ -313,7 +320,7 @@ local function test_reads_and_writes_in_tasks_at_once()
     local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0), { timeout_ns = Clock.seconds(20) }))
     local server_task = Poll.spawn(function()
       local raw <close> = assert(listener:accept())
-      local conn = assert(Noise.accept(raw, raw, control))
+      local conn = assert(Noise.accept(assert(Stream.read_exact(raw, Noise.INITIATION_SIZE)), raw, raw, control))
       assert(conn.peer.bytes == machine.public.bytes)
       -- Echo everything back while the client still writes.
       while true do

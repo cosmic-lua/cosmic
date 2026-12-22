@@ -74,10 +74,12 @@ local Clock = require("cosmic.clock")
 local Errors = require("cosmic.errors")
 local Failure = require("cosmic.failure")
 local Key = require("cosmic.key")
+local Packet = require("cosmic.netstack.packet")
 local Rand = require("cosmic.rand")
 local AllowedIps = require("cosmic.tailnet.wireguard.allowedips")
 local Noise = require("cosmic.tailnet.wireguard.noise")
 local Replay = require("cosmic.tailnet.wireguard.replay")
+local Heap = require("internal.cosmic.heap")
 local Ip = require("internal.cosmic.ip")
 local Tickers = require("internal.cosmic.ticker")
 
@@ -98,6 +100,8 @@ local UNDER_LOAD_AFTER_TIME <const> = SECOND
 --- Packets a peer holds while it has no session, the oldest dropped
 --- first (wireguard-go's QueueStagedSize).
 local STAGED <const> = 128
+--- Callback records a device keeps to fill again.
+local MAX_SPARE <const> = 64
 --- The largest plaintext a transport message carries.
 local MAX_CONTENT <const> = 65535 - Noise.KEEPALIVE_SIZE - 8
 local ZERO_TIMESTAMP <const> = string.rep("\0", 12)
@@ -225,6 +229,35 @@ local enum Timer
   "persistent_keepalive"
 end
 
+--- An entry of the device's heap of peers with timers.
+local record Wake
+  --- The peer's public key.
+  public: string
+  --- No later than the first of its timers is due.
+  at: integer
+end
+
+--- The heap entries a device holds before it drops the stale ones.
+local MIN_WAKES <const> = 64
+
+--- Whether `a` comes before `b` in the heap.
+local function sooner(a: Wake, b: Wake): boolean
+  return a.at < b.at
+end
+
+--- A packet that waits for a session: `head`, then bytes `first` to
+--- `last` of `rest`.
+local record Staged
+  --- Its first bytes, its IP header at least; "" in a keepalive.
+  mut head: string
+  --- What holds the rest.
+  mut rest: string
+  --- The first byte of `rest` in the packet.
+  mut first: integer
+  --- The last, less than `first` where none is.
+  mut last: integer
+end
+
 --- A peer, by its public key.
 local record Peer
   --- Its public key, 32 bytes.
@@ -271,12 +304,12 @@ local record Peer
   --- The session this side answered and has not yet heard under.
   mut next?: Keypair
   --- Packets waiting for a session.
-  mut staged: mut {string}
-  --- The rest of each packet of `staged`, by the same index: what
-  --- [`send`] was given apart from the packet's head, else "".
-  mut staged_rest: mut {string}
+  mut staged: mut {Staged}
   --- When each timer is due, on the device's clock.
   mut timers: mut {Timer: integer}
+  --- Its entry in the device's heap, while it has one; any other there
+  --- is stale.
+  mut wake?: Wake
   --- Initiations sent again since the last that was not a retry.
   mut attempts: integer
   --- Whether data came while a keepalive was due.
@@ -303,13 +336,13 @@ end
 --- A callback the device owes, made once its own work is done.
 local record Out
   --- Whether it delivers a packet rather than sends a datagram.
-  deliver: boolean
+  mut deliver: boolean
   --- The packet or datagram.
-  data: string
+  mut data: string
   --- The peer's public key, nil for a cookie reply.
-  public?: string
+  mut public?: string
   --- Where a datagram goes.
-  endpoint?: string
+  mut endpoint?: string
 end
 
 --- The newest initiation time of a removed peer, kept for
@@ -325,6 +358,15 @@ end
 local record Due
   peer: Peer
   timer: Timer
+end
+
+--- When the first timer of `peer` is due; nil where none is set.
+local function first_due(peer: Peer): integer?
+  local best: integer? = nil
+  for _, at in pairs(peer.timers) do
+    if best == nil or at < best then best = at end
+  end
+  return best
 end
 
 --- What was raised, as text with the stack it was raised from, which is
@@ -371,6 +413,15 @@ local class Device
   peers: mut {string: Peer}
   --- Internal: the routes to its peers.
   allowed: AllowedIps.Table
+  --- Internal: an entry for each peer with a timer set, by when to look
+  --- at it, and stale ones of the peers' before.
+  mut wakes: mut {integer: Wake}
+  --- Internal: how many entries `wakes` holds.
+  mut wakes_size: integer
+  --- Internal: how many it may hold before the stale ones are dropped.
+  mut wakes_limit: integer
+  --- Internal: the packet [`send`] was given, filled again by each.
+  sending: Staged
   --- Internal: what each index it chose stands for.
   indices: mut {integer: Entry}
   --- Internal: when the current second of counting handshakes began.
@@ -379,8 +430,12 @@ local class Device
   mut load_count: integer
   --- Internal: until when it is under load.
   mut load_until: integer
-  --- Internal: callbacks owed, in order.
+  --- Internal: callbacks owed, in order, from `out_first` to
+  --- `out_last`.
   out: mut {integer: Out}
+  --- Internal: up to [`MAX_SPARE`] entries taken off `out`, for [`owe`]
+  --- to fill again.
+  spare: mut {Out}
   --- Internal: the first of `out` not yet made.
   mut out_first: integer
   --- Internal: the last of `out`.
@@ -405,11 +460,17 @@ local class Device
     self.depth = self.depth + 1
   end
 
-  --- Internal: owes `o`.
-  function owe(self, o: Out)
+  --- Internal: owes a callback, as [`Out`] says.
+  function owe(self, deliver: boolean, data: string, public?: string, endpoint?: string)
     local last = self.out_last + 1
-    self.out[last] = o
     self.out_last = last
+    local o = table.remove(self.spare)
+    if o == nil then
+      o = { deliver = deliver, data = data, public = public, endpoint = endpoint }
+    else
+      o.deliver, o.data, o.public, o.endpoint = deliver, data, public, endpoint
+    end
+    self.out[last] = o
   end
 
   --- Internal: one of its own calls ends; at the outermost, makes the
@@ -422,15 +483,21 @@ local class Device
     self.flushing = true
     local raise: (function())? = nil
     while self.out_first <= self.out_last do
-      local first = self.out_first
-      local o = self.out[first]!
-      self.out[first] = nil
-      self.out_first = first + 1
+      local at = self.out_first
+      local o = self.out[at]!
+      local deliver, data, public, endpoint = o.deliver, o.data, o.public, o.endpoint
+      self.out[at] = nil
+      self.out_first = at + 1
+      if #self.spare < MAX_SPARE then
+        -- The packet is not kept till the entry is filled again.
+        o.data = ""
+        self.spare[#self.spare + 1] = o
+      end
       local ok, err: boolean, string?
-      if o.deliver then
-        ok, err = xpcall(self.deliver_out, traced, o.data, o.public!)
+      if deliver then
+        ok, err = xpcall(self.deliver_out, traced, data, public!)
       else
-        ok, err = xpcall(self.send_out, traced, o.data, o.public, o.endpoint)
+        ok, err = xpcall(self.send_out, traced, data, public, endpoint)
       end
       if not ok and raise == nil then raise = function() error(err, 0) end end
     end
@@ -455,14 +522,65 @@ local class Device
   --- Internal: owes a datagram to `peer`.
   function emit(self, peer: Peer, datagram: string)
     peer.sent = peer.sent + #datagram
-    self:owe({ deliver = false, data = datagram, public = peer.public, endpoint = peer.endpoint })
+    self:owe(false, datagram, peer.public, peer.endpoint)
   end
 
   --- Internal: sets `timer` of `peer` due at `at`, waking [`run`] if it
-  --- plans to wait longer.
+  --- plans to wait longer. A timer cleared or put off leaves the peer's
+  --- entry in `wakes` as it is, for [`earliest`] to correct, so the
+  --- timers each packet moves touch no heap.
   function arm(self, peer: Peer, timer: Timer, at: integer)
     peer.timers[timer] = at
-    self.ticker:armed(at)
+    local wake = peer.wake
+    if wake == nil or at < wake.at then
+      self:wake_at(peer, at)
+      self.ticker:armed(at)
+    end
+  end
+
+  --- Internal: puts `peer` in `wakes` at `at`, its entry before stale.
+  --- Stale entries are dropped once they are most of a large heap, else
+  --- one may stay for each time a peer's first timer is cleared and set.
+  function wake_at(self, peer: Peer, at: integer)
+    if self.wakes_size >= self.wakes_limit then
+      local all, size = self.wakes, 0
+      local kept: mut {integer: Wake} = {}
+      for i = 1, self.wakes_size do
+        local wake = all[i]!
+        local owner = self.peers[wake.public]
+        if owner ~= nil and owner ~= peer and owner.wake == wake then
+          size = size + 1
+          kept[size] = wake
+        end
+      end
+      Heap.make(kept, size, sooner)
+      self.wakes, self.wakes_size, self.wakes_limit = kept, size, math.max(MIN_WAKES, 2 * size)
+    end
+    local wake: Wake = { public = peer.public, at = at }
+    peer.wake = wake
+    self.wakes_size = self.wakes_size + 1
+    Heap.push(self.wakes, self.wakes_size, wake, sooner)
+  end
+
+  --- Internal: the peer whose timer is due first, and when, where that is
+  --- not past `limit`; nil where none is. Stale entries above it are
+  --- dropped, and ones too early corrected.
+  function earliest(self, limit: integer): (Peer, integer) | (nil)
+    while self.wakes_size > 0 do
+      local top = self.wakes[1]!
+      if top.at > limit then return nil end
+      local peer = self.peers[top.public]
+      local live = peer ~= nil and peer.wake == top
+      local at = if live then first_due(peer!) else nil end
+      if live and at == top.at then return peer!, top.at end
+      local _ = Heap.pop(self.wakes, self.wakes_size, sooner)
+      self.wakes_size = self.wakes_size - 1
+      if live then
+        peer!.wake = nil
+        if at ~= nil then self:wake_at(peer!, at) end
+      end
+    end
+    return nil
   end
 
   --- Internal: a new index, unused.
@@ -631,7 +749,7 @@ local class Device
     if state == nil or index == nil then return end
     local initiator = peer.state == "response_consumed"
     if not initiator and peer.state ~= "response_created" then return end
-    local first, second = Noise.keys(state.chaining_key)
+    local first, second = Noise.keys(state)
     local keypair: Keypair = {
       send_key = if initiator then first else second end, receive_key = if initiator then second else first end,
       send_nonce = 0, filter = Replay.new(), initiator = initiator, created = self.clock(), local_index = index,
@@ -672,55 +790,61 @@ local class Device
     return true
   end
 
+  --- Internal: `peer`'s current session, where it is fit to send under.
+  function sendable(self, peer: Peer): Keypair?
+    local keypair = peer.current
+    if keypair == nil or not math.ult(keypair.send_nonce, REJECT_AFTER_MESSAGES) or
+        self.clock() - keypair.created >= REJECT_AFTER_TIME then
+      return nil
+    end
+    return keypair
+  end
+
+  --- Internal: seals the packet of `head` and then bytes `first` to
+  --- `last` of `rest` under `keypair`, and owes it to `peer`: the bytes
+  --- of the packet.
+  function seal(self, peer: Peer, keypair: Keypair, head: string, rest: string, first: integer,
+                last: integer): integer
+    local nonce = keypair.send_nonce
+    keypair.send_nonce = nonce + 1
+    local length = #head + last - first + 1
+    self:emit(peer, Noise.transport(keypair.send_key, keypair.remote_index, nonce, head, rest, first, last,
+      Noise.padding(length, self.mtu)))
+    return length
+  end
+
+  --- Internal: sets the timers after messages sealed for `peer`, one or
+  --- more of them a packet where `data`, and begins a handshake where the
+  --- session has had its time.
+  function sealed(self, peer: Peer, data: boolean)
+    self:traversal(peer)
+    self:any_sent(peer)
+    if data then self:data_sent(peer) end
+    self:keep_fresh_sending(peer)
+  end
+
   --- Internal: sends what `peer` holds, under its current session, or
   --- begins a handshake where it has none fit to send under.
   function send_staged(self, peer: Peer)
-    if #peer.staged == 0 then return end
-    local keypair = peer.current
-    local now = self.clock()
-    if keypair == nil or not math.ult(keypair.send_nonce, REJECT_AFTER_MESSAGES) or
-        now - keypair.created >= REJECT_AFTER_TIME then
+    local staged = peer.staged
+    if #staged == 0 then return end
+    local keypair = self:sendable(peer)
+    if keypair == nil then
       self:send_initiation(peer, false)
       return
     end
-    local messages: mut {string} = {}
+    local left: mut {Staged} = {}
+    peer.staged = left
     local data = false
-    local staged, staged_rest = peer.staged, peer.staged_rest
-    local exhausted = false
-    local taken = 0
-    for i, packet in ipairs(staged) do
-      local nonce = keypair.send_nonce
-      if not math.ult(nonce, REJECT_AFTER_MESSAGES) then
-        exhausted = true
-        break
+    for _, p in ipairs(staged) do
+      if not math.ult(keypair.send_nonce, REJECT_AFTER_MESSAGES) then
+        -- The session has no message left: the rest wait for the next.
+        left[#left + 1] = p
+      elseif self:seal(peer, keypair, p.head, p.rest, p.first, p.last) > 0 then
+        data = true
       end
-      keypair.send_nonce = nonce + 1
-      local rest = staged_rest[i]!
-      local length = #packet + #rest
-      local pad = Noise.padding(length, self.mtu)
-      if pad > 0 then rest = rest .. string.rep("\0", pad) end
-      messages[#messages + 1] = Noise.transport(keypair.send_key, keypair.remote_index, nonce, packet, rest)
-      if length > 0 then data = true end
-      taken = taken + 1
     end
-    local left: mut {string} = {}
-    local left_rest: mut {string} = {}
-    for i = taken + 1, #staged do
-      left[#left + 1] = staged[i]!
-      left_rest[#left_rest + 1] = staged_rest[i]!
-    end
-    peer.staged, peer.staged_rest = left, left_rest
-    self:traversal(peer)
-    self:any_sent(peer)
-    for _, message in ipairs(messages) do
-      self:emit(peer, message)
-    end
-    if data then self:data_sent(peer) end
-    if exhausted then
-      self:send_initiation(peer, false)
-      return
-    end
-    self:keep_fresh_sending(peer)
+    self:sealed(peer, data)
   end
 
   --- Internal: begins a handshake where the current session is old,
@@ -746,21 +870,21 @@ local class Device
     end
   end
 
-  --- Internal: puts `packet`, then `rest` where given, in `peer`'s
-  --- queue, dropping the oldest when full.
-  function stage(self, peer: Peer, packet: string, rest?: string)
-    local staged, staged_rest = peer.staged, peer.staged_rest
-    if #staged >= STAGED then
-      table.remove(staged, 1)
-      table.remove(staged_rest, 1)
-    end
-    staged[#staged + 1] = packet
-    staged_rest[#staged_rest + 1] = rest or ""
+  --- Internal: puts the packet of `head` and then bytes `first` to `last`
+  --- of `rest` in `peer`'s queue, dropping the oldest when full. A range
+  --- under half of `rest` is copied out: the packet may wait long, and
+  --- would keep all of `rest` till it goes.
+  function stage(self, peer: Peer, head: string, rest: string, first: integer, last: integer)
+    local staged = peer.staged
+    if #staged >= STAGED then table.remove(staged, 1) end
+    local length = last - first + 1
+    if length < #rest // 2 then rest, first, last = rest:sub(first, last), 1, length end
+    staged[#staged + 1] = { head = head, rest = rest, first = first, last = last }
   end
 
   --- Internal: sends a keepalive, unless packets wait to go anyway.
   function send_keepalive(self, peer: Peer)
-    if #peer.staged == 0 then self:stage(peer, "") end
+    if #peer.staged == 0 then self:stage(peer, "", "", 1, 0) end
     self:send_staged(peer)
   end
 
@@ -774,7 +898,7 @@ local class Device
     self:drop_handshake_index(peer)
     peer.handshake = nil
     peer.state = "zeroed"
-    peer.staged, peer.staged_rest = {}, {}
+    peer.staged = {}
   end
 
   --- Internal: runs `timer` of `peer`, now due.
@@ -782,7 +906,7 @@ local class Device
     if timer == "retransmit_handshake" then
       if peer.attempts > MAX_TIMER_HANDSHAKES then
         peer.timers["send_keepalive"] = nil
-        peer.staged, peer.staged_rest = {}, {}
+        peer.staged = {}
         if peer.timers["zero_key_material"] == nil then
           self:arm(peer, "zero_key_material", self.clock() + REJECT_AFTER_TIME * 3)
         end
@@ -836,7 +960,7 @@ local class Device
     end
     local reply = Noise.cookie_reply(message, (string.unpack("<I4", message, 5)), self.cookie_key,
       Noise.cookie(secret, endpoint), assert(Rand.entropy(Cipher.extended_nonce_length)))
-    self:owe({ deliver = false, data = reply, endpoint = endpoint })
+    self:owe(false, reply, nil, endpoint)
     return false
   end
 
@@ -926,30 +1050,17 @@ local class Device
     return ""
   end
 
-  --- Internal: whether the IP packet `packet`, from `peer`, is whole and
-  --- from an address of its AllowedIPs; then the packet cut to its own
-  --- length.
+  --- Internal: the IP packet `packet`, from `peer`, cut to its own
+  --- length; nil where it is not whole, or not from an address of the
+  --- peer's AllowedIPs.
   function from_peer(self, peer: Peer, packet: string): string?
-    local version = string.byte(packet, 1)! >> 4
-    local source: string
-    if version == 4 then
-      if #packet < 20 then return nil end
-      local length = string.unpack(">I2", packet, 3)
-      if length > #packet or length < 20 then return nil end
-      -- Cut to its length only where padding follows: a cut copies.
-      if length < #packet then packet = packet:sub(1, length) end
-      source = packet:sub(13, 16)
-    elseif version == 6 then
-      if #packet < 40 then return nil end
-      local length = string.unpack(">I2", packet, 5) + 40
-      if length > #packet then return nil end
-      if length < #packet then packet = packet:sub(1, length) end
-      source = packet:sub(9, 24)
-    else
-      return nil
-    end
+    local source, _, length = Packet.addresses(packet)
+    if source == nil or length > #packet then return nil end
     for _, prefix in ipairs(peer.prefixes) do
-      if Ip.contains(prefix, source) then return packet end
+      if Ip.contains(prefix, source) then
+        -- Cut only where padding follows: a cut copies.
+        return if length < #packet then packet:sub(1, length) else packet end
+      end
     end
     return nil
   end
@@ -986,7 +1097,7 @@ local class Device
       if packet == nil then
         why = "a packet from outside its peer's AllowedIPs, or malformed"
       else
-        self:owe({ deliver = true, data = packet, public = peer.public })
+        self:owe(true, packet, peer.public)
       end
     end
     self:keep_fresh_receiving(peer)
@@ -1032,32 +1143,40 @@ local class Device
   --- Sends `packet`, a whole IP packet, to the peer whose AllowedIPs
   --- hold its destination: at once under a session, or once a handshake
   --- it begins completes. With `rest`, the packet is `packet` (which
-  --- holds at least its IP header) then `rest`, sealed with no join.
-  --- False where no peer's prefixes hold it, or it is no IP packet or
-  --- too long.
-  function send(self, packet: string, rest?: string): boolean
+  --- holds at least its IP header) then bytes `first` to `last` of `rest`
+  --- (all of it where nil), sealed with no join. False where no peer's
+  --- prefixes hold it, or it is no IP packet or too long.
+  function send(self, packet: string, rest?: string, first?: integer, last?: integer): boolean
     if self.closed then return false end
     self.counts.sent = self.counts.sent + 1
-    local version = (string.byte(packet, 1) or 0) >> 4
-    local destination: string? = nil
-    if version == 4 and #packet >= 20 then
-      destination = packet:sub(17, 20)
-    elseif version == 6 and #packet >= 40 then
-      destination = packet:sub(25, 40)
-    end
-    local length = #packet
-    if rest ~= nil then length = length + #rest end
-    local public = if destination ~= nil and length <= MAX_CONTENT then self.allowed:lookup(destination) else nil end
+    local more = rest or ""
+    local from, to = first or 1, last or #more
+    local _, destination = Packet.addresses(packet)
+    local public = if destination ~= nil and #packet + to - from + 1 <= MAX_CONTENT then self.allowed:lookup(destination) else nil end
     local peer = if public ~= nil then self.peers[public] else nil end
     if peer == nil then
       self.counts.unrouted = self.counts.unrouted + 1
       return false
     end
-    self:stage(peer, packet, rest)
+    local p = self.sending
+    p.head, p.rest, p.first, p.last = packet, more, from, to
     self:enter()
-    local ok, err = xpcall(self.send_staged, traced, self, peer)
+    local ok, err = xpcall(self.send_packet, traced, self, peer, p)
+    p.head, p.rest = "", ""
     self:settle(ok, err)
     return true
+  end
+
+  --- Internal: the body of [`send`], of `p` to `peer`.
+  function send_packet(self, peer: Peer, p: Staged)
+    local keypair = if #peer.staged == 0 then self:sendable(peer) else nil end
+    if keypair ~= nil then
+      local _ = self:seal(peer, keypair, p.head, p.rest, p.first, p.last)
+      self:sealed(peer, true)
+      return
+    end
+    self:stage(peer, p.head, p.rest, p.first, p.last)
+    self:send_staged(peer)
   end
 
   --- Adds the peer whose X25519 public key is `public` (32 bytes), or
@@ -1094,7 +1213,7 @@ local class Device
       peer = {
         public = public, static_static = Noise.static_static(self.secret, public), psk = ZERO_KEY, hybrid = false,
         mac1_key = Noise.mac1_key(public), cookie_key = Noise.cookie_key(public), prefixes = {},
-        keepalive = 0, state = "zeroed", last_timestamp = ZERO_TIMESTAMP, staged = {}, staged_rest = {}, timers = {}, attempts = 0,
+        keepalive = 0, state = "zeroed", last_timestamp = ZERO_TIMESTAMP, staged = {}, timers = {}, wake = nil, attempts = 0,
         need_another_keepalive = false, sent_last_minute_handshake = false, received = 0, sent = 0,
       }
       self.peers[public] = peer
@@ -1176,13 +1295,8 @@ local class Device
 
   --- When the next timer is due, on the device's clock; nil when none is.
   function deadline(self): integer?
-    local best: integer? = nil
-    for _, peer in pairs(self.peers) do
-      for _, at in pairs(peer.timers) do
-        if best == nil or at < best then best = at end
-      end
-    end
-    return best
+    local _, at = self:earliest(math.maxinteger)
+    return at
   end
 
   --- Runs the timers due now: handshakes sent again, keepalives, rekeys,
@@ -1198,10 +1312,21 @@ local class Device
   function expire_due(self)
     local now = self.clock()
     local due: mut {Due} = {}
-    for _, peer in pairs(self.peers) do
+    local woken: mut {Peer} = {}
+    while true do
+      local peer = self:earliest(now)
+      if peer == nil then break end
+      woken[#woken + 1] = peer
       for timer, at in pairs(peer.timers) do
         if at <= now then due[#due + 1] = { peer = peer, timer = timer } end
       end
+      -- Out of the heap, so that the next is found.
+      peer.wake = nil
+    end
+    -- Back at once, not after its timers have run, so that a raise in one
+    -- leaves the rest due.
+    for _, peer in ipairs(woken) do
+      self:wake_at(peer, now)
     end
     for _, item in ipairs(due) do
       local peer, timer = item.peer, item.timer
@@ -1231,6 +1356,7 @@ local class Device
       self:zero(peer)
       peer.timers = {}
     end
+    self.wakes, self.wakes_size = {}, 0
     self.ticker:stop()
   end
 end
@@ -1247,6 +1373,8 @@ local record Wireguard
   type Keypair = Keypair
   --- What an index stands for: internal.
   type Entry = Entry
+  --- A packet that waits for a session: internal.
+  type Staged = Staged
   --- A callback owed: internal.
   type Out = Out
   --- A removed peer's newest initiation time: internal.
@@ -1255,6 +1383,8 @@ local record Wireguard
   type State = State
   --- A peer's timers: internal.
   type Timer = Timer
+  --- An entry of the heap of peers with timers: internal.
+  type Wake = Wake
 end
 
 --- A device as `opts` says. Raises for a key that is not X25519, or an
@@ -1276,7 +1406,8 @@ function Wireguard.new(opts: Options): Device
     public = public, mac1_key = Noise.mac1_key(public), cookie_key = Noise.cookie_key(public), mtu = mtu,
     clock = clock, wall_clock = opts.wall_clock or Clock.now_ns, send_out = opts.send,
     deliver_out = opts.deliver, draw = Rand.new(seed), index_draw = index_draw, load_limit = opts.under_load or 128, peers = {},
-    allowed = AllowedIps.new(), indices = {}, load_start = clock(), load_count = 0, load_until = 0, out = {},
+    allowed = AllowedIps.new(), wakes = {}, wakes_size = 0, wakes_limit = MIN_WAKES,
+    sending = { head = "", rest = "", first = 1, last = 0 }, indices = {}, load_start = clock(), load_count = 0, load_until = 0, out = {}, spare = {},
     out_first = 1, out_last = 0,
     depth = 0, flushing = false, cookie_secret = nil, cookie_secret_set = nil, ticker = Tickers.new(),
     closed = false, forgotten = {}, forgotten_pruned = clock(),
