@@ -57,6 +57,7 @@ local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
 local Hash = require("cosmic.hash")
+local Html = require("cosmic.html")
 local Ip = require("internal.cosmic.ip")
 local Json = require("cosmic.json")
 local Net = require("cosmic.net")
@@ -295,7 +296,7 @@ end
 
 --- `text` with HTML's special characters escaped.
 local function html(text: string): string
-  return (text:gsub("[&<>\"]", { ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;" }))
+  return Html.raw(Html.escape(text))
 end
 
 --- `n` bytes in words: `512 B`, `1.5 KB`, `20.0 MB`.

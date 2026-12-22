@@ -116,6 +116,18 @@ local function test_a_failure_points_at_the_value()
   local why = assert(failed)
   assert(not ok and why.path == "/a/1/b~0~1c" and why.message:find("is not string", 1, true) ~= nil,
     tostring(why.path) .. " " .. why.message)
+  -- A value checked before, and deeper, leaves nothing in the place of a later one.
+  local after = schema_of('{"properties":{"a":{"items":{"items":{"type":"integer"}}},"b":{"items":{"minimum":2}}},' ..
+      '"required":["b"],"minProperties":2}')
+  local _, later_failed = after:check(decoded('{"a":[[1],[2,3]],"b":[2,1]}'))
+  assert(assert(later_failed).path == "/b/1", tostring(assert(later_failed).path))
+  local _, top_failed = after:check(decoded('{"a":[[1]]}'))
+  assert(assert(top_failed).path == "", tostring(assert(top_failed).path))
+  -- Failures that a branch throws away, at the place of the one kept and before it.
+  local unions = schema_of('{"properties":{"a":{"items":{"anyOf":[{"type":"string"},{"items":{"minimum":2}}]}},' ..
+      '"b":{"items":{"type":"integer"}}}}')
+  local _, union_failed = unions:check(decoded('{"a":["x",[2],[3,2],[]],"b":[1,"y"]}'))
+  assert(assert(union_failed).path == "/b/1", tostring(assert(union_failed).path))
   local closed = schema_of('{"properties":{"a":{}},"additionalProperties":false}')
   local _, extra_failed = closed:check(decoded('{"a":1,"zz":2}'))
   local extra = assert(extra_failed)
@@ -353,5 +365,20 @@ local function bench_check_1000_records(b: Bench.B)
       local ok, why = schema:check(record)
       if not ok then error(tostring(why)) end
     end
+  end
+end
+
+--- A union under a member of a long name: each item fails a branch, which must not spell the name again.
+local function bench_check_2000_unions_under_a_long_name(b: Bench.B)
+  local schema = schema_of('{"additionalProperties":{"items":{"anyOf":[{"type":"string"},{"type":"null"},{"type":"integer"}]}}}')
+  local items: mut {Json.Value} = {}
+  for i = 1, 2000 do
+    items[i] = i
+  end
+  local value: Json.Value = { [("n~"):rep(5000)] = Json.array(items) }
+  b.reset()
+  for _ = 1, b.n do
+    local ok, why = schema:check(value)
+    if not ok then error(tostring(why)) end
   end
 end

@@ -138,6 +138,13 @@ local record Node
   mut ref?: string
 end
 
+--- What a node without a keyword is read as holding, one of each for every check.
+local NO_NAMES <const>: {string} = {}
+local NO_NEEDS <const>: {string: {string}} = {}
+local NO_PROPERTIES <const>: {string: Node} = {}
+local NO_PATTERNS <const>: {PatternProperty} = {}
+local NO_NODES <const>: {Node} = {}
+
 --- What a compile is building: the definitions a `$ref` may name, each by its JSON Pointer.
 local record Build
   defs: {string: Json.Value}
@@ -147,6 +154,13 @@ local record Build
   mut root?: Node
   --- The schemas read so far.
   mut nodes: integer
+  --- The steps that lead from the value being checked to the ones inside it now read: a member's name, or an item's
+  --- index from 1. A check at depth `at` of them reads the first `at`; those past it are an earlier check's.
+  place: mut {integer: string | integer}
+  --- The JSON Pointer of the first `i` steps of `place`, by `i`, for each `i` to `spelled`: spelled once for a place,
+  --- since each failing branch of an `anyOf` names it, and a name may be long.
+  pointers: mut {integer: string}
+  mut spelled: integer
   --- The steps the check now running has taken.
   mut steps: integer
   --- The failure of the check now running where it went past [`MAX_DEPTH`].
@@ -181,24 +195,33 @@ local function numeric(v: Json.Value): number?
 end
 
 --- The kind of JSON value `v` is: "null", "boolean", "number" (or "integer" for a whole one), "string", "array" or
---- "object". A [`Json.Number`] is an integer when its text names one, whatever its point or exponent:
---- `1.0` and `1e400` are integers, `1.5` is not.
-local function kind_of(v: Json.Value): string
-  if v is string then return "string" end
-  if v is boolean then return "boolean" end
-  local big = Json.as_number(v)
-  if big ~= nil then
-    return if names_an_integer(tostring(big)) then "integer" else "number" end
-  end
+--- "object"; and `v` as an array or as an object where it is one. A [`Json.Number`] is an integer when its text names
+--- one, whatever its point or exponent: `1.0` and `1e400` are integers, `1.5` is not.
+local function read(v: Json.Value): string, {Json.Value}?, {string: Json.Value}?
+  if v is string then return "string", nil, nil end
+  if v is boolean then return "boolean", nil, nil end
   if v is number then
     if math.type(v) == "integer" or (v == math.floor(v) and v > -2 ^ 63 and v < 2 ^ 63) then
-      return "integer"
+      return "integer", nil, nil
     end
-    return "number"
+    return "number", nil, nil
   end
-  if rawequal(v, Json.null) then return "null" end
-  if Json.array_of(v) ~= nil then return "array" end
-  return "object"
+  local members = Json.object_of(v)
+  if members ~= nil then return "object", nil, members end
+  local items = Json.array_of(v)
+  if items ~= nil then return "array", items, nil end
+  if rawequal(v, Json.null) then return "null", nil, nil end
+  local big = Json.as_number(v)
+  if big ~= nil then
+    return if names_an_integer(tostring(big)) then "integer" else "number" end, nil, nil
+  end
+  return "object", nil, nil
+end
+
+--- The kind of JSON value `v` is, as [`read`] says it.
+local function kind_of(v: Json.Value): string
+  local kind = read(v)
+  return kind
 end
 
 --- `name` escaped as a JSON Pointer's token.
@@ -210,6 +233,23 @@ local function fail(path: string, message: string): Failure
   return Failure.new(message, path)
 end
 
+--- The failure of the check of `build` now running, for the value its first `at` steps lead to.
+local function refuse(build: Build, at: integer, message: string): Failure
+  for i = build.spelled + 1, at do
+    local step = assert(build.place[i])
+    build.pointers[i] = (build.pointers[i - 1] or "") .. "/" ..
+      (if step is integer then tostring(step - 1) else token(step) end)
+    build.spelled = i
+  end
+  return fail(build.pointers[at] or "", message)
+end
+
+--- Makes `step` the one after the first `at` of `build.place`.
+local function enter(build: Build, at: integer, step: string | integer)
+  build.place[at + 1] = step
+  if build.spelled > at then build.spelled = at end
+end
+
 --- The functions that call each other, on a record, as the checker asks of recursion.
 local record S
 end
@@ -218,7 +258,8 @@ end
 function S.equal(build: Build, a: Json.Value, b: Json.Value, depth: integer): boolean
   build.steps = build.steps + 1
   if depth > MAX_DEPTH then return false end
-  local ka, kb = kind_of(a), kind_of(b)
+  local ka, a_items, a_members = read(a)
+  local kb, b_items, b_members = read(b)
   -- Numbers compare as doubles, a [`Json.Number`] as the one nearest
   -- it, as [`Json.diff`] compares them.
   if (ka == "integer" or ka == "number") and (kb == "integer" or kb == "number") then
@@ -226,7 +267,7 @@ function S.equal(build: Build, a: Json.Value, b: Json.Value, depth: integer): bo
   end
   if ka ~= kb then return false end
   if ka == "array" then
-    local xs, ys = assert(Json.array_of(a)), assert(Json.array_of(b))
+    local xs, ys = assert(a_items), assert(b_items)
     if #xs ~= #ys then return false end
     for i, v in ipairs(xs) do
       local w = ys[i]
@@ -234,7 +275,7 @@ function S.equal(build: Build, a: Json.Value, b: Json.Value, depth: integer): bo
     end
     return true
   elseif ka == "object" then
-    local xs, ys = assert(Json.object_of(a)), assert(Json.object_of(b))
+    local xs, ys = assert(a_members), assert(b_members)
     for k, v in pairs(xs) do
       local w = ys[k]
       if w == nil or not S.equal(build, v, w, depth + 1) then return false end
@@ -683,17 +724,17 @@ local function multiple(v: number, m: number): boolean
 end
 
 --- The failure of a check past [`MAX_STEPS`].
-local function too_long(path: string): Failure
-  return fail(path, "the check took more than " .. String.counted(MAX_STEPS, "step") ..
+local function too_long(build: Build, at: integer): Failure
+  return refuse(build, at, "the check took more than " .. String.counted(MAX_STEPS, "step") ..
       ": the schema's anyOf, oneOf or $ref branch on each other past what is checked")
 end
 
 --- The failure of a check that ran out of levels or steps, or nil. One that did has judged nothing, and is not to be
 --- read as a value that does not match: `not` would then allow what it refuses. So each keyword that reads the
 --- failure of a schema asks here before it uses it.
-local function cut_short(build: Build, path: string): Failure?
+local function cut_short(build: Build, at: integer): Failure?
   if build.too_deep ~= nil then return build.too_deep end
-  if build.steps > MAX_STEPS then return too_long(path) end
+  if build.steps > MAX_STEPS then return too_long(build, at) end
   return nil
 end
 
@@ -701,14 +742,14 @@ end
 local function shallow(build: Build, v: Json.Value, depth: integer): boolean
   if depth > MAX_DEPTH then return false end
   build.steps = build.steps + 1
-  local items = Json.array_of(v)
+  if v is string or v is number or v is boolean then return true end
+  local _, items, members = read(v)
   if items ~= nil then
     for _, each in ipairs(items) do
       if not shallow(build, each, depth + 1) then return false end
     end
     return true
   end
-  local members = if kind_of(v) == "object" then Json.object_of(v) else nil end
   if members ~= nil then
     for _, each in pairs(members) do
       if not shallow(build, each, depth + 1) then return false end
@@ -725,29 +766,29 @@ local function shown(v: Json.Value): string
   return text
 end
 
---- Checks `v`, at `path`, against `node`; `depth` counts the levels and the `$ref` followed.
-function S.check(build: Build, node: Node, v: Json.Value, path: string, depth: integer): Failure?
+--- Checks `v`, at the first `at` steps of `build.place`, against `node`; `depth` counts the levels and the `$ref` followed.
+function S.check(build: Build, node: Node, v: Json.Value, at: integer, depth: integer): Failure?
   if depth > MAX_DEPTH then
-    local why = fail(path, "the value is nested past 64 levels, or a $ref leads back to itself")
+    local why = refuse(build, at, "the value is nested past 64 levels, or a $ref leads back to itself")
     build.too_deep = why
     return why
   end
   build.steps = build.steps + 1
-  if build.steps > MAX_STEPS then return too_long(path) end
+  if build.steps > MAX_STEPS then return too_long(build, at) end
   local always = node.always
   if always ~= nil then
     if always then return nil end
-    return fail(path, "no value is allowed here (the schema is false)")
+    return refuse(build, at, "no value is allowed here (the schema is false)")
   end
   local ref = node.ref
   if ref ~= nil then
-    local why = S.check(build, resolved(build, ref), v, path, depth + 1)
+    local why = S.check(build, resolved(build, ref), v, at, depth + 1)
     if why ~= nil then return why end
   end
-  local kind = kind_of(v)
+  local kind, items, members = read(v)
   local types = node.types
   if types ~= nil and types[kind] ~= true and not (kind == "integer" and types["number"] == true) then
-    return fail(path, shown(v) .. " is not " .. (node.type_text or "of the type") .. " (type)")
+    return refuse(build, at, shown(v) .. " is not " .. (node.type_text or "of the type") .. " (type)")
   end
   local enum = node.enum
   if enum ~= nil then
@@ -758,79 +799,84 @@ function S.check(build: Build, node: Node, v: Json.Value, path: string, depth: i
         break
       end
     end
-    if not found then return fail(path, shown(v) .. " is not one of the values enum allows") end
+    if not found then
+      return refuse(build, at, shown(v) .. " is not one of the values enum allows")
+    end
   end
   local const = node.const
   if node.has_const and const ~= nil and not S.equal(build, v, const, 0) then
-    return fail(path, shown(v) .. " is not " .. shown(const) .. " (const)")
+    return refuse(build, at, shown(v) .. " is not " .. shown(const) .. " (const)")
   end
   if v is string then
     local length = utf8.len(v) or #v
     local least, most = node.min_length, node.max_length
     if least ~= nil and length < least then
-      return fail(path, "the string is shorter than " .. tostring(least) .. " (minLength)")
+      return refuse(build, at, "the string is shorter than " .. tostring(least) .. " (minLength)")
     end
     if most ~= nil and length > most then
-      return fail(path, "the string is longer than " .. tostring(most) .. " (maxLength)")
+      return refuse(build, at, "the string is longer than " .. tostring(most) .. " (maxLength)")
     end
     local pattern = node.pattern
     if pattern ~= nil and not pattern:test(v) then
-      return fail(path, shown(v) .. " does not match " .. Json.quote(node.pattern_text or "") .. " (pattern)")
+      return refuse(build, at, shown(v) .. " does not match " .. Json.quote(node.pattern_text or "") .. " (pattern)")
     end
-  elseif numeric(v) ~= nil then
+  elseif kind == "integer" or kind == "number" then
     local n = numeric(v)!
     local lo, hi, xlo, xhi, m = node.minimum, node.maximum, node.exclusive_minimum, node.exclusive_maximum,
       node.multiple_of
     if lo ~= nil and n < lo then
-      return fail(path, shown(v) .. " is less than the minimum, " .. shown(lo))
+      return refuse(build, at, shown(v) .. " is less than the minimum, " .. shown(lo))
     end
     if hi ~= nil and n > hi then
-      return fail(path, shown(v) .. " is more than the maximum, " .. shown(hi))
+      return refuse(build, at, shown(v) .. " is more than the maximum, " .. shown(hi))
     end
     if xlo ~= nil and n <= xlo then
-      return fail(path, shown(v) .. " is not above " .. shown(xlo) .. " (exclusiveMinimum)")
+      return refuse(build, at, shown(v) .. " is not above " .. shown(xlo) .. " (exclusiveMinimum)")
     end
     if xhi ~= nil and n >= xhi then
-      return fail(path, shown(v) .. " is not below " .. shown(xhi) .. " (exclusiveMaximum)")
+      return refuse(build, at, shown(v) .. " is not below " .. shown(xhi) .. " (exclusiveMaximum)")
     end
     if m ~= nil and not multiple(n, m) then
-      return fail(path, shown(v) .. " is not a multiple of " .. shown(m))
+      return refuse(build, at, shown(v) .. " is not a multiple of " .. shown(m))
     end
   elseif kind == "array" then
-    local why = S.array(build, node, assert(Json.array_of(v)), path, depth)
+    local why = S.array(build, node, assert(items), at, depth)
     if why ~= nil then return why end
   elseif kind == "object" then
-    local why = S.object(build, node, assert(Json.object_of(v)), path, depth)
+    local why = S.object(build, node, assert(members), at, depth)
     if why ~= nil then return why end
   end
-  return S.combined(build, node, v, path, depth)
+  return S.combined(build, node, v, at, depth)
 end
 
-function S.array(build: Build, node: Node, v: {Json.Value}, path: string, depth: integer): Failure?
+function S.array(build: Build, node: Node, v: {Json.Value}, at: integer, depth: integer): Failure?
   local n = #v
   local least_items, most_items = node.min_items, node.max_items
   if least_items ~= nil and n < least_items then
-    return fail(path, "the array holds fewer than " .. String.counted(least_items, "item") .. " (minItems)")
+    return refuse(build, at, "the array holds fewer than " .. String.counted(least_items, "item") .. " (minItems)")
   end
   if most_items ~= nil and n > most_items then
-    return fail(path, "the array holds more than " .. String.counted(most_items, "item") .. " (maxItems)")
+    return refuse(build, at, "the array holds more than " .. String.counted(most_items, "item") .. " (maxItems)")
   end
-  local prefix = node.prefix_items or {}
-  for i, item in ipairs(v) do
-    local schema = prefix[i] or node.items
-    if schema ~= nil then
-      local why = S.check(build, schema, item, path .. "/" .. tostring(i - 1), depth + 1)
-      if why ~= nil then return why end
+  local prefix = node.prefix_items
+  if prefix ~= nil or node.items ~= nil then
+    for i, item in ipairs(v) do
+      local schema = (if prefix ~= nil then prefix[i] else nil end) or node.items
+      if schema ~= nil then
+        enter(build, at, i)
+        local why = S.check(build, schema, item, at + 1, depth + 1)
+        if why ~= nil then return why end
+      end
     end
   end
   if node.unique_items then
     for i = 1, n do
       for j = i + 1, n do
         local a, b = v[i], v[j]
-        local over = cut_short(build, path)
+        local over = cut_short(build, at)
         if over ~= nil then return over end
         if a ~= nil and b ~= nil and S.equal(build, a, b, 0) then
-          return fail(path, "items " .. tostring(i - 1) .. " and " .. tostring(j - 1) .. " are the same (uniqueItems)")
+          return refuse(build, at, "items " .. tostring(i - 1) .. " and " .. tostring(j - 1) .. " are the same (uniqueItems)")
         end
       end
     end
@@ -839,74 +885,74 @@ function S.array(build: Build, node: Node, v: {Json.Value}, path: string, depth:
   if contains ~= nil then
     local matched = 0
     for _, item in ipairs(v) do
-      if S.check(build, contains, item, path, depth + 1) == nil then matched = matched + 1 end
-      local over = cut_short(build, path)
+      if S.check(build, contains, item, at, depth + 1) == nil then matched = matched + 1 end
+      local over = cut_short(build, at)
       if over ~= nil then return over end
     end
     local least = node.min_contains or 1
-    if matched < least then return fail(path, "too few items match contains") end
+    if matched < least then return refuse(build, at, "too few items match contains") end
     local most_contains = node.max_contains
     if most_contains ~= nil and matched > most_contains then
-      return fail(path, "too many items match contains (maxContains)")
+      return refuse(build, at, "too many items match contains (maxContains)")
     end
   end
   return nil
 end
 
-function S.object(build: Build, node: Node, v: {string: Json.Value}, path: string, depth: integer): Failure?
+function S.object(build: Build, node: Node, v: {string: Json.Value}, at: integer, depth: integer): Failure?
   local names: mut {string} = {}
   for k in pairs(v) do
     names[#names + 1] = k
   end
   -- Each check of an object reads and sorts all its names, which many checks of a wide one would do for a step each.
   build.steps = build.steps + #names // 8
-  if build.steps > MAX_STEPS then return too_long(path) end
-  table.sort(names)
+  if build.steps > MAX_STEPS then return too_long(build, at) end
+  if #names > 1 then table.sort(names) end
   local least_props, most_props = node.min_properties, node.max_properties
   if least_props ~= nil and #names < least_props then
-    return fail(path, "the object holds fewer than " .. String.counted(least_props, "member") .. " (minProperties)")
+    return refuse(build, at, "the object holds fewer than " .. String.counted(least_props, "member") .. " (minProperties)")
   end
   if most_props ~= nil and #names > most_props then
-    return fail(path, "the object holds more than " .. String.counted(most_props, "member") .. " (maxProperties)")
+    return refuse(build, at, "the object holds more than " .. String.counted(most_props, "member") .. " (maxProperties)")
   end
-  for _, name in ipairs(node.required or {}) do
+  for _, name in ipairs(node.required or NO_NAMES) do
     if v[name] == nil then
-      return fail(path, "the member " .. Json.quote(name) .. " is required")
+      return refuse(build, at, "the member " .. Json.quote(name) .. " is required")
     end
   end
-  for name, needs in pairs(node.dependent_required or {}) do
+  for name, needs in pairs(node.dependent_required or NO_NEEDS) do
     if v[name] ~= nil then
       for _, other in ipairs(needs) do
         if v[other] == nil then
-          return fail(path, "the member " .. Json.quote(other) .. " is required with " .. Json.quote(name))
+          return refuse(build, at, "the member " .. Json.quote(other) .. " is required with " .. Json.quote(name))
         end
       end
     end
   end
-  local props = node.properties or {}
+  local props = node.properties or NO_PROPERTIES
   for _, name in ipairs(names) do
     local member = v[name]
     assert(member ~= nil)
-    local at = path .. "/" .. token(name)
+    enter(build, at, name)
     local keys = node.property_names
     if keys ~= nil then
-      local why = S.check(build, keys, name, at, depth + 1)
+      local why = S.check(build, keys, name, at + 1, depth + 1)
       if why ~= nil then return why end
     end
     local matched = false
-    for _, each in ipairs(node.pattern_properties or {}) do
+    for _, each in ipairs(node.pattern_properties or NO_PATTERNS) do
       if each.pattern:test(name) then
         matched = true
-        local why = S.check(build, each.node, member, at, depth + 1)
+        local why = S.check(build, each.node, member, at + 1, depth + 1)
         if why ~= nil then return why end
       end
     end
     local schema = props[name] or (if matched then nil else node.additional end)
     if schema ~= nil then
-      local why = S.check(build, schema, member, at, depth + 1)
+      local why = S.check(build, schema, member, at + 1, depth + 1)
       if why ~= nil then
         if props[name] == nil and schema.always == false then
-          return fail(at, "the member " .. Json.quote(name) .. " is not one the schema names (additionalProperties)")
+          return refuse(build, at + 1, "the member " .. Json.quote(name) .. " is not one the schema names (additionalProperties)")
         end
         return why
       end
@@ -915,9 +961,9 @@ function S.object(build: Build, node: Node, v: {string: Json.Value}, path: strin
   return nil
 end
 
-function S.combined(build: Build, node: Node, v: Json.Value, path: string, depth: integer): Failure?
-  for _, each in ipairs(node.all_of or {}) do
-    local why = S.check(build, each, v, path, depth + 1)
+function S.combined(build: Build, node: Node, v: Json.Value, at: integer, depth: integer): Failure?
+  for _, each in ipairs(node.all_of or NO_NODES) do
+    local why = S.check(build, each, v, at, depth + 1)
     if why ~= nil then return why end
   end
   local any = node.any_of
@@ -926,12 +972,12 @@ function S.combined(build: Build, node: Node, v: Json.Value, path: string, depth
     local too_deep: Failure? = nil
     local ok = false
     for _, each in ipairs(any) do
-      local why = S.check(build, each, v, path, depth + 1)
+      local why = S.check(build, each, v, at, depth + 1)
       if why == nil then
         ok = true
         break
       end
-      if build.steps > MAX_STEPS then return too_long(path) end
+      if build.steps > MAX_STEPS then return too_long(build, at) end
       -- A branch that matches decides, whatever another ran out of.
       too_deep = too_deep or build.too_deep
       build.too_deep = nil
@@ -942,36 +988,36 @@ function S.combined(build: Build, node: Node, v: Json.Value, path: string, depth
       return too_deep
     end
     if not ok then
-      return fail(path, "the value matches none of anyOf: " .. (if first ~= nil then first.message else "" end))
+      return refuse(build, at, "the value matches none of anyOf: " .. (if first ~= nil then first.message else "" end))
     end
   end
   local one = node.one_of
   if one ~= nil then
     local matched = 0
     for _, each in ipairs(one) do
-      if S.check(build, each, v, path, depth + 1) == nil then matched = matched + 1 end
-      local over = cut_short(build, path)
+      if S.check(build, each, v, at, depth + 1) == nil then matched = matched + 1 end
+      local over = cut_short(build, at)
       if over ~= nil then return over end
     end
     if matched ~= 1 then
-      return fail(path, "the value matches " .. tostring(matched) .. " of oneOf's schemas, not exactly one")
+      return refuse(build, at, "the value matches " .. tostring(matched) .. " of oneOf's schemas, not exactly one")
     end
   end
   local negated = node.negated
   if negated ~= nil then
-    local matches = S.check(build, negated, v, path, depth + 1) == nil
-    local over = cut_short(build, path)
+    local matches = S.check(build, negated, v, at, depth + 1) == nil
+    local over = cut_short(build, at)
     if over ~= nil then return over end
-    if matches then return fail(path, "the value matches the schema not refuses") end
+    if matches then return refuse(build, at, "the value matches the schema not refuses") end
   end
   local cond = node.if_node
   if cond ~= nil then
-    local held = S.check(build, cond, v, path, depth + 1) == nil
-    local over = cut_short(build, path)
+    local held = S.check(build, cond, v, at, depth + 1) == nil
+    local over = cut_short(build, at)
     if over ~= nil then return over end
     local branch = if held then node.then_node else node.else_node end
     if branch ~= nil then
-      local why = S.check(build, branch, v, path, depth + 1)
+      local why = S.check(build, branch, v, at, depth + 1)
       if why ~= nil then return why end
     end
   end
@@ -988,8 +1034,9 @@ local class Compiled is JsonSchema.Schema
       return nil, fail("", "the value is nested past 64 levels")
     end
     self.build.steps = 0
+    self.build.spelled = 0
     self.build.too_deep = nil
-    local why = S.check(self.build, assert(self.build.root), value, "", 0)
+    local why = S.check(self.build, assert(self.build.root), value, 0, 0)
     if why ~= nil then return nil, why end
     return true
   end
@@ -1061,7 +1108,7 @@ function JsonSchema.compile(schema: Json.Value): (JsonSchema.Schema) | (nil, Fai
   for name, pointer in pairs(found) do
     if pointer == "" or defs[pointer] ~= nil then anchors[name] = pointer end
   end
-  local build: Build = { defs = defs, anchors = anchors, compiled = {}, nodes = 0, steps = 0 }
+  local build: Build = { defs = defs, anchors = anchors, compiled = {}, nodes = 0, place = {}, pointers = {}, spelled = 0, steps = 0 }
   local root, why = S.compile(build, schema, "", 0)
   if root == nil then return nil, why end
   build.root = root

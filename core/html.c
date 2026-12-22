@@ -7,6 +7,7 @@
 
 #include "bytes.h"
 #include "chars.h"
+#include "escape.h"
 #include "lauxlib.h"
 
 #define SAFE_HTML_TYPE "cosmic.html.SafeHtml"
@@ -47,19 +48,16 @@ static void push_string_of (lua_State *L, int index, const char *type_name) {
   lua_getiuservalue(L, index, 1);
 }
 
-static const char *text_entity (unsigned char c) {
-  switch (c) {
-    case '&': return "&amp;";
-    case '<': return "&lt;";
-    case '>': return "&gt;";
-    case '"': return "&quot;";
-    case '\'': return "&#39;";
-    default: return NULL;
-  }
-}
+/* The five characters `escape` writes as entities. */
+#define TEXT_REFERENCES \
+  COSMIC_REFERENCE('&', "amp;"), COSMIC_REFERENCE('<', "lt;"), \
+  COSMIC_REFERENCE('>', "gt;"), COSMIC_REFERENCE('"', "quot;"), \
+  COSMIC_REFERENCE('\'', "#39;")
 
-/* Whether `escape_attr` writes `c` as a reference: the five `escape`
- * makes entities, the backtick, and the C0 controls and DEL.
+static const struct cosmic_reference text_references[256] = { TEXT_REFERENCES };
+
+/* What `escape_attr` writes as a reference: the five `escape` makes
+ * entities, the backtick, and the C0 controls and DEL.
  *
  * In a double-quoted attribute value (HTML, "Attribute value
  * (double-quoted) state") only `"` ends the value and only `&` opens a
@@ -72,63 +70,42 @@ static const char *text_entity (unsigned char c) {
  * the input stream turns a literal CR into LF, and a literal NUL is a
  * parse error, while `&#13;` and `&#0;` are read as a reference is
  * (`&#0;` as U+FFFD, as the literal would be). */
-static bool attr_escaped (unsigned char c) {
-  return text_entity(c) != NULL || c == '`' || c < 0x20 || c == 0x7f;
-}
+static const struct cosmic_reference attr_references[256] = {
+  TEXT_REFERENCES,
+  COSMIC_REFERENCE('`', "#96;"),
+  COSMIC_REFERENCE(0, "#0;"), COSMIC_REFERENCE(1, "#1;"), COSMIC_REFERENCE(2, "#2;"),
+  COSMIC_REFERENCE(3, "#3;"), COSMIC_REFERENCE(4, "#4;"), COSMIC_REFERENCE(5, "#5;"),
+  COSMIC_REFERENCE(6, "#6;"), COSMIC_REFERENCE(7, "#7;"), COSMIC_REFERENCE(8, "#8;"),
+  COSMIC_REFERENCE(9, "#9;"), COSMIC_REFERENCE(10, "#10;"), COSMIC_REFERENCE(11, "#11;"),
+  COSMIC_REFERENCE(12, "#12;"), COSMIC_REFERENCE(13, "#13;"), COSMIC_REFERENCE(14, "#14;"),
+  COSMIC_REFERENCE(15, "#15;"), COSMIC_REFERENCE(16, "#16;"), COSMIC_REFERENCE(17, "#17;"),
+  COSMIC_REFERENCE(18, "#18;"), COSMIC_REFERENCE(19, "#19;"), COSMIC_REFERENCE(20, "#20;"),
+  COSMIC_REFERENCE(21, "#21;"), COSMIC_REFERENCE(22, "#22;"), COSMIC_REFERENCE(23, "#23;"),
+  COSMIC_REFERENCE(24, "#24;"), COSMIC_REFERENCE(25, "#25;"), COSMIC_REFERENCE(26, "#26;"),
+  COSMIC_REFERENCE(27, "#27;"), COSMIC_REFERENCE(28, "#28;"), COSMIC_REFERENCE(29, "#29;"),
+  COSMIC_REFERENCE(30, "#30;"), COSMIC_REFERENCE(31, "#31;"), COSMIC_REFERENCE(127, "#127;"),
+};
 
-/* Whether any of the 32 bytes in `x` is one `escape` writes as an entity,
- * or, with `attr`, one [`attr_escaped`] names. */
-static bool any_escaped (cosmic_bytes32 x, bool attr) {
+/* Whether any of the 32 bytes in `x` is one `text_references` names. */
+static inline bool any_text_reference (cosmic_bytes32 x) {
   cosmic_bytes32 hit = (cosmic_bytes32)(x == '&') | (cosmic_bytes32)(x == '<') |
                        (cosmic_bytes32)(x == '>') | (cosmic_bytes32)(x == '"') |
                        (cosmic_bytes32)(x == '\'');
-  if (attr) hit |= (cosmic_bytes32)(x == '`') | (cosmic_bytes32)(x < 0x20) | (cosmic_bytes32)(x == 0x7f);
   return __builtin_reduce_or(hit) != 0;
 }
 
-/* The place of the first byte of s[0..n) that `escape` writes as an
- * entity, or with `attr` that [`attr_escaped`] names, or `n` where none
- * is. Plain text is passed 32 bytes a step, as cosmic_find_byte
- * (core/bytes.h) passes it; the step that holds one is read a byte at a
- * time. */
-static size_t first_escaped (const char *s, size_t n, bool attr) {
-  const unsigned char *p = (const unsigned char *)s;
-  size_t i = 0;
-  while (n - i >= 32) {
-    cosmic_bytes32 x;
-    memcpy(&x, p + i, sizeof x);
-    if (any_escaped(x, attr)) break;
-    i += 32;
-  }
-  for (; i < n; i++) {
-    if (attr ? attr_escaped(p[i]) : text_entity(p[i]) != NULL) return i;
-  }
-  return n;
+/* Whether any of the 32 bytes in `x` is one `attr_references` names. */
+static inline bool any_attr_reference (cosmic_bytes32 x) {
+  cosmic_bytes32 hit = (cosmic_bytes32)(x == '`') | (cosmic_bytes32)(x < 0x20) | (cosmic_bytes32)(x == 0x7f);
+  return __builtin_reduce_or(hit) != 0 || any_text_reference(x);
 }
 
 /* Pushes the string at the absolute `index` escaped as `escape` does: the
  * five characters that can end or open markup in text or in a quoted
  * attribute value. Nothing else changes, so any byte of UTF-8 passes
- * through as it came. A string with none of them is its own escape. */
+ * through as it came. */
 static void push_text_escaped (lua_State *L, int index) {
-  size_t len;
-  const char *s = lua_tolstring(L, index, &len);
-  size_t i = first_escaped(s, len, false);
-  if (i == len) {
-    lua_pushvalue(L, index);
-    return;
-  }
-  luaL_Buffer b;
-  luaL_buffinit(L, &b);
-  size_t kept = 0;
-  while (i < len) {
-    luaL_addlstring(&b, s + kept, i - kept);
-    luaL_addstring(&b, text_entity((unsigned char)s[i]));
-    kept = i + 1;
-    i = kept + first_escaped(s + kept, len - kept, false);
-  }
-  luaL_addlstring(&b, s + kept, len - kept);
-  luaL_pushresult(&b);
+  cosmic_push_escaped(L, index, text_references, any_text_reference);
 }
 
 /* `escape`: see [`push_text_escaped`]. */
@@ -145,12 +122,11 @@ static bool is_ascii_alphanumeric (unsigned char c) {
 }
 
 /* Pushes the string at the absolute `index` escaped as `escape_attr` does:
- * each byte [`attr_escaped`] names as a
- * reference, `&amp;`, `&quot;`, `&#39;`, `&lt;` and `&gt;` for the five
- * `escape` writes and a decimal one (`&#96;`, `&#9;`) for the rest. Every
- * other byte passes: a space, `/`, `:`, `=` and `?` mean nothing in a
- * quoted value, so a URL reads as it is. The value a browser reads back
- * is the string, byte for byte.
+ * each byte `attr_references` names as a reference, `&amp;`, `&quot;`,
+ * `&#39;`, `&lt;` and `&gt;` for the five `escape` writes and a decimal
+ * one (`&#96;`, `&#9;`) for the rest. Every other byte passes: a space,
+ * `/`, `:`, `=` and `?` mean nothing in a quoted value, so a URL reads as
+ * it is. The value a browser reads back is the string, byte for byte.
  *
  * It is for quoted values only. In an unquoted one a space or a `>` ends
  * the value, and an empty result leaves no value, so the next attribute
@@ -167,47 +143,7 @@ static bool is_ascii_alphanumeric (unsigned char c) {
  * `escape`'s text: a page here is UTF-8, and the HTML standard forbids
  * UTF-7 to a browser. */
 static void push_attr_escaped (lua_State *L, int index) {
-  size_t len;
-  const char *s = lua_tolstring(L, index, &len);
-  size_t first = first_escaped(s, len, true);
-  if (first == len) {
-    lua_pushvalue(L, index);
-    return;
-  }
-  luaL_Buffer b;
-  luaL_buffinit(L, &b);
-  size_t kept = 0;
-  for (size_t i = first; i < len; i = kept + first_escaped(s + kept, len - kept, true)) {
-    unsigned char c = (unsigned char)s[i];
-    luaL_addlstring(&b, s + kept, i - kept);
-    const char *entity = text_entity(c);
-    if (entity != NULL) {
-      luaL_addstring(&b, entity);
-    } else {
-      /* "&#" and up to three digits and ";": the longest, "&#127;",
-       * is six bytes. */
-      char *at = luaL_prepbuffsize(&b, 8);
-      char digits[3];
-      int count = 0;
-      for (unsigned v = c; v > 0; v /= 10) {
-        digits[count++] = (char)('0' + v % 10);
-      }
-      size_t n = 0;
-      at[n++] = '&';
-      at[n++] = '#';
-      if (count == 0) {
-        at[n++] = '0';
-      }
-      while (count > 0) {
-        at[n++] = digits[--count];
-      }
-      at[n++] = ';';
-      luaL_addsize(&b, n);
-    }
-    kept = i + 1;
-  }
-  luaL_addlstring(&b, s + kept, len - kept);
-  luaL_pushresult(&b);
+  cosmic_push_escaped(L, index, attr_references, any_attr_reference);
 }
 
 /* `escape_attr`: see [`push_attr_escaped`]. */
@@ -622,7 +558,7 @@ static bool css_kept (const char *s, size_t len, size_t i) {
  * rule and no quote, backslash or newline is left to end the string.
  *
  * The result holds only letters, digits, `-`, `_`, `\`, spaces and bytes
- * of 0x80 or more, none of which [`attr_escaped`] names, so it is its own
+ * of 0x80 or more, none of which `attr_references` names, so it is its own
  * `escape_attr` and needs no attribute escaping of its own. */
 static void push_css_escaped (lua_State *L, int index) {
   size_t len;
