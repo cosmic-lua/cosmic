@@ -52,11 +52,11 @@
 ---   is closed, with the commit that holds it.
 ---
 --- At most two trains go at once: one of the pull requests that are no
---- suspects, and one of a half of the suspects. The second is built on top of the first, so
---- that both can land: it is left alone until the first landed, and dropped
---- where that one did not. Where the first is not there yet, or failed a
---- job, the suspects go on main beside it, and so does their other half where
---- there are only suspects.
+--- suspects, and one of a half of the suspects. The second is built on top of
+--- the first, so that both can land: it is left alone until the first landed,
+--- and dropped where that one did not. Where there is no first, or its first
+--- attempt failed, the suspects go on main, and so does their other half
+--- where there are only suspects.
 ---
 --- A pull request that conflicts with main is put off too, with a comment
 --- naming the files, and so is one that met a bump of the harness's epoch
@@ -73,7 +73,8 @@
 --- rules. It stands on the train that runs, but for one of suspects, if that one passed, or none of
 --- its jobs named a test that failed. Until it landed, failed, or [`HAND_WITHIN`]
 --- passed, the action builds no train, and lands none but the one it stands
---- on: another would overtake it. The action then closes its pull requests.
+--- on: another would overtake it. One of suspects on main still may, before
+--- the train it stands on landed. The action then closes its pull requests.
 ---
 --- It reads REPOSITORY, RUN_ID, RUN_ATTEMPT, MOST (the most pull requests a
 --- train holds), GITHUB_WORKSPACE (a checkout of main with its history),
@@ -865,7 +866,7 @@ local record Going
   numbers: {integer}
   --- How the trains hold them: all of one train are held alike.
   stands: Standing
-  --- Whether its run failed nothing yet.
+  --- Whether it can still land, and is in its first attempt.
   sound: boolean
 end
 
@@ -1325,7 +1326,7 @@ local record Settled
   over: boolean
   --- What the step did, or why the train goes on.
   said: string
-  --- Whether the train goes on and its run failed nothing yet.
+  --- Whether it goes on, can still land, and is in its first attempt.
   sound?: boolean
 end
 
@@ -1367,7 +1368,7 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
     return { over = true, said = name .. " started no run of ci: " .. took_apart(c, name, members, nil, pulls, share, "", aboard) }
   end
   if run.status ~= "completed" then
-    return { over = false, said = name .. " is in its run " .. tostring(run.id) .. ": " .. run.status, sound = run.run_attempt == 1 }
+    return { over = false, said = name .. " is in its run " .. tostring(run.id) .. ": " .. run.status, sound = not past and run.run_attempt == 1 }
   end
   if run.conclusion == "success" then
     -- One that main moves past would have to be built and tested again by whoever made it.
