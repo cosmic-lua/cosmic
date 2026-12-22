@@ -1,8 +1,7 @@
 --- SQLite at the Lua boundary, as the core provides it. Values keep
---- their type across it: text and bytes are separate calls, a parameter
---- is bound by an explicit call rather than guessed from a Lua value,
---- and a handle that has been closed fails the same way from every
---- method.
+--- their type across it: a parameter is bound by its Lua type, or
+--- as the Value that names one (bytes, NULL, an array), and a handle that
+--- has been closed fails the same way from every method.
 --- @kind binding
 
 local record sqlite
@@ -81,17 +80,6 @@ local record sqlite
     --- Highest parameter index (including gaps introduced by ?NNN).
     parameters: function(Statement): integer
 
-    --- Binds NULL to the parameter at `index`, counting from 1.
-    bind_null: function(Statement, index: integer): boolean, string
-    --- Binds a 64-bit integer to the parameter at `index`.
-    bind_integer: function(Statement, index: integer, value: integer): boolean, string
-    --- Binds a floating-point number to the parameter at `index`.
-    bind_number: function(Statement, index: integer, value: number): boolean, string
-    --- Binds `value` as UTF-8 text to the parameter at `index`.
-    bind_text: function(Statement, index: integer, value: string): boolean, string
-    --- Binds `value`'s bytes as a blob to the parameter at `index`.
-    bind_blob: function(Statement, index: integer, value: string): boolean, string
-
     --- "row" when a row is ready, "done" when the statement is finished.
     step: function(Statement): string?, string
     --- "row" or "done" without a result allocation; a captured failure otherwise.
@@ -99,8 +87,6 @@ local record sqlite
     --- the run's first row does not wait at a lock: it fails BUSY with
     --- `parked` set, for the caller to wait and step again.
     step_result: function(Statement, blocks?: boolean): string | ExecResult
-    --- Binds a dense list of explicit Values. Invalid parameter shapes raise.
-    bind_values_result: function(Statement, values: {Value}): ExecResult
     --- Binds `values[1]` to `values[n]` to the statement's n parameters in
     --- one pass, each by its Lua type. Returns nothing where all are bound;
     --- otherwise the position, why, and SQLite's code, or false for a value
@@ -132,7 +118,7 @@ local record sqlite
     --- each parameter binds again before the next step; an unbound
     --- parameter is NULL. Returns true and an empty reason, or false and
     --- the previous step's failure, in which case the statement is
-    --- rewound all the same. See [`Statement.rewind`] to keep the bindings.
+    --- rewound all the same.
     reset: function(Statement): boolean, string
     --- As [`Statement.reset`], but true with no table made, or the
     --- failure as [`Statement.step_result`] captures one. A statement
@@ -141,22 +127,6 @@ local record sqlite
     reset_result: function(Statement): boolean | ExecResult
     --- Its handle's [`Handle.wait_ns`].
     wait_ns: function(Statement): integer
-    --- Rewinds the statement to run again and keeps every binding, as
-    --- SQLite's own reset does: bind the columns that stay fixed once,
-    --- then per row rebind the one that changes and rewind. It returns
-    --- and fails as [`Statement.reset`] does.
-    ---
-    --- ```
-    --- local insert = assert(connection:prepare("INSERT INTO t (owner, n) VALUES (?1, ?2)"))
-    --- assert(insert:bind_text(1, "me"))
-    --- for n = 1, 3 do
-    ---   assert(insert:bind_integer(2, n))
-    ---   assert(insert:step() == "done")
-    ---   assert(insert:rewind())
-    --- end
-    --- insert:finalize()
-    --- ```
-    rewind: function(Statement): boolean, string
     --- Releases the statement. Finalizing one already finalized does
     --- nothing.
     finalize: function(Statement)
@@ -187,7 +157,7 @@ local record sqlite
     exec_result: function(Handle, sql: string): ExecResult
     --- Waits up to timeout_ns at locks, rounded up to milliseconds,
     --- checking the innermost guard's unread signal without taking it.
-    --- Each exec, prepare, step, reset, rewind or finalize shares one budget
+    --- Each exec, prepare, step, reset or finalize shares one budget
     --- across its locking events, starting at the first contention.
     --- Zero never sleeps. Negative/noninteger durations and borrowed
     --- or closed handles raise. Without a guard, only the time limits it.

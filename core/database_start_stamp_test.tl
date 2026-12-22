@@ -1,10 +1,6 @@
 --- The stamp a `--database` start of a cached core leaves beside it
 --- (core/startup.c's `stamp_write`), which spares a later start the core's
 --- hash; the start itself is core/database_start_test.tl's.
----
---- TODO: run this off Linux too, or say why it cannot, once someone decides
---- whether a stamp means anything for a macOS core: the module requires
---- Linux, a guard that came with no reason.
 
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
@@ -14,6 +10,12 @@ local database_start_fixture = require("internal.build.database_start_fixture")
 local launcher_cache_fixture = require("internal.build.launcher_cache_fixture")
 
 --- The core is started past its launcher.
+---
+--- Linux alone: a start leaves the same stamp on macOS, but the test writes
+--- the core in place after it has run. A macOS core is signed, and the
+--- kernel there may kill a signed program written in place (Apple's "Updating
+--- Mac Software"), so the third start could end by a signal and not by the
+--- core's refusal.
 Test.policy{
   profiles = { "cosmic" },
   grants = { { path = "o/bin", letters = "rx" } },

@@ -1474,7 +1474,7 @@ local function test_sqlite_captured_operations_release_every_refused_allocation(
         assert(prepared.code ~= Sqlite.OK)
       else
         local statement = prepared
-        assert(statement:bind_values_result({ { text = "hello" } }).code == Sqlite.OK)
+        assert(statement:bind_all({ "hello" }) == nil)
         assert(statement:step_result() == "row")
         statement:finalize()
       end
@@ -1491,7 +1491,7 @@ local function test_sqlite_captured_operations_release_every_refused_allocation(
     local ended = AllocationFixture.under_every_failure(function()
       local statement = db.connection:prepare_result("SELECT count(*) FROM carray(?1)")
       if statement is raw_sqlite.PrepareResult then error(statement.reason) end
-      assert(statement:bind_values_result({ list }).code == Sqlite.OK)
+      assert(statement:bind_all({ list }) == nil)
       assert(statement:step_result() == "row")
       statement:finalize()
     end)
@@ -1501,10 +1501,10 @@ local function test_sqlite_captured_operations_release_every_refused_allocation(
   end
   local ended = AllocationFixture.under_every_failure(function()
     local statement = assert(db.connection:prepare("SELECT CASE WHEN ?1 THEN 1 ELSE json('bad') END"))
-    assert(statement:bind_integer(1, 1))
+    assert(statement:bind_all({ 1 }) == nil)
     assert(statement:step_result() == "row")
     assert(statement:reset())
-    assert(statement:bind_integer(1, 0))
+    assert(statement:bind_all({ 0 }) == nil)
     local failed = statement:step_result()
     assert(failed is raw_sqlite.ExecResult and failed.code == 1 and failed.reason ~= "")
     statement:finalize()
