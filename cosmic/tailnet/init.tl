@@ -1311,24 +1311,28 @@ local class Node is WebTailnet.Node
       self:on_tsmp(header)
       return
     end
-    if not NodeFilter.allows_in(self.filter, header) and not self:for_peerapi(header) then
-      return
+    local allowed: boolean
+    if self:for_peerapi(header) then
+      allowed = self:is_ingress(header.source)
+    else
+      allowed = NodeFilter.allows_in(self.filter, header)
     end
+    if not allowed then return end
     local stack = self.stack
     if stack ~= nil then stack:input(packet, header) end
   end
 
-  --- Internal: whether `header` is of a packet of an ingress server to the
-  --- node's peerapi, which the filter's rules do not name. Go lets in any
-  --- peer, to refuse its request; here one that is no ingress server
-  --- cannot fill the listener's backlog.
+  --- Internal: whether `header` is of a packet to the node's peerapi. An
+  --- ingress server's comes in whatever the filter's rules say, and no
+  --- other peer's does, so that none can fill the listener's backlog; Go
+  --- lets in any peer, to refuse its request.
   function for_peerapi(self, header: Packet.Header): boolean
     local peerapi = self.peerapi
     if peerapi == nil or header.protocol ~= Packet.TCP or header.last - header.first < 3 then
       return false
     end
     return string.unpack(">I2", header.packet, header.first + 2) == peerapi.port and
-      self:own_address(#header.destination) == header.destination and self:is_ingress(header.source)
+      self:own_address(#header.destination) == header.destination
   end
 
   --- Internal: whether the policy makes the peer at `source`, an

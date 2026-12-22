@@ -1571,6 +1571,15 @@ local function test_a_funnel_listener_takes_the_internets_connections()
     -- The filter holds every other port shut.
     local shut, why2 = server:dial("site", port - 1, { timeout_ns = Clock.ms(300) })
     assert(shut == nil and why2.kind == "timeout", tostring(why2))
+    -- Nor does a policy that opens every port let a stranger at the peerapi.
+    world.filter = world.filter:gsub('"First":443,"Last":443', '"First":0,"Last":65535')
+    changed(world)
+    eventually(function(): boolean
+      local open, why6 = other:dial("site", port - 1, { timeout_ns = Clock.ms(300) })
+      return open == nil and why6.message:find("refused", 1, true) ~= nil
+    end, "every port open")
+    local again, why7 = other:dial("site", port, { timeout_ns = Clock.ms(300) })
+    assert(again == nil and why7.kind == "timeout", tostring(why7))
     -- A port the policy does not list, and a node with no Funnel at all.
     local none, why3 = site:listen_funnel(80)
     assert(none == nil and why3.message:find("the policy allows 443,8443-8444", 1, true) ~= nil, tostring(why3))
@@ -1580,8 +1589,8 @@ local function test_a_funnel_listener_takes_the_internets_connections()
     local site_known = known_as(world, "site")
     eventually(function(): boolean return site_known.hostinfo["IngressEnabled"] == nil end, "control told")
     assert(site_known.hostinfo["Services"] == nil)
-    local closed, why5 = server:dial("site", port, { timeout_ns = Clock.ms(300) })
-    assert(closed == nil and why5.kind == "timeout", tostring(why5))
+    local closed, why5 = server:dial("site", port, { timeout_ns = WAIT })
+    assert(closed == nil and why5.message:find("refused", 1, true) ~= nil, tostring(why5))
     for _, node in ipairs({ site, server, other }) do
       node:close()
     end

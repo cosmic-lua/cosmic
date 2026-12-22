@@ -1077,16 +1077,21 @@ local function test_a_rebind_keeps_a_live_derp_connection()
     end, "home connected anew")
     assert(server.heard[public]![1] == "preferred 1", "told it is home")
 
-    -- A connection that breaks while its ping is out is dialed again, and
-    -- the late pong does not end that.
+    -- A connection that breaks while its ping is out is dialed again: the
+    -- ping's deadline ends neither that nor what waits to go.
     sock:rebind("asked")
     local c = sock.derps[900]!
     eventually(function(): boolean return pings() == 1 end, "the third ping")
+    server.refusing = true
     assert(server.clients[public]!:close())
-    eventually(function(): boolean return c.check == nil end, "the break seen")
+    eventually(function(): boolean return c.client == nil end, "the break seen")
+    assert(sock:send_derp(900, public, "waits"))
     now = now + Clock.seconds(4)
     sock:tick()
     assert(sock.derps[900] == c and not c.closed, "the same connection dials again")
+    local sent = server.sent
+    server.refusing = false
+    eventually(function(): boolean return server.sent == sent + 1 end, "what waited sent")
     sock:close()
     stop_background()
   end)

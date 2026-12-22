@@ -5,6 +5,11 @@
 local Ingress = require("cosmic.tailnet.ingress")
 local type Json = require("cosmic.json")
 local type Message = require("cosmic.http.message")
+local Net = require("cosmic.net")
+local Poll = require("cosmic.poll")
+local Test = require("cosmic.test")
+
+Test.policy{ loopback = { "127.0.0.1" } }
 
 local PORTS <const> = "https://tailscale.com/cap/funnel-ports"
 
@@ -80,4 +85,20 @@ local function test_a_request_is_judged()
   assert(judged({ ["tailscale-ingress-target"] = "other.example.ts.net:443" }) == 403)
   assert(listener:close())
   assert(judged({}) == 503)
+end
+
+--- A peer that is no ingress server is refused with nothing of its
+--- request read, and the node logs nothing of it.
+local function test_a_peer_with_no_grant_is_refused_unread()
+  Poll.run(function()
+    local server <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+    local client <close> = assert(Net.connect(server.address))
+    local logged = Ingress.serve(assert(server:accept()), {
+      granted = false, domain = nil, owns = function(_: string): boolean return true end,
+      tailnet = function(_: string): boolean return false end,
+      listener = function(_: integer): Ingress.Listener? return nil end,
+    })
+    local answer = client:read()
+    assert(logged == "" and answer is string and answer:match("^HTTP/1%.1 403 ") ~= nil, tostring(answer))
+  end)
 end

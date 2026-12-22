@@ -108,7 +108,8 @@
 --- capability the policy takes back still counts on a connection kept
 --- busy, until the starter closes it. The starter decides there what
 --- `node`, `whois`, `client`, `socket`, `service` and `cache_ns` decide
---- elsewhere, so those options do nothing for such a connection;
+--- elsewhere, so those options do nothing for such a connection, and
+--- [`Web.tailnet_funnel`] says nothing of it;
 --- `required` and `hosts` still do.
 --- `via = "funnel"`, or a node's Funnel listener, opens the site to the
 --- internet as well. A request
