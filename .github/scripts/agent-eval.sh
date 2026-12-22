@@ -36,21 +36,27 @@ round)
   # The system's programs alone: the agent's sandbox grants each directory of PATH, and a runner's names many.
   export PATH=/usr/local/bin:/usr/bin:/bin
   status=0
+  # An access token has 7 minutes left at the least when an ask starts (ci/identity.tl).
   eval/agent --tool "main=$EVAL_DIR/main" --tool "ctl=$EVAL_DIR/main" --control ctl --fixture "$EVAL_DIR/fixture" \
-    --out "$EVAL_DIR/round" --model haiku --tasks "$EVAL_TASKS" --reps "$EVAL_REPS" --no-agents-md || status=$?
-  case $status in
-  0 | 1) ;;
-  *) exit "$status" ;;
-  esac
+    --out "$EVAL_DIR/round" --model haiku --tasks "$EVAL_TASKS" --reps "$EVAL_REPS" --no-agents-md --timeout 400 || status=$?
+  echo "$status" > "$EVAL_DIR/status"
+  # 1 is a crash's too, which leaves no results.
+  if [ "$status" -gt 1 ] || ! [ -s "$EVAL_DIR/round/results.json" ]; then
+    echo "agent-eval.sh: the round is not whole (exit $status)" >&2
+    exit 3
+  fi
   ;;
 guide)
   export PATH=/usr/local/bin:/usr/bin:/bin
   bin/cosmic eval/guide.tl "$EVAL_DIR/main" "$EVAL_DIR/guide"
   ;;
 gather)
+  # What a cancelled round left running would still ask, and write as this reads.
+  pkill -KILL -f "$EVAL_DIR/" || true
+  sleep 1
   results=$EVAL_DIR/results
   mkdir -p "$results/main" "$results/ctl" "$results/guide"
-  for name in runs.db round.log report.md results.json main ctl; do
+  for name in runs.db runs.db-wal round.log report.md results.json main ctl; do
     [ -e "$EVAL_DIR/round/$name" ] || continue
     if [ -d "$EVAL_DIR/round/$name" ]; then
       find "$EVAL_DIR/round/$name" -maxdepth 1 -name '*.txt' -exec cp {} "$results/$name/" \;
@@ -61,6 +67,16 @@ gather)
   if [ -d "$EVAL_DIR/guide" ]; then
     find "$EVAL_DIR/guide" -maxdepth 1 -type f -exec cp {} "$results/guide/" \;
   fi
+  # The artifact is public.
+  grep -rlaE 'sk-ant-[a-z0-9]+-[A-Za-z0-9_-]{20,}|eyJ[A-Za-z0-9_-]{20,}\.eyJ' "$results" | while IFS= read -r file; do
+    echo "agent-eval.sh: $file holds a token, and is not kept" >&2
+    rm "$file"
+  done
+  status=$(cat "$EVAL_DIR/status" 2>/dev/null || echo none)
+  case $status in
+  0 | 1) ;;
+  *) echo "**The round is not whole (exit $status): its numbers are not a result.**" >> "$GITHUB_STEP_SUMMARY" ;;
+  esac
   if [ -e "$results/report.md" ]; then
     # The totals; each task's lines are in the artifact.
     sed '/^## largest/,$d' "$results/report.md" | head -c 60000 >> "$GITHUB_STEP_SUMMARY"

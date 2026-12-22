@@ -17,9 +17,12 @@
   # must cover one workspace alone, as none is named here.
   # The cosmic workspace's spend limit is the cap, with this job's timeout.
   #
-  # The programs a model writes run in the agent's own sandbox, which holds
-  # neither the token's file nor this job's environment; one guide step
-  # alone gives them the network. The job holds no GitHub token that writes.
+  # The programs a model runs are held by the agent's own sandbox, which
+  # shows neither the token's file nor this job's environment; one guide
+  # step alone gives them the network. A task's check runs what the model
+  # wrote outside that sandbox, on prompts and a fixture that are main's,
+  # with none of the sign-in's variables; `gather` keeps back a file that
+  # holds a token. The job holds no GitHub token that writes.
   "on": {
     workflow_dispatch: {
       inputs: {
@@ -67,10 +70,12 @@
           run: "sh .github/scripts/agent-eval.sh prepare",
         },
 
+        # `exec`, here and below: a cancel or a limit signals the step's
+        # shell, which would end alone and leave the round asking.
         {
           name: "run the round",
           "timeout-minutes": 75,
-          run: "cosmic-ci identity-run -- sh .github/scripts/agent-eval.sh round",
+          run: "exec cosmic-ci identity-run -- sh .github/scripts/agent-eval.sh round",
           env: {
             EVAL_TASKS: "${{ inputs.tasks }}",
             EVAL_REPS: "${{ inputs.reps }}",
@@ -80,7 +85,7 @@
         {
           name: "record the guide's transcripts",
           "timeout-minutes": 15,
-          run: "cosmic-ci identity-run -- sh .github/scripts/agent-eval.sh guide",
+          run: "exec cosmic-ci identity-run -- sh .github/scripts/agent-eval.sh guide",
         },
 
         # Whatever the steps above came to, a cancel and a limit reached

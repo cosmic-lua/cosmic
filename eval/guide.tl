@@ -7,7 +7,7 @@
 --- commit, and step N writes `<out-dir>/rN.out` and `rN.err`, with a line in `<out-dir>/log` of its exit status and
 --- time. Before the steps it records the guide's `cosmic agent policy` (`policy.out`) and an ask with no key
 --- (`nokey.out`, `nokey.err`). It spends about eight Haiku runs and needs `ANTHROPIC_API_KEY`, or the
---- token file eval/credential.tl reads. It exits 1 where the first ask did.
+--- token file eval/credential.tl reads. It exits 1 where a step but a budgeted one did.
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Credential = require("eval.credential")
@@ -193,8 +193,9 @@ local function run(argv: {string}, program: string): integer
       status = 1
       break
     end
-    -- A later step may end so by its own budget.
-    if name == "r1" and line:sub(1, 7) ~= "exit 0 " then status = 1 end
+    -- A step with a budget may end so by it.
+    local budgeted = table.concat(words, " "):find(" --budget ", 1, true) ~= nil
+    if name ~= "nokey" and not budgeted and line:sub(1, 7) ~= "exit 0 " then status = 1 end
     log[#log + 1] = line
     local _, _ = Fs.put(Fs.stdout, line .. "\n")
   end

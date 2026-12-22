@@ -733,10 +733,10 @@ local function test_a_run_that_ends_before_its_first_request_is_broken_and_ends_
   local first = assert(results[1])
   assert(first.grade == "broken" and first.why == "sandbox: $.profiles[0]: there is no profile \"cosmic\"")
   local stopped = first.stopped or ""
-  assert(stopped:find("before its first request (exit 2)", 1, true) ~= nil, stopped)
+  assert(stopped:find("before a request was answered (exit 2)", 1, true) ~= nil, stopped)
   assert(assert(written["/o/t/todos-1.txt"]):find("grade: broken\n", 1, true) == 1)
   local report = Agent.report(o, results)
-  assert(report:find("- t: 0 of 0 passed (1 broken, left out: the agent ended before its first request);", 1, true) ~= nil, report)
+  assert(report:find("- t: 0 of 0 passed (1 broken, left out: the agent ended before a request was answered);", 1, true) ~= nil, report)
   assert(report:find("- t: 0 of 0 passed, 1 broken;", 1, true) ~= nil, report)
   assert(report:find("  - broken: sandbox: $.profiles[0]: there is no profile \"cosmic\"\n", 1, true) ~= nil, report)
   -- Once a run made its requests, a later run's error is the model's or the run's own: the round goes on.
@@ -1409,11 +1409,17 @@ local function test_a_round_with_no_key_signs_each_run_by_the_token_file(tmp: st
   local file = tmp .. "/token"
   local given: mut {{string: string}} = {}
   local refused = false
+  local checked = 0
   local system: Agent.System = {
     retarget = function(_: string, _: string, _: string) end,
     fresh = function(prefix: string): string return "/tmp/" .. prefix .. "1" end,
     discard = function(_: string) end,
     run = function(argv: {string}, _: string, env: {string: string}?, _: integer): Agent.Output
+      -- A check runs what the model wrote: it is given nothing that signs in.
+      if argv[1] == "bash" and env ~= nil then
+        assert(env["ANTHROPIC_AUTH_TOKEN_FILE"] == nil and env["PATH"] == "/bin")
+        checked = checked + 1
+      end
       if argv[3] == "ask" and env ~= nil then
         given[#given + 1] = env
         assert(Fs.write(file, "two"))
@@ -1438,11 +1444,12 @@ local function test_a_round_with_no_key_signs_each_run_by_the_token_file(tmp: st
   end
   assert(round("none", { ANTHROPIC_API_KEY = "" }) == 2 and #given == 0)
   assert(Fs.write(file, "one"))
-  assert(round("signed", { ANTHROPIC_API_KEY = "", ANTHROPIC_AUTH_TOKEN_FILE = file }) == 0)
+  assert(round("signed", { ANTHROPIC_API_KEY = "", ANTHROPIC_AUTH_TOKEN_FILE = file, PATH = "/bin" }) == 0)
+  assert(checked == 2)
   assert(#given == 2 and given[1]!["ANTHROPIC_AUTH_TOKEN"] == "one" and given[2]!["ANTHROPIC_AUTH_TOKEN"] == "two")
   assert(given[1]!["ANTHROPIC_API_KEY"] == nil)
   refused = true
-  assert(round("refused", { ANTHROPIC_API_KEY = "", ANTHROPIC_AUTH_TOKEN_FILE = file }) == 3)
+  assert(round("refused", { ANTHROPIC_API_KEY = "", ANTHROPIC_AUTH_TOKEN_FILE = file, PATH = "/bin" }) == 3)
   assert(#given == 3, "a refused round went on: " .. tostring(#given))
 end
 

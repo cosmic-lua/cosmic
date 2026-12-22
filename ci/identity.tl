@@ -15,7 +15,7 @@
 --- under the temporary directory, not RUNNER_TEMP: the agent's sandbox
 --- lets a model's program read the parent of a `bin` on PATH, and
 --- RUNNER_TEMP/bin is on it. A SIGHUP, SIGINT or SIGTERM (the job
---- cancelled) ends the command, and this exits as a shell does for a
+--- cancelled) ends the command's process group, and this exits as a shell does for a
 --- command the signal ended.
 local Auth = require("cosmic.agent.auth")
 local Child = require("cosmic.child")
