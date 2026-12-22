@@ -100,6 +100,9 @@ local function test_one_letter_options_cluster_and_take_the_rest_as_a_value()
   assert(assert(Flags.parse({ "-nvq" }, 1, short)).values["-n"] == "vq")
   assert(assert(Flags.parse({ "-n=3" }, 1, short)).values["-n"] == "=3")
   assert(table.concat(assert(Flags.parse({ "-vqv" }, 1, short)).given, " ") == "-v -q -v")
+  -- `after` is how many words stood before each.
+  local mixed = assert(Flags.parse({ "-v", "a", "-q", "b", "-vq" }, 1, short))
+  assert(table.concat(mixed.after, " ") == "0 1 2 2", table.concat(mixed.after, " "))
 end
 
 local function test_a_spec_may_name_a_one_dash_option_whole()
