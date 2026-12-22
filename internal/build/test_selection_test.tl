@@ -159,7 +159,7 @@ return helper
     "SELECT count(*), count(DISTINCT line) FROM coverage WHERE path = 'suite.helper'"))
   assert(db:close())
   local lines = assert(rows[1]):text(1)
-  assert(lines == "4:1 5:1 6:1 8:1 9:0 10:0 12:1 13:1", lines)
+  assert(lines == "1:1 4:1 5:1 6:1 8:1 9:0 10:0 12:1 13:1", lines)
   assert(#kinds == 1 and assert(kinds[1]):text(1) == "integerinteger", "a cell was not an integer")
   local counted = assert(distinct[1])
   assert(counted:integer(1) == counted:integer(2), "a line was written twice")

@@ -535,25 +535,41 @@ local uncataloged <const>: {string: string} = {
   ["cosmic.web.session.cookie"] = "a method of the store it returns gives it",
 }
 
+--- The argument that holds the message of a function of [`cosmic.failure`]'s `Failure`, where it is not the first: 0 for
+--- the one that takes a prefix, which is no message.
+local message_at <const>: {string: integer} = { within = 2, system = 3, refuser = 0 }
+
 --- The line of the first failure the Teal `source` words itself, or nil for none: a call of a function of
---- [`cosmic.failure`]'s `Failure`, or of a `refuse`, whose arguments hold string literals of six letters or more
---- together, which is what the catalog takes for a message ([`internal.build.syntax_analyzer`]). It reads tokens, not
---- the shapes the analyzer knows, so a shape the analyzer does not follow is seen here.
+--- [`cosmic.failure`]'s record, under the name the source requires it by, whose message holds string literals of six
+--- letters or more together, which is what the catalog takes for a message ([`internal.build.syntax_analyzer`]), or a call
+--- of `refuse` with such an argument. It reads tokens and not the shape of the `return`, so a shape the analyzer does
+--- not follow is seen here.
+--
+-- TODO: see a failure worded through a helper of another name (`return fail("...")`) or an alias of a constructor, once the
+-- `uses` rows hold the calls a module makes of its own functions.
 local function worded_failure(source: string): integer?
   local tokens = Lexer.lex(source, "module.tl").tokens
+  local record = source:match("local%s+([%a_][%w_]*)%s*=%s*require%s*%(?%s*[\"']cosmic%.failure[\"']") or "Failure"
   for i, word in ipairs(tokens.text) do
-    if tokens.text[i + 1] == "(" and tokens.kind[i] == "identifier" and tokens.text[i - 1] ~= "function" and
-        (word == "refuse" or (tokens.text[i - 1] == "." and tokens.text[i - 2] == "Failure")) then
-      local depth, letters, at = 0, 0, i + 1
+    local before = tokens.text[i - 1]
+    local constructs = before == "." and tokens.text[i - 2] == record
+    if tokens.kind[i] == "identifier" and tokens.text[i + 1] == "(" and
+        (constructs or (word == "refuse" and before ~= "function")) then
+      local wanted = if constructs then message_at[word] or 1 else nil end
+      local depth, letters, argument, at = 0, 0, 1, i + 1
       while at <= #tokens.text do
         local text = tokens.text[at]
-        if text == "(" then
+        if tokens.kind[at] == "string" then
+          if wanted == nil or wanted == argument then
+            letters = letters + #((tokens.value[at] or ""):gsub("%A", ""))
+          end
+        elseif text == "(" or text == "{" or text == "[" then
           depth = depth + 1
-        elseif text == ")" then
+        elseif text == ")" or text == "}" or text == "]" then
           depth = depth - 1
           if depth == 0 then break end
-        elseif tokens.kind[at] == "string" then
-          letters = letters + #((tokens.value[at] or ""):gsub("%A", ""))
+        elseif text == "," and depth == 1 then
+          argument = argument + 1
         end
         at = at + 1
       end

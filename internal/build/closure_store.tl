@@ -42,6 +42,7 @@ local record closure_store
   --- raises for a key it names).
   mut withheld_row: string
   mut withheld_text: string
+  mut withheld_names: {string}
 
   --- What every closure store a projection yields is a function of,
   --- read once from the projection ([`closure_store.basis`]).
@@ -1083,6 +1084,11 @@ local function closed_pure(image: boolean): {string}
   }
 end
 
+--- The tables of text-derived rows a pure store withholds.
+closure_store.withheld_names = {
+  "docs_words", "docs_fts", "catalog_fts", "examples_fts", "docs", "catalog", "examples", "links", "uses", "places",
+}
+
 --- The statement that puts, in the place of the table `name` a store withholds, a view of a table that does not exist.
 --- Its name is what SQLite prints after "no such table: main.", so a query of `name` still fails, and the failure says what
 --- the test is to declare.
@@ -1106,8 +1112,7 @@ local withheld_tables: mut {string} = {
   "DROP TABLE main.uses", "DROP TABLE main.places",
   "INSERT OR REPLACE INTO main.meta (key, value) VALUES ('pure_store', X'31')",
 }
-for _, name in ipairs({ "docs_words", "docs_fts", "catalog_fts", "examples_fts", "docs", "catalog", "examples", "links",
-    "uses", "places" }) do
+for _, name in ipairs(closure_store.withheld_names) do
   local view = closure_store.withheld_view(name)
   withheld_tables[#withheld_tables + 1] = view
 end

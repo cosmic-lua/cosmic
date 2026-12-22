@@ -1,7 +1,7 @@
 --- The checks of the tree over who reads what: every reader of the compiler's identity named, every reader of a meta
 --- row a key leaves out named in internal/build/meta_keys.tl, the build directory
 --- spelled by its module alone, every familiar command finding what stands in for it, `package` read by the files
---- that may, text loaded and text tables read only where allowed.
+--- that may, text loaded only where allowed.
 
 local key_parts = require("internal.build.key_parts")
 local meta_keys = require("internal.build.meta_keys")
@@ -72,9 +72,11 @@ end
 --- [`Store.databases`] returns: a module that refers to that function, by
 --- the checker's `uses` rows, and quotes the row's name. [`Store.meta`]
 --- raises for a row a test's store withholds, but a query finds no row, so
---- this check alone sees a read in SQL. A module that is only handed such a
---- handle, and one that binds a key another module spells, are not seen.
+--- this check alone sees a read in SQL.
 ---
+-- TODO: see a module that is only handed such a handle, and one that runs a
+-- statement or binds a key another module spells, once the checker's report
+-- says which calls a value of [`Store.databases`] reaches.
 --- A worker is given such a row only where its closure holds a reader the
 --- map names ([`internal.build.key_parts`]'s `reads_meta`): the compiler's identity
 --- is given by the running tool and held in the key of that test alone,

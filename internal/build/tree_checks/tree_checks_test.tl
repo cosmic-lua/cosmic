@@ -435,15 +435,24 @@ local function test_a_module_whose_failures_the_catalog_lacks_is_refused(dir: st
         '  local none, why = refuse(("%d hidden words"):format(1))\n  return none, why\nend'),
     ["internal/build/passed.tl"] = words("function M.f(why: string): nil, Failure\n" ..
         '  local made = Failure.new("m: " .. why)\n  return nil, made\nend'),
+    ["internal/build/prefixed.tl"] = words('local refuse = Failure.refuser("archive")\nfunction M.f(why: string): nil, Failure\n' ..
+        '  return refuse(why)\nend'),
+    ["internal/build/pathed.tl"] = words("function M.f(why: string): nil, Failure\n" ..
+        '  return nil, Failure.system(2, "/etc/hostname", why)\nend'),
+    ["internal/build/renamed.tl"] = source('local Fail = require("cosmic.failure")', "local record M", "end",
+      'function M.f(): nil, Fail return nil, Fail.within(M.why, "the renamed words") end', "return M"),
     ["internal/build/hidden_test.tl"] = words('local why = Failure.new("the hidden words")'),
   })
   local found = tree_docs.uncataloged(db, {})
-  assert(#found == 2, table.concat(found, "\n"))
+  assert(#found == 3, table.concat(found, "\n"))
+  assert(support.nth(found, 3):find("^internal/build/renamed%.tl:4: words a failure") ~= nil, found[3])
   assert(support.nth(found, 1):find("^internal/build/hidden%.tl:5: words a failure") ~= nil, found[1])
   assert(support.nth(found, 2):find("^internal/build/refused%.tl:6: words a failure") ~= nil, found[2])
-  local excused = { ["internal.build.hidden"] = "a reason", ["internal.build.refused"] = "a reason" }
+  local excused = { ["internal.build.hidden"] = "a reason", ["internal.build.refused"] = "a reason",
+    ["internal.build.renamed"] = "a reason" }
   assert(#tree_docs.uncataloged(db, excused) == 0)
-  excused = { ["internal.build.hidden"] = "a reason", ["internal.build.refused"] = "a reason", ["internal.build.seen"] = "none" }
+  excused = { ["internal.build.hidden"] = "a reason", ["internal.build.refused"] = "a reason",
+    ["internal.build.renamed"] = "a reason", ["internal.build.seen"] = "none" }
   found = tree_docs.uncataloged(db, excused)
   assert(#found == 1 and support.nth(found, 1):find("^internal%.build%.seen is named in") ~= nil, table.concat(found, "\n"))
 end

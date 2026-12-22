@@ -2344,11 +2344,16 @@ local function write_sealed(sealing: Sealing, store: string, whole: string, out:
       local data, data_trouble = run_fill(db, data_fill, absent)
       if not data then return nil, data_trouble end
       if left_out then
-        -- A pure worker's database says so and holds no `places`, the closure's rows being withheld: a query of it fails
+        -- A pure worker's database says so and holds none of the tables its closure store withholds: a query of one fails
         -- and says what to declare, as the readers of a missing text table refuse ([`internal.cosmic.symbols`]'s
         -- `refuse_withheld`).
-        for _, statement in ipairs({ "DROP TABLE main.places", closure_store.withheld_view("places"),
-            "INSERT INTO main.meta (key, value) VALUES ('pure_store', X'31')" }) do
+        local statements: mut {string} = { "DROP TABLE main.places",
+          "INSERT INTO main.meta (key, value) VALUES ('pure_store', X'31')" }
+        for _, name in ipairs(closure_store.withheld_names) do
+          local view = closure_store.withheld_view(name)
+          statements[#statements + 1] = view
+        end
+        for _, statement in ipairs(statements) do
           local done, done_trouble = db:exec(statement)
           if not done then return nil, Failure.new(tostring(done_trouble)) end
         end

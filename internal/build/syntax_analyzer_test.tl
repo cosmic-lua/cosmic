@@ -376,7 +376,7 @@ local function test_a_catalog_message_is_read_through_a_format_and_a_refuse()
     "  return nil, Failure.new((\"key: %s holds %-3d of 100%% sure \" .. \"bytes at %5.2f\"):format(a, b, c))",
     "end",
     "local function g(): nil, Failure",
-    "  return nil, refuse(where .. \" is not an array\")",
+    "  return nil, refuse(at, where .. \" is not an array\")",
     "end",
     "local function h(): nil, Failure",
     "  return refuse((\"%s text ends early\"):format(name))",
