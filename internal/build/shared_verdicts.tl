@@ -156,8 +156,8 @@ local kept_rows <const> = 32768
 --- the trim keeps to the rows its run used and which takes the ordinary bound.
 local kept_checked_rows <const> = 16384
 
---- How long a row no run relies on is kept: thirty days.
-local kept_ns <const> = 30 * 24 * 3600 * 1000000000
+--- How long a row no run relies on is kept.
+local kept_ns <const> = shared_sqlite.KEPT_NS
 
 --- The table rows are in, by their declared key alone: `declared_v1`.
 --- A later format keeps a table of its own, so a binary of it sharing

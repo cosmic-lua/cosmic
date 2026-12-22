@@ -152,6 +152,7 @@ local work = require("internal.build.work")
 local writer = require("internal.build.writer")
 local confine = require("internal.build.confine")
 local shared_compiles = require("internal.build.shared_compiles")
+local shared_sqlite = require("internal.build.shared_sqlite")
 local shared_verdicts = require("internal.build.shared_verdicts")
 local test_names = require("internal.build.test_names")
 local test_report = require("internal.build.test_report")
@@ -2346,6 +2347,9 @@ local function make_recording(ctx: Run)
   end
   if cache_path ~= nil then
     rec.shared, cache_trouble = shared_verdicts.open(cache_path)
+    if rec.shared == nil then
+      cache_trouble = cache_trouble .. shared_sqlite.mend(cache_path, cache_trouble)
+    end
   end
   if rec.shared == nil and cache_trouble ~= "" then
     log:complain("test: shared verdicts: " .. cache_trouble .. "; running without them")

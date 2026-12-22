@@ -190,6 +190,10 @@ local record sqlite
     --- mode it is in after as `mode`, and whether the database is a
     --- temporary or memory one as `temporary`. A borrowed handle raises.
     wal_result: function(Handle): WalResult
+    --- Empties the main database in place, whatever state its pages are
+    --- in: see [`cosmic.sqlite`]'s [`cosmic.sqlite.Handle.erase`]. A borrowed handle
+    --- raises.
+    erase_result: function(Handle): ExecResult
     --- Compiles `sql`, which must hold exactly one statement.
     prepare: function(Handle, sql: string): Statement?, string
     --- The statement, or a failure captured before cleanup or another

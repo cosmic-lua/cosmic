@@ -1514,6 +1514,34 @@ static int handle_wal_result (lua_State *L) {
   return 1;
 }
 
+/* Empties the main database in place, however damaged its pages are:
+ * SQLite's SQLITE_DBCONFIG_RESET_DATABASE, which its next VACUUM reads as
+ * no schema and no content. The schema is read first, its failure
+ * ignored, as sqlite3.h asks of a connection just opened. The VACUUM takes
+ * SQLite's own locks, so another connection's transaction ends before it
+ * or fails it as busy. */
+static int handle_erase_result (lua_State *L) {
+  struct handle *h = checked_handle(L);
+  if (h->borrowed)
+    return luaL_error(L, "sqlite: cannot erase the database of a borrowed handle");
+  /* One budget for both statements. */
+  begin_wait(h);
+  if (h->parked_on != NULL) {
+    turn_taken(h, NULL);
+    push_outcome(L, NULL, SQLITE_BUSY, h, 0);
+    return 1;
+  }
+  drop_cached(h);
+  (void)sqlite3_exec(h->db, "SELECT 1 FROM sqlite_schema LIMIT 1", NULL, NULL, NULL);
+  int rc = sqlite3_db_config(h->db, SQLITE_DBCONFIG_RESET_DATABASE, 1, (int *)NULL);
+  if (rc == SQLITE_OK) rc = sqlite3_exec(h->db, "VACUUM", NULL, NULL, NULL);
+  /* Cleared before anything here can raise: left set, the handle's next
+   * VACUUM would erase again. It moves no error state of the connection. */
+  (void)sqlite3_db_config(h->db, SQLITE_DBCONFIG_RESET_DATABASE, 0, (int *)NULL);
+  push_outcome(L, h->db, rc, h, 0);
+  return 1;
+}
+
 static int handle_last_insert_rowid (lua_State *L) {
   struct handle *h = checked_handle(L);
   lua_pushinteger(L, (lua_Integer)sqlite3_last_insert_rowid(h->db));
@@ -2080,6 +2108,7 @@ static const luaL_Reg handle_methods[] = {
   {"in_transaction", handle_in_transaction},
   {"read_only", handle_read_only},
   {"wal_result", handle_wal_result},
+  {"erase_result", handle_erase_result},
   {"prepare_result", handle_prepare_result},
   {"prepare_cached_result", handle_prepare_cached_result},
   {NULL, NULL},
