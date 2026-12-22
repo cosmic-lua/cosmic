@@ -274,14 +274,20 @@ push to main; `GH_TOKEN` holds a token (`export GH_TOKEN=$(gh auth token)`):
 the first builds a train of the ready, green pull requests it names, on the
 running train if no test of it has failed and it holds no suspects of a failed one, pushes it, which starts its tests, and prints
 its name. the second, once they passed, moves main to it: only where `ci`
-passed on that very commit, main did not move to anything else, and no pull request in it
-changed since, and never by force. where it refuses, it says why; build the train
+passed on that very commit, main did not move to anything else, and each pull request in it
+is open, no draft and still holds the commit that was tested, and never by force. where it refuses, it says why; build the train
 again. never push to main in any other way: GitHub does not stop an
 admin's push of an untested commit. the trains wait for one made by
 hand, but for the one it stands on, and the next closes its pull requests.
 
 on a failure, find the cause, fix it in the worktree, re-run the checks
 and push. never skip or disable a test to get green.
+
+a push to a pull request does not stop the train it is on: the tested commit
+lands, and the pull request stays open for the rest. the action merges
+main into its branch then, and says so in a comment: fetch the branch before
+the next push. to stop a train that would land a fault, make the
+pull request a draft.
 
 a train runs every Linux leg's native suite, linux-x86_64's
 assemble and regressions, the root caller's tests, and the format check of

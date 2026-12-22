@@ -123,9 +123,9 @@ end
 
 local CHECK <const> = '{"check_runs":[{"status":"completed","conclusion":"%s","started_at":"2026-12-22T03:00:00Z","app":{"slug":"%s"}}]}'
 
---- The search of main for the commit that holds `number` at its head.
+--- The search of main for the commits that hold a head of `number`.
 local function landed_line(number: integer): string
-  return ("log --format=%%H --fixed-strings --grep=Landed-from: #%d at aa%d "):format(number, number) .. MAIN
+  return ("log --format=%%H --fixed-strings --grep=Landed-from: #%d at  "):format(number) .. MAIN
 end
 
 local EPOCH_FILE <const> = "internal/build/harness_epoch.tl"
@@ -394,7 +394,7 @@ local function test_a_train_that_passed_lands()
 end
 
 --- Where main moved, the commit holds no passed `ci`, or a pull request
---- was withdrawn or pushed to while the train ran, nothing lands or
+--- was withdrawn or force-pushed while the train ran, nothing lands or
 --- closes, and the next train is built.
 local function test_a_train_that_may_not_land_is_built_again()
   local checks = "commits/" .. TRAIN_SHA .. "/check-runs?check_name=ci&filter=latest&per_page=100"
@@ -405,13 +405,14 @@ local function test_a_train_that_may_not_land_is_built_again()
     ["#1 was closed"] = function(w: World)
       w.get["pulls/1"] = pull(1):gsub('"open"', '"closed"')
     end,
-    ["#1 was closed, pushed"] = function(w: World)
-      w.get["pulls/1"] = pull(1):gsub("aa1", "newer")
+    ["#1 no longer holds"] = function(w: World)
+      w.get["pulls/1"] = pull(1):gsub("aa1", "bb1")
+      w.git["merge-base --is-ancestor aa1 bb1"] = "!"
     end,
-    ["#1 was closed, pushed to"] = function(w: World)
+    ["#1 was closed or"] = function(w: World)
       w.get["pulls/1"] = pull(1):gsub('"ref":"main"', '"ref":"x"')
     end,
-    ["#1 was closed, pushed to or made a draft"] = function(w: World)
+    ["#1 was closed or made a draft"] = function(w: World)
       w.get["pulls/1"] = pull(1):gsub('"draft":false', '"draft":true')
     end,
   }
@@ -424,7 +425,95 @@ local function test_a_train_that_may_not_land_is_built_again()
     assert(said:find("is built again: ", 1, true) ~= nil and said:find(why, 1, true) ~= nil, why .. ": " .. said)
     assert(said:find("train/run-77-1 holds 1: #1", 1, true) ~= nil, said)
     assert(at(w.ran, TO_MAIN) == nil and #w.api == 2, table.concat(w.ran, "\n"))
-    assert(assert(w.api[1]):find("passed but did not land: " .. (if why:find("^#1") ~= nil then "#1 was closed" else "" end), 1, true) ~= nil)
+    assert(assert(w.api[1]):find("passed but did not land: " .. (if why:find("^#1") ~= nil then why else "" end), 1, true) ~= nil)
+  end
+end
+
+--- A world whose train of #1 passed, and #1 was pushed to since: main holds its older head aa1 as c1.
+local function pushed_since(): World
+  local w = world()
+  open(w, { 1, 2 })
+  train(w, { 1 }, "completed", "success", 1)
+  local list = "pulls?state=open&base=main&sort=created&direction=asc&per_page=100"
+  w.get[list] = (w.get[list] or ""):gsub("aa1", "bb1")
+  w.get["pulls/1"] = pull(1):gsub("aa1", "bb1")
+  w.git["merge-base --is-ancestor aa1 bb1"] = ""
+  w.git[landed_line(1)] = "c1\n"
+  w.git["merge-base --is-ancestor c1 bb1"] = "!"
+  w.git["rev-parse c1^{tree}"] = "def\n"
+  w.git["commit-tree def -p c1 -p aa1 -m joined"] = "joined\n"
+  w.git["merge-tree --write-tree --no-messages --name-only bb1 joined"] = "abc\n"
+  w.git["commit-tree abc -p bb1 -p c1 -m Merge main, which holds #1 up to aa1"] = "caught\n"
+  return w
+end
+
+local CAUGHT_UP <const> = PUSH .. TO .. "caught:refs/heads/b"
+
+--- A push on top of the tested commit stops no train: that commit lands, and the
+--- pull request stays open for the rest, with main merged into its branch, told anew.
+local function test_a_push_since_does_not_stop_a_train()
+  local w = pushed_since()
+  local said = Train.step(moving(w))
+  assert(#w.unknown == 0, table.concat(w.unknown, "\n"))
+  assert(said:find("train/run-5-1 landed: beef\ntrain/run-77-1 holds 1: #2", 1, true) == 1, said)
+  assert(at(w.ran, TO_MAIN) ~= nil and at(w.ran, CAUGHT_UP) ~= nil, table.concat(w.ran, "\n"))
+  assert(at(w.api, "PATCH pulls/1 ") == nil, table.concat(w.api, "|"))
+  local told = w.api[assert(at(w.api, "POST issues/1/comments"))] or ""
+  assert(told:find("holds this pull request up to aa1, as c1. What was pushed since stays open", 1, true) ~= nil, told)
+end
+
+--- What the branch holds beyond that decides: nothing more closes it, a conflict or a refused push puts it off, a
+--- branch pushed to again is left to the next step, and so is one git fails for.
+local function test_what_was_pushed_since_may_not_merge()
+  local merge = "merge-tree --write-tree --no-messages --name-only bb1 joined"
+  local cases: {string:function(World)} = {
+    ['PATCH pulls/1 {"state":"closed"}'] = function(w: World) w.git[merge] = "def\n" end,
+    ["What was pushed since conflicts with main"] = function(w: World)
+      w.git[merge] = "!abc\nx.tl\ny.tl\n"
+    end,
+    ["GitHub refused the push"] = function(w: World)
+      w.git[CAUGHT_UP] = "!"
+      w.git["ls-remote origin refs/heads/b"] = "bb1\trefs/heads/b\n"
+    end,
+    [""] = function(w: World)
+      w.git[CAUGHT_UP] = "!"
+      w.git["ls-remote origin refs/heads/b"] = "cc1\trefs/heads/b\n"
+    end,
+    [" "] = function(w: World) w.git["rev-parse c1^{tree}"] = "!" end,
+  }
+  for want, change in pairs(cases) do
+    local w = pushed_since()
+    change(w)
+    local said = Train.step(moving(w))
+    assert(#w.unknown == 0, table.concat(w.unknown, "\n"))
+    assert(said:find("train/run-77-1 holds 1: #2", 1, true) ~= nil, said)
+    local calls = table.concat(w.api, "|")
+    if want:find("%S") ~= nil then
+      assert(calls:find(want, 1, true) ~= nil, want .. ": " .. calls)
+    else
+      assert(calls:find("s/1", 1, true) == nil, calls)
+    end
+    assert((calls:find("<!-- off bb1 -->", 1, true) ~= nil) == (want:find("push", 1, true) ~= nil), calls)
+  end
+end
+
+--- One whose branch holds main's commit of its older head boards as any other, and its commit does not say again
+--- what landed. One whose branch dropped that head boards as before too.
+local function test_the_rest_of_one_that_landed_boards()
+  for _, kept in ipairs({ true, false }) do
+    local w = world()
+    open(w, { 1 })
+    w.get["git/matching-refs/heads/train/run-"] = "[]"
+    w.git[landed_line(1)] = "c1\n"
+    w.git["log -1 --format=%B c1"] = "Fix 1 (#1)\n\nLanded-from: #1 at 0a1\n"
+    w.git["merge-base --is-ancestor 0a1 aa1"] = if kept then "" else "!" end
+    w.git["merge-base --is-ancestor c1 aa1"] = ""
+    w.git["rev-list --count --no-merges base..aa1 ^0a1"] = "1\n"
+    w.git["log --reverse --no-merges --format=%b base..aa1 ^0a1"] = "The rest.\n"
+    local said = step(w)
+    assert(said == "train/run-77-1 holds 1: #1", said)
+    local made = w.ran[assert(at(w.ran, "commit --no-verify --quiet --cleanup=verbatim"))] or ""
+    assert((made:find("The rest.", 1, true) ~= nil) == kept, made)
   end
 end
 
@@ -1421,8 +1510,9 @@ local function test_a_train_lands_by_hand()
     ["main moved"] = function(w: World)
       w.git["merge-base --is-ancestor " .. MAIN .. " " .. TRAIN_SHA] = "!"
     end,
-    ["#2 was closed, pushed to"] = function(w: World)
+    ["#2 no longer holds"] = function(w: World)
       w.get["pulls/2"] = pull(2):gsub("aa2", "newer")
+      w.git["merge-base --is-ancestor aa2 newer"] = "!"
     end,
     ["no passed ci check"] = function(w: World)
       w.get["commits/" .. TRAIN_SHA .. "/check-runs?check_name=ci&filter=latest&per_page=100"] = '{"check_runs":[]}'
@@ -1471,6 +1561,7 @@ local function test_a_train_made_by_hand_goes_first()
   -- Nor does one that may not land any more; one off main goes.
   assert(not first("train/hand-1-900", { 1 }, "completed", "success", function(w: World)
     w.get["pulls/1"] = pull(1):gsub("aa1", "newer")
+    w.git["merge-base --is-ancestor aa1 newer"] = "!"
   end))
   local ran: {string} = {}
   local asked: {string} = {}
