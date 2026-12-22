@@ -134,7 +134,7 @@ local function test_a_walk_of_the_matches_is_that_of_each_start()
 end
 
 --- A long search makes a set of the bytes the first item matches: these texts are long enough for that, and two hold
---- every byte.
+--- every byte. In the last two a first item matches at most places, where a search stops looking for it.
 local function test_a_long_search_finds_what_trying_each_start_finds()
   local every: mut {string} = {}
   for c = 0, 255 do
@@ -143,7 +143,8 @@ local function test_a_long_search_finds_what_trying_each_start_finds()
   end
   local bytes = table.concat(every)
   local long <const> = { bytes .. bytes .. "ab \0a", ("-"):rep(300) .. bytes:reverse(),
-    ("-"):rep(600) .. "aab]12x \200\255$a  ", ("-"):rep(256) .. "a", ("-"):rep(257), ("a-"):rep(300) .. "ab" }
+    ("-"):rep(600) .. "aab]12x \200\255$a  ", ("-"):rep(256) .. "a", ("-"):rep(257), ("a-"):rep(300) .. "ab",
+    ("a"):rep(300) .. "-ab", (("a"):rep(63) .. "-"):rep(6) .. "ab" }
   for _, text in ipairs(long) do
     for _, pattern in ipairs(STARTS) do
       walks_as_each_start(text, pattern)

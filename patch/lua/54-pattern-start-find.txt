@@ -28,6 +28,6 @@ note: find and match go to the next place that can match.
           return push_captures(&ms, s1, res);
       }
       if (s1 == ms.src_end || anchor) break;
-      s1 = next_start(&ms, s1 + 1, p);
+      s1 = step_start(&ms, s1 + 1, p);
     }
 --- end
