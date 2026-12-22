@@ -127,9 +127,10 @@ local record WirePeer
 end
 
 --- The part of the status [`Client.whois`] reads: which node
---- this one is. [`Client.self_id`] reads it too.
+--- this one is. [`Client.self_key`] reads it too.
 local record WireSelf
   ID: string
+  PublicKey?: string
   TailscaleIPs?: {string}
 end
 
@@ -1407,18 +1408,21 @@ local class Client is Types.Source
     return whois_of(wire, own)
   end
 
-  --- The stable id of this node (its [`Node`]'s `stable_id`): it changes
-  --- where the daemon joins another tailnet, or this one anew, and what
-  --- [`Client.whois`] said before holds no more. Nil and a Failure where
-  --- the daemon cannot be asked, or has no node of its own (logged out).
+  --- The public key this node holds on its tailnet (`nodekey:...`):
+  --- another one where the daemon joins another tailnet, or this one
+  --- anew, and what [`Client.whois`] said before holds no more. A node's
+  --- `stable_id` does not tell that, since a control server of one's own
+  --- may count from 1, as another does. Nil and a Failure where the
+  --- daemon cannot be asked, or has no node of its own (logged out).
   ---
-  ---     local before = assert(ts:self_id())
-  function self_id(self): (string) | (nil, Failure)
+  ---     local before = assert(ts:self_key())
+  function self_key(self): (string) | (nil, Failure)
     local status, why = me_of(self.endpoint, self.timeout_ns)
     if status == nil then return nil, why end
     local me = status.Self
-    if me == nil or me.ID == "" then return nil, Failure.new(NAMELESS) end
-    return me.ID
+    local held = if me ~= nil and me.ID ~= "" then me.PublicKey else nil end
+    if held == nil or held == "" then return nil, Failure.new(NAMELESS) end
+    return held
   end
 
   --- The node's status and its peers' (`tailscale status`).

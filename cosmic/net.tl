@@ -2198,8 +2198,9 @@ end
 --- [`Net.ServeSpec.on_stop`] spawned -- and nil and a Failure, having
 --- called nothing but [`Net.ServeSpec.on_start`], where that returns
 --- one, or a listener cannot listen (with the Failure [`Net.listen`]
---- gives, its errno kept) or its signal guard cannot be opened, or where the first load of `spec.tls` fails for good (`clear`
---- having served meanwhile), or, having served, where the guard cannot
+--- gives, its errno kept) or its signal guard cannot be opened, or
+--- where the first load of `spec.tls` fails for good (`clear` having
+--- served meanwhile), or, having served, where the guard cannot
 --- restore the dispositions it found. What
 --- [`Net.ServeSpec.on_ready`] or [`Net.ServeSpec.on_error`] raises, it raises,
 --- having closed every listener and connection.
