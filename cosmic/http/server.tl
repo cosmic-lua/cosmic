@@ -88,6 +88,11 @@ local record Server
     --- [`cosmic.http.server.ServeSpec.listeners`] names it: how a handler tells a request
     --- that came to one socket from another.
     listener?: Net.Address
+    --- The id of the user who connected, where the request came over a
+    --- unix socket and the kernel says ([`Net.Conn`]'s `peer_user`);
+    --- nil over TCP, or where it cannot be told. A proxy's requests are
+    --- its own user's.
+    peer_user?: integer
     --- Whether the client has gone: closed the connection, ended what
     --- it sends, or reset it, as [`Net.Conn`]'s `gone` sees it. It
     --- reads nothing and waits for nothing, so a reply that streams
@@ -1063,6 +1068,13 @@ local function settled(s: Serving, where: string, reply: Server.Reply?, method: 
   return { reply = given, handed = handed }
 end
 
+--- [`Server.Request.peer_user`] of a request `conn` brought from `peer`.
+local function unix_user(conn: Net.Conn, peer: Net.Address?): integer?
+  if peer == nil or peer.kind ~= "unix" then return nil end
+  local uid, _ = conn:peer_user()
+  return uid
+end
+
 --- What each request of a connection shares: its closures are made once
 --- for the connection, not for each request.
 local record Link
@@ -1124,7 +1136,7 @@ local function exchange(s: Serving, link: Link, head: wire.Head): boolean
   local request: Server.Request = {
     method = head.method, target = head.target, path = head.path, query = head.query,
     version = head.version, headers = head.headers, body = first_body, length = head.length, peer = link.peer,
-    listener = conn.listener, tls = conn:tls(), gone = link.gone, wait_gone = link.wait_gone,
+    listener = conn.listener, peer_user = unix_user(conn, link.peer), tls = conn:tls(), gone = link.gone, wait_gone = link.wait_gone,
   }
   if limits_body then
     if not limited(s, conn, head, request) then return false end
@@ -1277,7 +1289,7 @@ local function h2_reply(s: Serving, conn: Net.Conn, peer: Net.Address?, call: h2
   local request: Server.Request = {
     method = head.method, target = head.target, path = head.path, query = head.query, version = "HTTP/2",
     headers = head.headers, body = unread, length = head.length, peer = peer, listener = conn.listener,
-    tls = conn:tls(), gone = call.gone, wait_gone = call.wait_gone,
+    peer_user = unix_user(conn, peer), tls = conn:tls(), gone = call.gone, wait_gone = call.wait_gone,
   }
   local body = call.body
   local bytes = s.limits.body_bytes

@@ -140,6 +140,49 @@ local function test_pac_is_served()
   end)
 end
 
+--- What `conn` sends until it ends, and whether it ended within the wait.
+local function read_to_end(conn: Net.Conn): string, boolean
+  local seen = ""
+  conn:set_timeout(WAIT)
+  while true do
+    local data, _ = conn:read(4096)
+    if data == false then return seen, true end
+    if data == nil then return seen, false end
+    seen = seen .. data
+  end
+end
+
+--- The PAC file is a script that names the tailnet: a page of another
+--- site gets it neither by a script tag nor by a name rebound to this
+--- address, and a browser is told to run or lend it to none.
+local function test_pac_is_kept_from_other_sites()
+  with_proxy({}, function(port: integer)
+    local function asked(headers: string, page?: string): string
+      local conn <close> = client(port)
+      assert(conn:write("GET " .. (page or "/proxy.pac") .. " HTTP/1.1\r\n" .. headers .. "\r\n"))
+      return (read_to_end(conn))
+    end
+    for _, case in ipairs({
+        { "Host: evil.example:1080\r\n", "421" }, { "", "421" },
+        { "Host: 127.0.0.1:1080\r\nSec-Fetch-Site: cross-site\r\n", "403" },
+        { "Host: localhost:1080\r\nsec-fetch-site: same-site\r\n", "403" },
+    }) do
+      local got = asked(case[1]!)
+      assert(got:find("^HTTP/1.1 " .. case[2]! .. " ") ~= nil and not got:find("example.ts.net", 1, true), got)
+    end
+    local status = asked("Host: 127.0.0.1\r\nSec-Fetch-Site: cross-site\r\n", "/status")
+    assert(status:find("^HTTP/1.1 403 ") ~= nil and not status:find("the status page", 1, true), status)
+    local link = asked("Host: 127.0.0.1\r\nSec-Fetch-Site: cross-site\r\nSec-Fetch-Mode: navigate\r\n" ..
+        "Sec-Fetch-Dest: document\r\n", "/status")
+    assert(link:find("^HTTP/1.1 200 ") ~= nil and link:find("the status page", 1, true) ~= nil, link)
+    for _, headers in ipairs({ "Host: 192.0.2.7:1080\r\n", "Host: 127.0.0.1:1080\r\n", "Host: [::1]:1080\r\nSec-Fetch-Site: none\r\n" }) do
+      local got = asked(headers)
+      assert(got:find("^HTTP/1.1 200 ") ~= nil and got:find("X-Content-Type-Options: nosniff", 1, true) ~= nil and
+          got:find("Cross-Origin-Resource-Policy: same-origin", 1, true) ~= nil, got)
+    end
+  end)
+end
+
 local function test_password_is_needed()
   with_proxy({ password = "sesame" }, function(port: integer, dialed: {string})
     local bare <close> = client(port)
@@ -150,7 +193,7 @@ local function test_password_is_needed()
         "\r\n\r\n"))
     assert(read_until(wrong, "\r\n\r\n"):find("^HTTP/1.1 407 "))
     local pac <close> = client(port)
-    assert(pac:write("GET /proxy.pac HTTP/1.1\r\n\r\n"))
+    assert(pac:write("GET /proxy.pac HTTP/1.1\r\nHost: localhost:1080\r\n\r\n"))
     assert(read_until(pac, "}\n"):find("^HTTP/1.1 200 ") ~= nil, "the PAC file needs no password")
     assert(#dialed == 0)
     local right <close> = client(port)
@@ -203,18 +246,6 @@ local function test_pac_matches_tailnet_hosts()
   assert(pac:find("\"example.ts.net\"", 1, true) and pac:find("100\\.(6[4-9]", 1, true), pac)
   assert(not Proxy.pac("127.0.0.1:1080", ""):find("dnsDomainIs", 1, true))
   assert(pac:find('isPlainHostName(host) && host !== "localhost" && host.indexOf(":") < 0', 1, true), pac)
-end
-
---- What `conn` sends until it ends, and whether it ended within the wait.
-local function read_to_end(conn: Net.Conn): string, boolean
-  local seen = ""
-  conn:set_timeout(WAIT)
-  while true do
-    local data, _ = conn:read(4096)
-    if data == false then return seen, true end
-    if data == nil then return seen, false end
-    seen = seen .. data
-  end
 end
 
 local function test_a_wrong_socks5_password_is_refused()

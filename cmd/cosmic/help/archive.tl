@@ -13,7 +13,8 @@
 ---   the working directory) and prints the paths it wrote. A member is a
 ---   path in the archive, and takes what is under it.
 --- - `create <out> <path>...` packs the paths and what is under them,
----   sorted by name ([`Archive.create`]).
+---   sorted by name ([`Archive.create`]). An out that exists is refused
+---   unless `--force` is given.
 ---
 --- Formats:
 ---
@@ -82,9 +83,12 @@ local command: Flags.Command = {
     },
     create = {
       about = "pack paths into an archive of the kind its name says",
-      usage = "[--reproducible] <out.tar.gz|out.tgz|out.tar.xz|out.txz|out.tar.bz2|out.tbz2|out.tbz|out.tar.zst|" ..
+      usage = "[--force] [--reproducible] <out.tar.gz|out.tgz|out.tar.xz|out.txz|out.tar.bz2|out.tbz2|out.tbz|out.tar.zst|" ..
         "out.tzst|out.tar|out.zip> <path>...",
-      spec = { ["--reproducible"] = { about = "fix every modification time, so the same tree packs alike" } },
+      spec = {
+        ["--force"] = { about = "replace an existing file" },
+        ["--reproducible"] = { about = "fix every modification time, so the same tree packs alike" },
+      },
     },
   },
 }

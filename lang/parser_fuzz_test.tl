@@ -116,7 +116,7 @@ end
 
 local function test_a_source_cut_at_any_token_still_parses_to_a_tree_over_its_tokens()
   local source = "local class C is D\n  mut n: integer\n  function m(self, a: {T}?): (true, T) | (false, E)\n" ..
-    "    match f(a) do\n      | (true, v) then return if v then 1 else 2 end\n    end\n  end\nend\nlocal t = { 1, [k] = f{ 2 } }"
+    "    match f(a) do\n      | (true | A) v then return if v then 1 else 2 end\n    end\n  end\nend\nlocal t = { 1, [k] = f{ 2 } }"
   local tokens = Lexer.lex(source, "f.tl").tokens
   for cut = 1, Lexer.count(tokens) do
     local piece = source:sub(1, Lexer.stop(tokens, cut) - 1)

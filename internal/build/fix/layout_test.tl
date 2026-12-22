@@ -140,8 +140,8 @@ end
 local function test_the_constructs_the_old_formatter_did_not_have()
   lays("local v = if a  then b  elseif c then d else e end\n", "local v = if a then b elseif c then d else e end\n")
   lays("local v = f(if a then 1 else -1 end)\n", "local v = f(if a then 1 else -1 end)\n")
-  lays("match f(x)do\n|(true,v)then print(v)\n|( false , _ )then print(1) end\n",
-    "match f(x) do\n| (true, v) then print(v)\n| (false, _) then print(1) end\n")
+  lays("match f(x)do\n|(A|B)v then print(v)\n|  _  then print(1) end\n",
+    "match f(x) do\n| (A|B) v then print(v)\n| _ then print(1) end\n")
   lays("local b = x   is   string and y is {string}\n", "local b = x is string and y is {string}\n")
   lays("while a do continue end\n", "while a do continue end\n")
   -- A record's body is the author's, as the previous formatter left it.

@@ -29,9 +29,8 @@
 --- A `continue` is `goto continue`, and the loop around it ends with `::continue::` on the line of its `end`
 --- (or of its `until`), so that no line of the program moves.
 ---
---- A `match` is plain Lua: the call's values are held in locals of a `do`
---- block, and each arm is an `if` on the `true` and `false` of its pattern that
---- binds the names of the rest.
+--- A `match` is plain Lua: its value is held in a local of a `do` block, and
+--- each arm is an `if` on the type of that value that binds the arm's name.
 ---
 --- * A `class` is its method table, which is also the metatable of its values: `local C = {}; C.__index = C`
 ---   on the line of the `class`, then each method as `function C.name(self, ...)` on its line. A method named
@@ -1778,8 +1777,6 @@ local function for_in_statement(s: Ast.ForIn): Output
   return out
 end
 
---- A `match` as a `do` block that holds the values of its call and an `if` on them: an arm tests the `true` and
---- `false` of its patterns and binds the names of the others.
 --- The test of the local `name` for the type `t`, on the line `y`: a test for each member of a union, joined by `or`.
 local function held_test(t: Ast.Type, name: string, y: integer): Output
   local members = union_members(t, 32) or { t }
@@ -1793,12 +1790,13 @@ local function held_test(t: Ast.Type, name: string, y: integer): Output
   return out
 end
 
---- A typed `match`: the value is held in a local, and each arm is a test of it for the arm's type, in order, which
+--- A `match`: the value is held in a local, and each arm is a test of it for the arm's type, in order, which
 --- binds the arm's name to it. `| _` is the `else`.
-local function typed_match(s: Ast.Match, prefix: string): Output
+local function match_statement(s: Ast.Match): Output
+  G.matches = G.matches + 1
   local y = line_of(s.first)
   local out = new(y)
-  local held = prefix .. "1"
+  local held = "__m" .. tostring(G.matches)
   put(out, "do local " .. held .. " =")
   add_child(out, exp(s.scrutinee), " ")
   local pieces: mut {Output} = {}
@@ -1807,14 +1805,14 @@ local function typed_match(s: Ast.Match, prefix: string): Output
     local body_y = line_of(arm.body.first)
     indent_in(ay, body_y)
     local piece = new(ay)
-    local pat = arm.pats[1]
+    local pat = arm.pat
     local every = pat == nil
-    if (pat ~= nil) and (pat.kind == "PatType") then
+    if pat ~= nil then
       -- `| any v` takes every value left, as `| _` does.
       local t = through_aliases(pat.type, 32)
       every = (t.kind == "TypeName") and #t.path == 1 and t.path[1] == "any"
     end
-    if (pat ~= nil) and (pat.kind == "PatType") and not every then
+    if pat ~= nil and not every then
       put(piece, if k == 1 then "if" else "elseif" end)
       add_child(piece, held_test(pat.type, held, ay), " ")
       put(piece, " then")
@@ -1824,7 +1822,7 @@ local function typed_match(s: Ast.Match, prefix: string): Output
       end
     else
       put(piece, if k == 1 then "if true then" else "else" end)
-      local name = if (pat ~= nil) and (pat.kind == "PatType") then pat.name else nil end
+      local name = if pat ~= nil then pat.name else nil end
       if name ~= nil then
         put(piece, " local " .. name.name .. " = " .. held)
       end
@@ -1837,62 +1835,6 @@ local function typed_match(s: Ast.Match, prefix: string): Output
     add_child(out, piece, " ", if piece.y ~= y then G.indent else nil end)
   end
   add_child(out, text(line_of(s.last), if #pieces > 0 then "end end" else "end" end), " ", G.indent)
-  return out
-end
-
-local function match_statement(s: Ast.Match): Output
-  G.matches = G.matches + 1
-  local prefix = "__m" .. tostring(G.matches) .. "_"
-  if s.typed then
-    return typed_match(s, prefix)
-  end
-  local width = 0
-  for _, arm in ipairs(s.arms) do
-    width = math.max(width, #arm.pats)
-  end
-  local y = line_of(s.first)
-  local out = new(y)
-  local names: mut {string} = {}
-  for i = 1, width do
-    names[i] = prefix .. tostring(i)
-  end
-  put(out, "do local " .. table.concat(names, ", ") .. " =")
-  add_child(out, exp(s.scrutinee), " ")
-  local pieces: mut {Output} = {}
-  for k, arm in ipairs(s.arms) do
-    local ay = line_of(arm.first)
-    local body_y = line_of(arm.body.first)
-    indent_in(ay, body_y)
-    local piece = new(ay)
-    local tests: mut {string} = {}
-    local bound: mut {string} = {}
-    local values: mut {string} = {}
-    for i, p in ipairs(arm.pats) do
-      if (p.kind == "PatBool") then
-        tests[#tests + 1] = prefix .. tostring(i) .. " == " .. (if p.value then "true" else "false" end)
-      elseif (p.kind == "PatNil") then
-        tests[#tests + 1] = prefix .. tostring(i) .. " == nil"
-      elseif (p.kind == "PatBind") then
-        bound[#bound + 1] = p.name.name
-        values[#values + 1] = prefix .. tostring(i)
-      end
-    end
-    if #tests == 0 then
-      put(piece, if k == 1 then "if true then" else "else" end)
-    else
-      put(piece, (if k == 1 then "if " else "elseif " end) .. table.concat(tests, " and ") .. " then")
-    end
-    if #bound > 0 then
-      put(piece, " local " .. table.concat(bound, ", ") .. " = " .. table.concat(values, ", "))
-    end
-    add_child(piece, block(arm.body), " ")
-    indent_out(ay, body_y)
-    pieces[k] = piece
-  end
-  for _, piece in ipairs(pieces) do
-    add_child(out, piece, " ", piece.y ~= y and G.indent or nil) -- checked: and_ternary
-  end
-  add_child(out, text(line_of(s.last), "end end"), " ", G.indent)
   return out
 end
 

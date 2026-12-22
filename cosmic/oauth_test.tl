@@ -34,7 +34,8 @@ local function sender(seen: mut {Seen}, answer: Http.Body): Oauth.Request
   return function(method: string, url: string, how: Http.RequestOptions): (Http.Body) | (nil, Failure)
     assert(method == "POST" and how.follow == false)
     local form: mut {string: string} = {}
-    for _, pair in ipairs(assert(Url.decode_query(how.body or "")).pairs) do
+    local given = how.body
+    for _, pair in ipairs(assert(Url.decode_query(if given is string then given else "" end)).pairs) do
       form[pair.name] = pair.value
     end
     seen[#seen + 1] = { url = url, form = form, headers = how.headers or {} }

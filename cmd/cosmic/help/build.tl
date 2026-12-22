@@ -71,7 +71,7 @@
 ---
 --- In cosmic's own tree, the program is the tool itself, which
 --- `bin/zig build boot` builds. There, `build` rebuilds a stale tool and
---- prints the tool's path. `--out` writes a copy to dir/cosmic, which
+--- prints the tool's path. `-o` writes a copy to dir/cosmic, which
 --- runs any project as a release does, with the cores that boot built.
 --- It takes no other option and no path.
 ---
@@ -102,7 +102,8 @@ local command: Flags.Command = {
     ["--arch"] = { value = "system", about = "like --host, for another system's native executable: linux-x86_64, " ..
         "linux-aarch64 or macos-arm64; it runs only there" },
     ["--from"] = { moved = "`cosmic pack <program> -o <out> --rebase --without launcher` makes a built program native" },
-    ["--out"] = { value = "dir", about = "also write each executable to dir/<name>, made if missing; a program " ..
+    ["--out"] = { moved = "-o <dir> names the directory" },
+    ["-o"] = { value = "dir", about = "also write each executable to dir/<name>, made if missing; a program " ..
         "not built leaves none there or in bin/" },
     ["--stamp"] = { about = "record the git commit the files are built from, and +modified if they differ from it, " ..
         "for Store.stamp to read; fails outside a git checkout" },

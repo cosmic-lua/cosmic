@@ -6,7 +6,7 @@
 --- certificate for the DNS names under the account key, made into an
 --- account on the first issue (`--agree-tos` accepts the server's
 --- terms; `--contact mailto:...`, once or more), and prints the chain
---- as PEM, or writes it to `--out <file>`. A key file is PEM as `key`
+--- as PEM, or writes it to `-o <file>`. A key file is PEM as `key`
 --- writes it, or as OpenSSL does (SEC 1, PKCS #1 or PKCS #8). It takes
 --- one way to prove each name: `--webroot <dir>` writes the http-01
 --- response under `<dir>/.well-known/acme-challenge/`, which the web
@@ -17,7 +17,7 @@
 --- directory is Let's Encrypt's production one; `--staging` takes its
 --- staging one, and `--directory <url>` another server. Examples:
 --- `cosmic acme key account.pem`, then `cosmic acme issue --account
---- account.pem --key site.pem --webroot /var/www --agree-tos --out
+--- account.pem --key site.pem --webroot /var/www --agree-tos -o
 --- chain.pem example.com`. A program asks for its own with
 --- [`cosmic.acme`]. It prints no summary. Exits 0 when it wrote, 1 when
 --- the server or a challenge refused the issue or a request failed, 2
@@ -31,7 +31,7 @@ local command: Flags.Command = {
   usage = "<issue|key> ...",
   examples = {
     { line = "key account.pem", about = "make a key" },
-    { line = "issue --account account.pem --key site.pem --webroot /var/www --agree-tos --out chain.pem example.com", about = "get a certificate" },
+    { line = "issue --account account.pem --key site.pem --webroot /var/www --agree-tos -o chain.pem example.com", about = "get a certificate" },
   },
   subcommands = {
     key = {
@@ -54,7 +54,8 @@ local command: Flags.Command = {
         ["--directory"] = { value = "url", about = "another ACME server's directory" },
         ["--contact"] = { value = "url", about = "a contact for the account, such as mailto:ops@example.com" },
         ["--agree-tos"] = { about = "accept the server's terms of service" },
-        ["--out"] = { value = "file", about = "write the chain here, not to standard output", dash = "output" },
+        ["--out"] = { moved = "-o <file> names the output" },
+        ["-o"] = { value = "file", about = "write the chain here, not to standard output", dash = "output" },
       },
     },
   },

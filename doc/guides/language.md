@@ -270,8 +270,8 @@ print(area({ kind = "circle", r = 1 }), describe(41), describe(true))
 ```
 
 In an arm, a `|` that begins a line begins the next arm, so an expression that goes on to the next line keeps its
-operator at the end of the line before. A `match` whose arms are lists, `| (true, v)`, takes a call apart by the lists it
-may return instead.
+operator at the end of the line before. An arm tests a type, so a call that returns one of several lists, as `pcall`
+does, is not matched: bind its values and test the first (`local ok, v = pcall(f)`).
 
 ## an array with named fields
 
@@ -1068,8 +1068,6 @@ the locals ends this narrowing.
 
 - `if n then` tells the lists apart only where the value is never
   `false`. Where it may be `false` (a `boolean`), test `n ~= nil`.
-- A `match` takes the lists apart with a `nil` pattern, before the arm
-  that names the value.
 - `assert(f())` works when exactly one list has a first value that is
   never nil or false, and each other list's first value is nil or
   false. Then it returns that list's values and raises the others'
@@ -1084,7 +1082,7 @@ the locals ends this narrowing.
   whose lists are told apart by `false`, as `pcall`'s are, has no such
   value (`alternatives_as_value`).
 - A call that may return a failure cannot be a statement on its own
-  (`failure_ignored`). Bind its results, match it, or discard them on
+  (`failure_ignored`). Bind its results, or discard them on
   purpose with `local _, _ = f()`.
 
 ```teal
@@ -1103,9 +1101,11 @@ else
   print(n + 1)
 end
 
-match parse("x") do
-  | (nil, reason) then print(reason)
-  | (value) then print(value * 2)
+local value, reason = parse("x")
+if value == nil then
+  print(reason)
+else
+  print(value * 2)
 end
 ```
 

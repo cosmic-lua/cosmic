@@ -30,7 +30,7 @@ local record Ast
     "Chunk" "Block"
     -- statements
     "Local" "LocalFunction" "Function" "Assign" "CallStat" "Return" "Do" "Break" "Continue"
-    "While" "Repeat" "If" "Arm" "Match" "MatchArm" "PatBool" "PatNil" "PatBind" "PatType" "ForNum" "ForIn"
+    "While" "Repeat" "If" "Arm" "Match" "MatchArm" "PatType" "ForNum" "ForIn"
     -- expressions
     "Name" "Nil" "Boolean" "Integer" "Float" "String" "Vararg" "Paren" "FunctionLit" "Table"
     "Positional" "Spread" "Named" "Keyed" "Field" "Index" "Call" "MethodCall" "Unary" "Binary"
@@ -283,10 +283,8 @@ local record Ast
     first: integer
     mut last: integer
     mut id: integer
-    --- A call whose return lists the arms take apart, or, where `typed`, a value whose type they do.
+    --- The value whose type the arms test.
     scrutinee: Exp
-    --- Whether each arm tests a type of the value (`| Circle c then`) rather than the positions of a list.
-    typed: boolean
     arms: {MatchArm}
   end
   enum MatchArm_kind
@@ -297,43 +295,14 @@ local record Ast
     first: integer
     mut last: integer
     mut id: integer
-    pats: {PatItem}
+    --- What the arm tests, nil for `| _`, which takes every value the arms before it leave.
+    pat?: PatType
     body: Block
-  end
-  enum PatBool_kind
-    "PatBool"
-  end
-  record PatBool is Base
-    kind: PatBool_kind
-    first: integer
-    mut last: integer
-    mut id: integer
-    value: boolean
-  end
-  enum PatNil_kind
-    "PatNil"
-  end
-  --- The pattern `nil`: the list has `nil` at its position.
-  record PatNil is Base
-    kind: PatNil_kind
-    first: integer
-    mut last: integer
-    mut id: integer
-  end
-  enum PatBind_kind
-    "PatBind"
-  end
-  record PatBind is Base
-    kind: PatBind_kind
-    first: integer
-    mut last: integer
-    mut id: integer
-    name: Binding
   end
   enum PatType_kind
     "PatType"
   end
-  --- The pattern of an arm of a typed `match`: the type the value is tested for, and the name it is bound to there.
+  --- The pattern of an arm of a `match`: the type the value is tested for, and the name it is bound to there.
   record PatType is Base
     kind: PatType_kind
     first: integer
@@ -1007,10 +976,9 @@ local record Ast
     While | Repeat | If | Match | ForNum | ForIn | Record | Interface | Class | Enum | TypeAlias | Import | Error
   type Exp = Name | Nil | Boolean | Integer | Float | String | Vararg | Paren | FunctionLit | Table |
     Field | Index | Call | MethodCall | Unary | Binary | IsTest | Cast | IfExp | Error
-  --- What a statement or a `match` takes as a call: a [`Call`] or a [`MethodCall`], or an [`Error`].
+  --- What a statement takes as a call: a [`Call`] or a [`MethodCall`], or an [`Error`].
   type CallExp = Call | MethodCall | Error
   type Item = Positional | Spread | Named | Keyed
-  type PatItem = PatBool | PatNil | PatBind | PatType
   type Type = TypeName | TypeBool | TypeString | TypeNil | TypeError | TypeArray | TypeMap | TypeRecord | TypeUnion |
     TypeOptional | TypeMut | TypeFunction
   --- An item of a return list.
@@ -1019,7 +987,7 @@ local record Ast
   --- Every kind of node. A flat union: a test `is Ast.Node` against nested aliases would test only that
   --- the value is a table.
   type Node = Chunk | Block | Local | LocalFunction | Function | Assign | CallStat | Return | Do | Break |
-    Continue | While | Repeat | If | Arm | Match | MatchArm | PatBool | PatNil | PatBind | PatType | ForNum | ForIn | Name |
+    Continue | While | Repeat | If | Arm | Match | MatchArm | PatType | ForNum | ForIn | Name |
     Nil | Boolean | Integer | Float | String | Vararg | Paren | FunctionLit | Table | Positional | Spread | Named |
     Keyed | Field | Index | Call | MethodCall | Unary | Binary | IsTest | Cast | IfExp | ExpArm | Fn |
     Rets | Param | Binding | TypeName | TypeBool | TypeString | TypeNil | TypeError | TypeArray | TypeMap | TypeRecord |
@@ -1068,8 +1036,7 @@ local SPEC <const>: {string: string} = {
   Function = "path* typeparams* fn", Assign = "targets* values*", CallStat = "call",
   Return = "values*", Do = "body", Break = "", Continue = "", While = "cond body",
   Repeat = "body cond", If = "arms* else_body", Arm = "cond body",
-  Match = "scrutinee arms* typed", MatchArm = "pats* body", PatBool = "value", PatNil = "", PatBind = "name",
-  PatType = "type name",
+  Match = "scrutinee arms*", MatchArm = "pat body", PatType = "type name",
   ForNum = "var from to step body", ForIn = "vars* iterators* body",
   Name = "text", Nil = "", Boolean = "value", Integer = "value", Float = "value",
   String = "value long", Vararg = "", Paren = "inner", FunctionLit = "fn", Table = "items*",
@@ -1227,15 +1194,11 @@ local WALK <const>: {string: function(Ast.Node, Visit)} = {
   end,
   MatchArm = function(n: Ast.Node, visit: Visit)
     if n.kind == "MatchArm" then
-      for _, item in ipairs(n.pats) do
-        visit(item)
+      local pat_node = n.pat
+      if pat_node ~= nil then
+        visit(pat_node)
       end
       visit(n.body)
-    end
-  end,
-  PatBind = function(n: Ast.Node, visit: Visit)
-    if n.kind == "PatBind" then
-      visit(n.name)
     end
   end,
   PatType = function(n: Ast.Node, visit: Visit)

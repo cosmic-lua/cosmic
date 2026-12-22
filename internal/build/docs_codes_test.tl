@@ -128,8 +128,8 @@ local function test_a_code_of_each_stage_is_answered_by_its_name()
     local lines = assert(Doc.render(v, entry_at(found, 1)))
     assert(#lines >= 5, code .. " has " .. tostring(#lines) .. " lines")
   end
-  local answer = assert(Doc.answer(v, { "duplicate_binding" }))
-  assert(answer.found and line_at(answer.lines, 1):find("^lang%.parser duplicate_binding %(lang/syntax_codes%.tl%)") ~= nil,
+  local answer = assert(Doc.answer(v, { "unreachable_arm" }))
+  assert(answer.found and line_at(answer.lines, 1):find("^lang%.parser unreachable_arm %(lang/syntax_codes%.tl%)") ~= nil,
     line_at(answer.lines, 1))
   local _, _ = db:close()
 end

@@ -47,10 +47,8 @@ local Json = require("cosmic.json")
 local text, _ = Json.encode({ a = 1 })
 print("json", text)
 print("args", arg[0], arg[1], arg[2])
-match pcall(require, "cosmic.archive") do
-  | (true, _) then print("probed", true)
-  | (false, _) then print("probed", false)
-end
+local probed, _ = pcall(require, "cosmic.archive")
+print("probed", probed)
 local outside = assert(load("return (pcall(require, 'cosmic.' .. 'template'))", "=outside"))
 print("outside", (outside()))
 return function(args: {string}): integer
@@ -80,10 +78,8 @@ local words: mut {string} = {}
 local text, _ = Json.encode({ a = 1 })
 words[#words + 1] = assert(text)
 print("json", words[1])
-match pcall(require, "cosmic.archive") do
-  | (true, _) then print("probed", true)
-  | (false, _) then print("probed", false)
-end
+local probed, _ = pcall(require, "cosmic.archive")
+print("probed", probed)
 return function(args: {string}): integer
   print("main", args[1])
   return 3

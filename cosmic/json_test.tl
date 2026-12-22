@@ -1528,12 +1528,8 @@ end
 
 --- The message `run` raises, or "" when it does not raise.
 local function raised(run: function(): {Json.Difference}): string
-  match pcall(run) do
-  | (true, _) then
-    return ""
-  | (false, why) then
-    return tostring(why)
-  end
+  local ok, why = pcall(run)
+  return if ok then "" else tostring(why) end
 end
 
 local function test_diff_of_equal_values_is_empty_whatever_the_member_order()
