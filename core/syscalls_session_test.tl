@@ -6,6 +6,7 @@ local TestSandboxFixture = require("internal.build.test_sandbox_fixture")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local Fake = require("cosmic.fake")
+local SyscallsFixture = require("internal.build.syscalls_fixture")
 -- Required, so the fake's main is of this test's closure.
 local _fake = require("internal.build.syscalls_session_fake")
 local test_child = require("internal.build.test_child")
@@ -21,11 +22,7 @@ local root_fixture = require("internal.build.root_fixture")
 local type raw_process = require("internal.cosmic.process")
 local process = require("internal.cosmic.process")
 
-local function create(path: string): integer
-  local fd, trouble = sys.open(path, sys.O_CREAT | sys.O_RDWR | sys.O_TRUNC, 420)
-  assert(fd ~= nil, trouble)
-  return fd
-end
+local create = SyscallsFixture.create
 
 --- Runs the child `name` of this module, with `args` after it, in this program, in `tmp`: what it
 --- printed. The child starts a session of its own ([`sys.setsid`]) first, so a failure changes

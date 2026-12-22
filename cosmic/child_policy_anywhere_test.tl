@@ -52,14 +52,7 @@ local function fake_of(tmp: string): string
   return (assert(Fake.build(searchable.open(tmp) .. "/fake", ChildPolicy.FAKE)))
 end
 
---- The directories a policy's `tmp` made that are still in the temporary directory.
-local function sandbox_directories(): {string}
-  local found: mut {string} = {}
-  for _, name in ipairs((assert(Fs.list(sys.getenv("TMPDIR") or "/tmp")))) do
-    if name:find("^cosmic%-sandbox%-") then found[#found + 1] = name end
-  end
-  return found
-end
+local sandbox_directories = ChildPolicy.sandbox_directories
 
 --- Where the platform has no sandbox (anything but Linux), a start under a
 --- policy is refused for that, naming the missing Landlock, seccomp or

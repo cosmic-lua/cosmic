@@ -11,14 +11,11 @@ local rebuild_lock = require("internal.build.rebuild_lock")
 local logger = require("internal.build.logger")
 local work = require("internal.build.work")
 local support = require("internal.build.test_support_fixture")
+local ChildToolFixture = require("internal.build.child_tool_fixture")
 
 Test.policy{ profiles = { "cosmic" } }
 
-local function child(script: string): Child.Handle
-  local command = Test.cosmic({ "-e", script },
-    { timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream", stderr = "capture" })
-  return (assert(Child.start(command.argv, command.options)))
-end
+local child = ChildToolFixture.streaming
 
 local function hold(path: string): Child.Handle
   local holder = child(([[

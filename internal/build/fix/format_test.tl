@@ -1,10 +1,10 @@
 --- The layout of a file, or a refusal ([`internal.build.fix.format`]). A file that does not parse is refused in the parser's
 --- words. A layout that is not the same as the file, or not a fixed point, is never returned: `format` is given
 --- layouts that are spoiled, which no source reaches through [`internal.build.fix.layout`], and held to refuse them.
-local Ast = require("lang.ast")
 local Format = require("internal.build.fix.format")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
+local FormatFixture = require("internal.build.fix.format_fixture")
 
 Test.policy{
   grants = {
@@ -83,12 +83,7 @@ local function test_a_declaration_file_is_read_as_one_and_any_other_name_as_a_pr
     "a.d.tl")
 end
 
---- A layout that is `laid`, whatever the source.
-local function giving(laid: string): Format.Layouter
-  return function(_source: string, _name: string, _dialect?: Ast.Dialect): string?, string
-    return laid, ""
-  end
-end
+local giving = FormatFixture.giving
 
 local function test_a_layout_that_is_not_the_same_as_the_file_is_refused()
   -- Spoiled the ways a faulty layout might: a token lost, one changed, a comment lost or moved, the tree changed.

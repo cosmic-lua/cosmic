@@ -11,15 +11,9 @@ local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
 local type sqlite = require("internal.cosmic.sqlite")
-local type Failure = require("cosmic.failure")
+local SqliteFixture = require("internal.build.sqlite_fixture")
 
---- The connection [`Sqlite.open`] opens at `path`, under the typed handle
---- this test reaches past: nil and why where it does not open.
-local function open(path: string, opts?: Sqlite.OpenOptions): (sqlite.Handle) | (nil, Failure)
-  local handle, why = Sqlite.open(path, opts)
-  if handle == nil then return nil, why end
-  return handle.connection
-end
+local open = SqliteFixture.connection
 
 --- Asserts `value, message` is the failure shape SQLite's methods use:
 --- `nil` or `false`, then a non-empty message. SQLite has no errno, so

@@ -1,5 +1,7 @@
 local Array = require("cosmic.array")
 local type Failure = require("cosmic.failure")
+local FailureFixture = require("internal.build.failure_fixture")
+local Crc32Fixture = require("internal.build.crc32_fixture")
 --- Proves the zip reader and writer against each other, and against a
 --- fixture made once, ahead of time, by the system `zip` -- a mix of
 --- stored and deflated entries and a symlink -- embedded as base64 so
@@ -21,18 +23,7 @@ Test.policy{ cpu_features = true }
 local ZIP_B64 <const> =
   "UEsDBAoAAAAAADItN13z+cmLFAAAABQAAAANABwAc3JjL3Nob3J0LnR4dFVUCQADkGazapBms2p1eAsAAQQAAAAABAAAAABzaG9ydCBmaWxlIGNvbnRlbnRzClBLAwQKAAAAAAAyLTddI9j0uAkAAAAJAAAADgAcAHNyYy9hZGlyL2FsaW5rVVQJAAOQZrNqkGazanV4CwABBAAAAAAEAAAAAHNob3J0LnR4dFBLAwQUAAAACAA4LTdd0RXq2CAAAACZCAAACwAcAHNyYy9iaWcudHh0VVQJAAOcZrNqn2azanV4CwABBAAAAAAEAAAAAEtJTctJLElVyE1VSBlljjJHmaPMUeYoc5Q5yhxIJhcAUEsDBAoAAAAAADgtN13z+cmLFAAAABQAAAAUABwAc3JjL3Nob3J0X3N0b3JlZC50eHRVVAkAA5xms2qfZrNqdXgLAAEEAAAAAAQAAAAAc2hvcnQgZmlsZSBjb250ZW50cwpQSwECHgMKAAAAAAAyLTdd8/nJixQAAAAUAAAADQAYAAAAAAABAAAApIEAAAAAc3JjL3Nob3J0LnR4dFVUBQADkGazanV4CwABBAAAAAAEAAAAAFBLAQIeAwoAAAAAADItN10j2PS4CQAAAAkAAAAOABgAAAAAAAAAAAD/oVsAAABzcmMvYWRpci9hbGlua1VUBQADkGazanV4CwABBAAAAAAEAAAAAFBLAQIeAxQAAAAIADgtN13RFerYIAAAAJkIAAALABgAAAAAAAEAAACkgawAAABzcmMvYmlnLnR4dFVUBQADnGazanV4CwABBAAAAAAEAAAAAFBLAQIeAwoAAAAAADgtN13z+cmLFAAAABQAAAAUABgAAAAAAAAAAACkgREBAABzcmMvc2hvcnRfc3RvcmVkLnR4dFVUBQADnGazanV4CwABBAAAAAAEAAAAAFBLBQYAAAAABAAEAFIBAABzAQAAAAA="
 
---- The CRC-32 (IEEE) of `data`, a byte at a time: a reference that
---- shares nothing with the core's.
-local function crc32_reference(data: string): integer
-  local c = 0xFFFFFFFF
-  for i = 1, #data do
-    c = c ~ String.byte_at(data, i)
-    for _ = 1, 8 do
-      c = (c >> 1) ~ (0xEDB88320 & -(c & 1))
-    end
-  end
-  return c ~ 0xFFFFFFFF
-end
+local crc32_reference = Crc32Fixture.reference
 
 --- Every entry of `r`, which has no reason to fail here.
 local function entries_of(r: Zip.Reader): {Zip.Entry}
@@ -1307,16 +1298,9 @@ local function test_file_writer_holds_the_archive_while_open()
   assert(not finished and tostring(fwhy) == "zip: the writer is closed", fwhy)
 end
 
---- `why`'s kind, errno and path and its words, said in an assertion.
-local function said(why?: Failure): string
-  if why == nil then return "no failure" end
-  return why.kind .. " " .. tostring(why.errno) .. " " .. tostring(why.path) .. ": " .. tostring(why)
-end
+local said = FailureFixture.said
 
---- Whether `why` is a failure of `kind`, `errno` and `path`.
-local function is_failure(why: Failure?, kind: Failure.Kind, errno: integer, path?: string): boolean
-  return why ~= nil and why.kind == kind and why.errno == errno and why.path == path
-end
+local is_failure = FailureFixture.is_failure
 
 --- A Reader whose every read times out.
 local class TimingOut is Stream.Reader

@@ -12,6 +12,7 @@ local GitFixture = require("internal.build.git_fixture")
 local Hash = require("cosmic.hash")
 local Rand = require("cosmic.rand")
 local Test = require("cosmic.test")
+local HttpReplyFixture = require("internal.build.http_reply_fixture")
 
 Test.policy{ grants = { { path = "testdata/git", letters = "r" } }, loopback = { "127.0.0.1" } }
 
@@ -23,31 +24,15 @@ local URL <const> = "http://cosmic.test/owner/repo.git"
 local ZERO <const> = string.rep("0", 40)
 local WHO <const>: Git.Person = { name = "Test", email = "test@example.com", time = 1767225900, tz = "+0000" }
 
---- A copy of the scratch repository at `tmp`/`name`.
-local function scratch(tmp: string, name?: string): string
-  local root = tmp .. "/" .. (name or "repo")
-  assert(Fs.copy_tree("testdata/git/scratch", root))
-  assert(Fs.rename(root .. "/dotgit", root .. "/.git"))
-  return root
-end
+local scratch = GitFixture.scratch
 
---- An empty repository at `root`, as `git init` makes one.
-local function empty(root: string)
-  assert(Fs.mkdirs(root .. "/.git/objects"))
-  assert(Fs.mkdirs(root .. "/.git/refs/heads"))
-  assert(Fs.write(root .. "/.git/HEAD", "ref: refs/heads/main\n"))
-  assert(Fs.write(root .. "/.git/config", "[core]\n\trepositoryformatversion = 0\n\tbare = false\n" ..
-      "[user]\n\tname = Test\n\temail = test@example.com\n"))
-end
+local empty = GitFixture.empty
 
 local function pkt(line: string): string
   return ("%04x"):format(#line + 4) .. line
 end
 
-local function reply(status: string, kind: string, body: string): string
-  return "HTTP/1.1 " .. status .. "\r\nContent-Type: " .. kind .. "\r\nContent-Length: " ..
-    tostring(#body) .. "\r\nConnection: close\r\n\r\n" .. body
-end
+local reply = HttpReplyFixture.typed
 
 --- An upload-pack advertisement of `refs` (name, oid pairs), HEAD first
 --- naming `refs/heads/main`, as GitHub sends one.
@@ -84,9 +69,7 @@ local function seal(body: {string}, count: integer): string
   return data .. Hash.digest("unsafe-sha1", data)
 end
 
-local function blob_oid(text: string): string
-  return Codec.hex(Hash.digest("unsafe-sha1", "blob " .. tostring(#text) .. "\0" .. text))
-end
+local blob_oid = GitFixture.blob_oid
 
 --- A delta that copies all of `base` and adds `more`.
 local function delta(base: string, more: string): string

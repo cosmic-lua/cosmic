@@ -15,18 +15,14 @@ local Test = require("cosmic.test")
 local Testing = require("cosmic.clock.testing")
 local sys = require("cosmic.sys")
 local Time = require("cosmic.time")
+local HttpReplyFixture = require("internal.build.http_reply_fixture")
+local MistypedFixture = require("internal.build.mistyped_fixture")
 
 Test.policy{ loopback = { "127.0.0.1" } }
 
 local url = "http://cosmic.test/"
 
---- A whole reply numbered `n`: a status line, `head`'s header lines, and
---- `body`, closing the connection after it.
-local function reply(n: integer, status: string, head: string, body?: string): string
-  body = body or ""
-  return "HTTP/1.1 " .. status .. "\r\nX-N: " .. tostring(n) .. "\r\n" .. head ..
-    "Content-Length: " .. tostring(#body) .. "\r\nConnection: close\r\n\r\n" .. body
-end
+local reply = HttpReplyFixture.numbered
 
 local function test_a_429_with_retry_after_zero_is_sent_again()
   local got = assert(Both.get(url, { timeout_ns = Clock.seconds(60), retry = { attempts = 2 }, script = {
@@ -305,23 +301,7 @@ local function test_a_policy_of_the_wrong_shape_raises_naming_the_option(tmp: st
   assert(not assert(Fs.status(tmp .. "/never")).exists)
 end
 
---- The message of the raise that calling `entry` with `literal`, Lua source,
---- ends in. `load` reads the source as plain Lua, which the checker does not
---- type, so `entry` is handed a value of a Lua type its parameter does not
---- declare, with no cast. `entry` is a function of this file, so the raise
---- is blamed on it, the caller.
-local function raised_with(literal: string, entry: any): string
-  -- A checked run (`cosmic test --check-types`) checks a typed parameter on entry, so the
-  -- mistyped value is refused there before the option's own check can see it.
-  if Test.mode().types_checked then
-    Test.skip("a checked run refuses the mistyped value at the typed parameter it is handed to, first")
-  end
-  local chunk = assert(load("local entry = ...\nlocal ok, err = pcall(entry, " .. literal ..
-      ")\nif ok then return \"no raise\" end\nreturn tostring(err)", "=mistyped"))
-  local said = chunk(entry)
-  assert(said is string, "the chunk answered no string")
-  return said
-end
+local call_with, raised = MistypedFixture.call_with, MistypedFixture.raised
 
 --- A policy of the wrong Lua type (attempts "3", a fractional span, statuses
 --- 429) raises naming the option, from each entry point, with a first reply
@@ -360,7 +340,7 @@ local function test_a_policy_of_the_wrong_lua_type_raises_naming_the_option(tmp:
       end,
     }
     for name, entry in pairs(entries) do
-      local err = raised_with(case.literal, entry)
+      local err = raised(assert(load(call_with(case.literal), "=mistyped")), entry)
       assert(err:find("http: " .. option .. " must be", 1, true) ~= nil, name .. " " .. case.literal .. ": " .. err)
       assert(err:find("http_retry_test:", 1, true) ~= nil, name .. " " .. case.literal .. ": " .. err)
     end
@@ -387,7 +367,7 @@ local function test_a_retry_that_is_no_table_raises_naming_the_option(tmp: strin
       end,
     }
     for name, entry in pairs(entries) do
-      local err = raised_with(literal, entry)
+      local err = raised(assert(load(call_with(literal), "=mistyped")), entry)
       assert(err:find("http: opts.retry must be a table", 1, true) ~= nil, name .. " " .. literal .. ": " .. err)
       assert(err:find("http_retry_test:", 1, true) ~= nil, name .. " " .. literal .. ": " .. err)
     end

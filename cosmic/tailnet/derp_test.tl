@@ -21,6 +21,7 @@ local Test = require("cosmic.test")
 local Tls = require("cosmic.tls")
 local derp_fixture = require("internal.build.derp_fixture")
 local TlsFixture = require("internal.build.tls_fixture")
+local CryptoFixture = require("internal.build.crypto_fixture")
 
 Test.policy{ cpu_features = true, loopback = { "127.0.0.1" }, grants = { { path = "testdata/tls", letters = "r" } } }
 
@@ -28,15 +29,7 @@ local function unhex(hex: string): string
   return (assert(Codec.unhex(hex)))
 end
 
---- `n` bytes counting up from `start`: the keys and nonce the Go
---- generator used.
-local function seq(n: integer, start: integer): string
-  local bytes: mut {string} = {}
-  for i = 0, n - 1 do
-    bytes[#bytes + 1] = string.char((start + i) % 256)
-  end
-  return table.concat(bytes)
-end
+local seq = CryptoFixture.counting
 
 local CLIENT <const> = assert(Key.secret("x25519", seq(32, 0x10)))
 local SERVER <const> = assert(Key.secret("x25519", seq(32, 0x40)))

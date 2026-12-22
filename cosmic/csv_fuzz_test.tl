@@ -1,4 +1,5 @@
 local Array = require("cosmic.array")
+local CsvFixture = require("internal.build.csv_fixture")
 --- Fuzz properties for [`cosmic.csv`], which reads untrusted bytes: what
 --- [`Csv.encode`] writes `decode` reads back, in any of the delimiters;
 --- `decode` and `table` are total on any bytes, and what they read is a fixed point
@@ -22,14 +23,7 @@ local function encode(records: {{string}}, delimiter: string): string
   return Csv.encode(records, { delimiter = delimiter })
 end
 
---- The rows [`Csv.table`] reads, or nil and why.
-local function rows_of(text: string, opts?: Csv.Options): {{string:string}}?, string
-  local made, why = Csv.table(text, opts)
-  if made == nil then
-    return nil, tostring(why)
-  end
-  return made.rows, ""
-end
+local rows_of = CsvFixture.rows
 
 --- Fields that need care, drawn more often than chance would.
 local FIELDS <const> = { "", "a", "1", " ", "a b", ",", "\t", ";", '"', '""', 'a"b', "\n", "\r\n", "\r", "a\nb",

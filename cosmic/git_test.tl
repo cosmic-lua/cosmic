@@ -31,11 +31,7 @@ local FIRST_A <const> = "5626abf0f72e58d7a153368ba57db4c673c0e171"
 --- are known.
 local WHO <const>: Git.Person = { name = "Test", email = "test@example.com", time = 1767225900, tz = "+0000" }
 
---- Writes `text` at `root`/`path`, making its directories.
-local function put(root: string, path: string, text: string)
-  assert(Fs.mkdirs(Fs.dirname(root .. "/" .. path)))
-  assert(Fs.write(root .. "/" .. path, text))
-end
+local put = GitFixture.put
 
 --- A copy of the scratch repository at `tmp`/repo: two commits on
 --- `main`, packed, a third left loose, and a tag on the first.

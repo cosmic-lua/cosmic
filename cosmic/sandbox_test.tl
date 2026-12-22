@@ -4,16 +4,11 @@ local Sandbox = require("cosmic.sandbox")
 local String = require("cosmic.string")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
-local Failure = require("cosmic.failure")
 local Fake = require("cosmic.fake")
 local PolicyMerge = require("internal.build.policy_merge_fixture")
+local FailureFixture = require("internal.build.failure_fixture")
 
---- What a call answered, as a value a test compares: a failure fails the test.
-local function text_of(call: function(): (string) | (nil, Failure)): string
-  local value, why = call()
-  assert(value ~= nil, tostring(why))
-  return value
-end
+local text_of = FailureFixture.text_of
 
 local function test_check_holds_letters_to_the_canonical_order_only_when_exact()
   local grant: Sandbox.Policy = { grants = { { path = "a", letters = "xr" } } }

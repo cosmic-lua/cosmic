@@ -81,4 +81,9 @@ function nested_test_fixture.run(words: {string}, opts: nested_test_fixture.Opti
   return { result = result, text = text }
 end
 
+--- [`nested_test_fixture.run`] of `words` in `root`, with `tmp` as its temporary directory.
+function nested_test_fixture.run_in(root: string, tmp: string, words: {string}): nested_test_fixture.Ran
+  return nested_test_fixture.run(words, { cwd = root, set = { TMPDIR = tmp } })
+end
+
 return nested_test_fixture

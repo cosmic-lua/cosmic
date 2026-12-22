@@ -16,6 +16,7 @@ local searchable = require("internal.build.searchable")
 local Fake = require("cosmic.fake")
 local _ = require("internal.build.child_policy_fake")
 local Sandbox = require("cosmic.sandbox")
+local ChildPolicyFixture = require("internal.build.child_policy_fixture")
 
 --- The temporary directory and the environment the tests read.
 Test.policy{ env = { "TMPDIR" }, requires = { "sandbox" } }
@@ -226,14 +227,7 @@ local function test_tmp_is_made_writable_named_by_tmpdir_and_removed(tmp: string
   assert(without.said == "TMPDIR unset\n", without.said)
 end
 
---- The directories a policy's `tmp` made that are still in the temporary directory.
-local function sandbox_directories(): {string}
-  local found: mut {string} = {}
-  for _, name in ipairs((assert(Fs.list(sys.getenv("TMPDIR") or "/tmp")))) do
-    if name:find("^cosmic%-sandbox%-") then found[#found + 1] = name end
-  end
-  return found
-end
+local sandbox_directories = ChildPolicyFixture.sandbox_directories
 
 local function test_tmp_is_removed_after_a_child_ended_for_its_timeout(tmp: string)
   local probe = assert(Fake.build(searchable.open(tmp) .. "/fake", "internal.build.child_policy_fake"))
