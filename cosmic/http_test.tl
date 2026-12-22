@@ -856,36 +856,46 @@ local function test_the_raw_handle_close_returns_no_values()
   assert(select("#", handle.close(handle)) == 0, "closing twice returns no values")
 end
 
+--- Runs `call`, which reads a response itself, with each client.
+local function each_client(call: function())
+  call()
+  Both.by_curl(call)
+end
+
 --- A signal a guard caught ends a read though the body's next bytes are
 --- at hand, so the guard alone ends a body that never makes a read wait.
 local function test_a_caught_signal_ends_a_read_with_data_at_hand()
-  local response <close> = assert(Both.open(url, { timeout_ns = Clock.seconds(60),
-    script = { reply("200 OK", "", string.rep("x", 200000)) } }))
-  local first, _ = response:read(1000)
-  assert(first == string.rep("x", 1000), "the first chunk")
-  local guard = assert(Signal.guard())
-  assert(sys.kill(sys.getpid(), sys.SIGINT))
-  local data, why = response:read(1000)
-  local again, still = response:read(1000)
-  local caught = assert(guard:release())
-  assert(data == nil and why.kind == "cancelled" and why.message == "interrupted", tostring(why))
-  assert(again == nil and tostring(still) == "interrupted", "a later read went on: " .. tostring(still))
-  assert(caught == sys.SIGINT, tostring(caught))
+  each_client(function()
+    local response <close> = assert(Http.open(url, { timeout_ns = Clock.seconds(60),
+      script = { reply("200 OK", "", string.rep("x", 200000)) } }))
+    local first, _ = response:read(1000)
+    assert(first == string.rep("x", 1000), "the first chunk")
+    local guard = assert(Signal.guard())
+    assert(sys.kill(sys.getpid(), sys.SIGINT))
+    local data, why = response:read(1000)
+    local again, still = response:read(1000)
+    local caught = assert(guard:release())
+    assert(data == nil and why.kind == "cancelled" and why.message == "interrupted", tostring(why))
+    assert(again == nil and tostring(still) == "interrupted", "a later read went on: " .. tostring(still))
+    assert(caught == sys.SIGINT, tostring(caught))
+  end)
 end
 
 --- The read that would find the body's end asks the guard too: a signal
 --- caught once the whole body was read is still one, so a download
 --- never renames a file into place after it.
 local function test_a_caught_signal_ends_the_read_that_finds_the_end()
-  local response <close> = assert(Both.open(url, { timeout_ns = Clock.seconds(60),
-    script = { reply("200 OK", "", "hello") } }))
-  local body, _ = response:read()
-  assert(body == "hello", tostring(body))
-  local guard = assert(Signal.guard())
-  assert(sys.kill(sys.getpid(), sys.SIGINT))
-  local ended, why = response:read()
-  local _ = assert(guard:release())
-  assert(ended == nil and tostring(why) == "interrupted", tostring(why))
+  each_client(function()
+    local response <close> = assert(Http.open(url, { timeout_ns = Clock.seconds(60),
+      script = { reply("200 OK", "", "hello") } }))
+    local body, _ = response:read()
+    assert(body == "hello", tostring(body))
+    local guard = assert(Signal.guard())
+    assert(sys.kill(sys.getpid(), sys.SIGINT))
+    local ended, why = response:read()
+    local _ = assert(guard:release())
+    assert(ended == nil and tostring(why) == "interrupted", tostring(why))
+  end)
 end
 
 local function test_a_download_never_interrupted_completes(tmp: string)

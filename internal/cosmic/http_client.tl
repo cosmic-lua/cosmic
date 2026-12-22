@@ -7,6 +7,6 @@ local record http_client
   mut teal: boolean
 end
 
-http_client.teal = false
+http_client.teal = true
 
 return http_client

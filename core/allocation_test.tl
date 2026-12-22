@@ -42,6 +42,7 @@ local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Html = require("cosmic.html")
+local Both = require("internal.build.http_both_fixture")
 local Slots = require("cosmic.template.slots")
 local raw_html = require("internal.cosmic.html")
 local Http = require("cosmic.http")
@@ -1311,11 +1312,13 @@ local function exchange(options: Http.OpenOptions): string
   return table.concat(parts)
 end
 
+-- TODO: walk the Teal client over a socket too, as curl's walk is: its
+-- scripted exchange has none, so only the Lua side is held here.
 --- `open`, `read` to the end and `close`, over each exchange, whenever
 --- an allocation fails -- Lua's or a C buffer's: nothing is left behind,
 --- no descriptor, no transfer, no block, and the run with nothing
 --- refused reads the whole body.
-local function test_http_leaves_nothing_whenever_an_allocation_fails(tmp: string)
+local function http_leaves_nothing(tmp: string)
   -- The first request makes the process-wide state -- curl's global
   -- init, the trust store, the multi handle and its wakeup pair -- which
   -- is made once and kept, so it is made before anything is counted.
@@ -1336,6 +1339,15 @@ local function test_http_leaves_nothing_whenever_an_allocation_fails(tmp: string
     assert(after == before, case.name .. " left descriptor " .. tostring(before) .. " open")
   end
   assert(ended > 0, "a request allocates")
+end
+
+local function test_http_leaves_nothing_whenever_an_allocation_fails(tmp: string)
+  http_leaves_nothing(tmp)
+end
+
+-- TODO: remove this test with curl.
+local function test_http_through_curl_leaves_nothing_whenever_an_allocation_fails(tmp: string)
+  Both.by_curl(function() http_leaves_nothing(tmp) end)
 end
 
 --- The DER of each root the binary carries: the rows load_roots reads.

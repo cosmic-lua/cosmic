@@ -447,7 +447,7 @@ cosmic agent ask 'do the external (http) links in the docs still work?'
 > ```
 > ```error
 > (no output)
-> Error: run.tl:1: fetch: https://www.iana.org/assignments/media-types/media-types.xhtml: Could not resolve host:...
+> Error: run.tl:1: fetch: https://www.iana.org/assignments/media-types/media-types.xhtml: http: cannot connect: www.iana.org:443: name not found
 > ```
 > I couldn't check the links: there's no network access here, so the one external link I found could not be fetched.
 >

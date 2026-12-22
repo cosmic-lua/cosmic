@@ -72,10 +72,11 @@ local function test_a_sent_end_is_held_until_the_child_takes_it()
     assert(near:write("ok"))
     assert(exactly(far, 2) == "ok")
     assert(near:close() and far:close())
-    -- A word for an end never sent is a broken protocol too.
-    assert(raw.send(listener.socket:fd(), "+") == 1)
+    -- A word for an end never sent is a broken protocol too. Both words
+    -- go at once: the first lets go of the only end, and a dial that gave
+    -- way meanwhile would leave no one to hear a second.
+    assert(raw.send(listener.socket:fd(), "++") == 2)
     local third = assert(gate:dial())
-    assert(raw.send(listener.socket:fd(), "+") == 1)
     while not gate.gone do assert(Clock.sleep(Clock.ms(5))) end
     assert(third:close())
   end)
