@@ -39,7 +39,8 @@
 ---   digest of the binary's data tables and the `sandboxed` mark
 ---   (`runtime`); and, where an artifact runs it (the tree's tool, or a
 ---   portable cosmic), what runs that core ([`launcher_identity`]);
---- - the modules that program carries that are none of the tree's: the
+--- - the modules, and for a worker on no sealed database the
+---   declarations, that program carries that are none of the tree's: the
 ---   standard library, in a project's tree, which a worker loads from
 ---   the program and no part of its closure holds (`library`);
 --- - the host it runs on ([`host_identity`]): its kernel, the user and
@@ -288,8 +289,9 @@ local record declared_key
     --- against a database of its own ("database-v1") does, whose core is
     --- all there is ahead of its database.
     launcher?: string
-    --- The digest of the modules the running program carries that the tree lacks ([`internal.build.test_key`]'s
-    --- `library_digest`): the standard library's, in a project's tree, which its workers load from the program.
+    --- The digest of the modules and declarations the running program carries that the tree lacks
+    --- ([`internal.build.test_key`]'s `library_digest`): the standard library's, in a project's tree, which its workers
+    --- load from the program. Of the modules alone for a worker on a sealed database, which holds no declaration.
     library: string
     --- The module's declaration, as [`test_inputs.canonical`] spells it.
     declaration: string

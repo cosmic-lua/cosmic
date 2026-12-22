@@ -1150,6 +1150,12 @@ local function stamped_extras(spelled: string): {{string}}
   return out
 end
 
+-- TODO: hold the program's own docs, catalog, examples, uses and links too. A worker of a project that is not sealed
+-- ([`test_key.seals`]) reads them from the program ([`cosmic.doc`]), and its key holds none of them unless it holds the
+-- whole program, as one that declares `tool` or is allowed the program does: a release that edits a guide alone leaves
+-- standing the verdict of a test that read it. In cosmic's own tree they move with every edit, so the fix is to hold
+-- the parts each worker tells it read ([`declared_key.program_parts`]). It waits on nothing.
+
 --- The digest of what the program's own database carries that the tree lacks -- the standard library, in a project's
 --- tree -- by the rows [`test_key.extras_rows`] returns: its modules, which a worker loads from the program or from its
 --- sealed database ([`base_fill`]), and, unless the worker is `sealed`, its declarations, which a sealed database holds
@@ -1229,7 +1235,8 @@ local program_of = test_key.program_of
 
 --- A sandboxed test's key, over its declared inputs as they are now
 --- ([`internal.build.declared_key`]): nil for one that reads a link out of the
---- tree, which no key holds, said once in `rec.unkeyed`.
+--- tree, which no key holds, or where a digest of what it holds cannot be
+--- made, said once in `rec.unkeyed`.
 ---
 --- A key holds a file of the tree by its contents, and none of what a
 --- stat says of it but what its declared inputs' digests do, so a

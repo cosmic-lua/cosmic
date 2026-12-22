@@ -979,7 +979,8 @@ by those inputs:
 - the closure's sources, the declared paths' contents, the declared
   variables' values, and the declaration.
 - the modules the running program carries and the tree lacks: in a
-  project, the standard library.
+  project, the standard library. their declarations too, for a worker
+  that runs on the program's own database.
 - the core, the test harness's epoch and the worker's timeout.
 - the host's kernel, processor and user.
 - what the host has installed, only where the test declares the

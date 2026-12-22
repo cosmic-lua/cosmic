@@ -500,7 +500,8 @@ end
 
 --- Every test of a project runs again when a standard-library module or a declaration that its program carries moves,
 --- whether it declares `tool` or not: its worker loads those from the program, and its closure, which is of the tree
---- alone, holds none of them.
+--- alone, holds none of them. The program here is a host program, whose workers run on no sealed database: a key of one
+--- that does holds no declaration.
 local function test_every_test_runs_again_when_the_library_the_tool_carries_moves(tmp: string)
   local rebuild, ran = tool_project(tmp)
   rebuild("UPDATE modules SET source_hash = sha256('edited') WHERE path = 'cosmic.json'")
