@@ -7,6 +7,7 @@
 
 local Signal = require("cosmic.signal")
 local Clock = require("cosmic.clock")
+local Fs = require("cosmic.fs")
 local Poll = require("cosmic.poll")
 local Test = require("cosmic.test")
 local TermRelay = require("cosmic.sandbox.term_relay")
@@ -16,8 +17,10 @@ local sys = require("cosmic.sys")
 Test.policy{ env = { "TMPDIR" }, profiles = { "system" } }
 
 --- A relay that waits on the terminal for longer than this has stopped
---- serving it (a run that is not stuck takes about a second, the stall of 1 s included).
-local BOUND_MS <const> = 4000
+--- serving it (a run that is not stuck takes one to two seconds, the stall of 1 s included).
+local BOUND_MS <const> = 6000
+--- The longest the relay waits in one turn (term_relay.tl's `TICK_MS`).
+local TICK_MS <const> = 20
 
 --- Two termios states are the same terminal setting. A BSD kernel
 --- (macOS) sets PENDIN in the local flags by itself as a terminal leaves
@@ -60,16 +63,56 @@ local function blocking(fd: integer): boolean
   return (assert(sys.fd_status(fd))) & sys.O_NONBLOCK == 0
 end
 
+--- A program that writes 4 KiB blocks for ever, and a dot to the file `$1` for each, to say how far it came. At a
+--- SIGTERM it writes three times what the relay queues, which it can only do if the relay goes on reading it, and
+--- ends by the signal.
+local FLOOD <const> = "exec 3>\"$1\"; block=$(head -c 4096 /dev/zero | tr '\\0' x)\n" ..
+  "trap 'head -c 3145728 /dev/zero | tr \"\\0\" x; trap - TERM; kill -TERM $$' TERM\n" ..
+  "while :; do printf %s \"$block\"; printf . >&3; done"
+--- The blocks in the 1 MiB the relay queues (term_relay.tl's `MOST_QUEUED`): [`FLOOD`] has written as many, and
+--- those in the terminal, when the queue is full.
+local FULL_BLOCKS <const> = 256
+--- How many of the relay's turns of a tick or more pass with no block written before the queue is taken to be full.
+local STILL_TICKS <const> = 3
+
+--- Sends this process SIGTERM once, as a user's kill would, when the relay's queue is full. `dots` is the file
+--- [`FLOOD`] counts its blocks in. The queue is taken to be full when the count has reached [`FULL_BLOCKS`] and stands still.
+local function signal_once_stuck(dots: string): TermRelay.Watch
+  local signaled = false
+  local last = Clock.monotonic_ns()
+  local written = 0
+  local still = 0
+  return {
+    wants = function(): integer, integer
+      local now = Clock.monotonic_ns()
+      local waited = now - last
+      last = now
+      if not signaled and waited >= Clock.ms(TICK_MS) then
+        local said, _ = Fs.read(dots)
+        local size = #(said or "")
+        still = if size == written then still + 1 else 0 end
+        written = size
+        if written >= FULL_BLOCKS and still >= STILL_TICKS then
+          signaled = true
+          assert(sys.kill(sys.getpid(), sys.SIGTERM))
+        end
+      end
+      return -1, 0
+    end,
+    ready = function(_: integer) end,
+  }
+end
+
 --- A SIGTERM sent to the relay while the terminal takes no output reaches
 --- the program, which ends the run, and the terminal is put back: raw mode
 --- is gone and the blocking mode is as it was.
-local function test_a_signal_is_served_while_the_terminal_takes_no_output()
+local function test_a_signal_is_served_while_the_terminal_takes_no_output(tmp: string)
   local caller = caller_pty()
   local outer <close> = assert(Signal.guard())
-  local script = string.format("(sleep 0.3; kill -TERM %d) & exec yes", sys.getpid())
+  local dots = tmp .. "/dots"
   local started = Clock.monotonic_ns()
-  local result, why = TermRelay.run({ "/bin/sh", "-c", script }, { timeout_ns = Clock.ms(BOUND_MS) },
-    { input = caller.slave, output = caller.slave, error = caller.slave })
+  local result, why = TermRelay.run({ "/bin/sh", "-c", FLOOD, "sh", dots }, { timeout_ns = Clock.ms(BOUND_MS) },
+    { input = caller.slave, output = caller.slave, error = caller.slave, watches = { signal_once_stuck(dots) } })
   local took = (Clock.monotonic_ns() - started) // Clock.ms(1)
   assert(result ~= nil, tostring(why))
   assert(not result.timed_out, "the relay never served the signal")

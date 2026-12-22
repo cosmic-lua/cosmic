@@ -27,6 +27,7 @@ local confine = require("internal.build.confine")
 local harness_epoch = require("internal.build.harness_epoch")
 local Test = require("cosmic.test")
 local support = require("internal.build.test_support_fixture")
+local await = require("internal.build.await_fixture").await
 
 --- What a sandboxed run of `cosmic test` needs of the host, the
 --- program it runs, roots of their own for its workers (`nests`), and
@@ -532,7 +533,8 @@ local function run_then(tmp: string, root: string, env: {string:string}, out: st
   local started = Test.cosmic(args, { timeout_ns = Child.FOREVER,
     cwd = root, env = env, stdout = fd, stderr = fd, process_group = true,
   })
-  local handle = assert(Child.start(started.argv, started.options))
+  local handle <close> = assert(Child.start(started.argv, started.options))
+  assert(Fs.close(fd))
   local deadline = Clock.monotonic_ns() + 30000000000
   local found = ""
   local ended = false
@@ -558,10 +560,10 @@ local function run_then(tmp: string, root: string, env: {string:string}, out: st
     end
     if found == "" then assert(Clock.sleep(Clock.ms(5))) end
   end
-  assert(found ~= "" or ended, "the test never started" .. (if failed == "" then "" else "; last failed look: " .. failed end))
+  assert(found ~= "" or ended, "the test never started" .. (if failed == "" then "" else "; last failed look: " .. failed end) ..
+      "\n" .. assert(Fs.read(out)))
   if found ~= "" then then_do(found) end
   local result = assert(handle:wait(Clock.seconds(60)))
-  assert(Fs.close(fd))
   -- Its directory said it started: marked so the next run's is found.
   if found ~= "" then local _, _ = Fs.write(found .. "/stop", "") end
   return assert(Fs.read(out)), result.ok
@@ -663,6 +665,8 @@ Test.policy {
     { path = "suite/moving.txt", letters = "r" },
     { path = "keep", letters = "r" },
   },
+  -- Past the 20 s the last test waits to be told to stop.
+  timeout = 60,
 }
 
 ]] .. table.concat(quick, "\n") .. [[
@@ -682,8 +686,17 @@ end
   env["TMPDIR"] = assert(Fs.absolute(tmp .. "/t"))
   local function stop(dir: string) assert(Fs.write(dir .. "/stop", "")) end
   local moved, moved_ok = run_then(tmp, root, env, tmp .. "/moved.out", { "--jobs", "2" }, function(dir: string)
-    -- Time for the quick tests still running beside it to end before the input moves.
-    assert(Clock.sleep(Clock.ms(300)))
+    -- The runner removes a worker's directory once it has taken in the worker's last test, so the quick tests
+    -- that ran beside this one have ended once its directory is the only one.
+    await(function(): string
+      return "the quick tests to end: " .. assert(Fs.read(tmp .. "/moved.out"))
+    end, function(): boolean
+      local workers = 0
+      for _, name in ipairs(assert(Fs.list(tmp .. "/t"))) do
+        if name:find("^cosmic%-test%-") ~= nil then workers = workers + 1 end
+      end
+      return workers == 1
+    end, Clock.seconds(15))
     overwrite(root .. "/suite/moving.txt", "two\n")
     stop(dir)
   end)
@@ -691,8 +704,13 @@ end
   assert(moved_ok and moved:find("67 ran, 0 stood", 1, true) ~= nil, moved)
   -- Back as it was when the run keyed it: a pass kept under that key would stand, and the watching test not run.
   overwrite(root .. "/suite/moving.txt", "one\n")
-  local back, back_ok = run_then(tmp, root, env, tmp .. "/back.out", { "--jobs", "2" }, stop)
-  assert(back_ok and back:find("%f[%d]0 ran") == nil, back)
+  local watched = false
+  local back, back_ok = run_then(tmp, root, env, tmp .. "/back.out", { "--jobs", "2" }, function(dir: string)
+    -- Only the watching test calls this: its pass was not kept.
+    watched = true
+    stop(dir)
+  end)
+  assert(back_ok and watched, back)
 end
 
 --- The harness's epoch and its digest are in every sandboxed key, wired
