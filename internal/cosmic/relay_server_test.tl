@@ -906,10 +906,71 @@ local function test_a_tls_record_before_the_hello_is_refused(tmp: string)
     end)
     local port = server.port
     local rig = start(tmp, { grants = { "svc.test:" .. tostring(port), "127.0.0.1:" .. tostring(port) } })
-    local conn = connect_to(rig, "svc.test:" .. tostring(port))
-    assert(conn:write("\21\3\1\0\2\1\90" .. Fixture.records(Fixture.hello({ name = "evil.test" }))))
+    -- The last is of a major version that is not TLS's, which some servers skip too.
+    for i, before in ipairs({ "\21\3\1\0\2\1\90", "\21\3\1\0\2\1\90\21\4\1\0\2\1\90", "\21\4\1\0\2\1\90" }) do
+      local conn = connect_to(rig, "svc.test:" .. tostring(port))
+      assert(conn:write(before .. Fixture.records(Fixture.hello({ name = "evil.test" }))))
+      assert(read_all(conn) == "\21\3\3\0\2\2\40")
+      assert(#lines_with(rig, "content type 21 before the ClientHello") == i, table.concat(rig.log, "\n"))
+      assert(server.received == "", server.received)
+      local _, _ = conn:close()
+    end
+    finish(rig, server)
+  end)
+end
+
+--- A binary message whose length prefix reads as a TLS record's header
+--- (788, little end first) is passed on whole.
+local function test_a_message_that_begins_like_a_tls_record_is_passed_on(tmp: string)
+  Poll.run(function()
+    local server = origin(echo)
+    local target = "127.0.0.1:" .. tostring(server.port)
+    local rig = start(tmp, { grants = { target } })
+    local conn = connect_to(rig, target)
+    local message = string.pack("<I4I4I4I4", 788, 2, 0, 2013) .. ("\0"):rep(772)
+    assert(conn:write(message))
+    assert(Fixture.read_exact(conn, 788) == message)
+    assert(#lines_with(rig, "refused") == 0, table.concat(rig.log, "\n"))
+    local _, _ = conn:close()
+    finish(rig, server)
+  end)
+end
+
+--- Bytes too few to say whether they begin a hello are held; a program
+--- that then ends its side has them passed on before the half-close.
+local function test_bytes_held_for_the_hello_check_are_passed_on_at_a_half_close(tmp: string)
+  Poll.run(function()
+    for _, held in ipairs({ "\22\3\1", "\20", "\21\3\1\0\2\1\90" }) do
+      local server = origin(answers_after_eof)
+      local target = "127.0.0.1:" .. tostring(server.port)
+      local rig = start(tmp, { grants = { target } })
+      local conn = connect_to(rig, target)
+      assert(conn:write(held))
+      assert(conn:shutdown("write"))
+      assert(read_all(conn) == "after-eof")
+      assert(server.received == held and server.eof, ("%q"):format(server.received))
+      assert(#lines_with(rig, "refused") == 0, table.concat(rig.log, "\n"))
+      local _, _ = conn:close()
+      finish(rig, server)
+    end
+  end)
+end
+
+--- A hello the program ends before it is whole is refused, not passed on
+--- unjudged: what came may name another host.
+local function test_a_hello_cut_short_by_a_half_close_is_refused(tmp: string)
+  Poll.run(function()
+    local server = origin(function(conn: Net.Conn, seen: Origin)
+      drain(conn, seen)
+    end)
+    local target = "svc.test:" .. tostring(server.port)
+    local rig = start(tmp, { grants = { target, "127.0.0.1:" .. tostring(server.port) } })
+    local conn = connect_to(rig, target)
+    local hello = Fixture.records(Fixture.hello({ name = "evil.test" }))
+    assert(conn:write(hello:sub(1, #hello - 1)))
+    assert(conn:shutdown("write"))
     assert(read_all(conn) == "\21\3\3\0\2\2\40")
-    assert(#lines_with(rig, "content type 21 before the ClientHello") == 1, table.concat(rig.log, "\n"))
+    assert(#lines_with(rig, "the bytes ended before the ClientHello did") == 1, table.concat(rig.log, "\n"))
     assert(server.received == "", server.received)
     local _, _ = conn:close()
     finish(rig, server)
@@ -2002,6 +2063,38 @@ local function test_a_routed_target_goes_to_the_route_once_granted(tmp: string)
     assert(#rig.asked == 0, "connect was asked for " .. table.concat(rig.asked, ","))
     assert(#lines_with(rig, "allowed routed by the sandbox's starter") == 2, table.concat(rig.log, "\n"))
     finish(rig, server)
+  end)
+end
+
+--- A loopback name the starter routes reaches the route behind an
+--- upstream proxy too, which is never asked for it; one it does not route
+--- is refused as before.
+local function test_a_routed_loopback_name_goes_to_the_route_behind_an_upstream(tmp: string)
+  Poll.run(function()
+    local server, through = origin(echo), proxy("200")
+    local up: Relay.Upstream = { host = "127.0.0.1", port = through.server.port, no_proxy = {}, addresses = { "127.0.0.1" } }
+    local asked: mut {string} = {}
+    local rig = start(tmp, {
+      grants = { "localhost:5432", "localhost:5433" }, routed = { "localhost:5432" }, upstream = up,
+      route = function(host: string, port: integer, timeout_ns: integer): Net.Conn?, string
+        local seen = host .. " " .. tostring(port)
+        asked[#asked + 1] = seen
+        local conn, why = Net.connect(server.address, { timeout_ns = timeout_ns })
+        if conn == nil then return nil, tostring(why) end
+        return conn, ""
+      end,
+    })
+    local conn, head = connect_to(rig, "localhost:5432")
+    assert(status_line(head) == "HTTP/1.1 200 Connection established", head)
+    assert(conn:write("hi"))
+    assert(Fixture.read_exact(conn, 2) == "hi")
+    local _, _ = conn:close()
+    local other, refused = connect_to(rig, "localhost:5433")
+    assert(status_line(refused):find("^HTTP/1.1 403 .*is not relayed through the upstream proxy"), refused)
+    local _, _ = other:close()
+    assert(table.concat(asked, ",") == "localhost 5432", table.concat(asked, ","))
+    assert(through.server.connections == 0 and #rig.asked == 0, "the upstream was asked")
+    finish(rig, server, through.server)
   end)
 end
 

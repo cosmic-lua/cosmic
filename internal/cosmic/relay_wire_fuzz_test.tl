@@ -308,6 +308,10 @@ local function gen_hello(src: Fuzz.Source): string
   if src:int(0, 4) == 0 then
     text = text .. Fuzz.bytes(src, 6)
   end
+  -- Another record, or what looks like one, before the hello.
+  if src:int(0, 9) == 0 then
+    text = string.char(src:int(20, 24), 3, src:int(0, 5)) .. string.pack(">s2", Fuzz.bytes(src, 8)) .. text
+  end
   return Fuzz.mutate(src, text, if src:int(0, 3) == 0 then 2 else 0 end)
 end
 
