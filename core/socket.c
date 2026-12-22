@@ -1135,32 +1135,41 @@ static int proc_owner (const char *path, const unsigned char there[16], uint16_t
       continue;
     }
     /* A connection with no inode is no process's, and the kernel may
-     * name its owner 0, which is no owner. In these states it is one its
-     * listener has yet to accept; in any other its process has closed it,
-     * and its owner cannot be told. */
+     * name its owner 0, which is no owner. Only in these states can it be
+     * one its listener has yet to accept; in any other its process has
+     * closed it, and its owner cannot be told. */
     if (inode == 0 && state != PROC_ESTABLISHED && state != PROC_SYN_RECV &&
         state != PROC_CLOSE_WAIT)
       continue;
-    if (state == PROC_SYN_SENT || remote_port != ntohs(here_port)) continue;
+    /* One still connecting is no far end of a connection made: it took
+     * the port of a far end that is gone. */
+    if (state == PROC_SYN_SENT) continue;
+    if (remote_port != ntohs(here_port)) continue;
     if (memcmp(local_bytes, there, 16) != 0 || memcmp(remote_bytes, here, 16) != 0) continue;
     found->connected = true;
     found->connected_uid = (uid_t)owner;
     found->inode = inode;
   }
+  int failed = ferror(table) ? EIO : 0;
   fclose(table);
-  return 0;
+  return failed;
 }
 
 /* The owner of the TCP socket whose own end is `there` and whose far end
  * is `here`, from the kernel's tables. A connection and its listener are
  * of one family, so each table is judged alone.
+ * Without an inode, root may be named only because no process holds the
+ * socket: `dialed`, whether `here` made the connection, says whether its
+ * far end can be one yet to be accepted. An end that dialed is no such
+ * one, though MPTCP may show it so for as long as what it sent before it
+ * closed waits.
  *
  * Root is believed only where two readings in a row agree. A row's state
  * is read before its owner and inode, so one of a socket closed as the
- * row was made can name root in a live connection's state, but only
- * once: the socket's state had moved on by then. */
+ * row was made can name root in a live connection's state, but the next
+ * reading finds the state the close left. */
 static int proc_peer (const unsigned char there[16], uint16_t there_port, const unsigned char here[16],
-                      uint16_t here_port, uid_t *uid) {
+                      uint16_t here_port, bool dialed, uid_t *uid) {
   static const char *const tables[] = { "/proc/self/net/tcp", "/proc/self/net/tcp6" };
   for (size_t at = 0; at < sizeof tables / sizeof tables[0]; at++) {
     struct proc_found found, before;
@@ -1177,11 +1186,10 @@ static int proc_peer (const unsigned char there[16], uint16_t there_port, const 
       }
       if (before.connected && before.inode == found.inode) {
         /* Before Linux 6.17 the table names a socket's inode owner: root
-         * (0) for one not yet accepted, which has none, and the accepting
-         * process's user once it is. The listener's owner is right on
-         * every kernel, and stands where the connection's says root. */
-        if (found.disputed || (found.inode == 0 && !found.listener)) break;
-        *uid = found.listener ? found.listener_uid : 0;
+         * (0) for one not yet accepted, which has none. Its listener's
+         * owner is right on every kernel. */
+        if (found.inode == 0 && (!dialed || !found.listener || found.disputed)) break;
+        *uid = found.inode == 0 ? found.listener_uid : 0;
         return 0;
       }
       before = found;
@@ -1329,8 +1337,8 @@ static int pcb_owner (const unsigned char there[16], uint16_t there_port, const 
 /* The owner of the other end of the connected stream socket `fd`: the
  * peer's credentials over a unix socket; over TCP, the owner of the
  * socket of this host whose ends are this one's, reversed. 0 and `*uid`
- * set, or why not. */
-static int peer_owner (int fd, uid_t *uid) {
+ * set, or why not. `dialed` says that `fd` made the connection. */
+static int peer_owner (int fd, bool dialed, uid_t *uid) {
   struct sockaddr_storage here, there;
   socklen_t here_size = sizeof here, there_size = sizeof there;
   memset(&here, 0, sizeof here);
@@ -1355,17 +1363,19 @@ static int peer_owner (int fd, uid_t *uid) {
   address_bytes(&here, here_bytes);
   address_bytes(&there, there_bytes);
 #if defined(__linux__)
-  return proc_peer(there_bytes, address_port(&there), here_bytes, address_port(&here), uid);
+  return proc_peer(there_bytes, address_port(&there), here_bytes, address_port(&here), dialed, uid);
 #elif defined(__APPLE__)
+  (void)dialed;
   return pcb_owner(there_bytes, address_port(&there), here_bytes, address_port(&here), uid);
 #else
+  (void)dialed;
   return ENOSYS;
 #endif
 }
 
-COSMIC_SYSCALL(peer_user, 1) {
+COSMIC_SYSCALL(peer_user, 2) {
   uid_t uid = 0;
-  int failure = peer_owner(cosmic_checkfd(L, 1), &uid);
+  int failure = peer_owner(cosmic_checkfd(L, 1), lua_toboolean(L, 2), &uid);
   if (failure != 0) return cosmic_fail(L, failure);
   lua_pushinteger(L, (lua_Integer)uid);
   return 1;

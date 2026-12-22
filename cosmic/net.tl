@@ -1361,7 +1361,7 @@ local function connect_text(address: Net.Address, opts?: Net.ConnectOptions): Ne
   if socket == nil then
     return nil, named(address) .. ": " .. said(assert(attempt.trouble), assert(attempt.errno), address)
   end
-  local conn = Connection.new(socket, timeout_ns)
+  local conn = Connection.new(socket, timeout_ns, true)
   local client = if opts ~= nil then opts.tls else nil end
   if client == nil then return conn, "" end
   local name = opts and opts.server_name or address.host
@@ -1602,7 +1602,7 @@ local function dialing(host: string, port: integer, opts: Net.DialOptions): (Net
     if raced.kind == "cancelled" then return nil, Failure.cancelled(text) end
     return nil, Failure.new(text)
   end
-  local conn = Connection.new(socket, timeout_ns)
+  local conn = Connection.new(socket, timeout_ns, true)
   local client = opts.tls
   if client == nil then return conn end
   local secured, why = conn:start_tls(client, opts.server_name or host)
