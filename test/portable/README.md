@@ -138,10 +138,10 @@ too-short program, and a single mutated byte.
 
 The pinned CI driver owns full-suite execution, retained output, working
 database snapshots, delayed boundaries, and artifact immutability checks.
-Every whole leg (main's push, the scheduled and a manual run) builds the
+Every whole leg (the scheduled and a manual run's) builds the
 portable product from a fresh tracked-source export and runs its
-regressions and the portable suite on it. A pull request and the merge
-queue do not run the portable suite. Its isolated project and
+regressions and the portable suite on it. A pull request, the merge
+queue and main's push do not run the portable suite. Its isolated project and
 command contracts are documented in `ci`.
 
 [`core/portable.c`]: ../../core/portable.c

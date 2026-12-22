@@ -103,9 +103,7 @@ local function write(path: string, data: string) assert(Fs.write(path, data)) en
 --- The events whose run a suite may stand on verdicts in (`stands`): a
 --- push, main's or a branch's, a pull request's run, and the merge queue's run, which restores main's
 --- verdicts (.github/actions/leg-verdicts' "restore test verdicts") and so runs only what its
---- merge moved from what main's last run reached; main's push of each
---- leg takes that leg's queue verdicts of its commit too
---- (ci/queue_verdicts.tl). ci.yml gives main's daily scheduled
+--- merge moved from what main's last run reached. ci.yml gives main's daily scheduled
 --- run and a manual run `push` as well; the weekly run and a manual run
 --- with `every_test` are the backstop, running every test.
 --- A pull request's suites stand on main's verdicts as the queue's do, so
@@ -774,8 +772,8 @@ local checked_suite_test_timeout_s <const> = "120"
 --- runs of 23 October 2026), and by November 1276 and 1289 s, past its deadline
 --- (the bound less `checked_margin_ns`, 1260 s; #4241, #4245). The bound is
 --- 1500 s; the merge queue and a manual run of a branch run the suite in three
---- shares (COSMIC_CI_NARROWING_SHARD), each well within it, and main's push and
---- the scheduled run whole, standing on the verdicts the last push saved.
+--- shares (COSMIC_CI_NARROWING_SHARD), each well within it, and the scheduled
+--- run and a manual run of main whole.
 local checked_narrowing_timeout_ns <const> = Clock.seconds(1500)
 local checked_narrowing_test_timeout_s <const> = "120"
 
@@ -867,14 +865,12 @@ local suite_timeout_ns <const> = Clock.seconds(1200)
 --- `env`, a suite's, with the deadline its `cosmic test` stops starting
 --- tests at (COSMIC_TEST_DEADLINE, internal/build/test.tl): `margin_ns` before
 --- `timeout_ns`, the bound the driver ends it at. The tests running then
---- finish and the run keeps the verdicts it reached, so a suite that
---- runs out of time (every key moved, and nothing stood) leaves the next
---- run something to stand on; ended by the bound, it would keep none.
+--- finish and the run keeps the verdicts it reached, so a suite of main's
+--- that runs out of time (every key moved, and nothing stood) leaves the
+--- next run something to stand on; ended by the bound, it would keep
+--- none. A queue entry's or a pull request's run saves none.
 --- The margin holds the longest a test in flight may take and the run's
 --- settling.
---- In the merge queue, which saves no cache, the pull request's next
---- try takes them in, in each job that runs a suite (ci.yml's "find this
---- pull request's last failed try").
 function Orchestration.deadlined(env: {string:string}, timeout_ns: integer,
                                  margin_ns: integer): {string:string}
   return Maps.with(env, { COSMIC_TEST_DEADLINE = tostring((timeout_ns - margin_ns) // Clock.seconds(1)) })
@@ -1421,8 +1417,8 @@ local function checked_suite(c: Context, target: string, work: string,
   -- which only a whole run's tests all enter: it writes the ones its
   -- tests did not enter (COSMIC_TEST_UNENTERED, [`checked_unentered`]),
   -- and the `ci` gate fails for one no share entered
-  -- (ci/unentered.tl). Main's push and the scheduled run run it
-  -- whole.
+  -- (ci/unentered.tl). The scheduled run and a manual run of main
+  -- run it whole.
   local share = named("COSMIC_CI_CHECKED_SHARD")
   local checked_env = Orchestration.deadlined(checked_run.env, checked_suite_timeout_ns, checked_margin_ns)
   local unentered = Orchestration.checked_unentered(share, named("RUNNER_TEMP"))

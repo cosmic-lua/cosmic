@@ -190,6 +190,15 @@ local function test_a_bad_url_or_command_line_is_a_usage_error()
   end
 end
 
+--- head's own refusals name it, as the refusals of its options do.
+local function test_a_refusal_of_head_names_head()
+  local lines: {{string}} = { { "head" }, { "head", "notaurl" }, { "head", "--bogus", url } }
+  for _, words in ipairs(lines) do
+    local ran = run(words, {})
+    assert(ran.code == 2 and ran.err:find("cosmic: fetch: head: ", 1, true) == 1, ran.err)
+  end
+end
+
 --- A port a listener held and closed, which nothing listens at now.
 local function closed_port(): integer
   local listener = assert(Net.listen(Net.tcp("127.0.0.1", 0)))

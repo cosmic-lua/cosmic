@@ -58,6 +58,9 @@ local function test_a_nested_subcommand_has_its_own_help(tmp: string)
   local unknown = tool_fixture.cosmic(tmp, { "help", "tailscale", "file", "gett" })
   assert(unknown.code == 2 and unknown.err:find("tailscale file has no command gett; did you mean get?", 1, true) ~= nil,
     unknown.err)
+  local empty = tool_fixture.cosmic(tmp, { "help", "tailscale", "file", "" })
+  assert(empty.code == 2 and empty.err:find("tailscale file has no command named by an empty word;", 1, true) ~= nil,
+    empty.err)
   local leaf = tool_fixture.cosmic(tmp, { "help", "tailscale", "status", "x" })
   assert(leaf.code == 2 and leaf.err:find("tailscale status has no commands of its own, so not x", 1, true) ~= nil,
     leaf.err)

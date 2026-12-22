@@ -1084,7 +1084,7 @@ one).
 
 CI runs the whole suite so in the `checked` job's `narrowing` phase
 (`cosmic-ci platform checked-narrowing`): whole
-on main's push and the scheduled run, and in three shares at once
+on the scheduled run and a manual run of main, and in three shares at once
 (`--check-types --shard I/3`, jobs `linux-x86_64-checked-narrowing-1` to
 `-3`) in the merge queue and a manual run of a branch. It stands on the
 checked verdicts of earlier runs, as the legs' suites stand on theirs
