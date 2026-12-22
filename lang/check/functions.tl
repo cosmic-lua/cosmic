@@ -362,7 +362,7 @@ function Functions.function_body(ctx: Ctx, params: {Ast.Param}, body: Ast.Block,
                                  declared: boolean, fn_id: integer, owner: string)
   read_at_creation(ctx, fn_id, whole)
   if ctx.quiet > 0 then
-    Unfilled.asked_of_body(ctx, fn_id, function()
+    Unfilled.asked_of_body(ctx, fn_id, body, function()
       walk_body(ctx, params, body, ft, names, whole, declared, fn_id, owner)
     end)
   else

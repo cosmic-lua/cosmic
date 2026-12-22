@@ -229,6 +229,18 @@ local record Tie
   rest: {TieSlot}
 end
 
+--- What the body of a function gives the locals of the code around it that have no type yet, and what it was asked with.
+local record BodyFills
+  --- The locals around the function that the body, or a function in it, names.
+  names: {integer}
+  --- The facts, and the types of `names`, the body was walked with; nil before the first walk.
+  mut flow: Flow.State?
+  mut types: {integer: Type}
+  --- The locals of `names` that had no type yet then, each with the type the body gave it: invalid where it refused it, false
+  --- where it gave none.
+  mut fills: {integer: Type | false}
+end
+
 --- A function being checked.
 local record Frame
   --- What it may return: a set of lists. Empty, it never returns.
@@ -349,7 +361,8 @@ local record Ctx
   invalid: Type
   nil_type: Type
   --- What is known at the point the walk has reached ([`lang.flow`]), and how many passes of a loop that is
-  --- settling are open: they report nothing and skip the bodies of functions, since the pass that follows reports.
+  --- settling are open: they report nothing and skip the bodies of functions, since the pass that follows reports, but for what a body gives
+  --- a table with no type yet ([`Unfilled.asked_of_body`]).
   mut flow: Flow.State
   --- The locals of the code around the function being walked that an assignment may change after the function is made:
   --- no place inside it, for a test there narrows only a local that is fixed from then on.
@@ -439,12 +452,12 @@ local record Ctx
   --- make the union of their types, which the parameter is solved as.
   united_literals: mut {integer: boolean}
   mut unfilled_n: integer
-  --- By the id of a function: the type its body gave each unfilled local it names, invalid where it refused it, or false
-  --- where it gave none ([`Unfilled.asked_of_body`]).
-  body_fills: mut {integer: mut {integer: Type | false}}
-  --- The type a quiet walk took from `body_fills` for an unfilled local, by the local's id: the walk that reports is held to
-  --- it.
-  asked_fills: mut {integer: Type}
+  --- What a quiet walk last found the body of each function to give the unfilled locals it names, by the function's id
+  --- ([`Unfilled.asked_of_body`]).
+  body_fills: mut {integer: BodyFills}
+  --- Whether the value of a first store is being walked for its type alone, which no body of a function in it changes: the
+  --- walk that checks it comes after.
+  mut asking: boolean
   --- The locals, by id, that a first store by field name (`c.x = v`) made a map of string: a field of one is written and
   --- read as the key of its name ([`lang.check.unfilled`]).
   field_maps: mut {integer: boolean}
@@ -504,6 +517,7 @@ local record Context
   type Edges = Edges
   type TieSlot = TieSlot
   type Tie = Tie
+  type BodyFills = BodyFills
   type Frame = Frame
   type Ctx = Ctx
 end

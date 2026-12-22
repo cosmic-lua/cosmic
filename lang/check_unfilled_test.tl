@@ -178,6 +178,12 @@ local function test_a_first_store_by_a_function_in_a_loop_gives_the_type()
   refused(head .. "local a = {}\nwhile c < 3 do\n" .. read .. body, "not_assignable", "`z` is `integer | string`")
   refused(head .. "while c < 3 do\n" .. read .. "  local a = {}\n" .. body, "not_assignable", "`z` is `integer | string`")
   refused(head .. "local a = {}\nfor _ = 1, 3 do\n" .. read .. body, "not_assignable", "`z` is `integer | string`")
+  -- A function in the function, and a loop in a function that the table is outside of.
+  local within = "  local f = function()\n    local g = function() a.x = mk() end\n    g()\n  end\n  f()\n  a.y = 1\n  z = a.x or 0\nend\n"
+  refused(head .. "local a = {}\nwhile c < 3 do\n" .. read .. within, "not_assignable", "`z` is `integer | string`")
+  refused("local function mk(): integer | string return \"s\" end\nlocal a = {}\nlocal function outer()\n" ..
+      "local z: integer | string = 1\nlocal c = 0\nwhile c < 3 do\n" .. read .. body .. "end\nouter()\n", "not_assignable",
+    "`z` is `integer | string`")
 end
 
 --- A function that collects into a table the loop then reads is taken with and without a fact before the loop.
@@ -189,14 +195,18 @@ local function test_a_function_in_a_loop_collects_into_a_table()
   end
 end
 
---- The body of a function in a loop is asked once for the types it gives, and a type that is another by the last pass is no
---- type for the table.
-local function test_a_first_store_whose_type_changes_with_the_passes_is_refused()
-  refused("local z: integer | string = 1\nfor _ = 1, 3 do\n  local a = {}\n  local y = z\n  local f = function() a.x = y end\n  f()\n" ..
-      "  print(a.x)\n  z = \"s\"\nend\n", "literal_needs_type", "is not the same on each pass of the loop")
+--- What a function in a loop stores may have its type only once the loop has settled.
+local function test_a_function_in_a_loop_stores_what_the_passes_settle_on()
+  local visit = "local function visit(f: function()) f() end\n"
+  accepted(visit .. "local prev: string? = nil\nfor _ = 1, 3 do\n  local p = prev\n  if p ~= nil then\n    local out = {}\n" ..
+      "    visit(function() out[#out + 1] = p end)\n    print(#out)\n  end\n  prev = \"s\"\nend\n")
+  accepted(visit .. "local prev: string? = nil\nfor _ = 1, 3 do\n  local p = prev\n  local out = {}\n" ..
+      "  visit(function() if p ~= nil then out[#out + 1] = p end end)\n  print(#out)\n  prev = \"s\"\nend\n")
+  accepted(visit .. "local n: integer | string = 1\nfor i = 1, 3 do\n  local cur = n\n  local log = {}\n" ..
+      "  visit(function() log[#log + 1] = cur end)\n  print(#log)\n  n = if i == 2 then \"two\" else i end\nend\n")
 end
 
---- A part of a value that is a function in a loop is walked a fixed number of times, however deep the loops.
+--- A function in a loop is not walked again while what it is asked with stays, so loops and functions may nest.
 local function test_functions_nested_in_loops_are_checked_in_time_that_does_not_double()
   local source = "local n = tonumber(\"1\")\nif n == nil then return end\nprint(n)\n"
   local inner, close = "", ""

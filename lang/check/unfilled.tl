@@ -8,6 +8,7 @@
 --- is refused: nothing says what it holds yet.
 
 local Ast = require("lang.ast")
+local Flow = require("lang.flow")
 local Types = require("lang.types")
 local Context = require("lang.check.context")
 local Naming = require("lang.check.naming")
@@ -32,8 +33,7 @@ local record Unfilled
   end
 end
 
-local DECLARE = "declare the type: `local name: mut {T} = {}` (or `mut {K: V}`)"
-local FIX = DECLARE .. ", or store a value first"
+local FIX = "declare the type: `local name: mut {T} = {}` (or `mut {K: V}`), or store a value first"
 
 --- Whether the `i`th binding of `s`, a statement that declares locals with no types written, makes an unfilled table: its
 --- value is an empty literal (`local seen = {}`, or `local total, seen = 0, {}`). Returns the literal.
@@ -65,16 +65,6 @@ local function fill(ctx: Ctx, id: integer, t: Type)
   local lit = ctx.unfilled[id]
   if lit == nil then
     return
-  end
-  local asked = ctx.asked_fills[id]
-  if asked ~= nil and ctx.quiet == 0 then
-    ctx.asked_fills[id] = nil
-    if asked ~= t and t.tag ~= "invalid" then
-      -- What the quiet walk settled (the facts at the head of a loop, the calls that run no code) goes by the type it gave.
-      report(ctx, "literal_needs_type", lit, "the first value stored in this table is stored by the body of a function, and its " ..
-          "type is not the same on each pass of the loop around the function", DECLARE)
-      t = ctx.invalid
-    end
   end
   ctx.unfilled[id] = nil
   ctx.unfilled_literals[lit.id] = nil
@@ -209,43 +199,72 @@ function Unfilled.quietly(ctx: Ctx, walk: function())
   end
 end
 
---- Gives the unfilled locals that the body of the function `fn_id` names the types the body gives them, in a quiet walk:
---- the walk that reports reaches the body before what follows it, and finds the first store there. `walk` walks the
---- body. It is walked once for each local, not on each pass of each loop around it, so a later pass may take a type that
---- the body would not give any more: [`fill`] holds the walk that reports to that type.
-function Unfilled.asked_of_body(ctx: Ctx, fn_id: integer, walk: function())
-  local reads = ctx.reads[fn_id]
-  if ctx.unfilled_n == 0 or reads == nil then
+--- The locals of the code around the function with the body `body` that it names. One declared in the body has no type before
+--- the first walk of it.
+local function names_of(ctx: Ctx, body: Ast.Block): {integer}
+  local out: mut {integer} = {}
+  local seen: mut {integer: boolean} = {}
+  local _ = Ast.any(body, function(n: Ast.Node): boolean
+    local id = if n.kind == "Name" then n.binding else nil end
+    if id ~= nil and seen[id] == nil and ctx.vars[id] ~= nil then
+      seen[id] = true
+      out[#out + 1] = id
+    end
+    return false
+  end)
+  return out
+end
+
+--- Gives the unfilled locals that the body `body` of the function `fn_id` names the types the body gives them, in a quiet
+--- walk: the walk that reports reaches the body before what follows it, and finds the first store there. `walk` walks the
+--- body, which is not done again while the facts and the types of the locals it names are what they were: a pass that
+--- settles a loop most often changes neither, and functions and loops nest.
+function Unfilled.asked_of_body(ctx: Ctx, fn_id: integer, body: Ast.Block, walk: function())
+  if ctx.unfilled_n == 0 or ctx.asking then
     return
   end
-  local given = ctx.body_fills[fn_id] or {}
-  ctx.body_fills[fn_id] = given
-  local named: mut {integer} = {}
-  local known = true
-  for _, v in ipairs(reads) do
-    if ctx.unfilled[v.id] ~= nil then
-      named[#named + 1] = v.id
-      known = known and given[v.id] ~= nil
+  local asked = ctx.body_fills[fn_id]
+  if asked == nil then
+    asked = { names = names_of(ctx, body), flow = nil, types = {}, fills = {} }
+    ctx.body_fills[fn_id] = asked
+  end
+  local types: mut {integer: Type} = {}
+  local open: mut {integer} = {}
+  for _, id in ipairs(asked.names) do
+    types[id] = ctx.vars[id] or ctx.invalid
+    if ctx.unfilled[id] ~= nil then
+      open[#open + 1] = id
     end
   end
+  if #open == 0 then
+    return
+  end
+  local flow = asked.flow
+  local known = flow ~= nil and Flow.same(flow, ctx.flow)
+  for _, id in ipairs(asked.names) do
+    known = known and asked.types[id] == types[id] and (ctx.unfilled[id] ~= nil) == (asked.fills[id] ~= nil)
+  end
   if known then
-    for _, id in ipairs(named) do
-      local t = given[id]
+    for _, id in ipairs(open) do
+      local t = asked.fills[id]
       if t ~= nil and t ~= false then
         fill(ctx, id, t)
-        ctx.asked_fills[id] = t
       end
     end
     return
   end
-  -- What the body reports and the SQL it sends are for the walk that reports.
-  local muted = ctx.muted
+  local before = ctx.flow
+  -- What the body reports and the SQL it sends are for the walk that reports, and a proof in it is no part of one around it.
+  local muted, proving = ctx.muted, ctx.proving
+  ctx.proving = 0
   own_schemas(ctx, walk)
-  ctx.muted = muted
-  for _, id in ipairs(named) do
+  ctx.muted, ctx.proving = muted, proving
+  local fills: mut {integer: Type | false} = {}
+  for _, id in ipairs(open) do
     local t = ctx.vars[id]
-    given[id] = if ctx.unfilled[id] == nil and t ~= nil then t else false end
+    fills[id] = if ctx.unfilled[id] == nil and t ~= nil then t else false end
   end
+  asked.flow, asked.types, asked.fills = before, types, fills
 end
 
 --- Holds the unfilled local `id` at the type `t` while the values of its first store are checked; [`Unfilled.release`]
