@@ -17,9 +17,6 @@ local tls = require("internal.cosmic.tls")
 
 local DEFAULT_READ <const> = 64 * 1024
 
---- The most a TLS session's read gives: one record's plaintext.
-local RECORD_BYTES <const> = 16 * 1024
-
 --- Over a carrier, the most plaintext one step of a write encrypts
 --- before its records are handed to the carrier.
 local WRITE_SLICE <const> = 64 * 1024
@@ -274,7 +271,7 @@ local class SocketConn is Duplex
       -- ever, and the server's head and idle deadlines with it.
       local deadline = deadline_of(self.limit)
       while true do
-        local data, why, stop = session:read(math.min(max_bytes or RECORD_BYTES, RECORD_BYTES))
+        local data, why, stop = session:read(max_bytes or DEFAULT_READ)
         if data ~= nil then
           -- A read may write too (a TLS 1.3 key update's answer): over a
           -- carrier that goes out now, and its failure is the next
