@@ -4,6 +4,7 @@
 --- would send them.
 
 local Clock = require("cosmic.clock")
+local Env = require("cosmic.env")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Server = require("cosmic.http.server")
@@ -395,4 +396,17 @@ local function test_options_of_the_wrong_shape_raise()
   Test.raises(function()
     local _ = WebSocket.accept(req, function(_: WebSocket.Socket) end, { headers = { ["Sec-WebSocket-Accept"] = "x" } })
   end, "itself")
+end
+
+--- [`WebSocket.connect`] goes through no proxy, so where one is set it
+--- goes to this machine alone, and says why.
+local function test_connect_refuses_to_go_around_a_proxy()
+  for scheme, variable in pairs({ ws = "http_proxy", wss = "https_proxy" }) do
+    assert(Env.with(variable, "http://127.0.0.1:1", function()
+      local ws, why = WebSocket.connect(scheme .. "://example.invalid/", { timeout_ns = Clock.seconds(5) })
+      assert(ws == nil and tostring(why):find(variable .. " is set", 1, true) ~= nil, tostring(why))
+      local _, reached = WebSocket.connect(scheme .. "://127.0.0.1:1/", { timeout_ns = Clock.seconds(5) })
+      assert(tostring(reached):find("proxy", 1, true) == nil, tostring(reached))
+    end))
+  end
 end
