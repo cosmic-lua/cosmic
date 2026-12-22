@@ -308,6 +308,8 @@ local function test_a_prefix_told_as_read_and_written_counts_once()
   -- As Gemini tells the request that makes its cache.
   equal(usage_of("google/gemini-2.5-flash", 90, 90), "10 90 0")
   equal(usage_of("google/gemini-2.5-flash", 40, 40), "60 40 0")
+  -- More than the whole prompt can only overlap.
+  equal(usage_of("google/gemini-2.5-flash", 90, 40), "10 90 0")
   -- Another maker's are apart, alike or not.
   equal(usage_of("anthropic/claude-haiku-4.5", 30, 30), "40 30 30")
   equal(usage_of("anthropic/claude-haiku-4.5", 60, 30), "10 60 30")
