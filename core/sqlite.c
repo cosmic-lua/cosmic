@@ -1125,7 +1125,7 @@ static int handle_csv_text (lua_State *L) {
   const char *text = luaL_optlstring(L, 3, NULL, &size);
   luaL_argcheck(L, text == NULL || memchr(text, 0, size) == NULL, 3, "a text with no NUL expected");
   int rc = cosmic_csv_hold(h->db, name, text, size);
-  luaL_argcheck(L, rc != SQLITE_MISUSE, 2, "a name of at most 50 bytes expected");
+  luaL_argcheck(L, rc != SQLITE_MISUSE, 2, "a name of at most 52 bytes expected");
   return rc == SQLITE_OK ? cosmic_done(L) : failed_effect(L, NULL, rc);
 }
 

@@ -490,15 +490,20 @@ function Csv.load(handle: Sqlite.Handle, name: string, source: Csv.Source): (Csv
   end
   parameter = parameter .. ", delimiter=" .. literal(delimiter)
   if text == nil then return copy_through(handle, name, source, own, parameter) end
+  local function copied(): (Csv.Loaded?, Failure?)
+    local loaded, trouble = copy_through(handle, name, source, own, parameter)
+    return loaded, trouble
+  end
   local held, short = handle.connection:csv_text(own, text)
   if not held then
     return refuse(short)
   end
   -- The text is let go however the copy ends.
-  local called, made, why = pcall(function(): (Csv.Loaded?, Failure?)
-    local loaded, trouble = copy_through(handle, name, source, own, parameter)
-    return loaded, trouble
-  end)
+  local called, made, why = pcall(copied)
+  if not called then
+    -- The copy raised between its steps, so its savepoint may still stand.
+    local _, _ = handle:exec("ROLLBACK TO cosmic_csv_load; RELEASE cosmic_csv_load")
+  end
   assert(handle.connection:csv_text(own))
   if not called then error(made, 0) end
   if made == nil then return nil, (assert(why, "a load that made nothing says why")) end

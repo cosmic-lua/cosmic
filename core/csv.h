@@ -19,7 +19,7 @@ int cosmic_csv_module (sqlite3 *db);
  * of the one held as `name`, which does not fail: do it once the table is
  * dropped, since SQLite may make a table anew from its arguments after any
  * schema change. Returns SQLite's status: SQLITE_MISUSE for a name of over
- * 50 bytes. */
+ * 52 bytes. */
 int cosmic_csv_hold (sqlite3 *db, const char *name, const char *text, size_t size);
 
 /* Opens the table that backs [`cosmic.csv`], registered under the raw
