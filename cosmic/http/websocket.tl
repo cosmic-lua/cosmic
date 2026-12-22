@@ -154,6 +154,7 @@ local class Socket
       return out
     end
     local parts: mut {string} = { self.buf:sub(self.at) }
+    local asked = false
     while have < n do
       local deadline = self.deadline
       if deadline ~= nil then
@@ -168,11 +169,24 @@ local class Socket
         return nil, failed("the peer ended the connection without a close frame", 1006)
       end
       if chunk == nil then
-        -- A quiet peer is no failure: a socket may idle for hours. Each
-        -- wait is the connection's timeout long, so the close
-        -- handshake's deadline is seen.
+        -- A quiet peer is no failure, for a socket may idle for hours. Each
+        -- wait is the connection's timeout long, so the close handshake's
+        -- deadline is seen.
         if why.kind ~= "timeout" or self.deadline ~= nil then return nil, why end
+        -- One that does not answer a ping either is gone, and would hold
+        -- one of a server's connections for ever.
+        if not self.client then
+          if asked then
+            return nil, Failure.timeout("websocket: the peer did not answer a ping in time")
+          end
+          asked = true
+          local ok, ping_why = self:write_frame(PING, "")
+          -- Refused for a close sent while the ping waited its turn, there
+          -- is the peer's own to read yet.
+          if not ok and not self.close_written then return nil, ping_why end
+        end
       else
+        asked = false
         parts[#parts + 1] = chunk
         have = have + #chunk
       end
@@ -371,9 +385,13 @@ local class Socket
   --- pong dropped here, unseen. Nil and a [`Failure`] where the
   --- connection fails: a frame RFC 6455 refuses (`code` 1002), text
   --- that is not UTF-8 (1007), a message past `max_message_bytes`
-  --- (1009) -- each of which this end closes with that code -- or the
-  --- connection broken (1006), cancelled or closed here. Only one task
-  --- receives at a time: a second raises.
+  --- (1009) -- each of which this end closes with that code -- the
+  --- connection broken (1006), cancelled or closed here, or, on a
+  --- server's socket, a client gone quiet: one that sends nothing for
+  --- `timeout_ns` is sent a ping, and one that sends nothing for as long
+  --- again fails the connection (kind "timeout"). A client's socket waits
+  --- on however quiet its server is. Only one task receives at a time: a
+  --- second raises.
   function receive(self): (Received) | (nil, Failure)
     local ended = self.ended
     if ended ~= nil then return nil, ended end
@@ -493,11 +511,11 @@ local record SocketOptions
   --- past it the socket closes with 1009.
   max_message_bytes?: integer
   --- How long a write, the handshake's answer, and the close handshake
-  --- take at most (30 seconds). A receive waits for the next message as
-  --- long as it takes: a socket has no idle limit, so a server that
-  --- must not be held by quiet clients (each counts against
-  --- `limits.connections`) pings them and closes those that send
-  --- nothing.
+  --- take at most (30 seconds), and how long a server's receive waits on a
+  --- quiet client before it pings it, and then for the answer. A browser
+  --- answers by itself, and this module's client only while it receives:
+  --- one that goes twice the server's `timeout_ns` without a receive or a
+  --- send is taken for gone.
   timeout_ns?: integer
 end
 
@@ -636,7 +654,10 @@ end
 --- handshake gets 400 (426 for a version other than 13, 405 for a
 --- method but GET), and one from a page of another origin 403 (see
 --- [`AcceptOptions.origins`]): return the reply from the handler as it
---- is. A [`cosmic.web`] handler passes `req.raw`.
+--- is. The server holds at most `limits.upgrades` sockets, half its
+--- connections by default, and a [`cosmic.web`] app counts them with its
+--- event streams, for each client too ([`Web.AppSpec.max_streams`]): one
+--- more gets 503. A [`cosmic.web`] handler passes `req.raw`.
 ---
 ---     router:get("/ws", function(req: Web.Request): Web.Response
 ---       return WebSocket.accept(req.raw, function(ws: WebSocket.Socket) ... end)

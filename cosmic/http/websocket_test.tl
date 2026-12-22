@@ -4,6 +4,7 @@
 --- would send them.
 
 local Clock = require("cosmic.clock")
+local type Failure = require("cosmic.failure")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Server = require("cosmic.http.server")
@@ -395,4 +396,107 @@ local function test_options_of_the_wrong_shape_raise()
   Test.raises(function()
     local _ = WebSocket.accept(req, function(_: WebSocket.Socket) end, { headers = { ["Sec-WebSocket-Accept"] = "x" } })
   end, "itself")
+end
+
+--- A peer that sends nothing is asked whether it is there, and closed
+--- once it does not answer: it would hold its connection for ever.
+local function test_a_silent_peer_is_pinged_and_then_closed()
+  local why: Failure? = nil
+  local handle = function(req: Server.Request): Server.Reply
+    return WebSocket.accept(req, function(ws: WebSocket.Socket)
+      local message, failure = ws:receive()
+      assert(message == nil)
+      why = failure
+    end, { timeout_ns = Clock.ms(200) })
+  end
+  assert(Server.serving({ handle = handle }, function(address: Net.Address)
+    local p <close> = raw_peer(address, handshake("/"))
+    assert(p:head() == 101)
+    local opcode, payload = p:frame()
+    assert(opcode == 0x9 and payload == "", "a ping: " .. tostring(opcode))
+    assert(not p:fill(#p.buf + 1), "the server closes the connection")
+  end))
+  assert(assert(why).kind == "timeout", tostring(why))
+end
+
+--- A quiet peer that answers pings is kept past any number of them.
+local function test_a_quiet_peer_that_answers_pings_is_kept()
+  assert(Server.serving({ handle = echo({ timeout_ns = Clock.ms(200) }) }, function(address: Net.Address)
+    local p <close> = raw_peer(address, handshake("/"))
+    assert(p:head() == 101)
+    for _ = 1, 3 do
+      local opcode, _ = p:frame()
+      assert(opcode == 0x9, tostring(opcode))
+      assert(p.conn:write(frame(0xA, "")))
+    end
+    assert(p.conn:write(frame(0x1, "still here")))
+    local opcode, payload = p:frame()
+    assert(opcode == 0x1 and payload == "still here")
+  end))
+end
+
+--- A message that comes slower than `timeout_ns` a piece is no silence.
+local function test_a_message_in_slow_pieces_is_received()
+  assert(Server.serving({ handle = echo({ timeout_ns = Clock.ms(400) }) }, function(address: Net.Address)
+    local p <close> = raw_peer(address, handshake("/"))
+    assert(p:head() == 101)
+    local whole = frame(0x1, ("x"):rep(40))
+    for at = 1, #whole, 16 do
+      assert(Clock.sleep(Clock.ms(600)))
+      assert(p.conn:write(whole:sub(at, at + 15)))
+    end
+    local opcode, payload = p:frame()
+    while opcode == 0x9 do opcode, payload = p:frame() end
+    assert(opcode == 0x1 and payload == ("x"):rep(40), tostring(opcode))
+  end))
+end
+
+--- A close sent while the ping of a quiet receive waits behind a long
+--- send leaves that ping unsent, and the receive to read the client's own.
+local function test_a_close_as_a_ping_waits_its_turn_still_hears_the_client()
+  local kind: string? = nil
+  local large = ("x"):rep(12 * 1024 * 1024)
+  local handle = function(req: Server.Request): Server.Reply
+    return WebSocket.accept(req, function(ws: WebSocket.Socket)
+      local receiving = Poll.spawn(function()
+        local message, why = ws:receive()
+        kind = if message ~= nil then message.kind else tostring(why) end
+      end)
+      assert(Clock.sleep(Clock.ms(700)))
+      assert(ws:send(large, "binary"))
+      assert(ws:close())
+      assert(receiving:join())
+    end, { timeout_ns = Clock.seconds(1) })
+  end
+  assert(Server.serving({ handle = handle }, function(address: Net.Address)
+    local p <close> = raw_peer(address, handshake("/"))
+    assert(p:head() == 101)
+    -- Past the receive's second, within the send's.
+    assert(Clock.sleep(Clock.ms(1200)))
+    local tail = ""
+    while tail ~= "\x88\2\3\232" do
+      local data, why = p.conn:read()
+      assert(data is string, tostring(why))
+      tail = (tail .. data):sub(-4)
+    end
+    assert(p.conn:write(frame(0x8, "\3\232")))
+    while p:fill(#p.buf + 1) do end
+  end))
+  assert(kind == "close", tostring(kind))
+end
+
+--- Sockets leave the rest of the server's connections to requests.
+local function test_sockets_past_the_most_upgrades_get_503()
+  assert(Server.serving({ handle = echo(), limits = { connections = 4 } }, function(address: Net.Address)
+    local one <close> = raw_peer(address, handshake("/"))
+    local two <close> = raw_peer(address, handshake("/"))
+    assert(one:head() == 101 and two:head() == 101)
+    local three <close> = raw_peer(address, handshake("/"))
+    assert(three:head() == 503)
+    -- One that ends makes room.
+    assert(one.conn:write(frame(0x8, "\3\232")))
+    while one:fill(#one.buf + 1) do end
+    local four <close> = raw_peer(address, handshake("/"))
+    assert(four:head() == 101)
+  end))
 end
