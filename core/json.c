@@ -3283,11 +3283,11 @@ struct decimal {
   bool negative;
 };
 
-/* The farthest an exponent is read. No text is long enough for its digits
- * to bring one past it back, so two numbers of one sign past it, such as
- * 1e2000000000000000000 and 1e3000000000000000000, are told apart by
- * their digits alone. */
-#define MOST_EXPONENT ((int64_t)1 << 60)
+/* The farthest an exponent is read: one past it is read as it. No text is
+ * long enough for its digits to bring such a number back, so it still
+ * compares right with every number whose exponent is nearer, but two past
+ * it are told apart by their digits alone. */
+#define MOST_EXPONENT INT64_C(1000000000000000000)
 
 /* The number `s[0..n)`, which is_json_number accepts, taken apart. */
 static struct decimal decimal_of (const char *s, size_t n) {
@@ -3303,8 +3303,8 @@ static struct decimal decimal_of (const char *s, size_t n) {
     const char *c = mark + 1;
     bool below = *c == '-';
     if (*c == '-' || *c == '+') c++;
-    for (; c < d.end && exponent < MOST_EXPONENT / 10; c++) exponent = exponent * 10 + (*c - '0');
-    if (c < d.end) exponent = MOST_EXPONENT;
+    for (; c < d.end && exponent < MOST_EXPONENT; c++) exponent = exponent * 10 + (*c - '0');
+    if (exponent > MOST_EXPONENT) exponent = MOST_EXPONENT;
     if (below) exponent = -exponent;
   }
   d.end = mark;

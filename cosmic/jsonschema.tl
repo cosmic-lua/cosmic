@@ -741,10 +741,10 @@ local function whole_multiple(text: string, m: integer): boolean
   return rest == 0
 end
 
---- Whether `v` is a multiple of `m`: exact where `m` is whole, and for the rest within the rounding of the
+--- Whether `v` is a multiple of `m`: exact for whole numbers and a [`Json.Number`] by a whole `m`, and for the rest within the rounding of the
 --- quotient, so 0.3 is a multiple of 0.1 while 1e-10 is not one of 1; a quotient past 2^53 has no exact whole part
 --- to test, and is not one.
-local function multiple(v: number | Json.Number, m: number): boolean
+local function multiple(build: Build, v: number | Json.Number, m: number): boolean
   local mi = math.tointeger(m)
   local n: number
   if v is number then
@@ -753,7 +753,11 @@ local function multiple(v: number | Json.Number, m: number): boolean
     n = v
   else
     local text = tostring(v)
-    if mi ~= nil then return names_an_integer(text) and whole_multiple(text, mi) end
+    if mi ~= nil then
+      -- Every digit is read, which a long number would do for one step in each of many branches.
+      build.steps = build.steps + #text // 4
+      return names_an_integer(text) and whole_multiple(text, mi)
+    end
     n = assert(tonumber(text), "a JSON number is one to Lua")
   end
   local q = n / m
@@ -803,81 +807,73 @@ local MOST_SHOWN <const> = 40
 --- The most members of an object a message looks at: they are put in order to be shown.
 local MOST_MEMBERS <const> = 16
 
---- `text` cut at the end of a character to `most` bytes or up to three fewer.
+--- `text` cut at the end of a character to `most` bytes, or up to three fewer.
 local function cut(text: string, most: integer): string
   local last = most
-  while last > 0 and (text:byte(last + 1) or 0) & 0xC0 == 0x80 do last = last - 1 end
+  while last > most - 3 and (text:byte(last + 1) or 0) & 0xC0 == 0x80 do last = last - 1 end
   return text:sub(1, last)
 end
 
---- Appends the JSON of `v` to `parts`, which hold `length` bytes, and returns what they hold then; past
---- [`MOST_SHOWN`] it leaves off, so its cost does not grow with the value. Nil where a string is not UTF-8.
-local function spell(parts: mut {string}, length: integer, v: Json.Value): integer?
-  local function put(text: string)
-    parts[#parts + 1] = text
-    length = length + #text
-  end
-  if v is string then
-    -- Longer than is shown even where the cut drops the most.
-    local text, _ = Json.encode(cut(v, MOST_SHOWN + 3))
-    if text == nil then return nil end
-    put(text)
-    return length
-  end
-  local _, items, members = read(v)
-  if items ~= nil then
-    put("[")
-    for i, each in ipairs(items) do
-      if length > MOST_SHOWN then return length end
-      if i > 1 then put(",") end
-      local now = spell(parts, length, each)
-      if now == nil then return nil end
-      length = now
-    end
-    put("]")
-  elseif members ~= nil then
-    local names: mut {string} = {}
-    for name in pairs(members) do
-      names[#names + 1] = name
-      if #names > MOST_MEMBERS then
-        put("{...}")
-        return length
-      end
-    end
-    table.sort(names)
-    put("{")
-    for i, name in ipairs(names) do
-      if length > MOST_SHOWN then return length end
-      if i > 1 then put(",") end
-      local now = spell(parts, length, name)
-      if now == nil then return nil end
-      length = now
-      put(":")
-      now = spell(parts, length, members[name]!)
-      if now == nil then return nil end
-      length = now
-    end
-    put("}")
-  else
-    local big = Json.as_number(v)
-    if big ~= nil then
-      put(tostring(big):sub(1, MOST_SHOWN + 1))
-    else
-      local text, _ = Json.encode(v)
-      if text == nil then return nil end
-      put(text)
-    end
-  end
-  return length
+--- As much of the string or key `s` as a message can show: more than [`MOST_SHOWN`] bytes of a longer one, wherever the
+--- cut falls.
+local function start_of(s: string): string
+  return cut(s, MOST_SHOWN + 3)
 end
 
---- `v` as the schema prints it in a message: its JSON, cut where it is long, an object of many members as `{...}`.
+--- The JSON of `v`, one longer than [`MOST_SHOWN`] bytes left off past them, and a container as `[...]` or `{...}`: it is
+--- not read, since it may be large. Nil for a string that is not UTF-8.
+local function spell(v: Json.Value): string?
+  if v is string then
+    local text, _ = Json.encode(start_of(v))
+    return text
+  end
+  local big = Json.as_number(v)
+  if big ~= nil then return tostring(big):sub(1, MOST_SHOWN + 1) end
+  if v is number or v is boolean or rawequal(v, Json.null) then
+    local text, _ = Json.encode(v)
+    return text
+  end
+  return if Json.is_array(v) then "[...]" else "{...}" end
+end
+
+--- `v` as the schema prints it in a message: its JSON, cut where it is long, with the containers inside it left out and an
+--- object of many members as `{...}`.
 local function shown(v: Json.Value): string
-  local parts: mut {string} = {}
-  local length = spell(parts, 0, v)
-  if length == nil then return "the value" end
-  local text = table.concat(parts)
-  if length > MOST_SHOWN then return cut(text, MOST_SHOWN - 3) .. "..." end
+  local _, items, members = read(v)
+  local text = ""
+  if items ~= nil then
+    text = "["
+    for i, each in ipairs(items) do
+      if #text > MOST_SHOWN then break end
+      local item = spell(each)
+      if item == nil then return "the value" end
+      text = text .. (if i > 1 then "," else "" end) .. item
+    end
+    text = text .. "]"
+  elseif members ~= nil then
+    -- Names alike past what is shown of them may come in any order: what tells them apart is not shown either.
+    local pairs_of: mut {{name: string, value: Json.Value}} = {}
+    for name, value in pairs(members) do
+      if #pairs_of == MOST_MEMBERS then return "{...}" end
+      pairs_of[#pairs_of + 1] = { name = start_of(name), value = value }
+    end
+    table.sort(pairs_of, function(a: {name: string, value: Json.Value}, b: {name: string, value: Json.Value}): boolean
+      return a.name < b.name
+    end)
+    text = "{"
+    for i, each in ipairs(pairs_of) do
+      if #text > MOST_SHOWN then break end
+      local name, value = spell(each.name), spell(each.value)
+      if name == nil or value == nil then return "the value" end
+      text = text .. (if i > 1 then "," else "" end) .. name .. ":" .. value
+    end
+    text = text .. "}"
+  else
+    local scalar = spell(v)
+    if scalar == nil then return "the value" end
+    text = scalar
+  end
+  if #text > MOST_SHOWN then return cut(text, MOST_SHOWN - 3) .. "..." end
   return text
 end
 
@@ -951,7 +947,7 @@ function S.check(build: Build, node: Node, v: Json.Value, at: integer, depth: in
     if xhi ~= nil and not below(n, xhi) then
       return refuse(build, at, shown(v) .. " is not below " .. shown(xhi) .. " (exclusiveMaximum)")
     end
-    if m ~= nil and not multiple(n, m) then
+    if m ~= nil and not multiple(build, n, m) then
       return refuse(build, at, shown(v) .. " is not a multiple of " .. shown(m))
     end
   elseif kind == "array" then

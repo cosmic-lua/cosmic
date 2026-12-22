@@ -309,7 +309,8 @@ local record Json
   --- [`Json.decode`] reads one under `big_numbers` and [`Json.number`]
   --- makes one: a userdata holding the number's text, which `encode`
   --- writes as it is. `tostring` gives the text, two are `==` when their
-  --- texts are, and [`Json.diff`] compares one as the double nearest it.
+  --- texts are, [`Json.compare_numbers`] orders them, and [`Json.diff`]
+  --- compares them exactly.
   type Number = raw_json.Number
 
   --- What JSON can say, as a Lua value: a string, a number, a boolean, [`Json.null`], a [`Json.Number`], an array of these
@@ -800,8 +801,9 @@ end
 
 --- -1, 0 or 1 as `a` is below, equal to or above `b`, for numbers of which one may be a [`Json.Number`], which Lua's `<`
 --- does not order and whose `==` compares the text (`1e3` is not `1000` to it); nil where one is NaN. Exact for integers
---- and Json.Numbers. A float is the double nearest the number its text spelled, so it is compared with anything as
---- doubles are.
+--- and Json.Numbers (an exponent past 10^18 is read as 10^18). A float is the double nearest the number its text
+--- spelled, so it is compared with anything as doubles are, and may equal two integers that differ: sort by this only
+--- what holds no float.
 ---
 ---     local id = assert(Json.number("18446744073709551617"))
 ---     assert(Json.compare_numbers(id, assert(Json.number("18446744073709551616"))) == 1)

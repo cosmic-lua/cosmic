@@ -1604,7 +1604,7 @@ local function spelled(text: string): Json.Number
   return (assert(Json.number(text)))
 end
 
-local function test_compare_numbers_is_exact_and_an_order()
+local function test_compare_numbers_is_exact()
   -- Each above the one before.
   local ascending: {string} = { "-1e999999999999999999999", "-18446744073709551617", "-18446744073709551616.5",
     "-18446744073709551616", "-1", "-0.1", "-1e-400", "0", "1e-999999999999999999999", "1e-401", "0.09", "0.1", "0.10000000000000000001",

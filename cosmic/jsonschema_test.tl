@@ -102,7 +102,7 @@ local function test_a_big_bound_is_exact()
   assert(why ~= nil and why.path == "/multipleOf", tostring(why))
 end
 
---- What a refusal shows of a value does not grow with the value, and is cut at a character.
+--- A refusal shows the start of a value, cut at a character.
 local function test_a_message_shows_the_start_of_a_value()
   local s = schema_of('{"type":"null"}')
   local function said(v: Json.Value): string
@@ -114,7 +114,8 @@ local function test_a_message_shows_the_start_of_a_value()
   assert(said(full) == '"' .. full .. '"', "40 bytes are shown whole")
   assert(said(full .. "x") == '"' .. ("x"):rep(36) .. "...")
   assert(said(("é"):rep(500000)) == '"' .. ("é"):rep(18) .. "...")
-  assert(said({ b = Json.array({ 1, "x", Json.null, true }), a = 1.5 }) == '{"a":1.5,"b":[1,"x",null,true]}')
+  assert(said({ b = Json.array({ 1, "x", Json.null, true }), a = 1.5 }) == '{"a":1.5,"b":[...]}')
+  assert(said(Json.array({ 1, "x", Json.null, true, { a = 1 } })) == '[1,"x",null,true,{...}]')
   assert(said(Json.array({})) == "[]")
   local long: mut {Json.Value} = {}
   local wide: mut {string: Json.Value} = {}
@@ -125,7 +126,15 @@ local function test_a_message_shows_the_start_of_a_value()
   assert(said(Json.array(long)) == "[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,...", said(Json.array(long)))
   assert(said(wide) == "{...}")
   assert(said(number(("9"):rep(1000))) == ("9"):rep(37) .. "...")
-  assert(said("\xff") == "the value")
+  assert(said("\xff") == "the value" and said(("\x80"):rep(100)) == "the value")
+end
+
+--- The digits of a long number count as steps, so that many branches that each divide it end.
+local function test_dividing_a_long_number_is_bounded()
+  local branch = '{"multipleOf":7}'
+  local s = schema_of('{"anyOf":[' .. (branch .. ","):rep(199) .. branch .. "]}")
+  local ok, why = s:check(number("1" .. ("0"):rep(100000)))
+  assert(not ok and assert(why).message:find("the check took more than", 1, true) ~= nil, tostring(why))
 end
 
 local function test_strings_numbers_and_arrays()
