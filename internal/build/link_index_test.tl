@@ -990,7 +990,7 @@ local function test_the_library_digest_moves_with_what_a_link_reads(tmp: string)
     assert(digest_of(files) ~= first, "change " .. tostring(i) .. " did not move it")
   end
   -- A row of each table a link is resolved from, and a module's being public.
-  for i, change in ipairs({ "INSERT INTO bound VALUES ('cosmic.fs', 'Io', 'cosmic.io')", "DELETE FROM public_modules",
+  for i, change in ipairs({ "INSERT INTO bound VALUES ('cosmic.fs', 'Io', 'cosmic.io')", "INSERT INTO public_modules VALUES ('cosmic.other')",
       "UPDATE docs SET exported = 1 - exported", "UPDATE docs SET file = 'cosmic/other.tl'" }) do
     local whole = fixture.database(tmp, { ["cosmic/fs.tl"] = fs(files_of("--- Files.", takes)) })
     local path = tmp .. "/changed-" .. tostring(i) .. ".db"
