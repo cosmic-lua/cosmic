@@ -1,6 +1,6 @@
 --- [`internal.build.fix.near`] on fixture databases. That the standard library as
---- it stands earns no note against itself is held by `cosmic fix
---- --check .`, which fails on a note on it ([`internal.build.tree_checks`]'
+--- it stands earns no note against itself is held by `cosmic
+--- check .`, which fails on a note on it ([`internal.build.tree_checks`]'
 --- `standard`), not here.
 
 local near = require("internal.build.fix.near")

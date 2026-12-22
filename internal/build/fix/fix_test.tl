@@ -667,7 +667,7 @@ local function test_markdown_and_zig_are_never_rewritten(tmp: string)
   end
 end
 
---- `--check` names each plain span that would link and writes
+--- A check names each plain span that would link and writes
 --- nothing; a fix links them, writes the file, and checks it as
 --- written, and a second fix finds nothing more.
 local function test_a_plain_span_would_link_and_a_fix_links_it(tmp: string)

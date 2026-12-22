@@ -889,8 +889,8 @@ message. Compare a typed record field by field.
   `assert(decoded ~= nil)` says a value which may be false is there,
   and `must(x)` takes an optional of a type parameter.
 
-[`Test.passed_unchecked`] is for the fuzz runner alone. `bin/cosmic fix
---check .` fails any other use.
+[`Test.passed_unchecked`] is for the fuzz runner alone. `bin/cosmic
+check .` fails any other use.
 
 ## coverage floor
 

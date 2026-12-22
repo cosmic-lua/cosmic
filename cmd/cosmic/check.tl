@@ -23,7 +23,7 @@ end
 
 --- Whether each of `files` is checked alone with no option asking for it: the working directory is no tree a build
 --- established and not cosmic's own, `COSMIC_TREE` names none, and each word is a Teal file that a run would run alone
---- ([`standalone.runs_alone`]). Any other line builds the working directory's tree.
+--- ([`standalone.runs_alone`]). Its links are not checked: a link names what a tree holds. Any other line builds the working directory's tree.
 local function stand_alone(files: {string}): boolean
   if #files == 0 or (Env.get("COSMIC_TREE") or "") ~= "" then return false end
   local here, _ = Fs.absolute(".")
@@ -77,7 +77,10 @@ local function check_alone(files: {string}, layout: boolean): integer
     said[#said + 1] = plural.count(unlaid, "Teal file") .. (if unlaid == 1 then " is" else " are" end) ..
       " not laid out (`cosmic fix <paths>` lays them out)"
   end
-  if #said == 0 then said[1] = plural.count(#files, "Teal file") .. " checked alone, 0 to fix" end
+  if #said == 0 then
+    said[1] = plural.count(#files, "Teal file") .. " checked alone (" ..
+      (if layout then "types and layout, no links" else "types only" end) .. "), 0 to fix"
+  end
   voice.summary(table.concat(said, ", ") .. ", " .. clock.took(started))
   return if refused + unlaid > 0 then 1 else 0 end
 end

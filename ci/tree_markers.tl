@@ -55,7 +55,7 @@ end
 local test_clock: Markers.Marker = { path = "cmd/cosmic/test.tl", line = "local Clock = require(\"cosmic.clock\")" }
 local test_run: Markers.Marker = { path = "cmd/cosmic/test.tl", line = "function verb.run(argv: {string}): integer" }
 local docs_run: Markers.Marker = { path = "cmd/cosmic/docs.tl", line = "local function run(argv: {string}): integer" }
-local fix_run: Markers.Marker = { path = "internal/build/fix/init.tl", line = "function fix.run(argv: {string}): integer" }
+local fix_run: Markers.Marker = { path = "internal/build/fix/init.tl", line = "local function collected(argv: {string}, checking: boolean): integer" }
 local compiler_roots_last: Markers.Marker = { path = "internal/build/identity.tl", line = "  \"internal.build.tree\", \"internal.build.withheld\"," }
 local tool_files_zon: Markers.Marker = { path = "internal/build/identity.tl", line = "  [\"build.zig.zon\"] = true," }
 

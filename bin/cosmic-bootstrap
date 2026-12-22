@@ -258,9 +258,22 @@ case "${1-}" in
   sandbox)
     die "the sandbox verb runs any program, a file standalone among them, which this script cannot hold to ci/bootstrap-files.txt, so it is refused here"
     ;;
-  # TODO: hold `check --standalone <file>` to the list, in place of
-  # `--standalone --check`, once ci/cosmic-driver.pin names a release that
-  # has `cosmic check`.
+  check)
+    # `check --standalone <file>...` type-checks files as `--standalone
+    # --check` does below, on a release that has the verb.
+    # TODO: drop `--standalone --check` once ci/cosmic-driver.pin names a
+    # release that has `cosmic check`, which refuses it.
+    case " $* " in
+      *" --standalone "*)
+        for word in "$@"; do
+          case $word in
+            check | -*) ;;
+            *) check_listed "$word" ;;
+          esac
+        done
+        ;;
+    esac
+    ;;
   --standalone)
     # `--standalone --check <file>` type-checks the file without running
     # it (as check-islands asks), held to the list all the same.

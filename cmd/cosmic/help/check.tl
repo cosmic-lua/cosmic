@@ -1,7 +1,7 @@
 --- `cosmic check [options] [path...]`: checks the format, the links and
 --- the types of the tree in the working directory, and writes nothing in
---- it but the build. It fails on all that `cosmic fix` would change or
---- refuse, and names each. The tree is found as `test` finds it.
+--- it but the build. In a tree it fails on all that `cosmic fix` would
+--- change or refuse, and names each. The tree is found as `test` finds it.
 ---
 --- What it does:
 ---
@@ -13,8 +13,8 @@
 ---   or more than one thing, and a plain code span that `cosmic fix`
 ---   would make a link.
 ---
---- A file outside a tree is checked alone, for its types and its layout,
---- and no tree is built: where no build of the working directory has
+--- A file outside a tree is checked alone, for its types and its layout
+--- and not its links, and no tree is built: where no build of the working directory has
 --- passed, and each path is a Teal file that requires only `cosmic.*`
 --- modules and is no test and no `cmd/<name>/main.tl`.
 ---
@@ -32,7 +32,7 @@ local command: Flags.Command = {
   usage = "[path...]",
   examples = {
     { line = "", about = "check the tree" },
-    { line = "tally.tl", about = "check one file, and that the tree builds" },
+    { line = "tally.tl", about = "check one file, in its tree where it has one" },
     { line = "--standalone script.tl", about = "check a file's types alone, with no tree" },
   },
   spec = {

@@ -501,7 +501,7 @@ end
 function standalone.run(argv: {string}, why?: string, name?: string): integer
   local file = argv[2]
   if file == "--check" then
-    log:complain("check --standalone was removed: use `cosmic check --standalone <file.tl>`")
+    log:complain("--standalone --check was removed: use `cosmic check --standalone <file.tl>`")
     return 2
   end
   if file == nil then

@@ -160,5 +160,6 @@ local function test_the_old_forms_of_check_name_it(tmp: string)
   for _, words in ipairs({ { "fix", "--check", "." }, { "--standalone", "--check", "x.tl" } }) do
     local said = verbs_fixture.expect(tmp, words[1]!, words, 2).stderr
     assert(said:find("`cosmic check", 1, true) ~= nil, said)
+    assert(said:find("check --standalone was removed", 1, true) == nil, said)
   end
 end

@@ -505,7 +505,7 @@ local commands: {string:Flags.Command} = {
     },
     examples = {
       { line = "--title json-skip-bom --area json --source \"Review JSON\" --what \"Decode skips a UTF-8 BOM.\" --why \"Files from Windows tools start with one.\" --check \"cosmic/json_test.tl decodes a BOM file\"", about = "log an idea" },
-      { line = "--kind friction --title build-slow-fix --area build --source \"My thread\" --what \"cosmic check . takes 8 min.\" --evidence \"2026-11-26, PR #1\" --cost \"8 min per run\" --fix \"check only the changed files\" --check \"fix --check . runs under 2 min\"", about = "log friction" },
+      { line = "--kind friction --title build-slow-fix --area build --source \"My thread\" --what \"cosmic check . takes 8 min.\" --evidence \"2026-11-26, PR #1\" --cost \"8 min per run\" --fix \"check only the changed files\" --check \"cosmic check . runs under 2 min\"", about = "log friction" },
       { line = "--kind flake --title http-refused-timing --area http --source \"My thread\" --what \"test_x compared 'after 0 ms' with 'after 2 ms'.\" --evidence \"local run, 2026-11-22\"", about = "log a flaky test (for a repeat, use `cosmic todos seen`)" },
     },
     run = function(got: Flags.Parsed): integer

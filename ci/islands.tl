@@ -9,7 +9,7 @@
 --- lists. The list is enforced where the run happens: bin/cosmic-bootstrap refuses `--standalone` on a file of its
 --- checkout that is not listed, and the entry point it hands out (what `$(bin/cosmic-bootstrap)` prints) applies the
 --- same check, so a file cannot run on the pinned release unlisted by either; every listed file is checked here. Each is
---- given to the release as `--standalone --check`, the check of a script as the bootstrap's `--standalone` reads it: the
+--- given to the release to check alone ([`Islands.complaint`]), the check of a script as the bootstrap's `--standalone` reads it: the
 --- release reads it in the new grammar and holds it to its checker with the standard library it carries and no ceiling,
 --- and it type-checks without running the file, so no script needs its `--help` to be safe or its tools (zig) installed.
 --- A file that has a finding says so on standard error as `file:line:column: message` and exits 1. `compile
@@ -17,7 +17,7 @@
 --- it, with the globals the standalone run meets.
 ---
 --- All of `ci/` also runs on that release, and the driver's own tests compile only the modules they require, so the
---- release's `fix --check` is run over the staged `ci/` as well ([`Islands.project`]): a file nothing requires is held
+--- release's check is run over the staged `ci/` as well ([`Islands.project`]): a file nothing requires is held
 --- to its checker too.
 ---
 --- The users of the pinned binary's own path, which bin/cosmic-bootstrap's check does not see (a process running on the
@@ -32,6 +32,7 @@ local BuildPaths = require("ci.build_paths")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
+local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Launch = require("ci.launch")
@@ -138,27 +139,47 @@ function Islands.files(root: string): {string}?, string
   return listed, ""
 end
 
+--- What the running driver answers to `cosmic check <words>` in `cwd`, or to `older`, the spelling of a release from
+--- before that verb. The driver is the pinned release in CI, and the tree's own tool in the tests of a checkout.
+-- TODO: ask `check` alone once ci/cosmic-driver.pin names a release that has it. bin/cosmic spells the same check
+-- `--standalone --check`, and changes with it.
+local function asked(words: {string}, older: {string}, cwd: string, env: {string:string},
+                     timeout_ns: integer): (Child.Result) | (nil, Failure)
+  local function ask(line: {string}): (Child.Result) | (nil, Failure)
+    -- BuildPaths.driver refuses a line that runs a file alone; this one only checks it.
+    local driver = BuildPaths.driver({}, env)
+    local argv: mut {string} = {}
+    for _, word in ipairs(driver.argv) do
+      argv[#argv + 1] = word
+    end
+    for _, word in ipairs(line) do
+      argv[#argv + 1] = word
+    end
+    return Child.run(argv, { env = driver.env, fds = driver.fds, cwd = cwd, stdin = "null",
+      stdout = "capture", stderr = "capture", timeout_ns = timeout_ns })
+  end
+  local line: mut {string} = { "check" }
+  for _, word in ipairs(words) do
+    line[#line + 1] = word
+  end
+  local answer, why = ask(line)
+  if answer == nil then return nil, why end
+  if answer.code == 2 and (answer.stderr or ""):find("no such verb or file: check", 1, true) ~= nil then
+    return ask(older)
+  end
+  return answer
+end
+
 --- What is wrong with `path`, a script of the checkout `root`, as the running driver reads it in the new grammar: nil
---- where `--standalone --check` says no `file:line:column:` of a finding or a syntax error and exits 0, else what it said
---- or why it did not run.
--- TODO: ask `check --standalone` once ci/cosmic-driver.pin names a release that has `cosmic check`, which refuses
--- `--standalone --check`: its lines are on stdout, each finding's after `check: FAIL  `. bin/cosmic and
--- bin/cosmic-bootstrap spell the same check, and change with it.
+--- where its check of the file alone says no `file:line:column:` of a finding or a syntax error and exits 0, else what
+--- it said or why it did not run.
 function Islands.complaint(root: string, path: string, env: {string:string}): string?
-  local driver = BuildPaths.driver({}, env)
-  local argv: mut {string} = {}
-  for _, word in ipairs(driver.argv) do
-    argv[#argv + 1] = word
-  end
-  for _, word in ipairs({ "--standalone", "--check", path }) do
-    argv[#argv + 1] = word
-  end
-  local answer, why = Child.run(argv, { env = driver.env, fds = driver.fds, cwd = root, stdin = "null",
-    stdout = "null", stderr = "capture", timeout_ns = Clock.seconds(60) })
+  local answer, why = asked({ "--standalone", path }, { "--standalone", "--check", path }, root, env, Clock.seconds(60))
   if answer == nil then return "could not run the driver: " .. tostring(why) end
   if answer.timed_out then return "the driver's standalone check did not finish in 60 s" end
+  local output = ((answer.stdout or "") .. (answer.stderr or "")):gsub("check: FAIL  ", "")
   local said: mut {string} = {}
-  for line in (answer.stderr or ""):gmatch("[^\n]+") do
+  for line in output:gmatch("[^\n]+") do
     if line:find("^[^%s]+:%d+:%d+: ") ~= nil or line:find("^[^%s]+: %d+ errors? of ") ~= nil then
       said[#said + 1] = line
     end
@@ -169,8 +190,8 @@ function Islands.complaint(root: string, path: string, env: {string:string}): st
   end
   -- A check that stopped for another reason (a file it cannot read) said no finding.
   if answer.code ~= 0 then
-    local first = String.trim(tostring(answer.stderr or ""):match("^[^\n]*") or "")
-    return "exited " .. tostring(answer.code) .. " with --check, not 0" .. (if first ~= "" then ": " .. first else "" end)
+    local first = String.trim(output:match("^[^\n]*") or "")
+    return "its check exited " .. tostring(answer.code) .. ", not 0" .. (if first ~= "" then ": " .. first else "" end)
   end
   return nil
 end
@@ -189,23 +210,16 @@ function Islands.check(root: string, paths: {string}, env: {string:string}): Isl
   return { complaints = complaints, checked = checked }
 end
 
---- What the running release's `fix --check` says about `ci/` of `project` (the stage the driver runs in: a directory
+--- What the running release's check says about `ci/` of `project` (the stage the driver runs in: a directory
 --- that holds a copy of `ci/` and nothing of cosmic's own tree, which the release refuses), as that release lays out and
 --- checks it, or nil where it finds nothing. The driver's tests compile what they require, so a file nothing requires
 --- is reached only here.
--- TODO: run `check` once ci/cosmic-driver.pin names a release that has it, which refuses `fix --check`.
 function Islands.project(project: string, env: {string:string}): string?
-  local values: mut {string:string} = {}
-  for name, value in pairs(env) do
-    values[name] = value
-  end
-  local driver = BuildPaths.driver({ "fix", "--check" }, values)
-  local answer, why = Child.run(driver.argv, { env = driver.env, fds = driver.fds, cwd = project, stdin = "null",
-    stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(120) })
+  local answer, why = asked({}, { "fix", "--check" }, project, env, Clock.seconds(120))
   if answer == nil then return "could not run the driver: " .. tostring(why) end
-  if answer.timed_out then return "the driver's `fix --check` of ci/ did not finish in 120 s" end
+  if answer.timed_out then return "the driver's check of ci/ did not finish in 120 s" end
   if answer.code ~= 0 then
-    return "the pinned release's `fix --check` refuses ci/ (ci/cosmic-driver.pin, which these files run on):\n" ..
+    return "the pinned release's check refuses ci/ (ci/cosmic-driver.pin, which these files run on):\n" ..
       String.trim((answer.stdout or "") .. (answer.stderr or ""))
   end
   return nil

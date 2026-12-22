@@ -45,7 +45,7 @@ local record verb_list
   removed: {string: string}
 
   --- Words other tools name a job by, and options that ask for one, each with what does it here: a line that gives one,
-  --- or `help` of one, is refused with it, as [`Flags.nearest`] cannot find it. None is a verb.
+  --- or `help` of a word, is refused with it, as [`Flags.nearest`] cannot find it. None is a verb.
   hints: {string: string}
 
   --- The verbs that run at the root of the tree they are started in ([`cmd.cosmic.tree_root`]), each by which of its

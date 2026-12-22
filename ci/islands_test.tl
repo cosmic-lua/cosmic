@@ -1,4 +1,4 @@
---- `check-islands` type-checks each file ci/bootstrap-files.txt lists with `--standalone --check`, names the ones the
+--- `check-islands` type-checks each file ci/bootstrap-files.txt lists alone, names the ones the
 --- running driver's Teal refuses, and refuses a list that is stale or a run of the pinned binary nothing names.
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
@@ -115,7 +115,7 @@ local function test_the_calls_of_zig_are_listed_and_all_read(tmp: string)
   end
 end
 
---- A project of `ci/` the release's `fix --check` refuses is named, with its findings, and a listed file that is not
+--- A project of `ci/` the release's check refuses is named, with its findings, and a listed file that is not
 --- clean is named by `check`.
 local function test_the_release_checks_all_of_ci(tmp: string)
   local root = checkout(tmp, { ["ci/run_local.tl"] = "this is not Teal (", ["ci/fine.tl"] = "local record Fine\nend\nreturn Fine\n" })
@@ -141,7 +141,7 @@ local function test_a_listed_file_that_is_missing_is_a_complaint(tmp: string)
   local report = Islands.check(root, { "internal/build/missing.tl" }, Env.all())
   assert(#report.complaints == 1, table.concat(report.complaints, "\n"))
   local missing = assert(report.complaints[1])
-  assert(missing:find("internal/build/missing.tl (listed in ci/bootstrap-files.txt): exited 1 with --check, not 0: ", 1, true) == 1, missing)
+  assert(missing:find("internal/build/missing.tl (listed in ci/bootstrap-files.txt): its check exited 1, not 0: ", 1, true) == 1, missing)
   assert(missing:find("No such file or directory", 1, true) ~= nil, missing)
 end
 

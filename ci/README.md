@@ -42,10 +42,9 @@ ones `internal/build/zig.tl` runs on that release's binary (`internal/build/patc
 no ceiling. `islands.txt` lists nothing: the pinned release reads a file it
 lists as Teal. The `check-islands` command (`cosmic-ci
 check-islands ROOT`, which `bin/cosmic check .` runs on a staged copy,
-internal/build/fix/pinned_ci.tl) checks each of those scripts with
-`--standalone --check` on the running driver (it type-checks the file without
-running it), and fails on a syntax error or any finding. It also runs the
-release's `fix --check` over the staged copy of `ci/`, since the driver runs
+internal/build/fix/pinned_ci.tl) type-checks each of those scripts
+alone on the running driver, runs none, and fails on a syntax error or any finding. It also runs the
+release's check over the staged copy of `ci/`, since the driver runs
 on the release.
 
 Which files run standalone on the pinned release is [`ci/bootstrap-files.txt`],
@@ -81,11 +80,11 @@ holds, and what does not:
   [`ci/bootstrap_test.tl`], which reads and copies the binary), and the
   release's binary is reachable in the cache and to any process running on it.
   Deliberate use of the raw binary is a review matter.
-- `check-islands` type-checks each listed file on the release (`--standalone
-  --check`, which does not run it). It fails on a
+- `check-islands` type-checks each listed file alone on the release, and
+  runs none. It fails on a
   listed file that is gone, on a `internal/build/zig.tl` `standalone(` call that names a
   file the list lacks or does not name one in a string literal on its line, and
-  on a list without `internal/build/paths.tl`. It also runs the release's `fix --check`
+  on a list without `internal/build/paths.tl`. It also runs the release's check
   over all of `ci/`, which the driver's tests, compiling only what they
   require, do not. `internal/build/ci_tree_test.tl` holds the list to
   [`ci/strict-files.txt`].
@@ -134,7 +133,7 @@ residual below:
   `Proc.executable()` of the test that places the program.
 - Relaunches that run no file standalone (a project, a verb):
   [`ci/orchestration.tl`] runs `cosmic test`, [`ci/cache_trim.tl`]
-  runs `cosmic cache trim`, and [`Islands.project`] runs `fix --check`. The
+  runs `cosmic cache trim`, and [`Islands.project`] checks `ci/`. The
   `*_test.tl` files of `ci` start the driver on fixtures they write
   themselves, in directories of their own, outside every checkout.
 

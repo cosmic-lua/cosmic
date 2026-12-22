@@ -1,5 +1,5 @@
---- `cosmic fix` links nothing in an eval task: the grader runs `cosmic fix
---- --check` in the solver's project, where TASK.md (the task and the
+--- `cosmic fix` links nothing in an eval task: the grader runs `cosmic
+--- check` in the solver's project, where TASK.md (the task and the
 --- journal, [`eval/arena.tl`]) sits. It reads eval/task/ and
 --- eval/journal.md as text, since eval/ is a project of its own.
 local Fs = require("cosmic.fs")
