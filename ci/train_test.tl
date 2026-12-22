@@ -821,6 +821,28 @@ local function test_the_change_at_fault_is_told_once()
   assert(assert(w.api[1]):find("failed with an older push", 1, true) ~= nil and w.api[1]!:find("off aa1", 1, true) == nil, w.api[1])
 end
 
+--- One put off as the train's last, whose branch a stopped step left, makes no suspects of the others.
+local function test_a_train_whose_last_change_was_put_off_is_taken_up()
+  local w = search({ ["3 #3"] = true }, 2)
+  stands(w, 3, "off")
+  assert(step(w):find("put off, since the tests fail from it on: #3", 1, true) ~= nil)
+  for _, call in ipairs(w.api) do
+    assert(call:find("suspect", 1, true) == nil and call:find("issues/3/comments", 1, true) == nil, call)
+  end
+end
+
+--- A train that main moved past after its search named nobody is built again: nothing runs it again or waits for it.
+local function test_a_searched_train_main_moved_past_is_built_again()
+  for _, status in ipairs({ "completed", "in_progress" }) do
+    local w = search({}, 2)
+    if status == "in_progress" then train(w, { 1, 2, 3 }, status, "", 2) end
+    w.git["merge-base --is-ancestor " .. MAIN .. " beef"] = "!"
+    local said = step(w)
+    assert(said:find("train/run-5-1 is built again: main moved", 1, true) == 1, said)
+    assert(at(w.api, "POST actions/runs/3/rerun-failed-jobs") == nil, said)
+  end
+end
+
 --- Where no change is at fault, a first failure is run again, a second one halved; where main fails the
 --- test too, main is tested alone, so that nobody is blamed.
 local function test_a_search_that_finds_no_change()

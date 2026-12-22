@@ -76,7 +76,8 @@
             RUN_ID: "${{ github.run_id }}",
             RUN_ATTEMPT: "${{ github.run_attempt }}",
             # The most pull requests one train holds. A bad one costs a
-            # train some log2 of its size in further runs.
+            # run of find.yml, with a job for each of them; where that does
+            # not find it, some log2 of the train's size in further runs.
             MOST: "16",
           },
         },

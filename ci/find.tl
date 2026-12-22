@@ -113,8 +113,9 @@ local function job_name(index: integer, point: Find.Point): string
 end
 
 --- What the run of `asked` that ended as `failed` says. A test is a change's
---- where it fails at that commit and passes at the one before; a job that ended
---- and named no test, as one that lost its runner, says nothing of either.
+--- where it passes at the commit before it, fails at that commit, and passes at
+--- no later one, which would show a flake. A job that ended and named no test,
+--- as one that lost its runner, says nothing of either.
 function Find.read(asked: Find.Asked, failed: PrereleaseSweep.Failed): Find.Found
   local said: mut {string:PrereleaseSweep.FailedJob} = {}
   for _, job in ipairs(failed.jobs) do
@@ -132,20 +133,25 @@ function Find.read(asked: Find.Asked, failed: PrereleaseSweep.Failed): Find.Foun
     for _, each in ipairs(tests) do
       if each == test then return "fails" end
     end
-    -- A list cut short may leave it out.
-    return if #tests > 0 and #tests < MOST then "passes" else "" end
+    -- What else it says may be why the test did not run, as a module that does
+    -- not load, and a list cut short may leave it out.
+    return if #tests > 0 and #tests == #job.said and #tests < MOST then "passes" else "" end
   end
   local main = false
   local guilty: mut {integer:boolean} = {}
   for _, test in ipairs(asked.tests) do
+    local first: integer? = nil
+    local flakes = false
     for index = 0, #asked.points - 1 do
-      if at(index, test) == "fails" then
-        if index == 0 then
-          main = true
-        elseif at(index - 1, test) == "passes" then
-          guilty[index] = true
-        end
-        break
+      local here = at(index, test)
+      if first == nil and here == "fails" then first = index end
+      flakes = flakes or (first ~= nil and here == "passes")
+    end
+    if first ~= nil and not flakes then
+      if first == 0 then
+        main = true
+      elseif at(first - 1, test) == "passes" then
+        guilty[first] = true
       end
     end
   end

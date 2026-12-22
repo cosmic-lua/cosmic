@@ -1856,22 +1856,33 @@ local function phase_local_suite(p: PlatformContext): integer
     Orchestration.suite_env("local", p.work, Env.all()))
 end
 
---- The test modules COSMIC_CI_NAMED_TESTS names, with spaces between, as the native suite would run them, each test
---- again whatever stood: find.yml's, at one commit of a train (ci/find.tl). A module this commit does not hold yet
---- fails nothing here.
-local function phase_named_suite(p: PlatformContext): integer
-  local c = p.operation
-  local argv: mut {string} = { BuildPaths.directory(p.root) .. "/bin/cosmic", "test", "--all" }
-  for module in (named("COSMIC_CI_NAMED_TESTS") or ""):gmatch("%S+") do
+--- The `cosmic test` words that run the test modules `text` names, with spaces between, each test again whatever
+--- stood; nil where `exists` finds none of their files. A word that is no module's name raises.
+function Orchestration.named_words(text: string, exists: function(path: string): boolean): {string}?
+  local words: mut {string} = { "test", "--all" }
+  for module in text:gmatch("%S+") do
     assert(module:find("^[%w_%.]+_test$") ~= nil, "COSMIC_CI_NAMED_TESTS names no test module: " .. module)
     local path = module:gsub("%.", "/") .. ".tl"
-    if assert(Fs.status(c.root .. "/" .. path)).exists then
-      argv[#argv + 1] = path
-    else
-      local _, _ = Fs.put(Fs.stderr, "named suite: this commit holds no " .. path .. "\n")
-    end
+    if exists(path) then words[#words + 1] = path end
   end
-  if #argv == 3 then return 0 end
+  return if #words > 2 then words else nil end
+end
+
+--- The test modules COSMIC_CI_NAMED_TESTS names, as the native suite would run them ([`Orchestration.named_words`]):
+--- find.yml's, at one commit of a train (ci/find.tl). A module this commit does not hold yet fails nothing here.
+local function phase_named_suite(p: PlatformContext): integer
+  local c = p.operation
+  local words = Orchestration.named_words(named("COSMIC_CI_NAMED_TESTS") or "", function(path: string): boolean
+    return assert(Fs.status(c.root .. "/" .. path)).exists
+  end)
+  if words == nil then
+    local _, _ = Fs.put(Fs.stderr, "named suite: this commit holds none of the modules\n")
+    return 0
+  end
+  local argv: mut {string} = { BuildPaths.directory(p.root) .. "/bin/cosmic" }
+  for _, word in ipairs(words) do
+    argv[#argv + 1] = word
+  end
   mkdir(p.local_diagnostics)
   local run = Orchestration.suite_run(Orchestration.suite_env("local", p.work, Env.all()))
   return logged(c, "named suite", argv, p.local_diagnostics .. "/named-test.out", p.local_diagnostics .. "/named-test.err",

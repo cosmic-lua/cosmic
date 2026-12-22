@@ -87,8 +87,14 @@ local function test_the_first_commit_that_fails_names_the_change()
     { said = { ["1 #1"] = lost, ["2 #2"] = { C }, ["3 #3"] = { C } }, passed = { "0 main" }, culprits = "" },
     { said = { ["1 #1"] = lost, ["3 #3"] = { C } }, passed = { "0 main", "2 #2" }, culprits = "#3" },
     { said = { ["2 #2"] = { C }, ["3 #3"] = { C } }, passed = { "0 main" }, culprits = "" },
+    -- One that fails and then passes is a flake's, main's too.
+    { said = { ["2 #2"] = { C } }, passed = { "0 main", "1 #1", "3 #3" }, culprits = "" },
+    { said = { ["0 main"] = { C }, ["3 #3"] = { C } }, passed = { "1 #1", "2 #2" }, culprits = "" },
+    { said = { ["2 #2"] = { C }, ["3 #3"] = { D } }, passed = { "0 main", "1 #1" }, culprits = "#3" },
+    -- A module that did not load ran none of its tests.
+    { said = { ["1 #1"] = { D, "test: FAIL  a.b_test: no such module" }, ["2 #2"] = { C, D }, ["3 #3"] = { C, D } }, passed = { "0 main" }, culprits = "#1" },
     -- So may one whose list was cut.
-    { said = { ["1 #1"] = many, ["2 #2"] = { D }, ["3 #3"] = { D } }, passed = { "0 main" }, culprits = "#1" },
+    { said = { ["1 #1"] = many, ["2 #2"] = { C, D }, ["3 #3"] = { C, D } }, passed = { "0 main" }, culprits = "#1" },
     -- It fails nowhere.
     { said = {}, passed = { "0 main", "1 #1", "2 #2", "3 #3" }, culprits = "" },
   }

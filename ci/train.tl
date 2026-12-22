@@ -1466,9 +1466,9 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
     return { over = true, said = name .. " is dropped: it holds a commit that names no pull request" }
   end
   local past = not c.git({ "merge-base", "--is-ancestor", MAIN, sha }).ok
-  -- It cannot land, so nothing waits for its run, or runs it again, but to find who is at fault.
-  -- One off or held was taken apart by a step that stopped before the branch went.
-  if past and held_as(c, members).state == "" and #finds(c, name) == 0 then
+  local held = held_as(c, members).state
+  -- One that main moved past cannot land: it is built again.
+  local function rebuilt(): Settled
     local open: mut {integer} = {}
     for _, pull in ipairs(pulls) do
       for _, member in ipairs(members) do
@@ -1479,6 +1479,9 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
     cancelled(c, name, sha)
     return { over = true, said = name .. " is built again: main moved" }
   end
+  -- So nothing waits for its run, or runs it again, but to find who is at fault.
+  -- One off or held was taken apart by a step that stopped before the branch went.
+  if past and held == "" and #finds(c, name) == 0 then return rebuilt() end
   local share = TrainSuites.named(git(c, { "log", "-1", "--format=%B", sha }))
   local run = run_of(c, name, sha)
   if run == nil then
@@ -1489,6 +1492,8 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
     return { over = true, said = name .. " started no run of ci: " .. took_apart(c, name, members, nil, pulls, share, "", aboard) }
   end
   if run.status ~= "completed" then
+    -- It runs again, since its search named nobody.
+    if past and held == "" then return rebuilt() end
     return { over = false, said = name .. " is in its run " .. tostring(run.id) .. ": " .. run.status, sound = not past and run.run_attempt == 1 }
   end
   if run.conclusion == "success" then
@@ -1512,8 +1517,8 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
   end
   local final = run.run_attempt > 1 or fails_again(failed)
   local broken = false
-  -- Suspects are what a search could not tell apart.
-  if final and #members > 1 and held_as(c, members).state == "" then
+  -- Suspects are what a search could not tell apart. One off was put off by a step that stopped before the branch went.
+  if final and #members > 1 and held ~= "suspect" then
     local search = searched(c, name, sha, members, failed)
     if search.waiting ~= "" then return { over = false, said = search.waiting } end
     local found, by = search.found, search.run
@@ -1522,7 +1527,8 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
         return { over = true, said = name .. " failed: " .. left_out(c, name, members, pulls, failed, found, by) }
       end
       broken = found.main
-      -- Every change passed alone, so it may be a flake after all.
+      if past and not broken then return rebuilt() end
+      -- No change is at fault, so it may be a flake after all.
       final = broken or run.run_attempt > 1
     end
   end
@@ -1729,7 +1735,6 @@ function Train.step(c: Train.Context): string
       end
     end
   end
-  if #going >= AT_ONCE then return table.concat(said, "\n") end
   for _, search in ipairs(finds(c)) do
     local wanted = false
     for _, train in ipairs(going) do
@@ -1741,6 +1746,7 @@ function Train.step(c: Train.Context): string
       pushed(c, ":refs/heads/" .. search.name, "refs/heads/" .. search.name .. ":" .. search.sha)
     end
   end
+  if #going >= AT_ONCE then return table.concat(said, "\n") end
   -- Read again: a train takes a while to take apart.
   local left = close_landed(c, open_pulls(c))
   main_alone(c, going)
