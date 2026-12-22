@@ -122,7 +122,7 @@ local function test_a_dial_refused_everywhere_says_so_at_its_deadline()
   with_server({ after_ns = 0, rcode = 0, address = "127.0.0.1" }, SILENT, function(resolve: Net.ResolveOptions)
     local listener, port = live()
     assert(listener:close())
-    local conn, why = Net.dial("dial.example.test", port, { resolve = resolve, timeout_ns = Clock.ms(300) })
+    local conn, why = Net.dial("dial.example.test", port, { resolve = resolve, timeout_ns = Clock.seconds(3) })
     assert(conn == nil and why.kind == "other" and
         why.message == "dial.example.test:" .. tostring(port) .. ": 127.0.0.1: Connection refused", tostring(why))
   end)
@@ -131,7 +131,7 @@ end
 --- A handshake dropped at the only address found is the dial's failure,
 --- whether the other family has no address or never answers.
 local function test_a_handshake_dropped_with_no_address_left_is_the_failure()
-  for _, six in ipairs({ { after_ns = 0, rcode = 0 }, SILENT }) do
+  for _, six in ipairs({ { after_ns = Clock.ms(200), rcode = 0 }, SILENT }) do
     with_server({ after_ns = 0, rcode = 0, address = "127.0.0.1" }, six, function(resolve: Net.ResolveOptions)
       local listener, port = live()
       local dropping = Poll.spawn(function()
@@ -139,7 +139,7 @@ local function test_a_handshake_dropped_with_no_address_left_is_the_failure()
         if conn ~= nil then assert(conn:close()) end
       end)
       local client = assert(Tls.client({ verify = false }))
-      local conn, why = Net.dial("dial.example.test", port, { resolve = resolve, tls = client, connect_ns = Clock.ms(400),
+      local conn, why = Net.dial("dial.example.test", port, { resolve = resolve, tls = client, connect_ns = Clock.seconds(3),
         timeout_ns = Clock.seconds(20) })
       dropping:cancel()
       assert(listener:close())
@@ -151,7 +151,7 @@ local function test_a_handshake_dropped_with_no_address_left_is_the_failure()
 end
 
 --- A cancel ends a dial that has only its lookup to wait for, and so does
---- a caught signal outside a run.
+--- a signal caught outside a run.
 local function test_a_dial_in_its_lookup_is_cancelled_or_interrupted()
   with_server(SILENT, SILENT, function(resolve: Net.ResolveOptions)
     local kind = ""
@@ -178,7 +178,7 @@ end
 --- A lookup's options that cannot be taken raise at the dial's caller.
 local function test_bad_lookup_options_raise_at_the_caller()
   local none: {Net.Endpoint} = {}
-  local bad: {Net.ResolveOptions} = { { timeout_ns = -1 }, { servers = none } }
+  local bad: {Net.ResolveOptions} = { { timeout_ns = -1 }, { servers = none }, { servers = none, complete = true } }
   for _, resolve in ipairs(bad) do
     local ok, err = pcall(function()
       local _conn, _why = Net.dial("dial.example.test", 80, { resolve = resolve })

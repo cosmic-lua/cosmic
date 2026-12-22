@@ -1720,6 +1720,8 @@ local function targets(host: string, opts: Net.DialOptions, budget: integer?): (
   local own = asked.timeout_ns
   Poll.checked_ns(own, "net", "opts.resolve.timeout_ns", 3)
   if own ~= nil and (lookup_ns == nil or own < lookup_ns) then lookup_ns = own end
+  local servers, taken = servers_text(asked.servers, 3)
+  if not taken then return nil, Failure.new("Invalid argument") end
   if asked.complete == true then
     local found, why = Net.resolve(host, {
       timeout_ns = lookup_ns, servers = asked.servers, hosts_file = asked.hosts_file, complete = true })
@@ -1732,8 +1734,6 @@ local function targets(host: string, opts: Net.DialOptions, budget: integer?): (
     all.six_next = true
     return all
   end
-  local servers, taken = servers_text(asked.servers, 3)
-  if not taken then return nil, Failure.new("Invalid argument") end
   return {
     four = {}, six = {}, six_next = true, taken = 0, four_at = 0,
     asking = Resolv.ask(host, { timeout_ns = lookup_ns, servers = servers, hosts = asked.hosts_file }),
