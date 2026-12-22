@@ -1422,8 +1422,9 @@ end
 --- empty, it is removed; one that now holds anything (a `git init` of the
 --- person's own) stays. The lock is let go either way. Nothing a run's
 --- sandbox started outlives the name: on Linux its root and pid namespace
---- end with the run (and with the agent, by PR_SET_PDEATHSIG), and on
---- macOS Seatbelt holds the cap by the path, which a removed `.git` keeps.
+--- end with the run (and with the agent, by PR_SET_PDEATHSIG); on macOS
+--- the caller ends first what the run's mark finds ([`Sandbox.end_marked`]),
+--- and Seatbelt holds the cap by the path, which a removed `.git` keeps.
 ---
 --- A repository below the working directory that was not there when the
 --- first live run here began, or is not the one that was

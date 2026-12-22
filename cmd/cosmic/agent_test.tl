@@ -412,6 +412,11 @@ local function test_the_sandbox_on_the_command_line()
   assert(shown.out:find(no_bash) ~= nil, shown.out)
   local with_bash = cli({ "policy", "--commands" }, KEYED, {})
   assert(with_bash.out:find("^programs: Host.bash runs") ~= nil, with_bash.out)
+  -- On macOS each policy of a run grants its mark, which finds the
+  -- processes its commands leave at its end; the end takes the mark away.
+  local marked = shown.out:match("r +(%S+/agent/mark%-%w+/marked)")
+  assert((marked ~= nil) == Sandbox.on_macos(), shown.out)
+  if marked ~= nil then assert(not assert(Fs.status(marked)).exists, marked .. " is left") end
 end
 
 local function test_the_provider_is_chosen_and_its_refusals_say_what_to_do()

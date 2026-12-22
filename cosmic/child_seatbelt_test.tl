@@ -503,6 +503,74 @@ end
 
 --- A profile is macOS's: where Landlock and seccomp hold a child there is
 --- none to give, and a call that does is wrong rather than refused.
+--- Whether `pid` names no process now, waiting up to 5 s for it to go
+--- (an orphan killed is reaped by launchd).
+local function goes(pid: integer): boolean
+  local deadline = Clock.monotonic_ns() + Clock.seconds(5)
+  while true do
+    local alive, _, errno = sys.kill(pid, 0)
+    if not alive and errno == sys.ESRCH then return true end
+    if Clock.monotonic_ns() >= deadline then return false end
+    assert(Clock.sleep(Clock.ms(20)))
+  end
+end
+
+--- A program that leaves its group and session (setsid after a fork)
+--- outlives its run, as nothing on macOS ends it; the run's mark finds and
+--- ends it, and no process the mark's policies do not hold: one held by
+--- another policy, or by none.
+local function test_a_mark_ends_what_left_the_run_and_nothing_else(tmp: string)
+  SeatbeltFixture.macos_only()
+  local mark = assert(Sandbox.mark(tmp))
+  local work = tmp .. "/work"
+  assert(Fs.mkdirs(work))
+  local real = assert(Fs.absolute(work))
+  local pidfile = real .. "/escapee.pid"
+  local policy: Sandbox.Policy = { grants = { { profile = "system" }, { profile = "programs" }, { calls = "fork" },
+    { path = real, letters = "rwc" }, mark.grant } }
+  local script = "use POSIX; fork and exit; POSIX::setsid(); open F, '>', $ARGV[0]; print F $$; close F; sleep 120"
+  local result = run({ "/usr/bin/perl", "-e", script, pidfile }, policy)
+  expect(result.ok, result)
+  local escapee: integer? = nil
+  local deadline = Clock.monotonic_ns() + Clock.seconds(10)
+  while escapee == nil and Clock.monotonic_ns() < deadline do
+    local text, _ = Fs.read(pidfile)
+    if text ~= nil then escapee = math.tointeger(tonumber(text)) end
+    if escapee == nil then assert(Clock.sleep(Clock.ms(20))) end
+  end
+  local left = assert(escapee, "the escapee wrote no pid")
+  assert(sys.getpgid(left) == left, "the escapee leads a group and session of its own")
+  local other = assert(Child.start({ "/bin/sleep", "60" }, { timeout_ns = Child.FOREVER,
+    policy = { grants = { { profile = "system" } } } }))
+  local plain = assert(Child.start({ "/bin/sleep", "60" }, { timeout_ns = Child.FOREVER }))
+  local ended = assert(Sandbox.end_marked(mark))
+  assert(ended == 1, "ended " .. tostring(ended))
+  assert(goes(left), "the escapee outlived the mark")
+  local other_alive, _ = sys.kill(other.pid, 0)
+  local plain_alive, _ = sys.kill(plain.pid, 0)
+  for _, child in ipairs({ other, plain }) do
+    local _, _ = child:stop(sys.SIGKILL)
+    local _, _ = child:wait()
+  end
+  assert(other_alive and plain_alive, "the mark ended a process of another policy, or of none")
+  assert(Sandbox.end_marked(mark) == 0, "a second search finds none")
+  Sandbox.unmark(mark)
+  assert(not (assert(Fs.status(mark.dir))).exists)
+end
+
+--- Elsewhere a mark is made, and ending what it finds is refused: a run's
+--- sandbox ends with it there.
+local function test_a_mark_ends_nothing_off_macos(tmp: string)
+  if Sandbox.on_macos() then return end
+  local mark = assert(Sandbox.mark(tmp))
+  assert(Fs.read(mark.marked) == "" and Fs.read(mark.unmarked) == "")
+  assert(mark.grant.path == mark.marked and mark.grant.letters == "r")
+  local ended, why = Sandbox.end_marked(mark)
+  assert(ended == nil and why.errno == sys.ENOSYS, tostring(why))
+  Sandbox.unmark(mark)
+  assert(not (assert(Fs.status(mark.dir))).exists)
+end
+
 local function test_a_seatbelt_profile_is_no_argument_where_there_is_no_seatbelt()
   if assert(sys.uname()).sysname == "Darwin" then
     Test.skip("macOS takes a profile: the tests above start a child under one")

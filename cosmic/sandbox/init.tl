@@ -156,6 +156,21 @@ local record Sandbox
     sdkroot?: string
   end
 
+  --- What finds every process one run's policies hold on macOS, where no
+  --- process group, session or namespace holds them all
+  --- ([`Sandbox.mark`]): a directory of two files, `marked`, which each
+  --- policy grants (`grant`), and `unmarked`, which none does.
+  record Mark
+    --- The directory, by its real name; [`Sandbox.unmark`] removes it.
+    dir: string
+    --- The file each of the run's policies grants, read only.
+    marked: string
+    --- The file beside it no policy grants.
+    unmarked: string
+    --- The grant of `marked` to add to each of the run's policies.
+    grant: Path
+  end
+
   --- What [`Sandbox.restrict`] takes beside the policy.
   record RestrictOptions
     --- The descriptors above 2 the process keeps open. Any other one it
@@ -1598,6 +1613,56 @@ end
 function Sandbox.in_pool(uid_map: string, gid_map: string, id: integer): boolean
   local first, _ = Sandbox.user_id(uid_map, gid_map, 0)
   return first ~= nil and id >= first and id < first + USER_POOL
+end
+
+--- A new [`Mark`] in a fresh directory below `parent`, which must be
+--- there: the run adds `mark.grant` to each policy it starts a program
+--- under, and [`Sandbox.end_marked`] ends every process those hold once
+--- the run is over. On Linux a run's pid namespace ends them, so a mark
+--- is for macOS, where a program that leaves its process group and
+--- session (`setsid`, a double fork) outlives the run otherwise. No
+--- policy of the run may grant `parent`, or `unmarked` with it, which
+--- hides its processes from the mark.
+---
+---     local mark = assert(Sandbox.mark("/data/agent"))
+---     -- ... each policy with mark.grant among its grants ...
+---     local ended = assert(Sandbox.end_marked(mark))
+---     Sandbox.unmark(mark)
+function Sandbox.mark(parent: string): (Sandbox.Mark) | (nil, Failure)
+  local made, _, errno = sys.mkdtemp(parent .. "/mark-XXXXXX")
+  if made == nil then return nil, Failure.system(errno, parent .. "/mark-XXXXXX") end
+  -- Seatbelt matches a path by its real name (macOS's /var is /private/var).
+  local dir, real_why = Fs.absolute(made)
+  if dir == nil then
+    local _, _ = Fs.remove_tree(made)
+    return nil, real_why
+  end
+  local marked, unmarked = dir .. "/marked", dir .. "/unmarked"
+  for _, path in ipairs({ marked, unmarked }) do
+    local wrote, why = Fs.write(path, "", 0x180)
+    if not wrote then
+      local _, _ = Fs.remove_tree(dir)
+      return nil, why
+    end
+  end
+  return { dir = dir, marked = marked, unmarked = unmarked, grant = { path = marked, letters = "r" } }
+end
+
+--- Ends every process `mark` finds, on macOS: each of this user's held by
+--- a profile that lets it read `mark.marked` and not `mark.unmarked`, as
+--- a policy with `mark.grant` does. All are stopped before any is killed,
+--- so none starts another meanwhile, and the search is made again until
+--- it finds none. How many it killed; nil and why where they cannot be
+--- listed, and on any other system, whose sandboxes end with their run.
+function Sandbox.end_marked(mark: Sandbox.Mark): (integer) | (nil, Failure)
+  local ended, _, errno = raw.seatbelt_end_marked(mark.marked, mark.unmarked)
+  if ended == nil then return nil, Failure.system(errno, mark.dir) end
+  return ended
+end
+
+--- Removes `mark`'s directory.
+function Sandbox.unmark(mark: Sandbox.Mark)
+  local _, _ = Fs.remove_tree(mark.dir)
 end
 
 --- Whether this host is macOS, which holds a sandboxed process by

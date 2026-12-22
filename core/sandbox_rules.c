@@ -53,6 +53,7 @@ extern int clone (int (*)(void *), void *, int, void *, ...);
 #include <spawn.h>
 #include <dlfcn.h>
 #include <libproc.h>
+#include <sys/proc.h>
 #include <sys/event.h>
 #include <sys/sysctl.h>
 #include <mach/mach.h>
@@ -2677,6 +2678,93 @@ COSMIC_SYSCALL(own_proc, 0) {
   return cosmic_ok(L);
 #else
   return cosmic_fail_effect(L, ENOSYS);
+#endif
+}
+
+#if defined(__APPLE__)
+/* sandbox_check's filter of a path, and its flag to log nothing of the ask. */
+enum { SEATBELT_FILTER_PATH = 1, SEATBELT_NO_REPORT = 0x40000000 };
+
+/* Whether the process `pid` is one of `uid`'s, not this process, alive
+ * (no zombie: a killed one stays listed until it is reaped), and held by
+ * a profile that lets it read `marked` and not `unmarked`. */
+static bool seatbelt_marks (seatbelt_check_function check, pid_t pid, uid_t uid, const char *marked,
+                            const char *unmarked) {
+  if (pid <= 0 || pid == getpid()) return false;
+  struct proc_bsdshortinfo info;
+  if (proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, &info, (int)sizeof info) != (int)sizeof info) return false;
+  if (info.pbsi_uid != uid || info.pbsi_status == SZOMB) return false;
+  int type = SEATBELT_FILTER_PATH | SEATBELT_NO_REPORT;
+  return check(pid, "file-read-data", type, marked) == 0 && check(pid, "file-read-data", type, unmarked) == 1;
+}
+
+/* Every pid there is, into `*pids` (a block of the guard's), and how
+ * many; -1 and the errno where they cannot be listed. */
+static int seatbelt_all_pids (struct cosmic_guard *guard, pid_t **pids, int *error) {
+  int room = proc_listallpids(NULL, 0);
+  if (room <= 0) {
+    *error = errno != 0 ? errno : EIO;
+    return -1;
+  }
+  size_t size = ((size_t)room + 256) * sizeof(pid_t);
+  cosmic_free(guard->resource);
+  guard->resource = NULL;
+  pid_t *block = cosmic_malloc(size);
+  if (block == NULL) {
+    *error = ENOMEM;
+    return -1;
+  }
+  guard->resource = block;
+  int count = proc_listallpids(block, (int)size);
+  if (count < 0) {
+    *error = errno != 0 ? errno : EIO;
+    return -1;
+  }
+  *pids = block;
+  return count;
+}
+#endif
+
+COSMIC_SYSCALL(seatbelt_end_marked, 2) {
+  const char *marked = luaL_checkstring(L, 1);
+  const char *unmarked = luaL_checkstring(L, 2);
+#if defined(__APPLE__)
+  void *symbol = seatbelt_symbol("sandbox_check");
+  seatbelt_check_function check = NULL;
+  memcpy(&check, &symbol, sizeof check);
+  if (check == NULL) return cosmic_fail(L, ENOSYS);
+  struct cosmic_guard *guard = cosmic_guard_push(L, cosmic_free);
+  uid_t uid = getuid();
+  lua_Integer ended = 0;
+  /* Each round stops every marked process first, so none can start
+   * another or be told the others are going, then kills each one still
+   * marked once stopped (a pid let go meanwhile names another process).
+   * A process started between the listing and the stop is found by the
+   * next round, which ends the run once one finds none. */
+  for (int round = 0; round < 64; round++) {
+    pid_t *pids = NULL;
+    int error = 0;
+    int count = seatbelt_all_pids(guard, &pids, &error);
+    if (count < 0) return cosmic_fail(L, error);
+    int stopped = 0;
+    for (int i = 0; i < count; i++) {
+      if (!seatbelt_marks(check, pids[i], uid, marked, unmarked)) continue;
+      if (kill(pids[i], SIGSTOP) == 0) pids[stopped++] = pids[i];
+    }
+    if (stopped == 0) {
+      lua_pushinteger(L, ended);
+      return 1;
+    }
+    for (int i = 0; i < stopped; i++) {
+      if (!seatbelt_marks(check, pids[i], uid, marked, unmarked)) continue;
+      if (kill(pids[i], SIGKILL) == 0) ended++;
+    }
+  }
+  return cosmic_fail(L, EAGAIN);
+#else
+  (void)marked;
+  (void)unmarked;
+  return cosmic_fail(L, ENOSYS);
 #endif
 }
 

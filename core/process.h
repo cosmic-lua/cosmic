@@ -336,6 +336,16 @@ COSMIC_SYSCALL(spawn, 1);
 COSMIC_SYSCALL(landlock_abi, 0);
 
 /*
+ * --- Ends every process of this user, but this one, that a Seatbelt profile holds and lets read `marked` and not `unmarked`: the processes one run's profiles hold where each grants `marked` (cosmic.sandbox's `Mark`), those that left the run's process group and session among them, which nothing else on macOS finds. Each round stops all it finds (SIGSTOP), then kills (SIGKILL) each one still marked; rounds go on until one finds none, and at most 64. A process another user owns, or not held by a profile (whose every read is allowed), is never one of them. macOS only: ENOSYS elsewhere and where the system has no `sandbox_check`; EAGAIN where processes are still found after 64 rounds.
+ * ---@param marked string the path the run's profiles let their processes read
+ * ---@param unmarked string a path beside it that they do not
+ * ---@return integer|nil ended how many processes were killed, or nil on failure
+ * ---@return string error what went wrong, when ended is nil
+ * ---@return integer errno the error number, when ended is nil
+ */
+COSMIC_SYSCALL(seatbelt_end_marked, 2);
+
+/*
  * --- The memory-deny-write-execute setting this process is held to (PR_GET_MDWE): 0 for none, or its bits, 1 (PR_MDWE_REFUSE_EXEC_GAIN) among them, as `spawn` sets for a child with `promises` and no `jit`. Once set it is kept across fork and exec and never cleared.
  * ---@return integer|nil bits the setting, or nil where the kernel has none
  * ---@return string error what went wrong, when bits is nil

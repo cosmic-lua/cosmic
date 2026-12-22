@@ -285,6 +285,10 @@ local record Run
   complain: function(line: string)
   --- The variables Fs.data_dir and Fs.cache_dir read.
   environment: {string: string}
+  --- On macOS, under --sandbox write: what finds the processes the run's
+  --- commands started, granted in each policy ([`Sandbox.mark`]), so the
+  --- run's end ends them before it lets its .git go.
+  mut mark?: Sandbox.Mark
 end
 
 --- The working directory.
@@ -404,6 +408,8 @@ local function policy_of(r: Run, got: Flags.Parsed, here: string): Sandbox.Polic
   if got.values["--sandbox"] == "off" and (#grants > 0 or #connect > 0 or got.set["--network"] == true) then
     return nil, "--network, --connect and --grant hold a sandbox, which --sandbox off has none of"
   end
+  local mark = r.mark
+  if mark ~= nil then grants[#grants + 1] = mark.grant end
   local executable, _ = Proc.executable()
   return Policy.of(here, { mode = got.values["--sandbox"] or "write", home = sandbox_home(r),
     path = r.io.env("PATH"), user_home = r.io.env("HOME"), kept_out = kept_out(r, got.values["--mcp"]),
@@ -1495,7 +1501,20 @@ local function hold_git(r: Run, sub: string, got: Flags.Parsed): Policy.Held?, s
   local locks = data .. "/agent"
   local made, made_why = Fs.mkdirs(locks, 0x1c0)
   if not made then return none(locks .. ": " .. tostring(made_why)) end
-  return Policy.hold_git(cwd(r), locks)
+  local kept, kept_why = Policy.hold_git(cwd(r), locks)
+  if kept == nil then return nil, kept_why end
+  -- A command that leaves its group and session outlives the run on
+  -- macOS, where no namespace ends it, and could make a repository after
+  -- release_git looked: the run's end finds and ends it by this mark.
+  if Sandbox.on_macos() then
+    local mark, mark_why = Sandbox.mark(locks)
+    if mark == nil then
+      local _ = Policy.release_git(kept)
+      return nil, "the mark that finds the run's processes: " .. tostring(mark_why)
+    end
+    r.mark = mark
+  end
+  return kept, ""
 end
 
 local SUBCOMMANDS <const>: {string: function(Run, Flags.Parsed): integer} = {
@@ -1554,6 +1573,16 @@ function verb.run(argv: {string}, io?: verb.Io): integer
     end
     return assert(SUBCOMMANDS[sub])(r, parsed)
   end)
+  local mark = r.mark
+  if mark ~= nil then
+    local ended, end_why = Sandbox.end_marked(mark)
+    if ended == nil then
+      complain("the processes the run's commands left could not all be ended: " .. tostring(end_why))
+    elseif ended > 0 then
+      complain("ended " .. String.counted(ended, "process", "processes") .. " the run's commands left running")
+    end
+    Sandbox.unmark(mark)
+  end
   if git ~= nil then
     for _, line in ipairs(Policy.release_git(git)) do
       complain(line)
