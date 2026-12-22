@@ -6,6 +6,9 @@ local cache_lifetime = require("internal.build.cache_lifetime")
 
 local DAY <const> = 24 * 3600
 
+--- A process of a made-up `/proc`, past every id a kernel gives, as this process's own may be any of those.
+local NO_PID <const> = "99999999"
+
 --- The base the build directories of these tests are in.
 local function base_of(tmp: string): string
   local base = assert(sys.realpath(tmp)) .. "/home"
@@ -65,6 +68,47 @@ local function test_a_held_lock_keeps_a_directory(tmp: string)
   report = cache_lifetime.prune(own)
   assert(report.removed[1] == old, "a directory went on staying once its lock was let go")
   assert(not exists(old))
+end
+
+--- While a run records its use, a pass leaves the directory: the two take one lock ([`build_paths.gate`]).
+local function test_a_use_being_recorded_keeps_a_directory(tmp: string)
+  local base = base_of(tmp)
+  local own = made(base, "own", 0)
+  local old = made(base, "old", 90)
+  local recording = assert(build_paths.gate(base, "shared"))
+  local report = cache_lifetime.prune(own)
+  assert(#report.removed == 0 and report.busy[1] == old and exists(old .. "/build.db"), "a directory being prepared went")
+  assert(sys.close(recording))
+  assert(Fs.remove(base .. "/.pruned"))
+  assert(cache_lifetime.prune(own).removed[1] == old)
+end
+
+--- Where what processes hold cannot be told, a directory stays, and the pass ends as any other.
+local function test_a_directory_whose_use_cannot_be_told_stays(tmp: string)
+  local base = base_of(tmp)
+  local own = made(base, "own", 0)
+  local old = made(base, "old", 90)
+  assert(Fs.mkdirs(tmp .. "/empty"))
+  local report = cache_lifetime.prune(own, nil, nil, nil, tmp .. "/empty")
+  assert(#report.removed == 0 and report.busy[1] == old and exists(old .. "/build.db"))
+  assert(exists(base .. "/.pruned"), "the pass was not dated")
+end
+
+--- A directory a process has a file of open stays, and one beside it goes.
+local function test_a_directory_a_process_holds_stays(tmp: string)
+  local base = base_of(tmp)
+  local own = made(base, "own", 0)
+  local held, free = made(base, "held", 90), made(base, "free", 90)
+  -- One a pass that died set aside, which a process still has open.
+  local aside = made(base, "aside", 90) .. ".pruning-99999"
+  assert(Fs.rename(aside:sub(1, -15), aside))
+  assert(Fs.mkdirs(tmp .. "/proc/" .. NO_PID .. "/fd"))
+  assert(sys.symlink(assert(sys.realpath(held)) .. "/build.db", tmp .. "/proc/" .. NO_PID .. "/fd/3"))
+  assert(sys.symlink(assert(sys.realpath(aside)) .. "/build.db", tmp .. "/proc/" .. NO_PID .. "/fd/4"))
+  local report = cache_lifetime.prune(own, nil, nil, nil, tmp .. "/proc")
+  assert(exists(aside .. "/build.db"), "one set aside went")
+  assert(#report.busy == 1 and report.busy[1] == held and exists(held .. "/build.db"))
+  assert(#report.removed == 1 and report.removed[1] == free)
 end
 
 --- A link is never followed or removed, whatever it is named, and what

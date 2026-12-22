@@ -380,28 +380,20 @@ local function test_a_response_with_connection_close_keeps_nothing()
 end
 
 local function test_a_dial_to_a_loopback_url_shares_no_connection_with_other_requests()
-  local tcp = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
-  local port = assert(tcp.address.port)
   local dialed = 0
-  local dial = function(_: string, _: integer): (Net.Conn) | (nil, Failure)
+  local dial = function(_: string, port: integer): (Net.Conn) | (nil, Failure)
     dialed = dialed + 1
     return Net.connect(Net.tcp("127.0.0.1", port))
   end
   local ports: mut {integer} = {}
-  assert(Server.serve({
-    listening = { tcp },
-    handle = noting_ports(ports, "loop"),
-    on_ready = function(_: {Net.Address}, server: Net.Server)
-      Poll.spawn(function()
-        local url = "http://127.0.0.1:" .. tostring(port) .. "/"
-        for _, over in ipairs({ "dial", "plain", "dial" }) do
-          local got, why = Http.get(url, { timeout_ns = Clock.seconds(5), dial = if over == "dial" then dial else nil end })
-          assert(got ~= nil and got.body == "loop", over .. ": " .. tostring(why))
-        end
-        server:stop()
-      end)
-    end,
-  }))
+  local said = assert(Server.serving({ handle = noting_ports(ports, "loop") }, function(address: Net.Address)
+    local url = "http://127.0.0.1:" .. tostring(address.port) .. "/"
+    for _, over in ipairs({ "dial", "plain", "dial" }) do
+      local got, why = Http.get(url, { timeout_ns = Clock.seconds(5), dial = if over == "dial" then dial else nil end })
+      assert(got ~= nil and got.body == "loop", over .. ": " .. tostring(why))
+    end
+  end))
+  assert(#said == 0, table.concat(said, "\n"))
   assert(dialed == 1, tostring(dialed))
   assert(#ports == 3 and ports[1] == ports[3] and ports[2] ~= ports[1],
     ("%s %s %s"):format(tostring(ports[1]), tostring(ports[2]), tostring(ports[3])))
@@ -468,25 +460,20 @@ local function test_closing_a_finished_response_leaves_the_next_request_on_its_c
 end
 
 local function test_a_finished_response_left_open_lets_the_run_end()
-  local tcp = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
-  local port = assert(tcp.address.port)
-  local dial = function(_: string, _: integer): (Net.Conn) | (nil, Failure)
+  local dial = function(_: string, port: integer): (Net.Conn) | (nil, Failure)
     return Net.connect(Net.tcp("127.0.0.1", port))
   end
   local began = Clock.monotonic_ns()
   local left: Http.Response? = nil
-  assert(Server.serve({
-    listening = { tcp },
+  local said = assert(Server.serving({
     handle = function(_: Server.Request): Server.Reply return { status = 200, body = "x" } end,
-    on_ready = function(_: {Net.Address}, server: Net.Server)
-      Poll.spawn(function()
-        local response = assert(Http.open("http://h.test:" .. tostring(port) .. "/", { timeout_ns = Clock.seconds(5), dial = dial }))
-        assert(Stream.read_all(response))
-        left = response -- read to its end, never closed
-        server:stop()
-      end)
-    end,
-  }))
+  }, function(address: Net.Address)
+    local response = assert(Http.open("http://h.test:" .. tostring(address.port) .. "/",
+      { timeout_ns = Clock.seconds(5), dial = dial }))
+    assert(Stream.read_all(response))
+    left = response -- read to its end, never closed
+  end))
+  assert(#said == 0, table.concat(said, "\n"))
   assert(left ~= nil)
   local took = Clock.monotonic_ns() - began
   assert(took < Clock.seconds(3), tostring(took))
@@ -522,28 +509,15 @@ end
 --- same run; stops the server once it returns.
 local function served_at_loopback(tls: boolean, handle: function(req: Server.Request): Server.Reply,
                                   client: function(port: integer))
-  local tcp = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
-  local port = assert(tcp.address.port)
   local certs: Tls.Certs? = nil
   if tls then
     local made = Tls.certs(Tls.static({ { cert = fixture("a.pem"), key = fixture("a.key") } }))
     assert(made:load())
     certs = made
   end
-  local said: mut {string} = {}
-  assert(Server.serve({
-    listening = { tcp },
-    tls = certs,
-    handle = handle,
-    on_error = function(trouble: string) said[#said + 1] = trouble end,
-    on_ready = function(_: {Net.Address}, server: Net.Server)
-      Poll.spawn(function()
-        local ok, failed = pcall(client, port)
-        server:stop()
-        assert(ok, tostring(failed))
-      end)
-    end,
-  }))
+  local said = assert(Server.serving({ tls = certs, handle = handle }, function(address: Net.Address)
+    client(assert(address.port))
+  end))
   assert(#said == 0, table.concat(said, "\n"))
 end
 
@@ -1111,7 +1085,7 @@ end
 local function test_a_kept_connection_serves_no_request_with_another_identity_or_classical()
   local calls: Calls = { count = 0 }
   local dial = to_loopback(calls)
-  assert(Server.serving({
+  local troubles = assert(Server.serving({
     tls = Tls.certs(Tls.static({ { cert = fixture("a.pem"), key = fixture("a.key") } }),
       { clients = { ca = fixture("client-ca.pem"), required = false } }),
     handle = function(req: Server.Request): Server.Reply
@@ -1140,6 +1114,7 @@ local function test_a_kept_connection_serves_no_request_with_another_identity_or
       assert(calls.count == case.count, tostring(calls.count))
     end
   end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
 end
 
 local function test_connect_timeout_bounds_a_dial_and_its_handshake()

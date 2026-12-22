@@ -363,6 +363,9 @@ local function test_a_userdata_class_declares_methods_and_metamethods()
       " * ---@class " .. class,
       " * ---@field fd fun(self:Owner):integer what it owns",
       " * ---@field close fun(self:Owner):boolean,string,integer lets it go",
+      " * ---@field taken fun(self:Owner,most:integer|nil):{string}|nil,string,integer what it held",
+      " * ---@field step fun(self:Owner):boolean,{integer},{integer},integer whether it is done, and what it waits for",
+      " * ---@field lost fun(self:Owner):(string,string,integer)|(nil) what it lost and why, or nil",
       " * ---@field __close fun(self:Owner) lets it go, quietly",
       " */",
       "",
@@ -379,7 +382,10 @@ local function test_a_userdata_class_declares_methods_and_metamethods()
   for _, want in ipairs({
       "  record Owner\n    userdata\n",
       "    fd: function(self: Owner): integer\n",
-      "    close: function(self: Owner): boolean, string, integer\n",
+      "    close: function(self: Owner): (true) | (false, string, integer)\n",
+      "    taken: function(self: Owner, most: integer?): ({string}) | (nil, string, integer)\n",
+      "    step: function(self: Owner): boolean, {integer}, {integer}, integer\n",
+      "    lost: function(self: Owner): (string, string, integer) | (nil)\n",
       "    __close: function(self: Owner)\n",
       "  make: function(): (Owner) | (nil, string, integer)\n",
   }) do

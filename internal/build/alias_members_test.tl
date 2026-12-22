@@ -27,7 +27,7 @@ local function source_with(bound: function(module: string, name: string): string
       return {}, ""
     end,
     as_member = function(_owner: Row, member: Row,
-                         _name: string): Row
+                         _name: string, _alias?: string): Row
       return member
     end,
   }

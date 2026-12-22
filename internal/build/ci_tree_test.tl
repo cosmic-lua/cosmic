@@ -103,6 +103,8 @@ local sets_what_it_reads: {string:{string:boolean}} = {
   -- `cosmic agent` moves its secrets out of its start-up memory, by name, at start (Auth.hide_secrets).
   ["cosmic/agent/auth.tl"] = { GITHUB_TOKEN = true },
   ["cmd/cosmic/help/agent.tl"] = { GITHUB_TOKEN = true, GITHUB_APP_CLIENT_ID = true, GITHUB_APP_KEY_FILE = true },
+  -- A round of eval/agent keeps every variable with these prefixes from a task's check; it reads none of them.
+  ["eval/agent.tl"] = { GITHUB_ = true, ACTIONS_ = true },
   ["internal/build/ceilings_base_test.tl"] = { COSMIC_CEILINGS_BASE = true, COSMIC_CI_BASE_SHA = true, COSMIC_CI_EVENT = true, GITHUB_EVENT_NAME = true,
     GITHUB_REF = true, GITHUB_ACTIONS = true },
 }

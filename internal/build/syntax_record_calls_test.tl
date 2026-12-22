@@ -4,7 +4,7 @@ local Driver = require("internal.build.driver")
 local Array = require("cosmic.array")
 local Programs = require("lang.check_programs")
 local RecordCalls = require("internal.build.syntax_record_calls")
-local type Rewrite = require("lang.rewrite")
+local SourceParse = require("internal.build.source_parse")
 local Test = require("cosmic.test")
 
 Test.policy{}
@@ -134,6 +134,21 @@ local function test_a_name_that_reaches_nothing_says_why()
   assert(theirs == nil and no_record == 'module "lib.rules" declares no record "Absent"', no_record)
 end
 
+--- The place of `length` bytes at `offset` of `text` with `splices` put in, in `text`.
+local function placed(splices: {RecordCalls.Splice}, text: string, offset: integer, length: integer): SourceParse.Placed
+  return SourceParse.placed(RecordCalls.pieces(splices), text, offset, length)
+end
+
+local function inside(splices: {RecordCalls.Splice}, text: string, offset: integer, length: integer): boolean
+  return placed(splices, text, offset, length).inside
+end
+
+--- That place, as `line:column+length`.
+local function moved(splices: {RecordCalls.Splice}, text: string, offset: integer, length: integer): string
+  local at = placed(splices, text, offset, length)
+  return tostring(at.y) .. ":" .. tostring(at.x) .. "+" .. tostring(at.length)
+end
+
 local function test_splices_ordered_from_the_last_go_in_at_their_offsets()
   local splices: {RecordCalls.Splice} = { { at = 5, text = "<late>" }, { at = 2, text = "<early>" } }
   assert(RecordCalls.spliced("abcdefg", splices) == "ab<early>cde<late>fg")
@@ -144,39 +159,23 @@ local function test_of_two_splices_at_one_byte_the_later_in_the_list_comes_first
   local splices: {RecordCalls.Splice} = { { at = 3, text = "A" }, { at = 3, text = "B" } }
   local made = RecordCalls.spliced("abcdef", splices)
   assert(made == "abcBAdef", made)
-  assert(RecordCalls.unspliced(splices, 4) == nil and RecordCalls.unspliced(splices, 5) == nil)
-  assert(RecordCalls.unspliced(splices, 6) == 4)
+  assert(inside(splices, "abcdef", 4, 1) and inside(splices, "abcdef", 5, 1))
+  assert(moved(splices, "abcdef", 6, 1) == "1:4+1")
 end
 
-local function test_a_place_in_the_spliced_text_is_moved_back_to_the_source_and_one_in_a_splice_has_none()
+local function test_a_place_in_the_spliced_text_is_moved_back_to_the_source_and_one_in_a_splice_is_inside()
   local splices: {RecordCalls.Splice} = { { at = 5, text = "<late>" }, { at = 2, text = "<early>" } }
-  -- ab<early>cde<late>fg: bytes 1 and 2 stay, 3 to 9 are the first splice, 10 to 12 are c, d and e, 13 to 18 the second
-  local moved: {{integer}} = { { 1, 1 }, { 2, 2 }, { 10, 3 }, { 12, 5 }, { 19, 6 }, { 20, 7 }, { 21, 8 } }
-  for _, pair in ipairs(moved) do
-    assert(RecordCalls.unspliced(splices, pair[1]!) == pair[2], tostring(pair[1]))
+  local text = "ab\ndefg"
+  -- "ab<early>\nde<late>fg": bytes 1 and 2 stay, 3 to 9 are the first splice, 10 to 12 are the break, d and e, 13 to 18
+  -- the second
+  for wanted, place in pairs({ ["1:1+1"] = { 1, 1 }, ["1:1+2"] = { 1, 2 }, ["1:3+3"] = { 10, 3 }, ["2:2+1"] = { 12, 1 },
+      ["2:3+1"] = { 19, 1 }, ["2:4+1"] = { 20, 1 }, ["2:5+0"] = { 21, 0 } }) do
+    local at, length = place[1]!, place[2]!
+    assert(not inside(splices, text, at, length) and moved(splices, text, at, length) == wanted,
+      wanted .. ": " .. moved(splices, text, at, length))
   end
-  for _, inside in ipairs({ 3, 9, 13, 18 }) do
-    assert(RecordCalls.unspliced(splices, inside) == nil, tostring(inside))
+  -- A place that begins in a splice, an empty one at its first byte too, or that has one between its ends.
+  for _, case in ipairs({ { 3, 1 }, { 3, 0 }, { 9, 1 }, { 13, 2 }, { 18, 1 }, { 2, 9 }, { 12, 7 } }) do
+    assert(inside(splices, text, case[1]!, case[2]!), tostring(case[1]))
   end
-  assert(RecordCalls.unspliced({}, 7) == 7)
-end
-
---- An edit of `length` bytes at `offset`, which wraps its place in parentheses.
-local function wrap(offset: integer, length: integer): Rewrite.Edit
-  return { code = "c", y = 0, x = 0, offset = offset, length = length, before = "(", after = ")" }
-end
-
-local function test_edits_move_back_past_the_splices_and_those_in_a_splice_are_left_out()
-  -- "ab\ncd(X)e" spliced from "ab\ncd()e": "X" is put after byte 6, the "(".
-  local text = "ab\ncd()e"
-  local splices: {RecordCalls.Splice} = { { at = 6, text = "X" } }
-  local edits = RecordCalls.unspliced_edits(text, { wrap(9, 1), wrap(7, 1), wrap(4, 2), wrap(6, 3) }, splices)
-  -- the "e" past the splice is byte 8 of the file, on line 2 at column 5; the "X" and the place across it have none
-  assert(#edits == 2, tostring(#edits))
-  local moved, kept = edits[1]!, edits[2]!
-  assert(moved.offset == 8 and moved.y == 2 and moved.x == 5, tostring(moved.offset) .. " " .. tostring(moved.x))
-  assert(kept.offset == 4 and kept.length == 2 and kept.y == 2 and kept.x == 1, tostring(kept.offset))
-  -- with no splices the edits are as given
-  local given = { wrap(2, 1) }
-  assert(RecordCalls.unspliced_edits(text, given, {}) == given)
 end

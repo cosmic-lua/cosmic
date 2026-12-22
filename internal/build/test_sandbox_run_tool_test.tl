@@ -25,7 +25,7 @@ local nested = require("internal.build.nested_test_fixture")
 Test.policy{
   profiles = { "cosmic", "proc" },
   grants = { { path = "o/bin", letters = "rx" }, { path = "/dev/urandom", letters = "r" }, { calls = "nest" } },
-  env = { "COSMIC_SANDBOX", "COSMIC_TEST_SANDBOX" },
+  env = { "COSMIC_TEST_SANDBOX" },
   requires = { "nest" },
 }
 
@@ -82,7 +82,6 @@ local function test_a_sandboxed_run_holds_each_worker_to_its_inputs(tmp: string)
   local env = Test.environment()
   env["COSMIC_VERDICT_CACHE"] = "0"
   env["COSMIC_TEST_ALL"] = nil
-  env["COSMIC_SANDBOX"] = nil
   env["DECLARED_VAR"] = "d"
   env["UNDECLARED_VAR"] = "u"
   env["HOME"] = assert(Fs.absolute(tmp)) .. "/runner-home"
@@ -151,7 +150,6 @@ end
   local env = Test.environment()
   env["COSMIC_VERDICT_CACHE"] = "0"
   env["COSMIC_TEST_ALL"] = nil
-  env["COSMIC_SANDBOX"] = nil
   -- The program's cores stay where they are; only the caches move.
   if env["COSMIC_PORTABLE_CACHE"] == nil then
     local cores, _ = Fs.cache_dir("cores", { make = false })
@@ -187,7 +185,6 @@ local function test_a_host_path_is_given_where_it_is_declared(tmp: string)
   local env = Test.environment()
   env["COSMIC_VERDICT_CACHE"] = "0"
   env["COSMIC_TEST_ALL"] = nil
-  env["COSMIC_SANDBOX"] = nil
   env["COSMIC_TEST_SANDBOX"] = nil
   fixture.host_test(root, product, product .. "/given.txt")
   env["COSMIC_TEST_SANDBOX"] = nil
@@ -242,7 +239,6 @@ end
   local env = Test.environment()
   env["COSMIC_VERDICT_CACHE"] = "0"
   env["COSMIC_TEST_ALL"] = nil
-  env["COSMIC_SANDBOX"] = nil
   -- Sandboxed where it can be, whatever this run's own switch says.
   env["COSMIC_TEST_SANDBOX"] = nil
   local step = 0
@@ -317,7 +313,6 @@ local function test_second(tmp: string) hold(tmp) end
   local env = Test.environment()
   env["COSMIC_VERDICT_CACHE"] = "0"
   env["COSMIC_TEST_ALL"] = nil
-  env["COSMIC_SANDBOX"] = nil
   -- Sandboxed where it can be, whatever this run's own switch says.
   env["COSMIC_TEST_SANDBOX"] = nil
   env["TMPDIR"] = temp

@@ -407,8 +407,8 @@ local function test_requests_take_a_classical_key_exchange_by_default()
     return { status = 404, body = "{}", headers = {} }
   end
   local enterprise = assert(Github.repository("https://git.example.com/a/b", { "git.example.com" }))
-  local _ = Github.release_by_tag("", enterprise, "v1", { timeout_ns = Clock.seconds(1), request = request })
-  local _ = Github.release_by_tag("", enterprise, "v1", { timeout_ns = Clock.seconds(1), request = request,
+  local _, _ = Github.release_by_tag("", enterprise, "v1", { timeout_ns = Clock.seconds(1), request = request })
+  local _, _ = Github.release_by_tag("", enterprise, "v1", { timeout_ns = Clock.seconds(1), request = request,
     classical = false })
   assert(seen[1] == true and seen[2] == false, tostring(seen[2]))
 end
@@ -474,19 +474,19 @@ local function test_upload_asset_goes_to_the_upload_host_by_id()
     one.url)
   assert(one.headers["Authorization"] == "Bearer ghs_x" and one.headers["Content-Type"] == "application/octet-stream")
   assert(one.body == "bytes")
-  local _ = Github.upload_asset("t", repo, release, "x.json", "{}", uploading(201, asset_json(6, "x.json"), uploads),
+  local _, _ = Github.upload_asset("t", repo, release, "x.json", "{}", uploading(201, asset_json(6, "x.json"), uploads),
     "application/json")
   assert(uploads[2]!.headers["Content-Type"] == "application/json")
   local enterprise = assert(Github.repository("https://git.example.com/a/b", { "git.example.com" }))
-  local _ = Github.upload_asset("t", enterprise, release, "x", "", uploading(201, asset_json(7, "x"), uploads))
+  local _, _ = Github.upload_asset("t", enterprise, release, "x", "", uploading(201, asset_json(7, "x"), uploads))
   assert(uploads[3]!.url == "https://git.example.com/api/uploads/repos/a/b/releases/9/assets?name=x", uploads[3]!.url)
-  local _ = Github.upload_asset("t", repo, release, "x", "", uploading(201, asset_json(8, "x"), uploads, "http://api.test/"))
+  local _, _ = Github.upload_asset("t", repo, release, "x", "", uploading(201, asset_json(8, "x"), uploads, "http://api.test/"))
   assert(uploads[4]!.url == "http://uploads.test/repos/whilp/scratch/releases/9/assets?name=x", uploads[4]!.url)
   -- An Enterprise host named api.* keeps its uploads on itself.
   local api_named = assert(Github.repository("https://API.corp.test/a/b", { "api.corp.test" }))
-  local _ = Github.upload_asset("t", api_named, release, "x", "", uploading(201, asset_json(9, "x"), uploads))
+  local _, _ = Github.upload_asset("t", api_named, release, "x", "", uploading(201, asset_json(9, "x"), uploads))
   assert(uploads[5]!.url == "https://api.corp.test/api/uploads/repos/a/b/releases/9/assets?name=x", uploads[5]!.url)
-  local _ = Github.upload_asset("t", repo, release, "x", "", uploading(201, asset_json(9, "x"), uploads,
+  local _, _ = Github.upload_asset("t", repo, release, "x", "", uploading(201, asset_json(9, "x"), uploads,
     "https://api.github.test:8443/v1"))
   assert(uploads[6]!.url == "https://uploads.github.test:8443/v1/repos/whilp/scratch/releases/9/assets?name=x",
     uploads[6]!.url)

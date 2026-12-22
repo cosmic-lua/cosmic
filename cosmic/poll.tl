@@ -1517,10 +1517,20 @@ Waits.owned = function(fd: integer, events: integer, timeout_ns: integer?): bool
   return true, ""
 end
 
+--- The host's clock, taken as the module loads. A test that holds the clock ([`cosmic.clock.testing`]) puts its own in
+--- [`sys`], and that one stands still while a task runs: by it, a busy task would never give way.
+local host_clock <const> = sys.clock_gettime
+
+Waits.next_at = function(): integer?
+  local loop = ongoing.loop
+  if loop == nil or loop.timer_count == 0 then return nil end
+  return wait_at(loop.timers, 1).at
+end
+
 Waits.give_way = function()
   local loop = ongoing.loop
   if loop == nil then return end
-  local now = Clock.monotonic_ns()
+  local now = assert(host_clock(sys.CLOCK_MONOTONIC))
   local since = loop.held_since
   if since == nil then
     loop.held_since = now

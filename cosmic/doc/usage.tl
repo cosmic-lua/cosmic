@@ -3,6 +3,7 @@
 local Sqlite = require("cosmic.sqlite")
 local String = require("cosmic.string")
 local alias_members = require("internal.cosmic.alias_members")
+local link_text = require("internal.cosmic.link_text")
 local symbols = require("internal.cosmic.symbols")
 local Types = require("cosmic.doc.types")
 local Examples = require("cosmic.doc.examples")
@@ -92,9 +93,9 @@ end
 --- match a query that is a file's path from the root, alone or with
 --- `#` and a heading's anchor (`doc/writing.md#every-example-runs`). A
 --- path alone finds the links to its headings too, and a bare lowercase
---- name the links to each module it is the last name of, as
---- [`Doc.exact`] reads one (`fs` for [`cosmic.fs`]). A public source
---- has no link to a file of its own tree.
+--- name the links to each module it is the last name of (`fs` for
+--- [`cosmic.fs`]). A public source has no link to a file of its own
+--- tree.
 function Usage.uses_of(db: Sqlite.Handle, public: boolean, query: string): {Use}?, string
   local rows, trouble = db:rows(
     "SELECT module, symbol, from_module, from_file, line FROM uses u WHERE " ..
@@ -158,7 +159,7 @@ function Usage.unused_of(db: Sqlite.Handle, public: boolean): {Unused}?, string
       "EXISTS (SELECT 1 FROM uses u WHERE u.module = d.module AND u.symbol = d.symbol AND " ..
       "u.from_module GLOB '*_test') " ..
       "FROM docs d WHERE d.exported = 1 AND d.kind = 'function' AND d.symbol <> 'main' " ..
-      "AND d.text NOT GLOB '@entry ?*' AND d.text NOT GLOB ('*' || char(10) || '@entry ?*') " ..
+      "AND NOT " .. link_text.tagged_sql("d.text") .. " " ..
       "AND d.module NOT GLOB '*_test' AND NOT EXISTS (SELECT 1 FROM uses u WHERE u.module = d.module AND " ..
       "u.symbol = d.symbol AND u.from_file <> d.file AND u.from_module NOT GLOB '*_test') " ..
       "ORDER BY d.file, d.line", {})

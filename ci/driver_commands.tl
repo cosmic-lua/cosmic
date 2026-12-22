@@ -12,8 +12,10 @@ local Fs = require("cosmic.fs")
 local Fuzz = require("ci.fuzz")
 local HostId = require("ci.host_id")
 local Github = require("ci.github")
+local Identity = require("ci.identity")
 local Images = require("ci.images")
 local Islands = require("ci.islands")
+local Jobs = require("ci.jobs")
 local Orchestration = require("ci.orchestration")
 local PlaceTree = require("ci.place_tree")
 local Prerelease = require("ci.prerelease")
@@ -25,7 +27,6 @@ local Runner = require("ci.runner")
 local Report = require("ci.report")
 local State = require("ci.state")
 local Train = require("ci.train")
-local TrainSuites = require("ci.train_suites")
 local Unentered = require("ci.unentered")
 local SuiteOutput = require("ci.suite_output")
 local RefCaches = require("ci.ref_caches")
@@ -146,8 +147,8 @@ local commands: {string:Command} = {
     usage = "NAME IMAGE RUNNER STARTED", handler = HostId.command },
   ["changed-paths"] = { about = "name the paths this pull request changed since its merge base with main, for a format check of those alone",
     usage = "", handler = ChangedPaths.command },
-  ["train-suites"] = { about = "choose the share of the checked suites a train runs, from its commits",
-    usage = "", handler = TrainSuites.command },
+  jobs = { about = "choose the jobs this run of ci.yml has, from its event, its branch and a train's commits",
+    usage = "", handler = Jobs.command },
   ["place-tree"] = { about = "move the checkout to the path this commit and leg choose, or back",
     usage = "[--name | --restore]", spec = PlaceTree.spec(), options = PlaceTree.command },
   ["check-islands"] = { about = "type-check the files ci/bootstrap-files.txt lists, on the running driver, in the new grammar, each alone",
@@ -186,6 +187,8 @@ local commands: {string:Command} = {
     usage = "", handler = Images.publish_command },
   ["zig-mirrors"] = { about = "fail where internal/build/zig_fetch.tl's mirrors differ from those zig publishes",
     usage = "", handler = ZigMirrors.command },
+  ["identity-run"] = { about = "run a command with a Claude access token, traded for the job's GitHub OIDC token and kept fresh in a file, for agent-eval.yml",
+    usage = "-- EXECUTABLE [ARG...]", handler = Identity.command },
   report = { about = "print CI's recent runs' times and suites, from GitHub's API",
     usage = "[options]", spec = Report.spec(), options = Report.command },
 }

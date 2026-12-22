@@ -297,8 +297,9 @@ end
 --- return them together; nil and a [`Failure`], at the line and column
 --- the parser stopped at, when it does not read.
 function Xml.events(text: string, opts?: Xml.Options): ({Xml.Event}) | (nil, Failure)
-  local p <close>, trouble = Xml.parser(opts)
-  if p == nil then return nil, trouble end
+  local made, trouble = Xml.parser(opts)
+  if made == nil then return nil, trouble end
+  local p <close> = made
   local events, feed_trouble = p:feed(text)
   if events == nil then return nil, placed(feed_trouble) end
   local last, finish_trouble = p:finish()
@@ -313,32 +314,14 @@ function Xml.events(text: string, opts?: Xml.Options): ({Xml.Event}) | (nil, Fai
   return all
 end
 
---- Whether `s` is UTF-8 that XML 1.0 can carry: no C0 control but tab,
---- line feed and carriage return, and neither U+FFFE nor U+FFFF.
-local function carried(s: string): boolean
-  return utf8.len(s) ~= nil and s:find("[\0-\8\11\12\14-\31]") == nil and
-    s:find("\xEF\xBF[\xBE\xBF]") == nil
-end
+--- An XML name of ASCII alone, as most are: it holds nothing XML cannot carry.
+local ASCII_NAME <const> = "^[%a_:][%w_:%.%-]*$"
 
 --- Whether `name` is an XML name: a letter, `_`, `:` or any character
 --- past ASCII, then those, digits, `.` and `-`.
 local function is_name(name: string): boolean
-  return carried(name) and name:find("^[%a_:\128-\255][%w_:%.%-\128-\255]*$") ~= nil
-end
-
---- `s` as character data: `&`, `<` and `>` escaped, which keeps a `]]>`
---- out, and a carriage return written as a reference, which a reader
---- would otherwise fold into a line feed.
-local function escape_text(s: string): string
-  return (s:gsub("[&<>\r]", { ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\r"] = "&#13;" }))
-end
-
---- `s` as an attribute value in double quotes: as text, with `"` escaped,
---- and tab and line feed written as references, which a reader would
---- otherwise read as spaces.
-local function escape_attribute(s: string): string
-  return (s:gsub('[&<>"\t\n\r]', { ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;",
-    ["\t"] = "&#9;", ["\n"] = "&#10;", ["\r"] = "&#13;" }))
+  if name:find(ASCII_NAME) ~= nil then return true end
+  return raw.carried(name) and name:find("^[%a_:\128-\255][%w_:%.%-\128-\255]*$") ~= nil
 end
 
 --- The namespace the `xml` prefix is bound to, which no document declares.
@@ -348,20 +331,21 @@ local XML_NAMESPACE <const> = "http://www.w3.org/XML/1998/namespace"
 local XMLNS_NAMESPACE <const> = "http://www.w3.org/2000/xmlns/"
 
 --- The prefixes a writer has bound: one map from namespace to prefix for each open
---- element, outermost first, and the prefixes the events declare for themselves.
+--- element, outermost first; the prefixes the events declare for themselves; and every
+--- prefix the writer has bound, which no event may name inside the element that binds it.
 local record Scopes
   bound: mut {mut {string: string}}
   declared: mut {string: boolean}
+  generated: mut {string: boolean}
   mut next: integer
 end
 
 --- The prefix `uri` is bound to where `scopes` stand, binding a new one in the
---- innermost scope when none is, which `declare` is told of; nil and why when
---- `uri` may not be one.
-local function prefix_for(scopes: Scopes, uri: string, declare: function(prefix: string, uri: string)):
-    string?, string
+--- innermost scope when none is, with its declaration added to `attributes`; nil and
+--- why when `uri` may not be one.
+local function prefix_for(scopes: Scopes, uri: string, attributes: mut {string: string}): string?, string
   if uri == XML_NAMESPACE then return "xml", "" end
-  if uri == "" or uri == XMLNS_NAMESPACE or not carried(uri) then
+  if uri == "" or uri == XMLNS_NAMESPACE or not raw.carried(uri) then
     return nil, "no namespace a name may be in: " .. string.format("%q", uri)
   end
   for i = #scopes.bound, 1, -1 do
@@ -374,15 +358,16 @@ local function prefix_for(scopes: Scopes, uri: string, declare: function(prefix:
     prefix = "ns" .. tostring(scopes.next)
   until scopes.declared[prefix] == nil
   assert(scopes.bound[#scopes.bound])[uri] = prefix
-  declare(prefix, uri)
+  attributes["xmlns:" .. prefix] = uri
+  scopes.generated[prefix] = true
   return prefix, ""
 end
 
 --- `name` as it is written where `scopes` stand: as it is, or, in Clark's
 --- notation, its local part under the prefix of its namespace. Nil and why when it
 --- is no name.
-local function written_name(scopes: Scopes, name: string, declare: function(prefix: string, uri: string)):
-    string?, string
+local function written_name(scopes: Scopes, name: string, attributes: mut {string: string}): string?, string
+  if name:find(ASCII_NAME) ~= nil then return name, "" end
   local uri, local_part = name:match("^{([^}]*)}(.*)$")
   if uri == nil or local_part == nil then
     if not is_name(name) then return nil, "not an XML name: " .. string.format("%q", name) end
@@ -391,7 +376,7 @@ local function written_name(scopes: Scopes, name: string, declare: function(pref
   if not is_name(local_part) or local_part:find(":", 1, true) ~= nil then
     return nil, "not an XML name: " .. string.format("%q", name)
   end
-  local prefix, why = prefix_for(scopes, uri, declare)
+  local prefix, why = prefix_for(scopes, uri, attributes)
   if prefix == nil then return nil, why end
   return prefix .. ":" .. local_part, ""
 end
@@ -404,8 +389,6 @@ local class EventWriter is Xml.DocumentWriter
   open: mut {string}
   written: mut {string}
   scopes: Scopes
-  --- The prefixes this writer has bound, which no later event may name.
-  generated: mut {string: boolean}
   mut roots: integer
   --- How many events came before the batch being written.
   mut count: integer
@@ -496,44 +479,11 @@ local class EventWriter is Xml.DocumentWriter
           if self.roots > 1 then return refuse("a second root element") end
         end
         scopes.bound[#scopes.bound + 1] = {}
-        local values: mut {string: string} = {}
-        local function declare(prefix: string, uri: string)
-          values["xmlns:" .. prefix] = uri
-          self.generated[prefix] = true
-        end
-        local element, why = written_name(scopes, name, declare)
-        if element == nil then return refuse(why) end
-        local attributes = e.attributes or {}
-        local names: mut {string} = {}
-        for attribute in pairs(attributes) do
-          names[#names + 1] = attribute
-        end
-        table.sort(names)
-        for _, attribute in ipairs(names) do
-          local value = assert(attributes[attribute])
-          local as_written, awhy = written_name(scopes, attribute, declare)
-          if as_written == nil then return refuse(awhy) end
-          if not carried(value) then
-            return refuse("the value of " .. attribute .. " holds what XML cannot")
-          end
-          if values[as_written] ~= nil then
-            return refuse("two attributes written as " .. as_written)
-          end
-          values[as_written] = value
-        end
-        local piece: mut {string} = { "<", element }
-        local order: mut {string} = {}
-        for attribute in pairs(values) do
-          order[#order + 1] = attribute
-        end
-        table.sort(order)
-        for _, attribute in ipairs(order) do
-          piece[#piece + 1] = " " .. attribute .. '="' .. escape_attribute(assert(values[attribute])) .. '"'
-        end
-        self.pending = table.concat(piece)
+        local tag, why = self:start_tag(name, e.attributes or {})
+        if tag == nil then return refuse(why) end
+        self.pending = tag
         self.pending_name = name
         self.open[#self.open + 1] = name
-        self.written[#self.written + 1] = element
       elseif e.kind == "end" then
         local innermost = self.open[#self.open]
         if innermost == nil then return refuse("an end with no element open") end
@@ -548,11 +498,11 @@ local class EventWriter is Xml.DocumentWriter
         if pending == nil then self.out[#self.out + 1] = "</" .. element .. ">" end
       elseif e.kind == "text" then
         if #self.open == 0 then return refuse("text outside the root element") end
-        if not carried(text) then return refuse("text holds what XML cannot") end
-        local escaped = escape_text(text)
+        if not raw.carried(text) then return refuse("text holds what XML cannot") end
+        local escaped = raw.escape_text(text)
         self.out[#self.out + 1] = escaped
       elseif e.kind == "comment" then
-        if not carried(text) or text:find("--", 1, true) ~= nil or text:sub(-1) == "-" then
+        if not raw.carried(text) or text:find("--", 1, true) ~= nil or text:sub(-1) == "-" then
           return refuse("a comment cannot hold this text")
         end
         self.out[#self.out + 1] = "<!--" .. text .. "-->"
@@ -560,7 +510,7 @@ local class EventWriter is Xml.DocumentWriter
         if not is_name(name) or name:lower() == "xml" then
           return refuse("not an instruction's target: " .. string.format("%q", name))
         end
-        if not carried(text) or text:find("?>", 1, true) ~= nil then
+        if not raw.carried(text) or text:find("?>", 1, true) ~= nil then
           return refuse("an instruction cannot hold this text")
         end
         self.out[#self.out + 1] = "<?" .. name .. (if text == "" then "" else " " .. text end) .. "?>"
@@ -570,9 +520,53 @@ local class EventWriter is Xml.DocumentWriter
     return ""
   end
 
+  --- The start tag of the element `name`, but for its end, with the name as it
+  --- is written added to `written` for the end tag. Nil and why when it cannot be
+  --- written.
+  function start_tag(self, name: string, attributes: {string: string}): string?, string
+    local scopes = self.scopes
+    local values: mut {string: string} = {}
+    local element, why = written_name(scopes, name, values)
+    if element == nil then return nil, why end
+    local names: mut {string} = {}
+    for attribute in pairs(attributes) do
+      names[#names + 1] = attribute
+    end
+    if #names > 1 then table.sort(names) end
+    local renamed = next(values) ~= nil
+    for _, attribute in ipairs(names) do
+      local value = assert(attributes[attribute])
+      local as_written, awhy = written_name(scopes, attribute, values)
+      if as_written == nil then return nil, awhy end
+      if not raw.carried(value) then
+        return nil, "the value of " .. attribute .. " holds what XML cannot"
+      end
+      if values[as_written] ~= nil then
+        return nil, "two attributes written as " .. as_written
+      end
+      values[as_written] = value
+      renamed = renamed or as_written ~= attribute
+    end
+    if renamed then
+      -- A prefix was declared or a name written as another, so the order is new.
+      names = {}
+      for attribute in pairs(values) do
+        names[#names + 1] = attribute
+      end
+      table.sort(names)
+    end
+    self.written[#self.written + 1] = element
+    if #names == 0 then return "<" .. element, "" end
+    local piece: mut {string} = { "<" .. element }
+    for _, attribute in ipairs(names) do
+      piece[#piece + 1] = " " .. attribute .. '="' .. raw.escape_attribute(assert(values[attribute])) .. '"'
+    end
+    return table.concat(piece), ""
+  end
+
   --- Whether this writer bound `prefix` in a scope still open.
   function in_scope(self, prefix: string): boolean
-    if self.generated[prefix] ~= true then return false end
+    if self.scopes.generated[prefix] ~= true then return false end
     for _, bound in ipairs(self.scopes.bound) do
       for _, p in pairs(bound) do
         if p == prefix then return true end
@@ -615,7 +609,7 @@ end
 function Xml.writer(target: Stream.Writer): Xml.DocumentWriter
   local made: EventWriter = {
     target = target, out = {}, open = {}, written = {},
-    scopes = { bound = {}, declared = {}, next = 0 }, generated = {}, roots = 0, count = 0,
+    scopes = { bound = {}, declared = {}, generated = {}, next = 0 }, roots = 0, count = 0,
     pending = nil, pending_name = nil, failed = nil, closed = false,
   }
   return made

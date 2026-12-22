@@ -30,6 +30,7 @@ Test.policy{
     { path = "o/bin", letters = "rx" },
     { path = "internal/build/patch.tl", letters = "r" },
     { path = "internal/build/paths.tl", letters = "r" },
+    { path = "internal/build/retire.tl", letters = "r" },
     { path = "internal/build/zig_fetch.tl", letters = "r" },
   },
 }
@@ -94,7 +95,7 @@ end
 local function bare_root(tmp: string): string
   assert(Fs.mkdirs(tmp .. "/root/internal/build"))
   assert(Fs.mkdirs(tmp .. "/root/vendor"))
-  for _, name in ipairs({ "zig.tl", "patch.tl", "paths.tl" }) do
+  for _, name in ipairs({ "zig.tl", "patch.tl", "paths.tl", "retire.tl" }) do
     assert(Fs.write(tmp .. "/root/internal/build/" .. name, (assert(Fs.read("internal/build/" .. name)))))
   end
   return tmp .. "/root/internal/build/zig.tl"
@@ -219,6 +220,36 @@ local function test_a_build_repairs_a_manifest_whose_contents_do_not_match_its_n
   local second = assert(Child.run(started.argv, started.options))
   assert(second.ok, second.stderr)
   assert(assert(Fs.read(manifest)) == "")
+end
+
+--- A build dates the manifest it names, and once a day removes the manifests and patched trees no build dated for
+--- thirty days.
+local function test_a_build_retires_the_manifests_and_trees_no_build_names(tmp: string)
+  local script = bare_root(tmp)
+  local probe = assert(Fake.build(tmp .. "/fake", "internal.build.tool_fake"))
+  assert(Fake.place(probe, tmp .. "/zig-for-test", "{}"))
+  local vendor = tmp .. "/project/cosmic-vendor"
+  assert(Fs.mkdirs(vendor))
+  local now = Clock.now_ns() // Clock.seconds(1)
+  local tree = "lib-" .. ("b"):rep(64)
+  assert(Fs.mkdirs(vendor .. "/" .. tree))
+  local own = "manifest-" .. Hash.hex_sha256("") .. ".tsv"
+  local old = "manifest-" .. ("a"):rep(64) .. ".tsv"
+  for _, name in ipairs({ own, old, tree .. ".used", "notes.tsv" }) do
+    assert(Fs.write(vendor .. "/" .. name, ""))
+    assert(sys.utimensat(vendor .. "/" .. name, nil, nil, now - 40 * 24 * 3600, 0))
+  end
+  local started = Test.cosmic({ "--standalone", script, "build" }, {
+    env = { COSMIC_ZIG = tmp .. "/zig-for-test", COSMIC_ZIG_CACHE = tmp .. "/project",
+      COSMIC_ZIG_GLOBAL_CACHE = tmp .. "/global", COSMIC_BUILD_HOME = tmp .. "/builds" },
+    stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30),
+  })
+  local result = assert(Child.run(started.argv, started.options))
+  assert(result.ok, result.stderr)
+  local left = " " .. table.concat(assert(Fs.list(vendor)), " ") .. " "
+  assert(not left:find(old, 1, true) and not left:find(tree, 1, true), left)
+  assert(left:find(" " .. own .. " ", 1, true) ~= nil and left:find(" notes.tsv ", 1, true) ~= nil, left)
+  assert(assert(sys.lstat(vendor .. "/" .. own)).mtime >= now, "the manifest a build names was not dated")
 end
 
 local function test_boot_refuses_an_install_prefix_that_would_name_another_lock(tmp: string)

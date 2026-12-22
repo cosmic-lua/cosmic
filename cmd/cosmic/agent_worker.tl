@@ -48,7 +48,6 @@ local McpModule = require("cosmic.agent.mcp_module")
 local Nearby = require("internal.build.chunk_requires")
 local Pipeline = require("internal.build.pipeline")
 local Rewrite = require("lang.rewrite")
-local Sandbox = require("cosmic.sandbox")
 local Poll = require("cosmic.poll")
 local Worker = require("cosmic.agent.worker")
 local Store = require("cosmic.store")
@@ -61,8 +60,8 @@ local LibraryNames = require("internal.cosmic.library_names")
 local record worker
   --- `cosmic agent worker`: responds to requests on standard input until it ends. 0 at its end, 1 where it could not start.
   --- `modules` is what a snippet may load code from ([`Worker.Options`] `modules`), [`Worker.MODULES`] where nil.
-  --- What its sandbox holds read-only, each cap of what its start named it held to ([`Sandbox.held`]), is told as
-  --- held where a write there is refused ([`Policy.held_why`]).
+  --- What its sandbox holds read-only, each path a request's `held` names, is told as held where a write there is
+  --- refused ([`Policy.held_why`]).
   main: function(modules?: {string}): integer
 end
 
@@ -324,8 +323,6 @@ local record Loading
   carried: Driver.Provider
   options: Pipeline.Options
   mut kept: Pipeline.Kept
-  --- What the worker's sandbox holds read-only ([`Host.connect`]); nil where it was not told.
-  held?: {string}
 end
 
 --- A function of an MCP server's module, as it runs: what the snippet's checker reads as the tool's own types.
@@ -666,10 +663,16 @@ local function answer_to(loading: Loading, modules: Modules, capture: Capture, c
   -- Each request starts the calls' state anew: what a cancelled call or a closed task of the last one left goes.
   channel.replies, channel.reading, channel.arrived, channel.waiting = {}, false, nil, 0
   channel.changes = {}
+  -- What the sandbox holds read-only, so a write refused there is told as held, and one a grant reopened is not.
+  local held: mut {string} = {}
+  local named, _ = Json.to_array(request["held"])
+  for _, path in ipairs(named or {}) do
+    if path is string then held[#held + 1] = path end
+  end
   -- Connected anew for each request: a snippet that connects Host itself changes only its own run.
   Host.connect(transport_of(channel), function(change: Host.Change)
     channel.changes[#channel.changes + 1] = change
-  end, checks_of(loading), loading.held)
+  end, checks_of(loading), held)
   local trouble = provide(modules, code)
   if trouble ~= nil then return { id = id, refused = Json.array({ trouble }) } end
   local refusals = unloadable(loading, code)
@@ -744,14 +747,6 @@ local function capture_on(output: integer, null: integer): Capture
 end
 
 function worker.main(given?: {string}): integer
-  -- What the sandbox holds read-only, so a write refused there is told as held, and one a grant reopened is not.
-  local held: mut {string} = {}
-  local sandbox = Sandbox.held()
-  if sandbox ~= nil then
-    for _, cap in ipairs(Sandbox.caps(sandbox)) do
-      held[#held + 1] = cap.at_most
-    end
-  end
   local options, why = Pipeline.alone()
   if options == nil then
     local _, _ = Fs.put(Fs.stderr, "cosmic: agent worker: " .. why .. "\n")
@@ -796,12 +791,12 @@ function worker.main(given?: {string}): integer
   -- A snippet runs once and no one reads it after: an unused name is no reason to refuse it.
   options.lax = true
   local loading: Loading = { cosmic = cosmic, roots = roots, found = found, carried = carried, options = options,
-    kept = Pipeline.kept_alone(SNIPPET, options), held = held }
+    kept = Pipeline.kept_alone(SNIPPET, options) }
   local channel: Channel = { input = input, out = out, pending = "", id = Json.null, next_call = 1, replies = {},
     reading = false, waiting = 0, changes = {} }
   Host.connect(transport_of(channel), function(change: Host.Change)
     channel.changes[#channel.changes + 1] = change
-  end, checks_of(loading), loading.held)
+  end, checks_of(loading), {})
   while true do
     local line = line_of(channel)
     if line == nil then break end

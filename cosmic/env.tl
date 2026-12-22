@@ -40,16 +40,13 @@ local record Env
     "COSMIC_CA_ROOTS"
     --- The lock's path, handed to a child that would take it.
     "COSMIC_REBUILD_LOCK_HANDED"
-    --- "must" fails a test that cannot be confined.
-    "COSMIC_SANDBOX"
-    --- "1" lets a confined test's sandbox show the host's /proc, read-only,
-    --- where the kernel refuses it a procfs of its own.
-    "COSMIC_SANDBOX_HOST_PROC"
     --- "0" has the tool work out the identities its stamps hold, reading none.
     "COSMIC_STAMPS"
     --- "1" runs every test.
     "COSMIC_TEST_ALL"
     --- "0" stands no test that runs the program on the modules it read, only says how many would have stood.
+    --- Any other value has a run that a test starts keep what its tests read, and so stand on it later, which it
+    --- does not of itself until some is kept.
     "COSMIC_TEST_OBSERVED"
     --- "1" starts no test after the first failure.
     "COSMIC_TEST_BAIL"

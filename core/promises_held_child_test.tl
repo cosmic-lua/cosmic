@@ -191,10 +191,11 @@ local function test_a_unix_socket_below_abi_9_fails_a_start_that_binds_a_directo
   -- show no directory below ABI 9: Lua's check of it is one stat of a path, which a
   -- swap may outrun, so the child refuses a path that is a directory when bound.
   local function with_u(shown: {string}): raw_process.Sandbox
-    local sandbox = fixture.rooted_with(probe, shown)
-    local reads = assert(sandbox.unveil).reads
-    reads[#reads + 1] = tmp .. "/u.file" -- checked: view_written
-    return { ...sandbox, sockets = { "unix" },
+    local paths: mut {string} = { tmp .. "/u.file" }
+    for _, path in ipairs(shown) do
+      paths[#paths + 1] = path
+    end
+    return { ...fixture.rooted_with(probe, paths), sockets = { "unix" },
       grants = { { path = probe, access = "rx" }, { path = tmp .. "/u.file", access = "u" } } }
   end
   local pid, why = start(probe, with_u({}))

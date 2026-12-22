@@ -10,6 +10,7 @@ local ParseDerive = require("internal.build.parse_derive")
 local Scopes = require("lang.scopes")
 local RecordCalls = require("internal.build.syntax_record_calls")
 local RecordSplices = require("internal.build.syntax_record_splices")
+local type SourceParse = require("internal.build.source_parse")
 local SyntaxNode = require("internal.build.syntax_node")
 local positions = require("internal.build.positions")
 local gen_syscalls = require("internal.build.gen_syscalls")
@@ -101,7 +102,7 @@ end
 
 --- Resolves the calls the build completes in `module` of `build` (the text of `file`) and replaces the module's text
 --- with the text resolved. Answers the splices made, the last in the source first, none where the text has no such
---- call: a place in the text the build now holds is the source's moved by those before it ([`RecordCalls.unspliced`]).
+--- call. The build tells the module's errors at their places in the file ([`SourceParse.Source.steps`]).
 --- Nil and why where a call cannot be resolved.
 function TreeProgram.splice(build: Driver.Build, module: string, file: string): {RecordCalls.Splice}?, string
   local read = build:parsed(module)
@@ -164,7 +165,14 @@ function TreeProgram.splice(build: Driver.Build, module: string, file: string): 
     return nil, found.refusal
   end
   local resolved = RecordCalls.spliced(read.text, found.splices)
-  if resolved ~= read.text and build:replace(module, resolved) == nil then
+  local steps: mut {SourceParse.Step} = { { text = read.text, splices = RecordCalls.pieces(found.splices) } }
+  if #read.splices > 0 then
+    steps[#steps + 1] = { text = read.source.text, splices = read.splices }
+  end
+  for _, step in ipairs(read.source.steps) do
+    steps[#steps + 1] = step
+  end
+  if resolved ~= read.text and build:replace(module, resolved, nil, steps) == nil then
     return nil, file .. ": the new checker's build lost the module " .. module
   end
   return found.splices, ""

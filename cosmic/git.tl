@@ -2224,10 +2224,13 @@ local function remote_of(url: string, opts: RemoteOptions, redirected: string): 
   if scheme ~= nil and userinfo ~= nil and rest ~= nil then
     return refuse(scheme .. rest .. " has credentials in its URL; send them in opts.headers")
   end
-  local headers: mut {string:string} = { ["User-Agent"] = "git/cosmic" }
+  local headers: mut {string:string} = {}
+  local named = false
   for k, v in pairs(opts.headers or {}) do
     headers[k] = v
+    named = named or k:lower() == "user-agent"
   end
+  if not named then headers["User-Agent"] = "git/cosmic" end
   return {
     url = url, base = (url:gsub("/+$", "")), headers = headers, timeout_ns = opts.timeout_ns,
     classical = opts.classical, script = opts.script, sent = opts.sent, redirected = redirected,

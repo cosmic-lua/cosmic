@@ -176,9 +176,8 @@ local function test_the_environment_is_the_policys_alone(tmp: string)
   assert(passed ~= nil, "the test has no TMPDIR to pass through")
   local hidden: string?
   for name in pairs(sys.environ()) do
-    -- PWD aside: a macOS start sets it where the policy names none; COSMIC_SANDBOX_HELD, which a start sets to
-    -- what it holds the child to ([`Sandbox.held`]).
-    if name ~= "TMPDIR" and name ~= "PWD" and name ~= "COSMIC_SANDBOX_HELD" and hidden == nil then
+    -- PWD aside: a macOS start sets it where the policy names none.
+    if name ~= "TMPDIR" and name ~= "PWD" and hidden == nil then
       hidden = name
     end
   end
@@ -209,6 +208,15 @@ local function test_tmp_is_made_writable_named_by_tmpdir_and_removed(tmp: string
   assert(dir ~= nil and out.said:find("\nhello\n", 1, true) ~= nil, out.said)
   assert(dir:find("cosmic-sandbox-", 1, true), dir)
   assert(not assert(Fs.status(dir)).exists, dir .. " was left behind")
+  -- A TMPDIR the policy names stays where a grant lets the child write and make files there, else it is `tmp`'s.
+  local own = assert(Fs.absolute(tmp)) .. "/named"
+  assert(Fs.mkdirs(own))
+  local kept = under(probe, { grants = itself(probe, { { path = own, letters = "rwc" } }),
+    setup = { tmp = true, set_env = { TMPDIR = own } } }, { "env", "TMPDIR" })
+  assert(kept.said == "TMPDIR=" .. own .. "\n", kept.said)
+  local over = under(probe, { grants = itself(probe, { { path = own, letters = "r" } }),
+    setup = { tmp = true, set_env = { TMPDIR = own } } }, { "env", "TMPDIR" })
+  assert(over.said:find("cosmic-sandbox-", 1, true) ~= nil, over.said)
   -- A sibling of it is not the child's.
   local sibling = under(probe, policy, { "write", tmp .. "/outside", "x" })
   assert(sibling.code == 1 and sibling.said:find(DENIED, 1, true) ~= nil, sibling.said)

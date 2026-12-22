@@ -7,10 +7,12 @@
 --- the system in its key.
 
 local Child = require("cosmic.child")
+local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Net = require("cosmic.net")
 local Policy = require("cosmic.agent.policy")
+local Poll = require("cosmic.poll")
 local Server = require("cosmic.http.server")
 local Stream = require("cosmic.stream")
 local agent_fixture = require("internal.build.agent_fixture")
@@ -39,8 +41,8 @@ local record Ran
 end
 
 --- Runs `cosmic agent` with `args` in a project of `tmp`, its home there
---- too, with no credential but what `extra` sets.
-local function agent(tmp: string, args: {string}, extra?: {string: string}): Ran
+--- too, with no credential but what `extra` sets, and `input` its standard input.
+local function agent(tmp: string, args: {string}, extra?: {string: string}, input?: string): Ran
   local base = assert(Fs.absolute(searchable.open(tmp)))
   local work, home = base .. "/work", base .. "/home"
   assert(Fs.mkdirs(work))
@@ -59,7 +61,7 @@ local function agent(tmp: string, args: {string}, extra?: {string: string}): Ran
     argv[#argv + 1] = word
   end
   local started = Test.cosmic(argv, { env = env, cwd = work, timeout_ns = Child.FOREVER,
-    stdin = "null", stdout = "capture", stderr = "capture" })
+    stdin = if input == nil then "null" else nil end, input = input, stdout = "capture", stderr = "capture" })
   local result = assert(Child.run(started.argv, started.options))
   return { code = result.code or -1, out = result.stdout or "", err = result.stderr or "", work = work }
 end
@@ -200,6 +202,185 @@ local function test_a_held_session_writes_to_a_file_open_for_writing_alone(tmp: 
     Test.skip(said)
   end
   assert(result.code == 2 and said:find("no credential", 1, true) ~= nil, tostring(result.code) .. ": " .. said)
+end
+
+--- The process ids whose start memory names the variable `name`.
+local function started_with(name: string): {string}
+  local found: mut {string} = {}
+  for _, entry in ipairs(assert(Fs.list("/proc"))) do
+    if entry:find("^%d+$") ~= nil then
+      local text, _ = Fs.read("/proc/" .. entry .. "/environ")
+      if text ~= nil and ("\0" .. text):find("\0" .. name .. "=", 1, true) ~= nil then
+        found[#found + 1] = entry
+      end
+    end
+  end
+  return found
+end
+
+--- A held rpc session reads commands longer than one read of its standard input, the last with no newline, whole; and
+--- of its processes only the first, which the caller handed the key in its environment, started with the key's name.
+local function test_a_held_rpc_reads_long_lines_and_is_handed_its_key_by_a_descriptor(tmp: string)
+  local bodies: mut {string} = {}
+  local with_key: {string} = {}
+  local with_url: {string} = {}
+  local long: mut {string} = {}
+  for i = 1, 2 do
+    local words: mut {string} = {}
+    for n = 1, 40000 do
+      words[n] = tostring(i * 1000000 + n)
+    end
+    local whole = table.concat(words, " ")
+    long[#long + 1] = whole
+  end
+  local ran: Ran? = nil
+  local _served = assert(Server.serving({ limits = { body_bytes = 4 * 1024 * 1024 },
+    handle = function(req: Server.Request): Server.Reply
+      local body = assert(Stream.read_all(req.body))
+      bodies[#bodies + 1] = body
+      with_key, with_url = started_with("ANTHROPIC_API_KEY"), started_with("ANTHROPIC_BASE_URL")
+      return { status = 200, headers = { ["Content-Type"] = "text/event-stream" },
+        body = agent_fixture.streamed(assert(Json.encode(agent_fixture.text_reply("ok")))) }
+    end }, function(address: Net.Address)
+      ran = agent(tmp, { "rpc" }, { ANTHROPIC_API_KEY = "k", ANTHROPIC_BASE_URL = "http://127.0.0.1:" ..
+          tostring(address.port) }, '{"type":"prompt","text":"' .. long[1]! .. '"}\n{"type":"prompt","text":"' ..
+          long[2]! .. '"}')
+    end))
+  local result = assert(ran)
+  if result.err:find("the session's sandbox", 1, true) ~= nil and ChildPolicy.unsandboxable(result.err) then
+    Test.skip(result.err)
+  end
+  assert(result.code == 0 and #bodies == 2, tostring(result.code) .. ": " .. result.err)
+  assert(bodies[1]!:find(long[1]!, 1, true) ~= nil and bodies[2]!:find(long[2]!, 1, true) ~= nil)
+  assert(#with_key == 1 and #with_url > 1, table.concat(with_key, " ") .. "; " .. table.concat(with_url, " "))
+end
+
+--- An abort behind a follow_up of megabytes is read within a few steps of the turn (one, but where this host is slow to
+--- fill the pipe): the pipe holds 64 KiB of them, and a turn that read only those at each step would go on to the end.
+local function test_an_abort_behind_a_long_command_stops_the_turn(tmp: string)
+  local bodies = 0
+  local ran: Ran? = nil
+  local _served = assert(Server.serving({ limits = { body_bytes = 16 * 1024 * 1024 },
+    handle = function(req: Server.Request): Server.Reply
+      local body = assert(Stream.read_all(req.body))
+      bodies = bodies + 1
+      local again: Json.Value = { content = { { type = "tool_use", id = "t" .. tostring(bodies), name = "run",
+        input = { code = "local _ = 1" } } }, stop_reason = "tool_use" }
+      local over = body:find("xxxx", 1, true) ~= nil or bodies > 20
+      return { status = 200, headers = { ["Content-Type"] = "text/event-stream" },
+        body = agent_fixture.streamed(assert(Json.encode(if over then agent_fixture.text_reply("ok") else again end))) }
+    end }, function(address: Net.Address)
+      ran = agent(tmp, { "rpc" }, { ANTHROPIC_API_KEY = "k", ANTHROPIC_BASE_URL = "http://127.0.0.1:" ..
+          tostring(address.port) }, '{"type":"prompt","text":"go"}\n{"type":"follow_up","text":"' ..
+          ("x"):rep(12 * 1024 * 1024) .. '"}\n{"type":"abort"}\n')
+    end))
+  local result = assert(ran)
+  if result.err:find("the session's sandbox", 1, true) ~= nil and ChildPolicy.unsandboxable(result.err) then
+    Test.skip(result.err)
+  end
+  assert(result.code == 0 and result.out:find('"error":"stopped by the user"', 1, true) ~= nil, result.err)
+  assert(bodies <= 10, tostring(bodies))
+end
+
+--- A line is joined once, not at each read: joined at each, one this long takes a minute, not under a second.
+local function test_a_very_long_line_is_read_in_time(tmp: string)
+  local started = Clock.monotonic_ns()
+  local ran = agent(tmp, { "rpc", "--sandbox", "off" }, { ANTHROPIC_API_KEY = "k" },
+    '{"type":"nothing","pad":"' .. ("x"):rep(48 * 1024 * 1024) .. '"}\n')
+  assert(ran.code == 0 and ran.out:find("not a command", 1, true) ~= nil, ran.err)
+  assert(Clock.monotonic_ns() - started < Clock.seconds(20))
+end
+
+--- Runs `go` with the standard input of `cosmic agent rpc`, unheld, against the API at `address`, and what reads its
+--- events until one holds a text; the session then ends well.
+local function with_rpc(tmp: string, address: Net.Address,
+                        go: function(stdin: Stream.Writer, until_said: function(text: string)))
+  local base = assert(Fs.absolute(searchable.open(tmp)))
+  local env = Test.environment()
+  env["HOME"] = base .. "/home"
+  env["XDG_CACHE_HOME"] = nil
+  env["ANTHROPIC_API_KEY"] = "k"
+  env["ANTHROPIC_BASE_URL"] = "http://127.0.0.1:" .. tostring(address.port)
+  assert(Fs.mkdirs(base .. "/home"))
+  assert(Fs.mkdirs(base .. "/work"))
+  local started = Test.cosmic({ "agent", "rpc", "--sandbox", "off" }, { env = env, cwd = base .. "/work",
+    timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream", stderr = "inherit" })
+  local child <close> = assert(Child.start(started.argv, started.options))
+  local stdin, lines = assert(child.stdin_stream), Stream.lines(assert(child.stdout_stream))
+  go(stdin, function(text: string)
+    while true do
+      local line, why = lines:read()
+      assert(line is string, tostring(why))
+      if line:find(text, 1, true) ~= nil then return end
+    end
+  end)
+  assert(stdin:close())
+  assert(assert(child:wait()).code == 0)
+end
+
+--- An API whose first `calls` replies each run `code`, and whose later ones end the turn: how many it was asked for
+--- while `go` ran with its address.
+local function api_of(calls: integer, code: string, go: function(address: Net.Address)): integer
+  local bodies = 0
+  local _served = assert(Server.serving({ limits = { body_bytes = 32 * 1024 * 1024 },
+    handle = function(req: Server.Request): Server.Reply
+      local _ = assert(Stream.read_all(req.body))
+      bodies = bodies + 1
+      local call: Json.Value = { content = { { type = "tool_use", id = "t" .. tostring(bodies), name = "run",
+        input = { code = code } } }, stop_reason = "tool_use" }
+      return { status = 200, headers = { ["Content-Type"] = "text/event-stream" }, body = agent_fixture.streamed(
+        assert(Json.encode(if bodies <= calls then call else agent_fixture.text_reply("ok") end))) }
+    end }, go))
+  return bodies
+end
+
+--- A command that comes a byte at a time holds no turn for long, though a tool asks for a stop at each of its rows: the
+--- turn runs to its end, and the command is read once its rest comes.
+local function test_a_command_half_written_holds_no_turn(tmp: string)
+  local code = 'print(#Host.history("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 400) ' ..
+    'SELECT i FROM n"))'
+  local bodies = api_of(1, code, function(address: Net.Address)
+    with_rpc(tmp, address, function(stdin: Stream.Writer, until_said: function(text: string))
+      assert(stdin:write('{"type":"prompt","text":"go"}\n{"type":'))
+      until_said('"type":"tool"')
+      assert(stdin:write('"'))
+      local done = false
+      local slowly = Poll.spawn(function()
+        while not done do
+          assert(stdin:write("n"))
+          assert(Clock.sleep(Clock.ms(40)))
+        end
+      end)
+      local asked = Clock.monotonic_ns()
+      until_said('"type":"end"')
+      local took = Clock.monotonic_ns() - asked
+      done = true
+      assert(slowly:join())
+      assert(took < Clock.seconds(10), tostring(took))
+      assert(stdin:write('"}\n'))
+      until_said("not a command")
+    end)
+  end)
+  assert(bodies == 2, tostring(bodies))
+end
+
+--- A long command that comes steadily, in bursts whose gaps are more than one line's waits in all, is read to its end
+--- with the abort behind it.
+local function test_an_abort_behind_a_steady_upload_stops_the_turn(tmp: string)
+  local bodies = api_of(60, "local _ = 1", function(address: Net.Address)
+    with_rpc(tmp, address, function(stdin: Stream.Writer, until_said: function(text: string))
+      assert(stdin:write('{"type":"prompt","text":"go"}\n'))
+      until_said('"type":"tool"')
+      assert(stdin:write('{"type":"nothing","pad":"'))
+      for _ = 1, 12 do
+        assert(stdin:write(("x"):rep(256 * 1024)))
+        assert(Clock.sleep(Clock.ms(100)))
+      end
+      assert(stdin:write('"}\n{"type":"abort"}\n'))
+      until_said('"type":"end"')
+    end)
+  end)
+  assert(bodies < 30, tostring(bodies))
 end
 
 --- A held session reads the file `--run-text` names outside its working directory.

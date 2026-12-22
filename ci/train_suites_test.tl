@@ -1,4 +1,4 @@
---- `train-suites`, against a git that answers from a table and an output
+--- What a train runs of the slow suites, against a git that answers from a table and an output
 --- kept in a list; no test runs the host's git.
 local ChangedPaths = require("ci.changed_paths")
 local GithubFake = require("ci.github_fake")
@@ -6,7 +6,7 @@ local TrainSuites = require("ci.train_suites")
 
 local BASE <const> = ("a1"):rep(20)
 
---- What `train-suites` says to $GITHUB_OUTPUT, and its status, for a HEAD
+--- What it says to $GITHUB_OUTPUT, and its status, for a HEAD
 --- whose message is `message` and which changed `paths`; `broken`
 --- starts the git command that fails.
 local function chosen(message: string, paths: {string}, broken: string, alone?: boolean): string, integer
@@ -61,7 +61,7 @@ local function test_a_train_runs_its_share_and_what_its_change_reaches()
 end
 
 --- Where git cannot say what changed, the checked suite runs whole; where it
---- cannot read HEAD, the step fails. A HEAD that names no share leaves ci.yml its own list.
+--- cannot read HEAD, the step fails. A HEAD that names no share runs both suites whole.
 local function test_what_it_cannot_tell_runs_whole()
   for _, broken in ipairs({ "fetch", "diff" }) do
     local said, code = chosen(SHARE, { "lang/x.tl" }, broken)
@@ -71,7 +71,7 @@ local function test_what_it_cannot_tell_runs_whole()
   local _, failed = chosen(SHARE, { "lang/x.tl" }, "log")
   assert(failed == 1)
   local said, code = chosen("Fix\n", { "lang/x.tl" }, "")
-  assert(code == 0 and said:find("checked=", 1, true) == nil and said:find("join=run", 1, true) ~= nil, said)
+  assert(code == 0 and said:find('"linux-x86_64-checked-narrowing-3"', 1, true) ~= nil and said:find("join=run", 1, true) ~= nil, said)
 end
 
 --- The share is read from the train's own lines alone, and the next

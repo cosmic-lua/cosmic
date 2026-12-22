@@ -12,6 +12,7 @@ local DriverFixture = require("ci.driver_fixture")
 local Fixture = require("ci.fixture")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
+local Jobs = require("ci.jobs")
 local State = require("ci.state")
 local Test = require("cosmic.test")
 
@@ -494,9 +495,8 @@ end
 --- hold, and passes where they did; without it (a local run) it passes
 --- either way. It writes the report to the summary in every case. Like
 --- every operation on such a leg, the probe runs with each `cosmic test`
---- worker required sandboxed (COSMIC_TEST_SANDBOX=1) and each confine
---- of a test held to confining (COSMIC_SANDBOX=must), and without
---- either where the leg does not require it.
+--- worker required sandboxed (COSMIC_TEST_SANDBOX=1), and without that
+--- where the leg does not require it.
 local function test_the_sandbox_phase_fails_where_confinement_is_unavailable(tmp: string)
   local base, project = command(tmp)
   local cases: {SandboxCase} = {
@@ -511,7 +511,7 @@ local function test_the_sandbox_phase_fails_where_confinement_is_unavailable(tmp
     assert(Fs.mkdirs(runner_temp))
     assert(Fs.write(fake .. "/AGENTS.md", "fixture\n"))
     Fixture.write(fake .. "/o/bin/cosmic", "#!/bin/sh\nprintf '| Part |\\n\\n" ..
-        case.said .. "\\nswitch=%s mode=%s.\\n' \"$COSMIC_TEST_SANDBOX\" \"$COSMIC_SANDBOX\"\n", 493)
+        case.said .. "\\nswitch=%s.\\n' \"$COSMIC_TEST_SANDBOX\"\n", 493)
     local summary = runner_temp .. "/summary.md"
     local outcome = Fixture.call("sandbox-" .. case.name, append(base, { "platform", "sandbox" }),
       project, tmp .. "/logs", context(fake, runner_temp, {
@@ -519,14 +519,13 @@ local function test_the_sandbox_phase_fails_where_confinement_is_unavailable(tmp
         COSMIC_CI_REQUIRE_SANDBOX = case.require,
         -- Unset for the driver, whatever this test's own run was given
         -- (a developer's COSMIC_TEST_SANDBOX=0, or ci.yml's driver
-        -- check's; internal/build/test_inputs.tl pins COSMIC_SANDBOX): the leg
-        -- sets each, or leaves it.
-        COSMIC_TEST_SANDBOX = "", COSMIC_SANDBOX = "",
+        -- check's): the leg sets it, or leaves it.
+        COSMIC_TEST_SANDBOX = "",
       }))
     assert(outcome.result.ok == case.ok, "the sandbox phase answered " ..
         tostring(outcome.result.ok) .. " where the probe said " .. case.said)
     Fixture.contains(summary, case.said)
-    Fixture.contains(summary, if case.require == "1" then "switch=1 mode=must." else "switch= mode=." end)
+    Fixture.contains(summary, if case.require == "1" then "switch=1." else "switch=." end)
     if not case.ok then Fixture.contains(outcome.err, "cannot confine a test") end
   end
 end
@@ -779,12 +778,12 @@ local function test_a_sandboxed_fixture_keeps_verdicts_beside_the_legs(tmp: stri
     { event = "workflow_dispatch", stands = false } }
   for _, case in ipairs(cases) do
     local env: {string:string} = { COSMIC_CI_REQUIRE_SANDBOX = "1", COSMIC_CI_EVENT = case.event,
-      COSMIC_TEST_SANDBOX = "1", COSMIC_SANDBOX = "must",
+      COSMIC_TEST_SANDBOX = "1",
       COSMIC_VERDICT_CACHE = tmp .. "/v/verdicts.db", COSMIC_BUILD_CACHE = tmp .. "/build.db" }
     local fixture = Orchestration.fixture(env, tmp .. "/tmp", tmp .. "/fixture-compiles.db",
       fixtures)
     assert(fixture["COSMIC_VERDICT_CACHE"] == fixtures, "the fixture keeps its verdicts apart")
-    assert(fixture["COSMIC_TEST_SANDBOX"] == "1" and fixture["COSMIC_SANDBOX"] == "must",
+    assert(fixture["COSMIC_TEST_SANDBOX"] == "1",
       "the fixture's workers are sandboxed where the leg's are")
     assert((fixture["COSMIC_TEST_NO_SHARED"] == nil) == case.stands, case.event)
     assert(fixture["COSMIC_BUILD_CACHE"] == tmp .. "/fixture-compiles.db")
@@ -799,7 +798,7 @@ end
 local function test_fixture_run_shares_only_a_sandboxed_fixtures_verdicts(tmp: string)
   local Orchestration = require("ci.orchestration")
   local legs: {string:{string:string}} = {
-    linux = { COSMIC_CI_REQUIRE_SANDBOX = "1", COSMIC_TEST_SANDBOX = "1", COSMIC_SANDBOX = "must" },
+    linux = { COSMIC_CI_REQUIRE_SANDBOX = "1", COSMIC_TEST_SANDBOX = "1" },
     macos = { COSMIC_CI_DECLARED_KEYS = "1" },
   }
   for leg, values in pairs(legs) do
@@ -1314,18 +1313,9 @@ local function test_the_native_suite_writes_its_row_and_a_lost_row_fails_nothing
   end
 end
 
---- ci.yml's platform legs on a full run, by name: the entries of the
---- `include` list the scheduled run takes, one of
---- those the expression chooses between (internal/build/workflows_test.tl reads both).
-local function full_run_legs(platform: CiWorkflow.Job): {string: {string: string}}
-  local matrix = assert(assert(platform.strategy).matrix)
-  local include = matrix.include
-  assert(include is string, "the platform job's include is no expression")
-  -- The scheduled run's list, which a manual run of main also runs; a manual run of a branch runs the last, which
-  -- leaves macOS out.
-  local full = assert(include:match("%(github%.event_name == 'schedule' || github%.ref == 'refs/heads/main'[^)]-%) && " ..
-      "'(%[[^']-%])' || '%[[^']-%]'%) }}$"), "the legs are no run's choice: " .. include)
-  local entries, why: {{string: string}}?, string = Shape.decode_into(full, Shape.list(Shape.map(Shape.string)))
+--- ci.yml's platform legs on a full run, by name.
+local function full_run_legs(): {string: {string: string}}
+  local entries, why: {{string: string}}?, string = Shape.decode_into(Jobs.platform("full"), Shape.list(Shape.map(Shape.string)))
   assert(entries ~= nil, why)
   local legs: mut {string: {string: string}} = {}
   for _, entry in ipairs(entries) do
@@ -1387,7 +1377,7 @@ end
 local function platform_legs_and_env(): {string: {string: string}}, {string: string}
   local text = assert(Fs.read(".github/workflows/ci.yml"))
   local platform = assert(CiWorkflow.parse(text).jobs["platform"])
-  return full_run_legs(platform), assert(platform.env)
+  return full_run_legs(), assert(platform.env)
 end
 
 --- The fixed-point regression, the slowest fixture on every leg, runs
@@ -1660,12 +1650,12 @@ local function test_the_macos_leg_stands_on_verdicts_keyed_by_declarations(tmp: 
     local words, env = suite_run({
       COSMIC_CI_EVENT = event, COSMIC_CI_REQUIRE_SANDBOX = "0",
       -- As the macOS leg's environment, whatever the run of this test holds.
-      COSMIC_CI_DECLARED_KEYS = "1", COSMIC_TEST_SANDBOX = "", COSMIC_SANDBOX = "" })
+      COSMIC_CI_DECLARED_KEYS = "1", COSMIC_TEST_SANDBOX = "" })
     assert(table.concat(words, " ") == "test",
       event .. ": the macOS leg ran --all")
     assert(env["COSMIC_TEST_NO_SHARED"] == nil, event .. ": the macOS leg stands on no shared verdict")
     assert(env["COSMIC_CI_DECLARED_KEYS"] == nil, event .. ": the suite was given the driver's switch")
-    assert((env["COSMIC_TEST_SANDBOX"] or "") == "" and env["COSMIC_SANDBOX"] ~= "must",
+    assert((env["COSMIC_TEST_SANDBOX"] or "") == "",
       event .. ": the macOS leg's suite was held to a sandbox")
   end
   local all, scheduled = suite_run({ COSMIC_CI_EVENT = "schedule",
@@ -1713,8 +1703,7 @@ local function test_a_listed_module_runs_where_it_would_stand(tmp: string)
   assert(Fs.write(project .. "/a_test.tl", "local function test_a()\n  assert(true)\nend\n"))
   assert(Fs.write(project .. "/b_test.tl", "local function test_b()\n  assert(true)\nend\n"))
   local env = Fixture.environment({ COSMIC_TEST_SANDBOX = "0",
-    COSMIC_VERDICT_CACHE = "0", COSMIC_TEST_ALL = "", COSMIC_TEST_NO_SHARED = "",
-    COSMIC_SANDBOX = "", TMPDIR = tmp })
+    COSMIC_VERDICT_CACHE = "0", COSMIC_TEST_ALL = "", COSMIC_TEST_NO_SHARED = "", TMPDIR = tmp })
   local function run(label: string, words: {string}): string
     local outcome = Fixture.call_with_environment(label, append({ host }, words), project,
       tmp .. "/logs", env)
@@ -1936,11 +1925,11 @@ local function test_noexec_launcher_declares_its_grant_and_keeps_keyed_verdicts(
     assert(Orchestration.noexec_fixture(target), target .. ": no noexec fixture scheduled")
     local env = Orchestration.fixture_run("launcher_noexec", {
       COSMIC_CI_EVENT = "push", COSMIC_CI_REQUIRE_SANDBOX = "1",
-      COSMIC_TEST_SANDBOX = "1", COSMIC_SANDBOX = "must",
+      COSMIC_TEST_SANDBOX = "1",
       COSMIC_FIXTURE_TARGET = target,
       COSMIC_VERDICT_CACHE = tmp .. "/verdicts.db",
     }, tmp .. "/tmp", tmp .. "/compiles.db")
-    assert(env["COSMIC_TEST_SANDBOX"] == "1" and env["COSMIC_SANDBOX"] == "must")
+    assert(env["COSMIC_TEST_SANDBOX"] == "1")
     assert(env["COSMIC_VERDICT_CACHE"] == tmp .. "/fixtures.db" and env["COSMIC_TEST_NO_SHARED"] == nil)
   end
   for _, target in ipairs({ "aarch64-macos", "x86_64-windows", "", "unknown" }) do
@@ -2017,7 +2006,7 @@ local function test_a_fixture_is_given_its_legs_promises(tmp: string)
   for _, source in ipairs({ "format", "runtime" }) do
     local env: {string:string} = {
       COSMIC_WORKER = "linux-x86_64-checked", COSMIC_CI_EVENT = "push",
-      COSMIC_TEST_SANDBOX = "1", COSMIC_SANDBOX = "must",
+      COSMIC_TEST_SANDBOX = "1",
       COSMIC_VERDICT_CACHE = tmp .. "/verdicts.db",
     }
     env = Orchestration.promise(env)
@@ -2029,7 +2018,6 @@ local function test_a_fixture_is_given_its_legs_promises(tmp: string)
     assert((given:gsub("env:COSMIC_FIXTURE_[%w_]+,", "")) == candidate,
       "the fixture changed its leg's promises: " .. given)
     assert(fixture["COSMIC_TEST_LEG"] == "linux-x86_64-checked")
-    assert(fixture["COSMIC_SANDBOX"] == "must", "fixture confinement is no longer held")
     assert(fixture["COSMIC_TEST_SANDBOX"] == (if source == "runtime" then "1" else "0" end))
   end
   local words, candidate = suite_run({ COSMIC_WORKER = "linux-x86_64-checked" })
