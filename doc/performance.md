@@ -104,4 +104,16 @@ the test files, which hold the standard library's hot paths (JSON, SQLite,
 streams, CSV, and more), and prints nanoseconds per operation. It
 measures; no test reads its numbers. doc/testing.md says how to write one.
 
+The HTTP server's own are `bench_a_request_on_a_kept_connection`
+([`cosmic/http/server_test.tl`]) and, for one wait of the event loop,
+`bench_a_byte_passed_between_two_tasks` ([`cosmic/poll_test.tl`]). They
+need no load generator, and `--against` a second checkout compares the
+two sides in alternation:
+
+```sh
+bin/cosmic test --bench --against <old> cosmic/http/server_test.tl cosmic/poll_test.tl
+```
+
 [`core/profile.h`]: ../core/profile.h
+[`cosmic/http/server_test.tl`]: ../cosmic/http/server_test.tl
+[`cosmic/poll_test.tl`]: ../cosmic/poll_test.tl
