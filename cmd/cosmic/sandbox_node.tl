@@ -115,10 +115,11 @@ function sandbox_node.with(opts: sandbox_node.Options): Child.Result?, string
       end
     end)
     local _closing <close> = Defer.new(function() node:close() end)
-    local unjoined: Failure? = Failure.new("cancelled")
+    -- Why the node is not up; "" once it is.
+    local unjoined = "cancelled"
     local joining = Poll.spawn(function()
       local joined, trouble = node:up()
-      unjoined = if joined == nil then trouble else nil end
+      unjoined = if joined == nil then tostring(trouble) else "" end
     end)
     local watching = Poll.spawn(function()
       local signal, _ = guard:wait()
@@ -133,8 +134,8 @@ function sandbox_node.with(opts: sandbox_node.Options): Child.Result?, string
       why = refused .. tostring(unreleased)
     elseif signal ~= 0 then
       result = { signal = signal, ok = false, timed_out = false, captured = {}, truncated = false }
-    elseif unjoined ~= nil then
-      why = refused .. tostring(unjoined)
+    elseif unjoined ~= "" then
+      why = refused .. unjoined
     else
       local late = shown()
       if late ~= nil then
