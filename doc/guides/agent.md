@@ -595,7 +595,8 @@ cost a quarter more at `medium` on the same evals and passed no more, and
 Each session is kept in `sessions.db`, in `$XDG_DATA_HOME/cosmic/agent`
 (by default `~/.local/share/cosmic/agent`): each message, each tool's
 whole output, and each request with its tokens and cost. It is
-written before it is shown.
+written before it is shown. This list is from another recording than
+the transcripts above, one with a session more:
 
 ```text
   id  started              model              msgs  context     cost  first prompt
