@@ -53,6 +53,14 @@ local function run(argv: {string}, files?: {string: string}, host?: Host): integ
       said[#said + 1] = line
       return bare.ok
     end,
+    forward = function(node: shared.Node, routes: {shared.Route}, _: function(line: string)): integer
+      local line = "forward " .. node.hostname
+      for _, r in ipairs(routes) do
+        line = line .. (" %d=%s %d"):format(r.at, r.host, r.port)
+      end
+      said[#said + 1] = line
+      return bare.ok
+    end,
     serve = function(plan: tailnet.Plan, _: function(line: string)): integer
       served = plan
       return bare.ok
@@ -150,6 +158,19 @@ local function test_connect_takes_a_host_and_a_port()
     local code2, _, said2 = run({ "tailscale", "connect", table.unpack(words) })
     assert(code2 == bare.refused and said2:find("usage: cosmic tailscale connect", 1, true) ~= nil, said2)
   end
+end
+
+local function test_forward_takes_ports()
+  local code, _, said = run({ "tailscale", "forward", "db:5432", "18080:wiki.example.ts.net:80", "[fd7a::1]:22",
+    "2222:[fd7a::1]:22", "1:100.64.0.1:2" }, nil, { last = "laptop" })
+  assert(code == 0 and said == "forward laptop 5432=db 5432 18080=wiki.example.ts.net 80 22=fd7a::1 22 " ..
+      "2222=fd7a::1 22 1=100.64.0.1 2", said)
+  for _, word in ipairs({ "db", "5432", "80:5432", "db:0", "db:65536", "0:db:1", "70000:db:1", ":5432", "a:b:1",
+      "http://db:80", "fd7a::1:22", "" }) do
+    local code2, _, said2 = run({ "tailscale", "forward", word })
+    assert(code2 == bare.refused and said2:find("usage: cosmic tailscale forward", 1, true) ~= nil, word .. ": " .. said2)
+  end
+  assert(run({ "tailscale", "forward" }) == bare.refused)
 end
 
 --- The last hostname given is the default, but one of a state elsewhere

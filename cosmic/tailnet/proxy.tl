@@ -891,18 +891,16 @@ function Proxy.or_direct(dial: Proxy.Dial, direct?: Proxy.Dial): Proxy.Dial
   end
 end
 
---- Serves one client connection, as the module's header says, until its
---- tunnel ends; the caller closes `conn` ([`Net.serve`] does). Raises
---- where `opts.password` is empty or longer than 255 bytes.
-function Proxy.serve(conn: Net.Conn, opts: Proxy.Options)
+--- The settings `opts` asks for, each chosen.
+local function chosen(opts: Proxy.Options): Run
   local password = opts.password
   if password ~= nil and (#password == 0 or #password > 255) then
-    error("tailnet proxy: a password is 1 to 255 bytes", 2)
+    error("tailnet proxy: a password is 1 to 255 bytes", 3)
   end
   local t = opts.timeouts or {}
   local stats: Proxy.Stats = opts.stats or { open = 0, served = 0, refused = 0, up = 0, down = 0 }
   local log = opts.log
-  local run: Run = {
+  return {
     dial = opts.dial, pac = opts.pac, status = opts.status, home = opts.home, own = opts.own, stats = stats,
     -- Every line the proxy logs is of a refusal or a failure.
     log = function(line: string)
@@ -912,6 +910,28 @@ function Proxy.serve(conn: Net.Conn, opts: Proxy.Options)
     digest = if password ~= nil then Hash.sha256(password) else nil end,
     head = t.head or HEAD_NS, connect = t.connect or CONNECT_NS, idle = t.idle or IDLE_NS,
   }
+end
+
+--- Joins `conn`, a client that speaks its own protocol and no proxy's, to
+--- `port` of `host` by `opts.dial` until both have ended what they send;
+--- the caller closes `conn`. Of `opts` it reads `dial`, `log`, `stats`
+--- and `timeouts`: it asks for no password.
+function Proxy.forward(conn: Net.Conn, host: string, port: integer, opts: Proxy.Options)
+  local run = chosen(opts)
+  local far, why = run.dial(host, port, run.connect)
+  if far == nil then
+    run.log(("%s: %s"):format(target(host, port), tostring(why)))
+    return
+  end
+  carry(run, conn, far, "")
+  local _, _ = far:close()
+end
+
+--- Serves one client connection, as the module's header says, until its
+--- tunnel ends; the caller closes `conn` ([`Net.serve`] does). Raises
+--- where `opts.password` is empty or longer than 255 bytes.
+function Proxy.serve(conn: Net.Conn, opts: Proxy.Options)
+  local run = chosen(opts)
   local first, _ = read_before(conn, Clock.monotonic_ns() + run.head)
   if first == nil then return end
   if first:byte(1) == 5 then

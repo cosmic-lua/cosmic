@@ -3,7 +3,7 @@
 --- `tailscale` binary. A program asks the daemon with
 --- [`cosmic.tailscale`].
 ---
---- `cosmic tailscale <proxy|browse|run|connect> ...`,
+--- `cosmic tailscale <proxy|browse|run|connect|forward> ...`,
 --- below, needs no Tailscale on the machine: it joins a tailnet as a node
 --- of its own.
 ---
@@ -137,11 +137,12 @@
 --- What the tailnet does not name goes out by the machine's own network,
 --- directly, whatever proxy the environment named before. The proxy is
 --- the run's own, with a password drawn for it, and ends with it. The
---- node is the one a `proxy`, `browse` or `run` already runs, or one it
---- starts, and stops at its end; where the command that ran it ends
---- first, the connections through it end and the next starts it here. The
---- program is not given `TS_AUTHKEY` or `TS_AUTH_KEY`. SIGTERM and SIGHUP
---- are passed to it, and a terminal's Ctrl-C reaches it itself.
+--- node is the one a `proxy`, `browse`, `run` or `forward` already runs,
+--- or one it starts, and stops at its end; where the command that ran it
+--- ends first, the connections through it end and the next starts it
+--- here. The program is not given `TS_AUTHKEY` or `TS_AUTH_KEY`. SIGTERM
+--- and SIGHUP are passed to it, and a terminal's Ctrl-C reaches it
+--- itself.
 ---
 --- `cosmic tailscale connect host port`: joins standard input and output
 --- to a port of the tailnet, for a program that takes a command to
@@ -151,8 +152,23 @@
 ---     Host *.example.ts.net
 ---       ProxyCommand cosmic tailscale connect %h %p
 ---
---- It goes through a `proxy` or `browse` that runs already, and exits 5
---- where none does: each `ssh` would start and stop a node otherwise.
+--- It goes through the node of a `proxy`, `browse`, `run` or `forward`
+--- that runs already, and exits 5 where none does: each `ssh` would start
+--- and stop a node otherwise.
+---
+--- `cosmic tailscale forward [options] [port:]host:port...`: listens at a
+--- port of 127.0.0.1 and joins each connection to a port of the tailnet,
+--- for a program that takes neither a proxy nor a command (a database's
+--- app, a game):
+---
+---     cosmic tailscale forward db:5432 18080:wiki:80
+---
+--- makes `db`'s 5432 the one here, and `wiki`'s 80 this machine's 18080.
+--- It runs until it is stopped, through the node `run` would use. It asks
+--- for no password, as such a program could give none: while it runs, any
+--- program on this machine reaches those ports as you, so forward the few
+--- you need. TLS to a name at 127.0.0.1 fails its certificate check: give
+--- the program the name to expect, or use `run`.
 ---
 --- Without `--hostname`, each of these commands takes the last name given
 --- to a command whose node joined, `cosmic-proxy` before any. Commands of
@@ -167,7 +183,7 @@ local json: Flags.Option = { about = "the reply as JSON" }
 
 local command: Flags.Command = {
   about = "this machine's Tailscale; a proxy into a tailnet",
-  usage = "<browse|cert|connect|file|ping|proxy|run|status|whois> ...",
+  usage = "<browse|cert|connect|file|forward|ping|proxy|run|status|whois> ...",
   examples = {
     { line = "status", about = "this node and its peers" },
     { line = "whois 100.101.102.103", about = "who an address is" },
@@ -177,6 +193,7 @@ local command: Flags.Command = {
     { line = "browse", about = "serve the proxy and open a browser of its own into the tailnet" },
     { line = "run git clone https://code.example.ts.net/will/app", about = "run a program with the tailnet in reach" },
     { line = "connect hub 22", about = "a pipe to one port, for ssh's ProxyCommand" },
+    { line = "forward db:5432", about = "a tailnet port at 127.0.0.1, for a program that takes no proxy" },
   },
   subcommands = {
     status = {
@@ -264,6 +281,17 @@ local command: Flags.Command = {
           about = "where the node keeps its keys (default $XDG_DATA_HOME/cosmic/tailnet/<hostname>)" },
       },
       usage = "[options] host port",
+    },
+    forward = {
+      about = "reach ports of the tailnet at ports of 127.0.0.1",
+      spec = {
+        ["--hostname"] = { value = "name",
+          about = "the node's name on the tailnet (default the last one given, or cosmic-proxy)" },
+        ["--state"] = { value = "dir",
+          about = "where the node keeps its keys (default $XDG_DATA_HOME/cosmic/tailnet/<hostname>)" },
+        ["--control-url"] = { value = "url", about = "the control server (default Tailscale's)" },
+      },
+      usage = "[options] [port:]host:port...",
     },
     run = {
       about = "run a program with the tailnet in reach through its proxy variables",
