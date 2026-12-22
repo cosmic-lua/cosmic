@@ -670,6 +670,11 @@ local function strings_of(value: any, what: string): {string}
   return (assert(list, what .. ": " .. err))
 end
 
+local function object_of(value: any, what: string): {string: any}
+  local map, err: {string: any}?, string = Shape.into(value, Shape.map(Shape.any))
+  return (assert(map, what .. ": " .. tostring(err)))
+end
+
 local function needs_of(job: Job): {string}
   local needs = job.needs
   if needs == nil then return {} end
@@ -2035,8 +2040,8 @@ end
 --- the checked job, and tailnet-interop.yml's job, which runs
 --- cosmic/tailnet/interop_test.tl) has an entry in ci/capabilities.json,
 --- and each entry is such a leg: a renamed or mistyped leg would promise
---- nothing, silently. The test steps of tailnet-interop.yml and
---- macos-tests.yml give `cosmic test` their entry's list themselves.
+--- nothing, silently. The test step of tailnet-interop.yml gives
+--- `cosmic test` its entry's list itself.
 local function test_every_leg_has_its_promises_and_no_other_does()
   local record Capabilities
     legs: {string: {string}}
@@ -2069,11 +2074,6 @@ local function test_every_leg_has_its_promises_and_no_other_does()
   ran[interop_leg] = true
   assert(run_env["COSMIC_TEST_PROMISES"] == table.concat(loaded.legs[interop_leg] or {}, ","),
     "tailnet-interop.yml's COSMIC_TEST_PROMISES is not capabilities.json's " .. interop_leg)
-  local macos = job_of(assert(decoded_workflows()[DIR .. "/macos-tests.yml"]).jobs, "tests")
-  local macos_env = map_of(step_named(macos.steps, "run the tests", "macos-tests.yml: ").env)
-  assert(macos_env["COSMIC_TEST_LEG"] == "macos-aarch64" and
-      macos_env["COSMIC_TEST_PROMISES"] == table.concat(loaded.legs["macos-aarch64"] or {}, ","),
-    "macos-tests.yml's COSMIC_TEST_PROMISES is not capabilities.json's macos-aarch64")
   for name in pairs(ran) do
     assert(promised[name] == true, name .. ": a leg with no entry in capabilities.json")
   end
@@ -2095,6 +2095,42 @@ local function test_a_search_tests_as_the_leg_does()
   step_running(at.steps, "cosmic-ci platform boot")
   step_running(at.steps, "cosmic-ci platform named-suite")
   assert(map_of(at.env)["COSMIC_CI_NAMED_TESTS"] == "${{ needs.choose.outputs.tests }}")
+end
+
+--- tests.yml runs the tests it is given as ci.yml's leg of that platform runs its suite: on the same runner, in the same
+--- image, for the same target, under the same switches, whichever platform it offers. It offers each.
+local function test_a_manual_test_run_is_each_leg()
+  local workflow = assert(decoded_workflows()[DIR .. "/tests.yml"])
+  local job, platform = job_of(workflow.jobs, "tests"), job_of(ci_workflow().jobs, "platform")
+  local inputs = object_of(object_of(workflow["on"]["workflow_dispatch"], "workflow_dispatch")["inputs"], "inputs")
+  local options = strings_of(object_of(inputs["platform"], "platform")["options"], "tests.yml's platforms")
+  local setup = step_named(job.steps, "set up the leg", "tests.yml: ")
+  local legs = platform_legs("full")
+  local count = 0
+  for name, leg in pairs(legs) do
+    count = count + 1
+    local offered = false
+    for _, option in ipairs(options) do
+      offered = offered or option == name
+    end
+    assert(offered, "tests.yml does not offer " .. name)
+    local function here(text: string): Value
+      return evaluate(text, {}, "workflow_dispatch", "refs/heads/a", { ["inputs.platform"] = name })
+    end
+    assert(here(assert(job["runs-on"])) == leg["runner"], name .. ": another runner")
+    assert(here(param(setup, "image")) == leg["image"], name .. ": another image")
+    assert(here(map_of(job.env)["TARGET"] or "") == leg["target"], name .. ": another target")
+    for _, switch in ipairs({ "COSMIC_CI_REQUIRE_SANDBOX", "COSMIC_CI_DECLARED_KEYS" }) do
+      assert(here(map_of(job.env)[switch] or "") == evaluate(assert(map_of(platform.env)[switch]), leg, "schedule", "refs/heads/main"),
+        name .. ": another " .. switch)
+    end
+    local shell = assert(assert(run_defaults(job, workflow)[1])["shell"])
+    assert(here(shell) == (if leg["image"] == "" then "sh" else "leg-shell {0}" end), name .. ": another shell")
+  end
+  assert(count == #options, "tests.yml offers a platform ci.yml has no leg of")
+  assert(map_of(job.env)["COSMIC_VENDOR_LIBS"] == map_of(ci_workflow().env)["COSMIC_VENDOR_LIBS"])
+  step_running(job.steps, "cosmic-ci platform boot")
+  step_running(job.steps, "cosmic-ci platform named-suite")
 end
 
 local DOWNLOAD <const> = "actions/download-artifact@"
@@ -2225,10 +2261,6 @@ local function test_each_kind_of_run_has_its_legs()
     for _, key in ipairs({ "name", "leg", "part", "runner", "target", "image" }) do
       assert(leg[key] == assert(full[name])[key], "a branch's manual run runs " .. name .. " otherwise: " .. key)
     end
-  end
-  local function object_of(value: any, what: string): {string: any}
-    local map, err: {string: any}?, string = Shape.into(value, Shape.map(Shape.any))
-    return (assert(map, what .. ": " .. tostring(err)))
   end
   local inputs = object_of(object_of(ci_workflow()["on"]["workflow_dispatch"], "workflow_dispatch")["inputs"], "inputs")
   local macos = object_of(inputs["macos"], "the macos input")

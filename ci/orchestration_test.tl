@@ -2404,6 +2404,15 @@ local function test_the_ended_line_names_the_remains_of_a_failed_exit()
   assert(line == "\nerror: build: exit: child: process group 7 still has members after SIGKILL\n", line)
 end
 
+--- What a manual run gives `cosmic test` is a word each, and nothing at all is refused rather than run as the whole tree.
+local function test_the_given_words_are_run_as_they_are()
+  local Orchestration = require("ci.orchestration")
+  assert(table.concat(Orchestration.given_words(" cosmic/net_test.tl  ci;ls\n"), "|") == "test|--all|cosmic/net_test.tl|ci;ls")
+  for _, none in ipairs({ "", " \n" }) do
+    Test.raises(function() Orchestration.given_words(none) end, "names no test")
+  end
+end
+
 --- A named module is run by its file, one that is not there is left out, and what is no module's name is refused.
 local function test_the_named_modules_are_run_by_their_files()
   local Orchestration = require("ci.orchestration")

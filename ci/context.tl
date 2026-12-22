@@ -51,6 +51,8 @@ local record Context
     "COSMIC_CI_SELF_BOOT"
     --- For the driver's own tests: "true" fails the replay of a log.
     "COSMIC_CI_SELFTEST_REPLAY_FAILURE"
+    --- What `platform named-suite` gives `cosmic test`, with spaces between, in place of COSMIC_CI_NAMED_TESTS.
+    "COSMIC_CI_TEST_WORDS"
     --- The project cache a local run's is copied from.
     "COSMIC_ZIG_CACHE_FROM"
     --- The directory CI restored zig's project cache under.

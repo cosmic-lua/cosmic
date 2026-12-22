@@ -299,8 +299,10 @@ first, with macOS: a manual run
 `gh workflow run ci.yml --ref <branch> -f macos=true`) runs what main's
 daily run does. without `macos` a branch's manual run runs no macOS.
 while you work on it, run only the tests you need there:
-`gh workflow run macos-tests.yml --ref <branch> -f tests="cosmic/net_test.tl"`. it takes some 5 minutes. read
-its log's last lines for how many tests ran: one that needs what macOS lacks does
+`gh workflow run tests.yml --ref <branch> -f platform=macos-aarch64 -f tests="cosmic/net_test.tl"`.
+it takes some 5 minutes. `linux-aarch64`, `alpine-x86_64` and `linux-x86_64` are the
+other platforms, for a test that fails on one of them alone. read
+its log's last lines for how many tests ran: one that needs what the platform lacks does
 not run, and the run is green.
 
 a train tests each change with the others in it, so it can fail where each

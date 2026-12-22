@@ -1863,13 +1863,27 @@ function Orchestration.named_words(text: string, exists: function(path: string):
   return if #words > 2 then words else nil end
 end
 
---- The test modules COSMIC_CI_NAMED_TESTS names, as the native suite would run them ([`Orchestration.named_words`]):
---- find.yml's, at one commit of a train (ci/find.tl). A module this commit does not hold yet fails nothing here.
+--- The `cosmic test` words `text` gives, with spaces between, each test again whatever stood. `cosmic test` refuses
+--- one that names nothing. No word at all raises, as it would run the whole tree.
+function Orchestration.given_words(text: string): {string}
+  local words: mut {string} = { "test", "--all" }
+  for word in text:gmatch("%S+") do
+    words[#words + 1] = word
+  end
+  assert(#words > 2, "COSMIC_CI_TEST_WORDS names no test")
+  return words
+end
+
+--- Some tests, as the native suite would run them: those COSMIC_CI_TEST_WORDS gives ([`Orchestration.given_words`],
+--- tests.yml's), or else the modules COSMIC_CI_NAMED_TESTS names ([`Orchestration.named_words`]): find.yml's, at one
+--- commit of a train (ci/find.tl). A module this commit does not hold yet fails nothing here.
 local function phase_named_suite(p: PlatformContext): integer
   local c = p.operation
-  local words = Orchestration.named_words(named("COSMIC_CI_NAMED_TESTS") or "", function(path: string): boolean
-    return assert(Fs.status(c.root .. "/" .. path)).exists
-  end)
+  local text = named("COSMIC_CI_TEST_WORDS")
+  local words = if text ~= nil then Orchestration.given_words(text)
+    else Orchestration.named_words(named("COSMIC_CI_NAMED_TESTS") or "", function(path: string): boolean
+      return assert(Fs.status(c.root .. "/" .. path)).exists
+    end) end
   if words == nil then
     local _, _ = Fs.put(Fs.stderr, "named suite: this commit holds none of the modules\n")
     return 0
