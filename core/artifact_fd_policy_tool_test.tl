@@ -18,7 +18,7 @@ Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx
 --- makes part by part (`walk_without_descriptor_links`) rather than a
 --- name resolved again after the call. "fattr" lets the chmod through.
 local function test_a_link_swapped_after_the_check_changes_nothing_under_promises(tmp: string)
-  local relaunch = ArtifactFd.relaunch_or_skip()
+  local relaunch = Test.relaunch()
   -- A root runner's policy child is a user of its own, which owns none of
   -- these: the test's directory is opened to it. The core, in a cache
   -- of the host's, is not this test's to chmod.

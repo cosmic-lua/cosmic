@@ -58,6 +58,10 @@ local record Equiv
   --- Why `after` is not the same as `before`, or nil when it is. `before` must parse; an `after` that does not is
   --- a difference.
   difference: function(before: Side, after: Side): string?
+
+  --- The tokens of `chunk` that begin a node [`lang.parser`] reads a doc comment for: a comment run just before one is
+  --- its doc comment.
+  documented: function(chunk: Ast.Chunk): {integer: boolean}
 end
 
 --- The kinds of node that [`lang.parser`] reads a doc comment for: the comments just before their first token.
@@ -82,6 +86,18 @@ local function doc_start(tokens: Lexer.Tokens, i: integer, comments: {Lexer.Comm
     line = line - 1
   end
   return from
+end
+
+function Equiv.documented(chunk: Ast.Chunk): {integer: boolean}
+  local documented: mut {integer: boolean} = {}
+  Ast.walk(chunk, function(node: Ast.Node): boolean
+    local base = node
+    if DOCUMENTED[base.kind] == true then
+      documented[base.first] = true
+    end
+    return true
+  end)
+  return documented
 end
 
 function Equiv.read(source: string, name: string, dialect: Ast.Dialect): Equiv.Side

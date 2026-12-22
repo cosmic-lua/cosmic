@@ -10,7 +10,7 @@ local startup_fixture = require("internal.build.startup_fixture")
 --- The program itself, which its tests start past its launcher.
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } }, requires = { "os:linux" } }
 
-local relaunch_or_skip = startup_fixture.relaunch_or_skip
+local artifact_relaunch = startup_fixture.artifact_relaunch
 local argv_at = startup_fixture.argv_at
 local run_relaunched = startup_fixture.run_relaunched
 
@@ -22,7 +22,7 @@ local run_relaunched = startup_fixture.run_relaunched
 --- the cache and the artifact's in the checkout, which together run past
 --- it; a link to the artifact names its file as well as the path does.
 local function test_a_script_names_the_core_as_its_interpreter(tmp: string)
-  local relaunch = relaunch_or_skip()
+  local relaunch = artifact_relaunch()
   assert(Fs.symlink(argv_at(relaunch, 1), tmp .. "/c"))
   assert(Fs.symlink(argv_at(relaunch, 3), tmp .. "/a"))
   local line = "#!" .. tmp .. "/c --artifact=" .. tmp .. "/a"

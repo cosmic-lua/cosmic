@@ -825,8 +825,9 @@ function Dispatch.main(argv: {string}): integer
       for _, known in ipairs(require("cmd.cosmic.cli").order) do
         if untyped[known] == nil then typed[#typed + 1] = known end
       end
-      log:complain("no such verb or file: " .. verb .. require("cmd.cosmic.help").meant(verb, typed) ..
-          "; see `cosmic help`")
+      local what = if verb == "" then "an empty word names none" else
+        verb .. require("cmd.cosmic.help").meant(verb, typed) end
+      log:complain("no such verb or file: " .. what .. "; see `cosmic help`")
       return 2
     end
   end

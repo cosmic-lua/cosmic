@@ -128,7 +128,7 @@ local variable <const>: Env.Name = "COSMIC_VERDICT_CACHE"
 --- moved, which the newest-first order drops before any this run used (CI
 --- keeps only the rows a run used, `verdicts-trim`, so the file it saves
 --- is the run's: some 8600 rows on aarch64 and macOS, 12800 on alpine and,
---- on a push to main, some 17000 on linux-x86_64, which runs the whole
+--- on a whole leg, some 17000 on linux-x86_64, which runs the
 --- portable suite. A row is some 3.8 KB live, so a full file is 125 to
 --- 150 MB. Nothing trims a local file but age and this bound;
 --- `cosmic cache trim verdicts PATH` cuts one to the rows a run used).
@@ -174,8 +174,7 @@ end
 
 --- How many rows the file at `path` keeps: fewer for the file of a checked run's verdicts, which
 --- is named `*-checked.db` or `narrowing.db` and holds one suite. The bound is kept where tests run (`settle`); CI's
---- `verdicts-merge` and `verdicts-trim`, which the pinned driver runs, apply none (the merge unites the
---- shares' rows, each trimmed to what its run used, and the trim cuts rows by age alone), so the
+--- `verdicts-trim`, which the pinned driver runs, applies none (it cuts rows by age alone), so the
 --- narrowing file a passing run saves is those rows, at most one per test; a failed run's holds
 --- all a share restored, which the next run's `settle` brings back to the bound.
 function shared_verdicts.rows_kept(path: string): integer

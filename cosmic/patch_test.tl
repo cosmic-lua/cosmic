@@ -283,7 +283,7 @@ local function test_undoing_a_copy_removes_the_copy(tmp: string)
   assert(is_missing(tmp .. "/dup") and read(tmp .. "/src") == "s\n")
 end
 
---- An entry with a name missing, and a name inside `.git`, are failures, not crashes.
+--- An entry with a name missing, and a name inside `.git` in any spelling a file system reads so, are failures, not crashes.
 local function test_odd_entries_fail_cleanly(tmp: string)
   assert(refused(tmp, { { kind = "rename", old_name = "a", hunks = {} } }))
   assert(refused(tmp, { { kind = "create", hunks = {} } }))
@@ -291,6 +291,10 @@ local function test_odd_entries_fail_cleanly(tmp: string)
   assert(refused(tmp, { { kind = "delete", hunks = {} } }))
   assert(refused(tmp, { { kind = "create", new_name = ".git/hooks/pre-commit", hunks = Diff.lines("", "x\n") } }))
   assert(refused(tmp, { { kind = "create", new_name = "sub/.GIT/config", hunks = Diff.lines("", "x\n") } }))
+  for _, spelling in ipairs({ ".git.", "git~1", ".git::$INDEX_ALLOCATION", ".g\u{200c}it" }) do
+    local name = spelling .. "/hooks/pre-commit"
+    assert(refused(tmp, { { kind = "create", new_name = name, hunks = Diff.lines("", "x\n") } }), name)
+  end
   assert(is_missing(tmp .. "/.git"))
 end
 

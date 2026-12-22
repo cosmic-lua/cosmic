@@ -48,6 +48,8 @@ local _, build_why = Host.call("cosmic", { verb = "build", args = Json.array({ "
 print(run_why, flag_why, out_why, fix_why, late_why, test_json_why, rename_json_why, build_why)
 local _, flag_symbol_why = pcall(Host.uses, "--unused")
 print(flag_symbol_why)
+local _, empty_why = pcall(Host.uses, "")
+print(empty_why)
 ]] }, context)
   -- The alias M is a use, and the comment's word is none.
   assert(not ran.is_error and ran.text:find("^money_test.tl:5:   assert%(M.format") ~= nil, ran.text)
@@ -70,6 +72,8 @@ print(flag_symbol_why)
   -- build takes no words at all: it builds the tree.
   assert(ran.text:find("cosmic build takes no arguments here", 1, true) ~= nil, ran.text)
   assert(ran.text:find("--unused is no symbol nor file", 1, true) ~= nil, ran.text)
+  -- A failure of `uses` other than finding nothing raises, with what it said.
+  assert(ran.text:find("host: uses: [^\n]*uses: which symbol%?") ~= nil, ran.text)
   -- fix runs only as a rename.
   assert(ran.text:find("cosmic fix runs here only as fix --rename", 1, true) ~= nil, ran.text)
   Worker.close(w)

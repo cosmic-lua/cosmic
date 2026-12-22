@@ -52,6 +52,58 @@ local function test_the_prompt_lists_tools_rules_and_context_by_relative_path()
   assert(Prompt.build("/", {}):find("project_context", 1, true) == nil)
 end
 
+--- An instructions file that is a link is read only where it leads to an .md file below its own directory: never another
+--- file the person can read. A device or a file past the cap is not read.
+local function test_an_instructions_file_reaches_no_other_file()
+  local dir, outside = scratch(), scratch()
+  assert(Fs.write(outside .. "/key.md", "SECRET"))
+  assert(Fs.write(dir .. "/.env", "SECRET"))
+  assert(Fs.mkdirs(dir .. "/sub/docs"))
+  local function read(cwd: string): string, string
+    local texts: mut {string} = {}
+    local lines: mut {string} = {}
+    for _, c in ipairs(Prompt.contexts(cwd, function(line: string) lines[#lines + 1] = line end)) do
+      if c.path:sub(1, #dir) == dir then texts[#texts + 1] = c.content end
+    end
+    return table.concat(texts, "|"), table.concat(lines, "\n")
+  end
+  local function relink(target: string, name: string)
+    local _, _ = Fs.remove(dir .. "/" .. name)
+    assert(Fs.symlink(target, dir .. "/" .. name))
+  end
+  local refused: {string: string} = { [outside .. "/key.md"] = "links out of its directory",
+    ["/dev/zero"] = "links out of its directory", [".env"] = "no .md file", ["sub/key"] = "no .md file",
+    ["dir.md"] = "no regular file" }
+  assert(Fs.write(dir .. "/sub/key", "SECRET"))
+  assert(Fs.mkdirs(dir .. "/dir.md"))
+  for target, because in pairs(refused) do
+    relink(target, "AGENTS.md")
+    local texts, lines = read(dir .. "/sub")
+    assert(texts == "" and lines:find(dir .. "/AGENTS.md is not read", 1, true) ~= nil and
+        lines:find(because, 1, true) ~= nil, target .. ": " .. texts .. lines)
+  end
+  -- A directory on the way that is a link leads out as well.
+  relink(outside, "sub/docs/out")
+  relink("docs/out/key.md", "sub/AGENTS.md")
+  local texts, lines = read(dir .. "/sub")
+  assert(texts == "" and lines:find("sub/AGENTS.md is not read", 1, true) ~= nil, texts .. lines)
+  -- CLAUDE.md is read in a skipped AGENTS.md's place, and a link to an .md file below its own directory is followed.
+  assert(Fs.write(dir .. "/sub/docs/rules.md", "rules"))
+  relink("sub/docs/rules.md", "CLAUDE.md")
+  assert(Fs.write(dir .. "/sub/own.md", "own"))
+  relink("own.md", "sub/AGENTS.md")
+  texts, lines = read(dir .. "/sub")
+  assert(texts == "rules|own" and lines:find("sub/AGENTS.md", 1, true) == nil, texts .. lines)
+  -- A link to one already taken adds nothing and is not told.
+  relink("docs/rules.md", "sub/AGENTS.md")
+  texts, lines = read(dir .. "/sub")
+  assert(texts == "rules" and lines:find("sub/AGENTS.md", 1, true) == nil, texts .. lines)
+  assert(Fs.remove(dir .. "/sub/AGENTS.md"))
+  assert(Fs.write(dir .. "/sub/AGENTS.md", ("x"):rep(1024 * 1024 + 1)))
+  texts, lines = read(dir .. "/sub")
+  assert(texts == "rules" and lines:find("larger than 1 MiB", 1, true) ~= nil, tostring(#texts) .. lines)
+end
+
 --- Code mode adds no section to the system prompt: what a snippet may do is in the run tool's description.
 local function test_code_mode_adds_no_section_to_the_prompt()
   local p = Prompt.build("/", {})

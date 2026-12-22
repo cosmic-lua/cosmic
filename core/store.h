@@ -54,6 +54,12 @@ bool cosmic_store_meta (lua_State *L, const char *key, char *out, size_t size);
  * last one is always the binary's own. */
 int cosmic_store_count (lua_State *L);
 sqlite3 *cosmic_store_database (lua_State *L, int index);
+/* For the checked core's instruments alone: the registry field of the
+ * table that holds, keyed by each database a `require` has searched, as
+ * a light userdata, a full userdata whose block is the
+ * `sqlite3_stmt *` of the lookup by name the store keeps for every
+ * `require` (core/store.c's `by_name_statement`); NULL once finalized. */
+#define COSMIC_STORE_STATEMENTS "cosmic.store.statements"
 
 /* The validated portable artifact this process was started from, or NULL
  * for a native start. It stays owned by the entry. */

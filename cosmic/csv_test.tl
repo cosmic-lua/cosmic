@@ -1,5 +1,6 @@
 local Array = require("cosmic.array")
 local Csv = require("cosmic.csv")
+local Fuzz = require("cosmic.fuzz")
 local Test = require("cosmic.test")
 local Bench = require("cosmic.bench")
 
@@ -218,6 +219,33 @@ local function test_headers_are_renamed_deterministically()
   assert(row.a_2_2 == "6" and row.a_4 == "7") -- checked: map_field*2
   local nul = assert(rows_of("x\0y,b\n1,2\n"))
   assert(Array.at(nul, 1)["x\0y"] == nil and Array.at(nul, 1).x_y == "1", "a NUL in a name is _") -- checked: map_field
+end
+
+local function test_a_long_quoted_field_keeps_its_line_breaks()
+  local size = 2000
+  for _, field in ipairs({ ("x"):rep(size), "\n" .. ("x"):rep(size), ("x"):rep(size) .. "\n" }) do
+    assert(parsed('a\n"' .. field .. '"\n') == "a;" .. field)
+  end
+end
+
+--- Each repeat of a name takes up the count where the last left it: the budget is 100 instructions a name, and
+--- counting from 2 at each of them would take several million in all.
+local function test_repeated_header_names_are_not_counted_from_the_start()
+  local count = 2000
+  local ok, why = Fuzz.replay({
+    name = "repeated header names",
+    budget = 100 * count,
+    gen = function(_src: Fuzz.Source): string return "" end,
+    check = function(name: string): boolean, string
+      local header: mut {string} = {}
+      for i = 1, count do
+        header[i] = if i % 2 == 0 then name else name:upper() end
+      end
+      local names = Csv.column_names(header)
+      return names[count] == name .. "_" .. tostring(count), "the last name is " .. tostring(names[count])
+    end,
+  }, "a")
+  assert(ok, why)
 end
 
 local function test_a_large_file_reads_in_full()

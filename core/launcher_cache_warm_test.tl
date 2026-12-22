@@ -50,7 +50,6 @@ local name_leaf = launcher_cache_fixture.name_leaf
 local launch = launcher_cache_fixture.launch
 local stamps = launcher_cache_fixture.stamps
 local settle = launcher_cache_fixture.settle
-local relaunch_or_skip = launcher_cache_fixture.relaunch_or_skip
 local entry_of = launcher_cache_fixture.entry_of
 
 --- Launches this artifact with `cache` as its cache leaf, `extra` added to its environment, and a PATH that finds
@@ -73,7 +72,7 @@ end
 
 --- The default cache leaf under HOME of a warm entry, stamped.
 local function stamped_cache(tmp: string): (string, string)
-  relaunch_or_skip()
+  Test.relaunch()
   local program = assert(Proc.executable())
   local cache = tmp .. "/home/.cache/cosmic/cores"
   assert(Fs.write(tmp .. "/ok.tl", "return function(): integer print('ok') return 0 end\n"))

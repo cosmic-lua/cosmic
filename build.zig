@@ -897,7 +897,7 @@ pub fn build(b: *std.Build) void {
             .link_libc = true,
         }),
     });
-    own.add(cache_owner_check.root_module, &.{ "core/cache_owner.c", "core/cache_owner_test.c" }, &own_c);
+    own.add(cache_owner_check.root_module, &.{ "core/cache_owner.c", "core/cache_owner_test.c", "core/read.c" }, &own_c);
     boot.dependOn(&b.addRunArtifact(cache_owner_check).step);
 
     // Every core but the test fixtures observes its own C: a table from
