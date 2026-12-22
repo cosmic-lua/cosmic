@@ -270,6 +270,29 @@ local function test_pack_sends_what_a_pack_stores(tmp: string)
   holds("healed", healed, entry_header(3, #third) .. assert(Compress.encode("zlib", third)))
 end
 
+--- Two deltas of a damaged pack that name each other, each also in a file of its own, are not both sent as deltas: the
+--- pack made stands alone.
+local function test_pack_sends_no_deltas_on_each_other(tmp: string)
+  local root = tmp .. "/repo"
+  empty(root)
+  local one, two = string.rep("a line\n", 10) .. "one\n", string.rep("a line\n", 10) .. "two\n"
+  local one_oid, two_oid = GitFixture.loose(root, "blob", one), GitFixture.loose(root, "blob", two)
+  local on_two, on_one = delta(two, 70, "one\n"), delta(one, 70, "two\n")
+  local first = entry_header(7, #on_two) .. Codec.unhex(two_oid)! .. stored_stream(on_two)
+  local body = "PACK" .. be32(2) .. be32(2) .. first ..
+    entry_header(7, #on_one) .. Codec.unhex(one_oid)! .. stored_stream(on_one)
+  install(root, body .. Hash.digest("unsafe-sha1", body), { [one_oid] = 12, [two_oid] = 12 + #first })
+  local tip = GitFixture.loose_commit(root, { { "100644", "one", one_oid }, { "100644", "two", two_oid } })
+  local pack, count = assert(Git.open(root)):pack({ tip }, {})
+  assert(pack ~= nil and count == 4, tostring(count))
+  local other = tmp .. "/other"
+  empty(other)
+  local copy = assert(Git.open(other))
+  local n, why = copy:index_pack(pack)
+  assert(n == 4, tostring(why))
+  assert(assert(copy:read(one_oid)).data == one and assert(copy:read(two_oid)).data == two)
+end
+
 local function reply(status: string, kind: string, body: string): string
   return "HTTP/1.1 " .. status .. "\r\nContent-Type: " .. kind .. "\r\nContent-Length: " ..
     tostring(#body) .. "\r\nConnection: close\r\n\r\n" .. body

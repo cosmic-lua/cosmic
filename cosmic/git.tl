@@ -1893,7 +1893,7 @@ end
 --- [`commit_lock`] or dropped with [`drop_lock`].
 local function take_lock(c: Config, path: string, data: string): (string) | (nil, Failure)
   local lock = path .. ".lock"
-  local fd, _, errno = sys.open(lock, sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL, 0x1a4)
+  local fd, _, errno = sys.open(lock, sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL, 0x1b6)
   if fd == nil then
     if errno == sys.EEXIST then
       return refuse("another git process holds the lock; remove it if none runs", lock)
@@ -4594,8 +4594,9 @@ local class Repository is Git.Repo
       h:update(part)
     end
     --- Sends `oid` as its pack stores it: false where it cannot, and
-    --- nothing is sent. A delta goes only where its base goes too, from the
-    --- same pack, in which no delta stands on itself.
+    --- nothing is sent. A delta goes only where its base goes too, from an
+    --- earlier place in the same pack, so none stands on itself, even
+    --- where a damaged pack's deltas name each other.
     local function reused(oid: string): boolean
       local stored = places[oid]
       if stored == nil then return false end
@@ -4607,7 +4608,9 @@ local class Repository is Git.Repo
         base = at_place[place_key(stored.pack, base_offset)]
       elseif base_oid ~= nil then
         local there = places[base_oid]
-        if there ~= nil and there.pack == stored.pack then base = base_oid end
+        if there ~= nil and there.pack == stored.pack and there.offset < stored.offset then
+          base = base_oid
+        end
       end
       if base == nil and KINDS[entry.code] == nil then return false end
       -- A damaged pack sends nothing: the object may be whole elsewhere.

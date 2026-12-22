@@ -24,31 +24,64 @@ local function under(path: string, prefix: string): boolean
   return path == prefix or path:sub(1, #prefix + 1) == prefix .. "/"
 end
 
---- Whether the build of the project at `root` reads a file that `files`, the commit's, does not name: one git ignores,
---- by whatever rule. `named` gives the path from the repository's top of one from `root`, and `out` whether a build
---- wrote there. The walk is the build's ([`internal.build.work`]), but that it follows no link: a link the commit names
---- is the commit's, and any other that leads to a directory counts.
-local function builds_unnamed(root: string, files: {string:GitModule.TreeEntry}, named: function(string): string,
-                              out: function(string): boolean): (boolean) | (nil, Failure)
-  local found = false
-  local walked, trouble = Fs.walk(root, { skip = function(entry: string, name: string, kind: string): boolean
-    local path = named(entry)
-    if found or identity.skip_input(entry, name) or out(path) then return true end
-    local e = files[path]
-    -- A submodule: its commit is what the commit names of it.
-    if e ~= nil and e.mode == "160000" then return true end
-    if kind == "link" then
-      if e == nil then
-        local to, _ = Fs.stat(root .. "/" .. entry)
-        if to ~= nil and (to.kind == "dir" or identity.is_input(entry, false)) then found = true end
+--- Whether what a read of `path` (from the repository's top `top`, `/` between parts) finds is the commit's: a file, or
+--- a file of a submodule, that `files`, the commit's, names and `changed` does not. Each link on the way must be the
+--- commit's too, and lead to a place in the repository.
+local function from_commit(top: string, path: string, files: {string:GitModule.TreeEntry},
+                           changed: {string:boolean}): boolean
+  local at, rest = "", path
+  local hops = 0
+  while rest ~= "" do
+    local part, after = rest:match("^([^/]*)/*(.*)$")
+    rest = after or ""
+    if part == ".." then
+      if at == "" then return false end
+      at = at:match("^(.*)/[^/]*$") or ""
+    elseif part ~= nil and part ~= "" and part ~= "." then
+      local next_one = if at == "" then part else at .. "/" .. part end
+      local e = files[next_one]
+      local target, _ = Fs.readlink(top .. "/" .. next_one)
+      if e ~= nil and e.mode == "160000" then return changed[next_one] ~= true end
+      if target ~= nil then
+        hops = hops + 1
+        if e == nil or e.mode ~= "120000" or changed[next_one] == true or target:sub(1, 1) == "/" or hops > 40 then
+          return false
+        end
+        rest = target .. "/" .. rest
+      else
+        at = next_one
       end
-      return true
     end
-    if kind == "file" and e == nil and identity.is_input(entry, false) then found = true end
-    return false
+  end
+  return files[at] ~= nil and changed[at] ~= true
+end
+
+--- Whether the build of the project at `root` reads a file that is not the commit's ([`from_commit`]), as one git
+--- ignores is not, by whatever rule. `root` is a real path ([`Fs.absolute`]). `named` gives the path from the repository's top of one from `root`, and `out`
+--- whether a build wrote there. The walk is the build's ([`internal.build.work`]).
+local function builds_unnamed(root: string, files: {string:GitModule.TreeEntry}, named: function(string): string,
+                              out: function(string): boolean,
+                              is_commits: function(string): boolean): (boolean) | (nil, Failure)
+  local walked, trouble = Fs.walk(root, { follow = true, skip = function(entry: string, name: string, kind: string): boolean
+    local path = named(entry)
+    if identity.skip_input(entry, name) or out(path) then return true end
+    -- A submodule: its commit is what the commit names of it.
+    local e = files[path]
+    if e ~= nil and e.mode == "160000" then return true end
+    if kind ~= "link" then return false end
+    -- A link to a directory `root` is in: the build refuses it.
+    local to, _ = Fs.absolute(root .. "/" .. entry)
+    return to ~= nil and (to == "/" or under(root, to))
   end })
   if walked == nil then return nil, trouble end
-  return found
+  for _, entry in ipairs(walked) do
+    if identity.is_input(entry, false) then
+      local path = named(entry)
+      local e = files[path]
+      if (e == nil or e.mode == "120000") and not is_commits(path) then return true end
+    end
+  end
+  return false
 end
 
 --- The stamp of the project at `root`, leaving out what is under `out`
@@ -58,7 +91,7 @@ end
 --- status shows under it, staged, unstaged, unmerged, untracked, or one
 --- cosmic.git cannot tell (`filtered`). The build reads the tree from disk,
 --- so an untracked file under `root` can be built; a change elsewhere in
---- the repository is not one of the project's. A file git ignores counts
+--- the repository is not one of the project's, unless a link under `root` leads the build to it. A file git ignores counts
 --- where the build reads it (a source, a template, a static file, a guide):
 --- a log or a cache does not. What git is told to say nothing of
 --- (`update-index --assume-unchanged`, status.showUntrackedFiles) counts
@@ -111,13 +144,16 @@ function commit_stamp.read(root: string, out?: string): string?, string
     return under(path, prefix) and not (written ~= nil and under(path, written))
   end
   local modified = false
+  local changed: mut {string:boolean} = {}
   for _, changes in ipairs({ status.staged, status.unstaged }) do
     for _, change in ipairs(changes) do
+      changed[change.path] = true
       if counts(change.path) then modified = true end
     end
   end
   for _, paths in ipairs({ status.unmerged, status.untracked, status.filtered }) do
     for _, path in ipairs(paths) do
+      changed[path] = true
       if counts(path) then modified = true end
     end
   end
@@ -130,7 +166,8 @@ function commit_stamp.read(root: string, out?: string): string?, string
       function(entry: string): string
         return if prefix == "." then entry else prefix .. "/" .. entry end
       end,
-      function(path: string): boolean return written ~= nil and under(path, written) end)
+      function(path: string): boolean return written ~= nil and under(path, written) end,
+      function(path: string): boolean return from_commit(top, path, files, changed) end)
     if read == nil then
       return refused("the project's files cannot be listed: " .. tostring(read_trouble))
     end

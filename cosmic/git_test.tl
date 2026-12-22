@@ -1488,6 +1488,21 @@ local function bench_read_blob(b: Bench.B)
   end
 end
 
+--- An add of many files, each held already: its cost is linear in them.
+local function bench_add_many_held(b: Bench.B)
+  local root, repo = sample_repo(b.dir)
+  local paths: mut {string} = {}
+  for i = 1, if b.n == 1 then 50 else 2000 end do
+    paths[i] = string.format("many/%02d/%d.txt", i % 40, i)
+    put(root, paths[i]!, tostring(i))
+  end
+  assert(repo:add(paths))
+  b.reset()
+  for _ = 1, b.n do
+    assert(repo:add(paths))
+  end
+end
+
 local function bench_add_and_commit(b: Bench.B)
   local root, repo = sample_repo(b.dir)
   b.reset()

@@ -99,6 +99,57 @@ local function test_an_ignored_file_the_build_reads_is_modified(tmp: string)
   end
 end
 
+--- A link the commit names is followed as the build follows it: what it leads to counts where that is not the commit's,
+--- ignored, changed, or outside the repository, and a link to a directory with nothing the build reads never does.
+local function test_what_a_link_leads_to_counts(tmp: string)
+  local root, _ = committed(tmp)
+  put(root, ".gitignore", "gen/\nmade*\n")
+  put(root, "lib/x.tl", "return 1\n")
+  put(root, "gen/y.tl", "return 1\n")
+  local paths: mut {string} = { ".gitignore", "lib/x.tl" }
+  local function link(target: string, path: string)
+    assert(Fs.symlink(target, root .. "/" .. path))
+    paths[#paths + 1] = path
+  end
+  link("../lib/x.tl", "app/x.tl")
+  link("../lib", "app/lib")
+  link("lib/x.tl", "app/through.tl")
+  link("../lib/none.tl", "app/none.tl")
+  local repo = assert(Git.open(root, true))
+  assert(repo:add(paths))
+  local function commit(): string
+    return "20260101-" .. assert(repo:commit({ message = "links", author = WHO, committer = WHO }))
+  end
+  local clean = commit()
+  assert(commit_stamp.read(root .. "/app") == clean)
+  put(root, "lib/x.tl", "return 2\n")
+  assert(commit_stamp.read(root .. "/app") == clean .. "+modified", "a changed file outside the project")
+  put(root, "lib/x.tl", "return 1\n")
+  assert(commit_stamp.read(root .. "/app") == clean)
+  put(root, "lib/made.tl", "return 1\n")
+  assert(commit_stamp.read(root .. "/app") == clean .. "+modified", "an ignored file in a linked directory")
+  assert(Fs.remove(root .. "/lib/made.tl"))
+  assert(Fs.mkdirs(root .. "/app/made-empty/logs"))
+  assert(Fs.symlink("made-empty", root .. "/app/made-link"))
+  assert(Fs.symlink("/", root .. "/app/made-top"))
+  assert(Fs.symlink("..", root .. "/app/made-up"))
+  assert(commit_stamp.read(root .. "/app") == clean, "an ignored link to nothing the build reads")
+  for i, target in ipairs({ "../gen/y.tl", "../gen", tmp .. "/repo/lib/x.tl", "../../outside.tl", "made.tl" }) do
+    put(tmp, "outside.tl", "return 1\n")
+    if target == "made.tl" then assert(Fs.symlink("../lib/x.tl", root .. "/app/made.tl")) end
+    local path = "app/bad" .. tostring(i) .. (if target:sub(-3) == ".tl" then ".tl" else "" end)
+    assert(Fs.symlink(target, root .. "/" .. path))
+    assert(repo:add({ path }))
+    clean = commit()
+    assert(commit_stamp.read(root .. "/app") == clean .. "+modified", target)
+    assert(Fs.remove(root .. "/" .. path))
+    if target == "made.tl" then assert(Fs.remove(root .. "/app/made.tl")) end
+    assert(repo:add({ path }))
+    clean = commit()
+    assert(commit_stamp.read(root .. "/app") == clean, target .. " is gone")
+  end
+end
+
 local function test_a_staged_change_under_the_project_is_modified(tmp: string)
   local root, oid = committed(tmp)
   put(root, "app/new.tl", "return 2\n")
