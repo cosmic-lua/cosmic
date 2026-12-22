@@ -475,7 +475,7 @@ end
 --- What a module's compile was keyed by the last time [`fast_keys`] made
 --- it, and under which compiler.
 local record KeptKeys
-  --- Where it stood ([`standing_in`]).
+  --- Where it stood ([`standing_in`]), in the column `file`.
   standing: string
   key: string
   graph: string
