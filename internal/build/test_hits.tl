@@ -495,12 +495,11 @@ local placed_kept <const> = 8
 --- instructions alike, and the lines placed are this run's text's, which [`TestHits.take_hits`] folds into the run's
 --- figure; the row it spells keeps the ordinals. It returns `hits` itself where no line is past the base, and for a
 --- module's table the same placed table while `placed` remembers it, so [`take_hits`] folds a load's lines once. A
---- module whose instructions
---- `lines_of` cannot place (nil and why), or a line past the instructions it places, is returned without its
---- numbered lines, never on the wrong ones, and named with why in `unplaced`; then the result is not `whole`, and
---- the test's row lacks lines it reached, so the runner keeps no verdict of it. Only a module of the run, a path of
---- `modules`, is placed: a chunk a test numbers itself names none, and its lines are kept as no module's are.
---- `largest` holds a module's largest line where the report read it ([`worker.Report`]'s `load_largest` and
+--- module whose instructions `lines_of` cannot place (nil and why), or a line past the instructions it places, is
+--- returned without its numbered lines, never on the wrong ones, and named with why in `unplaced`; then the result is
+--- not `whole`, and the test's row lacks lines it reached, so the runner keeps no verdict of it. Only a module of the
+--- run, a path of `modules`, is placed: a chunk a test numbers itself names none, and its lines are kept as no module's
+--- are. `largest` holds a module's largest line where the report read it ([`worker.Report`]'s `load_largest` and
 --- `test_largest`): such lines are not walked to find one past the base.
 function TestHits.place_hits(hits: Coverage.Hits, modules: {string:string},
                              lines_of: function(string): {integer}?, string,

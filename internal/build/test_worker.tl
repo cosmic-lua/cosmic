@@ -62,11 +62,11 @@ local record worker
     --- The lines of each module of `load_hits` and of `test_hits` as a row of hits writes them, where the report
     --- wrote them so (ascending, comma-separated, each run of adjacent lines as its first, a `+` and how many follow
     --- it): what the runner spells the test's row of without listing, sorting and joining them again
-    --- ([`internal.build.test`]'s `take_hits`). Shared as the hits are, so never changed.
+    --- ([`internal.build.test_hits`]'s `take_hits`). Shared as the hits are, so never changed.
     mut load_runs?: mut {string:string}
     mut test_runs?: mut {string:string}
     --- The largest line of each module of `load_hits` and of `test_hits`, as the report was read
-    --- ([`internal.build.test`]'s `place_hits`). Shared as the hits are, so never changed.
+    --- ([`internal.build.test_hits`]'s `place_hits`). Shared as the hits are, so never changed.
     mut load_largest?: mut {string:integer}
     mut test_largest?: mut {string:integer}
     --- The name of every module in the worker's `package.loaded` once
@@ -1216,7 +1216,7 @@ end
 --- The hits of every line a report held, by the text that spelled it: every
 --- worker of a module reports the same lines for what its load ran, so
 --- one run reads each once, and the runner can tell a line it has folded
---- by its table ([`internal.build.test`]'s `take_hits`). The memo outlives a run,
+--- by its table ([`internal.build.test_hits`]'s `take_hits`). The memo outlives a run,
 --- which is safe since a table is a function of the text that keys it and
 --- is never changed; the runner's own memos of what it did with one are
 --- a run's.

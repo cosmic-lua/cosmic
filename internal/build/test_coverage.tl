@@ -137,7 +137,7 @@ end
 --- `native_lines` are the core's own C lines ([`Coverage.native_lines`]),
 --- or none when the tree is not the one that C belongs to. Returns the
 --- snapshot, whose counts are over every module written for this run, for
---- the run's own summary, or nil and why nothing was recorded.
+--- the run's own summary, or nil and why; the caller then drops what was written.
 function TestCoverage.write_coverage(handle: Sqlite.Handle, modules: {Module},
                                      native_lines: Coverage.Hits,
                                      hits: Coverage.Hits,

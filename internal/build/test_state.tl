@@ -285,8 +285,7 @@ local record test_state
     --- Each test's row of `by_test` packed as the shared verdicts keep it, in its parts: its load's, which every test
     --- of a worker shares, and its own, so a test holds only its own few lines twice. [`shared_verdicts.settle`]
     --- writes them as they stand. `packs` holds each line packed, by the line as `spelled` holds it
-    --- ([`internal.build.test_hits`]'s
-    --- `take_hits`).
+    --- ([`internal.build.test_hits`]'s `take_hits`).
     packed_by_test: mut {string: {string}}
     packs: mut {string: string}
     --- Whether the tree is cosmic's own, whose C a test's hits can be

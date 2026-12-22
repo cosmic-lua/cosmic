@@ -1,6 +1,6 @@
---- `cosmic test`'s own pieces, held directly: how a selector chooses a
---- test, how a failing one is named to be run again, and what the
---- harness's digest holds.
+--- `cosmic test`'s own pieces, held directly: how a failing test is
+--- placed and named, what a run says of its progress and its slowest
+--- tests, what it prunes, and what the harness's digest holds.
 
 local Clock = require("cosmic.clock")
 local Hash = require("cosmic.hash")

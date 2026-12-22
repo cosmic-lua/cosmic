@@ -1195,7 +1195,7 @@ local numbered_chunks: mut {string:string} = {}
 --- the store's bytes follow from [`closure_store.address`]'s pure address.
 --- The stripped bytecode is numbered by instruction ([`lua_tail.numbered`]), a function of the stripped
 --- bytecode the address digests, so the coverage hook still sees each instruction an imported module runs, which
---- the runner places at the line of the run's own text ([`internal.build.test`]'s `place_hits`).
+--- the runner places at the line of the run's own text ([`internal.build.test_hits`]'s `place_hits`).
 ---
 --- With `bare` and no `own`, it is the full store without its text: the modules, their source, bytecode and stubs as
 --- the full store has them, and the tables of text-derived rows left out as the pure store leaves them

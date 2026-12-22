@@ -656,7 +656,7 @@ end
 end
 
 --- The project's root names every test, written relative or absolute: "." as [`internal.build.test_selection.matches`] reads it
---- (internal/build/test_test.tl holds its other spellings), and the root's own path, with a slash after it, as the command line
+--- (internal/build/test_selection_test.tl holds its other spellings), and the root's own path, with a slash after it, as the command line
 --- resolves one.
 local function test_cli_accepts_relative_and_absolute_project_root(tmp: string)
   for index, selector in ipairs({ ".", "absolute-slash" }) do
