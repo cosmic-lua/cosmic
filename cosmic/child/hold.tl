@@ -36,6 +36,9 @@ local record Held
   --- Whether the policy asks for one: not under `isolate` file, whose
   --- /tmp is a tmpfs of the sandbox's own.
   wants_tmp: boolean
+  --- Whether TMPDIR stays the one the policy's `set_env` names, in a
+  --- directory it grants, and does not name `tmp`'s.
+  keeps_tmpdir: boolean
   --- The grants the core of a cosmic child holds itself to at boot, the
   --- policy's without the start's `rx` on that core ([`layer_text`]), by
   --- the names the root binds them at under `isolate` file; nil for a host
@@ -1295,7 +1298,8 @@ end
 
 --- Makes the temporary directory a policy's `tmp` asks for, as an absolute
 --- path whatever TMPDIR is (the child may start in another directory),
---- grants it `rwc` and names it in TMPDIR; it is the child's user's,
+--- grants it `rwc` and names it in TMPDIR, unless the policy's own TMPDIR
+--- stays (`keeps_tmpdir`); it is the child's user's,
 --- where that is not this process's. "" or why not.
 function Hold.make_tmp(held: Held): string
   local dir, trouble = Fs.mkdtemp("cosmic-sandbox-")
@@ -1323,7 +1327,7 @@ function Hold.make_tmp(held: Held): string
     local layer = held.layer
     if layer ~= nil then layer[#layer + 1] = { path = real, access = "rwc" } end
   end
-  held.env.TMPDIR = real -- checked: map_field
+  if not held.keeps_tmpdir then held.env.TMPDIR = real end -- checked: map_field
   return ""
 end
 
