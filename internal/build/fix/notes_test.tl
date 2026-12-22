@@ -9,7 +9,6 @@ local FixRead = require("internal.build.fix.read")
 local fixture = require("internal.build.docs_fixture")
 local links = require("internal.build.links")
 local near = require("internal.build.fix.near")
-local PluralSites = require("internal.build.plural_sites")
 local SyntaxNode = require("internal.build.syntax_node")
 
 --- The standard library's one function, [`Proc.find`], in a database of its own under `tmp`.
@@ -95,7 +94,7 @@ local function test_a_file_with_a_class_is_noted(tmp: string)
   assert(note:find(tmp .. "/tree/tools/paths.tl:12: Paths.which: Proc.find (cosmic.proc) ", 1, true) == 1, note)
 end
 
---- What a run keeps of a file's parse for the phases after it: its links' facts, its notes' candidates and its plurals, read
+--- What a run keeps of a file's parse for the phases after it: its links' facts and its notes' candidates, read
 --- off the text as written, and the same file's notes by [`fix.notes`].
 local function test_a_run_keeps_what_the_phases_after_the_parse_read(tmp: string)
   local text = table.concat({
@@ -120,16 +119,12 @@ local function test_a_run_keeps_what_the_phases_after_the_parse_read(tmp: string
   local chunk = assert(SyntaxNode.parse(text, "internal/build/paths.tl"))
   local facts: mut {string: links.Facts} = {}
   local ready: mut {string: {near.Candidate}} = {}
-  local plurals: mut {string: PluralSites.Plurals} = {}
-  local _ = FixRead.off("./internal/build/paths.tl", chunk, text, facts, ready, plurals)
+  local _ = FixRead.off("./internal/build/paths.tl", chunk, text, facts, ready, true)
   assert(assert(facts["./internal/build/paths.tl"]).source == text)
   local candidates = assert(ready["./internal/build/paths.tl"])
   assert(#candidates == 1, #candidates)
   local candidate = assert(candidates[1])
   assert(candidate.source_symbol == "Paths.which" and candidate.line == 12 and candidate.text == "Where a program is.")
-  local sites = assert(plurals["internal/build/paths.tl"]).sites
-  assert(#sites == 1)
-  assert(assert(sites[1])[1] == "13")
   assert(Fs.mkdirs(tmp .. "/tree/internal/build"))
   assert(Fs.write(tmp .. "/tree/internal/build/paths.tl", text))
   local file = tmp .. "/tree/internal/build/paths.tl"

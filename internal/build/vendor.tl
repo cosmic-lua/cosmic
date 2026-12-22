@@ -888,7 +888,7 @@ function Vendor.run(argv: {string}, program: string): integer
       log:complain(trouble)
       return 1
     end
-    log:say("vendor: " .. tree .. " (" .. tostring(count) .. " files)")
+    log:say("vendor: " .. tree .. " (files: " .. tostring(count) .. ")")
     return 0
   end
 
@@ -931,7 +931,7 @@ function Vendor.run(argv: {string}, program: string): integer
       log:complain(name .. ": " .. trouble)
       failed = true
     else
-      log:say("vendor: vendor/" .. name .. " (" .. tostring(count) .. " files)")
+      log:say("vendor: vendor/" .. name .. " (files: " .. tostring(count) .. ")")
     end
   end
   if failed then return 1 end

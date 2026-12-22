@@ -530,7 +530,7 @@ local commands: {string:Flags.Command} = {
         return Flags.REFUSED
       end
       if added.id == nil then
-        log:complain("not logged: close to " .. tostring(#added.similar) .. " item(s) already there:")
+        log:complain("not logged: close to " .. plural.count(#added.similar, "item") .. " already there:")
         show_all(added.similar)
         log:complain("log nothing, `cosmic todos seen <title> --evidence ...` for a repeat sighting, or pass --distinct \"how yours differs\"")
         return Flags.UNDONE

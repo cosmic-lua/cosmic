@@ -307,9 +307,8 @@ local function trim(guard: Signal.Guard, request: CacheTrim.Request, env: {strin
   end
   local fresh = value.fresh
   if fresh ~= nil then
-    local count = tostring(fresh)
-    values = values .. "fresh=" .. count .. "\n"
-    lines[#lines + 1] = verb .. ": " .. count .. " compiles not in what was restored\n"
+    values = values .. "fresh=" .. tostring(fresh) .. "\n"
+    lines[#lines + 1] = verb .. ": " .. String.counted(fresh, "compile") .. " not in what was restored\n"
   end
   local unsaid = output(env, values)
   if unsaid ~= "" then trouble = trouble .. verb .. ": " .. unsaid .. "\n" end

@@ -10,7 +10,7 @@
 --- declaration's requires declared, every requirement a test module
 --- declares promised by a CI leg, every verb's spec listed and
 --- readable, no public doc citing the build or carrying a TODO, no
---- literal plural after a number, no test returning early (a skip is [`Test.skip`]), every file under ci/testdata
+--- test returning early (a skip is [`Test.skip`]), every file under ci/testdata
 --- type-checking standalone, and every marker holding no more than its line has. Each asks the tree's projection,
 --- `cosmic.db`, which holds every module's docs, uses, imports,
 --- examples and source.
@@ -60,16 +60,11 @@ local type Build = build_schema.Build
 local log = logger.log
 
 local record tree_checks
-  --- What `cosmic fix` keeps of a file's parse for the plurals check ([`internal.build.fix.read`]): the plurals found in one text.
-  type Plurals = tree_docs.Plurals
-
   --- What a run of every check of the tree is given ([`tree_checks.whole`]).
   record Whole
     --- The root of cosmic's own tree.
     root: string
     standing: tree_standing.Standing
-    --- The plurals `cosmic fix` found in the files it parsed ([`internal.build.fix.read`]), by path from the root.
-    plurals?: {string: Plurals}
     --- Whether the run leaves the stale markers for the caller to remove, rather than naming them as findings.
     mends: boolean
     --- When the caller's run began ([`Clock.monotonic_ns`]), which the lines that say how long it has run count from:
@@ -104,12 +99,11 @@ end
 
 --- What [`tree_checks.run`] passes each check besides the databases.
 local record Given
-  extra: {{string}}?
   help: {string: string}?
-  read: {string: tree_checks.Plurals}?
 end
 
---- The checks of the projection, slowest first, so the copies' shares are near alike.
+--- The checks of the projection, slowest first, so the copies' shares are near alike; their lines are printed in this
+--- order, whichever process ran each.
 local checks: {Check} = {
   { name = "rendered docs", run = function(_on: Build, shown: Build, _g: Given): {string}
     return docs_checks.rendered(shown)
@@ -125,9 +119,6 @@ local checks: {Check} = {
   end },
   { name = "doc anchors", run = function(on: Build, _s: Build, _g: Given): {string}
     return tree_docs.anchors(on)
-  end },
-  { name = "plurals", run = function(on: Build, _s: Build, g: Given): {string}
-    return tree_docs.plurals(on, g.extra, nil, g.read)
   end },
   { name = "image_hash readers", run = function(on: Build, _s: Build, _g: Given): {string}
     return tree_readers.meta_readers(on, "image_hash")
@@ -164,37 +155,25 @@ local checks: {Check} = {
   end },
 }
 
---- The names of [`checks`] in the order their lines are printed, whichever process ran each.
-local printed <const>: {string} = { "text readers", "image_hash readers", "unnamed types", "doc anchors",
-  "compiler readers", "build directory", "stand-ins", "docs queries", "unused exports", "quieted", "restricted", "declarations",
-  "rendered docs", "doc references", "public docs", "plurals" }
-
 --- What one copy of [`run`]'s fan holds beyond the process it was forked from, as [`fanout.copies`] counts it: its own
 --- connections to the projection and what its checks read of it.
 local run_copy_bytes <const> = 256 * 1024 * 1024
 
 --- Every check over the projection `db`, each line one failure,
 --- prefixed with the check's name; none when the tree passes them all.
---- The plurals are checked with `extra` sources besides the projection's.
 --- @param carried the database a release binary carries of `db`
 ---   ([`internal.build.docs_checks`]' `carried`), which the checks of what `cosmic
 ---   docs` shows read; `db` itself when not given
 --- @param help what `cosmic help` prints ([`internal.build.help_source`]' `texts`),
 ---   whose references are checked with the docs'; none when not given
---- @param read the plurals already found in files' texts, as [`internal.build.fix.read`] keeps them
 --- @param reopen where given, opens `db` and `carried` again for a copy of the process ([`internal.build.compile_fanout`]), which
 ---   cannot use the process's own connections: the checks then run in copies, each its share, and a copy that does not
 ---   end well leaves its checks to the process. The lines are the same either way.
 --- @param held where given, the lines of checks already known, which do not run, and what is told the lines of each
 ---   check that does
-function tree_checks.run(db: Build, extra?: {{string}}, carried?: Build,
-                         help?: {string: string}, read?: {string: tree_checks.Plurals},
+function tree_checks.run(db: Build, carried?: Build, help?: {string: string},
                          reopen?: function(): Build?, Build?, held?: tree_checks.Held): {string}
-  local given: Given = { extra = extra, help = help, read = read }
-  local by_name: mut {string: Check} = {}
-  for _, check in ipairs(checks) do
-    by_name[check.name] = check
-  end
+  local given: Given = { help = help }
   local found: mut {string: {string}} = {}
   local none: {string: {string}} = {}
   local known = if held ~= nil then held.lines else none end
@@ -246,8 +225,8 @@ function tree_checks.run(db: Build, extra?: {{string}}, carried?: Build,
     local _, _ = Fs.remove_tree(dir)
   end
   local out: mut {string} = {}
-  for _, name in ipairs(printed) do
-    local check = assert(by_name[name], "each printed name is a check")
+  for _, check in ipairs(checks) do
+    local name = check.name
     local lines = known[name]
     if lines == nil then
       lines = found[name] or check.run(db, carried or db, given)
@@ -302,14 +281,11 @@ end
 --- test modules declare ([`tree_build.promises`]) and the CI driver's fixtures declare
 --- ([`tree_build.fixture_promises`]), and the modules granted
 --- the zig cache with no `pinned_zig` ([`tree_build.unguarded_zig`]), the
---- declarations read from the working database the projection just wrote.
-local function promise_findings(root: string): {string}
-  local build, open_trouble = Sqlite.open(build_paths.resolve(root).working, { schema = work_schema.Database })
-  if build == nil then return { "tree checks: " .. tostring(open_trouble) } end
+--- declarations read from `build`, the working database the projection was built from.
+local function promise_findings(root: string, build: work_schema.Database): {string}
   local declared, declared_trouble = tree_build.requirements(build)
   local fixtures, fixtures_trouble = tree_build.fixture_requirements(build)
   local unguarded, unguarded_trouble = tree_build.unguarded_zig(build)
-  local _, _ = build:close()
   if declared == nil then return { "tree checks: " .. declared_trouble } end
   if fixtures == nil then return { "tree checks: " .. fixtures_trouble } end
   if unguarded == nil then return { "tree checks: " .. unguarded_trouble } end
@@ -341,14 +317,8 @@ local function promise_findings(root: string): {string}
 end
 
 --- The sealed test modules that name the portable launcher's contract
---- ([`tree_build.sealed_launch`]), over the projection `db` and the
---- declarations the working database holds.
-local function sealed_launch_findings(root: string, db: Build): {string}
-  local build, open_trouble = Sqlite.open(build_paths.resolve(root).working, { schema = work_schema.Database })
-  if build == nil then return { "tree checks: " .. tostring(open_trouble) } end
-  local unsealed, unsealed_trouble = tree_build.unsealed(build)
-  local _, _ = build:close()
-  if unsealed == nil then return { "tree checks: " .. unsealed_trouble } end
+--- ([`tree_build.sealed_launch`]), over the projection `db`, with the modules `unsealed` names left out.
+local function sealed_launch_findings(db: Build, unsealed: {string: boolean}): {string}
   local out: mut {string} = {}
   for _, line in ipairs(tree_build.sealed_launch(db, unsealed)) do
     out[#out + 1] = "sealed launch: " .. line
@@ -376,22 +346,19 @@ end
 
 --- The examples as shown ([`internal.build.example_checks`]) of the projection `db` of the tree at `root`, each one whose key the
 --- build directory's memo holds taken from there; without the memo, or its salt, each is compiled. The salt holds the
---- running core ([`tree_checks.core_digest`]) too, whose carried declarations an example is compiled against.
-local function shown_examples(root: string, db: Build): {string}
+--- running core ([`tree_checks.core_digest`]) too, whose carried declarations an example is compiled against, and
+--- `library` ([`example_checks.library`]), nil where it could not be read.
+local function shown_examples(root: string, db: Build, library: string?): {string}
   local paths = build_paths.resolve(root)
   local memo, _ = Sqlite.open(paths.translate_check, { writable = true })
-  local work, _ = Sqlite.open(paths.working, { schema = work_schema.Database })
   local kept: example_checks.Kept? = nil
-  if memo ~= nil and work ~= nil then
-    local salt, _ = example_checks.salt(db, work)
+  if memo ~= nil and library ~= nil then
+    local salt, _ = example_checks.salt(db, library)
     local core, _ = tree_checked.core_digest()
     local prepared, _ = check_memo.prepare(memo, "example")
     if salt ~= nil and core ~= nil and prepared then
       kept = { memo = memo, salt = Hash.hex_sha256(salt .. "\0" .. core) }
     end
-  end
-  if work ~= nil then
-    local _, _ = work:close()
   end
   local lines = example_checks.run(db, root, nil, kept)
   if kept ~= nil then check_memo.finish(kept.memo, "example") end
@@ -454,9 +421,21 @@ function tree_checks.whole(given: tree_checks.Whole): tree_checks.Found
   tree_begin(timing, "making the projection")
   local marking: Ceilings.Marking = { sink = sink }
   local held_markers: {string} = {}
+  local promises: {string} = {}
+  local unsealed: {string: boolean} = {}
+  local unsealed_trouble = ""
+  local library: string? = nil
+  -- All that is read of the working database is read here, while the run holds it: opened again later, it may be a file
+  -- that another run beside this one, of another tool, has put in its place.
   local db, projection_trouble = tree_build.projection(root, given.standing, function(working: work_schema.Database)
     tree_begin(timing, "markers")
     held_markers = marker_findings(root, working, marking)
+    promises = promise_findings(root, working)
+    local read, trouble = tree_build.unsealed(working)
+    if read ~= nil then unsealed = read end
+    unsealed_trouble = trouble
+    local declared, _ = example_checks.library(working)
+    library = declared
   end)
   if db == nil then
     findings[#findings + 1] = "tree checks: " .. projection_trouble
@@ -518,7 +497,7 @@ function tree_checks.whole(given: tree_checks.Whole): tree_checks.Found
     return projection, shown
   end
   local ran, found = pcall(function(): {string}
-    return tree_checks.run(db, nil, carried, help, given.plurals, reopen, run_held)
+    return tree_checks.run(db, carried, help, reopen, run_held)
   end)
   if carried ~= nil then
     local _, _ = carried:close()
@@ -533,7 +512,7 @@ function tree_checks.whole(given: tree_checks.Whole): tree_checks.Found
   for _, line in ipairs(found) do
     findings[#findings + 1] = line
   end
-  for _, line in ipairs(shown_examples(root, db)) do
+  for _, line in ipairs(shown_examples(root, db, library)) do
     findings[#findings + 1] = "examples as shown: " .. line
   end
   for _, line in ipairs(tree_ci.ci_testdata(root)) do
@@ -576,11 +555,15 @@ function tree_checks.whole(given: tree_checks.Whole): tree_checks.Found
   if memo ~= nil then
     local _, _ = memo:close()
   end
-  for _, line in ipairs(promise_findings(root)) do
+  for _, line in ipairs(promises) do
     findings[#findings + 1] = line
   end
-  for _, line in ipairs(sealed_launch_findings(root, db)) do
-    findings[#findings + 1] = line
+  if unsealed_trouble ~= "" then
+    findings[#findings + 1] = "tree checks: " .. unsealed_trouble
+  else
+    for _, line in ipairs(sealed_launch_findings(db, unsealed)) do
+      findings[#findings + 1] = line
+    end
   end
   local closed, close_trouble = db:close()
   if not closed then
@@ -588,24 +571,6 @@ function tree_checks.whole(given: tree_checks.Whole): tree_checks.Found
     findings[#findings + 1] = said
   end
   return { lines = findings, sink = sink }
-end
-
---- The plurals of the Teal files `named` (each file to its path under `root`, the name the whole tree's checks use), each
---- path with `prefix` in front, which is its path from cosmic's own root.
-function tree_checks.named_plurals(prefix: string, named: {string: string}): {string}
-  local texts: mut {{string}} = {}
-  for file, path in pairs(named) do
-    local text, _ = Fs.read(file)
-    if text ~= nil then texts[#texts + 1] = { prefix .. path, text } end
-  end
-  table.sort(texts, function(a: {string}, b: {string}): boolean
-    return (a[1] or "") < (b[1] or "")
-  end)
-  local out: mut {string} = {}
-  for _, line in ipairs(tree_docs.plurals_of(texts)) do
-    out[#out + 1] = "plurals: " .. line
-  end
-  return out
 end
 
 --- How long a scratch copy stays unwritten before a run whose pid is gone may remove it: a run in another pid namespace
@@ -686,16 +651,13 @@ function tree_checks.carried_named(db: Build, projection: string, docs_check: st
 end
 
 --- The checks of the tree that cost a run of some paths in cosmic's own tree at `root` a few seconds, over the files
---- `named` (each to its path under `root`): the plurals, public docs, rendered docs and doc references of those files,
+--- `named` (each to its path under `root`): the public docs, rendered docs and doc references of those files,
 --- and what their markers hold ([`marker_findings`]).
 --- A file outside them, the help, and what only every file can tell wait for a run of the whole tree. With `fresh`, the
 --- caller has just built the projection from the tree as it stands (`fresh`), and it is opened as it is.
 function tree_checks.named(root: string, standing: tree_standing.Standing, named: {string: string},
                            fresh?: boolean): {string}
   local findings: mut {string} = {}
-  for _, line in ipairs(tree_checks.named_plurals("", named)) do
-    findings[#findings + 1] = line
-  end
   local db: Build? = nil
   local projection_trouble = ""
   local paths: mut {string: boolean} = {}
@@ -706,17 +668,19 @@ function tree_checks.named(root: string, standing: tree_standing.Standing, named
   local function read(working: work_schema.Database)
     held_markers = marker_findings(root, working, nil, paths)
   end
+  -- Another run beside this one, of another tool, may have put its own file in the place of the one the caller built in:
+  -- the tree is then built again, and the markers read while that build holds the file.
+  local working: work_schema.Database? = nil
   if fresh == true then
+    local there, _ = Sqlite.open(build_paths.resolve(root).working, { schema = work_schema.Database })
+    working = there
+  end
+  if working ~= nil then
+    read(working)
+    local _, _ = working:close()
     local opened, open_trouble = Sqlite.open(build_paths.resolve(root).projection, { schema = build_schema.Build })
     db = opened
     if open_trouble ~= nil then projection_trouble = tostring(open_trouble) end
-    local working, working_trouble = Sqlite.open(build_paths.resolve(root).working, { schema = work_schema.Database })
-    if working == nil then
-      findings[#findings + 1] = "markers: " .. tostring(working_trouble)
-    else
-      read(working)
-      local _, _ = working:close()
-    end
   else
     db, projection_trouble = tree_build.projection(root, standing, read)
   end

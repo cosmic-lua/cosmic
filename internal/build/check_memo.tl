@@ -28,7 +28,7 @@
 --- tool and not from the lists the salts are written from (the core as
 --- [`check_memo.core_name`] names it). So a row stands
 --- only in a checkout whose checking code is the same, whatever a salt leaves
---- out. A kind whose key names the checkout (`unshared`) is not shared. A run
+--- out. A kind of `unshared` is not shared. A run
 --- shares once it is told the code ([`check_memo.share`], which
 --- [`internal.build.tree_checks`]'s `share_checks` calls for a run of `cosmic fix` over
 --- the whole of cosmic's tree); until then it shares nothing.
@@ -164,7 +164,6 @@ local shared_wait_ns <const> = Clock.seconds(2)
 
 --- The kinds no checkout shares, each with why.
 local unshared: {string: string} = {
-  c = "its key holds the checkout's root and the directory the compiler runs in (internal.build.c)",
   read = "its rows hold all of a file's comment text, too much to share (internal.build.fix.read_memo)",
 }
 
