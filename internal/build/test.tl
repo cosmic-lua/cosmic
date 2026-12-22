@@ -148,6 +148,7 @@ local GrammarMode = require("internal.build.grammar_mode")
 local plural = require("internal.build.plural")
 local reboot = require("internal.build.reboot")
 local rebuild_lock = require("internal.build.rebuild_lock")
+local retire = require("internal.build.retire")
 local tree = require("internal.build.tree")
 local work = require("internal.build.work")
 local writer = require("internal.build.writer")
@@ -3019,6 +3020,18 @@ local function prune_trees(root: string)
   end
 end
 
+--- Removes the cores the launcher keeps that no start has used for thirty days ([`internal.build.retire`]'s `cores`),
+--- from the cache this program's own core runs from, saying so when it removes any. It fails no run.
+local function prune_cores()
+  local core, _ = sys.core_path()
+  -- A core run from elsewhere, as a raw one of a build is, names no cache to look in.
+  if core == nil or Fs.basename(core):find("^core%-") == nil then return end
+  local removed = retire.cores(Fs.dirname(core), Fs.basename(core), Clock.now_ns() // Clock.seconds(1))
+  if #removed > 0 then
+    log:say("test: removed " .. plural.count(#removed, "cached core") .. " no start used for thirty days")
+  end
+end
+
 --- Removes the scratch directories earlier runs left in the temporary
 --- directory ([`internal.build.scratch_sweep`]), saying so when it removes any. It
 --- fails no run.
@@ -3054,6 +3067,7 @@ local function hold_checkout(ctx: Run): integer?
   local deadline_s = assert(ctx.limits).deadline_s
   if deadline_s ~= nil then assert(ctx.limits).deadline_ns = began + Clock.seconds(deadline_s) end
   prune_trees(root)
+  prune_cores()
   prune_scratch()
   local standing, standing_trouble = tree.standing(root)
   if standing == nil then

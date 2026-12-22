@@ -91,6 +91,25 @@ local function test_a_warm_start_runs_no_program(tmp: string)
   assert(r.ok and r.stdout == "ok\n", tostring(r.stderr))
 end
 
+--- The stamp's modification time is the entry's last use, by which internal/build/retire.tl's `cores` retires it: a
+--- start sets it once it is a day old, and not before. The entry then still starts warm.
+local function test_a_start_dates_a_stamp_a_day_old(tmp: string)
+  local program, cache = stamped_cache(tmp)
+  local core = entry_of(cache)
+  local stamp = cache .. "/.verified-" .. Fs.basename(core)
+  local text = assert(Fs.read(stamp))
+  local now = Clock.now_ns() // Clock.seconds(1)
+  assert(sys.utimensat(stamp, nil, nil, now - 3600, 0))
+  launch(program, cache, tmp)
+  assert(assert(sys.lstat(stamp)).mtime == now - 3600, "a stamp an hour old was dated again")
+  assert(sys.utimensat(stamp, nil, nil, now - 40 * 24 * 3600, 0))
+  launch(program, cache, tmp)
+  assert(assert(sys.lstat(stamp)).mtime >= now, "a start left a stamp forty days old")
+  assert(assert(Fs.read(stamp)) == text, "the stamp says otherwise")
+  local warm = launch_bare(program, cache, tmp)
+  assert(warm.ok and warm.stdout == "ok\n", tostring(warm.stderr))
+end
+
 --- What a warm start's shell cannot see, startup checks: a sticky leaf group or others can write is refused with
 --- its remedy, though the shell ran no `stat` to see it.
 local function test_a_warm_start_refuses_a_leaf_others_can_write(tmp: string)

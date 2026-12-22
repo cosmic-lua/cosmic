@@ -25,6 +25,7 @@ local sys = require("cosmic.sys")
 local narrow = require("internal.build.narrow")
 local build_paths = require("internal.build.paths")
 local rebuild_lock = require("internal.build.rebuild_lock")
+local retire = require("internal.build.retire")
 
 local record cache_places
   --- What `clean` does with a place.
@@ -80,10 +81,11 @@ local record Shared
   dirs: {string}
 end
 
---- The names of what a run keeps in any cache while it writes, and the records of when a cache was last swept.
+--- The names of what a run keeps in any cache while it writes, of what a pass over it set aside to remove
+--- ([`internal.build.retire`]), and the records of when a cache was last swept.
 local passing <const>: {string} = {
   "^%.scratch", "%.writing%.%d", "^%.repair%-owner", "^%.stub%.", "^%.core%.", "^%.entry%-", "^%.cosmic%-",
-  "^%.verified", "^%.retired$", "^%.swept$",
+  "^%.verified", "^%.retired$", "^%.swept$", "%.pruning%-%d+$",
 }
 
 --- What zig keeps in a cache directory, and what [`internal.build.zig`] adds.
@@ -115,7 +117,7 @@ local shared: {Shared} = {
 }
 
 --- What a directory set aside to be removed has after its name, before the process's id.
-local ASIDE <const> = ".pruning-"
+local ASIDE <const> = retire.ASIDE
 
 --- Whether `name` is `base` set aside by a removal, this process's or one cut short.
 local function is_aside(name: string, base: string): boolean
@@ -448,7 +450,8 @@ local function set_aside(path: string, into: Removal): boolean
   return why == ""
 end
 
---- Renames the build directory at `path` aside under its rebuild lock, as [`set_aside`] does.
+--- Renames the build directory at `path` aside under its rebuild lock, as [`set_aside`] does. One that a live process
+--- is seen to run from or have open stays; the caller asked for the removal, so one of which that cannot be told goes.
 local function set_tree_aside(path: string, into: Removal): boolean
   -- Only what an earlier removal left has no lock to take, nor a directory that stays.
   if not there(path) or unsafe_parent(Fs.dirname(path)) ~= "" or unsafe(path) ~= "" then
@@ -463,6 +466,13 @@ local function set_tree_aside(path: string, into: Removal): boolean
     return not there(path)
   end
   local _held <close> = lock
+  local holders = retire.holders()
+  local pid = if holders ~= nil then retire.holder_of(path, holders) else nil end
+  if pid ~= nil then
+    local why = path .. ": the running process " .. tostring(pid) .. " uses it, so it stays"
+    into.troubles[#into.troubles + 1] = why
+    return false
+  end
   return set_aside(path, into)
 end
 

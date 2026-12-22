@@ -67,6 +67,30 @@ local function test_a_held_lock_keeps_a_directory(tmp: string)
   assert(not exists(old))
 end
 
+--- While a run records its use, a pass leaves the directory: the two take one lock ([`build_paths.gate`]).
+local function test_a_use_being_recorded_keeps_a_directory(tmp: string)
+  local base = base_of(tmp)
+  local own = made(base, "own", 0)
+  local old = made(base, "old", 90)
+  local recording = assert(build_paths.gate(base, "shared"))
+  local report = cache_lifetime.prune(own)
+  assert(#report.removed == 0 and report.busy[1] == old and exists(old .. "/build.db"), "a directory being prepared went")
+  assert(sys.close(recording))
+  assert(Fs.remove(base .. "/.pruned"))
+  assert(cache_lifetime.prune(own).removed[1] == old)
+end
+
+--- Where what processes hold cannot be told, a directory stays, and the pass ends as any other.
+local function test_a_directory_whose_use_cannot_be_told_stays(tmp: string)
+  local base = base_of(tmp)
+  local own = made(base, "own", 0)
+  local old = made(base, "old", 90)
+  assert(Fs.mkdirs(tmp .. "/empty"))
+  local report = cache_lifetime.prune(own, nil, nil, nil, tmp .. "/empty")
+  assert(#report.removed == 0 and report.busy[1] == old and exists(old .. "/build.db"))
+  assert(exists(base .. "/.pruned"), "the pass was not dated")
+end
+
 --- A link is never followed or removed, whatever it is named, and what
 --- is not a build directory's name is left alone.
 local function test_only_real_build_directories_are_touched(tmp: string)
