@@ -13,9 +13,7 @@ local HEAD <const> = "local record Config\n  host: string\n  port: integer\n  mu
 
 --- The codes of checking `body` after the head.
 local function codes_of(body: string, head?: string): string
-  local r = Programs.run((head or HEAD) .. body)
-  assert(#r.before == 0, table.concat(r.before, " ") .. " in\n" .. body)
-  return Programs.codes(r)
+  return Programs.codes_of((head or HEAD) .. body)
 end
 
 --- Checks that `body` is refused with exactly `codes`, and that the first error says `msg`.

@@ -94,6 +94,23 @@ function Packet.pseudo(source: string, destination: string, protocol: integer, l
   return raw.ones_sum(destination, sum)
 end
 
+--- The Internet checksum of a transport `protocol`'s `head`, its checksum
+--- field zero, and then bytes `first` to `last` of `data`, sent from
+--- `source` to `destination` (each an address's bytes): what goes in that
+--- field. `head` is of an even length. ICMP's takes no pseudo-header (RFC
+--- 792); UDP's is 0xffff where the sum gives 0, which would say none
+--- (RFC 768). Raises for a range not within `data`, as [`Packet.sum`].
+function Packet.transport(source: string, destination: string, protocol: integer, head: string, data: string,
+                          first: integer, last: integer): integer
+  local sum = 0
+  if protocol ~= Packet.ICMP then
+    sum = Packet.pseudo(source, destination, protocol, #head + last - first + 1)
+  end
+  local check = (~raw.ones_sum(data, raw.ones_sum(head, sum), first, last)) & 0xffff
+  if check == 0 and protocol == Packet.UDP then return 0xffff end
+  return check
+end
+
 --- The bytes of the numeric address `text`, 4 for IPv4 and 16 for IPv6,
 --- or nil where it is no address ([`Net.tcp`] takes the same text).
 function Packet.address(text: string): string?

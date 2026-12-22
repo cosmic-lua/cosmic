@@ -14,6 +14,7 @@ local Hash = require("cosmic.hash")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local GitFixture = require("internal.build.git_fixture")
+local HttpReplyFixture = require("internal.build.http_reply_fixture")
 
 Test.policy{ grants = { { path = "testdata/git", letters = "r" } }, loopback = { "127.0.0.1" } }
 
@@ -40,13 +41,7 @@ local THIRD_ONLY <const> = {
 local CODES: {string:integer} = { commit = 1, tree = 2, blob = 3, tag = 4 }
 local URL <const> = "http://cosmic.test/owner/repo.git"
 
---- A copy of the scratch repository at `tmp`/`name`.
-local function scratch(tmp: string, name?: string): string
-  local root = tmp .. "/" .. (name or "repo")
-  assert(Fs.copy_tree("testdata/git/scratch", root))
-  assert(Fs.rename(root .. "/dotgit", root .. "/.git"))
-  return root
-end
+local scratch = GitFixture.scratch
 
 local function be32(n: integer): string
   return string.pack(">I4", n)
@@ -315,10 +310,7 @@ local function test_pack_sends_no_delta_on_a_misnamed_base(tmp: string)
   assert(assert(copy:read(top_oid)).data == top and assert(copy:read(other_oid)).data == other)
 end
 
-local function reply(status: string, kind: string, body: string): string
-  return "HTTP/1.1 " .. status .. "\r\nContent-Type: " .. kind .. "\r\nContent-Length: " ..
-    tostring(#body) .. "\r\nConnection: close\r\n\r\n" .. body
-end
+local reply = HttpReplyFixture.typed
 
 local function pkt(line: string): string
   return ("%04x"):format(#line + 4) .. line

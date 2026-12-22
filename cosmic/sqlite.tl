@@ -45,7 +45,7 @@
 --- SQLite's own, its math and percentile functions, cosmic's (`REGEXP`
 --- is [`cosmic.regex`]'s engine), and the extensions from SQLite's
 --- `ext/misc/` the core is built with (`generate_series`, `decimal`,
---- `uuid`, `sha3`, `base64`, `compress`, ...).
+--- `uuid`, `base64`, ...).
 
 -- The raw module behind this one lives under the reserved
 -- `internal.cosmic.` namespace, which only cosmic's own tree may require

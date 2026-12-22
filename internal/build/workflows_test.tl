@@ -16,6 +16,7 @@ local flow = require("internal.build.flow")
 local String = require("cosmic.string")
 local Jobs = require("ci.jobs")
 local TrainSuites = require("ci.train_suites")
+local VendorLibs = require("internal.build.vendor_libs")
 
 --- The workflows and actions, and the programs and pins they name.
 Test.policy{
@@ -668,6 +669,11 @@ local WHOLE_LEG <const> = "matrix.part == 'all'"
 local function strings_of(value: any, what: string): {string}
   local list, err: {string}?, string = Shape.into(value, Shape.list(Shape.string))
   return (assert(list, what .. ": " .. err))
+end
+
+local function object_of(value: any, what: string): {string: any}
+  local map, err: {string: any}?, string = Shape.into(value, Shape.map(Shape.any))
+  return (assert(map, what .. ": " .. tostring(err)))
 end
 
 local function needs_of(job: Job): {string}
@@ -1703,6 +1709,37 @@ local function test_every_job_gates_the_run()
   end
 end
 
+--- What a manual run was given is text anyone who starts it chose: a script that holds the expression runs it as
+--- code. A step takes an input from its environment. The workflows' own steps are read here, not the local actions'.
+local function holds_an_input(script: string): boolean
+  for expression in script:lower():gmatch("%${{(.-)}}") do
+    -- `github.event` holds the inputs too, `github` whole or by index the event, and `env` what a step gave it; a name
+    -- such as github.event_name does not.
+    if expression:find("%f[%w_]inputs%f[^%w_]") ~= nil or expression:find("%f[%w_]env%f[^%w_]") ~= nil or
+        expression:find("github%.event%f[^%w_]") ~= nil or expression:find("github%s*[%[%)]") ~= nil then
+      return true
+    end
+  end
+  return false
+end
+
+local function test_no_script_holds_an_input()
+  for _, held in ipairs({ "x ${{ inputs.tests }}", "${{ Inputs['a'] }}", "${{ github.event.inputs.a }}", "${{ toJSON(github) }}", "${{ github['event'].a }}", "${{ env.TESTS }}" }) do
+    assert(holds_an_input(held), held)
+  end
+  for _, clean in ipairs({ "echo inputs", "${{ github.event_name }}", "${{ steps.x.outputs.inputs_sha }}" }) do
+    assert(not holds_an_input(clean), clean)
+  end
+  for path, workflow in pairs(decoded_workflows()) do
+    for job_name, job in pairs(workflow.jobs) do
+      for _, step in ipairs(job.steps) do
+        assert(not holds_an_input(step.run or ""), path .. " " .. job_name .. "'s step " .. tostring(step.name) ..
+            " holds an input in its script: give it to the step in `env`, and read the variable")
+      end
+    end
+  end
+end
+
 --- GitHub's default policy for a public repository starts no
 --- pull_request_target run: each ends in startup_failure, with no job and
 --- no log, so the check it holds never runs. A workflow takes pull_request instead.
@@ -1900,11 +1937,18 @@ local function test_the_vendor_part_hashes_the_trees_and_records_but_not_the_app
   local action = cache_names()
   local named = assert(action.runs.steps[1])
   local vendor = map_of(named.env)["VENDOR"]
-  assert(vendor == "${{ hashFiles('bin/zig.pin', 'build.zig', 'internal/build/aws_lc.zig', 'build.zig.zon', 'internal/build/zig.tl', " ..
+  assert(vendor == "${{ hashFiles('bin/zig.pin', 'build.zig', 'internal/build/aws_lc.zig', 'internal/build/vendor_libs.zig', 'build.zig.zon', 'internal/build/zig.tl', " ..
       "'vendor/**', '!vendor/tzdata/**', '!vendor/cacert/**', '!vendor/onecrl/**', '!vendor/htmx/**', '!vendor/htmx-ext-sse/**', '!vendor/wpt-url/**', '!vendor/html5lib-tokenizer/**', '!vendor/wpt-html-parsing/**', 'patch/**', " ..
-      "'core/ares_config.h', 'core/curl_config.h', 'core/xz_config/**', 'core/vendor_symbols.zig', " ..
+      "'core/ares_config.h', 'core/bytes.h', 'core/chars.h', 'core/curl_config.h', 'core/expat_config.h', " ..
+      "'core/simd_text.cpp', 'core/simd_text.h', 'core/xz_config/**', 'core/vendor_symbols.zig', " ..
       "'core/darwin-compat/**', 'core/checked-libc/**') }}", "the vendor cache hashes different inputs: " .. assert(vendor))
   for _, wanted in ipairs({ "'vendor/**'", "'patch/**'", "'build.zig'", "'internal/build/zig.tl'" }) do
+    assert(assert(vendor):find(wanted, 1, true), "the vendor part hashes no " .. wanted .. ": " .. assert(vendor))
+  end
+  -- What a prebuilt library's key reads under core/ is what the vendored libraries compile from there.
+  for _, path in ipairs(VendorLibs.core) do
+    local dir = path:match("^(core/[^/]+/)")
+    local wanted = "'" .. (if dir ~= nil then dir .. "**" else path end) .. "'"
     assert(assert(vendor):find(wanted, 1, true), "the vendor part hashes no " .. wanted .. ": " .. assert(vendor))
   end
   assert(not assert(vendor):find("internal/build/patch.tl", 1, true),
@@ -2035,8 +2079,8 @@ end
 --- the checked job, and tailnet-interop.yml's job, which runs
 --- cosmic/tailnet/interop_test.tl) has an entry in ci/capabilities.json,
 --- and each entry is such a leg: a renamed or mistyped leg would promise
---- nothing, silently. The test steps of tailnet-interop.yml and
---- macos-tests.yml give `cosmic test` their entry's list themselves.
+--- nothing, silently. The test step of tailnet-interop.yml gives
+--- `cosmic test` its entry's list itself.
 local function test_every_leg_has_its_promises_and_no_other_does()
   local record Capabilities
     legs: {string: {string}}
@@ -2069,17 +2113,66 @@ local function test_every_leg_has_its_promises_and_no_other_does()
   ran[interop_leg] = true
   assert(run_env["COSMIC_TEST_PROMISES"] == table.concat(loaded.legs[interop_leg] or {}, ","),
     "tailnet-interop.yml's COSMIC_TEST_PROMISES is not capabilities.json's " .. interop_leg)
-  local macos = job_of(assert(decoded_workflows()[DIR .. "/macos-tests.yml"]).jobs, "tests")
-  local macos_env = map_of(step_named(macos.steps, "run the tests", "macos-tests.yml: ").env)
-  assert(macos_env["COSMIC_TEST_LEG"] == "macos-aarch64" and
-      macos_env["COSMIC_TEST_PROMISES"] == table.concat(loaded.legs["macos-aarch64"] or {}, ","),
-    "macos-tests.yml's COSMIC_TEST_PROMISES is not capabilities.json's macos-aarch64")
   for name in pairs(ran) do
     assert(promised[name] == true, name .. ": a leg with no entry in capabilities.json")
   end
   for name in pairs(promised) do
     assert(ran[name] == true, name .. ": capabilities.json names no such leg")
   end
+end
+
+--- find.yml tests a commit as ci.yml's leg does: the same worker, target, shell, set-up and boot, and the vendor
+--- libraries from source.
+local function test_a_search_tests_as_the_leg_does()
+  local find = assert(decoded_workflows()[DIR .. "/find.yml"])
+  local at, platform = job_of(find.jobs, "at"), job_of(ci_workflow().jobs, "platform")
+  for _, name in ipairs({ "COSMIC_WORKER", "TARGET" }) do
+    assert(map_of(at.env)[name] == map_of(platform.env)[name], "find.yml names another " .. name)
+  end
+  local key <const> = "COSMIC_VENDOR_LIBS"
+  assert(map_of(at.env)[key] == map_of(ci_workflow().env)[key], "find.yml names another " .. key)
+  step_running(at.steps, "cosmic-ci platform boot")
+  step_running(at.steps, "cosmic-ci platform named-suite")
+  assert(map_of(at.env)["COSMIC_CI_NAMED_TESTS"] == "${{ needs.choose.outputs.tests }}")
+end
+
+--- tests.yml runs the tests it is given as ci.yml's leg of that platform runs its suite: on the same runner, in the same
+--- image, for the same target, under the same switches, whichever platform it offers. It offers each.
+local function test_a_manual_test_run_is_each_leg()
+  local workflow = assert(decoded_workflows()[DIR .. "/tests.yml"])
+  local job, platform = job_of(workflow.jobs, "tests"), job_of(ci_workflow().jobs, "platform")
+  local inputs = object_of(object_of(workflow["on"]["workflow_dispatch"], "workflow_dispatch")["inputs"], "inputs")
+  local options = strings_of(object_of(inputs["platform"], "platform")["options"], "tests.yml's platforms")
+  local setup = step_named(job.steps, "set up the leg", "tests.yml: ")
+  local legs = platform_legs("full")
+  local count = 0
+  for name, leg in pairs(legs) do
+    count = count + 1
+    local offered = false
+    for _, option in ipairs(options) do
+      offered = offered or option == name
+    end
+    assert(offered, "tests.yml does not offer " .. name)
+    local function here(text: string): Value
+      return evaluate(text, {}, "workflow_dispatch", "refs/heads/a", { ["inputs.platform"] = name })
+    end
+    assert(here(assert(job["runs-on"])) == leg["runner"], name .. ": another runner")
+    assert(here(param(setup, "image")) == leg["image"], name .. ": another image")
+    assert(here(map_of(job.env)["TARGET"] or "") == leg["target"], name .. ": another target")
+    for _, switch in ipairs({ "COSMIC_CI_REQUIRE_SANDBOX", "COSMIC_CI_DECLARED_KEYS" }) do
+      assert(here(map_of(job.env)[switch] or "") == evaluate(assert(map_of(platform.env)[switch]), leg, "schedule", "refs/heads/main"),
+        name .. ": another " .. switch)
+    end
+    local shell = assert(assert(run_defaults(job, workflow)[1])["shell"])
+    assert(here(shell) == (if leg["image"] == "" then "sh" else "leg-shell {0}" end), name .. ": another shell")
+  end
+  assert(count == #options, "tests.yml offers a platform ci.yml has no leg of")
+  assert(map_of(job.env)["COSMIC_VENDOR_LIBS"] == map_of(ci_workflow().env)["COSMIC_VENDOR_LIBS"])
+  assert(map_of(job.env)["COSMIC_WORKER"] == "${{ inputs.platform }}" and param(setup, "leg") == "${{ inputs.platform }}",
+    "tests.yml's leg is not its platform")
+  assert(map_of(job.env)["COSMIC_CI_TEST_WORDS"] == "${{ inputs.tests }}", "tests.yml runs other tests than it is given")
+  step_running(job.steps, "cosmic-ci platform boot")
+  step_running(job.steps, "cosmic-ci platform named-suite")
 end
 
 local DOWNLOAD <const> = "actions/download-artifact@"
@@ -2210,10 +2303,6 @@ local function test_each_kind_of_run_has_its_legs()
     for _, key in ipairs({ "name", "leg", "part", "runner", "target", "image" }) do
       assert(leg[key] == assert(full[name])[key], "a branch's manual run runs " .. name .. " otherwise: " .. key)
     end
-  end
-  local function object_of(value: any, what: string): {string: any}
-    local map, err: {string: any}?, string = Shape.into(value, Shape.map(Shape.any))
-    return (assert(map, what .. ": " .. tostring(err)))
   end
   local inputs = object_of(object_of(ci_workflow()["on"]["workflow_dispatch"], "workflow_dispatch")["inputs"], "inputs")
   local macos = object_of(inputs["macos"], "the macos input")

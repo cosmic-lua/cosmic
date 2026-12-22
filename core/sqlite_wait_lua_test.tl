@@ -7,14 +7,11 @@ local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local Clock = require("cosmic.clock")
 local sys = require("cosmic.sys")
+local ChildToolFixture = require("internal.build.child_tool_fixture")
 
 Test.policy{ profiles = { "cosmic" } }
 
-local function start(script: string): Child.Handle
-  local command = Test.cosmic({ "-e", script },
-    { timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream", stderr = "capture" })
-  return (assert(Child.start(command.argv, command.options)))
-end
+local start = ChildToolFixture.streaming
 
 --- Waits for stdin to close, then releases after `hold_ns`.
 local function holder(path: string, hold_ns?: integer): Child.Handle

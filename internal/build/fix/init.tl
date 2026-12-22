@@ -671,6 +671,8 @@ local file_check_files: {string: string} = {
   ["internal/build/fix/init.tl"] = "this verb checks each file",
   ["build.zig"] = "the program is built by build.zig",
   ["build.zig.zon"] = "the program is built by build.zig",
+  ["internal/build/vendor_libs.zig"] = "the program's vendored libraries are built by internal/build/vendor_libs.zig",
+  ["internal/build/aws_lc.zig"] = "the program's vendored libraries are built by internal/build/vendor_libs.zig",
   ["internal/build/launcher.tl"] = "the program is written by internal/build/launcher.tl",
   ["internal/build/artifact.tl"] = "the program is written by internal/build/artifact.tl",
   ["internal/build/patch.tl"] = "the program's vendored libraries are patched by internal/build/patch.tl",
@@ -1044,6 +1046,7 @@ function fix.links(context: link_resolve.Context, files: {string}, mode?: string
     ignored = left_alone,
     apart = context.apart,
     stale = context.stale,
+    since = context.since,
     named_files = context.named_files or named_files(context.root, left_alone),
     symbols_said = context.symbols_said,
   }
@@ -1255,6 +1258,19 @@ function fix.link_context(root: string, whole: boolean, own: boolean,
     table.sort(files)
     return "the build refuses " .. table.concat(files, ", ", 1, math.min(#files, 3)) ..
       (if #files > 3 then " and " .. tostring(#files - 3) .. " more" else "" end)
+  end
+  -- What that build read of a module is the file and the hash its database keeps of it.
+  context.since = function(module: string): string?
+    local found = opened[1]
+    if found == nil then return nil end
+    for _, handle in ipairs(found.handles) do
+      local row, _ = handle:one("SELECT file, CAST(source_hash AS TEXT) FROM modules WHERE path = ?1", { { text = module } })
+      if row ~= nil then
+        local text, _ = Fs.read(root .. "/" .. row:text(1))
+        return if text ~= nil and Hash.hex_sha256(text) == row:text(2) then nil else "changed" end
+      end
+    end
+    return "new"
   end
   source = { context = context, close = close }
   return source

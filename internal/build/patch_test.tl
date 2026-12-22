@@ -119,6 +119,8 @@ local function test_a_malformed_record_is_refused_by_name()
     { text = "file: a\nnote: n\n--- find\na\nb\n--- end\n", refusal = "no '--- replace' line" },
     { text = "file: a\nnote: n\n--- find\na\n--- replace\nb\n", refusal = "no '--- end' line" },
     { text = "file: a\nnote: n\n--- find\n--- replace\nb\n--- end\n", refusal = "the find block is empty" },
+    { text = record("a", "a", "b") .. "--- find\nc\n--- replace\nd\n--- end\n", refusal = "text after the '--- end' line" },
+    { text = record("a", "a", "b") .. "\n", refusal = "text after the '--- end' line" },
   }
   for _, case in ipairs(cases) do
     local parsed, err = Patch.parse(case.text, "bad.txt")

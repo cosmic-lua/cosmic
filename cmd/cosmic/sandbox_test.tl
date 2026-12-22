@@ -16,13 +16,7 @@ local Shape = require("cosmic.shape")
 local sys = require("cosmic.sys")
 local sandbox = require("cmd.cosmic.sandbox")
 local support = require("internal.build.test_support_fixture")
-
---- The node a record's spec describes.
-local function described<T>(spec: Shape.Spec<T>): Shape.Node
-  local describe = spec.describe
-  assert(describe ~= nil, "a spec that describes nothing")
-  return describe()
-end
+local ShapeFixture = require("internal.build.shape_fixture")
 
 local record Ran
   mut code: integer
@@ -553,13 +547,13 @@ local function test_explain_prints_the_layers_and_starts_nothing(tmp: string)
 end
 
 local function test_every_policy_field_has_a_flag()
-  local fields = assert(described(POLICY.spec).fields)
+  local fields = assert(ShapeFixture.described(POLICY.spec).fields)
   local names: mut {string} = {}
   for name in pairs(fields) do
     names[#names + 1] = name
   end
   table.sort(names)
-  assert(described(POLICY.spec).kind == "record" and #names > 0)
+  assert(ShapeFixture.described(POLICY.spec).kind == "record" and #names > 0)
   local seen: mut {string:boolean} = {}
   for _, name in ipairs(names) do
     if exempt[name] == nil and name ~= "limits" and name ~= "setup" then

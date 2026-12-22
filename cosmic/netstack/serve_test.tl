@@ -14,6 +14,7 @@ local Server = require("cosmic.http.server")
 local Tailscale = require("cosmic.tailscale")
 local Test = require("cosmic.test")
 local Web = require("cosmic.web")
+local WebSinkFixture = require("internal.build.web_sink_fixture")
 
 Test.policy{ loopback = { "127.0.0.1" } }
 
@@ -220,20 +221,11 @@ local function test_net_serve_takes_a_stack_listener_alone()
   assert(closed ~= nil and closed.message == "netstack: the listener is closed", tostring(closed))
 end
 
---- A sink that keeps each line.
-local function recording(): Web.Sink, {string}
-  local lines: mut {string} = {}
-  local sink: Web.Sink = { line = function(_self: Web.Sink, text: string)
-    lines[#lines + 1] = text
-  end }
-  return sink, lines
-end
-
 local function test_a_development_app_refuses_a_stack_listener()
   local _, b = pair()
   local listener = assert(b:listen(8080))
-  local quiet, _ = recording()
-  local app = Dev.app({ routes = {}, sink = quiet }, { enabled = true })
+  local quiet_recorded = WebSinkFixture.recording()
+  local app = Dev.app({ routes = {}, sink = quiet_recorded.sink }, { enabled = true })
   -- Its connections come over a tunnel, whatever its address says.
   local ok, why = Web.serve(app, { listeners = { Net.tcp("127.0.0.1", 0) }, listening = { listener } })
   assert(ok == nil and tostring(why):find("stack's listener", 1, true) ~= nil, tostring(why))
@@ -242,15 +234,15 @@ end
 local function test_a_debug_app_on_a_stack_listener_is_warned_of()
   local a, b = pair()
   local listener = assert(b:listen(8080))
-  local sink, lines = recording()
-  local app = Web.app{ routes = {}, debug = true, sink = sink }
+  local recorded = WebSinkFixture.recording()
+  local app = Web.app{ routes = {}, debug = true, sink = recorded.sink }
   assert(Web.serve(app, { listening = { listener },
     on_ready = function(_: {Net.Address}, server: Net.Server)
       server:stop()
       a:close()
       b:close()
     end }))
-  assert(#lines >= 1 and lines[1]!:find("debug is on", 1, true) ~= nil, table.concat(lines, "|"))
+  assert(#recorded.lines >= 1 and recorded.lines[1]!:find("debug is on", 1, true) ~= nil, table.concat(recorded.lines, "|"))
 end
 
 local function test_server_serving_keeps_listening()

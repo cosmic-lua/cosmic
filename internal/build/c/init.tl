@@ -180,7 +180,7 @@ c.own_warnings = {
 --- extras it names), written out here as the variants are; internal/build/c/variants_test.tl holds them to build.zig.
 c.analyzed = {
   "assertions.c", "bigint.c", "boot.c", "cache_owner.c", "cipher.c", "coverage.c", "compress.c", "crypto.c", "csv.c",
-  "environment.c", "errnos.c", "executable.c", "hash.c", "html.c", "http.c", "json.c", "xml.c", "namespace_calls.c",
+  "environment.c", "errnos.c", "executable.c", "hash.c", "html.c", "http.c", "json.c", "lexer.c", "xml.c", "namespace_calls.c",
   "sign.c", "protobuf.c", "regex.c", "socket.c", "sqlite.c", "store.c", "strnlen.c", "surface.c", "sandbox_root.c", "sandbox_rules.c", "spawn.c", "syscalls.c", "syscalls_fs.c", "text.c",
   "tls.c", "trust.c", "vector.c", "vfs.c", "main.c", "portable.c", "profile.c", "hook.c", "promises.c", "rand.c", "read.c", "startup.c",
   "entry.c", "startup_hook.c", "testing.c", "testing_checked.c", "unzstd.c",

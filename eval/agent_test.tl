@@ -1124,6 +1124,21 @@ local function test_a_new_round_in_the_same_out_copies_the_binary_again(tmp: str
   assert(fresh.arm.sha ~= first.arm.sha and Fs.read(fresh.tool.path) == "two" and fresh.note == nil)
 end
 
+--- A portable cosmic starts with `#!/bin/sh`, as a script does, and is copied as any binary is; a script runs from
+--- where it is.
+local function test_a_portable_binary_is_copied_and_a_script_is_not(tmp: string)
+  local database = "SQLite format 3\0"
+  local head = "#!/bin/sh\n: the launcher\nexit 1\n"
+  local portable = head .. database .. "CosmicT1" .. string.pack(">I4I4I8I8I8I8", 2, 48, 0, #head, #head, #database)
+  assert(Fs.write(tmp .. "/portable", portable))
+  local copied = assert(Agent.freeze({ name = "p", path = tmp .. "/portable" }, tmp .. "/out"))
+  assert(copied.note == nil and copied.tool.path == tmp .. "/out/p/tool/cosmic", copied.note)
+  assert(Fs.read(copied.tool.path) == portable)
+  assert(Fs.write(tmp .. "/script", head))
+  local script = assert(Agent.freeze({ name = "s", path = tmp .. "/script" }, tmp .. "/out"))
+  assert(script.tool.path == tmp .. "/script" and (script.note or ""):find("is a script", 1, true) ~= nil, script.note)
+end
+
 local function test_a_template_task_draws_its_target_by_the_seed_the_task_and_the_rep()
   local task: Agent.Task = { name = "t", prompt = "Read {dir}/ and {url}.", truth = "truth {dir}", check = "check {dir}",
     setup = "setup {dir}", choices = { { dir = "a" }, { dir = "b" }, { dir = "c" } } }

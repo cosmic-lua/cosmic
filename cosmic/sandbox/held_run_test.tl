@@ -2,13 +2,15 @@
 --- error are files open for writing alone, which [`Child.start`] would refuse to hand it, writes them through pumps.
 
 local Child = require("cosmic.child")
+local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local HeldRun = require("cosmic.sandbox.held_run")
+local Net = require("cosmic.net")
+local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
 local type Sandbox = require("cosmic.sandbox")
 local type Stream = require("cosmic.stream")
-local type TsStatus = require("cosmic.tailscale.node")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
 local ChildPolicy = require("internal.build.child_policy_fixture")
@@ -18,7 +20,8 @@ local searchable = require("internal.build.searchable")
 --- which the held program promises. A host with no sandbox to give cannot start it: the module is skipped there.
 Test.policy{
   profiles = { "cosmic", "system" },
-  grants = { { path = "o/bin", letters = "rx" }, { calls = "nest" } },
+  loopback = { "127.0.0.1", "127.0.0.2" },
+  grants = { { path = "o/bin", letters = "rx" }, { path = "o/cosmic.db", letters = "r" }, { calls = "nest" } },
   env = { "TMPDIR" },
   requires = { "sandbox" },
 }
@@ -78,30 +81,156 @@ local function test_without_it_the_start_is_refused_naming_it(tmp: string)
       err:find("HeldRun.run (cosmic.sandbox.held_run)", 1, true) ~= nil, tostring(code) .. ": " .. err)
 end
 
---- A node that is asked nothing: a run that names one is refused.
-local class StandInNode is TsStatus.Dialer
-  function status(self): (TsStatus.Status) | (nil, Failure)
-    return nil, Failure.new("not asked")
-  end
+--- The held program of the routed runs: it asks its relay for `svc:8080`, says "ping" there, and, given a word,
+--- stays until it is ended.
+local ROUTED <const> = [[
+local Clock = require("cosmic.clock")
+local Net = require("cosmic.net")
+local Proc = require("cosmic.proc")
+local conn = assert(Net.connect(Net.tcp("127.0.0.1", 3128), { timeout_ns = Clock.seconds(20) }))
+assert(conn:write("CONNECT svc:8080 HTTP/1.1\r\nHost: svc:8080\r\n\r\n"))
+local reply = ""
+while reply:find("\r\n\r\n", 1, true) == nil do
+  local data, why = conn:read(4096)
+  assert(data is string, tostring(why))
+  reply = reply .. data
+end
+assert(reply:find("^HTTP/1.1 200") ~= nil, reply)
+assert(conn:write("ping"))
+assert(conn:read(4) == "pong")
+if (...) ~= nil then assert(Clock.sleep(Clock.seconds(120))) end
+Proc.exit(4)
+]]
 
-  function dial_duplex(self, _host: string, _port: integer, _timeout_ns: integer): (Stream.Duplex) | (nil, Failure)
-    return nil, Failure.new("not dialled")
+--- What a routed run came to: its Result, or why there is none; how many connections its route made; and how often a
+--- task beside it ran.
+local record Routed
+  mut result?: Child.Result
+  mut why?: Failure
+  mut dialled: integer
+  mut ticks: integer
+end
+
+--- Runs [`ROUTED`] through HeldRun.run in a task, its `svc:8080` routed to a server of this test's own; with `cancel`,
+--- the program stays, and the task is cancelled once it has had its answer.
+local function routed(tmp: string, cancel: boolean): Routed
+  searchable.open(tmp)
+  local work = tmp .. "/work"
+  assert(Fs.mkdirs(work))
+  searchable.share(work)
+  assert(Fs.write(work .. "/routed.tl", ROUTED))
+  searchable.share(work .. "/routed.tl")
+  local policy: Sandbox.Policy = { isolate = { "file" }, grants = { { path = work, letters = "r" }, { connect = "svc:8080" } } }
+  local seen: Routed = { dialled = 0, ticks = 0 }
+  Poll.run(function()
+    local listener = assert(Net.listen(Net.tcp("127.0.0.2", 0)))
+    local answered = Poll.notifier()
+    local served = false
+    local server = Poll.spawn(function()
+      local conn, _ = listener:accept()
+      if conn == nil then return end
+      assert(conn:read(4) == "ping", "the server was not asked")
+      assert(conn:write("pong"))
+      served = true
+      answered:notify_all()
+      local _, _ = conn:read(1)
+      local _, _ = conn:close()
+    end)
+    local over = false
+    local ticker = Poll.spawn(function()
+      while not over do
+        assert(Clock.sleep(Clock.ms(5)))
+        seen.ticks = seen.ticks + 1
+      end
+    end)
+    local argv: mut {string} = { assert(Proc.executable()), work .. "/routed.tl" }
+    if cancel then argv[#argv + 1] = "stay" end
+    local runner = Poll.spawn(function()
+      local result, why = HeldRun.run(argv, { policy = policy, cwd = "/", timeout_ns = Clock.seconds(60),
+        routes = { ["svc:8080"] = function(_: string, _: integer, timeout_ns: integer): (Stream.Duplex) | (nil, Failure)
+          seen.dialled = seen.dialled + 1
+          local conn, failure = Net.connect(listener.address, { timeout_ns = timeout_ns })
+          if conn == nil then return nil, failure end
+          local duplex: Stream.Duplex = conn
+          return duplex
+        end } })
+      seen.result = result
+      if result == nil then seen.why = why end
+      over = true
+      answered:notify_all()
+    end)
+    if cancel then
+      while not served and not over do assert(answered:wait()) end
+      runner:cancel()
+    end
+    assert(runner:join(Clock.seconds(90)))
+    assert(ticker:join())
+    server:cancel()
+    assert(listener:close())
+  end)
+  local why = seen.why
+  if why ~= nil and why.kind ~= "cancelled" and ChildPolicy.unsandboxable(why.message) then
+    Test.skip(why.message)
+  end
+  return seen
+end
+
+--- In a task of Poll.run, a held program's routed target is served by this process while the run waits on it.
+local function test_a_held_program_reaches_a_route_of_this_process(tmp: string)
+  local seen = routed(tmp, false)
+  local result = assert(seen.result, tostring(seen.why))
+  assert(result.code == 4 and seen.dialled == 1, tostring(result.code) .. ", dialled " .. tostring(seen.dialled))
+  assert(seen.ticks >= 2, "the task beside the run ran " .. tostring(seen.ticks) .. " times")
+end
+
+--- A run whose task is cancelled ends its program, long before the program would, and fails as cancelled.
+local function test_a_cancelled_run_ends_its_held_program(tmp: string)
+  local started = Clock.monotonic_ns()
+  local seen = routed(tmp, true)
+  local why = tostring(seen.why)
+  assert(seen.result == nil and seen.why!.kind == "cancelled", why)
+  assert(Clock.monotonic_ns() - started < Clock.seconds(50), "the program was not ended")
+end
+
+--- A cancel that comes while the program starts, its relay not up yet, is the same failure, whenever it comes.
+local function test_a_run_cancelled_as_it_starts_is_cancelled(tmp: string)
+  searchable.open(tmp)
+  local policy: Sandbox.Policy = { isolate = { "file" }, grants = { { connect = "svc:8080" } } }
+  for _, after in ipairs({ 0, 5, 20, 40 }) do
+    local seen: Failure? = nil
+    Poll.run(function()
+      local runner = Poll.spawn(function()
+        local result, why = HeldRun.run({ assert(Proc.executable()), "-e", "return 0" }, { policy = policy, cwd = "/",
+          timeout_ns = Clock.seconds(60),
+          routes = { ["svc:8080"] = function(_: string, _: integer, _: integer): (Stream.Duplex) | (nil, Failure)
+            return nil, Failure.new("not dialled")
+          end } })
+        if result == nil then seen = why end
+      end)
+      assert(Clock.sleep(Clock.ms(after)))
+      runner:cancel()
+      assert(runner:join(Clock.seconds(60)))
+    end)
+    -- Nil where the program had ended first.
+    local why = seen
+    if why ~= nil and why.kind ~= "cancelled" then
+      if ChildPolicy.unsandboxable(why.message) then Test.skip(why.message) end
+      error("cancelled after " .. tostring(after) .. " ms: " .. tostring(why))
+    end
   end
 end
 
---- A start whose connections a task of this process would serve is refused by name, before anything runs: the wait
---- holds the thread, and a `tailnet` dropped without a word would send the target to the host's network.
-local function test_a_start_that_routes_connections_is_refused()
-  local node: StandInNode = {}
-  local policy: Sandbox.Policy = { grants = { { connect = "100.64.0.3:5432" } } }
-  local function dial(_: string, _: integer, _: integer): (Stream.Duplex) | (nil, Failure)
-    return nil, Failure.new("not dialled")
+--- Outside a task nothing here could serve a route while the run waits: such a start is refused, naming what it needs.
+local function test_a_routed_run_outside_a_task_is_refused()
+  local policy: Sandbox.Policy = { grants = { { path = "/bin/true", letters = "rx" }, { connect = "svc:8080" } } }
+  local none, why = HeldRun.run({ "/bin/true" }, { timeout_ns = Child.FOREVER, policy = policy,
+    routes = { ["svc:8080"] = function(_: string, _: integer, _: integer): (Stream.Duplex) | (nil, Failure)
+      return nil, Failure.new("not dialled")
+    end } })
+  local said = tostring(why)
+  assert(none == nil, "a routed run held the thread that would serve it")
+  if said:find("Poll.run", 1, true) == nil and ChildPolicy.unsandboxable(said) then
+    Test.skip(said)
   end
-  local by_node, node_why = HeldRun.run({ "/bin/true" }, { timeout_ns = Child.FOREVER, policy = policy, tailnet = node })
-  assert(by_node == nil and tostring(node_why):find("held run: start: tailnet is not taken here", 1, true) ~= nil,
-    tostring(node_why))
-  local by_route, route_why = HeldRun.run({ "/bin/true" }, { timeout_ns = Child.FOREVER, policy = policy,
-    routes = { ["100.64.0.3:5432"] = dial } })
-  assert(by_route == nil and tostring(route_why):find("held run: start: routes is not taken here", 1, true) ~= nil,
-    tostring(route_why))
+  assert(said:find("held run: start: ", 1, true) ~= nil and said:find("in a task of Poll.run", 1, true) ~= nil, said)
 end

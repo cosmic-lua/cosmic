@@ -36,6 +36,7 @@
 #include "socket.h"
 #include "http.h"
 #include "json.h"
+#include "lexer.h"
 #include "guard.h"
 #include "memory.h"
 #include "portable.h"
@@ -284,6 +285,7 @@ static const struct raw_value {
   {"internal.cosmic.bigint", cosmic_open_bigint, 1},
   {"internal.cosmic.text", cosmic_open_text, 1},
   {"internal.cosmic.csv", cosmic_open_csv, 1},
+  {"internal.cosmic.lexer", cosmic_open_lexer, 1},
   {"internal.cosmic.budget", cosmic_open_budget, 0},
   {"internal.cosmic.assertions", cosmic_open_assertions, 0},
 };

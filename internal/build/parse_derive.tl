@@ -20,6 +20,7 @@ local Rewrite = require("lang.rewrite")
 local SourceParse = require("internal.build.source_parse")
 local Sqlite = require("cosmic.sqlite")
 local SyntaxDerivation = require("internal.build.syntax_derivation")
+local Doctest = require("internal.build.doctest")
 local type Derivation = require("internal.build.derivation")
 
 local record ParseDerive
@@ -54,7 +55,7 @@ local record ParseDerive
 
   --- Reads the sources `fresh` ([`internal.build.derivation`]'s `fresh`) as written, and writes the rows of each ([`internal.build.syntax_derivation`])
   --- into `db` beside the others, counting each in `tally` and listing it in `made`. A source that does not parse is listed
-  --- in `broken` when given and stops the derive otherwise, told by [`ParseDerive.line`].
+  --- in `broken` when given and stops the derive otherwise, told as [`ParseDerive.line`] does, or at the guide's own line for a guide.
   derive: function(db: Sqlite.Handle, own: boolean, fresh: {Derivation.Fresh}, tally: Derivation.Parses,
     made: mut {Derivation.Source}, broken?: mut {Derivation.Broken}, refusal?: Refusal, given?: Staged): boolean, string
 end
@@ -124,6 +125,20 @@ end
 function ParseDerive.line(file: string, problem: SourceParse.Problem): string
   return file .. ":" .. tostring(problem.y) .. ":" .. tostring(problem.x) .. ": " .. problem.msg .. " (" .. problem.code .. "): " ..
     problem.fix
+end
+
+--- [`ParseDerive.line`] for `problem` of the text `source`, which the parser read for `file`. Where that is the module written
+--- from a guide ([`internal.build.doctest`]), the line names the guide's own lines, and says so where the place is in what is
+--- written around the examples.
+local function told(file: string, problem: SourceParse.Problem, source: string): string
+  if not Doctest.made(source) then return ParseDerive.line(file, problem) end
+  local said = Doctest.syntax_words(source, problem.msg) .. " (" .. problem.code .. "): " .. Doctest.syntax_words(source, problem.fix)
+  local place = Doctest.syntax_place(source, problem.y, problem.x)
+  if place == nil then
+    return file .. ": the helpers internal/build/doctest/generate.tl adds to every guide, generated line " ..
+      tostring(problem.y) .. ":" .. tostring(problem.x) .. ": " .. said
+  end
+  return file .. ":" .. tostring(place.line) .. ":" .. tostring(place.column) .. ": " .. said
 end
 
 --- Puts the collector back in the mode `previous` names: what the switch to the generational one returned.
@@ -198,12 +213,12 @@ function ParseDerive.derive(db: Sqlite.Handle, own: boolean, fresh: {Derivation.
       -- readers that take the first line of this message for the whole of it take several (`left_out` in
       -- internal/build/importer.tl, and the line `cosmic fix` says once for a file its own parse refused): a file with two syntax
       -- errors takes two runs.
-      local message = ParseDerive.line(one.file, first)
+      local message = told(one.file, first, read.text)
       local repaired = repaired_of(source, read)
       if repaired ~= nil then
         local lines: mut {string} = {}
         for _, p in ipairs(read.syntax) do
-          lines[#lines + 1] = ParseDerive.line(one.file, p)
+          lines[#lines + 1] = told(one.file, p, read.text)
         end
         message = table.concat(lines, "\n")
       end
@@ -218,6 +233,8 @@ function ParseDerive.derive(db: Sqlite.Handle, own: boolean, fresh: {Derivation.
       local scoped = Node.scope(read.chunk, one.file)
       local analysis, unread = Analyzer.analysis_of(read.chunk, scoped, read.text, one.file)
       if analysis == nil then
+        -- TODO: tell the place of a policy the build cannot read at the guide's own line too, once `analysis_of` returns the
+        -- place beside the words (they name the generated module's line).
         restore_collector(previous)
         if refusal ~= nil then refusal.refused = true end
         return false, one.file .. ": " .. unread

@@ -5,17 +5,11 @@
 local Json = require("cosmic.json")
 local Speed = require("lang.speed")
 local Test = require("cosmic.test")
+local JsonFixture = require("internal.build.json_fixture")
 
 Test.policy{}
 
---- `leaf` inside `levels` arrays.
-local function wrapped(leaf: Json.Value, levels: integer): Json.Value
-  local out = leaf
-  for _ = 1, levels do
-    out = { out }
-  end
-  return out
-end
+local wrapped = JsonFixture.wrapped
 
 --- A ladder of `rungs` rungs: each holds the one below it, and that rung inside one to four arrays.
 local function ladder(rungs: integer): Json.Value

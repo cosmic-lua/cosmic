@@ -1,22 +1,15 @@
 --- Correctness probes for [`internal.build.syntax_match`]: the metavariables, what a pattern leaves unset, a capture in every
 --- position the grammar has one, and the predicate of a capture.
 local Array = require("cosmic.array")
-local Ast = require("lang.ast")
 local Match = require("internal.build.syntax_match")
-local Node = require("internal.build.syntax_node")
 local Test = require("cosmic.test")
+local SyntaxFixture = require("internal.build.syntax_fixture")
 
 Test.policy{}
 
-local function parse_ok(source: string): Ast.Chunk
-  local chunk, why = Node.parse(source, "t.tl")
-  return (assert(chunk, why))
-end
+local parse_ok = SyntaxFixture.parsed
 
-local function pattern_ok(source: string): Match.Pattern
-  local pattern, why = Match.compile(source)
-  return (assert(pattern, why))
-end
+local pattern_ok = SyntaxFixture.pattern
 
 --- The nodes of `source` that `pattern_source` matches, in source order.
 local function hits(pattern_source: string, source: string): {Match.Hit}

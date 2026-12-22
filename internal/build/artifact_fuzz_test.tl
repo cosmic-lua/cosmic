@@ -9,23 +9,14 @@ local Fuzz = require("cosmic.fuzz")
 local Hash = require("cosmic.hash")
 local artifact = require("internal.build.artifact")
 local String = require("cosmic.string")
+local BytesFixture = require("internal.build.bytes_fixture")
 
 local records = "1\t1\trelease\tx86\tLinux\tx86_64\n"
 local core = "ELF-x86-core"
 
---- Overwrites the big-endian `width`-byte field at `at` in `s`.
-local function set_field(s: string, at: integer, width: integer, value: integer): string
-  local packed = string.pack(">i8", value):sub(9 - width)
-  return s:sub(1, at - 1) .. packed .. s:sub(at + width)
-end
+local set_field = BytesFixture.set_field
 
-local function big(s: string, at: integer, width: integer): integer
-  local v = 0
-  for i = at, at + width - 1 do
-    v = (v << 8) | (s:byte(i) or 0)
-  end
-  return v
-end
+local big = BytesFixture.field
 
 --- One field of the trailer: where it starts in the trailer and its width.
 local record TrailerField

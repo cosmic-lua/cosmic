@@ -13,7 +13,7 @@
 ---
 --- `cosmic test` calls it once, with `b.n` 1, as a test: it fails when it raises, so a bench cannot rot while no one
 --- times it. `cosmic test --bench` times it: it calls the body with `b.n` doubled until one call takes the target
---- time (`--target-ms`, 50), then times `--rounds` calls (5) of that size, and prints the fastest and the median ns
+--- time (`--target-ms`, 50), then times `--rounds` calls (6) of that size, and prints the fastest and the median ns
 --- per operation, or one JSON object per bench with `--json` ([`Bench.record`]). A call's clock starts after a full
 --- garbage collection, and again at each `b.reset()`, so the work before the loop is setup. doc/testing.md
 --- ("benches") says more; doc/decisions/0002-one-companion-one-runner.md says why a bench is a function of a test file.

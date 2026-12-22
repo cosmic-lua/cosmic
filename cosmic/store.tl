@@ -692,6 +692,8 @@ local function write_database(names: {string}, file: string, main: string?,
           end
         end
         zones = data and (zones or name == "cosmic.time")
+        -- TODO: carry the roots for internal.cosmic.trust, by which cosmic.tls verifies: a program sealed with
+        -- cosmic.tls and not cosmic.http finds none. It waits on nothing.
         roots = data and (roots or name == "cosmic.http")
         web = data and (web or name == "cosmic.web.htmx")
       end

@@ -10,16 +10,11 @@ local Fuzz = require("cosmic.fuzz")
 local Programs = require("lang.types_programs")
 local Test = require("cosmic.test")
 local Types = require("lang.types")
+local FuzzFixture = require("internal.build.fuzz_fixture")
 
 Test.policy{}
 
-local function gen_draws(src: Fuzz.Source): string
-  local out: mut {string} = {}
-  while Fuzz.more(src, #out, 120) do
-    out[#out + 1] = tostring(src:int(0, 99))
-  end
-  return table.concat(out, " ")
-end
+local gen_draws = FuzzFixture.draws
 
 local record World
   store: Types.Store

@@ -1086,7 +1086,7 @@ local function encode_hits(lines: mut {string}, tag: string, hits: Coverage.Hits
     local hit_lines = hits[path]
     if hit_lines == nil then lua_error("a path listed from hits is in hits", 0) end
     -- Each run of consecutive lines as its first, a `+` and how many follow it, as the runner's row spells it
-    -- ([`internal.build.test`]'s `runs_of`), so the runner writes the row of the text it was given. A module with
+    -- ([`internal.cosmic.text`]'s `runs`), so the runner writes the row of the text it was given. A module with
     -- no line hit names none: an empty list of lines is no report.
     local spelled_runs = runs_of(hit_lines)
     if spelled_runs ~= "" then
@@ -1472,7 +1472,8 @@ end
 --- another database a test attaches holds, and a module the running
 --- program carries that the tree lacks (in a project's tree, the standard
 --- library's), which every key holds ([`internal.build.declared_key`]'s
---- `library`).
+--- `library`) and a sealed database may leave out
+--- ([`internal.build.test_key`]'s `library_of`).
 local function refusal(name: string, module_path: string, closure: {string:boolean},
                        tree: {string:boolean}): string?
   if closure[name] == true or tree[name] ~= true then return nil end

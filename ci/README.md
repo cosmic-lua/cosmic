@@ -180,8 +180,8 @@ the checked suite and the other fixtures, which `assemble` and `fixtures`
 still run. On four cores, with the zig caches warm, it takes about 3 minutes
 (157 s of them the fixture); `ci/run-local self-rebuild` runs it again on the
 last candidate, for a fixture edit. It remakes the product and the runtime, so run `assemble` again before a later `fixtures` or `portable`. A change to `internal/build/reboot`,
-`internal/build/identity`, the seed or the startup handshake passed the suite and
-`fix --check` and failed this fixture in PR CI (PRs #4561 and #4563).
+`internal/build/identity`, the seed or the startup handshake can pass the suite
+and `cosmic check` and still fail this fixture.
 
 Like gating CI, run-local sets `COSMIC_CI_FIXED_POINT=skip` unless the
 caller sets it, so `fixtures` skips the fixed-point regression. Gating CI
@@ -323,7 +323,7 @@ ci.yml, with its leg actions, runs:
 - `checks-seal`: [`ci/checks_seal.tl`]
 - `ref-caches`: [`ci/ref_caches.tl`]
 - `github-reach`: [`ci/github.tl`]
-- `zig-prune`, `zig-restat` (fuzz.yml, macos-tests.yml and tailnet-interop.yml run this one):
+- `zig-prune`, `zig-restat` (fuzz.yml and tailnet-interop.yml run this one):
   [`ci/zig_prune.tl`] and [`ci/zig_restat.tl`]
 - `ceilings-base`: [`ci/ceilings_base.tl`]
 - `leg-host-id`: [`ci/host_id.tl`]
@@ -341,9 +341,12 @@ The other workflows, by job, run:
   `prerelease-vendor-libs`, [`ci/prerelease.tl`]
 - promote.yml `promote`: `release-promote`, [`ci/release_promote.tl`]
 - train.yml `train`: `train`, [`ci/train.tl`]
+- find.yml `choose` and `at`: `find-jobs`, [`ci/find.tl`], and `platform`
+- tests.yml `tests`: `platform`
 - fuzz.yml `fuzz`: `fuzz` and `fuzz-cancelled`, [`ci/fuzz.tl`]
 - ci-images.yml: `image-build` and `image-publish`, [`ci/images.tl`]
 - zig-mirrors.yml `check`: `zig-mirrors`, [`ci/zig_mirrors.tl`]
+- bench.yml `bench`: `ceilings-base` and `zig-restat`
 - agent-eval.yml `eval`: `identity-run`, [`ci/identity.tl`]
 
 A person runs `report` ([`ci/report.tl`]) and `train-by-hand`
@@ -445,7 +448,15 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   apart after that one run. Any other failure has its failed
   jobs run again once, as it may be a flake. A flake seldom hits two machines,
   so where every test that failed did so in two jobs, the first failure counts.
-  At most two trains go at once ([`ci/train.tl`]). Where one failed, the pull requests
+  A train of several does not wait for its other jobs then: the next run of train.yml, which any
+  run of ci that ends starts, cancels them.
+  Then find.yml looks for the change at fault ([`ci/find.tl`]): it runs the tests that failed, or those that two jobs failed,
+  on main and on each of the train's commits, all at once, some 5 minutes. A change
+  that a test fails with, and passes before, is put off, and the
+  others ride the next train together. Where it names none, a first failure's
+  jobs run again, and after a second one, as for a
+  test that only a checked suite fails, the train is halved instead.
+  At most two trains go at once ([`ci/train.tl`]). Where one is halved, the pull requests
   that were not on it ride one train, and a half of its own another, on top of
   that one; with no other to land, both halves go, each on main.
 - **a push to main** runs what fills the caches: a pull request's two jobs
@@ -663,6 +674,7 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/driver_commands.tl`]: driver_commands.tl
 [`ci/driver_fixture.tl`]: driver_fixture.tl
 [`ci/failures.tl`]: failures.tl
+[`ci/find.tl`]: find.tl
 [`ci/fuzz.tl`]: fuzz.tl
 [`ci/github.tl`]: github.tl
 [`ci/host_id.tl`]: host_id.tl

@@ -2403,3 +2403,28 @@ local function test_the_ended_line_names_the_remains_of_a_failed_exit()
     trouble = "child: process group 7 still has members after SIGKILL" })
   assert(line == "\nerror: build: exit: child: process group 7 still has members after SIGKILL\n", line)
 end
+
+--- What a manual run gives `cosmic test` is a word each, and nothing at all is refused rather than run as the whole tree.
+local function test_the_given_words_are_run_as_they_are()
+  local Orchestration = require("ci.orchestration")
+  assert(table.concat(Orchestration.given_words(" cosmic/net_test.tl  ci;ls\n"), "|") == "test|--all|cosmic/net_test.tl|ci;ls")
+  for _, none in ipairs({ "", " \n", "--jobs 4", "a_test.tl --list" }) do
+    Test.raises(function() Orchestration.given_words(none) end, "names no test")
+  end
+end
+
+--- A named module is run by its file, one that is not there is left out, and what is no module's name is refused.
+local function test_the_named_modules_are_run_by_their_files()
+  local Orchestration = require("ci.orchestration")
+  local function words(text: string): string
+    local found = Orchestration.named_words(text, function(path: string): boolean
+      return path ~= "gone_test.tl"
+    end)
+    return if found == nil then "none" else table.concat(found, " ") end
+  end
+  assert(words("a.b_test gone_test c_test") == "test --all a/b_test.tl c_test.tl", words("a.b_test gone_test c_test"))
+  assert(words("gone_test") == "none" and words("") == "none")
+  for _, bad in ipairs({ "--jobs", "a.b", "a/b_test", "a_test;ls" }) do
+    Test.raises(function() words(bad) end, "names no test module")
+  end
+end
