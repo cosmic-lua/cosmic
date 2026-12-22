@@ -19,7 +19,7 @@ local String = require("cosmic.string")
 Test.policy{
   grants = {
     { path = ".github/", letters = "r" },
-    { path = "bin/cosmic-bootstrap", letters = "r" },
+    { path = "bin/cosmic", letters = "r" }, { path = "bin/cosmic-bootstrap", letters = "r" },
     { path = "ci/cosmic-driver.pin", letters = "r" },
     { path = "ci", letters = "r" },
     { path = "ci/images", letters = "r" },
@@ -2928,7 +2928,7 @@ local function test_a_rehearsal_starts_the_review_as_the_review_does()
   local paths = assert(assert(filters_of(workflow["on"])["pull_request"]).paths)
   local named = table.concat(paths, "\n") .. "\n"
   for _, path in ipairs({ ".github/workflows/review.yml", ".github/scripts/review-user.sh", "ci/review.tl",
-      "ci/cosmic-driver.pin" }) do
+      "ci/review_open.tl", "ci/cosmic-driver.pin" }) do
     assert(named:find(path .. "\n", 1, true) ~= nil, "a change to " .. path .. " starts no rehearsal")
   end
 end

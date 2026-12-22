@@ -235,9 +235,9 @@ local function test_a_failed_agent_says_only_its_complaints(tmp: string)
   assert(#seen.warned == 1 and seen.warned[1] == "cosmic: agent: federation: HTTP 401: denied", seen.warned[1])
   -- Why it never began, where sudo or the shell refused.
   local refused = new_seen({ "one" }, 0)
-  refused.stderr = "sudo: a password is required\nsh: 1: cd: can't cd to /home/cosmic-review/cosmic\nsh_tool ls\n"
+  refused.stderr = "sudo: a password is required\nsh: what a program the agent ran said\n"
   assert(Review.review(env(tmp), fake(refused)) == 3)
-  assert(#refused.warned == 2, table.concat(refused.warned, "|"))
+  assert(table.concat(refused.warned, "|") == "sudo: a password is required", table.concat(refused.warned, "|"))
 end
 
 --- A rehearsal passes only where the agent reached its credential and

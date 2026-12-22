@@ -3,7 +3,8 @@
 --- told to follow ci/agents/weekly-review.md. Its text reply is the log;
 --- the transcript is not, as the repository and its logs are public: the
 --- agent's standard error, which names each tool call, goes to a file
---- of the runner's user, and only its complaints (`cosmic: ...`) reach the
+--- of the runner's user, and only its complaints (`cosmic: ...`), or the
+--- first line where sudo or the shell said why it never began, reach the
 --- log, where it fails. Its tools run with no sandbox (`--sandbox=off`):
 --- it runs the tests, which make sandboxes of their own. So it holds no
 --- GitHub write token: its job's token reads alone. And it runs as a
@@ -142,6 +143,10 @@ local RETRY_NS <const> = Clock.seconds(5)
 --- How long the agent may run: under the job's 150 minutes, less the steps
 --- before it, so the job ends here and says why.
 local AGENT_NS <const> = Clock.minutes(130)
+
+--- How long a rehearsal's may: well under its job's 30 minutes, so an
+--- agent that hangs fails the check, where the job's limit would cancel it.
+local REHEARSAL_NS <const> = Clock.minutes(5)
 
 local AUDIENCE <const> = "https://api.anthropic.com"
 
@@ -431,11 +436,13 @@ function Review.review(env: {string:string}, host: Review.Host): integer
   end
   if status ~= 0 then
     local text, _ = Fs.read(log)
+    local first = true
     for line in (text or ""):gmatch("[^\n]+") do
-      -- sudo's and the shell's too, which say why the agent never began.
-      if line:find("^cosmic: ") ~= nil or line:find("^sudo: ") ~= nil or line:find("^sh: ") ~= nil then
+      -- sudo's or the shell's says why the agent never began, so it is the first.
+      if line:find("^cosmic:") ~= nil or first and (line:find("^sudo: ") ~= nil or line:find("^sh: ") ~= nil) then
         host.warn(line)
       end
+      first = false
     end
   end
   return status
@@ -510,8 +517,10 @@ local function fetched(url: string, headers: {string:string}): Http.Body?, strin
   return got, ""
 end
 
---- The live host, which `guard` tells of a signal and `get` answers for GitHub.
-local function live(guard: Signal.Guard, get: function(string, {string:string}): (Http.Body?, string)): Review.Host
+--- The live host: `guard` tells it of a signal,
+--- `get` answers for GitHub and the agent may run `agent_ns`.
+local function live(guard: Signal.Guard, agent_ns: integer,
+                    get: function(string, {string:string}): (Http.Body?, string)): Review.Host
   return {
     get = get,
     run = function(argv: {string}): Child.Result?, string
@@ -526,7 +535,7 @@ local function live(guard: Signal.Guard, get: function(string, {string:string}):
       if whole == nil then return nil, missing end
       local fd, unopened = Descriptor.open_write(log, 0x180)
       if fd == nil then return nil, tostring(unopened) end
-      local handle, trouble = Child.start(whole, { env = env, cwd = "/", timeout_ns = AGENT_NS, stderr = fd })
+      local handle, trouble = Child.start(whole, { env = env, cwd = "/", timeout_ns = agent_ns, stderr = fd })
       local _, _ = Fs.close(fd)
       if handle == nil then return nil, tostring(trouble) end
       return {
@@ -587,21 +596,21 @@ local function live(guard: Signal.Guard, get: function(string, {string:string}):
 end
 
 --- Runs `body` on the live host, told of a signal.
-local function guarded(body: function({string:string}, Review.Host): integer,
+local function guarded(body: function({string:string}, Review.Host): integer, agent_ns: integer,
                        get: function(string, {string:string}): (Http.Body?, string)): integer
   local guard <close> = assert(Signal.guard())
-  local status = body(Env.all(), live(guard, get))
+  local status = body(Env.all(), live(guard, agent_ns, get))
   -- Released, not closed: the signal, if one came, is in the status.
   local _, _ = guard:release()
   return status
 end
 
 function Review.command(_argv: {string}): integer
-  return guarded(Review.review, fetched)
+  return guarded(Review.review, AGENT_NS, fetched)
 end
 
 function Review.rehearse_command(_argv: {string}): integer
-  return guarded(Review.rehearse, function(url: string, _headers: {string:string}): Http.Body?, string
+  return guarded(Review.rehearse, REHEARSAL_NS, function(url: string, _headers: {string:string}): Http.Body?, string
     if url:sub(1, #NO_MINT) ~= NO_MINT then
       return nil, "a rehearsal reaches no network: " .. url
     end

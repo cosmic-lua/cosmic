@@ -12,7 +12,8 @@
   # driver's `agent ask` with the review's own options. It stops where it
   # would ask for a Claude token, as it is given no credential, and one
   # fix made beforehand is packed as the review packs the agent's
-  # (ci/review.tl's `rehearse`). It costs no Claude call and holds no
+  # (ci/review.tl's `rehearse`). So the trade for a Claude token, and what
+  # the agent does after it, are not rehearsed. It costs no Claude call and holds no
   # token that writes. The train takes no pull request it fails
   # (ci/train.tl's `waits`).
   "on": {
@@ -27,6 +28,7 @@
         "bin/cosmic-bootstrap",
         "ci/cosmic-driver.pin",
         "ci/review.tl",
+        "ci/review_open.tl",
       ],
     },
   },

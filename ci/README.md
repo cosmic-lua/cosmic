@@ -577,7 +577,8 @@ changes what starts the review: that workflow, `review-user.sh`,
 `review` with no Claude credential and a stand-in for GitHub's token. It
 passes where the agent, started with the review's own options, stopped for
 want of a credential, its user could read the token, and the fix was
-packed. It makes no Claude call. The train takes no pull request whose
+packed. It makes no Claude call, so the trade for a Claude token and
+what follows it are not rehearsed. The train takes no pull request whose
 `review-rehearsal` check failed.
 
 `review-open` is review.yml's `open` job, on a runner of its own, which
