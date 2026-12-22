@@ -9,10 +9,14 @@ local bare = require("internal.build.bare")
 local Child = require("cosmic.child")
 local Verb = require("cmd.cosmic.help.sandbox")
 local Defer = require("cosmic.defer")
+local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local Sandbox = require("cosmic.sandbox")
 local Shape = require("cosmic.shape")
+local type Stream = require("cosmic.stream")
+local type sandbox_node = require("cmd.cosmic.sandbox_node")
+local type TsNode = require("cosmic.tailscale.node")
 local sys = require("cosmic.sys")
 local sandbox = require("cmd.cosmic.sandbox")
 local support = require("internal.build.test_support_fixture")
@@ -294,6 +298,62 @@ local function test_a_connect_right_after_the_verb_is_the_relays_client()
   same(run({ "--system", "connect" }).argv, { "connect" })
 end
 
+--- A node that is only handed on.
+local class NoNode is TsNode.Dialer
+  function status(self): (TsNode.Status) | (nil, Failure)
+    return nil, Failure.new("asked")
+  end
+
+  function dial_duplex(self, _host: string, _port: integer, _timeout_ns: integer): (Stream.Duplex) | (nil, Failure)
+    return nil, Failure.new("asked")
+  end
+end
+
+--- A run with `--tailnet-node` starts the program through the node it
+--- joined, in place of the machine's, and one with no node starts nothing.
+local function test_a_tailnet_node_takes_the_place_of_the_machines()
+  local node: NoNode = {}
+  local dir, granted, seen = "", "", 0
+  local function runs(joins: boolean): integer, string
+    local got = bare_fixture.capture(function(io: bare_fixture.Writers): integer
+      return sandbox.run(bare_fixture.argv("sandbox", { "--tailnet-node", "keys", "--cwd", "/w", "--grant", "a:rw",
+        "--grant", "/b", "--system", "--connect", "tag:db:5432", "prog" }), {
+          err = io.err,
+          run = function(_: {string}, opts: Child.Options): Child.Result?, string
+            assert(opts.tailnet == node and opts.tailscale == nil, "the node was not handed on")
+            seen = seen + 1
+            return finished(3), ""
+          end,
+          join = function(opts: sandbox_node.Options): Child.Result?, string
+            dir, granted = opts.state, " " .. table.concat(opts.granted, " ") .. " "
+            if not joins then return nil, "the tailnet node: no" end
+            return opts.run(node)
+          end,
+        })
+    end)
+    return got.code, got.err
+  end
+  assert(runs(true) == 3 and seen == 1)
+  assert(dir == "/w/keys", dir)
+  -- A profile's own paths too: they may hold the directory as a grant's do.
+  local system = Sandbox.paths(assert(Sandbox.profile("system")))
+  assert(#system > 0)
+  for _, path in ipairs({ "/w/a", "/b", system[1]!.path }) do
+    assert(granted:find(" " .. path .. " ", 1, true) ~= nil, path .. " is not in" .. granted)
+  end
+  local code, err = runs(false)
+  assert(code == 125 and seen == 1 and err:find("^cosmic: sandbox: the tailnet node: no") ~= nil, err)
+  assert(run({ "--connect", "tag:db:5432", "prog" }).opts.tailnet == nil)
+end
+
+local function test_a_tailnet_node_is_refused_where_it_has_no_use()
+  assert(refused({ "--tailnet-node", "d", "prog" }).err:find("give one, as --connect tag:db:5432", 1, true) ~= nil)
+  assert(refused({ "--tailnet-node", "d", "--network", "prog" }).err:find("--connect", 1, true) ~= nil)
+  assert(refused({ "--tailnet-node", "", "--connect", "a:1", "prog" }).err:find("takes a directory", 1, true) ~= nil)
+  assert(refused({ "--tailnet-node", "d", "--tailnet-node", "e", "--connect", "a:1", "prog" }).err:find("more than once", 1, true) ~= nil)
+  assert(refused({ "--tailnet-node", "d", "--connect", "a:1", "--explain", "prog" }).err:find("--explain", 1, true) ~= nil)
+end
+
 local function test_the_relays_decision_lines_go_to_the_verbs_standard_error()
   assert(run({ "--connect", "github.com:443", "prog" }).opts.relay_log == "inherit")
 end
@@ -473,7 +533,7 @@ local exempt <const>: {string:string} = {
 --- test_each_option_sets_its_field).
 local others <const>: {string:boolean} = {
   ["--fd"] = true, ["--timeout"] = true, ["--cwd"] = true,
-  ["--network"] = true,
+  ["--network"] = true, ["--tailnet-node"] = true,
   ["--programs"] = true, ["--promise"] = true, ["--connect"] = true, ["--explain"] = true,
   ["--database"] = true, ["--modules"] = true, ["--closure"] = true,
 }
