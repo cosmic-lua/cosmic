@@ -113,6 +113,7 @@ local NS <const> = 1000000000
 ---     local ok, why = X509.verify(chain, { anchors = { root } })
 function X509.verify(chain: {string}, opts: X509.VerifyOptions): (true) | (nil, Failure)
   if #opts.anchors == 0 then error("x509: opts.anchors names at least one certificate", 2) end
+  -- mutation: redundant: http.verify_chain (core/trust.c) raises the same for an empty chain
   if #chain == 0 then error("x509: the chain holds its leaf at least", 2) end
   local at = (opts.at_ns or Clock.now_ns()) // NS
   local ok, why = http.verify_chain(chain, opts.anchors, at, opts.host, opts.code_signing == true)
@@ -289,6 +290,7 @@ function X509.read(der: string): (X509.Certificate) | (nil, Failure)
   local first = fields[1]
   if first ~= nil and first.tag == 0xa0 then
     local number = Der.read(first.content, 1)
+    -- mutation: redundant: http.check_certificate (AWS-LC) refuses such a version first
     if number == nil or number.tag ~= 0x02 or #number.content ~= 1 then
       return nil, Failure.new("x509: the version is not an INTEGER")
     end
@@ -300,6 +302,7 @@ function X509.read(der: string): (X509.Certificate) | (nil, Failure)
   local names = if subject ~= nil and subject.tag == 0x30 then attributes(subject.content) else nil end
   if names == nil then return nil, Failure.new("x509: the subject is not a Name") end
   local spki = fields[at + 5]
+  -- mutation: redundant: http.check_certificate (AWS-LC) refuses a certificate with no SubjectPublicKeyInfo first
   if spki == nil or spki.tag ~= 0x30 then
     return nil, Failure.new("x509: no SubjectPublicKeyInfo")
   end

@@ -686,6 +686,7 @@ local class EntryReader is Zip.Reader
     if self.closed then return refuse("the reader is closed") end
     local entry, etrouble = next_record(self.walk)
     if entry == nil then return nil, etrouble end
+    -- mutation: redundant: past the end `links` holds no target, so the same false comes back; only `walked` counts on
     if entry == false then return false end
     self.walked = self.walked + 1
     local target = self.links[self.walked]
