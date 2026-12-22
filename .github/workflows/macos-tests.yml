@@ -8,7 +8,6 @@
   # run with `macos` takes the whole daily run's time for each try. It
   # stands on no verdict and saves none, nor any cache.
   "on": {
-    push: {branches: ["claude/project-thread-6cybyy-macos-tests"]},
     workflow_dispatch: {
       inputs: {
         tests: {
@@ -63,7 +62,7 @@
           name: "run the tests",
           "working-directory": ".",
           env: {
-            TESTS: "${{ inputs.tests || 'cosmic/child_seatbelt_test.tl cmd/cosmic/embed_portable_tool_test.tl' }}",
+            TESTS: "${{ inputs.tests }}",
             COSMIC_TEST_LEG: "macos-aarch64",
             COSMIC_TEST_PROMISES: "all_cores,relaunch,processors,path:/bin/sh,unix_socket,loopback,path:/usr/bin/env,path:/etc/passwd",
             COSMIC_TEST_SLOWDOWN: "3",
