@@ -115,6 +115,7 @@ local Net = require("cosmic.net")
 local type TsStatus = require("cosmic.tailscale.node")
 local Identities = require("cosmic.web.identity")
 local Request = require("cosmic.web.request")
+local String = require("cosmic.string")
 local Response = require("cosmic.web.response")
 local Tailscale = require("cosmic.tailscale")
 local TsNode = require("cosmic.tailscale.node")
@@ -441,7 +442,7 @@ function Tailnet.middleware(opts?: Tailnet.Options): Types.Middleware
   local function forwarded_from(req: Types.Request): string?
     local list = req.headers["x-forwarded-for"]
     if list == nil then return nil end
-    local last = assert(assert(list:match("([^,]*)$")):match("^%s*(.-)%s*$"))
+    local last = String.trim(list:match("^.*,(.*)$") or list)
     if last == "" then return nil end
     return Ip.unmap_text(last)
   end

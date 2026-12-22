@@ -140,6 +140,12 @@ struct spawn_plan {
   const char *root_dir;
   char *const *resolved_paths;
   char *const *given_names;
+  /* The links the root makes so each given name resolves there as on the
+   * host (core/spawn.c's `host_links`): `link_count` places, each with
+   * where it leads. */
+  char *const *link_places;
+  char *const *link_targets;
+  int link_count;
   const char *const *bound_at;
   const int *unveiled_writable;
   const int *unveiled_noexec;
@@ -241,7 +247,16 @@ const char *plain_string (lua_State *L, int index, int arg, const char *what);
 
 size_t checked_argv (lua_State *L, int index, int arg);
 
-void checked_variable (lua_State *L, int arg);
+/* Builds execve's NULL-ended `argv`, from the `argc` strings
+ * [`checked_argv`] passed at `argv_index`, and `envp`, of "NAME=value"
+ * entries from the table at `env_index`, raising as an error of
+ * argument `env_arg` at a name or value that is not a plain string or a
+ * name that is empty or holds '='. Leaves the table of entries, which
+ * keeps their bytes alive, on the stack. `envp` is NULL where the
+ * environment is nil. Returns 0, or ENOMEM with both arrays NULL; the
+ * caller frees both with cosmic_free. */
+int exec_arrays (lua_State *L, int argv_index, size_t argc, int env_index, int env_arg,
+                 char ***argv, char ***envp);
 
 bool restored_descriptor_limit (rlim_t least, struct rlimit *limits);
 
@@ -301,8 +316,6 @@ void close_child_descriptors (int from, long limit);
 void staged_message (int stage, int number, const char *path, char *message,
                      size_t room);
 
-bool inner_user_namespace (void);
-
 int map_ids (int unmap_root, const char *uid_map, const char *gid_map, int *mapped);
 
 int enforce_ruleset (int ruleset);
@@ -321,8 +334,20 @@ struct grant_writer {
   bool writes;
   dev_t dev;
   ino_t ino;
-  /* The grant's path, where it is absolute and clean, else NULL. */
+  /* The grant's path, absolute and clean, else NULL: a relative one is
+   * named against the working directory, a writer's through its parent's
+   * real path ([`cosmic_grant_writers`]). */
   const char *name;
+};
+
+/* The file a grant named when [`cosmic_grant_writers`] read it: `known`
+ * where it could be read; `ends` where it is a writer's directory, which
+ * the grant's own walk is to end at. */
+struct grant_file {
+  dev_t dev;
+  ino_t ino;
+  bool known;
+  bool ends;
 };
 
 /* A mount whose root is a directory beneath grant `index` (or its file). */
@@ -333,8 +358,8 @@ struct grant_mount {
 };
 
 /* The grants of a policy as [`cosmic_grant_open`] meets them on a walk:
- * `file` sorted by the file each names, `name` (the absolute, clean
- * paths among them) sorted by that path. Both point into the caller's
+ * `file` sorted by the file each names, `name` (each path, absolute and
+ * clean, where it can be named so) sorted by that path. Both point into the caller's
  * array ([`cosmic_grant_writers`]). */
 struct grant_set {
   const struct grant_writer *file;
@@ -346,6 +371,10 @@ struct grant_set {
    * Owned: [`cosmic_grant_set_free`] frees it. */
   struct grant_mount *mounts;
   int mount_count;
+  /* Each grant's file, by its index. Owned. */
+  struct grant_file *by_index;
+  /* The text of the names cleaned for `name`. Owned. */
+  char *name_text;
 };
 
 void cosmic_grant_set_free (struct grant_set *set);

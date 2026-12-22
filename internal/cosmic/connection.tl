@@ -14,11 +14,15 @@ local type raw_tls = require("internal.cosmic.tls")
 
 local raw = require("internal.cosmic.socket")
 local tls = require("internal.cosmic.tls")
+local Waits = require("internal.cosmic.waits")
+
+--- Called once a call has read or written: a peer that keeps a socket
+--- full, or empty, lets none of them wait, and would hold the run. Not
+--- before, for the calling task's [`SocketConn.set_timeout`] and the call
+--- after it are one step, which no other task's may come between.
+local give_way = assert(Waits.give_way, "net: cosmic.poll sets give_way as it loads")
 
 local DEFAULT_READ <const> = 64 * 1024
-
---- The most a TLS session's read gives: one record's plaintext.
-local RECORD_BYTES <const> = 16 * 1024
 
 --- Over a carrier, the most plaintext one step of a write encrypts
 --- before its records are handed to the carrier.
@@ -81,6 +85,9 @@ local class SocketConn is Duplex
   socket?: raw_socket.Socket
   --- Internal: see `socket`.
   fd: integer
+  --- Internal: whether this end made the connection; nil for one
+  --- accepted, or of which that is not known.
+  dialed?: boolean
   --- Internal: what carries a connection that is no socket's, as
   --- [`Connection.over`] made it; nil for a socket's. Every method of the
   --- connection is the carrier's, but over TLS, whose session is the
@@ -269,7 +276,15 @@ local class SocketConn is Duplex
       error("net: read's max_bytes must be positive", 2)
     end
     local carrier = self:carried()
-    if carrier ~= nil then return carrier:read(max_bytes) end
+    if carrier ~= nil then
+      -- A connection [`start_tls`] failed to secure carries nothing in
+      -- the clear.
+      if self.read_failure ~= "" then return nil, Failure.of_words(self.read_failure) end
+      local data, failure = carrier:read(max_bytes)
+      if data == nil then return nil, failure end
+      give_way()
+      return data
+    end
     if not self.open then return nil, Failure.of_words("net: the connection is closed") end
     if self.read_failure ~= "" then return nil, Failure.of_words(self.read_failure) end
     local fd = self.fd
@@ -280,12 +295,13 @@ local class SocketConn is Duplex
       -- ever, and the server's head and idle deadlines with it.
       local deadline = deadline_of(self.limit)
       while true do
-        local data, why, stop = session:read(math.min(max_bytes or RECORD_BYTES, RECORD_BYTES))
+        local data, why, stop = session:read(max_bytes or DEFAULT_READ)
         if data ~= nil then
           -- A read may write too (a TLS 1.3 key update's answer): over a
           -- carrier that goes out now, and its failure is the next
           -- write's.
           local _, _ = self:flush(deadline, false)
+          give_way()
           return data
         end
         -- ENDED is the peer's close_notify alone: a TCP end with none
@@ -305,7 +321,10 @@ local class SocketConn is Duplex
     while true do
       local data, why, errno = sys.read(fd, max_bytes or DEFAULT_READ)
       if data == "" then return false end
-      if data ~= nil then return data end
+      if data ~= nil then
+        give_way()
+        return data
+      end
       if errno ~= raw.EAGAIN then
         self.read_failure = why
         return nil, Failure.of_words(why)
@@ -339,7 +358,11 @@ local class SocketConn is Duplex
     end
     local carrier = self:carried()
     if carrier ~= nil then
-      return carrier:write(if from == 1 and to == #data then data else data:sub(from, to) end)
+      if self.write_failure ~= "" then return nil, Failure.of_words(self.write_failure) end
+      local ok, failure = carrier:write(if from == 1 and to == #data then data else data:sub(from, to) end)
+      if not ok then return nil, failure end
+      give_way()
+      return true
     end
     if not self.open then return nil, Failure.of_words("net: the connection is closed") end
     if self.write_failure ~= "" then return nil, Failure.of_words(self.write_failure) end
@@ -360,6 +383,11 @@ local class SocketConn is Duplex
           if slice ~= nil then
             local flushed, failure = self:flush(deadline, true)
             if not flushed then return nil, Failure.of_words(failure) end
+          end
+          give_way()
+          -- Another task may have closed the connection meanwhile.
+          if from <= to and not self.open then
+            return nil, Failure.of_words("net: the connection is closed")
           end
         elseif stop == tls.FAILED or stop == tls.ENDED then
           if stop == tls.FAILED then self:alert() end
@@ -386,6 +414,10 @@ local class SocketConn is Duplex
       local sent, why, errno = raw.send(fd, data, from, to)
       if sent ~= nil then
         from = from + sent
+        give_way()
+        if from <= to and not self.open then
+          return nil, Failure.of_words("net: the connection is closed")
+        end
       elseif errno ~= raw.EAGAIN then
         self.write_failure = why
         return nil, Failure.of_words(why)
@@ -494,7 +526,11 @@ local class SocketConn is Duplex
     local config = certs:config()
     if config == nil then
       local loaded, why = certs:load()
-      if not loaded then return false, why end
+      if not loaded then
+        self.read_failure = why
+        self.write_failure = why
+        return false, why
+      end
       config = assert(certs:config(), "tls: a load that succeeded left no configuration")
     end
     local session, why = tls.session(config, if self.carrier ~= nil then false else self.fd end)
@@ -530,16 +566,18 @@ local class SocketConn is Duplex
 
   --- The user id that owns the far end, where the kernel says: over a
   --- unix socket the peer's credentials, and over TCP to this host (the
-  --- loopback), the owner of the far end's socket, which is the user
-  --- that made the listener that accepted it -- so a client tells a
-  --- server of root, or its own user, from another user's. Nil and a
-  --- Failure where it cannot be told: a peer elsewhere, or gone (ESRCH),
-  --- a connection closed, or a system with no table to read (ENOSYS).
+  --- loopback), the owner of the far end's socket, or of the listener
+  --- that has yet to accept it -- so a client tells a server of root, or
+  --- its own user, from another user's. Nil and a Failure where it cannot
+  --- be told: a peer elsewhere (ESRCH), a connection closed, or a system
+  --- with no table to read (ENOSYS). A peer that has closed its end is
+  --- ESRCH too, even while what it sent is still to be read, but where the
+  --- system still names its user.
   function peer_user(self): (integer) | (nil, Failure)
     local carrier = self.carrier
     if carrier ~= nil then return carrier:peer_user() end
     if not self.open then return nil, Failure.new("net: the connection is closed") end
-    local uid, why, errno = raw.peer_user(self.fd)
+    local uid, why, errno = raw.peer_user(self.fd, self.dialed == true)
     if uid == nil then
       return nil, Failure.within(Failure.of_errno(errno, why), "net: peer_user")
     end
@@ -750,8 +788,9 @@ local record Connection
   --- it. A class, so a `<close>` local holds one.
   type Conn = SocketConn
 
-  --- The connection over `socket`, waiting `timeout_ns` on its reads and writes.
-  new: function(socket: raw_socket.Socket, timeout_ns: integer?): Conn
+  --- The connection over `socket`, waiting `timeout_ns` on its reads and
+  --- writes; `dialed` is true for one this end made, not accepted.
+  new: function(socket: raw_socket.Socket, timeout_ns: integer?, dialed?: boolean): Conn
 
   --- The connection over `socket`, which another process handed over
   --- ([`cosmic.net.passage`]), as [`new`]'s, its `peer` and `address`
@@ -791,9 +830,9 @@ local record Connection
   plain_fd: function(conn: Conn): integer?
 end
 
-function Connection.new(socket: raw_socket.Socket, timeout_ns: integer?): SocketConn
+function Connection.new(socket: raw_socket.Socket, timeout_ns: integer?, dialed?: boolean): SocketConn
   local conn: SocketConn = {
-    socket = socket, fd = socket:fd(), open = true, limit = timeout_ns,
+    socket = socket, fd = socket:fd(), dialed = dialed, open = true, limit = timeout_ns,
     read_failure = "", write_failure = "", skip = nil, session = nil, listener = nil, carrier = nil,
     outgoing = {}, flushing = false, queued = 0, sent = 0, flushed = {}, named_peer = nil, named_at = nil, whois = nil }
   return conn
@@ -802,7 +841,7 @@ end
 function Connection.passed(socket: raw_socket.Socket, peer: raw_socket.Address?, at: raw_socket.Address?,
                            timeout_ns: integer?, whois?: string): SocketConn
   local conn: SocketConn = {
-    socket = socket, fd = socket:fd(), open = true, limit = timeout_ns,
+    socket = socket, fd = socket:fd(), dialed = nil, open = true, limit = timeout_ns,
     read_failure = "", write_failure = "", skip = nil, session = nil, listener = nil, carrier = nil,
     outgoing = {}, flushing = false, queued = 0, sent = 0, flushed = {}, named_peer = peer, named_at = at,
     whois = whois }
@@ -811,7 +850,7 @@ end
 
 function Connection.over(carrier: Carrier, listener?: raw_socket.Address, timeout_ns?: integer): SocketConn
   local conn: SocketConn = {
-    socket = nil, fd = -1, open = true, limit = timeout_ns, read_failure = "", write_failure = "", skip = nil, session = nil,
+    socket = nil, fd = -1, dialed = nil, open = true, limit = timeout_ns, read_failure = "", write_failure = "", skip = nil, session = nil,
     listener = listener, carrier = carrier, outgoing = {}, flushing = false, queued = 0, sent = 0, flushed = {},
     named_peer = nil, named_at = nil, whois = nil }
   return conn

@@ -41,8 +41,8 @@
     steps: [
       # Every run restores it; only main's push and scheduled runs save it
       # (below), so a branch's miss, as a branch that moves the pin has,
-      # fetches the driver and keeps nothing, where a save per branch and
-      # queue ref wrote a copy no other ref could read. GitHub lets a
+      # fetches the driver and keeps nothing, where a save per branch
+      # wrote a copy no other ref could read. GitHub lets a
       # branch read main's caches but main read none of a branch's.
       {
         name: "restore the pinned CI driver",

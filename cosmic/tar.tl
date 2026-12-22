@@ -231,19 +231,26 @@ end
 
 --- A GNU `L`/`K` body: a name with trailing NULs, which are dropped.
 local function long_field(data: string): (string) | (nil, Failure)
-  local name = data:gsub("%z+$", "")
+  local name = data:match("^.*[^\0]") or ""
   local refusal = nul_refusal(name, "inside a GNU long name")
   if refusal ~= "" then return nil, Failure.new(refusal) end
   return name
 end
+
+--- The most bytes of a number in a pax record: a time to the nanosecond is
+--- some 20.
+local NUMBER_LIMIT <const> = 128
 
 --- The `key=value` records of a pax extended header body, each
 --- prefixed with its own decimal byte length. Only the keys [`apply_pax`]
 --- reads are kept, and every `GNU.sparse.*` key folds into one
 --- valueless `GNU.sparse.` marker, so global (`g`) headers, which last
 --- for the reader's lifetime, retain a handful of values however many
---- distinct keys an archive sends.
-local function parse_pax(body: string): {string:string}
+--- distinct keys an archive sends. Each entry after a global header reads
+--- its values again, so what is long is judged here, once: a `path` or
+--- `linkpath` that holds a NUL byte is refused, and so is a number of more
+--- than [`NUMBER_LIMIT`] bytes.
+local function parse_pax(body: string): ({string:string}) | (nil, Failure)
   local out: mut {string:string} = {}
   local at = 1
   while at <= #body do
@@ -251,15 +258,27 @@ local function parse_pax(body: string): {string:string}
     if sp == nil then break end
     local len = math.tointeger(tonumber(body:sub(at, sp - 1)))
     if len == nil or len <= 0 or at + len - 1 > #body then break end
+    -- A record holds its own length and the space after it. One that says
+    -- less would have the same digits read again from the next byte on.
+    if at + len <= sp then break end
     local rec = body:sub(at, at + len - 1)
     local eq = rec:find("=", 1, true)
     if eq ~= nil then
       local key = rec:sub(sp - at + 2, eq - 1)
       if key:sub(1, 11) == "GNU.sparse." then
         out["GNU.sparse."] = ""
-      elseif key == "path" or key == "linkpath" or key == "size" or key == "mtime" or
-          key == "uid" or key == "gid" then
-        out[key] = rec:sub(eq + 1, #rec - 1) -- drop the trailing newline
+      elseif key == "path" or key == "linkpath" then
+        local value = rec:sub(eq + 1, #rec - 1) -- drop the trailing newline
+        local refusal = nul_refusal(value, "inside a pax " .. key)
+        if refusal ~= "" then return nil, Failure.new(refusal) end
+        out[key] = value
+      elseif key == "size" or key == "mtime" or key == "uid" or key == "gid" then
+        local value = rec:sub(eq + 1, #rec - 1)
+        if #value > NUMBER_LIMIT then
+          return refuse("a pax " .. key .. " of " .. String.counted(#value, "byte") .. " is over the " ..
+              tostring(NUMBER_LIMIT) .. "-byte limit")
+        end
+        out[key] = value
       end
     end
     at = at + len
@@ -284,10 +303,10 @@ end
 
 local function apply_pax(fields: {string:string}, f: Fields): (true) | (nil, Failure)
   for key, value in pairs(fields) do
-    if key == "path" or key == "linkpath" then
-      local refusal = nul_refusal(value, "inside a pax " .. key)
-      if refusal ~= "" then return nil, Failure.new(refusal) end
-      if key == "path" then f.name = value else f.linkname = value end
+    if key == "path" then
+      f.name = value
+    elseif key == "linkpath" then
+      f.linkname = value
     elseif key == "size" then
       local n = math.tointeger(tonumber(value))
       if n == nil or n < 0 then return nil, Failure.new("tar: bad pax size '" .. value .. "'") end
@@ -551,11 +570,15 @@ local class EntryReader is Tar.Reader
           local value, ltrouble = long_field(data)
           if value == nil then return fail(self, ltrouble) end
           if typeflag == "L" then long_name = value else long_link = value end
-        elseif typeflag == "x" then
-          pax_local = parse_pax(data)
         else
-          for key, value in pairs(parse_pax(data)) do
-            self.pax_global[key] = value
+          local records, ptrouble = parse_pax(data)
+          if records == nil then return fail(self, ptrouble) end
+          if typeflag == "x" then
+            pax_local = records
+          else
+            for key, value in pairs(records) do
+              self.pax_global[key] = value
+            end
           end
         end
       else

@@ -11,8 +11,9 @@
   # git bundle. `open`, on a runner of its own that runs no byte the agent
   # wrote, mints the whilpbot App token, holds each fix to what the review
   # may open (ci/review_open.tl), pushes it and opens its pull request.
-  # whilpbot cannot bypass main's ruleset, so it can push branches and open
-  # pull requests but not land them.
+  # main's ruleset holds whilpbot as it holds everyone: main moves only to
+  # a commit whose `ci` check passed, which a pull request's run does not
+  # report.
   #
   # The agent runs as a user of its own, which may not sudo, in a copy
   # of the checkout it owns (.github/scripts/review-user.sh): as the

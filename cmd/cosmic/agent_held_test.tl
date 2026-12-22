@@ -10,6 +10,7 @@ local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
 local searchable = require("internal.build.searchable")
+local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
 local ChildPolicy = require("internal.build.child_policy_fixture")
 
@@ -32,8 +33,8 @@ local record Ran
 end
 
 --- Runs `cosmic agent` with `args` in a project of `tmp`, its home there
---- too, with no credential.
-local function agent(tmp: string, args: {string}): Ran
+--- too, with no credential but what `extra` sets.
+local function agent(tmp: string, args: {string}, extra?: {string: string}): Ran
   local base = assert(Fs.absolute(searchable.open(tmp)))
   local work, home = base .. "/work", base .. "/home"
   assert(Fs.mkdirs(work))
@@ -43,6 +44,9 @@ local function agent(tmp: string, args: {string}): Ran
   local env: mut {string: string} = { HOME = home }
   for name, value in pairs(Test.environment()) do
     if name ~= "HOME" and name ~= "XDG_CACHE_HOME" then env[name] = value end
+  end
+  for name, value in pairs(extra or {}) do
+    env[name] = value
   end
   local argv: mut {string} = { "agent" }
   for _, word in ipairs(args) do
@@ -64,6 +68,31 @@ local function test_a_held_session_says_why_it_cannot_go_on(tmp: string)
   assert(ran.code == 2 and ran.err:find("no credential", 1, true) ~= nil, tostring(ran.code) .. ": " .. ran.err)
   assert(not ran.err:find("unheld", 1, true) and not ran.err:find("the session's sandbox", 1, true), ran.err)
   assert(not assert(Fs.status(ran.work .. "/.git")).exists, "the run takes its empty .git away")
+end
+
+--- A held session's prompt holds the instructions of a directory above it that are a link to an .md file there, and
+--- not those that link to another file, which the run says once. Port 9 of loopback answers no request, so the turn
+--- fails once the prompt is kept.
+local function test_a_held_session_reads_only_instructions(tmp: string)
+  local base = assert(Fs.absolute(searchable.open(tmp)))
+  assert(Fs.mkdirs(base .. "/docs"))
+  assert(Fs.mkdirs(base .. "/work"))
+  assert(Fs.write(base .. "/docs/rules.md", "RULES-MARK"))
+  assert(Fs.write(base .. "/key", "SECRET-MARK"))
+  assert(Fs.symlink("docs/rules.md", base .. "/AGENTS.md"))
+  assert(Fs.symlink("../key", base .. "/work/AGENTS.md"))
+  local ran = agent(tmp, { "ask", "--new", "hi" }, { ANTHROPIC_API_KEY = "k", ANTHROPIC_BASE_URL = "http://127.0.0.1:9" })
+  if ran.err:find("the session's sandbox", 1, true) ~= nil and ChildPolicy.unsandboxable(ran.err) then
+    Test.skip(ran.err)
+  end
+  assert(ran.code == 1, tostring(ran.code) .. ": " .. ran.err)
+  local _, said = ran.err:gsub("work/AGENTS%.md is not read as instructions", "")
+  assert(said == 1, ran.err)
+  local db = assert(Sqlite.open(base .. "/home/.local/share/cosmic/agent/sessions.db"))
+  local rows = assert(db:rows("SELECT text FROM systems"))
+  local text = tostring(rows[1]!:text(1))
+  assert(#rows == 1 and text:find("RULES-MARK", 1, true) ~= nil and text:find("SECRET-MARK", 1, true) == nil, text)
+  local _, _ = db:close()
 end
 
 --- `cosmic agent policy` shows the cap on the empty .git a run would hold, and leaves none behind.

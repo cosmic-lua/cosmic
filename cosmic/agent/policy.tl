@@ -92,6 +92,19 @@
 --- the gitdir is <common>/worktrees/<name>, and its gitdir file names
 --- this .git back; anything else grants nothing.
 ---
+--- What git runs or reads beyond a .git is read alone too, where the
+--- working directory holds it: the directory `core.hooksPath` names
+--- (.githooks; .husky for husky's .husky/_), each file the config
+--- includes, and what a link in a hooks directory leads to
+--- (.git/hooks/pre-commit -> ../../ci/check). That is so for the
+--- repository there, those below it and those above it, and for your own
+--- config. `--grant .githooks:rwc` reopens one. A command that makes one
+--- that was not there, or points a link on its way elsewhere, has it
+--- renamed aside at the run's end as a repository is. A program of the
+--- tree that the config names in a command (core.fsmonitor, a filter, an
+--- alias) or that a hook goes on to run (npm test) is not held, as a
+--- Makefile is not: read what changed before you run git.
+---
 --- Where there is no .git, an empty one is made, so the same cap holds the
 --- name: a snippet cannot make one with a config or a hook of its own.
 --- (git ignores an empty .git; a `git init` of your own finds it there; one
@@ -123,6 +136,7 @@
 local type Failure = require("cosmic.failure")
 local Codec = require("cosmic.codec")
 local Fs = require("cosmic.fs")
+local Git = require("cosmic.git")
 local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
 local Sandbox = require("cosmic.sandbox")
@@ -234,6 +248,9 @@ local record Policy
     git_dirs: {string: string}
     --- The directories below `root` this process could not list then.
     closed: {string: boolean}
+    --- What git ran or read then by a name a command could make or point
+    --- elsewhere, and where each led: "" for nowhere.
+    names: {string: string}
     --- What was found as the run began of a run that ended without letting
     --- go (killed, or out of memory) ([`Policy.hold_git`]): a line for
     --- each repository made or changed since it began, and for each
@@ -569,16 +586,6 @@ function Policy.git_dirs(root: string, kept?: {string: boolean}): Policy.Reposit
   return { found = found, identity = identity, unlisted = closed, out = out }
 end
 
---- The most repositories below the working directory a policy caps:
---- each is a few caps (with what it names, a cap for each name git reads
---- of one that holds the working directory), and a start holds a bounded
---- number.
-local MOST_NESTED <const> = 64
-
---- The refusals a sandbox's read-only hold gives a write: a read-only mount (Linux's own root), Landlock's and
---- Seatbelt's refusals.
-local REFUSALS <const>: {string: boolean} = { EROFS = true, EACCES = true, EPERM = true }
-
 --- `path`, absolute and through its links, as far as it is there: the longest leading part that is there, resolved,
 --- and the rest after it as written (with no "." or "..").
 local function reached(path: string): string
@@ -600,16 +607,318 @@ local function reached(path: string): string
   return path
 end
 
+--- How the kernel follows a path ([`walk`]).
+local record Walk
+  --- What it leads to, by its real name, or "" for nowhere.
+  real: string
+  --- Each name looked up on the way, the last included, in a directory given by its real name.
+  names: {string}
+  --- Each of `names` that is a link, and by name what each says.
+  links: {string}
+  targets: {string: string}
+end
+
+--- Follows `path` (absolute) as the kernel does; past where it leads nowhere, the names it would look up as written.
+local function walk(path: string): Walk
+  local rest: mut {string} = {}
+  local function push(text: string)
+    local parts: mut {string} = {}
+    for part in text:gmatch("[^/]+") do
+      parts[#parts + 1] = part
+    end
+    for i = #parts, 1, -1 do
+      local part = parts[i]!
+      rest[#rest + 1] = part
+    end
+  end
+  push(path)
+  local names: mut {string} = {}
+  local links: mut {string} = {}
+  local targets: mut {string: string} = {}
+  local at, there = "/", true
+  while #rest > 0 do
+    local part = assert(table.remove(rest))
+    if part == ".." then
+      at = Fs.dirname(at)
+    elseif part ~= "." then
+      local name = (if at == "/" then "" else at end) .. "/" .. part
+      names[#names + 1] = name
+      local target, _ = sys.readlink(name)
+      if target == nil then
+        at = name
+        there = there and named_there(name)
+      else
+        links[#links + 1] = name
+        targets[name] = target
+        -- The kernel follows no more: the name leads nowhere.
+        if #links > 40 then
+          return { real = "", names = names, links = links, targets = targets }
+        end
+        if target:sub(1, 1) == "/" then at = "/" end
+        push(target)
+      end
+    end
+  end
+  return { real = if there then at else "" end, names = names, links = links, targets = targets }
+end
+
+--- The directories under `dir` (a repository's `modules`) that hold a HEAD, each a submodule's own repository, by
+--- their path in it; none is looked into. A submodule's name may hold a "/".
+local function modules_in(dir: string): {string}
+  local out: mut {string} = {}
+  local stack: mut {string} = { "" }
+  while #stack > 0 do
+    local rel = assert(table.remove(stack))
+    local entries, _ = sys.readdir(dir .. "/" .. rel)
+    if rel ~= "" and entries ~= nil and entries["HEAD"] ~= nil then
+      out[#out + 1] = rel
+    else
+      for name, kind in pairs(entries or {}) do
+        if kind == "dir" then
+          local below = if rel == "" then name else rel .. "/" .. name end
+          stack[#stack + 1] = below
+        end
+      end
+    end
+  end
+  table.sort(out)
+  return out
+end
+
+--- What git runs or reads beyond the `.git` directories themselves, by the
+--- names it finds each by (absolute), where a command that writes `root`
+--- could make it or change where it leads: the hooks directories and config
+--- files that the user's config names, and those of the repository at
+--- `root`, each of `nested` below it ([`Policy.git_dirs`]), each above it,
+--- and the linked worktrees and submodules of each; and each link in a hooks
+--- directory. Nil and why where a config cannot be read ([`Git.config_paths`]).
+local function git_names(root: string, nested: {string}): {string}?, string
+  -- The repositories' own directories, by their real names: what lies in one is held with it.
+  local held: mut {string} = {}
+  local holding: mut {string: boolean} = {}
+  local asked: mut {string} = {}
+  local seen: mut {string: boolean} = {}
+  local function add(path: string)
+    if seen[path] == nil then
+      seen[path] = true
+      asked[#asked + 1] = path
+    end
+  end
+  local user, user_why = Git.config_paths()
+  if user == nil then return nil, tostring(user_why) end
+  for _, file in ipairs(user.files) do
+    if file:sub(1, 1) == "/" then add(file) end
+  end
+  local read: mut {string: boolean} = {}
+  -- The common directories whose linked worktrees were read.
+  local listed: mut {string: boolean} = {}
+  local function hold(dir: string)
+    if holding[dir] == nil then held[#held + 1] = dir end
+    holding[dir] = true
+  end
+  --- Adds what the repository of `dirs` names: its own directory, then the common one where it is another. `top` is
+  --- where its worktree is, but for a `core.worktree`. `linked` is whether the repository it is a worktree of named it,
+  --- and names the others.
+  local function repository(named_dirs: {string}, top: string, linked?: boolean): (true) | (nil, Failure)
+    local dirs: mut {string} = {}
+    for _, dir in ipairs(named_dirs) do
+      dirs[#dirs + 1] = reached(dir)
+    end
+    local own = dirs[1]
+    -- Read again for another worktree: one that was moved is not where its repository says it is.
+    if own == nil or read[own .. "\0" .. top] == true then return true end
+    read[own .. "\0" .. top] = true
+    local files: mut {string} = {}
+    for _, dir in ipairs(dirs) do
+      hold(dir)
+      files[#files + 1] = dir .. "/config"
+      files[#files + 1] = dir .. "/config.worktree"
+    end
+    local config, why = Git.config_paths(files)
+    if config == nil then return nil, why end
+    for _, file in ipairs(config.files) do
+      add(file)
+    end
+    local tops: mut {string} = { top }
+    local hooks: mut {string} = {}
+    for _, dir in ipairs(dirs) do
+      hooks[#hooks + 1] = dir .. "/hooks"
+      for _, named in ipairs(config.worktrees) do
+        tops[#tops + 1] = if named:sub(1, 1) == "/" then named else dir .. "/" .. named end
+      end
+    end
+    for _, list in ipairs({ config.hooks, user.hooks }) do
+      for _, named in ipairs(list) do
+        for _, from in ipairs(tops) do
+          local dir = if named:sub(1, 1) == "/" then named else from .. "/" .. named end
+          hooks[#hooks + 1] = dir
+          -- husky's hooks in .husky/_ run the file of their name in .husky.
+          local up = Fs.dirname(dir)
+          if Fs.basename(dir) == "_" and reached(up) ~= root then hooks[#hooks + 1] = up end
+        end
+      end
+    end
+    for _, dir in ipairs(hooks) do
+      add(dir)
+      -- One not there, or not to be listed, holds no link this process can follow.
+      local entries, _ = sys.readdir(dir)
+      for name, kind in pairs(entries or {}) do
+        if kind == "link" then add(dir .. "/" .. name) end
+      end
+    end
+    local common = dirs[#dirs]!
+    local trees: {string: string}? = nil
+    if linked ~= true and listed[common] == nil then
+      listed[common] = true
+      local entries, _ = sys.readdir(common .. "/worktrees")
+      trees = entries
+    end
+    for name, _ in pairs(trees or {}) do
+      local dir = common .. "/worktrees/" .. name
+      local back, _ = git_file_text(dir .. "/gitdir")
+      local at = if back ~= nil then named_in(dir .. "/gitdir", back) else nil end
+      local ok, trouble = repository({ dir, common }, if at ~= nil then Fs.dirname(at) else dir end, true)
+      if ok == nil then return nil, trouble end
+    end
+    for i, dir in ipairs(dirs) do
+      -- The main worktree of a linked one's common directory holds it.
+      local above = if i > 1 then Fs.dirname(dir) else top end
+      local none: {string} = {}
+      for _, name in ipairs(if i > 1 and linked == true then none else modules_in(dir .. "/modules") end) do
+        -- A submodule not checked out has no core.worktree; its name is its path unless it was moved.
+        local ok, trouble = repository({ dir .. "/modules/" .. name }, above .. "/" .. name)
+        if ok == nil then return nil, trouble end
+      end
+    end
+    return true
+  end
+  --- The directories of the repository at `path`, a `.git` or a bare layout's directory.
+  local function dirs_of(path: string): {string}
+    local dirs: mut {string} = {}
+    if is_dir(path) then dirs[1] = path end
+    for _, dir in ipairs(linked_of(path).dirs) do
+      dirs[#dirs + 1] = dir
+    end
+    return dirs
+  end
+  local at = root
+  while true do
+    local path = (if at == "/" then "" else at end) .. "/.git"
+    hold(path)
+    local ok, why = repository(dirs_of(path), at)
+    if ok == nil then return nil, tostring(why) end
+    if at == "/" then break end
+    at = Fs.dirname(at)
+  end
+  for _, path in ipairs(nested) do
+    local top = Fs.dirname(root .. "/" .. path)
+    local own = if Fs.basename(path):lower() == ".git" then root .. "/" .. path else top end
+    hold(own)
+    local ok, why = repository(dirs_of(own), top)
+    if ok == nil then return nil, tostring(why) end
+  end
+  --- Whether a command could change where `path` leads, or what is there.
+  local function open_to_commands(path: string): boolean
+    local way = walk(path)
+    if way.real == root then return true end
+    for _, name in ipairs(way.names) do
+      if name ~= root and Fs.within(name, root) then
+        local kept = false
+        for _, dir in ipairs(held) do
+          -- One that holds the working directory is not held whole ([`linked_caps`]).
+          if Fs.within(name, dir) and not Fs.within(root, dir) then
+            kept = true
+            break
+          end
+        end
+        if not kept then return true end
+      end
+    end
+    return false
+  end
+  local out: mut {string} = {}
+  for _, path in ipairs(asked) do
+    if open_to_commands(path) then out[#out + 1] = path end
+  end
+  table.sort(out)
+  return out, ""
+end
+
+--- Where the name `path` ([`git_names`]) leads, as a snapshot keeps it: its
+--- real name, "" for nowhere, then each link on its way and what that says,
+--- apart by NULs. For the working directory's own `.git`, where each
+--- directory it names ([`Linked`]) leads.
+local function leads_of(root: string, path: string): string
+  if path ~= root .. "/.git" then
+    local way = walk(path)
+    local parts: mut {string} = { way.real }
+    for _, link in ipairs(way.links) do
+      parts[#parts + 1] = link
+      parts[#parts + 1] = way.targets[link]!
+    end
+    return table.concat(parts, "\0")
+  end
+  local linked = linked_of(path)
+  local leads: mut {string} = {}
+  for _, dir in ipairs(linked.dirs) do
+    leads[#leads + 1] = resolved(dir) or ""
+  end
+  local commondir = linked.commondir
+  if commondir ~= nil then leads[#leads + 1] = resolved(commondir) or "" end
+  return table.concat(leads, "\0")
+end
+
+--- What to rename so that the name `path` no longer leads to what a
+--- command made or changed, where it led as `before` says ([`leads_of`]):
+--- the first link on its way that was not there or said something else, or
+--- where each is as it was, what it leads to. Never through a link a command
+--- made, since that may lead to what the command could not write itself. Nil
+--- where it leads nowhere or as before, or where the change is outside
+--- `root`, which no command made.
+local function changed_at(root: string, path: string, before: string): string?
+  if path == root .. "/.git" then
+    return if leads_of(root, path) ~= before then path else nil end
+  end
+  local way = walk(path)
+  if way.real == "" then return nil end
+  local parts: mut {string} = {}
+  for part in (before .. "\0"):gmatch("([^\0]*)\0") do
+    parts[#parts + 1] = part
+  end
+  if parts[1] == way.real then return nil end
+  local was: mut {string: string} = {}
+  for i = 2, #parts - 1, 2 do
+    was[parts[i]!] = parts[i + 1]!
+  end
+  for _, link in ipairs(way.links) do
+    if was[link] ~= way.targets[link] then
+      return if link ~= root and Fs.within(link, root) then link else nil end
+    end
+  end
+  return if way.real ~= root and Fs.within(way.real, root) then way.real else nil end
+end
+
+--- The most repositories below the working directory a policy caps:
+--- each is a few caps (with what it names, a cap for each name git reads
+--- of one that holds the working directory), and a start holds a bounded
+--- number.
+local MOST_NESTED <const> = 64
+
+--- The refusals a sandbox's read-only hold gives a write: a read-only mount (Linux's own root), Landlock's and
+--- Seatbelt's refusals.
+local REFUSALS <const>: {string: boolean} = { EROFS = true, EACCES = true, EPERM = true }
+
 --- Why a snippet's write of `path` failed with `why`, where the policy [`Policy.of`] made in --sandbox write for the
---- working directory `root` holds that path read-only (a checkout's launcher, or a source the tool rebuilds itself
---- from): which name holds it, why, and the `--grant` that reopens it, where one does. nil where the failure is not
---- a refusal (EROFS, EACCES or EPERM), `root` is not a checkout of cosmic, or neither holds the path. `held` is what
---- the sandbox holds read-only, each cap's `at_most` ([`Sandbox.caps`]): where given, a name is told as held only
---- where one of those holds it, so a source a --grant reopened is not. Where nil, every source is told as held.
+--- working directory `root` holds that path read-only (a hook or a config file its repository names, a checkout's
+--- launcher, or a source the tool rebuilds itself from): which name holds it, why, and the `--grant` that reopens it,
+--- where one does. nil where the failure is not a refusal (EROFS, EACCES or EPERM), or nothing told here holds the
+--- path. `held` is what the sandbox holds read-only, each cap's `at_most` ([`Sandbox.caps`]): where given, a name is
+--- told as held only where one of those holds it, so a source a --grant reopened is not. Where nil, every name is told
+--- as held.
 function Policy.held_why(root: string, path: string, why: Failure, held?: {string}): string?
   if why.errno == 0 or REFUSALS[sys.errno_name(why.errno) or ""] == nil then return nil end
   local real_root, _ = Fs.absolute(root)
-  if real_root == nil or not is_file(real_root .. "/bin/cosmic-bootstrap") then return nil end
+  if real_root == nil then return nil end
   local at = reached(if path:sub(1, 1) == "/" then path else real_root .. "/" .. path end)
   -- Whether the sandbox holds `name` read-only: a cap at it or above it.
   local function holds(name: string): boolean
@@ -619,6 +928,18 @@ function Policy.held_why(root: string, path: string, why: Failure, held?: {strin
     end
     return false
   end
+  local names, _ = git_names(real_root, {})
+  for _, named in ipairs(names or {}) do
+    local real = walk(named).real
+    if real ~= real_root and Fs.within(real, real_root) and Fs.within(at, real) then
+      local name = real:sub(#real_root + 2)
+      if name ~= "" and holds(name) then
+        return name .. " is read-only to snippets, since git runs or reads it outside the sandbox (a hook, or a " ..
+          "file its config includes); the person reopens it by running the agent with --grant " .. name .. ":rwc"
+      end
+    end
+  end
+  if not is_file(real_root .. "/bin/cosmic-bootstrap") then return nil end
   for _, name in ipairs(LAUNCHER) do
     if Fs.within(at, real_root .. "/" .. name) and holds(name) then
       return name .. " is the checkout's launcher, which the next bin/cosmic runs outside the sandbox, so a snippet " ..
@@ -839,14 +1160,10 @@ function Policy.of(cwd: string, config: Policy.Config): Sandbox.Policy?, string
   end
   if dotgit ~= nil and dotgit.exists then table.insert(repository, 1, root .. "/.git") end
   -- What a .git file or a commondir names is where git reads config and
-  -- hooks from: read alone too. The working directory's own is not
-  -- checked at the run's end, so one that names what git does not take
-  -- yet, which a command could make, is refused.
-  -- TODO: check the working directory's own .git at the run's end too
-  -- (todo agent-git-root-gitdir-link-swap): a link on the way to the
-  -- gitdir or the common dir it leads to, or a commondir that is a link,
-  -- where a command may write, can be pointed at a repository the
-  -- command made.
+  -- hooks from: read alone too. The working directory's own is checked
+  -- at the run's end for where that leads alone ([`leads_of`]), so one
+  -- that names what git does not take yet, which a command could make, is
+  -- refused.
   if config.mode == "write" then
     -- Where a command may write: the working directory, its kept home and what a grant opens to writes.
     local writable: mut {string} = { root }
@@ -884,8 +1201,8 @@ function Policy.of(cwd: string, config: Policy.Config): Sandbox.Policy?, string
   -- one) is read alone as .git is: git run there obeys its config and
   -- hooks. One a command makes is taken aside at the run's end
   -- ([`Policy.release_git`]).
+  local nested: {string} = if config.mode == "write" then Policy.git_dirs(root).found else {} end
   if config.mode == "write" then
-    local nested = Policy.git_dirs(root).found
     if #nested > MOST_NESTED then
       return nil, "the repositories below the working directory " .. root .. ", " .. tostring(#nested) .. ", are past the most " ..
         "a sandbox caps, " .. tostring(MOST_NESTED) .. "; run in a directory that holds fewer, or with --sandbox off"
@@ -929,6 +1246,40 @@ function Policy.of(cwd: string, config: Policy.Config): Sandbox.Policy?, string
   if config.mode == "write" then
     for _, dir in ipairs(repository) do
       grants[#grants + 1] = { at_most = dir, letters = "r" }
+    end
+    local names, names_why = git_names(root, nested)
+    if names == nil then
+      return nil, "git's config cannot be read, so a sandbox cannot hold the hooks and files it names: " .. names_why
+    end
+    local capped: mut {string: boolean} = {}
+    for _, name in ipairs(names) do
+      -- One not there, or that leads out of the working directory, is checked at the run's end ([`Policy.release_git`]).
+      local real = walk(name).real
+      local held = real == "" or not Fs.within(real, root) or capped[real] == true
+      for _, dir in ipairs(repository) do
+        if Fs.within(real, reached(dir)) then held = true end
+      end
+      for _, g in ipairs(config.grants) do
+        local at = reached(g.path)
+        if g.letters:find("[wc]") ~= nil and not held then
+          if Fs.within(real, at) then
+            held = true
+          elseif Fs.within(at, real) then
+            return nil, "--grant " .. g.path .. " lies beneath " .. real .. ", which is read-only to snippets, since " ..
+              "git runs or reads it outside the sandbox; grant " .. real .. " itself to reopen it"
+          end
+        end
+      end
+      if not held then
+        if real == root then
+          return nil, "git runs hooks from the working directory " .. root .. " itself (" .. name .. "), so a sandbox " ..
+            "cannot hold them; name a directory of their own as core.hooksPath, or reopen them with --grant " ..
+            root .. ":rwxc"
+        end
+        capped[real] = true
+        -- "rx": the agent's own process has no cause to write it either ([`Policy.session`]).
+        grants[#grants + 1] = { at_most = real, letters = "rx" }
+      end
     end
   end
   for _, path in ipairs(READS) do
@@ -1126,10 +1477,15 @@ function Policy.session(tools: Sandbox.Policy, session: Policy.Session): Sandbox
   end
   -- What a cap holds the tools to read the agent itself still writes:
   -- it serves Host.git's add and commit in the repository the tools only
-  -- read. The cap that leaves the agent's own program `rx` stays: the agent
-  -- runs it, for the worker, and has no cause to write it.
+  -- read. A cap of rx (the agent's program, a hooks directory) holds the
+  -- agent and its servers too: it has no cause to write those, and from
+  -- inside its own root it may not see the config that names one.
   for _, cap in ipairs(Sandbox.caps(tools)) do
-    if cap.letters == "r" then grants[#grants + 1] = { path = cap.at_most, letters = "rwc" } end
+    if cap.letters == "r" then
+      grants[#grants + 1] = { path = cap.at_most, letters = "rwc" }
+    else
+      grants[#grants + 1] = cap
+    end
   end
   for _, dir in ipairs(session.keeps) do
     grants[#grants + 1] = { path = dir, letters = "rwc" }
@@ -1155,14 +1511,16 @@ end
 local GIT_WAIT_MS <const> = 10000
 
 --- The `format` of the JSON file a run keeps what git took for a repository's own in ([`Policy.hold_git`]).
-local SNAPSHOT <const> = "cosmic agent git snapshot 2"
+local SNAPSHOT <const> = "cosmic agent git snapshot 3"
 
 --- What git took for a repository's own below a directory, and the
 --- directories this process could not list there, as a snapshot file
---- holds them.
+--- holds them; and where each name git runs or reads something by led
+--- ([`Policy.Held`] `names`).
 local record Snapshot
   git_dirs: {string: string}
   closed: {string: boolean}
+  names: {string: string}
 end
 
 --- The snapshot file at `path`: nil and "" where there is none, nil and
@@ -1185,42 +1543,52 @@ local function read_snapshot(path: string): Snapshot?, string
   end
   local top, _ = Json.decode_object(text, { null_value = Json.null })
   if top == nil or top["format"] ~= SNAPSHOT then return refused() end
-  local found, list = Json.object_of(top["git_dirs"]), Json.array_of(top["closed"])
-  if found == nil or list == nil then return refused() end
-  local dirs: mut {string: string} = {}
-  for hex, id in pairs(found) do
-    local dir, identity = bytes(hex), bytes(id)
-    if dir == nil or identity == nil then return refused() end
-    dirs[dir] = identity
+  local function table_of(field: string): {string: string}?
+    local pairs_of = Json.object_of(top[field])
+    if pairs_of == nil then return nil end
+    local out: mut {string: string} = {}
+    for hex, held in pairs(pairs_of) do
+      local key, value = bytes(hex), bytes(held)
+      if key == nil or value == nil then return nil end
+      out[key] = value
+    end
+    return out
   end
+  local dirs, names, list = table_of("git_dirs"), table_of("names"), Json.array_of(top["closed"])
+  if dirs == nil or names == nil or list == nil then return refused() end
   local closed: mut {string: boolean} = {}
   for _, hex in ipairs(list) do
     local dir = bytes(hex)
     if dir == nil then return refused() end
     closed[dir] = true
   end
-  return { git_dirs = dirs, closed = closed }, ""
+  return { git_dirs = dirs, closed = closed, names = names }, ""
 end
 
 --- Writes `snapshot` to a new file at `path`, whole or not at all: nil and
 --- a [`Failure`] with errno EEXIST where one is there.
 local function write_snapshot(path: string, snapshot: Snapshot): (true) | (nil, Failure)
-  local dirs: mut {string: string} = {}
-  for dir, id in pairs(snapshot.git_dirs) do
-    dirs[Codec.hex(dir)] = Codec.hex(id)
+  local function hexed(held: {string: string}): {string: string}
+    local out: mut {string: string} = {}
+    for key, value in pairs(held) do
+      out[Codec.hex(key)] = Codec.hex(value)
+    end
+    return out
   end
   local closed: mut {string} = {}
   for dir, _ in pairs(snapshot.closed) do
     closed[#closed + 1] = Codec.hex(dir)
   end
   table.sort(closed)
-  local text, why = Json.encode({ format = SNAPSHOT, git_dirs = dirs, closed = Json.array(closed) })
+  local text, why = Json.encode({ format = SNAPSHOT, git_dirs = hexed(snapshot.git_dirs),
+    names = hexed(snapshot.names), closed = Json.array(closed) })
   if text == nil then return nil, why end
   return Fs.write_new(path, text .. "\n", 0x180)
 end
 
---- What git takes for a repository's own below `root` now ([`Policy.git_dirs`]), as a snapshot.
-local function snapshot_of(root: string): Snapshot
+--- What git takes for a repository's own below `root` now ([`Policy.git_dirs`]), and where what it runs and reads by
+--- name leads, but in what is `opened`, as a snapshot; nil and why where a config cannot be read.
+local function snapshot_of(root: string, opened: {string}): Snapshot?, string
   local now = Policy.git_dirs(root)
   local dirs: mut {string: string} = {}
   for _, list in ipairs({ now.found, now.out }) do
@@ -1232,7 +1600,19 @@ local function snapshot_of(root: string): Snapshot
   for _, dir in ipairs(now.unlisted) do
     closed[dir] = true
   end
-  return { git_dirs = dirs, closed = closed }
+  local listed, why = git_names(root, now.found)
+  if listed == nil then return nil, "git's config: " .. why end
+  local names: mut {string: string} = {}
+  for _, name in ipairs(listed) do
+    local ours = true
+    for _, dir in ipairs(opened) do
+      if Fs.within(reached(name), dir) then ours = false end
+    end
+    if ours then names[name] = leads_of(root, name) end
+  end
+  local own = root .. "/.git"
+  if #linked_of(own).dirs > 0 then names[own] = leads_of(root, own) end
+  return { git_dirs = dirs, closed = closed, names = names }, ""
 end
 
 --- The name `path` is taken aside to: the first of `<path>.refused`,
@@ -1255,10 +1635,17 @@ local function without_devices(identity: string): string
   return (identity:gsub("(%a+) %-?%d+:(%d+)", "%1 %2"))
 end
 
+--- `path` for a line of [`Policy.release_git`], each control byte as `\xHH`: a command that names a directory with a
+--- newline does not write a line of its own.
+local function plain(path: string): string
+  return (path:gsub("%c", function(c: string): string return string.format("\\x%02X", c:byte()!) end))
+end
+
 --- Takes aside each repository below `root` that `before` does not hold
---- as it is now ([`Policy.release_git`]): a line for each, and one for a
---- directory that `before` could list and no longer can, each begun with
---- `who` ("a command"). Where `mounted` (a snapshot from before a run that
+--- as it is now, and each name of `before` that leads elsewhere now
+--- ([`Policy.release_git`]): a line for each, and one for a directory that
+--- `before` could list and no longer can, each begun with `who` ("a
+--- command"). Where `mounted` (a snapshot from before a run that
 --- may have outlived a mount), identities are compared without device
 --- numbers. The second result is false where one could not be renamed.
 local function take_aside(root: string, before: Snapshot, who: string, mounted?: boolean): {string}, boolean
@@ -1271,8 +1658,10 @@ local function take_aside(root: string, before: Snapshot, who: string, mounted?:
   -- own user; git, which needs only to search it, would still find one.
   for _, dir in ipairs(seen.unlisted) do
     if before.closed[dir] == nil then
-      said[#said + 1] = who .. " made " .. root .. "/" .. dir .. " unlisted, so no repository it holds was " ..
+      local line = who .. " made " .. plain(root .. "/" .. dir) .. " unlisted, so no repository it holds was " ..
         "checked for; look before you run git there"
+
+      said[#said + 1] = line
     end
   end
   local taken: mut {string} = {}
@@ -1284,32 +1673,45 @@ local function take_aside(root: string, before: Snapshot, who: string, mounted?:
     taken[#taken + 1] = path
     outward[path] = true
   end
+  local function set_aside(from: string, what: string)
+    local to = aside(from)
+    local moved, move_why = Fs.rename(from, to)
+    -- Not through a link, which may lead to a repository no command could write.
+    local st, _ = sys.lstat(to)
+    if moved == true and st ~= nil and st.kind == "dir" then
+      -- Taken aside, a .git directory is still laid out as a bare
+      -- repository; without its HEAD git takes it for none.
+      local _, _ = Fs.rename(to .. "/HEAD", to .. "/HEAD.refused")
+    end
+    local line = who .. " made or changed " .. plain(from) .. ", " .. what .. (if moved then "; it is renamed " .. plain(to)
+      else ", and it could not be renamed: " .. move_why.message .. "; remove it before you run git there" end)
+    said[#said + 1] = line
+    if not moved then all = false end
+  end
   for _, path in ipairs(taken) do
     local was, now = before.git_dirs[path], seen.identity[path]
     if mounted == true and was ~= nil and now ~= nil then
       was, now = without_devices(was), without_devices(now)
     end
     if was ~= now then
-      local from = root .. "/" .. path
-      local to = aside(from)
-      local moved, move_why = Fs.rename(from, to)
-      local what = if outward[path] == true then
+      set_aside(root .. "/" .. path, if outward[path] == true then
         "a link out of the working directory, through which git finds whatever repository is there"
         else
         "which git there would obey outside the sandbox"
-        end
-      if moved and is_dir(to) then
-        -- Taken aside, a .git directory is still laid out as a bare
-        -- repository; without its HEAD git takes it for none.
-        local _, _ = Fs.rename(to .. "/HEAD", to .. "/HEAD.refused")
-      end
-      if moved then
-        said[#said + 1] = who .. " made or changed " .. from .. ", " .. what .. "; it is renamed " .. to
-      else
-        said[#said + 1] = who .. " made or changed " .. from .. ", " .. what .. ", and it could not be " ..
-          "renamed: " .. tostring(move_why) .. "; remove it before you run git there"
-        all = false
-      end
+        end)
+    end
+  end
+  local names: mut {string} = {}
+  for name, _ in pairs(before.names) do
+    names[#names + 1] = name
+  end
+  table.sort(names)
+  for _, name in ipairs(names) do
+    -- Each is looked at anew: one rename may settle several.
+    local from = changed_at(root, name, before.names[name]!)
+    if from ~= nil then
+      set_aside(from, "by which git, outside the sandbox, " .. (if name == root .. "/.git" then "finds the repository"
+        else "runs a hook or reads its config" end))
     end
   end
   return said, all
@@ -1338,10 +1740,14 @@ end
 --- the snapshot stays. Only a run in the same directory takes it up: one
 --- in a directory below holds a lock of its own.
 ---
+--- `opened` are the paths the person granted to be written (--grant with
+--- w or c), by their real names: what git's config names in one is theirs
+--- to let a command make, and is not taken aside.
+---
 ---     local held = assert(Policy.hold_git("/work", "/data/agent"))
 ---     -- ... the run, under Policy.of("/work", ...) ...
 ---     Policy.release_git(held)
-function Policy.hold_git(cwd: string, locks: string): Policy.Held?, string
+function Policy.hold_git(cwd: string, locks: string, opened?: {string}): Policy.Held?, string
   local root, root_why = Fs.absolute(cwd)
   if root == nil then return nil, tostring(root_why) end
   local base = locks .. "/git-" .. Hash.hex_sha256(root)
@@ -1406,7 +1812,8 @@ function Policy.hold_git(cwd: string, locks: string): Policy.Held?, string
   local before, before_why = read_snapshot(kept)
   if before == nil and before_why ~= "" then return unreadable(before_why) end
   if before == nil then
-    local found = snapshot_of(root)
+    local found, found_why = snapshot_of(root, opened or {})
+    if found == nil then return refuse(found_why) end
     local wrote, write_why = write_snapshot(kept, found)
     if wrote then
       before = found
@@ -1420,7 +1827,7 @@ function Policy.hold_git(cwd: string, locks: string): Policy.Held?, string
     end
   end
   return { lock = fd, path = path, marker = marker, root = root, git_dirs = before.git_dirs, closed = before.closed,
-    left = left }, ""
+    names = before.names, left = left }, ""
 end
 
 --- Lets go of the `.git` `held` holds ([`Policy.hold_git`]): where no
@@ -1443,13 +1850,18 @@ end
 --- its config nor runs its hooks (a command under --sandbox write cannot
 --- write .git, and could otherwise make one beside it). Returns a line
 --- for each, saying what was moved where, one for a directory a command
---- closed to listing. Until the run ends, git run there by anyone else
+--- closed to listing. So is a hooks directory or a config file that
+--- git's config names ([`Policy.Held`] `names`), where a command made it
+--- or changed where it leads (the link it made, where it is one), and the
+--- working directory's own `.git` file where the gitdir or the common dir
+--- it names is now another. Until the run ends, git run there by anyone else
 --- (a person, an editor) obeys what a command made; the agent's own
 --- Host.git runs no git program. The last run to let go removes the
 --- snapshot it held to, unless a repository could not be renamed: the
 --- next run here then tries again, and is refused until it can.
 function Policy.release_git(held: Policy.Held): {string}
-  local said, all = take_aside(held.root, { git_dirs = held.git_dirs, closed = held.closed }, "a command")
+  local said, all = take_aside(held.root, { git_dirs = held.git_dirs, closed = held.closed, names = held.names },
+    "a command")
   -- Alone, or not at all: another run here still needs the name held.
   local alone, _ = sys.flock(held.lock, "exclusive", 0)
   if alone then

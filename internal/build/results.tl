@@ -15,9 +15,9 @@
 --- it ran a row of `test_runs`: [`results.test_times`] lists one test's times across rounds.
 ---
 --- A round's kind is its id's prefix ("bench", "tests"). Each kind keeps its newest rounds ([`results.KEEP`]):
---- keeping one more drops the oldest ([`results.prune`]), so the store does not grow without end. A test's file
---- and name are a row of `tests`, which each of its times names. `binaries` keeps each binary's sha256 by its
---- path, device, inode, size and change time, so a run hashes a binary it ran before no more.
+--- keeping one more drops the oldest, so the store does not grow without end. A test's file and name are a row of
+--- `tests`, which each of its times names. `binaries` keeps each binary's sha256 by its path, device, inode, size
+--- and change time, so a run hashes a binary it ran before no more.
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Hash = require("cosmic.hash")
@@ -289,20 +289,6 @@ function results.keep_bench(db: results.Store, round: results.Round): (string) |
   return id
 end
 
---- Drops the rounds of the kind `kind` ("bench", "tests") but the newest `keep` of them by start, with their arms
---- and rows, all or none; returns how many it dropped. A round of another kind, an eval's among them, stays.
-function results.prune(db: results.Store, kind: string, keep: integer): (integer) | (nil, string)
-  local dropped: integer = 0
-  local ok, why = db:transact(function(): (true) | (nil, Failure)
-    local n, n_why = drop(db, kind, keep)
-    if n == nil then return nil, n_why end
-    dropped = n
-    return true
-  end)
-  if not ok then return nil, "results: " .. tostring(why) end
-  return dropped
-end
-
 --- Keeps the test run `round` in `db`, all or none, and returns its id: "tests-" and its start in nanoseconds. Its
 --- arm's binary is named by its sha256 ([`binary_sha`]). The oldest test rounds past [`results.KEEP`] go with it.
 function results.keep_tests(db: results.Store, round: results.TestRound): (string) | (nil, string)
@@ -361,6 +347,19 @@ function results.keep_tests(db: results.Store, round: results.TestRound): (strin
   end)
   if not ok then return nil, "results: " .. tostring(why) end
   return id
+end
+
+--- Opens the store in the build directory `dir`, keeps `round` there with `keeper` ([`results.keep_bench`],
+--- [`results.keep_tests`]) and closes it; returns the round's id and the store's path, or nil and why.
+function results.keep_in<R>(dir: string, keeper: function(results.Store, R): (string) | (nil, string),
+                            round: R): (string, string) | (nil, string)
+  local path = results.path(dir)
+  local db, open_trouble = results.open(path)
+  if db == nil then return nil, open_trouble end
+  local id, trouble = keeper(db, round)
+  local _, _ = db:close()
+  if id == nil then return nil, trouble end
+  return id, path
 end
 
 --- The times of the test `test` of `path` across the rounds the store keeps, newest first.

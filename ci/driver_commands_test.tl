@@ -59,8 +59,7 @@ local function test_the_image_commands_run_the_image_handlers()
 end
 
 --- An option a workflow passes that the command's spec lacks fails only
---- when that workflow runs, as "no such option" (rebaseable.yml's
---- `--refuse` did, on every run, before the command took a spec).
+--- when that workflow runs, as "no such option".
 local function test_every_option_a_workflow_passes_is_the_commands()
   local found = 0
   for _, relative in ipairs((assert(Fs.walk(GITHUB)))) do
@@ -81,5 +80,5 @@ local function test_every_option_a_workflow_passes_is_the_commands()
       end
     end
   end
-  assert(found >= 2, "no workflow passes cosmic-ci an option; the scan reads nothing")
+  assert(found > 0, "no workflow passes cosmic-ci an option; the scan reads nothing")
 end

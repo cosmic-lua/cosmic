@@ -206,7 +206,8 @@ local record Server
     --- `on_error`. Only a GET (or other method but HEAD) of HTTP/1.1
     --- with no body is upgraded: another, and a request that comes as
     --- the server stops, gets 500 or 503 in place of the 101. The
-    --- connection counts against `limits.connections` while it lasts.
+    --- connection counts against `limits.connections` while it lasts,
+    --- and against `limits.upgrades`, past which a request gets 503.
     mut upgrade?: function(Upgraded)
   end
 
@@ -250,6 +251,11 @@ local record Server
       --- a new stream is refused (REFUSED_STREAM), which a client sends
       --- again.
       streams?: integer
+      --- The most connections a 101 has handed to another protocol
+      --- ([`Server.Reply.upgrade`]: WebSockets) at once: half of
+      --- `connections` by default. Such a connection is never idle, so
+      --- none closes to make room, and ordinary requests keep the rest.
+      upgrades?: integer
     end
     --- Bounds on what the server takes on; nil for every default.
     limits?: Limits
@@ -406,6 +412,7 @@ local SPEC_FIELDS <const>: {string:boolean} = {
 
 local LIMIT_FIELDS <const>: {string:boolean} = {
   connections = true, head_bytes = true, body_bytes = true, line_bytes = true, max_headers = true, streams = true,
+  upgrades = true,
 }
 
 local REPLY_FIELDS <const>: {string:boolean} = {
@@ -523,6 +530,9 @@ local record Serving
   idle: mut {Net.Conn: integer}
   --- Each connection a 101 handed to another protocol, while it lasts.
   upgraded: mut {Net.Conn: Server.Upgraded}
+  --- How many `upgraded` holds, and the most it may.
+  mut upgrades: integer
+  max_upgrades: integer
   --- Set where the server was full, a connection waiting, and none was
   --- idle: the next reply sent says it closes, or the next connection
   --- to go idle closes, unless a connection opens first.
@@ -965,8 +975,8 @@ end
 --- Sends `reply`, a 101 that [`Server.check`] passed, and hands the
 --- connection to `upgrade` until it returns: false, as the connection
 --- then closes. A request that cannot be upgraded gets 500 (one of
---- HTTP/1.0, a HEAD, one with a body) or 503 (as the server stops)
---- instead.
+--- HTTP/1.0, a HEAD, one with a body) or 503 (as the server stops, or
+--- holds its most) instead.
 local function upgraded(s: Serving, conn: Net.Conn, input: wire.Input, head: wire.Head,
                         request: Server.Request, reply: Server.Reply, upgrade: function(Server.Upgraded)): boolean
   local where = head.method .. " " .. head.target
@@ -988,13 +998,21 @@ local function upgraded(s: Serving, conn: Net.Conn, input: wire.Input, head: wir
     answer(s, conn, head, 503, "the server is stopping")
     return false
   end
+  if s.upgrades >= s.max_upgrades then
+    answer(s, conn, head, 503, "too many upgraded connections")
+    return false
+  end
   -- Known to a stop from before the 101 is written, which may wait.
   local handed: Server.Upgraded = {
     conn = conn, buffered = input.buf:sub(input.at), request = request, on_stop = nil, stopped = false,
   }
   input.buf, input.at = "", 1
   s.upgraded[conn] = handed
-  local _forget <close> = Defer.new(function() s.upgraded[conn] = nil end)
+  s.upgrades = s.upgrades + 1
+  local _forget <close> = Defer.new(function()
+    s.upgraded[conn] = nil
+    s.upgrades = s.upgrades - 1
+  end)
   conn:set_timeout(s.timeout_ns)
   local sent = wire.send(conn, {
     status = 101, headers = reply.headers, method = head.method, version = head.version,
@@ -1290,6 +1308,12 @@ local function serve_h2(s: Serving, conn: Net.Conn, first: string, peer: Net.Add
     idle = function(idle: boolean)
       if idle then
         s.idle[conn] = Clock.monotonic_ns()
+        -- Room was wanted while every connection was busy.
+        local stop = s.stops[conn]
+        if s.wanted and stop ~= nil then
+          s.wanted = false
+          stop()
+        end
       else
         s.idle[conn] = nil
       end
@@ -1299,7 +1323,7 @@ local function serve_h2(s: Serving, conn: Net.Conn, first: string, peer: Net.Add
       if s.stopping then stop() end
     end,
     max_streams = s.max_streams, head_bytes = s.limits.head_bytes, max_headers = s.limits.max_headers,
-    timeout_ns = s.timeout_ns, idle_ns = s.idle_ns, body_ns = s.body_ns,
+    line_bytes = s.limits.line_bytes, timeout_ns = s.timeout_ns, idle_ns = s.idle_ns, body_ns = s.body_ns,
   })
   s.stops[conn] = nil
   s.idle[conn] = nil
@@ -1484,6 +1508,15 @@ end
 --- reset (PROTOCOL_ERROR) rather than answered. A connection with no
 --- request in flight closes after `idle_ns`, and one sending frames that
 --- do no work faster than the server allows ends (ENHANCE_YOUR_CALM).
+--- Where the replies of a connection wait for the client's window for
+--- `timeout_ns`, their waits added and the time none waited taken off,
+--- before it has taken 64 KiB more of them, those that waited for most of
+--- it are reset (CANCEL), and the connection ends once the other requests
+--- in flight do.
+--- A body that is a string is held until the client has taken it, one for
+--- each of `limits.streams`: give a large one as a Reader. `head_ns` bounds
+--- no head here: a client that sends part of one is closed by `idle_ns`,
+--- once no request is in flight.
 --- Stopping sends GOAWAY: requests in flight finish, and no new one starts.
 ---
 --- Every handler runs in the task of its connection (over HTTP/2, of its
@@ -1526,6 +1559,8 @@ function Server.serve(spec: Server.ServeSpec): (true) | (nil, Failure)
     compress_from = compress_from,
     idle = {},
     upgraded = {},
+    upgrades = 0,
+    max_upgrades = limits.upgrades or math.max((limits.connections or 256) // 2, 1),
     wanted = false,
     stops = {},
     max_streams = limits.streams or 100,
