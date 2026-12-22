@@ -794,6 +794,64 @@ local function test_the_relay_resolves_through_the_name_servers_its_starter_read
   assert(table.concat(queries, ",") == "1 svc.test,1 unknown.test,28 svc.test,28 unknown.test", table.concat(queries, ","))
 end
 
+--- Starts the program with a route for `localhost:5432` to the echo server
+--- at the port it is given, and says what the program said.
+local ROUTED <const> = [==[
+local Child = require("cosmic.child")
+local Fs = require("cosmic.fs")
+local Net = require("cosmic.net")
+local Poll = require("cosmic.poll")
+local Proc = require("cosmic.proc")
+local type Stream = require("cosmic.stream")
+return function(argv: {string}): integer
+  local port = assert(math.tointeger(tonumber(argv[2] or "")))
+  Poll.run(function()
+    local result, why = Child.run({ assert(Proc.executable()), "targets", "localhost:5432", "localhost:5433" }, {
+      timeout_ns = Child.FOREVER, stdout = "capture", stderr = "capture",
+      policy = { setup = { database = { path = argv[1] or "" } },
+        grants = { { connect = "localhost:5432" }, { connect = "localhost:5433" } } },
+      routes = { ["localhost:5432"] = function(_: string, _: integer, timeout_ns: integer): (Stream.Duplex) | (nil, Failure)
+        local conn, failure = Net.connect(Net.tcp("127.0.0.2", port), { timeout_ns = timeout_ns })
+        if conn == nil then return nil, failure end
+        local duplex: Stream.Duplex = conn
+        return duplex
+      end },
+    })
+    assert(result, tostring(why))
+    local _, _ = Fs.put(Fs.stdout, assert(result.stdout))
+  end)
+  return 0
+end
+]==]
+
+--- A route of a loopback name is reached where the caller names an
+--- upstream proxy too, which is not asked for it; a loopback name with no
+--- route is refused there.
+local function test_a_routed_localhost_is_reached_behind_an_upstream_proxy(tmp: string)
+  local script = tmp .. "/routed.tl"
+  assert(Fs.write(script, ROUTED))
+  local database = sealed_client(tmp)
+  local ended: Child.Result? = nil
+  serving(function(granted: integer, _ungranted: integer)
+    local upstream = assert(Net.listen(Net.tcp("127.0.0.2", 0)))
+    local env = Test.environment()
+    env["https_proxy"] = "http://127.0.0.2:" .. tostring(assert(upstream.address.port))
+    local started = Test.cosmic({ "--standalone", script, database, tostring(granted) },
+      { env = env, stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60) })
+    ended = assert(Child.run(started.argv, started.options))
+    assert(upstream:close())
+  end)
+  local result = assert(ended)
+  if not result.ok and ChildPolicy.unsandboxable(result.stderr or "") then
+    Test.skip(result.stderr or "")
+  end
+  assert(result.ok, "exit " .. tostring(result.code) .. ": " .. tostring(result.stderr))
+  local said = fixture.fields(assert(result.stdout))
+  assert(said["localhost:5432"] == "HTTP/1.1 200 Connection established", tostring(said["localhost:5432"]))
+  assert(said["localhost:5432_echo"] == "echo:ping", tostring(said["localhost:5432_echo"]))
+  assert(assert(said["localhost:5433"]):find("is not relayed through the upstream proxy", 1, true) ~= nil, said["localhost:5433"])
+end
+
 --- A tailnet of two: this node, and `db`, tagged `tag:db`.
 local function status(): Tailscale.Status
   local function peer(id: string, user: integer, addresses: {string}, tags: {string}): Tailscale.Peer
