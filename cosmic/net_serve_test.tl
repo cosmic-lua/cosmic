@@ -9,6 +9,7 @@ local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
+local await = require("internal.build.await_fixture").await
 
 -- Each case gives [`Net.serve`] its listeners, and `on_ready` gets one address per
 -- listener, so `Array.at(addresses, n)` reads the nth listener the case named.
@@ -507,13 +508,9 @@ end
 
 --- Waits, in a task, until the listener at `address` is closed
 --- ([`released`]) -- the server that listened there has stopped --
---- failing after five seconds.
+--- failing if it never is.
 local function until_released(address: Net.Address)
-  local deadline = Clock.monotonic_ns() + Clock.seconds(5)
-  while not released(address) do
-    assert(Clock.monotonic_ns() < deadline, "the server did not stop")
-    assert(Clock.sleep(Clock.ms(1)))
-  end
+  await("the server to stop", function(): boolean return released(address) end)
 end
 
 --- SIGTERM stops a server as `stop` does: the listener closes at once,
