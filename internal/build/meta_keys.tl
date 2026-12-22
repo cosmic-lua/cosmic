@@ -130,4 +130,16 @@ function meta_keys.held(): string
     ") AND value <> '/tree')"
 end
 
+--- The SQL condition, over a `meta` row's `key`, of the rows that move
+--- with the tool's own code: identities of its writer, checker and
+--- harness, and its stamps. Few runs of the tool read one, and a process
+--- tells each it reads by name (core/store.c's `watch_binary`), so what a
+--- test read of the program can hold them apart
+--- ([`internal.build.declared_key`]'s `ProgramParts`). None is one a core
+--- reads before it watches (`main` and `core_sha256`, core/main.c).
+function meta_keys.moving(): string
+  return "key IN ('compiled_by', 'compiler', 'linker', 'stamp_analyzer', 'stamp_coded', 'stamp_extras', " ..
+    "'stamp_harness', 'stamp_of', 'stamper', 'writer', 'written_by')"
+end
+
 return meta_keys

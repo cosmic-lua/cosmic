@@ -223,9 +223,13 @@ function Store.holds(name: string): (boolean) | (nil, Failure)
   local databases = borrowed()
   local binary = databases[#databases]
   if binary == nil then return false end
-  local rows, trouble = binary:rows(
-    "SELECT 1 FROM decls WHERE path = ?1 UNION ALL SELECT 1 FROM modules WHERE path = ?1", { { text = name } })
-  if rows == nil then return nil, Failure.new("holds: " .. tostring(trouble)) end
+  local read = store.observed_as({ name }, function(): Read
+    local rows, trouble = binary:rows(
+      "SELECT 1 FROM decls WHERE path = ?1 UNION ALL SELECT 1 FROM modules WHERE path = ?1", { { text = name } })
+    return { rows = rows, trouble = tostring(trouble) }
+  end)
+  local rows = read.rows
+  if rows == nil then return nil, Failure.new("holds: " .. read.trouble) end
   return #rows > 0
 end
 
