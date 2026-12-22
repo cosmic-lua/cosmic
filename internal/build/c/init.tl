@@ -290,9 +290,11 @@ end
 local function compiler_policy(reads: {string}, writes: {string}, env: {string:string}): Sandbox.Policy?
   local own = confine.unheld_test()
   if own == nil then return nil end
+  -- Landlock first: the probe of user namespaces raises on a system that is not Linux.
   local abi, _ = confine.landlock_abi()
+  if abi == nil then return nil end
   local userns, _ = confine.userns_available()
-  if abi == nil or not userns or not confine.own_proc_given() or (sys.getuid() == 0 and not confine.may_map_ids()) then
+  if not userns or not confine.own_proc_given() or (sys.getuid() == 0 and not confine.may_map_ids()) then
     return nil
   end
   local grants: mut {Sandbox.Grant} = { { profile = "system" }, { profile = "programs" }, { calls = "fork" } }
