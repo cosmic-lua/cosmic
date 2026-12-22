@@ -623,6 +623,10 @@ local shattered_second = "7f46dc93a6b67e013b029aaa1db2560b45ca67d688c7f84b8c4c79
 local function test_sha1dc_is_sha1_for_bytes_without_an_attack()
   for _, data in ipairs({ "", "abc", fox, string.rep("a", 1000) }) do
     assert(Hash.sha1dc(data)! == Hash.digest("unsafe-sha1", data))
+    -- What comes in two parts is hashed as if joined, wherever it is cut.
+    for _, cut in ipairs({ 0, 1, #data // 2, #data }) do
+      assert(Hash.sha1dc(data:sub(1, cut), data:sub(cut + 1))! == Hash.sha1dc(data)!, tostring(cut))
+    end
   end
 end
 
@@ -633,6 +637,7 @@ local function test_sha1dc_refuses_both_shattered_prefixes()
   -- Plain SHA-1 cannot tell them apart.
   assert(Hash.digest("unsafe-sha1", first) == Hash.digest("unsafe-sha1", second))
   for _, data in ipairs({ first, second }) do
+    assert(Hash.sha1dc(data:sub(1, 100), data:sub(101)) == nil, "an attack in two parts")
     local digest, why = Hash.sha1dc(data)
     assert(digest == nil and why.message:find("collision attack (sha1 f92d74e3874587aaf443d1db961d4e26dde13e9c)", 1, true) ~= nil, why)
   end

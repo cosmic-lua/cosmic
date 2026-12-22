@@ -3,8 +3,11 @@
 --- were built from, as cosmic names a release, read from git through
 --- [`cosmic.git`] with no git binary. [`Store.stamp`] reads it back.
 
+local type Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
+local type GitModule = require("cosmic.git")
 local Time = require("cosmic.time")
+local identity = require("internal.build.identity")
 
 local record commit_stamp
   --- The key of the program database's `meta` row that holds the stamp.
@@ -21,6 +24,33 @@ local function under(path: string, prefix: string): boolean
   return path == prefix or path:sub(1, #prefix + 1) == prefix .. "/"
 end
 
+--- Whether the build of the project at `root` reads a file that `files`, the commit's, does not name: one git ignores,
+--- by whatever rule. `named` gives the path from the repository's top of one from `root`, and `out` whether a build
+--- wrote there. The walk is the build's ([`internal.build.work`]), but that it follows no link: a link the commit names
+--- is the commit's, and any other that leads to a directory counts.
+local function builds_unnamed(root: string, files: {string:GitModule.TreeEntry}, named: function(string): string,
+                              out: function(string): boolean): (boolean) | (nil, Failure)
+  local found = false
+  local walked, trouble = Fs.walk(root, { skip = function(entry: string, name: string, kind: string): boolean
+    local path = named(entry)
+    if found or identity.skip_input(entry, name) or out(path) then return true end
+    local e = files[path]
+    -- A submodule: its commit is what the commit names of it.
+    if e ~= nil and e.mode == "160000" then return true end
+    if kind == "link" then
+      if e == nil then
+        local to, _ = Fs.stat(root .. "/" .. entry)
+        if to ~= nil and (to.kind == "dir" or identity.is_input(entry, false)) then found = true end
+      end
+      return true
+    end
+    if kind == "file" and e == nil and identity.is_input(entry, false) then found = true end
+    return false
+  end })
+  if walked == nil then return nil, trouble end
+  return found
+end
+
 --- The stamp of the project at `root`, leaving out what is under `out`
 --- (an absolute path, `cosmic build --out`), where earlier builds wrote: `YYYYMMDD-<commit>`, the UTC day of
 --- HEAD's committer date and HEAD's full commit, with `+modified` after
@@ -28,8 +58,11 @@ end
 --- status shows under it, staged, unstaged, unmerged, untracked, or one
 --- cosmic.git cannot tell (`filtered`). The build reads the tree from disk,
 --- so an untracked file under `root` can be built; a change elsewhere in
---- the repository is not one of the project's. An ignored file is not
---- looked at: one the build reads is not named by the stamp. Nil and why where there is
+--- the repository is not one of the project's. A file git ignores counts
+--- where the build reads it (a source, a template, a static file, a guide):
+--- a log or a cache does not. What git is told to say nothing of
+--- (`update-index --assume-unchanged`, status.showUntrackedFiles) counts
+--- all the same, since the build reads it. Nil and why where there is
 --- no repository, no commit, or git cannot be read: `--stamp` then fails
 --- the build rather than write a program that names no version.
 --- Like `git status`, the read may refresh the stat data in the index.
@@ -87,6 +120,21 @@ function commit_stamp.read(root: string, out?: string): string?, string
     for _, path in ipairs(paths) do
       if counts(path) then modified = true end
     end
+  end
+  if not modified then
+    local files, files_trouble = repo:files(head)
+    if files == nil then
+      return refused("HEAD's files cannot be read: " .. tostring(files_trouble))
+    end
+    local read, read_trouble = builds_unnamed(here, files,
+      function(entry: string): string
+        return if prefix == "." then entry else prefix .. "/" .. entry end
+      end,
+      function(path: string): boolean return written ~= nil and under(path, written) end)
+    if read == nil then
+      return refused("the project's files cannot be listed: " .. tostring(read_trouble))
+    end
+    modified = read
   end
   local day = Time.format_date(commit.committer.time * 1000000000):gsub("-", "")
   return day .. "-" .. head .. (if modified then "+modified" else "" end), ""

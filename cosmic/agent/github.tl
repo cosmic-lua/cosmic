@@ -101,14 +101,10 @@ local function bad_branch(name: string): string?
   if name:find("^[%w._/-]+$") == nil then
     return "holds a character other than letters, digits, '.', '_', '/' and '-'"
   end
-  if name:find("..", 1, true) ~= nil or name:find("//", 1, true) ~= nil then
-    return "holds '..' or '//'"
-  end
-  if name:find("^[-/.]") ~= nil or name:find("/[.]") ~= nil then
-    return "has a part that starts with '-', '/' or '.'"
-  end
-  if name:find("[/.]$") ~= nil or name:find("%.lock$") ~= nil or name:find("%.lock/") ~= nil then
-    return "ends a part with '/', '.' or '.lock'"
+  if name:sub(1, 1) == "-" then return "starts with '-'" end
+  if not Git.valid_ref("refs/heads/" .. name) then
+    return "is no branch name git takes: it holds '..' or '//', has a part that starts with '.' or ends with " ..
+      "'.lock', or starts or ends with '/', or ends with '.'"
   end
   return nil
 end
@@ -236,8 +232,8 @@ end
 --- The origin's default branch, as the clone recorded it: `main` for `refs/remotes/origin/HEAD` naming
 --- `refs/remotes/origin/main`.
 local function default_branch(repo: Git.Repo): (string) | (nil, Failure)
-  local text, _ = Fs.read(repo.commondir .. "/refs/remotes/origin/HEAD")
-  local name = if text ~= nil then text:match("^ref: refs/remotes/origin/(%S+)") else nil end
+  local value, _ = repo:ref_value("refs/remotes/origin/HEAD")
+  local name = if value ~= nil and value ~= false then value:match("^ref: refs/remotes/origin/(%S+)") else nil end
   if name == nil then
     return refuse("the repository records no default branch of origin (refs/remotes/origin/HEAD): name the base")
   end

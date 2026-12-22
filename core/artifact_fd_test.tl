@@ -77,6 +77,9 @@ local cases: {string: function(at: integer, fd: integer)} = {
   read = function(_: integer, fd: integer) local _, _ = sys.read(fd, 1) end,
   pread = function(_: integer, fd: integer) local _, _ = sys.pread(fd, 1, 0) end,
   write = function(_: integer, fd: integer) local _, _ = sys.write(fd, "") end,
+  copy_file_range = function(at: integer, fd: integer)
+    if at == 1 then local _, _ = sys.copy_file_range(fd, 1, 0) else local _, _ = sys.copy_file_range(0, fd, 0) end
+  end,
   lseek = function(_: integer, fd: integer) local _, _ = sys.lseek(fd, 0, sys.SEEK_CUR) end,
   fstat = function(_: integer, fd: integer) local _, _ = sys.fstat(fd) end,
   dup = function(_: integer, fd: integer) local _, _ = sys.dup(fd) end,

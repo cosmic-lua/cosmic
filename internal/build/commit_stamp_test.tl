@@ -61,6 +61,44 @@ local function test_an_untracked_file_under_the_project_is_modified(tmp: string)
   assert(commit_stamp.read(root) == "20260101-" .. oid .. "+modified")
 end
 
+--- A file git ignores counts where the build reads it, by whatever rule it is ignored: a source, on its own or in a
+--- directory ignored whole, a static file, and a link to either. A log, a source the build passes over, and what an
+--- earlier build wrote do not.
+local function test_an_ignored_file_the_build_reads_is_modified(tmp: string)
+  local root, _ = committed(tmp)
+  put(root, ".gitignore", "*.log\nmade*\nout/\n.hidden/\n")
+  local repo = assert(Git.open(root, true))
+  assert(repo:add({ ".gitignore" }))
+  local oid = assert(repo:commit({ message = "two", author = WHO, committer = WHO }))
+  local clean = "20260101-" .. oid
+  put(root, "app/run.log", "log\n")
+  put(root, "app/made.txt", "text\n")
+  put(root, "app/.hidden/x.tl", "return 1\n")
+  put(root, "app/out/x.tl", "return 1\n")
+  assert(commit_stamp.read(root .. "/app", root .. "/app/out") == clean)
+  assert(commit_stamp.read(root .. "/app") == clean .. "+modified", "app/out is not the build's own")
+  assert(Fs.remove_tree(root .. "/app/out"))
+  assert(commit_stamp.read(root .. "/app") == clean)
+  local function counted(path: string)
+    put(root, path, "return 1\n")
+    assert(commit_stamp.read(root .. "/app") == clean .. "+modified", path)
+    assert(Fs.remove(root .. "/" .. path))
+    assert(commit_stamp.read(root .. "/app") == clean, path .. " is gone")
+  end
+  counted("app/made.tl")
+  counted("app/made/deep/x.tl")
+  counted("app/static/made.css")
+  put(root, ".git/info/exclude", "app/own.tl\n")
+  counted("app/own.tl")
+  put(tmp, "elsewhere/lib.tl", "return 1\n")
+  for _, target in ipairs({ tmp .. "/elsewhere", tmp .. "/elsewhere/lib.tl" }) do
+    local link = root .. "/app/made-link" .. (if target:sub(-3) == ".tl" then ".tl" else "" end)
+    assert(Fs.symlink(target, link))
+    assert(commit_stamp.read(root .. "/app") == clean .. "+modified", target)
+    assert(Fs.remove(link))
+  end
+end
+
 local function test_a_staged_change_under_the_project_is_modified(tmp: string)
   local root, oid = committed(tmp)
   put(root, "app/new.tl", "return 2\n")

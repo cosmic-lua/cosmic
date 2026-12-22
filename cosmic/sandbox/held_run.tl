@@ -56,12 +56,13 @@ local MOST_TURN <const> = 16 * CHUNK
 --- One standard stream the program may not hold, copied through a pipe: `ours` is this process's end of it,
 --- non-blocking, and `stream` the stream (0, 1 or 2), a regular file, which never waits. Standard input is read from
 --- the file and written to the pipe (`inward`); an output is read from the pipe and written to the file. `pending` is
---- what was read and not yet written. A copy whose pipe or file is done is closed (`open` false).
+--- what was read last, and `sent` how many of its bytes are written. A copy whose pipe or file is done is closed (`open` false).
 local record Copy
   inward: boolean
   ours: integer
   stream: integer
   mut pending: string
+  mut sent: integer
   mut open: boolean
 end
 
@@ -101,8 +102,9 @@ local function step(copy: Copy)
           break
         end
         copy.pending = data
+        copy.sent = 0
       end
-      local count, _, errno = sys.write(copy.ours, copy.pending)
+      local count, _, errno = sys.write(copy.ours, copy.pending, copy.sent + 1)
       if count == nil then
         if errno == sys.EAGAIN then break end
         -- EPIPE: the program has closed its input, or ended.
@@ -112,8 +114,9 @@ local function step(copy: Copy)
         end
       else
         moved = moved + count
-        copy.pending = copy.pending:sub(count + 1)
-        if copy.pending ~= "" then break end
+        copy.sent = copy.sent + count
+        if copy.sent < #copy.pending then break end
+        copy.pending = ""
       end
     else
       local data, _, errno = sys.read(copy.ours, CHUNK)
@@ -223,7 +226,7 @@ local function plumbed(policy?: Sandbox.Policy): Plumbing?, string
       end
       local ours = if inward then ends.writer else ends.reader end
       local theirs = if inward then ends.reader else ends.writer end
-      local copy: Copy = { inward = inward, ours = ours, stream = number, pending = "", open = true }
+      local copy: Copy = { inward = inward, ours = ours, stream = number, pending = "", sent = 0, open = true }
       plumbing.copies[#plumbing.copies + 1] = copy
       plumbing.kept[#plumbing.kept + 1] = theirs
       plumbing.streams[number] = theirs

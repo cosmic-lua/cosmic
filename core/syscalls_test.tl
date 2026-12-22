@@ -230,6 +230,33 @@ local function test_pread_reads_at_an_offset_without_moving(tmp: string)
   local _, _ = sys.close(fd)
 end
 
+--- copy_file_range moves both offsets past what it copied, says 0 at the end of the file it reads, and gives a failure
+--- its errno; a system without it says ENOSYS.
+local function test_copy_file_range_copies_from_and_to_the_offsets(tmp: string)
+  local from, to = create(tmp .. "/from"), create(tmp .. "/to")
+  assert(sys.write(from, "0123456789"))
+  assert(sys.write(to, "ab"))
+  assert(sys.lseek(from, 4, sys.SEEK_SET))
+  raises(sys.copy_file_range, from, to, -1)
+  local copied, why, errno = sys.copy_file_range(from, to, 3)
+  if copied == nil and errno == sys.ENOSYS then
+    assert(why ~= "")
+  else
+    assert(copied == 3, tostring(why))
+    assert(sys.lseek(from, 0, sys.SEEK_CUR) == 7 and sys.lseek(to, 0, sys.SEEK_CUR) == 5)
+    -- Past what is left, and past an int.
+    assert(sys.copy_file_range(from, to, 1 << 40) == 3)
+    assert(sys.copy_file_range(from, to, 1 << 40) == 0, "the end of the file")
+    assert(sys.pread(to, 100, 0) == "ab456789")
+    local reader = assert(sys.open(tmp .. "/to", sys.O_RDONLY))
+    local none, trouble, number = sys.copy_file_range(from, reader, 1)
+    failed_with(sys.EBADF, none, trouble, number)
+    assert(sys.close(reader))
+  end
+  assert(sys.close(from))
+  assert(sys.close(to))
+end
+
 local function test_a_read_larger_than_any_buffer(tmp: string)
   local fd = create(tmp .. "/a")
   local big = string.rep("0123456789abcdef", 16384)
