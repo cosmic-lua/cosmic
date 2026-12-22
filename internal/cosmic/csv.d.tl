@@ -17,8 +17,9 @@ local record csv
   records: function(text: string, delimiter: string, most?: integer): (mut {{string}}, mut {integer}) |
     (nil, csv.Fault, integer, integer, integer)
   -- Each record of `text` after its first as a table from `keys`, distinct names, one for each field of the first
-  -- record, to its field, and the line each began on. Refuses as `records` does, and refuses a record whose width is not
-  -- the first's, with its number of fields last. A blank line is left out but for one before a later record under one key, a row of one empty field.
+  -- record, to its field, and the line each began on. Refuses as `records` does, and refuses a record of another width
+  -- than the first's, with its number of fields last. A blank line is left out but for one before a later record under
+  -- one key, a row of one empty field.
   rows: function(text: string, delimiter: string, keys: {string}): (mut {{string:string}}, mut {integer}) |
     (nil, csv.Fault, integer, integer, integer)
   -- `records` as text, each ended by `line_end`, a field in quotes where [`encode_field`] puts it in them and where it is

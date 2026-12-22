@@ -119,8 +119,8 @@ local function test_a_csv_table_refuses_what_it_is_not_given(tmp: string)
   assert(db:close())
 end
 
---- Blank lines and a record longer than any row SQLite is given are read within one step of a statement, which still
---- stops at the handle's time limit.
+--- Blank lines, a long field and a record of many fields are read within one step of a statement, which still stops at
+--- the handle's time limit, from a file and from text, and where the step is the table's making.
 local function test_a_long_step_stops_at_the_time_limit(tmp: string)
   local db = assert(Sqlite.memory())
   local path = tmp .. "/long.csv"
@@ -134,6 +134,11 @@ local function test_a_long_step_stops_at_the_time_limit(tmp: string)
     db:time_limit(nil)
     assert(db:exec("DROP TABLE temp.x"))
   end
+  db:time_limit(Clock.ms(1))
+  local ok, why = db:exec("CREATE VIRTUAL TABLE temp.x USING csv(data='" .. (","):rep(10000000) .. "')")
+  assert(not ok and tostring(why):find("ran past its time limit", 1, true) ~= nil, tostring(why))
+  db:time_limit(nil)
+  assert(quoted(db, "SELECT count(*) FROM sqlite_temp_schema") == "0")
   assert(db:close())
 end
 

@@ -231,6 +231,7 @@ static void check_scan (lua_State *L, struct scan *s) {
 static int refused (lua_State *L, const struct scan *s) {
   static const char *const names[] = {
     [FAULT_UNCLOSED] = "unclosed", [FAULT_STRAY] = "stray", [FAULT_AFTER] = "after", [FAULT_WIDTH] = "width",
+    [FAULT_NUL] = "nul",  /* only the virtual table refuses one */
   };
   lua_pushnil(L);
   lua_pushstring(L, names[s->fault]);
@@ -581,8 +582,9 @@ static int source_fill (struct source *in, char **message) {
   return SQLITE_OK;
 }
 
-/* Reads this many blank lines between looks at the call's time limit. */
-#define BLANKS_A_LOOK 65536
+/* The blank lines, or the fields of a record, read between looks at the
+ * call's time limit. */
+#define STEPS_A_LOOK 65536
 
 /* Puts `in`, closed, at the start of what `table` reads. */
 static int source_open (struct source *in, const struct csv_table *table, char **message) {
@@ -604,7 +606,9 @@ static int source_open (struct source *in, const struct csv_table *table, char *
 /* Reads the next record: its fields' number into `*count`, the first
  * `room` of them into `fields`, its line into `*line`, and into `*blanks`
  * the blank lines just before it. `*count` is 0 at the end. SQLite asks its
- * progress handler nothing until this returns, so a long read asks. */
+ * progress handler nothing until this returns, so a long read asks: at each
+ * STEPS_A_LOOK and each fill of the window. One long field in memory is read
+ * with no look, at the speed of a byte scan. */
 static int source_record (struct source *in, struct field *fields, size_t room, size_t *count, int64_t *line,
                           int64_t *blanks, char **message) {
   struct scan *s = &in->scan;
@@ -614,7 +618,7 @@ static int source_record (struct source *in, struct field *fields, size_t room, 
     size_t found = 0;
     enum step step = begin_record(s);
     if (step == STEP_BLANK) {
-      if (++*blanks % BLANKS_A_LOOK == 0 && cosmic_sqlite_stopped(in->db)) return SQLITE_INTERRUPT;
+      if (++*blanks % STEPS_A_LOOK == 0 && cosmic_sqlite_stopped(in->db)) return SQLITE_INTERRUPT;
       continue;
     }
     if (step == STEP_RECORD) {
@@ -622,7 +626,7 @@ static int source_record (struct source *in, struct field *fields, size_t room, 
         struct field f = { NULL, 0, false };
         step = next_field(s, &f);
         if (found < room) fields[found] = f;
-        found++;
+        if (++found % STEPS_A_LOOK == 0 && cosmic_sqlite_stopped(in->db)) return SQLITE_INTERRUPT;
       } while (step == STEP_FIELD);
     }
     if (step == STEP_FAULT) return fail_scan(message, s);
@@ -650,7 +654,7 @@ static const char *skip_blanks (const char *at) {
 
 /* The value of the table argument `argument` where its name is `name`, its
  * quotes removed, as a string to free. NULL where the name is another, and
- * where `*rc` is set: memory is short, or bytes follow the closing quote. */
+ * where `*rc` is set: memory is short, or the value does not end at its closing quote. */
 static char *argument_value (const char *argument, const char *name, char **message, int *rc) {
   size_t length = strlen(name);
   const char *at = skip_blanks(argument);
@@ -671,12 +675,14 @@ static char *argument_value (const char *argument, const char *name, char **mess
     return value;
   }
   char *put = value;
+  bool closed = false;
   for (at++; *at != '\0'; at++) {
-    if (*at == quote && *++at != quote) break;
+    closed = *at == quote && *++at != quote;
+    if (closed) break;
     *put++ = *at;
   }
   *put = '\0';
-  if (*skip_blanks(at) != '\0') {
+  if (!closed || *skip_blanks(at) != '\0') {
     sqlite3_free(value);
     *rc = fail(message, "%s= takes one quoted value", name);
     return NULL;

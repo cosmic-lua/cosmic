@@ -279,9 +279,9 @@ end
 --- too. A field is quoted only where it must be: when it holds the
 --- delimiter, a quote or a line break, begins with the UTF-8 byte order
 --- mark, or is the empty only field of its record. No records is `""`.
---- The lists are read raw: no metamethod is asked.
---- Raises for a record with no fields, which text cannot hold (a blank
---- line is no record), a field that is not a string, a delimiter `parse`
+--- The lists are read raw: no metamethod is asked. Raises for a record that
+--- is not a list or has no fields, which text cannot hold (a blank line is
+--- no record), a field that is not a string, a delimiter `parse`
 --- raises for, and a `line_end` that is not LF or CRLF.
 ---
 ---     local text = Csv.encode({ { "id", "note" }, { "1", 'say "hi", twice' } })

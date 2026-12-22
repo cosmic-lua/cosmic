@@ -56,8 +56,8 @@ int cosmic_sqlite_hold_to_queries (sqlite3 *db, int *denied);
 int cosmic_sqlite_hold_to_queries_watched (sqlite3 *db,
                                            void (*watch)(const char *table, const char *column));
 
-/* Whether the call running on `db` has passed the time its handle allows
- * or a guard caught a signal, which the call then fails for with
+/* Whether the call running on `db`, whose handle has been given a time
+ * limit, is past it or a guard caught a signal, which the call then fails for with
  * SQLITE_INTERRUPT. SQLite asks between a statement's steps; a virtual
  * table asks here within a long one. */
 bool cosmic_sqlite_stopped (sqlite3 *db);
