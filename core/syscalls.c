@@ -322,6 +322,70 @@ static int process_seen (lua_State *L) {
   return 4;
 }
 
+/* Whether this process has a child it has not reaped, asked without
+ * reaping any, nor reading a /proc that a sandbox may hide. */
+static int has_child (lua_State *L) {
+  siginfo_t info;
+  int answer;
+  COSMIC_RETRY(answer, waitid(P_ALL, 0, &info, WEXITED | WNOHANG | WNOWAIT));
+  lua_pushboolean(L, answer == 0 || errno != ECHILD);
+  return 1;
+}
+
+/* What [`hold_waits`] stands in for, in the order of its arguments. */
+static const char *const waits[] = {"clock_gettime", "nanosleep", "poll", "epoll_wait"};
+#define WAITS ((int)(sizeof waits / sizeof *waits))
+
+/* The registry key of the functions [`cosmic.sys`] had before a hold. */
+static const char held_waits = 0;
+
+/* Puts the four functions given in the table [`cosmic.sys`], in place of its
+ * own. The callers read the table at each call, so a program that never
+ * holds the clock pays nothing for this. */
+static int hold_waits (lua_State *L) {
+  for (int i = 0; i < WAITS; i++) luaL_checktype(L, i + 1, LUA_TFUNCTION);
+  lua_settop(L, WAITS);
+  if (lua_rawgetp(L, LUA_REGISTRYINDEX, &held_waits) != LUA_TNIL) return luaL_error(L, "hold_waits: held already");
+  luaL_getsubtable(L, LUA_REGISTRYINDEX, LUA_LOADED_TABLE);
+  if (lua_getfield(L, -1, "cosmic.sys") != LUA_TTABLE) return luaL_error(L, "hold_waits: cosmic.sys is not loaded");
+  int sys = lua_gettop(L);
+  lua_createtable(L, 0, WAITS);
+  for (int i = 0; i < WAITS; i++) {
+    lua_getfield(L, sys, waits[i]);
+    lua_setfield(L, -2, waits[i]);
+  }
+  lua_rawsetp(L, LUA_REGISTRYINDEX, &held_waits);
+  for (int i = 0; i < WAITS; i++) {
+    lua_pushvalue(L, i + 1);
+    lua_setfield(L, sys, waits[i]);
+  }
+  return 0;
+}
+
+/* Gives [`cosmic.sys`] back what [`hold_waits`] took; nothing where none is held. */
+static int release_waits (lua_State *L) {
+  lua_settop(L, 0);
+  if (lua_rawgetp(L, LUA_REGISTRYINDEX, &held_waits) != LUA_TTABLE) return 0;
+  luaL_getsubtable(L, LUA_REGISTRYINDEX, LUA_LOADED_TABLE);
+  lua_getfield(L, -1, "cosmic.sys");
+  for (int i = 0; i < WAITS; i++) {
+    lua_getfield(L, 1, waits[i]);
+    lua_setfield(L, 3, waits[i]);
+  }
+  lua_pushnil(L);
+  lua_rawsetp(L, LUA_REGISTRYINDEX, &held_waits);
+  return 0;
+}
+
+void cosmic_add_held_waits (lua_State *L) {
+  lua_pushcfunction(L, has_child);
+  lua_setfield(L, -2, "has_child");
+  lua_pushcfunction(L, hold_waits);
+  lua_setfield(L, -2, "hold_waits");
+  lua_pushcfunction(L, release_waits);
+  lua_setfield(L, -2, "release_waits");
+}
+
 void cosmic_add_start_memory (lua_State *L) {
   lua_pushcfunction(L, start_memory);
   lua_setfield(L, -2, "start_memory");

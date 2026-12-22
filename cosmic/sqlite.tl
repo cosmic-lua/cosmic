@@ -328,9 +328,13 @@ end
 
 --- The monotonic clock, in nanoseconds, as cosmic.clock's
 --- `monotonic_ns` reads it: the test harness reaches this module, so it
---- reads the raw binding rather than require cosmic.clock.
+--- reads the raw binding rather than require cosmic.clock. Taken as the
+--- module loads, it is the host's even while a test holds the clock
+--- ([`cosmic.clock.testing`]), as SQLite's own waits are.
+local host_clock <const> = sys.clock_gettime
+
 local function now_ns(): integer
-  return (assert(sys.clock_gettime(sys.CLOCK_MONOTONIC)))
+  return (assert(host_clock(sys.CLOCK_MONOTONIC)))
 end
 
 local function pause_for(wait_ns: integer): Pause

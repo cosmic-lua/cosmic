@@ -3057,14 +3057,6 @@ COSMIC_SYSCALL(waitpid, 2) {
   return 1;
 }
 
-COSMIC_SYSCALL(has_child, 0) {
-  siginfo_t info;
-  int answer;
-  COSMIC_RETRY(answer, waitid(P_ALL, 0, &info, WEXITED | WNOHANG | WNOWAIT));
-  lua_pushboolean(L, answer == 0 || errno != ECHILD);
-  return 1;
-}
-
 COSMIC_SYSCALL(exit_watch, 1) {
   lua_Integer value = luaL_checkinteger(L, 1);
   if (value <= 0 || value > INT_MAX) return luaL_argerror(L, 1, "pid is out of range");

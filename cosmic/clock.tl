@@ -13,6 +13,8 @@
 --- by the time spent in each, to find where a program spends it. Under
 --- `COSMIC_PROFILE` ([doc/performance.md](../doc/performance.md)) a span is a span of the profile too,
 --- and [`phase`] marks a stretch for the profile alone.
+---
+--- A test of code that waits holds the clock with [`cosmic.clock.testing`], and so does not wait.
 
 local Failure = require("cosmic.failure")
 local sys = require("cosmic.sys")
@@ -114,8 +116,6 @@ local NS <const> = 1000000000
 --- calendar. Raises when the clock cannot be read, which a host that runs
 --- cosmic at all never refuses.
 function Clock.now_ns(): integer
-  local held = Waits.held_wall
-  if held ~= nil then return held() end
   local reading, trouble = sys.clock_gettime(sys.CLOCK_REALTIME)
   if reading == nil then
     error("clock: clock_gettime(CLOCK_REALTIME): " .. trouble, 2)
@@ -129,8 +129,6 @@ end
 --- time of the calling thread. Raises when the clock cannot
 --- be read, which a host that runs cosmic at all never refuses.
 function Clock.monotonic_ns(): integer
-  local held = Waits.held_monotonic
-  if held ~= nil then return held() end
   local reading, trouble = sys.clock_gettime(sys.CLOCK_MONOTONIC)
   if reading == nil then
     error("clock: clock_gettime(CLOCK_MONOTONIC): " .. trouble, 2)
@@ -175,11 +173,6 @@ function Clock.sleep(ns: integer): (true) | (nil, Failure)
   local parks, delay = Waits.parks, Waits.delay
   if parks ~= nil and delay ~= nil and parks() then
     return delay(ns)
-  end
-  local held_sleep = Waits.held_sleep
-  if held_sleep ~= nil then
-    held_sleep(ns)
-    return true
   end
   local ok, trouble = sys.nanosleep(ns)
   if not ok then
@@ -272,7 +265,7 @@ end
 --- read here, so a host with no CPU clock for a thread raises here, as
 --- [`cpu_ns`] does, before the code it would time runs.
 function Clock.span(spans: Clock.Spans, name: string): Clock.Span
-  local opened: Span = { spans = spans, name = name, wall_ns = closing_reading(sys.CLOCK_MONOTONIC, "CLOCK_MONOTONIC"), cpu_ns = Clock.cpu_ns(),
+  local opened: Span = { spans = spans, name = name, wall_ns = Clock.monotonic_ns(), cpu_ns = Clock.cpu_ns(),
     token = sys.profile_span_open(name) }
   return opened
 end

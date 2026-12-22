@@ -31,17 +31,9 @@ local record Waits
   --- The number of the run in progress, which no other of the process
   --- has; 0 outside one.
   mut run?: function(): integer
-  --- While a test holds the clock, what [`Clock.monotonic_ns`] reads; nil otherwise, as are the rest below.
-  mut held_monotonic?: function(): integer
-  --- While a test holds the clock, what [`Clock.now_ns`] reads.
-  mut held_wall?: function(): integer
-  --- While a test holds the clock, what waits in place of the thread; nil
-  --- otherwise. It waits at most `ms` milliseconds (-1 for no limit) and
-  --- not past `at`, calling `look` to poll for a span of real milliseconds, and returns
-  --- once `look` says something happened or the held clock has come to the end.
-  mut held_for?: function(look: function(ms: integer): boolean, ms: integer, at?: integer)
-  --- While a test holds the clock, what a sleep of the thread calls.
-  mut held_sleep?: function(ns: integer)
+  --- When the nearest time wait of the run in progress ends, by
+  --- [`Clock.monotonic_ns`]; nil outside a run, and where none waits.
+  mut next_at?: function(): integer?
 end
 
 return Waits

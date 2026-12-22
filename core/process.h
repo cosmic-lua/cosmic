@@ -387,12 +387,6 @@ COSMIC_SYSCALL(mdwe, 0);
 COSMIC_SYSCALL(waitpid, 2);
 
 /*
- * --- Whether this process has a child it has not reaped, running or ended, asked without reaping any. It reads no /proc, so a sandbox that hides it changes nothing.
- * ---@return boolean has true while there is one
- */
-COSMIC_SYSCALL(has_child, 0);
-
-/*
  * --- A descriptor that polls readable once the child `pid` has exited, and stays readable while it is open -- on Darwin, at least until the child is reaped: a pidfd on Linux, a kqueue watching the exit on Darwin. It is closed on exec, and the caller's to close. It reaps nothing, which `waitpid` still does; and it is opened before anything can reap the child, whose pid, once reaped, may name another process. ENOSYS where there is neither, as on a Linux before 5.3; EPERM or the like where a filter refuses it; and ESRCH where the process is gone: reaped, or, on Darwin, exited.
  * ---@param pid integer the child's process id
  * ---@return integer|nil fd the descriptor, or nil on failure

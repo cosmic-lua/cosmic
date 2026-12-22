@@ -150,6 +150,23 @@ local record testing
   --- a test that a Seatbelt profile hides other processes.
   process_seen: function(pid: integer): string?, string?, integer?, boolean
 
+  --- Puts these in [`cosmic.sys`] in place of its functions of the same
+  --- names, until [`release_waits`]; real in every core. Raises where some
+  --- are in place already. For [`cosmic.clock.testing`]. Code that took a
+  --- function of [`cosmic.sys`] in a local before keeps the host's.
+  hold_waits: function(
+    clock_gettime: function(clock: integer): (integer) | (nil, string, integer),
+    nanosleep: function(ns: integer): (true) | (false, string, integer),
+    poll: function(fds: {integer}, events: {integer}, timeout_ms: integer): ({integer}) | (nil, string, integer),
+    epoll_wait: function(epfd: integer, timeout_ms: integer): ({integer}) | (nil, string, integer))
+
+  --- Gives [`cosmic.sys`] its own functions back.
+  release_waits: function()
+
+  --- Whether this process has a child it has not reaped, running or
+  --- ended; real in every core. It reaps none.
+  has_child: function(): boolean
+
   --- The calls a sandbox's own setup makes, made raw in every core (not
   --- instruments), so a test can ask whether a program inside one is
   --- refused them: each returns true, or false, a message and the

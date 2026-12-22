@@ -8,9 +8,12 @@ local Testing = require("cosmic.clock.testing")
 
 Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" } }
 
+--- Taken before any hold, so the host's own.
+local host_clock <const> = sys.clock_gettime
+
 --- The host's clock, held or not.
 local function host_ns(): integer
-  return (assert(sys.clock_gettime(sys.CLOCK_MONOTONIC)))
+  return (assert(host_clock(sys.CLOCK_MONOTONIC)))
 end
 
 local function test_a_sleep_is_over_at_once_and_counts_whole()
@@ -73,4 +76,14 @@ local function test_a_close_gives_the_host_its_clock_back()
     Test.raises(function() local _ = Testing.hold() end, "holds the clock already")
   end
   assert(Clock.monotonic_ns() - host_ns() < Clock.minutes(1))
+end
+
+--- A hold costs a program that takes none nothing: what it puts in the system calls' place is gone with it.
+local function test_a_close_puts_the_system_calls_back()
+  local clock, sleep, poll, epoll_wait = sys.clock_gettime, sys.nanosleep, sys.poll, sys.epoll_wait
+  do
+    local _time <close> = Testing.hold()
+    assert(sys.clock_gettime ~= clock and sys.nanosleep ~= sleep and sys.poll ~= poll and sys.epoll_wait ~= epoll_wait)
+  end
+  assert(sys.clock_gettime == clock and sys.nanosleep == sleep and sys.poll == poll and sys.epoll_wait == epoll_wait)
 end

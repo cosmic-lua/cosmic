@@ -23,15 +23,16 @@
 --- kernel or a C library keeps the host's time too: SQLite's lock wait
 --- outside a task, and the timers of curl under [`cosmic.http`].
 ---
---- Take hold before making what is to be timed: an object that kept a
---- clock function of its own when it was made goes on reading that one.
+--- A program that holds no clock pays nothing for this: a hold puts its own
+--- functions in the place of the system calls that read a clock or wait, and its
+--- close puts the system's back.
 --- @public
 
 local Clock = require("cosmic.clock")
--- Loaded so that a run finds the clock held.
+-- Loaded before any hold, so that it takes the host's clock for its own use.
 local _ = require("cosmic.poll")
-local process = require("internal.cosmic.process")
 local sys = require("cosmic.sys")
+local testing = require("internal.cosmic.testing")
 local Waits = require("internal.cosmic.waits")
 
 local MS <const> = 1000000
@@ -41,9 +42,13 @@ local MS <const> = 1000000
 --- moment after the send returns.
 local SETTLE_MS <const> = 1
 
+--- The host's own calls, which a hold puts others in the place of.
+local host_clock <const>, host_sleep <const> = sys.clock_gettime, sys.nanosleep
+local host_poll <const>, host_epoll_wait <const> = sys.poll, sys.epoll_wait
+
 --- The host's monotonic clock, held or not.
 local function host_ns(): integer
-  return (assert(sys.clock_gettime(sys.CLOCK_MONOTONIC)))
+  return (assert(host_clock(sys.CLOCK_MONOTONIC)))
 end
 
 --- The hold in force, if any.
@@ -74,8 +79,7 @@ local class Hold
   function close(self)
     if held.hold ~= self then return end
     held.hold = nil
-    Waits.held_for, Waits.held_sleep = nil, nil
-    Waits.held_monotonic, Waits.held_wall = nil, nil
+    testing.release_waits()
   end
 
   function __close(self)
@@ -85,7 +89,7 @@ end
 
 --- Brings `hold` up to the host's clock where a child lives by it; whether one does.
 local function follow(hold: Hold): boolean
-  local lives = process.has_child()
+  local lives = testing.has_child()
   local since = hold.child_ns
   if not lives and since == nil then return false end
   -- The time to the reading that finds the child reaped counts too: it may have been one long wait for it.
@@ -95,20 +99,25 @@ local function follow(hold: Hold): boolean
   return lives
 end
 
-local function wait_for(hold: Hold, look: function(ms: integer): boolean, ms: integer, at?: integer)
-  -- No deadline: only a descriptor ends it.
-  if ms < 0 then
-    local _ = look(ms)
-    return
+--- What a wait of `ms` milliseconds (-1 for no limit) found, on the held
+--- clock: `look` waits as long as it is told on the host's, and `none` says
+--- whether what it returned is nothing.
+local function wait_for(hold: Hold, ms: integer, look: function(ms: integer): ({integer}) | (nil, string, integer),
+                        none: function(found: {integer}): boolean): ({integer}) | (nil, string, integer)
+  -- With no limit, only a descriptor ends it.
+  if ms <= 0 or follow(hold) then return look(ms) end
+  for _, settle in ipairs({ 0, SETTLE_MS }) do
+    local found, why, errno = look(settle)
+    if found == nil then return nil, why, errno end
+    if not none(found) then return found end
   end
-  if follow(hold) then
-    local _ = look(ms)
-    return
-  end
-  if look(0) or look(SETTLE_MS) then return end
   local ends = hold.at_ns + ms * MS
-  if at ~= nil then ends = math.min(ends, at) end
-  hold.at_ns = math.max(hold.at_ns, ends)
+  -- The run rounded its nearest deadline up to whole milliseconds.
+  local next_at = Waits.next_at
+  local at = if next_at ~= nil then next_at() else nil end
+  if at ~= nil and at > hold.at_ns and at < ends and ends - at < MS then ends = at end
+  hold.at_ns = ends
+  return look(0)
 end
 
 local record Testing
@@ -129,22 +138,32 @@ function Testing.hold(opts?: Testing.Options): Testing.Hold
   local wall = if opts ~= nil and opts.wall_ns ~= nil then opts.wall_ns else Clock.now_ns() end
   local hold: Hold = { began_ns = now, at_ns = now, wall_ns = wall - now, child_ns = nil }
   held.hold = hold
-  local function reading(): integer
-    local _ = follow(hold)
-    return hold.at_ns
-  end
-  Waits.held_monotonic = reading
-  Waits.held_wall = function(): integer return reading() + hold.wall_ns end
-  Waits.held_for = function(look: function(ms: integer): boolean, ms: integer, at?: integer)
-    wait_for(hold, look, ms, at)
-  end
-  Waits.held_sleep = function(ns: integer)
-    if follow(hold) then
-      local _, _ = sys.nanosleep(ns)
-      return
+  testing.hold_waits(function(clock: integer): (integer) | (nil, string, integer)
+    if clock ~= sys.CLOCK_MONOTONIC and clock ~= sys.CLOCK_REALTIME then
+      return host_clock(clock)
     end
+    local _ = follow(hold)
+    return if clock == sys.CLOCK_REALTIME then hold.at_ns + hold.wall_ns else hold.at_ns end
+  end, function(ns: integer): (true) | (false, string, integer)
+    if follow(hold) then return host_sleep(ns) end
     hold.at_ns = hold.at_ns + ns
-  end
+    return true
+  end, function(fds: {integer}, events: {integer}, ms: integer): ({integer}) | (nil, string, integer)
+    return wait_for(hold, ms, function(slice: integer): ({integer}) | (nil, string, integer)
+      return host_poll(fds, events, slice)
+    end, function(found: {integer}): boolean
+      for _, happened in ipairs(found) do
+        if happened ~= 0 then return false end
+      end
+      return true
+    end)
+  end, function(epoll: integer, ms: integer): ({integer}) | (nil, string, integer)
+    return wait_for(hold, ms, function(slice: integer): ({integer}) | (nil, string, integer)
+      return host_epoll_wait(epoll, slice)
+    end, function(found: {integer}): boolean
+      return #found == 0
+    end)
+  end)
   return hold
 end
 
