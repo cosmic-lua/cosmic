@@ -194,7 +194,7 @@ local function test_database_runs_a_sealed_file(tmp: string)
   assert(other.code == 125 and other.err:find("is not this program", 1, true) ~= nil, tostring(other.code) .. other.err)
 end
 
---- A database whose way the caller cannot search is refused, naming it.
+--- A database whose way the caller cannot search is a start that failed, naming it.
 local function test_a_database_the_caller_cannot_reach_is_refused(tmp: string)
   if sys.geteuid() == 0 then Test.skip("root searches every directory") end
   assert(Fs.mkdirs(tmp .. "/shut"))
@@ -202,7 +202,7 @@ local function test_a_database_the_caller_cannot_reach_is_refused(tmp: string)
   assert(sys.chmod(tmp .. "/shut", 0))
   local shut = cosmic(tmp, { "sandbox", "--database", tmp .. "/shut/p.db" })
   assert(sys.chmod(tmp .. "/shut", 448))
-  assert(shut.code == 2 and shut.err:find("shut", 1, true) ~= nil, tostring(shut.code) .. shut.err)
+  assert(shut.code == 125 and shut.err:find("shut", 1, true) ~= nil, tostring(shut.code) .. shut.err)
 end
 
 --- `--modules` seals exactly the modules it names, the first the main:

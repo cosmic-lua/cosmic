@@ -953,7 +953,7 @@ local function describe_database(db: Sqlite.Handle): Described?, string
 end
 
 --- Loads each data file into an in-memory database, then runs `statement`,
---- or prints the schema when it is "". 1 for a file it cannot read or load,
+--- or prints the schema when it is "". 5 for a file it cannot read or load,
 --- or a statement that fails.
 local function run_files(inputs: {sql.Input}, statement: string, to: sql.Output,
                          summarize: function(detail: string),

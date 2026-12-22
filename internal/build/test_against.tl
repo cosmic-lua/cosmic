@@ -964,7 +964,7 @@ local function against_stored(ask: test_against.Ask, id: string, named_arm: stri
 end
 
 --- Runs the compare `ask` asks for and returns the exit code: 0 when both sides timed every bench, 2 for a
---- command line it refuses, 1 when a side did not time every bench, 5 when the compare could not run.
+--- command line it refuses, 1 when some bench of a stored round has no sample to compare, 5 when the compare could not run.
 function test_against.run(ask: test_against.Ask): integer
   -- A word shaped as a round's id is a round where the results store has one, else a commit or a binary.
   local stored = stored_round(ask.old)

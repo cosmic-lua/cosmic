@@ -58,7 +58,7 @@ local sys = require("cosmic.sys")
 local LibraryNames = require("internal.cosmic.library_names")
 
 local record worker
-  --- `cosmic agent worker`: responds to requests on standard input until it ends. 0 at its end, 1 where it could not start.
+  --- `cosmic agent worker`: responds to requests on standard input until it ends. 0 at its end, 5 where it could not start.
   --- `modules` is what a snippet may load code from ([`Worker.Options`] `modules`), [`Worker.MODULES`] where nil.
   --- What its sandbox holds read-only, each path a request's `held` names, is told as held where a write there is
   --- refused ([`Policy.held_why`]).
@@ -750,7 +750,7 @@ function worker.main(given?: {string}): integer
   local options, why = Pipeline.alone()
   if options == nil then
     local _, _ = Fs.put(Fs.stderr, "cosmic: agent worker: " .. why .. "\n")
-    return 1
+    return 5
   end
   -- The requests come in on a copy of standard input, the response lines go out on a copy of standard output, and a
   -- snippet's output on a copy of standard error ([`Worker.mark`]); descriptors 0, 1 and 2 are /dev/null, but 1
@@ -762,7 +762,7 @@ function worker.main(given?: {string}): integer
   if input == nil or out == nil or output == nil or null == nil then
     local _, _ = Fs.put(Fs.stderr, "cosmic: agent worker: " .. (input_why or "") .. (out_why or "") ..
         (output_why or "") .. (null_why or "") .. "\n")
-    return 1
+    return 5
   end
   local _, _ = sys.dup2(null, 0)
   local _, _ = sys.dup2(null, 1)

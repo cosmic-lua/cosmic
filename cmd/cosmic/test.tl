@@ -179,7 +179,7 @@ local function mutation_run(root: string, asked: string, parsed: Flags.Parsed): 
   local absolute, absolute_trouble = Fs.absolute(file)
   if absolute == nil then
     log:complain("test: --mutate: " .. tostring(absolute_trouble))
-    return 2
+    return 5
   end
   if absolute:sub(1, #root + 1) ~= root .. "/" then
     log:complain("test: --mutate: " .. file .. " is not in the tree at " .. root)

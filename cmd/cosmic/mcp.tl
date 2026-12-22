@@ -14,8 +14,8 @@
 --- arguments an object of strings). What each prints is the protocol's own JSON for it: a tool's result as
 --- the server sends it for `tools/call`, say.
 ---
---- Like `cosmic json` it prints no summary. Exit 0 is ok, 1 a server that failed or refused, or a tool's result
---- that is an error, 2 a command line it refuses, 5 a write that failed. Complaints go to standard error as
+--- Like `cosmic json` it prints no summary. Exit 0 is ok, 1 a tool's result that is an error, 2 a command line it
+--- refuses, 5 a server that failed or refused, or a write that failed. Complaints go to standard error as
 --- `cosmic: mcp: ...`. Its `spec` (cmd/cosmic/verb_spec.tl) is `bare`.
 
 local Verb = require("cmd.cosmic.help.mcp")

@@ -327,7 +327,7 @@ local function each_line(request: verb.Request, text: string, to: verb.Io,
         return true, 0
       end
       local encoded, refused = Json.encode_any(value)
-      if encoded == nil then return false, stop(plain(tostring(refused)), bare.failed) end
+      if encoded == nil then return false, stop(plain(tostring(refused)), bare.undone) end
       held[#held + 1] = encoded
       return true, 0
     end
@@ -339,7 +339,7 @@ local function each_line(request: verb.Request, text: string, to: verb.Io,
     end
     for _, item in ipairs(distinct(selected)) do
       local line, why = match_line(item, request.raw)
-      if line == nil then return false, stop(plain(why), bare.failed) end
+      if line == nil then return false, stop(plain(why), bare.undone) end
       held[#held + 1] = line
     end
     return true, 0
@@ -415,7 +415,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
       local line, why = match_line(item, as_text)
       if line == nil then
         complain(plain(why))
-        return bare.failed
+        return bare.undone
       end
       lines[#lines + 1] = line
     end

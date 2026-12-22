@@ -497,7 +497,7 @@ local RETIRED_FLAGS <const>: {string: string} = {
 --- `cosmic --profile <dir> <command...>`: runs the command with `COSMIC_PROFILE=<dir>`, so each cosmic process
 --- of it writes `<dir>/<pid>.prof` (`cosmic help profile`). The core reads the variable as it starts, before any
 --- Lua runs, so this process starts the tool again with it set, and exits as that child does (128 plus the signal
---- that ended it); one that has it set already runs the command. 2 for a line it refuses, 1 where it cannot start
+--- that ended it); one that has it set already runs the command. 2 for a line it refuses, 5 where it cannot start
 --- the child.
 --- @param argv the command line, `--profile` at slot 1
 --- @param main what runs the command where the variable is set already

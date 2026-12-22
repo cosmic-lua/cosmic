@@ -39,9 +39,9 @@
 --- `--directory <url>` any other, an https URL. Every URL the server
 --- hands back is held to https too, and no redirect is followed.
 ---
---- Like `cosmic json` it prints no summary. Exit 0 is ok, 1 an issue the
---- server or a challenge refused, or a request that failed, 2 a command
---- line or a key file it refuses, 5 a write that failed. Complaints go to standard
+--- Like `cosmic json` it prints no summary. Exit 0 is ok, 2 a command
+--- line it refuses, 5 an issue the server or a challenge refused, or a
+--- request, a key file or a write that failed. Complaints go to standard
 --- error as `cosmic: acme: ...`. Its `spec` (cmd/cosmic/verb_spec.tl) is
 --- `bare`.
 
@@ -336,8 +336,8 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
 end
 
 --- `cosmic acme <key|issue> ...`: makes a key, or a certificate, and
---- returns the exit code: 0 ok, 1 an issue that failed, 2 a command
---- line or a file it refuses, 5 a write that failed.
+--- returns the exit code: 0 ok, 2 a command line it refuses, 5 an
+--- issue, a file or a write that failed.
 --- @param argv the command line, `acme` at slot 1
 --- @param io where files are read and written and requests sent; the process's own when nil
 function verb.run(argv: {string}, io?: verb.Io): integer

@@ -14,10 +14,10 @@
 --- It connects there, offers no authentication, or with a userinfo only
 --- username and password, which it sends (RFC 1929; an empty user name is
 --- sent as "cosmic", as the relay takes any) and which the relay may refuse,
---- exiting 1 with "the relay refused the sandbox's token", and asks the relay to
+--- exiting 5 with "the relay refused the sandbox's token", and asks the relay to
 --- connect to HOST and PORT with HOST as a name for the relay to resolve
 --- and judge, never resolved here (the sandbox has no DNS), or as an
---- address where HOST is a literal. A reply other than success exits 1
+--- address where HOST is a literal. A reply other than success exits 5
 --- with one line naming what the reply code means; the relay's own line,
 --- on the standard error of the `cosmic sandbox` that started it, says
 --- which grant would allow the connection.
@@ -27,11 +27,11 @@
 --- side's bytes is passed on to the other as a half-close (a `shutdown` of
 --- the connection's write side, and a close of standard output), and the
 --- bytes the relay sent after its reply, in the same read, are the
---- connection's first. It exits 0 when both sides ended in order, 1 when
+--- connection's first. It exits 0 when both sides ended in order, 5 when
 --- the connection failed.
 ---
---- Exit status: 0 for a connection that ended, 1 for a refusal or a failure
---- of the connection, 2 for a command line or an environment it refuses.
+--- Exit status: 0 for a connection that ended, 2 for a command line or an
+--- environment it refuses, 5 for a refusal or a failure of the connection.
 
 local Clock = require("cosmic.clock")
 local Net = require("cosmic.net")

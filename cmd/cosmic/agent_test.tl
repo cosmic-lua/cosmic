@@ -179,7 +179,7 @@ end
 local function test_ask_and_chat()
   home = scratch()
   local r = cli({ "ask", "hello" }, {}, {})
-  assert(r.code == Flags.REFUSED and r.err:find("ANTHROPIC_API_KEY") ~= nil, r.err)
+  assert(r.code == Flags.UNDONE and r.err:find("ANTHROPIC_API_KEY") ~= nil, r.err)
   local a: Api
   r, a = cli({ "ask", "--effort", "low", "hello", "there" }, KEYED, {
     { content = { run_call("t", "print(1)") }, stop_reason = "tool_use" },
@@ -225,7 +225,7 @@ local function test_ask_and_chat()
   assert(r.code == 0 and r.out == "one\nthree" and r.err:find("HTTP 500") ~= nil, r.out .. r.err)
   assert(#a.sent == 3)
   assert(cli({ "chat", "words" }, KEYED, {}).code == Flags.REFUSED)
-  assert(cli({ "chat" }, {}, {}).code == Flags.REFUSED)
+  assert(cli({ "chat" }, {}, {}).code == Flags.UNDONE)
 end
 
 local function test_json_rpc_and_resume_on_the_command_line()
@@ -308,7 +308,7 @@ end
 local function test_sessions_are_kept_and_go_on()
   home = scratch()
   local none = cli({ "ask", "--continue", "x" }, KEYED, {})
-  assert(none.code == Flags.REFUSED and none.err:find("no session in ", 1, true) ~= nil, none.err)
+  assert(none.code == Flags.UNDONE and none.err:find("no session in ", 1, true) ~= nil, none.err)
   local r, a = cli({ "ask", "--model", "sonnet", "first" }, KEYED, { text_reply("one") })
   assert(r.code == 0, r.err)
   assert(sent(a, 1)["model"] == "claude-sonnet-5-5" and sent(a, 1)["output_config"] ~= nil)
@@ -385,9 +385,9 @@ local function test_sessions_are_kept_and_go_on()
   assert(r.code == 0 and apart ~= nil and #apart == 1, r.err)
   assert(r.err == "", r.err)
   local busy = cli({ "ask", "--session", newest, "tenth" }, KEYED, {})
-  assert(busy.code == Flags.REFUSED and busy.err:find("is in use by another run", 1, true) ~= nil, busy.err)
+  assert(busy.code == Flags.UNDONE and busy.err:find("is in use by another run", 1, true) ~= nil, busy.err)
   local busy_fork = cli({ "ask", "--fork", "--session", newest, "tenth" }, KEYED, {})
-  assert(busy_fork.code == Flags.REFUSED and busy_fork.err:find("is in use by another run", 1, true) ~= nil,
+  assert(busy_fork.code == Flags.UNDONE and busy_fork.err:find("is in use by another run", 1, true) ~= nil,
     busy_fork.err)
   assert(sys.close(lock))
   -- Every tool's output is kept, and a later session finds it.
@@ -543,10 +543,10 @@ local function test_a_run_text_file_is_what_the_model_reads_of_run()
   for _, sub in ipairs({ "ask", "prompt" }) do
     local words = if sub == "ask" then { sub, "--run-text", file, "hi" } else { sub, "--run-text", file } end
     local empty = cli(words, KEYED, {})
-    assert(empty.code == Flags.REFUSED and empty.err:find("it is empty", 1, true) ~= nil, empty.err)
+    assert(empty.code == Flags.UNDONE and empty.err:find("it is empty", 1, true) ~= nil, empty.err)
   end
   local gone = cli({ "ask", "--run-text", file .. ".none", "hi" }, KEYED, {})
-  assert(gone.code == Flags.REFUSED and gone.err:find("--run-text", 1, true) ~= nil, gone.err)
+  assert(gone.code == Flags.UNDONE and gone.err:find("--run-text", 1, true) ~= nil, gone.err)
 end
 
 local function test_ask_refuses_audio_on_the_messages_api_and_a_bad_clip()
@@ -612,7 +612,7 @@ local function test_the_command_line_is_refused_where_it_should_be()
   local whole = cli({ "prompt", "--mcp", mcp }, { GITHUB_TOKEN = "t" }, {})
   assert(whole.code == 0 and whole.out:find("Host.git_push", 1, true) ~= nil and
       whole.out:find("the docs", 1, true) ~= nil, whole.out .. whole.err)
-  assert(cli({ "prompt", "--mcp", mcp .. ".none" }, {}, {}).code == Flags.REFUSED)
+  assert(cli({ "prompt", "--mcp", mcp .. ".none" }, {}, {}).code == Flags.UNDONE)
   local both = cli({ "prompt" }, { GITHUB_TOKEN = "t", GITHUB_APP_CLIENT_ID = "c" }, {})
   assert(both.code == Flags.REFUSED and both.err:find("prompt: ", 1, true) ~= nil, both.err)
   local extra = cli({ "prompt", "x" }, {}, {})
