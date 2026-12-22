@@ -59,7 +59,7 @@ directory with the worktree.
 4. Test what you changed: `bin/cosmic test <their *_test.tl files>`.
    Before pushing, the full suite: `timeout 2700 bin/cosmic test` (about 8
    minutes fresh; [`doc/testing.md`] has timings).
-   A change to `build/reboot`, `build/identity`, the seed or the
+   A change to `internal/build/reboot`, `internal/build/identity`, the seed or the
    startup handshake also needs `ci/run-local build self-rebuild` (about
    3 minutes after the build; [`ci/README.md`]): CI's self-rebuild
    fixtures run on the new tool. Only the full [`ci/run-local`] run them

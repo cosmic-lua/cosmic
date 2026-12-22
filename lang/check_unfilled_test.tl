@@ -7,19 +7,9 @@ Test.policy{ grants = { { path = "lang/stdlib.d.tl", letters = "r" }, { path = "
 
 local refused = Programs.says
 
---- Checks that `source` has no error.
-local function accepted(source: string)
-  local r = Programs.run(source)
-  local first = r.errors[1]
-  assert(#r.before == 0 and first == nil, table.concat(r.before, " ") .. (if first ~= nil then first.msg else "" end) ..
-      " in\n" .. source)
-end
+local accepted = Programs.accepted
 
---- The type `name` is shown as in `source`.
-local function typed(source: string, name: string, display: string)
-  local got = Programs.type_of(source, name)
-  assert(got == display, name .. " is " .. got .. ", wanted " .. display)
-end
+local typed = Programs.typed
 
 local function test_an_append_gives_the_array_of_the_value()
   typed("local out = {}\nout[#out + 1] = \"a\"\n", "out", "mut {string}")

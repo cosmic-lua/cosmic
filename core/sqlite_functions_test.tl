@@ -107,27 +107,15 @@ local function test_uuid_is_built_in()
   end
 end
 
-local function test_sha1_and_sha3_answer_their_test_vectors()
-  local got = row("SELECT unsafe_sha1('abc'), hex(sha3('abc')), hex(sha3('abc', 512))")
-  assert(got[1] == "a9993e364706816aba3e25717850c26c9cd0d89d", got[1])
-  assert(got[2] == "3A985DA74FE225B2045C172D6BD390BD855F086E3E9D525B46BFE24511431532", got[2])
-  assert(got[3] == "B751850B1A57168A5693CD924B6B096E08F621827444F70D884F5D0240D2712E" ..
-      "10E116E9192AF3C91A7EC57647E3934057340B4CF408D5A56592F8274EEC53F0", got[3])
-end
-
---- SHA-1 is broken, so SQL reaches it only by a name that says so
---- (patch/sqlite-ext/39-sha1-is-named-unsafe.txt): the plain names upstream
---- gives fail the statement, naming the unsafe ones and sha3.
-local function test_sha1_answers_only_by_its_unsafe_name()
-  local got = row("SELECT hex(unsafe_sha1b('abc')), length(unsafe_sha1_query('SELECT 1'))")
-  assert(got[1] == "A9993E364706816ABA3E25717850C26C9CD0D89D", got[1])
-  assert(got[2] == "40", got[2])
+--- SQLite's extensions for hashes, zlib and a float's bits are left out of the build: `digest`, `hmac`, `deflate` and
+--- `inflate` are the core's own.
+local function test_the_extensions_left_out_are_no_functions()
   local handle = assert(Sqlite.memory())
-  for _, call in ipairs({ "sha1('abc')", "sha1b('abc')", "sha1_query('SELECT 1')" }) do
+  for _, call in ipairs({ "sha1('a')", "unsafe_sha1('a')", "sha3('a')", "sha3_query('SELECT 1')", "compress('a')",
+      "uncompress(x'81')", "ieee754(1.0)", "ieee754_to_blob(1.0)" }) do
     local rows, trouble = handle:rows("SELECT " .. call)
     assert(rows == nil, call .. " answered")
-    local why = tostring(trouble)
-    assert(why:find("unsafe_sha1", 1, true) ~= nil and why:find("sha3", 1, true) ~= nil, why)
+    assert(tostring(trouble):find("no such function", 1, true) ~= nil, tostring(trouble))
   end
   local _, _ = handle:close()
 end
@@ -140,59 +128,6 @@ local function test_base64_and_base85_round_trip()
   assert(got[2] == "00FF10", got[2])
   assert(got[3] == "00FF10E0", got[3])
   assert(got[4] == "1", got[4])
-end
-
-local function test_compress_round_trips_through_uncompress()
-  local got = row("WITH t(x) AS (SELECT replace(printf('%.500c', 'x'), 'x', 'abc')) " ..
-      "SELECT CAST(uncompress(compress(x)) AS TEXT) = x, length(compress(x)) < length(x) FROM t")
-  assert(got[1] == "1" and got[2] == "1", tostring(got[1]) .. " " .. tostring(got[2]))
-end
-
---- compress.c's length prefix: seven bits a byte, most significant
---- first, the last byte's top bit set.
-local function length_prefix(n: integer): string
-  local bytes: mut {integer} = {}
-  repeat
-    table.insert(bytes, 1, n & 0x7f)
-    n = n >> 7
-  until n == 0
-  local last = assert(table.remove(bytes))
-  bytes[#bytes + 1] = last | 0x80
-  return string.char(table.unpack(bytes))
-end
-
-local function test_uncompress_bounds_a_claimed_length_by_deflates_ratio()
-  local handle = assert(Sqlite.memory())
-  -- Zeros compress about as far as deflate goes, near 1029:1.
-  local size = 10000000
-  local compressed = assert(handle:rows("SELECT compress(zeroblob(?1))",
-    { { integer = size } }))
-  local packed = first_row(compressed):blob(1)
-  assert(packed ~= nil) -- checked: compare_disjoint
-  local prefix = #length_prefix(size)
-  local stream = packed:sub(prefix + 1)
-  local function read(claim: integer): string
-    local rows = assert(handle:rows(
-      "SELECT ifnull(length(uncompress(?1)), 'NULL')",
-      { { blob = length_prefix(claim) .. stream } }))
-    return (assert(first_row(rows):as_text(1)))
-  end
-  assert(read(size) == tostring(size), "a stream at deflate's ratio must read back")
-  assert(read(#stream * 1032) == tostring(size), "a claim at the bound must be read")
-  assert(read(#stream * 1032 + 1) == "NULL", "a claim past the bound must be NULL")
-  assert(read((1 << 35) - 1) == "NULL", "the largest claim must be NULL, not a failure")
-  local _, _ = handle:close()
-end
-
-local function test_ieee754_takes_a_double_apart_and_back()
-  local got = row("SELECT ieee754(45.25), ieee754_mantissa(45.25), ieee754_exponent(45.25), " ..
-      "ieee754(181, -2), hex(ieee754_to_blob(1.0)), ieee754_from_blob(x'3ff0000000000000'), " ..
-      "ieee754_to_int(1.0), ieee754_from_int(4607182418800017408), ieee754_inc(1.0, 1) > 1.0")
-  local want = { "ieee754(181,-2)", "181", "-2", "45.25", "3FF0000000000000", "1.0",
-    "4607182418800017408", "1.0", "1" }
-  for i, value in ipairs(want) do
-    assert(got[i] == value, "column " .. tostring(i) .. ": " .. tostring(got[i]))
-  end
 end
 
 local function test_tointeger_and_toreal_convert_only_without_loss()
@@ -217,8 +152,8 @@ local function test_toreal_reads_text_as_cast_does_and_refuses_a_loss()
       "toreal('2.2250738585072011e-308') = CAST('2.2250738585072011e-308' AS REAL), " ..
       "toreal('1e400') IS NULL, toreal('1e-400') IS NULL, toreal('0e-400'), " ..
       "toreal('9007199254740993') IS NULL, toreal(9007199254740993) IS NULL, " ..
-      "toreal(' 2') IS NULL, toreal(x'3ff0000000000000')")
-  local want = { "1", "1", "1", "1", "0.0", "1", "1", "1", "1.0" }
+      "toreal(' 2') IS NULL, toreal(x'3ff0000000000000'), toreal('18446744073709551617')")
+  local want = { "1", "1", "1", "1", "0.0", "1", "1", "1", "1.0", "1.8446744073709552e+19" }
   for i, value in ipairs(want) do
     assert(got[i] == value, "column " .. tostring(i) .. ": " .. tostring(got[i]))
   end
@@ -234,17 +169,6 @@ local function test_tointeger_takes_an_integer_literal_alone()
   end
 end
 
-local function test_ieee754_answers_zero_overflow_and_rounding_as_cast_does()
-  local got = row("SELECT ieee754(0, 1000), ieee754(0, -1074), ieee754(1, 2000), " ..
-      "ieee754(3, 2000), ieee754(-3, 2000), " ..
-      "ieee754(9007199254740995, 0) = CAST(9007199254740995 AS REAL), ieee754(9007199254740995, 0), " ..
-      "ieee754_inc(-1.0, 1) < -1.0, ieee754_inc(0.0, -1) IS NULL")
-  local want = { "0.0", "0.0", "Inf", "Inf", "-Inf", "1", "9007199254740996.0", "1", "1" }
-  for i, value in ipairs(want) do
-    assert(got[i] == value, "column " .. tostring(i) .. ": " .. tostring(got[i]))
-  end
-end
-
 local function test_uint_compares_signs_and_points_as_bytes()
   local got = row("SELECT 'a1.05' = 'a1.5' COLLATE uint, '-5' = '5' COLLATE uint")
   assert(got[1] == "1" and got[2] == "0", tostring(got[1]) .. " " .. tostring(got[2]))
@@ -255,25 +179,6 @@ local function test_totype_holds_the_least_integer()
       "toreal(-9223372036854775808) = -9223372036854775808.0, " ..
       "toreal('-9223372036854775808') = -9223372036854775808.0, tointeger(9223372036854775808.0) IS NULL")
   local want = { "-9223372036854775808", "-9223372036854775808", "1", "1", "1" }
-  for i, value in ipairs(want) do
-    assert(got[i] == value, "column " .. tostring(i) .. ": " .. tostring(got[i]))
-  end
-end
-
-local function test_ieee754_writes_and_reads_its_edges()
-  local got = row("SELECT ieee754(2.0), ieee754(0.0), ieee754(3, 1023), ieee754(5, 1022), " ..
-      "ieee754(-9223372036854775808, 0) IS NULL, ieee754('3', 1.9), " ..
-      "ieee754_from_blob(x'7ff8000000000000') IS NULL")
-  local want = { "ieee754(2,0)", "ieee754(0,-1075)", "Inf", "Inf", "1", "6.0", "1" }
-  for i, value in ipairs(want) do
-    assert(got[i] == value, "column " .. tostring(i) .. ": " .. tostring(got[i]))
-  end
-end
-
-local function test_ieee754_and_toreal_read_other_values_as_sqlite_does()
-  local got = row("SELECT ieee754('12abc'), ieee754(NULL), ieee754_inc(x'3ff0000000000000', 0), " ..
-      "toreal('18446744073709551617'), ieee754_to_blob('1.5') IS NULL")
-  local want = { "ieee754(12,0)", "ieee754(0,-1075)", "0.0", "1.8446744073709552e+19", "1" }
   for i, value in ipairs(want) do
     assert(got[i] == value, "column " .. tostring(i) .. ": " .. tostring(got[i]))
   end

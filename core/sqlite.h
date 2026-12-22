@@ -31,9 +31,8 @@ void cosmic_sqlite_push_borrowed (lua_State *L, sqlite3 *db);
  * SQLite's defensive mode on, so no SQL it runs can write the schema or a
  * shadow table directly, and registers `sha256`, `digest`, `hmac`, `deflate`, `inflate` and the
  * functions of the SQLite extensions the core is built with
- * (`generate_series`, `regexp`, `decimal`, `uuid`, `sha1`, `sha3`,
- * `base64`, `base85`, `compress`, ...). Forwards SQLite's status:
- * SQLITE_OK, or the first failure. */
+ * (`generate_series`, `regexp`, `decimal`, `uuid`, `base64`, `base85`,
+ * ...). Forwards SQLite's status: SQLITE_OK, or the first failure. */
 int cosmic_sqlite_functions (sqlite3 *db);
 
 /* Holds `db` to queries, through SQLite's authorizer: a SELECT, the

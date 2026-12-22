@@ -13,6 +13,7 @@ local Tools = require("cosmic.agent.tools")
 local Worker = require("cosmic.agent.worker")
 local sys = require("cosmic.sys")
 local _ = require("internal.build.standalone")
+local AgentWorkerFixture = require("internal.build.agent_worker_fixture")
 --- What `cosmic agent worker` loads, which the store of this module's run must hold: the tests start that verb of
 --- this program. cmd.cosmic.verb_list names every verb's module, so an edit to any of them reruns these tests.
 local type _ = require("cmd.cosmic.agent")
@@ -59,13 +60,7 @@ local function tools_run(name: string, input: {string: Json.Value}, context: Too
   return result
 end
 
---- A set whose worker is `cosmic agent worker` of this program, as the agent starts it. Its first snippet ends in
---- about 60 ms; a child of this module ([`internal.build.test_child`]) took 1.3 s, checking its `-e` chunk and loading the
---- module first.
-local function set_of_worker(): Worker.Set
-  local started = Test.cosmic({ "agent", "worker" }, { env = Test.environment(), timeout_ns = -1 })
-  return Worker.new(started.argv, started.options)
-end
+local set_of_worker = AgentWorkerFixture.set
 
 --- `answer` as JSON text, for an assertion's message.
 local function shown(answer: Worker.Answer): string

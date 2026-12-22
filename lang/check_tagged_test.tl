@@ -49,9 +49,7 @@ end
 
 --- The codes of checking `body` after the head.
 local function codes_of(body: string, head?: string): string
-  local r = Programs.run((head or HEAD) .. body)
-  assert(#r.before == 0, table.concat(r.before, " ") .. " in\n" .. body)
-  return Programs.codes(r)
+  return Programs.codes_of((head or HEAD) .. body)
 end
 
 --- Checks that `body` is taken, runs with every narrowed read checked, and prints `want` (joined by commas).

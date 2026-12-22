@@ -34,11 +34,6 @@ local function path_exists(path: string): boolean
   return answer
 end
 
-local function output(dir: string, name: string): integer, string
-  local path = dir .. "/" .. name
-  return assert(Fs.open_write(path)):release(), path
-end
-
 --- This program again, past its launcher ([`Test.cosmic`]),
 --- running the Teal chunk `chunk` with `args` as its `...`: the child
 --- each test starts, where a shell would need the system's. The argv
@@ -121,7 +116,8 @@ return function(argv: {string}): integer
   return finished.code or 1
 end
 ]]))
-  local fd, diagnostic = output(tmp, "driver.log")
+  local diagnostic = tmp .. "/driver.log"
+  local fd = child_tool_fixture.output(diagnostic)
   local started = Test.cosmic({ fixture, descendant_path, ready },
     { timeout_ns = Child.FOREVER, stdout = fd, stderr = fd, process_group = false })
   local driver = assert(Child.start(started.argv, started.options))
@@ -182,7 +178,8 @@ return function(argv: {string}): integer
   return 0
 end
 ]]))
-  local fd, diagnostic = output(tmp, "driver.log")
+  local diagnostic = tmp .. "/driver.log"
+  local fd = child_tool_fixture.output(diagnostic)
   local started = Test.cosmic({ fixture, descendant_path, ready },
     { timeout_ns = Child.FOREVER, stdout = fd, stderr = fd, process_group = false })
   local driver = assert(Child.start(started.argv, started.options))

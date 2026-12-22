@@ -98,6 +98,8 @@ local function test_a_time_in_a_gap_lands_after_it_by_default()
   local rejected = run({ "convert", "2026-03-08T02:30", "--local-zone", "America/New_York", "--disambiguate", "reject" })
   assert(rejected.code == 2 and rejected.out == "", rejected.out)
   assert(rejected.err:find("does not exist in America/New_York", 1, true), rejected.err)
+  -- The time is written right, so the forms a time may take are not named.
+  assert(rejected.err:find("expected", 1, true) == nil, rejected.err)
 end
 
 local function test_a_time_in_an_overlap_is_the_earlier_by_default()
@@ -114,6 +116,7 @@ local function test_a_time_in_an_overlap_is_the_earlier_by_default()
   assert(overlap("--disambiguate", "later") == "2026-11-01T06:30:00+00:00\n")
   local rejected = run({ "convert", "2026-11-01T01:30", "--local-zone", "America/New_York", "--disambiguate", "reject" })
   assert(rejected.code == 2 and rejected.err:find("happens twice", 1, true) ~= nil, rejected.err)
+  assert(rejected.err:find("expected", 1, true) == nil, rejected.err)
   -- An offset in the text says which one it is.
   assert(said({ "convert", "2026-11-01T01:30:00-05:00", "--zone", "UTC", "--disambiguate", "reject" }) ==
       "2026-11-01T06:30:00+00:00\n")

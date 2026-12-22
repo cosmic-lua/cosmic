@@ -26,6 +26,10 @@ local owned_wait = assert(Waits.owned, "net: cosmic.poll sets owned as it loads"
 --- after it are one step, which no other task's may come between.
 local give_way = assert(Waits.give_way, "net: cosmic.poll sets give_way as it loads")
 
+--- Asked before a read takes anything: one that finds bytes there never
+--- waits, where a cancel is otherwise seen.
+local task_cancelled = assert(Waits.cancelled, "net: cosmic.poll sets cancelled as it loads")
+
 local DEFAULT_READ <const> = 64 * 1024
 
 --- Over a carrier, the most plaintext one step of a write encrypts
@@ -380,7 +384,8 @@ local class SocketConn is Duplex
   --- something has; `false` once the peer has ended what it sends. Nil
   --- and a [`Failure`] of kind "timeout" or "cancelled" (a caught signal,
   --- or a cancel in a task of [`Poll.run`]) takes nothing, and a later
-  --- read may still succeed; nil and any other Failure is every read's after. A failed read leaves
+  --- read may still succeed; a cancelled task's read fails so even where
+  --- bytes are there to take. Nil and any other Failure is every read's after. A failed read leaves
   --- writing be. A `max_bytes` below 1 raises.
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
     if max_bytes ~= nil and max_bytes <= 0 then
@@ -391,6 +396,7 @@ local class SocketConn is Duplex
       -- A connection [`start_tls`] failed to secure carries nothing in
       -- the clear.
       if self.read_failure ~= "" then return nil, Failure.of_words(self.read_failure) end
+      if task_cancelled() then return nil, Failure.cancelled(Poll.CANCELLED) end
       local data, failure = carrier:read(max_bytes)
       if data == nil then return nil, failure end
       give_way()
@@ -398,6 +404,7 @@ local class SocketConn is Duplex
     end
     if not self.open then return nil, Failure.of_words("net: the connection is closed") end
     if self.read_failure ~= "" then return nil, Failure.of_words(self.read_failure) end
+    if task_cancelled() then return nil, Failure.cancelled(Poll.CANCELLED) end
     local fd = self.fd
     local session = self.session
     if session ~= nil then

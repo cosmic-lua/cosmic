@@ -4,6 +4,7 @@
 
 local Compress = require("cosmic.compress")
 local Stream = require("cosmic.stream")
+local String = require("cosmic.string")
 
 local record FrameHeader
   checksum: boolean
@@ -11,9 +12,7 @@ local record FrameHeader
   window: integer
 end
 
-local function byte_at(data: string, at: integer): integer
-  return (assert(data:byte(at), "a byte at " .. tostring(at)))
-end
+local byte_at = String.byte_at
 
 --- The header of `frame`, read back.
 local function frame_header(frame: string): FrameHeader

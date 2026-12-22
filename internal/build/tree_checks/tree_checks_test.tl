@@ -26,6 +26,7 @@ local tree_tests = require("internal.build.tree_checks.tests")
 local writer = require("internal.build.writer")
 local support = require("internal.build.test_support_fixture")
 local build_schema = require("internal.build.schema")
+local AnchorFixture = require("internal.build.tree_checks.anchor_fixture")
 
 Test.policy{
   grants = {
@@ -186,17 +187,7 @@ local function test_an_internal_module_is_absent_from_the_public_docs(dir: strin
   assert(not symbols.is_library_module("internal.cosmic.shared"))
 end
 
---- An anchor module of one documented string field, `field`.
-local function anchor(name: string, field: string): string
-  return source(
-    "--- Doc anchors.",
-    "local record " .. name,
-    "  --- what " .. field .. " means here",
-    "  " .. field .. ": string",
-    "end",
-    "local value: " .. name .. " = { " .. field .. " = \"" .. field .. "\" }",
-    "return value")
-end
+local anchor = AnchorFixture.source
 
 --- Two anchors sharing a name are refused, and an anchor expected that
 --- is no longer one; anchors of names of their own pass.

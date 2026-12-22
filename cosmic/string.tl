@@ -1,7 +1,8 @@
 --- Small text operations a program otherwise writes by hand: splitting
 --- on a separator, iterating over lines, trimming, testing a prefix, a
 --- suffix or a part, reading a byte that must be there, cutting UTF-8
---- text to a length in bytes, making any bytes UTF-8, and counting a noun. Every separator, prefix and suffix is plain
+--- text to a length in bytes, making any bytes UTF-8, counting a noun, and
+--- listing words in a sentence. Every separator, prefix and suffix is plain
 --- text, never a Lua pattern, so a `.` or `%` in one means itself.
 ---
 ---     for line in String.lines("a\n\nb") do print(line) end -- a, "", b
@@ -162,6 +163,19 @@ end
 --- @return string The count, a space and the noun
 function String.counted(n: integer, singular: string, several?: string): string
   return tostring(n) .. " " .. (if n == 1 then singular else several or singular .. "s" end)
+end
+
+--- `words` as a list in a sentence, the last after `conjunction`: "a", "a
+--- and b", "a, b and c". "" for no words.
+---
+---     String.listed({ "tar", "zip", "xz" }, "or")  -- => "tar, zip or xz"
+--- @param words {string} The words, in the order to write them
+--- @param conjunction string | nil What stands before the last; "and" when nil
+--- @return string The list
+function String.listed(words: {string}, conjunction?: string): string
+  local last = words[#words]
+  if last == nil or #words == 1 then return last or "" end
+  return table.concat(words, ", ", 1, #words - 1) .. " " .. (conjunction or "and") .. " " .. last
 end
 
 return String

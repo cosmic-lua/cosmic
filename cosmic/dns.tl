@@ -383,16 +383,6 @@ local function wire_name(name: string): (string) | (nil, Failure)
   return table.concat(parts)
 end
 
---- The 16 bits at index `pos` of `data`, which holds them: the high byte first, as every number of a message is.
-local function u16(data: string, pos: integer): integer
-  return String.byte_at(data, pos) << 8 | String.byte_at(data, pos + 1)
-end
-
---- The 32 bits at index `pos` of `data`, which holds them.
-local function u32(data: string, pos: integer): integer
-  return u16(data, pos) << 16 | u16(data, pos + 2)
-end
-
 --- The four bytes of an IPv4 address as text.
 local function ipv4_text(bytes: string): string
   local parts: mut {string} = {}
@@ -422,7 +412,7 @@ local function ipv6_text(bytes: string): string
   local run_at, run_length = 0, 1
   local zeros = 0
   for i = 1, 8 do
-    local group = u16(bytes, 2 * i - 1)
+    local group = string.unpack(">I2", bytes, 2 * i - 1)
     groups[i] = ("%x"):format(group)
     zeros = if group == 0 then zeros + 1 else 0 end
     if zeros > run_length then run_at, run_length = i - zeros + 1, zeros end
@@ -588,7 +578,7 @@ local function read_mandatory(bytes: string): {integer}?
   local keys: mut {integer} = {}
   local last = MANDATORY
   for at = 1, #bytes, 2 do
-    local key = u16(bytes, at)
+    local key = string.unpack(">I2", bytes, at)
     if key <= last then return nil end
     keys[#keys + 1] = key
     last = key
@@ -636,11 +626,11 @@ local function read_svcb(cursor: Cursor, stop: integer): (Dns.Svcb) | (nil, Fail
   local others: mut {integer: string} = {}
   local last = -1
   while pos < stop do
-    local size = if pos + 4 <= stop then u16(data, pos + 2) else stop end
+    local size = if pos + 4 <= stop then string.unpack(">I2", data, pos + 2) else stop end
     if pos + 4 + size > stop then
       return nil, Failure.new("dns: a param runs past the end of its SVCB or HTTPS record")
     end
-    local key = u16(data, pos)
+    local key = string.unpack(">I2", data, pos)
     if key <= last then
       return nil, Failure.new("dns: the params of an SVCB or HTTPS record are not in the order of their keys")
     end
@@ -668,12 +658,12 @@ local function read_svcb(cursor: Cursor, stop: integer): (Dns.Svcb) | (nil, Fail
   local ipv6hint = if hint6 ~= nil then read_hint(hint6, 16) else nil end
   if hint6 ~= nil and ipv6hint == nil then return nil, misshapen("ipv6hint") end
   return {
-    priority = u16(data, start),
+    priority = string.unpack(">I2", data, start),
     target = target,
     mandatory = mandatory,
     alpn = alpn,
     no_default_alpn = none ~= nil,
-    port = if port ~= nil then u16(port, 1) else nil end,
+    port = if port ~= nil then string.unpack(">I2", port, 1) else nil end,
     ipv4hint = ipv4hint,
     ech = values[ECH],
     ipv6hint = ipv6hint,
@@ -708,7 +698,7 @@ local function read_typed(cursor: Cursor, rtype: integer, length: integer): (Typ
     cursor.pos = start + 2
     local exchange, why = read_name(cursor)
     if exchange == nil then return nil, why end
-    return ended(cursor, stop, { mx = { preference = u16(data, start), exchange = exchange } })
+    return ended(cursor, stop, { mx = { preference = string.unpack(">I2", data, start), exchange = exchange } })
   end
   if rtype == Dns.TXT then
     local txt: mut {string} = {}
@@ -730,11 +720,12 @@ local function read_typed(cursor: Cursor, rtype: integer, length: integer): (Typ
     if length < 7 then
       return nil, Failure.new("dns: an SRV record is shorter than its numbers and a name")
     end
+    local priority, weight, port = string.unpack(">I2I2I2", data, start)
     cursor.pos = start + 6
     local target, why = read_name(cursor)
     if target == nil then return nil, why end
     return ended(cursor, stop, {
-      srv = { priority = u16(data, start), weight = u16(data, start + 2), port = u16(data, start + 4), target = target },
+      srv = { priority = priority, weight = weight, port = port, target = target },
     })
   end
   if rtype == Dns.SOA then
@@ -747,15 +738,16 @@ local function read_typed(cursor: Cursor, rtype: integer, length: integer): (Typ
       return nil, Failure.new("dns: an SOA record is not its two names and five numbers")
     end
     cursor.pos = stop
+    local serial, refresh, retry, expire, minimum = string.unpack(">I4I4I4I4I4", data, pos)
     return {
       soa = {
         mname = mname,
         rname = rname,
-        serial = u32(data, pos),
-        refresh = u32(data, pos + 4),
-        retry = u32(data, pos + 8),
-        expire = u32(data, pos + 12),
-        minimum = u32(data, pos + 16),
+        serial = serial,
+        refresh = refresh,
+        retry = retry,
+        expire = expire,
+        minimum = minimum,
       },
     }
   end
@@ -796,7 +788,7 @@ local function read_records(cursor: Cursor, count: integer): ({Dns.Record}) | (n
     if name == nil then return nil, why end
     local fixed = cursor.pos
     if fixed + 9 > #data then return nil, Failure.new("dns: the message ends inside a record") end
-    local rtype, class, length = u16(data, fixed), u16(data, fixed + 2), u16(data, fixed + 8)
+    local rtype, class, ttl, length = string.unpack(">I2I2I4I2", data, fixed)
     local start = fixed + 10
     if start + length - 1 > #data then
       return nil, Failure.new("dns: the message ends inside the data of a record")
@@ -815,7 +807,7 @@ local function read_records(cursor: Cursor, count: integer): ({Dns.Record}) | (n
       type = rtype,
       class = class & 0x7fff,
       cache_flush = class & 0x8000 ~= 0,
-      ttl = u32(data, fixed + 4),
+      ttl = ttl,
       rdata = data:sub(start, start + length - 1),
       address = typed.address,
       target = typed.target,
@@ -837,9 +829,9 @@ end
 --- its type where the module doc lists one.
 function Dns.decode(data: string): (Dns.Message) | (nil, Failure)
   if #data < HEADER then return nil, Failure.new("dns: the message is shorter than a header") end
-  local flags = u16(data, 3)
+  local flags = string.unpack(">I2", data, 3)
   local questions_count, answers_count, authorities_count, additionals_count =
-    u16(data, 5), u16(data, 7), u16(data, 9), u16(data, 11)
+    string.unpack(">I2I2I2I2", data, 5)
   -- The counts are another's word: held to what the bytes could hold before anything is read for them.
   if questions_count * QUESTION_MIN + (answers_count + authorities_count + additionals_count) * RECORD_MIN >
       #data - HEADER then
@@ -852,10 +844,10 @@ function Dns.decode(data: string): (Dns.Message) | (nil, Failure)
     if name == nil then return nil, why end
     local fixed = cursor.pos
     if fixed + 3 > #data then return nil, Failure.new("dns: the message ends inside a question") end
-    local class = u16(data, fixed + 2)
+    local class = string.unpack(">I2", data, fixed + 2)
     local question: Dns.Question = {
       name = name,
-      type = u16(data, fixed),
+      type = string.unpack(">I2", data, fixed),
       class = class & 0x7fff,
       unicast_response = class & 0x8000 ~= 0,
     }
@@ -872,7 +864,7 @@ function Dns.decode(data: string): (Dns.Message) | (nil, Failure)
     return nil, Failure.new(("dns: the last record is followed by %s"):format(String.counted(#data + 1 - cursor.pos, "byte")))
   end
   return {
-    id = u16(data, 1),
+    id = string.unpack(">I2", data, 1),
     response = flags & 0x8000 ~= 0,
     opcode = flags >> 11 & 0xf,
     authoritative = flags & 0x0400 ~= 0,

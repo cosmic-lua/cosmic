@@ -20,11 +20,6 @@
 --- A MODULE IS KEYED by its text, markers and all, and the whole compile by the code that reads ([`code_identity.coded`]), so that
 --- an edit to a module or to the checker judges a module another run compiled again. The standard library the module was
 --- checked against is in the compiler's identity ([`internal.build.identity`]).
---
--- TODO: point to what `cosmic docs` shows for a name and to the worked example of a form in the lines of a warning, as
--- [`internal.build.error_render`]'s `lines` does with the databases it is given, once [`Driver.Build`] returns the problems over their
--- markers and not only the lines that list them: the lines of an error carry the pointer ([`Pipeline.generate`]'s `hints`),
--- which the lines of a warning and of a text that does not parse do not.
 local AnalysisSchema = require("internal.build.analysis_schema")
 local Ceilings = require("internal.build.ceilings")
 local Markers = require("internal.build.markers")
@@ -180,10 +175,8 @@ local record Pipeline
   record Alone
     code: string?
     lines: {string}
-    --- The stage (`scoped`, `declared`, `checked`) each finding of the checker is of, by `<line>:<column>:<code>` of the
-    --- finding: from the checker's own lists, so that a code two stages have is told apart. A finding two stages report at
-    --- one place and under one code is "" (no stage can hold it), and a warning has no entry.
-    stages: {string: string}
+    --- What each of `lines` tells, in their order: [`Pipeline.refused`] makes both.
+    told: {Driver.Told}
     --- The Lua of each module of [`Pipeline.Options.nearby`] the text reached, by module, where none was refused.
     nearby?: {string: string}
     --- Where it is refused: the rewrites of its errors that put each right with the meaning kept ([`lang.rewrite`]).
@@ -193,18 +186,21 @@ local record Pipeline
     implicit?: {{string}}
   end
 
+  --- The refusal whose lines are those of `told`.
+  refused: function(told: {Driver.Told}, edits?: {Rewrite.Edit}, implicit?: {{string}}): Alone
+
   --- `made`, the refusal of `text` as the file `file`, made again where it is refused only for names that are the
   --- capitalized names of modules of cosmic's (`Csv` for [`cosmic.csv`], `Json`, `Fs`): the text is checked again with
   --- `local Csv = require("cosmic.csv")` before its first line (after a `#!` line, on the line after it), on that line,
   --- as if the program had written it, and what that makes is told as the text's own (the places of its messages, edits
-  --- and stages on that line are moved back by what was added). `again` checks a
+  --- and problems on that line are moved back by what was added). `again` checks a
   --- text. A program that binds a name itself declares it, so it is never refused for it. Where the second check is
   --- refused too, its refusal is the answer, so one try tells all the faults and the names are not told twice.
   implied: function(made: Alone, file: string, text: string, again: function(text: string): Alone): Alone
 
   --- `made`, the refusal of a text of the file `file` with `width` bytes put in after its first `lead`, which end the line
-  --- before `y`, told as the refusal of the text without them: on line `y` the places of its messages, edits and stages
-  --- are moved back by `width`, and an edit or a stage within what was put in is left out.
+  --- before `y`, told as the refusal of the text without them: on line `y` the places of its messages, edits and problems
+  --- are moved back by `width`. An edit within what was put in is left out, and a line about what was put in has no problem.
   moved_back: function(made: Alone, file: string, y: integer, lead: integer, width: integer): Alone
 
   --- The rewrites of the errors of `result` that put each right with the meaning kept ([`lang.rewrite`]), less those
@@ -281,8 +277,9 @@ local record Pipeline
   --- [`Pipeline.generate`] for a build the caller keeps across edits of a module (`cosmic lsp`'s session): the module is
   --- checked and judged as it is there, and it is neither retired nor written as bytecode (nor are its record-field uses read), so the caller may put
   --- another text in its place ([`Driver.Build.replace`]) and ask again. The calls of [`Shape.record_of`] are resolved by the caller. The
-  --- types the checker kept of the module are let go once read.
-  review: function(m: Module, built: Built, hints?: ErrorRender.Hints): Plans.Generated?, string
+  --- types the checker kept of the module are let go once read. It returns the lines that refuse the module, each with
+  --- what it tells: none where [`Pipeline.generate`] would write it.
+  review: function(m: Module, built: Built, hints?: ErrorRender.Hints): {Driver.Told}
 
   --- What [`Pipeline.generate`] would refuse the module `m` for, "" where it would write it: `m` is checked and judged as
   --- a compile does and nothing of it is written, for a module that cannot be built because it requires a refused one
@@ -663,43 +660,45 @@ local function breaches_of_refused(m: Module, built: Pipeline.Built, result: Dri
     SyntaxContracts.is_private(built.index, m.file)).problems
 end
 
---- The lines of a refusal of a source [`internal.build.doctest`] made from a doc, each of which names a line of that source, as
---- the doc's own line, or, for a line of the helpers every doc's source starts with, as those helpers: the source's
---- lines are no line of the doc, and run past its end.
-local function in_the_doc(m: Module, lines: {string}): {string}
-  if m.generated ~= true or ("\n" .. m.source):find("\n-- Generated by internal.build.doctest from ", 1, true) == nil then
-    return lines
+--- `told`, the refusal of a source [`internal.build.doctest`] made from a doc, as lines, each of which names a line of that
+--- source, as the doc's own line and column, the places its words name as well, or, for a line of the helpers every doc's
+--- source starts with, as those helpers: the source's lines are no line of the doc, and run past its end.
+local function in_the_doc(m: Module, told: {Driver.Told}): {string}
+  if m.generated ~= true or not Doctest.made(m.source) then
+    return Driver.texts(told)
   end
   local prefix = m.file .. ":"
   local out: mut {string} = {}
-  for _, line in ipairs(lines) do
-    local row: string? = nil
-    local rest: string? = nil
-    if line:sub(1, #prefix) == prefix then
-      row, rest = line:sub(#prefix + 1):match("^(%d+)(:.*)$")
-    end
-    local at = math.tointeger(tonumber(row))
-    if at ~= nil and rest ~= nil then
-      local doc = Doctest.relocate(m.source, at)
-      if doc ~= nil then
-        line = prefix .. tostring(doc) .. rest
-      else
-        line = m.file .. ": the helpers internal/build/doctest/generate.tl adds to every guide, generated line " ..
-          tostring(at) .. rest
-      end
-    end
-    local counted = line:match("^" .. m.file:gsub("%p", "%%%0") .. ": %d+ errors? of [%w_]+ in its bodies on line (%d+),")
-    local counted_at = math.tointeger(tonumber(counted))
-    if counted_at ~= nil then
-      local doc = Doctest.relocate(m.source, counted_at)
-      local from, to = line:find(" on line " .. tostring(counted_at) .. ",", 1, true)
-      if from ~= nil and to ~= nil then
-        local said = " on generated line " .. tostring(counted_at) .. " of the helpers internal/build/doctest/generate.tl adds,"
-        if doc ~= nil then
-          said = " on line " .. tostring(doc) .. ","
+  for _, one in ipairs(told) do
+    local line = one.text
+    local count = one.count
+    if count ~= nil then
+      local doc = Doctest.relocate(m.source, count.line)
+      line = Ceilings.counted(count, if doc ~= nil then "on line " .. tostring(doc) else
+        "on generated line " .. tostring(count.line) .. " of the helpers internal/build/doctest/generate.tl adds" end)
+    elseif line:sub(1, #prefix) == prefix then
+      local row, column, rest = line:sub(#prefix + 1):match("^(%d+):(%d+)(.*)$")
+      local at, x = math.tointeger(tonumber(row)), math.tointeger(tonumber(column))
+      if at ~= nil and x ~= nil and rest ~= nil then
+        local place = Doctest.place(m.source, at, x)
+        if place ~= nil then
+          line = prefix .. tostring(place.line) .. ":" .. tostring(place.column) .. rest
+        else
+          line = m.file .. ": the helpers internal/build/doctest/generate.tl adds to every guide, generated line " ..
+            tostring(at) .. ":" .. tostring(x) .. rest
         end
-        line = line:sub(1, from - 1) .. said .. line:sub(to + 1)
       end
+      line = Driver.retold(line, function(y: integer, named: integer): (integer, integer)
+        local place = Doctest.place(m.source, y, named)
+        if place == nil then return y, named end
+        return place.line, place.column
+      end)
+      -- Any other text that is changed before it is read keeps its lines, so a line named with no column is mapped only here.
+      line = line:gsub("(%(line )(%d+)%f[)]", function(before: string, digits: string): string?
+        local y = math.tointeger(tonumber(digits))
+        local doc = if y ~= nil then Doctest.relocate(m.source, y) else nil end
+        return if doc ~= nil then before .. tostring(doc) else nil end
+      end)
     end
     out[#out + 1] = line
   end
@@ -728,68 +727,92 @@ end
 --- so the limit keeps well clear. The Lua counted is the one without the run-time checks (`facts`).
 local MAIN_LOCALS_LIMIT <const> = 180
 
+--- What [`generated_of`] refuses a module for.
+local record Refused
+  --- Whether the compiler refused it: its errors, its warnings and what they keep the rest from. The report then starts with
+  --- a line that says so.
+  compiler: boolean
+  told: {Driver.Told}
+end
+
+--- What a module that is not refused gives in the place of a refusal.
+local UNREFUSED <const>: Refused = { compiler = false, told = {} }
+
+--- A refusal of `m` that no problem of the checker is behind: `why`, a line or several.
+local function plainly(m: Module, why: string): Refused
+  local told: mut {Driver.Told} = {}
+  for line in (why .. "\n"):gmatch("([^\n]*)\n") do
+    told[#told + 1] = { text = line, file = m.file }
+  end
+  return { compiler = false, told = told }
+end
+
+--- `refused`, of `m`, as the build tells it.
+local function report_of(m: Module, refused: Refused): string
+  if refused.compiler then
+    return m.file .. ": the compiler refused it\n" .. table.concat(in_the_doc(m, refused.told), "\n")
+  end
+  return table.concat(Driver.texts(refused.told), "\n")
+end
+
 --- [`Pipeline.generate`]'s work. With `kept` the build is one the caller keeps across modules ([`Pipeline.review`]): the
 --- calls of [`Shape.record_of`] are resolved already, and the module is checked and not written as bytecode. With `examined`
 --- ([`Pipeline.examine`]) the module is read as a compile reads it, and not written as bytecode either.
 local function generated_of(m: Module, built: Pipeline.Built, facts?: boolean, judged?: boolean, hints?: ErrorRender.Hints,
-                            kept?: boolean, examined?: boolean): Plans.Generated?, string
+                            kept?: boolean, examined?: boolean): Plans.Generated?, Refused
   local build = built.build
   local named = m.path
   local unwritten = kept == true or examined == true
   if kept ~= true then
     if build:retired(named) then
-      return nil, m.file .. ": this build has written the module already: a build writes each module once"
+      return nil, plainly(m, m.file .. ": this build has written the module already: a build writes each module once")
     end
     -- The calls of [`Shape.record_of`] are resolved in the text the checker reads, and the module is read again with them.
     local spliced, spec_trouble = TreeProgram.splice(build, named, m.file)
     if spliced == nil then
-      return nil, spec_trouble
+      return nil, plainly(m, spec_trouble)
     end
   end
   build:lower({ named })
   local result = build:result(named, true)
   if result == nil then
-    return nil, m.file .. ": the new checker's build has no module " .. m.path
+    return nil, plainly(m, m.file .. ": the new checker's build has no module " .. m.path)
   end
-  local lines: mut {string} = {}
+  local told: mut {Driver.Told} = {}
   local stale: mut {Ceilings.Spot} = {}
-  if result.broken then
-    -- A pin counts the errors of a translation that does not parse; there is no syntax tree to write Lua from.
-    for _, p in ipairs(result.syntax) do
-      lines[#lines + 1] = ErrorRender.line(m.file, p)
-    end
-  else
-    for _, line in ipairs(build:held(result, built.project ~= true, nil, stale)) do
-      lines[#lines + 1] = line
-    end
+  -- What a broken text is held for is its syntax errors: a pin counts the errors of a translation that does not parse, and
+  -- there is no syntax tree to write Lua from.
+  for _, line in ipairs(build:held(result, built.project ~= true, nil, stale)) do
+    told[#told + 1] = line
+  end
+  if not result.broken then
     for _, w in ipairs(result.warnings) do
-      lines[#lines + 1] = ErrorRender.line(m.file, w)
+      local line = ErrorRender.line(m.file, w)
+      told[#told + 1] = { text = line, file = m.file, problem = w }
     end
     if built.project == true then
       -- No `kept` is given: the check of positions has refused a tree's module that requires a kept one before this.
       for _, line in ipairs(ProjectRefusals.check(m.file, result.chunk, result.scoped, nil, placer(result))) do
-        lines[#lines + 1] = line
+        told[#told + 1] = { text = line, file = m.file }
       end
     end
   end
-  if hints ~= nil then
-    -- A line of the checker's own error carries what the docs show for it, as the fork's does ([`ErrorRender.lines`]).
-    for _, p in ipairs(result.errors) do
-      local told = ErrorRender.line(m.file, p)
-      for i, line in ipairs(lines) do
-        if line == told then
-          local pointers = ErrorRender.pointers(result, p, hints)
-          table.remove(lines, i)
-          table.insert(lines, i, line .. pointers)
-        end
+  if #told > 0 then
+    if hints ~= nil then
+      -- A line of the checker's own carries what the docs show for it, as [`ErrorRender.lines`] writes it.
+      local pointed: mut {Driver.Told} = {}
+      for _, line in ipairs(told) do
+        local problem = line.problem
+        local pointers = if problem ~= nil then ErrorRender.pointers(result, problem, hints) else "" end
+        table.insert(pointed, if pointers == "" then line else
+          { text = line.text .. pointers, file = line.file, problem = problem } end)
       end
+      told = pointed
     end
-  end
-  if #lines > 0 then
     for _, line in ipairs(breaches_of_refused(m, built, result)) do
-      lines[#lines + 1] = line
+      told[#told + 1] = { text = line, file = m.file }
     end
-    return nil, m.file .. ": the compiler refused it\n" .. table.concat(in_the_doc(m, lines), "\n")
+    return nil, { compiler = true, told = told }
   end
   -- The module that holds the hook the wraps and the parameter checks call is written without them: a checked call in the
   -- hook would call the hook.
@@ -797,22 +820,22 @@ local function generated_of(m: Module, built: Pipeline.Built, facts?: boolean, j
     -- Only a build writes the program; a check or a test of a tree reads a main as any module.
     local main_wrong = main_trouble(m, result)
     if main_wrong ~= "" then
-      return nil, main_wrong
+      return nil, plainly(m, main_wrong)
     end
   end
   local emitted = CompileGrammar.emit(build, result, facts == true and m.path ~= "internal.build.test_worker", true, true)
   local code = emitted.code
   if code == nil then
-    return nil, m.file .. ": the generator wrote no Lua: " .. emitted.trouble
+    return nil, plainly(m, m.file .. ": the generator wrote no Lua: " .. emitted.trouble)
   end
   local refused = false
   if built.project ~= true and facts ~= true then
     local held = MainLocals.over(code, MAIN_LOCALS_LIMIT)
     if held ~= nil then
       if judged ~= false then
-        return nil, m.file .. ": the main chunk of its Lua holds " .. String.counted(held, "local") .. ", over " ..
-          tostring(MAIN_LOCALS_LIMIT) .. " (Lua allows 200, and changes that each add one merge into a file that fails to " ..
-          "build): group related helpers into a table with `function Group.name(...)`, or move them to a module of their own"
+        return nil, plainly(m, m.file .. ": the main chunk of its Lua holds " .. String.counted(held, "local") .. ", over " ..
+            tostring(MAIN_LOCALS_LIMIT) .. " (Lua allows 200, and changes that each add one merge into a file that fails to " ..
+            "build): group related helpers into a table with `function Group.name(...)`, or move them to a module of their own")
       end
       refused = true
     end
@@ -821,19 +844,22 @@ local function generated_of(m: Module, built: Pipeline.Built, facts?: boolean, j
   -- What the fork holds a compile to besides the checker, over the type report of the module.
   local subject = Report.of(build.program, result)
   if subject == nil or not built.types then
-    return nil, m.file .. ": the new checker kept no type report of it, which the discipline and the record-field uses read"
+    return nil, plainly(m, m.file .. ": the new checker kept no type report of it, which the discipline and the record-field uses read")
   end
   if m.kind == "module" and LibraryNames.has(m.path) then
     local trouble = stub_trouble(m, built, result)
     if trouble ~= "" and judged ~= false then
-      return nil, trouble
+      return nil, plainly(m, trouble)
     end
     refused = refused or trouble ~= ""
   end
   if Rules.applies(m.kind, m.generated) then
     local read = SyntaxContracts.check(subject, nil, SyntaxContracts.declared_in(built.index), nil,
       SyntaxContracts.is_private(built.index, m.file))
-    local problems = read.problems
+    local problems: mut {Driver.Told} = {}
+    for _, line in ipairs(read.problems) do
+      problems[#problems + 1] = { text = line, file = m.file }
+    end
     if built.project ~= true then
       -- Held by markers at the lines of the calls, in the text of the module itself.
       local findings: mut {Ceilings.Finding} = {}
@@ -845,25 +871,20 @@ local function generated_of(m: Module, built: Pipeline.Built, facts?: boolean, j
       if result.source.pinned ~= "" then
         text = ""
       end
-      local joined: mut {string} = {}
-      for _, line in ipairs(problems) do
-        joined[#joined + 1] = line
-      end
       local judged_calls = Ceilings.marked("untyped", m.file, text, findings, { Ceilings.untyped_code }, "calls")
       for _, line in ipairs(judged_calls.lines) do
-        joined[#joined + 1] = line
+        problems[#problems + 1] = { text = line.text, file = m.file, count = line.count }
       end
       for _, spot in ipairs(judged_calls.stale) do
         stale[#stale + 1] = spot
       end
-      problems = joined
     elseif read.untyped > 0 then
       local calls = String.counted(read.untyped, "call")
-      problems[#problems + 1] = m.file .. ": " .. calls .. " the checker gave no function, " .. -- checked: view_written
-        "which no rule of the discipline judged: type what it calls through"
+      problems[#problems + 1] = { file = m.file, text = m.file .. ": " .. calls .. " the checker gave no function, " ..
+          "which no rule of the discipline judged: type what it calls through" }
     end
     if #problems > 0 and judged ~= false then
-      return nil, table.concat(problems, "\n")
+      return nil, { compiler = false, told = problems }
     end
     refused = refused or #problems > 0
   end
@@ -877,17 +898,17 @@ local function generated_of(m: Module, built: Pipeline.Built, facts?: boolean, j
   result.callees = {}
   if unwritten then
     return { lua = code, bytecode = "", references = references, stale = stale, refused = refused,
-      fact_wraps = emitted.fact_wraps or 0, parameter_checks = emitted.parameter_checks or 0 }, ""
+      fact_wraps = emitted.fact_wraps or 0, parameter_checks = emitted.parameter_checks or 0 }, UNREFUSED
   end
   if m.kind == "test" then
     code = LuaTail.with_test_tail(code, m.tests)
   end
   local bytecode, dump_trouble = LuaTail.bytecode_of(code, m.path, m.file)
   if bytecode == nil then
-    return nil, dump_trouble
+    return nil, plainly(m, dump_trouble)
   end
   return { lua = code, bytecode = bytecode, references = references, stale = stale, refused = refused,
-    fact_wraps = emitted.fact_wraps or 0, parameter_checks = emitted.parameter_checks or 0 }, ""
+    fact_wraps = emitted.fact_wraps or 0, parameter_checks = emitted.parameter_checks or 0 }, UNREFUSED
 end
 
 --- How many modules [`Pipeline.generate`] has written: the first switches the collector.
@@ -915,14 +936,14 @@ function Pipeline.generate(m: Module, built: Pipeline.Built, facts?: boolean, ju
   if written.modules == 0 then
     collectgarbage("generational")
   end
-  local made, why = generated_of(m, built, facts, judged, hints)
+  local made, refused = generated_of(m, built, facts, judged, hints)
   if made == nil then
     note_standing(m, built)
   end
   built.build:retire(m.path)
   written.modules = written.modules + 1
   if made == nil then
-    return nil, why
+    return nil, report_of(m, refused)
   end
   return made, ""
 end
@@ -957,21 +978,22 @@ function Pipeline.forget(built: Pipeline.Built, rest: {string: boolean})
   end
 end
 
-function Pipeline.review(m: Module, built: Pipeline.Built, hints?: ErrorRender.Hints): Plans.Generated?, string
+function Pipeline.review(m: Module, built: Pipeline.Built, hints?: ErrorRender.Hints): {Driver.Told}
   -- The collector is generational for the life of a session, as it is for a compile: see [`Pipeline.generate`].
   collectgarbage("generational")
-  return generated_of(m, built, false, true, hints, true)
+  local _, refused = generated_of(m, built, false, true, hints, true)
+  return refused.told
 end
 
 function Pipeline.examine(m: Module, built: Pipeline.Built, judged?: boolean, hints?: ErrorRender.Hints, text?: string): string
   if text ~= nil and built.build:replace(m.path, text) == nil then
     return m.file .. ": the new checker's build has no module " .. m.path
   end
-  local made, why = generated_of(m, built, false, judged, hints, false, true)
+  local made, refused = generated_of(m, built, false, judged, hints, false, true)
   note_standing(m, built)
   built.build:retire(m.path)
   if made == nil then
-    return why
+    return report_of(m, refused)
   end
   return ""
 end
@@ -994,19 +1016,6 @@ function Pipeline.requires(file: string, text: string): {string}?, string
     out[#out + 1] = required.module
   end
   return out, ""
-end
-
---- Records in `stages` the stage of each of `list`, the findings of one stage, by place and code ([`Pipeline.Alone`]'s `stages`).
-local function note_stages(stages: mut {string: string}, stage: string, list: {Driver.Problem})
-  for _, p in ipairs(list) do
-    local key = tostring(p.y) .. ":" .. tostring(p.x) .. ":" .. p.code
-    local was = stages[key]
-    if was ~= nil and was ~= stage then
-      stages[key] = ""
-    else
-      stages[key] = stage
-    end
-  end
 end
 
 --- The modules of `nearby` that `text`, the file `file`, requires, directly or through another of them, sorted.
@@ -1055,23 +1064,42 @@ function Pipeline.edits(result: Driver.Outcome): {Rewrite.Edit}
   return out
 end
 
---- `lines` with a place on line `y` of `file` moved back by `width` bytes, which a text had put before that line's own.
-local function unshifted(lines: {string}, file: string, y: integer, width: integer): {string}
-  local out: mut {string} = {}
+--- `words` with each place on line `y` that they name (`declared at 1:80`) moved back by `width` bytes, which a text had put
+--- before that line's own.
+local function words_back(words: string, y: integer, width: integer): string
   local row = tostring(y)
-  local head = "^" .. file:gsub("%p", "%%%0") .. ":" .. row .. ":(%d+):(.*)$"
-  for _, line in ipairs(lines) do
-    local column, rest = line:match(head)
-    local at = math.tointeger(tonumber(column))
-    local told = if at ~= nil and rest ~= nil and at > width then file .. ":" .. row .. ":" .. tostring(at - width) .. ":" .. rest else
-      line end
-    -- A place the message names on that line is the text's too.
-    out[#out + 1] = told:gsub("declared at " .. row .. ":(%d+)", function(c: string): string
-      local n = math.tointeger(tonumber(c)) or 0
-      return "declared at " .. row .. ":" .. tostring(if n > width then n - width else n end)
-    end)
+  return (words:gsub("declared at " .. row .. ":(%d+)", function(c: string): string
+    local n = math.tointeger(tonumber(c)) or 0
+    return "declared at " .. row .. ":" .. tostring(if n > width then n - width else n end)
+  end))
+end
+
+--- `line` with a place on line `y` of `file` moved back by `width` bytes ([`words_back`]).
+local function line_back(line: string, file: string, y: integer, width: integer): string
+  local row = tostring(y)
+  local column, rest = line:match("^" .. file:gsub("%p", "%%%0") .. ":" .. row .. ":(%d+):(.*)$")
+  local at = math.tointeger(tonumber(column))
+  if at ~= nil and rest ~= nil and at > width then
+    line = file .. ":" .. row .. ":" .. tostring(at - width) .. ":" .. rest
   end
-  return out
+  return words_back(line, y, width)
+end
+
+--- `p`, a problem of a text with `width` bytes put in after its first `lead`, which end the line before `y`, as the problem
+--- of the text without them: nil where it is about what was put in. Its rewrite is left to the edits
+--- ([`Pipeline.moved_back`]), the other place it names to its words, and it has no place in the tree, which is of the longer
+--- text.
+local function problem_back(p: Driver.Problem, y: integer, lead: integer, width: integer): Driver.Problem?
+  if p.offset > lead and p.offset <= lead + width then
+    return nil
+  end
+  return { kind = p.kind, stage = p.stage, code = p.code, msg = words_back(p.msg, y, width), fix = words_back(p.fix, y, width),
+    y = p.y, x = if p.y == y then p.x - width else p.x end, offset = if p.offset > lead then p.offset - width else p.offset end,
+    length = p.length, removed = p.removed, argument = p.argument, module = p.module, named = p.named }
+end
+
+function Pipeline.refused(told: {Driver.Told}, edits?: {Rewrite.Edit}, implicit?: {{string}}): Pipeline.Alone
+  return { code = nil, lines = Driver.texts(told), told = told, edits = edits, implicit = implicit }
 end
 
 function Pipeline.moved_back(made: Pipeline.Alone, file: string, y: integer, lead: integer, width: integer): Pipeline.Alone
@@ -1084,22 +1112,15 @@ function Pipeline.moved_back(made: Pipeline.Alone, file: string, y: integer, lea
         length = e.length, before = e.before, after = e.after, text = e.text }
     end
   end
-  -- A stage is keyed by the place of its finding (`<line>:<column>:<code>`, as [`note_stages`] writes it): on line `y`, by
-  -- the column the text has there.
-  local stages: mut {string: string} = {}
-  local row = tostring(y) .. ":"
-  for key, stage in pairs(made.stages) do
-    local column, code = key:match("^" .. row .. "(%d+):(.*)$")
-    local at = math.tointeger(tonumber(column))
-    if at ~= nil and code ~= nil then
-      if at > width then
-        stages[row .. tostring(at - width) .. ":" .. code] = stage
-      end
-    else
-      stages[key] = stage
+  local told: mut {Driver.Told} = {}
+  for _, line in ipairs(made.told) do
+    local problem = line.problem
+    if problem ~= nil and line.file == file then
+      problem = problem_back(problem, y, lead, width)
     end
+    told[#told + 1] = { text = line_back(line.text, file, y, width), file = line.file, problem = problem, count = line.count }
   end
-  return { code = nil, lines = unshifted(made.lines, file, y, width), stages = stages, edits = edits }
+  return Pipeline.refused(told, edits)
 end
 
 local record Implying
@@ -1175,35 +1196,28 @@ local function alone_of(build: Driver.Build, module: string, file: string, optio
                         declared_return?: boolean): Pipeline.Alone
   local result = build:result(module, true)
   if result == nil then
-    return { code = nil, lines = { file .. ": the new checker's build has no module " .. module }, stages = {} }
+    return Pipeline.refused({ { file = file, text = file .. ": the new checker's build has no module " .. module } })
   end
-  local told: mut {string} = {}
-  local stages: mut {string: string} = {}
-  if result.broken then
-    for _, p in ipairs(result.syntax) do
-      told[#told + 1] = ErrorRender.line(file, p)
-    end
-  else
-    -- What a chunk of `cosmic -e` returns is its exit code, which nothing requires and so no declaration needs to
-    -- describe: the one error it is allowed, at every `return`, whatever it returns. A file is held as its tree holds it.
-    local allowed: {string} = if declared_return == true then {}
-      elseif options.throwaway == true then { "export_not_declared", "and_ternary" }
-      else { "export_not_declared" } end
-    for _, line in ipairs(build:held(result, false, { checked = allowed })) do
-      told[#told + 1] = line
-    end
-    note_stages(stages, "scoped", result.scope_errors)
-    note_stages(stages, "declared", result.declared)
-    note_stages(stages, "checked", result.bodies)
+  local told: mut {Driver.Told} = {}
+  -- What a chunk of `cosmic -e` returns is its exit code, which nothing requires and so no declaration needs to
+  -- describe: the one error it is allowed, at every `return`, whatever it returns. A file is held as its tree holds it.
+  local allowed: {string} = if declared_return == true then {}
+    elseif options.throwaway == true then { "export_not_declared", "and_ternary" }
+    else { "export_not_declared" } end
+  for _, line in ipairs(build:held(result, false, { checked = allowed })) do
+    told[#told + 1] = line
+  end
+  if not result.broken then
     for _, w in ipairs(result.warnings) do
       -- Lax, an unused name is let pass; an unread value, the sign of a wrong name, is still told.
       if options.lax ~= true or not w.code:find("^unused_") then
-        told[#told + 1] = ErrorRender.line(file, w)
+        local line = ErrorRender.line(file, w)
+        told[#told + 1] = { text = line, file = file, problem = w }
       end
     end
     if options.project == true then
       for _, line in ipairs(ProjectRefusals.check(file, result.chunk, result.scoped, Pipeline.kept, placer(result))) do
-        told[#told + 1] = line
+        told[#told + 1] = { text = line, file = file }
       end
     end
   end
@@ -1214,24 +1228,21 @@ local function alone_of(build: Driver.Build, module: string, file: string, optio
     local near = build:result(name, true)
     if near ~= nil then
       local before = #told
-      if near.broken then
-        for _, p in ipairs(near.syntax) do
-          told[#told + 1] = ErrorRender.line(near.source.filename, p)
-        end
-      else
-        for _, line in ipairs(build:held(near, false, { checked = { "export_not_declared" } })) do
-          told[#told + 1] = line
-        end
+      local near_file = near.source.filename
+      for _, line in ipairs(build:held(near, false, { checked = { "export_not_declared" } })) do
+        told[#told + 1] = line
+      end
+      if not near.broken then
         -- What a run of the tree holds the module to besides: the error-slot discipline, and a project's refusals.
         local subject = Report.of(build.program, near)
-        if subject ~= nil and SyntaxContracts.applies(near.source.filename) then
+        if subject ~= nil and SyntaxContracts.applies(near_file) then
           for _, p in ipairs(SyntaxContracts.check(subject).problems) do
-            told[#told + 1] = p
+            told[#told + 1] = { text = p, file = near_file }
           end
         end
         if options.project == true then
-          for _, line in ipairs(ProjectRefusals.check(near.source.filename, near.chunk, near.scoped, Pipeline.kept, placer(near))) do
-            told[#told + 1] = line
+          for _, line in ipairs(ProjectRefusals.check(near_file, near.chunk, near.scoped, Pipeline.kept, placer(near))) do
+            told[#told + 1] = { text = line, file = near_file }
           end
         end
       end
@@ -1239,7 +1250,7 @@ local function alone_of(build: Driver.Build, module: string, file: string, optio
         local made = CompileGrammar.emit(build, near, false, true, false)
         local lua = made.code
         if lua == nil then
-          told[#told + 1] = near.source.filename .. ": the generator wrote no Lua: " .. made.trouble
+          told[#told + 1] = { file = near_file, text = near_file .. ": the generator wrote no Lua: " .. made.trouble }
         else
           near_code[name] = lua
         end
@@ -1257,15 +1268,14 @@ local function alone_of(build: Driver.Build, module: string, file: string, optio
         implicit[#implicit + 1] = { name, home }
       end
     end
-    return { code = nil, lines = told, stages = stages, edits = Pipeline.edits(result),
-      implicit = if #implicit > 0 then implicit else nil end }
+    return Pipeline.refused(told, Pipeline.edits(result), if #implicit > 0 then implicit else nil end)
   end
   -- A file alone keeps an import it reads as a type only: nothing serves the module it names.
   local emitted = CompileGrammar.emit(build, result, false, true, false)
   if emitted.code == nil then
-    return { code = nil, lines = { file .. ": the generator wrote no Lua: " .. emitted.trouble }, stages = stages }
+    return Pipeline.refused({ { file = file, text = file .. ": the generator wrote no Lua: " .. emitted.trouble } })
   end
-  return { code = emitted.code, lines = {}, stages = stages, nearby = if #near_names > 0 then near_code else nil end }
+  return { code = emitted.code, lines = {}, told = {}, nearby = if #near_names > 0 then near_code else nil end }
 end
 
 function Pipeline.checked_alone_each(items: {{string}}, options: Pipeline.Options, tests?: boolean,
@@ -1301,7 +1311,7 @@ function Pipeline.checked_alone_each(items: {{string}}, options: Pipeline.Option
     -- The calls of [`Shape.record_of`] are resolved in the text the checker reads, as the tree's compile does.
     local spliced, spec_trouble = TreeProgram.splice(build, assert(entry[3]), assert(entry[1]))
     if spliced == nil then
-      refused[i] = { code = nil, lines = { spec_trouble }, stages = {} }
+      refused[i] = Pipeline.refused({ { file = assert(entry[1]), text = spec_trouble } })
     else
       lowered[#lowered + 1] = assert(entry[3])
     end
@@ -1345,12 +1355,12 @@ function Pipeline.kept_alone(file: string, options: Pipeline.Options, tests?: bo
       b = Pipeline.over({ { file, text, "lone" } }, { [file] = kind }, options)
       built = b
     elseif b.build:replace("lone", text) == nil then
-      return { code = nil, lines = { file .. ": the kept build has no module lone" }, stages = {} }
+      return Pipeline.refused({ { file = file, text = file .. ": the kept build has no module lone" } })
     end
     local build = b.build
     local spliced, spec_trouble = TreeProgram.splice(build, "lone", file)
     if spliced == nil then
-      return { code = nil, lines = { spec_trouble }, stages = {} }
+      return Pipeline.refused({ { file = file, text = spec_trouble } })
     end
     build:lower({ "lone" })
     return alone_of(build, "lone", file, options, declared_return)

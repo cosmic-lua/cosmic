@@ -636,18 +636,17 @@ local record Net
     limits?: Limits
     --- Serves every connection of `listeners` over TLS, presenting
     --- these certificates: see [`cosmic.tls`]. Where they are not loaded
-    --- yet, the server loads them before it listens; with `clear`, once
-    --- every listener listens, `clear`'s serving meanwhile, and before it
-    --- accepts at `listeners` or calls `on_ready`, so a source may wait
-    --- on what `clear` serves, an ACME http-01 check ([`Acme.auto`]). A
-    --- source that fails fails [`Net.serve`], unless
+    --- yet, the server loads them once every listener listens, and before
+    --- it accepts at `listeners` or calls `on_ready`: a connection waits in
+    --- its listener's backlog meanwhile, and `clear`'s listeners serve, so
+    --- a source may wait on what `clear` serves, an ACME http-01 check
+    --- ([`Acme.auto`]). A source that fails fails [`Net.serve`], unless
     --- [`Tls.CertsOptions.again`] says to try again, as [`Acme.auto`]'s
     --- does where the CA did not answer: the why goes to `on_error`, and the
-    --- server listens, serving `clear` alone, and tries until it has
-    --- them; a connection to another listener waits in its backlog. A
-    --- stop or a signal meanwhile stops the server as at any other time.
-    --- It renews them in a task of its run as they come due, a failure
-    --- given to `on_error` and the old ones served meanwhile. A connection's handshake happens at its first read or
+    --- server tries until it has them. A stop or a signal meanwhile stops
+    --- the server as at any other time. It renews them in a task of its
+    --- run as they come due, a failure given to `on_error` and the old ones
+    --- served meanwhile. A connection's handshake happens at its first read or
     --- write, or at [`Net.Conn`]'s `handshake`, under its timeout like
     --- any read; one that fails fails that read, and every one after.
     --- With no `timeout_ns` it is done before `serve` is given the
@@ -675,25 +674,25 @@ local record Net
     handshake_ns?: integer
     --- On stopping, how long open connections have to finish, from 0,
     --- before they are closed and their tasks killed
-    --- ([`Poll.Task.kill`]); nil to wait for every one.
+    --- ([`Poll.Task.kill`]); nil to wait for every one. A load of `tls`
+    --- under way, which the stop cancels, has as long.
     grace_ns?: integer
     --- Called once every listener listens, in a task of the server's
     --- run, with where each listens -- a port the kernel chose for one
     --- at port 0 included -- in the order of `listeners` and then of
     --- `clear`, and the server, to stop it by: once `tls` has first
-    --- loaded too. It may spawn tasks of its own there, which
+    --- loaded too. A server stopped first never calls it. It may spawn
+    --- tasks of its own there, which
     --- [`Net.serve`] waits for too. What it raises, [`Net.serve`] raises,
     --- having closed every listener.
     on_ready?: function(addresses: {Address}, server: Server)
     --- Called once every listener listens, with what `on_ready` is
-    --- given. With `clear`, it runs before `tls` first loads, while a
-    --- source may wait on what `clear` serves: here a caller learns the
-    --- port the kernel chose for a `clear` listener at port 0, so that
-    --- what checks it (a test's own ACME server) can reach it. Without
-    --- `clear`, `tls` loads before any listener opens, and this runs
-    --- just before `on_ready`, unless that load failed and is tried
-    --- again. Not called where a listener cannot be opened. What it raises, [`Net.serve`] raises, having closed
-    --- every listener.
+    --- given. It runs before `tls` first loads, while a source may wait on
+    --- what `clear` serves: here a caller learns the port the kernel
+    --- chose for a `clear` listener at port 0, so that what checks it (a
+    --- test's own ACME server) can reach it. Not called where a listener
+    --- cannot be opened. What it raises, [`Net.serve`] raises, having
+    --- closed every listener.
     on_listen?: function(addresses: {Address}, server: Server)
     --- Called once, before anything else: in a task of the server's
     --- run, before its signal guard is held, `tls` first loads or any
@@ -755,7 +754,7 @@ local record Net
     --- closed at once, [`Net.ServeSpec.on_stop`] is called in a task of its
     --- own, and [`Net.serve`] returns once every task of its run has
     --- ended, the connections still open after `grace_ns` closed and
-    --- their tasks killed. Stopping a server that is stopping does
+    --- their tasks killed, as is a load of `tls` still under way. Stopping a server that is stopping does
     --- nothing.
     stop: function(Server)
   end
@@ -1775,13 +1774,16 @@ local class Serving
   mut stopper?: Poll.Task
   --- Waits out the grace while the server drains.
   mut grace?: Poll.Task
-  --- Renews the certificates of `spec.tls`, while there are any.
+  --- Loads the certificates of `spec.tls` where none are, then renews
+  --- them.
   mut renewer?: Poll.Task
   --- Set once a signal has ended the grace.
   mut hurried: boolean
   --- Set while `spec.tls` is loaded for the first time: only `clear`'s
   --- listeners accept meanwhile.
   mut loading: boolean
+  --- Woken as `loading` ends, and at a stop.
+  loaded: Poll.Notifier
   --- Why the first load of `spec.tls` failed, which stopped the server.
   mut unloaded?: string
   --- Why every listener is closed for good, which stopped the server.
@@ -1921,6 +1923,7 @@ local function stop(s: Serving)
   end
   local renewer = s.renewer
   if renewer ~= nil then renewer:cancel() end
+  s.loaded:notify_all()
   assert(s.waiter):cancel()
 end
 
@@ -2020,12 +2023,25 @@ resume_accepting = function(s: Serving)
   end
 end
 
---- Waits for every connection open to finish. The tasks of those left
---- once `grace_ns` has passed, or a signal has ended the grace, are
---- killed where they wait, their connections closed first.
+--- Kills `task` where it waits; what a `<close>` handler of it raises is
+--- reported, without its stack: the handler raised as its coroutine
+--- closed, past any handler that could have traced it.
+local function kill(s: Serving, task: Poll.Task)
+  local killed, trouble: boolean, any = pcall(task.kill, task) -- checked: interface_method_value
+  if not killed then report(s, tostring(trouble)) end
+end
+
+--- Waits for every connection open to finish, and then for the renewer,
+--- which `stop` cancelled. The tasks of those left once `grace_ns` has
+--- passed, or a signal has ended the grace, are killed where they wait,
+--- their connections closed first. The renewer ends here, before the
+--- server's signal guard does: a guard its source holds in the same task,
+--- as a child it runs does, closed after that one would deliver the signal
+--- again.
 local function drain(s: Serving)
   local stopper = s.stopper
   if stopper ~= nil then local _, _ = stopper:join() end
+  local renewer = s.renewer
   if not s.hurried then
     local grace = s.spec.grace_ns
     local deadline = if grace ~= nil then Clock.monotonic_ns() + grace else nil end
@@ -2033,10 +2049,11 @@ local function drain(s: Serving)
     local grace_task = Poll.spawn(function()
       while true do
         local task = next(s.conns)
-        if task == nil then return end
+        if task == nil then break end
         local ended, _ = task:join(Clock.left(deadline))
         if not ended then return end
       end
+      if renewer ~= nil then local _, _ = renewer:join(Clock.left(deadline)) end
     end)
     s.grace = grace_task
     local _, _ = grace_task:join()
@@ -2053,13 +2070,11 @@ local function drain(s: Serving)
     -- `left` was listed from `s.conns` above; only a task's own exit or this loop removes its entry.
     local conn = assert(s.conns[task], "serve_conn: a listed task lost its connection")
     local _, _ = conn:close()
-    local killed, trouble: boolean, any = pcall(task.kill, task) -- checked: interface_method_value
+    kill(s, task)
     s.conns[task] = nil
     s.open = s.open - 1
-    -- Without its stack: the handler raised as its coroutine closed,
-    -- past any handler that could have traced it.
-    if not killed then report(s, tostring(trouble)) end
   end
+  if renewer ~= nil then kill(s, renewer) end
 end
 
 --- Stops `s` at the first signal its guard takes, and ends its grace at
@@ -2093,24 +2108,13 @@ local function serving(spec: Net.ServeSpec): (true) | (nil, Failure)
     spec = spec, most = limits and limits.connections or math.maxinteger,
     open = 0, stopping = false, accepts = {}, conns = {}, hurried = false,
     signalled = false, loading = false, shut = nil, waiter = nil, guard = nil, watcher = nil, stopper = nil,
-    grace = nil, renewer = nil, unloaded = nil,
+    grace = nil, renewer = nil, unloaded = nil, loaded = Poll.notifier(),
   }
   local guard, guard_trouble = Signal.guard()
   if guard == nil then return nil, Failure.within(guard_trouble, "net: signal guard") end
   s.guard = guard
   local certs = spec.tls
   local clear = spec.clear or {}
-  -- Set where the first load failed and a later one may succeed: the
-  -- renewer tries again, the server listening meanwhile.
-  local failed = false
-  if certs ~= nil and #clear == 0 and certs:config() == nil then
-    local loaded, why = certs:load()
-    if not loaded then
-      if not certs:tries_again() then return nil, Failure.new(why) end
-      failed = true
-      report(s, UNCERTIFIED .. why)
-    end
-  end
   local addresses: mut {Net.Address} = {}
   for i = 1, #spec.listeners + #clear do
     local in_clear = i > #spec.listeners
@@ -2153,26 +2157,25 @@ local function serving(spec: Net.ServeSpec): (true) | (nil, Failure)
   local on_listen = spec.on_listen
   if on_listen ~= nil then on_listen(addresses, server) end
   if certs ~= nil then
-    -- The first load waits in this task, which `stop` cancels: `clear`
+    -- The first load waits in a task of its own, which `stop` cancels: `clear`
     -- serves meanwhile, so an ACME check reaches it, and a signal ends
     -- the wait.
     s.loading = certs:config() == nil
     s.renewer = Poll.spawn(function()
       if s.loading then
-        local loaded, why = certs:begin(failed, function(trouble: string)
+        local loaded, why = certs:begin(function(trouble: string)
           report(s, UNCERTIFIED .. trouble)
         end, function(): boolean return s.stopping end)
+        -- A stop or a signal during the load cut it short: no failure.
+        if s.stopping then return end
         if not loaded then
-          -- A stop or a signal during the load cut it short: no failure.
-          if not s.stopping then
-            s.unloaded = why
-            stop(s)
-          end
+          s.unloaded = why
+          stop(s)
           return
         end
         s.loading = false
+        s.loaded:notify_all()
         resume_accepting(s)
-        if on_ready ~= nil then on_ready(addresses, server) end
       end
       certs:keep(function(trouble: string) report(s, trouble) end, function(): boolean
         return s.stopping
@@ -2180,7 +2183,10 @@ local function serving(spec: Net.ServeSpec): (true) | (nil, Failure)
     end)
   end
   resume_accepting(s)
-  if on_ready ~= nil and not s.loading then on_ready(addresses, server) end
+  -- This does not join the load's task: a source that takes no notice of
+  -- its cancel would hold back the drain, and its grace.
+  while s.loading and not s.stopping do local _, _ = s.loaded:wait() end
+  if on_ready ~= nil and not s.loading and not s.stopping then on_ready(addresses, server) end
   local _, _ = waiter:join()
   drain(s)
   watcher:cancel()
@@ -2222,8 +2228,9 @@ end
 --- called nothing but [`Net.ServeSpec.on_start`], where that returns
 --- one, or a listener cannot listen (with the Failure [`Net.listen`]
 --- gives, its errno kept) or its signal guard cannot be opened, or
---- where the first load of `spec.tls` fails for good (`clear` having
---- served meanwhile), or, having served, where every listener is closed
+--- where the first load of `spec.tls` fails for good
+--- ([`Net.ServeSpec.on_listen`] called, and `clear` having served,
+--- meanwhile), or, having served, where every listener is closed
 --- for good (an accept fails [`Failure.closed`], as a
 --- [`cosmic.net.passage`] listener's does once its starter closed it:
 --- each is reported once, and the server stops as `stop` stops it), or
@@ -2247,8 +2254,8 @@ end
 --- SIGHUP, SIGINT and SIGTERM stop the server as [`Server.stop`] does: it holds
 --- a [`Signal.guard`] for its run, and the first signal of either kind
 --- stops it. One more while it drains ends `grace_ns` at once, the
---- connections still open killed and closed. Where a signal stopped
---- it, the guard is released, not closed, so Net.serve returns true
+--- connections still open and a load of certificates killed. Where a
+--- signal stopped it, the guard is released, not closed, so Net.serve returns true
 --- without the signal delivered again; a caller that would know of it,
 --- or die of it, holds a [`Signal.guard`] of its own around the call,
 --- which sees it too. A signal the server did not stop on, one in a
