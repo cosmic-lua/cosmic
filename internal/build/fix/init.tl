@@ -69,6 +69,7 @@ local Landed = require("internal.build.landed")
 local FixRead = require("internal.build.fix.read")
 local ReadMemo = require("internal.build.fix.read_memo")
 local ReadFan = require("internal.build.fix.read_fan")
+local MemoFan = require("internal.build.fix.memo_fan")
 local FixRewrites = require("internal.build.fix.rewrites")
 local Format = require("internal.build.fix.format")
 local link_files = require("internal.build.link_files")
@@ -170,12 +171,16 @@ local record fix
   --- what it could not check, each plain span that would be linked
   --- ([`internal.build.links`]'s `rewrite`), and each file it linked spans in.
   --- Where [`fix.links`] keeps each file's verdict, so that a check of a file whose text has not changed, and whose
-  --- links are given the same answers, resolves none of them ([`link_resolve.answer`]): the memo
-  --- ([`internal.build.check_memo`], kind `links`) and the salt of its keys.
+  --- links are given the same answers, resolves none of them ([`link_resolve.answer`]): how a verdict is looked up and
+  --- kept in the memo ([`internal.build.check_memo`], kind `links`), and the salt of its keys.
   record LinkMemo
-    db: Sqlite.Handle
+    get: function(key: string): string?
+    put: function(key: string, value: string)
     salt: string
   end
+
+  --- The verdicts kept in the check memo `db`, by keys of `salt`.
+  link_memo_in: function(db: Sqlite.Handle, salt: string): LinkMemo
 
   record Linked
     broken: {string}
@@ -927,7 +932,7 @@ end
 --- and its count to the resolver's; returns whether it did.
 local function recall_links(memo: fix.LinkMemo, key: string, resolver: link_resolve.Resolver, out: mut {string},
                             would: mut {string}, redefined: mut {string}): boolean
-  local text = check_memo.get(memo.db, "links", key)
+  local text = memo.get(key)
   if text == nil then return false end
   local rows = check_memo.decode(text)
   -- Symbols read as they did when the verdict was kept answer each query as they did then, unread.
@@ -966,17 +971,18 @@ local function recall_links(memo: fix.LinkMemo, key: string, resolver: link_reso
     for index, row in ipairs(rows) do
       again[index] = if index == symbols_row then { "y", symbols_now } else row end
     end
-    check_memo.put(memo.db, "links", key, check_memo.encode(again))
+    memo.put(key, check_memo.encode(again))
   end
   return true
 end
 
 --- Keeps what the file's links added to the lists since `said`, with each question its resolution asked and the answer
---- it was given, under `key`; a file whose resolution met trouble reading the symbols is not kept.
+--- it was given, under `key`; once the resolver met trouble reading the symbols,
+--- no file is kept, since what it says of a symbol from then on can be that trouble.
 local function keep_links(memo: fix.LinkMemo, key: string, resolver: link_resolve.Resolver, said: Said, out: {string},
                           would: {string}, redefined: {string})
   local heard = resolver.heard
-  if heard == nil or resolver.trouble ~= said.trouble then return end
+  if heard == nil or resolver.trouble ~= nil then return end
   local asked: mut {string} = {}
   for question in pairs(heard) do
     asked[#asked + 1] = question
@@ -1007,7 +1013,62 @@ local function keep_links(memo: fix.LinkMemo, key: string, resolver: link_resolv
     rows[#rows + 1] = { "d", assert(redefined[i]) }
   end
   rows[#rows + 1] = { "c", tostring(resolver.unchecked - said.unchecked) }
-  check_memo.put(memo.db, "links", key, check_memo.encode(rows))
+  memo.put(key, check_memo.encode(rows))
+end
+
+--- The key the verdict of `file` is kept under: its name, the path it is, what kind of file it is and its text.
+local function link_key(memo: fix.LinkMemo, file: string, absolute: string, kind: string, source: string): string
+  return check_memo.key(memo.salt, "links", file .. "\0" .. absolute .. "\0" .. kind .. "\0" .. source)
+end
+
+function fix.link_memo_in(db: Sqlite.Handle, salt: string): fix.LinkMemo
+  return {
+    get = function(key: string): string? return check_memo.get(db, "links", key) end,
+    put = function(key: string, value: string) check_memo.put(db, "links", key, value) end,
+    salt = salt,
+  }
+end
+
+--- The least number of files [`fix.fan_links`] looks at, of a list that holds as many, to tell a memo that holds little from one that holds most.
+local sampled <const> = 32
+
+--- Works out, in copies of this process ([`internal.build.fix.memo_fan`]), the verdict of each of `files` that `kept`
+--- does not hold, and keeps it, so that [`fix.links`] then resolves none of them. `opened` runs in a copy, which can use
+--- no database this process opened: it gives what the copy resolves against and recalls reads by, as [`fix.links`]
+--- takes them. Where a sample of the files finds most of them held, none is worked out here: to read and look up each file
+--- twice costs a run with nothing to do more than copies save it. Returns how many verdicts the copies made.
+function fix.fan_links(files: {string}, kept: fix.LinkMemo,
+                       opened: function(): (link_resolve.Context, (function(file: string, source: string): links.Facts?)?)): integer
+  local function missing(file: string): boolean
+    local kind = link_files.kind_of(file)
+    local source, _ = Fs.read(file)
+    local absolute, _ = Fs.absolute(file)
+    return kind ~= nil and source ~= nil and absolute ~= nil and
+      kept.get(link_key(kept, file, absolute, kind, source)) == nil
+  end
+  local step = math.max(1, #files // sampled)
+  local looked, missed = 0, 0
+  for index = 1, #files, step do
+    looked = looked + 1
+    if missing(files[index]!) then missed = missed + 1 end
+  end
+  if missed * 2 < looked then return 0 end
+  local due: mut {string} = {}
+  for _, file in ipairs(files) do
+    if missing(file) then due[#due + 1] = file end
+  end
+  return MemoFan.fan(#due, function(pieces: {integer}, keep: function(key: string, value: string))
+    local context, recall = opened()
+    local own: mut {string} = {}
+    for _, index in ipairs(pieces) do
+      own[#own + 1] = assert(due[index], "a piece is one of the files due")
+    end
+    local _ = fix.links(context, own, "check", nil, {
+      get = function(_key: string): string? return nil end,
+      put = keep,
+      salt = kept.salt,
+    }, recall)
+  end, kept.put)
 end
 
 --- What is wrong with the links of `files` ([`internal.build.links`]), each line
@@ -1067,7 +1128,7 @@ function fix.links(context: link_resolve.Context, files: {string}, mode?: string
     local key = ""
     local recalled = false
     if memo ~= nil and source ~= nil and absolute ~= nil and kind ~= nil then
-      key = check_memo.key(memo.salt, "links", file .. "\0" .. absolute .. "\0" .. kind .. "\0" .. source)
+      key = link_key(memo, file, absolute, kind, source)
       recalled = recall_links(memo, key, resolver, out, would, redefined)
     end
     if recalled then
@@ -2250,7 +2311,7 @@ local function link_memo(root: string): Sqlite.Handle?, fix.LinkMemo?
   end
   local salt = Hash.hex_sha256(code .. "\0" .. Hash.hex_sha256(own) .. "\0" .. Hash.hex_sha256(prelude) .. "\0" ..
       Hash.hex_sha256(stdlib) .. "\0" .. core)
-  return memo, { db = memo, salt = salt }
+  return memo, fix.link_memo_in(memo, salt)
 end
 
 --- What the links read of a Teal file, from the read memo ([`lay_out_teal`]) by `salt`, for the text the links read:
@@ -2315,12 +2376,15 @@ local function check_links(ctx: Fix)
   local links_unbuilt: string? = nil
   do
     -- Built even where no build has been made yet, so that a link resolves alike whether or not a `cosmic test` ran first.
-    local source = fix.link_context(root, picked.whole, own,
-      function(verb: string): boolean, string
-        if ctx.fresh == true then return true, "" end
-        return rebuild.here(verb, true)
-      end,
-      function(): docs.Sources return docs.databases() end, rebuild.refused)
+    local function context(): fix.LinkSource
+      return fix.link_context(root, picked.whole, own,
+        function(verb: string): boolean, string
+          if ctx.fresh == true then return true, "" end
+          return rebuild.here(verb, true)
+        end,
+        function(): docs.Sources return docs.databases() end, rebuild.refused)
+    end
+    local source = context()
     local memo: Sqlite.Handle? = nil
     local kept: fix.LinkMemo? = nil
     -- Only cosmic's own tree holds the code that resolves, which the salt is made of, and only a projection built from
@@ -2331,6 +2395,13 @@ local function check_links(ctx: Fix)
     local fresh = picked.whole == true or (picked.every == nil and ctx.unbuilt == nil)
     if ctx.checking == true and own and fresh then
       memo, kept = link_memo(root)
+    end
+    -- In a run that is not whole the context builds the projection, which a copy must not do.
+    if kept ~= nil and picked.whole == true then
+      local _ = fix.fan_links(linked, kept, function(): link_resolve.Context, Recall?
+        local recall, _ = recall_reads(root, ctx.read_salt)
+        return context().context, recall
+      end)
     end
     local reads, close_reads = recall_reads(root, ctx.read_salt, memo)
     linked_out = fix.links(source.context, linked, if ctx.checking == true then "check" else "write" end, ctx.facts,
