@@ -218,9 +218,9 @@ static int read_pair (sqlite3_context *ctx, sqlite3_value **argv,
  * vector registers without being allowed to reorder a float sum itself. */
 #define LANES 8
 
-/* For what a scan runs on every row: left to itself, the compiler makes a
- * call of a kernel that more than one place uses, which short vectors
- * feel. */
+/* For what a scan runs on every row. Without it the compiler calls a
+ * kernel that several places use rather than inlining it, and the calls
+ * are a measurable share of a scan of short vectors. */
 #define INLINE __attribute__((always_inline)) inline
 
 static float sum_lanes (const float *s) {
@@ -1101,7 +1101,7 @@ static void quantize (const float *v, size_t dims, unsigned char *bits) {
 }
 
 /* The length of stored row `row`, in double: of its numbers as they are
- * stored, not as they were given. */
+ * stored, not as they were given; an int8 row's is read from its header. */
 static double stored_length (const struct corpus *c, size_t row) {
   size_t dims = c->dims;
   switch (c->storage) {
@@ -1449,7 +1449,8 @@ static double row_squares_wide (const struct corpus *c, size_t row, const float 
   return squared_l2_f16_wide((const _Float16 *)c->data + at, v, c->dims);
 }
 
-/* The dot product of an int8 row's codes and the query's, exact. */
+/* The dot product of an int8 row's codes and the query's: exact, where the
+ * row's `sum` is its codes', as only a hand-made block's may not be. */
 INLINE static double row_codes_dot (const struct corpus *c, size_t row, const struct query *q) {
   const int8_t *codes = (const int8_t *)c->data + row * c->dims;
   return (double)dot_i8_kernel(codes, c->codes[row].sum, q->codes, q->biased, c->dims);
@@ -1472,7 +1473,7 @@ INLINE static double row_distance (const struct corpus *c, size_t row, const str
  * rows whose float sums are redone, and those whose length is too large
  * for 1 over it to be a normal float. */
 __attribute__((cold, noinline)) static double cosine_wide (const struct corpus *c, size_t row,
-                                                             double product, double theirs) {
+                                                           double product, double theirs) {
   double mine = stored_length(c, row);
   /* Only a hand-made block's row reaches here without a length (a
    * stored inverse below a normal float over a vector of zeros): it has
@@ -1495,7 +1496,7 @@ __attribute__((cold, noinline)) static double cosine_wide (const struct corpus *
  * a cosine of -infinity, as SQL's cosine_distance of one is NULL: it
  * ranks below every row that has one. */
 INLINE static double row_key (const struct corpus *c, size_t row, const struct query *q,
-                       enum metric metric) {
+                              enum metric metric) {
   if (metric == L2) return -row_distance(c, row, q);
   bool cosine = metric == COSINE;
   float mine = c->inverse[row], theirs = q->inverse;
@@ -2060,13 +2061,12 @@ static void write_u32 (unsigned char *p, uint32_t x) {
 }
 
 /* Reads `len` bytes at `bytes`, which are 8-aligned, as a block. Returns
- * NULL, or why they are not one; `*b` is then the corpus it serializes,
- * for the scorers: it owns nothing, and nothing is written through it. The
- * header and the length are held
- * exactly, and each row's own length and scale are held to be finite and
- * not negative; the vectors' numbers are not read (that is O(dims *
- * count)), so a hand-made block can hold a number a search scores as NaN,
- * which ranks nowhere. */
+ * NULL with `*b` the corpus the block serializes, for the scorers, or why
+ * they are not one. That corpus owns nothing, and nothing is written
+ * through it. The header and the length are held exactly, and each row's
+ * own length and scale are held to be finite and not negative; the
+ * vectors' numbers are not read (that is O(dims * count)), so a hand-made
+ * block can hold a number a search scores as NaN, which ranks nowhere. */
 static const char *block_view (const unsigned char *bytes, size_t len, struct corpus *b) {
   if (len < BLOCK_HEADER || memcmp(bytes, block_magic, sizeof block_magic) != 0) {
     return "not a vector block";
