@@ -8,6 +8,7 @@ local Net = require("cosmic.net")
 local Passage = require("cosmic.net.passage")
 local Poll = require("cosmic.poll")
 local Server = require("cosmic.http.server")
+local type Stream = require("cosmic.stream")
 local Tailscale = require("cosmic.tailscale")
 local Test = require("cosmic.test")
 local raw = require("internal.cosmic.socket")
@@ -131,20 +132,86 @@ local function test_an_untold_end_is_told_of_later()
   assert(near:close() == true and far:close() == true)
 end
 
---- A frame that is none of the protocol's closes the listener, so the
---- starter holds nothing for it from then.
-local function test_a_frame_of_no_protocol_closes_the_passage()
+--- A frame whose end the child cannot take (here two at once, cut short
+--- as one is where no descriptor is free) frees its place, and the passage
+--- goes on.
+local function test_an_end_the_child_cannot_take_frees_its_place()
   Poll.run(function()
     local gate <close> = assert(Passage.open())
     local listener <close> = child_side(gate)
     gate:started()
-    assert(raw.send(gate.mine:fd(), "x") == 1)
-    local near = assert(gate:dial())
+    local pair = assert(raw.pair())
+    local near, far = pair[1]!, pair[2]!
+    assert(raw.sendfds(gate.mine:fd(), { near:fd(), far:fd() }))
+    gate.held[1] = far
     local none, why = listener:accept()
-    assert(none == nil and why.kind == "closed", tostring(why))
-    while not gate.gone do assert(Clock.sleep(Clock.ms(5))) end
-    assert(#gate.held == 0)
-    assert(near:close())
+    assert(none == nil and why.kind ~= "closed", tostring(why))
+    local after = assert(gate:dial())
+    local taken = assert(listener:accept())
+    while #gate.held > 0 do assert(Clock.sleep(Clock.ms(5))) end
+    assert(not gate.gone)
+    assert(after:close() and taken:close())
+    local _, _ = near:close()
+  end)
+end
+
+--- A Reader over a text, which counts its reads.
+local class Counted is Stream.Reader
+  mut rest: string
+  mut reads: integer
+  skip?: function(Counted, n: integer): (true) | (nil, Failure)
+
+  function close(self): (true) | (nil, Failure)
+    self.rest = ""
+    return true
+  end
+
+  function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
+    self.reads = self.reads + 1
+    if self.rest == "" then return false end
+    local most = max_bytes or #self.rest
+    local data = self.rest:sub(1, most)
+    self.rest = self.rest:sub(most + 1)
+    return data
+  end
+end
+
+--- The longest line is read in two reads, and no byte past it.
+local function test_an_opening_line_is_read_whole()
+  local line = "- 0 - 0 " .. string.rep("w", 16376)
+  local from: Counted = { rest = "16384" .. line .. "rest", reads = 0, skip = nil }
+  assert(Passage.opening(from) == line)
+  assert(from.reads == 2 and from.rest == "rest", tostring(from.reads))
+end
+
+--- A listener whose accept fails with each of `failures` in turn, then is
+--- closed for good.
+local class Failing is Net.Acceptor
+  address: Net.Address
+  mut failures: mut {string}
+
+  function accept(self, _wait_ns?: integer): (Net.Conn) | (nil, Failure)
+    local message = table.remove(self.failures, 1)
+    if message == nil then return nil, Failure.closed("done") end
+    return nil, Failure.new(message)
+  end
+
+  function close(self): (true) | (nil, Failure)
+    self.failures = {}
+    return true
+  end
+end
+
+--- A listener that fails to accept is reported once for failures in a row.
+local function test_a_listener_that_fails_is_reported_once()
+  Poll.run(function()
+    local gate <close> = assert(Passage.open())
+    local _listener <close> = child_side(gate)
+    gate:started()
+    local troubles: mut {string} = {}
+    local failing: Failing = { address = Net.tcp("127.0.0.1", 0), failures = { "no descriptor", "still none" } }
+    gate:serve(failing, { on_error = function(trouble: string) troubles[#troubles + 1] = trouble end })
+    assert(table.concat(troubles, "|") == "accepting: no descriptor", table.concat(troubles, "|"))
   end)
 end
 
@@ -185,6 +252,30 @@ local function test_a_gate_serves_again_after_a_run_that_raised()
     assert(Clock.sleep(Clock.ms(20)))
     assert(listener:close())
     assert(serving:join(Clock.seconds(5)), "the child's end ended nothing: it was not heard")
+  end)
+end
+
+--- A gate with every place full when its run raised hears, in the next,
+--- the child that has taken them since, and passes on.
+local function test_a_full_gate_passes_on_after_a_run_that_raised()
+  local gate <close> = assert(Passage.open())
+  local listener <close> = child_side(gate)
+  gate:started()
+  local raised, _ = pcall(Poll.run, function()
+    for _ = 1, 64 do
+      local _ = assert(gate:dial())
+    end
+    error("a task failed")
+  end)
+  assert(not raised and #gate.held == 64)
+  for _ = 1, 64 do
+    assert(assert(listener:accept()):close())
+  end
+  Poll.run(function()
+    local near = assert(gate:dial())
+    local far = assert(listener:accept())
+    while #gate.held > 0 do assert(Clock.sleep(Clock.ms(5))) end
+    assert(near:close() and far:close())
   end)
 end
 

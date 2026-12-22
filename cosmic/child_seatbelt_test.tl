@@ -585,11 +585,20 @@ local function test_a_held_program_starts_no_setuid_program_and_no_job(tmp: stri
   end
   assert(checked > 0, "none of crontab, at and sudo is setuid here")
   local label, made = "cosmic-seatbelt-test-" .. tostring(sys.getpid()), real .. "/made"
-  local result = run({ "/bin/launchctl", "submit", "-l", label, "--", "/usr/bin/touch", made }, policy)
+  local function removed()
+    local _, _ = Child.run({ "/bin/launchctl", "remove", label }, { stdout = "capture", stderr = "capture",
+      stdin = "null", timeout_ns = Clock.seconds(5) })
+  end
+  local submit: {string} = { "/bin/launchctl", "submit", "-l", label, "--", "/usr/bin/touch", made }
+  local result = run(submit, policy)
   assert(Clock.sleep(Clock.seconds(1)))
-  local _, _ = Child.run({ "/bin/launchctl", "remove", label }, { stdout = "capture", stderr = "capture",
-    stdin = "null", timeout_ns = Clock.seconds(5) })
+  removed()
   expect(not result.ok and not (assert(Fs.status(made))).exists, result)
+  -- The same job is taken from a program held to nothing.
+  local plain = assert(Child.run(submit, { stdout = "capture", stderr = "capture", stdin = "null",
+    timeout_ns = Clock.seconds(5) }))
+  removed()
+  expect(plain.ok, plain)
 end
 
 --- Elsewhere a mark is made, and ending what it finds is refused: a run's

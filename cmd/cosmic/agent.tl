@@ -289,9 +289,9 @@ local record Run
   complain: function(line: string)
   --- The variables Fs.data_dir and Fs.cache_dir read.
   environment: {string: string}
-  --- On macOS, under --sandbox write: what finds the processes the run's
-  --- commands started, granted in each policy ([`Sandbox.mark`]), so the
-  --- run's end ends them before it lets its .git go.
+  --- On macOS: what finds the processes the run's commands and sandboxed
+  --- MCP servers started, granted in each policy ([`Sandbox.mark`]), so the
+  --- run's end ends them, before it lets a .git it holds go.
   mut mark?: Sandbox.Mark
   --- The descriptor that holds `mark`'s `held` file locked while the run
   --- lives, so another run tells a live run's mark from one left behind.
@@ -1546,7 +1546,7 @@ local function end_left_marks(locks: string): {string}?, string
         end
         if ended > 0 then
           said[#said + 1] = "ended " .. String.counted(ended, "process", "processes") ..
-            " an earlier run's commands left running"
+            " an earlier run left running"
         end
         Sandbox.unmark(mark)
       end
@@ -1586,6 +1586,39 @@ local function new_mark(locks: string): Marked?, string
   return nil, mark.dir .. "/held: " .. why_not
 end
 
+--- Marks a run on macOS that holds no .git (--sandbox read or off): its
+--- commands and its MCP servers, which their own policies hold whatever
+--- --sandbox says, may leave processes too. Nothing is taken aside at its
+--- end that one could outlive, so where the mark cannot be had the run says
+--- so and goes on.
+local function mark_run(r: Run)
+  if not Sandbox.on_macos() then return end
+  local why = ""
+  local data, data_why = Fs.data_dir("cosmic", { environment = r.environment })
+  if data == nil then
+    why = "no data directory: " .. tostring(data_why)
+  else
+    local locks = data .. "/agent"
+    local made, made_why = Fs.mkdirs(locks, 0x1c0)
+    if not made then
+      why = locks .. ": " .. tostring(made_why)
+    else
+      local said, left_why = end_left_marks(locks)
+      for _, line in ipairs(said or {}) do
+        r.complain(line)
+      end
+      if said == nil then r.complain(left_why) end
+      local marked, mark_why = new_mark(locks)
+      if marked ~= nil then
+        r.mark, r.mark_lock = marked.mark, marked.lock
+        return
+      end
+      why = mark_why
+    end
+  end
+  r.complain("a process a command or an MCP server leaves behind is not ended with the run: " .. why)
+end
+
 --- The empty .git a run of `sub` holds in its working directory under
 --- --sandbox write ([`Policy.hold_git`]), for the whole run, so its end
 --- can take it away: held by the outermost process alone (not the held
@@ -1598,7 +1631,9 @@ end
 --- end that its commands made (security estimate D101).
 local function hold_git(r: Run, sub: string, got: Flags.Parsed): Policy.Held?, string
   if SESSIONS[sub] ~= true and (sub ~= "policy" or #got.words > 0) then return nil, "" end
-  if r.io.env("COSMIC_AGENT_HELD") == "1" or (got.values["--sandbox"] or "write") ~= "write" then
+  if r.io.env("COSMIC_AGENT_HELD") == "1" then return nil, "" end
+  if (got.values["--sandbox"] or "write") ~= "write" then
+    if sub ~= "policy" then mark_run(r) end
     return nil, ""
   end
   -- `policy` runs no command: where there is nothing to lock in, it shows
@@ -1725,7 +1760,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
           "; the next sandboxed run ends them first, and the next run here takes aside what they made")
     else
       if ended > 0 then
-        complain("ended " .. String.counted(ended, "process", "processes") .. " the run's commands left running")
+        complain("ended " .. String.counted(ended, "process", "processes") .. " the run left running")
       end
       Sandbox.unmark(mark)
     end
@@ -1760,7 +1795,7 @@ end
 verb.spec = {
   name = "agent",
   guide = "more quick tools",
-  tests = { "cmd.cosmic.agent_test", "cmd.cosmic.agent_held_test", "cmd.cosmic.agent_serve_test" },
+  tests = { "cmd.cosmic.agent_test", "cmd.cosmic.agent_held_test", "cmd.cosmic.agent_mark_test", "cmd.cosmic.agent_serve_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
   bare = true,
   takes = "ask, chat, resume, rpc, serve, sessions, show, prompt, policy or worker, and its options",

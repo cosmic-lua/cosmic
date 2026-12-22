@@ -147,16 +147,35 @@ local function report(opts: ServeOptions?, trouble: string)
   local _, _ = Fs.put(Fs.stderr, "passage: " .. trouble .. "\n")
 end
 
---- The next `count` bytes of `conn`, or nil and why it gave fewer.
-local function exactly(conn: Net.Conn, count: integer): string?, string
+--- The next `count` bytes of `from`, or nil and why it gave fewer.
+local function exactly(from: Stream.Reader, count: integer): string?, string
   local got = ""
   while #got < count do
-    local data, why = conn:read(count - #got)
+    local data, why = from:read(count - #got)
     if data == nil then return nil, why.message end
     if data == false then return nil, "the starter closed it" end
     got = got .. data
   end
   return got, ""
+end
+
+--- The opening line `from` begins with, read by its length, and nothing
+--- past it.
+local function opening(from: Stream.Reader): (string) | (nil, Failure)
+  local digits, digits_why = exactly(from, LENGTH_DIGITS)
+  if digits == nil then
+    return nil, Failure.new("passage: the connection ended before its opening line: " .. digits_why)
+  end
+  local length = if digits:find("^%d+$") ~= nil then math.tointeger(tonumber(digits)) else nil end
+  if length == nil or length < 1 or length > MOST_LINE then
+    return nil, Failure.new("passage: a connection opened with no length of its line, up to " ..
+        String.counted(MOST_LINE, "byte"))
+  end
+  local line, line_why = exactly(from, length)
+  if line == nil then
+    return nil, Failure.new("passage: the connection ended before its opening line: " .. line_why)
+  end
+  return line
 end
 
 --- The child's side: a listener over the channel at a descriptor, whose
@@ -179,8 +198,7 @@ local class Listener is Net.Acceptor
   --- seconds at a time for that line, which the starter writes at once.
   --- Nil and a [`Failure`] where none comes in time, the starter has
   --- closed its end, or what came is no connection of this protocol,
-  --- whose end is closed. A frame that is none of this protocol's closes
-  --- the listener, as the starter's closing does.
+  --- whose end is closed, as one there was no descriptor free for is.
   function accept(self, wait_ns?: integer): (Net.Conn) | (nil, Failure)
     Poll.checked_ns(wait_ns, "net", "wait_ns", 2)
     local wait = wait_ns or self.limit
@@ -194,14 +212,9 @@ local class Listener is Net.Acceptor
         errno = number or 0
         return got
       end)
-      if not taken then
-        -- Whether an end was taken is not known, so the starter could be
-        -- told neither: closing tells it to hold none.
-        local _, _ = self:close()
-        return nil, Failure.closed("passage: the starter sent a descriptor this process keeps")
-      end
-      if received ~= nil then
-        local socket = received[1]!
+      local ends: {raw.Socket}? = if taken then received else nil end
+      if ends ~= nil then
+        local socket = ends[1]!
         self.owed = self.owed + 1
         local heard, heard_why = self:tell()
         if not heard then
@@ -215,9 +228,18 @@ local class Listener is Net.Acceptor
         end
         return self:opened(socket)
       end
-      if errno == raw.EPROTO then
-        local _, _ = self:close()
-        return nil, Failure.closed("passage: the starter closed the passage")
+      if not taken or errno == raw.EPROTO then
+        -- The starter has gone, or its frame gave no end this process can
+        -- hold: the starter is told that one is done with all the same, and
+        -- only one that has gone cannot be.
+        self.owed = self.owed + 1
+        local heard, _ = self:tell()
+        if not heard then
+          local _, _ = self:close()
+          return nil, Failure.closed("passage: the starter closed the passage")
+        end
+        return nil, Failure.new("passage: the starter sent what this process could not take: no descriptor was free, or " ..
+            (if taken then "it is no connection" else "it is one this process keeps" end))
       end
       if errno ~= raw.EAGAIN then return nil, Failure.new("passage: " .. tostring(errno)) end
       local left: integer? = if deadline ~= nil then math.max(deadline - Clock.monotonic_ns(), 0) else nil end
@@ -246,18 +268,10 @@ local class Listener is Net.Acceptor
   --- Internal: the connection over `socket`, once its opening line is read.
   function opened(self, socket: raw.Socket): (Net.Conn) | (nil, Failure)
     local reading = Connection.new(socket, LINE_NS)
-    local digits, why = exactly(reading, LENGTH_DIGITS)
-    local length = if digits ~= nil and digits:find("^%d+$") ~= nil then math.tointeger(tonumber(digits)) else nil end
-    if digits ~= nil and (length == nil or length < 1 or length > MOST_LINE) then
-      local _, _ = reading:close()
-      return nil, Failure.new("passage: a connection opened with no length of its line, up to " ..
-          String.counted(MOST_LINE, "byte"))
-    end
-    local line: string? = nil
-    if length ~= nil then line, why = exactly(reading, length) end
+    local line, why = opening(reading)
     if line == nil then
       local _, _ = reading:close()
-      return nil, Failure.new("passage: the connection ended before its opening line: " .. why)
+      return nil, why
     end
     local peer_host, peer_port, at_host, at_port, whois = line:match("^(%S+) (%d+) (%S+) (%d+) (.+)$")
     if peer_host == nil then
@@ -412,6 +426,9 @@ local class Gate
     end
     if self.closed then return nil, Failure.new("passage: the gate is closed") end
     if self.gone then return nil, Failure.new("passage: the child's end is gone") end
+    -- Heard from here on: after a run that raised, what frees the places
+    -- may wait unread.
+    if #self.held >= MOST_HELD then self:listening() end
     -- A child slow to accept is waited on, as a full channel is.
     local waited = Clock.monotonic_ns() + LINE_NS
     while #self.held >= MOST_HELD and not self.closed and not self.gone do
@@ -669,7 +686,11 @@ local record passage
   type Listener = Listener
   type ServeOptions = ServeOptions
   type Serving = Serving
+  --- Internal: the opening line a connection begins with.
+  opening: function(from: Stream.Reader): (string) | (nil, Failure)
 end
+
+passage.opening = opening
 
 --- A new passage: a channel whose `child_fd` a child is handed. Nil and
 --- a [`Failure`] where no socket pair can be made.
