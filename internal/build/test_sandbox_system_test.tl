@@ -1,11 +1,8 @@
 --- `cosmic test`'s sandboxed worker (internal/build/test_sandbox.tl) for a module
---- that declares `system`, and a process such a module's test confines
---- (internal.build.confine's `confine`): the cases of
---- internal/build/test_sandbox_test.tl and internal/build/confine_test.tl
+--- that declares `system`: the cases of internal/build/test_sandbox_test.tl
 --- that look for the system's own paths, which only a worker given them
 --- has to give, and so the ones that declare them themselves. The cases
 --- that need a file of the host are in
---- internal/build/test_sandbox_system_confined_test.tl and
 --- internal/build/test_sandbox_system_hint_test.tl.
 
 local Sandbox = require("cosmic.sandbox")
@@ -38,7 +35,7 @@ local function test_a_module_that_declares_system_is_given_the_system_profile(tm
     network = {}, tool = false, store = false, system = true }
   local plan = test_sandbox.plan(root, scratch, inputs, {})
   assert(plan.trouble == "", plan.trouble)
-  assert(not support.holds(assert(plan.sandbox.unveil).reads, "/usr"))
+  assert(not support.holds(plan.reads, "/usr"))
   local policy = assert(test_policy.worker(plan, inputs))
   assert(support.holds(Sandbox.profiles(policy), "system"))
 end

@@ -23,7 +23,7 @@ local Fake = require("cosmic.fake")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Test = require("cosmic.test")
-local Udp = require("internal.build.udp_fixture")
+local DnsQuestion = require("internal.build.dns_question_fixture")
 local sys = require("cosmic.sys")
 local SeatbeltFixture = require("internal.build.seatbelt_fixture")
 -- The main of the fake the children run, in this test's closure.
@@ -309,11 +309,11 @@ end
 
 --- Whether a datagram `program`, the fake, sent under `text` reached `socket`:
 --- a name server's query, sent as a lookup of a name sends it.
-local function udp_arrives(program: string, socket: Udp.Bound, text: string, port: integer, host: string): string
+local function udp_arrives(program: string, socket: Net.Datagram, text: string, port: integer, host: string): string
   local ended = run_under(text, {}, { program, "query", host, tostring(port), "ping.test" })
   assert(ended.started and ended.text:find("asked", 1, true) ~= nil, "the fake sent nothing: " .. ended.why .. brief(ended.text))
-  local packet = Udp.receive(socket, Clock.ms(100))
-  local arrived = packet ~= nil and Udp.question(packet.data).name == "ping.test"
+  local packet = socket:receive(Clock.ms(100))
+  local arrived = packet ~= nil and DnsQuestion.question(packet.data).name == "ping.test"
   return (if arrived then "DELIVERED" else "not delivered" end) .. " (" .. brief(ended.text) .. ")"
 end
 
@@ -333,20 +333,20 @@ local function test_a_port_rule_and_udp(tmp: string)
   SeatbeltFixture.macos_only()
   local program = fake(tmp)
   local report = new_report()
-  local allowed <close> = assert(Udp.bind("127.0.0.1", 0))
+  local allowed <close> = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
   local allowed_port = port_of(allowed.address)
-  local other <close> = assert(Udp.bind("127.0.0.1", 0))
+  local other <close> = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
   local other_port = port_of(other.address)
   local text = profile(BASE, Array.at(forms(allowed_port), 1).lines)
   local to_rule = udp_arrives(program, allowed, text, allowed_port, "127.0.0.1")
   table.insert(report, "udp 127.0.0.1:" .. tostring(allowed_port) .. " (rule's port): " .. to_rule)
   local to_other = udp_arrives(program, other, text, other_port, "127.0.0.1")
   table.insert(report, "udp 127.0.0.1:" .. tostring(other_port) .. " (other port): " .. to_other)
-  local v6 = Udp.bind("::1", allowed_port)
+  local v6 = Net.datagram(Net.udp("::1", allowed_port))
   if v6 ~= nil then
     table.insert(report, "udp [::1]:" .. tostring(allowed_port) .. " (rule's number): " ..
         udp_arrives(program, v6, text, allowed_port, "::1"))
-    v6:close()
+    local _, _ = v6:close()
   else
     report[#report + 1] = "udp ::1: no socket to send to"
   end

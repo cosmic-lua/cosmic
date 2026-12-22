@@ -13,6 +13,8 @@
 --- by the time spent in each, to find where a program spends it. Under
 --- `COSMIC_PROFILE` ([doc/performance.md](../doc/performance.md)) a span is a span of the profile too,
 --- and [`phase`] marks a stretch for the profile alone.
+---
+--- A test of code that waits holds the clock with [`cosmic.clock.testing`], and so does not wait.
 
 local Failure = require("cosmic.failure")
 local sys = require("cosmic.sys")

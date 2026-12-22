@@ -40,7 +40,8 @@
 --- - `serve` runs one session, as `rpc` does, and shows it as a web page on
 ---   this machine (`--port`, default 8765). It prints a URL with a secret
 ---   token: open it once, and the browser keeps a cookie. The page sends
----   prompts, steers and stops a turn. The server holds no key and runs no
+---   prompts, with images and sounds, steers and stops a turn. The server
+---   signs no request, and runs no
 ---   tool; the session behind it does, held to the sandbox as every
 ---   session is. Close the page and the session goes on; reopen it and the
 ---   page shows what happened.
@@ -94,7 +95,10 @@
 ---
 --- The rpc commands are:
 ---
---- - `{"type":"prompt","text":"..."}` runs a turn.
+--- - `{"type":"prompt","text":"..."}` runs a turn. `"attachments"`, a
+---   list of files, each its bytes in base64, adds images and sounds, as
+---   `ask --image` and `--audio` do, with their limits. `follow_up`
+---   takes them too, and `steer` takes none.
 --- - `steer` goes to the model after the running tool, and skips the
 ---   calls after it.
 --- - `follow_up` runs after the turn.

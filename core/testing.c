@@ -3,7 +3,7 @@
  * names, so the table internal/cosmic/testing.d.tl declares is the one
  * every core registers, but each instrument raises rather than
  * instrument. No shipped core has an allocator a program can make
- * fail. The five raw namespace calls (core/namespace_calls.c), the
+ * fail. What a held clock stands on (core/syscalls.c), the five raw namespace calls (core/namespace_calls.c), the
  * vector kernel selector (core/vector.c) and the entropy source
  * (core/crypto.c) are no instruments: they are real here, as in the
  * checked core, and not stand-ins.
@@ -42,6 +42,7 @@ int cosmic_open_testing (lua_State *L) {
   cosmic_add_namespace_calls(L);
   cosmic_add_test_thread(L);
   cosmic_add_start_memory(L);
+  cosmic_add_held_waits(L);
   cosmic_add_vector_kernel(L);
   cosmic_add_entropy_source(L);
   lua_pushliteral(L, COSMIC_CONFIGURATION_NAME);

@@ -152,6 +152,22 @@ local function test_isolate_file_has_a_proc_of_its_own_holding_its_own_processes
   assert(mounts.code == 0 and mount_at(mounts.said, "/proc") ~= nil, mounts.said)
 end
 
+--- A child in a pid namespace of its own that catches nothing is ended by a
+--- timeout's SIGTERM, not left for the SIGKILL after the grace period: it is
+--- its namespace's pid 2, not the pid 1 that would pass over a signal it does
+--- not catch from outside the namespace.
+local function test_a_timeout_ends_a_child_of_a_pid_space_that_catches_nothing(tmp: string)
+  local at = placed(tmp)
+  local ran, why = Child.run({ at.probe, "sleep-forever" }, { cwd = at.work, timeout_ns = 200000000,
+    policy = { isolate = { "file" }, grants = at.grants }, stdout = "null", stderr = "null" })
+  if ran == nil then
+    assert(ChildPolicy.unsandboxable(tostring(why)), why)
+    Test.skip(tostring(why))
+    return
+  end
+  assert(ran.timed_out and ran.signal == sys.SIGTERM, "ended by " .. tostring(ran.signal))
+end
+
 local function test_a_grant_with_from_appears_at_its_name_and_the_host_path_does_not(tmp: string)
   local at = placed(tmp)
   assert(Fs.mkdirs(tmp .. "/hostdata"))
@@ -285,6 +301,18 @@ local function test_a_grant_of_tmp_with_x_makes_the_sandboxs_own_tmp_executable(
     grants = at.grants }
   local named = ChildPolicy.under(at.probe, elsewhere, at.work, { "env-of", "TMPDIR" })
   assert(named.said == "TMPDIR=/tmp\n", named.said)
+  -- One in a directory granted w and c stays, but not where the grant reads alone.
+  -- Its own name in the root, since one beneath /tmp stays whatever grants it.
+  local dir = assert(Fs.absolute(tmp)) .. "/granted"
+  assert(Fs.mkdirs(dir .. "/temp"))
+  local function named_under(want: string, ...: Sandbox.Grant)
+    local inside: Sandbox.Policy = { isolate = { "file" }, setup = { tmp = true, set_env = { TMPDIR = "/granted/temp" } },
+      grants = ChildPolicy.with(at.grants, ...) }
+    local said = ChildPolicy.under(at.probe, inside, at.work, { "env-of", "TMPDIR" }).said
+    assert(said == "TMPDIR=" .. want .. "\n", said)
+  end
+  named_under("/granted/temp", { path = "/granted", from = dir, letters = "rwxc" })
+  named_under("/tmp", { path = "/granted", from = dir, letters = "rx" })
   for _, bad in ipairs({ "/tmp/../etc", "/tmp/./x", "/tmp/a/../b" }) do
     local odd_dir: Sandbox.Policy = { isolate = { "file" }, setup = { tmp = true, set_env = { TMPDIR = bad } },
       grants = at.grants }

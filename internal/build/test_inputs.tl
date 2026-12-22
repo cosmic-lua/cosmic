@@ -116,13 +116,10 @@ local record test_inputs
 end
 
 --- The variables every test may read undeclared, which a sandboxed
---- worker is given pinned: what the fuzzer reads, how a
---- test of the sandbox itself confines what it starts (COSMIC_SANDBOX,
---- [`confine.must_confine`]), and what a process of the program
+--- worker is given pinned: what the fuzzer reads, and what a process of the program
 --- running the tests reads to run at all
 --- ([`Test.runtime_environment`]).
-local pinned_env: mut {string} = { "FUZZ_SEED", "FUZZ_ITERS", "FUZZ_SECONDS", "FUZZ_CASE",
-  "COSMIC_SANDBOX" }
+local pinned_env: mut {string} = { "FUZZ_SEED", "FUZZ_ITERS", "FUZZ_SECONDS", "FUZZ_CASE" }
 for _, name in ipairs(Test.runtime_environment) do
   pinned_env[#pinned_env + 1] = name
 end

@@ -1,5 +1,5 @@
---- What cosmic/child_lua_test.tl, cosmic/child_lua_strays_test.tl,
---- cosmic/child_tool_test.tl and cosmic/child_sandbox_tool_test.tl share:
+--- What cosmic/child_lua_test.tl, cosmic/child_lua_strays_test.tl
+--- and cosmic/child_tool_test.tl share:
 --- a child that is this program again, past its launcher, running a Lua
 --- chunk, the chunk prefixes that build one, and the pid of a child's
 --- process on the host. Test support.
@@ -63,7 +63,7 @@ end
 --- The pid, in this process's pid namespace, of the process that `pid`
 --- names in the pid namespace of `within`, a live child of this process.
 --- It is `pid` unless `within` was started in a pid namespace of its own
---- (a `sandbox` that unveils); then the process is found by the last
+--- (a `policy` with `isolate`); then the process is found by the last
 --- number of its NSpid, and the result is nil if none matches. A process
 --- started without one is in the worker's namespace, sandboxed or not.
 function child_lua_fixture.host_pid(within: integer, pid: integer): integer?

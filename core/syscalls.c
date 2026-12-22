@@ -322,6 +322,84 @@ static int process_seen (lua_State *L) {
   return 4;
 }
 
+/* Whether this process has a child it has not reaped, asked without
+ * reaping any, nor reading a /proc that a sandbox may hide. */
+static int has_child (lua_State *L) {
+  siginfo_t info;
+  int answer;
+  COSMIC_RETRY(answer, waitid(P_ALL, 0, &info, WEXITED | WNOHANG | WNOWAIT));
+  lua_pushboolean(L, answer == 0 || errno != ECHILD);
+  return 1;
+}
+
+/* What a hold stands in for, in the order of its arguments. */
+static const struct {
+  const char *module, *name;
+} waits[] = {
+  {"cosmic.sys", "clock_gettime"}, {"cosmic.sys", "nanosleep"},           {"cosmic.sys", "poll"},
+  {"cosmic.sys", "epoll_wait"},    {"internal.cosmic.http", "pump_fds"}, {"internal.cosmic.http", "pump"},
+};
+#define WAITS ((int)(sizeof waits / sizeof *waits))
+
+/* The registry key of the list of functions a hold took out. */
+static const char held_waits = 0;
+
+/* Pushes the loaded module that has the `i`th wait; raises where it is not loaded. */
+static void push_waits_module (lua_State *L, int i) {
+  luaL_getsubtable(L, LUA_REGISTRYINDEX, LUA_LOADED_TABLE);
+  if (lua_getfield(L, -1, waits[i].module) != LUA_TTABLE) luaL_error(L, "hold_waits: %s is not loaded", waits[i].module);
+  lua_remove(L, -2);
+}
+
+/* Puts the functions given in the tables of the modules that have them, in
+ * place of their own. The callers read those tables at each call, so a
+ * program that never holds the clock pays nothing for this. */
+static int hold_waits (lua_State *L) {
+  for (int i = 0; i < WAITS; i++) luaL_checktype(L, i + 1, LUA_TFUNCTION);
+  lua_settop(L, WAITS);
+  if (lua_rawgetp(L, LUA_REGISTRYINDEX, &held_waits) != LUA_TNIL) return luaL_error(L, "hold_waits: held already");
+  lua_createtable(L, WAITS, 0);
+  int own = lua_gettop(L);
+  for (int i = 0; i < WAITS; i++) {
+    push_waits_module(L, i);
+    lua_getfield(L, -1, waits[i].name);
+    lua_rawseti(L, own, i + 1);
+    lua_pop(L, 1);
+  }
+  lua_rawsetp(L, LUA_REGISTRYINDEX, &held_waits);
+  for (int i = 0; i < WAITS; i++) {
+    push_waits_module(L, i);
+    lua_pushvalue(L, i + 1);
+    lua_setfield(L, -2, waits[i].name);
+    lua_pop(L, 1);
+  }
+  return 0;
+}
+
+/* Puts back what [`hold_waits`] took out; nothing where none is held. */
+static int release_waits (lua_State *L) {
+  lua_settop(L, 0);
+  if (lua_rawgetp(L, LUA_REGISTRYINDEX, &held_waits) != LUA_TTABLE) return 0;
+  for (int i = 0; i < WAITS; i++) {
+    push_waits_module(L, i);
+    lua_rawgeti(L, 1, i + 1);
+    lua_setfield(L, -2, waits[i].name);
+    lua_pop(L, 1);
+  }
+  lua_pushnil(L);
+  lua_rawsetp(L, LUA_REGISTRYINDEX, &held_waits);
+  return 0;
+}
+
+void cosmic_add_held_waits (lua_State *L) {
+  lua_pushcfunction(L, has_child);
+  lua_setfield(L, -2, "has_child");
+  lua_pushcfunction(L, hold_waits);
+  lua_setfield(L, -2, "hold_waits");
+  lua_pushcfunction(L, release_waits);
+  lua_setfield(L, -2, "release_waits");
+}
+
 void cosmic_add_start_memory (lua_State *L) {
   lua_pushcfunction(L, start_memory);
   lua_setfield(L, -2, "start_memory");
@@ -374,9 +452,6 @@ COSMIC_SYSCALL(environ, 0) {
 
 COSMIC_SYSCALL(exit, 1) {
   int status = cosmic_optint(L, 1, 0);
-#if defined(__linux__)
-  cosmic_end_sandboxes();
-#endif
   cosmic_coverage_report(); /* _exit runs no atexit handler */
   cosmic_profile_report();
   _exit(status); /* exits: the process boundary has no caller to return to */
@@ -929,10 +1004,6 @@ COSMIC_SYSCALL(execve, 3) {
   char **given = cosmic_coverage_environment(envp);
   char told_in[COSMIC_LOADS_PATH];
   cosmic_coverage_told_in(envp, given, told_in);
-#if defined(__linux__)
-  /* The program this process becomes knows of none. */
-  cosmic_remove_left_roots();
-#endif
   /* Lowered before the report, which credits what lowers it; a report
    * whose file finds no room under the lowered limit is left unwritten. */
   struct rlimit raised;

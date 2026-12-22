@@ -776,7 +776,7 @@ local class Connected is Control.Client
       if not self.closed then
         local posted = self:send(path, given, {}, C2N_REPLY_NS, "")
         if posted ~= nil then
-          local _ = body_of(posted, BODY_MOST)
+          local _, _ = body_of(posted, BODY_MOST)
           local _, _ = posted:close()
         end
       end

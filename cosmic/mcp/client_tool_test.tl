@@ -5,6 +5,7 @@
 local Child = require("cosmic.child")
 local Client = require("cosmic.mcp.client")
 local Clock = require("cosmic.clock")
+local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
@@ -44,6 +45,39 @@ end
   local said = assert(session:call("twice", { n = 21 }))
   assert(assert(said.content[1]).text == "42")
   assert(session:close())
+end
+
+--- A policy, layers, credentials and routes reach the server's start ([`Client.spawn`] copies the options): each of these is refused by
+--- [`Child.start`] for what it alone sees, before anything starts.
+local function test_a_spawn_passes_on_what_holds_its_server()
+  local forever = Child.FOREVER
+  local function dial(_: string, _: integer, _: integer): (nil, Failure)
+    return nil, Failure.new("not dialed")
+  end
+  local cases: {string:Child.Options} = {
+    ["env"] = { timeout_ns = forever, env = {}, policy = { grants = {} } },
+    ["layers is empty"] = { timeout_ns = forever, layers = {} },
+    ["credentials"] = { timeout_ns = forever, policy = { grants = {} }, credentials = { user = 1, group = 1 } },
+    ["routes need a policy"] = { timeout_ns = forever, routes = { ["example.com:443"] = dial } },
+  }
+  for said, options in pairs(cases) do
+    local ok, why = pcall(function()
+      local _, _ = Client.spawn({ "/bin/true" }, options)
+    end)
+    assert(not ok, said .. ": the server's start took it")
+    assert(tostring(why):find("child: ", 1, true) ~= nil and tostring(why):find(said, 1, true) ~= nil, tostring(why))
+  end
+end
+
+--- A stderr that would mix with the protocol, or that no one could read, is refused.
+local function test_a_spawn_refuses_a_stderr_the_session_cannot_have()
+  local refused: {Child.Stderr} = { "stdout", "stream" }
+  for _, stderr in ipairs(refused) do
+    local ok, why = pcall(function()
+      local _, _ = Client.spawn({ "/bin/true" }, { timeout_ns = Child.FOREVER, stderr = stderr })
+    end)
+    assert(not ok and tostring(why):find("mcp: spawn: opts.stderr", 1, true) ~= nil, tostring(why))
+  end
 end
 
 --- [`McpServer.Instance.main`] with `--http`: the server says its URL on stderr, and a client with the token asks it.

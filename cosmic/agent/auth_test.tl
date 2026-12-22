@@ -3,6 +3,7 @@
 
 local agent_fixture = require("internal.build.agent_fixture")
 local Auth = require("cosmic.agent.auth")
+local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
@@ -54,4 +55,23 @@ local function test_federation_exchanges_the_identity_token()
     return nil
   end, "https://api.test")
   assert(partial == nil and partial_why:find("no credential") ~= nil)
+end
+
+--- A secret is handed on byte for byte, one that is not UTF-8 too, and one that is not set stays so; the variables a
+--- child is handed hold none.
+local function test_secrets_are_handed_on_as_they_are()
+  local odd = "a=b\255\n"
+  assert(Env.with("OPENROUTER_API_KEY", odd, function()
+    assert(Env.with("ANTHROPIC_AUTH_TOKEN", nil, function()
+      local handed = assert(Auth.hand())
+      assert(handed.env["OPENROUTER_API_KEY"] == nil and handed.env[Auth.KEYS_VARIABLE] == tostring(Auth.KEYS_FD))
+      -- take closes the descriptor it reads, so release has nothing to close here.
+      local fd = assert(handed.fds[Auth.KEYS_FD])
+      assert(Env.set("OPENROUTER_API_KEY", nil))
+      assert(Env.set(Auth.KEYS_VARIABLE, tostring(fd)))
+      assert(Auth.take())
+      assert(Env.get("OPENROUTER_API_KEY") == odd and Env.get("ANTHROPIC_AUTH_TOKEN") == nil)
+      assert(Env.get(Auth.KEYS_VARIABLE) == nil)
+    end))
+  end))
 end

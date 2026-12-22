@@ -49,3 +49,19 @@ local function test_a_connection_is_reused_for_the_same_roots_alone()
       tostring(why):find("not correctly signed by the trusted CA", 1, true) ~= nil), why)
   end)
 end
+
+--- A POST could not be sent again over a kept connection the server
+--- drops as it goes, so it takes one only within seconds of the last
+--- response, and a new one after.
+local function test_a_post_takes_no_connection_long_idle()
+  serving(function(base: string)
+    local function posted(): string
+      return assert(Http.request("POST", base, { timeout_ns = Clock.seconds(20), roots = "none",
+        ca = fixture("ca.pem"), body = "x" })).body
+    end
+    local first = posted()
+    assert(posted() == first, "a POST at once came on another connection")
+    assert(Clock.sleep(Clock.ms(2100)))
+    assert(posted() ~= first, "a POST took a connection idle for over two seconds")
+  end)
+end

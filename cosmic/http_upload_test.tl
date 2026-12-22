@@ -168,7 +168,7 @@ local function test_a_redirect_that_would_send_the_body_again_fails()
   assert(Server.serving({
     handle = function(req: Server.Request): Server.Reply
       seen = seen + 1
-      local _ = Stream.read_all(req.body)
+      local _, _ = Stream.read_all(req.body)
       return { status = 307, headers = { ["Location"] = "/again" } }
     end,
   }, function(address: Net.Address)

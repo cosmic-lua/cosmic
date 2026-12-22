@@ -27,7 +27,7 @@ local function plan_of(reads: {string}, writes: {string}, at: {string:string},
   for _, path in ipairs(runs) do
     running[path] = true
   end
-  return { sandbox = { unveil = { reads = reads, writes = writes, at = at }, offline = true },
+  return { reads = reads, writes = writes, at = at,
     env = {}, over = 0, trouble = "", runs = running, store = test_sandbox.held_store, own_scratch = false, why_shared = "" }
 end
 
