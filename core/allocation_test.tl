@@ -748,6 +748,39 @@ local function test_csv_leaves_nothing_whenever_an_allocation_fails(tmp: string)
   assert_c_heap(bytes, blocks, "a CSV load under refusal")
 end
 
+--- A load that raises holds no text, whatever is refused after it. Where the rest is granted it leaves no savepoint
+--- either, so a transaction can start.
+local function test_a_load_that_raises_leaves_its_handle_as_it_was(tmp: string)
+  local path = tmp .. "/rows.csv"
+  local text = "a,b\n1,2\n"
+  assert(Fs.write(path, text))
+  local db = assert(Sqlite.memory())
+  local sources: {Csv.Source} = { { text = text }, { path = path } }
+  for _, source in ipairs(sources) do
+    -- Made here, since a refusal outside pcall would end the test.
+    local function loads() local _, _ = Csv.load(db, "t", source) end
+    for _, once in ipairs({ true, false }) do
+      local after, refused = 0, 0
+      repeat
+        testing.fail_allocations(after, once)
+        local _, _ = pcall(loads)
+        refused = testing.allow_allocations()
+        -- With every later allocation refused, the rollback can be refused too.
+        if not once then local _, _ = db:exec("ROLLBACK") end
+        assert(db:exec("BEGIN; DROP TABLE IF EXISTS main.t; COMMIT"))
+        after = after + 1
+      until refused == 0
+      assert(after > 1, "a load allocates")
+    end
+  end
+  for n = 1, 1000 do
+    local held = "cosmic_csv_load_" .. tostring(n)
+    local ok, why = db:exec("CREATE VIRTUAL TABLE temp.x USING csv(held=" .. held .. ")")
+    assert(not ok and tostring(why):find("no text is held as '" .. held .. "'", 1, true) ~= nil, tostring(why))
+  end
+  assert(db:close())
+end
+
 --- A vector of four small numbers that differ by `i`, so a corpus of
 --- them has distinct rows, some of them zero-free.
 local function corpus_vector(i: integer): string

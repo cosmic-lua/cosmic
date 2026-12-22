@@ -489,23 +489,25 @@ function Csv.load(handle: Sqlite.Handle, name: string, source: Csv.Source): (Csv
     error("csv: load reads a path or a text, one of them", 2)
   end
   parameter = parameter .. ", delimiter=" .. literal(delimiter)
-  if text == nil then return copy_through(handle, name, source, own, parameter) end
   local function copied(): (Csv.Loaded?, Failure?)
     local loaded, trouble = copy_through(handle, name, source, own, parameter)
     return loaded, trouble
   end
-  local held, short = handle.connection:csv_text(own, text)
-  if not held then
-    return refuse(short)
+  if text ~= nil then
+    local held, short = handle.connection:csv_text(own, text)
+    if not held then
+      return refuse(short)
+    end
   end
-  -- The text is let go however the copy ends.
   local called, made, why = pcall(copied)
+  -- The text is let go however the copy ends, and first: it takes no
+  -- memory, where the rest may raise for want of it.
+  if text ~= nil then assert(handle.connection:csv_text(own)) end
   if not called then
     -- The copy raised between its steps, so its savepoint may still stand.
-    local _, _ = handle:exec("ROLLBACK TO cosmic_csv_load; RELEASE cosmic_csv_load")
+    local _, _ = handle.connection:exec("ROLLBACK TO cosmic_csv_load; RELEASE cosmic_csv_load")
+    error(made, 0)
   end
-  assert(handle.connection:csv_text(own))
-  if not called then error(made, 0) end
   if made == nil then return nil, (assert(why, "a load that made nothing says why")) end
   return made
 end
