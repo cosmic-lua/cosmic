@@ -36,7 +36,8 @@
 ---
 --- No fragment is sent or reassembled: a datagram is held to the MTU,
 --- and a fragment that comes is dropped. TCP takes RFC 9293 with MSS and
---- window scaling, NewReno, and a TIME-WAIT of 1 second.
+--- window scaling, NewReno, and a TIME-WAIT, and a FIN-WAIT-2 after a
+--- close, of 1 second.
 ---
 --- [`cosmic.http`]'s client sends a request over a stack connection
 --- when [`Http.Options.dial`] is the stack's `dial`.
