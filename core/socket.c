@@ -1060,6 +1060,8 @@ static bool proc_address (const char *hex, unsigned char out[16]) {
 struct proc_found {
   bool connected;
   uid_t connected_uid;
+  /* The connection has no inode: it waits for its listener to accept it. */
+  bool waiting;
   /* The listener at exactly the address, else one at the wildcard. */
   bool listener;
   bool exact;
@@ -1072,6 +1074,11 @@ static bool wildcard (const unsigned char bytes[16]) {
   static const unsigned char any6[16] = { 0 };
   return memcmp(bytes, any4, 16) == 0 || memcmp(bytes, any6, 16) == 0;
 }
+
+/* The states of /proc/net/tcp, as Linux's net/tcp_states.h numbers them,
+ * that tell a listener, and a connection no process holds yet from one no
+ * process holds any more. */
+enum { PROC_ESTABLISHED = 1, PROC_SYN_RECV = 3, PROC_CLOSE_WAIT = 8, PROC_LISTEN = 10 };
 
 /* Reads `path` (/proc/self/net/tcp or tcp6) for the socket whose own end
  * is `there` and whose far end is `here`, and the listener at `there`,
@@ -1096,14 +1103,17 @@ static int proc_owner (const char *path, const unsigned char there[16], uint16_t
   while (fgets(line, sizeof line, table) != NULL) {
     char local[33], remote[33];
     unsigned int local_port = 0, remote_port = 0, state = 0, owner = 0;
-    /* sl, local, remote, state, tx:rx queues, timer, retransmits, uid. */
-    int fields = sscanf(line, " %*u: %32[0-9A-Fa-f]:%x %32[0-9A-Fa-f]:%x %x %*x:%*x %*x:%*x %*x %u",
-        local, &local_port, remote, &remote_port, &state, &owner);
-    if (fields != 6) continue;
+    unsigned long inode = 0;
+    /* sl, local, remote, state, tx:rx queues, timer, retransmits, uid,
+     * timeout, inode. */
+    int fields = sscanf(line,
+        " %*u: %32[0-9A-Fa-f]:%x %32[0-9A-Fa-f]:%x %x %*x:%*x %*x:%*x %*x %u %*d %lu",
+        local, &local_port, remote, &remote_port, &state, &owner, &inode);
+    if (fields != 7) continue;
     unsigned char local_bytes[16], remote_bytes[16];
     if (!proc_address(local, local_bytes) || !proc_address(remote, remote_bytes)) continue;
     if (local_port != ntohs(there_port)) continue;
-    if (state == 0x0A) {
+    if (state == PROC_LISTEN) {
       /* LISTEN: a listener always has its socket, and so its owner. */
       bool exact = memcmp(local_bytes, there, 16) == 0;
       if ((exact || wildcard(local_bytes)) && (!found->listener || (exact && !found->exact))) {
@@ -1113,13 +1123,18 @@ static int proc_owner (const char *path, const unsigned char there[16], uint16_t
       }
       continue;
     }
-    /* TIME_WAIT (6) is no socket of a process: the kernel names its
-     * owner 0, which is no owner. */
-    if (state == 6) continue;
+    /* A connection with no inode is no process's, and the kernel may
+     * name its owner 0, which is no owner. In these states it is one its
+     * listener has yet to accept; in any other its process has closed it,
+     * and its owner cannot be told. */
+    if (inode == 0 && state != PROC_ESTABLISHED && state != PROC_SYN_RECV &&
+        state != PROC_CLOSE_WAIT)
+      continue;
     if (remote_port != ntohs(here_port)) continue;
     if (memcmp(local_bytes, there, 16) != 0 || memcmp(remote_bytes, here, 16) != 0) continue;
     found->connected = true;
     found->connected_uid = (uid_t)owner;
+    found->waiting = inode == 0;
   }
   fclose(table);
   return 0;
@@ -1300,6 +1315,9 @@ static int peer_owner (int fd, uid_t *uid) {
   }
   if (failed != 0) return failed;
   if (!found.connected) return ESRCH;
+  /* Only a listener tells whose a connection not yet accepted is: with
+   * none there, it was closed as the table was read. */
+  if (found.waiting && !found.listener) return ESRCH;
   /* Before Linux 6.16 the table names a socket's inode owner: root (0)
    * for one not yet accepted, which has none, and the accepting process's
    * user once it is. The listener's owner is right on every kernel, and

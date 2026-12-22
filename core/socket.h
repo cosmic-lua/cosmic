@@ -316,7 +316,7 @@ COSMIC_SYSCALL(recvfds, 2);
 COSMIC_SYSCALL(peer, 1);
 
 /*
- * --- The user that owns the far end of a connected stream socket: over a unix socket the peer's credentials (SO_PEERCRED on Linux, getpeereid on macOS); over TCP, the owner of the socket of this host at the far end, found in the kernel's table of connections (/proc/self/net/tcp and tcp6 on Linux, the sysctl net.inet.tcp.pcblist_n on macOS), whose owner is the user that made the listener that accepted it. It fails ESRCH where no socket of this host is the far end (a peer elsewhere, or one gone), ENOTCONN for a socket that is not connected, EAFNOSUPPORT for one that is neither IPv4, IPv6 nor unix, and ENOSYS on a system with no such table.
+ * --- The user that owns the far end of a connected stream socket: over a unix socket the peer's credentials (SO_PEERCRED on Linux, getpeereid on macOS); over TCP, the owner of the socket of this host at the far end, found in the kernel's table of connections (/proc/self/net/tcp and tcp6 on Linux, the sysctl net.inet.tcp.pcblist_n on macOS), whose owner is the user that made the listener that accepted it. It fails ESRCH where no socket of this host is the far end (a peer elsewhere, or one gone: on Linux as soon as its process has closed it, whose owner the table no longer tells), ENOTCONN for a socket that is not connected, EAFNOSUPPORT for one that is neither IPv4, IPv6 nor unix, and ENOSYS on a system with no such table.
  * ---@param fd integer the connected descriptor
  * ---@return integer|nil uid the user id, or nil on failure
  * ---@return string error what went wrong, when uid is nil
