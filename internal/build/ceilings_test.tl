@@ -9,6 +9,21 @@ local function finding(code: string, y: integer): Ceilings.Finding
   return { code = code, y = y, x = 3, msg = "message " .. tostring(y), fix = "fix " .. tostring(y) }
 end
 
+--- The words of the line `i` of a refusal, nil past its end.
+local function text_of(judged: Ceilings.Judged, i: integer): string?
+  local line = judged.lines[i]
+  return if line ~= nil then line.text else nil end
+end
+
+--- Every line of a refusal.
+local function all_of(judged: Ceilings.Judged): string
+  local out: mut {string} = {}
+  for _, line in ipairs(judged.lines) do
+    out[#out + 1] = line.text
+  end
+  return table.concat(out, "\n")
+end
+
 --- Whether `text`, which may be absent, holds `needle`.
 local function has(text: string?, needle: string): boolean
   return text ~= nil and text:find(needle, 1, true) ~= nil
@@ -19,13 +34,13 @@ local function test_a_markerless_text_lists_every_finding_without_a_marker_to_ad
   local errors = { finding("nil_not_allowed", 4), finding("nil_not_allowed", 9), finding("view_written", 2) }
   local text = "a()\nb()\n"
   local judged = Ceilings.marked("checked", "a.tl", text, errors, { "nil_not_allowed", "view_written" }, "bodies", true)
-  assert(#judged.lines == 6, table.concat(judged.lines, "\n"))
-  assert(judged.lines[2] == "a.tl: 1 error of view_written in its bodies on line 2; follow the fix above", judged.lines[2])
-  assert(judged.lines[4] == "a.tl: 1 error of nil_not_allowed in its bodies on line 4; follow the fix above", judged.lines[4])
-  assert(not has(table.concat(judged.lines, "\n"), "marker"), table.concat(judged.lines, "\n"))
+  assert(#judged.lines == 6, all_of(judged))
+  assert(text_of(judged, 2) == "a.tl: 1 error of view_written in its bodies on line 2; follow the fix above", text_of(judged, 2))
+  assert(text_of(judged, 4) == "a.tl: 1 error of nil_not_allowed in its bodies on line 4; follow the fix above", text_of(judged, 4))
+  assert(not has(all_of(judged), "marker"), all_of(judged))
   -- the same errors under a text with markers are told with what is marked
   local marked = Ceilings.marked("checked", "a.tl", text, errors, { "nil_not_allowed", "view_written" }, "bodies")
-  assert(has(marked.lines[2], ", marked 0; follow the fix above rather than add a marker"), marked.lines[2])
+  assert(has(text_of(marked, 2), ", marked 0; follow the fix above rather than add a marker"), text_of(marked, 2))
 end
 
 -- The markers: a stage has its findings held at the lines they occur on. A marker in a fixture is written
@@ -51,21 +66,21 @@ local function test_a_finding_on_a_line_without_a_marker_for_its_code_is_listed_
   local source = "local a = 1\nlocal b = t[k] " .. KEY .. " nil_not_allowed\nlocal c = t[k]\n"
   local judged = Ceilings.marked("checked", "internal/build/a.tl", source, { finding("nil_not_allowed", 2), finding("nil_not_allowed", 3) },
     { "nil_not_allowed" }, "bodies")
-  assert(#judged.lines == 2, table.concat(judged.lines, "\n"))
-  assert(judged.lines[1] == "internal/build/a.tl:3:3: message 3 (nil_not_allowed): fix 3", judged.lines[1])
-  assert(judged.lines[2] == "internal/build/a.tl: 1 error of nil_not_allowed in its bodies on line 3, marked 0; " ..
-      "follow the fix above rather than add a marker", judged.lines[2])
+  assert(#judged.lines == 2, all_of(judged))
+  assert(text_of(judged, 1) == "internal/build/a.tl:3:3: message 3 (nil_not_allowed): fix 3", text_of(judged, 1))
+  assert(text_of(judged, 2) == "internal/build/a.tl: 1 error of nil_not_allowed in its bodies on line 3, marked 0; " ..
+      "follow the fix above rather than add a marker", text_of(judged, 2))
   assert(#judged.unmarked == 1 and first(judged.unmarked, 1).line == 3 and first(judged.unmarked, 1).count == 1)
   assert(#judged.stale == 0)
   local tree = Ceilings.marked("checked", "a.tl", source, { finding("nil_not_allowed", 3) }, { "nil_not_allowed" }, "bodies", true)
-  assert(tree.lines[2] == "a.tl: 1 error of nil_not_allowed in its bodies on line 3; follow the fix above", tree.lines[2])
+  assert(text_of(tree, 2) == "a.tl: 1 error of nil_not_allowed in its bodies on line 3; follow the fix above", text_of(tree, 2))
 end
 
 local function test_a_marker_whose_finding_is_gone_is_stale_with_the_count_it_holds_too_many()
   local source = "local b = t[k] " .. KEY .. " nil_not_allowed*3, view_written\nlocal c = 1\n"
   local judged = Ceilings.marked("checked", "internal/build/a.tl", source, { finding("nil_not_allowed", 1) }, { "nil_not_allowed", "view_written" },
     "bodies")
-  assert(#judged.lines == 0, table.concat(judged.lines, "\n"))
+  assert(#judged.lines == 0, all_of(judged))
   assert(#judged.stale == 2, tostring(#judged.stale))
   assert(first(judged.stale, 1).code == "nil_not_allowed" and first(judged.stale, 1).count == 2 and first(judged.stale, 1).line == 1)
   assert(first(judged.stale, 2).code == "view_written" and first(judged.stale, 2).count == 1)
@@ -75,7 +90,7 @@ local function test_several_codes_on_one_line_and_a_marker_of_another_stage_are_
   local source = "local b = t[k] " .. KEY .. " nil_not_allowed, view_written, float_key\n"
   local errors = { finding("nil_not_allowed", 1), finding("view_written", 1) }
   local judged = Ceilings.marked("checked", "a.tl", source, errors, { "nil_not_allowed", "view_written" }, "bodies")
-  assert(#judged.lines == 0 and #judged.stale == 0, table.concat(judged.lines, "\n"))
+  assert(#judged.lines == 0 and #judged.stale == 0, all_of(judged))
   -- `float_key` is no code of this stage's list, so its marker is none of this check's business
   local two = Ceilings.marked("checked", "a.tl", source, { finding("nil_not_allowed", 1), finding("nil_not_allowed", 1) },
     { "nil_not_allowed", "view_written" }, "bodies")
@@ -99,5 +114,5 @@ end
 local function test_a_marker_for_a_code_no_other_marker_holds_holds_its_finding_here()
   local source = "local b = t[k] " .. KEY .. " arity\n"
   local judged = Ceilings.marked("checked", "a.tl", source, { finding("arity", 1) }, { "arity" }, "bodies")
-  assert(#judged.lines == 0 and #judged.unmarked == 0 and #judged.stale == 0, table.concat(judged.lines, "\n"))
+  assert(#judged.lines == 0 and #judged.unmarked == 0 and #judged.stale == 0, all_of(judged))
 end
