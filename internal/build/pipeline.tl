@@ -661,8 +661,8 @@ local function breaches_of_refused(m: Module, built: Pipeline.Built, result: Dri
 end
 
 --- `told`, the refusal of a source [`internal.build.doctest`] made from a doc, as lines, each of which names a line of that
---- source, as the doc's own line, or, for a line of the helpers every doc's source starts with, as those helpers: the source's
---- lines are no line of the doc, and run past its end.
+--- source, as the doc's own line and column, the places its words name as well, or, for a line of the helpers every doc's
+--- source starts with, as those helpers: the source's lines are no line of the doc, and run past its end.
 local function in_the_doc(m: Module, told: {Driver.Told}): {string}
   if m.generated ~= true or not Doctest.made(m.source) then
     return Driver.texts(told)
@@ -677,16 +677,15 @@ local function in_the_doc(m: Module, told: {Driver.Told}): {string}
       line = Ceilings.counted(count, if doc ~= nil then "on line " .. tostring(doc) else
         "on generated line " .. tostring(count.line) .. " of the helpers internal/build/doctest/generate.tl adds" end)
     elseif line:sub(1, #prefix) == prefix then
-      -- A breach of the error-slot discipline names a line and no column.
-      local row, column, rest = line:sub(#prefix + 1):match("^(%d+):(%d*)(.*)$")
+      local row, column, rest = line:sub(#prefix + 1):match("^(%d+):(%d+)(.*)$")
       local at, x = math.tointeger(tonumber(row)), math.tointeger(tonumber(column))
-      if at ~= nil and rest ~= nil then
-        local place = Doctest.place(m.source, at, x or 1)
+      if at ~= nil and x ~= nil and rest ~= nil then
+        local place = Doctest.place(m.source, at, x)
         if place ~= nil then
-          line = prefix .. tostring(place.line) .. ":" .. (if x ~= nil then tostring(place.column) else "" end) .. rest
+          line = prefix .. tostring(place.line) .. ":" .. tostring(place.column) .. rest
         else
           line = m.file .. ": the helpers internal/build/doctest/generate.tl adds to every guide, generated line " ..
-            tostring(at) .. ":" .. (column or "") .. rest
+            tostring(at) .. ":" .. tostring(x) .. rest
         end
       end
       line = Driver.retold(line, function(y: integer, named: integer): (integer, integer)

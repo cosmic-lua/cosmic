@@ -745,11 +745,12 @@ local function test_a_guide_is_refused_at_the_guide_s_own_lines()
     "local helper: integer = \"x\"",
     "local function test_g(tmp: string)",
     "  local _ = tmp",
-    "  -- doc 40 3",
+    "  -- doc 40 5",
     "  local a: integer = \"y\"",
     "  local b = 1",
     "  local b = 2",
-    "  print(a, b, helper)",
+    "  print(a, b, helper, later)",
+    "  local later = 3",
     "end",
     "-- line test_g 39",
     "test_g(\"\")", "" }, "\n")
@@ -766,10 +767,11 @@ local function test_a_guide_is_refused_at_the_guide_s_own_lines()
       ":42:7: variable `b` shadows the variable `b` declared at 41:7 ", ": 1 error of shadows in its scopes on line 42,",
       ": the helpers internal/build/doctest/generate.tl adds to every guide, generated line 2:25: `\"x\"` is `string`",
       ": 1 error of not_assignable in its bodies on generated line 2" .. helpers,
-      ":40:20: `\"y\"` is `string`", ": 1 error of not_assignable in its bodies on line 40,", ":41:7: unused variable b",
+      ":40:20: `\"y\"` is `string`", ": 1 error of not_assignable in its bodies on line 40,", ":41:7: unused variable b", ":43:21: `later` is used before",
   }) do
     assert(why:find("\n" .. file .. want, 1, true) ~= nil, want .. "\nis not in\n" .. why)
   end
+  assert(why:find("declared at 44:7", 1, true) ~= nil and why:find("(line 44)", 1, true) ~= nil, why)
 end
 
 local function test_a_standard_library_module_is_held_to_its_stub()
