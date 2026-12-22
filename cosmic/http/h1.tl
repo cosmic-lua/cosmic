@@ -560,7 +560,7 @@ local function left_of(e: Exchange, response: wire.Parsed): integer?
   local status = e.status
   if e.request.method == "HEAD" or status == 204 or status == 304 then return 0 end
   if response.headers["transfer-encoding"] ~= nil then return math.maxinteger end
-  return math.tointeger(tonumber(response.headers["content-length"] or ""))
+  return Fields.length(response.headers["content-length"] or "")
 end
 
 --- Reads `e` to its final response's head, past each interim one, and

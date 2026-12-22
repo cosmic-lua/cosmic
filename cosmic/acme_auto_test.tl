@@ -357,6 +357,41 @@ local function test_web_serve_takes_an_auto_as_its_acme(tmp: string)
   assert(not ok and tostring(why):find("one of acme, tls and tailnet", 1, true) ~= nil, tostring(why))
 end
 
+--- A request in the clear is only redirected, so a route's raised
+--- body_limit is not given one: past the server's limit it is a 413,
+--- and under it the redirect. Over TLS the route's limit holds.
+local function test_a_clear_request_keeps_the_servers_body_limit_under_acme(tmp: string)
+  local Web = require("cosmic.web")
+  local clear: Clear = { port = 0 }
+  local auto = auto_of(tmp .. "/acme", fake_ca(clear))
+  local app = Web.app{
+    routes = { Web.post("/up", function(req: Web.Request): Web.Response
+      return Web.text(tostring(#assert(req:bytes())))
+    end, { body_limit = 1000 }) },
+  }
+  local seen: mut {string} = {}
+  assert(Web.serve(app, {
+    acme = auto,
+    limits = { body_bytes = 10 },
+    listeners = { Net.tcp("127.0.0.1", 0) },
+    clear = { Net.tcp("127.0.0.1", 0) },
+    on_listen = listens(clear),
+    on_ready = function(addresses: {Net.Address}, server: Net.Server)
+      local over_tls = "https://localhost:" .. tostring(assert(addresses[1]).port) .. "/up"
+      local in_clear = "http://127.0.0.1:" .. tostring(clear.port) .. "/up"
+      local function sent(url: string, size: integer)
+        local got = assert(Http.request("POST", url, { body = ("x"):rep(size), ca = fixture("d.pem"), follow = false, timeout_ns = WAIT }))
+        table.insert(seen, tostring(got.status))
+      end
+      sent(over_tls, 500)
+      sent(in_clear, 5)
+      sent(in_clear, 500)
+      server:stop()
+    end,
+  }))
+  assert(table.concat(seen, " ") == "200 308 413", table.concat(seen, " "))
+end
+
 local function test_a_kept_certificate_with_another_key_is_issued_again(tmp: string)
   local dir = tmp .. "/acme"
   assert(Fs.mkdirs(dir, 0x1c0))

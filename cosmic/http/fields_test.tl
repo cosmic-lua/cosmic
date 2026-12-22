@@ -144,3 +144,12 @@ local function test_length_reads_digits_of_at_most_18()
     assert(Fields.length(bad) == nil, bad)
   end
 end
+
+local function test_a_length_past_18_digits_is_over_every_limit()
+  assert(Fields.length_or_most("0042") == 42 and Fields.length_or_most(("9"):rep(18)) == 999999999999999999)
+  assert(Fields.length_or_most("1" .. ("0"):rep(18)) == math.maxinteger)
+  assert(Fields.length_or_most(("9"):rep(40)) == math.maxinteger)
+  for _, bad in ipairs({ "", " 1", "-1", "0x10", "1e3", "1, 1" }) do
+    assert(Fields.length_or_most(bad) == nil, bad)
+  end
+end

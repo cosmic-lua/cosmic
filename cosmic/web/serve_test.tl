@@ -7,7 +7,9 @@ local Fs = require("cosmic.fs")
 local H2 = require("cosmic.http.h2")
 local Input = require("cosmic.web.input")
 local Net = require("cosmic.net")
+local Response = require("cosmic.web.response")
 local Server = require("cosmic.http.server")
+local Shape = require("cosmic.shape")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local Web = require("cosmic.web")
@@ -424,6 +426,40 @@ local function test_a_route_sets_the_servers_body_limit_for_itself()
   refused("/nowhere", "POST", big, "a miss keeps limits.body_bytes")
   refused("/up/", "POST", big, "a trailing-slash redirect keeps limits.body_bytes")
   refused("/page", "HEAD", 1, "HEAD keeps the GET route's")
+end
+
+--- What the typed route of the test below takes.
+local record Note
+  text: string
+end
+local NOTE <const> = Shape.record_of("Note")
+
+--- A typed route refuses a body over its `max_bytes` on the
+--- Content-Length, before any of it comes, and as the app's own reply:
+--- its problem body and its middleware's headers, which a refusal by
+--- the server would not have.
+local function test_a_typed_route_refuses_a_body_over_max_bytes_unread()
+  local app = Web.app{
+    middleware = { function(inner: Web.Handler): Web.Handler
+      return function(req: Web.Request): Web.Response
+        local reply = inner(req)
+        Response.set_header(reply, "X-Seen", "yes")
+        return reply
+      end
+    end },
+    routes = { Web.post("/notes", Web.typed(Web.input(Web.NONE, Web.NONE, Web.json_body(NOTE)),
+      function(_req: Web.Request, _: Web.None, _: Web.None, note: Note): Web.Response
+        return Web.text(note.text)
+      end), { input_options = { max_bytes = 40 } }) },
+  }
+  Web.with_server(app, function(client: Web.LoopbackClient)
+    -- Only the head goes out.
+    local reply = assert(client:raw("POST /notes HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n" ..
+        "Content-Length: 41\r\n\r\n"))
+    assert(reply.status == 413, reply.status)
+    assert(reply.headers["content-type"] == "application/problem+json", reply.headers["content-type"])
+    assert(reply.headers["x-seen"] == "yes")
+  end)
 end
 
 --- A route's raised body_limit is not given a request the app refuses
