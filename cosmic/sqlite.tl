@@ -1794,6 +1794,8 @@ local function side_mode(side: string, mode: integer): boolean, integer
   if st.mode == 0x8000 | mode then return true, 0 end
   local directory, name = side:match("^(.*/)([^/]+)$")
   if directory == nil or name == nil then return false, sys.EINVAL end
+  -- TODO: on macOS, a directory this process may search but not read
+  -- fails here, until `open_dir` opens with O_SEARCH there.
   local dir, _, dir_errno = sys.open_dir(directory)
   if dir == nil then return false, dir_errno end
   local set, _, set_errno = sys.chmodat(dir, name, mode)
@@ -1811,7 +1813,7 @@ end
 --- beside the file a link leads to, where SQLite keeps them, and which
 --- may outlive the file they were made for, is set to `mode` by name,
 --- no link followed: one that is a link, or no regular file, fails.
---- None of them is ever opened here, even to read: SQLite's locks are
+--- No file already there is opened here, even to read: SQLite's locks are
 --- fcntl locks, and closing any descriptor of a file drops every one
 --- this process holds on it, those of its other connections to the same
 --- database among them.
