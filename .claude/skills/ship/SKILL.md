@@ -30,7 +30,7 @@ default and is dropped from what to change.
 4. Take the TODO list from `bin/cosmic todos` (again after merging a
    moved main), push, and open the PR as a draft.
 5. Once the branch's run is green, mark the PR ready (`gh pr ready`)
-   and hand it to a train ([`doc/contributing.md`], "merge"). Never
+   and hand it to a train with the `train` label ([`doc/contributing.md`], "merge"). Never
    merge it by the button or auto-merge.
    On a failure, find the cause and fix it; never skip or disable a test
    to get green.
