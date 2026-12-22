@@ -48,9 +48,6 @@ local record Quirks
   null?: boolean
   --- The first event names no session, as an old daemon's does.
   sessionless?: boolean
-  --- What is filed loses `AcceptAppCaps`, as a daemon that predates it
-  --- keeps only the fields it knows.
-  dated?: boolean
 end
 
 --- The stand-in's state.
@@ -145,9 +142,6 @@ local function answer(d: Daemon, req: Server.Request): Server.Reply
       return { status = 412, body = "etag mismatch\n" }
     end
     local text = assert(Stream.read_all(req.body))
-    if quirks.dated == true then
-      text = text:gsub('"AcceptAppCaps":%[[^%]]*%],?', ""):gsub(",}", "}")
-    end
     local config = assert(Json.decode_object(text))
     local stored: mut {string: Json.Value} = {}
     for name, value in pairs(config) do
@@ -214,19 +208,13 @@ local function text_of(config: {string: Json.Value}): string
   return (assert(Json.encode(config)))
 end
 
---- A serve files the program's sites and forwards under its stream,
---- beside what others serve, responds at their URLs, and is gone once
---- the serving is closed; what others serve stays.
+--- A serve files the program's site under its stream, beside what others
+--- serve, responds at its URL, and is gone once the serving is closed;
+--- what others serve stays.
 local function test_a_serve_is_filed_under_its_stream_and_dropped_with_it(tmp: string)
   local said, d = across(tmp, [[
-  local served = assert(ts:serve({
-    sites = {
-      { funnel = true, handlers = { ["/"] = { proxy = "http://127.0.0.1:8080" }, ["/hi"] = { text = "hello" } } },
-      { http = true, port = 8080, handlers = { ["/"] = { path = "/srv/www" } } },
-    },
-    forwards = { { port = 5432, to = "127.0.0.1:5432", terminate_tls = true } },
-  }))
-  say(served.session .. " " .. served.domain .. " " .. table.concat(served.urls, " "))
+  local served = assert(ts:serve({ proxy = "http://127.0.0.1:8080", port = 10000, funnel = true }))
+  say(served.session .. " " .. served.domain .. " " .. served.url)
   say(assert(ts:get("/localapi/v0/serve-config")).body)
   assert(served:close())
   -- The stand-in sees the stream end at its next write.
@@ -244,15 +232,11 @@ local function test_a_serve_is_filed_under_its_stream_and_dropped_with_it(tmp: s
   for line in said:gmatch("[^\n]+") do
     lines[#lines + 1] = line
   end
-  assert(lines[1] == "s1 box.tail1234.ts.net https://box.tail1234.ts.net/ http://box.tail1234.ts.net:8080/", lines[1])
+  assert(lines[1] == "s1 box.tail1234.ts.net https://box.tail1234.ts.net:10000/", lines[1])
   local mine = text_of({
-    TCP = { ["443"] = { HTTPS = true }, ["8080"] = { HTTP = true },
-      ["5432"] = { TCPForward = "127.0.0.1:5432", TerminateTLS = "box.tail1234.ts.net" } },
-    Web = {
-      ["box.tail1234.ts.net:443"] = { Handlers = { ["/"] = { Proxy = "http://127.0.0.1:8080" }, ["/hi"] = { Text = "hello" } } },
-      ["box.tail1234.ts.net:8080"] = { Handlers = { ["/"] = { Path = "/srv/www" } } },
-    },
-    AllowFunnel = { ["box.tail1234.ts.net:443"] = true },
+    TCP = { ["10000"] = { HTTPS = true } },
+    Web = { ["box.tail1234.ts.net:10000"] = { Handlers = { ["/"] = { Proxy = "http://127.0.0.1:8080" } } } },
+    AllowFunnel = { ["box.tail1234.ts.net:10000"] = true },
   })
   local whole = assert(Json.decode_object(BACKGROUND))
   local with: mut {string: Json.Value} = {}
@@ -269,11 +253,10 @@ end
 --- and files over what that writer left.
 local function test_a_serve_that_loses_a_race_reads_again(tmp: string)
   local said, d = across(tmp, [[
-  local served <close> = assert(ts:serve({ domain = "box.tail1234.ts.net",
-    forwards = { { port = 22, to = "127.0.0.1:22" } } }))
-  say(if served.urls[1] == nil then "no sites" else "a site" end)
+  local served <close> = assert(ts:serve({ domain = "box.tail1234.ts.net", proxy = "unix:/tmp/app.sock" }))
+  say(served.url)
 ]], { race = true })
-  assert(said == "no sites\n", said)
+  assert(said == "https://box.tail1234.ts.net/\n", said)
   assert(table.concat(d.lines, "; ") == 'POST if-match="1"; POST if-match="2"; ended s1', table.concat(d.lines, "; "))
 end
 
@@ -281,7 +264,7 @@ end
 --- opened.
 local function test_a_port_others_serve_fails_and_ends_the_stream(tmp: string)
   local said, d = across(tmp, [[
-  local served, why = ts:serve({ sites = { { port = 8443, handlers = { ["/"] = { text = "x" } } } } })
+  local served, why = ts:serve({ port = 8443, proxy = "unix:/tmp/app.sock" })
   say(tostring(served) .. " " .. tostring(why))
 ]])
   assert(said == "nil tailscale: serve: port 8443 is already served\n", said)
@@ -292,10 +275,10 @@ end
 --- write fails the serve when the client reads again.
 local function test_a_port_taken_in_a_race_fails_on_the_second_read(tmp: string)
   local said, d = across(tmp, [[
-  local served, why = ts:serve({ domain = "box.tail1234.ts.net", forwards = { { port = 22, to = "127.0.0.1:22" } } })
+  local served, why = ts:serve({ domain = "box.tail1234.ts.net", proxy = "unix:/tmp/app.sock" })
   say(tostring(served) .. " " .. tostring(why))
-]], { race = true, takes = 22 })
-  assert(said == "nil tailscale: serve: port 22 is already served\n", said)
+]], { race = true, takes = 443 })
+  assert(said == "nil tailscale: serve: port 443 is already served\n", said)
   assert(table.concat(d.lines, "; ") == 'POST if-match="1"; ended s1', table.concat(d.lines, "; "))
 end
 
@@ -303,7 +286,7 @@ end
 --- serve files its own all the same.
 local function test_a_null_configuration_takes_the_serve(tmp: string)
   local said, d = across(tmp, [[
-  local served <close> = assert(ts:serve({ domain = "box.tail1234.ts.net", forwards = { { port = 22, to = "127.0.0.1:22" } } }))
+  local served <close> = assert(ts:serve({ domain = "box.tail1234.ts.net", proxy = "unix:/tmp/app.sock" }))
   say(served.session)
 ]], { background = "{}", null = true })
   assert(said == "s1\n", said)
@@ -314,62 +297,23 @@ end
 --- configuration: the serve fails, and writes nothing.
 local function test_a_daemon_that_names_no_session_fails_the_serve(tmp: string)
   local said, d = across(tmp, [[
-  local served, why = ts:serve({ domain = "box.tail1234.ts.net", forwards = { { port = 22, to = "127.0.0.1:22" } } })
+  local served, why = ts:serve({ domain = "box.tail1234.ts.net", proxy = "unix:/tmp/app.sock" })
   say(tostring(served) .. " " .. tostring(why))
 ]], { sessionless = true })
   assert(said == "nil tailscale: serve: the daemon names no session: it predates foreground serving\n", said)
   assert(table.concat(d.lines, "; ") == "ended s1", table.concat(d.lines, "; "))
 end
 
---- A daemon that does not keep `AcceptAppCaps` fails a serve that
---- forwards capabilities, and the stream's end takes the entry down.
-local function test_a_daemon_that_drops_accept_app_caps_fails_the_serve(tmp: string)
-  local said, d = across(tmp, [[
-  local served, why = ts:serve({ domain = "box.tail1234.ts.net", sites = { { port = 443,
-    handlers = { ["/"] = { proxy = "unix:/tmp/app.sock", accept_caps = { "example.com/cap/admin" } } } } } })
-  say(tostring(served) .. " " .. tostring(why))
-]], { dated = true })
-  assert(said == "nil tailscale: serve: the daemon did not keep AcceptAppCaps: it predates forwarding " ..
-      "capabilities, and would pass a client's own header on\n", said)
-  assert(table.concat(d.lines, "; ") == 'POST if-match="1"; ended s1', table.concat(d.lines, "; "))
-end
-
 --- A spec it cannot file raises before the daemon is asked: here
 --- there is none.
 local function test_serve_refuses_a_spec_it_cannot_file()
   local ts = assert(Tailscale.connect({ socket = "/nonexistent/tailscaled.sock" }))
-  local site: Tailscale.ServeHandler = { proxy = "http://127.0.0.1:1" }
-  Test.raises(function() local _, _ = ts:serve({ sites = { { handlers = {} } } }) end, "sites[1].handlers is empty")
-  Test.raises(function() local _, _ = ts:serve({ domain = "d" }) end, "at least one site or forward")
-  Test.raises(function()
-    local _, _ = ts:serve({ domain = "d", sites = { { handlers = {} } } })
-  end, "sites[1].handlers is empty")
-  Test.raises(function()
-    local _, _ = ts:serve({ domain = "d", sites = { { handlers = { ["/"] = { proxy = "x", text = "y" } } } } })
-  end, "must be an http://")
-  Test.raises(function()
-    local _, _ = ts:serve({ domain = "d", sites = { { handlers = { ["/"] = { text = "y", path = "/z" } } } } })
-  end, "exactly one of proxy, text and path")
-  Test.raises(function()
-    local _, _ = ts:serve({ domain = "d", sites = { { handlers = { api = site } } } })
-  end, "a mount path starts with /")
-  Test.raises(function()
-    local _, _ = ts:serve({ domain = "d", sites = { { handlers = { ["/"] = site } } },
-      forwards = { { port = 443, to = "127.0.0.1:1" } } })
-  end, "port 443 is served twice")
-  Test.raises(function()
-    local _, _ = ts:serve({ domain = "d", forwards = { { port = 70000, to = "127.0.0.1:1" } } })
-  end, "forwards[1].port must be 1 to 65535")
-  Test.raises(function()
-    local _, _ = ts:serve({ domain = "d", forwards = { { port = 22, to = "nowhere" } } })
-  end, "forwards[1].to must be host:port")
-  Test.raises(function()
-    local _, _ = ts:serve({ domain = "d", sites = { { port = 8080, funnel = true, handlers = { ["/"] = site } } } })
-  end, "sites[1]: Funnel opens ports 443, 8443 and 10000 only, not 8080")
-  Test.raises(function()
-    local _, _ = ts:serve({ domain = "d", sites = { { http = true, port = 443, funnel = true, handlers = { ["/"] = site } } } })
-  end, "Funnel serves HTTPS only")
-  Test.raises(function()
-    local _, _ = ts:serve({ domain = "d", forwards = { { port = 443, to = "127.0.0.1:1", funnel = true } } })
-  end, "Funnel forwards only what it terminates TLS for")
+  local proxy = "http://127.0.0.1:1"
+  for _, bad in ipairs({ "x", "unix:app.sock", "tcp://127.0.0.1:1", "http://" }) do
+    Test.raises(function() local _, _ = ts:serve({ proxy = bad }) end, "must be an http://")
+  end
+  Test.raises(function() local _, _ = ts:serve({ proxy = proxy, port = 70000 }) end, "port must be 1 to 65535")
+  Test.raises(function() local _, _ = ts:serve({ proxy = proxy, port = 0 }) end, "port must be 1 to 65535")
+  Test.raises(function() local _, _ = ts:serve({ proxy = proxy, port = 8080, funnel = true }) end,
+    "Funnel opens ports 443, 8443 and 10000 only, not 8080")
 end

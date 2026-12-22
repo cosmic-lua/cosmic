@@ -71,6 +71,7 @@
 
 local Cipher = require("cosmic.cipher")
 local Clock = require("cosmic.clock")
+local Errors = require("cosmic.errors")
 local Failure = require("cosmic.failure")
 local Key = require("cosmic.key")
 local Rand = require("cosmic.rand")
@@ -326,6 +327,14 @@ local record Due
   timer: Timer
 end
 
+--- What was raised, as text with the stack it was raised from, which is
+--- gone once `xpcall` returns; text that already holds a stack gets no
+--- second one.
+local function traced(err: any): string
+  local text = tostring(err)
+  return if text:find("\nstack traceback:", 1, true) ~= nil then text else Errors.trace(text, 2) end
+end
+
 --- A WireGuard device, from [`Wireguard.new`].
 local class Device
   --- What it has done: see [`Wireguard.Counts`].
@@ -417,11 +426,11 @@ local class Device
       local o = self.out[first]!
       self.out[first] = nil
       self.out_first = first + 1
-      local ok, err: boolean, any
+      local ok, err: boolean, string?
       if o.deliver then
-        ok, err = pcall(self.deliver_out, o.data, o.public!)
+        ok, err = xpcall(self.deliver_out, traced, o.data, o.public!)
       else
-        ok, err = pcall(self.send_out, o.data, o.public, o.endpoint)
+        ok, err = xpcall(self.send_out, traced, o.data, o.public, o.endpoint)
       end
       if not ok and raise == nil then raise = function() error(err, 0) end end
     end
@@ -430,9 +439,9 @@ local class Device
   end
 
   --- Internal: ends a call begun with [`enter`] whose body ran under
-  --- `pcall`, given what `pcall` returned: makes the callbacks owed, then
-  --- raises the body's error, if any. A body that raised so still leaves,
-  --- and later calls make their callbacks.
+  --- `xpcall` with [`traced`], given what `xpcall` returned: makes the
+  --- callbacks owed, then raises the body's error, if any. A body that
+  --- raised so still leaves, and later calls make their callbacks.
   function settle(self, ok: boolean, err: any)
     if ok then
       self:leave()
@@ -995,7 +1004,7 @@ local class Device
     if self.closed then return end
     self.counts.received = self.counts.received + 1
     self:enter()
-    local ok, err = pcall(self.take, self, datagram, endpoint)
+    local ok, err = xpcall(self.take, traced, self, datagram, endpoint)
     self:settle(ok, err)
   end
 
@@ -1044,16 +1053,11 @@ local class Device
       self.counts.unrouted = self.counts.unrouted + 1
       return false
     end
+    self:stage(peer, packet, rest)
     self:enter()
-    local ok, err = pcall(self.send_to, self, peer, packet, rest)
+    local ok, err = xpcall(self.send_staged, traced, self, peer)
     self:settle(ok, err)
     return true
-  end
-
-  --- Internal: the body of [`send`], once `peer` is found.
-  function send_to(self, peer: Peer, packet: string, rest?: string)
-    self:stage(peer, packet, rest)
-    self:send_staged(peer)
   end
 
   --- Adds the peer whose X25519 public key is `public` (32 bytes), or
@@ -1117,7 +1121,7 @@ local class Device
       peer.keepalive = keepalive
       if on then
         self:enter()
-        local ok, err = pcall(self.send_keepalive, self, peer)
+        local ok, err = xpcall(self.send_keepalive, traced, self, peer)
         self:settle(ok, err)
       end
     end
@@ -1186,7 +1190,7 @@ local class Device
   function tick(self)
     if self.closed then return end
     self:enter()
-    local ok, err = pcall(self.expire_due, self)
+    local ok, err = xpcall(self.expire_due, traced, self)
     self:settle(ok, err)
   end
 
