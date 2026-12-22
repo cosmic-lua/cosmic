@@ -246,18 +246,20 @@ end
 local function check_initiator(name: string)
   local v = VECTORS[name]!
   local state = initiate(v)
-  assert(Codec.hex(state.hash) == v.initiation_hash)
-  assert(Codec.hex(state.chaining_key) == v.initiation_chaining_key)
+  assert(Codec.hex(state.state.hash) == v.initiation_hash)
+  assert(Codec.hex(state.state.chaining_key) == v.initiation_chaining_key)
   local response = unhex(v.response)
   assert(Noise.check_mac1(response, Noise.mac1_key(unhex(v.initiator_public))))
   assert(Noise.read_response(state, x25519(v.initiator_static), response, psk_of(v)))
   assert(state.remote_index == v.responder_index)
-  local send, receive = Noise.keys(state.chaining_key)
+  local send, receive = Noise.keys(state)
   assert(Codec.hex(send) == v.initiator_send and Codec.hex(receive) == v.initiator_receive)
-  -- A wrong preshared key fails the response's empty payload.
+  -- A wrong preshared key fails the response's empty payload, and leaves
+  -- the state for the right one.
   local again = initiate(v)
   local ok, why = Noise.read_response(again, x25519(v.initiator_static), response, string.rep("\1", 32))
   assert(ok == nil and why == "the response does not authenticate")
+  assert(Noise.read_response(again, x25519(v.initiator_static), response, psk_of(v)))
 end
 
 local function check_responder(name: string, make_response: boolean)
@@ -271,14 +273,14 @@ local function check_responder(name: string, make_response: boolean)
   local static_static = assert(Noise.static_static(static, state.remote_static!))
   local timestamp = assert(Noise.finish_initiation(state, initiation, static_static))
   assert(Codec.hex(timestamp) == v.timestamp)
-  assert(Codec.hex(state.hash) == v.initiation_hash)
-  assert(Codec.hex(state.chaining_key) == v.initiation_chaining_key)
+  assert(Codec.hex(state.state.hash) == v.initiation_hash)
+  assert(Codec.hex(state.state.chaining_key) == v.initiation_chaining_key)
   if not make_response then return end
   local message = assert(Noise.response(state, {
     ephemeral = x25519(v.responder_ephemeral), index = v.responder_index, psk = psk_of(v),
   }))
   assert(Codec.hex((Noise.add_macs(message, Noise.mac1_key(unhex(v.initiator_public))))) == v.response)
-  local receive, send = Noise.keys(state.chaining_key)
+  local receive, send = Noise.keys(state)
   assert(Codec.hex(send) == v.initiator_receive and Codec.hex(receive) == v.initiator_send)
 end
 
@@ -311,7 +313,7 @@ local function test_a_hybrid_response_made_here_is_read_by_its_initiator()
   }))
   assert(#message == Noise.HYBRID_RESPONSE_SIZE)
   assert(Noise.read_response(initiator, x25519(v.initiator_static), message, string.rep("\0", 32)))
-  assert(initiator.chaining_key == state.chaining_key)
+  assert(initiator.state.chaining_key == state.state.chaining_key)
 end
 
 local function test_a_transport_message_matches_wireguard_go()

@@ -631,7 +631,7 @@ local class Device
     if state == nil or index == nil then return end
     local initiator = peer.state == "response_consumed"
     if not initiator and peer.state ~= "response_created" then return end
-    local first, second = Noise.keys(state.chaining_key)
+    local first, second = Noise.keys(state)
     local keypair: Keypair = {
       send_key = if initiator then first else second end, receive_key = if initiator then second else first end,
       send_nonce = 0, filter = Replay.new(), initiator = initiator, created = self.clock(), local_index = index,
