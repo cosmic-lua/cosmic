@@ -17,8 +17,9 @@
 --- absolute path fails some run rather than none. The log names the
 --- inputs and the path, and `--name` with the same ones gives it again.
 ---
---- Every name holds a space, so a path left unquoted fails the run of the
---- change that left it so, whatever the commit.
+--- Every name holds a space, so a step or a phase that leaves the path
+--- unquoted fails whichever commit it runs for. A sandboxed worker, which
+--- sees the tree at /tree, meets none.
 ---
 --- But for a run that stands on verdicts ($COSMIC_CI_EVENT push or
 --- pull_request, else $GITHUB_EVENT_NAME: a push, a pull request, the daily

@@ -183,8 +183,9 @@ end
 --- (EPERM): the running test is skipped then, and the caller leaves out
 --- what needs the bit.
 -- TODO: declare `{ calls = "setid" }` in the policy above and delete this
--- skip once the pinned release knows the promise: ci/ is checked by the
--- pinned cosmic (`check-islands`), whose Test.policy refuses a call it has no name for.
+-- skip once ci/cosmic-driver.pin names a release whose Test.policy knows
+-- the promise: ci/ is checked by the pinned cosmic (`check-islands`), which
+-- refuses a call it has no name for.
 local function special_bits_set(path: string, mode: integer): boolean
   local set, why, errno = sys.chmod(path, mode)
   if set then return true end

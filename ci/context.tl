@@ -15,9 +15,9 @@ local record Context
   worker: string
   work: string
   products: string
-  --- The variables the driver reads of its own environment, which
-  --- [`Context.variable`] and [`Context.required`] take by name so that a
-  --- misspelt one is a checker error. They are the driver's, not
+  --- The variables [`Context.variable`], [`Context.given`] and
+  --- [`Context.required`] take by name, so that a misspelt one is a checker
+  --- error. They are the driver's, not
   --- [`Env.Name`]'s: that enum is the library's, and the driver runs on the
   --- pinned release's, which holds a name added there only once the pin moves.
   enum Variable
@@ -35,10 +35,18 @@ local record Context
     "COSMIC_CI_NARROWING_SHARD"
     --- "skip" leaves out the suite on the portable artifact.
     "COSMIC_CI_PORTABLE_SUITE"
+    --- "1" keys a leg's unsandboxed workers by what their tests declare.
+    "COSMIC_CI_DECLARED_KEYS"
+    --- The run's event, as its suites take it (ci.orchestration's `stands`).
+    "COSMIC_CI_EVENT"
+    --- "run" gives the fixtures lanes of their own.
+    "COSMIC_CI_FIXTURE_BUDGET"
     --- How many legs' products the provenance join expects.
     "COSMIC_CI_PRODUCTS"
     --- "1" makes an unheld sandbox a failure.
     "COSMIC_CI_REQUIRE_SANDBOX"
+    --- "skip" leaves out the product's boot of the tree.
+    "COSMIC_CI_SELF_BOOT"
     --- For the driver's own tests: "true" fails the replay of a log.
     "COSMIC_CI_SELFTEST_REPLAY_FAILURE"
     --- The project cache a local run's is copied from.
@@ -62,6 +70,13 @@ end
 --- The environment variable `name`, or nil when it is unset or empty.
 function Context.variable(name: Context.Variable): string?
   local value = Seams.calls().env_get(name)
+  if value == "" then return nil end
+  return value
+end
+
+--- The variable `name` of `env`, an environment held as a table, or nil when it is unset or empty.
+function Context.given(env: {string:string}, name: Context.Variable): string?
+  local value = env[name]
   if value == "" then return nil end
   return value
 end

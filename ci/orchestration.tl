@@ -80,6 +80,8 @@ local record Orchestration
     files: function(): (string, string)): Orchestration.Group
 end
 
+local given, named = ContextEnv.given, ContextEnv.variable
+
 local function mkdir(path: string) assert(Fs.mkdirs(path)) end
 
 --- Sets `path`'s mode, as a step's `boolean, string`.
@@ -156,8 +158,8 @@ local standing_events: {string:boolean} = { push = true, pull_request = true }
 --- test whichever run it is in.
 ---
 function Orchestration.stands(env: {string:string}): boolean
-  return (env["COSMIC_CI_REQUIRE_SANDBOX"] == "1" or env["COSMIC_CI_DECLARED_KEYS"] == "1") and
-    standing_events[env["COSMIC_CI_EVENT"] or ""] == true
+  return (given(env, "COSMIC_CI_REQUIRE_SANDBOX") == "1" or given(env, "COSMIC_CI_DECLARED_KEYS") == "1") and
+    standing_events[given(env, "COSMIC_CI_EVENT") or ""] == true
 end
 
 --- Sets `env` for a suite that stands on nothing another run reached
@@ -186,7 +188,7 @@ end
 --- leg's (the provenance join, fuzz.yml) promises nothing, and a
 --- variable the environment already sets is the caller's.
 function Orchestration.promise(env: {string:string}): {string:string}
-  local worker = env["COSMIC_WORKER"] or ""
+  local worker = given(env, "COSMIC_WORKER") or ""
   local promised = Capabilities.legs()[worker]
   if promised == nil or env["COSMIC_TEST_PROMISES"] ~= nil then return env end
   return Maps.with(env, { COSMIC_TEST_PROMISES = table.concat(promised, ","), COSMIC_TEST_LEG = worker })
@@ -234,7 +236,7 @@ local slowdowns <const>: {string:string} = {
 --- Sets `env`, a suite's, to its leg's slowdown ([`slowdowns`]) as
 --- COSMIC_TEST_SLOWDOWN, unless it names one already, or the leg has none.
 function Orchestration.slowdown(env: {string:string}): {string:string}
-  local times = slowdowns[env["COSMIC_WORKER"] or ""]
+  local times = slowdowns[given(env, "COSMIC_WORKER") or ""]
   if times == nil or env["COSMIC_TEST_SLOWDOWN"] ~= nil then return env end
   return Maps.with(env, { COSMIC_TEST_SLOWDOWN = times })
 end
@@ -262,7 +264,7 @@ local function environment(extra?: {string:string}): {string:string}
   -- the sandbox tests of core/syscalls_test.tl cannot pass unchecked.
   -- The mode also runs every test no key can hold, as --all does; a
   -- sandboxed run has none.
-  if all["COSMIC_CI_REQUIRE_SANDBOX"] == "1" then
+  if given(all, "COSMIC_CI_REQUIRE_SANDBOX") == "1" then
     all = Maps.with(all, { COSMIC_TEST_SANDBOX = "1", COSMIC_SANDBOX = "must" })
   end
   return Orchestration.slowdown(Orchestration.promise(all))
@@ -418,8 +420,6 @@ local record Context
   --- row names; nil outside a platform phase.
   phase?: string
 end
-
-local named = ContextEnv.variable
 
 local function request_for(c: Context, command: {string}, timeout: integer,
                            cwd?: string, env?: {string:string}, output?: string,
@@ -2240,7 +2240,7 @@ end
 --- never claim more workers than processors. Nil when the fixtures run one
 --- after another, as they always did.
 function Orchestration.fixture_lanes(env: {string:string}, cpus: integer): Orchestration.Lanes
-  if env["COSMIC_CI_FIXTURE_BUDGET"] ~= "run" or cpus < 2 then return {} end
+  if given(env, "COSMIC_CI_FIXTURE_BUDGET") ~= "run" or cpus < 2 then return {} end
   return { high = cpus - 1, low = 1 }
 end
 
@@ -2323,7 +2323,7 @@ end
 --- Whether the self-driven fixture's boot of the tree by the product runs (`run`) or not (`skip`), given `env`, the
 --- driver's: COSMIC_CI_SELF_BOOT, which ci.yml sets to `skip` on a pull request and a train; unset, `run`.
 function Orchestration.self_boot(env: {string:string}): string
-  local value = env["COSMIC_CI_SELF_BOOT"] or ""
+  local value = given(env, "COSMIC_CI_SELF_BOOT") or ""
   if value == "" then return "run" end
   assert(value == "run" or value == "skip", "COSMIC_CI_SELF_BOOT must be run or skip, not " .. value)
   return value
