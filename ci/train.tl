@@ -233,7 +233,7 @@ local CHECKED_JOBS <const> = "^linux%-x86_64%-checked"
 --- Those of them that ran one, as ci/train_suites.tl names them.
 local SHARED_JOBS <const> = "^linux%-x86_64%-checked.*%-%dof%d$"
 --- The jobs a train runs only where its share is wide, or its change is.
-local WIDE_JOBS: {string:boolean} = { ["macos-aarch64"] = true, ["linux-x86_64-checked-1"] = true,
+local WIDE_JOBS: {string:boolean} = { ["linux-x86_64-checked-1"] = true,
   ["linux-x86_64-checked-2"] = true, ["linux-x86_64-checked-3"] = true }
 --- The most error annotations GitHub keeps of a step.
 local MOST_KEPT <const> = 10
@@ -940,7 +940,7 @@ local function ran_again(c: Train.Context, run: RunItem): boolean
 end
 
 --- `share`, wide where the train that ran it `failed` in what only a wide
---- one is sure to run: the change that broke it may not reach the core or macOS itself.
+--- one is sure to run: the change that broke it may not reach the core itself.
 local function widened(share: TrainSuites.Share, failed: PrereleaseSweep.Failed): TrainSuites.Share
   local wide, gate_alone = share.wide, true
   for _, job in ipairs(failed.jobs) do

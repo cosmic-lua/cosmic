@@ -289,11 +289,12 @@ what its changes touched. of the checked suite and the checked narrowing run
 it runs one share of four, the next train the next, and the whole checked
 suite where a change reaches the core's build ([`ci/train_suites.tl`]). the
 other legs' regressions and the product suite run in the daily run and before
-a prerelease. it runs macOS's native suite only where a change reaches the
-core's build or a file that names macOS, so any other failure only macOS shows
+a prerelease. no train runs macOS, so a failure only macOS shows
 turns main's next prerelease red after the change lands; fix it, or revert the
-change, at once. a change to the launcher, the product or its fixtures, which
-macOS may handle otherwise, runs CI on its branch first, with macOS: a manual run
+change, at once. a change macOS may handle otherwise (what the core is
+built from, vendored code and the zig pin among it, code that names macOS,
+the sandbox, the launcher, the product or its fixtures) runs CI on its branch
+first, with macOS: a manual run
 (`workflow_dispatch` on the branch, from the Actions tab or
 `gh workflow run ci.yml --ref <branch> -f macos=true`) runs what main's
 daily run does. without `macos` a branch's manual run runs no macOS.

@@ -412,10 +412,11 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   assemble runs first on main's push. linux-aarch64's assemble runs the modules of
   [`ci/aarch64-linux-tests.txt`] on the checked core; a train runs them in
   that leg's native suite, on the release core.
-  It runs macOS's native suite only where it changes what the core is built
-  from or a file whose code names macOS: five macOS runners serve every run,
-  and nothing would land while jobs waited for one. Any other failure only macOS
-  shows is met by the daily run, and holds up the prerelease too.
+  No train runs macOS: five macOS runners serve every run, and nothing would
+  land while jobs waited for one. A failure only macOS shows is met by main's
+  next full run, and holds up the prerelease too. A green push to main starts
+  one where none started in six hours (`prerelease-follow`), beside the
+  daily one.
   Of the checked suite and the checked narrowing suite, which repeat the
   native suite's tests on slower builds, a train runs one share of four each
   (`linux-x86_64-checked-2of4`, `linux-x86_64-checked-narrowing-2of4`;
@@ -424,7 +425,7 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   that land one after another run every test, and a break lands at worst three
   trains before one shows it (`train` then tests main alone). Smaller trains
   that repeat a share add to that. Those look for a change at fault: they run the share that failed, not the next, and are
-  `wide` (the whole checked suite, and macOS) where what failed runs only so. The
+  `wide` (the whole checked suite) where what failed runs only so. The
   `train-ref` job reads that line and what the train changed
   (`driver.tl train-suites`, [`ci/train_suites.tl`]). A train that changes
   what the core is built from, or whose line ends in ` wide`, runs the whole checked suite, in
@@ -498,8 +499,7 @@ never given).
 
 The platform job's `include` is an expression that chooses a list by the
 kind of run (`linux-x86_64` and `check` for a pull request; for a
-train these, `product` and the two other Linux legs' suites, and macOS's where
-`train-ref` asks for it; for a push
+train these, `product` and the two other Linux legs' suites; for a push
 to main a train's without `product`; for the daily run and a manual run
 of main or with `macos` all four legs whole; for another manual run every
 leg but macOS),
