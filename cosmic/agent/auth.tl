@@ -182,15 +182,15 @@ end
 ---     handed.release()
 function Auth.hand(): (Auth.Handed) | (nil, Failure)
   local env = Env.all()
-  local secrets: mut {string: Json.Value} = {}
+  -- `NAME=value` and a NUL each, as an environment is written: a value is any bytes but a NUL.
+  local parts: mut {string} = {}
   for _, name in ipairs(Auth.SECRETS) do
     local value = env[name]
-    if value ~= nil then secrets[name] = value end
+    if value ~= nil then parts[#parts + 1] = name .. "=" .. value .. "\0" end
     env[name] = nil
   end
+  local text = table.concat(parts)
   env[Auth.KEYS_VARIABLE] = tostring(Auth.KEYS_FD)
-  local text, text_why = Json.encode(secrets)
-  if text == nil then return nil, Failure.within(text_why, "the credentials") end
   local ends, why = sys.pipe()
   if ends == nil then return nil, Failure.new("the credentials: " .. tostring(why)) end
   local put: integer? = nil
@@ -233,11 +233,13 @@ function Auth.take(): (true) | (nil, Failure)
     if chunk ~= nil then parts[#parts + 1] = chunk end
   end
   local _, _ = sys.close(fd)
-  local secrets, bad = Json.decode_object(table.concat(parts))
-  if secrets == nil then return nil, Failure.within(bad, Auth.KEYS_VARIABLE) end
+  local secrets: mut {string: string} = {}
+  for name, value in table.concat(parts):gmatch("([^=%z]+)=([^%z]*)%z") do
+    secrets[name] = value
+  end
   for _, name in ipairs(Auth.SECRETS) do
     local value = secrets[name]
-    if value is string then
+    if value ~= nil then
       local set, why = Env.set(name, value)
       if not set then return nil, why end
     end

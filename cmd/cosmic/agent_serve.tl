@@ -1,7 +1,7 @@
 --- The web page of `cosmic agent serve`: a [`cosmic.web`] app that shows one
 --- `cosmic agent rpc` session in a browser on this machine.
 ---
---- The app holds no key and runs no tool. The rpc child does both, held to
+--- The app signs no request and runs no tool. The rpc child does both, held to
 --- the sandbox its command line names; the app only passes the page's
 --- commands to the child's standard input and the child's events (one JSON
 --- object a line) to the page, as server-sent events. A page that loads
@@ -163,7 +163,7 @@ local SCRIPT <const> = '"use strict";\nconst SESSION_MAX = ' .. tostring(Attachm
 const $ = (id) => document.getElementById(id);
 const log = $("log"), form = $("form"), box = $("text"), send = $("send"), abort = $("abort");
 const files = $("files");
-let busy = false, sending = false, cost = 0, tokens = 0, tools = new Map();
+let busy = false, sending = false, ended = false, cost = 0, tokens = 0, tools = new Map();
 
 function setBusy(on) {
   busy = on;
@@ -246,7 +246,7 @@ function onEvent(e) {
       break;
     case "error": add("bad", e.error); break;
     case "large": add("note", "(an event of " + e.bytes + " bytes was not sent)"); break;
-    case "exit": setBusy(false); add("bad", "the session ended: " + e.why); send.disabled = true; break;
+    case "exit": setBusy(false); add("bad", "the session ended: " + e.why); ended = send.disabled = true; break;
   }
 }
 
@@ -296,9 +296,15 @@ async function submit() {
 
 form.addEventListener("submit", async (ev) => {
   ev.preventDefault();
-  if (sending) return;
+  if (sending || ended) return;
+  // What is typed or picked while the files go would be cleared with them.
+  const held = [box, files, send];
   sending = true;
-  try { await submit(); } catch (err) { add("bad", String(err)); } finally { sending = false; }
+  for (const el of held) el.disabled = true;
+  try { await submit(); } catch (err) { add("bad", String(err)); }
+  sending = false;
+  for (const el of held) el.disabled = el === send && ended;
+  box.focus();
 });
 box.addEventListener("keydown", (ev) => {
   if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); form.requestSubmit(); }
@@ -599,6 +605,7 @@ function Serve.main(command: {string}, port: integer, say: function(line: string
     on_ready = function(_addresses: {Net.Address}, server: Net.Server)
       say(("serve: open http://127.0.0.1:%d/login?token=%s"):format(port, token))
       built.feed(opening)
+      local watcher: Poll.Task? = nil
       Poll.spawn(function()
         for line in lines:each() do
           built.feed(line)
@@ -616,9 +623,12 @@ function Serve.main(command: {string}, port: integer, say: function(line: string
         -- The page reads the exit event before the server goes.
         local _, _ = Clock.sleep(Serve.LINGER_NS)
         server:stop()
+        -- The server returns once every task has ended, and no signal may come to end this one.
+        local waiting = watcher
+        if waiting ~= nil then waiting:cancel() end
       end)
       if guard ~= nil then
-        Poll.spawn(function()
+        watcher = Poll.spawn(function()
           local taken, _ = guard:wait()
           if taken ~= nil then
             signalled = taken

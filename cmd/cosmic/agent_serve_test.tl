@@ -5,7 +5,10 @@ local Auth = require("cosmic.agent.auth")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local type Failure = require("cosmic.failure")
+local Fs = require("cosmic.fs")
+local Http = require("cosmic.http")
 local Json = require("cosmic.json")
+local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Serve = require("cmd.cosmic.agent_serve")
 local Stream = require("cosmic.stream")
@@ -16,7 +19,7 @@ local test_child = require("internal.build.test_child")
 local testing = require("internal.cosmic.testing")
 
 --- A session stands in as a shell that ends at once.
-Test.policy{ profiles = { "cosmic" }, grants = { { path = "/bin/sh", letters = "r" }, { path = "/bin/sleep", letters = "r" },
+Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" }, grants = { { path = "/bin/sh", letters = "r" }, { path = "/bin/sleep", letters = "r" },
   { path = "/usr/bin/sleep", letters = "r" } } }
 
 local TOKEN <const> = "secret-token"
@@ -433,4 +436,50 @@ local function test_commands_sent_at_once_do_not_mix()
     assert(not ok and why == "its process ended", why)
   end)
   assert(slow.text == "aaaa\nbb\ncc\n" and went == 2, slow.text)
+end
+
+--- A session that tells a prompt back as a message, as rpc does, and ends with 40 at a command after it, 41 where the
+--- prompt did not come whole.
+test_child.register("echo", function(args: {string}): integer
+  local lines = Stream.lines(Stream.from_fd(Fs.stdin), 2 * Serve.MAX_COMMAND)
+  assert(Fs.put(Fs.stdout, '{"type":"session","id":1}\n'))
+  local line = lines:read()
+  if not line is string then return 41 end
+  local files = Json.array_of(assert(Json.decode_object(line))["attachments"]) or {}
+  local file = files[1]
+  if not file is string or #file ~= tonumber(args[1]) then return 41 end
+  assert(Fs.put(Fs.stdout, '{"type":"message","message":{"role":"user","content":[{"type":"image","source":{"data":"' ..
+      file .. '"}}]}}\n'))
+  return if lines:read() is string then 40 else 41 end
+end)
+
+--- A prompt of megabytes goes through the server to the session, and its message back, with the session still there for
+--- the next command.
+local function test_a_large_prompt_goes_through_the_server(tmp: string)
+  local size = 6 * 1024 * 1024
+  local listener = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+  local port = assert(listener.address.port)
+  assert(listener:close())
+  local started = Test.cosmic(test_child.words(tmp, "cmd.cosmic.agent_serve_test", "echo", { tostring(size) }),
+    { env = Test.environment(), timeout_ns = -1 })
+  local said: mut {string} = {}
+  local statuses: mut {integer} = {}
+  local base = "http://127.0.0.1:" .. tostring(port)
+  local function page(token: string)
+    local login = assert(Http.request("GET", base .. "/login?token=" .. token, { follow = false, timeout_ns = Clock.seconds(30) }))
+    local cookie = assert((login.headers["set-cookie"] or ""):match("^[^;]+"))
+    for _, body in ipairs({ '{"type":"prompt","text":"look","attachments":["' .. ("A"):rep(size) .. '"]}',
+        '{"type":"abort"}' }) do
+      local sent = assert(Http.request("POST", base .. "/command", { body = body, timeout_ns = Clock.seconds(30),
+        headers = { cookie = cookie, origin = base, ["x-agent-ui"] = "1", ["content-type"] = "application/json" } }))
+      statuses[#statuses + 1] = sent.status
+    end
+  end
+  local code = Serve.main(started.argv, port, function(line: string)
+    said[#said + 1] = line
+    local token = line:match("token=(.+)$")
+    if token ~= nil then local _ = Poll.spawn(function() page(token) end) end
+  end)
+  assert(code == 40 and #statuses == 2 and statuses[1] == 204 and statuses[2] == 204,
+    tostring(code) .. " " .. table.concat(statuses, " ") .. ": " .. table.concat(said, "\n"))
 end

@@ -234,11 +234,20 @@ local function wait(ns: integer): boolean
   return true
 end
 
+-- How long a line that has begun is waited on for more of it, and how long in all, before the turn goes on.
+local LINE_GAP_NS <const> = Clock.ms(250)
+local LINE_MOST_NS <const> = Clock.seconds(2)
+
+--- A line that has begun is read to its end while it keeps coming: a pipe holds 64 KiB, so a line of many megabytes
+--- would otherwise take a step of the turn for each, with an abort behind it unread.
 local function typed(): string?
+  local deadline = Clock.now_ns() + LINE_MOST_NS
   while true do
     local line = take_line()
     if line ~= nil then return line end
-    local ready, _ = Poll.readable(Fs.stdin, 0)
+    local begun = pending ~= "" or #unended > 0
+    local left = math.min(LINE_GAP_NS, math.max(0, deadline - Clock.now_ns()))
+    local ready, _ = Poll.readable(Fs.stdin, if begun then left else 0 end)
     if not ready or not take_chunk() then return nil end
   end
 end
@@ -1717,12 +1726,12 @@ local SUBCOMMANDS <const>: {string: function(Run, Flags.Parsed): integer} = {
 --- @param argv the command line, `agent` at slot 1
 --- @param io where it reads and writes; the process's own when nil
 function verb.run(argv: {string}, io?: verb.Io): integer
-  -- The process's own run moves its secrets out of the memory another
-  -- process reads of its environment (D077: on macOS any process of the
-  -- user that no sandbox holds reads it through KERN_PROCARGS2), before
-  -- anything starts.
   local to = io or standard
   local complain = bare.complainer("agent", to.err)
+  -- The process's own run takes the secrets another agent handed it, and
+  -- moves its own out of the memory another process reads of its
+  -- environment (D077: on macOS any process of the user that no sandbox
+  -- holds reads it through KERN_PROCARGS2), before anything starts.
   if io == nil then
     local taken, take_why = Auth.take()
     if taken == nil then

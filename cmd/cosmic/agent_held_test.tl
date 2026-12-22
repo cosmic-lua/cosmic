@@ -7,6 +7,7 @@
 --- the system in its key.
 
 local Child = require("cosmic.child")
+local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Net = require("cosmic.net")
@@ -239,4 +240,40 @@ local function test_a_held_rpc_reads_long_lines_and_is_handed_its_key_by_a_descr
   assert(result.code == 0 and #bodies == 2, tostring(result.code) .. ": " .. result.err)
   assert(bodies[1]!:find(long[1]!, 1, true) ~= nil and bodies[2]!:find(long[2]!, 1, true) ~= nil)
   assert(#with_key == 1 and #with_url > 1, table.concat(with_key, " ") .. "; " .. table.concat(with_url, " "))
+end
+
+--- An abort behind a follow_up of megabytes is read with it, at one step of the turn: the pipe holds 64 KiB of them,
+--- and a turn that read only those at each step would make many more requests.
+local function test_an_abort_behind_a_long_command_stops_the_turn(tmp: string)
+  local bodies = 0
+  local ran: Ran? = nil
+  local _served = assert(Server.serving({ limits = { body_bytes = 16 * 1024 * 1024 },
+    handle = function(req: Server.Request): Server.Reply
+      local body = assert(Stream.read_all(req.body))
+      bodies = bodies + 1
+      local again: Json.Value = { content = { { type = "tool_use", id = "t" .. tostring(bodies), name = "run",
+        input = { code = "local _ = 1" } } }, stop_reason = "tool_use" }
+      local over = body:find("xxxx", 1, true) ~= nil or bodies > 20
+      return { status = 200, headers = { ["Content-Type"] = "text/event-stream" },
+        body = agent_fixture.streamed(assert(Json.encode(if over then agent_fixture.text_reply("ok") else again end))) }
+    end }, function(address: Net.Address)
+      ran = agent(tmp, { "rpc" }, { ANTHROPIC_API_KEY = "k", ANTHROPIC_BASE_URL = "http://127.0.0.1:" ..
+          tostring(address.port) }, '{"type":"prompt","text":"go"}\n{"type":"follow_up","text":"' ..
+          ("x"):rep(3 * 1024 * 1024) .. '"}\n{"type":"abort"}\n')
+    end))
+  local result = assert(ran)
+  if result.err:find("the session's sandbox", 1, true) ~= nil and ChildPolicy.unsandboxable(result.err) then
+    Test.skip(result.err)
+  end
+  assert(result.code == 0 and result.out:find('"error":"stopped by the user"', 1, true) ~= nil, result.err)
+  assert(bodies <= 5, tostring(bodies))
+end
+
+--- A line is joined once, not at each read: joined at each, one this long takes a minute, not under a second.
+local function test_a_very_long_line_is_read_in_time(tmp: string)
+  local started = Clock.monotonic_ns()
+  local ran = agent(tmp, { "rpc", "--sandbox", "off" }, { ANTHROPIC_API_KEY = "k" },
+    '{"type":"nothing","pad":"' .. ("x"):rep(48 * 1024 * 1024) .. '"}\n')
+  assert(ran.code == 0 and ran.out:find("not a command", 1, true) ~= nil, ran.err)
+  assert(Clock.monotonic_ns() - started < Clock.seconds(20))
 end

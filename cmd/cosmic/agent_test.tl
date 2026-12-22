@@ -292,6 +292,12 @@ local function test_json_rpc_and_resume_on_the_command_line()
       "attachment 1 is not a string", "attachments is a list", "steer takes no attachments" }) do
     assert(r.out:find(why, 1, true) ~= nil, why .. " in " .. r.out)
   end
+  -- A steer with files is refused during a turn too, not taken without them.
+  r, a = cli({ "rpc" }, KEYED, { { content = { run_call("t1", "local _ = 1") }, stop_reason = "tool_use" },
+    text_reply("done") }, { '{"type":"prompt","text":"go"}' },
+    { '{"type":"steer","text":"see this","attachments":["' .. png .. '"]}' })
+  assert(#a.sent == 2 and said(a, 2):find("see this", 1, true) == nil, r.out)
+  assert(r.out:find("steer takes no attachments", 1, true) ~= nil, r.out)
   -- chat at a terminal: a line typed meanwhile steers; /later waits for the turn.
   r, a = cli({ "chat" }, KEYED, { { content = { run_call("t1", "local _ = 1") }, stop_reason = "tool_use" },
     text_reply("one"), text_reply("two") }, { "first" }, { "steer it", "/later after", "/exit" })
