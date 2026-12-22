@@ -1708,6 +1708,37 @@ local function test_every_job_gates_the_run()
   end
 end
 
+--- What a manual run was given is text anyone who starts it chose: a script that holds the expression runs it as
+--- code. A step takes an input from its environment. The workflows' own steps are read here, not the local actions'.
+local function holds_an_input(script: string): boolean
+  for expression in script:lower():gmatch("%${{(.-)}}") do
+    -- `github.event` holds the inputs too, `github` whole or by index the event, and `env` what a step gave it; a name
+    -- such as github.event_name does not.
+    if expression:find("%f[%w_]inputs%f[^%w_]") ~= nil or expression:find("%f[%w_]env%f[^%w_]") ~= nil or
+        expression:find("github%.event%f[^%w_]") ~= nil or expression:find("github%s*[%[%)]") ~= nil then
+      return true
+    end
+  end
+  return false
+end
+
+local function test_no_script_holds_an_input()
+  for _, held in ipairs({ "x ${{ inputs.tests }}", "${{ Inputs['a'] }}", "${{ github.event.inputs.a }}", "${{ toJSON(github) }}", "${{ github['event'].a }}", "${{ env.TESTS }}" }) do
+    assert(holds_an_input(held), held)
+  end
+  for _, clean in ipairs({ "echo inputs", "${{ github.event_name }}", "${{ steps.x.outputs.inputs_sha }}" }) do
+    assert(not holds_an_input(clean), clean)
+  end
+  for path, workflow in pairs(decoded_workflows()) do
+    for job_name, job in pairs(workflow.jobs) do
+      for _, step in ipairs(job.steps) do
+        assert(not holds_an_input(step.run or ""), path .. " " .. job_name .. "'s step " .. tostring(step.name) ..
+            " holds an input in its script: give it to the step in `env`, and read the variable")
+      end
+    end
+  end
+end
+
 --- GitHub's default policy for a public repository starts no
 --- pull_request_target run: each ends in startup_failure, with no job and
 --- no log, so the check it holds never runs. A workflow takes pull_request instead.

@@ -305,6 +305,9 @@ other platforms, for a test that fails on one of them alone. read
 in its log how many tests ran (`tests passed in`): one that needs what the platform lacks does
 not run, and the run is green.
 
+to time a change on Linux or macOS runners, start `bench.yml` by hand: see
+[Performance](performance.md).
+
 a train tests each change with the others in it, so it can fail where each
 change passed alone. every job runs, unless two failed the same test, and a suite runs every
 test, so one run names most failures. but where the compiler refuses a
