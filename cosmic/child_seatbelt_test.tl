@@ -518,8 +518,8 @@ local function test_a_script_of_an_xcrun_shim_starts_the_tool_it_runs(tmp: strin
   local developer_root = chosen or "/Library/Developer/CommandLineTools"
   local scripts = tmp .. "/scripts"
   assert(Fs.mkdirs(scripts))
-  local body = "import sys\nprint('args', sys.argv[1:], sys.flags.dont_write_bytecode, sys.flags.ignore_environment)\n"
-  assert(Fs.write(scripts .. "/direct.py", "#!/usr/bin/python3 -B -E\n" .. body, 493))
+  local body = "import sys\nprint('args', sys.argv[1:], sys.flags.dont_write_bytecode, sys.flags.optimize)\n"
+  assert(Fs.write(scripts .. "/direct.py", "#!/usr/bin/python3 -B -O\n" .. body, 493))
   assert(Fs.write(scripts .. "/through-env.py", "#!/usr/bin/env python3\n" .. body, 493))
   local grants: {Sandbox.Grant} = { { profile = "system" }, { path = developer_root, letters = "rx" } }
   for name, flags in pairs({ ["direct.py"] = "1 1", ["through-env.py"] = "0 0" }) do
