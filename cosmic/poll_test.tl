@@ -2367,6 +2367,22 @@ local function test_the_limit_of_a_wait_that_is_over_is_no_time_of_the_run()
   assert(sys.close(ends.writer))
 end
 
+--- Makes the collector run at every step, so a finalizer runs as soon as one can, until the value it gives is closed.
+local function collecting(): Defer
+  local pause = collectgarbage("param", "pause", 0)
+  local stepmul = collectgarbage("param", "stepmul", 0)
+  local stepsize = collectgarbage("param", "stepsize", 1)
+  local mode = collectgarbage("incremental")
+  -- The pause of the cycle before, which may last past the test, ends with it.
+  collectgarbage()
+  return Defer.new(function()
+    collectgarbage("param", "pause", pause)
+    collectgarbage("param", "stepmul", stepmul)
+    collectgarbage("param", "stepsize", stepsize)
+    if mode == "generational" then collectgarbage("generational") end
+  end)
+end
+
 --- Calls `step` as it is collected, and leaves another of itself until `step` returns true.
 local class Stepped
   step: function(): boolean
@@ -2386,18 +2402,7 @@ end
 --- What a finalizer does to a wait being entered, or to a run about to poll, counts as what a task does. A collector
 --- made to run at every step calls a finalizer again and again; the `nth` call made since the task began to wait acts.
 local function test_a_finalizer_acts_on_a_wait_wherever_it_runs(tmp: string)
-  local pause = collectgarbage("param", "pause", 0)
-  local stepmul = collectgarbage("param", "stepmul", 0)
-  local stepsize = collectgarbage("param", "stepsize", 1)
-  local mode = collectgarbage("incremental")
-  local _restored <close> = Defer.new(function()
-    collectgarbage("param", "pause", pause)
-    collectgarbage("param", "stepmul", stepmul)
-    collectgarbage("param", "stepsize", stepsize)
-    if mode == "generational" then collectgarbage("generational") end
-  end)
-  -- The pause of the cycle before, which may last past the test, ends with it.
-  collectgarbage()
+  local _restored <close> = collecting()
   local first, second = assert(sys.pipe()), assert(sys.pipe())
   -- One no epoll set takes, so a run that waits on it polls with poll(2); it is always ready.
   local file = assert(sys.open(tmp .. "/file", sys.O_RDWR | sys.O_CREAT, 384))
@@ -2454,12 +2459,57 @@ local function test_a_finalizer_acts_on_a_wait_wherever_it_runs(tmp: string)
         assert(not ran and tostring(raised):find("every task waits on another", 1, true) ~= nil, tostring(raised))
       end
       assert(acted > 0)
-      -- One may act in the very call of the poll, its limit given already: once, where the call grows the stack.
-      assert(slept <= 1, tostring(slept) .. " polls for a time with a task to run")
+      assert(slept == 0, tostring(slept) .. " polls for a time with a task to run")
     end
   end
   assert(sys.close(file))
   for _, ends in ipairs({ first, second }) do
+    assert(sys.close(ends.reader))
+    assert(sys.close(ends.writer))
+  end
+end
+
+--- A finalizer closes a connection nothing waits on, kept in the set, as an event of it takes it out: the two
+--- descriptors waited on next are each watched, and for what each asks.
+local function test_a_finalizer_closes_a_kept_descriptor_as_its_event_comes()
+  local _restored <close> = collecting()
+  local kept, first, second = assert(sys.pipe()), assert(sys.pipe()), assert(sys.pipe())
+  for nth = 1, 25 do
+    Poll.run(function()
+      assert(sys.write(kept.writer, "x"))
+      assert(owned(kept.reader, sys.POLLIN, Clock.seconds(5)))
+      local calls = 0
+      stepped(function(): boolean
+        calls = calls + 1
+        if calls < nth then return false end
+        Poll.closing(kept.reader)
+        return true
+      end)
+      -- The byte is there still, so this polls and is told of it.
+      assert(Clock.sleep(10000))
+      while calls < nth do
+        local _ = {}
+        assert(Clock.sleep(0))
+      end
+      assert(sys.read(kept.reader, 1))
+      local both: mut {Poll.Task} = {}
+      local wrote = 0
+      for i, ends in ipairs({ first, second }) do
+        both[i] = Poll.spawn(function()
+          assert(owned(ends.reader, sys.POLLIN, Clock.seconds(5)))
+          assert(wrote >= i, "a wait ended for another descriptor's byte")
+        end)
+      end
+      assert(Clock.sleep(0))
+      for i, ends in ipairs({ first, second }) do
+        wrote = i
+        assert(sys.write(ends.writer, "x"))
+        assert(assert(both[i]):join())
+        assert(sys.read(ends.reader, 1))
+      end
+    end)
+  end
+  for _, ends in ipairs({ kept, first, second }) do
     assert(sys.close(ends.reader))
     assert(sys.close(ends.writer))
   end

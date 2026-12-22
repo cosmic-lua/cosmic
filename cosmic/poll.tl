@@ -391,7 +391,10 @@ local function nearest(loop: Loop): integer?
 end
 
 --- Forgets `fd`, which nothing waits on and the epoll set does not hold; its entry is kept to be taken again.
+--- Nothing where `fd` is forgotten already: a finalizer runs before a call's body, as one that closes `fd` may here, and
+--- an entry kept twice would be two descriptors'.
 local function forget(loop: Loop, fd: integer, entry: Watched)
+  if loop.watched[fd] ~= entry then return end
   loop.watched[fd] = nil
   if #loop.spare < SPARE_MOST then loop.spare[#loop.spare + 1] = entry end
 end
@@ -409,7 +412,6 @@ local function epoll_drop(loop: Loop, fd: integer, entry: Watched)
   end
   local added = entry.added ~= nil
   entry.added = nil
-  -- First, so that a finalizer run in the calls below finds nothing to forget again.
   forget(loop, fd, entry)
   local epoll = loop.epoll
   if added and epoll ~= nil and loop.epoll_pid == sys.getpid() then
@@ -422,12 +424,6 @@ end
 local function enter(loop: Loop, watch: Watch)
   local fd, mask = watch.fd, watch.mask
   local entry = loop.watched[fd]
-  local counts: (mut {integer:integer})? = nil
-  if entry ~= nil and entry.count == 1 then
-    -- Making a table may run a finalizer, which may end the wait found there: what the entry holds is read after.
-    counts = {}
-    entry = loop.watched[fd]
-  end
   if entry == nil then
     entry = table.remove(loop.spare) or { watches = {}, count = 0, events = 0, tag = 0 }
     loop.watched[fd] = entry
@@ -441,8 +437,7 @@ local function enter(loop: Loop, watch: Watch)
   if count == 0 then
     loop.waited = loop.waited + 1
   else
-    local masks = entry.masks or assert(counts, "poll: a table was made for the masks of a second wait")
-    if entry.masks == nil then masks[assert(entry.watches[1]).mask] = 1 end
+    local masks: mut {integer:integer} = entry.masks or { [assert(entry.watches[1]).mask] = 1 }
     masks[mask] = (masks[mask] or 0) + 1
     entry.masks = masks
   end
@@ -531,10 +526,10 @@ local function finish(loop: Loop, w: Wait)
     w.watch = nil
     leave(loop, watch)
   elseif watches ~= nil then
+    w.watches = nil
     for _, each in ipairs(watches) do
       leave(loop, each)
     end
-    w.watches = nil
   end
 end
 
@@ -1308,8 +1303,11 @@ end
 --- Brings the run's epoll set `epoll` up to the waits on each descriptor of `dirty`: adds one newly watched, and
 --- changes one whose events changed. A change that fails marks the set stale.
 local function epoll_sync(loop: Loop, epoll: integer)
-  for fd in pairs(loop.dirty) do
-    loop.dirty[fd] = nil
+  local dirty = loop.dirty
+  if next(dirty) == nil then return end
+  -- Another table for what a finalizer marks meanwhile: a key set in the one walked may end the walk.
+  loop.dirty = {}
+  for fd in pairs(dirty) do
     local entry = loop.watched[fd]
     if entry ~= nil and entry.count > 0 then
       local want = entry.events
@@ -1318,7 +1316,7 @@ local function epoll_sync(loop: Loop, epoll: integer)
         loop.tags = tag
         local ok, _, _ = sys.epoll_ctl(epoll, "add", fd, want, tag)
         if loop.watched[fd] ~= entry then
-          -- A finalizer run in the call ended the last wait: the entry is another descriptor's to take.
+          -- A finalizer run before the call ended the last wait: the entry is another descriptor's to take.
           if ok then local _, _, _ = sys.epoll_ctl(epoll, "del", fd, 0, 0) end
         else
           if ok then entry.added, entry.tag = want, tag end
@@ -1412,10 +1410,14 @@ local function epoll_of(loop: Loop): integer?
     return nil
   end
   loop.epoll, loop.epoll_pid, loop.epoll_stale = made, pid, nil
+  local idle: mut {integer:Watched} = {}
   loop.refused, loop.dirty = 0, {}
   for fd, entry in pairs(loop.watched) do
     entry.added, entry.refused = nil, nil
-    if entry.count > 0 then loop.dirty[fd] = true else forget(loop, fd, entry) end
+    if entry.count > 0 then loop.dirty[fd] = true else idle[fd] = entry end
+  end
+  for fd, entry in pairs(idle) do
+    forget(loop, fd, entry)
   end
   epoll_sync(loop, made)
   return made
@@ -1438,15 +1440,20 @@ local function hit(entry: Watched, happened: integer, hits: mut {Wait})
   end
 end
 
+--- `timeout`, or 0 where a finalizer run since it was settled woke a task, which waits for no poll. A call of it runs
+--- the finalizers due, and nothing after it before the poll makes another due.
+local function limit_of(loop: Loop, timeout: integer): integer
+  return if #loop.ready > 0 then 0 else timeout end
+end
+
 --- Waits in the run's epoll set for as long as `timeout` and adds to `hits` the waits it ends; false
 --- where the run polls with poll(2) instead -- there is no set, or a descriptor is not in it. An event of a
 --- descriptor nothing waits on now, left in the set for its next wait ([`leave`]), takes it out; one of a descriptor
---- the run did not add under that tag marks the set to be made again. A finalizer run since `timeout` was settled may
---- have woken a task, which waits for no poll.
+--- the run did not add under that tag marks the set to be made again.
 local function epoll_ready(loop: Loop, timeout: integer, hits: mut {Wait}): boolean
   local epoll = epoll_of(loop)
   if epoll == nil or loop.refused > 0 then return false end
-  local ready, trouble = sys.epoll_wait(epoll, if #loop.ready > 0 then 0 else timeout end)
+  local ready, trouble = sys.epoll_wait(epoll, limit_of(loop, timeout))
   if ready == nil then error("poll: " .. trouble, 0) end
   for i = 1, #ready, 3 do
     local fd = assert(ready[i])
@@ -1484,7 +1491,7 @@ local function poll_once(loop: Loop, timeout: integer)
         events[#events + 1] = entry.events
       end
     end
-    local polled, trouble = sys.poll(all, events, if #loop.ready > 0 then 0 else timeout end)
+    local polled, trouble = sys.poll(all, events, limit_of(loop, timeout))
     if polled == nil then error("poll: " .. trouble, 0) end
     for place, happened in ipairs(polled) do
       local entry = loop.watched[assert(all[place])]
