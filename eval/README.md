@@ -128,7 +128,8 @@ of the solver's project. The prompt varies only in arena paths.
   grade writes nothing under the evaluator's `~/.cache` and does not
   depend on what ran before; delete `grade-home/` with the arena.
 - **Evidence.** Preserve the project and journal. Any path a tool call
-  named outside the arena is a boundary breach to record. Preserve a full transcript
+  named outside the arena is a boundary breach to record; read the
+  transcript for them, as no tool lists them all. Preserve a full transcript
   where the runner supplies one; a journal is not a replacement transcript.
   Validate claims against available outputs and reproduce uncertain ones.
 - **Named.** Record runner, exact model/settings, commit, input hashes,
@@ -220,23 +221,21 @@ cd "$dir/project" && env -u CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD \
 ```
 
 Record `deadline_method` as [`eval/solve`] or `timeout 600`. Either way,
-run [`eval/summarize`] over the transcript: its list of paths outside the
-arena is the second line of evidence, naming what the sandbox refused
-as well as what the manual launch let through.
+run [`eval/summarize`] over the transcript: its `CONTAMINATION` lines are
+the second line of evidence, for the few names it searches for (below).
 
 `eval/summarize <transcript.jsonl>` is specifically a Claude stream-json
 reader. Beyond turns, tool calls, minutes and cost it counts failed tool
 calls, `cosmic docs` lookups with no exact match, the call at which
-`cosmic test` first passed (a Bash call that ran it, its result holding
-its passing summary, `test: N tests passed in ...`) and the journal's
-writes, then lists the paths a tool call named outside the arena, as
-`BREACH` (this checkout, `.claude`, a skills directory, CLAUDE.md,
-AGENTS.md, a home directory, another arena),
-a `sandbox-tmp` count (the rest of /tmp, private to the solver) and
-`outside-arena` (a `~/` or `$HOME/` path shows here, not as `BREACH`: the
-solver's home is inside its arena, a manual launch's is the user's, and the
-summary cannot tell which), and flags any call that named this checkout or a skills
-directory. The lists are advisory, read from the command text; the sandbox
+`cosmic test` first passed (a Bash call whose command names it, its result
+holding its passing summary, `test: N tests passed in ...`) and the
+journal's writes, then gives a `CONTAMINATION` line for each of this
+checkout, `.claude`, `/mnt/skills`, `/etc/claude-code`, CLAUDE.md and
+AGENTS.md that a tool call named. It is a search of the text each call was
+given, what it writes included, so each line is a lead to confirm in the
+transcript. Any other path out of the arena (another arena, a home
+directory, `../..`) is not reported, and only reading the transcript finds
+it, which matters most after a manual launch. The sandbox
 is the enforcement. Keep it for Claude; do not feed Work results into it. `--bare`
 previously dropped the credential helper, and bypassing permissions was
 refused; neither is required for this eval.

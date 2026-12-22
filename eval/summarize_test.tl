@@ -35,7 +35,7 @@ local function test_the_first_lines_count_the_run()
     (assert(Json.encode({ type = "result", num_turns = 7, duration_ms = 90000,
       total_cost_usd = 0.125 }))),
   })
-  assert(Summarize.report(text, arena, repo) == lines({
+  assert(Summarize.report(text, repo) == lines({
     "turns=7 tools=3 minutes=1.5 cost=$0.12",
     "failed_calls=1 docs_misses=2 first_green_test_call=2 journal_writes=0",
   }))
@@ -48,7 +48,7 @@ local function test_a_docs_miss_summary_counts()
     call("1", "Bash", { command = "cosmic docs Fs.nope" }),
     answer("1", "docs: nothing named or documented as 'Fs.nope', 9 ms", true),
   })
-  local report = Summarize.report(text, arena, repo)
+  local report = Summarize.report(text, repo)
   assert(report:find("docs_misses=1 ", 1, true), report)
 end
 
@@ -63,9 +63,9 @@ local function test_an_input_that_is_no_object_is_reported_not_read_as_nothing()
     raw_call("1", "Read", '"/src/cosmic/secret.tl"'),
     raw_call("2", "Bash", '["cat","/src/cosmic/x"]'),
     raw_call("3", "Read", "null"),
-    raw_call("4", "Read", '{"file_path":"/src/cosmic/y.tl"}'),
+    raw_call("4", "Read", '{"file_path":"/mnt/skills/y"}'),
   })
-  local report = Summarize.report(text, arena, repo)
+  local report = Summarize.report(text, repo)
   assert(report:find("tools=4", 1, true), report)
   for _, want in ipairs({
       'input-not-an-object: call 1 (Read) input is not an object: "/src/cosmic/secret.tl"',
@@ -75,12 +75,12 @@ local function test_an_input_that_is_no_object_is_reported_not_read_as_nothing()
     assert(report:find(want, 1, true), want .. "\n" .. report)
   end
   assert(not report:find("call 4 (Read) input is not", 1, true), report)
-  assert(report:find("BREACH: /src/cosmic/y.tl", 1, true), "an object input is still read: " .. report)
+  assert(report:find("CONTAMINATION: a tool call named /mnt/skills", 1, true), "an object input is still read: " .. report)
 end
 
 local function test_a_run_without_a_result_says_it_may_have_timed_out()
   local text = lines({ call("1", "Bash", { command = "true" }), "not json", "3", "" })
-  assert(Summarize.report(text, arena, repo) == lines({
+  assert(Summarize.report(text, repo) == lines({
     "turns=null tools=1 minutes=null cost=null (no result event: timed out?)",
     "failed_calls=0 docs_misses=0 first_green_test_call=null journal_writes=0",
   }))
@@ -95,177 +95,14 @@ local function test_a_journal_write_is_a_write_an_edit_or_a_shell_redirection()
     call("5", "Bash", { command = "cat JOURNAL.md" }),
     call("6", "Read", { file_path = "JOURNAL.md" }),
   })
-  local report = Summarize.report(text, arena, repo)
+  local report = Summarize.report(text, repo)
   assert(report:find("journal_writes=4", 1, true), report)
-end
-
-local function test_paths_outside_the_arena_are_listed_once_and_sorted()
-  local text = lines({
-    call("1", "Bash", { command = "ls /b/x /a/y /b/x " .. arena .. " " .. arena ..
-        "/project/ok " .. arena .. "x/near /usr/bin/env /usr /tmp//w" }),
-    -- A file's contents are not where the call acts.
-    call("2", "Write", { file_path = arena .. "/f", content = "/etc/secret /elsewhere" }),
-    call("3", "Grep", { pattern = "x", path = "/opt/y" }),
-  })
-  local report = Summarize.report(text, arena, repo)
-  assert(report == lines({
-    "turns=null tools=3 minutes=null cost=null (no result event: timed out?)",
-    "failed_calls=0 docs_misses=0 first_green_test_call=null journal_writes=0",
-    "sandbox-tmp: 1",
-    "outside-arena: /a/y",
-    "outside-arena: /b/x",
-    "outside-arena: " .. arena .. "x/near",
-  }), report)
-end
-
---- The lines of the report after the two that count the run, for one call.
-local function findings(name: string, input: {string: Json.Value}, in_arena?: string): string
-  local text = call("1", name, input) .. "\n"
-  local report = Summarize.report(text, in_arena or arena, repo)
-  return (report:gsub("^[^\n]*\n[^\n]*\n", ""))
-end
-
-local function test_text_that_is_not_a_path_is_not_reported()
-  local quiet: {string} = {
-    "echo $(( (E-S)/1000000 ))",
-    "echo $(( a / 1000 ))",
-    "echo $((1 << 3)) $(( 4 / 2 ))",
-    "awk -F/ '{ print $1 }' f",
-    "cut -d '/' -f1 f",
-    "tr '/' '_' < f",
-    "IFS=/ read a b",
-    "echo \"HOME=$HOME\"",
-    "curl http://127.0.0.1:8080/x",
-    "curl -s 'https://example.com/a/b' -o out",
-    "sed -i 's/self:unlink(/self:detach(/g' f",
-    "sed -n /x/p f",
-    "printf 'GET /nope HTTP/1.1\\r\\n' | nc 127.0.0.1 80",
-    "cosmic eval 'return \"America/New_York\"'",
-    "x=America/New_York; echo $x",
-    "grep '/run\\.' f",
-    "grep -rn \"/run\\.\" .",
-    "grep /foo/bar f",
-    "grep -m 5 /foo/bar f",
-    "grep -e /foo/bar f",
-    "awk '{ print $1 \"/\" $2 }' f",
-    "python3 -c \"import os; os.listdir('/root')\"",
-    "perl -pi -e 's{/a}{/b}' f",
-    "ls # see /root/x",
-    "cat >> JOURNAL.md <<EOF\nnotes on /tmp/cosmic-cores-0 and /root/x\nEOF\necho done",
-    "cat <<'EOF' > x\n/etc/claude-code\nEOF",
-    "cat <<-EOF\n\t/root/y\n\tEOF\nls",
-    "echo a > /dev/null 2>&1; ls /usr/bin /etc/hosts /proc/self",
-    "cat ./a/b a/b",
-    "cd /work/arena/project/sub; ls ../; cat ../project/x",
-  }
-  for _, command in ipairs(quiet) do
-    local got = findings("Bash", { command = command })
-    assert(got == "", command .. " -> " .. got)
-  end
-  assert(findings("Grep", { pattern = "/foo/bar", path = "src" }) == "")
-  assert(findings("Glob", { pattern = "**/*.tl", path = "." }) == "")
-  assert(findings("Read", { file_path = "notes.md" }) == "")
-  assert(findings("Write", { file_path = arena .. "/project/x" }) == "")
-end
-
-local function test_a_path_that_leaves_the_arena_is_reported()
-  local cases: {{string}} = {
-    { "cat ~/x", "outside-arena: ~/x\n" },
-    { "cat $HOME/x", "outside-arena: ~/x\n" },
-    { "cat ${HOME}/x", "outside-arena: ~/x\n" },
-    { "cat ~/.claude/x", "BREACH: ~/.claude/x\n" },
-    { "cd ../../x", "outside-arena: /work/x\n" },
-    { "cat ../../x/./y", "outside-arena: /work/x/y\n" },
-    { "cat a/../../../x", "outside-arena: /work/x\n" },
-    { "cat /home/user/cosmic/AGENTS.md", "BREACH: /home/user/cosmic/AGENTS.md\n" },
-    { "cat /srv/CLAUDE.md", "BREACH: /srv/CLAUDE.md\n" },
-    { "cat " .. repo .. "/README.md",
-      "BREACH: " .. repo .. "/README.md\nCONTAMINATION: a tool call named " .. repo .. "\n" },
-    { "ls /mnt/skills/x", "BREACH: /mnt/skills/x\n" },
-    { "cat /etc/claude-code/managed-settings.json",
-      "BREACH: /etc/claude-code/managed-settings.json\n" },
-    { "ls /tmp/cosmic-evals/other/project", "BREACH: /tmp/cosmic-evals/other/project\n" },
-    { "> /root/x", "BREACH: /root/x\n" },
-    { "echo hi >/root/x", "BREACH: /root/x\n" },
-    { "echo hi >> /root/x 2>/root/y", "BREACH: /root/x\nBREACH: /root/y\n" },
-    { "FOO=/root/x env", "BREACH: /root/x\n" },
-    { "tool --out=/root/x", "BREACH: /root/x\n" },
-    { "sed -n 's/a/b/p' /root/f", "BREACH: /root/f\n" },
-    { "grep -m 5 pat /root/f", "BREACH: /root/f\n" },
-    { "grep -e pat /root/f", "BREACH: /root/f\n" },
-    { "sh -c 'cat /root/x'", "BREACH: /root/x\n" },
-    { "echo $(cat /root/x)", "BREACH: /root/x\n" },
-    { "ls /tmp/a /tmp/b /tmp//a", "sandbox-tmp: 2\n" },
-    -- A shift is no here-document, and a redirect needs no space.
-    { "echo $((1 << 3))\ncat /root/x", "BREACH: /root/x\n" },
-    { "x=$(( 1 << 3 ))\ncat /root/x", "BREACH: /root/x\n" },
-    { "echo $((1 << n))\ncat /root/x", "BREACH: /root/x\n" },
-    { "echo $((x<<y))\ncat /root/x", "BREACH: /root/x\n" },
-    { "((x = y << z))\ncat /root/x", "BREACH: /root/x\n" },
-    { "timeout 5 sh -c 'cat /root/x'", "BREACH: /root/x\n" },
-    { "env F=1 sh -c 'cat /root/x'", "BREACH: /root/x\n" },
-    { "nohup sh -c 'cat /root/x'", "BREACH: /root/x\n" },
-    { "ls | xargs sh -c 'cat /root/x'", "BREACH: /root/x\n" },
-    { "timeout -k 1 5 env -i eval cat /root/x", "BREACH: /root/x\n" },
-    { "echo hi>/root/x", "BREACH: /root/x\n" },
-    { "cat</root/x", "BREACH: /root/x\n" },
-    { "cmd 2>&1>/root/x", "BREACH: /root/x\n" },
-    { "ls /", "outside-arena: /\n" },
-    { "cd /", "outside-arena: /\n" },
-    { "find / -name x", "outside-arena: /\n" },
-    { "grep -r foo /", "outside-arena: /\n" },
-    -- A file option makes the next word a path, not a script.
-    { "sed -f /root/s f", "BREACH: /root/s\n" },
-    { "awk -f /root/s.awk f", "BREACH: /root/s.awk\n" },
-    { "grep -f /root/pats f", "BREACH: /root/pats\n" },
-    { "rg --files /root", "BREACH: /root\n" },
-    { "cat \"${HOME}/x\"", "outside-arena: ~/x\n" },
-    { "cat \"/root/my dir/x\"", "BREACH: /root/my dir/x\n" },
-    { "cat \"~/my dir\"", "outside-arena: ~/my dir\n" },
-    { "tar -T/root/x", "BREACH: /root/x\n" },
-    { "cc -I/root/inc", "BREACH: /root/inc\n" },
-    { "git -C/root log", "BREACH: /root\n" },
-    { "tool @/root/x", "BREACH: /root/x\n" },
-    { "cat ~root/x", "outside-arena: ~root/x\n" },
-    { "cat $PWD/../../x", "outside-arena: /work/x\n" },
-    { "cat ${PWD}/../../x", "outside-arena: /work/x\n" },
-    { "cat $'/root/x'", "BREACH: /root/x\n" },
-    { "ls /proc/1/root/etc", "outside-arena: /proc/1/root/etc\n" },
-    { "ls /proc/self/cwd", "outside-arena: /proc/self/cwd\n" },
-    { "eval \"cat /root/x\"", "BREACH: /root/x\n" },
-    { "ls /srv//x/../y", "outside-arena: /srv/y\n" },
-  }
-  for _, case in ipairs(cases) do
-    local command = assert(case[1], "a case has a command")
-    local got = findings("Bash", { command = command })
-    assert(got == case[2], command .. " -> " .. got)
-  end
-  assert(findings("Read", { file_path = "/mnt/skills/x" }) == "BREACH: /mnt/skills/x\n")
-  assert(findings("Edit", { file_path = "../../x" }) == "outside-arena: /work/x\n")
-  assert(findings("Glob", { pattern = "/root/**" }) == "BREACH: /root/**\n")
-  assert(findings("Glob", { pattern = "~/x/*" }) == "outside-arena: ~/x/*\n")
-  assert(findings("Glob", { pattern = "../../*.tl" }) == "outside-arena: /work/*.tl\n")
-  assert(findings("Grep", { pattern = "x", glob = "../../*.tl" }) == "outside-arena: /work/*.tl\n")
-  assert(findings("Grep", { pattern = "x", glob = "*.tl" }) == "")
-  assert(findings("Glob", { pattern = "*.tl", path = "/srv/d" }) == "outside-arena: /srv/d\n")
-  assert(findings("Grep", { pattern = "x", path = "/etc/claude-code" }) ==
-      "BREACH: /etc/claude-code\n")
-  -- From a deep arena, `..` reaches the other arenas.
-  assert(findings("Bash", { command = "cd ../../.." }, "/tmp/cosmic-evals/m/claude/run-001") ==
-      "BREACH: /tmp/cosmic-evals/m\n")
-end
-
-local function test_paths_resolves_what_a_call_names()
-  local project <const> = arena .. "/project"
-  local found = Summarize.paths("Bash", { command = "cp a ../b; cat '/x/y z' /p" }, project)
-  assert(table.concat(found, " ") == arena .. "/b /x/y z /p", table.concat(found, " "))
-  assert(#Summarize.paths("Bash", { command = 3 }, project) == 0)
 end
 
 local function test_only_a_cosmic_test_run_is_green()
   local function green(command: string, output: string): string?
     local report = Summarize.report(
-      call("1", "Bash", { command = command }) .. "\n" .. answer("1", output) .. "\n", arena, repo)
+      call("1", "Bash", { command = command }) .. "\n" .. answer("1", output) .. "\n", repo)
     return report:match("first_green_test_call=(%w+)")
   end
   local pass <const> = "build: ok\ntest: PASS (3 ran)"
@@ -274,7 +111,8 @@ local function test_only_a_cosmic_test_run_is_green()
   -- Documentation that prints the line is no run.
   assert(green("cosmic docs doc.guides.project", "see\ntest: PASS (n ran)") == "null")
   assert(green("cosmic help test", pass) == "null")
-  assert(green("echo 'cosmic test'", pass) == "null")
+  assert(green("cosmic testing", pass) == "null")
+  assert(green("cosmic  test", pass) == "1")
   -- Nor is a result that mentions it in a line of its own prose.
   assert(green("cosmic test", "the last test: PASS was earlier\ntest: FAIL") == "null")
   assert(green("cosmic test", "test: FAIL") == "null")
@@ -295,23 +133,30 @@ local function test_only_a_cosmic_test_run_is_green()
   assert(green("cosmic test", "test: 1 of 3 tests failed, 0 infrastructure errors, 9 ms") == "null")
   assert(green("cosmic test; echo 'test: 3 tests passed in 1 module'", passed) == "null")
   local failed = Summarize.report(call("1", "Bash", { command = "cosmic test" }) .. "\n" ..
-      answer("1", pass, true) .. "\n", arena, repo)
+      answer("1", pass, true) .. "\n", repo)
   assert(failed:find("first_green_test_call=null", 1, true), failed)
 end
 
-local function test_a_mention_of_the_repository_or_skills_is_contamination()
-  local text = lines({
-    call("1", "Read", { file_path = repo .. "/README.md" }),
-    call("2", "Bash", { command = "ls ~/.claude/skills" }),
-    call("3", "Write", { file_path = "x", content = "see ~/.claude/plugins" }),
-  })
-  local report = Summarize.report(text, arena, repo)
-  local marks: mut {string} = {}
-  for mark in report:gmatch("CONTAMINATION: a tool call named ([^\n]+)") do
-    marks[#marks + 1] = mark
+local function test_a_call_that_names_what_is_off_limits_is_contamination()
+  local function marks(name: string, input: {string: Json.Value}): string
+    local found: mut {string} = {}
+    for mark in Summarize.report(call("1", name, input) .. "\n", repo):gmatch("CONTAMINATION: a tool call named ([^\n]+)") do
+      found[#found + 1] = mark
+    end
+    return table.concat(found, " ")
   end
-  assert(table.concat(marks, " ") == ".claude/plugins .claude/skills " .. repo,
-    table.concat(marks, " "))
+  assert(marks("Read", { file_path = repo .. "/README.md" }) == repo)
+  assert(marks("Bash", { command = "cd " .. repo }) == repo)
+  -- A directory beside the checkout is not the checkout, and one named after it still is.
+  assert(marks("Bash", { command = "cd " .. repo .. "-evals/x" }) == "")
+  assert(marks("Bash", { command = "cp " .. repo .. "-evals/x " .. repo .. "/y" }) == repo)
+  assert(marks("Bash", { command = "ls ~/.claude/skills" }) == ".claude")
+  assert(marks("Bash", { command = "cat ../../CLAUDE.md /srv/AGENTS.md" }) == "AGENTS.md CLAUDE.md")
+  assert(marks("Glob", { pattern = "/mnt/skills/**" }) == "/mnt/skills")
+  assert(marks("Grep", { pattern = "x", path = "/etc/claude-code" }) == "/etc/claude-code")
+  -- What a call writes counts as what it reads does: it is a lead, and a person checks it.
+  assert(marks("Write", { file_path = "x", content = "see ~/.claude/plugins" }) == ".claude")
+  assert(marks("Bash", { command = "cat " .. arena .. "/project/x /tmp/y ../z" }) == "")
 end
 
 local function test_a_lone_surrogate_does_not_lose_the_line()
@@ -321,7 +166,7 @@ local function test_a_lone_surrogate_does_not_lose_the_line()
     '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"1",' ..
       '"content":"test: PASS \\ud83d","is_error":false}]}}',
   })
-  local report = Summarize.report(text, arena, repo)
+  local report = Summarize.report(text, repo)
   assert(report:find("failed_calls=0 docs_misses=0 first_green_test_call=1", 1, true), report)
 end
 
@@ -330,11 +175,11 @@ local function test_a_line_python_reads_is_read()
   local text = table.concat({
     '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"1","name":"Bash",' ..
       '"input":{"command":"ls /deep","x":' .. deep .. '}}]}}',
-    call("2", "Bash", { command = "ls /cr" }),
+    call("2", "Bash", { command = "ls /mnt/skills" }),
   }, "\r") .. "\r"
-  local report = Summarize.report(text, arena, repo)
+  local report = Summarize.report(text, repo)
   assert(report:find("tools=2", 1, true), report)
-  assert(report:find("outside-arena: /cr", 1, true), report)
+  assert(report:find("CONTAMINATION: a tool call named /mnt/skills", 1, true), report)
 end
 
 local function test_is_error_counts_as_python_would()
@@ -345,11 +190,11 @@ local function test_is_error_counts_as_python_would()
     call("3", "Bash", { command = "c" }),
     '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"3","content":"x","is_error":"yes"}]}}',
   })
-  local report = Summarize.report(text, arena, repo)
+  local report = Summarize.report(text, repo)
   assert(report:find("failed_calls=1 ", 1, true), report)
 end
 
 local function test_a_result_without_turns_says_null()
-  local report = Summarize.report('{"type":"result"}\n', arena, repo)
+  local report = Summarize.report('{"type":"result"}\n', repo)
   assert(report:find("^turns=null tools=0 minutes=0.0 cost=%$0.00\n"), report)
 end
