@@ -19,8 +19,17 @@ fetch)
     echo "bench.sh: main has no commit it left main at: give \`against\`" >&2
     exit 2
   fi
-  # After --, no word is an option; the depth leaves out the history, which a compare does not read.
-  git fetch --quiet --no-tags --depth=1 origin -- "$AGAINST" || {
+  # A whole commit id as it is, any other word as a branch, so that none is a refspec, a tag or an option.
+  want=$AGAINST
+  if [ "${#want}" -ne 40 ] || [ -n "$(printf %s "$want" | tr -d 0-9a-f)" ]; then
+    git check-ref-format "refs/heads/$want" || {
+      echo "bench.sh: $want is no branch's name nor a whole commit id" >&2
+      exit 2
+    }
+    want=refs/heads/$want
+  fi
+  # The depth leaves out the history, which a compare does not read.
+  git fetch --quiet --no-tags --depth=1 origin "$want" || {
     echo "bench.sh: origin has no branch or whole commit id $AGAINST" >&2
     exit 2
   }
@@ -43,7 +52,12 @@ compare)
   # A word each, and none a pattern of files.
   set -f
   # shellcheck disable=SC2086
-  exec bin/cosmic test --bench --against "$OLD" --rounds "$ROUNDS" ${BENCHES:?names no bench}
+  set -- $BENCHES
+  if [ $# -eq 0 ]; then
+    echo "bench.sh: \`benches\` names no file; every bench of the tree would take hours" >&2
+    exit 2
+  fi
+  exec bin/cosmic test --bench --against "$OLD" --rounds "$ROUNDS" -- "$@"
   ;;
 *)
   echo "usage: bench.sh fetch|boot|compare" >&2
