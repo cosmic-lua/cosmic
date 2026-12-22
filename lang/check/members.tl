@@ -98,15 +98,14 @@ function Lookup.members_index(ctx: Ctx, decl: Decl, value: boolean): Members?
     -- say what a read of it as a field is. The name cannot be one of the declaration's own: a class holds its members in one
     -- namespace, and a record's function statement for a field it declares is not a static.
     --
-    -- TODO: make the function of a generic class or record that takes a value of it first (`function Box.size<T>(self:
-    -- Box<T>)`) a method of its values, once a call can bind the function's own type parameters to the arguments of the
-    -- value it is called on: it is left out today, since `Box<T>` there is not the declaration's `T`.
+    -- The function of a generic declaration (`function Box.size<T>(self: Box<T>)`) has type parameters of its own, which a
+    -- call solves from the value it is called on ([`Calls.solve`]), so its type is taken as it is written.
     for name, f in pairs(ctx.program.statics[decl] or {}) do
       if takes_receiver(ctx, decl, f.type) then
         index.selfish[name] = true
-        if decl.kind == "class" and (decl.arity or 0) == 0 then
+        if decl.kind == "class" then
           index.by_name[name] = { { type = f.type, mut = false, method = true } }
-        elseif decl.kind == "record" and (decl.arity or 0) == 0 and index.by_name[name] == nil then
+        elseif decl.kind == "record" and index.by_name[name] == nil then
           index.receiving[name] = { type = f.type, mut = false, method = true }
         end
       end

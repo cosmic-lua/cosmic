@@ -60,7 +60,7 @@ local function spec(env?: {string:string}, host?: string): declared_key.Spec
   }
   return {
     id = "suite.t_test test_t", group = "suite.t_test", module_key = "module",
-    runtime = "runtime sandboxed", compiler = "compiler", host = host or "host",
+    runtime = "runtime sandboxed", library = "library", compiler = "compiler", host = host or "host",
     epoch = "1-00000000", timeout_ns = Clock.seconds(30),
     declaration = 'reads "suite/data/"\nenv "DECLARED"', effective = effective,
     environment = env or { DECLARED = "d", TMPDIR = "/tmp" },
@@ -401,7 +401,7 @@ local function full_spec(hostdir: string): declared_key.Spec
   }
   return {
     id = "suite.t_test test_t", group = "suite.t_test", module_key = "module",
-    runtime = "runtime sandboxed", compiler = "compiler", epoch = "1-00000000", timeout_ns = Clock.seconds(30),
+    runtime = "runtime sandboxed", library = "library", compiler = "compiler", epoch = "1-00000000", timeout_ns = Clock.seconds(30),
     program = "program", host = "host", cpu = "cpu", system = "system", launcher = "launcher",
     declaration = 'reads "suite/data/"\nenv "DECLARED"', effective = effective,
     requires = { proc = "mounted", ["program:jq"] = "sha256:jq" },
@@ -437,7 +437,7 @@ local function test_every_field_of_a_spec_moves_it(tmp: string)
     timeout_ns = { change = function(s: declared_key.Spec)
       s.timeout_ns = s.timeout_ns + Clock.seconds(1) -- checked: field_fixed
     end },
-    launcher = append("launcher"), declaration = append("declaration"),
+    launcher = append("launcher"), declaration = append("declaration"), library = append("library"),
     -- Each present result, by name and by what it holds.
     requires = { change = function(s: declared_key.Spec)
       local answers = assert(s.requires)
@@ -1468,7 +1468,7 @@ local function stored(checks: string?, projection_file: string?): declared_key.S
   }
   return {
     id = "suite.t_test test_t", group = "suite.t_test", module_key = "module",
-    runtime = "runtime sandboxed", compiler = "compiler", host = "host",
+    runtime = "runtime sandboxed", library = "library", compiler = "compiler", host = "host",
     epoch = "1-00000000", timeout_ns = Clock.seconds(30),
     declaration = 'reads "suite/data/"\nenv "DECLARED"', effective = effective,
     environment = { DECLARED = "d", TMPDIR = "/tmp" },
@@ -1570,7 +1570,7 @@ local function test_an_ordinary_key_is_unchanged_by_the_checked_fields(tmp: stri
   local plain = key_of(tmp, stored(nil, nil))
   assert(plain == key_of(tmp, stored(nil, "cosmic.db")), "naming the tree's own projection moved the key")
   assert(plain ~= key_of(tmp, stored("format", nil)), "the checks part moved nothing")
-  assert(plain == "f1b31545745bb36dd6a9717cecd4d09d3b43e1fd8870e7609f7a321698a73e1a", "the ordinary key moved: " .. plain)
+  assert(plain == "d8b28381875fb036d8a849a1370a0606c623c1fedb1a156fbe2446f63fdc0485", "the ordinary key moved: " .. plain)
 end
 
 --- `key_part` hex-encodes both the path and `answer`; these literals

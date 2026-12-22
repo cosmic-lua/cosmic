@@ -367,6 +367,30 @@ local function test_a_catalog_message_is_read_through_a_failure_constructor()
   assert(support.nth(found.catalog, 3).message == "child: start: ", support.nth(found.catalog, 3).message)
 end
 
+--- A message built by `("..."):format(...)` is cataloged as its format without the directives, `%%` read as the `%` it
+--- writes, whether it stands alone, in a constructor or in a `refuse`; a `refuse` that makes the Failure of a
+--- `return nil, refuse(...)` is read as one that returns both, and `why or Failure.new(...)` as the Failure it makes.
+local function test_a_catalog_message_is_read_through_a_format_and_a_refuse()
+  local found = analyzed(lines(
+    "local function f(): nil, Failure",
+    "  return nil, Failure.new((\"key: %s holds %-3d of 100%% sure \" .. \"bytes at %5.2f\"):format(a, b, c))",
+    "end",
+    "local function g(): nil, Failure",
+    "  return nil, refuse(at, where .. \" is not an array\")",
+    "end",
+    "local function h(): nil, Failure",
+    "  return refuse((\"%s text ends early\"):format(name), path)",
+    "end",
+    "local function k(): nil, Failure",
+    "  return nil, why or Failure.new(\"the count gave no row\")",
+    "end"))
+  assert(#found.catalog == 4, tostring(#found.catalog))
+  assert(support.nth(found.catalog, 4).message == "the count gave no row", support.nth(found.catalog, 4).message)
+  assert(support.nth(found.catalog, 1).message == "key:  holds  of 100% sure bytes at ", support.nth(found.catalog, 1).message)
+  assert(support.nth(found.catalog, 2).message == " is not an array", support.nth(found.catalog, 2).message)
+  assert(support.nth(found.catalog, 3).message == " text ends early", support.nth(found.catalog, 3).message)
+end
+
 --- csv's parse refusals, each a [`Failure.at`] at a line and column, are cataloged under the module's prefix: the words an
 --- agent searches for when a CSV text is refused.
 local function test_csv_parse_refusals_are_cataloged()

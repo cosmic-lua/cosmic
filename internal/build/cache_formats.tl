@@ -25,6 +25,8 @@ local record cache_formats
   mut observed: string
   --- Compile/parse prefixes and current versions, for writer migration.
   mut compile_versions: {Version}
+  --- What the name of every table that a shared cache has held begins with, before its version's number.
+  mut prefixes: {string}
   --- Statements the compile cache initializes with.
   mut compiles: {string}
   --- Current table of the boot bridge's compiles (core/bridge.lua), which
@@ -51,6 +53,9 @@ cache_formats.declared, cache_formats.stores, cache_formats.observed = declared,
 cache_formats.bridge = bridge
 cache_formats.compile_versions = { { prefix = "compiled_v", number = 2 }, { prefix = "parsed_v", number = 1 },
   { prefix = "compressed_v", number = 1 } }
+
+cache_formats.prefixes = { "compiled_v", "parsed_v", "compressed_v", "bridge_v", "declared_v", "stores_v", "observed_v",
+  "verdicts_v", "check_memo_v" }
 
 cache_formats.compiles = {
   "CREATE TABLE IF NOT EXISTS " .. compiled .. [[ (key TEXT PRIMARY KEY,

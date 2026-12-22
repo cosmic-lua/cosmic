@@ -8,6 +8,7 @@ local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local tool_fixture = require("internal.build.tool_fixture")
+local await = require("internal.build.await_fixture").await
 
 --- The program itself, which its tests start.
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
@@ -126,11 +127,7 @@ local function terminated(tmp: string, chunk: string): (Child.Result, {string})
   local started = Test.cosmic({ "-e", "local READY <const> = '" .. ready .. "' " .. chunk },
     { env = vars, stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60) })
   local h <close> = assert(Child.start(started.argv, started.options))
-  local deadline = Clock.monotonic_ns() + Clock.seconds(50)
-  while not Fs.status(ready)!.exists do
-    assert(Clock.monotonic_ns() < deadline, "the chunk never started")
-    assert(Clock.sleep(Clock.ms(10)))
-  end
+  await("the chunk to start", function(): boolean return Fs.status(ready)!.exists end, Clock.seconds(50))
   assert(Clock.sleep(Clock.ms(200)))
   assert(sys.kill(h.pid, sys.SIGTERM))
   local result = assert(h:wait())
