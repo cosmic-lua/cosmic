@@ -66,8 +66,8 @@
 #define EDGES_MAX 8
 #define WAY_MAX 16
 /* What a search by the one way may read again: this many bytes, and
- * RETRY_RATE times the bytes it has passed. Where most starts fail (`\S+$`)
- * a higher rate costs more than the threads it puts off. */
+ * RETRY_RATE times the bytes it has passed. Where most starts fail after a
+ * long read (`\S+$`), a higher rate costs more than the threads it puts off. */
 #define RETRY_SLACK 256
 #define RETRY_RATE 1
 #define INFINITY_COUNT UINT32_MAX
