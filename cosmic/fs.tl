@@ -909,7 +909,7 @@ end
 --- can be taken back, and `abort` only closes the descriptor. A FIFO's
 --- open waits for a reader. A descriptor that is a regular file is
 --- appended to, so a shell's `>>` holds. Without `mode`, a file written
---- over another gets [`Fs.output_mode`]'s, so a private output stays
+--- over another gets [`Fs.output_mode`]'s, less the umask, so a private output stays
 --- private when it is written again; a `mode` given is the file's whatever
 --- was there. Nil and a [`Failure`] naming `path` when it cannot be opened.
 function Fs.output(path: string, mode?: integer): (Fs.Staged) | (nil, Failure)
@@ -945,7 +945,7 @@ end
 --- Writes `data` to an output a person named ([`Fs.output`]): in place
 --- for a device, a FIFO or one of the process's own descriptors, through
 --- a temporary file and a rename for anything else, which without `mode`
---- keeps the permissions of a file it replaces.
+--- keeps the permissions of a file it replaces, less the umask.
 function Fs.write_output(path: string, data: string, mode?: integer): (true) | (nil, Failure)
   local file, trouble = Fs.output(path, mode)
   if file == nil then return nil, trouble end

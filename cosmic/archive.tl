@@ -335,7 +335,7 @@ local compression_of: {Archive.Format:Compress.Format} = {
 --- [`Stream.create`] writes, so `path` holds nothing until `close`
 --- succeeds, and then the whole archive; a failed call or `abort`
 --- leaves `path` as it was. An archive written over a file takes that
---- file's permissions ([`Fs.output_mode`]). For any other name it returns nil and a
+--- file's permissions, less the umask ([`Fs.output_mode`]). For any other name it returns nil and a
 --- Failure, naming the suffixes it knows, and creates nothing; where
 --- `path` cannot be created, the Failure [`Stream.create`] returned,
 --- its errno and path kept.
