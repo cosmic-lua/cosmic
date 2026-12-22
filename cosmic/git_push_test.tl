@@ -293,6 +293,28 @@ local function test_pack_sends_no_deltas_on_each_other(tmp: string)
   assert(assert(copy:read(one_oid)).data == one and assert(copy:read(two_oid)).data == two)
 end
 
+--- Where a pack's index gives an entry another object's name, a delta on that entry is not sent as one on that object.
+local function test_pack_sends_no_delta_on_a_misnamed_base(tmp: string)
+  local root = tmp .. "/repo"
+  empty(root)
+  local under, other, top = string.rep("a line\n", 10), string.rep("b line\n", 10), string.rep("a line\n", 10) .. "x\n"
+  local other_oid = GitFixture.loose(root, "blob", other)
+  local top_oid = Codec.hex(Hash.digest("unsafe-sha1", "blob " .. tostring(#top) .. "\0" .. top))
+  local first = entry_header(3, #under) .. stored_stream(under)
+  local change = delta(under, 70, "x\n")
+  local body = "PACK" .. be32(2) .. be32(2) .. first .. entry_header(6, #change) .. string.char(#first) ..
+    stored_stream(change)
+  install(root, body .. Hash.digest("unsafe-sha1", body), { [other_oid] = 12, [top_oid] = 12 + #first })
+  local tip = GitFixture.loose_commit(root, { { "100644", "b", other_oid }, { "100644", "t", top_oid } })
+  local pack, count = assert(Git.open(root)):pack({ tip }, {})
+  assert(pack ~= nil and count == 4, tostring(count))
+  empty(tmp .. "/other")
+  local copy = assert(Git.open(tmp .. "/other"))
+  local n, why = copy:index_pack(pack)
+  assert(n == 4, tostring(why))
+  assert(assert(copy:read(top_oid)).data == top and assert(copy:read(other_oid)).data == other)
+end
+
 local function reply(status: string, kind: string, body: string): string
   return "HTTP/1.1 " .. status .. "\r\nContent-Type: " .. kind .. "\r\nContent-Length: " ..
     tostring(#body) .. "\r\nConnection: close\r\n\r\n" .. body

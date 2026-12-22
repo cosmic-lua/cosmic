@@ -49,12 +49,15 @@ Three facts shape the answer:
    when `status` shows any change under the project root: staged, unstaged,
    unmerged, untracked (not ignored), or a file whose change cosmic.git
    cannot tell (`filtered`). The build reads the tree from disk, not from
-   git, so an untracked file under the root can be built. A change outside
-   the project root in the same repository does not count, nor does one
-   under the `--out` directory, where earlier builds wrote. An ignored file
-   does not count either, though the build reads one that is a source: a
-   project's ignored files are mostly what it makes or keeps aside
-   (`*.log`, `.env`), and counting them would make most builds `+modified`.
+   git, so an untracked file under the root can be built. It is also set
+   when a file the build reads does not hold the commit's bytes, whatever
+   `status` says of it: an ignored source, a file marked
+   `--assume-unchanged` or `--skip-worktree`, one written with other line
+   ends, one of a submodule (by the submodule's commit), and one a link
+   leads to, inside the repository or out of it. An ignored file the build
+   does not read (`*.log`, `.env`) does not count, nor does a program an
+   earlier build wrote under the `--out` directory, nor a change outside
+   the project root that no link leads the build to.
 4. **`--stamp` fails where it cannot stamp.** Outside a git checkout, in a
    repository with no commit, or when git cannot be read, the build fails
    with a message that names the cause and says to build without `--stamp`.
@@ -120,6 +123,7 @@ Three facts shape the answer:
 
 - A build with `--stamp` takes one `status` more: it reads the index,
   stats every tracked file, and walks the worktree for untracked files.
+  From a clean tree it also hashes each file the build reads.
   Like `git status`, it may refresh the stat data in the index.
 - Two builds of one commit from a clean tree are byte-identical, stamp
   included. Two builds of different commits differ in the stamp row, and

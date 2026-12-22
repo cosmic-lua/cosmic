@@ -1290,6 +1290,10 @@ local function test_shared_repository_gives_the_index_its_mode(tmp: string)
     return assert(Fs.stat(root .. "/.git/index")).mode & 0xFFF
   end
   plain = mode(" = umask")
+  -- What the umask leaves of 0666, as git's lock files start.
+  local fd = assert(sys.open(tmp .. "/made", sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL, 0x1b6))
+  assert(sys.close(fd))
+  assert(plain == assert(Fs.stat(tmp .. "/made")).mode & 0xFFF)
   for _, value in ipairs({ " = false", " = 0" }) do
     assert(mode(value) == plain, value)
   end

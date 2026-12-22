@@ -4593,6 +4593,18 @@ local class Repository is Git.Repo
       parts[#parts + 1] = part
       h:update(part)
     end
+    -- Whether the entry at each oid's place is that object: a damaged
+    -- pack, or index, may have another there.
+    local sound: mut {string:boolean} = {}
+    local function is_sound(oid: string, stored: Stored): boolean
+      local known = sound[oid]
+      if known ~= nil then return known end
+      local found, _ = self:read_packed(stored.pack, stored.offset, 0)
+      local named: string? = nil
+      if found ~= nil then named = (name_of(found.kind, found.data)) end
+      sound[oid] = named == oid
+      return named == oid
+    end
     --- Sends `oid` as its pack stores it: false where it cannot, and
     --- nothing is sent. A delta goes only where its base goes too, from an
     --- earlier place in the same pack, so none stands on itself, even
@@ -4613,11 +4625,9 @@ local class Repository is Git.Repo
         end
       end
       if base == nil and KINDS[entry.code] == nil then return false end
-      -- A damaged pack sends nothing: the object may be whole elsewhere.
-      local found, _ = self:read_packed(stored.pack, stored.offset, 0)
-      if found == nil then return false end
-      local named, _ = name_of(found.kind, found.data)
-      if named ~= oid then return false end
+      -- What is not sound is not sent: the object may be whole elsewhere.
+      if not is_sound(oid, stored) then return false end
+      if base ~= nil and not is_sound(base, places[base]!) then return false end
       if base ~= nil then
         send(pack_entry_header(7, entry.size) .. raw_of(base))
       else
