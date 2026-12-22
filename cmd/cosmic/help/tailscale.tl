@@ -107,25 +107,28 @@
 --- (`http://cosmic-proxy/`): a link to each node and Service under its
 --- MagicDNS suffix, then the status page. Write a node's short name as
 --- `hub/` in the location bar. The browser keeps a profile of its own in
---- the state (`browser/`), apart from your usual one, and takes the PAC
---- file by flag: neither your usual profile nor the system's proxy
---- settings change. A first sign-in prints its URL, as `proxy` does: open
---- it in any browser.
+--- the state (`browser/`, or `firefox/`), apart from your usual one, and
+--- is given the PAC file by flag, or in that profile for Firefox: neither
+--- your usual profile nor the system's proxy settings change. A first
+--- sign-in prints its URL, as `proxy` does: open it in any browser.
 ---
 --- `browse` always asks for a password: `--password-file`, or one it
 --- makes at random and keeps at `<state>/proxy-password` (mode 600). The
 --- browser asks for it once a session; any user name. It opens Google
---- Chrome (`google-chrome` or `chromium` on Linux); `--browser` names
---- another Chromium browser: `"Brave Browser"`, an app's path, or a
---- program's. On macOS it refuses to start where the browser's managed
---- policy sets a proxy, which its flags cannot override (a policy from
---- Google's cloud console it cannot see). A browser it runs itself, on
---- Linux, is ended when it stops. macOS's stays open: quit it before a
---- `browse` with another `--listen`, as a running browser keeps the PAC
---- file it was started with.
+--- Chrome on macOS, and on Linux the first it finds of Chrome, Chromium,
+--- Brave, Edge, Vivaldi and Firefox; `--browser` names another of these:
+--- `"Brave Browser"`, `firefox`, an app's path, or a program's. It opens
+--- none whose managed policy sets a proxy, which `browse` cannot override
+--- (a policy from Google's cloud console it cannot see). A browser that
+--- is a snap, as Ubuntu's Chromium and Firefox are, keeps the profile in
+--- the snap's own directory (`~/snap/<name>/common/cosmic-tailnet/`), as
+--- it may read no hidden one. A browser it runs itself, on Linux, is
+--- ended when it stops. macOS's stays open: quit it before a `browse`
+--- with another `--listen`, as a running browser keeps the PAC file it
+--- was started with.
 ---
---- `browse` where a proxy already serves the address opens the browser
---- to that one, and exits.
+--- `browse` where a proxy already serves the address opens the browser to
+--- that one, and exits.
 ---
 --- `cosmic tailscale run [options] [--] program [args...]`: runs a
 --- program that reads the usual proxy variables (`curl`, `git` over
@@ -268,7 +271,7 @@ local command: Flags.Command = {
         ["--password-file"] = { value = "file",
           about = "a file holding the password (default one made at <state>/proxy-password)" },
         ["--browser"] = { value = "app",
-          about = "a Chromium browser: a macOS app's name or a path (default Google Chrome)" },
+          about = "a Chromium browser or Firefox: a macOS app's name, a program's, or a path" },
         ["--control-url"] = { value = "url", about = "the control server (default Tailscale's)" },
       },
     },
