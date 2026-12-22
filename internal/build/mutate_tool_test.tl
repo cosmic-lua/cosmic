@@ -174,17 +174,38 @@ local function test_a_later_stage_judges_what_the_first_lets_through(tmp: string
     named.out .. named.err)
 end
 
---- An edit made to the file while a run goes is never written over: the run stops, and leaves the edit.
+--- An edit made to the file while a run goes is never written over: the run stops, and leaves the edit. The test makes
+--- it once, on the file as it is, so that a mutant written after it would show.
 local function test_an_edit_made_during_a_run_is_kept(tmp: string)
   local root = project(tmp)
   local edited = GATE .. "-- an edit\n"
   assert(Fs.write(root .. "/suite/gate_edit_test.tl", "local Fs = require(\"cosmic.fs\")\n" ..
       "local _ = require(\"suite.gate\")\n\nlocal function test_edit()\n" ..
+      "  if Fs.read([[" .. root .. "/edited]]) ~= nil then return end\n" ..
+      "  assert(Fs.write([[" .. root .. "/edited]], \"\"))\n" ..
       "  assert(Fs.write([[" .. root .. "/suite/gate.tl]], [==[\n" .. edited .. "]==]))\nend\n"))
   local ran = invoke(root, tmp, { "--mutate", "suite/gate.tl:6" })
   assert(ran.result.code == 5, ran.out .. ran.err)
-  assert(ran.err:find("suite/gate.tl changed while it was mutated; left as it is", 1, true), ran.err)
+  local _, told = ran.err:gsub("suite/gate%.tl changed while it was mutated; left as it is", "")
+  assert(told == 1, ran.err)
   assert(assert(Fs.read(root .. "/suite/gate.tl")) == edited, "the edit was written over")
+  assert(ran.out == "", "a verdict was told: " .. ran.out)
+  -- No mutant was written, so nothing is left for the next run to put back.
+  assert(Fs.write(root .. "/suite/gate.tl", GATE .. "-- another\n"))
+  local next_run = invoke(root, tmp, { "--mutate", "suite/gate.tl:5" })
+  assert(next_run.result.ok, next_run.out .. next_run.err)
+end
+
+--- A mutant put back as it was while its tests run (a checkout, an undo) is judged by no test: the run stops.
+local function test_a_mutant_undone_during_its_run_gets_no_verdict(tmp: string)
+  local root = project(tmp)
+  assert(Fs.write(root .. "/suite/gate_undo_test.tl", "local Fs = require(\"cosmic.fs\")\n" ..
+      "local _ = require(\"suite.gate\")\n\nlocal function test_undo()\n" ..
+      "  assert(Fs.write([[" .. root .. "/suite/gate.tl]], [==[\n" .. GATE .. "]==]))\nend\n"))
+  local ran = invoke(root, tmp, { "--mutate", "suite/gate.tl:6" })
+  assert(ran.result.code == 5 and ran.out == "", ran.out .. ran.err)
+  assert(ran.err:find("suite/gate.tl changed while it was mutated", 1, true) ~= nil, ran.err)
+  assert(assert(Fs.read(root .. "/suite/gate.tl")) == GATE)
 end
 
 --- Where every test chosen fails on the file as it is, no test can judge a mutant, and the run fails as where the tests

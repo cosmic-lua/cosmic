@@ -11,7 +11,8 @@
 --- it; those that only start the program are the last stage of all.
 ---
 --- A stage is first run on the file as it is, when the first mutant reaches it; a module whose tests fail then can judge
---- no mutant, so it is left out, and said. Tests named by hand are one stage, and must pass. In cosmic's own tree the CI driver's fixtures, which `cosmic test` there does not run, are never chosen.
+--- no mutant, so it is left out, and said. Tests named by hand are one stage, and must pass. In cosmic's own tree the
+--- CI driver's fixtures, which `cosmic test` there does not run, are never chosen.
 ---
 --- A mutant can lose a narrowing the lines after it need (`if x == nil then return nil, why end` before `x.field`), so
 --- the checker refuses it. In cosmic's own tree the run then marks each finding it was told of
@@ -45,6 +46,8 @@ local log = logger.log
 local plural = require("internal.build.plural")
 local rebuild = require("internal.build.rebuild")
 local tree = require("internal.build.tree")
+-- Reads the source of each test module, for the policy it declares.
+local _ = require("internal.build.reads.all")
 
 local record mutate
   --- One refusal of a module.
@@ -407,7 +410,7 @@ end
 
 --- What a run says of a `file` that holds an edit made while it went ([`ours`]).
 local function changed(file: string): string
-  return file .. " changed while it was mutated; left as it is: put it back by hand (git diff " .. file .. ")"
+  return file .. " changed while it was mutated; left as it is: see that it is as you mean it (git diff " .. file .. ")"
 end
 
 --- Writes `original` back to `path` (`file`, as the tree names it) where it holds one of `mutants`, the texts a run
@@ -537,7 +540,11 @@ local function prove(options: mutate.Options, stages: Stages, stage: Stage, at: 
       -- A test module's name is its path: `a/b_test.tl` is a.b_test, and the guide `doc/guides/x.md` doc.guides.x.
       if failed[(file:gsub("%.%a+$", ""):gsub("/", "."))] ~= true then kept[#kept + 1] = file end
     end
-    if stages.named or base.timed_out or #kept == #stage.tests then
+    if base.timed_out then
+      stages.unproven = true
+      return false, "the tests on " .. options.file .. " as it is ran past " .. tostring(options.seconds) .. " s"
+    end
+    if stages.named or #kept == #stage.tests then
       stages.unproven = true
       return false, "the tests fail on " .. options.file .. " as it is, so they cannot judge a mutant:\n" ..
         base.output:sub(-2000)
@@ -571,6 +578,8 @@ local function try(options: mutate.Options, path: string, record: string, origin
     if not stage.proven then
       local put, put_why = put_back(path, options.file, original, written)
       if not put then return nil, put_why end
+      -- The file holds no mutant while the stage is proven, so a kill there leaves nothing to put back.
+      local _, _ = Fs.remove(record)
       local proven, why = prove(options, stages, stage, at)
       if not proven then
         verdict, trouble = nil, why
@@ -598,6 +607,9 @@ local function try(options: mutate.Options, path: string, record: string, origin
       verdict, trouble = nil, ran_trouble
       break
     end
+    -- A file that no longer holds the mutant, even one put back as it was, was not what the tests judged.
+    local held, _ = Fs.read(path)
+    if held ~= text then return nil, changed(options.file) end
     verdict = mutate.judged(site, ran)
     if verdict.kind == "not compiled" then
       rounds = rounds + 1
@@ -611,7 +623,10 @@ local function try(options: mutate.Options, path: string, record: string, origin
     end
   end
   local put, put_why = put_back(path, options.file, original, written)
-  if not put then return nil, put_why end
+  if not put then
+    stages.unproven = false
+    return nil, put_why
+  end
   local _, _ = Fs.remove(record)
   if verdict == nil then
     if trouble ~= "" then return nil, trouble end
@@ -625,8 +640,8 @@ end
 local PASSES <const>: {mutate.Kind: boolean} = { caught = true, accepted = true }
 
 --- Runs the mutants `options` asks for, prints each verdict on stdout, and returns the exit status: 0 where every
---- refusal is caught or accepted, 1 where any other verdict is told or no test can judge one, 2 for a line that is no
---- refusal, 5 where the run cannot go on.
+--- refusal is caught or accepted, 1 where any other verdict is told, no test can judge one or the tree does not build,
+--- 2 for a line that is no refusal, 5 where the run cannot go on.
 function mutate.run(options: mutate.Options): integer
   local started = Clock.monotonic_ns()
   local root = options.root
@@ -742,7 +757,8 @@ function mutate.run(options: mutate.Options): integer
   end
   local _, _ = guard:close()
   if not ok then
-    log:complain("test: --mutate: " .. tostring(err))
+    -- Where the file could not be put back, why is told above, and is what stopped the run.
+    if put then log:complain("test: --mutate: " .. tostring(err)) end
     return if stages.unproven then 1 else 5 end
   end
   return code
