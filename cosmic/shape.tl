@@ -145,15 +145,39 @@ local record Shape
     by?: {string}
   end
 
+  --- What a [`Miss`] is about, named as [`cosmic.web`] names the error of a form's field: "required" for a missing value,
+  --- "unknown" for a key a strict record does not name, "integer", "number", "boolean" and "one_of" for a value that is
+  --- not what the shape of that name admits, and "type" for one that is of another kind than its shape.
+  enum MissCode
+    "required"
+    "unknown"
+    "integer"
+    "number"
+    "boolean"
+    "one_of"
+    "type"
+  end
+
+  --- Why a value does not fit a [`Spec`].
+  record Miss
+    --- The kind of the fault, for a program.
+    code: Shape.MissCode
+    --- What is wrong with the value there, for a person: `missing`, `want string, got integer`.
+    message: string
+    --- The steps from the value checked to the one that does not fit: a member's name, or an element's index from 1, as
+    --- [`Json.pointer`] takes them. Whatever checks a value inside another puts its own step first.
+    steps: mut {string | integer}
+  end
+
   --- A shape, and the type `T` of what it checks: a value that passes it is a `T`. It is a check, and nothing else:
   --- `check` returns a `T` or why the value is not one, so a spec written by hand is a function the checker holds to its
   --- type, and `T` is true of whatever it passes. The functions below build one from another's check, so `T` follows
   --- from how it was built, and [`into`] returns it with no annotation to disagree. A record's spec is made by
   --- [`Shape.record_of`], from the record's own declaration.
   record Spec<T>
-    --- `value` checked, as a `T` and "", or nil and what did not fit, named by its path under `path`. A missing value
-    --- (nil or [`Json.null`]) gets nil and "" from an optional spec and `path: missing` from any other.
-    check: function(value: any, path: string): T?, string
+    --- `value` checked: true and it as a `T`, or false and the first thing that did not fit. A missing value (nil or
+    --- [`Json.null`]) gets true and nil from an optional spec, and a "required" miss from any other.
+    check: function(value: any): (true, T) | (false, Shape.Miss)
     --- The node of a record's spec, for what reads its structure. It only advises: what those return is run through
     --- `check` last, so a `describe` that lies cannot make a value of the wrong type.
     describe?: function(): Node
@@ -194,7 +218,7 @@ local record Shape
   record Build
     --- `value` as the table of a record of `names`, or nil and why it is none: a missing value, a value that is no
     --- table or is a JSON array, and, in the "strict" mode, a key the record does not name.
-    object: function(value: any, path: string, names: {string}, mode: Shape.Mode): Shape.Table?, string
+    object: function(value: any, names: {string}, mode: Shape.Mode): (true, Shape.Table) | (false, Shape.Miss)
     --- [`Shape.optional`] in `mode`; in "lenient", a value `of` refuses reads as nil.
     optional: function<A>(mode: Shape.Mode, of: Spec<A>): Spec<A?>
     --- [`Shape.list`] in `mode`; in "lenient", an element that `of` refuses or reads as nothing is dropped.
@@ -203,15 +227,13 @@ local record Shape
     map: function<A>(mode: Shape.Mode, of: Spec<A>): Spec<{string: A}>
     --- The field `name` of the table `object` returned.
     get: function(t: Shape.Table, name: string): any
-    --- `path` extended by the field `name`.
-    step: function(path: string, name: string): string
-    --- `why`, or `path: missing` where a required field's check returned nothing and no reason.
-    failed: function(why: string, path: string): string
-    --- The failure of an enumeration, as [`one_of`] words it.
-    not_one_of: function(path: string, value: any, ...: string): string
+    --- `miss`, of the value one `step` inside another, as the other's.
+    under: function(miss: Shape.Miss, step: string | integer): Shape.Miss
+    --- The miss of an enumeration, as [`one_of`] words it.
+    not_one_of: function(value: any, ...: string): Shape.Miss
     --- The arm of a union that `value` is: the index in `names` of the first field it holds, each a field one
-    --- record alone declares, and ""; nil and why where it is no table, a JSON array, or holds none or two of them.
-    arm: function(value: any, path: string, names: {string}): integer?, string
+    --- record alone declares; false and why where it is no table, a JSON array, or holds none or two of them.
+    arm: function(value: any, names: {string}): (true, integer) | (false, Shape.Miss)
   end
 
   --- `value` checked against `spec`, as a new value holding what the spec
@@ -341,7 +363,30 @@ end
 
 local quoted = FieldPath.quote
 
-local field_path, index_path = FieldPath.field, FieldPath.index
+--- A miss at the value checked.
+local function miss_of(code: Shape.MissCode, message: string): Shape.Miss
+  return { code = code, message = message, steps = {} }
+end
+
+--- The miss of a value that is not there.
+local function missing(): Shape.Miss
+  return miss_of("required", "missing")
+end
+
+--- [`Shape.Build.under`].
+local function under(miss: Shape.Miss, step: string | integer): Shape.Miss
+  table.insert(miss.steps, 1, step)
+  return miss
+end
+
+--- `miss` as `into` words it: its path from the root, then what is wrong there.
+local function worded(miss: Shape.Miss): string
+  local path = FieldPath.root
+  for _, step in ipairs(miss.steps) do
+    path = if step is string then FieldPath.field(path, step) else FieldPath.index(path, step) end
+  end
+  return path .. ": " .. miss.message
+end
 
 --- What a value is, for a message: the Lua type, with integer and float
 --- told apart, and arrays and big numbers ([`Json.Number`]) by their JSON
@@ -371,10 +416,10 @@ local function absent(v: any): boolean
   return v == nil or rawequal(v, Json.null)
 end
 
---- `path`'s message for a value that is not `want`.
-local function mismatch(path: string, want: string, v: any): string
-  if absent(v) then return path .. ": missing" end
-  return ("%s: want %s, got %s"):format(path, want, kind_of(v))
+--- The miss of a value that is not `want`.
+local function mismatch(code: Shape.MissCode, want: string, v: any): Shape.Miss
+  if absent(v) then return missing() end
+  return miss_of(code, ("want %s, got %s"):format(want, kind_of(v)))
 end
 
 --- What `values` ask for, for a message.
@@ -432,21 +477,21 @@ local function least_refused(t: {any: any}, good: function(any): boolean): any -
   return least
 end
 
---- The message for a container of `kind` that holds a key it refuses.
-local function refusal(path: string, kind: string, key: any): string
-  return ("%s: want %s, got %s"):format(path, kind, key_named(key))
+--- The miss of a container of `kind` that holds a key it refuses.
+local function refusal(kind: string, key: any): Shape.Miss
+  return miss_of("type", ("want %s, got %s"):format(kind, key_named(key)))
 end
 
 --- What a strict record of `names` refuses in `t`, before any field is looked at: a key that is not a string, named
 --- where the record stands, or else the first string key it does not name, in byte order, named where that key is
 --- (`$.prot: unknown key`). A key that is not a string takes precedence, so a strict record fails where it stands or at
---- its keys, never at a field as well. Returns the message, or "".
-local function unknown_key(t: {any: any}, names: {string}, path: string): string -- declared: key_type
+--- its keys, never at a field as well. Nil where it refuses none.
+local function unknown_key(t: {any: any}, names: {string}): Shape.Miss? -- declared: key_type
   local members = Json.members(t)
   if members.layout ~= "object" then
     local refused = least_refused(t, is_name)
-    if refused ~= nil then return refusal(path, "record", refused) end
-    return ""
+    if refused ~= nil then return refusal("record", refused) end
+    return nil
   end
   local known: mut {string: boolean} = {}
   for _, name in ipairs(names) do
@@ -454,10 +499,10 @@ local function unknown_key(t: {any: any}, names: {string}, path: string): string
   end
   for _, k in ipairs(members.keys) do
     if k is string and known[k] ~= true then
-      return field_path(path, k) .. ": unknown key"
+      return under(miss_of("unknown", "unknown key"), k)
     end
   end
-  return ""
+  return nil
 end
 
 --- `v` as a table of anything, or nil where it is not a table.
@@ -473,9 +518,9 @@ local function trust<T>(v: any): T
 end
 
 local function into<T>(value: any, spec: Shape.Spec<T>): T?, string
-  local out, failed = spec.check(value, "$")
-  if failed ~= "" then return nil, failed end
-  return out, ""
+  local fits, found = spec.check(value)
+  if not fits then return nil, worded(found) end
+  return found, ""
 end
 
 local function decode_into<T>(text: string, spec: Shape.Spec<T>, opts?: Json.DecodeOptions): T?, string
@@ -484,17 +529,16 @@ local function decode_into<T>(text: string, spec: Shape.Spec<T>, opts?: Json.Dec
   return into(decoded, spec)
 end
 
---- The elements of the list `value` at `path`, each checked by `of`, in index order: a map from each index there is,
---- and the first missing index below the highest (a hole) when `sparse` is false. Or nil and why.
-local function list_of<A>(value: any, path: string, check: function(value: any, path: string): A?, string,
-                          sparse: boolean): {integer: A}?, string
-  if absent(value) then return nil, path .. ": missing" end
+--- The elements of the list `value`, each checked by `of`, in index order: a map from each index there is,
+--- and the first missing index below the highest (a hole) when `sparse` is false.
+local function list_of<A>(value: any, of: Shape.Spec<A?>, sparse: boolean): (true, {integer: A}) | (false, Shape.Miss)
+  if absent(value) then return false, missing() end
   local t = as_table(value)
-  if t == nil then return nil, mismatch(path, "list", value) end
+  if t == nil then return false, mismatch("type", "list", value) end
   -- A key the list refuses fails it where it stands, and no element is looked at.
   local members = Json.members(t, true)
   if members.layout == "mixed" or (members.layout == "object" and #members.keys > 0) then
-    return nil, refusal(path, "list", least_refused(t, is_index))
+    return false, refusal("list", least_refused(t, is_index))
   end
   local keys = members.keys
   local count = if #keys > 0 then #keys else members.extent end
@@ -507,88 +551,102 @@ local function list_of<A>(value: any, path: string, check: function(value: any, 
       if key is integer then k = key end
     end
     -- A hole is a missing element, and each run of holes is one miss, at its first index.
-    if not sparse and k > after + 1 then return nil, index_path(path, after + 1) .. ": missing" end
+    if not sparse and k > after + 1 then return false, under(missing(), after + 1) end
     after = k
-    local got, failed = check(rawget(t, k), index_path(path, k))
-    if failed ~= "" then return nil, failed end
+    local fits, got = of.check(rawget(t, k))
+    if not fits then return false, under(got, k) end
     if got ~= nil then
       out[k] = got
     elseif not sparse then
-      return nil, index_path(path, k) .. ": missing"
+      return false, under(missing(), k)
     end
   end
-  return out, ""
+  return true, out
 end
 
 local function list<A>(of: Shape.Spec<A>): Shape.Spec<{A}>
   return {
-    check = function(value: any, path: string): {A}?, string
-      local items, why = list_of(value, path, of.check, false)
-      if items == nil then return nil, why end
+    check = function(value: any): (true, {A}) | (false, Shape.Miss)
+      local fits, items = list_of(value, of, false)
+      if not fits then return false, items end
       -- `items` holds every index from 1 to its length, so it is an array: marked as one, it is returned as `{A}`.
       local marked, trouble = Json.with_holes(items)
       assert(marked, trouble)
-      return trust(marked), ""
+      local array: {A} = trust(marked)
+      return true, array
     end,
   }
 end
 
 local function sparse_list<A>(of: Shape.Spec<A?>): Shape.Spec<{integer: A}>
   return {
-    check = function(value: any, path: string): {integer: A}?, string
-      local items, why = list_of(value, path, of.check, true)
-      if items == nil then return nil, why end
+    check = function(value: any): (true, {integer: A}) | (false, Shape.Miss)
+      local fits, items = list_of(value, of, true)
+      if not fits then return false, items end
       local marked, trouble = Json.with_holes(items)
       assert(marked, trouble)
-      return marked, ""
+      return true, marked
+    end,
+  }
+end
+
+--- [`Shape.map`], leaving out a value that `of` reads as nothing.
+local function map_of<A>(of: Shape.Spec<A?>): Shape.Spec<{string: A}>
+  return {
+    check = function(value: any): (true, {string: A}) | (false, Shape.Miss)
+      if absent(value) then return false, missing() end
+      local t = as_table(value)
+      if t == nil or Json.is_array(t) then return false, mismatch("type", "map", value) end
+      -- Every key is checked before any value, so a map with a key it refuses fails where it stands; the values go in
+      -- key order, so the same map always reports the same miss.
+      local members = Json.members(t)
+      if members.layout ~= "object" then
+        return false, refusal("map", least_refused(t, is_name))
+      end
+      local out: mut {string: A} = {}
+      for _, k in ipairs(members.keys) do
+        if k is string then
+          local fits, got = of.check(rawget(t, k))
+          if not fits then return false, under(got, k) end
+          if got ~= nil then out[k] = got end
+        end
+      end
+      return true, out
     end,
   }
 end
 
 local function map<A>(of: Shape.Spec<A>): Shape.Spec<{string: A}>
-  return {
-    check = function(value: any, path: string): {string: A}?, string
-      if absent(value) then return nil, path .. ": missing" end
-      local t = as_table(value)
-      if t == nil or Json.is_array(t) then return nil, mismatch(path, "map", value) end
-      -- Every key is checked before any value, so a map with a key it refuses fails where it stands; the values go in
-      -- key order, so the same map always reports the same miss.
-      local members = Json.members(t)
-      if members.layout ~= "object" then
-        return nil, refusal(path, "map", least_refused(t, is_name))
-      end
-      local out: mut {string: A} = {}
-      for _, k in ipairs(members.keys) do
-        if k is string then
-          local got, failed = of.check(rawget(t, k), field_path(path, k))
-          if failed ~= "" then return nil, failed end
-          if got ~= nil then out[k] = got end
-        end
-      end
-      return out, ""
-    end,
-  }
+  return map_of(of)
 end
 
---- `of`, returning nil and no failure where it refuses a value: a lenient record's field, element or value that does not
+--- `of`, reading as nothing where it refuses a value: a lenient record's field, element or value that does not
 --- fit is passed over rather than failing what holds it.
-local function passing<A>(of: Shape.Spec<A>): Shape.Spec<A>
+local function passing<A>(of: Shape.Spec<A>): Shape.Spec<A?>
   return {
-    check = function(value: any, path: string): A?, string
-      local got, failed = of.check(value, path)
-      if failed ~= "" then return nil, "" end
-      return got, ""
+    check = function(value: any): (true, A?) | (false, Shape.Miss)
+      local fits, got = of.check(value)
+      if not fits then return true, nil end
+      return true, got
     end,
   }
 end
 
 local function optional<A>(of: Shape.Spec<A>): Shape.Spec<A?>
   return {
-    check = function(value: any, path: string): A?, string
-      if absent(value) then return nil, "" end
-      return of.check(value, path)
+    check = function(value: any): (true, A?) | (false, Shape.Miss)
+      if absent(value) then return true, nil end
+      return of.check(value)
     end,
   }
+end
+
+--- The miss of a `value` that is none of an enumeration's, which `want` spells.
+local function not_one_of(want: string, value: any): Shape.Miss
+  if value is string or value is number or value is boolean then
+    return miss_of("one_of", ("want %s, got %s"):format(want, shown(value)))
+  end
+  return mismatch("one_of", want, value)
 end
 
 local function one_of(...: string): Shape.Spec<string>
@@ -598,15 +656,11 @@ local function one_of(...: string): Shape.Spec<string>
   end
   local want = wanted(values)
   return {
-    check = function(value: any, path: string): string?, string
-      if absent(value) then return nil, path .. ": missing" end
+    check = function(value: any): (true, string) | (false, Shape.Miss)
       for _, allowed in ipairs(values) do
-        if value == allowed then return allowed, "" end
+        if value == allowed then return true, allowed end
       end
-      if value is string or value is number or value is boolean then
-        return nil, ("%s: want %s, got %s"):format(path, want, shown(value))
-      end
-      return nil, mismatch(path, want, value)
+      return false, not_one_of(want, value)
     end,
   }
 end
@@ -721,9 +775,9 @@ local function build_list<A>(mode: Shape.Mode, of: Shape.Spec<A>): Shape.Spec<{A
   if mode ~= "lenient" then return list(of) end
   local kept = passing(of)
   return {
-    check = function(value: any, path: string): {A}?, string
-      local items, why = list_of(value, path, kept.check, true)
-      if items == nil then return nil, why end
+    check = function(value: any): (true, {A}) | (false, Shape.Miss)
+      local fits, items = list_of(value, kept, true)
+      if not fits then return false, items end
       local indices: mut {integer} = {}
       for k in pairs(items) do
         indices[#indices + 1] = k
@@ -741,56 +795,49 @@ local function build_list<A>(mode: Shape.Mode, of: Shape.Spec<A>): Shape.Spec<{A
       end
       local marked, trouble = Json.with_holes(out)
       assert(marked, trouble)
-      return trust(marked), ""
+      local array: {A} = trust(marked)
+      return true, array
     end,
   }
 end
 
 local function build_map<A>(mode: Shape.Mode, of: Shape.Spec<A>): Shape.Spec<{string: A}>
   if mode ~= "lenient" then return map(of) end
-  return map(passing(of))
+  return map_of(passing(of))
 end
 
 local BUILD: Shape.Build = {
-  object = function(value: any, path: string, names: {string}, mode: Shape.Mode): Shape.Table?, string
+  object = function(value: any, names: {string}, mode: Shape.Mode): (true, Shape.Table) | (false, Shape.Miss)
     local t = as_table(value)
-    if t == nil or Json.is_array(t) then return nil, mismatch(path, "record", value) end
+    if t == nil or Json.is_array(t) then return false, mismatch("type", "record", value) end
     if mode == "strict" then
-      local unknown = unknown_key(t, names, path)
-      if unknown ~= "" then return nil, unknown end
+      local unknown = unknown_key(t, names)
+      if unknown ~= nil then return false, unknown end
     end
-    return t, ""
+    return true, t
   end,
   optional = build_optional, list = build_list, map = build_map,
   get = function(t: Shape.Table, name: string): any return rawget(t, name) end,
-  step = field_path,
-  failed = function(why: string, path: string): string
-    if why ~= "" then return why end
-    return path .. ": missing"
+  under = under,
+  not_one_of = function(value: any, ...: string): Shape.Miss
+    return not_one_of(wanted({ ... }), value)
   end,
-  not_one_of = function(path: string, value: any, ...: string): string
-    local allowed: {string} = { ... }
-    if value is string or value is number or value is boolean then
-      return ("%s: want %s, got %s"):format(path, wanted(allowed), shown(value))
-    end
-    return mismatch(path, wanted(allowed), value)
-  end,
-  arm = function(value: any, path: string, names: {string}): integer?, string
+  arm = function(value: any, names: {string}): (true, integer) | (false, Shape.Miss)
     local t = as_table(value)
-    if t == nil or Json.is_array(t) then return nil, mismatch(path, "record", value) end
+    if t == nil or Json.is_array(t) then return false, mismatch("type", "record", value) end
     local found: integer? = nil
     for i, name in ipairs(names) do
       if not absent(rawget(t, name)) then
         if found ~= nil then
           local two: mut {string} = { names[found] or "", name }
           table.sort(two)
-          return nil, ("%s: holds both %s and %s, which tell different records apart; keep one"):format(path,
-            quoted(two[1] or ""), quoted(two[2] or ""))
+          return false, miss_of("type", ("holds both %s and %s, which tell different records apart; keep one"):format(
+            quoted(two[1] or ""), quoted(two[2] or "")))
         end
         found = i
       end
     end
-    if found ~= nil then return found, "" end
+    if found ~= nil then return true, found end
     local fields: mut {string} = {}
     for i, name in ipairs(names) do
       fields[i] = name
@@ -799,44 +846,44 @@ local BUILD: Shape.Build = {
     for i, name in ipairs(fields) do
       fields[i] = quoted(name)
     end
-    return nil, ("%s: want a record with one of the fields %s"):format(path, table.concat(fields, ", "))
+    return false, miss_of("type", "want a record with one of the fields " .. table.concat(fields, ", "))
   end,
 }
 
 local STRING_SPEC: Shape.Spec<string> = {
-  check = function(value: any, path: string): string?, string
-    if value is string then return value, "" end
-    return nil, mismatch(path, "string", value)
+  check = function(value: any): (true, string) | (false, Shape.Miss)
+    if value is string then return true, value end
+    return false, mismatch("type", "string", value)
   end,
 }
 local NUMBER_SPEC: Shape.Spec<number> = {
-  check = function(value: any, path: string): number?, string
-    if value is number then return value, "" end
-    return nil, mismatch(path, "number", value)
+  check = function(value: any): (true, number) | (false, Shape.Miss)
+    if value is number then return true, value end
+    return false, mismatch("number", "number", value)
   end,
 }
 local INTEGER_SPEC: Shape.Spec<integer> = {
-  check = function(value: any, path: string): integer?, string
-    if value is integer then return value, "" end
+  check = function(value: any): (true, integer) | (false, Shape.Miss)
+    if value is integer then return true, value end
     if value is number then
       local whole = math.tointeger(value)
-      if whole ~= nil then return whole, "" end
-      return nil, ("%s: want integer, got %s"):format(path, shown(value))
+      if whole ~= nil then return true, whole end
+      return false, miss_of("integer", "want integer, got " .. shown(value))
     end
-    return nil, mismatch(path, "integer", value)
+    return false, mismatch("integer", "integer", value)
   end,
 }
 local BOOLEAN_SPEC: Shape.Spec<boolean> = {
-  check = function(value: any, path: string): boolean?, string
-    if value is boolean then return value, "" end
-    return nil, mismatch(path, "boolean", value)
+  check = function(value: any): (true, boolean) | (false, Shape.Miss)
+    if value is boolean then return true, value end
+    return false, mismatch("boolean", "boolean", value)
   end,
 }
 
 local ANY_SPEC: Shape.Spec<any> = {
-  check = function(value: any, path: string): any, string
-    if absent(value) then return nil, path .. ": missing" end -- checked: any_use
-    return value, ""
+  check = function(value: any): (true, any) | (false, Shape.Miss)
+    if absent(value) then return false, missing() end
+    return true, value
   end,
 }
 

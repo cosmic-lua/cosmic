@@ -835,7 +835,7 @@ local function sorted_names(fields: {string: Shape.Node}): {string}
   return names
 end
 
-local bind_record: function(w: Walk, prefix: string, spec: Shape.Node, depth: integer): {string:any}
+local bind_record: function(w: Walk, prefix: string, spec: Shape.Node, depth: integer): {string: Json.Value}
 
 --- Whether some name starts with `prefix` and a dot.
 local function nested_present(q: Url.Query, prefix: string): boolean
@@ -846,34 +846,29 @@ local function nested_present(q: Url.Query, prefix: string): boolean
   return false
 end
 
--- TODO: type the binder's tree as [`Json.Value`] once a list that keeps a hole ([`Json.with_holes`]) is one: the binder
--- leaves a hole where an optional list item was sent as nothing, and no [`Json.Value`] has a hole.
-local function bind_list(w: Walk, field: string, spec: Shape.Node): any
+local function bind_list(w: Walk, field: string, spec: Shape.Node): Json.Value?
   local values = w.q.by_name[field]
   if values == nil then
-    if spec.optional then return nil end -- checked: any_use
-    return Json.array() -- checked: any_use
+    if spec.optional then return nil end
+    return Json.array()
   end
   -- An item that is absent without an error (an optional element read
-  -- from empty text) stays a hole: shape admits it for a
-  -- `list(optional(...))` and handlers see it at its position.
-  local out: mut {integer: Json.Value} = {}
+  -- from empty text) is null, which a spec reads as a missing one:
+  -- [`Shape.sparse_list`] admits it and handlers see it at its position.
+  local out: mut {Json.Value} = {}
   local of = assert(spec.of)
   for i, text in ipairs(values) do
     local item = scalar(w, field .. "." .. tostring((i - 1)), of, text)
-    if item ~= nil then out[i] = item end
+    out[i] = if item ~= nil then item else Json.null end
   end
-  -- `out` is a new table of positions from 1 with no metatable, which `with_holes` takes.
-  local list, why = Json.with_holes(out)
-  local marked = assert(list, why)
-  return marked -- checked: any_use
+  return Json.array(out)
 end
 
-local function bind_node(w: Walk, field: string, spec: Shape.Node, depth: integer): any -- checked: not_assigned
+local function bind_node(w: Walk, field: string, spec: Shape.Node, depth: integer): Json.Value? -- checked: not_assigned
   local kind = spec.kind
   if kind == "record" then
-    if spec.optional and not nested_present(w.q, field) then return nil end -- checked: any_use
-    return bind_record(w, field, spec, depth + 1) -- checked: any_use
+    if spec.optional and not nested_present(w.q, field) then return nil end
+    return bind_record(w, field, spec, depth + 1)
   elseif kind == "list" then
     return bind_list(w, field, spec)
   elseif kind == "map" then
@@ -882,9 +877,9 @@ local function bind_node(w: Walk, field: string, spec: Shape.Node, depth: intege
   local values = w.q.by_name[field]
   if values ~= nil and #values > 1 and w.repeated then
     refuse(w, field, "repeated", "was sent more than once")
-    return nil -- checked: any_use
+    return nil
   end
-  return scalar(w, field, spec, values and values[#values]) -- checked: any_use
+  return scalar(w, field, spec, values and values[#values])
 end
 
 --- The first component of `name` after `prefix` and a dot, or nil where
@@ -899,7 +894,7 @@ local function component(name: string, prefix: string): string?
   return (rest:match("^([^.]*)"))
 end
 
-bind_record = function(w: Walk, prefix: string, spec: Shape.Node, depth: integer): {string:any}
+bind_record = function(w: Walk, prefix: string, spec: Shape.Node, depth: integer): {string: Json.Value}
   local fields = assert(spec.fields)
   local names = sorted_names(fields)
   if spec.strict == true then
@@ -917,10 +912,11 @@ bind_record = function(w: Walk, prefix: string, spec: Shape.Node, depth: integer
       refuse(w, name, "unknown", "is not a known field")
     end
   end
-  local out: mut {string:any} = {}
+  local out: mut {string: Json.Value} = {}
   for _, name in ipairs(names) do
     local field = if prefix == "" then name else prefix .. "." .. name end
-    out[name] = bind_node(w, field, assert(fields[name], "a record spec's names are all in its fields"), depth)
+    local value = bind_node(w, field, assert(fields[name], "a record spec's names are all in its fields"), depth)
+    if value ~= nil then out[name] = value end
   end
   return out
 end
@@ -972,7 +968,7 @@ local function check_node(spec: Shape.Node, field: string, source: string, depth
 end
 
 --- The node `spec` describes: the fields a record's text is bound from. Only [`Shape.record_of`] builds a spec that
---- describes one; the binders run [`Shape.into`] over what they bind last, so the type of a result never rests on it.
+--- describes one; the binders run the spec's check over what they bind last, so the type of a result never rests on it.
 --- @param spec Shape.Spec<T> A record's spec
 --- @return Shape.Node Its node
 function Input.described<T>(spec: Shape.Spec<T>, what?: string): Shape.Node
@@ -1005,83 +1001,28 @@ function Input.check_spec(spec: Shape.Node, source: string)
   if trouble ~= "" then error(trouble, 2) end
 end
 
---- The JSON Pointer `pointer`, as a dotted field name: `/a/0/b` is `a.0.b`.
-local function dotted(pointer: string): string
-  if pointer == "" then return "" end
+--- The value `steps` lead to, as a dotted field name: an element's index is counted from 0.
+local function dotted(steps: {string | integer}): string
   local parts: mut {string} = {}
-  for part in pointer:sub(2):gmatch("[^/]*") do
-    parts[#parts + 1] = (part:gsub("~1", "/"):gsub("~0", "~"))
+  for i, step in ipairs(steps) do
+    parts[i] = if step is integer then tostring(step - 1) else step end
   end
   return table.concat(parts, ".")
 end
 
---- Splits the message of [`Shape.into`], `$.a.b[0]: want integer, got
---- string`, into the JSON Pointer of its path and the rest. A message in
---- another form has no path.
-local function split_failure(message: string): string, string
-  if message:sub(1, 1) ~= "$" then return "", message end
-  local steps: mut {string | integer} = {}
-  local i = 2
-  while i <= #message do
-    local c = message:sub(i, i)
-    if c == "." then
-      local name = message:match("^[%a_][%w_]*", i + 1)
-      if name == nil then return "", message end
-      steps[#steps + 1] = name
-      i = i + 1 + #name
-    elseif c == "[" and message:sub(i + 1, i + 1) == '"' then
-      local j = i + 2
-      while j <= #message and message:sub(j, j) ~= '"' do
-        j = j + (if message:sub(j, j) == "\\" then 2 else 1 end)
-      end
-      local key, trouble = Json.decode(message:sub(i + 1, j))
-      if not key is string or trouble ~= nil or message:sub(j + 1, j + 1) ~= "]" then
-        return "", message
-      end
-      steps[#steps + 1] = key
-      i = j + 2
-    elseif c == "[" then
-      local index = message:match("^%d+", i + 1)
-      if index == nil or message:sub(i + 1 + #index, i + 1 + #index) ~= "]" then
-        return "", message
-      end
-      steps[#steps + 1] = assert(math.tointeger(index)) + 1
-      i = i + 2 + #index
-    else
-      break
-    end
-  end
-  if message:sub(i, i + 1) ~= ": " then return "", message end
-  local pointer, refused = Json.pointer(steps)
-  if pointer == nil or refused ~= nil then return "", message end
-  return pointer, message:sub(i + 2)
+--- The one error of a value that does not fit its spec.
+local function missed(miss: Shape.Miss, source: string, pointer?: string): Types.FieldError
+  return { source = source, field = dotted(miss.steps), code = miss.code, message = miss.message, pointer = pointer }
 end
 
---- The code a [`Shape.into`] failure `reason` stands for.
-local function failure_code(reason: string): string
-  if reason:find("^unknown key") then return "unknown" end
-  if reason == "missing" then return "required" end
-  local wanted = reason:match("^want (%a+)")
-  if wanted ~= nil and (wanted == "integer" or wanted == "number" or wanted == "boolean") then
-    return wanted
-  end
-  if reason:find("^want one of") then return "one_of" end
-  return "type"
-end
-
---- Binds the decoded `value` to `spec` with [`Shape.into`], as the result
---- or the one error it reports.
+--- Binds the decoded `value` to `spec` by its check, as the result or the one error it reports.
 local function bind_json<T>(value: any, spec: Shape.Spec<T>): Types.Parsed<T>
-  -- TODO: once cosmic.shape reports a failing path as steps, read them in
-  -- place of splitting the message, and collect every failure of a JSON
-  -- body as a form's are.
-  local out, why = Shape.into(value, spec)
-  if out == nil then
-    local pointer, reason = split_failure(why)
-    return { invalid = invalid(422, { { source = "body", field = dotted(pointer), code = failure_code(reason),
-      message = reason, pointer = pointer } }) }
+  -- TODO: report every failure of a JSON body, as a form's are, once a check of cosmic.shape goes on past the first.
+  local fits, found = spec.check(value)
+  if not fits then
+    return { invalid = invalid(422, { missed(found, "body", (assert(Json.pointer(found.steps)))) }) }
   end
-  return { value = out }
+  return { value = found }
 end
 
 local function with_source(opts: Types.InputOptions?, source: string): Types.InputOptions
@@ -1092,7 +1033,7 @@ end
 --- Binds the text of `q` to `spec`, a record, coercing by the rules in the
 --- module's description and collecting every field's error. The result's
 --- type is the spec's, as [`Shape.into`]'s is; the tree is
---- checked by [`Shape.into`] last, so what comes back is what it makes.
+--- checked by the spec last, so what comes back is what it makes.
 --- `opts.source` ("form" by default) is what each error's `source` says.
 --- @param q Url.Query The pairs
 --- @param spec Shape.Spec<T> A record
@@ -1109,15 +1050,13 @@ function Input.bind_strings<T>(q: Url.Query, spec: Shape.Spec<T>, opts?: Types.I
   if #w.errors > 0 then
     return { invalid = invalid(422, w.errors, without(q, opts and opts.secret)) }
   end
-  local out, why = Shape.into(tree, spec)
-  if out == nil then
-    -- A tree the binder built that Shape refuses is the binder's bug; the
-    -- client is told what Shape said.
-    local pointer, reason = split_failure(why)
-    return { invalid = invalid(422, { { source = w.source, field = dotted(pointer), code = "type",
-      message = reason } }, without(q, opts and opts.secret)) }
+  local fits, found = spec.check(tree)
+  if not fits then
+    -- A tree the binder built that the spec refuses is the binder's bug; the
+    -- client is told what the spec said.
+    return { invalid = invalid(422, { missed(found, w.source) }, without(q, opts and opts.secret)) }
   end
-  return { value = out }
+  return { value = found }
 end
 
 --- The query of `req` bound to `typed` by [`Input.bind_strings`], with
