@@ -155,6 +155,9 @@ local record World
   --- Whether a node's own map leaves out its KeyExpiry, so that it does
   --- not renew the key its peers see expire.
   mut own_expiry_hidden: boolean
+  --- Whether a renewal waits on a person, who signs in once this is
+  --- false again.
+  mut renewals_wait: boolean
   --- The DERP map each map carries, as JSON.
   mut derp_json: string
   --- The MagicDNS names hostnames are given, where not the default.
@@ -270,7 +273,7 @@ local function new_world(): World
   return {
     known = {}, pollers = {}, registers = {}, socks = {}, updates = 0, failed_updates = 0, expired = {}, refuse_renewals = 0, gone_followups = 0, lost_followups = 0, repeated_followups = 0, failed_asks = 0, refused_followups = 0, expired_links = 0, fresh_followups = 0, login_url = LOGIN_URL, links_handed = 0, register_keys = {}, failed_connects = 0, unnamed = 0, hang = false, silent_followups = 0,
     caps = {}, no_hybrid = {}, initiations = {}, rate_limited = 0, rate_wait_ns = 0, rate_limited_asks = 0,
-    limits = {}, silent = false, homes_reported = false, home_delay_ns = 0, own_home_hidden = false, own_expiry_hidden = false, names = {}, vip_answers = {}, certs = false, no_dns = false, txt = {},
+    limits = {}, silent = false, homes_reported = false, home_delay_ns = 0, own_home_hidden = false, own_expiry_hidden = false, renewals_wait = false, names = {}, vip_answers = {}, certs = false, no_dns = false, txt = {},
     derp_json = '{"Regions":{"1":{"RegionID":1,"RegionCode":"one","RegionName":"One","Nodes":[]}}}',
     filter = '[{"SrcIPs":["*"],"DstPorts":[{"IP":"*","Ports":{"First":0,"Last":65535}}]},' ..
       '{"SrcIPs":["100.64.0.0/10"],"CapGrant":[{"Dsts":["100.64.0.0/10"],' ..
@@ -476,6 +479,17 @@ local class FakeClient is Control.Client
         display_name = "" }
     end
     local old = opts.old_node
+    if old ~= nil and world.renewals_wait then
+      if opts.followup == nil then
+        world.registers[#world.registers + 1] = "url"
+        return { auth_url = world.login_url, machine_authorized = false, node_key_expired = false, user_id = 0,
+          login_name = "", display_name = "" }
+      end
+      while world.renewals_wait do
+        local slept, why = Clock.sleep(Clock.ms(10))
+        if slept == nil then return nil, why end
+      end
+    end
     if old ~= nil and world.refuse_renewals > 0 then
       world.refuse_renewals = world.refuse_renewals - 1
       world.registers[#world.registers + 1] = "refused"
@@ -2231,6 +2245,108 @@ end
 --- The map's `Expired` flag on the node itself renews its key.
 local function test_a_key_expired_while_running_is_renewed()
   renewed_while_running("flag", "auth,auth,expired,auth")
+end
+
+--- A node whose expired key waits on a person to sign in has no peers
+--- meanwhile, and has them back once they do: nothing tells it, until
+--- then, of a peer control removed.
+local function test_a_node_that_waits_on_a_sign_in_has_no_peers()
+  local world = new_world()
+  Poll.run(function()
+    local a = assert(Tailnet.start(options(world, "a", 1), WAIT))
+    local c = assert(Tailnet.start(options(world, "c", 2), WAIT))
+    local listener <close> = assert(c:listen(7))
+    local _ = listener
+    eventually(function(): boolean return a:lookup("c") ~= nil end, "c in a's map")
+    do
+      local conn <close> = assert(a:dial("c", 7, { timeout_ns = WAIT }))
+      local _ = conn
+    end
+    local old_key = assert(c:netmap()).node_key
+    local sock = assert(world.socks[old_key])
+    assert(#sock.peers == 1)
+    world.renewals_wait = true
+    world.expired[old_key] = true
+    assert(known_by_key(world, old_key)).expired = true
+    -- To c alone: a would drop it for the flag.
+    local text = map_of(world, old_key)
+    for _, p in ipairs(world.pollers) do
+      if p.key == old_key then
+        p.queue[#p.queue + 1] = text
+        p.notifier:notify_all()
+      end
+    end
+    eventually(function(): boolean return assert(c:status()).backend_state == "NeedsLogin" end, "c waits on a person")
+    assert(#sock.peers == 0 and next(c.configured) == nil)
+    local gone, why = a:dial("100.64.0.2", 7, { timeout_ns = Clock.ms(300) })
+    assert(gone == nil and why.kind == "timeout", tostring(why))
+    world.renewals_wait = false
+    eventually(function(): boolean
+      local conn = a:dial("c", 7, { timeout_ns = Clock.seconds(2) })
+      if conn == nil then return false end
+      local _, _ = conn:close()
+      return true
+    end, "a reaches c again")
+    a:close()
+    c:close()
+  end)
+end
+
+--- A node whose expired key control will not renew, with no sign-in to
+--- wait on, has no peers either, however long it asks.
+local function test_a_node_whose_renewal_is_refused_has_no_peers()
+  local world = new_world()
+  world.refuse_renewals = 1000
+  Poll.run(function()
+    local a = assert(Tailnet.start(options(world, "a", 1), WAIT))
+    local c = assert(Tailnet.start(options(world, "c", 2), WAIT))
+    eventually(function(): boolean return a:lookup("c") ~= nil end, "c in a's map")
+    local old_key = assert(c:netmap()).node_key
+    local sock = assert(world.socks[old_key])
+    assert(#sock.peers == 1)
+    world.expired[old_key] = true
+    assert(known_by_key(world, old_key)).expired = true
+    changed(world)
+    eventually(function(): boolean return world.refuse_renewals < 1000 end, "c asks for a new key")
+    assert(#sock.peers == 0 and next(c.configured) == nil)
+    a:close()
+    c:close()
+  end)
+end
+
+--- A line of the log shows what control sent escaped, valid UTF-8 or
+--- not, and leaves other text alone.
+local function test_the_log_escapes_control_bytes()
+  local lines: mut {string} = {}
+  local opts = options(new_world(), "a", 1)
+  local node = Tailnet.new({ hostname = "a", ephemeral = true, control_url = opts.control_url,
+    log = function(line: string) lines[#lines + 1] = line end })
+  node.log("caf\u{e9} \27[2J\u{9b}K\n")
+  node.log("\155K")
+  assert(lines[1] == "caf\u{e9} \\x1B[2J\\xC2\\x9BK\\x0A", lines[1])
+  assert(lines[2] == "\\x9BK", lines[2])
+end
+
+--- A login URL that is not https, or that a terminal would act on, is
+--- given to no one, and what the log quotes of it is escaped.
+local function test_a_login_url_a_person_should_not_visit_is_refused()
+  for _, url in ipairs({
+      "http://control.test/a/1", "javascript:alert(1)", "https://", "https://control.test/a\27]0;x\7",
+      "https://control.test/\194\155K",
+  }) do
+    local world = new_world()
+    world.login_url = url
+    Poll.run(function()
+      local told = false
+      local opts = options(world, "a", 1, { auth_key = "", on_login_url = function(_: string)
+        told = true
+      end })
+      local node, why = Tailnet.start(opts, WAIT)
+      assert(node == nil and why.message:find("login URL is neither https nor printable ASCII", 1, true) ~= nil, tostring(why))
+      assert(why.message:find("[%c\155]") == nil, "raw control bytes")
+      assert(not told)
+    end)
+  end
 end
 
 --- The map's KeyExpiry passing renews the key, as real control says it.
