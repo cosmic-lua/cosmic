@@ -1050,7 +1050,7 @@ local function test_publish_leaves_a_draft_a_newer_release_overtook(tmp: string)
     else
       assert(line == "::warning::prerelease skipped: " .. tag .. " is left a draft: its commit is older than " ..
           "a newest release's, " .. newer .. " (it is " .. status .. " of it)", line)
-      assert(made.draft and #made.assets == 3, "the release was published or left empty")
+      assert(made.draft and #made.assets == #Prerelease.assets(), "the release was published or left empty")
       assert(count(r, "PATCH ") == 0, logged(r))
     end
   end
