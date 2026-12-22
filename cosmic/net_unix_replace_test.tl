@@ -87,8 +87,8 @@ local function test_a_cancel_ends_the_wait_for_another(tmp: string)
   assert(assert(sys.lstat(path)).mode & 0x1ff == 0x1c0)
 end
 
---- A caught signal ends the wait too, and no name is taken without the
---- lock.
+--- Outside a task a caught signal ends the wait too, and no name is
+--- taken without the lock.
 local function test_a_signal_ends_the_wait_for_another(tmp: string)
   unix_socket.skip_if_refused(tmp)
   local path = tmp .. "/s.sock"
@@ -101,4 +101,28 @@ local function test_a_signal_ends_the_wait_for_another(tmp: string)
   assert(assert(guard:release()) == sys.SIGTERM)
   assert(none == nil and why.kind == "cancelled" and why.message == path .. ": " .. Poll.INTERRUPTED, tostring(why))
   assert(sys.close(fd))
+end
+
+--- A signal while a server waits for the lock stops the server cleanly,
+--- as one at any other time does, once it has the lock.
+local function test_a_signal_while_a_server_waits_for_another_is_a_clean_stop(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  local path = tmp .. "/s.sock"
+  stale_at(tmp, path)
+  local fd = assert(sys.open(tmp, sys.O_RDONLY))
+  assert(sys.flock(fd, "exclusive"))
+  local outer <close> = assert(Signal.guard())
+  assert(Net.serve{
+    listeners = { Net.unix(path) }, listen = { stale = "replace" },
+    serve = function(_conn: Net.Conn) end,
+    on_start = function(): (true) | (nil, Failure)
+      Poll.spawn(function()
+        assert(sys.kill(sys.getpid(), sys.SIGTERM))
+        assert(Clock.sleep(Clock.ms(20)))
+        assert(sys.close(fd))
+      end)
+      return true
+    end,
+  })
+  assert(assert(outer:release()) == sys.SIGTERM)
 end

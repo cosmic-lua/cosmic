@@ -486,8 +486,9 @@ local record Net
   --- listener bound but not yet listening reads as stale, and one that
   --- finds its file gone fails "Address in use". The lock is not held where
   --- the directory cannot be read or locked, where another keeps it past
-  --- the 5 seconds, and by a starter that does not replace. A cancel or a
-  --- caught signal ends the wait, and the listen fails with it.
+  --- the 5 seconds, and by a starter that does not replace. A cancel
+  --- ends the wait or, outside a task, a signal the innermost
+  --- [`Signal.guard`] caught, and the listen fails with it.
   --- A process that may write the directory can put a socket file of its
   --- own at the name between the last check and the remove, and so lose it;
   --- it could remove the file any time. On macOS a connect to a server
@@ -1115,7 +1116,7 @@ local REPLACE_WAIT_NS <const> = Clock.seconds(5)
 
 --- A directory's lock ([`sys.flock`]), let go as it closes.
 local class DirectoryLock
-  --- -1 where no directory is held.
+  --- The directory, open; -1 where none is.
   mut fd: integer
 
   function __close(self)
@@ -1125,8 +1126,8 @@ local class DirectoryLock
   --- Holds the directory of the socket file at `path` against another that
   --- would replace a file there, or not, where it cannot be locked or
   --- another keeps its lock for [`REPLACE_WAIT_NS`]. Nil and why where the
-  --- wait for the lock is cancelled, or a signal the innermost
-  --- [`Signal.guard`] caught ends it.
+  --- wait for the lock is cancelled or, outside a task, a signal the
+  --- innermost [`Signal.guard`] caught ends it.
   function hold(self, path: string): (true) | (nil, Failure)
     -- With the "/.", what is no directory is refused, not opened.
     local fd, _ = sys.open(Fs.dirname(path) .. "/.", sys.O_RDONLY)
@@ -1138,8 +1139,13 @@ local class DirectoryLock
       -- other tasks of a run.
       local held, _, errno = sys.flock(fd, "exclusive", 0)
       if held then return true end
-      if errno == raw.EINTR then return nil, Failure.cancelled(Poll.INTERRUPTED) end
-      if errno ~= raw.ETIMEDOUT or Clock.monotonic_ns() >= deadline then return true end
+      -- A caught signal ends no wait of a task's.
+      if errno == raw.EINTR and not Poll.in_task() then
+        return nil, Failure.cancelled(Poll.INTERRUPTED)
+      end
+      if errno ~= raw.ETIMEDOUT and errno ~= raw.EINTR or Clock.monotonic_ns() >= deadline then
+        return true
+      end
       local slept, why = Clock.sleep(Clock.ms(5))
       if not slept then return nil, why end
     end
@@ -1207,7 +1213,8 @@ end
 --- A unix path too long to bind whole is bound from its directory,
 --- and raises where the process cannot return to its working directory
 --- after. With `opts.stale` "replace", a socket file at which no server
---- listens is removed first (see [`Net.Stale`]); with `opts.mode`, the
+--- listens is removed first, which may wait for another starter (see
+--- [`Net.Stale`]); with `opts.mode`, the
 --- file's permission bits are set before it listens.
 --- A failure a system call returned keeps its errno, which
 --- [`sys.errno_name`] names: EADDRNOTAVAIL for an address no interface
