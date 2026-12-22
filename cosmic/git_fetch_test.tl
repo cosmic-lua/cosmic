@@ -373,10 +373,13 @@ local function test_fetch_keeps_the_pack_and_moves_the_tracking_ref(tmp: string)
   sent = {}
   got, why = repo:fetch(URL, { "refs/heads/main" }, {
     timeout_ns = Clock.seconds(30), remote = "origin", sent = sent,
+    headers = { ["user-agent"] = "mine" },
     script = { advertised({ { "HEAD", THIRD }, { "refs/heads/main", THIRD } }) },
   })
   assert(got ~= nil and got.objects == 0, tostring(why))
   assert(#sent == 1, tostring(#sent))
+  assert(sent[1]!:lower():find("user-agent: mine\r\n", 1, true) ~= nil and sent[1]!:find("git/cosmic", 1, true) == nil,
+    sent[1]!)
 end
 
 --- `classical` reaches Http: a TLS server that ends the connection at the

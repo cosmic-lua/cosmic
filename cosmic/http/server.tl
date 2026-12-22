@@ -3,8 +3,7 @@
 --- returns. [`Server.range`] and [`Server.none_match`] read a request's
 --- Range and If-None-Match for it, [`Server.encoding`] its Accept-Encoding,
 --- and [`ServeSpec.compress`] has the server compress replies. It is apart from [`cosmic.http`], the
---- client, so a program that only fetches does not carry the networking
---- stack a server needs.
+--- client, so a program that only fetches does not carry a server.
 ---
 ---     local Net = require("cosmic.net")
 ---     local Server = require("cosmic.http.server")
@@ -408,6 +407,9 @@ local KIB <const> = 1024
 --- connection resets, and the reset can reach the client first.
 local LINGER_NS <const> = Clock.seconds(1)
 local LINGER_BYTES <const> = 256 * KIB
+--- How long a connection that sent `LINGER_BYTES` is held before its close, which may be a reset: a client that
+--- reads as it sends, and is near, has the time to read the reply.
+local LINGER_LAST_NS <const> = Clock.ms(10)
 
 local SPEC_FIELDS <const>: {string:boolean} = {
   listeners = true, listening = true, listen = true, handle = true, limits = true, tls = true, clear = true, compress = true, timeout_ns = true, grace_ns = true,
@@ -597,7 +599,8 @@ end
 
 --- Ends what `conn` sends and reads what it still sends, dropping it,
 --- for at most `LINGER_NS` and `LINGER_BYTES`, so the reply just written
---- reaches the client before the close.
+--- reaches the client before the close, and holds one that sent all of
+--- `LINGER_BYTES` for `LINGER_LAST_NS` more.
 local function linger(conn: Net.Conn)
   local _, _ = conn:shutdown("write")
   local deadline = Clock.monotonic_ns() + LINGER_NS
@@ -610,6 +613,7 @@ local function linger(conn: Net.Conn)
     if piece == nil or piece == false then return end
     dropped = dropped + #piece
   end
+  local _, _ = Clock.sleep(LINGER_LAST_NS)
 end
 
 --- True, or nil and a Failure saying why `reply`, what a handler returned,
@@ -731,6 +735,9 @@ end
 -- server compresses a reply for it, as RFC 9110 section 12.5.3 says.
 
 local ows <const> = Fields.ows
+
+--- What a reply with no Reader body holds in place of the drop of one.
+local NOTHING_TO_DROP <const> = Defer.new(function() end)
 
 --- The codings the server writes, best first.
 local CODINGS <const>: {string} = { "zstd", "gzip" }
@@ -1226,7 +1233,7 @@ local function exchange(s: Serving, link: Link, head: wire.Head): boolean
   -- A task killed while it sends (a slow client when the server stops
   -- past its grace) runs only its `<close>` locals: the Reader body is
   -- closed there, so what its close releases (an upload's files) goes.
-  local dropping: Defer? = nil
+  local dropping = NOTHING_TO_DROP
   if given.body ~= nil and not given.body is string then
     dropping = Defer.new(function()
       if not ended then drop_body(given) end

@@ -373,7 +373,7 @@ grants (r reads, w writes, x runs, c creates and removes):
   rwxc  ~/src/tidy
   rx    /usr
   ...
-tmp: a fresh /tmp for each command, removed after it
+tmp: a fresh /tmp for each command, removed after it; with --commands, TMPDIR is a fresh directory in the home, where programs run
 ...
 processes: at most 512
 open files: at most 4096 in each process
@@ -396,6 +396,10 @@ What the default sandbox holds:
 - **Home.** The commands get a home of their own, not yours, kept
   from one session to the next. Every session shares it, so keep
   nothing secret in it. `cosmic agent policy clear-home` empties it.
+- **Temporary files.** With `--commands`, `TMPDIR` is a fresh directory
+  in that home, so a test can run a program it writes there. It is
+  removed when the session ends, or when a program runs out of its
+  time or you stop a turn. No program runs from `/tmp`.
 - **Environment.** A command gets `PATH`, `LANG`, `LC_ALL` and `TERM`
   from yours, and its own `HOME`, `TMPDIR` and the like. No other
   variable of yours is passed, so no key of yours reaches it. A command
@@ -447,7 +451,7 @@ cosmic agent ask 'do the external (http) links in the docs still work?'
 > ```
 > ```error
 > (no output)
-> Error: run.tl:1: fetch: https://www.iana.org/assignments/media-types/media-types.xhtml: Could not resolve host:...
+> Error: run.tl:1: fetch: https://www.iana.org/assignments/media-types/media-types.xhtml: http: cannot connect: www.iana.org:443: name not found
 > ```
 > I couldn't check the links: there's no network access here, so the one external link I found could not be fetched.
 >
@@ -600,12 +604,14 @@ written before it is shown.
 - `cosmic agent ask --json` prints each event as a line of JSON, with
   the tokens and cost of each request, for scripts.
 - `cosmic agent rpc` runs a session for another program, with JSON
-  commands on standard input and events on standard output.
+  commands on standard input and events on standard output. A prompt's
+  `attachments` are images and sounds, each a file's bytes in base64.
 - `cosmic agent serve` runs one session, as `rpc` does, and shows it as
   a web page at `127.0.0.1` (`--port`, default 8765). It prints a URL
   with a secret token; open it once and the browser keeps a cookie. The
-  page sends prompts, steers and stops a turn. Close the page and the
-  session goes on; reopen it and the page shows what happened.
+  page sends prompts, with images and sounds, steers and stops a turn.
+  Close the page and the session goes on; reopen it and the page shows
+  what happened.
 - [`cosmic.agent`] runs the loop in a program of your own, with tools
   of its own and its own `before` and `after` hooks.
   [`cosmic.agent.show`] shows its events as the verb does, with a

@@ -52,12 +52,14 @@ local function test_a_local_with_attributes_and_an_assignment_of_several_values(
   emits(program(
     "local a, b = 1, \"two\"",
     "local c <const> = 3",
-    "local d <close> = nil",
+    "local guard: Guard = make()",
+    "local d <close> = guard",
     "a, b = b, a",
     "return a, b, c"), [[
 local a, b = 1, "two"
 local c <const> = 3
-local d <close> = nil
+local guard = make()
+local d <close> = guard
 a, b = b, a
 return a, b, c]])
 end
@@ -1219,9 +1221,7 @@ local function test_a_close_method_runs_at_the_end_of_the_block_of_a_close_local
     "  local second <close>: Guard = { out = out, name = \"second\" }",
     "  out.text = out.text .. \"body;\"",
     "end",
-    "local after: Guard? = nil",
-    "local last <close>: Guard? = after",
-    "return out.text, last"))
+    "return out.text"))
   assert(a == "body;second;first;" and b == nil, tostring(a))
 end
 

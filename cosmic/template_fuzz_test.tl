@@ -10,14 +10,10 @@ local Array = require("cosmic.array")
 
 local Fuzz = require("cosmic.fuzz")
 local Html = require("cosmic.html")
-local Slots = require("cosmic.template.slots")
 local Json = require("cosmic.json")
 local String = require("cosmic.string")
 local Template = require("cosmic.template")
-
--- TODO: once a test can load generated Lua into a typed module (a `load` environment that takes values of several
--- types, and a validator for a table of functions), the `any` environments and the casts of `chunk()` and of its
--- renders here go.
+local template_fixture = require("internal.build.template_fixture")
 
 local HEADS <const> = { "{{type T from m.t}}", "{{type T from m.t}}{{mode text}}", "{{type T from m.t}}\n{{mode html}}\n" }
 
@@ -338,24 +334,8 @@ local function fuzz_literal_text_is_rendered_byte_for_byte(): Fuzz.Target
       local lua = out:gsub("^local type t = require%b() ", "")
       lua = lua:gsub("%(_: t%.T%): [%w%.]+", "()"):gsub("local parts: mut {string}", "local parts")
       lua = lua:gsub("local record _Module .- end local _module: _Module =", "local _module =")
-      local env: mut {string: any} = {
-        require = function(name: string): any -- checked: any_use
-          if name == "cosmic.html" then
-            return { trust = function(s: string): string return s end } -- checked: any_use
-          end
-          return {} -- checked: literal_needs_type
-        end,
-        table = table, -- checked: any_use
-      }
-      local chunk, trouble = load(lua, "=module", "t", env)
-      if chunk == nil then
-        return false, "the module does not load: " .. tostring(trouble) .. "\n" .. lua
-      end
-      local loaded = chunk()
-      if not loaded is {string: function(): string} then -- checked: is_on_record
-        return false, "the module exports no render"
-      end
-      local rendered = loaded.render() -- checked: map_field
+      local module = template_fixture.load({ page = lua }, "page", { ["cosmic.html"] = { trust = Html.trust, raw = Html.raw } }, { "table" })
+      local rendered = if mode == "text" then module.text(nil) else module.markup(nil) end
       if rendered ~= body then
         return false, "rendered " .. string.format("%q", rendered) .. " for " .. string.format("%q", body)
       end
@@ -724,11 +704,6 @@ local STAND_IN <const>: Fake = {
   end,
 }
 
---- `value` as generated code's `require` answers it, which has no one type.
-local function untyped(value: any): any
-  return value
-end
-
 --- The escaper of each slot as the core's composes them (cosmic.template.slots), over the marked values.
 local record FakeSlots
   text: function(v: any): string
@@ -771,6 +746,12 @@ local function lua_of(source: string): string
   lua = lua:gsub("if v is (%a+) then", 'if type(v) == "%1" then')
   return lua
 end
+
+--- The globals a module [`lua_of`] writes finds, where it ranges over no list: any other but `require` is nil to it.
+local GLOBALS <const>: {string} = { "table", "tostring", "type" }
+
+--- What a text template's module may require: none of the core's modules.
+local NONE_GIVEN <const>: {string: string} = {}
 
 --- The character references a browser reads in an attribute value, for the
 --- names the tests use.
@@ -869,29 +850,8 @@ local function fuzz_a_value_cannot_get_out_of_where_a_slot_puts_it(): Fuzz.Targe
       if kinds:find("r", 1, true) then Fuzz.label("rtext") end
       if kinds:find("f", 1, true) then Fuzz.label("ftext") end
       if kinds:find("k", 1, true) then Fuzz.label("resource url") end
-      local env: mut {string: any} = {
-        require = function(name: string): any -- checked: any_use
-          if name == "cosmic.html" then
-            return untyped(STAND_IN)
-          elseif name == "cosmic.template.slots" then
-            return untyped(STAND_IN_SLOTS)
-          end
-          return {} -- checked: literal_needs_type
-        end,
-        table = table, -- checked: any_use
-        ipairs = ipairs, -- checked: any_use
-        tostring = tostring, -- checked: any_use
-        type = type, -- checked: any_use
-      }
-      local chunk, trouble = load(lua_of(source), "=module", "t", env)
-      if chunk == nil then
-        return false, "the module does not load: " .. tostring(trouble) .. "\n" .. lua_of(source)
-      end
-      local loaded = chunk()
-      if not loaded is { string: function(any): {string: string} } then -- checked: is_on_record
-        return false, "the module exports no render"
-      end
-      local render = loaded.render -- checked: map_field
+      local module = template_fixture.load({ page = lua_of(source) }, "page",
+        { ["cosmic.html"] = STAND_IN, ["cosmic.template.slots"] = STAND_IN_SLOTS }, { "table", "tostring", "type", "ipairs" })
       local each: {string: any} = { s = "" } -- checked: any_use
       setmetatable(each, { __index = function(_: any, key: string): any -- checked: setmetatable_call
         if key == "w" then
@@ -973,11 +933,11 @@ local function fuzz_a_value_cannot_get_out_of_where_a_slot_puts_it(): Fuzz.Targe
         while at <= #runs do
           PART_RUN.calls, PART_RUN.only, PART_RUN.skip = 0, Array.at(Array.at(runs, at), 1), Array.at(Array.at(runs, at), 2)
           local data: PartData = { a = payload, l = list, w = each }
-          local ok, made = pcall(render, data)
+          local ok, made = pcall(function(): string return module.markup(data) end)
           if not ok then
             return false, "render raised: " .. tostring(made) .. "\n" .. lua_of(assert(source))
           end
-          local good, bad = inspect(made.s) -- checked: any_use
+          local good, bad = inspect(made)
           if not good then
             return false, bad
           end
@@ -1222,14 +1182,7 @@ local function fuzz_a_string_action_renders_the_bytes_it_quotes(): Fuzz.Target
       if newlines(source) ~= newlines(src) + 1 then
         return false, "the module does not have the template's lines"
       end
-      local env: mut {string: any} = { require = function(_: string): any return {} end, table = table, -- checked: literal_needs_type, any_use*2
-        tostring = tostring, type = type } -- checked: any_use*2
-      local chunk, trouble = load(lua_of(source), "=module", "t", env)
-      if chunk == nil then
-        return false, "the module does not load: " .. tostring(trouble) .. "\n" .. lua_of(source)
-      end
-      local loaded = chunk() as {string: function({string: string}): string} -- checked: cast_refused
-      local made = loaded.render({ a = "P" })
+      local made = template_fixture.load({ page = lua_of(source) }, "page", NONE_GIVEN, GLOBALS).text({ a = "P" })
       if made ~= table.concat(want) then
         return false, "rendered " .. string.format("%q", made) .. " for " .. string.format("%q", table.concat(want))
       end
@@ -1636,15 +1589,7 @@ local function fuzz_a_selector_slot_never_leaves_the_identifier_it_stands_in(): 
       if source == nil then
         return false, "refused " .. body .. ": " .. tostring(why)
       end
-      local env: mut {string: any} = { require = function(name: string): any -- checked: any_use
-        return if name == "cosmic.html" then Html elseif name == "cosmic.template.slots" then Slots else {} end -- checked: literal_needs_type
-      end, table = table, tostring = tostring, type = type } -- checked: any_use*3
-      local chunk, trouble = load(lua_of(source), "=module", "t", env)
-      if chunk == nil then
-        return false, "the module does not load: " .. tostring(trouble)
-      end
-      local loaded = chunk() as {string: function({string: string}): any} -- checked: cast_refused
-      local made = Html.raw(loaded.render({ a = payload }) as Html.SafeHtml) -- checked: cast_refused
+      local made = template_fixture.load({ page = lua_of(source) }, "page", nil, GLOBALS).markup({ a = payload })
       -- The attribute is a quoted value that holds no quote: the escaper
       -- writes every byte that could end it as a reference.
       local value = made:match("^<a [^=]+=" .. quote .. "([^" .. quote .. "]*)" .. quote .. ">$")
@@ -1815,15 +1760,7 @@ local function fuzz_a_json_slot_is_the_attribute_value_it_was_given(): Fuzz.Targ
       if source == nil then
         return false, "refused " .. body .. ": " .. tostring(why)
       end
-      local env: mut {string: any} = { require = function(name: string): any -- checked: any_use
-        return if name == "cosmic.html" then Html elseif name == "cosmic.template.slots" then Slots else {} end -- checked: literal_needs_type
-      end, table = table, tostring = tostring, type = type } -- checked: any_use*3
-      local chunk, trouble = load(lua_of(source), "=module", "t", env)
-      if chunk == nil then
-        return false, "the module does not load: " .. tostring(trouble)
-      end
-      local loaded = chunk() as {string: function({string: any}): any} -- checked: cast_refused
-      local made = Html.raw(loaded.render({ j = json }) as Html.SafeHtml) -- checked: cast_refused
+      local made = template_fixture.load({ page = lua_of(source) }, "page", nil, GLOBALS).markup({ j = json })
       local value = made:match("^<a [^=]+=" .. quote .. "([^" .. quote .. "]*)" .. quote .. ">$")
       if value == nil then
         return false, "the attribute is not one quoted value: " .. made

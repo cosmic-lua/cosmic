@@ -287,6 +287,42 @@ local function test_write_refuses_what_is_no_document()
       "xml: event 1: the value of k holds what XML cannot")
 end
 
+--- Every ASCII byte, at each place around the 32 bytes the core reads at a
+--- step, is written as a reference where XML needs one, kept where it does
+--- not, and refused where XML cannot carry it, as U+FFFE and U+FFFF are.
+local function test_write_escapes_and_refuses_wherever_a_character_stands()
+  local function written(value: string): string?
+    local out, why = Xml.write({ { kind = "start", name = "a", attributes = { k = value } },
+      { kind = "text", text = value }, { kind = "end", name = "a" } })
+    assert(out ~= nil or tostring(why) == "xml: event 1: the value of k holds what XML cannot", tostring(why))
+    return out
+  end
+  local in_text: {string: string} = { ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\r"] = "&#13;" }
+  local in_value: {string: string} = { ['"'] = "&quot;", ["\t"] = "&#9;", ["\n"] = "&#10;" }
+  local cases: mut {string} = { "\u{FFFD}", "\u{FFFE}", "\u{FFFF}", "\u{FEFF}", "\u{1FFFF}", "\xEF\xBF", "\xED\xA0\x80", "\xFF" }
+  for b = 0, 127 do
+    cases[#cases + 1] = string.char(b)
+  end
+  for _, c in ipairs(cases) do
+    local carried = c == "\u{FFFD}" or c == "\u{FEFF}" or c == "\u{1FFFF}" or
+      #c == 1 and (c:find("[\t\n\r]") ~= nil or c >= " " and c < "\x80")
+    for _, before in ipairs({ 0, 1, 29, 30, 31, 32, 33, 64 }) do
+      for _, after in ipairs({ 0, 1, 31, 40 }) do
+        local head, tail = ("h"):rep(before), ("t"):rep(after)
+        local out = written(head .. c .. tail)
+        local expected: string? = nil
+        if carried then
+          local text = in_text[c] or c
+          expected = '<a k="' .. head .. (in_value[c] or text) .. tail .. '">' .. head .. text .. tail .. "</a>"
+        end
+        assert(out == expected, ("%q after %d"):format(c, before))
+      end
+    end
+  end
+  -- A second character past one that only begins as U+FFFE does.
+  assert(written("\u{FFFD}\u{FFFD}\u{FFFE}") == nil)
+end
+
 --- Local names drop the namespace from element and attribute names, and
 --- still refuse an undeclared prefix.
 local function test_local_names_drop_the_namespace()

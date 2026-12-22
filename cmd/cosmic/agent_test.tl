@@ -6,6 +6,7 @@
 --- cosmic/agent/policy_test.tl holds the tools to one already.
 
 local bare_fixture = require("internal.build.bare_fixture")
+local Codec = require("cosmic.codec")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Clock = require("cosmic.clock")
@@ -272,6 +273,31 @@ local function test_json_rpc_and_resume_on_the_command_line()
   r = cli({ "rpc", "--continue" }, KEYED, { text_reply("x") }, { '{"type":"resume"}' })
   assert(r.out:find('"error":"no unfinished turn"', 1, true) ~= nil, r.out)
   assert(cli({ "rpc", "x" }, KEYED, {}).code == Flags.REFUSED)
+  -- A prompt and a follow_up carry files as base64; one that cannot be read is an error event, and no turn.
+  local png, wav = Codec.base64("\137PNG\r\n\26\nrest"), Codec.base64("RIFF\0\0\0\0WAVEfmt ")
+  r, a = cli({ "rpc" }, KEYED, { text_reply("one"), text_reply("two"), text_reply("three") },
+    { '{"type":"prompt","text":"look","attachments":["' .. png .. '"]}',
+      '{"type":"follow_up","text":"and this","attachments":["' .. png .. '"]}',
+      '{"type":"prompt","text":"words","attachments":[]}',
+      '{"type":"prompt","text":"hear","attachments":["' .. wav .. '"]}',
+      '{"type":"prompt","text":"x","attachments":["bm90IGFuIGltYWdl"]}',
+      '{"type":"prompt","text":"x","attachments":["*"]}',
+      '{"type":"prompt","text":"x","attachments":[1]}',
+      '{"type":"prompt","text":"x","attachments":"' .. png .. '"}',
+      '{"type":"steer","text":"x","attachments":["' .. png .. '"]}' })
+  assert(r.code == 0 and #a.sent == 3, r.out .. r.err)
+  local _, images = assert(Json.encode(sent(a, 2))):gsub(png, "")
+  assert(images == 2, tostring(images))
+  for _, why in ipairs({ "takes no audio", "attachment 1: neither an image", "attachment 1 is not base64",
+      "attachment 1 is not a string", "attachments is a list", "steer takes no attachments" }) do
+    assert(r.out:find(why, 1, true) ~= nil, why .. " in " .. r.out)
+  end
+  -- A steer with files is refused during a turn too, not taken without them.
+  r, a = cli({ "rpc" }, KEYED, { { content = { run_call("t1", "local _ = 1") }, stop_reason = "tool_use" },
+    text_reply("done") }, { '{"type":"prompt","text":"go"}' },
+    { '{"type":"steer","text":"see this","attachments":["' .. png .. '"]}' })
+  assert(#a.sent == 2 and said(a, 2):find("see this", 1, true) == nil, r.out)
+  assert(r.out:find("steer takes no attachments", 1, true) ~= nil, r.out)
   -- chat at a terminal: a line typed meanwhile steers; /later waits for the turn.
   r, a = cli({ "chat" }, KEYED, { { content = { run_call("t1", "local _ = 1") }, stop_reason = "tool_use" },
     text_reply("one"), text_reply("two") }, { "first" }, { "steer it", "/later after", "/exit" })

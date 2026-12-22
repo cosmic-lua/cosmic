@@ -10,8 +10,8 @@
   # also pushes each architecture's image to GHCR as
   # ghcr.io/<repo>-ci-<image>:<commit>-<arch>, and then joins them under
   # <commit> and writes each index's digest to the run's summary. ci.yml
-  # names an image by that digest, so publishing a new one changes
-  # nothing until an edit to ci.yml moves the digest. The jobs run on
+  # and ci/jobs.tl name an image by that digest, so publishing a new one changes
+  # nothing until an edit to them moves the digest. The jobs run on
   # the CI driver (ci/images.tl): what goes into an image, the driver's
   # code that builds and publishes one, and the driver's pin start them,
   # but not every change to the rest of the driver. Each week, and on a
@@ -30,9 +30,6 @@
       "branches-ignore": [
         # A change's own branch ran this.
         "train/**",
-        # The weekly review's fixes, written by an agent that read text it
-        # did not write: this job's token writes packages.
-        "weekly-review/**",
       ],
       paths: [
         "ci/images/**",
@@ -88,13 +85,6 @@
         },
       },
       steps: [
-        {
-          # The weekly review's fixes, which push already ignores: an
-          # agent wrote them, so a manual run of one builds nothing.
-          name: "refuse a manual run of a weekly-review branch",
-          if: "startsWith(github.ref, 'refs/heads/weekly-review/')",
-          run: "echo 'an agent wrote the weekly-review branches; build them on a branch of your own' >&2; exit 1",
-        },
         {
           uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
           with: {"persist-credentials": false},

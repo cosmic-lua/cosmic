@@ -57,6 +57,9 @@
 --- with `skip`, which ends it: the run counts it skipped rather than
 --- passed. What the host must have for the module to run at all is
 --- declared as `requires` in a policy.
+---
+--- A test of code that waits (a timeout, a retry, a timer) holds the clock with
+--- `cosmic.clock.testing`: it then does not wait, and reads the exact time that passed.
 
 -- The core's own `trace`, which cosmic.errors wraps: not cosmic.errors,
 -- which would bring cosmic.sqlite and cosmic.store into every worker
@@ -139,7 +142,7 @@ local record Test
     --- a cache holds, could start a program of its own.
     mut lua?: boolean
     --- Whether the tests confine a process in a root of its own: a
-    --- `sandbox` that unveils ([`cosmic.child`]), or a `cosmic test` they
+    --- `policy` with `isolate` ([`cosmic.child`]), or a `cosmic test` they
     --- start whose workers are sandboxed. A sandboxed worker whose
     --- module does not declare it is held by a Landlock ruleset, under
     --- which the kernel refuses every mount, and a root of its own is

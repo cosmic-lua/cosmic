@@ -92,7 +92,7 @@ end
 --- A run held to sandboxing counts a skipped test skipped as any other
 --- does: it passes, the reason listed.
 local function test_a_run_held_to_sandboxing_skips_a_skipped_test(tmp: string)
-  for i, held in ipairs({ { COSMIC_SANDBOX = "must" }, { COSMIC_CI_REQUIRE_SANDBOX = "1" } }) do
+  for i, held in ipairs({ { COSMIC_CI_REQUIRE_SANDBOX = "1" } }) do
     local out, code = run(project(tmp .. "/" .. tostring(i)), held)
     assert(code == 0, out)
     assert(out:find("test: SKIP  skip_test test_skips: this host cannot", 1, true), out)
@@ -115,7 +115,7 @@ error("an unavailable capability must not load its test module")
     assert(out:find("2 skipped", 1, true), out)
     assert(not out:find("must not load", 1, true), out)
   end
-  local out, code = run(root, { COSMIC_SANDBOX = "must" })
+  local out, code = run(root, { COSMIC_CI_REQUIRE_SANDBOX = "1" })
   assert(code == 0, out)
   assert(out:find("SKIP  noexec_test test_requires_noexec: noexec scratch requires", 1, true), out)
 end

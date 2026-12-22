@@ -285,8 +285,7 @@ end
 --- holds, by each value of its column `of`: of each row's `columns`,
 --- each quoted (`quote`) so no two rows spell one line, in `order`. A
 --- text is quoted as a blob of its bytes, since quote() ends a text at
---- its first NUL, which a blob's hex does not (as [`internal.build.declared_key`]'s
---- `carried_digest` quotes it).
+--- its first NUL, which a blob's hex does not.
 local function grouped(db: Sqlite.Handle, of: string, columns: {string}, from: string,
                        order: string): {string:string}?, string
   local quoted: mut {string} = {}
@@ -1214,7 +1213,7 @@ local numbered_chunks: mut {string:string} = {}
 --- the store's bytes follow from [`closure_store.address`]'s pure address.
 --- The stripped bytecode is numbered by instruction ([`lua_tail.numbered`]), a function of the stripped
 --- bytecode the address digests, so the coverage hook still sees each instruction an imported module runs, which
---- the runner places at the line of the run's own text ([`internal.build.test`]'s `place_hits`).
+--- the runner places at the line of the run's own text ([`internal.build.test_hits`]'s `place_hits`).
 ---
 --- With `bare` and no `own`, it is the full store without its text: the modules, their source, bytecode and stubs as
 --- the full store has them, and the tables of text-derived rows left out as the pure store leaves them

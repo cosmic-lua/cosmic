@@ -16,7 +16,7 @@ local nested = require("internal.build.nested_test_fixture")
 Test.policy{
   profiles = { "cosmic" },
   grants = { { path = "o/bin", letters = "rx" }, { calls = "nest" } },
-  env = { "COSMIC_SANDBOX", "COSMIC_TEST_SANDBOX" },
+  env = { "COSMIC_TEST_SANDBOX" },
   timeout = 120,
 }
 
@@ -67,7 +67,7 @@ local function test_url()
 end
 ]]))
   local ran = nested.run({ "--all" }, { cwd = root, set = { COSMIC_VERDICT_CACHE = "0" },
-    unset = { "COSMIC_SANDBOX", "COSMIC_TEST_SANDBOX" }, timeout_ns = Clock.seconds(100) })
+    unset = { "COSMIC_TEST_SANDBOX" }, timeout_ns = Clock.seconds(100) })
   local text = ran.text
   assert(not ran.result.ok, text)
   if text:find("no worker can be sandboxed here", 1, true) then

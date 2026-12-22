@@ -429,17 +429,20 @@ end
 
 --- Copies into `out` the documentation of the attached project that
 --- `readable` names, as the tool carries the standard library's
---- ([`internal.build.writer`]'s `carry`): which modules are documented, every doc row of one and each
---- guide's own row, each example of one, and each use and each
---- link to a symbol whose two ends are documented, so where a module the
---- program keeps to itself, or does not carry, calls a function is not told; and the names a
---- documented module binds its requires to, which say what a type it aliases
---- is. And the rows of a type a documented module aliases from a module
---- the project keeps to itself, and of its members
---- ([`symbols.reached_by_alias`]), as [`internal.build.writer`] carries those of
---- `internal.cosmic.*`: the alias's page in the program's `docs`
---- ([`Flags.dispatch`]) lists them, though no query finds them on their
---- own ([`symbols.shown_docs`]).
+--- ([`internal.build.writer`]'s `carry`):
+---
+--- - which modules are documented, every doc row of each, each guide's own
+---   row, and each example;
+--- - each use and each link to a symbol whose two ends are documented. A
+---   call from a module the program keeps to itself, or does not carry, is
+---   not told;
+--- - the rows of a type a documented module aliases from a module the
+---   project keeps to itself, and of what is declared under it
+---   ([`symbols.named_types`]). The alias's page in the program's `docs`
+---   ([`Flags.dispatch`]) lists them, though no query finds them on their
+---   own ([`symbols.shown_docs`]);
+--- - the names each module of those rows binds to the modules it requires,
+---   which say what a type it aliases is.
 local function copy_documentation(out: Sqlite.Handle, readable: Readable): boolean, string
   local public: Sqlite.Value = { texts = readable.public }
   local guides: Sqlite.Value = { texts = readable.guides }
@@ -459,10 +462,7 @@ local function copy_documentation(out: Sqlite.Handle, readable: Readable): boole
   ok, trouble = out:run(
     "INSERT INTO docs (module, symbol, source_symbol, exported, kind, signature, text, file, line) " ..
       "SELECT module, symbol, source_symbol, exported, kind, signature, text, file, line FROM project.docs d " ..
-      "WHERE d.id IN (SELECT d.id FROM project.docs d JOIN (SELECT b.requires, b.name, p.signature " ..
-      "FROM project.docs p JOIN project.bound b ON b.path = p.module WHERE p.module IN carray(?1) AND " ..
-      symbols.alias_signature("p.signature") .. ") a ON a.requires = d.module " ..
-      "WHERE d.module NOT IN carray(?1) AND d.symbol <> '' AND " .. symbols.reached_by_alias("d", "a") .. ") " ..
+      "WHERE d.module NOT IN carray(?1) AND d.id IN (" .. symbols.named_types("project.", "p.module IN carray(?1)") .. ") " ..
       "ORDER BY id",
     { public })
   if not ok then
@@ -490,7 +490,8 @@ local function copy_documentation(out: Sqlite.Handle, readable: Readable): boole
     return false, tostring(trouble)
   end
   ok, trouble = out:run(
-    "INSERT INTO bound SELECT * FROM project.bound b WHERE b.path IN carray(?1) ORDER BY path, name", { public })
+    "INSERT INTO bound SELECT * FROM project.bound b WHERE b.path IN carray(?1) OR " ..
+      "b.path IN (SELECT module FROM docs WHERE symbol <> '') ORDER BY path, name", { public })
   if not ok then
     return false, tostring(trouble)
   end

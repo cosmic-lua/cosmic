@@ -120,10 +120,6 @@ local function test_env_beside_a_policy_raises(tmp: string)
   Test.raises(function()
     local _, _ = Child.start({ probe }, { timeout_ns = Child.FOREVER, policy = { grants = itself(probe) }, env = {} })
   end, "policy and env exclude each other")
-  local other, trouble = pcall(function()
-    local _, _ = Child.start({ probe }, { timeout_ns = Child.FOREVER, policy = {}, sandbox = { offline = true } })
-  end)
-  assert(not other and tostring(trouble):find("policy and sandbox", 1, true) ~= nil, tostring(trouble))
 end
 
 local function test_a_policy_that_is_not_met_fails_naming_the_field(tmp: string)

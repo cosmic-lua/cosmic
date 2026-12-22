@@ -78,9 +78,7 @@ local record testing
   --- start that took the last would (core/spawn.c). "map_root" refuses
   --- a start by root of a user namespace not the host's the map of its
   --- root, as the kernel does once it gave CAP_SETFCAP up, so the child's
-  --- user stays unmapped (core/sandbox_root.c). "remove_root" fails the
-  --- removal of such a child's root as a process with no descriptor left
-  --- would (core/spawn.c).
+  --- user stays unmapped and its start fails (core/sandbox_root.c).
   fail_at: function(point?: string, skip?: integer): boolean
 
   --- The most bytes the Lua allocator and the core's own C heap
@@ -149,6 +147,26 @@ local record testing
   --- listing of every pid (proc_listallpids, Linux's /proc) names it. For
   --- a test that a Seatbelt profile hides other processes.
   process_seen: function(pid: integer): string?, string?, integer?, boolean
+
+  --- Puts these in the place of the functions of the same names of
+  --- [`cosmic.sys`] and, the last two, [`internal.cosmic.http`], until
+  --- [`release_waits`]; real in every core. Raises where some are in place
+  --- already. For [`cosmic.clock.testing`]. Code that took one of the
+  --- functions in a local before keeps the host's.
+  hold_waits: function(
+    clock_gettime: function(clock: integer): (integer) | (nil, string, integer),
+    nanosleep: function(ns: integer): (true) | (false, string, integer),
+    poll: function(fds: {integer}, events: {integer}, timeout_ms: integer): ({integer}) | (nil, string, integer),
+    epoll_wait: function(epfd: integer, timeout_ms: integer): ({integer}) | (nil, string, integer),
+    pump_fds: function(): {integer}, {integer}, integer,
+    pump: function(): boolean?, string)
+
+  --- Puts back the functions [`hold_waits`] took out.
+  release_waits: function()
+
+  --- Whether this process has a child it has not reaped, running or
+  --- ended; real in every core. It reaps none.
+  has_child: function(): boolean
 
   --- The calls a sandbox's own setup makes, made raw in every core (not
   --- instruments), so a test can ask whether a program inside one is

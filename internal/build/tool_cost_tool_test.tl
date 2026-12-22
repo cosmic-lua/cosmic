@@ -49,7 +49,6 @@ end
 local function running(b: Bench.B, words: {string})
   local env = Test.environment()
   env["COSMIC_TEST_SANDBOX"] = "0"
-  env["COSMIC_SANDBOX"] = nil
   env["COSMIC_CI_REQUIRE_SANDBOX"] = nil
   local started = Test.cosmic(words, { cwd = project(b.dir), env = env, stdout = "capture", stderr = "capture",
     timeout_ns = Clock.seconds(120) })

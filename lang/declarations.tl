@@ -209,9 +209,12 @@ local record Declarations
     --- "declared": no one lowered it yet, "lowering": it is being lowered, "done", or
     --- "unavailable": it was declared by a module not yet lowered.
     mut state: string
+    --- Lowers it in the module that declares it, for a use `depth` aliases and `collections` arrays and maps deep in the
+    --- lowering in progress, which may be another module's of its circle ([`Declarations.Program.lower_circle`]); nil
+    --- unless it is "declared".
+    mut lower?: function(depth: integer, collections: integer)
     --- What its uses must meet ([`Declarations.Program.lower`] computes it when asked).
     requires?: Requires
-    node: Ast.TypeAlias?
     --- How many arrays and maps the lowering in progress was inside when this alias began, so that a use of
     --- the alias inside itself tells whether an array or a map lies between.
     mut collections: integer?
@@ -347,8 +350,11 @@ local record Declarations
     --- Declares the declarations of `input` without lowering their bodies: enough for a module that
     --- imports them to name them. Declares the same again as the same.
     declare: function(Program, input: Input)
-    --- Lowers `input`, declaring it first.
+    --- Lowers `input`, declaring it first. Modules that require one another are given to [`lower_circle`] together.
     lower: function(Program, input: Input): Lowered
+    --- Lowers modules that require one another, in the order given, each declared before any is lowered: an alias of one is
+    --- lowered where another first names it, so none finds a type of the circle missing.
+    lower_circle: function(Program, inputs: {Input}): {Lowered}
     --- The errors of a module so far, with those of checks that waited.
     errors: function(Program, module: string): {Error}
     --- How many checks still wait for a declaration that no module has defined.
@@ -1112,12 +1118,7 @@ end
 local lower_bound: function(ctx: Ctx, p: Ast.TypeParam): {Type}?
 
 --- Lowers the alias, which names a type with its own type parameters as the one binder.
-local function lower_alias(ctx: Ctx, alias: AliasInfo) -- checked: not_assigned*2
-  local node = alias.node
-  if node == nil then
-    alias.state = "unavailable"
-    return
-  end
+local function lower_alias(ctx: Ctx, alias: AliasInfo, node: Ast.TypeAlias) -- checked: not_assigned*2
   alias.state = "lowering"
   alias.collections = ctx.collections
   local saved = ctx.frames
@@ -1164,11 +1165,14 @@ local function lower_alias(ctx: Ctx, alias: AliasInfo) -- checked: not_assigned*
   ctx.aliases[node.id] = body
 end
 
---- The alias with its body lowered, if this module can lower it; any other state is left as it is.
+--- The alias with its body lowered, by the module that declares it, if that is being lowered; any other state is left as
+--- it is.
 local function ensure_alias(ctx: Ctx, alias: AliasInfo)
-  local own = alias.module == ctx.module or alias.module:sub(1, #ctx.module + 1) == ctx.module .. "@"
-  if alias.state == "declared" and own and alias.node ~= nil and ctx.lowering then
-    lower_alias(ctx, alias)
+  local lower = alias.lower
+  if lower ~= nil then
+    -- Dropped first: it holds the syntax of the module.
+    alias.lower = nil
+    lower(ctx.alias_depth, ctx.collections)
   end
 end
 
@@ -1832,8 +1836,16 @@ local function declare_one(ctx: Ctx, node: Ast.Node, place: Place, seen: mut {st
     local count = #node.typeparams
     local alias: AliasInfo = { -- checked: literal_missing
       name = name, module = module, names = names, count = count, tparams = {},
-      state = if ctx.lowering then "declared" else "unavailable" end, node = ctx.lowering and node or nil, -- checked: and_ternary
+      state = if ctx.lowering then "declared" else "unavailable" end,
     }
+    if ctx.lowering then
+      alias.lower = function(depth: integer, collections: integer)
+        local own_depth, own_collections = ctx.alias_depth, ctx.collections
+        ctx.alias_depth, ctx.collections = depth, collections
+        lower_alias(ctx, alias, node)
+        ctx.alias_depth, ctx.collections = own_depth, own_collections
+      end
+    end
     entry.alias = alias
   else
     -- An import is read through the variable that holds the module.
@@ -2406,7 +2418,7 @@ local function finish_build(ctx: Ctx, build: Build, frames_names: {{string}}) --
     for _, p in ipairs(build.tparams) do
       bare.tparams[#bare.tparams + 1] = { name = p.name }
     end
-    local _ = pcall(function() -- checked: alternatives_as_value
+    local _, _ = pcall(function()
       store:define(build.decl, bare)
     end)
     return
@@ -2930,6 +2942,26 @@ function Declarations.integer_enum_table(store: Store, decl: Types.Decl): {Types
   out[#out + 1] = { name = "name", type = store:fn({ params = { { type = member } },
     rets = { { items = { store.string } } } }), params = { "member" } }
   return out
+end
+
+--- Whether the Lua of the module `module` can reach the table of the record `decl`: one that module declares at its top, or
+--- what another module returns or a record nested in it, which a `require` of that module gives.
+function Declarations.reaches_table(program: Declarations.Program, module: string, decl: Types.Decl): boolean
+  if decl.module == module then
+    return #decl.names == 1
+  end
+  local m = program.modules[decl.module]
+  local export = if m ~= nil then m.export else nil end
+  local top = if export ~= nil and export.instance ~= true then export.decl else nil end
+  if top == nil or #top.names > #decl.names then
+    return false
+  end
+  for i, n in ipairs(top.names) do
+    if decl.names[i] ~= n then
+      return false
+    end
+  end
+  return true
 end
 
 --- The fields `decl`, an interface, record or class, has from the interfaces it lists and the ones they list, those
@@ -3762,6 +3794,42 @@ function Declarations.forget(self: Program, modules: {string}): boolean
   return true
 end
 
+--- Lowers the module of `ctx`, declared already and what it exports found.
+local function lower_declared(ctx: Ctx): Declarations.Lowered
+  local program = ctx.program
+  collect_statics(ctx)
+  walk(ctx)
+  if not ctx.decl_file then
+    note_absent(ctx)
+  end
+  local export = ctx.info.export
+  if export == nil or export.instance == true then
+    ctx.info.value = find_value(ctx) -- checked: field_fixed
+  end
+  for _, site in ipairs(ctx.unions) do
+    ctx.checks[#ctx.checks + 1] = function(): boolean
+      return check_union(ctx, site)
+    end
+  end
+  for _, use in ipairs(ctx.uses) do
+    ctx.checks[#ctx.checks + 1] = function(): boolean
+      return check_use(ctx, use)
+    end
+  end
+  ctx.info.lowered = true -- checked: field_fixed
+  for _, check in ipairs(ctx.checks) do
+    if not check() then
+      program.waiting[#program.waiting + 1] = { module = ctx.module, run = check }
+    end
+  end
+  ctx.checks = {} -- checked: field_fixed
+  retry_waiting(program)
+  return {
+    module = ctx.module, errors = in_order(ctx.errors), decls = ctx.decls, types = ctx.types, aliases = ctx.aliases,
+    export = ctx.info.export, entries = ctx.by_binding,
+  }
+end
+
 --- The program [`Declarations.new`] makes.
 local class Made is Declarations.Program
   function declare(self, input: Declarations.Input)
@@ -3773,44 +3841,40 @@ local class Made is Declarations.Program
   end
 
   function lower(self, input: Declarations.Input): Declarations.Lowered
-    local existing = self.modules[input.module]
-    if existing ~= nil and existing.lowered then
-      error("declarations: the module " .. input.module .. " was lowered already", 2)
-    end
-    local ctx = new_ctx(self, input, true)
-    declare_all(ctx)
-    ctx.info.export = find_export(ctx) -- checked: field_fixed
-    collect_statics(ctx)
-    walk(ctx)
-    if not ctx.decl_file then
-      note_absent(ctx)
-    end
-    local export = ctx.info.export
-    if export == nil or export.instance == true then
-      ctx.info.value = find_value(ctx) -- checked: field_fixed
-    end
-    for _, site in ipairs(ctx.unions) do
-      ctx.checks[#ctx.checks + 1] = function(): boolean
-        return check_union(ctx, site)
+    return assert(self:lower_circle({ input })[1])
+  end
+
+  function lower_circle(self, inputs: {Declarations.Input}): {Declarations.Lowered}
+    local ctxs: mut {Ctx} = {}
+    for _, input in ipairs(inputs) do
+      local existing = self.modules[input.module]
+      if existing ~= nil and existing.lowered then
+        error("declarations: the module " .. input.module .. " was lowered already", 2)
       end
     end
-    for _, use in ipairs(ctx.uses) do
-      ctx.checks[#ctx.checks + 1] = function(): boolean
-        return check_use(ctx, use)
-      end
+    for _, input in ipairs(inputs) do
+      local ctx = new_ctx(self, input, true)
+      declare_all(ctx)
+      ctxs[#ctxs + 1] = ctx
     end
-    ctx.info.lowered = true -- checked: field_fixed
-    for _, check in ipairs(ctx.checks) do
-      if not check() then
-        self.waiting[#self.waiting + 1] = { module = ctx.module, run = check }
+    -- What one returns may be a value of a type another exports (`local x: Mod.Type = ...`), which must be found first:
+    -- each turn finds one more of such a chain, until one finds none.
+    local found: boolean
+    repeat
+      found = false
+      for _, ctx in ipairs(ctxs) do
+        if ctx.info.export == nil then
+          local export = find_export(ctx)
+          ctx.info.export = export -- checked: field_fixed
+          found = found or export ~= nil
+        end
       end
+    until not found or #ctxs == 1
+    local out: mut {Declarations.Lowered} = {}
+    for i, ctx in ipairs(ctxs) do
+      out[i] = lower_declared(ctx)
     end
-    ctx.checks = {} -- checked: field_fixed
-    retry_waiting(self)
-    return {
-      module = ctx.module, errors = in_order(ctx.errors), decls = ctx.decls, types = ctx.types, aliases = ctx.aliases,
-      export = ctx.info.export, entries = ctx.by_binding,
-    }
+    return out
   end
 
   function alias(self, name: string, module: string)

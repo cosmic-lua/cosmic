@@ -21,10 +21,12 @@
 --- client GH_TOKEN makes. A missing input, a request GitHub refuses or
 --- one that gets no response fails the job.
 local Env = require("cosmic.env")
+local Failures = require("ci.failures")
 local Fs = require("cosmic.fs")
 local GithubApi = require("ci.github_api")
 local Report = require("ci.report")
 local Shape = require("cosmic.shape")
+local String = require("cosmic.string")
 local Clock = require("cosmic.clock")
 local StepEnv = require("ci.step_env")
 
@@ -48,6 +50,9 @@ local record PrereleaseSweep
   record Failed
     messages: {string:boolean}
     bare: boolean
+    --- Whether one said that the tree holds a file the compiler refuses, as
+    --- each job that boots it does ([`Failures.UNBUILT`]).
+    unbuilt: boolean
     --- The jobs that failed, or ended otherwise than passed.
     jobs: {FailedJob}
     --- The names of the jobs that passed.
@@ -87,6 +92,7 @@ end
 local JOBS <const> = Shape.record_of("JobsAnswer")
 local record AnnotationItem
   annotation_level?: string
+  title?: string
   message?: string
 end
 local ANNOTATION <const> = Shape.record_of("AnnotationItem")
@@ -129,15 +135,16 @@ local function newest_started(c: PrereleaseSweep.Context, runs: {RunItem}): RunI
   return newest
 end
 
---- The error annotations of the failed jobs of the last attempt of the run `run_id`
---- (the lines `driver.tl failures` writes); `bare` where a job failed
---- with none (a runner lost, a time limit, a cancel).
+--- The error annotations (the lines `driver.tl failures` writes) of the
+--- failed jobs of the last attempt of the run `run_id`, or of `every`
+--- attempt; `bare` where a job failed with none (a runner lost, a time
+--- limit, a cancel).
 function PrereleaseSweep.failed_messages(client: GithubApi.Client, repository: string,
-                                         run_id: integer): PrereleaseSweep.Failed
+                                         run_id: integer, every?: boolean): PrereleaseSweep.Failed
   local text = assert(GithubApi.get(client, "repos/" .. repository .. "/actions/runs/" ..
-      tostring(run_id) .. "/jobs?filter=latest&per_page=100"))
+      tostring(run_id) .. "/jobs?filter=" .. (if every == true then "all" else "latest" end) .. "&per_page=100"))
   local messages: mut {string:boolean} = {}
-  local bare = false
+  local bare, unbuilt = false, false
   local jobs: mut {PrereleaseSweep.FailedJob} = {}
   local passed: mut {string:boolean} = {}
   for _, job in ipairs(assert(JOBS:decode_into(text)).jobs) do
@@ -152,6 +159,7 @@ function PrereleaseSweep.failed_messages(client: GithubApi.Client, repository: s
         local said_why = note.message ~= nil and note.message:find("^Process completed with exit code") == nil
         if note.annotation_level == "failure" and note.message ~= nil and said_why then
           messages[note.message] = true
+          unbuilt = unbuilt or String.ends_with(note.title or "", Failures.UNBUILT)
           lines[#lines + 1] = note.message
         end
       end
@@ -166,7 +174,7 @@ function PrereleaseSweep.failed_messages(client: GithubApi.Client, repository: s
       jobs[#jobs + 1] = { name = job.name or "", said = lines }
     end
   end
-  return { messages = messages, bare = bare, jobs = jobs, passed = passed }
+  return { messages = messages, bare = bare, unbuilt = unbuilt, jobs = jobs, passed = passed }
 end
 
 --- Whether the failure of `run` is one the newest earlier failed full run

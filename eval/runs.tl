@@ -51,7 +51,7 @@ local record Runs
     task: string
     rep: integer
     --- "pass", "fail", "unfit" (the truth was empty on the fixture) or "broken" (the agent ended with an error
-    --- before its first request: the harness or the setup failed, and the model was not tried).
+    --- before a request was answered: the harness or the setup failed, and the model was not tried).
     grade: string
     --- The first line of the standard error of a broken run; nil for any other.
     why?: string

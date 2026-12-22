@@ -405,6 +405,15 @@ local function index_of(subject: Subject): Index
   return { order = order, parent = Node.parents(subject.chunk), kids = kids, last_start = last_start }
 end
 
+--- What `n` declares where it declares a record, interface or class.
+local function with_members(n: Ast.Node): Node.Declared?
+  local held = Node.declared(n)
+  if held ~= nil and (held.kind == "record" or held.kind == "interface" or held.kind == "class") then
+    return held
+  end
+  return nil
+end
+
 --- The name of a function for a message and the exemption tables: a named function's own, a method as `Class:method`
 --- under the declarations it is nested in.
 local function function_name(index: Index, n: Ast.Node): string
@@ -420,15 +429,11 @@ local function function_name(index: Index, n: Ast.Node): string
     local names: mut {string} = {}
     local above = index.parent[Node.base(n).id]
     while above ~= nil do
-      if (above.kind == "Class") then
-        table.insert(names, 1, above.name.name)
-      elseif (above.kind == "Record") then
-        table.insert(names, 1, above.name.name)
-      elseif (above.kind == "Interface") then
-        table.insert(names, 1, above.name.name)
-      else
+      local holder = with_members(above)
+      if holder == nil then
         break
       end
+      table.insert(names, 1, holder.name.name)
       above = index.parent[Node.base(above).id]
     end
     return table.concat(names, ".") .. ":" .. n.name.name
@@ -1394,14 +1399,8 @@ end
 
 --- The members of a record, interface or class.
 local function members_of(n: Ast.Node): {Ast.Member}
-  if (n.kind == "Record") then
-    return n.members
-  elseif (n.kind == "Interface") then
-    return n.members
-  elseif (n.kind == "Class") then
-    return n.members
-  end
-  return {}
+  local held = with_members(n)
+  return if held ~= nil then held.members else {} end
 end
 
 -- Rules 10 and 11 --------------------------------------------------------------------------------------------------
@@ -1693,23 +1692,12 @@ end
 local function top_records(subject: Subject): {string: Ast.Node}
   local out: mut {string: Ast.Node} = {}
   for _, statement in ipairs(subject.chunk.body.stats) do
-    if (statement.kind == "Record") and statement.scope == "local" then
-      out[statement.name.name] = statement
-    elseif (statement.kind == "Interface") and statement.scope == "local" then
-      out[statement.name.name] = statement
-    elseif (statement.kind == "Class") and statement.scope == "local" then
-      out[statement.name.name] = statement
+    local held = with_members(statement)
+    if held ~= nil and held.scope == "local" then
+      out[held.name.name] = statement
     end
   end
   return out
-end
-
---- The name a type declaration binds, when `n` is one.
-local function declared_name(n: Ast.Node): string?
-  if (n.kind == "Record") or (n.kind == "Interface") or (n.kind == "Class") or (n.kind == "Enum") or (n.kind == "Alias") or (n.kind == "Import") then
-    return n.name.name
-  end
-  return nil
 end
 
 --- The name the chunk's last statement returns (`return Zip`), when it returns one name, and the record that name holds: one
@@ -1764,8 +1752,9 @@ local function check_stutter(run: Run)
   local top: Ast.Node = def
   local function visit(path: string, at: Ast.Node)
     for _, member in ipairs(members_of(at)) do
-      local field = declared_name(member)
-      if field ~= nil then
+      local held = Node.declared(member)
+      if held ~= nil then
+        local field = held.name.name
         judged(run, "types")
         local rest = repeated(module_name, field)
         if rest ~= nil then
@@ -1773,9 +1762,7 @@ local function check_stutter(run: Run)
             "%s.%s: a type repeats its module's name, which every use already says; call it %s", path, field,
             if rest ~= "" then path .. "." .. rest else "by what it is" end))
         end
-        if (member.kind == "Record") or (member.kind == "Interface") or (member.kind == "Class") then
-          visit(path .. "." .. field, member)
-        end
+        visit(path .. "." .. field, member)
       end
     end
   end
@@ -1819,8 +1806,11 @@ local function string_fields(run: Run): {Types.Decl: {string: Declared}}
           own[member.name.name] = { path = path .. "." .. member.name.name, y = Report.line(subject, Node.base(member.type).first) }
           out[decl] = own
         end
-      elseif (member.kind == "Record") or (member.kind == "Interface") or (member.kind == "Class") then
-        visit(path .. "." .. member.name.name, member)
+      else
+        local held = with_members(member)
+        if held ~= nil then
+          visit(path .. "." .. held.name.name, member)
+        end
       end
     end
   end

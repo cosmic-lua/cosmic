@@ -72,9 +72,8 @@ for _, case in ipairs(cases) do
   local verdict = Sandbox.check(policy)
   assert(verdict.ok, case.name .. ": " .. verdict.why)
   if case.name ~= "tool" then
-    local unveil = assert(plan.sandbox.unveil)
     assert(plan.program == artifact, case.name .. " is told " .. tostring(plan.program))
-    assert(holds(unveil.reads, artifact), case.name)
+    assert(holds(plan.reads, artifact), case.name)
   end
   print("ok")
 end
@@ -115,10 +114,10 @@ local function test_a_plan_for_a_nesting_worker_grants_the_artifact_only_with_st
   local plain = test_sandbox.plan(root, scratch, bare, {})
   local with = test_sandbox.plan(root, scratch, storing, {})
   assert(with.trouble == "", with.trouble)
-  assert(support.holds(assert(with.sandbox.unveil).reads, artifact), table.concat(assert(with.sandbox.unveil).reads, " "))
+  assert(support.holds(with.reads, artifact), table.concat(with.reads, " "))
   assert(with.runs[artifact] ~= true, "the artifact is read, not run")
-  assert(not support.holds(assert(plain.sandbox.unveil).reads, artifact),
-    table.concat(assert(plain.sandbox.unveil).reads, " "))
+  assert(not support.holds(plain.reads, artifact),
+    table.concat(plain.reads, " "))
   assert(test_policy.worker(plain, bare) ~= nil) -- checked: compare_disjoint
   assert(test_policy.worker(with, storing) ~= nil) -- checked: compare_disjoint
 end

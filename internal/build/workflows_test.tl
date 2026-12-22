@@ -14,13 +14,14 @@ local Shape = require("cosmic.shape")
 local Test = require("cosmic.test")
 local flow = require("internal.build.flow")
 local String = require("cosmic.string")
+local Jobs = require("ci.jobs")
 local TrainSuites = require("ci.train_suites")
 
 --- The workflows and actions, and the programs and pins they name.
 Test.policy{
   grants = {
     { path = ".github/", letters = "r" },
-    { path = "bin/cosmic", letters = "r" }, { path = "bin/cosmic-bootstrap", letters = "r" },
+    { path = "bin/cosmic-bootstrap", letters = "r" },
     { path = "ci/cosmic-driver.pin", letters = "r" },
     { path = "ci", letters = "r" },
     { path = "ci/images", letters = "r" },
@@ -77,7 +78,6 @@ local record Branches
   paths?: {string}
   ["paths-ignore"]?: {string}
   branches?: {string}
-  ["branches-ignore"]?: {string}
   tags?: {string}
   ["tags-ignore"]?: {string}
   types?: {string}
@@ -436,7 +436,7 @@ end
 --- where a top-level `||` could widen it; quoted text is skipped. GitHub
 --- compares strings ignoring case, so MAIN_ONLY holds a branch named
 --- Main too; `github.ref_protected`, true where a ruleset holds the ref,
---- holds it to main alone (the repository's one branch ruleset takes
+--- holds it to main alone (the repository's branch rulesets take
 --- ~DEFAULT_BRANCH, and no ruleset takes a tag).
 local MAIN_ONLY <const> = "github.ref == 'refs/heads/main'"
 local PROTECTED <const> = "github.ref_protected"
@@ -481,7 +481,7 @@ end
 local function test_held_to_main_reads_only_top_level_terms()
   assert(held_to_main(MAIN_GUARD))
   assert(held_to_main("${{ github.repository == 'o/r' && github.ref=='refs/heads/main' && github.ref_protected }}"))
-  assert(held_to_main(MAIN_GUARD .. " && !cancelled() && needs.review.result != 'skipped'"))
+  assert(held_to_main(MAIN_GUARD .. " && !cancelled() && needs.build.result != 'skipped'"))
   assert(not held_to_main(nil))
   assert(not held_to_main("!(always() && " .. MAIN_GUARD .. " && true)"))
   assert(not held_to_main("always() || " .. MAIN_GUARD))
@@ -503,11 +503,9 @@ local BRANCH_HEADS <const> = { "head.sha", "head_sha", "head_ref", "HEAD_REF", "
 --- A job that holds a token that writes, in a workflow a branch's code
 --- reaches (a pull request, a train, a manual run of a branch, a
 --- push of a branch or a tag), runs main's code, so the token never
---- meets a branch's (the weekly review's fixes are written by an agent
---- that read text it did not write, ci/review_open.tl). On a push or a
---- manual run GitHub runs the branch's own copy of the workflow, so this
---- holds for such a branch only while review_open refuses a fix that
---- touches .github/ or ci/, which the next test holds. Each such job:
+--- meets a branch's. On a push or a manual run GitHub runs the branch's
+--- own copy of the workflow, so this holds only for a branch that leaves
+--- the workflow as it is. Each such job:
 ---
 --- - is held to main by its `if` (`github.ref == 'refs/heads/main'`
 ---   and `github.ref_protected` as top-level `&&` terms), or, in a
@@ -556,33 +554,12 @@ local function test_a_job_that_writes_runs_only_mains_code()
   assert(writers > 0, "no job that writes runs where a branch's code reaches; promote.yml's does")
 end
 
---- The rule above stands, on a push or a manual run of a weekly-review
---- branch, on review_open refusing a fix that changes the workflows or
---- the driver.
-local function test_a_review_fix_may_not_change_the_workflows()
-  local text = assert(Fs.read("ci/review_open.tl"))
-  local forbidden = assert(text:match("local FORBIDDEN <const> = (%b{})"), "ci/review_open.tl has no FORBIDDEN list")
-  for _, pattern in ipairs({ '"^%.github/"', '"^ci/"' }) do
-    assert(forbidden:find(pattern, 1, true) ~= nil, "review_open's FORBIDDEN no longer holds " .. pattern)
-  end
-end
-
---- ci-images.yml builds a branch's tree with a token that reads, and
---- refuses a manual run of a weekly-review/* branch, as its push trigger
---- ignores them: an agent wrote those branches. Only its main job,
---- which builds nothing else, and the join of what it pushed write packages.
-local function test_ci_images_refuses_the_weekly_reviews_branches()
+--- ci-images.yml builds a branch's tree with a token that reads. Only its
+--- main job, which builds nothing else, and the join of what it pushed write packages.
+local function test_ci_images_builds_a_branch_without_a_token_that_writes()
   local workflow = assert(decoded_workflows()[DIR .. "/ci-images.yml"])
-  local first = assert(assert(workflow.jobs["build"]).steps[1])
-  assert(first["if"] == "startsWith(github.ref, 'refs/heads/weekly-review/')" and
-      (first.run or ""):find("exit 1", 1, true) ~= nil, "ci-images.yml's build does not first refuse weekly-review/*")
   local push = assert(BRANCHES:into(workflow["on"]["push"]))
   assert(push.branches == nil, "ci-images.yml's push filters by branches")
-  local ignored = false
-  for _, branch in ipairs(push["branches-ignore"] or {}) do
-    if branch == "weekly-review/**" then ignored = true end
-  end
-  assert(ignored, "ci-images.yml's push does not ignore weekly-review/**")
   -- The two jobs build the same images: neither's matrix nor build step drifts from the other's.
   local build, publish = assert(workflow.jobs["build"]), assert(workflow.jobs["publish"])
   assert(Json.encode_any(build.strategy) == Json.encode_any(publish.strategy),
@@ -658,24 +635,12 @@ local function map_of(map: {string: string}?): {string: string}
   return map or {}
 end
 
---- The kinds of run the platform job's legs differ by, in the order its
---- `include` expression chooses between them: a pull request's (`pr`), a train's
---- (`train`), or one that runs macOS too (`train-macos`), a push to main's (`push`), the scheduled run, a
---- manual run of main and one that asks for macOS (`full`), and every other
---- manual run (`dispatch`). The
---- checked job, which a pull request and a push to main skip, names the full
---- run's and the manual run's, and takes a train's from ci/train_suites.tl
---- ([`CHECKED_CHOICE`]): a train whose commits name no share gets the manual run's.
---- What else a manual run asks for to be `full` is the include's own
---- (the platform job's `inputs.macos`); [`full_condition`] answers it.
-local KIND_CHOICE <const> = "^%${{ fromJSON%(github%.event_name == 'pull_request' && '(%[[^']-%])' || " ..
-  "needs%.train%-ref%.outputs%.macos == 'run' && '(%[[^']-%])' || " ..
-  "github%.event_name == 'push' && github%.ref != 'refs/heads/main' && '(%[[^']-%])' || github%.event_name == 'push' && '(%[[^']-%])' || " ..
-  "%((github%.event_name == 'schedule' || github%.ref == 'refs/heads/main'[^)]-)%) && '(%[[^']-%])' || " ..
-  "'(%[[^']-%])'%) }}$"
-local CHECKED_CHOICE <const> = "^%${{ fromJSON%(needs%.train%-ref%.outputs%.checked || " ..
-  "%((github%.event_name == 'schedule' || github%.ref == 'refs/heads/main'[^)]-)%) && '(%[[^']-%])' || " ..
-  "'(%[[^']-%])'%) }}$"
+--- How a job takes its matrix from ci/jobs.tl, by the kinds of run
+--- [`Jobs.platform`] names: the platform job, which spells a pull request's
+--- (`pr`), and the checked job. Where the output is lost, `fromJSON` fails the
+--- run: no other list stands in for it.
+local PLATFORM_CHOICE <const> = "^%${{ fromJSON%(github%.event_name == 'pull_request' && '(%[[^']-%])' || needs%.jobs%.outputs%.platform%) }}$"
+local CHECKED_CHOICE <const> = "${{ fromJSON(needs.jobs.outputs.checked) }}"
 
 --- What every run but a pull request's runs: a train, main's
 --- push, the scheduled and a manual run.
@@ -684,9 +649,9 @@ local PR_SKIPS <const> = "github.event_name != 'pull_request'"
 local FULL_RUNS <const> = "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'"
 --- A train's push: ci.yml's `push` names main and train/** alone.
 local ON_TRAIN <const> = "github.event_name == 'push' && github.ref != 'refs/heads/main'"
---- How a job that restores a cache starts: on a train, only where the
---- check of the train's ref (`train-ref`) passed.
-local REF_CHECKED <const> = "!cancelled() && (github.event_name != 'push' || github.ref == 'refs/heads/main' || needs.train-ref.result == 'success')"
+--- How a job that restores a cache starts: only where the run's jobs are
+--- chosen and, on a train, the check of its ref passed (`jobs`).
+local REF_CHECKED <const> = "!cancelled() && (github.event_name == 'pull_request' || needs.jobs.result == 'success')"
 --- The parts of a leg ([`expand`]'s `part`) a step runs in: a whole leg
 --- (`all`) runs every part; a pull request and a train run some, each a job.
 local SUITE_PART <const> = "(matrix.part == 'all' || matrix.part == 'suite')"
@@ -827,8 +792,7 @@ local function test_ci_images_joins_every_image_it_pushed()
   assert(next(pushed) == nil, "ci-images.yml does not join every image it pushes")
 end
 
---- A matrix's combinations on a run of `kind` (`train` or `full`,
---- [`KIND_CHOICE`]), each the values it gets, as GitHub's docs
+--- A matrix's combinations on a run of `kind` ([`Jobs.platform`]), each the values it gets, as GitHub's docs
 --- ("Expanding or adding matrix configurations") expand them: every
 --- combination of the dimensions, less each one an `exclude` entry matches (every
 --- dimension it names holds the value it gives, a partial match), then
@@ -837,8 +801,8 @@ end
 --- overwriting what an earlier entry added, or, where it contradicts
 --- all of them, a combination of its own, which no later entry is
 --- added to. With no dimension, each entry is a combination. An
---- `include` that is an expression ([`KIND_CHOICE`]) is the list `kind`
---- takes.
+--- `include` that is an expression ([`PLATFORM_CHOICE`], [`CHECKED_CHOICE`])
+--- is the list `kind` takes.
 local function expand(matrix: {string: Json.Value}, kind: string): {{string: string}}
   local dims: mut {string} = {}
   for key in pairs(matrix) do
@@ -884,17 +848,11 @@ local function expand(matrix: {string: Json.Value}, kind: string): {{string: str
   local created: mut {{string: string}} = {}
   local include: Json.Value? = matrix["include"]
   if include is string then
-    local pr, macos, train, push, _, full, dispatch = include:match(KIND_CHOICE)
-    if dispatch == nil then
-      _, full, dispatch = include:match(CHECKED_CHOICE)
-      train, macos = dispatch, dispatch
-    end
-    assert(dispatch ~= nil, "the include is chosen other than by the kind of run: " .. include)
-    local chosen = if kind == "pr" then pr elseif kind == "train" then train elseif kind == "train-macos" then macos elseif kind == "push" then push
-      elseif kind == "full" then full else dispatch end
-    assert(kind == "pr" or kind == "train" or kind == "train-macos" or kind == "push" or kind == "full" or kind == "dispatch",
-      "no kind of run " .. kind)
-    local chosen_include, include_trouble = Json.decode(assert(chosen))
+    local pr = include:match(PLATFORM_CHOICE)
+    assert(pr ~= nil or include == CHECKED_CHOICE, "the include is chosen other than by the kind of run: " .. include)
+    local chosen = if pr == nil and kind == "full" then TrainSuites.unshared() elseif pr == nil then TrainSuites.matrix(0, true)
+      elseif kind == "pr" then pr else Jobs.platform(kind) end
+    local chosen_include, include_trouble = Json.decode(chosen)
     assert(chosen_include ~= nil, include_trouble)
     include = chosen_include
   end
@@ -929,17 +887,6 @@ end
 --- A job's matrix legs on a run of `kind`, as [`expand`] gives them.
 local function legs_of(job: Job, kind: string): {{string: string}}
   return expand(assert(Json.to_object(assert(assert(job.strategy).matrix))), kind)
-end
-
---- The condition under which `job`'s include gives a manual run `full`'s
---- list, not `dispatch`'s ([`KIND_CHOICE`]); nil where it names no
---- `dispatch` list.
-local function full_condition(job: Job): string?
-  local include = assert(Json.to_object(assert(assert(job.strategy).matrix)))["include"]
-  if not (include is string) then return nil end
-  local _, _, _, _, condition = include:match(KIND_CHOICE)
-  if condition == nil then condition = include:match(CHECKED_CHOICE) end
-  return condition
 end
 
 --- [`expand`] gives the combinations GitHub's docs give for their
@@ -1416,13 +1363,17 @@ local function test_each_workflow_and_action_is_laid_out()
 end
 
 --- Each of CI's images is pinned to one digest in every workflow that
---- names it -- the platform job's legs and fuzz.yml's -- so moving one
+--- names it and in ci/jobs.tl, so moving one
 --- leaves none of them on the old one.
 local function test_each_image_has_one_digest_everywhere()
   local seen: mut {string: string} = {}
   local where: mut {string: string} = {}
   local count = 0
+  local texts: mut {string: string} = { ["ci/jobs.tl"] = Jobs.platform("full") }
   for path, text in pairs(flow_workflows()) do
+    texts[path] = text
+  end
+  for path, text in pairs(texts) do
     for image, digest in text:gmatch("(ghcr%.io/[%w%-_./]+)@sha256:(%x+)") do
       count = count + 1
       local before = seen[image]
@@ -1488,7 +1439,7 @@ end
 --- The condition on which a push to main and the scheduled run, and
 --- no other, save a cache: ci.yml's COSMIC_CI_SAVES, which each save's
 --- condition reads.
-local MAIN_SAVES <const> = "${{ github.ref == 'refs/heads/main' && " ..
+local MAIN_SAVES <const> = "${{ " .. MAIN_GUARD .. " && " ..
   "(github.event_name == 'push' || github.event_name == 'schedule') }}"
 local SAVES <const> = "env.COSMIC_CI_SAVES == 'true'"
 
@@ -1739,7 +1690,6 @@ local SKIPPED_ON_A_BRANCH <const>: {string: boolean} = {
   [DIR .. "/ci-images.yml join"] = true,
   -- A train is the one branch whose push starts ci.yml, and it runs each of these: their ifs name main
   -- to tell its push from a train's (test_a_train_runs_each_part_in_a_job, test_a_train_refuses_its_own_refs_caches).
-  [DIR .. "/ci.yml train-ref"] = true,
   [DIR .. "/ci.yml platform"] = true,
   [DIR .. "/ci.yml checked"] = true,
 }
@@ -1931,7 +1881,7 @@ local function test_a_manual_run_stands_on_verdicts_unless_it_asks_for_every_tes
       for _, case in ipairs(cases) do
         local got = evaluate(text, {}, case.event, "refs/heads/main",
           { ["github.event.schedule"] = case.schedule, ["inputs.every_test"] = case.every,
-            ["needs.train-ref.outputs.alone"] = case.alone or "" })
+            ["needs.jobs.outputs.alone"] = case.alone or "" })
         assert(got == case.want, id .. " on " .. case.event .. " " .. case.schedule ..
             " every_test=" .. tostring(case.every) .. ": " .. tostring(got))
       end
@@ -2085,8 +2035,8 @@ end
 --- the checked job, and tailnet-interop.yml's job, which runs
 --- cosmic/tailnet/interop_test.tl) has an entry in ci/capabilities.json,
 --- and each entry is such a leg: a renamed or mistyped leg would promise
---- nothing, silently. tailnet-interop.yml's test step gives `cosmic test`
---- its entry's list itself.
+--- nothing, silently. The test steps of tailnet-interop.yml and
+--- macos-tests.yml give `cosmic test` their entry's list themselves.
 local function test_every_leg_has_its_promises_and_no_other_does()
   local record Capabilities
     legs: {string: {string}}
@@ -2119,6 +2069,11 @@ local function test_every_leg_has_its_promises_and_no_other_does()
   ran[interop_leg] = true
   assert(run_env["COSMIC_TEST_PROMISES"] == table.concat(loaded.legs[interop_leg] or {}, ","),
     "tailnet-interop.yml's COSMIC_TEST_PROMISES is not capabilities.json's " .. interop_leg)
+  local macos = job_of(assert(decoded_workflows()[DIR .. "/macos-tests.yml"]).jobs, "tests")
+  local macos_env = map_of(step_named(macos.steps, "run the tests", "macos-tests.yml: ").env)
+  assert(macos_env["COSMIC_TEST_LEG"] == "macos-aarch64" and
+      macos_env["COSMIC_TEST_PROMISES"] == table.concat(loaded.legs["macos-aarch64"] or {}, ","),
+    "macos-tests.yml's COSMIC_TEST_PROMISES is not capabilities.json's macos-aarch64")
   for name in pairs(ran) do
     assert(promised[name] == true, name .. ": a leg with no entry in capabilities.json")
   end
@@ -2193,20 +2148,11 @@ end
 --- linux-x86_64's runner and target in the alpine image, is the only leg in
 --- that image.
 local function test_each_kind_of_run_has_its_legs()
+  local spelled = assert(Json.to_object(assert(assert(job_of(ci_workflow().jobs, "platform").strategy).matrix)))["include"]
+  assert(spelled is string and spelled:match(PLATFORM_CHOICE) == Jobs.platform("pr"),
+    "ci.yml spells a pull request's jobs otherwise than ci/jobs.tl")
   local pr, train, push, full = platform_legs("pr"), platform_legs("train"), platform_legs("push"), platform_legs("full")
   assert(names_of(pr) == "check linux-x86_64", "a pull request's legs: " .. names_of(pr))
-  -- macOS's joins a train's only where the train changes what it runs apart: 25 macOS jobs waiting for five runners
-  -- held every change (2026-12-22).
-  local with_macos = platform_legs("train-macos")
-  assert(names_of(with_macos) == "alpine-x86_64 check linux-aarch64 linux-x86_64 macos-aarch64 product",
-    "the legs of a train that changes code for macOS: " .. names_of(with_macos))
-  for name, job in pairs(with_macos) do
-    local usual = assert(if name == "macos-aarch64" then full[name] else train[name] end)
-    for key, value in pairs(job) do
-      assert(usual[key] == value or name == "macos-aarch64" and key == "part" and value == "suite",
-        "a train that changes code for macOS runs " .. name .. " otherwise: " .. key)
-    end
-  end
   assert(names_of(train) == "alpine-x86_64 check linux-aarch64 linux-x86_64 product", "a train's legs: " .. names_of(train))
   -- The product's boot of its own tree (the self-driven fixture's) proves the next pin: the daily run and a manual run
   -- run it, a pull request and a train do not.
@@ -2258,9 +2204,6 @@ local function test_each_kind_of_run_has_its_legs()
   assert(names_of(full) == "alpine-x86_64 linux-aarch64 linux-x86_64 macos-aarch64",
     "a full run's legs: " .. names_of(full))
   -- A branch's manual run runs the full run's legs but macOS, unless it asks for it.
-  assert(full_condition(job_of(ci_workflow().jobs, "platform")) ==
-      "github.event_name == 'schedule' || github.ref == 'refs/heads/main' || inputs.macos",
-    "a manual run runs macOS otherwise: " .. tostring(full_condition(job_of(ci_workflow().jobs, "platform"))))
   local dispatch = platform_legs("dispatch")
   assert(names_of(dispatch) == "alpine-x86_64 linux-aarch64 linux-x86_64", "a branch's manual run's legs: " .. names_of(dispatch))
   for name, leg in pairs(dispatch) do
@@ -2421,8 +2364,9 @@ local function conjuncts(condition: string): {string}
   return terms
 end
 
---- Only main's push and the weekly run save a cache (COSMIC_CI_SAVES):
---- every save ANDs it at the top of its own condition. No step downloads
+--- Only main's push and the scheduled runs save a cache (COSMIC_CI_SAVES):
+--- every save of ci.yml ANDs it at the top of its own condition, and the
+--- driver's action spells it out. No step downloads
 --- another run's artifacts: main's caches are all one run takes from
 --- another. Only the jobs that list a train's ref's caches read
 --- `actions`, and none writes it.
@@ -2431,7 +2375,7 @@ local function test_only_main_saves_and_no_run_takes_anothers_artifacts()
   assert(map_of(ci.env)["COSMIC_CI_SAVES"] == MAIN_SAVES, "the saves' condition: " .. tostring(map_of(ci.env)["COSMIC_CI_SAVES"]))
   for name, job in pairs(ci.jobs) do
     local actions = map_of(job.permissions)["actions"]
-    assert(actions == nil or ((name == "train-ref" or name == "ci") and actions == "read"), name .. " holds actions permission")
+    assert(actions == nil or ((name == "jobs" or name == "ci") and actions == "read"), name .. " holds actions permission")
     for _, step in ipairs(job.steps) do
       local condition = step["if"] or ""
       if (step.uses or ""):find("actions/cache/save@", 1, true) ~= nil then
@@ -2445,10 +2389,20 @@ local function test_only_main_saves_and_no_run_takes_anothers_artifacts()
         name .. "'s " .. tostring(step.name) .. " takes another run's artifact")
     end
   end
+  -- Other workflows run the driver's action too, with no COSMIC_CI_SAVES.
+  local saves = 0
+  for _, step in ipairs(local_action(DRIVER).runs.steps) do
+    if (step.uses or ""):find("actions/cache/save@", 1, true) ~= nil then
+      saves = saves + 1
+      assert("${{ " .. (step["if"] or "") .. " }}" == MAIN_SAVES:gsub("^%${{ ", "${{ steps.restore.outputs.cache-hit != 'true' && "),
+        "the driver's action saves off main: " .. tostring(step["if"]))
+    end
+  end
+  assert(saves == 1, "the driver's action saves " .. tostring(saves) .. " caches")
 end
 
 --- A train whose own ref holds a cache runs no job that
---- restores one: each waits on `train-ref`, which restores none and fails
+--- restores one: each waits on `jobs`, which restores none and fails
 --- on such a cache, and runs only where it did not fail.
 --- Whether a step that uses `uses` restores a cache: actions/cache, or
 --- a local action that does (the driver's, and the leg actions').
@@ -2459,15 +2413,15 @@ end
 
 local function test_a_train_refuses_its_own_refs_caches()
   local jobs = ci_workflow().jobs
-  local gate = job_of(jobs, "train-ref")
-  assert(gate["if"] == ON_TRAIN, "the train's ref's check runs otherwise")
+  local gate = job_of(jobs, "jobs")
+  assert(gate["if"] == PR_SKIPS, "the train's ref's check runs otherwise")
   local checked_at = 0
   for at, step in ipairs(gate.steps) do
     assert(not restores_cache(step.uses or ""),
       "the train's ref's check restores a cache: " .. tostring(step.name))
     if (step.run or ""):find("cosmic-ci ref-caches", 1, true) ~= nil then
       checked_at = at
-      assert(step["if"] == nil and step["continue-on-error"] == nil and map_of(step.env)["GH_TOKEN"] == "${{ github.token }}",
+      assert(step["if"] == ON_TRAIN and step["continue-on-error"] == nil and map_of(step.env)["GH_TOKEN"] == "${{ github.token }}",
         "the train's ref's check passes a job otherwise")
     end
   end
@@ -2483,7 +2437,7 @@ local function test_a_train_refuses_its_own_refs_caches()
       local needs = needs_of(job)
       local waits = false
       for _, each in ipairs(needs) do
-        waits = waits or each == "train-ref"
+        waits = waits or each == "jobs"
       end
       local condition = job["if"] or ""
       local rest = condition:sub(#REF_CHECKED + 1)
@@ -2612,14 +2566,16 @@ local function test_a_run_of_a_change_runs_the_checked_phases_in_shares()
     end
   end
   -- A train's jobs come from its commits; one that changes the core has a manual run's jobs of the checked suite.
-  local plan = job_of(ci_workflow().jobs, "train-ref")
-  for _, name in ipairs({ "checked", "join", "macos", "alone" }) do
-    assert(map_of(plan.outputs)[name] == "${{ steps.suites.outputs." .. name .. " }}", "the train's choice of " .. name .. " is lost")
+  local plan = job_of(ci_workflow().jobs, "jobs")
+  for _, name in ipairs({ "platform", "checked", "join", "alone", "products" }) do
+    assert(map_of(plan.outputs)[name] == "${{ steps.choose.outputs." .. name .. " }}", "the choice of " .. name .. " is lost")
   end
-  local suites, suites_at = step_with_id(plan.steps, "suites")
+  local choose, choose_at = step_with_id(plan.steps, "choose")
   local base, base_at = step_with_id(plan.steps, "base")
-  assert(suites.run == "cosmic-ci train-suites" and base.run == "cosmic-ci ceilings-base" and base_at < suites_at and
-      map_of(suites.env)["BASE"] == "${{ steps.base.outputs.sha }}", "a train chooses its suites otherwise")
+  assert(choose.run == "cosmic-ci jobs" and choose["if"] == nil and choose["continue-on-error"] == nil and
+      base.run == "cosmic-ci ceilings-base" and base["if"] == ON_TRAIN and base_at < choose_at and
+      map_of(choose.env)["BASE"] == "${{ steps.base.outputs.sha }}" and map_of(choose.env)["MACOS"] == "${{ inputs.macos }}",
+    "a run chooses its jobs otherwise")
   local manual: mut {string: {string: string}} = {}
   for _, entry in ipairs(legs_of(checked, "dispatch")) do
     manual[assert(entry["name"])] = entry
@@ -2639,8 +2595,6 @@ local function test_a_run_of_a_change_runs_the_checked_phases_in_shares()
       assert(entry["shard"] == "2/4" or whole_suite and phase == "checked", "a train runs another share: " .. tostring(entry["shard"]))
     end
   end
-  assert(full_condition(checked) == "github.event_name == 'schedule' || github.ref == 'refs/heads/main'",
-    "the checked suites are whole on other manual runs: " .. tostring(full_condition(checked)))
   local env = map_of(checked.env)
   assert(env["COSMIC_CI_CHECKED_SHARD"] == "${{ matrix.shard }}" and
       env["COSMIC_CI_NARROWING_SHARD"] == "${{ matrix.shard }}" and env["COSMIC_WORKER"] == "${{ matrix.worker }}",
@@ -2709,7 +2663,7 @@ end
 local function test_the_gate_needs_every_job_and_compares_the_legs_products()
   local jobs = ci_workflow().jobs
   local gate = job_of(jobs, "ci")
-  assert(table.concat(needs_of(gate), ",") == "train-ref,platform,checked" and
+  assert(table.concat(needs_of(gate), ",") == "jobs,platform,checked" and
       gate["if"] == "always() && !(cancelled() && github.event_name == 'pull_request')",
     "the gate needs " .. table.concat(needs_of(gate), ","))
   local passed = step_named(gate.steps, "every job passed")
@@ -2717,9 +2671,9 @@ local function test_the_gate_needs_every_job_and_compares_the_legs_products()
   assert(env["RESULT"] == "${{ needs.platform.result }}" and
       env["CHECKED"] == "${{ (github.event_name == 'pull_request' || github.event_name == 'push' && github.ref == 'refs/heads/main') && 'success' || needs.checked.result }}" and
       env["NARROWING"] == nil and
-      env["TRAIN_REF"] == "${{ " .. ON_TRAIN .. " && needs.train-ref.result || 'success' }}" and
+      env["JOBS"] == "${{ github.event_name == 'pull_request' && 'success' || needs.jobs.result }}" and
       env["DRIVER"] == nil and (passed.run or ""):find("DRIVER", 1, true) == nil and
-      (passed.run or ""):match("; (%[.*)$") == "[ \"$REF_TYPE\" != tag ] && [ \"$TRAIN_REF\" = success ] && " ..
+      (passed.run or ""):match("; (%[.*)$") == "[ \"$REF_TYPE\" != tag ] && [ \"$JOBS\" = success ] && " ..
       "[ \"$RESULT\" = success ] && [ \"$CHECKED\" = success ]" and passed["if"] == nil and passed["continue-on-error"] == nil,
     "the gate reads other results, or passes one that failed")
   -- A run on a tag fails, so none on a tag named main reads as main's.
@@ -2729,9 +2683,7 @@ local function test_the_gate_needs_every_job_and_compares_the_legs_products()
   local compare = step_named(gate.steps, "compare the Cosmic bytes executed on every native host")
   -- A train, a pull request and a push run no whole leg, so they have no products to compare.
   assert(compare["if"] == FULL_RUNS and
-      map_of(compare.env)["COSMIC_CI_PRODUCTS"] ==
-      "${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && " ..
-      "(github.ref == 'refs/heads/main' || inputs.macos)) && '4' || '3' }}",
+      map_of(compare.env)["COSMIC_CI_PRODUCTS"] == "${{ needs.jobs.outputs.products }}",
     "the join compares other than whole legs' products: " .. tostring(map_of(compare.env)["COSMIC_CI_PRODUCTS"]))
   local function count(legs: {string: {string: string}}): integer
     local n = 0
@@ -2849,7 +2801,7 @@ local function test_the_gate_needs_every_job_and_compares_the_legs_products()
     assert(follow_env[name] ~= nil, "prerelease.yml's follow job does not set " .. name .. ", which prerelease-follow needs")
   end
   for name in pairs(jobs) do
-    assert(name == "train-ref" or name == "platform" or name == "checked" or name == "driver" or
+    assert(name == "jobs" or name == "platform" or name == "checked" or name == "driver" or
         name == "ci",
       "ci.yml has a job " .. name)
   end
@@ -2937,8 +2889,7 @@ local function test_the_gate_joins_the_checked_shares_c_functions()
   assert(with_of(upload)["overwrite"] == true, "a share's job run again cannot upload its list again")
   local gate = job_of(jobs, "ci").steps
   local download = step_with_id(gate, "unentered-download")
-  assert(download["if"] == "needs.checked.result == 'success' && (github.event_name == 'push' && needs.train-ref.outputs.join == 'run' || " ..
-      "github.event_name == 'workflow_dispatch') && github.ref != 'refs/heads/main'", tostring(download["if"]))
+  assert(download["if"] == "needs.checked.result == 'success' && needs.jobs.outputs.join == 'run'", tostring(download["if"]))
   assert(with_of(download)["pattern"] == "checked-unentered-*", tostring(with_of(download)["pattern"]))
   local join = step_named(gate, "fail for a C function no checked share entered")
   assert(tostring(join.run):find("cosmic-ci unentered-join", 1, true) ~= nil, tostring(join.run))
@@ -2998,34 +2949,6 @@ local function test_prerelease_attests_in_a_job_of_its_own()
     end
   end
   assert(map_of(prerelease.permissions)["id-token"] == nil, "prerelease.yml grants id-token to every job")
-end
-
---- review.yml's agent runs as a user of its own (.github/scripts/review-user.sh),
---- whose every process ends, whatever the agent's outcome, before any later
---- step: those get the Actions runtime token. The only later step hands the
---- fixes on, and only where none was left; an action added after the agent
---- (a setup-* that puts a tool cache on PATH) would run what the agent's
---- user could have planted.
-local function test_the_review_agents_user_ends_before_any_later_step()
-  local review = assert(decoded_workflows()[DIR .. "/review.yml"])
-  local steps = job_of(review.jobs, "review").steps
-  local start, started_at = step_named(steps, "make the review's user")
-  assert(start.run == "sh .github/scripts/review-user.sh start", "review.yml's start step: " .. tostring(start.run))
-  local ran, ran_at = step_named(steps, "run the weekly review")
-  assert(started_at == ran_at - 1, "review.yml makes the review's user right before the review")
-  -- A start that fails, a path left open, stops the review.
-  assert(start["continue-on-error"] == nil and start["if"] == nil and ran["if"] == nil,
-    "review.yml runs the review where the review's user's start failed")
-  local stop, stopped_at = step_named(steps, "end the review's user's processes")
-  assert(stopped_at == ran_at + 1, "review.yml ends the review's user's processes right after the review")
-  assert(stop.id == "end" and stop["if"] == "always()" and stop.run == "sh .github/scripts/review-user.sh end",
-    "review.yml's end step runs review-user.sh end always, as id end")
-  assert(#steps == stopped_at + 1, "review.yml runs more than the hand-off after the review's user ends")
-  local hand = assert(steps[#steps])
-  assert((hand.uses or ""):find("actions/upload-artifact@", 1, true) == 1, "review.yml's last step: " ..
-      tostring(hand.uses))
-  assert(hand["if"] == "!cancelled() && steps.end.outcome == 'success'",
-    "review.yml hands the fixes on where a process of the review's user may be left: " .. tostring(hand["if"]))
 end
 
 --- Whether `text` reads a secret other than the run's own token, in any
@@ -3090,74 +3013,5 @@ local function test_only_the_train_holds_the_apps_key()
   for name, level in pairs(with) do
     assert(name:find("^permission%-") == nil or name == "permission-contents",
       "the App's token holds " .. name .. ": " .. tostring(level))
-  end
-end
-
---- review-rehearsal.yml starts the review's agent as review.yml does, on
---- a pull request that changes what starts it, so a start that fails is
---- met there and not a week later: the same runner, environment and steps,
---- `review-rehearse` in the review's place, under the name the train reads.
-local function test_a_rehearsal_starts_the_review_as_the_review_does()
-  local workflow = assert(decoded_workflows()[DIR .. "/review-rehearsal.yml"])
-  local rehearse = job_of(workflow.jobs, "rehearse")
-  local review = job_of(assert(decoded_workflows()[DIR .. "/review.yml"]).jobs, "review")
-  assert(rehearse.name == "review-rehearsal", "ci/train.tl reads the rehearsal by another name")
-  assert(assert(Fs.read("ci/train.tl")):find('"review-rehearsal"', 1, true) ~= nil, "the train reads no rehearsal")
-  assert(rehearse["runs-on"] == review["runs-on"], "the rehearsal runs on another image than the review")
-  assert(Json.encode_any(rehearse.env) == Json.encode_any(review.env), "the rehearsal's environment is not the review's")
-  -- The review's first five steps; its last hands the fixes on.
-  assert(#rehearse.steps == 5 and #review.steps == 6, "the rehearsal's steps are not the review's")
-  for i, step in ipairs(rehearse.steps) do
-    local real = assert(review.steps[i])
-    if step.run == "cosmic-ci review-rehearse" then
-      assert(real.run == "cosmic-ci review" and step["working-directory"] == real["working-directory"],
-        "the rehearsal runs elsewhere than the review")
-    else
-      assert(Json.encode_any(step) == Json.encode_any(real), "the rehearsal's step " .. tostring(i) .. " is not the review's")
-    end
-  end
-  local paths = assert(assert(filters_of(workflow["on"])["pull_request"]).paths)
-  local named = table.concat(paths, "\n") .. "\n"
-  for _, path in ipairs({ ".github/workflows/review.yml", ".github/scripts/review-user.sh", "ci/review.tl",
-      "ci/review_open.tl", "ci/cosmic-driver.pin" }) do
-    assert(named:find(path .. "\n", 1, true) ~= nil, "a change to " .. path .. " starts no rehearsal")
-  end
-end
-
---- review.yml's agent holds no GitHub write token: its job's token
---- reads alone and it mints no App token; `open`, which runs main's ci/
---- and no byte the agent wrote, alone holds one, the job's own.
-local function test_the_review_agent_holds_no_write_token()
-  local review = assert(decoded_workflows()[DIR .. "/review.yml"])
-  local agent = job_of(review.jobs, "review")
-  for name, level in pairs(map_of(agent.permissions)) do
-    assert(level == "read" or name == "id-token", "review.yml's agent job holds " .. name .. ": " .. level)
-  end
-  for _, step in ipairs(agent.steps) do
-    assert((step.uses or ""):find("create-github-app-token", 1, true) == nil, "review.yml's agent job mints an App token")
-    for name, value in pairs(map_of(step.env)) do
-      assert(value:find("secrets.", 1, true) == nil and value:find("steps.app", 1, true) == nil,
-        "review.yml's agent step " .. tostring(step.name) .. " reads " .. name .. " = " .. value)
-    end
-  end
-  local run = step_named(agent.steps, "run the weekly review")
-  assert(map_of(run.env)["GH_TOKEN"] == "${{ github.token }}", "the agent's GH_TOKEN")
-  local open = job_of(review.jobs, "open")
-  assert(table.concat(needs_of(open), ",") == "review", "review.yml's open does not follow review")
-  local granted = map_of(open.permissions)
-  for name, level in pairs(granted) do
-    assert(name == "contents" or name == "pull-requests", "review.yml's open holds " .. name .. ": " .. level)
-  end
-  assert(granted["contents"] == "write" and granted["pull-requests"] == "write", "open cannot push and open a fix")
-  local opens, opened_at = step_named(open.steps, "push and open the fixes")
-  assert(opened_at == #open.steps, "review.yml's open runs a step after the one that is handed its token")
-  assert(opens.run == "cosmic-ci review-open" and map_of(opens.env)["GH_TOKEN"] == "${{ github.token }}",
-    "open's step")
-  for _, step in ipairs(open.steps) do
-    local with = step.with or {}
-    if (step.uses or ""):find("actions/checkout", 1, true) ~= nil then
-      assert(with["ref"] == "${{ github.sha }}" and with["persist-credentials"] == false,
-        "open checks out other than the commit the review started from")
-    end
   end
 end

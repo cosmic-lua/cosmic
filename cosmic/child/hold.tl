@@ -36,6 +36,9 @@ local record Held
   --- Whether the policy asks for one: not under `isolate` file, whose
   --- /tmp is a tmpfs of the sandbox's own.
   wants_tmp: boolean
+  --- Whether TMPDIR stays the one the policy's `set_env` names, in a
+  --- directory it grants, and does not name `tmp`'s.
+  keeps_tmpdir: boolean
   --- The grants the core of a cosmic child holds itself to at boot, the
   --- policy's without the start's `rx` on that core ([`layer_text`]), by
   --- the names the root binds them at under `isolate` file; nil for a host
@@ -353,8 +356,8 @@ end
 --- needs none: the merge (cosmic/sandbox/policy.tl) cut that grant's letters to the cap's.
 --- Each directory on the way to such a cap ([`Hold.pins`]) is bound over
 --- itself too, so a program cannot move the cap's bind away from its name.
-local function with_caps(merged: Rules.Policy, base: string, binds: {raw_process.Bind}, placed: {string},
-                         idmap: {integer: boolean}): {raw_process.Bind}
+local function with_caps(merged: Rules.Policy, base: string, binds: mut {raw_process.Bind}, placed: {string},
+                         idmap: {integer: boolean}): mut {raw_process.Bind}
   local Sandbox = require("cosmic.sandbox")
   local live = Sandbox.live_caps(merged, base)
   if #live == 0 then return binds end
@@ -458,7 +461,6 @@ function Hold.root_of(merged: Rules.Policy, base: string, idmap: {integer: boole
   local setup = merged.setup or {}
   local binds: mut {raw_process.Bind} = {}
   local placed: mut {string} = {}
-  local reads: mut {string} = {}
   local proc = true
   for index, grant in ipairs(require("cosmic.sandbox").paths(merged)) do
     local name = named(grant.path, base)
@@ -480,10 +482,11 @@ function Hold.root_of(merged: Rules.Policy, base: string, idmap: {integer: boole
       noexec = (writable or nest) and not lettered(grant.letters, "x"), idmap = idmap[index] == true, fd = by }
     placed[#placed + 1] = name
   end
-  if proc then reads[1] = "/proc" end
+  local held_binds = with_caps(merged, base, binds, placed, idmap)
+  if proc then held_binds[#held_binds + 1] = { path = "/proc", idmap = false } end
   local tmp: integer?
   if setup.tmp == true then tmp = TMP_BYTES end
-  return { reads = reads, writes = {}, binds = with_caps(merged, base, binds, placed, idmap), tmp = tmp, tmp_exec = tmp_exec or nil }, "" -- checked: or_mix
+  return { binds = held_binds, tmp = tmp, tmp_exec = tmp_exec or nil }, "" -- checked: or_mix
 end
 
 --- Why a `u` grant cannot be held under `isolate` file, or "". Below
@@ -1295,7 +1298,8 @@ end
 
 --- Makes the temporary directory a policy's `tmp` asks for, as an absolute
 --- path whatever TMPDIR is (the child may start in another directory),
---- grants it `rwc` and names it in TMPDIR; it is the child's user's,
+--- grants it `rwc` and names it in TMPDIR, unless the policy's own TMPDIR
+--- stays (`keeps_tmpdir`); it is the child's user's,
 --- where that is not this process's. "" or why not.
 function Hold.make_tmp(held: Held): string
   local dir, trouble = Fs.mkdtemp("cosmic-sandbox-")
@@ -1323,7 +1327,7 @@ function Hold.make_tmp(held: Held): string
     local layer = held.layer
     if layer ~= nil then layer[#layer + 1] = { path = real, access = "rwc" } end
   end
-  held.env.TMPDIR = real -- checked: map_field
+  if not held.keeps_tmpdir then held.env.TMPDIR = real end -- checked: map_field
   return ""
 end
 

@@ -317,8 +317,7 @@ every read anyway. A sandboxed run on another host enforces it.
 A container that masks parts of /proc (Docker without
 `--security-opt systempaths=unconfined`) refuses a confined process a
 procfs of its own. Such a start fails rather than show the host's
-/proc. `COSMIC_SANDBOX_HOST_PROC=1` opts in to the host's /proc,
-read-only, which a key does not hold.
+/proc.
 
 Unsandboxed verdicts are kept apart from sandboxed ones. Their key also
 holds the tree's path. They are shared only through a file
@@ -839,7 +838,7 @@ passes having checked nothing.
 
 `Test.skip(reason, need)` names the requirement the skip stands for:
 one of the `requires` names, such as `"nest"`. In a leg's run or a held
-run (`COSMIC_SANDBOX=must`, `COSMIC_CI_REQUIRE_SANDBOX=1` or
+run (`COSMIC_CI_REQUIRE_SANDBOX=1` or
 `COSMIC_TEST_SANDBOX=1`), the test fails when the leg promises that
 name in ci/capabilities.json. A skip for a promised host
 fact cannot hide lost coverage. A skip with no `need`, or for a name
@@ -1404,6 +1403,48 @@ processors), not how many ran at once.
 `settling` is the coverage and the records kept. The `runs` table holds
 each test's own time ([measuring](guides/measuring.md)).
 
+### waits
+
+A test of a timeout, a retry or a timer holds the clock, so that it does
+not wait. [`Testing.hold`] of [`cosmic.clock.testing`] holds it to the end
+of the block:
+
+```text
+local Testing = require("cosmic.clock.testing")
+
+local function test_a_quiet_peer_times_out()
+  local time <close> = Testing.hold()
+  local got, why = client:read()
+  assert(got == nil and why.kind == "timeout")
+  assert(time:passed() == Clock.seconds(30))
+end
+```
+
+The clock stands still while code runs, and goes to the nearest deadline
+once every task waits. So a slow host makes no timeout early, and the test
+can name the exact time that passed. To let time pass, call [`Clock.sleep`].
+A wait on a descriptor outside a task ends on a whole millisecond, as it
+does on the host's clock.
+
+Take the hold before [`Poll.run`]. It raises in a run, since the tasks
+would go on past the hold with deadlines of the held clock.
+
+The held clock reaches what waits through [`cosmic.clock`] and
+[`cosmic.poll`]. Some waits need the host's clock:
+
+- A child process, or a task that waits on a request of [`cosmic.http`].
+  The clock runs at the host's speed meanwhile, so the test is right and
+  saves no time.
+- A program that is not a child of the test, and a name server that does
+  not answer. The clock can pass a deadline before the answer, so do not
+  hold it there.
+- A wait that holds the whole thread in C: SQLite's lock wait outside a
+  task. It takes real time, and the held clock does not count it.
+- Work that never stops. No time passes until every task waits.
+
+A test moved to a held clock can stop catching its bug. Break the code it
+guards, and see it fail.
+
 ### failures
 
 `runs` holds only each test's latest run, so a rerun that passes replaces
@@ -1503,15 +1544,13 @@ no later run stands on a row that lacks its lines.
   integer` keys with a typed comparator, not a bare `table.sort`
   (cosmic/json_fuzz_test.tl's `any_table`, `same_layout` and
   `sorted_keys`).
-- [`internal.build.confine`]'s `confine` holds a process in a root of its own,
-  which needs a user namespace and a procfs of its own pid namespace
-  ([`confine.userns_available`], [`confine.own_proc_given`]). A host that
-  lacks either runs the process unconfined (COSMIC_SANDBOX_HOST_PROC=1
-  stands in for the procfs; under COSMIC_SANDBOX=must the start is
-  refused), and a test of what it hides skips, sandboxed or not. A test that probes whether the kernel
-  confined a process asks about a directory outside the test's own
-  (`enter`'s `own`): a confined process reads and changes its own, so
-  a probe there sees it on every host and skips everywhere.
+- A test holds a process it starts by a policy ([`Child.Options`]'s
+  `policy`), as a program does. A policy with `isolate` "file" needs a
+  user namespace and a procfs of its own pid namespace
+  ([`confine.userns_available`], [`confine.own_proc_given`]). On a host
+  that lacks either, the start fails; it never runs the process unheld.
+  So a module that starts one declares `{ calls = "nest" }`, and
+  `requires` "nest" or skips.
 
 ## benchmarking a full run
 
@@ -1545,9 +1584,10 @@ alone, and the closure of [`internal/build/declared_key.tl`] and the shared verd
 [`internal.build.harness_epoch_test`] holds that set to everything a worker runs
 and to the standard-library modules `library` in
 [`internal.build.harness_epoch`] names. The runner around it,
-[`internal/build/test.tl`], and the types they share, [`internal/build/test_state.tl`], are
-not held: an edit to either (a progress line, the coverage, the summary)
-moves no digest. Where a part of the runner could be either, it is in
+[`internal/build/test.tl`], with its parts ([`internal.build.test_selection`],
+[`internal.build.test_hits`], [`internal.build.test_coverage`]), and the types they
+share, [`internal/build/test_state.tl`], are not held: an edit to one of them (a
+progress line, the coverage, the summary) moves no digest. Where a part of the runner could be either, it is in
 [`internal/build/test_key.tl`].
 
 The hooks of a checked run (`install_checks`, the hooks it defines, what
@@ -1568,8 +1608,7 @@ and the shared verdict cache has no entry under them.
 Other rules:
 
 - A held run fails instead of falling back. Hold a run with
-  `COSMIC_TEST_SANDBOX=1`, `COSMIC_SANDBOX=must` or
-  `COSMIC_CI_REQUIRE_SANDBOX=1`. CI's Linux legs hold theirs.
+  `COSMIC_TEST_SANDBOX=1` or `COSMIC_CI_REQUIRE_SANDBOX=1`. CI's Linux legs hold theirs.
 - Never set `COSMIC_TEST_HARNESS_EPOCH`, `COSMIC_TEST_HARNESS_SALT` or
   `COSMIC_TEST_PLATFORM=other` to run a suite. They are for the runner's own tests
   ([`internal.build.sandboxed_verdicts_test`]).
@@ -1585,10 +1624,9 @@ Other rules:
   each with its reason. [`internal.build.harness_epoch_test`] holds them to it.
 - What else of the tree the runner calls, such as the sandbox probe
   ([`internal.build.test_sandbox_probe`]), must fail loudly and never pass.
-- Only the sandbox's own tests nest one sandbox in another with
-  [`internal.build.confine`]'s `confine`. Where the kernel cannot confine, it
-  starts the process unconfined. `must_confine` fails the spawn
-  instead.
+- The compilers a test starts ([`internal.build.c`]) are held by the
+  worker's sandbox, and by a policy of their own in an unsandboxed run on
+  Linux.
 - [`internal.build.confine`]'s `sandbox_platform` is for the probe of the host
   alone. `bin/cosmic check .` fails a use elsewhere.
 - A root confines only two deep, so a root runner runs each sandboxed
@@ -1598,17 +1636,23 @@ Other rules:
 [`bin/cosmic`]: ../bin/cosmic
 [`bin/zig`]: ../bin/zig
 [`Check.Checked.narrowed`]: ../lang/check/init.tl
+[`Child.Options`]: ../cosmic/child/init.tl
 [`ci/capabilities.json`]: ../ci/capabilities.json
+[`Clock.sleep`]: ../cosmic/clock.tl
 [`confine.own_proc_given`]: ../internal/build/confine.tl
 [`confine.userns_available`]: ../internal/build/confine.tl
 [`cosmic.bench`]: ../cosmic/bench.tl
+[`cosmic.clock.testing`]: ../cosmic/clock/testing.tl
+[`cosmic.clock`]: ../cosmic/clock.tl
 [`cosmic.doc`]: ../cosmic/doc/init.tl
 [`cosmic.fake.steps`]: ../cosmic/fake/steps.tl
 [`cosmic.fake`]: ../cosmic/fake/init.tl
 [`cosmic.flags.testing`]: ../cosmic/flags/testing.tl
 [`cosmic.flags`]: ../cosmic/flags.tl
 [`cosmic.fuzz`]: ../cosmic/fuzz.tl
+[`cosmic.http`]: ../cosmic/http/init.tl
 [`cosmic.layout`]: ../cosmic/layout.tl
+[`cosmic.poll`]: ../cosmic/poll.tl
 [`cosmic.sandbox`]: ../cosmic/sandbox/init.tl
 [`cosmic.store`]: ../cosmic/store.tl
 [`cosmic.template`]: ../cosmic/template/init.tl
@@ -1658,9 +1702,12 @@ Other rules:
 [`internal.build.stamps`]: ../internal/build/stamps.tl
 [`internal.build.standard_text`]: ../internal/build/standard_text.tl
 [`internal.build.test_child`]: ../internal/build/test_child.tl
+[`internal.build.test_coverage`]: ../internal/build/test_coverage.tl
+[`internal.build.test_hits`]: ../internal/build/test_hits.tl
 [`internal.build.test_returns`]: ../internal/build/test_returns.tl
 [`internal.build.test_sandbox_probe`]: ../internal/build/test_sandbox_probe.tl
 [`internal.build.test_sandbox`]: ../internal/build/test_sandbox.tl
+[`internal.build.test_selection`]: ../internal/build/test_selection.tl
 [`internal.build.test_worker`]: ../internal/build/test_worker.tl
 [`internal.build.tree_checks`]: ../internal/build/tree_checks/init.tl
 [`internal.cosmic.symbols`]: ../internal/cosmic/symbols.tl
@@ -1685,6 +1732,7 @@ Other rules:
 [`lang/check_assigned_fuzz_test.tl`]: ../lang/check_assigned_fuzz_test.tl
 [`lang/check_flow_fuzz_test.tl`]: ../lang/check_flow_fuzz_test.tl
 [`lang/check_total_fuzz_test.tl`]: ../lang/check_total_fuzz_test.tl
+[`Poll.run`]: ../cosmic/poll.tl
 [`Proc.relaunch`]: ../cosmic/proc.tl
 [`results.test_times`]: ../internal/build/results.tl
 [`Store.withheld`]: ../cosmic/store.tl
@@ -1699,3 +1747,4 @@ Other rules:
 [`test_key.sealed_stamps`]: ../internal/build/test_key.tl
 [`Testing.capture`]: ../cosmic/flags/testing.tl
 [`Testing.check`]: ../cosmic/flags/testing.tl
+[`Testing.hold`]: ../cosmic/clock/testing.tl

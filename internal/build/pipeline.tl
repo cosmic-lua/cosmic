@@ -47,7 +47,6 @@ local library_record = require("internal.build.library_record")
 local type Rewrite = require("lang.rewrite")
 local positions = require("internal.build.positions")
 local Receivers = require("internal.build.syntax_receivers")
-local RecordCalls = require("internal.build.syntax_record_calls")
 local RecordSplices = require("internal.build.syntax_record_splices")
 local Report = require("internal.build.syntax_report")
 local Stub = require("internal.build.syntax_stub")
@@ -210,9 +209,8 @@ local record Pipeline
 
   --- The rewrites of the errors of `result` that put each right with the meaning kept ([`lang.rewrite`]), less those
   --- a marker of its text holds (`-- checked: concat_type`): the one path by which cosmic agent's run rewrites a refused
-  --- snippet and `cosmic fix` a refused file. `result` is of `text` with `splices` put in ([`TreeProgram.splice`]), and
-  --- the edits are told at their places in `text` ([`RecordCalls.unspliced_edits`]).
-  edits: function(result: Driver.Outcome, text: string, splices: {RecordCalls.Splice}): {Rewrite.Edit}
+  --- snippet and `cosmic fix` a refused file. They are told at their places in the file ([`Driver.placed`]).
+  edits: function(result: Driver.Outcome): {Rewrite.Edit}
 
   --- [`Pipeline.lone`] with the refusal as a line for each problem, for a caller that lists them.
   --- With `entry`, the source is an entry point: what it returns is called with the command line's words
@@ -593,8 +591,9 @@ local function declarations_stand(result: Driver.Outcome, unheld: Driver.Unheld)
   for _, list in ipairs({ unheld.scope_errors, unheld.declared }) do
     for _, e in ipairs(list) do
       local inside = false
+      local at = e.tree_offset or e.offset
       for i, start in ipairs(from) do
-        if e.offset >= start and e.offset < assert(to[i]) then
+        if at >= start and at < assert(to[i]) then
           inside = true
         end
       end
@@ -629,13 +628,22 @@ local function interface_stands(result: Driver.Outcome, unheld: Driver.Unheld): 
       local start = Lexer.offset(tokens, base.first)
       local finish = Lexer.offset(tokens, base.last) + #Lexer.text(tokens, base.last)
       for _, e in ipairs(unheld.bodies) do
-        if e.offset >= start and e.offset < finish then
+        local at = e.tree_offset or e.offset
+        if at >= start and at < finish then
           doubted = true
         end
       end
     end
   end)
   return not doubted
+end
+
+--- Where a byte of the text `result`'s tree was read from is in the file: its line and column.
+local function placer(result: Driver.Outcome): function(offset: integer): (integer, integer)
+  return function(offset: integer): (integer, integer)
+    local at = Driver.placed(result, offset, 0)
+    return at.y, at.x
+  end
 end
 
 --- The breaches of the error-slot discipline in a module `m` that is refused already, with `result` its outcome: what a
@@ -759,7 +767,7 @@ local function generated_of(m: Module, built: Pipeline.Built, facts?: boolean, j
     end
     if built.project == true then
       -- No `kept` is given: the check of positions has refused a tree's module that requires a kept one before this.
-      for _, line in ipairs(ProjectRefusals.check(m.file, result.chunk, result.scoped)) do
+      for _, line in ipairs(ProjectRefusals.check(m.file, result.chunk, result.scoped, nil, placer(result))) do
         lines[#lines + 1] = line
       end
     end
@@ -1022,7 +1030,7 @@ local function reached(nearby: {string: Pipeline.Nearby}, file: string, text: st
   return names
 end
 
-function Pipeline.edits(result: Driver.Outcome, text: string, splices: {RecordCalls.Splice}): {Rewrite.Edit}
+function Pipeline.edits(result: Driver.Outcome): {Rewrite.Edit}
   -- The codes of the bodies' findings each line's markers hold ([`internal.build.markers`]).
   local held: mut {integer: mut {string: boolean}} = {}
   for _, mark in ipairs(Markers.read(result.source.text, result.source.filename).marks) do
@@ -1044,7 +1052,7 @@ function Pipeline.edits(result: Driver.Outcome, text: string, splices: {RecordCa
       out[#out + 1] = Rewrite.edit(p.code, p.y, p.x, p.offset, p.length, r)
     end
   end
-  return RecordCalls.unspliced_edits(text, out, splices)
+  return out
 end
 
 --- `lines` with a place on line `y` of `file` moved back by `width` bytes, which a text had put before that line's own.
@@ -1161,10 +1169,10 @@ function Pipeline.implied(made: Pipeline.Alone, file: string, text: string, agai
   return Pipeline.moved_back(second, file, y, #lead, #prefix)
 end
 
---- What a build holding `module`, the file `file`, lowered made of it ([`Pipeline.Alone`]): of `text` with `splices` put
---- in ([`TreeProgram.splice`]).
-local function alone_of(build: Driver.Build, module: string, file: string, text: string, splices: {RecordCalls.Splice},
-                        options: Pipeline.Options, declared_return?: boolean): Pipeline.Alone
+--- What a build holding `module`, the file `file`, lowered made of it ([`Pipeline.Alone`]), its calls resolved
+--- ([`TreeProgram.splice`]).
+local function alone_of(build: Driver.Build, module: string, file: string, options: Pipeline.Options,
+                        declared_return?: boolean): Pipeline.Alone
   local result = build:result(module, true)
   if result == nil then
     return { code = nil, lines = { file .. ": the new checker's build has no module " .. module }, stages = {} }
@@ -1184,8 +1192,6 @@ local function alone_of(build: Driver.Build, module: string, file: string, text:
     for _, line in ipairs(build:held(result, false, { checked = allowed })) do
       told[#told + 1] = line
     end
-    -- TODO: tell these places, and those of `told`, in `text` rather than in the text with `splices` put in, once every
-    -- caller that tells a module it spliced does: past a splice on the same line, a column is too large by its length.
     note_stages(stages, "scoped", result.scope_errors)
     note_stages(stages, "declared", result.declared)
     note_stages(stages, "checked", result.bodies)
@@ -1196,7 +1202,7 @@ local function alone_of(build: Driver.Build, module: string, file: string, text:
       end
     end
     if options.project == true then
-      for _, line in ipairs(ProjectRefusals.check(file, result.chunk, result.scoped, Pipeline.kept)) do
+      for _, line in ipairs(ProjectRefusals.check(file, result.chunk, result.scoped, Pipeline.kept, placer(result))) do
         told[#told + 1] = line
       end
     end
@@ -1224,7 +1230,7 @@ local function alone_of(build: Driver.Build, module: string, file: string, text:
           end
         end
         if options.project == true then
-          for _, line in ipairs(ProjectRefusals.check(near.source.filename, near.chunk, near.scoped, Pipeline.kept)) do
+          for _, line in ipairs(ProjectRefusals.check(near.source.filename, near.chunk, near.scoped, Pipeline.kept, placer(near))) do
             told[#told + 1] = line
           end
         end
@@ -1251,7 +1257,7 @@ local function alone_of(build: Driver.Build, module: string, file: string, text:
         implicit[#implicit + 1] = { name, home }
       end
     end
-    return { code = nil, lines = told, stages = stages, edits = Pipeline.edits(result, text, splices),
+    return { code = nil, lines = told, stages = stages, edits = Pipeline.edits(result),
       implicit = if #implicit > 0 then implicit else nil end }
   end
   -- A file alone keeps an import it reads as a type only: nothing serves the module it names.
@@ -1291,11 +1297,9 @@ function Pipeline.checked_alone_each(items: {{string}}, options: Pipeline.Option
   local build = built.build
   local refused: mut {integer: Pipeline.Alone} = {}
   local lowered: mut {string} = {}
-  local put: mut {{RecordCalls.Splice}} = {}
   for i, entry in ipairs(entries) do
     -- The calls of [`Shape.record_of`] are resolved in the text the checker reads, as the tree's compile does.
     local spliced, spec_trouble = TreeProgram.splice(build, assert(entry[3]), assert(entry[1]))
-    put[#put + 1] = spliced or {}
     if spliced == nil then
       refused[i] = { code = nil, lines = { spec_trouble }, stages = {} }
     else
@@ -1310,7 +1314,7 @@ function Pipeline.checked_alone_each(items: {{string}}, options: Pipeline.Option
     if made == nil then
       local entry = assert(entries[at])
       local file, text = assert(entry[1]), assert(entry[2])
-      made = refused[at] or alone_of(build, assert(entry[3]), file, text, assert(put[at]), options, declared_return)
+      made = refused[at] or alone_of(build, assert(entry[3]), file, options, declared_return)
       if options.lax == true then
         made = Pipeline.implied(made, file, text, function(again: string): Pipeline.Alone
           return Pipeline.checked_alone(file, again, options, tests, declared_return, entry_point)
@@ -1349,7 +1353,7 @@ function Pipeline.kept_alone(file: string, options: Pipeline.Options, tests?: bo
       return { code = nil, lines = { spec_trouble }, stages = {} }
     end
     build:lower({ "lone" })
-    return alone_of(build, "lone", file, text, spliced, options, declared_return)
+    return alone_of(build, "lone", file, options, declared_return)
   end
   return {
     lowerings = function(_self: Pipeline.Kept): integer

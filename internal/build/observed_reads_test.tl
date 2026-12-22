@@ -122,7 +122,6 @@ end
 ]]))
   local env = Test.environment()
   env["COSMIC_TEST_SANDBOX"] = "0"
-  env["COSMIC_SANDBOX"] = nil
   env["COSMIC_TEST_ALL"] = nil
   local started = Test.cosmic({ "test", "--jobs", "1", "reads_test.tl" },
     { cwd = root, env = env, stdout = "capture", stderr = "stdout", timeout_ns = Clock.seconds(60) })

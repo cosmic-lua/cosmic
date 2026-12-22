@@ -95,13 +95,12 @@ local record Testing
     mut timeout_ns?: integer
 
     --- Sets how long a read or a write of the connection waits (nil: no
-    --- limit). A request sending a large body sets the connection's own
-    --- timeout back to this after each look for the reply, so one set on
-    --- `conn` directly does not last past it.
+    --- limit): set it here, not on `conn`.
     set_timeout: function(self: Loopback, wait_ns: integer?)
 
     --- One request over the connection; nil and a Failure when the server's reply
-    --- cannot be read.
+    --- cannot be read. One that times out or is cancelled while its body
+    --- goes out closes the connection.
     request: function(self: Loopback, method: string, path: string,
         opts?: Types.TestOptions): (Types.TestResponse) | (nil, Failure)
     --- A GET.
@@ -559,19 +558,63 @@ local REPLY_LIMITS <const>: Message.Options = {
   head_bytes = 1024 * 1024, line_bytes = 1024 * 1024, max_headers = 10000, body_bytes = 1024 * 1024 * 1024,
 }
 
+--- What is left of a request on its way out, in a task of its own beside the one that reads the reply
+--- ([`loopback_raw`]).
+local record Sending
+  --- When the last write ended: a server that takes the request slowly is not silent.
+  mut moved_ns: integer
+  --- The last of the request has gone out.
+  mut whole: boolean
+  --- The reply ends the connection, so nothing more is sent.
+  mut over: boolean
+  --- Why a write failed, where one did.
+  mut failure?: Failure
+end
+
+--- The next bytes of the reply, false at its end. The wait counts from the last write of `sending`, where one ended
+--- meanwhile.
+local function next_piece(lb: Testing.Loopback, sending: Sending): (string | false) | (nil, Failure)
+  while true do
+    local piece, why = lb.conn:read()
+    if piece ~= nil then return piece end
+    local limit_ns = lb.timeout_ns
+    if why.kind ~= "timeout" or limit_ns == nil then return nil, why end
+    while true do
+      -- What is left of the limit since the last write, and none where no write ended meanwhile.
+      local left = sending.moved_ns + limit_ns - Clock.monotonic_ns()
+      if left <= 0 then return nil, why end
+      local ready, ready_why = Poll.readable(lb.conn.fd, left)
+      if ready ~= nil then break end
+      if ready_why.kind ~= "timeout" then return nil, ready_why end
+    end
+  end
+end
+
 --- The reply to a request of `method`, read off the connection by
---- [`Message.response_reader`]: what is read past it stays in `lb.buf`.
-local function read_reply(lb: Testing.Loopback, method: string): (Response) | (nil, Failure)
+--- [`Message.response_reader`]: what is read past it stays in `lb.buf`, and an interim reply (`100 Continue`) before
+--- it is passed over.
+--- `sending.over` is set where the reply ends the connection (`Connection: close`, HTTP/1.0 without keep-alive,
+--- or the connection's own end).
+local function read_reply(lb: Testing.Loopback, method: string, sending: Sending): (Response) | (nil, Failure)
   local reader = Message.response_reader({ ...REPLY_LIMITS, head_only = method == "HEAD" })
   local chunk = lb.buf
   lb.buf = ""
   local read = reader:feed(chunk)
-  while read.status == "more" do
-    local piece, why = lb.conn:read()
+  while true do
+    local interim = read.response
+    if interim ~= nil and interim.status < 200 and interim.status ~= 101 then
+      chunk = chunk:sub(read.next)
+      reader = Message.response_reader({ ...REPLY_LIMITS, head_only = method == "HEAD" })
+      read = reader:feed(chunk)
+      continue
+    end
+    if read.status ~= "more" then break end
+    local piece, why = next_piece(lb, sending)
     if piece == nil then return nil, why end
     if piece == false then
       read = reader:finish()
       chunk = ""
+      sending.over = true
     else
       chunk = piece
       read = reader:feed(chunk)
@@ -585,6 +628,11 @@ local function read_reply(lb: Testing.Loopback, method: string): (Response) | (n
     return nil, Failure.new("the reply is malformed: " .. read.reason)
   end
   lb.buf = chunk:sub(read.next)
+  local connection = (got.headers["connection"] or ""):lower()
+  if connection:find("close", 1, true) ~= nil or
+      got.protocol == "HTTP/1.0" and connection:find("keep-alive", 1, true) == nil then
+    sending.over = true
+  end
   local lines: mut {HeaderLine} = {}
   for name, values in pairs(got.values) do
     for _, value in ipairs(values) do
@@ -594,91 +642,73 @@ local function read_reply(lb: Testing.Loopback, method: string): (Response) | (n
   return response_of(got.status, lines, got.body)
 end
 
---- Whether `buf`, the reply read so far, holds the start of a final reply:
---- something past every whole interim (1xx) reply it opens with.
-local function final_begun(buf: string): boolean
-  local at = 1
-  while buf:find("^HTTP/%d%.%d 1%d%d ", at) ~= nil do
-    local _, stop = buf:find("\r\n\r\n", at, true)
-    if stop == nil then return false end
-    at = stop + 1
-  end
-  return at <= #buf
-end
-
---- Whether `buf` holds the whole head of a final reply that closes the
---- connection (`Connection: close`, or HTTP/1.0 without keep-alive): one
---- that leaves it open waits for the rest of the body, which a client
---- that stopped there would never send, so its next request would be read
---- as that body.
-local function final_closes(buf: string): boolean
-  if not final_begun(buf) then return false end
-  local at = 1
-  while buf:find("^HTTP/%d%.%d 1%d%d ", at) ~= nil do
-    local _, stop = buf:find("\r\n\r\n", at, true)
-    at = assert(stop, "final_begun found every interim reply whole") + 1
-  end
-  local _, stop = buf:find("\r\n\r\n", at, true)
-  if stop == nil then return false end
-  local head = buf:sub(at, stop):lower()
-  local closes = head:find("\r\nconnection:[ \t]*[^\r]*close") ~= nil
-  if head:find("^http/1%.0 ") ~= nil then
-    return closes or head:find("\r\nconnection:[ \t]*[^\r]*keep%-alive") == nil
-  end
-  return closes
-end
-
---- How much of a request goes out between looks for the server's reply.
+--- How much of a request goes out in one write, after which the server's tasks and the reply's reader have a turn.
 local SEND_SLICE <const> = 64 * 1024
 
---- Writes `bytes`, stopping where the server has answered already with a
---- reply that closes the connection, and answers nil and why where a
---- write failed. A server refusing a body (413) responds at once, reads a
---- bounded amount more and closes, and a close with bytes unread resets
---- the connection, which on BSD discards the reply from the client's
---- buffer. So the head (where it fits in one slice) goes out alone, and the
---- reply is looked for after it and between slices of the body: a refusal
---- already there when the head is written is read before any of the body
---- is, and one sent while the server still drains is read before its
---- reset. An interim reply (`100 Continue`), or a final one that keeps the
---- connection open and so waits for the body, is kept and the body goes on.
--- TODO: the look between slices waits for none, so a refusal the server
--- sends a moment later is read only at a later look or after the whole
--- request; it can still be lost on BSD where the server's `linger`
--- (cosmic/http/server.tl) ends on its time, not its bytes, before that
--- look. A look that waits a little for the reply would close that.
-local function send_until_answered(lb: Testing.Loopback, bytes: string): (true) | (nil, Failure)
-  local _, head_end = bytes:find("\r\n\r\n", 1, true)
-  local from = 1
-  while from <= #bytes do
-    local to = from + SEND_SLICE - 1
-    if from == 1 and head_end ~= nil and head_end < to then to = head_end end
-    local sent, why = lb.conn:write(bytes:sub(from, to))
-    if not sent then return nil, why end
-    from = to + 1
-    if from <= #bytes then
-      -- A wait of none still yields the run, so the server's task reads.
-      lb.conn:set_timeout(0)
-      local piece, read_why = lb.conn:read()
-      lb.conn:set_timeout(lb.timeout_ns)
-      if piece is string then
-        lb.buf = lb.buf .. piece
-        if final_closes(lb.buf) then return true end
-      elseif piece == false or read_why == nil or read_why.kind ~= "timeout" then
-        return true
-      end
+--- Writes `bytes` from `from` on, until `sending` is over.
+local function send_rest(conn: Net.Conn, bytes: string, from: integer, sending: Sending)
+  while from <= #bytes and not sending.over do
+    local sent, why = conn:write(bytes:sub(from, from + SEND_SLICE - 1))
+    if not sent then
+      if why.kind ~= "cancelled" then sending.failure = why end
+      return
     end
+    sending.moved_ns = Clock.monotonic_ns()
+    from = from + SEND_SLICE
+    if from > #bytes then sending.whole = true end
+    local slept, _ = Clock.sleep(0)
+    if not slept then return end
   end
-  return true
 end
 
+--- The task that sends the rest of a request, stopped as its caller ends, however it ends. A connection left with
+--- half of a body is closed, since a server would read its next request as the other half.
+local class Sender
+  task: Poll.Task
+  sending: Sending
+  conn: Net.Conn
+
+  function __close(self)
+    local sending = self.sending
+    if not sending.whole and not sending.over then local _, _ = self.conn:close() end
+    sending.over = true
+    self.task:cancel()
+  end
+end
+
+--- Sends `bytes`, a request of `method`, and returns the reply. The head goes out first, and what follows it while
+--- the reply is read: a server refusing a body (413) responds at once, reads a bounded amount more and closes, and
+--- a close with bytes unread resets the connection, which on BSD discards the reply from the client's buffer. So
+--- the reply is read as it comes, even where the server has stopped taking the body, and one that ends the
+--- connection ends the sending. A reply that keeps the connection open waits for the rest of the body, which a
+--- client that stopped there would never send, so its next request would be read as that body.
 local function loopback_raw(self: Testing.Loopback, bytes: string, method?: string): (Response) | (nil, Failure)
-  local written, write_why = send_until_answered(self, bytes)
-  -- A write that timed out met a server that stopped reading: waiting as
-  -- long again for a reply would only double the failure's time.
-  if not written and write_why.kind == "timeout" then return nil, write_why end
-  local reply, why = read_reply(self, method or "GET")
-  if reply == nil then return nil, (if not written then write_why else why end) end
+  local _, head_end = bytes:find("\r\n\r\n", 1, true)
+  local first = math.min(head_end or SEND_SLICE, SEND_SLICE)
+  local sending: Sending = { moved_ns = Clock.monotonic_ns(), whole = false, over = false }
+  local written, write_why = self.conn:write(bytes:sub(1, first))
+  if not written then
+    -- A write that timed out met a server that stopped reading: waiting as
+    -- long again for a reply would only double the failure's time.
+    if write_why.kind == "timeout" then return nil, write_why end
+    sending.failure = write_why
+  end
+  if not written or first == #bytes then
+    local reply, why = read_reply(self, method or "GET", sending)
+    if reply == nil then return nil, sending.failure or why end
+    return reply
+  end
+  local task = Poll.spawn(function() send_rest(self.conn, bytes, first + 1, sending) end)
+  local _sender <close>: Sender = { task = task, sending = sending, conn = self.conn }
+  local reply, why = read_reply(self, method or "GET", sending)
+  if reply == nil then
+    return nil, (if why.kind == "cancelled" then why else sending.failure or why end)
+  end
+  if sending.over then return reply end
+  local ended, end_why = task:join()
+  if not ended then return nil, end_why end
+  local failure = sending.failure
+  if failure ~= nil and failure.kind == "timeout" then return nil, failure end
   return reply
 end
 

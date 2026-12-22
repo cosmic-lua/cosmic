@@ -29,11 +29,10 @@ local function test_a_plan_for_the_policy_leaves_the_system_and_proc_to_the_poli
   inputs.host = { "/proc", "/dev/urandom" }
   local policy = test_sandbox.plan(root, scratch, inputs, {})
   assert(policy.trouble == "", policy.trouble)
-  local reads = assert(policy.sandbox.unveil).reads
+  local reads = policy.reads
   assert(not support.holds(reads, "/proc") and not support.holds(reads, "/usr") and not support.holds(reads, "/etc"),
     table.concat(reads, " "))
   assert(support.holds(reads, "/dev/urandom") and support.holds(reads, "/dev/null"))
-  assert(policy.sandbox.user == nil, "a policy chooses the user")
   assert(policy.runs[support.build_dir(root) .. "/bin"] == true)
 end
 
@@ -57,7 +56,7 @@ local function test_a_plan_runs_only_the_paths_of_the_tree_declared_run(tmp: str
   inputs.runs = { "bin/run.sh", "a.sh" }
   local plan = test_sandbox.plan(root, scratch, inputs, {})
   assert(plan.trouble == "", plan.trouble)
-  local reads = assert(plan.sandbox.unveil).reads
+  local reads = plan.reads
   assert(support.holds(reads, root .. "/data") and support.holds(reads, root .. "/bin/run.sh"),
     table.concat(reads, " "))
   assert(plan.runs[root .. "/data"] ~= true, "a declared read is not run")
@@ -89,22 +88,22 @@ local function test_a_plan_rebound_to_another_scratch_is_the_plan_made_for_it(tm
       assert(table.concat(a, " ") == table.concat(b, " "), what .. ": " .. table.concat(a, " ") ..
           " is not " .. table.concat(b, " "))
     end
-    same(assert(rebound.sandbox.unveil).reads, assert(fresh.sandbox.unveil).reads, "reads")
-    same((assert(rebound.sandbox.unveil).writes or {}), (assert(fresh.sandbox.unveil).writes or {}), "writes")
-    for path, inside in pairs((assert(fresh.sandbox.unveil).at or {})) do
-      assert((assert(rebound.sandbox.unveil).at or {})[path] == inside, path)
+    same(rebound.reads, fresh.reads, "reads")
+    same(rebound.writes, fresh.writes, "writes")
+    for path, inside in pairs(fresh.at) do
+      assert(rebound.at[path] == inside, path)
     end
-    for path in pairs((assert(rebound.sandbox.unveil).at or {})) do
-      assert((assert(fresh.sandbox.unveil).at or {})[path] ~= nil, path)
+    for path in pairs(rebound.at) do
+      assert(fresh.at[path] ~= nil, path)
     end
     for path in pairs(fresh.runs) do
       assert(rebound.runs[path] == true, path)
     end
-    assert(not support.holds((assert(rebound.sandbox.unveil).writes or {}), first))
+    assert(not support.holds(rebound.writes, first))
     -- Changing the copy leaves the plan it came from alone.
-    table.insert(assert(rebound.sandbox.unveil).reads, "/changed") -- checked: overload_none
+    table.insert(rebound.reads, "/changed") -- checked: overload_none
     rebound.env.CHANGED = "yes" -- checked: map_field
-    assert(not support.holds(assert(made.sandbox.unveil).reads, "/changed") and made.env["CHANGED"] == nil)
+    assert(not support.holds(made.reads, "/changed") and made.env["CHANGED"] == nil)
   end
 end
 
@@ -128,7 +127,7 @@ local function test_a_plan_gives_a_scratch_of_its_own_only_where_no_host_directo
   local bare = TestInputsFixture.effective({})
   local own = planned(bare)
   assert(own.own_scratch and own.why_shared == "", own.why_shared)
-  assert(#(assert(own.sandbox.unveil).writes or {}) == 0 and (assert(own.sandbox.unveil).at or {})[scratch] == nil)
+  assert(#own.writes == 0 and own.at[scratch] == nil)
   local policy = assert(test_policy.worker(own, bare))
   assert(assert(policy.setup).tmp == true)
   local tmp_grant: Sandbox.Path? = nil
@@ -151,7 +150,7 @@ local function test_a_plan_gives_a_scratch_of_its_own_only_where_no_host_directo
     local inputs = change(TestInputsFixture.effective({}))
     local made = planned(inputs)
     assert(not made.own_scratch and made.why_shared:find(word, 1, true) ~= nil, word .. ": " .. made.why_shared)
-    assert((assert(made.sandbox.unveil).writes or {})[1] == scratch)
+    assert(made.writes[1] == scratch)
     local held = assert(test_policy.worker(made, inputs))
     assert((held.setup or {}).tmp == nil, word)
   end

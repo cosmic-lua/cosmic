@@ -2,6 +2,7 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
+local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local Zig = require("internal.build.zig")
 local paths = require("internal.build.paths")
@@ -31,6 +32,27 @@ local function test_resolution_makes_nothing(tmp: string)
   assert(directory == home .. "/" .. Hash.hex_sha256(root), trouble)
   assert(paths.required(root, { COSMIC_BUILD_HOME = home }) == directory)
   assert(not assert(Fs.status(home)).exists, "resolving output created a directory")
+end
+
+--- A run that prepares its directory while a pass sets one aside waits for it, so what it returns stays: the pass is
+--- a process here that holds the gate, and writes `done` before it lets go.
+local function test_a_directory_is_prepared_only_once_no_pass_sets_one_aside(tmp: string)
+  local root, home = project(tmp)
+  assert(sys.mkdir(home, 0x1c0))
+  local done = home .. "/done"
+  local gate = assert(paths.gate(home, "exclusive"))
+  local letting = "local sys, Fs = require('cosmic.sys'), require('cosmic.fs') local _, _ = Fs.put(Fs.stdout, 'up\\n') " ..
+    "local ends = require('cosmic.clock').sleep(200000000) " ..
+    "assert(ends and Fs.write('" .. done .. "', '')) " .. "local let_go, _ = sys.flock(0, 'unlock') assert(let_go)"
+  -- The lock is of the open file, which the child has for its standard input: its unlock is this process's too.
+  local started = Test.cosmic({ "-e", letting }, { stdin = gate, stdout = "stream", timeout_ns = Clock.seconds(30) })
+  local pass = assert(Child.start(started.argv, started.options))
+  assert(Test.line(Stream.lines(assert(pass.stdout_stream))) == "up")
+  local directory = assert(paths.prepare(root, { COSMIC_BUILD_HOME = home }))
+  assert(assert(Fs.status(done)).exists, "it was prepared while a pass held the gate")
+  assert(assert(Fs.status(directory .. "/used")).exists)
+  assert(assert(pass:wait()).ok)
+  assert(sys.close(gate))
 end
 
 --- With no COSMIC_BUILD_HOME the base is the user's cache:
