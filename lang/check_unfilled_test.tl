@@ -195,6 +195,14 @@ local function test_a_function_in_a_loop_collects_into_a_table()
   end
 end
 
+--- A parameter with no type written takes it from the call, which the passes of a loop may give another.
+local function test_a_function_in_a_loop_stores_a_parameter_the_call_types()
+  refused("local function visit<T>(v: T, f: function(T)) f(v) end\nlocal function mk(): integer | string return \"s\" end\n" ..
+      "local z: integer | string = 1\nlocal w: integer | string = 1\nfor _ = 1, 4 do\n  local i: integer = w\n  print(i + 1)\n" ..
+      "  local y = z\n  z = mk()\n  local a = {}\n  visit(y, function(v) a.x = v end)\n  w = a.x or 0\nend\n", "not_assignable",
+    "`w` is `integer | string`")
+end
+
 --- What a function in a loop stores may have its type only once the loop has settled.
 local function test_a_function_in_a_loop_stores_what_the_passes_settle_on()
   local visit = "local function visit(f: function()) f() end\n"

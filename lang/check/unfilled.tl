@@ -217,15 +217,15 @@ end
 
 --- Gives the unfilled locals that the body `body` of the function `fn_id` names the types the body gives them, in a quiet
 --- walk: the walk that reports reaches the body before what follows it, and finds the first store there. `walk` walks the
---- body, which is not done again while the facts and the types of the locals it names are what they were: a pass that
---- settles a loop most often changes neither, and functions and loops nest.
-function Unfilled.asked_of_body(ctx: Ctx, fn_id: integer, body: Ast.Block, walk: function())
+--- body of the function, whose type is `ft`. It is not done again while what the body starts from
+--- ([`Context.BodyFills`]) stays, as it does on most passes that settle a loop.
+function Unfilled.asked_of_body(ctx: Ctx, fn_id: integer, ft: Type, body: Ast.Block, walk: function())
   if ctx.unfilled_n == 0 or ctx.asking then
     return
   end
   local asked = ctx.body_fills[fn_id]
   if asked == nil then
-    asked = { names = names_of(ctx, body), flow = nil, types = {}, fills = {} }
+    asked = { names = names_of(ctx, body), fn = ft, flow = nil, types = {}, fills = {} }
     ctx.body_fills[fn_id] = asked
   end
   local types: mut {integer: Type} = {}
@@ -240,7 +240,7 @@ function Unfilled.asked_of_body(ctx: Ctx, fn_id: integer, body: Ast.Block, walk:
     return
   end
   local flow = asked.flow
-  local known = flow ~= nil and Flow.same(flow, ctx.flow)
+  local known = asked.fn == ft and flow ~= nil and Flow.same(flow, ctx.flow)
   for _, id in ipairs(asked.names) do
     known = known and asked.types[id] == types[id] and (ctx.unfilled[id] ~= nil) == (asked.fills[id] ~= nil)
   end
@@ -264,7 +264,7 @@ function Unfilled.asked_of_body(ctx: Ctx, fn_id: integer, body: Ast.Block, walk:
     local t = ctx.vars[id]
     fills[id] = if ctx.unfilled[id] == nil and t ~= nil then t else false end
   end
-  asked.flow, asked.types, asked.fills = before, types, fills
+  asked.fn, asked.flow, asked.types, asked.fills = ft, before, types, fills
 end
 
 --- Holds the unfilled local `id` at the type `t` while the values of its first store are checked; [`Unfilled.release`]

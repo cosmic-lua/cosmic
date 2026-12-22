@@ -233,7 +233,9 @@ end
 local record BodyFills
   --- The locals around the function that the body, or a function in it, names.
   names: {integer}
-  --- The facts, and the types of `names`, the body was walked with; nil before the first walk.
+  --- What the body was walked with: the function's own type, which its call may give it, the facts (nil before the first
+  --- walk) and the types of `names`.
+  mut fn: Type
   mut flow: Flow.State?
   mut types: {integer: Type}
   --- The locals of `names` that had no type yet then, each with the type the body gave it: invalid where it refused it, false
@@ -361,8 +363,8 @@ local record Ctx
   invalid: Type
   nil_type: Type
   --- What is known at the point the walk has reached ([`lang.flow`]), and how many passes of a loop that is
-  --- settling are open: they report nothing and skip the bodies of functions, since the pass that follows reports, but for what a body gives
-  --- a table with no type yet ([`Unfilled.asked_of_body`]).
+  --- settling are open. They report nothing, since the pass that follows reports, and enter the body of a function only
+  --- for the types it gives the tables that have none yet ([`Unfilled.asked_of_body`]).
   mut flow: Flow.State
   --- The locals of the code around the function being walked that an assignment may change after the function is made:
   --- no place inside it, for a test there narrows only a local that is fixed from then on.
