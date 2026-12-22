@@ -13,6 +13,7 @@ local type Seatbelt = require("cosmic.sandbox.seatbelt")
 -- The sandbox and relay modules are required where a start holds a child to a policy or serves it a relay (or asks
 -- for a terminal on macOS), not here, so a program that starts children with no policy loads none of them.
 local sys = require("cosmic.sys")
+local type TsStatus = require("cosmic.tailscale.node")
 local type raw_process = require("internal.cosmic.process")
 local raw = require("internal.cosmic.process")
 
@@ -68,6 +69,9 @@ local record Held
   --- The policy's `connect` targets, which the network relay serves; nil
   --- for a policy with none, which starts no relay.
   relay?: {string}
+  --- The status of the start's tailnet node, which its targets were
+  --- resolved by and its routes are planned by; nil where it has none.
+  tailnet_status?: TsStatus.Status
   --- Under Seatbelt with a relay, the policy and the host facts its profile
   --- is compiled from once the relay's port is known ([`relay_held`]).
   seatbelt_policy?: Rules.Policy
