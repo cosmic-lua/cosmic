@@ -69,12 +69,16 @@ end
 
 --- Joins the tailnet and serves the proxy until a signal stops it.
 local function serve(plan: verb.Plan, err: function(line: string)): integer
+  -- Lines quote what control and clients sent.
+  local function say(line: string)
+    err("cosmic: tailnet: " .. bare.escape(line, { strict_utf8 = true }))
+  end
   local node = Tailnet.new{
     hostname = plan.hostname, state = plan.state, ephemeral = plan.ephemeral, control_url = plan.control_url,
     on_login_url = function(url: string)
-      err("cosmic: tailnet: to sign this node in, visit " .. url)
+      say("to sign this node in, visit " .. url)
     end,
-    log = function(line: string) err("cosmic: tailnet: " .. line) end,
+    log = say,
   }
   local password = plan.password
   local pac = function(): string
@@ -100,20 +104,22 @@ local function serve(plan: verb.Plan, err: function(line: string)): integer
     on_ready = function(_: {Net.Address}, _: Net.Server)
       local pac_line = "; PAC file at http://" .. plan.shown .. "/proxy.pac, status at http://" .. plan.shown ..
         "/status"
-      err(("cosmic: tailnet: %s is on the tailnet as %s; proxy (HTTP CONNECT, SOCKS5) at %s%s"):format(
-        plan.hostname, table.concat(node:addresses(), " "), plan.shown, pac_line))
+      -- Whoever reaches the port acts as the node.
+      local open_line = if password == nil then "; any program on this machine may use it" else "" end
+      err(("cosmic: tailnet: %s is on the tailnet as %s; proxy (HTTP CONNECT, SOCKS5) at %s%s%s"):format(
+        plan.hostname, table.concat(node:addresses(), " "), plan.shown, pac_line, open_line))
     end,
     serve = function(conn: Net.Conn)
       Proxy.serve(conn, {
         dial = Proxy.tailnet(node), password = password, pac = pac, status = status, stats = stats,
-        log = function(line: string) err("cosmic: tailnet: " .. bare.escape(line)) end,
+        log = say,
       })
     end,
     grace_ns = 0,
-    on_error = function(trouble: string) err("cosmic: tailnet: " .. trouble) end,
+    on_error = say,
   }
   if ok == nil then
-    err("cosmic: tailnet: " .. tostring(why))
+    say(tostring(why))
     return bare.undone
   end
   return bare.ok

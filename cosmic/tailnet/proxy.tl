@@ -444,7 +444,8 @@ end
 --- A reply of the proxy's own page, `body` of type `kind`.
 local function page_reply(kind: string, body: string): string
   return ("HTTP/1.1 200 OK\r\nContent-Type: %s\r\n" ..
-    "Content-Length: %d\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n%s"):format(kind, #body, body)
+    "Content-Length: %d\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n" ..
+    "Cross-Origin-Resource-Policy: same-origin\r\nConnection: close\r\n\r\n%s"):format(kind, #body, body)
 end
 
 --- The reply refusing a request with no (or a wrong) credential.
@@ -519,25 +520,34 @@ local function serve_http(run: Run, conn: Net.Conn, first: string)
   if request.status == "refused" then
     -- The proxy's own pages: asked of it, not through it.
     local page = all:match("^GET (/[%w._-]*)[ ?]")
-    if page == "/proxy.pac" and run.pac ~= nil then
-      local _ = send(conn, page_reply("application/x-ns-proxy-autoconfig", assert(run.pac)()), Clock.seconds(5))
-      close_refused(conn)
-      return
-    end
-    if page == "/status" and run.status ~= nil then
+    local pac, report = run.pac, run.status
+    if (page == "/proxy.pac" and pac ~= nil) or (page == "/status" and report ~= nil) then
       local head = read_head(conn, all, deadline)
       if head == nil then
-        run.log("refused a status request whose head did not end in time or in 16 KB")
+        run.log("refused a request for a page of the proxy whose head did not end in time or in 16 KB")
         local _ = send(conn, Wire.connect_refusal(431, "the request's head did not end in time or in 16 KB"),
           Clock.seconds(1))
         close_refused(conn)
         return
       end
-      -- A page of another site that rebinds its name to this address must
-      -- not read the page: it is served to a numeric host or localhost alone.
+      -- A page of another site must not read these, by a name rebound to
+      -- this address or by a script tag: the PAC file is a script, and
+      -- names the tailnet.
       if not local_host(header_of(head, "host")) then
-        run.log("refused a status request for another host")
-        local _ = send(conn, Wire.connect_refusal(421, "the status page is served at 127.0.0.1 alone"), Clock.seconds(1))
+        run.log("refused a page of the proxy asked for by another host's name")
+        local _ = send(conn, Wire.connect_refusal(421, "this page is served at 127.0.0.1 alone"), Clock.seconds(1))
+        close_refused(conn)
+        return
+      end
+      local site = header_of(head, "sec-fetch-site")
+      if site == "cross-site" or site == "same-site" then
+        run.log("refused a page of the proxy to another site's page")
+        local _ = send(conn, Wire.connect_refusal(403, "this page is not for another site's"), Clock.seconds(1))
+        close_refused(conn)
+        return
+      end
+      if page == "/proxy.pac" then
+        local _ = send(conn, page_reply("application/x-ns-proxy-autoconfig", pac!()), Clock.seconds(5))
         close_refused(conn)
         return
       end
@@ -550,7 +560,7 @@ local function serve_http(run: Run, conn: Net.Conn, first: string)
           return
         end
       end
-      local _ = send(conn, page_reply("text/plain; charset=utf-8", assert(run.status)()), Clock.seconds(5))
+      local _ = send(conn, page_reply("text/plain; charset=utf-8", report!()), Clock.seconds(5))
       close_refused(conn)
       return
     end
