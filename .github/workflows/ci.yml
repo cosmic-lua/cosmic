@@ -115,9 +115,8 @@
     # with the portable suite, the attestation and the product, whose bytes
     # the join compares. What only a whole leg runs (ci/README.md lists it)
     # is met after the change lands, and holds up the prerelease.
-    # macOS runs in none of these: five macOS runners served them all, and
-    # on 2026-12-22 nothing landed for an hour while 25 macOS
-    # jobs waited. The daily scheduled run runs all four legs whole, as
+    # macOS runs in none of these: its five runners would serve them all,
+    # and nothing would land while jobs waited for one. The daily scheduled run runs all four legs whole, as
     # does a manual run of main (prerelease-follow starts one after a green
     # push, at least six hours apart) or one that asks for it (`macos`), so
     # a failure only macOS shows is met there, after the change landed, and

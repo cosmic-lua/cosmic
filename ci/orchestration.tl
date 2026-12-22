@@ -171,8 +171,8 @@ function Orchestration.shares(env: {string:string}): {string:string}
 end
 
 --- A suite's `cosmic test` words in `env`: `--all` where it stands on
---- nothing (`stands`). Every run reports every failure: a train holds
---- several changes, and each failure names one to leave out. The
+--- nothing (`stands`). Never `--bail`: a train holds several changes, and
+--- each failure names one to leave out. The
 --- suites run the tree's own tool, which parses the flag, never the
 --- pinned release the driver itself runs on.
 function Orchestration.test_words(env: {string:string}): {string}
@@ -856,7 +856,7 @@ end
 -- core/ runs, as no verdict stands for it, and what a run whose keys
 -- moved (the harness, the runtime) runs. Its time follows the runner and
 -- the number of tests: with about 10500 tests, a passing linux-x86_64
--- queue suite took about 690 s. The bound is 1.6 times the slowest
+-- suite took about 690 s. The bound is 1.6 times the slowest
 -- passing run, rounded up. A train's job runs one suite; a full leg runs
 -- two (macOS three, with the darwin suite), so a leg whose suites all
 -- neared it would meet the job's 60 minutes first: the bound is for one

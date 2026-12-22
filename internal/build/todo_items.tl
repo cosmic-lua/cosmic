@@ -132,7 +132,7 @@ Todos.AREAS = {
 
 Todos.GROUPS = {
   { name = "security", about = "hardening: sandbox escapes and grants that leak, parser and decoder strictness, path and symlink checks, TLS and secrets", weight = 4 },
-  { name = "queue-and-ci-failures", about = "merge queue, batches, CI legs that fail or starve, main going red", weight = 3 },
+  { name = "queue-and-ci-failures", about = "trains, CI legs that fail or starve, main going red", weight = 3 },
   { name = "flaky-tests", about = "tests that fail without a code change", weight = 3 },
   { name = "agent-prompt-and-host", about = "the agent's prompt, Host helpers, evals and their reports", weight = 2 },
   { name = "agent-run-and-sandbox", about = "how the agent runs: sessions, nested children, grants, kernel layers", weight = 2 },

@@ -1,5 +1,5 @@
---- Integration batches: several ready pull requests land through the
---- merge queue as one pull request, one commit for each.
+--- Integration batches: several ready pull requests land on one run of
+--- the full tests as one pull request, one commit for each.
 ---
 ---     bin/cosmic internal/build/batch.tl stack BRANCH N...
 ---     bin/cosmic internal/build/batch.tl close BATCH
@@ -208,7 +208,7 @@ local ISSUES <const> = Shape.list(Shape.record_of("Issue").spec)
 
 --- Says so where main is red: the issue main-red.yml opens on a failed
 --- push run of main (ci/main_red.tl) is open. A batch stacked
---- on a red main fails the queue on what main broke, not what it carries.
+--- on a red main fails on what main broke, not what it carries.
 local function warn_of_red_main()
   local text, why = api("repos/" .. REPO .. "/issues?state=open&labels=main-red&per_page=20")
   if text == nil then
@@ -229,7 +229,7 @@ local function warn_of_red_main()
   end
   if issue == nil then return end
   say("main is red: #" .. tostring(issue.number) .. " " .. issue.title ..
-      "; fix main first, or the queue fails this batch on it")
+      "; fix main first, or this batch fails on it")
 end
 
 local function stack(branch: string, numbers: {string}): integer
@@ -266,7 +266,7 @@ local function stack(branch: string, numbers: {string}): integer
     return 1
   end
   local _, _ = Fs.put(Fs.stdout, "An integration batch on main " .. main:sub(1, 9) ..
-      ": each member below is one commit, run through the merge queue once. When it lands, each member " ..
+      ": each member below is one commit, tested together once. When it lands, each member " ..
       "is closed with a link; if its run fails, the culprit is dropped and the rest goes again.\n\n" ..
       table.concat(taken, "\n") .. "\n")
   return 0

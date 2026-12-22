@@ -342,7 +342,7 @@ cannot be established safely.
 `report [--runs N] [--event E] [--branch B] [--repo OWNER/NAME]
 [--workflow FILE]` is for a person, not a workflow: it reads the last N
 (1 to 100, default 10) completed runs of ci.yml of event E (default
-`merge_group`; a `push`'s default to branch `main`; a branch may hold
+`push`, whose branch is `main` by default, `--branch train/N` for a train; a branch may hold
 `/`) of the repository
 (`$GITHUB_REPOSITORY`, else cosmic-lua/cosmic) through GitHub's REST API
 ([`ci/github_api.tl`], at `$GITHUB_API_URL`, api.github.com by
@@ -621,9 +621,8 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   assemble runs first on main's push. linux-aarch64's assemble runs the modules of
   [`ci/aarch64-linux-tests.txt`] on the checked core; a train runs them in
   that leg's native suite, on the release core.
-  It runs no macOS: five macOS runners served every change, main's push and
-  every ready pull request, and on 2026-12-22 nothing landed for an hour
-  while 25 macOS jobs waited. A failure only macOS shows is met by the
+  It runs no macOS: the five macOS runners would serve every run, and
+  nothing would land while jobs waited for one. A failure only macOS shows is met by the
   daily run, and holds up the prerelease too. The checked suite runs
   in three shares at once (`linux-x86_64-checked-1` to `-3`,
   `cosmic test --shard`), so it is not the train's longest job. A share
@@ -638,7 +637,7 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   verdict, it reached its deadline. A train takes as long as its longest job. Main moves
   only to a train's commit, so its check of what changed holds main's whole
   tree. A test that fails stops no other (no `--bail`): the changes of a
-  train are several, and one run names each to leave out.
+  train are several, and one run of a suite names each to leave out.
 - **a push to main** runs what fills the caches: a pull request's two jobs
   and the native suites of `linux-aarch64` and `alpine-x86_64`. Each suite
   saves its leg's verdicts, compiles and zig outputs, and `check` the memo of

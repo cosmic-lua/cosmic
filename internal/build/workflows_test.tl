@@ -2507,6 +2507,17 @@ local function test_only_a_push_reports_the_check_main_requires()
   end
 end
 
+--- Main's runs end, each in turn, so their saves land in commit order; a
+--- newer push of any other ref ends the run before it. A manual and a
+--- scheduled run have groups of their own.
+local function test_no_run_ends_one_of_mains()
+  local concurrency = assert(ci_workflow().concurrency)
+  assert(concurrency["cancel-in-progress"] == "${{ github.ref != 'refs/heads/main' }}" and
+      concurrency["group"] == "${{ github.workflow }}-${{ (github.event_name == 'schedule' || " ..
+      "github.event_name == 'workflow_dispatch') && github.event_name || 'run' }}-${{ github.ref }}",
+    "the runs share a concurrency group otherwise: " .. tostring(concurrency["group"]))
+end
+
 --- The gate (`ci`) needs every job and
 --- fails on any that failed or was cancelled, but for a pull request's
 --- cancelled run, which skips it. The checked job's suites read as
@@ -2527,8 +2538,9 @@ local function test_the_gate_needs_every_job_and_compares_the_legs_products()
       env["NARROWING"] == nil and
       env["TRAIN_REF"] == "${{ " .. ON_TRAIN .. " && needs.train-ref.result || 'success' }}" and
       env["DRIVER"] == nil and (passed.run or ""):find("DRIVER", 1, true) == nil and
-      (passed.run or ""):find("[ \"$TRAIN_REF\" = success ]", 1, true) ~= nil,
-    "the gate reads other results")
+      (passed.run or ""):match("; (%[.*)$") == "[ \"$REF_TYPE\" != tag ] && [ \"$TRAIN_REF\" = success ] && " ..
+      "[ \"$RESULT\" = success ] && [ \"$CHECKED\" = success ]" and passed["if"] == nil and passed["continue-on-error"] == nil,
+    "the gate reads other results, or passes one that failed")
   -- A run on a tag fails, so none on a tag named main reads as main's.
   assert(env["REF_TYPE"] == "${{ github.ref_type }}" and
       (passed.run or ""):find("[ \"$REF_TYPE\" != tag ] && ", 1, true) ~= nil,

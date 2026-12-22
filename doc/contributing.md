@@ -278,8 +278,8 @@ fixtures) runs CI on its branch first, with macOS: a manual run
 daily run does. without `macos` a branch's manual run runs no macOS.
 
 a train tests each change with the others in it, so it can fail where each
-change passed alone. every job runs to its end, so one run names every
-failure: leave out the change each one names, and push the rest under the
+change passed alone. every job runs, and a suite runs every
+test, so one run names most failures: leave out the change each one names, and push the rest under the
 next number. a name main has moved past, or one whose run failed for a
 cache its ref held, is not used again. a change left out for a conflict, or for
 an error in code it did not touch, has met another change: once that one
