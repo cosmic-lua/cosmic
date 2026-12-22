@@ -243,6 +243,9 @@ local WIDE_JOBS: {string:boolean} = { ["macos-aarch64"] = true, ["linux-x86_64-c
 local MOST_KEPT <const> = 10
 --- The most commits a comment names.
 local MOST_COMMITS <const> = 50
+--- Who the action's commits are by.
+local APP_NAME <const> = "whilpbot[bot]"
+local APP_EMAIL <const> = "whilpbot[bot]@users.noreply.github.com"
 --- The files whose change the App may not push.
 local WORKFLOWS <const> = "^%.github/workflows/"
 --- What GitHub reads in a commit's message, in brackets, as no run of any workflow.
@@ -1071,7 +1074,7 @@ local function as_main_fails(c: Train.Context, name: string, members: {Member}, 
     if #members > 1 and not checked_only then return none end
     git(c, { "checkout", "--quiet", "--detach", "--force", MAIN })
     git(c, { "commit", "--no-verify", "--quiet", "--allow-empty",
-      "--message=Test main alone, which " .. name .. " failed on\n\n" .. TrainSuites.line(share) })
+      "--author=" .. APP_NAME .. " <" .. APP_EMAIL .. ">", "--message=Test main alone, which " .. name .. " failed on\n\n" .. TrainSuites.line(share) })
     local made = "train/main-" .. c.name:gsub("^run%-", "")
     local branch = "refs/heads/" .. made
     assert(pushed(c, "HEAD:" .. branch, branch .. ":"), "the push of main alone was refused: " .. branch)
@@ -1235,15 +1238,17 @@ local function by_hand_first(c: Train.Context): string
 end
 
 --- Builds a train by hand of `numbers`, on the action's running one where
---- there is one, and pushes it.
+--- there is one that has not failed for good, and pushes it.
 local function built_by_hand(c: Train.Context, numbers: {integer}): string
   local first = by_hand_first(c)
   assert(first == "", first .. " goes first: land it, or wait until it is over")
   local base, stands_on = MAIN, ""
   for _, train in ipairs(trains(c, "run")) do
     git(c, { "fetch", "--no-tags", "origin", train.sha })
-    -- One that main moved past never lands, nor would one that stands on it.
-    if c.git({ "merge-base", "--is-ancestor", MAIN, train.sha }).ok then
+    local run = run_of(c, train.name, train.sha)
+    local failed = run ~= nil and run.status == "completed" and run.conclusion ~= "success" and run.run_attempt > 1
+    -- One that main moved past, or that failed, never lands, nor would one that stands on it.
+    if not failed and c.git({ "merge-base", "--is-ancestor", MAIN, train.sha }).ok then
       base, stands_on = train.sha, train.name
     end
   end
@@ -1357,9 +1362,10 @@ end
 
 --- The context the job's environment `env` gives.
 function Train.context(env: {string:string}): Train.Context
-  -- git gets no token but the one `pushed` hands it. The commits are the App's.
+  -- git gets no token but the one `pushed` hands it. The commits are the App's. Each names its
+  -- author, since a runner has no identity of its own, without which git refuses to commit.
   local base: mut {string:string} = { TZ = "UTC",
-    GIT_COMMITTER_NAME = "whilpbot[bot]", GIT_COMMITTER_EMAIL = "whilpbot[bot]@users.noreply.github.com" }
+    GIT_COMMITTER_NAME = APP_NAME, GIT_COMMITTER_EMAIL = APP_EMAIL }
   for _, name in ipairs({ "PATH", "HOME", "LANG", "TMPDIR" }) do
     local value = env[name]
     if value ~= nil then base[name] = value end

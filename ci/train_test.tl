@@ -32,7 +32,7 @@ end
 --- The commands that change the checkout or a ref, and say nothing read.
 local SILENT <const>: {string} = { "fetch --no-tags origin ", "checkout --quiet --detach --force " .. "refs/remotes/origin/main",
   "merge --squash ", "reset --quiet --hard HEAD", "commit --no-verify --quiet --cleanup=verbatim --author=",
-  "commit --no-verify --quiet --allow-empty --message=", "push --no-verify " }
+  "commit --no-verify --quiet --allow-empty --author=whilpbot[bot] <whilpbot[bot]@users.noreply.github.com> --message=", "push --no-verify " }
 
 --- The search of main for the newest share a train landed with.
 local NEWEST_SHARE <const> = "log --max-count=50 --format=%H%n%B%x00 --grep=^Checked-share:  "
@@ -690,7 +690,7 @@ local function test_main_is_tested_alone_before_one_is_blamed()
     local where = "case " .. tostring(i) .. ": " .. said
     if case.alone then
       assert(said == "train/run-5-1 failed: train/main-77-1 runs main alone first", where)
-      assert(at(w.ran, "commit --no-verify --quiet --allow-empty --message=Test main alone, which train/run-5-1 failed on\n\nChecked-share: 2/4") ~= nil, where)
+      assert(at(w.ran, "commit --no-verify --quiet --allow-empty --author=whilpbot[bot] <whilpbot[bot]@users.noreply.github.com> --message=Test main alone, which train/run-5-1 failed on\n\nChecked-share: 2/4") ~= nil, where)
       assert(at(w.ran, "checkout --quiet --detach --force " .. MAIN) == #w.ran - 2, where)
       assert(w.ran[#w.ran] == MAIN_ALONE and #w.api == 0 and #w.pushes == 1, where)
     else
@@ -1100,6 +1100,13 @@ local function test_a_train_is_built_by_hand()
   -- It stands on none that main moved past.
   w.git["merge-base --is-ancestor " .. MAIN .. " " .. TRAIN_SHA] = "!"
   assert(hand(w, "1", "2"):find("train/hand-1-2-1000 is pushed. ", 1, true) == 1)
+  -- Nor on one that failed for good, which it would fail with; one that failed once runs again.
+  w.git["merge-base --is-ancestor " .. MAIN .. " " .. TRAIN_SHA] = ""
+  train(w, { 3 }, "completed", "failure", 2)
+  assert(hand(w, "1", "2"):find("train/hand-1-2-1000 is pushed. ", 1, true) == 1)
+  train(w, { 3 }, "completed", "failure", 1)
+  assert(hand(w, "1", "2"):find("train/hand-1-2-1000 is pushed, on train/run-5-1. ", 1, true) == 1)
+  w.git["merge-base --is-ancestor " .. MAIN .. " " .. TRAIN_SHA] = "!"
   -- One put off for anything else stays off.
   stands(w, 2, "off")
   Test.raises(function() hand(w, "1", "2") end, "#2 was put off")
