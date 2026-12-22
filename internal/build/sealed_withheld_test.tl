@@ -2,18 +2,20 @@
 --- each, and the failure says what the test is to declare (internal/build/test_key.tl's sealed database and
 --- [`internal.build.closure_store`]'s pure store).
 local Doc = require("cosmic.doc")
-local Sandbox = require("cosmic.sandbox")
+local Env = require("cosmic.env")
 local Store = require("cosmic.store")
 local Test = require("cosmic.test")
+local confine = require("internal.build.confine")
 
 Test.policy{}
 
 --- Skips the calling test where its worker holds a database with all the text. An unsandboxed worker (macOS,
 --- COSMIC_TEST_SANDBOX=0) does: its stores are whole (doc/testing.md, "the pure store"). So does one not started on a
---- sealed database, which holds the program's own. The start says which this is, not the stores: a store that wrongly
---- holds text fails the test.
+--- sealed database, which holds the program's own. The runner's mark of a
+--- sandboxed worker ([`confine.held_variable`]) says which this is, not the stores: a store that wrongly holds text
+--- fails the test.
 local function skip_unless_withheld()
-  if Sandbox.held() == nil then
+  if Env.get(confine.held_variable) == nil then
     Test.skip("an unsandboxed worker's stores withhold no text", "sandbox")
   end
   if Test.relaunch().database == nil then
