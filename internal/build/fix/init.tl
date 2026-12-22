@@ -766,7 +766,7 @@ function fix.narrowed(root: string, every: fix.Chosen, changed: {string},
                       databases: {Sqlite.Handle}): fix.Chosen
   local function widened(why: string): fix.Chosen
     return { files = every.files, c_files = every.c_files, flow_files = every.flow_files,
-      checked = every.checked, templates = every.templates, refused = every.refused,
+      checked = every.checked, templates = every.templates, refused = every.refused, missing = every.missing,
       whole = every.whole,
       every = every, widened = why }
   end

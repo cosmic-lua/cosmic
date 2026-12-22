@@ -48,10 +48,10 @@
 ---   ignores Unix attributes extracts the target's text as a file.
 ---
 --- It prints no summary, because its output is data for a pipe. It
---- exits 0 when done, and 1 for a member that is not in the archive, a
---- name `--json` cannot write as UTF-8, or files it would overwrite. It exits 2 for a command line it refuses,
---- and 5 for a file it cannot read, pack or write, or an archive it refuses
---- to unpack.
+--- exits 0 when done, and 1 for a member that is not in the archive or
+--- files it would overwrite. It exits 2 for a command line it refuses, and 5
+--- for a file it cannot read, pack or write, a name `--json` cannot write as
+--- UTF-8, or an archive it refuses to unpack.
 --- @public
 
 local Flags = require("cosmic.flags")

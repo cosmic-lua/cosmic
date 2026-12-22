@@ -347,7 +347,7 @@ local function run_in(args: {string}, io: sandbox_connect.Io): integer
   local made, connect_why = Net.connect(Net.tcp("127.0.0.1", relay_port), { timeout_ns = CONNECT_NS })
   if made == nil then
     complain("the relay at " .. relay .. ": " .. tostring(connect_why))
-    return bare.failed
+    return bare.undone
   end
   local conn: Net.Conn = made
   conn:set_timeout(io.answer_ns or ANSWER_NS)
@@ -356,7 +356,7 @@ local function run_in(args: {string}, io: sandbox_connect.Io): integer
   local function fail(why: string): integer
     local _, _ = conn:close()
     complain(where .. ": " .. why)
-    return bare.failed
+    return bare.undone
   end
   local sent, sent_why = conn:write(RelayWire.socks_client_greeting(login ~= nil))
   if not sent then return fail("writing to the relay: " .. tostring(sent_why)) end
@@ -404,7 +404,7 @@ local function run_in(args: {string}, io: sandbox_connect.Io): integer
   local carried, carry_why = carry(conn, rest, io, trace)
   if not carried then
     complain(where .. ": " .. carry_why)
-    return bare.failed
+    return bare.undone
   end
   return bare.ok
 end
@@ -416,7 +416,7 @@ end
 --- @return the exit status
 function sandbox_connect.run(args: {string}, io?: sandbox_connect.Io): integer
   local here = io or standard_io(0, 1)
-  local exit_status: integer = bare.failed
+  local exit_status: integer = bare.undone
   -- A caller that is a task of a run already (a test) has the run it needs.
   local ok, raised = pcall(Poll.within, function()
     exit_status = run_in(args, here)

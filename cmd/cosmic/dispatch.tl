@@ -23,8 +23,7 @@ local log = logger.log
 -- loads that verb's module alone ([`verb_list.find`]), and `-e`,
 -- `--version` and `--standalone`, which a test's child runs most, load
 -- none of what the verbs and their help read (internal/build/dispatch_tool_test.tl
--- holds `-e` to that). Only `cosmic help` of a verb loads its spec, and
--- `cosmic help exit` loads them all.
+-- holds `-e` to that). Only `cosmic help` of a verb loads its spec.
 
 --- The tree a file run builds, and why it is that one.
 local record Root
@@ -358,7 +357,7 @@ local function run(file: string, argv: {string}): integer
       local text, _ = require("cosmic.fs").read(root .. "/" .. named)
       return text
     end))
-    return if outcome.refused then exit_status.uncompiled else 1 end
+    return if outcome.refused then exit_status.uncompiled else 5 end
   end
   local writer = require("internal.build.writer")
   local written, write_trouble = writer.write_recorded(handle, database, result, started, staged)

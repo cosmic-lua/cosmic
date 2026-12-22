@@ -123,20 +123,22 @@ Every verb exits with one of these codes:
      two digests differ
   2  the command line was refused: a verb, an option or a word it does not take
   3  the tool is older than the tree, and did not rebuild itself
-  4  the code does not compile
+     (`COSMIC_AUTO_BOOT=0`, or a rebuild that failed)
+  4  the code to build, test or run does not compile; `check` and `fix`, which
+     are asked whether it does, give 1
   5  it could not be done: a file that is not there or cannot be read or
      written, input that was refused, a request that failed
 
 `cosmic sandbox` adds 124 to 127, and `cosmic lsp` gives 1 the meaning its
-protocol does. A file run, `-e`, `--standalone`, `cosmic sandbox` and `cosmic
-tailscale run` exit with the status of the program they run.
+protocol does. A verb that runs a program (a file run, `-e`, `--standalone`,
+`sandbox`, `tailscale run`) exits with the program's status.
 
 Standard output holds the result alone. Standard error says what went wrong,
 and ends with a summary: `fix: 3 Teal files, 0 fixed, 12 ms`. A verb whose
 output is data for a pipe prints no summary. `cosmic test` prints its summary
 last on standard output, or on standard error with `--json`.
 
-`cosmic help <verb>` says what the codes mean for one verb.
+`cosmic help <verb>` says more of a verb whose output is data.
 ]]
 
 --- The columns a line of the index may reach. A usage too wide to

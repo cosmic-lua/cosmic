@@ -251,7 +251,7 @@ local function test_a_prefix_two_releases_share_is_refused_naming_both()
   local second = "1234567" .. string.rep("1", 33)
   local ran = run({ "--commit", "1234567" },
     { refs(first, second), ok(entry(first, "2026-10-18T10:00:00Z")), ok(entry(second, "2026-10-17T10:00:00Z")) })
-  failed(ran, first)
+  undone(ran, first)
   assert(ran.err:find(second, 1, true) ~= nil, ran.err)
 end
 

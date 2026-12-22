@@ -296,7 +296,7 @@ local function options_of(argv: {string}): Read
   local absent = TestSelection.absent(selectors, root)
   if #absent > 0 then
     log:complain(TestSelection.unmatched(absent, root))
-    return { code = 1 }
+    return { code = 5 }
   end
   local list = parsed.set["--list"] == true
   if list then

@@ -839,15 +839,35 @@ local function next_line(r: Run, s: Agent.Session, name: string, prompt: string,
   return r.io.read_line("")
 end
 
+--- Why the line's own words name no budget or session, or "": what [`session`] would find once it is under way.
+local function line_refusal(got: Flags.Parsed): string
+  local limits = got.values["--budget"]
+  if limits ~= nil then
+    local budget, why = budget_of(limits)
+    if budget == nil then return why end
+  end
+  local given = got.values["--session"]
+  if given ~= nil then
+    local id, _ = Number.integer(given)
+    if id == nil then return "--session takes a session's id" end
+  end
+  return ""
+end
+
 local function with_session(r: Run, name: string, got: Flags.Parsed, go: function(s: Agent.Session): integer,
                             newest?: boolean, items?: {Attachment.Item}): integer
+  local refusal = line_refusal(got)
+  if refusal ~= "" then
+    r.complain(name .. ": " .. refusal)
+    return bare.refused
+  end
   local db, why = store(r)
   if db == nil then
     r.complain(name .. ": " .. why)
     return bare.undone
   end
   local opened, session_why = session(r, got, db, newest == true, items or {})
-  local code = bare.refused
+  local code = bare.undone
   if opened == nil then
     r.complain(name .. ": " .. session_why)
   else
@@ -1314,7 +1334,7 @@ local function prompt(r: Run, got: Flags.Parsed): integer
   local servers, servers_why = mcp_servers(r, got)
   if servers == nil then
     r.complain("prompt: " .. servers_why)
-    return bare.refused
+    return bare.undone
   end
   local tools, tools_why = tools_of(got)
   if tools == nil then
@@ -1530,7 +1550,7 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
   local servers, servers_why = mcp_servers(r, got)
   if servers == nil then
     r.complain(name .. ": " .. servers_why)
-    return bare.refused
+    return bare.undone
   end
   local holding = session_policy(r, got, here, tools, servers)
   local held_to = holding.policy
@@ -1808,8 +1828,8 @@ local SUBCOMMANDS <const>: {string: function(Run, Flags.Parsed): integer} = {
 }
 
 --- `cosmic agent <subcommand> ...`: runs it and returns the exit code:
---- 0 ok, 1 a turn that failed or a database it could not open, 2 a
---- command line it refuses or a session it cannot start.
+--- 0 ok, 1 a turn that was stopped or spent its budget, 2 a command line
+--- it refuses, 5 a request that failed or a session it cannot start.
 --- @param argv the command line, `agent` at slot 1
 --- @param io where it reads and writes; the process's own when nil
 function verb.run(argv: {string}, io?: verb.Io): integer

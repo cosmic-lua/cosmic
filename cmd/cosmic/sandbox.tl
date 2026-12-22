@@ -30,8 +30,8 @@
 --- or the closure of the literal requires of a script, compiled here, in this unsealed process,
 --- by [`standalone.code`] (what a file run as `--standalone` is) and
 --- sealed as the main. A command line that names two of the three, a module no store holds (a script's
---- require of one included), a `--database` that is not there, or a `--database -` with nothing piped
---- in, is refused (2); a script that cannot be read or does
+--- require of one included), or a `--database -` with nothing piped
+--- in, is refused (2); a `--database` that is not there, a script that cannot be read or does
 --- not compile, or a seal that cannot be written, is a start that failed
 --- (125).
 ---
@@ -696,7 +696,7 @@ local function execute(argv: {string}, io: verb.Io?, held: mut {string}): intege
     sealing = spooled(to.stdin or bare.stdin, held)
   elseif request_database ~= nil then
     local path, why = absolute(request_database, request.cwd)
-    sealing = { path = path, why = why, refused = true }
+    sealing = { path = path, why = why, refused = false }
   elseif request_modules ~= nil then
     local modules = request_modules
     -- The first is the main, which the core runs; the rest are what it

@@ -360,7 +360,7 @@ local function test_a_missing_input_file_exits_5_everywhere(tmp: string)
       { "pack", missing }, { "bom", "list", missing }, { "sql", "SELECT 1", missing .. ".db" }, { "sql", "SELECT 1", missing .. ".csv" },
       { "archive", "list", missing .. ".tar" }, { "hash", missing }, { "json", "$", missing }, { "codec", "hex", missing },
       { "qr", "read", missing }, { "compile", missing .. ".tl" }, { "profile", missing }, { "rand", "pick", missing },
-      { "check", missing .. ".tl" }, { "fix", missing .. ".tl" }, { "check", "--standalone", missing .. ".tl" },
+      { "check", missing .. ".tl" }, { "fix", missing .. ".tl" }, { "check", "--standalone", missing .. ".tl" }, { "test", missing .. "_test.tl" },
       { missing .. ".tl" }, { "--standalone", missing .. ".tl" },
       { "acme", "issue", "--account", missing, "--key", missing, "--webroot", tmp, "example.com" },
   }) do

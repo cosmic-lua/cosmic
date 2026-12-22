@@ -53,8 +53,7 @@ local record bare
   --- The exit code of a run that did what was asked.
   mut ok: integer
   --- The exit code of a run whose answer is no: a checksum that did not
-  --- match, a path or a member that is not there, a value that cannot be
-  --- printed.
+  --- match, a path or a member that is not there.
   mut failed: integer
   --- The exit code of a command line refused as it was typed: an option, a value or a word that the
   --- line alone shows is wrong.

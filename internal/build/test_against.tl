@@ -586,7 +586,7 @@ local function old_of(ask: test_against.Ask): Old
   end
   local standing, standing_trouble = tree.standing(ask.root, ask.built)
   if standing == nil then
-    return { commit = "", why = "--against: " .. standing_trouble, code = 1 }
+    return { commit = "", why = "--against: " .. standing_trouble, code = 5 }
   end
   if standing.own then
     return { commit = "", why = "--against " .. binary .. " is a binary, and in cosmic's own tree a copy of a " ..
@@ -958,12 +958,13 @@ local function against_stored(ask: test_against.Ask, id: string, named_arm: stri
   end)
   if not ok then log:complain(tostring(err)) end
   local _, _ = guard:close()
-  if not ok or missed then return 1 end
+  if not ok then return 5 end
+  if missed then return 1 end
   return 0
 end
 
 --- Runs the compare `ask` asks for and returns the exit code: 0 when both sides timed every bench, 2 for a
---- command line it refuses, 1 when a side failed.
+--- command line it refuses, 1 when a side did not time every bench, 5 when the compare could not run.
 function test_against.run(ask: test_against.Ask): integer
   -- A word shaped as a round's id is a round where the results store has one, else a commit or a binary.
   local stored = stored_round(ask.old)

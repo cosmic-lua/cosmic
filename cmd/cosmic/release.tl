@@ -636,7 +636,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   end
   local second = found[2]
   if prefix ~= nil and second ~= nil then
-    return fail("the commits of two releases start with " .. tostring(prefix) .. ", " .. release.commit ..
+    return undone("the commits of two releases start with " .. tostring(prefix) .. ", " .. release.commit ..
         " and " .. second.commit .. "; give more of it")
   end
 

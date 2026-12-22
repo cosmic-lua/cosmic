@@ -106,6 +106,8 @@ end
 local function test_key_refuses_a_file_that_is_there_and_options_it_does_not_take()
   local world = new_world()
   world.files["account.pem"] = "kept"
+  -- What a refusal of a file says, not of the line.
+  local unusable: {string: boolean} = { ["there already"] = true }
   local cases: {{string}} = {
     { "key account.pem", "there already" },
     { "key", "key takes one file, not 0; usage: cosmic acme key [--rsa [--bits n]] <file>|-\n" },
@@ -124,9 +126,7 @@ local function test_key_refuses_a_file_that_is_there_and_options_it_does_not_tak
       words[#words + 1] = word
     end
     local ran = run(world, words)
-    -- A line that is refused shows the usage; one whose files are of no use exits 5.
-    local code = if ran.err:find("usage: cosmic acme", 1, true) ~= nil then 2 else 5 end
-    assert(ran.code == code and ran.err:find(expected, 1, true) ~= nil, line .. ": " .. ran.err)
+    assert(ran.code == (if unusable[expected] == true then 5 else 2 end) and ran.err:find(expected, 1, true) ~= nil, line .. ": " .. ran.err)
   end
   assert(world.files["account.pem"] == "kept", "the file there is left as it was")
 end
@@ -182,6 +182,9 @@ local function test_issue_refuses_a_line_or_a_key_it_cannot_use()
   world.files["ed25519.pem"] = Key.generate("ed25519"):pem()
   world.files["other.pem"] = assert(world.files["site.pem"])
   local base = "issue --account account.pem --key site.pem --directory " .. DIRECTORY
+  -- What a refusal of a file says, not of the line.
+  local unusable: {string: boolean} = { ["missing.pem: no such file"] = true, ["broken.pem: no private key"] = true,
+    ["ed25519.pem: an Ed25519 key"] = true, ["--key is the account's key"] = true, ["other.pem: holds a private key"] = true }
   local cases: {{string}} = {
     { base .. " --webroot /w", "issue names the certificate's DNS names" },
     { base .. " example.com", "one of --webroot (http-01) and --dns-hook (dns-01)" },
@@ -212,9 +215,7 @@ local function test_issue_refuses_a_line_or_a_key_it_cannot_use()
       words[#words + 1] = word
     end
     local ran = run(world, words)
-    -- A line that is refused shows the usage; one whose files are of no use exits 5.
-    local code = if ran.err:find("usage: cosmic acme", 1, true) ~= nil then 2 else 5 end
-    assert(ran.code == code and ran.err:find(expected, 1, true) ~= nil, line .. ": " .. ran.err)
+    assert(ran.code == (if unusable[expected] == true then 5 else 2 end) and ran.err:find(expected, 1, true) ~= nil, line .. ": " .. ran.err)
   end
   assert(#world.server.log == 0, "nothing is sent for a line refused")
 end

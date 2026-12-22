@@ -223,7 +223,7 @@ end
 local standard: verb.Io = { out = bare.out, err = bare.err, env = Env.get }
 
 --- Runs the action Flags.dispatch read (`read`): asks the server and prints its response, and returns the exit
---- code: 0 ok, 1 a server that failed or refused or a tool's error, 2 a command line it refuses, 5 a write that
+--- code: 0 ok, 1 a tool's error, 2 a command line it refuses, 5 a server that failed or refused or a write that
 --- failed.
 local function run_read(read: verb_spec.Read, to: verb.Io): integer
   local complain = bare.complainer("mcp", to.err)

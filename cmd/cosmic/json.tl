@@ -479,7 +479,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   local encoded, encode_trouble = Json.encode_any(value, { layout = if request.compact then "compact" else "fractured" end })
   if encoded == nil then
     complain(place .. ": " .. plain(tostring(encode_trouble)))
-    return bare.failed
+    return bare.undone
   end
   return written(to.out(encoded .. "\n"))
 end

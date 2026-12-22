@@ -3211,8 +3211,9 @@ local function report(ctx: Run): integer
   local _, _ = log:say("test: " .. test_report.failed(#failures + #refused, total + #refused,
     #errors, clock.took(started) .. assert(ctx.sandbox_summary) .. assert(ctx.share_summary) ..
       (if #errors == 0 then floor_clause(ctx) else "" end), rec.not_run, rec.stopped_by))
-  -- A refused module outranks a failing test: the tests ran on a tree that did not compile.
-  return if #refused > 0 then exit_status.uncompiled else 1 end
+  -- A refused module outranks a failing test: the tests ran on a tree that did not compile. With no test failed, what
+  -- went wrong is the run's own records.
+  return if #refused > 0 then exit_status.uncompiled elseif #failures > 0 then 1 else 5 end
 end
 
 --- The exit code of a run that stopped at `code` after the compile: [`exit_status.uncompiled`] in place of a 1 where a
