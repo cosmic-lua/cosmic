@@ -373,7 +373,9 @@ end
 --- Takes `watch` from among the waits on its descriptor, and the
 --- descriptor from what is polled once none is left. One whose owner says
 --- of its close stays in the epoll set, for its next wait: an event of it
---- meanwhile takes it out ([`epoll_ready`]), and so does its close.
+--- meanwhile takes it out ([`epoll_ready`]), and so does its close. Only
+--- a wait an event ended leaves it there: the set is known to watch this
+--- file then, not one a library closed under the same number.
 local function leave(loop: Loop, watch: Watch)
   local fd = watch.fd
   local entry = assert(loop.watched[fd], "poll: a descriptor stays watched until its last watch leaves")
@@ -384,7 +386,9 @@ local function leave(loop: Loop, watch: Watch)
   watches[count] = nil
   entry.count = count - 1
   if count == 1 then
-    if watch.wait.owned ~= true or loop.registered[fd] == nil then epoll_drop(loop, fd) end
+    if watch.wait.owned ~= true or watch.wait.hit ~= true or loop.registered[fd] == nil then
+      epoll_drop(loop, fd)
+    end
     local slot, top = entry.slot, loop.slots
     local moved = assert(loop.fds[top])
     local moved_events = assert(loop.events[top])

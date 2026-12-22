@@ -2011,6 +2011,28 @@ local function test_an_owned_descriptor_stays_in_the_set_until_its_owner_closes_
   assert(left == true, "the set lets it go as it closes")
 end
 
+--- A wait no event ended leaves nothing in the set, which may hold another file under the number: the next wait adds the
+--- descriptor afresh.
+local function test_an_owned_descriptor_whose_wait_ran_out_leaves_the_set()
+  local high = 256
+  local _, _, unopened = sys.fd_flags(high)
+  if unopened == nil then Test.skip("descriptor 256 is open already") end
+  local probe, _, none = sys.epoll_create()
+  if probe == nil then Test.skip("no epoll here: errno " .. tostring(none)) end
+  local _, _ = sys.close(probe!)
+  if probe ~= high then Test.skip("an epoll instance is not given descriptor 256") end
+  local a = assert(sys.pipe())
+  local left: boolean? = nil
+  Poll.run(function()
+    assert(not owned(a.reader, sys.POLLIN, Clock.ms(5)))
+    local added, _, _ = sys.epoll_ctl(high, "add", a.reader, sys.POLLIN, 0)
+    left = added
+  end)
+  local _, _ = sys.close(a.reader)
+  local _, _ = sys.close(a.writer)
+  assert(left == true, "the set lets it go as its wait runs out")
+end
+
 --- What comes on an owned descriptor while nothing waits on it neither keeps the run from sleeping nor is lost to the
 --- next wait.
 local function test_an_owned_descriptor_ready_between_waits_wakes_the_next_one()
