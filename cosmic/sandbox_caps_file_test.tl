@@ -112,3 +112,81 @@ local function test_a_grant_of_a_bind_alias_of_a_capped_dir_is_refused(tmp: stri
   -- An alias granted no more than the cap gives is held, and so is one capped by its own name, and a sibling.
   assert(got["plain"] == "" and got["capped"] == "" and got["sibling"] == "", said)
 end
+
+--- In a user and mount namespace of its own, mounts an overlay at `args[4]` of lower directory `args[2]` and upper
+--- directory `args[3]`, beneath the cap `args[1]` (work directory `args[5]`), and a bind that a later mount at
+--- `args[6]` hides; says what [`Sandbox.caps_unreached`] makes of a writable grant of the overlay
+--- (`overlay=<why>`), of a sibling of the cap that holds none (`sibling=<why>`), and of the hidden bind's place
+--- (`hidden=<why>`), or `skip=<why>` where the namespace or the overlay cannot be made. CLONE_NEWUSER 0x10000000,
+--- CLONE_NEWNS 0x20000; MS_BIND 4096, MS_REC 16384, MS_PRIVATE 262144.
+test_child.register("overlay", function(args: {string}): integer
+  local capped, lower, upper, point, work, hiding = args[1]!, args[2]!, args[3]!, args[4]!, args[5]!, args[6]!
+  local uid, gid = sys.getuid(), sys.getgid()
+  local shared, shared_why = testing.unshare(0x10000000 | 0x20000)
+  if not shared then
+    print("skip=unshare: " .. tostring(shared_why))
+    return 0
+  end
+  local function wrote(path: string, text: string): boolean
+    local fd = sys.open(path, sys.O_WRONLY)
+    if fd == nil then return false end
+    local n = sys.write(fd, text)
+    local closed, _ = sys.close(fd)
+    return closed == true and n == #text
+  end
+  if not (wrote("/proc/self/setgroups", "deny") and wrote("/proc/self/uid_map", string.format("%d %d 1", uid, uid)) and
+      wrote("/proc/self/gid_map", string.format("%d %d 1", gid, gid))) then
+    print("skip=the namespace's id maps cannot be written")
+    return 0
+  end
+  local private, private_why = testing.mount(nil, "/", nil, 262144 | 16384)
+  if not private then
+    print("skip=mount /: " .. tostring(private_why))
+    return 0
+  end
+  local options = "lowerdir=" .. lower .. ",upperdir=" .. upper .. ",workdir=" .. work
+  local mounted, mounted_why = testing.mount("overlay", point, "overlay", 0, options)
+  if not mounted then
+    print("skip=mount overlay: " .. tostring(mounted_why))
+    return 0
+  end
+  -- A bind of the cap at `hiding`/inner, hidden by a later tmpfs at `hiding`.
+  local bound, bound_why = testing.mount(capped, hiding .. "/inner", nil, 4096)
+  local covered, covered_why = testing.mount("tmpfs", hiding, "tmpfs", 0)
+  if not (bound and covered) then
+    print("skip=mount " .. hiding .. ": " .. tostring(bound_why or covered_why))
+    return 0
+  end
+  local cap: Sandbox.Grant = { at_most = capped, letters = "r" }
+  local above = Fs.dirname(capped)
+  print("overlay=" .. unreached({ grants = { { path = above, letters = "r" }, { path = point, letters = "rw" }, cap } }))
+  print("sibling=" .. unreached({ grants = { { path = above, letters = "r" }, { path = lower, letters = "rw" }, cap } }))
+  print("hidden=" .. unreached({ grants = { { path = above, letters = "r" }, { path = hiding, letters = "rwc" }, cap } }))
+  return 0
+end)
+
+--- An overlay whose upper directory lies beneath a cap shows the capped files at its own point, which the cap does
+--- not meet by name: a writable grant of it is refused. A mount a later one hides shows nothing, so a grant of the
+--- place that hides it is not.
+local function test_a_grant_of_an_overlay_of_a_capped_dir_is_refused(tmp: string)
+  local base = assert(sys.realpath(tmp))
+  local capped = base .. "/data/.git"
+  for _, dir in ipairs({ capped .. "/upper", base .. "/lower", base .. "/work", base .. "/merged",
+      base .. "/hiding/inner" }) do
+    assert(Fs.mkdirs(dir))
+  end
+  local started = Test.cosmic(test_child.words(base, "cosmic.sandbox_caps_file_test", "overlay",
+    { capped, base .. "/lower", capped .. "/upper", base .. "/merged", base .. "/work", base .. "/hiding" }),
+    { timeout_ns = Child.FOREVER, stdout = "capture", stderr = "stdout" })
+  local result = assert(Child.run(started.argv, started.options))
+  local said = result.stdout or ""
+  assert(result.code == 0, tostring(result.code) .. ": " .. said)
+  local skip = said:match("skip=([^\n]*)")
+  if skip ~= nil then Test.skip(skip) end
+  local got: mut {string: string} = {}
+  for name, why in said:gmatch("(%w+)=([^\n]*)") do
+    got[name] = why
+  end
+  assert((got["overlay"] or ""):find("a mount that shows cap", 1, true) ~= nil, said)
+  assert(got["sibling"] == "" and got["hidden"] == "", said)
+end
