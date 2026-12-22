@@ -2406,7 +2406,7 @@ local function finish_build(ctx: Ctx, build: Build, frames_names: {{string}}) --
     for _, p in ipairs(build.tparams) do
       bare.tparams[#bare.tparams + 1] = { name = p.name }
     end
-    local _ = pcall(function() -- checked: alternatives_as_value
+    local _, _ = pcall(function()
       store:define(build.decl, bare)
     end)
     return

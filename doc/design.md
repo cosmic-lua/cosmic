@@ -1417,9 +1417,10 @@ may be nil. a bounded type variable never is, `T is Some` among them.
 a test of the first local of `local v, why = f()` narrows the others.
 `match` takes a value apart by its type and no call by its lists.
 
-such a call is no statement (`failure_ignored`). its values are
+such a call is no statement, and is given to no single name that
+nothing reads (`local _ = f()`, `failure_ignored`). its values are
 bound, or they are discarded on purpose with
-`local _, _ = f()`. `assert(f())` gives the values of one list: the
+`local _, _ = f()`. a `<close>` local is never nil, for the same reason. `assert(f())` gives the values of one list: the
 list whose first value is never nil or false, where every other list's
 is `nil` or `false`. the failure a library returns is a
 [`cosmic.failure`]. it holds its message, the path it concerns and its

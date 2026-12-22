@@ -254,14 +254,15 @@ function verb.show(plan: verb.Plan, url: string, err: function(line: string))
   env["TS_AUTHKEY"] = nil
   env["TS_AUTH_KEY"] = nil
   -- `open` says on stderr why it opened nothing; a browser's own is noise.
-  local child <close>, why = Child.start(argv, {
+  local started, why = Child.start(argv, {
     timeout_ns = Child.FOREVER, env = env, stdin = "null", stdout = "null",
     stderr = if argv[1] == OPEN then nil else "null" end,
   })
-  if child == nil then
+  if started == nil then
     err("cosmic: tailscale: could not open the browser: " .. tostring(why))
     return
   end
+  local child <close> = started
   local result, _ = child:wait()
   if result ~= nil and not result.ok then
     local how = if result.code ~= nil then "exit " .. tostring(result.code) else "signal " .. tostring(result.signal) end

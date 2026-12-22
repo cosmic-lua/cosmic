@@ -467,7 +467,7 @@ Codes.catalog = {
   {
     code = "failure_ignored", rule = "multiple returns are bound and tested",
     why = "a function that answers one of several value lists answers a failure in one of them; a call standing as a " ..
-      "statement drops which list it answered, so a failure would pass unseen",
+      "statement, or given to `_` alone, drops which list it answered, so a failure would pass unseen",
     fix = "bind its values and test the first (`local v, why = <call>`), or discard them on purpose: " ..
       "`local _, _ = <call>`",
   },
@@ -573,9 +573,11 @@ Codes.catalog = {
   {
     code = "close_not_closable", rule = "compiler-written classes",
     why = "`<close>` calls the `__close` of the value's metatable at the end of the block and raises where there " ..
-      "is none, so the local holds nil, or a class or userdata record that declares `__close` as a method " ..
-      "(taking the value, and the error object as `any` if it likes, and answering nothing)",
-    fix = "declare `function __close(self)` as a method on the type <name> holds, or release the value by hand",
+      "is none, so the local holds a class or userdata record that declares `__close` as a method " ..
+      "(taking the value, and the error object as `any` if it likes, and answering nothing); it closes nothing for nil, " ..
+      "so the local is never nil, and an opener that failed is seen where it failed",
+    fix = "declare `function __close(self)` as a method on the type <name> holds, or release the value by hand; take a " ..
+      "value that may be nil with `<value>!`, or test it first",
   },
   {
     code = "setmetatable_call", rule = "dispatch only through declared types",

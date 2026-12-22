@@ -732,6 +732,9 @@ end
 
 local ows <const> = Fields.ows
 
+--- What a reply with no Reader body holds in place of the drop of one.
+local NOTHING_TO_DROP <const> = Defer.new(function() end)
+
 --- The codings the server writes, best first.
 local CODINGS <const>: {string} = { "zstd", "gzip" }
 
@@ -1226,7 +1229,7 @@ local function exchange(s: Serving, link: Link, head: wire.Head): boolean
   -- A task killed while it sends (a slow client when the server stops
   -- past its grace) runs only its `<close>` locals: the Reader body is
   -- closed there, so what its close releases (an upload's files) goes.
-  local dropping: Defer? = nil
+  local dropping = NOTHING_TO_DROP
   if given.body ~= nil and not given.body is string then
     dropping = Defer.new(function()
       if not ended then drop_body(given) end

@@ -409,11 +409,18 @@ end
 
 -- `<close>` ---------------------------------------------------------------------------------------------------
 
-local function test_a_close_local_holds_nil_or_a_class_that_declares_close()
+local function test_a_close_local_holds_a_class_that_declares_close_and_never_nil()
   local head = "local class Guard\n  n: integer\n  function __close(self)\n  end\nend\n" ..
     "local class Plain\n  n: integer\nend\n"
-  accepted(head .. "local g <close>: Guard = { n = 1 }\nlocal h <close>: Guard? = nil\nlocal i <close> = nil\n" ..
+  accepted(head .. "local g <close>: Guard = { n = 1 }\n" ..
       "local function make(): Guard\n  return { n = 2 }\nend\nlocal j <close> = make()\n")
+  -- Lua closes nothing for nil, so a value that was not made would pass unseen: `!` raises there, and a test narrows
+  local open = "local function open(on: boolean): Guard?\n  if on then\n    return { n = 1 }\n  end\n  return nil\nend\n"
+  accepted(head .. open .. "local h <close> = open(true)!\n")
+  accepted(head .. open .. "local v = open(true)\nif v ~= nil then\n  local h <close> = v\nend\n")
+  refused(head .. open .. "local h <close> = open(true)\n", "close_not_closable", "`h` is a `<close>` local of `Guard?`, which may be nil")
+  refused(head .. "local h <close>: Guard? = nil\n", "close_not_closable", "which may be nil")
+  refused(head .. "local i <close> = nil\n", "close_not_closable", "which may be nil")
   refused(head .. "local p <close>: Plain = { n = 1 }\n", "close_not_closable",
     "`p` is a `<close>` local of `Plain`, and the class `Plain` declares no `__close`")
   refused(head .. "local p <close>: Plain? = nil\n", "close_not_closable")
@@ -491,7 +498,7 @@ local function test_close_not_closable_says_an_interface_with_close_is_not_a_cla
       "local record Lib\n  type Closer = Closer\n  open: function(): Closer?, string\nend\nreturn Lib\n" }
   local head = "local Lib = require(\"lib\")\n"
   refused_with_fix(head .. "local x <close> = assert(Lib.open())\n", "`Closer` is not a class: it is an interface with", lib_fix, modules)
-  -- the reason and the fix agree for an optional and for a union
+  -- a value that may be nil is first one to test; of what is not closable at all, the reason and the fix agree for a union too
   refused_with_fix(own .. "local function f(c: Closer?)\n  local x <close> = c\nend\n",
     "of the union is not closable: `Closer` is not a class: it is an interface with a `__close`",
     "declare `Closer` as a class with `function __close(self)`")
@@ -564,7 +571,7 @@ end
 local function test_a_close_local_holds_a_userdata_record_that_declares_close_as_a_method()
   -- from any module: the declaration is taken as true, in the core's or a program's
   for _, module in ipairs({ "dev", "internal.cosmic.dev" }) do
-    accepted(with_dev(module, "local h <close> = dev.open()\nlocal g <close> = dev.make()\n" ..
+    accepted(with_dev(module, "local h <close> = dev.open()!\nlocal g <close> = dev.make()\n" ..
         "local function f(handle: dev.Handle)\n  local x <close> = handle\nend\n"), nil, { [module] = DEV })
   end
 end

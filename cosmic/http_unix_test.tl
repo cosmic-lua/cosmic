@@ -543,7 +543,7 @@ local function test_a_signal_is_the_readers_wherever_the_request_was_sent(tmp: s
     end
     local _ = past_head(conn)
     assert(conn:write("HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nabcd"))
-    local _ = conn:read()
+    local _, _ = conn:read()
   end, [[
 local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")

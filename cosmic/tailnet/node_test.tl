@@ -1669,7 +1669,7 @@ local function test_a_poll_login_waits_out_a_long_rate_limit()
     end
     eventually(function(): boolean return world.rate_limited_asks >= 1 end, "a rate-limited login")
     -- The backoff alone would have asked again after 1 second.
-    local _ = Clock.sleep(Clock.seconds(2))
+    local _, _ = Clock.sleep(Clock.seconds(2))
     assert(world.rate_limited_asks == 1, tostring(world.rate_limited_asks))
     local started = Clock.monotonic_ns()
     a:close()

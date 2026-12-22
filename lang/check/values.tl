@@ -138,6 +138,16 @@ function ValueLists.first_value(ctx: Ctx, node: Ast.Node, alts: {Alt}): Type
   return ctx.invalid
 end
 
+--- Reports the call `node`, which answers one of the lists `alts`, where `how` ("as a statement it") drops which one.
+function ValueLists.ignored(ctx: Ctx, node: Ast.Node, alts: {Alt}, how: string)
+  local call = Naming.call(ctx, node)
+  report(ctx, "failure_ignored", node, subject(ctx, node) .. " answers one of " .. tostring(#alts) .. " lists of values, " ..
+      "one of which may be a failure, and " .. how .. " drops which one it answered, so a failure would pass unseen",
+    "bind its values and test the first (`local " .. Naming.bound(alts) .. " = " .. call .. "`), " ..
+      (if ValueLists.asserted(ctx, alts, true) ~= nil then "raise where it fails with `" .. call .. "!`, " else "" end) ..
+      "or discard them on purpose: `local " .. Naming.bound(alts, true) .. " = " .. call .. "`")
+end
+
 --- The value of a call that answers `alts` where Lua keeps its first value alone: an operand, an argument before the
 --- last, a parenthesized call, the value of one name. Where the lists are told apart by a nil first value
 --- ([`ValueLists.optional_first`]), that is the optional of the value, and the failure is dropped; else as

@@ -242,7 +242,7 @@ exit 3
 ```
 
 `local sleeper <close> = ...` ends the child when the block ends,
-whatever way it ends. `<close>` accepts nil and closes nothing, so a
+whatever way it ends. `<close>` takes no value that may be nil, because a
 failed start would go unnoticed: `assert` comes first. `cosmic docs language` says more about `<close>`.
 
 ## ending early

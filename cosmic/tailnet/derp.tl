@@ -127,7 +127,7 @@ local class Client
       if not ok then return nil, why end
     end
     self.writing = true
-    local _ <close> = self.written
+    local _ <close> = self.written!
     local ok, why = self.writer:write(bytes)
     if not ok then
       local broken = Failure.new("derp: writing a frame failed, which ends the connection: " .. tostring(why))

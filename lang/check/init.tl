@@ -40,8 +40,8 @@
 --- every field, `?` ones as `name = nil` ([`Check.Checked.literals`] tells the code generator which literals make
 --- one); there is no other way to make one, so a declaration used as a value is a type of its own, no `setmetatable`
 --- call is typed (`setmetatable_call`), and a literal or an `is` of a class is allowed only where the class's table
---- is in reach (`class_scope`). A `<close>` local holds nil, or a class or userdata record that declares
---- `__close` as a method (`close_not_closable`).
+--- is in reach (`class_scope`). A `<close>` local holds a class or userdata record that declares `__close` as a
+--- method, and never nil (`close_not_closable`).
 ---
 --- **Flow.** The walk keeps what is known at the point it has reached ([`lang.flow`]): a place a test narrowed, a local
 --- not yet assigned, and whether control reaches the point. A place is a local, or a path of fixed fields (not `mut`) of
@@ -823,6 +823,24 @@ local function no_value_fix(ctx: Ctx, values: {Ast.Exp}, n: integer, what: strin
   return "give " .. plural(n, "value") .. ", or remove the " .. what .. "s that have none"
 end
 
+--- The one name `node` gives a value to and drops it by: `_`, or a local that begins with `_` and nothing reads. Nil for any
+--- other statement. A `<close>` local is read where its block ends.
+local function dropping_name(ctx: Ctx, node: Ast.Node): string?
+  if node.kind == "Local" then
+    local b = node.bindings[1]
+    local held = if b ~= nil then ctx.scoped.vars[b.id] else nil end
+    if b ~= nil and held ~= nil and b.attr ~= "close" and b.name:sub(1, 1) == "_" and #held.reads == 0 then
+      return b.name
+    end
+  elseif node.kind == "Assign" then
+    local target = node.targets[1]
+    if target ~= nil and target.kind == "Name" and target.text == "_" then
+      return "_"
+    end
+  end
+  return nil
+end
+
 --- Checks that `n` names or targets are given `vals`, reporting the names left without a value and the values no name
 --- takes. `values` are the expressions written.
 local function check_counts(ctx: Ctx, node: Ast.Node, n: integer, vals: Values, values: {Ast.Exp}, what: string): boolean
@@ -831,6 +849,11 @@ local function check_counts(ctx: Ctx, node: Ast.Node, n: integer, vals: Values, 
   local open = vals.tail ~= nil or vals.lists ~= nil
   local several, last = vals.lists, vals.last
   if several ~= nil and last ~= nil and n == 1 and written == 1 then
+    local dropped = dropping_name(ctx, node)
+    if dropped ~= nil then
+      ValueLists.ignored(ctx, last, several, "given to " .. quoted(dropped) .. " alone it")
+      return false
+    end
     -- One name keeps the first value alone: `string?` from `Fs.read(path)`, or refused where the lists are not told apart.
     local first = ValueLists.kept_value(ctx, last, several)
     if first.tag == "invalid" then
@@ -858,12 +881,13 @@ local function check_counts(ctx: Ctx, node: Ast.Node, n: integer, vals: Values, 
   return true
 end
 
---- Whether a value of type `t` is nil or a value of a class or userdata record that declares `__close` as a method that
+--- Whether a value of type `t` is one of a class or userdata record that declares `__close` as a method that
 --- is what Lua calls ([`Declarations.close_is_callable`], the one check a class's declaration is held to as well): the
 --- value, and the error object if it likes, returning nothing. Every overload must be one. That is what a `<close>`
 --- local holds. The declaration of a userdata record is
 --- taken as true: whether any declaration matches its implementation is not this rule's to ask. A record or interface
---- is made by a table literal and may lack the member. `invalid` and `never` stand for a mistake already reported.
+--- is made by a table literal and may lack the member. `invalid` and `never` stand for a mistake already reported. Nil is
+--- for [`check_closable`] to refuse.
 local function closable(t: Type): boolean
   local tag = t.tag
   if tag == "nil" or tag == "invalid" or tag == "never" then
@@ -895,10 +919,20 @@ local function closable(t: Type): boolean
   return false
 end
 
---- Reports the `<close>` local `b`, of type `t`, unless it holds nil or a class or userdata record that declares `__close`
---- as a method.
-local function check_closable(ctx: Ctx, b: Ast.Binding, t: Type)
+--- Reports the `<close>` local `b`, of type `t`, given the value `written`, unless it holds a class or userdata record that
+--- declares `__close` as a method, and is never nil: Lua closes nothing for nil, so an opener that failed would pass unseen.
+local function check_closable(ctx: Ctx, b: Ast.Binding, t: Type, written?: Ast.Exp)
   if closable(t) then
+    if t.tag == "nil" or nilable(t) then
+      local call = if written ~= nil then peel(written) else nil end
+      local made = if call ~= nil and (call.kind == "Call" or call.kind == "MethodCall") then Naming.call(ctx, call) else nil end
+      local kind = show(ctx, ctx.store:non_nil(t))
+      report(ctx, "close_not_closable", b, quoted(b.name) .. " is a `<close>` local of " .. tq(ctx, t) .. ", which may be nil, and " ..
+          "Lua closes nothing for nil: a value that was not made would pass unseen",
+        (if made ~= nil then "take the value with `" .. made .. "!`, which raises where there is none, or bind it and test it " ..
+            "first" else "test the value first" end) .. " (`if v ~= nil then local " .. b.name .. " <close> = v ... end`)" ..
+          (if t.tag == "nil" then "" else ", so that the local is " .. quoted(kind) end), { show(ctx, t) })
+    end
     return
   end
   --- The type that `closable` refused in `ty` (`ty` itself, or the first member of a union that is none) when it is an
@@ -993,8 +1027,8 @@ local function check_closable(ctx: Ctx, b: Ast.Binding, t: Type)
           "it does, call its close function by hand and make " .. quoted(b.name) .. " an ordinary local"
         end)
       else
-      "declare `function __close(self)` as a method on the class or userdata record " .. quoted(b.name) .. " holds (or hold " ..
-        "nil), or release the value by hand and make " .. quoted(b.name) .. " an ordinary local"
+      "declare `function __close(self)` as a method on the class or userdata record " .. quoted(b.name) .. " holds, " ..
+        "or release the value by hand and make " .. quoted(b.name) .. " an ordinary local"
       end), { show(ctx, t) })
 end
 
@@ -1203,7 +1237,7 @@ local function local_statement(ctx: Ctx, s: Ast.Local)
       ctx.flow = Flow.narrow(ctx.flow, id_key(ctx, b.id), given, want)
     end
     if b.attr == "close" then
-      check_closable(ctx, b, ctx.vars[b.id]) -- checked: index_may_be_nil
+      check_closable(ctx, b, ctx.vars[b.id], written) -- checked: index_may_be_nil
       Tests.closes(ctx)
     end
   end
@@ -2610,12 +2644,7 @@ local function stat(ctx: Ctx, s: Ast.Stat)
     if (c.kind == "Call") or (c.kind == "MethodCall") then
       local alts = lists_of(ctx, c, nil)
       if #alts > 1 then
-        local call = Naming.call(ctx, c)
-        report(ctx, "failure_ignored", c, subject(ctx, c) .. " answers one of " .. tostring(#alts) .. " lists of values, " ..
-            "one of which may be a failure, and as a statement it drops which one it answered, so a failure would pass unseen",
-          "bind its values and test the first (`local " .. Naming.bound(alts) .. " = " .. call .. "`), " ..
-            (if ValueLists.asserted(ctx, alts, true) ~= nil then "raise where it fails with `" .. call .. "!`, " else "" end) ..
-            "or discard them on purpose: `local " .. Naming.bound(alts, true) .. " = " .. call .. "`")
+        ValueLists.ignored(ctx, c, alts, "as a statement it")
       end
     end
   elseif (s.kind == "Assign") then
