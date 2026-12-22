@@ -344,6 +344,7 @@ The other workflows, by job, run:
 - fuzz.yml `fuzz`: `fuzz` and `fuzz-cancelled`, [`ci/fuzz.tl`]
 - ci-images.yml: `image-build` and `image-publish`, [`ci/images.tl`]
 - zig-mirrors.yml `check`: `zig-mirrors`, [`ci/zig_mirrors.tl`]
+- agent-eval.yml `eval`: `identity-run`, [`ci/identity.tl`]
 
 A person runs `report` ([`ci/report.tl`]) and `train-by-hand`
 ([`ci/train.tl`]); `bin/cosmic check .` runs `check-islands`
@@ -660,6 +661,7 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/fuzz.tl`]: fuzz.tl
 [`ci/github.tl`]: github.tl
 [`ci/host_id.tl`]: host_id.tl
+[`ci/identity.tl`]: identity.tl
 [`ci/images.tl`]: images.tl
 [`ci/islands.tl`]: islands.tl
 [`ci/jobs.tl`]: jobs.tl
