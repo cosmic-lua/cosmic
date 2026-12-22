@@ -10,6 +10,7 @@ local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local Test = require("cosmic.test")
+local caches = require("internal.build.caches")
 local launcher_cache_fixture = require("internal.build.launcher_cache_fixture")
 local support = require("internal.build.test_support_fixture")
 
@@ -68,9 +69,11 @@ end
 --- in the bench's own directory and not in the batch's, so one batch alone makes it.
 local function launching(b: Bench.B, argv: {string}, root: string)
   local env = launcher_cache_fixture.environment()
-  local cache = assert(env["TMPDIR"], "a test has a directory of its own") .. "/home/.cache/cosmic/cores"
+  env["HOME"] = assert(env["TMPDIR"], "a test has a directory of its own") .. "/home"
+  env["COSMIC_PORTABLE_CACHE"] = nil
+  env["XDG_CACHE_HOME"] = nil
+  local cache = assert(caches.cores(env), "the launcher has a cache under HOME")
   assert(Fs.mkdirs(cache))
-  launcher_cache_fixture.name_leaf(env, cache)
   local options: Child.Options = { cwd = root, env = env, stdout = "capture", stderr = "stdout",
     timeout_ns = Clock.seconds(60) }
   if launcher_cache_fixture.stamps(cache) == 0 then
