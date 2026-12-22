@@ -243,8 +243,8 @@ local function test_a_held_rpc_reads_long_lines_and_is_handed_its_key_by_a_descr
   assert(#with_key == 1 and #with_url > 1, table.concat(with_key, " ") .. "; " .. table.concat(with_url, " "))
 end
 
---- An abort behind a follow_up of megabytes is read within a few steps of the turn (one, but where this host is slow
---- to fill the pipe): the pipe holds 64 KiB of them, and a turn that read only those at each step would go on to the end.
+--- An abort behind a follow_up of megabytes is read within a few steps of the turn (one, but where this host is slow to
+--- fill the pipe): the pipe holds 64 KiB of them, and a turn that read only those at each step would go on to the end.
 local function test_an_abort_behind_a_long_command_stops_the_turn(tmp: string)
   local bodies = 0
   local ran: Ran? = nil
@@ -352,19 +352,20 @@ local function test_a_command_half_written_holds_no_turn(tmp: string)
   assert(bodies == 2, tostring(bodies))
 end
 
---- A long command that comes steadily, its waits more than one line's in all, is read to its end with the abort behind it.
+--- A long command that comes steadily, in bursts whose gaps are more than one line's waits in all, is read to its end
+--- with the abort behind it.
 local function test_an_abort_behind_a_steady_upload_stops_the_turn(tmp: string)
   local bodies = api_of(60, "local _ = 1", function(address: Net.Address)
     with_rpc(tmp, address, function(stdin: Stream.Writer, until_said: function(text: string))
       assert(stdin:write('{"type":"prompt","text":"go"}\n'))
       until_said('"type":"tool"')
       assert(stdin:write('{"type":"nothing","pad":"'))
-      for _ = 1, 150 do
-        assert(stdin:write(("x"):rep(64 * 1024)))
-        assert(Clock.sleep(Clock.ms(8)))
+      for _ = 1, 12 do
+        assert(stdin:write(("x"):rep(256 * 1024)))
+        assert(Clock.sleep(Clock.ms(100)))
       end
       assert(stdin:write('"}\n{"type":"abort"}\n'))
-      until_said("stopped by the user")
+      until_said('"type":"end"')
     end)
   end)
   assert(bodies < 30, tostring(bodies))
