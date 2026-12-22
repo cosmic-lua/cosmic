@@ -45,16 +45,7 @@ local function octal(text: string): integer
   return assert(math.tointeger(tonumber(text, 8)))
 end
 
---- The user ids a `Uid:` line of /proc/self/status lists, as a fake
---- prints them for `status-field Uid`: real, effective, saved and
---- filesystem.
-local function uids(said: string): {integer}
-  local found: mut {integer} = {}
-  for number in said:gmatch("%d+") do
-    found[#found + 1] = assert(math.tointeger(tonumber(number)))
-  end
-  return found
-end
+local uids = ChildPolicy.uids
 
 --- Skips the test where this worker is not root, as a root caller's tests need:
 --- every sandboxed worker's case.

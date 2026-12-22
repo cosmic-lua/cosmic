@@ -15,11 +15,7 @@ Test.policy{ profiles = { "cosmic" } }
 --- day is the UTC one.
 local WHO <const>: Git.Person = { name = "Test", email = "test@example.com", time = 1767225900, tz = "-0800" }
 
---- Writes `text` at `root`/`path`, making its directories.
-local function put(root: string, path: string, text: string)
-  assert(Fs.mkdirs(Fs.dirname(root .. "/" .. path)))
-  assert(Fs.write(root .. "/" .. path, text))
-end
+local put = GitFixture.put
 
 --- An empty repository at `root`, as `git init` makes one.
 local function empty(root: string)

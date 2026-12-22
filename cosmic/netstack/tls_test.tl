@@ -14,12 +14,7 @@ local TlsFixture = require("internal.build.tls_fixture")
 
 Test.policy{ grants = { { path = "testdata/tls", letters = "r" } } }
 
---- A's pair (localhost, *.a.test), loaded.
-local function certs(): Tls.Certs
-  local made = Tls.certs(Tls.static({ TlsFixture.pair("a") }))
-  assert(made:load())
-  return made
-end
+local certs = TlsFixture.certs
 
 --- A client that trusts testdata/tls's CA alone.
 local function trusting(): Tls.Client

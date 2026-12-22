@@ -536,7 +536,7 @@ local RECORDS <const> = [[CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY K
 --- most of its time.
 ---
 --- `coverage_by_test` is the table of rows before `hits_by_test`: the same, but each line a number of its own, where
---- `hits_by_test` writes a run of adjacent lines as one ([`internal.build.test`]'s `runs_of`). A binary before that reads
+--- `hits_by_test` writes a run of adjacent lines as one ([`internal.cosmic.text`]'s `runs`). A binary before that reads
 --- `coverage_by_test` alone, so it never reads a run as two lines. This one writes and reads none there, and prunes
 --- them as before. Every key holds the code of [`internal.build.shared_verdicts`] ([`internal.build.test_key`]), which changed with the
 --- runs, so no verdict a binary from before reached stands for this one, nor one of this for that.

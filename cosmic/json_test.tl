@@ -8,6 +8,7 @@ local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
 local Test = require("cosmic.test")
 local Bench = require("cosmic.bench")
+local JsonFixture = require("internal.build.json_fixture")
 
 -- TODO: once a test can build a value its type refuses without a cast, the casts left here go: a marked array with a string key, an array with an element at 1 << 40, `max_depth = 1.5`, a map holding `print`, and [`Json.null`] indexed as a table (json_path_test.tl keeps one: the step 1.5 in Json.Steps).
 
@@ -24,13 +25,7 @@ local record Sample
   canonical: string
 end
 
---- The value and an empty message, or a failed assertion naming the
---- message.
-local function decoded(text: string, opts?: Json.DecodeOptions): Json.Value?
-  local value, err = Json.decode(text, opts)
-  assert(err == nil, "decode failed on " .. text .. ": " .. tostring(err))
-  return value
-end
+local decoded = JsonFixture.decoded
 
 local function encoded(value: any, opts?: Json.EncodeOptions): string
   local text, err = Json.encode_any(value, opts)
@@ -1456,14 +1451,7 @@ local function test_to_value_copies_a_shared_table_once()
   assert(rawequal(top[1], top[2]), "the shared table below the top is copied once")
 end
 
---- `leaf` inside `levels` arrays.
-local function wrapped(leaf: Json.Value, levels: integer): Json.Value
-  local out = leaf
-  for _ = 1, levels do
-    out = { out }
-  end
-  return out
-end
+local wrapped = JsonFixture.wrapped
 
 local function test_to_value_refuses_a_shared_table_reached_again_past_the_depth_limit()
   local shared: {Json.Value} = { 1 }

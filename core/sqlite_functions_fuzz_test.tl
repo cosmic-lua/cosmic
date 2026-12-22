@@ -15,15 +15,11 @@
 
 local Fuzz = require("cosmic.fuzz")
 local Sqlite = require("cosmic.sqlite")
+local FuzzFixture = require("internal.build.fuzz_fixture")
 
 local handle = assert(Sqlite.memory())
 
---- Field `i` of an unpacked input, which the generators pack whole.
-local function unpacked(fields: {string}, i: integer): string
-  local field = fields[i]
-  assert(field, "the generator packs field " .. tostring(i))
-  return field
-end
+local unpacked = FuzzFixture.field
 
 --- The first of `rows`, which the statement is known to yield.
 local function first_row(rows: Sqlite.Rows): Sqlite.Row

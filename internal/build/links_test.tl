@@ -10,6 +10,7 @@ local Node = require("internal.build.syntax_node")
 local SyntaxLinks = require("internal.build.syntax_links")
 local SyntaxLinkText = require("internal.build.syntax_link_text")
 local String = require("cosmic.string")
+local StringListFixture = require("internal.build.string_list_fixture")
 
 --- The docs fixture builds its database with the tree's own code.
 Test.policy{ grants = { { path = "core", letters = "r" } } }
@@ -28,10 +29,7 @@ local function parsed(text: string): {string}
   return out
 end
 
-local function same(got: {string}, want: {string})
-  local a, b = table.concat(got, "\n"), table.concat(want, "\n")
-  assert(a == b, "got:\n" .. a .. "\nwant:\n" .. b)
-end
+local same = StringListFixture.check_same
 
 local function test_each_form_is_a_link()
   same(parsed(lines(

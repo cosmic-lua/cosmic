@@ -2,6 +2,7 @@
 --- one), and the words a finding is refused in, which a compile and the check of the tree share.
 local Ceilings = require("internal.build.ceilings")
 local Test = require("cosmic.test")
+local TextFixture = require("internal.build.text_fixture")
 
 Test.policy{}
 
@@ -9,10 +10,7 @@ local function finding(code: string, y: integer): Ceilings.Finding
   return { code = code, y = y, x = 3, msg = "message " .. tostring(y), fix = "fix " .. tostring(y) }
 end
 
---- Whether `text`, which may be absent, holds `needle`.
-local function has(text: string?, needle: string): boolean
-  return text ~= nil and text:find(needle, 1, true) ~= nil
-end
+local has = TextFixture.holds
 
 --- A project holds no marker: its findings are all refused, and the lines say the count alone, not what a marker holds.
 local function test_a_markerless_text_lists_every_finding_without_a_marker_to_add()

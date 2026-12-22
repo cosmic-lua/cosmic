@@ -1,15 +1,9 @@
 local Diff = require("cosmic.diff")
 local Fs = require("cosmic.fs")
 local Patch = require("cosmic.patch")
+local DrawFixture = require("internal.build.draw_fixture")
 
---- A generator of integers in [1, n], the same for a seed on every host.
-local function drawer(seed: integer): function(integer): integer
-  local state = seed
-  return function(n: integer): integer
-    state = (state * 1103515245 + 12345) % 2147483648
-    return (state // 65536) % n + 1
-  end
-end
+local drawer = DrawFixture.drawer
 
 --- An entry that turns `old` into `new` at `name`.
 local function modify(name: string, old: string, new: string): Diff.Entry

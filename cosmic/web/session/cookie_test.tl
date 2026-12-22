@@ -4,17 +4,13 @@ local Json = require("cosmic.json")
 local Secret = require("cosmic.web.secret")
 local Session = require("cosmic.web.session")
 local SessionCookie = require("cosmic.web.session.cookie")
+local SessionFixture = require("internal.build.session_fixture")
+local JsonFixture = require("internal.build.json_fixture")
 
 local NEW <const> = "k3Jf9Lq0Zx7Rw2Ub8Tn5Vc1Hd6Ym4Ga0Pe7Sx2Wq9Ac"
 local OLD <const> = "Qp8Ws2Ed5Rf7Tg1Yh3Uj6Ik9Ol0Pm4NbXz3Lk8Mv5Rs"
 
---- The data a store loads for `token`, nil where it names none; a store that failed raises.
-local function loaded(store: Session.Store, token: string, now: integer, cookie: string): Session.Data?
-  local data, why = store:load(token, now, cookie)
-  if data == nil then error(tostring(why)) end
-  if data == false then return nil end
-  return data
-end
+local loaded = SessionFixture.loaded
 
 local function data(values: mut {string: Json.Value}): Session.Data
   return { values = values, created = 1000, expires = 2000 }
@@ -152,19 +148,11 @@ local function test_destroy_does_nothing_because_a_cookie_cannot_be_revoked()
   assert(loaded(store, token, 1500, "session") ~= nil, "the copy of the cookie is still good")
 end
 
-local function nest(levels: integer): Json.Value
-  local value: Json.Value = 1
-  for _ = 1, levels do
-    value = { value }
-  end
-  return value
-end
-
 local function test_save_refuses_what_load_cannot_read()
   local store = SessionCookie.store{ keys = { NEW } }
-  local at = sign(store, { deep = nest(Session.MAX_DEPTH - 1) })
+  local at = sign(store, { deep = JsonFixture.wrapped(1, Session.MAX_DEPTH - 1) })
   assert(loaded(store, at, 1500, "session") ~= nil, "a value at the limit loads back")
-  local token, why = store:save("", data({ deep = nest(Session.MAX_DEPTH) }), unchanged(), 1500, "session")
+  local token, why = store:save("", data({ deep = JsonFixture.wrapped(1, Session.MAX_DEPTH) }), unchanged(), 1500, "session")
   assert(token == nil and tostring(why):find("cannot encode", 1, true) ~= nil, tostring(why))
 end
 

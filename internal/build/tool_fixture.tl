@@ -48,4 +48,15 @@ function tool_fixture.loaded(dir: string): {string: boolean}
   return out
 end
 
+--- What the program at `path` answers, run with no arguments.
+function tool_fixture.run_program(path: string): Child.Result
+  return (assert(Child.run({ path }, {
+    stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) })))
+end
+
+--- Whether the stderr of `r` holds `text`.
+function tool_fixture.says(r: Child.Result, text: string): boolean
+  return (r.stderr or ""):find(text, 1, true) ~= nil
+end
+
 return tool_fixture

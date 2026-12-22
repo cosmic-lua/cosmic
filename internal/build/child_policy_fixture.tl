@@ -157,4 +157,23 @@ end
 
 child_policy_fixture.FAKE = "internal.build.child_policy_fake"
 
+--- The directories a policy's `tmp` made that are still in the temporary directory.
+function child_policy_fixture.sandbox_directories(): {string}
+  local found: mut {string} = {}
+  for _, name in ipairs((assert(Fs.list(sys.getenv("TMPDIR") or "/tmp")))) do
+    if name:find("^cosmic%-sandbox%-") then found[#found + 1] = name end
+  end
+  return found
+end
+
+--- The user ids a `Uid:` line of /proc/self/status lists, as a fake prints them for `status-field Uid`: real,
+--- effective, saved and filesystem.
+function child_policy_fixture.uids(said: string): {integer}
+  local found: mut {integer} = {}
+  for number in said:gmatch("%d+") do
+    found[#found + 1] = assert(math.tointeger(tonumber(number)))
+  end
+  return found
+end
+
 return child_policy_fixture

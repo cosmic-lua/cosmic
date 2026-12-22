@@ -6,6 +6,7 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
+local Fake = require("cosmic.fake")
 
 local record seatbelt_fixture
 end
@@ -47,6 +48,12 @@ function seatbelt_fixture.denials(window?: string): string
     lines[#lines + 1] = line
   end
   return "\nlog: " .. table.concat(lines, "\n", math.max(1, #lines - 60), #lines)
+end
+
+--- The reporting program the children run (internal/build/seatbelt_fake.tl), built into `tmp`, by its real path. A test
+--- requires that module itself, so that its main is of the test's closure.
+function seatbelt_fixture.program(tmp: string): string
+  return (assert(sys.realpath(assert(Fake.build(tmp .. "/fake", "internal.build.seatbelt_fake")))))
 end
 
 return seatbelt_fixture

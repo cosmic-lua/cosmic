@@ -31,7 +31,7 @@ end
 local type Outcome = promises_held_child_fixture.Outcome
 
 --- `program` and the case `args` it runs, as its argv.
-local function argv_of(program: string, args: {string}): {string}
+function promises_held_child_fixture.argv_of(program: string, args: {string}): {string}
   local argv: mut {string} = { program }
   for _, word in ipairs(args) do
     argv[#argv + 1] = word
@@ -44,7 +44,7 @@ end
 function promises_held_child_fixture.under(tmp: string, probe: string, args: {string}): Outcome
   local path = tmp .. "/said"
   local output = assert(sys.open(path, sys.O_CREAT | sys.O_RDWR | sys.O_TRUNC, 420))
-  local pid = assert(process.spawn({ path = probe, argv = argv_of(probe, args), stdout = output, stderr = output,
+  local pid = assert(process.spawn({ path = probe, argv = promises_held_child_fixture.argv_of(probe, args), stdout = output, stderr = output,
     sandbox = { promises = {} } }))
   local status = assert(process.waitpid(pid, false))
   local _, _ = sys.close(output)
@@ -60,7 +60,7 @@ function promises_held_child_fixture.in_sandbox(tmp: string, probe: string, sand
                                                 fds?: {integer:integer}): Outcome
   local path = tmp .. "/said"
   local output = assert(sys.open(path, sys.O_CREAT | sys.O_RDWR | sys.O_TRUNC, 420))
-  local pid, trouble = process.spawn({ path = probe, argv = argv_of(probe, args), cwd = "/", stdout = output, stderr = output,
+  local pid, trouble = process.spawn({ path = probe, argv = promises_held_child_fixture.argv_of(probe, args), cwd = "/", stdout = output, stderr = output,
     fds = fds, sandbox = sandbox })
   if pid == nil then
     local _, _ = sys.close(output)

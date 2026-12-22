@@ -5,6 +5,7 @@
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
 local Test = require("cosmic.test")
+local GitFixture = require("internal.build.git_fixture")
 
 Test.policy{ profiles = { "cosmic" } }
 
@@ -17,14 +18,7 @@ local record Change
   text?: string
 end
 
---- An empty repository at `root` whose HEAD names `main`.
-local function empty(root: string)
-  assert(Fs.mkdirs(root .. "/.git/objects"))
-  assert(Fs.mkdirs(root .. "/.git/refs/heads"))
-  assert(Fs.write(root .. "/.git/HEAD", "ref: refs/heads/main\n"))
-  assert(Fs.write(root .. "/.git/config", "[core]\n\trepositoryformatversion = 0\n\tbare = false\n" ..
-      "[user]\n\tname = Test\n\temail = test@example.com\n"))
-end
+local empty = GitFixture.empty
 
 --- Commits `changes` in `repo`, by `who`, and returns the commit.
 local function commit(repo: Git.Repo, changes: {Change}, message: string, who: Git.Person): string
