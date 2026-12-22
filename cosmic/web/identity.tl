@@ -18,16 +18,6 @@ local type Tls = require("cosmic.tls")
 local Types = require("cosmic.web.types")
 
 local record Identity
-  --- Where a [`Tailnet`] identity came from.
-  enum TailnetSource
-    --- The daemon's whois of the connection's far end, or, at `socket`,
-    --- of the address the daemon set last in `X-Forwarded-For`.
-    "whois"
-    --- The headers of `tailscale serve`, from a loopback peer (with
-    --- `serve`) or at the socket [`Web.serve`] opened for the daemon's Serve.
-    "serve"
-  end
-
   --- Who a request comes from on the tailnet, as [`Web.tailnet`] found it.
   record Tailnet
     --- The name a person logs in as; `tagged-devices` for a tagged node.
@@ -36,16 +26,13 @@ local record Identity
     display_name: string
     --- Where their picture is, when they have one.
     picture_url?: string
-    --- The node the request came from; nil behind `tailscale serve`,
-    --- whose headers name the user alone.
-    node?: Tailscale.Node
+    --- The node the request came from.
+    node: Tailscale.Node
     --- Whether the node is tagged, so that no person is behind it.
     tagged: boolean
     --- The capabilities the policy grants the peer on this node, each
     --- name to the values of its grants: as [`cosmic.tailscale.WhoIs.caps`].
     caps: {string: {Json.Value}}
-    --- Where it came from.
-    source: TailnetSource
   end
 
   --- Who logged in with an OpenID Connect provider, as [`Web.oidc`] found it.

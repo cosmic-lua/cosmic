@@ -10,8 +10,8 @@
 ---       lines; 120 seconds unless the model says, after which the
 ---       worker ends
 ---
---- Each call's whole output is kept in sessions.db (`cosmic agent help
---- files`). Where a call's text is cut, the model reads the id of the
+--- Each call's whole output is kept in sessions.db
+--- (`cosmic docs cosmic.agent.sessions`). Where a call's text is cut, the model reads the id of the
 --- whole, so it pulls back what it needs and no more, in a snippet of
 --- run: with Host.output, or with Host.history, a read-only query that
 --- can use substr() or FTS5 (MATCH, snippet()) over every session's outputs.
@@ -944,6 +944,12 @@ function Tools.run(name: string, input: Tools.Object, context: Tools.Context): T
   return Tools.dispatch(ALL, name, input, context)
 end
 
+--- What the model reads of the tool `t`: its description, where a run tool's stock text names no Host.bash without
+--- `commands`, since a snippet then runs no program. A run tool given a description of its own keeps it.
+function Tools.described(t: Tools.Tool, commands?: boolean): string
+  return if t.description == RUN_TEXT and commands ~= true then RUN_WITHOUT_COMMANDS else t.description end
+end
+
 --- The tools of `tools` the model may call ([`Tools.for_model`]), as the Messages API takes them. The last is a cache breakpoint: the tools come first in a request, and
 --- are the same in every session of a model with the same `commands` whatever its directory and prompt, so each session
 --- reads them from the cache another wrote, where the project's instructions in the system prompt and the messages after them differ.
@@ -953,11 +959,7 @@ function Tools.definitions(tools: {Tools.Tool}, commands?: boolean): Json.Value
   local last: mut {string: Json.Value}? = nil
   for _, t in ipairs(tools) do
     if Tools.for_model(t) then
-      -- Without commands a snippet runs no program, so run's description names no Host.bash.
-      -- Only the stock text is swapped: a run tool given a description of its own keeps it.
-      local description = if t.description == RUN_TEXT and commands ~= true then
-        RUN_WITHOUT_COMMANDS else t.description end
-      local def: mut {string: Json.Value} = { name = t.name, description = description, input_schema = t.schema }
+      local def: mut {string: Json.Value} = { name = t.name, description = Tools.described(t, commands), input_schema = t.schema }
       out[#out + 1] = def
       last = def
     end

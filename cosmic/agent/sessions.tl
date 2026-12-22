@@ -66,9 +66,9 @@
 --- A database of an older version is brought up to date as it opens. There is no
 --- way back: an older cosmic refuses a newer one's database.
 ---
---- Ask and chat go on with the newest session in the working directory
---- unless --new starts one; --session <id> goes on with any, and --fork
---- in a copy, with the model it used last unless --model names one.
+--- Ask, chat, rpc and serve start a session. --continue goes on with the
+--- newest one in the working directory, --session <id> with any, and
+--- --fork in a copy, with the model it used last unless --model names one.
 --- `cosmic agent sessions` lists them. The file is 0600, and its directory
 --- 0700: it holds what the tools read. Read it with sqlite3, and
 --- delete it to forget every session.

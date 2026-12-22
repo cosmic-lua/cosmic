@@ -17,6 +17,11 @@
 --- - With no q, it lists every module there is, with what it is for.
 ---   With `cosmic`, it lists the standard library's modules.
 ---
+--- `cosmic docs skill` prints a skill, a SKILL.md, for a coding agent that
+--- writes cosmic programs, as a file to keep where the agent reads its
+--- skills. It is a guide that opens with front matter, which is printed
+--- as it is written.
+---
 --- JSON output:
 ---
 --- - `--json` prints one JSON object a line for each entry found, every
@@ -70,6 +75,7 @@ local command: Flags.Command = {
     { line = "Fs.read", about = "one symbol's docs and examples" },
     { line = "cosmic.fs", about = "a module" },
     { line = "read a file", about = "search by words" },
+    { line = "skill", about = "a SKILL.md for an agent that writes cosmic programs" },
   },
   spec = {
     ["--brief"] = { about = "print a line a function (its signature and first sentence), not the page" },

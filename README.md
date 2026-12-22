@@ -81,7 +81,8 @@ quarantined: `xattr -d com.apple.quarantine cosmic-macos-arm64` lets
 it run. From a checkout,
 `bin/cosmic release get -o cosmic` does these steps for you: it picks a
 release, downloads it, and checks it against `SHA256SUMS` and
-`source.json` (`bin/cosmic help release`).
+`source.json` (`bin/cosmic help release`). Add `--system linux-x86_64`
+for that system's host program.
 
 ## run a file
 
@@ -107,6 +108,9 @@ The tool documents itself, in a release binary too:
   program, and the verbs that run them. Their sources are
   [doc/guides/quickstart.md](doc/guides/quickstart.md) and
   [doc/guides/project.md](doc/guides/project.md).
+- `cosmic docs skill` prints a skill (a `SKILL.md`) for a coding agent
+  that writes cosmic programs. Keep it where the agent reads its skills:
+  `cosmic docs skill > .claude/skills/cosmic/SKILL.md`.
 
 ## design
 

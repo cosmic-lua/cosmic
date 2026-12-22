@@ -24,6 +24,9 @@ local template <const> = [[
 # is beside the name this script is run by, so a link to the script from
 # another directory reads a pin there. It is three lines: a commit of
 # cosmic-lua/cosmic, that commit's release URL, and the binary's sha256.
+# A URL that ends in cosmic-<system> names a host program, which runs on
+# that system alone, and is moved or written again with `--system
+# <system>` too; one that ends in cosmic runs on every system.
 # `cosmic release pin <the pin>` moves it.
 #
 # The binary is cached by digest, as
@@ -32,7 +35,8 @@ local template <const> = [[
 # one too. It is downloaded to a .part file beside that name, checked
 # against the pin, made executable, and only then renamed into place:
 # nothing downloaded runs before its sha256 is the pin's, and a warm
-# run reads the pin and nothing else. A download that fails, or whose
+# run reads the pin (and, for a host program, the system's name) and
+# nothing else. A download that fails, or whose
 # sha256 is not the pin's, is tried again from an empty .part file, up
 # to COSMIC_TOOL_ATTEMPTS times (default 5).
 #
@@ -87,10 +91,28 @@ case $digest in *[!0-9a-f]* | '') die "$pin: line 3 is not a sha256" ;; esac
 [ "${#digest}" -eq 64 ] || die "$pin: line 3 is not a sha256"
 # A release is tagged YYYYMMDD-<commit>.
 base=https://github.com/cosmic-lua/cosmic/releases/download/
+system=
 case $url in
   "$base"[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-"$commit"/cosmic) ;;
+  "$base"[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-"$commit"/cosmic-*)
+    system=${url#"$base"????????-"$commit"/cosmic-}
+    case $system in
+      *[!a-z0-9_-]* | '') die "$pin: line 2 is not the release of line 1's commit" ;;
+    esac ;;
   *) die "$pin: line 2 is not the release of line 1's commit" ;;
 esac
+
+# Another system's program would fail to start, or be read as a script.
+if [ -n "$system" ]; then
+  this=$(uname -sm)
+  case $this in
+    'Linux x86_64') this=linux-x86_64 ;;
+    'Linux aarch64' | 'Linux arm64') this=linux-aarch64 ;;
+    'Darwin arm64') this=macos-arm64 ;;
+  esac
+  [ "$system" = "$this" ] ||
+    die "$pin names the host program of $system, and this system is $this: pin the release without --system"
+fi
 
 attempts=${COSMIC_TOOL_ATTEMPTS:-5}
 case $attempts in
