@@ -45,6 +45,8 @@ local record Env
     --- "1" runs every test.
     "COSMIC_TEST_ALL"
     --- "0" stands no test that runs the program on the modules it read, only says how many would have stood.
+    --- Any other value has a run that a test starts keep what its tests read, and so stand on it later, which it
+    --- does not of itself until some is kept.
     "COSMIC_TEST_OBSERVED"
     --- "1" starts no test after the first failure.
     "COSMIC_TEST_BAIL"
