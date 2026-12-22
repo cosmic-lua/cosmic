@@ -406,8 +406,9 @@ local function test_a_kept_certificate_with_another_key_is_issued_again(tmp: str
 end
 
 --- A SIGTERM while the first load waits stops the server cleanly: true,
---- `on_stop` called and `on_ready` not, as for a stop at any other time.
-local function test_a_signal_during_the_first_load_is_a_clean_stop()
+--- `on_stop` called and `on_ready` not, as for a stop at any other time,
+--- with a `clear` listener or none.
+local function a_signal_during_the_first_load_is_a_clean_stop(clear: {Net.Address})
   local stopped = false
   local ready = false
   local certs = Tls.certs(function(_min?: integer): {Tls.Pair}?, string
@@ -418,7 +419,7 @@ local function test_a_signal_during_the_first_load_is_a_clean_stop()
   -- Released below: the server's guard does not deliver it again.
   local outer <close> = assert(Signal.guard())
   local ok, why = Net.serve{
-    listeners = { Net.tcp("127.0.0.1", 0) }, clear = { Net.tcp("127.0.0.1", 0) }, tls = certs,
+    listeners = { Net.tcp("127.0.0.1", 0) }, clear = clear, tls = certs,
     serve = function(_conn: Net.Conn) end,
     on_ready = function(_a: {Net.Address}, _s: Net.Server) ready = true end,
     on_stop = function(_s: Net.Server) stopped = true end,
@@ -429,6 +430,14 @@ local function test_a_signal_during_the_first_load_is_a_clean_stop()
     local got, _ = outer:release()
     assert(got == sys.SIGTERM)
   end
+end
+
+local function test_a_signal_during_the_first_load_is_a_clean_stop()
+  a_signal_during_the_first_load_is_a_clean_stop({ Net.tcp("127.0.0.1", 0) })
+end
+
+local function test_a_signal_during_the_first_load_with_no_clear_listener_is_a_clean_stop()
+  a_signal_during_the_first_load_is_a_clean_stop({})
 end
 
 --- An Ed25519 account key there is refused as no account: Let's Encrypt

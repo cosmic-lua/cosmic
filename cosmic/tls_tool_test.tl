@@ -126,7 +126,7 @@ local function test_the_first_pair_is_served_without_a_name_and_a_clear_client_i
     "no alternative certificate subject name matches target IPv4 address"):find("^failed: [^\n]*no alternative certificate subject name matches target IPv4 address[^\n]*\n200 TLSv1.3 X25519MLKEM768 localhost$") ~= nil, said)
 end
 
---- A source that fails fails the serve before it listens, saying why.
+--- A source that fails fails the serve, saying why.
 local function test_a_source_that_fails_fails_the_serve()
   local ok, why = Server.serve{
     listeners = { Net.tcp("127.0.0.1", 0) },

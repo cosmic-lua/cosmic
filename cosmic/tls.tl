@@ -259,12 +259,11 @@ local class Certs
 
   --- Internal: loads the first pairs, trying again while `again` says
   --- to: after `retry_ns`, doubled after each failure, which goes to
-  --- `report`. `failed` is true where a load just failed so, to wait
-  --- before the first. True once loaded; false and why where a load
+  --- `report`. True once loaded; false and why where a load
   --- fails for good, `stopping` says to stop, or a wait is cancelled. [`Net.serve`] runs it.
-  function begin(self, failed: boolean, report: function(trouble: string), stopping: function(): boolean): boolean, string
+  function begin(self, report: function(trouble: string), stopping: function(): boolean): boolean, string
     local retry = self.retry_ns
-    local waits = failed
+    local waits = false
     while not stopping() do
       if waits then
         local waited, _ = Clock.sleep(retry)
