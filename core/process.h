@@ -201,16 +201,17 @@ int cosmic_boot_seatbelt_apply (const char *fd, char *message, size_t room);
 #endif
 
 /*
- * --- The numeric identity of a named account.
+ * --- The numeric identity and the home of a named account.
  * ---@class User
  * ---@field uid integer the user identifier
  * ---@field gid integer the primary group identifier
+ * ---@field home string|nil the home directory the account service names, whatever HOME says; nil where it names none
  */
 
 /*
- * --- Looks up a nonempty name without NUL bytes through getpwnam_r in this process. Only uid and gid are copied. The caller buffer grows up to 1 MiB; this bounds neither libc's own allocation nor directory-service latency. Missing is nil with an empty reason and errno 0; malformed names raise.
+ * --- Looks up a nonempty name without NUL bytes through getpwnam_r in this process. Only uid, gid and the home are copied. The caller buffer grows up to 1 MiB; this bounds neither libc's own allocation nor directory-service latency. Missing is nil with an empty reason and errno 0; malformed names raise.
  * ---@param name string the account name
- * ---@return User|nil user the numeric identity, or nil when missing or lookup failed
+ * ---@return User|nil user the identity and home, or nil when missing or lookup failed
  * ---@return string error what went wrong, empty when missing
  * ---@return integer errno the error number, 0 when missing
  */

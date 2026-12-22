@@ -884,17 +884,17 @@ local function include_holds(cond: string, from: ConfigSource): boolean
 end
 
 --- A path a config value names, for [`Git.config_paths`]: git 2.52's
---- `:(optional)` dropped, and `~/`, or `~name/` of this process's user, read
---- as HOME. One that still starts with `~` names another user's home.
+--- `:(optional)` dropped, `~/` read as HOME, and `~name/` as the home the
+--- account service gives `name`, this process's user too. One that still
+--- starts with `~` names an account with no home that could be looked up.
 local function config_path(value: string): string
   -- git's value ends at a NUL.
   local path = value:gsub("%z.*$", ""):gsub("^:%(optional%)", "")
   local name, rest = path:match("^~([^/]+)(.*)$")
   if name ~= nil and rest ~= nil then
     local user, _ = Proc.user(name)
-    if user ~= nil and user.uid == sys.geteuid() then
-      path = "~" .. (if rest == "" then "/" else rest end)
-    end
+    local home = if user ~= nil then user.home else nil end
+    if home ~= nil then return home .. rest end
   end
   return expand_home(path)
 end
@@ -987,7 +987,7 @@ local function parse_config(text: string, into: Config, from: ConfigSource): (tr
           end
           local target = if named ~= nil then config_path(value) else expand_home(value) end
           if named ~= nil and target:sub(1, 1) == "~" then
-            return refuse("an include under another user's home, which is not looked up: " .. target, from.file)
+            return refuse("an include under the home of an account that was not found: " .. target, from.file)
           end
           if target:sub(1, 1) ~= "/" then target = Fs.dirname(from.file) .. "/" .. target end
           from.included.files = from.included.files + 1
@@ -7218,8 +7218,8 @@ end
 --- the system's (GIT_CONFIG_SYSTEM, else /etc/gitconfig and Homebrew's) and
 --- the user's own. What GIT_CONFIG_COUNT or a command line sets is not read.
 --- A line git would refuse is passed over, and what the rest names is
---- given all the same. Refused are a file past 1 MiB and a path under
---- another user's home (`~name/`).
+--- given all the same. Refused are a file past 1 MiB and a path under the
+--- home of an account that is not found (`~name/`).
 ---
 ---     local paths = assert(Git.config_paths({ ".git/config" }))
 ---     for _, dir in ipairs(paths.hooks) do print("hooks are run from " .. dir) end
@@ -7249,7 +7249,7 @@ function Git.config_paths(files?: {string}): (Git.ConfigPaths) | (nil, Failure)
   for _, dir in ipairs(config["core.hookspath"] or {}) do
     local at = config_path(dir)
     if at:sub(1, 1) == "~" then
-      return refuse("core.hooksPath under another user's home, which is not looked up: " .. dir)
+      return refuse("core.hooksPath under the home of an account that was not found: " .. dir)
     end
     if at ~= "" then hooks[#hooks + 1] = at end
   end

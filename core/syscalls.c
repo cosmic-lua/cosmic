@@ -190,14 +190,17 @@ COSMIC_SYSCALL(user, 1) {
     lua_pushinteger(L, 0);
     return 3;
   }
-  uid_t uid = found->pw_uid;
-  gid_t gid = found->pw_gid;
-  cosmic_guard_release(guard);
-  lua_createtable(L, 0, 2);
-  lua_pushinteger(L, (lua_Integer)uid);
+  lua_createtable(L, 0, 3);
+  lua_pushinteger(L, (lua_Integer)found->pw_uid);
   lua_setfield(L, -2, "uid");
-  lua_pushinteger(L, (lua_Integer)gid);
+  lua_pushinteger(L, (lua_Integer)found->pw_gid);
   lua_setfield(L, -2, "gid");
+  if (found->pw_dir != NULL && *found->pw_dir != '\0') {
+    /* Lies in the guard's buffer, so it is copied before the release. */
+    lua_pushstring(L, found->pw_dir);
+    lua_setfield(L, -2, "home");
+  }
+  cosmic_guard_release(guard);
   return 1;
 }
 
