@@ -12,6 +12,7 @@ local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local Tls = require("cosmic.tls")
 local Test = require("cosmic.test")
+local TlsFixture = require("internal.build.tls_fixture")
 
 Test.policy{ loopback = { "127.0.0.1" }, profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" }, { path = "testdata/tls", letters = "r" } } }
 
@@ -80,9 +81,8 @@ end
 --- answer that comes with the body unread is heard at once. The program
 --- is a client of the default ([`cosmic.http`] through curl, or in Teal).
 local function test_a_large_upload_outside_a_task_goes_through_an_https_proxy(tmp: string)
-  local fixtures = "testdata/tls/"
   local script = tmp .. "/post.tl"
-  assert(Fs.write(tmp .. "/ca.pem", (assert(Fs.read(fixtures .. "ca.pem")))))
+  assert(Fs.write(tmp .. "/ca.pem", TlsFixture.read("ca.pem")))
   assert(Fs.write(script, [[
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
@@ -97,7 +97,7 @@ return function(argv: {string}): integer
   return 0
 end
 ]]))
-  local certs = Tls.certs(Tls.static({ { cert = assert(Fs.read(fixtures .. "a.pem")), key = assert(Fs.read(fixtures .. "a.key")) } }))
+  local certs = Tls.certs(Tls.static({ TlsFixture.pair("a") }))
   local got_bytes, said, origin = 0, "", 0
   assert(Net.serve({
     listeners = { Net.tcp("127.0.0.1", 0) },
