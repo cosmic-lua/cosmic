@@ -80,8 +80,11 @@ Three facts shape the answer:
    already answers for the program's own database ([`Store.own_database`],
    [`Store.meta`]).
 6. **cosmic's own tree refuses `--stamp`.** Its program is the tool that
-   `bin/zig build boot` makes, and `cosmic --version` stays the SHA-256 of
-   the executable. Releases keep their names from ci/prerelease.tl.
+   `bin/zig build boot` makes. Releases keep their names from
+   ci/prerelease.tl, which writes the name in the released tool's `meta` as
+   `released_as`, not as `commit_stamp`: [`Store.stamp()`] in a program run from
+   its source by a release would else name cosmic's commit as the program's.
+   `cosmic --version` prints the SHA-256 of the executable, then that name.
 
 ## rejected alternatives
 

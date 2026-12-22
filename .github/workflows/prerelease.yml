@@ -105,6 +105,7 @@
       outputs: {
         run_id: "${{ steps.gate.outputs.run_id }}",
         head_sha: "${{ steps.gate.outputs.head_sha }}",
+        release: "${{ steps.gate.outputs.release }}",
       },
       steps: [
         {
@@ -222,6 +223,7 @@
           env: {
             PRODUCTS: "${{ runner.temp }}/products",
             RELEASE: "${{ runner.temp }}/release",
+            RELEASE_NAME: "${{ needs.gate.outputs.release }}",
             SOURCE_COMMIT: "${{ needs.gate.outputs.head_sha }}",
             SOURCE_RUN_URL: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ needs.gate.outputs.run_id }}",
           },

@@ -2698,6 +2698,11 @@ local function test_the_gate_needs_every_job_and_compares_the_legs_products()
     "prerelease.yml's publish reads other than the run gate names: " ..
       tostring(ids) .. " ids, " .. tostring(shas) .. " commits, " .. tostring(swept) .. " swept, " ..
       tostring(bare) .. " bare ids")
+  -- The step that stages holds no token, so the gate, which does, names the release.
+  local stage_step = step_named(publish_job.steps, "verify and stage the tested product")
+  assert(map_of(gate_job.outputs)["release"] == "${{ steps.gate.outputs.release }}" and
+      map_of(stage_step.env)["RELEASE_NAME"] == "${{ needs.gate.outputs.release }}" and
+      map_of(stage_step.env)["GH_TOKEN"] == nil, "prerelease.yml's stage does not take the release's name from gate")
   -- The vendor library bundles are published from the artifact a full
   -- run's linux-x86_64 leg uploads, and neither the pack nor the
   -- download can fail the run or the prerelease.

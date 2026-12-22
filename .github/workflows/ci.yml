@@ -435,8 +435,9 @@
           run: "cosmic-ci platform attest",
         },
         # The host program of this leg's system (`cosmic pack --without
-        # launcher`), written from the attested bytes and run, which the
-        # prerelease holds beside them (ci/prerelease.tl).
+        # launcher`), written from the attested bytes and run. The
+        # prerelease holds it beside the tool, each with a row that names
+        # the release added (ci/prerelease.tl).
         {
           name: "write and run the host program",
           if: "github.event_name != 'pull_request' && matrix.part == 'all'",

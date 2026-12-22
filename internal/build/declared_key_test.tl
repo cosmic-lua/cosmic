@@ -1006,7 +1006,7 @@ local function program_at(path: string, core: string, meta: {string:string}, byt
   local db_path = path .. ".db"
   local _, _ = Fs.remove(db_path)
   local db = assert(Sqlite.open(db_path, { writable = true }))
-  assert(db:exec("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); " ..
+  assert(db:exec("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID; " ..
       "CREATE TABLE modules (path TEXT PRIMARY KEY, bytecode BLOB NOT NULL)"))
   local keys: mut {string} = {}
   for key in pairs(meta) do
@@ -1070,7 +1070,8 @@ end
 --- A program is keyed by what it runs as: its image and the rows it
 --- carries. The `meta` rows that every edit of the tree moves are left
 --- out: `boot_hash`, over every file of the tool's trees but their
---- tests, and `projected`, over the whole projection. So a tool written
+--- tests, `projected`, over the whole projection, and `released_as`, the name
+--- a release was published under. So a tool written
 --- again for an edit that changes nothing it carries (a boot after a
 --- comment in a test) keeps its key, both as the running program and in
 --- o/bin, while a carried module or the core moves it.
@@ -1091,11 +1092,13 @@ local function test_a_program_is_keyed_by_what_it_runs_as(tmp: string)
   -- Rebuilt for an edit no binary carries: its bytes move, not its key.
   local bytes = assert(Fs.read(tool))
   meta["boot_hash"], meta["projected"] = "two", "two"
+  -- And published: the name a release carries is no part of it.
+  meta["released_as"] = "20261221-" .. ("a"):rep(40)
   program_at(tool, "core one", meta, "bytecode one")
   assert(assert(Fs.read(tool)) ~= bytes, "the rebuilt program's bytes did not move")
   local rebuilt_program, rebuilt_key = keys()
-  assert(rebuilt_program == program, "boot_hash and projected moved the program")
-  assert(rebuilt_key == key, "boot_hash and projected moved the key")
+  assert(rebuilt_program == program, "boot_hash, projected or released_as moved the program")
+  assert(rebuilt_key == key, "boot_hash, projected or released_as moved the key")
   -- Any other row of its meta does.
   meta["writer"] = "another writer"
   program_at(tool, "core one", meta, "bytecode one")

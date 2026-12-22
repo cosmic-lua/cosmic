@@ -10,7 +10,9 @@
 --- commit asked for, and holds that commit to the history of the branch
 --- main: the commit the branch names (read from `branches/main`, which
 --- no tag can answer), or one of its ancestors. Only then does it write
---- `run_id` and `head_sha` to $GITHUB_OUTPUT, for `publish`; otherwise
+--- `run_id`, `head_sha` and `release` (the name the commit is released
+--- under, for the step that stages it and holds no token) to
+--- $GITHUB_OUTPUT, for `publish`; otherwise
 --- it fails, and nothing is published.
 ---
 --- A re-run of an old full run would pass all that: its commit is an
@@ -30,6 +32,7 @@
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local GithubApi = require("ci.github_api")
+local Prerelease = require("ci.prerelease")
 local Shape = require("cosmic.shape")
 local StepEnv = require("ci.step_env")
 
@@ -201,7 +204,8 @@ function PrereleaseGate.gate(c: PrereleaseGate.Context): string
     return "::warning::prerelease skipped: " .. named .. ": the commit is older than a newest release's, " ..
       behind.commit .. " (the commit is " .. behind.status .. " of it); an old run publishes nothing"
   end
-  assert(Fs.append(c.output, "run_id=" .. c.run_id .. "\nhead_sha=" .. c.head_sha .. "\n"))
+  local release = Prerelease.release_name(c.client, c.repository, c.head_sha)
+  assert(Fs.append(c.output, "run_id=" .. c.run_id .. "\nhead_sha=" .. c.head_sha .. "\nrelease=" .. release .. "\n"))
   return named .. " is a green full run of a commit in main's history (main is " .. tip ..
     "), no older than the newest releases': publish follows"
 end

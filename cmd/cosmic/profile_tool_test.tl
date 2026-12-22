@@ -47,6 +47,24 @@ local function test_a_file_that_is_not_a_profile_is_exit_5(tmp: string)
   local ran = tool_fixture.cosmic(tmp, { "profile", "x.prof" })
   assert(ran.code == 5 and ran.out == "", ran.out)
   assert(ran.err:find("cosmic: profile: x.prof: not a profile", 1, true) ~= nil, ran.err)
+  local _, hints = ran.err:gsub("; `cosmic %-%-profile <dir> <file%.tl|verb> %.%.%.` records profiles in <dir>", "")
+  assert(hints == 1, ran.err)
+end
+
+--- A directory with no profile left names once what records one, and `cosmic help profile` names it too.
+local function test_what_records_a_profile_is_named(tmp: string)
+  assert(Fs.mkdirs(tmp .. "/none"))
+  assert(Fs.mkdirs(tmp .. "/torn"))
+  assert(Fs.write(tmp .. "/torn/1.prof", "hello\n"))
+  assert(Fs.write(tmp .. "/torn/2.prof", "hello\n"))
+  for _, dir in ipairs({ "none", "torn" }) do
+    local ran = tool_fixture.cosmic(tmp, { "profile", dir })
+    local _, hints = ran.err:gsub("`cosmic %-%-profile <dir>", "")
+    assert(ran.code == 5 and hints == 1 and ran.err:find("no profile in " .. dir, 1, true) ~= nil, ran.err)
+  end
+  local help = tool_fixture.cosmic(tmp, { "help", "profile" })
+  assert(help.code == 0 and help.out:find("cosmic --profile <dir> <file.tl|verb> ...", 1, true) ~= nil and
+      help.out:find("cosmic test --profile <dir>", 1, true) ~= nil, help.out .. help.err)
 end
 
 --- `cosmic --profile <dir>` runs the command with COSMIC_PROFILE set, so its process writes a profile there, and
