@@ -106,10 +106,10 @@
 --- that whois counts, and no daemon or node is asked. It counts for as
 --- long as the connection lasts and is never asked again, so a
 --- capability the policy takes back still counts on a connection kept
---- busy. The starter decides there what `node`, `whois`,
---- `client`, `socket`, `service` and `cache_ns` decide elsewhere, so
---- those options do nothing for such a connection; `required` and
---- `hosts` still do.
+--- busy, until the starter closes it. The starter decides there what
+--- `node`, `whois`, `client`, `socket`, `service` and `cache_ns` decide
+--- elsewhere, so those options do nothing for such a connection;
+--- `required` and `hosts` still do.
 --- `via = "funnel"` opens the site to the internet as well. A request
 --- through Funnel has no identity; [`Web.tailnet_funnel`] tells it
 --- apart, so a public app can set `required = false` and still know who
@@ -189,7 +189,8 @@ local record Tailnet
     --- `listening` (a stack's) has none: the machine's daemon knows
     --- nothing of a stack's addresses.
     --- A connection passed with a whois ([`cosmic.net.passage`]) is who
-    --- that says, with the capabilities it holds, whatever `node` is.
+    --- that says, or nobody, with the capabilities it holds, whatever
+    --- `node` is.
     node?: Tailnet.Node
     --- Asks who an address is, with the capabilities granted at
     --- `service` where one is given: a client's

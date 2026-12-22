@@ -820,8 +820,8 @@ end
 
 --- The whois a starter passed is decoded once for all the requests of its
 --- connection, whose peer is one table: each gets the same capabilities
---- table. Another connection's is its own, and so is another whois under
---- the same peer.
+--- table, for as long as the peer is held and no longer. Another
+--- connection's is its own, and so is another whois under the same peer.
 local function test_a_passed_whois_is_decoded_once_for_its_connection()
   local seen: mut {Web.TailnetIdentity} = {}
   local app = Web.app{
@@ -849,7 +849,11 @@ local function test_a_passed_whois_is_decoded_once_for_its_connection()
   assert(rawequal(asked(will, one).caps, first.caps), "another connection's whois put it out")
   assert(asked(db, one).login_name == "tagged-devices", "a whois names the peer of another")
   assert(asked(will).login_name == "will@example.com", "a connection with no peer")
-  -- Once a connection's peer is gone, so is its whois.
+  -- A weak value would drop the whois of a connection still open.
+  local kept = asked(will, one).caps
+  collectgarbage()
+  assert(rawequal(asked(will, one).caps, kept), "decoded again after a collection")
+  -- A strong key would keep every closed connection's for the app's life.
   local held: mut {integer: {string: {Json.Value}}} = setmetatable({}, { __mode = "v" })
   do
     held[1] = asked(will, Net.tcp("100.64.0.9", 50124)).caps
@@ -857,7 +861,7 @@ local function test_a_passed_whois_is_decoded_once_for_its_connection()
   while #seen > 0 do seen[#seen] = nil end
   collectgarbage()
   collectgarbage()
-  assert(held[1] == nil, "a closed connection's whois is kept")
+  assert(held[1] == nil, "the whois outlives its peer table")
 end
 
 --- Two requests over one passed connection, through the server, share one
