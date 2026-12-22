@@ -1319,7 +1319,7 @@ end
 
 --- What the checker says of a file refused for a `global` alone ([`Mended`]), read with `local` in its place: the findings the
 --- next run would tell once the fix is made, to put under the parser's line; "" for none. Nothing is
---- said where `stands` says no of the declarations of a module it requires, which would be told as its own fault.
+--- said where `stands` says no of a module it requires, whose own fault would be told as this one's.
 local function told_repaired(c: Compiling, one: Mended, stands: function(name: string, built: Pipeline.Built): boolean): string
   local reading = c.reading
   local examined = reading.built

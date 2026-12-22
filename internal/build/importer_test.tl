@@ -2028,7 +2028,7 @@ local function test_a_file_refused_for_a_global_is_told_what_the_checker_says_on
   assert(refused:find("the compiler refused it", 1, true) == nil, refused)
 end
 
---- A run that names a file stops at the first that does not parse, and tells the same of it: where each module it requires
+--- A run that names a file stops at the first that does not parse, and says so too: where each module it requires
 --- parses, with all that one reaches, and its declarations stand.
 local function test_a_run_that_names_a_file_with_a_global_is_told_what_the_checker_says_of_it()
   local function refused(files: {string:string}): string
@@ -2053,9 +2053,9 @@ local function test_a_run_that_names_a_file_with_a_global_is_told_what_the_check
   assert(with:find(heading, 1, true) ~= nil and with:find("`nosuch` is not declared", 1, true) ~= nil, with)
   local unsound: {string:{string:string}} = {
     ["its declarations do not stand"] = { ["a.tl"] = (sound:gsub("n: integer", "n: Nosuch")) },
-    -- The text of this one sorts after the file's by its hash, the order the sources that do not parse come in.
+    -- What does not parse in these two sorts after `t.tl` by the hash of its text, the order such sources come in.
     ["it does not parse"] = { ["a.tl"] = sound .. "local x = = 3\n" },
-    ["one it requires does not parse"] = { ["a.tl"] = "local _ = require(\"b\")\n" .. sound, ["b.tl"] = "local x = = 1\n" },
+    ["one it requires does not parse"] = { ["a.tl"] = "local _ = require(\"b\")\n" .. sound, ["b.tl"] = "local x = = 10\n" },
   }
   for what, files in pairs(unsound) do
     local all: mut {string:string} = { ["main.tl"] = main, ["t.tl"] = using }
@@ -2063,7 +2063,7 @@ local function test_a_run_that_names_a_file_with_a_global_is_told_what_the_check
       all[file] = source
     end
     local said = refused(all)
-    assert(said:find("with `local` written", 1, true) == nil, what .. ": " .. said)
+    assert(said:find("t.tl:", 1, true) == 1 and said:find("with `local` written", 1, true) == nil, what .. ": " .. said)
   end
 end
 
