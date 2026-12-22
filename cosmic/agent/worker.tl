@@ -521,7 +521,7 @@ function Worker.run(set: Worker.Set, code: string, opts: Worker.Options): (Worke
       local late = deadline ~= nil and Clock.monotonic_ns() >= deadline
       if stopped ~= nil and stopped() then
         halted = true
-      elseif late then
+      elseif late and answer == nil then
         timed_out = true
       end
       if halted or timed_out then

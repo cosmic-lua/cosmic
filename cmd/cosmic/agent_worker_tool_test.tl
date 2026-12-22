@@ -284,14 +284,25 @@ end
 local function test_an_answer_that_came_as_a_stop_check_held_the_thread_is_taken()
   local w = set_of_worker()
   local dir = assert(Fs.mkdtemp("agent-worker-"))
-  -- The worker is started, so the time of the next snippet is its own.
-  assert(run(w, "return 1\n")["value"] == 1)
+  -- The worker is started, in `dir`, so the time of the next snippet is its own.
+  assert(assert(worker_run(w, "return 1\n", { cwd = dir, seconds = 60 }))["value"] == 1)
   local held = false
-  local answer, why = worker_run(w, "local Clock = require(\"cosmic.clock\")\nassert(Clock.sleep(Clock.ms(300)))\nreturn 7\n",
+  -- The snippet goes on once the first check holds the thread, which it does until the snippet's time is out and its
+  -- last statement ran, however slow the host.
+  local answer, why = worker_run(w, "local Fs, Clock = require(\"cosmic.fs\"), require(\"cosmic.clock\")\n" ..
+      "while not assert(Fs.status(\"held\")).exists do assert(Clock.sleep(Clock.ms(20))) end\n" ..
+      "assert(Fs.write(\"ran\", \"\"))\nreturn 7\n",
     { cwd = dir, seconds = 2, stopped = function(): boolean
       if not held then
         held = true
-        local _, _ = sys.nanosleep(Clock.ms(2500))
+        assert(Fs.write(dir .. "/held", ""))
+        local from = Clock.monotonic_ns()
+        while Clock.monotonic_ns() < from + Clock.seconds(3) or
+            (not assert(Fs.status(dir .. "/ran")).exists and Clock.monotonic_ns() < from + Clock.seconds(20)) do
+          local _, _ = sys.nanosleep(Clock.ms(50))
+        end
+        -- And a while for the answer itself.
+        local _, _ = sys.nanosleep(Clock.seconds(1))
       end
       return false
     end })
