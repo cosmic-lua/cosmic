@@ -236,14 +236,11 @@ local function scope_to_program(db: Sqlite.Handle, pages?: string): Sqlite.Handl
     " AND instr(substr(d.module, " .. tostring(#own_guides + 1) .. "), '.') = 0) OR (d.symbol = '' AND " ..
     symbols.guide_module("d.module") .. " AND NOT EXISTS (SELECT 1 FROM main.docs o WHERE o.symbol = '' AND " ..
     "o.module = " .. Sqlite.literal(own_guides) .. " || substr(d.module, 12))) ORDER BY d.id"
-  -- And the rows of a type a module it documents aliases from a module it keeps to itself, and of its members, as
-  -- its build carries them ([`internal.build.embed`]'s `copy_documentation`).
+  -- And the rows of a type a module it documents aliases from a module it keeps to itself, and of what is declared
+  -- under it, as its build carries them ([`internal.build.embed`]'s `copy_documentation`).
   statements[#statements + 1] = "INSERT INTO temp.docs (" .. table.concat(names, ", ") .. ") SELECT " ..
-    table.concat(names, ", ") .. " FROM main.docs d WHERE d.id IN (SELECT d.id FROM main.docs d JOIN " ..
-    "(SELECT b.requires, b.name, p.signature FROM main.docs p JOIN main.bound b ON b.path = p.module WHERE " ..
-    "p.module IN (SELECT path FROM temp.public_modules) AND " .. symbols.alias_signature("p.signature") ..
-    ") a ON a.requires = d.module WHERE d.module NOT IN (SELECT path FROM temp.public_modules) AND " ..
-    "d.symbol <> '' AND " .. symbols.reached_by_alias("d", "a") .. ") ORDER BY d.id"
+    table.concat(names, ", ") .. " FROM main.docs d WHERE d.module NOT IN (SELECT path FROM temp.public_modules) AND d.id IN (" ..
+    symbols.named_types("main.", "p.module IN (SELECT path FROM temp.public_modules)") .. ") ORDER BY d.id"
   -- The index of each and the words of those rows: each stored index made again in `temp`, where its content
   -- table is the one above, and the words counted as [`internal.build.schema`]'s `rebuild` counts them, unstemmed.
   for _, row in ipairs(indexes) do
@@ -508,10 +505,10 @@ end
 
 -- Doc.exact, its failure in words.
 local function exact_text(view: View, query: string): {Entry}?, string
-  if query:match("^%l[%w_]*$") ~= nil then
+  if query:match("^%l[%w_%-]*$") ~= nil then
     local modules, modules_trouble = across(view,
-      function(db: Sqlite.Handle, _: boolean): {Entry}?, string
-        return modules_ending(db, query)
+      function(db: Sqlite.Handle, public: boolean): {Entry}?, string
+        return modules_ending(db, public, query)
       end, entry_module)
     if modules == nil then
       return nil, modules_trouble
