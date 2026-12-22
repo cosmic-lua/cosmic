@@ -88,6 +88,11 @@ local record Server
     --- [`cosmic.http.server.ServeSpec.listeners`] names it: how a handler tells a request
     --- that came to one socket from another.
     listener?: Net.Address
+    --- The id of the user who connected, where the request came over a
+    --- unix socket and the kernel says ([`Net.Conn`]'s `peer_user`);
+    --- nil over TCP, or where it cannot be told. A proxy's requests are
+    --- its own user's.
+    peer_user?: integer
     --- Whether the client has gone: closed the connection, ended what
     --- it sends, or reset it, as [`Net.Conn`]'s `gone` sees it. It
     --- reads nothing and waits for nothing, so a reply that streams
@@ -1063,39 +1068,80 @@ local function settled(s: Serving, where: string, reply: Server.Reply?, method: 
   return { reply = given, handed = handed }
 end
 
---- Serves the request `head` read from `input`: calls the handler and
---- writes its reply, or the server's own. True where the connection
---- stays open for the next request.
-local function exchange(s: Serving, conn: Net.Conn, input: wire.Input, head: wire.Head,
-                        timed: Timed, peer: Net.Address?): boolean
+--- [`Server.Request.peer_user`] of a request `conn` brought from `peer`.
+local function unix_user(conn: Net.Conn, peer: Net.Address?): integer?
+  if peer == nil or peer.kind ~= "unix" then return nil end
+  local uid, _ = conn:peer_user()
+  return uid
+end
+
+--- What each request of a connection shares: its closures are made once
+--- for the connection, not for each request.
+local record Link
+  conn: Net.Conn
+  --- The connection read under the deadlines, which `input` reads.
+  timed: Timed
+  input: wire.Input
+  --- The client's address; nil where the connection has none.
+  peer?: Net.Address
+  --- Every request's [`Server.Request.gone`] and [`Server.Request.wait_gone`].
+  gone: function(): boolean
+  wait_gone: function(timeout_ns?: integer): boolean
+  --- The connection's `write_span`, as [`wire.send`] takes it.
+  span: function(data: string, from: integer, last: integer): (true) | (nil, Failure)
+end
+
+--- Writes `reply` to the connection, dated now: called protected, as its
+--- Reader's `read`, and the date's, may raise.
+local function send_reply(link: Link, reply: wire.Reply): wire.Sent
+  reply.date = now_date()
+  return wire.send(link.conn, reply, link.span)
+end
+
+--- Serves the request `head` read from the connection's input: calls the
+--- handler and writes its reply, or the server's own. True where the
+--- connection stays open for the next request.
+local function exchange(s: Serving, link: Link, head: wire.Head): boolean
+  local conn, input, timed = link.conn, link.input, link.timed
   -- Whether `100 Continue` went, and whether the final head has: an
   -- interim reply after it would be read as the final reply's body.
-  local interim = { continued = false, replied = false }
-  local function go_on()
-    if head.continue and interim.continued ~= true and interim.replied ~= true then
-      interim.continued = true
-      conn:set_timeout(s.timeout_ns)
-      local _, _ = conn:write("HTTP/1.1 100 Continue\r\n\r\n")
+  local continued, replied = false, false
+  -- Both nil for a request with no body, as most are: nothing reads one,
+  -- and a client expects no `100 Continue` it would act on.
+  local go_on: function()? = nil
+  local begun: function()? = nil
+  if head.length ~= 0 then
+    local function continue_once()
+      if head.continue and not continued and not replied then
+        continued = true
+        conn:set_timeout(s.timeout_ns)
+        local _, _ = conn:write("HTTP/1.1 100 Continue\r\n\r\n")
+      end
+    end
+    go_on = continue_once
+    -- The body's deadline starts at the handler's first read, so the
+    -- handler's own time before it is the client's no more.
+    begun = function()
+      timed.deadline = Clock.monotonic_ns() + s.body_ns
+      continue_once()
     end
   end
-  -- The body's deadline starts at the handler's first read, so the
-  -- handler's own time before it is the client's no more.
-  local body = wire.body(input, head, function()
-    timed.deadline = Clock.monotonic_ns() + s.body_ns
-    go_on()
-  end)
-  local unread: Unread = { skip = nil }
+  local body = wire.body(input, head, begun)
+  local limits_body = s.spec.body_limit ~= nil
+  local first_body: Stream.Reader = body
+  if limits_body then
+    local unread: Unread = { skip = nil }
+    first_body = unread
+  end
   local request: Server.Request = {
     method = head.method, target = head.target, path = head.path, query = head.query,
-    version = head.version, headers = head.headers, body = unread, length = head.length, peer = peer,
-    listener = conn.listener, tls = conn:tls(), gone = function(): boolean return conn:gone() end,
-    wait_gone = function(timeout_ns?: integer): boolean
-      local gone, _ = conn:wait_gone(timeout_ns)
-      return gone == true
-    end,
+    version = head.version, headers = head.headers, body = first_body, length = head.length, peer = link.peer,
+    listener = conn.listener, peer_user = unix_user(conn, link.peer), tls = conn:tls(), gone = link.gone, wait_gone = link.wait_gone,
   }
-  if s.spec.body_limit ~= nil and not limited(s, conn, head, request) then return false end
-  request.body = body
+  if limits_body then
+    if not limited(s, conn, head, request) then return false end
+    request.body = body
+  end
   local ok, reply = xpcall(s.spec.handle, traced, request)
   -- A body that failed sets the reply, whatever the handler made of
   -- it: its raise, or its reply, followed from the failed read.
@@ -1133,10 +1179,10 @@ local function exchange(s: Serving, conn: Net.Conn, input: wire.Input, head: wir
   -- told to, or not at all. A Reader reply may read the request's body
   -- as it goes, so the client is told now; after another, what follows
   -- on the connection is unknown, and it closes.
-  if head.continue and interim.continued ~= true and body.state == "open" then
+  if head.continue and not continued and body.state == "open" then
     local given_body = given.body
     local sends_body = head.method ~= "HEAD" and given.status ~= 204 and given.status ~= 304
-    if given_body ~= nil and not given_body is string and sends_body and not close then
+    if given_body ~= nil and not given_body is string and sends_body and not close and go_on ~= nil then
       go_on()
     else
       close = true
@@ -1150,20 +1196,8 @@ local function exchange(s: Serving, conn: Net.Conn, input: wire.Input, head: wir
     s.wanted = false
     close = true
   end
-  interim.replied = true
+  replied = true
   conn:set_timeout(s.timeout_ns)
-  -- The reply is built inside the protected call, as its date is read there.
-  local function send_reply(to: Net.Conn): wire.Sent
-    local function span(data: string, from: integer, last: integer): (true) | (nil, Failure)
-      return to:write_span(data, from, last)
-    end
-    return wire.send(to, {
-      status = given.status, headers = given.headers, body = given.body,
-      length = given.length,
-      close = close, method = head.method, version = head.version,
-      date = now_date(),
-    }, span)
-  end
   -- While a stream that lasts as long as its client is sent, a task waits
   -- for the client to go and closes the Reader then, which ends a read
   -- that waits for events.
@@ -1187,10 +1221,17 @@ local function exchange(s: Serving, conn: Net.Conn, input: wire.Input, head: wir
   -- A task killed while it sends (a slow client when the server stops
   -- past its grace) runs only its `<close>` locals: the Reader body is
   -- closed there, so what its close releases (an upload's files) goes.
-  local _dropping <close> = Defer.new(function()
-    if not ended then drop_body(given) end
-  end)
-  local sending, sent = xpcall(send_reply, traced, conn)
+  local dropping: Defer? = nil
+  if given.body ~= nil and not given.body is string then
+    dropping = Defer.new(function()
+      if not ended then drop_body(given) end
+    end)
+  end
+  local _dropping <close> = dropping
+  local sending, sent = xpcall(send_reply, traced, link, {
+    status = given.status, headers = given.headers, body = given.body, length = given.length,
+    close = close, method = head.method, version = head.version, date = "",
+  })
   ended = true
   -- A watcher that is closing the Reader runs on to its end: its close
   -- (an SSE stream's on_close) may wait.
@@ -1248,7 +1289,7 @@ local function h2_reply(s: Serving, conn: Net.Conn, peer: Net.Address?, call: h2
   local request: Server.Request = {
     method = head.method, target = head.target, path = head.path, query = head.query, version = "HTTP/2",
     headers = head.headers, body = unread, length = head.length, peer = peer, listener = conn.listener,
-    tls = conn:tls(), gone = call.gone, wait_gone = call.wait_gone,
+    peer_user = unix_user(conn, peer), tls = conn:tls(), gone = call.gone, wait_gone = call.wait_gone,
   }
   local body = call.body
   local bytes = s.limits.body_bytes
@@ -1362,6 +1403,17 @@ local function serve_conn(s: Serving, conn: Net.Conn)
       return
     end
   end
+  local link: Link = {
+    conn = conn, timed = timed, input = input, peer = peer,
+    gone = function(): boolean return conn:gone() end,
+    wait_gone = function(timeout_ns?: integer): boolean
+      local gone, _ = conn:wait_gone(timeout_ns)
+      return gone == true
+    end,
+    span = function(data: string, from: integer, last: integer): (true) | (nil, Failure)
+      return conn:write_span(data, from, last)
+    end,
+  }
   local first = true
   while true do
     if not wire.buffered(input) then
@@ -1406,7 +1458,7 @@ local function serve_conn(s: Serving, conn: Net.Conn)
       end
       return
     end
-    local kept = exchange(s, conn, input, head, timed, peer)
+    local kept = exchange(s, link, head)
     timed.deadline = nil
     if not kept then return end
   end
@@ -1513,6 +1565,9 @@ end
 --- once no request is in flight.
 --- Stopping sends GOAWAY: requests in flight finish, and no new one starts.
 ---
+--- While it serves, Lua's collector runs in its generational mode
+--- (`collectgarbage`), and goes back to the mode it had as it ends.
+---
 --- Every handler runs in the task of its connection (over HTTP/2, of its
 --- stream), and the server
 --- serves the next only while one waits on the run: a read of
@@ -1559,6 +1614,17 @@ function Server.serve(spec: Server.ServeSpec): (true) | (nil, Failure)
     stops = {},
     max_streams = limits.streams or 100,
   }
+  -- What a request makes is garbage once it is answered, beside a program
+  -- that stays: the collector's generational mode frees the one without
+  -- walking the other. The program's own mode comes back as the server ends.
+  local mode = collectgarbage("generational")
+  local _collector <close> = Defer.new(function()
+    if mode == "incremental" then
+      collectgarbage("incremental")
+    else
+      collectgarbage("generational")
+    end
+  end)
   local served, why = Net.serve{
     listeners = listeners,
     listening = spec.listening,

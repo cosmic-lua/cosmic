@@ -132,9 +132,9 @@ end
 local function is_strict(handle: sqlite.Handle, name: string): boolean
   local statement, _ = handle:prepare("SELECT strict FROM pragma_table_list WHERE schema = 'main' AND name = ?1")
   if statement == nil then return false end
-  local bound, _ = statement:bind_text(1, name)
+  local unbound = statement:bind_all({ name })
   local stepped: string? = nil
-  if bound then
+  if unbound == nil then
     local step, _ = statement:step()
     stepped = step
   end

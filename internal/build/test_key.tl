@@ -3083,7 +3083,7 @@ end
 --- the binary names none or its data tables cannot be digested.
 ---
 --- Every verdict is keyed on the data tables the binary carries too
---- ([`schema.tables_digest`]): `cosmic refresh` replaces its zones and
+--- ([`schema.tables_digest`]): `cosmic pack --refresh` replaces its zones and
 --- roots without moving its runtime identity, and a test that read one
 --- could fail on the refreshed binary. Every test, not only one that
 --- read a table: that read goes through `Store`'s own connection, which

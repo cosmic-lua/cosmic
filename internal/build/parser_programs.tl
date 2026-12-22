@@ -295,7 +295,7 @@ local function gen_statement(src: Fuzz.Source, depth: integer, loop: boolean, ou
   elseif k == 13 then
     add(out, "match", "f", "(", ")", "do", "\n")
     for _ = 1, src:int(1, 2) do
-      add(out, "|", "(", "true", ",", "v", ")", "then", "\n")
+      add(out, "|", "(", Fuzz.pick(src, TYPES), "|", "true", ")", "v", "then", "\n")
       Gen.block(src, depth - 1, loop, out)
     end
     add(out, "end")

@@ -229,14 +229,14 @@ local CASES <const>: {Case} = {
   {
     code = "alternatives_as_value",
     source = "local f: function(): (true, integer) | (false, string) = function() return true, 1 end\nlocal x = f()\n",
-    msg = "`f()` answers one of 2 lists of values, which is no value", fix = "match the call: `match f() do",
+    msg = "`f()` answers one of 2 lists of values, which is no value", fix = "bind its values and test the first (`local ok, why = f()`)",
   },
   {
     code = "failure_ignored", at = { line = 2, column = 1 },
     source = "local f: function(): (true, integer) | (false, string) = function() return true, 1 end\nf()\n",
     msg = "`f()` answers one of 2 lists of values, one of which may be a failure, and as a statement it drops which one it answered",
     -- A failure told by `false` passes `!`, which raises at nil alone: `!` is not offered.
-    fix = "bind its values and test the first (`local ok, why = f()`), match the call, " ..
+    fix = "bind its values and test the first (`local ok, why = f()`), " ..
       "or discard them on purpose: `local _, _ = f()`",
   },
   {
@@ -244,7 +244,7 @@ local CASES <const>: {Case} = {
     code = "failure_ignored", at = { line = 2, column = 1 },
     source = "local f: function(): (boolean, integer) | (nil, string) = function() return true, 1 end\nf()\n",
     msg = "`f()` answers one of 2 lists of values, one of which may be a failure",
-    fix = "bind its values and test the first (`local v, why = f()`), match the call, raise where it fails with `f()!`, " ..
+    fix = "bind its values and test the first (`local v, why = f()`), raise where it fails with `f()!`, " ..
       "or discard them on purpose: `local _, _ = f()`",
   },
   {
@@ -256,7 +256,7 @@ local CASES <const>: {Case} = {
   {
     -- `pcall(f)!` would raise what `pcall` caught: `!` is not offered for it.
     code = "alternatives_as_value", source = "local function f(): integer return 1 end\nlocal x = pcall(f) + 1\n",
-    msg = "`pcall(f)` answers one of 2 lists of values, which is no value", fix = "`) or match the call: `match pcall(f) do",
+    msg = "`pcall(f)` answers one of 2 lists of values, which is no value", fix = "bind its values and test the first (`local ok, why = pcall(f)`)",
   },
   {
     code = "value_count", source = "local a, b = 1\n", at = { line = 1, column = 1 },
@@ -691,20 +691,13 @@ local CASES <const>: {Case} = {
   },
   {
     code = "match_missing", at = { line = 3, column = 1 },
-    source = "local f: function(): (true, integer) | (false, string) = function() return true, 1 end\nlocal n = 0\nmatch f() do\n  | (true, v) then n = v\nend\n",
-    msg = "this `match` takes no arm for the list `(false, string)` the call may answer", fix = "add the arm `| (false, v2) then ...`",
+    source = "local f: function(): integer | string = function() return 1 end\nlocal n = 0\nmatch f() do\n  | integer v then n = v\nend\n",
+    msg = "this `match` takes no arm for `string`, which `f()` may be", fix = "add the arm `| string v then ...`",
   },
   {
     code = "match_redundant",
-    source = "local f: function(): (true, integer) | (false, string) = function() return true, 1 end\nmatch f() do\n  | (true, v) then print(v)\n  | (true, w) then print(w)\n  | (false, why) then print(why)\nend\n",
-    msg = "this arm takes only lists the arms before it take, so it never runs",
-    fix = "delete the arm, or change its `true`, `false` and `nil` to take a list no arm before it takes",
-  },
-  {
-    code = "match_pattern", at = { line = 3, column = 6 },
-    source = "local f: function(): (boolean, integer) = function() return true, 1 end\nmatch f() do\n  | (true, v) then print(v)\nend\n",
-    msg = "this pattern tests position 1 with `true`, and the list `(boolean, integer)` has `boolean` there",
-    fix = "test only the positions that are `true`, `false` or `nil` in the lists the call answers",
+    source = "local f: function(): integer | string = function() return 1 end\nmatch f() do\n  | integer v then print(v)\n  | integer w then print(w)\n  | string s then print(s)\nend\n",
+    msg = "this arm never runs: the arms before it take every `integer`", fix = "delete the arm, or test a type the arms before it leave",
   },
   {
     code = "unchecked_binding", source = "local sys = require(\"cosmic.sys\")\n", at = { line = 1, column = 13 },
@@ -1264,7 +1257,7 @@ local function test_a_pcall_taken_as_a_value_in_a_test_file_names_test_raises()
       named = e.fix
     end
   end
-  assert(named ~= nil and has(named, "match pcall(f) do"), tostring(named))
+  assert(named ~= nil and has(named, "test the first (`local "), tostring(named))
   assert(has(named, "`Test.raises(function() f(x) end, says?)`"), named)
   -- It leads the fix, ahead of binding the values.
   local at_raises = named:find("Test.raises", 1, true)

@@ -32,7 +32,8 @@ local TOKEN <const> = "tskey-api-SECRET"
 local function fake(replies: {Reply}, sent: mut {Sent}, classical?: boolean): Admin.Client
   local function request(method: string, url: string, how: Http.RequestOptions): (Http.Body) | (nil, Failure)
     local reply = replies[#sent + 1]
-    sent[#sent + 1] = { method = method, url = url, headers = how.headers or {}, body = how.body or "",
+    local given = how.body
+    sent[#sent + 1] = { method = method, url = url, headers = how.headers or {}, body = if given is string then given else "" end,
       classical = how.classical == true }
     if reply == nil then return nil, Failure.new("no reply for " .. url) end
     return { status = reply.status, body = reply.body, headers = reply.headers or {} }

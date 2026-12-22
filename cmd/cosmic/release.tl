@@ -23,8 +23,9 @@
 --- three requests. The history read ends once every tagged commit has
 --- been passed, or at its end, and fails rather than give part of it past
 --- 100 pages. A draft, a release not tagged `YYYYMMDD-<40 hex>`, and one
---- missing any of the three assets, or with others than the host
---- programs, are passed over.
+--- missing any of the three assets or naming one twice, are passed over;
+--- other assets a release holds are ignored, so a cosmic keeps
+--- finding releases that hold more than it knows of.
 ---
 --- With no criterion the newest is picked. `--commit <hex>` keeps the
 --- release whose commit starts with the hex (7 to 40 digits), and
@@ -206,11 +207,9 @@ local record Source
 end
 local SOURCE <const>: Shape.Typed<Source> = Shape.record_of("Source")
 
+--- The assets this verb reads. A release may hold others (the host programs, and whatever a later release adds),
+--- which it passes over, so a cosmic keeps finding the releases made after it.
 local required_assets <const> = { "cosmic", "SHA256SUMS", "source.json" }
-
---- The host programs a release may hold beside the required assets (ci/prerelease.tl's HOSTS).
-local host_assets <const>: {string:boolean} = { ["cosmic-linux-aarch64"] = true, ["cosmic-linux-x86_64"] = true,
-  ["cosmic-macos-arm64"] = true }
 
 --- The release's binary URL, as bin/cosmic-bootstrap requires the pin to
 --- name it.
@@ -258,8 +257,8 @@ function verb.pin_text(tag: string, commit: string, digest: string): string
 end
 
 --- The release `r` names, or nil when it is not a published release
---- holding the three required assets and no others but host programs,
---- each once, as ci/prerelease.tl publishes one. It may be a prerelease or no longer one: promote.yml
+--- holding each required asset once, as ci/prerelease.tl publishes one;
+--- other assets are ignored. It may be a prerelease or no longer one: promote.yml
 --- makes the newest the latest release each week (ci/release_promote.tl).
 local function usable(r: Github.Release): verb.Release?
   local published = r.published_at
@@ -268,16 +267,12 @@ local function usable(r: Github.Release): verb.Release?
   end
   local commit = tag_commit(r.tag)
   if commit == nil then return nil end
-  local names: mut {string:boolean} = {}
-  local hosts = 0
+  local counts: mut {string:integer} = {}
   for _, asset in ipairs(r.assets) do
-    if names[asset.name] == true then return nil end
-    names[asset.name] = true
-    if host_assets[asset.name] == true then hosts = hosts + 1 end
+    counts[asset.name] = (counts[asset.name] or 0) + 1
   end
-  if #r.assets ~= #required_assets + hosts then return nil end
   for _, name in ipairs(required_assets) do
-    if names[name] ~= true then return nil end
+    if counts[name] ~= 1 then return nil end
   end
   return { tag = r.tag, commit = commit, published_at = published, url = binary_url(r.tag) }
 end
@@ -289,21 +284,14 @@ end
 
 local standard: verb.Io = { out = bare.out, err = bare.err }
 
---- `cosmic release [list | get | pin | launcher] [options]`: returns the exit code.
---- @param argv the command line, `release` at slot 1
---- @param io where output, complaints and requests go; the process's own when nil
-function verb.run(argv: {string}, io?: verb.Io): integer
-  local to = io or standard
+--- Runs the command Flags.dispatch read (`read`), with output, complaints and requests through `to`: returns the
+--- exit code.
+local function run_read(read: verb_spec.Read, to: verb.Io): integer
   local complain = bare.complainer("release", to.err)
-  -- The command the line names: no word, or an option first, is `show`.
-  local first = argv[2]
-  local named = first ~= nil and first:sub(1, 1) ~= "-"
-  local command_name = if named and first ~= nil then first else "show" end
+  -- The command Flags.dispatch chose: `show` where the line names none, since it is typed by no word.
+  local command_name = assert(read.path[1], "Flags.dispatch names the command it chose")
+  local named = command_name ~= "show"
   local refuser = Flags.refuser(Verb, "cosmic release", complain)
-  -- `show` is typed by no word: a line naming it is refused as any other unknown word is.
-  local described = if named and command_name == "show" then nil else commands[command_name] end
-  if described == nil then return refuser("no such subcommand: " .. command_name) end
-  local command: Flags.Command = described
   local function refuse(why: string): integer
     if not named then return refuser(why) end
     return refuser(command_name .. ": " .. why, command_name)
@@ -322,16 +310,25 @@ function verb.run(argv: {string}, io?: verb.Io): integer
     return Env.get(name) or ""
   end
 
-  local spec = assert(command.spec, "each command has options")
-  local flags, trouble = Flags.parse(argv, if named then 3 else 2 end, spec)
-  if flags == nil then return refuse(trouble) end
-  local parsed: Flags.Parsed = flags
+  local parsed = read.line
   -- `pin` and `launcher` take the file to write; the others take no word.
   local takes_file = command_name == "pin" or command_name == "launcher"
   local word_count = if takes_file then 1 else 0 end
   local stray = parsed.words[1]
-  if not named and stray ~= nil and commands[stray] ~= nil then
+  if not named and stray ~= nil and stray ~= "show" and commands[stray] ~= nil then
     return refuse("put the command first: cosmic release " .. stray .. " [options]")
+  end
+  -- The line runs `show`, which takes no words: a word in it names a command, and none is called that.
+  if not named and stray ~= nil then
+    if stray == "" then return refuse("no such command: an empty word names none") end
+    local typed: mut {string} = {}
+    for name in pairs(commands) do
+      if name ~= "show" then typed[#typed + 1] = name end
+    end
+    table.sort(typed)
+    local near = Flags.nearest(stray, typed)
+    local meant = if #near > 0 then "; did you mean " .. table.concat(near, " or ") .. "?" else "" end
+    return refuse("no such command: " .. stray .. meant)
   end
   if #parsed.words ~= word_count then
     return refuse((if takes_file then "takes one file" else "takes no words" end) .. ", but was given " ..
@@ -431,7 +428,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   --- The options of opening an asset. SHA256SUMS names the digest each
   --- download is checked against, so it trusts the minimal roots
   --- (and $SSL_CERT_FILE's), not every root the binary carries, as
-  --- `cosmic refresh` does.
+  --- `cosmic pack --refresh` does.
   local function opening(): Http.OpenOptions
     return { timeout_ns = Http.FOREVER, script = scripted(), follow = true,
       redirect_protocols = https_only, roots = "minimal", classical = classical }
@@ -795,6 +792,17 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   return bare.ok
 end
 
+--- `cosmic release [list | get | pin | launcher] [options]`: returns the exit code, as [`run_read`] says.
+--- @param argv the command line, `release` at slot 1
+--- @param io where output, complaints and requests go; the process's own when nil
+function verb.run(argv: {string}, io?: verb.Io): integer
+  local to = io or standard
+  return verb_spec.run("release", Verb, argv, function(read: verb_spec.Read): integer
+    return run_read(read, to)
+  end,
+    function(text: string) local _, _ = to.out(text) end, to.err)
+end
+
 --- The `release` verb as [`cmd/cosmic/verb_list.tl`] lists it. Reads GitHub's
 --- releases, never the tree: never stale-checked (`bare` in
 --- cmd/cosmic/verb_spec.tl).
@@ -803,6 +811,7 @@ verb.spec = {
   guide = "none: finds and fetches cosmic's own releases, described by `cosmic help release`",
   tests = { "cmd.cosmic.release_test", "internal.build.pinned_launcher_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
+  parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
   takes = "the criteria a release must meet",
   exits = "`release` prints the release, the list or the cached path and nothing after, and exits 0 when it " ..

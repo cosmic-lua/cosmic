@@ -47,10 +47,10 @@ local function test_a_function_in_a_block_is_indented_with_it()
 end
 
 local function test_the_arms_of_a_match_are_laid_out_like_the_arms_of_an_if()
-  lays("match f(x) do\n| (true, v) then\nprint(v)\n| (false, _) then\nprint(1)\nend\n",
-    "match f(x) do\n| (true, v) then\n  print(v)\n| (false, _) then\n  print(1)\nend\n")
-  lays("if y then\n  match f(x) do\n      | (true, v) then print(v)\n   | (false, _) then\n  print(1)\n  end\nend\n",
-    "if y then\n  match f(x) do\n  | (true, v) then print(v)\n  | (false, _) then\n    print(1)\n  end\nend\n")
+  lays("match f(x) do\n| (A | B) v then\nprint(v)\n| _ then\nprint(1)\nend\n",
+    "match f(x) do\n| (A | B) v then\n  print(v)\n| _ then\n  print(1)\nend\n")
+  lays("if y then\n  match f(x) do\n      | (A | B) v then print(v)\n   | _ then\n  print(1)\n  end\nend\n",
+    "if y then\n  match f(x) do\n  | (A | B) v then print(v)\n  | _ then\n    print(1)\n  end\nend\n")
 end
 
 local function test_the_members_of_a_record_a_class_an_interface_and_an_enum_are_indented()

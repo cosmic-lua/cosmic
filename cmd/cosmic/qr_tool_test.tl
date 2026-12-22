@@ -19,7 +19,7 @@ local function test_it_prints_the_code_and_no_summary(tmp: string)
 end
 
 local function test_it_writes_an_svg_file(tmp: string)
-  local ran = tool_fixture.cosmic(tmp, { "qr", "--svg", "code.svg", "x" })
+  local ran = tool_fixture.cosmic(tmp, { "qr", "--svg", "-o", "code.svg", "x" })
   assert(ran.code == 0 and ran.out == "" and ran.err == "", ran.out .. ran.err)
   assert(assert(Fs.read(tmp .. "/code.svg")) == Qr.svg((assert(Qr.encode("x")))) .. "\n")
   local read = tool_fixture.cosmic(tmp, { "qr", "read", "code.svg" })
@@ -31,7 +31,7 @@ local function test_refusals_are_exit_2_and_too_large_exit_1_with_no_summary(tmp
   assert(refused.code == 2 and refused.out == "", refused.out)
   assert(refused.err:find("cosmic: qr: --level takes L, M, Q or H, not X", 1, true), refused.err)
   assert(not refused.err:find("qr: FAIL", 1, true), refused.err)
-  local large = tool_fixture.cosmic(tmp, { "qr", "--max-version", "1", string.rep("a", 15) })
+  local large = tool_fixture.cosmic(tmp, { "qr", string.rep("a", 2332) })
   assert(large.code == 1 and large.out == "", large.out)
 end
 
@@ -66,7 +66,7 @@ end
 local function test_help_names_the_verb_and_its_options(tmp: string)
   local ran = tool_fixture.cosmic(tmp, { "qr", "--help" })
   assert(ran.code == 0, ran.err)
-  for _, word in ipairs({ "cosmic qr", "--svg", "--invert", "--ascii", "--color", "--border", "--level", "--max-version", "read [file|-]" }) do
+  for _, word in ipairs({ "cosmic qr", "--svg", "--invert", "--ascii", "--color", "--border", "--level", "-o", "read [file|-]" }) do
     assert(ran.out:find(word, 1, true), "the help does not name " .. word)
   end
 end

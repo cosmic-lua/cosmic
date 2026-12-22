@@ -144,7 +144,7 @@ local command: Flags.Command = {
         "this cosmic runs, timed as the round was, its samples setting the rounds; or, for a project, a " ..
         "binary, each binary running its own copy of the chosen test " ..
         "files outside the checkout" },
-    ["--binary"] = { value = "binary", about = "with --against: the new side's cosmic (default: this one)" },
+    ["--binary"] = { moved = "the new side is the cosmic that runs the command: run that one" },
     ["--show-output"] = { about = "also list what a passing test printed, beneath it; a test " ..
         "that stands is not run and prints nothing, unless the line names its file or the test (--all runs every one)" },
     ["--no-shared"] = { about = "stand on no verdict another checkout reached; what " ..

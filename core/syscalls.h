@@ -215,6 +215,22 @@ COSMIC_SYSCALL(pread, 3);
 COSMIC_SYSCALL(write, 4);
 
 /*
+ * --- Copies bytes from one regular file to another inside the kernel,
+ * --- from each descriptor's own position, and moves both past them; 0
+ * --- is the end of `from`, or a file whose size says nothing of what it
+ * --- holds (one in /proc). Linux alone, and not between every two file
+ * --- systems: a caller copies the rest with `read` and `write` where it
+ * --- fails (`ENOSYS`, `EXDEV`, `EINVAL` and others).
+ * ---@param from integer the descriptor to read
+ * ---@param to integer the descriptor to write
+ * ---@param count integer the most bytes to copy, not negative
+ * ---@return integer|nil copied how many bytes were copied, or nil on failure
+ * ---@return string error what went wrong, when copied is nil
+ * ---@return integer errno the error number, when copied is nil
+ */
+COSMIC_SYSCALL(copy_file_range, 3);
+
+/*
  * --- Moves a descriptor's offset and returns the new one.
  * ---@param fd integer the descriptor to move
  * ---@param offset integer how far to move
@@ -1266,7 +1282,7 @@ COSMIC_SYSCALL(epoll_wait, 2);
 
 /*
  * --- The numbers an epoll instance is on or a set holds (`epoll_create`, `epoll_ctl` "add", until "del"; every number from 2^20) that were closed (`close`, a socket's close) or made another file's (`dup2`) since the last call, each once, in the order they were: the set keeps a closed descriptor's file while it is open elsewhere, and does not watch a file that took a number it watched, where `poll` goes by the number. Past 4096 numbers it is false instead: the caller makes its set again, and gives up rather than closes an instance it cannot tell is its own. The read empties the list for the whole process, so one caller keeps it: cosmic/poll.tl's run. A forked child starts with its parent's.
- * ---@return {integer}|boolean closed the numbers, oldest first, or false where more were closed than are kept
+ * ---@return {integer}|boolean closed the numbers, oldest first; true where there are none, or false where more were closed than are kept
  */
 COSMIC_SYSCALL(epoll_closed, 0);
 

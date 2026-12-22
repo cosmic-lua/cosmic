@@ -1,4 +1,4 @@
---- The locals the main chunk of a module's Lua holds at its most, which [`internal.build.pipeline_check`] keeps under a limit. Lua
+--- The locals the main chunk of a module's Lua holds at its most, which [`internal.build.pipeline`] keeps under a limit. Lua
 --- gives a function 200 local variables, and the main chunk of a module is one: a file at the limit builds alone and fails
 --- once two changes that each add a top-level local are merged, so the limit it is held to leaves room.
 ---

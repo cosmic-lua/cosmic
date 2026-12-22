@@ -7,10 +7,10 @@
 --- The candidates are the releases on the first page of 100 that
 --- prerelease.yml's `publish` makes: a tag of the UTC day of its commit
 --- and the commit's 40 hex digits, published (a draft is a prerelease
---- still being uploaded, or one a run gave up on), holding exactly the
---- assets `publish` uploads ([`Prerelease.assets`]: `cosmic`, a host
---- program `cosmic-<system>` for each system, `SHA256SUMS` and
---- `source.json`), each uploaded.
+--- still being uploaded, or one a run gave up on), holding `cosmic`,
+--- `SHA256SUMS` and `source.json` once each, and every asset uploaded.
+--- Other assets (the host programs `cosmic-<system>`, or what a later
+--- publish adds) need not be there, so a release from before them counts.
 --- `publish` makes a release only from a ci run on main that tested all
 --- four legs and passed, so a candidate is a green one; a run still going
 --- has no release yet, and the newest published one is taken. The newest
@@ -28,7 +28,6 @@
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local GithubApi = require("ci.github_api")
-local Prerelease = require("ci.prerelease")
 local Shape = require("cosmic.shape")
 local StepEnv = require("ci.step_env")
 
@@ -60,11 +59,8 @@ local record ReleaseItem
 end
 local RELEASE <const> = Shape.record_of("ReleaseItem")
 
---- The assets a published prerelease holds, and no others.
-local required_assets <const>: mut {string:boolean} = {}
-for _, name in ipairs(Prerelease.assets()) do
-  required_assets[name] = true
-end
+--- The assets every published prerelease holds; it may hold others.
+local required_assets <const>: {string} = { "cosmic", "SHA256SUMS", "source.json" }
 
 --- The UTC day `tag` names, where it is `<YYYYMMDD>-<40 lowercase hex>`; nil otherwise.
 function ReleasePromote.tag_day(tag: string): string?
@@ -74,17 +70,18 @@ function ReleasePromote.tag_day(tag: string): string?
 end
 
 --- Whether `release` is one `publish` made and finished: a tag of its
---- form, published, holding its assets and no others, each uploaded.
+--- form, published, holding each required asset once, every asset uploaded.
 local function finished(release: ReleaseItem): boolean
   if release.draft or release.published_at == nil or ReleasePromote.tag_day(release.tag_name) == nil then
     return false
   end
-  if #release.assets ~= #Prerelease.assets() then return false end
-  local seen: mut {string:boolean} = {}
+  local counts: mut {string:integer} = {}
   for _, asset in ipairs(release.assets) do
-    if required_assets[asset.name] ~= true or seen[asset.name] == true then return false end
     if asset.state ~= nil and asset.state ~= "uploaded" then return false end
-    seen[asset.name] = true
+    counts[asset.name] = (counts[asset.name] or 0) + 1
+  end
+  for _, name in ipairs(required_assets) do
+    if counts[name] ~= 1 then return false end
   end
   return true
 end

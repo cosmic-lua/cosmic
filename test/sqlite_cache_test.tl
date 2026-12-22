@@ -27,7 +27,7 @@ local function test_a_released_statement_is_the_next_one_of_its_sql()
   local db = fresh()
   local connection: raw_sqlite.Handle = db.connection
   local statement = statement_of(connection:prepare_cached_result("SELECT ?1"))
-  assert(statement:bind_integer(1, 7))
+  assert(statement:bind_all({ 7 }) == nil)
   assert(statement:step() == "row" and statement:integer(0) == 7)
   statement:release()
   local again = statement_of(connection:prepare_cached_result("SELECT ?1"))

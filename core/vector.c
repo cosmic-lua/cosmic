@@ -214,9 +214,22 @@ static int read_pair (sqlite3_context *ctx, sqlite3_value **argv,
   return 1;
 }
 
+/* Whether every number of a vector is finite. It reads them all, with no
+ * branch, so the compiler can check several at once: `nearest` asks it of
+ * each centroid. */
+static bool all_finite (const float *v, size_t n) {
+  unsigned bad = 0;
+  for (size_t i = 0; i < n; i++) bad |= !isfinite(v[i]);
+  return bad == 0;
+}
+
 /* The kernels keep eight running sums, so the compiler can hold them in
  * vector registers without being allowed to reorder a float sum itself. */
 #define LANES 8
+
+/* For the steps between a scan's loop and its kernels, which run on every
+ * row: the calls are a measurable share of a scan of short vectors. */
+#define INLINE __attribute__((always_inline)) inline
 
 static float sum_lanes (const float *s) {
   return ((s[0] + s[1]) + (s[2] + s[3])) + ((s[4] + s[5]) + (s[6] + s[7]));
@@ -449,8 +462,8 @@ static const char *dot_i8_name = "generic";
  * and differences of numbers near FLT_MAX, are infinity (or, with their
  * signs mixed, not a number) in float, but ordinary doubles. They are
  * tried only after the float sums fail, so a scan of ordinary vectors
- * pays nothing for them; cold, so that a corpus scan's loop keeps its
- * float kernels inline and these out of the way. */
+ * pays nothing for them; cold, so that they stay out of the way of a
+ * scan's loop. */
 __attribute__((cold, noinline)) static double dot_wide (const float *a, const float *b, size_t n) {
   double total = 0.0;
   for (size_t i = 0; i < n; i++) total += (double)a[i] * (double)b[i];
@@ -618,12 +631,10 @@ static void vector_function (sqlite3_context *ctx, int argc,
   }
   struct vector v;
   if (!read_vector(ctx, argv[0], &v)) return;
-  for (size_t i = 0; i < v.dims; i++) {
-    if (!isfinite(v.values[i])) {
-      release(&v);
-      sqlite3_result_error(ctx, "a vector holds finite numbers", -1);
-      return;
-    }
+  if (!all_finite(v.values, v.dims)) {
+    release(&v);
+    sqlite3_result_error(ctx, "a vector holds finite numbers", -1);
+    return;
   }
   result_floats(ctx, v.values, v.dims);
   release(&v);
@@ -939,6 +950,37 @@ struct corpus {
 
 enum metric { INNER_PRODUCT, COSINE, L2 };
 
+/* What a caller calls each storage and metric, by its number, and what a
+ * name that is none of them is refused with. */
+static const char *const storage_names[] = {[F32] = "f32", [F16] = "f16", [INT8] = "int8"};
+static const char *const metric_names[] = {
+  [INNER_PRODUCT] = "inner_product", [COSINE] = "cosine", [L2] = "l2",
+};
+static const char not_a_storage[] = "a storage is f32, f16 or int8";
+static const char not_a_metric[] = "a metric is inner_product, cosine or l2";
+
+/* The storage `name` spells, or false; NULL spells none. */
+static bool storage_named (const char *name, enum storage *storage) {
+  for (int i = F32; name != NULL && i <= INT8; i++) {
+    if (strcmp(name, storage_names[i]) == 0) {
+      *storage = (enum storage)i;
+      return true;
+    }
+  }
+  return false;
+}
+
+/* The metric `name` spells, or false; NULL spells none. */
+static bool metric_named (const char *name, enum metric *metric) {
+  for (int i = INNER_PRODUCT; name != NULL && i <= L2; i++) {
+    if (strcmp(name, metric_names[i]) == 0) {
+      *metric = (enum metric)i;
+      return true;
+    }
+  }
+  return false;
+}
+
 static struct corpus *check_corpus (lua_State *L, int arg) {
   return luaL_checkudata(L, arg, CORPUS_TYPE);
 }
@@ -978,9 +1020,7 @@ static float *check_floats (lua_State *L, int arg, size_t dims) {
                 "the vector's length is not the corpus's dimensions");
   float *out = lua_newuserdatauv(L, len + sizeof(float), 0);
   memcpy(out, s, len);
-  for (size_t i = 0; i < dims; i++) {
-    luaL_argcheck(L, isfinite(out[i]), arg, "a vector holds finite numbers");
-  }
+  luaL_argcheck(L, all_finite(out, dims), arg, "a vector holds finite numbers");
   return out;
 }
 
@@ -1032,12 +1072,9 @@ static int vector_corpus (lua_State *L) {
   lua_Integer dims = luaL_checkinteger(L, 1);
   luaL_argcheck(L, dims >= 1 && dims <= MAX_DIMS, 1,
                 "dimensions are from 1 to 16000");
-  const char *name = luaL_optstring(L, 2, "f32");
-  enum storage storage;
-  if (strcmp(name, "f32") == 0) storage = F32;
-  else if (strcmp(name, "f16") == 0) storage = F16;
-  else if (strcmp(name, "int8") == 0) storage = INT8;
-  else return luaL_argerror(L, 2, "a storage is f32, f16 or int8");
+  enum storage storage = F32;
+  luaL_argcheck(L, storage_named(luaL_optstring(L, 2, storage_names[F32]), &storage), 2,
+                not_a_storage);
   struct corpus *c = lua_newuserdatauv(L, sizeof *c, SLOTS);
   memset(c, 0, sizeof *c);
   c->storage = storage;
@@ -1067,32 +1104,47 @@ static void quantize (const float *v, size_t dims, unsigned char *bits) {
   }
 }
 
-/* Stores `v`, which holds finite numbers, as row `row`. Returns the length
- * of what was stored, in double, and sets an int8 row's header. */
+/* The length of stored row `row`, in double: of its numbers as they are
+ * stored, not as they were given; an int8 row's is read from its header. */
+static double stored_length (const struct corpus *c, size_t row) {
+  size_t dims = c->dims;
+  switch (c->storage) {
+    case F32: return length_of((const float *)c->data + row * dims, dims);
+    case F16: {
+      const _Float16 *v = (const _Float16 *)c->data + row * dims;
+      double squares = 0.0;
+      size_t i = 0;
+      /* Widened eight at a time, as a scan does; summed in order. */
+      for (; i + LANES <= dims; i += LANES) {
+        lanes_f wide = load_h(v + i);
+        for (size_t k = 0; k < LANES; k++) squares += (double)wide[k] * (double)wide[k];
+      }
+      for (; i < dims; i++) squares += (double)(float)v[i] * (double)(float)v[i];
+      return sqrt(squares);
+    }
+    default: return (double)c->codes[row].scale * sqrt((double)c->codes[row].sumsq);
+  }
+}
+
+/* Stores `v`, which holds finite numbers, as row `row`, with an int8
+ * row's header. Returns the row's length ([`stored_length`]). */
 static double store_row (struct corpus *c, size_t row, const float *v) {
   size_t dims = c->dims;
   switch (c->storage) {
-    case F32: {
-      float *out = (float *)c->data + row * dims;
-      memcpy(out, v, dims * sizeof *out);
-      return length_of(v, dims);
-    }
+    case F32: memcpy((float *)c->data + row * dims, v, dims * sizeof *v); break;
     case F16: {
       _Float16 *out = (_Float16 *)c->data + row * dims;
-      double squares = 0.0;
-      for (size_t i = 0; i < dims; i++) {
-        out[i] = (_Float16)v[i];
-        squares += (double)(float)out[i] * (double)(float)out[i];
-      }
-      return sqrt(squares);
+      for (size_t i = 0; i < dims; i++) out[i] = (_Float16)v[i];
+      break;
     }
     default: {
       struct code_row *header = c->codes + row;
       header->scale = quantize_i8(v, dims, (int8_t *)c->data + row * dims, &header->sumsq,
                                    &header->sum);
-      return (double)header->scale * sqrt((double)header->sumsq);
+      break;
     }
   }
+  return stored_length(c, row);
 }
 
 /* The bytes one number takes in a corpus or a block of `storage`. */
@@ -1227,27 +1279,26 @@ static unsigned hamming (const unsigned char *a, const unsigned char *b,
  * distance keeps the distance's own ties. */
 struct hit {
   double key;
-  size_t row;
+  int64_t id;
 };
 
 struct heap {
   struct hit *items;
   size_t size;
   size_t limit;
-  const int64_t *ids;
 };
 
-static int better (const struct heap *h, struct hit a, struct hit b) {
+static bool better (struct hit a, struct hit b) {
   if (a.key != b.key) return a.key > b.key;
-  return h->ids[a.row] < h->ids[b.row];
+  return a.id < b.id;
 }
 
 /* The heap's root is its worst hit, the one to replace. */
 static void sift_down (struct heap *h, size_t at) {
   for (;;) {
     size_t worst = at, l = 2 * at + 1, r = l + 1;
-    if (l < h->size && better(h, h->items[worst], h->items[l])) worst = l;
-    if (r < h->size && better(h, h->items[worst], h->items[r])) worst = r;
+    if (l < h->size && better(h->items[worst], h->items[l])) worst = l;
+    if (r < h->size && better(h->items[worst], h->items[r])) worst = r;
     if (worst == at) return;
     struct hit t = h->items[at];
     h->items[at] = h->items[worst];
@@ -1256,23 +1307,39 @@ static void sift_down (struct heap *h, size_t at) {
   }
 }
 
-static void offer (struct heap *h, struct hit hit) {
+/* Puts `hit` in the heap, in place of its worst where it is full. */
+static void keep (struct heap *h, struct hit hit) {
   if (h->size < h->limit) {
     size_t at = h->size++;
     h->items[at] = hit;
     while (at > 0) {
       size_t parent = (at - 1) / 2;
-      if (!better(h, h->items[parent], h->items[at])) break;
+      if (!better(h->items[parent], h->items[at])) break;
       struct hit t = h->items[at];
       h->items[at] = h->items[parent];
       h->items[parent] = t;
       at = parent;
     }
   }
-  else if (h->limit > 0 && better(h, hit, h->items[0])) {
+  else {
     h->items[0] = hit;
     sift_down(h, 0);
   }
+}
+
+/* Keeps `hit` if it is among the best so far. Most rows of a scan are not,
+ * so the test is made inline and only a kept one costs a call. */
+INLINE static void offer (struct heap *h, struct hit hit) {
+  if (h->size < h->limit || (h->limit > 0 && better(hit, h->items[0]))) keep(h, hit);
+}
+
+/* Takes the worst hit out of a heap that holds one, so a result is filled
+ * from its tail. */
+static struct hit pop_worst (struct heap *h) {
+  struct hit worst = h->items[0];
+  h->items[0] = h->items[--h->size];
+  sift_down(h, 0);
+  return worst;
 }
 
 static size_t slot_of (int64_t id, size_t slots) {
@@ -1352,18 +1419,6 @@ static void query_init (struct query *q, const float *floats, size_t dims,
   q->inverse = inverse_of(q->length);
 }
 
-/* A cosine from a dot product and the lengths, all in double: for the
- * rows whose float sums are redone, and those whose length is too large
- * for 1 over it to be a normal float. */
-__attribute__((cold, noinline)) static double cosine_wide (double product, double mine, double theirs) {
-  /* Only a hand-made block's row reaches here without a length (a
-   * stored inverse below a normal float over a vector of zeros): it has
-   * no direction. One holding a number that is not finite stays NaN, no
-   * hit. */
-  if (mine == 0.0 || theirs == 0.0) return -INFINITY;
-  return product / mine / theirs;
-}
-
 /* An int8 squared distance rounded to a float where it fits one. The
  * identity's double sum carries rounding that would order two rows of one
  * reported distance (a square root, which drops those bits) by it rather
@@ -1372,14 +1427,67 @@ static double int8_squares (double key) {
   return fabs(key) <= (double)FLT_MAX ? (double)(float)key : key;
 }
 
-/* The length of row `row` of a float or half corpus, in double. */
-__attribute__((cold, noinline)) static double row_length (const struct corpus *c, size_t row) {
-  size_t dims = c->dims;
-  if (c->storage == F32) return length_of((const float *)c->data + row * dims, dims);
-  const _Float16 *v = (const _Float16 *)c->data + row * dims;
-  double squares = 0.0;
-  for (size_t i = 0; i < dims; i++) squares += (double)(float)v[i] * (double)(float)v[i];
-  return sqrt(squares);
+/* The sums a float or half row is scored by against `v`, in float, and in
+ * double for a row whose float sum [`lost`] its value. */
+INLINE static float row_dot (const struct corpus *c, size_t row, const float *v) {
+  size_t at = row * c->dims;
+  if (c->storage == F32) return dot((const float *)c->data + at, v, c->dims);
+  return dot_f16((const _Float16 *)c->data + at, v, c->dims);
+}
+
+static double row_dot_wide (const struct corpus *c, size_t row, const float *v) {
+  size_t at = row * c->dims;
+  if (c->storage == F32) return dot_wide((const float *)c->data + at, v, c->dims);
+  return dot_f16_wide((const _Float16 *)c->data + at, v, c->dims);
+}
+
+INLINE static float row_squares (const struct corpus *c, size_t row, const float *v) {
+  size_t at = row * c->dims;
+  if (c->storage == F32) return squared_l2((const float *)c->data + at, v, c->dims);
+  return squared_l2_f16((const _Float16 *)c->data + at, v, c->dims);
+}
+
+static double row_squares_wide (const struct corpus *c, size_t row, const float *v) {
+  size_t at = row * c->dims;
+  if (c->storage == F32) return squared_l2_wide((const float *)c->data + at, v, c->dims);
+  return squared_l2_f16_wide((const _Float16 *)c->data + at, v, c->dims);
+}
+
+/* The dot product of an int8 row's codes and the query's. It is exact but
+ * for a hand-made block whose row lies about the sum of its codes. Never
+ * inlined, so that a run reports entering it: a test that does turns on
+ * the processor's features, whichever kernel is chosen
+ * ([`internal.build.dispatch_sites`]). */
+__attribute__((noinline)) static double row_codes_dot (const struct corpus *c, size_t row, const struct query *q) {
+  const int8_t *codes = (const int8_t *)c->data + row * c->dims;
+  return (double)dot_i8_kernel(codes, c->codes[row].sum, q->codes, q->biased, c->dims);
+}
+
+/* The squared distance of row `row` from the query. */
+INLINE static double row_distance (const struct corpus *c, size_t row, const struct query *q) {
+  if (c->storage != INT8) {
+    float squares = row_squares(c, row, q->floats);
+    return lost(squares) ? row_squares_wide(c, row, q->floats) : (double)squares;
+  }
+  const struct code_row *codes = c->codes + row;
+  double scale = codes->scale, asked = q->scale;
+  double squares = scale * scale * (double)codes->sumsq + asked * asked * (double)q->sumsq
+                   - 2.0 * (scale * asked * row_codes_dot(c, row, q));
+  return squares > 0.0 ? int8_squares(squares) : 0.0;
+}
+
+/* A cosine from a dot product and the lengths, all in double: for the
+ * rows whose float sums are redone, and those whose length is too large
+ * for 1 over it to be a normal float. */
+__attribute__((cold, noinline)) static double cosine_wide (const struct corpus *c, size_t row,
+                                                           double product, double theirs) {
+  double mine = stored_length(c, row);
+  /* Only a hand-made block's row reaches here without a length (a
+   * stored inverse below a normal float over a vector of zeros): it has
+   * no direction. One holding a number that is not finite stays NaN, no
+   * hit. */
+  if (mine == 0.0 || theirs == 0.0) return -INFINITY;
+  return product / mine / theirs;
 }
 
 /* The key a row ranks by under `metric`, higher better, a finite double.
@@ -1394,77 +1502,119 @@ __attribute__((cold, noinline)) static double row_length (const struct corpus *c
  * against its own codes, which score 0. A vector without a direction has
  * a cosine of -infinity, as SQL's cosine_distance of one is NULL: it
  * ranks below every row that has one. */
-static double row_key (const struct corpus *c, size_t row, const struct query *q,
-                       enum metric metric) {
-  size_t dims = c->dims;
-  switch (c->storage) {
-    case F32: {
-      const float *v = (const float *)c->data + row * dims;
-      switch (metric) {
-        case INNER_PRODUCT: {
-          float product = dot(v, q->floats, dims);
-          return lost(product) ? dot_wide(v, q->floats, dims) : (double)product;
-        }
-        case COSINE: {
-          if (c->inverse[row] == 0.0f || q->inverse == 0.0f) return -INFINITY;
-          float product = dot(v, q->floats, dims);
-          if (lost(product) || short_zero(product, c->inverse[row], q->inverse)
-              || c->inverse[row] < FLT_MIN || q->inverse < FLT_MIN) {
-            return cosine_wide(dot_wide(v, q->floats, dims), row_length(c, row), q->length);
-          }
-          return (double)product * (double)c->inverse[row] * (double)q->inverse;
-        }
-        default: {
-          float squares = squared_l2(v, q->floats, dims);
-          return -(lost(squares) ? squared_l2_wide(v, q->floats, dims) : (double)squares);
-        }
-      }
-    }
-    case F16: {
-      const _Float16 *v = (const _Float16 *)c->data + row * dims;
-      switch (metric) {
-        case INNER_PRODUCT: {
-          float product = dot_f16(v, q->floats, dims);
-          return lost(product) ? dot_f16_wide(v, q->floats, dims) : (double)product;
-        }
-        case COSINE: {
-          if (c->inverse[row] == 0.0f || q->inverse == 0.0f) return -INFINITY;
-          float product = dot_f16(v, q->floats, dims);
-          if (lost(product) || short_zero(product, c->inverse[row], q->inverse)
-              || c->inverse[row] < FLT_MIN || q->inverse < FLT_MIN) {
-            return cosine_wide(dot_f16_wide(v, q->floats, dims), row_length(c, row), q->length);
-          }
-          return (double)product * (double)c->inverse[row] * (double)q->inverse;
-        }
-        default: {
-          float squares = squared_l2_f16(v, q->floats, dims);
-          return -(lost(squares) ? squared_l2_f16_wide(v, q->floats, dims) : (double)squares);
-        }
-      }
-    }
-    default: {
-      const int8_t *v = (const int8_t *)c->data + row * dims;
-      double scale = c->codes[row].scale;
-      double both = scale * (double)q->scale;
-      double product = (double)dot_i8_kernel(v, c->codes[row].sum, q->codes, q->biased, dims);
-      switch (metric) {
-        case INNER_PRODUCT: return product * both;
-        case COSINE:
-        if (c->inverse[row] == 0.0f || q->inverse == 0.0f) return -INFINITY;
-        if (c->inverse[row] < FLT_MIN || q->inverse < FLT_MIN) {
-          return cosine_wide(product * both, scale * sqrt((double)c->codes[row].sumsq), q->length);
-        }
-        return product * both * (double)c->inverse[row] * (double)q->inverse;
-        default: {
-          double mine = scale * scale;
-          double theirs = (double)q->scale * (double)q->scale;
-          double squares = mine * (double)c->codes[row].sumsq
-                           + theirs * (double)q->sumsq - 2.0 * (both * product);
-          return squares > 0.0 ? -int8_squares(squares) : -0.0;
-        }
-      }
+INLINE static double row_key (const struct corpus *c, size_t row, const struct query *q,
+                              enum metric metric) {
+  if (metric == L2) return -row_distance(c, row, q);
+  bool cosine = metric == COSINE;
+  float mine = c->inverse[row], theirs = q->inverse;
+  if (cosine && (mine == 0.0f || theirs == 0.0f)) return -INFINITY;
+  /* Whether to divide by the lengths in double. */
+  bool wide = mine < FLT_MIN || theirs < FLT_MIN;
+  double product;
+  if (c->storage == INT8) {
+    product = row_codes_dot(c, row, q) * ((double)c->codes[row].scale * (double)q->scale);
+  }
+  else {
+    float sum = row_dot(c, row, q->floats);
+    product = sum;
+    if (lost(sum) || (cosine && (wide || short_zero(sum, mine, theirs)))) {
+      product = row_dot_wide(c, row, q->floats);
+      wide = true;
     }
   }
+  if (!cosine) return product;
+  if (wide) return cosine_wide(c, row, product, q->length);
+  return product * (double)mine * (double)theirs;
+}
+
+/* Which rows a scan scores: all `count`, or where `listed` is given the
+ * `count` it lists; of those, where `mask` is given, the ones it keeps. */
+struct rows {
+  size_t count;
+  const size_t *listed;
+  const unsigned char *mask;
+};
+
+/* [`scan`] under one metric, a constant where it is inlined, so that no
+ * row pays for the choice. Without that, an inner product scan of f32 rows
+ * measured 4% slower at 768 dimensions and 11% at 32. */
+INLINE static bool scan_by (const struct corpus *c, const struct rows *rows, const struct query *q,
+                            enum metric metric, bool by_distance, struct heap *heap) {
+  for (size_t at = 0; at < rows->count; at++) {
+    if ((at & CHECK_EVERY) == 0 && check_interrupt()) return false;
+    size_t row = rows->listed != NULL ? rows->listed[at] : at;
+    if (rows->mask != NULL && !rows->mask[row]) continue;
+    double key = row_key(c, row, q, metric);
+    /* A hand-made block's number that is not finite scores NaN, as a
+     * corpus's cannot: it is no hit. */
+    if (isnan(key)) continue;
+    if (metric == COSINE && by_distance && key != -INFINITY) {
+      key = fmax(-1.0, fmin(1.0, key)) - 1.0;
+    }
+    offer(heap, (struct hit){key, c->ids[row]});
+  }
+  return true;
+}
+
+/* Scores `rows` of `c` and offers each to `heap`, for a corpus search and
+ * a block's alike. Returns false when a signal stopped it, asked at the
+ * first row and every few hundred since.
+ *
+ * With `by_distance`, a cosine ranks by the distance a block search
+ * reports, 1 less its clamped similarity, negated so that higher is
+ * nearer: rows at the same distance, one that rounded past 1 and one that
+ * did not, or two so near 0 that 1 less them is 1, must rank by their ids.
+ * A corpus reports the similarity itself, and ranks by that. A vector
+ * without a direction keeps its key of -infinity, which ranks last. */
+static bool scan (const struct corpus *c, const struct rows *rows, const struct query *q,
+                  enum metric metric, bool by_distance, struct heap *heap) {
+  switch (metric) {
+    case INNER_PRODUCT: return scan_by(c, rows, q, INNER_PRODUCT, by_distance, heap);
+    case COSINE: return scan_by(c, rows, q, COSINE, by_distance, heap);
+    default: return scan_by(c, rows, q, L2, by_distance, heap);
+  }
+}
+
+/* Narrows `rows`, all of the corpus at stack index 1 that a mask keeps,
+ * to the best `candidates` of them by Hamming distance between the sign
+ * bits, the earliest rows among equals; there are more than that. Their
+ * list is a pushed userdata. Returns false when a signal stopped it. */
+static bool first_pass (lua_State *L, struct corpus *c, const float *q, size_t candidates,
+                        struct rows *rows) {
+  const unsigned char *mask = rows->mask;
+  size_t dims = c->dims;
+  if (!ensure_bits(L, c)) return false;
+  unsigned char *qbits = lua_newuserdatauv(L, c->bytes + 1, 0);
+  quantize(q, dims, qbits);
+  unsigned *histogram = lua_newuserdatauv(L, (dims + 1) * sizeof *histogram, 0);
+  memset(histogram, 0, (dims + 1) * sizeof *histogram);
+  uint16_t *distance = lua_newuserdatauv(L, c->count * sizeof *distance + 1, 0);
+  for (size_t row = 0; row < c->count; row++) {
+    if ((row & CHECK_EVERY) == 0 && check_interrupt()) return false;
+    if (mask != NULL && !mask[row]) continue;
+    unsigned d = hamming(c->bits + row * c->bytes, qbits, c->bytes);
+    distance[row] = (uint16_t)d;
+    histogram[d]++;
+  }
+  size_t below = 0, threshold = 0;
+  while (below + histogram[threshold] < candidates) {
+    below += histogram[threshold++];
+  }
+  size_t tied = candidates - below;
+  size_t *listed = lua_newuserdatauv(L, candidates * sizeof *listed, 0);
+  size_t kept = 0;
+  for (size_t row = 0; row < c->count; row++) {
+    if (mask != NULL && !mask[row]) continue;
+    if (distance[row] < threshold) {
+      listed[kept++] = row;
+    }
+    else if (distance[row] == threshold && tied > 0) {
+      tied--;
+      listed[kept++] = row;
+    }
+  }
+  *rows = (struct rows){kept, listed, NULL};
+  return true;
 }
 
 /* search(corpus, query, k, metric, candidates, allow): the ids and
@@ -1475,12 +1625,8 @@ static int corpus_search (lua_State *L) {
   float *q = check_floats(L, 2, c->dims);
   lua_Integer k = luaL_checkinteger(L, 3);
   luaL_argcheck(L, k >= 1, 3, "k is at least 1");
-  const char *name = luaL_checkstring(L, 4);
-  enum metric metric;
-  if (strcmp(name, "inner_product") == 0) metric = INNER_PRODUCT;
-  else if (strcmp(name, "cosine") == 0) metric = COSINE;
-  else if (strcmp(name, "l2") == 0) metric = L2;
-  else return luaL_argerror(L, 4, "a metric is inner_product, cosine or l2");
+  enum metric metric = INNER_PRODUCT;
+  luaL_argcheck(L, metric_named(luaL_checkstring(L, 4), &metric), 4, not_a_metric);
   lua_Integer candidates = 0;
   if (!lua_isnoneornil(L, 5)) {
     candidates = luaL_checkinteger(L, 5);
@@ -1502,67 +1648,22 @@ static int corpus_search (lua_State *L) {
   struct heap heap = {0};
   heap.items = lua_newuserdatauv(L, (limit + 1) * sizeof *heap.items, 0);
   heap.limit = limit;
-  heap.ids = c->ids;
 
-  /* The rows to score: all of them, or the best `candidates` by Hamming
-   * distance between the sign bits, the earliest rows among equals. */
-  size_t *rows = NULL;
-  size_t row_count = c->count;
-  if (candidates > 0 && (size_t)candidates < eligible) {
-    if (!ensure_bits(L, c)) return interrupted(L);
-    unsigned char *qbits = lua_newuserdatauv(L, c->bytes + 1, 0);
-    quantize(q, dims, qbits);
-    unsigned *histogram = lua_newuserdatauv(
-        L, (dims + 1) * sizeof *histogram, 0);
-    memset(histogram, 0, (dims + 1) * sizeof *histogram);
-    uint16_t *distance = lua_newuserdatauv(
-        L, c->count * sizeof *distance + 1, 0);
-    for (size_t row = 0; row < c->count; row++) {
-      if ((row & CHECK_EVERY) == 0 && check_interrupt()) return interrupted(L);
-      if (mask != NULL && !mask[row]) continue;
-      unsigned d = hamming(c->bits + row * c->bytes, qbits, c->bytes);
-      distance[row] = (uint16_t)d;
-      histogram[d]++;
-    }
-    size_t below = 0, threshold = 0;
-    while (below + histogram[threshold] < (size_t)candidates) {
-      below += histogram[threshold++];
-    }
-    size_t tied = (size_t)candidates - below;
-    rows = lua_newuserdatauv(L, (size_t)candidates * sizeof *rows, 0);
-    row_count = 0;
-    for (size_t row = 0; row < c->count; row++) {
-      if (mask != NULL && !mask[row]) continue;
-      if (distance[row] < threshold) {
-        rows[row_count++] = row;
-      }
-      else if (distance[row] == threshold && tied > 0) {
-        tied--;
-        rows[row_count++] = row;
-      }
-    }
+  struct rows rows = {c->count, NULL, mask};
+  if (candidates > 0 && (size_t)candidates < eligible
+      && !first_pass(L, c, q, (size_t)candidates, &rows)) {
+    return interrupted(L);
   }
-
-  for (size_t at = 0; at < row_count; at++) {
-    if ((at & CHECK_EVERY) == 0 && check_interrupt()) return interrupted(L);
-    size_t row = rows != NULL ? rows[at] : at;
-    if (rows == NULL && mask != NULL && !mask[row]) continue;
-    struct hit hit = {row_key(c, row, &query, metric), row};
-    offer(&heap, hit);
-  }
+  if (!scan(c, &rows, &query, metric, false, &heap)) return interrupted(L);
 
   lua_createtable(L, (int)heap.size, 0);
   int ids = lua_gettop(L);
   lua_createtable(L, (int)heap.size, 0);
   int scores = lua_gettop(L);
-  /* Popping the worst first fills the result from its tail. */
-  size_t n = heap.size;
-  for (size_t j = 0; j < n; j++) {
-    struct hit worst = heap.items[0];
-    heap.items[0] = heap.items[--heap.size];
-    sift_down(&heap, 0);
-    lua_Integer place = (lua_Integer)(n - j);
-    lua_pushinteger(L, (lua_Integer)c->ids[worst.row]);
+  while (heap.size > 0) {
+    lua_Integer place = (lua_Integer)heap.size;
+    struct hit worst = pop_worst(&heap);
+    lua_pushinteger(L, (lua_Integer)worst.id);
     lua_rawseti(L, ids, place);
     lua_pushnumber(L, metric == L2 ? sqrt(-worst.key) : worst.key);
     lua_rawseti(L, scores, place);
@@ -1853,13 +1954,10 @@ static int vector_nearest (lua_State *L) {
   size_t dims = vlen / sizeof(float);
   float *q = lua_newuserdatauv(L, vlen + sizeof(float), 0);
   memcpy(q, vs, vlen);
-  for (size_t i = 0; i < dims; i++) {
-    luaL_argcheck(L, isfinite(q[i]), 2, "a vector holds finite numbers");
-  }
-  /* The scores, then one byte per centroid saying it is already taken. */
-  double *sims = lua_newuserdatauv(L, k * (sizeof *sims + 1), 0);
-  unsigned char *taken = (unsigned char *)(sims + k);
-  memset(taken, 0, k);
+  luaL_argcheck(L, all_finite(q, dims), 2, "a vector holds finite numbers");
+  struct heap heap = {0};
+  heap.limit = (size_t)want;
+  heap.items = lua_newuserdatauv(L, heap.limit * sizeof *heap.items, 0);
   float *row = lua_newuserdatauv(L, vlen + sizeof(float), 0);
   for (size_t j = 0; j < k; j++) {
     lua_rawgeti(L, 1, (lua_Integer)(j + 1));
@@ -1870,21 +1968,14 @@ static int vector_nearest (lua_State *L) {
     }
     memcpy(row, s, len);
     lua_pop(L, 1);
-    for (size_t i = 0; i < dims; i++) {
-      luaL_argcheck(L, isfinite(row[i]), 1, "a vector holds finite numbers");
-    }
-    sims[j] = score(q, row, dims);
+    luaL_argcheck(L, all_finite(row, dims), 1, "a vector holds finite numbers");
+    offer(&heap, (struct hit){score(q, row, dims), (int64_t)(j + 1)});
   }
   lua_createtable(L, 0, 0);
-  for (lua_Integer r = 1; r <= want; r++) {
-    size_t at = k;
-    for (size_t j = 0; j < k; j++) {
-      if (taken[j]) continue;
-      if (at == k || sims[j] > sims[at]) at = j;
-    }
-    taken[at] = 1;
-    lua_pushinteger(L, (lua_Integer)(at + 1));
-    lua_rawseti(L, -2, r);
+  while (heap.size > 0) {
+    lua_Integer place = (lua_Integer)heap.size;
+    lua_pushinteger(L, (lua_Integer)pop_worst(&heap).id);
+    lua_rawseti(L, -2, place);
   }
   return 1;
 }
@@ -1940,17 +2031,6 @@ _Static_assert(F32 == 0 && F16 == 1 && INT8 == 2, "a block stores the storage's 
 
 static const unsigned char block_magic[4] = {'V', 'B', 'L', 'K'};
 
-/* A block as the scorers read it: pointers into its blob. */
-struct block {
-  enum storage storage;
-  size_t dims;
-  size_t count;
-  const int64_t *ids;
-  const float *inverse;
-  const struct code_row *codes;
-  const void *data;
-};
-
 struct block_layout {
   uint64_t inverse;
   uint64_t codes;
@@ -1985,18 +2065,20 @@ static void write_u32 (unsigned char *p, uint32_t x) {
 }
 
 /* Reads `len` bytes at `bytes`, which are 8-aligned, as a block. Returns
- * NULL, or why they are not one. The header and the length are held
- * exactly, and each row's own length and scale are held to be finite and
- * not negative; the vectors' numbers are not read (that is O(dims *
- * count)), so a hand-made block can hold a number a search scores as NaN,
- * which ranks nowhere. */
-static const char *block_view (const unsigned char *bytes, size_t len, struct block *b) {
+ * NULL with `*b` the corpus the block serializes, for the scorers, or why
+ * they are not one. That corpus owns nothing, and nothing is written
+ * through it. The header and the length are held exactly, and each row's
+ * own length and scale are held to be finite and not negative; the
+ * vectors' numbers are not read (that is O(dims * count)), so a hand-made
+ * block can hold a number a search scores as NaN, which ranks nowhere. */
+static const char *block_view (const unsigned char *bytes, size_t len, struct corpus *b) {
   if (len < BLOCK_HEADER || memcmp(bytes, block_magic, sizeof block_magic) != 0) {
     return "not a vector block";
   }
   if (bytes[4] > INT8 || (bytes[5] | bytes[6] | bytes[7]) != 0) {
     return "a vector block's header is malformed";
   }
+  memset(b, 0, sizeof *b);
   b->storage = (enum storage)bytes[4];
   uint32_t dims = read_u32(bytes + 8);
   uint32_t count = read_u32(bytes + 12);
@@ -2005,10 +2087,11 @@ static const char *block_view (const unsigned char *bytes, size_t len, struct bl
   if (l.total != len) return "a vector block's length does not match its header";
   b->dims = dims;
   b->count = count;
-  b->ids = (const int64_t *)(const void *)(bytes + BLOCK_HEADER);
-  b->inverse = (const float *)(const void *)(bytes + l.inverse);
-  b->codes = (const struct code_row *)(const void *)(bytes + l.codes);
-  b->data = bytes + l.data;
+  b->capacity = count;
+  b->ids = (int64_t *)(void *)(bytes + BLOCK_HEADER);
+  b->inverse = (float *)(void *)(bytes + l.inverse);
+  b->codes = (struct code_row *)(void *)(bytes + l.codes);
+  b->data = (void *)(bytes + l.data);
   for (size_t i = 0; i < b->count; i++) {
     if (!(b->inverse[i] >= 0.0f && isfinite(b->inverse[i]))) {
       return "a vector block holds a length that is not a number";
@@ -2020,62 +2103,6 @@ static const char *block_view (const unsigned char *bytes, size_t len, struct bl
     }
   }
   return NULL;
-}
-
-/* The block as the corpus it serializes, for the scorers that take one.
- * Nothing is owned, and nothing is written through it. */
-static struct corpus block_corpus (const struct block *b) {
-  struct corpus c;
-  memset(&c, 0, sizeof c);
-  c.dims = b->dims;
-  c.count = b->count;
-  c.capacity = b->count;
-  c.storage = b->storage;
-  c.data = (void *)b->data;
-  c.inverse = (float *)b->inverse;
-  c.ids = (int64_t *)b->ids;
-  c.codes = (struct code_row *)b->codes;
-  return c;
-}
-
-/* Scores every row of `b` and offers the keys to `heap`. Returns false
- * when a signal stopped it, after the first row and every few hundred
- * since.
- *
- * TODO: once a caller searches more blocks than a full scan suits: give a
- * block a bit vector per row beside its vectors, so that
- * `vector_block_search` can take a `candidates` count as a corpus search
- * does. */
-static bool scan_block (const struct block *b, const struct query *q, enum metric metric,
-                        struct heap *heap) {
-  struct corpus rows = block_corpus(b);
-  heap->ids = rows.ids;
-  for (size_t row = 0; row < rows.count; row++) {
-    if ((row & CHECK_EVERY) == 0 && check_interrupt()) return false;
-    double key = row_key(&rows, row, q, metric);
-    /* A hand-made block's number that is not finite scores NaN, as a
-     * corpus's cannot: it is no hit. */
-    if (isnan(key)) continue;
-    /* A cosine ranks by the distance it reports, 1 less its clamped
-     * similarity, negated so that higher is nearer: rows at the same
-     * distance, one that rounded past 1 and one that did not, or two so
-     * near 0 that 1 less them is 1, must rank by their ids. A vector
-     * without a direction keeps its key of -infinity, which ranks last. */
-    double rank = key;
-    if (metric == COSINE && key != -INFINITY) rank = fmax(-1.0, fmin(1.0, key)) - 1.0;
-    struct hit hit = {rank, row};
-    offer(heap, hit);
-  }
-  return true;
-}
-
-/* The metric `name` spells, or false. */
-static bool metric_named (const char *name, enum metric *metric) {
-  if (strcmp(name, "inner_product") == 0) *metric = INNER_PRODUCT;
-  else if (strcmp(name, "cosine") == 0) *metric = COSINE;
-  else if (strcmp(name, "l2") == 0) *metric = L2;
-  else return false;
-  return true;
 }
 
 /* The distance a hit's rank stands for, lower nearer, as the SQL
@@ -2180,15 +2207,8 @@ static void block_step (sqlite3_context *ctx, int argc, sqlite3_value **argv) {
     const char *name = sqlite3_value_type(argv[2]) == SQLITE_TEXT
                            ? (const char *)sqlite3_value_text(argv[2])
                            : NULL;
-    if (name == NULL) {
-      block_fail(ctx, s, "a storage is f32, f16 or int8");
-      return;
-    }
-    if (strcmp(name, "f32") == 0) storage = F32;
-    else if (strcmp(name, "f16") == 0) storage = F16;
-    else if (strcmp(name, "int8") == 0) storage = INT8;
-    else {
-      block_fail(ctx, s, "a storage is f32, f16 or int8");
+    if (!storage_named(name, &storage)) {
+      block_fail(ctx, s, not_a_storage);
       return;
     }
   }
@@ -2392,7 +2412,7 @@ static int block_error (sqlite3_vtab_cursor *base, const char *why) {
 /* Reads the block, whose blob is `value`; it is copied if it is not
  * 8-aligned (SQLite's own values are, so that is for a virtual table
  * whose column is a blob at an odd offset). `*owned` is what to free. */
-static const char *block_of_value (sqlite3_value *value, struct block *b, void **owned) {
+static const char *block_of_value (sqlite3_value *value, struct corpus *b, void **owned) {
   *owned = NULL;
   if (sqlite3_value_type(value) != SQLITE_BLOB) return "a vector block is a blob";
   size_t len = (size_t)sqlite3_value_bytes(value);
@@ -2411,7 +2431,12 @@ static const char *block_of_value (sqlite3_value *value, struct block *b, void *
  * the prepared query (read, checked and, for int8, quantized) between the
  * blocks of a statement. A prototype that did gained about 5% of an int8
  * scan of 768 dimensions in 64 KB pages, within the noise of the VM it
- * was measured on. */
+ * was measured on.
+ *
+ * TODO: once a caller searches more blocks than a full scan suits: give a
+ * block a bit vector per row beside its vectors, so that
+ * `vector_block_search` can take a `candidates` count as a corpus search
+ * does. */
 static int block_filter (sqlite3_vtab_cursor *base, int mask, const char *index_string, int argc,
                          sqlite3_value **argv) {
   (void)index_string;
@@ -2436,13 +2461,11 @@ static int block_filter (sqlite3_vtab_cursor *base, int mask, const char *index_
     const char *name = sqlite3_value_type(given[HIDDEN_METRIC]) == SQLITE_TEXT
                            ? (const char *)sqlite3_value_text(given[HIDDEN_METRIC])
                            : NULL;
-    if (name == NULL || !metric_named(name, &metric)) {
-      return block_error(base, "a metric is inner_product, cosine or l2");
-    }
+    if (!metric_named(name, &metric)) return block_error(base, not_a_metric);
   }
   cursor->k = k;
-  cursor->metric = metric == COSINE ? "cosine" : metric == L2 ? "l2" : "inner_product";
-  struct block block;
+  cursor->metric = metric_names[metric];
+  struct corpus block;
   void *owned_block;
   const char *why = block_of_value(given[HIDDEN_BLOCK], &block, &owned_block);
   if (why != NULL) {
@@ -2453,9 +2476,7 @@ static int block_filter (sqlite3_vtab_cursor *base, int mask, const char *index_
   why = read_value(given[HIDDEN_QUERY], &query);
   bool read = why == NULL;
   if (read && query.dims != block.dims) why = "the query's dimensions are not the block's";
-  for (size_t i = 0; why == NULL && i < query.dims; i++) {
-    if (!isfinite(query.values[i])) why = "a vector holds finite numbers";
-  }
+  if (why == NULL && !all_finite(query.values, query.dims)) why = "a vector holds finite numbers";
   if (why != NULL) {
     if (read) release(&query);
     cosmic_free(owned_block);
@@ -2481,24 +2502,21 @@ static int block_filter (sqlite3_vtab_cursor *base, int mask, const char *index_
   }
   else {
     query_init(&asked, query.values, block.dims, block.storage, codes);
-    struct heap heap = {items, 0, limit, NULL};
-    if (!scan_block(&block, &asked, metric, &heap)) {
+    struct heap heap = {items, 0, limit};
+    struct rows rows = {block.count, NULL, NULL};
+    if (!scan(&block, &rows, &asked, metric, true, &heap)) {
       rc = block_error(base, "interrupted");
       if (rc == SQLITE_ERROR) rc = SQLITE_INTERRUPT;
     }
     else {
-      /* Popping the worst first fills the result from its tail. */
-      size_t n = heap.size;
-      for (size_t j = 0; j < n; j++) {
-        struct hit worst = heap.items[0];
-        heap.items[0] = heap.items[--heap.size];
-        sift_down(&heap, 0);
-        struct block_hit *out = hits + (n - j - 1);
-        out->id = block.ids[worst.row];
+      cursor->count = heap.size;
+      while (heap.size > 0) {
+        struct block_hit *out = hits + (heap.size - 1);
+        struct hit worst = pop_worst(&heap);
+        out->id = worst.id;
         out->distance = block_distance(metric, worst.key, &out->has_distance);
       }
       cursor->hits = hits;
-      cursor->count = n;
       hits = NULL;
     }
   }
@@ -2571,7 +2589,7 @@ static int register_blocks (sqlite3 *db) {
 /* The block `blob` (argument `arg`) holds, 8-aligned: copied into a
  * pushed userdata where the string is not. Returns NULL, or why it is not
  * a block. */
-static const char *lua_block (lua_State *L, int arg, struct block *b) {
+static const char *lua_block (lua_State *L, int arg, struct corpus *b) {
   size_t len;
   const char *s = luaL_checklstring(L, arg, &len);
   if ((uintptr_t)s % 8 != 0) {
@@ -2585,7 +2603,7 @@ static const char *lua_block (lua_State *L, int arg, struct block *b) {
 /* block_info(blob): the dimensions, storage name and count of a block,
  * or `nil` and why it is not one. */
 static int vector_block_info (lua_State *L) {
-  struct block b;
+  struct corpus b;
   const char *why = lua_block(L, 1, &b);
   if (why != NULL) {
     lua_pushnil(L);
@@ -2593,7 +2611,7 @@ static int vector_block_info (lua_State *L) {
     return 2;
   }
   lua_pushinteger(L, (lua_Integer)b.dims);
-  lua_pushstring(L, b.storage == F32 ? "f32" : b.storage == F16 ? "f16" : "int8");
+  lua_pushstring(L, storage_names[b.storage]);
   lua_pushinteger(L, (lua_Integer)b.count);
   return 3;
 }
@@ -2601,7 +2619,7 @@ static int vector_block_info (lua_State *L) {
 /* Whether every number of the block's vectors is under `limit` in
  * magnitude (`INFINITY` asks for finite ones). An int8 block's are
  * widened a row at a time through `scratch`. */
-static bool numbers_below (const struct block *b, float limit, float *scratch) {
+static bool numbers_below (const struct corpus *b, float limit, float *scratch) {
   size_t n = b->count * b->dims;
   unsigned bad = 0;
   if (b->storage == F32) {
@@ -2613,9 +2631,8 @@ static bool numbers_below (const struct block *b, float limit, float *scratch) {
     for (size_t i = 0; i < n; i++) bad |= !(fabsf((float)v[i]) < limit);
   }
   else {
-    struct corpus rows = block_corpus(b);
     for (size_t row = 0; row < b->count; row++) {
-      const float *v = row_floats(&rows, row, scratch);
+      const float *v = row_floats(b, row, scratch);
       for (size_t i = 0; i < b->dims; i++) bad |= !(fabsf(v[i]) < limit);
     }
   }
@@ -2626,7 +2643,7 @@ static bool numbers_below (const struct block *b, float limit, float *scratch) {
  * sum of its codes and of their squares, and no code of -128: the scorers'
  * bounds, and the VNNI kernels' correction, hold for codes from -127 to
  * 127 and the true sum. */
-static bool codes_consistent (const struct block *b) {
+static bool codes_consistent (const struct corpus *b) {
   for (size_t row = 0; row < b->count; row++) {
     const int8_t *v = (const int8_t *)b->data + row * b->dims;
     int32_t sum = 0;
@@ -2639,21 +2656,6 @@ static bool codes_consistent (const struct block *b) {
     if (sum != b->codes[row].sum || squares != b->codes[row].sumsq) return false;
   }
   return true;
-}
-
-/* The length of stored row `row`, as [`store_row`] returns it when the
- * row is added. `scratch` holds `dims` floats. */
-static double stored_length (const struct corpus *c, size_t row, float *scratch) {
-  switch (c->storage) {
-    case F32: return length_of((const float *)c->data + row * c->dims, c->dims);
-    case F16: {
-      const float *v = row_floats(c, row, scratch);
-      double squares = 0.0;
-      for (size_t i = 0; i < c->dims; i++) squares += (double)v[i] * (double)v[i];
-      return sqrt(squares);
-    }
-    default: return (double)c->codes[row].scale * sqrt((double)c->codes[row].sumsq);
-  }
 }
 
 /* The sign bits of stored row `row` as `quantize` makes them from the f32
@@ -2695,7 +2697,7 @@ static void quantize_stored (const struct corpus *c, size_t row, unsigned char *
  * them from. */
 static int corpus_add_block (lua_State *L) {
   struct corpus *c = check_corpus(L, 1);
-  struct block b;
+  struct corpus b;
   const char *why = lua_block(L, 2, &b);
   if (why != NULL) return luaL_argerror(L, 2, why);
   luaL_argcheck(L, b.dims == c->dims, 2, "the block's dimensions are not the corpus's");
@@ -2724,7 +2726,7 @@ static int corpus_add_block (lua_State *L) {
     /* The lengths are the corpus's own to compute, from the numbers it now
      * holds, as `add` does: a block's are read by its search alone. */
     for (size_t row = at; row < c->count; row++) {
-      c->inverse[row] = inverse_of(stored_length(c, row, scratch));
+      c->inverse[row] = inverse_of(stored_length(c, row));
     }
     if (c->storage != F32) {
       for (size_t row = at; row < c->count; row++) {
@@ -2734,9 +2736,8 @@ static int corpus_add_block (lua_State *L) {
     }
   }
   else {
-    struct corpus rows = block_corpus(&b);
     for (size_t row = 0; row < b.count; row++) {
-      append_row(c, b.ids[row], row_floats(&rows, row, scratch));
+      append_row(c, b.ids[row], row_floats(&b, row, scratch));
     }
   }
   return 0;

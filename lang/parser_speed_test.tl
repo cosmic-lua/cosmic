@@ -24,8 +24,8 @@ local function count(xs: {integer}, skip: integer?): integer
 end
 local noun = if count({ 1, 2 }) == 1 then "item" else "items" end
 match fetch(noun) do
-  | (true, body) then print(body)
-  | (false, why) then print("failed: " .. why)
+  | string body then print(body)
+  | Failure why then print("failed: " .. why)
 end
 ]]
 
@@ -94,7 +94,7 @@ end
 
 local function test_four_times_a_match_costs_about_four_times_the_time()
   four_times("a match", function(n: integer): string
-    return "match f() do\n" .. ("| (true, v) then g(v)\n"):rep(n * 15) .. "end"
+    return "match f() do\n" .. ("| (A | B) v then g(v)\n"):rep(n * 15) .. "end"
   end)
 end
 
