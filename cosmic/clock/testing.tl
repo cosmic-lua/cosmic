@@ -2,7 +2,7 @@
 --- sleep, a timeout or a timer is over as soon as nothing else can happen, and
 --- the clock reads exactly what it would have read. The code under test
 --- changes in nothing: it calls [`Clock.sleep`], [`Clock.monotonic_ns`] and
---- [`Poll`]'s waits as ever.
+--- [`cosmic.poll`]'s waits as ever.
 ---
 ---     local Clock = require("cosmic.clock")
 ---     local Testing = require("cosmic.clock.testing")
@@ -41,8 +41,10 @@ local MS <const> = 1000000
 --- moment after the send returns.
 local SETTLE_MS <const> = 1
 
---- The host's monotonic clock.
-local host_ns = Clock.monotonic_ns
+--- The host's monotonic clock, held or not.
+local function host_ns(): integer
+  return (assert(sys.clock_gettime(sys.CLOCK_MONOTONIC)))
+end
 
 --- The hold in force, if any.
 local record Held
@@ -73,7 +75,7 @@ local class Hold
     if held.hold ~= self then return end
     held.hold = nil
     Waits.held_for, Waits.held_sleep = nil, nil
-    assert(Waits.read_by)()
+    Waits.held_monotonic, Waits.held_wall = nil, nil
   end
 
   function __close(self)
@@ -131,7 +133,8 @@ function Testing.hold(opts?: Testing.Options): Testing.Hold
     local _ = follow(hold)
     return hold.at_ns
   end
-  assert(Waits.read_by)(reading, function(): integer return reading() + hold.wall_ns end)
+  Waits.held_monotonic = reading
+  Waits.held_wall = function(): integer return reading() + hold.wall_ns end
   Waits.held_for = function(look: function(ms: integer): boolean, ms: integer, at?: integer)
     wait_for(hold, look, ms, at)
   end

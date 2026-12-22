@@ -18,11 +18,10 @@ local record Waits
   --- returns at once anywhere [`parks`] is false, and fails for nothing: a
   --- cancel is the next wait's to report.
   mut give_way?: function()
-  --- Puts `monotonic` and `wall` in place of the readings of
-  --- [`Clock.monotonic_ns`] and [`Clock.now_ns`], or the host's back where
-  --- they are nil. cosmic.clock sets it, and only cosmic.clock.testing calls it:
-  --- the functions themselves are replaced, so a reading costs no more for it.
-  mut read_by?: function(monotonic?: function(): integer, wall?: function(): integer)
+  --- While a test holds the clock, what [`Clock.monotonic_ns`] reads; nil otherwise, as are the rest below.
+  mut held_monotonic?: function(): integer
+  --- While a test holds the clock, what [`Clock.now_ns`] reads.
+  mut held_wall?: function(): integer
   --- While a test holds the clock, what waits in place of the thread; nil
   --- otherwise. It waits at most `ms` milliseconds (-1 for no limit) and
   --- not past `at`, calling `look` to poll for a span of real milliseconds, and returns

@@ -1463,7 +1463,9 @@ end
 
 --- The host's clock, which a turn is measured on even while a test holds the clock: a held one stands still while a
 --- task runs, so a busy one would never give way.
-local host_monotonic = Clock.monotonic_ns
+local function host_monotonic(): integer
+  return (assert(sys.clock_gettime(sys.CLOCK_MONOTONIC)))
+end
 
 Waits.give_way = function()
   local loop = ongoing.loop

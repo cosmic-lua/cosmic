@@ -2,13 +2,16 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
+local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local Testing = require("cosmic.clock.testing")
 
 Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" } }
 
---- The host's clock, taken before any test holds it.
-local host_ns = Clock.monotonic_ns
+--- The host's clock, held or not.
+local function host_ns(): integer
+  return (assert(sys.clock_gettime(sys.CLOCK_MONOTONIC)))
+end
 
 local function test_a_sleep_is_over_at_once_and_counts_whole()
   local real = host_ns()
@@ -70,5 +73,4 @@ local function test_a_close_gives_the_host_its_clock_back()
     Test.raises(function() local _ = Testing.hold() end, "holds the clock already")
   end
   assert(Clock.monotonic_ns() - host_ns() < Clock.minutes(1))
-  assert(Clock.monotonic_ns == host_ns)
 end

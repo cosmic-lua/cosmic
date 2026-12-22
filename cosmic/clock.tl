@@ -114,6 +114,8 @@ local NS <const> = 1000000000
 --- calendar. Raises when the clock cannot be read, which a host that runs
 --- cosmic at all never refuses.
 function Clock.now_ns(): integer
+  local held = Waits.held_wall
+  if held ~= nil then return held() end
   local reading, trouble = sys.clock_gettime(sys.CLOCK_REALTIME)
   if reading == nil then
     error("clock: clock_gettime(CLOCK_REALTIME): " .. trouble, 2)
@@ -127,6 +129,8 @@ end
 --- time of the calling thread. Raises when the clock cannot
 --- be read, which a host that runs cosmic at all never refuses.
 function Clock.monotonic_ns(): integer
+  local held = Waits.held_monotonic
+  if held ~= nil then return held() end
   local reading, trouble = sys.clock_gettime(sys.CLOCK_MONOTONIC)
   if reading == nil then
     error("clock: clock_gettime(CLOCK_MONOTONIC): " .. trouble, 2)
@@ -326,18 +330,6 @@ function Clock.report(spans: Clock.Spans): {string}
       ms_of(total.wall_ns), ms_of(total.cpu_ns))
   end
   return lines
-end
-
-local host_monotonic, host_wall = Clock.monotonic_ns, Clock.now_ns
-
---- Puts `reading` in the field `name` of `module`, this one, whose fields are fixed to every other caller.
-local function replace(module: any, name: string, reading: function(): integer)
-  if module is mut {string: function(): integer} then rawset(module, name, reading) end -- checked: is_on_record
-end
-
-Waits.read_by = function(monotonic?: function(): integer, wall?: function(): integer)
-  replace(Clock, "monotonic_ns", monotonic or host_monotonic)
-  replace(Clock, "now_ns", wall or host_wall)
 end
 
 return Clock
