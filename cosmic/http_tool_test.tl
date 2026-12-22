@@ -25,14 +25,14 @@ Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" },
 
 --- What a fresh process, $SSL_CERT_FILE naming `cert_file`, is told
 --- when it opens a closed local port: the roots, that file's included,
---- are loaded once per process, at its first request.
+--- are loaded once per process, at its first request over https.
 local function refused_with_cert_file(tmp: string, cert_file: string): string
   local script = tmp .. "/open.tl"
   assert(Fs.write(script, [[
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
-local _, trouble = Http.open("http://127.0.0.1:1/", { timeout_ns = Clock.seconds(60), connect_timeout_ns = Clock.seconds(2) })
+local _, trouble = Http.open("https://127.0.0.1:1/", { timeout_ns = Clock.seconds(60), connect_timeout_ns = Clock.seconds(2) })
 local _, _ = Fs.put(Fs.stdout, tostring(trouble))
 ]]))
   local started = Test.cosmic({ "--standalone", script },
