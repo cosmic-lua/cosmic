@@ -55,6 +55,9 @@ local record Poll
   --- A function running under [`Poll.run`] beside the others, returned by
   --- [`Poll.spawn`].
   interface Task
+    --- Whether the task has ended: it returned, it was killed, or its run
+    --- is over. It waits for nothing, and may be called outside the run.
+    has_ended: function(Task): boolean
     --- Waits for the task to end, at most `timeout_ns` nanoseconds (no
     --- limit when nil): true once it has returned, nil and
     --- a Failure of kind "timeout" or "cancelled" otherwise -- "cancelled", too, for
@@ -614,6 +617,10 @@ local class State is Poll.Task
     self.joiners[#self.joiners + 1] = w
     local ok, why = park(task, w, timeout_ns)
     return answered(ok, why)
+  end
+
+  function has_ended(self): boolean
+    return self.ended or self.loop ~= ongoing.loop
   end
 
   function cancel(self)
