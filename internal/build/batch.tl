@@ -8,8 +8,8 @@
 --- pull request N onto it in the order given, as one commit titled
 --- `<title> (#N)` whose body is the member's own commit messages. A
 --- member is left out, and the reason said, when it is not
---- open, its checks at its head have not all finished and passed, macOS's
---- suite among them (internal/build/batch_checks.tl), or it does not apply on what
+--- open, its checks at its head have not all finished and passed
+--- (internal/build/batch_checks.tl), or it does not apply on what
 --- is stacked before it. Where main is red (an open `main-red` issue,
 --- ci/main_red.tl), it says so first. It writes the batch pull request's body to
 --- standard output; the caller pushes BRANCH and opens the pull request.
