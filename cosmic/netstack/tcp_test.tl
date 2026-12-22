@@ -41,6 +41,8 @@ local record Faults
   delay_ns?: integer
   --- Drops a packet where it returns true, before any chance.
   mut drop?: function(from_a: boolean, bytes: string): boolean
+  --- How much longer than `delay_ns` a packet takes.
+  mut late?: function(from_a: boolean, bytes: string): integer
 end
 
 --- The buffers and TIME-WAIT limit of the stacks a wire joins, nil
@@ -105,8 +107,12 @@ local function collect(w: Wire)
       elseif f.loss ~= nil and w.draw:float() < f.loss then
         -- lost
       else
-        local at = w.clock[1]! + (f.delay_ns or 0)
-        w.flight[#w.flight + 1] = { to = to, bytes = bytes, at = at }
+        local late = f.late
+        local at = w.clock[1]! + (f.delay_ns or 0) + (if late ~= nil then late(from_a, bytes) else 0 end)
+        -- The first is due first.
+        local i = #w.flight
+        while i > 0 and w.flight[i]!.at > at do i = i - 1 end
+        table.insert(w.flight, i + 1, { to = to, bytes = bytes, at = at })
         if f.duplicate ~= nil and w.draw:float() < f.duplicate then
           w.flight[#w.flight + 1] = { to = to, bytes = bytes, at = at }
         end
@@ -121,7 +127,6 @@ local function pump(w: Wire, done: function(): boolean, steps?: integer): boolea
   for _ = 1, steps or 2000000 do
     if done() then return true end
     collect(w)
-    -- Every packet takes the same time, so the first is due first.
     if #w.flight > 0 and w.flight[1]!.at <= w.clock[1]! then
       local at = 1
       local reorder = w.faults.reorder
@@ -2264,12 +2269,222 @@ local function test_sack_sends_several_holes_of_a_window_again_in_one_round_trip
   assert(again == #lost and last - first >= 4 * rtt, tostring(last - first))
 end
 
-local function test_after_a_timeout_what_the_peer_holds_is_not_sent_again()
-  -- Three holes, the first two lost again when sent again: the timer
-  -- fires, and what the peer holds between the holes is skipped.
-  local _, _, again = resends(true, Clock.ms(20), { 80 }, { 40, 60 })
+--- The stream offset of the data segment `bytes`, IPv4, of the
+--- connection `tcb` sends on; -1 for one with no data.
+local function offset_of(tcb: tcp.Tcb, bytes: string): integer
+  if #bytes <= 20 + (string.byte(bytes, 33)! >> 4) * 4 then return -1 end
+  return (string.unpack(">I4", bytes, 25) - tcb.iss - 1) & 0xffffffff
+end
+
+--- What A sends in vain, as it sends `data` to B over a wire of
+--- `faults`: how many segments whose bytes had gone before and were not
+--- lost. And how long it took, and A's connection as it ended.
+local function in_vain(data: string, faults: Faults, opts?: Sizes): (integer, integer, tcp.Tcb)
+  local w = wire(faults, opts)
+  local held: mut {integer: boolean} = {}
+  local again = 0
+  local lose = faults.drop
+  faults.drop = function(from_a: boolean, bytes: string): boolean
+    local lost = lose ~= nil and lose(from_a, bytes)
+    if not from_a then return lost end
+    local at = offset_of(only_tcb(w.a), bytes)
+    if at >= 0 then
+      if held[at] == true then again = again + 1 end
+      if not lost then held[at] = true end
+    end
+    return lost
+  end
+  local client, server = connected(w, B4, 80)
+  local tcb = only_tcb(w.a)
+  local start = w.clock[1]!
+  assert(transfer(w, client, w.a, server, data) == data)
+  return again, w.clock[1]! - start, tcb
+end
+
+local function test_a_segment_lost_twice_is_sent_again_with_no_timeout()
+  -- What went after the second time comes, and says it is lost.
+  local first, last, again = resends(true, Clock.ms(20), { 80 }, { 40, 60 })
   -- 40 and 60 three times, 80 twice, and nothing else.
   assert(again == 2 + 2 + 1, tostring(again))
+  assert(last - first < Clock.ms(200), tostring(last - first))
+end
+
+local function test_after_a_timeout_what_the_peer_holds_is_not_sent_again()
+  -- Two holes, then a wire that carries nothing for longer than the
+  -- timer: what the peer holds between the holes is skipped.
+  local seen: mut {integer: boolean} = {}
+  local dark = 0
+  local now = 0
+  local faults: Faults = { delay_ns = Clock.ms(20) }
+  faults.late = function(_from_a: boolean, _bytes: string): integer return 0 end
+  local w = wire(faults)
+  local held: mut {integer: boolean} = {}
+  local vain, timeouts = 0, 0
+  faults.drop = function(from_a: boolean, bytes: string): boolean
+    now = w.clock[1]!
+    if not from_a then return now < dark end
+    local tcb = only_tcb(w.a)
+    local at = offset_of(tcb, bytes)
+    if at < 0 then return now < dark end
+    local index = at // tcb.snd_mss
+    local again = seen[index] == true
+    seen[index] = true
+    if again and dark == 0 then dark = now + Clock.ms(300) end
+    timeouts = math.max(timeouts, tcb.retries)
+    if now < dark or (not again and (index == 40 or index == 60)) then return true end
+    if held[index] == true then vain = vain + 1 end
+    held[index] = true
+    return false
+  end
+  local client, server = connected(w, B4, 80)
+  local data = payload(300000, 23)
+  assert(transfer(w, client, w.a, server, data) == data)
+  assert(timeouts >= 1, "the timer fired")
+  assert(vain <= 1, "sent again, though the peer held it: " .. tostring(vain))
+end
+
+--- The last segments of a write, the FIN with them, lost: nothing past
+--- them says so, and a probe asks before the timer (200 ms at least).
+local function test_a_lost_tail_is_sent_again_before_the_timer()
+  for lose = 1, 4 do
+    local data = payload(20 * 1240, 31)
+    local lost: mut {integer: boolean} = {}
+    local w_tcb: tcp.Tcb? = nil
+    local w = wire({ delay_ns = Clock.ms(10) })
+    w.faults.drop = function(from_a: boolean, bytes: string): boolean
+      if not from_a then return false end
+      local tcb = w_tcb or only_tcb(w.a)
+      w_tcb = tcb
+      local index = offset_of(tcb, bytes) // tcb.snd_mss
+      if index < #data // tcb.snd_mss + 1 - lose or lost[index] == true then return false end
+      lost[index] = true
+      return true
+    end
+    local client, server = connected(w, B4, 80)
+    local start = w.clock[1]!
+    assert(transfer(w, client, w.a, server, data) == data)
+    local took = w.clock[1]! - start
+    assert(took < Clock.ms(200), ("%d lost: %d ms"):format(lose, took // Clock.ms(1)))
+  end
+end
+
+--- A probe that fills the loss hides it: the window is halved all the
+--- same (RFC 8985 7.4), and is not where the peer held what was probed.
+local function test_a_loss_a_probe_fills_halves_the_window()
+  for _, lost in ipairs({ true, false }) do
+    local w = wire({ delay_ns = Clock.ms(10) })
+    local client, server = connected(w, B4, 80)
+    local tcb = only_tcb(w.a)
+    local function send(n: integer)
+      assert(client:write(payload(n, 32)))
+      local want = only_tcb(w.b).rcv_at + n
+      assert(pump(w, function(): boolean
+        local _, _ = server:read()
+        return only_tcb(w.b).rcv_at == want and tcb.snd_una == tcb.snd_max
+      end))
+    end
+    send(5 * 1240)
+    local before = tcb.cwnd
+    -- The last of the segments lost, or every ACK of them.
+    local drops, probes = 0, 0
+    local top = tcb.una_at + 5 * tcb.snd_mss
+    w.faults.drop = function(from_a: boolean, bytes: string): boolean
+      if tcb.tlp_end > tcb.una_at then return false end
+      local gone = if lost then from_a and offset_of(tcb, bytes) == top - tcb.snd_mss else not from_a end
+      if gone then drops = drops + 1 end
+      return gone
+    end
+    assert(tcb.retries == 0)
+    send(5 * tcb.snd_mss)
+    if tcb.tlp_end >= 0 or tcb.cwnd < before then probes = 1 end
+    w.faults.drop = nil
+    send(2 * tcb.snd_mss)
+    assert(drops > 0, "something was lost")
+    if lost then
+      assert(probes == 1 and tcb.cwnd < before, ("%d of %d"):format(tcb.cwnd, before))
+    else
+      assert(tcb.cwnd >= before, ("%d of %d"):format(tcb.cwnd, before))
+    end
+  end
+end
+
+--- A path that delivers some segments late is not taken for one that
+--- loses them, once it has been seen to.
+local function test_segments_that_come_late_are_not_taken_for_lost()
+  local n = 0
+  local again, _, tcb = in_vain(payload(2000000, 33), {
+    delay_ns = Clock.ms(20),
+    late = function(from_a: boolean, bytes: string): integer
+      if not from_a or #bytes < 1000 then return 0 end
+      n = n + 1
+      return if n % 20 == 0 then Clock.ms(5) else 0 end
+    end,
+  })
+  assert(tcb.rack.reordered, "the path was seen to reorder")
+  assert(again <= 5, "sent again in vain: " .. tostring(again))
+end
+
+--- A path that grows slower than the timer in one step: its new round
+--- trip is learnt, and the timer stops sending in vain.
+local function test_a_path_that_grows_slow_teaches_the_timer()
+  for _, slow in ipairs({ 150, 250, 300, 500 }) do
+    local n = 0
+    local again, _, tcb = in_vain(payload(1500000, 34), {
+      delay_ns = Clock.ms(10),
+      late = function(_from_a: boolean, _bytes: string): integer
+        n = n + 1
+        return if n > 300 then Clock.ms(slow) else 0 end
+      end,
+    })
+    assert(tcb.rto > Clock.ms(2 * slow), ("%d ms: the timer is %d ms"):format(slow, tcb.rto // Clock.ms(1)))
+    -- About a window, sent again before the first ACK says it had come.
+    assert(again * 1240 <= 2 * 262144, ("%d ms: %d sent again in vain"):format(slow, again))
+  end
+end
+
+--- A path that carries nothing for 3 s backs the timer off to seconds;
+--- the first ACK once it carries again brings the timer back, without
+--- the wait for new data to be timed.
+local function test_an_ack_after_an_outage_ends_the_backoff()
+  local dark = 0
+  local w = wire({ delay_ns = Clock.ms(10) })
+  w.faults.drop = function(_from_a: boolean, _bytes: string): boolean return w.clock[1]! < dark end
+  local client, server = connected(w, B4, 80)
+  local tcb = only_tcb(w.a)
+  assert(client:write(payload(200000, 36)))
+  assert(pump(w, function(): boolean return tcb.una_at > 50000 end))
+  dark = w.clock[1]! + Clock.seconds(3)
+  local una = 0
+  assert(pump(w, function(): boolean
+    if w.clock[1]! < dark then
+      -- What was on its way still comes.
+      una = tcb.una_at
+      return false
+    end
+    return tcb.una_at > una
+  end))
+  assert(tcb.retries == 0 and tcb.snd_una ~= tcb.snd_max)
+  assert(tcb.rto <= Clock.ms(300), ("the timer is %d ms"):format(tcb.rto // Clock.ms(1)))
+  local _, _ = server:read()
+end
+
+--- Bursts of loss, 30% for 60 ms of each 400 ms, on a path of a 50 ms
+--- round trip: the timer does not stay backed off after them, and a
+--- transfer goes as fast as one halving a burst allows, some 200 KB/s.
+local function test_bursts_of_loss_do_not_stall_a_transfer()
+  local data = payload(4000000, 35)
+  for seed = 1, 6 do
+    local draw = Rand.new(seed)
+    local w = wire({ delay_ns = Clock.ms(25) }, { receive_bytes = 2 << 20, send_bytes = 2 << 20 })
+    w.faults.drop = function(_from_a: boolean, _bytes: string): boolean
+      return w.clock[1]! // Clock.ms(1) % 400 < 60 and draw:float() < 0.3
+    end
+    local client, server = connected(w, B4, 80)
+    local start = w.clock[1]!
+    assert(transfer(w, client, w.a, server, data) == data)
+    local took = w.clock[1]! - start
+    assert(took < Clock.seconds(30), ("seed %d took %d ms"):format(seed, took // Clock.ms(1)))
+  end
 end
 
 local function test_a_partial_ack_in_sack_recovery_sends_the_next_hole_before_the_timer()
