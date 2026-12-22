@@ -106,8 +106,8 @@ local SYNTAX <const>: {string: boolean} = {
   unclosed = true, expected_token = true, expected_name = true, expected_expression = true, expected_type = true,
   unexpected_token = true, not_a_statement = true, bad_target = true, statement_after_return = true,
   chained_optional = true, chained_is = true, is_union = true, bare_function = true, bare_declaration = true,
-  function_path = true, global_in_program = true, if_needs_else = true, trailing_comma = true,
-  arm_on_same_line = true, unknown_type = true, shadows = true, const_assigned = true,
+  function_path = true, global_in_program = true, if_needs_else = true, match_value_list = true, trailing_comma = true,
+  unknown_type = true, shadows = true, const_assigned = true,
 }
 
 --- True where the finding's owner is a module (`Json`, [`cosmic.fs`]), not a value or record of the snippet's own:

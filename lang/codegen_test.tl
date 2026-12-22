@@ -1064,33 +1064,30 @@ end
 
 -- the new constructs ---------------------------------------------------------------------------------------------
 
-local function test_a_match_runs_the_arm_of_its_pattern_and_binds_the_rest()
+local function test_a_match_runs_the_arm_of_its_type_and_binds_the_value()
   local source = table.concat({
-    "local function f(ok: boolean): boolean, string",
-    "  return ok, \"value\"",
-    "end",
-    "local function g(ok: boolean): string",
-    "  match f(ok) do",
-    "  | (true, v) then",
-    "    return \"yes \" .. v",
-    "  | (false, e) then",
-    "    return \"no \" .. e",
+    "local function g(v: string | integer): string",
+    "  match v do",
+    "  | string s then",
+    "    return \"text \" .. s",
+    "  | integer n then",
+    "    return \"number \" .. n",
     "  end",
     "end",
-    "return g(true), g(false)",
+    "return g(\"a\"), g(1)",
   }, "\n") .. "\n"
   local first, second = run(source)
-  assert(first == "yes value" and second == "no value", tostring(first) .. " " .. tostring(second))
+  assert(first == "text a" and second == "number 1", tostring(first) .. " " .. tostring(second))
 end
 
 local function test_a_match_keeps_every_statement_on_its_line()
   local source = table.concat({
-    "local function f(): boolean, integer return true, 1 end",
+    "local function f(): integer | string return 1 end",
     "match f() do",
-    "| (true, n) then",
+    "| integer n then",
     "  print(n)",
-    "| (false, m) then",
-    "  print(m)",
+    "| string s then",
+    "  print(s)",
     "end",
     "local after = 1",
   }, "\n") .. "\n"
@@ -1100,29 +1097,28 @@ local function test_a_match_keeps_every_statement_on_its_line()
   end
   local four, six = lines[4], lines[6]
   assert(lines[8] == "local after = 1" and four ~= nil and four:find("print(n)", 1, true) ~= nil and six ~= nil and
-      six:find("print(m)", 1, true) ~= nil, table.concat(lines, "\n"))
+      six:find("print(s)", 1, true) ~= nil, table.concat(lines, "\n"))
 end
 
 local function test_nested_matches_do_not_share_their_temporaries()
   local source = table.concat({
-    "local function f(a: boolean, b: boolean): boolean, boolean return a, b end",
-    "local function g(a: boolean, b: boolean): string",
-    "  match f(a, b) do",
-    "  | (true, x) then",
-    "    match f(x, a) do",
-    "    | (true, y) then return \"tt\"",
-    "    | (false, z) then return \"tf\"",
+    "local function g(a: integer | string, b: integer | string): string",
+    "  match a do",
+    "  | integer x then",
+    "    match b do",
+    "    | integer y then return \"ii\"",
+    "    | string z then return \"is\"",
     "    end",
-    "  | (false, w) then",
-    "    return \"f\"",
+    "  | string w then",
+    "    return \"s\"",
     "  end",
     "  return \"?\"",
     "end",
-    "return g(true, true), g(true, false), g(false, true)",
+    "return g(1, 1), g(1, \"\"), g(\"\", 1)",
   }, "\n") .. "\n"
   local text = generated(source).text
   local a, b, c = run(source)
-  assert(a == "tt" and b == "tf" and c == "f", text)
+  assert(a == "ii" and b == "is" and c == "s", text)
 end
 
 local function test_a_protected_call_is_an_ordinary_call()

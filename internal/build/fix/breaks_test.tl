@@ -211,7 +211,7 @@ local function test_declarations_the_if_expression_and_match_arms_keep_their_bre
   keeps("local record R x: integer y: string end\n")
   keeps("local v = if a then b else c end\n")
   keeps("local v = if a then b elseif c then d else e end\n")
-  keeps("match f(x) do\n| (true, v) then print(v)\n| (false, _) then\n  print(1)\nend\n")
+  keeps("match f(x) do\n| (A | B) v then print(v)\n| _ then\n  print(1)\nend\n")
 end
 
 --- An arm of a `match` that holds more than one statement, or a block, begins its body on a line of its own.

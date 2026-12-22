@@ -42,8 +42,8 @@ local function count(xs: {integer}, skip: integer?): integer
 end
 local noun = if count({ 1, 2 }) == 1 then "item" else "items" end
 match fetch(noun) do
-  | (true, body) then print(body)
-  | (false, why) then print("failed: " .. why)
+  | string body then print(body)
+  | Failure why then print("failed: " .. why)
 end
 local t = {
   a = 1,
@@ -113,7 +113,7 @@ local FORMS <const>: {string: function(n: integer): string} = {
     return "local record R\n" .. table.concat(fields) .. "end\n"
   end,
   ["a match"] = function(n: integer): string
-    return "match f() do\n" .. ("| (true, v) then g(v)\n"):rep(n * 15) .. "end\n"
+    return "match f() do\n" .. ("| (A | B) v then g(v)\n"):rep(n * 15) .. "end\n"
   end,
   ["blocks on one line"] = function(n: integer): string
     return ("if a then b() end if c then d() else e() end for i = 1, 2 do f() end\n"):rep(n * 10)

@@ -449,7 +449,9 @@ local function new_server(): Server
     end
     assert(method == "POST", "every other request is a POST")
     assert((opts.headers or {})["Content-Type"] == "application/jose+json")
-    local verified = verify(url, assert(opts.body))
+    local given = opts.body
+    local sent_body = if given is string then given else error("the ACME client sends a string body") end
+    local verified = verify(url, sent_body)
     local payload, payload_text, refused = verified.payload, verified.payload_text, verified.refused
     local issued = nonce()
     local fresh: mut {string: string} = { ["replay-nonce"] = issued }
@@ -468,7 +470,7 @@ local function new_server(): Server
         return problem(400, "accountDoesNotExist", "no account for this key")
       end
       local header = assert(Json.decode_object((assert(Codec.unbase64url(text(
-        assert(Json.decode_object(assert(opts.body)))["protected"]))))))
+        assert(Json.decode_object(sent_body))["protected"]))))))
       server.account = assert(Json.to_object(header["jwk"]))
       return reply(if known then 200 else 201 end, { status = "valid" }, fresh)
     end
