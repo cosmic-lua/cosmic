@@ -1666,7 +1666,8 @@ secrets over the same table.
 
 the TLS client under [`cosmic.http`] (TLS 1.3, and 1.2 with
 `classical`) is curl's OpenSSL
-backend over AWS-LC, with c-ares for DNS. [`cosmic.net`]'s TLS client
+backend over AWS-LC, with c-ares for DNS; a request with `dial` or
+`version = "2"` uses [`cosmic.net`]'s. [`cosmic.net`]'s TLS client
 and server use libssl directly ([`core/tls.c`]), with session tickets
 and the session cache off, so no session resumes. this is chosen, not
 left over. measured with a P-256 certificate and X25519MLKEM768, a

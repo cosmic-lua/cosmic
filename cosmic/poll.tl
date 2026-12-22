@@ -284,6 +284,9 @@ end
 
 local ongoing: Ongoing = {}
 
+--- How many runs the process has begun.
+local runs = 0
+
 --- The run in progress, which every function that touches its queues is
 --- called inside.
 local function running(): Loop
@@ -1494,6 +1497,8 @@ function Poll.in_task(): boolean
   return own_task() ~= nil
 end
 
+Waits.run = function(): integer return if ongoing.loop ~= nil then runs else 0 end end
+
 Waits.parks = function(): boolean
   local task = own_task()
   return task ~= nil and not task.killed and coroutine.isyieldable()
@@ -1548,6 +1553,7 @@ function Poll.run(main: function())
   if ongoing.loop ~= nil then error("poll: Poll.run is already running", 2) end
   local loop: Loop = { tasks = {}, live = 0, ready = {}, fds = {}, events = {}, slots = 0, watched = {}, spare = {}, timers = {},
     timer_count = 0, stale = 0, seq = 0, tags = 0, registered = {}, tagged = {}, dirty = {}, unadded = {} }
+  runs = runs + 1
   ongoing.loop = loop
   -- Nothing may allocate between setting `loop` and the pcall, or a
   -- refused allocation would raise past the teardown and leave `loop`

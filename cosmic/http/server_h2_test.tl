@@ -560,6 +560,8 @@ local function test_a_reply_the_client_gives_no_window_is_reset_after_timeout_ns
     local rst = assert(until_frame(r, H2.RST_STREAM, 1), "the stalled stream is reset")
     assert(string.unpack(">I4", rst.payload) == H2.CANCEL)
     pinging:cancel()
+    -- Woken already, it sends once more: not over a closed connection.
+    local _, _ = pinging:join()
     local _, _ = r.conn:close()
   end))
   assert(#said == 0, table.concat(said, "\n"))
@@ -688,6 +690,8 @@ local function test_a_reply_waits_behind_another_longer_than_timeout_ns()
       got = got + #data.payload
     end
     crediting:cancel()
+    -- Woken already, it sends once more: not over a closed connection.
+    local _, _ = crediting:join()
     local _, _ = r.conn:close()
   end))
   assert(#said == 0, table.concat(said, "\n"))

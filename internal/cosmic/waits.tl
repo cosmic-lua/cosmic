@@ -28,6 +28,9 @@ local record Waits
   --- returns at once anywhere [`parks`] is false, and fails for nothing: a
   --- cancel is the next wait's to report.
   mut give_way?: function()
+  --- The number of the run in progress, which no other of the process
+  --- has; 0 outside one.
+  mut run?: function(): integer
 end
 
 return Waits

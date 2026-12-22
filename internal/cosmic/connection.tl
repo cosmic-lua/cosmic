@@ -157,6 +157,9 @@ local class SocketConn is Duplex
   function flush(self, deadline: integer?, whole: boolean): boolean, string
     local carrier, session = self.carrier, self.session
     if carrier == nil or session == nil then return true, "" end
+    -- Another task may have closed the connection, and freed its session,
+    -- while this one gave way or waited.
+    if not self.open then return false, "net: the connection is closed" end
     local out = session:drain()
     if out ~= "" then
       local outgoing = self.outgoing
@@ -236,6 +239,56 @@ local class SocketConn is Duplex
   function carried(self): Carrier?
     if self.session ~= nil then return nil end
     return self.carrier
+  end
+
+  --- Internal: writes what the connection takes at once of the bytes
+  --- `from` to `to` of `data`, and says how many: 0 where none, until
+  --- [`stirred`]. For a caller that is no task, and so writes and reads
+  --- in turns, over a socket alone. A failure is every write's after.
+  function offer(self, data: string, from: integer, to: integer): (integer) | (nil, Failure)
+    if not self.open then return nil, Failure.of_words("net: the connection is closed") end
+    if self.write_failure ~= "" then return nil, Failure.of_words(self.write_failure) end
+    local trouble: string
+    local session = self.session
+    if session ~= nil then
+      local took, why, stop = session:write(data, from, to - from + 1)
+      if took ~= nil then return took end
+      if stop ~= tls.FAILED and stop ~= tls.ENDED then return 0 end
+      if stop == tls.FAILED then self:alert() end
+      trouble = if stop == tls.ENDED then "tls: the peer ended the session" else why end
+    else
+      local sent, why, errno = raw.send(self.fd, data, from, to)
+      if sent ~= nil then return sent end
+      if errno == raw.EAGAIN then return 0 end
+      trouble = why
+    end
+    self.write_failure = trouble
+    return nil, Failure.of_words(trouble)
+  end
+
+  --- Internal: waits, at most `timeout_ns`, for the socket to have room
+  --- to write or, with `reading`, bytes to read.
+  function stirred(self, reading: boolean, timeout_ns: integer?): (true) | (nil, Failure)
+    return Poll.wait(self.fd, if reading then sys.POLLIN | sys.POLLOUT else sys.POLLOUT end, timeout_ns)
+  end
+
+  --- Internal: whether the connection is open with nothing to read,
+  --- asked without a wait or, over a socket, a turn of the run. One that
+  --- is not is of no more use: a byte may be taken from it.
+  function quiet(self): boolean
+    if self.carrier ~= nil then
+      self:set_timeout(0)
+      local got, why = self:read(1)
+      return got == nil and why.kind == "timeout"
+    end
+    if not self.open or self.read_failure ~= "" or self.write_failure ~= "" then return false end
+    local session = self.session
+    if session ~= nil then
+      local data, _, stop = session:read(1)
+      return data == nil and stop == tls.READ
+    end
+    local data, _, errno = sys.read(self.fd, 1)
+    return data == nil and errno == raw.EAGAIN
   end
 
   --- Sets how long a `read` or a `write` waits, in nanoseconds, from 0;
@@ -816,12 +869,6 @@ local record Connection
 
   --- Waits for `fd` to be readable, or writable, at most `timeout_ns`.
   waited: function(fd: integer, writable: boolean, timeout_ns: integer?): boolean, string
-
-  --- The descriptor of `conn` where it is an open socket's connection in
-  --- the clear, neither direction failed: all it reads and writes is
-  --- what the descriptor does, with no TLS session or carrier between.
-  --- Nil for any other.
-  plain_fd: function(conn: Conn): integer?
 end
 
 function Connection.new(socket: raw_socket.Socket, timeout_ns: integer?, dialed?: boolean): SocketConn
@@ -870,14 +917,6 @@ end
 
 function Connection.waited(fd: integer, writable: boolean, timeout_ns: integer?): boolean, string
   return waited(fd, writable, timeout_ns)
-end
-
-function Connection.plain_fd(conn: SocketConn): integer?
-  if conn.socket == nil or conn.carrier ~= nil or conn.session ~= nil or not conn.open then
-    return nil
-  end
-  if conn.read_failure ~= "" or conn.write_failure ~= "" then return nil end
-  return conn.fd
 end
 
 return Connection
