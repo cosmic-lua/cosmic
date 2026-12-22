@@ -470,15 +470,30 @@ local function test_a_name_that_a_module_of_no_tests_has_is_the_modules(tmp: str
   assert(err:find("no test module matches: selected (tests nearby: suite/selected_test.tl:test_selected)", 1, true), err)
 end
 
-local function test_a_name_in_a_file_that_did_not_compile_fails_the_run(tmp: string)
+--- A file that did not compile may hold a test of the name, so the run fails for it, after the tests it found.
+local function test_a_name_fails_the_run_of_a_tree_that_did_not_all_compile(tmp: string)
   local root = project(tmp)
   assert(Fs.write(root .. "/suite/broken_test.tl",
     'local n: integer = "x"\nlocal function test_selected()\n  assert(n == 1)\nend\n'))
-  for _, words in ipairs({ { "test_selected" }, { "--list", "test_selected" } }) do
-    local code, out, err = streams(root, words)
-    assert(code == 4, out .. err)
-    assert(err:find("suite/broken_test.tl:1:", 1, true), err)
-  end
+  local code, out, err = streams(root, { "test_selected" })
+  assert(code == 4, out .. err)
+  assert(out:find("test: 1 of 2 tests failed", 1, true) and out:find("suite/broken_test.tl:1:", 1, true), out .. err)
+  code, out, err = streams(root, { "--list", "test_selected" })
+  assert(code == 4 and out == "suite/selected_test.tl:test_selected\n", out .. err)
+  assert(err:find("suite/broken_test.tl:1:", 1, true), err)
+  code, out, err = streams(root, { "test_nowhere" })
+  assert(code == 4, out .. err)
+  assert(err:find("a test in one of them is not found by its name", 1, true), err)
+  -- The same test named by its file does not rest on the broken one.
+  code, out, err = streams(root, { "suite/selected_test.tl:test_selected" })
+  assert(code == 0, out .. err)
+end
+
+--- `Example.<name>` names an example and no test.
+local function test_an_examples_full_name_chooses_no_test(tmp: string)
+  local root = project(tmp)
+  local code, out, err = streams(root, { "--list", "Example.test_selected" })
+  assert(code == 1 and out == "", out .. err)
 end
 
 local function test_list_prints_only_the_chosen_tests_and_runs_none(tmp: string)

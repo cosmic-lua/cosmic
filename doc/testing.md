@@ -37,9 +37,10 @@ verdicts stand. A run over ten seconds says `test: running n/m tests`
 as it goes.
 
 `bin/cosmic test test_words` (or `words`) runs the tests of that name in
-any file, where no module or path has that name. `bin/cosmic test --list
-[selector...]` prints the chosen tests, one `<file>:<name>` a line, and
-runs none.
+any file, where no module or path has that name. It exits 4 when any file
+of the tree did not compile, since that file may hold a test of that name.
+`bin/cosmic test --list [selector...]` prints the chosen tests, one
+`<file>:<name>` a line, and runs none.
 
 To check one file in a project, run `cosmic fix <file>`. It builds the
 tree and reports that file's errors, with every project `require` known.
