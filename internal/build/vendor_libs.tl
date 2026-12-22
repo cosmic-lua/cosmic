@@ -93,7 +93,7 @@ local record VendorLibs
 end
 
 VendorLibs.libraries = { "sqlite", "sqlite-ext", "yyjson", "simdutf", "expat", "lua", "miniz", "sha1dc",
-  "nanopb", "bzip2", "xz", "zstd", "cares", "curl", "aws-lc-ssl", "aws-lc-crypto", "mimalloc" }
+  "nanopb", "bzip2", "xz", "zstd", "cares", "curl", "aws-lc-ssl", "aws-lc-crypto", "aws-lc-asm", "mimalloc" }
 
 VendorLibs.trees = { "aws-lc", "bzip2", "cares", "curl", "expat", "lua", "mimalloc", "miniz", "nanopb",
   "sha1dc", "simdutf", "sqlite", "sqlite-ext", "xz", "yyjson", "zstd" }
