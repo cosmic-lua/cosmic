@@ -491,8 +491,9 @@ local hits_level <const> = 1
 --- (internal/build/harness_epoch.tl's `library`), and cosmic.compress would bring its stream library along. Nil and why where
 --- the codec fails.
 local function deflate(data: string): string?, string
-  local stream <close>, trouble = compress.deflater("raw", hits_level)
-  if stream == nil then return nil, tostring(trouble) end
+  local made, trouble = compress.deflater("raw", hits_level)
+  if made == nil then return nil, tostring(trouble) end
+  local stream <close> = made
   local head, update_trouble = stream:update(data)
   if head == nil then return nil, tostring(update_trouble) end
   local tail, finish_trouble = stream:finish()

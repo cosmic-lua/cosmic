@@ -252,8 +252,9 @@ function VendorLibs.fetched(bundle: VendorLibs.Bundle, cache: string, download?:
   -- Unpacked beside `dir`, on its file system, so the rename is atomic;
   -- a boot that dies here leaves the scratch directory to the next
   -- one's sweep.
-  local scratch <close>, scratch_trouble = Fs.scratch(cache)
-  if scratch == nil then return nil, cache .. ": " .. tostring(scratch_trouble) end
+  local opened, scratch_trouble = Fs.scratch(cache)
+  if opened == nil then return nil, cache .. ": " .. tostring(scratch_trouble) end
+  local scratch <close> = opened
   local unpacked = scratch.path .. "/libs"
   local written, extract_trouble = Archive.extract(path, unpacked)
   if written == nil then return nil, path .. ": " .. tostring(extract_trouble) end
@@ -358,8 +359,9 @@ function VendorLibs.pin(root: string, manifest: string, cache: string, base?: st
   local from = base or VendorLibs.base(key)
   local made, make_trouble = Fs.mkdirs(cache)
   if not made then return nil, tostring(make_trouble) end
-  local scratch <close>, scratch_trouble = Fs.scratch(cache)
-  if scratch == nil then return nil, cache .. ": " .. tostring(scratch_trouble) end
+  local opened, scratch_trouble = Fs.scratch(cache)
+  if opened == nil then return nil, cache .. ": " .. tostring(scratch_trouble) end
+  local scratch <close> = opened
   local fetched_pin = scratch.path .. "/" .. pin_asset
   local got, got_trouble = (download or Http.download)(from .. "/" .. pin_asset, fetched_pin,
     { timeout_ns = 30 * 1000000000, classical = true })
