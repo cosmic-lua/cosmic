@@ -12,6 +12,7 @@ local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
+local sys = require("cosmic.sys")
 
 Test.policy{ loopback = { "127.0.0.1" } }
 
@@ -1063,6 +1064,26 @@ local function test_a_4xx_to_an_undroppable_body_closes()
     assert(got.status == 400, tostring(got.status))
     assert(ended(p))
   end, { limits = { body_bytes = 8 } })
+end
+
+--- A server that refuses a body it has more of than it drops holds the connection a moment before its close, which
+--- resets it: a client that reads as it sends hears the refusal while the connection still stands.
+local function test_a_refusal_is_heard_before_the_reset_of_what_was_not_read()
+  serving(function(_req: Server.Request): Server.Reply
+    -- Time for the client to fill the sockets.
+    assert(Clock.sleep(Clock.ms(50)))
+    return { status = 403, body = "no" }
+  end, function(address: Net.Address)
+    local p <close> = peer(address)
+    send(p, "PUT / HTTP/1.1\r\nHost: test\r\nConnection: close\r\nContent-Length: 33554432\r\n\r\n")
+    local sending = Poll.spawn(function() local _, _ = p.conn:write(("x"):rep(32 << 20)) end)
+    local head, why = p.conn:read()
+    local events = assert(sys.poll({ p.conn.fd }, { 0 }, 0))
+    assert(head is string and head:find("^HTTP/1.1 403 ") ~= nil, tostring(head) .. " " .. tostring(why))
+    assert(assert(events[1]) & (sys.POLLERR | sys.POLLHUP) == 0, "the connection was reset before the reply was read")
+    sending:cancel()
+    assert(sending:join())
+  end, { limits = { body_bytes = 64 << 20 } })
 end
 
 --- A body sent a byte at a time fails past body_ns, however steadily it
