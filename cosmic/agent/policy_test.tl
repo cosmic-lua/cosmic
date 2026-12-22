@@ -510,12 +510,12 @@ local function test_a_killed_runs_repositories_are_taken_aside_at_the_next_start
   assert(Fs.status(dir .. "/planted/.git.refused")!.is_dir and not Fs.status(dir .. "/planted/.git")!.exists)
   assert(Fs.status(dir .. "/old/.git")!.is_dir)
   -- A run that starts while another is live holds to the first one's snapshot.
-  assert(Fs.mkdirs(dir .. "/during/.git"))
+  assert(Fs.mkdirs(dir .. "/during/.git/hooks"))
   local later = assert(Policy.hold_git(dir, locks))
   -- What the live run's commands made so far is taken aside before the later run reads git's config.
   assert(#later.left == 1 and later.left[1]!:find("during/.git.refused", 1, true) ~= nil and
       later.left[1]!:find("still live", 1, true) ~= nil, table.concat(later.left, "\n"))
-  assert(Fs.mkdirs(dir .. "/after/.git"))
+  assert(Fs.mkdirs(dir .. "/after/.git/hooks"))
   local said = Policy.release_git(later)
   assert(#said == 1 and said[1]!:find("after/.git.refused", 1, true) ~= nil, table.concat(said, "\n"))
   assert(#Policy.release_git(next_run) == 0)
@@ -546,16 +546,17 @@ local function test_a_killed_runs_repositories_are_taken_aside_at_the_next_start
   local refused, why = Policy.hold_git(odd, locks)
   assert(refused == nil and why:find("not a whole snapshot", 1, true) ~= nil, why)
   -- So does one of an older format, one cut short, or one whose fields are not the snapshot's.
-  local v3 <const> = '{"format":"cosmic agent git snapshot 4","root":"2f","uncapped":[],"names":{},'
+  local head <const> = '{"format":"cosmic agent git snapshot 4","id":"6161","root":"2f","root_identity":"61","own":"61",'
+  local v3 <const> = head .. '"names":{},'
   for _, text in ipairs({ "cosmic agent git snapshot 1\nd\ta%25b\tdir 1:2\n", v3,
       v3 .. '"git_dirs":{"61":1},"closed":[]}\n', v3 .. '"git_dirs":{"zz":"6469"},"closed":[]}\n',
       v3 .. '"git_dirs":{"61":"dir 1:2"},"closed":[]}\n', v3 .. '"git_dirs":{"6A":"6469"},"closed":[]}\n',
       v3 .. '"git_dirs":{"61":null},"closed":[]}\n', v3 .. '"git_dirs":{},"closed":["61",null,"62"]}\n',
       '{"format":"cosmic agent git snapshot 3","names":{},"git_dirs":{},"closed":[]}\n',
-      '{"format":"cosmic agent git snapshot 4","root":"2f","uncapped":[],"git_dirs":{},"closed":[]}\n',
-      '{"format":"cosmic agent git snapshot 4","uncapped":[],"names":{},"git_dirs":{},"closed":[]}\n',
-      '{"format":"cosmic agent git snapshot 4","root":"2f","names":{},"git_dirs":{},"closed":[]}\n',
-      '{"format":"cosmic agent git snapshot 4","root":"2f","uncapped":[],"names":{"61":1},"git_dirs":{},"closed":[]}\n',
+      head .. '"git_dirs":{},"closed":[]}\n',
+      (head:gsub('"root":"2f",', "")) .. '"names":{},"git_dirs":{},"closed":[]}\n',
+      (head:gsub("6161", "2e2f")) .. '"names":{},"git_dirs":{},"closed":[]}\n',
+      head .. '"names":{"61":1},"git_dirs":{},"closed":[]}\n',
       v3 .. '"git_dirs":{},"closed":[1]}\n', v3 .. '"git_dirs":[],"closed":[]}\n' }) do
     for _, name in ipairs(assert(Fs.list(locks))) do
       if name:find("%.dirs$") ~= nil then assert(Fs.write(locks .. "/" .. name, text)) end
@@ -612,19 +613,22 @@ local function test_a_run_takes_up_what_one_above_or_below_left()
     return st ~= nil
   end
   kill(dir)
-  assert(Fs.mkdirs(dir .. "/sub/planted/.git"))
-  assert(Fs.mkdirs(dir .. "/beside/.git"))
+  assert(Fs.mkdirs(dir .. "/sub/planted/.git/hooks"))
+  assert(Fs.mkdirs(dir .. "/beside/.git/hooks"))
   local below = assert(Policy.hold_git(dir .. "/sub", locks))
-  assert(#below.left == 2 and there("sub/planted/.git.refused") and there("beside/.git.refused"),
-    table.concat(below.left, "\n"))
-  assert(there("sub/kept/.git") and not there("sub/planted/.git"))
+  assert(#below.left == 1 and there("sub/planted/.git.refused"), table.concat(below.left, "\n"))
+  assert(there("sub/kept/.git") and not there("sub/planted/.git") and there("beside/.git"))
   assert(#Policy.release_git(below) == 0)
-  -- The snapshot went, so what the person puts back stays.
-  assert(Fs.rename(dir .. "/beside/.git.refused", dir .. "/beside/.git"))
-  assert(#Policy.release_git((assert(Policy.hold_git(dir .. "/sub", locks)))) == 0 and there("beside/.git"))
+  -- What the person puts back stays, for a run there or above; what lies beside waited for one above.
+  assert(Fs.rename(dir .. "/sub/planted/.git.refused", dir .. "/sub/planted/.git"))
+  local again = assert(Policy.hold_git(dir .. "/sub", locks))
+  assert(#again.left == 0 and #Policy.release_git(again) == 0 and there("sub/planted/.git"))
+  again = assert(Policy.hold_git(dir, locks))
+  assert(#again.left == 1 and there("beside/.git.refused") and there("sub/planted/.git"), table.concat(again.left, "\n"))
+  assert(#Policy.release_git(again) == 0)
   -- One below, killed, then a run above it.
   kill(dir .. "/sub")
-  assert(Fs.mkdirs(dir .. "/sub/again/.git"))
+  assert(Fs.mkdirs(dir .. "/sub/again/.git/hooks"))
   local above = assert(Policy.hold_git(dir, locks))
   assert(#above.left == 1 and there("sub/again/.git.refused"), table.concat(above.left, "\n"))
   -- The run above is live: what its commands made is not the run below's to take for the person's.
@@ -634,9 +638,26 @@ local function test_a_run_takes_up_what_one_above_or_below_left()
   local other = assert(Policy.hold_git(dir .. "/sub", locks))
   assert(#other.left == 0, table.concat(other.left, "\n"))
   assert(#Policy.release_git(other) == 0 and #Policy.release_git(above) == 0)
+  -- A directory made anew, or a link in its place, is not the one the run was in: that is said, once, and nothing there
+  -- is touched.
+  for _, linked in ipairs({ false, true }) do
+    kill(dir .. "/sub")
+    assert(Fs.rename(dir .. "/sub", dir .. "/gone" .. tostring(linked)))
+    local mine = dir .. "/sub"
+    if linked then
+      mine = scratch()
+      assert(sys.symlink(mine, dir .. "/sub"))
+    end
+    assert(Fs.mkdirs(mine .. "/mine/.git/hooks"))
+    local anew = assert(Policy.hold_git(dir, locks))
+    assert(#anew.left == 1 and anew.left[1]!:find("made anew", 1, true) ~= nil, table.concat(anew.left, "\n"))
+    assert(assert(Fs.status(mine .. "/mine/.git")).is_dir and #Policy.release_git(anew) == 0)
+    if linked then assert(Fs.remove(dir .. "/sub")) end
+  end
+  assert(Fs.mkdirs(dir .. "/sub"))
   -- A sibling's name that begins with the same text is neither.
   kill(dir .. "/sub")
-  assert(Fs.mkdirs(dir .. "/sub/third/.git"))
+  assert(Fs.mkdirs(dir .. "/sub/third/.git/hooks"))
   assert(Fs.mkdirs(dir .. "/sub2"))
   local sibling = assert(Policy.hold_git(dir .. "/sub2", locks))
   assert(#sibling.left == 0 and there("sub/third/.git"), table.concat(sibling.left, "\n"))
@@ -669,24 +690,85 @@ local function test_what_a_command_made_is_taken_aside_after_it()
     assert(#sweep() == 0, "each is said once")
   end
   assert(there("new/.git.refused/HEAD.refused") and there("new/.git.refused-2/HEAD.refused"))
-  assert(there("old/.git") and there(".git/HEAD") and there("out.refused") and there("out.refused-2"))
-  -- A repository that was there, swapped for another: its name is held for the run, so its end takes it aside.
+  assert(there("old/.git") and there(".git/HEAD"))
+  -- A link taken aside leads nowhere, by any name, and says where it led.
+  assert(sys.readlink(dir .. "/out.refused") == "refused:" .. away .. "/evil" and there("out.refused-2"))
+  assert(sys.symlink(away .. "/evil", dir .. "/docs.refused"))
+  assert(#sweep() == 1 and not assert(Fs.status(dir .. "/docs.refused/.git")).exists)
+  -- A repository that was there, swapped for another.
   assert(Fs.rename(dir .. "/old", dir .. "/moved"))
   assert(Fs.mkdirs(dir .. "/old/.git"))
   local moved = table.concat(sweep(), "\n")
-  assert(moved:find("moved/.git.refused", 1, true) ~= nil and there("old/.git"), moved)
-  local lines = Policy.release_git(held)
-  assert(#lines == 1 and there("old/.git.refused"), table.concat(lines, "\n"))
+  for _, name in ipairs({ "moved", "old" }) do
+    -- An empty .git is none.
+    assert(there(name .. "/.git") and moved == "", moved)
+    assert(Fs.write(dir .. "/" .. name .. "/.git/HEAD", "x"))
+  end
+  moved = table.concat(sweep(), "\n")
+  assert(there("moved/.git.refused") and there("old/.git.refused"), moved)
+  assert(#Policy.release_git(held) == 0)
   -- One that cannot be renamed is said once.
   if sys.geteuid() ~= 0 then
     held = assert(Policy.hold_git(dir, locks))
     sweep = Policy.sweeper(dir, locks)
-    assert(Fs.mkdirs(dir .. "/stuck/.git"))
+    assert(Fs.mkdirs(dir .. "/stuck/.git/hooks"))
     assert(sys.chmod(dir .. "/stuck", 0x16d))
     assert(#sweep() == 1 and #sweep() == 0)
     assert(sys.chmod(dir .. "/stuck", 0x1ed))
     assert(#Policy.release_git(held) == 1)
+    -- A directory closed to listing is said by a sweep, refuses a second run, and is opened at the end.
+    held = assert(Policy.hold_git(dir, locks))
+    sweep = Policy.sweeper(dir, locks)
+    assert(Fs.mkdirs(dir .. "/hide/x/.git/hooks"))
+    assert(sys.chmod(dir .. "/hide", 0xc0 & ~0x100))
+    local hidden = sweep()
+    assert(#hidden == 1 and hidden[1]!:find("unlisted", 1, true) ~= nil and #sweep() == 0)
+    local second, why = Policy.hold_git(dir, locks)
+    assert(second == nil and why:find("unlisted", 1, true) ~= nil, why)
+    second, why = Policy.hold_git(dir .. "/hide/x", locks)
+    assert(second == nil and why:find("rename it back", 1, true) ~= nil, why)
+    assert(Fs.mkdirs(dir .. "/hide/x/.git/hooks"))
+    assert(#Policy.release_git(held) == 1 and there("hide/x/.git.refused-2"))
   end
+end
+
+--- A run holds the name .git in a directory that has none with an empty one, which a run above does not take for a
+--- repository; a .git a command makes once the one held was moved away is taken aside.
+local function test_a_run_above_leaves_the_empty_dot_git_of_one_below()
+  local dir, locks = scratch(), scratch()
+  assert(Fs.mkdirs(dir .. "/sub"))
+  local above = assert(Policy.hold_git(dir, locks))
+  local below = assert(Policy.hold_git(dir .. "/sub", locks))
+  assert(#Policy.sweeper(dir, locks)() == 0)
+  local second = assert(Policy.hold_git(dir .. "/sub", locks))
+  assert(#second.left == 0 and #Policy.release_git(second) == 0 and #Policy.release_git(above) == 0)
+  assert(assert(Fs.status(dir .. "/sub/.git")).is_dir)
+  local sweep = Policy.sweeper(dir .. "/sub", locks)
+  local function swap()
+    assert(Fs.rename(dir .. "/sub/.git", assert(Fs.mkdtemp("moved-")) .. "/git"))
+    assert(Fs.mkdirs(dir .. "/sub/.git/hooks"))
+  end
+  swap()
+  local refused, why = Policy.hold_git(dir .. "/sub", locks)
+  assert(refused == nil and why:find("end that run first", 1, true) ~= nil, why)
+  assert(#sweep() == 1 and assert(Fs.status(dir .. "/sub/.git.refused")).is_dir)
+  assert(Fs.mkdirs(dir .. "/sub/.git/hooks"))
+  local said = Policy.release_git(below)
+  assert(#said == 1 and assert(Fs.status(dir .. "/sub/.git.refused-2")).is_dir, table.concat(said, "\n"))
+end
+
+--- What is renamed aside is reached through no link, so one swapped in on the way moves nothing it leads to.
+local function test_nothing_is_put_aside_through_a_link()
+  local dir, away = scratch(), scratch()
+  assert(Fs.mkdirs(away .. "/mine/.git"))
+  assert(sys.symlink(away .. "/mine", dir .. "/x"))
+  local to, why = Policy.put_aside(assert(Fs.absolute(dir)) .. "/x/.git")
+  assert(to == nil and why ~= "" and assert(Fs.status(away .. "/mine/.git")).is_dir, why)
+  -- A link longer than one with more before it may be.
+  local long = ("d/"):rep(2045)
+  assert(sys.symlink(long, dir .. "/long"))
+  local put = assert(Policy.put_aside(assert(Fs.absolute(dir)) .. "/long", true))
+  assert(assert(sys.readlink(put)):sub(1, 10) == "refused:d/")
 end
 
 --- `--uncap` leaves the repositories of one directory to the commands: none there is held or taken aside, one there
@@ -705,8 +787,8 @@ local function test_uncap_leaves_the_repositories_of_a_directory()
   local held = assert(Policy.hold_git(dir, locks, nil, given))
   local p = assert(of(given))
   assert(allows(p, dir .. "/build/x/.git/hooks/h", "c") and not allows(p, dir .. "/old/.git/hooks/h", "c"))
-  local sweep = Policy.sweeper(dir, locks, given)
-  local ran = bash("rm -rf build && mkdir -p build/y/.git later/z/.git builder/.git", dir, p)
+  local sweep = Policy.sweeper(dir, locks)
+  local ran = bash("rm -rf build && mkdir -p build/y/.git/hooks later/z/.git/hooks builder/.git/hooks", dir, p)
   assert(not ran.is_error, ran.text)
   local said = sweep()
   assert(#said == 1 and said[1]!:find("builder/.git.refused", 1, true) ~= nil and
@@ -718,6 +800,27 @@ local function test_uncap_leaves_the_repositories_of_a_directory()
   local next_run = assert(Policy.hold_git(dir, locks))
   assert(#next_run.left == 0, table.concat(next_run.left, "\n"))
   assert(#Policy.release_git(next_run) == 0 and assert(Fs.status(dir .. "/later/z/.git")).is_dir)
+  -- A run already live, here or above, leaves what one that joins with it lets its commands make; and one that starts
+  -- after it too.
+  assert(Fs.mkdirs(dir .. "/sub"))
+  local first, over = assert(Policy.hold_git(dir .. "/sub", locks)), assert(Policy.hold_git(dir, locks))
+  local sweeps = { Policy.sweeper(dir .. "/sub", locks), Policy.sweeper(dir, locks) }
+  local with = assert(Policy.hold_git(dir .. "/sub", locks, nil, { "out" }))
+  local after = assert(Policy.hold_git(dir, locks))
+  assert(Fs.mkdirs(dir .. "/sub/out/q/.git/hooks"))
+  for _, each in ipairs(sweeps) do
+    assert(#each() == 0)
+  end
+  for _, run in ipairs({ with, first, over, after }) do
+    assert(#Policy.release_git(run) == 0)
+  end
+  assert(assert(Fs.status(dir .. "/sub/out/q/.git")).is_dir)
+  for _, name in ipairs(assert(Fs.list(locks))) do
+    assert(name:find("%.lock$") ~= nil, "the last run removes what it kept: " .. name)
+  end
+  assert(sys.symlink("sub", dir .. "/alias"))
+  local aliased, alias_why = of({ "alias/out" })
+  assert(aliased == nil and alias_why:find("goes through the link", 1, true) ~= nil, alias_why)
   -- What it does not take.
   for _, bad in ipairs({ ".", "..", dir, "build/../..", "none/../..", "/etc" }) do
     local refused, why = of({ bad })
@@ -1063,10 +1166,15 @@ local function test_what_a_command_makes_for_gits_config_is_taken_aside()
   local held = assert(Policy.hold_git(own, locks))
   assert(#Policy.release_git(held) == 0 and assert(Fs.status(own .. "/.git")).exists)
   held = assert(Policy.hold_git(own, locks))
+  local sweep = Policy.sweeper(own, locks)
   local p = assert(Policy.of(own, { mode = "write", network = false,
     grants = { { path = assert(Fs.absolute(away)), letters = "rwc" } } }))
   local ran = bash("rm " .. away .. "/cur && ln -s two " .. away .. "/cur", own, p)
   assert(not ran.is_error, ran.text)
+  -- Its name is held while a run is live: a second run is refused, and the end takes it aside.
+  assert(#sweep() == 0 and assert(Fs.status(own .. "/.git")).exists)
+  local second, why = Policy.hold_git(own, locks)
+  assert(second == nil and why:find("end that run first", 1, true) ~= nil, why)
   local lines = table.concat(Policy.release_git(held), "\n")
   assert(lines:find("/.git.refused", 1, true) ~= nil and not assert(Fs.status(own .. "/.git")).exists, lines)
 end

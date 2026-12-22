@@ -108,7 +108,7 @@ local function test_a_repository_a_command_makes_is_taken_aside_before_the_next_
   local work = assert(Fs.absolute(searchable.open(tmp))) .. "/work"
   local replies: {Json.Value} = {
     { content = { { type = "tool_use", id = "t1", name = "run",
-      input = { code = "local Fs = require(\"cosmic.fs\")\nassert(Fs.mkdirs(\"new/.git\"))\n" ..
+      input = { code = "local Fs = require(\"cosmic.fs\")\nassert(Fs.mkdirs(\"new/.git/hooks\"))\n" ..
           "assert(Fs.mkdirs(\"build/x/.git\"))\nprint(\"made\")\n" } } }, stop_reason = "tool_use" },
     agent_fixture.text_reply("done") }
   local ran: Ran? = nil

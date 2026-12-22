@@ -541,7 +541,7 @@ local function sweep_after(r: Run, got: Flags.Parsed, s: Agent.Session)
   if (got.values["--sandbox"] or "write") ~= "write" then return end
   local data, _ = Fs.data_dir("cosmic", { environment = r.environment, make = false })
   if data == nil then return end
-  local sweep = Policy.sweeper(s.cwd, data .. "/agent", got.all["--uncap"])
+  local sweep = Policy.sweeper(s.cwd, data .. "/agent")
   s.after = function(call: Agent.Call, result: Tools.Result): Tools.Result?
     -- What a snippet calls is part of the tool call the model made.
     if call.caller ~= "model" then return nil end
