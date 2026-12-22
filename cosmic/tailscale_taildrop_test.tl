@@ -215,3 +215,29 @@ local function test_a_listed_name_that_leaves_the_directory_fails_the_list(tmp: 
   end)
   assert(why == 'tailscale: files: the daemon names a file "../../etc/passwd"', why)
 end
+
+--- A waiting file whose connection ends before the length the daemon
+--- named fails the read, after the bytes that came, so a part is never
+--- taken for the whole; and a read hands out no more than it is asked.
+local function test_a_file_cut_short_fails_the_read(tmp: string)
+  local said: mut {string} = {}
+  assert(Net.serve{
+    listeners = { Net.unix(tmp .. "/ts.sock") },
+    on_stop = function(_: Net.Server) end,
+    serve = function(conn: Net.Conn)
+      local _, _ = conn:read()
+      assert(conn:write("HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nhello"))
+      assert(conn:close())
+    end,
+    on_ready = function(addresses: {Net.Address}, server: Net.Server)
+      local ts = assert(Tailscale.connect({ socket = assert(Array.at(addresses, 1).path) }))
+      local file <close> = assert(ts:open_file("a.txt"))
+      for _ = 1, 3 do
+        local got, why = file:read(3)
+        say(said, if got == nil then "refused " .. tostring(why.message:find("^tailscale: ") ~= nil) elseif got == false then "end" else got end)
+      end
+      server:stop()
+    end,
+  })
+  assert(table.concat(said, "|") == "hel|lo|refused true", table.concat(said, "|"))
+end

@@ -197,7 +197,7 @@ local function proxy_address(proxies: Types.Proxies, host: string): boolean
   local bytes = mapped_bytes(host)
   if bytes == nil then return false end
   for _, prefix in ipairs(proxies.prefixes) do
-    if #bytes == #prefix.bytes and Ip.mask(bytes, prefix.bits) == prefix.bytes then return true end
+    if Ip.contains(prefix, bytes) then return true end
   end
   return false
 end
@@ -207,7 +207,7 @@ local LOOPBACK <const>: {string} = { "127.0.0.0/8", "::1/128" }
 
 --- The prefix `entry` names, an address or "address/bits", or nil and
 --- why not.
-local function proxy_prefix(entry: string): Types.ProxyPrefix?, string
+local function proxy_prefix(entry: string): Ip.Prefix?, string
   if entry:find("%", 1, true) then return nil, "names a zone, which a proxy's address cannot" end
   local address, bits_text = entry:match("^([^/]*)/(%d+)$")
   local spelled = Ip.address(address or entry)
@@ -244,7 +244,7 @@ function Request.proxies(list: ({string} | boolean)?): (Types.Proxies | false) |
       "{ \"10.0.0.2\" }, { \"10.0.0.0/8\" } or { \"unix\" }, not %s"):format(tostring(list)))
   end
   local unix = false
-  local prefixes: mut {Types.ProxyPrefix} = {}
+  local prefixes: mut {Ip.Prefix} = {}
   for _, entry in ipairs(list) do
     if type(entry) ~= "string" then
       return nil, Failure.new(("web: trusted_proxy: %s is no address, prefix, \"loopback\" or \"unix\""):format(tostring(entry)))

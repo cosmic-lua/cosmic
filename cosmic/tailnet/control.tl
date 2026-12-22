@@ -116,6 +116,10 @@ local record Control
   --- handshake with ML-KEM-768. The versions between add node
   --- attributes and c2n paths that a client may ignore.
   CAPABILITY_VERSION: integer
+  --- The `code` of a failure of kind "library" that is control's own
+  --- refusal of a registration, its response's `Error`: 403, the status
+  --- of a request refused for good, as control answers it with 200.
+  REFUSED: integer
 
   --- How to reach a control server: what [`Control.connect`] and
   --- [`Control.server_key`] take.
@@ -240,8 +244,9 @@ local record Control
     --- "" until and unless the server sends one.
     challenge: function(Client): string
     --- Registers `opts.node`: what control answered, or nil and a
-    --- [`Failure`] for a refusal (an HTTP status but 200, or control's
-    --- `Error`, in its words) or a connection that failed.
+    --- [`Failure`] for a refusal (an HTTP status but 200, its `code`, or
+    --- control's `Error`, in its words, of [`Control.REFUSED`]) or a
+    --- connection that failed.
     register: function(Client, opts: Control.RegisterOptions): (Control.Registration) | (nil, Failure)
     --- Streams the node's map: calls `opts.on_netmap` with each NetMap a
     --- message leaves, until the server ends the stream or the client is
@@ -271,6 +276,7 @@ local record Control
 end
 
 Control.CAPABILITY_VERSION = 152
+Control.REFUSED = 403
 
 local function refuse(message: string): Failure
   return Failure.new("tailnet.control: " .. message)
@@ -719,7 +725,7 @@ local class Connected is Control.Client
     if o == nil then return nil, refuse("the register response is not a JSON object") end
     local err = o["Error"]
     if err is string and err ~= "" then
-      return nil, refuse("control refused the registration: " .. err)
+      return nil, Failure.coded("tailnet.control: control refused the registration: " .. err, Control.REFUSED)
     end
     local user = Json.object_of(o["User"]) or {}
     local login = Json.object_of(o["Login"]) or {}

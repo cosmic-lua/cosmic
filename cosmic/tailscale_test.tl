@@ -570,5 +570,5 @@ local function test_watch_in_a_task_reads_a_chunked_stream_as_it_comes(tmp: stri
   })
   local got = table.concat(said, "|")
   assert(got == "Starting nil false|nil https://login.example/a false|Running nil true|end nil|" ..
-      "tailscale: watch-ipn-bus: watch access denied (status 403)", got)
+      "tailscale: /localapi/v0/watch-ipn-bus: watch access denied", got)
 end
