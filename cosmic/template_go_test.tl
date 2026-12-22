@@ -571,7 +571,7 @@ local KINDS <const>: {string} = { "attr", "rtext", "text", "url", "part" }
 local function kinds_of(out: string): string
   local found: mut {string} = {}
   for _, kind in ipairs(KINDS) do
-    if out:find("parts[#parts + 1] = _" .. kind .. "(", 1, true) then
+    if out:find(" = _" .. kind .. "(v)", 1, true) then
       found[#found + 1] = kind
     end
   end

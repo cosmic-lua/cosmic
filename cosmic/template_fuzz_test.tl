@@ -273,8 +273,8 @@ local function fuzz_compile_is_total_and_keeps_the_lines_on_any_bytes(): Fuzz.Ta
       if out:find("\r", 1, true) ~= nil or out:find("local _module: _Module = {render = render} return _module\n", 1, true) == nil then
         return false, "the module is not shaped as one: " .. out
       end
-      if out:find("render(d: ", 1, true) ~= nil and out:find("local parts: mut {string} = {} ", 1, true) == nil then
-        return false, "no parts"
+      if (out:find(" parts[#parts + 1] = ", 1, true) ~= nil) ~= (out:find("local parts: mut {string} = {} ", 1, true) ~= nil) then
+        return false, "a list of parts is declared where none is added to, or the other way about"
       end
       if input:find("{{mode text}}", 1, true) then Fuzz.label("text mode") end
       if input:find("\n.*{{") then Fuzz.label("multiline") end
@@ -765,7 +765,7 @@ local function lua_of(source: string): string
   local lua = source:gsub("local type [%w_]+ = require%b() ", "")
   lua = lua:gsub("%(([%a_][%w_]*): [^()]-%)", "(%1)")
   lua = lua:gsub("%): [%w%.]+ ", ") ")
-  lua = lua:gsub("local v: [^=]+= ", "local v = ")
+  lua = lua:gsub("local v: [^=]+= ", "local v = "):gsub("local (s%d+): string ", "local %1 ")
   lua = lua:gsub("local parts: mut {string} = {}", "local parts = {}")
   lua = lua:gsub("local record _Module .- end local _module: _Module =", "local _module =")
   lua = lua:gsub("if v is (%a+) then", 'if type(v) == "%1" then')
@@ -860,7 +860,7 @@ local function fuzz_a_value_cannot_get_out_of_where_a_slot_puts_it(): Fuzz.Targe
         return false, "refused " .. body .. ": " .. tostring(why)
       end
       local made_kinds: mut {string} = {}
-      for helper in source:gmatch("parts%[#parts %+ 1%] = (_%a+)%(v%) end") do
+      for helper in source:gmatch("= (_%a+)%(v%) end") do
         made_kinds[#made_kinds + 1] = HELPER_KIND[helper] or "?"
       end
       if table.concat(made_kinds) ~= kinds then
@@ -1045,7 +1045,7 @@ end
 --- The helpers a compiled template calls, in order.
 local function helpers(source: string): string
   local out: mut {string} = {}
-  for helper in source:gmatch("parts%[#parts %+ 1%] = (_%a+)%(v%) end") do
+  for helper in source:gmatch("= (_%a+)%(v%) end") do
     out[#out + 1] = helper
   end
   return table.concat(out, " ")
@@ -1494,7 +1494,7 @@ local function fuzz_a_block_in_a_tag_adds_only_the_attributes_it_writes(): Fuzz.
       local n_other = if kind == "else" then number(other) else "" end
       local n_after, n_closer = number(after), number(closer)
       local kinds: mut {string} = {}
-      for made in source:gmatch("parts%[#parts %+ 1%] = _(%a+)%(v%) end") do
+      for made in source:gmatch("= _(%a+)%(v%) end") do
         kinds[#kinds + 1] = made
       end
       if #kinds ~= count then

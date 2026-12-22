@@ -53,9 +53,10 @@
 --- helpers, `render`'s header and `local parts` share the `{{type}}`'s
 --- line, after a blank line for each blank line before it, so an error
 --- in them (a refused require, an unknown record type) names that line;
---- each line of literal text, and each action,
---- is written on its line, with the newlines of a multi-line action and
---- of trimmed whitespace kept as blank ones; the `return` is on the
+--- each action is written on its line, with the
+--- newlines of literal text, of a multi-line action and of trimmed
+--- whitespace kept as blank ones; literal text and slots with no block
+--- between them are joined to one piece where the last of them starts; the `return` is on the
 --- template's last line. A template with `{{define}}`s is the record
 --- `_Module`, declared in the head with `render` as its first function:
 --- `render`'s `return` shares the first define's line, each define is
@@ -74,7 +75,8 @@
 --- range's index variable, and the list of a `range` that has an `else`),
 --- so a template's variable is never declared under its own name and can
 --- shadow nothing; `v` (a slot's value, in a block of its own, and
---- `_one`'s parameter), `T` (`_one`'s type parameter), and the helpers
+--- `_one`'s parameter), `s1`, `s2` and so on (the text of each slot of a
+--- piece that joins several), `T` (`_one`'s type parameter), and the helpers
 --- `_one`, `_text`, `_rtext`, `_ftext`, `_attr`, `_url`, `_lurl`, `_part`, `_json`,
 --- `_sel`, `_wsel`, `_trig` and `_turl`; a module that
 --- is required is named by the last word of its path, or that word, `_`
@@ -172,6 +174,8 @@ local record Gen
   --- Whether an arm reads the value its condition tested, through `_sure`.
   mut tested: boolean
   mut dots: integer
+  --- How many slots have a local of their own (`s1`).
+  mut slots: integer
   --- What `$` names.
   mut root: Dot
   --- The template's variables in scope, by name without the `$`.
@@ -183,12 +187,16 @@ local record Gen
   defines: mut {string: string}
 end
 
---- The declaration of the output's pieces, which each function of the
---- module starts with.
+--- The declaration of the output's pieces, which a function whose output
+--- is more than one starts with.
 local PIECES <const> = "local parts: mut {string} = {}"
 
 --- The start of a statement that adds to the output.
 local APPEND <const> = "parts[#parts + 1] = "
+
+--- The most slots one piece joins: each holds a local while the piece is
+--- made, and a register as it is joined, of which a function has 200 and 255.
+local JOINED <const> = 16
 
 --- Quotes `text` as a Teal string literal.
 local function quote(text: string): string
@@ -210,7 +218,8 @@ local function alias_for(g: Gen, module_path: string): string
   local base = module_path:match("[^.]+$") or module_path
   local alias = base
   local number = 1
-  while RESERVED[alias] == true or types.keywords[alias] == true or imports.taken[alias] == true or alias:find("^d%d*$") ~= nil do
+  while RESERVED[alias] == true or types.keywords[alias] == true or imports.taken[alias] == true or alias:find("^d%d*$") ~= nil or
+      alias:find("^s%d+$") ~= nil do
     number = number + 1
     alias = base .. "_" .. tostring(number)
   end
@@ -333,17 +342,17 @@ local function slots_alias(g: Gen): string
   return value_alias(g, "cosmic.template.slots")
 end
 
---- The statement that puts `expr` into the output at a slot. The value
+--- The statement that gives `target` the text of `expr` at a slot. The value
 --- is first bound to a local of the type the slot accepts: a mismatch is
 --- then reported at the slot, in a message that spells the type, where an
 --- argument of the helper alone would be reported, the first time its type
 --- is met, where the field was declared, in another file.
-local function slot_statement(g: Gen, ctx: types.Slot, expr: string): string
+local function slot_statement(g: Gen, ctx: types.Slot, expr: string, target: string): string
   g.helpers[ctx] = true
   if ESCAPER[ctx] ~= nil then
     slots_alias(g)
   end
-  return "do local v: " .. accepts(g, ctx) .. " = " .. expr .. " " .. APPEND .. helper_name(ctx) .. "(v) end"
+  return "do local v: " .. accepts(g, ctx) .. " = " .. expr .. " " .. target .. helper_name(ctx) .. "(v) end"
 end
 
 --- A fresh name for dot.
@@ -366,7 +375,7 @@ local function block(g: Gen, node: types.Node, dot: Dot) -- checked: not_assigne
     -- While its body runs, a range holds five of the function's locals (the
     -- loop's three hidden ones, the index or `_`, and dot), six with an
     -- `else`, and Lua allows a function 200: a module whose ranges nest
-    -- about 40 deep (33 with an `else`) does not load, Lua naming the
+    -- about 36 deep (30 with an `else`) does not load, Lua naming the
     -- template's line ("too many local variables"). That stays: no template
     -- nests so deep, and a function per body, which would lift the limit,
     -- costs a closure each time a range runs. A `with`, and an `if` arm
@@ -502,24 +511,85 @@ local function block(g: Gen, node: types.Node, dot: Dot) -- checked: not_assigne
   end
 end
 
-emit = function(g: Gen, body: {types.Node}, dot: Dot)
-  for _, node in ipairs(body) do
+--- How many nodes of `body` from `from` on make one piece, literal text and at most [`JOINED`] slots, and how many of
+--- them are slots.
+local function run_length(body: {types.Node}, from: integer): integer, integer
+  local slots, length = 0, 0
+  for at = from, #body do
+    local node = body[at]
+    if node == nil or node.kind ~= "text" and node.kind ~= "interp" then break end
+    if node.kind == "interp" then
+      if slots == JOINED then break end
+      slots = slots + 1
+    end
+    length = length + 1
+  end
+  return length, slots
+end
+
+--- Writes what makes the texts of the slots among the `length` nodes of `body` from `from` on, each a local on its
+--- slot's line, and returns the expression that joins them to the literal text, for the line the last node starts on.
+local function joined(g: Gen, body: {types.Node}, dot: Dot, from: integer, length: integer): string
+  local operands: mut {string} = {}
+  local literal = ""
+  for at = from, from + length - 1 do
+    local node = assert(body[at], "a run is of nodes")
     if node.kind == "text" then
-      local line = node.line
-      for segment in node.text:gmatch("[^\n]*\n?") do
-        if segment ~= "" then
-          to_line(g, line)
-          put(g, APPEND .. quote(segment))
-          line = line + 1
-        end
-      end
-    elseif node.kind == "interp" then
-      to_line(g, node.line)
-      put(g, slot_statement(g, node.ctx, value(g, assert(node.pipeline), dot)))
+      literal = literal .. node.text
     else
-      block(g, node, dot)
+      if literal ~= "" then
+        operands[#operands + 1] = quote(literal)
+        literal = ""
+      end
+      g.slots = g.slots + 1
+      local name = "s" .. tostring(g.slots)
+      to_line(g, node.line)
+      put(g, "local " .. name .. ": string " ..
+          slot_statement(g, node.ctx, value(g, assert(node.pipeline), dot), name .. " = "))
+      operands[#operands + 1] = name
     end
   end
+  if literal ~= "" or #operands == 0 then
+    operands[#operands + 1] = quote(literal)
+  end
+  return table.concat(operands, " .. ")
+end
+
+emit = function(g: Gen, body: {types.Node}, dot: Dot)
+  local at = 1
+  while at <= #body do
+    local node = assert(body[at], "the walk ends at the last node")
+    local length, slots = run_length(body, at)
+    if length == 0 then
+      block(g, node, dot)
+      at = at + 1
+    else
+      to_line(g, node.line)
+      if length == 1 and node.kind == "interp" then
+        put(g, slot_statement(g, node.ctx, value(g, assert(node.pipeline), dot), APPEND))
+      else
+        -- The slots' locals end with the piece.
+        local scoped = slots > 0
+        if scoped then put(g, "do") end
+        local text = joined(g, body, dot, at, length)
+        to_line(g, assert(body[at + length - 1], "a run is of nodes").line)
+        put(g, APPEND .. text .. (if scoped then " end" else "" end))
+      end
+      at = at + length
+    end
+  end
+end
+
+--- Writes `body` as all a function makes, and returns what starts the function, which is [`PIECES`] or nothing, and the
+--- expression of its text: a body that is one piece is joined where it is returned, with no list.
+local function whole(g: Gen, body: {types.Node}, dot: Dot): string, string
+  local length, _ = run_length(body, 1)
+  if length == #body then
+    local text = joined(g, body, dot, 1, #body)
+    return "", text
+  end
+  emit(g, body, dot)
+  return " " .. PIECES, "table.concat(parts)"
 end
 
 --- The helper of the slots at `ctx`, as source: in an `html` template the function of [`cosmic.template.slots`] that
@@ -555,7 +625,7 @@ local OWN <const>: {string: boolean} = {
   _trig = true, _turl = true,
 }
 
---- `src`, generated source, with each name in `names` (and `d` followed by digits) given the prefix `__tpl_`, where it
+--- `src`, generated source, with each name in `names` (and `d` or `s` followed by digits) given the prefix `__tpl_`, where it
 --- stands as a name: not in a string literal (generated code writes only double-quoted ones) and not after a `.`
 --- (a field).
 local function hygienic(src: string, names: {string: boolean}): string
@@ -580,7 +650,7 @@ local function hygienic(src: string, names: {string: boolean}): string
     elseif c:match("[%a_]") ~= nil then
       local word = src:match("^[%w_]+", i) or c
       local before = if i > 1 then src:sub(i - 1, i - 1) else "" end
-      local own = names[word] == true or word:match("^d%d+$") ~= nil
+      local own = names[word] == true or word:match("^[ds]%d+$") ~= nil
       out[#out + 1] = if own and before ~= "." then "__tpl_" .. word else word end
       i = i + #word
     else
@@ -604,7 +674,7 @@ end
 function Codegen.generate(template: types.Template): string
   local g: Gen = { pieces = {}, patched = {}, line = template.line, started = false, mode = template.mode,
     imports = { order = {}, alias_of = {}, taken = {}, as_value = {} }, html = "", helpers = {}, staged = false,
-    tested = false, dots = 0, root = { name = "d", used = false }, vars = {}, bound = {}, defines = {} }
+    tested = false, dots = 0, slots = 0, root = { name = "d", used = false }, vars = {}, bound = {}, defines = {} }
   -- A template with defines is a record of functions, declared first,
   -- which each function may call, itself too: a local function may call
   -- only those made before it.
@@ -616,26 +686,27 @@ function Codegen.generate(template: types.Template): string
     g.html = value_alias(g, "cosmic.html")
   end
   local result = if template.mode == "html" then g.html .. ".SafeHtml" else "string" end
-  local finish = "return " .. (if template.mode == "html" then g.html .. ".trust(table.concat(parts))" else
-    "table.concat(parts)" end) .. " end"
-  emit(g, template.body, g.root)
+  local function finish(output: string): string
+    return "return " .. (if template.mode == "html" then g.html .. ".trust(" .. output .. ")" else output end) .. " end"
+  end
+  local pieces, text = whole(g, template.body, g.root)
   local main_used = g.root.used
   -- Each define is a function of its own, on its lines, after render's
   -- `return`, which shares the first define's line.
   for at, define in ipairs(template.defines) do
     to_line(g, define.line)
     if at == 1 then
-      put(g, finish)
+      put(g, finish(text))
     end
     local root: Dot = { name = "d", used = false }
     g.root = root
     local header = put(g, "")
-    emit(g, define.body, root)
+    local own_pieces, own_text = whole(g, define.body, root)
     g.patched[header] = assert(g.pieces[header], "put made the piece at this place") ..
       "function _Module." .. define.name .. "(" .. (if root.used then "d" else "_" end) .. ": " .. type_alias .. "." ..
-      define.type_name .. "): " .. result .. " " .. PIECES
+      define.type_name .. "): " .. result .. own_pieces
     to_line(g, define.end_line)
-    put(g, finish)
+    put(g, finish(own_text))
   end
 
   local head: mut {string} = {}
@@ -658,15 +729,14 @@ function Codegen.generate(template: types.Template): string
     "): " .. result
   local ending = ""
   if #template.defines == 0 then
-    head[#head + 1] = "local function render" .. signature
+    head[#head + 1] = "local function render" .. signature .. pieces
     -- The module's value is a local of a record type that declares `render`, which is what a requirer reads its type from.
-    ending = finish .. " local record _Module render: function(d: " .. type_alias .. "." .. template.type_name ..
+    ending = finish(text) .. " local record _Module render: function(d: " .. type_alias .. "." .. template.type_name ..
       "): " .. result .. " end local _module: _Module = {render = render} return _module"
   else
-    head[#head + 1] = "local record _Module end function _Module.render" .. signature
+    head[#head + 1] = "local record _Module end function _Module.render" .. signature .. pieces
     ending = "return _Module"
   end
-  head[#head + 1] = PIECES
 
   to_line(g, template.lines)
   put(g, ending)
@@ -689,20 +759,20 @@ end
 function Codegen.inline(template: types.Template): string
   local g: Gen = { pieces = {}, patched = {}, line = 1, started = false, mode = template.mode,
     imports = { order = {}, alias_of = {}, taken = {}, as_value = {} }, html = "", helpers = {}, staged = false,
-    tested = false, dots = 0, root = { name = "d", used = false }, vars = {}, bound = {}, defines = {} }
+    tested = false, dots = 0, slots = 0, root = { name = "d", used = false }, vars = {}, bound = {}, defines = {} }
   if template.mode == "html" then
     -- Slots name its types alone: `fill` makes the text the SafeHtml.
     g.html = alias_for(g, "cosmic.html")
   end
-  emit(g, template.body, g.root)
+  local pieces, text = whole(g, template.body, g.root)
   to_line(g, template.lines)
-  put(g, "return table.concat(parts) end")
+  put(g, "return " .. text .. " end")
   local body: mut {string} = {}
   for i, piece in ipairs(g.pieces) do
     body[#body + 1] = g.patched[i] or piece
   end
   local written = table.concat(body)
-  local head: mut {string} = { "function(" .. (if g.root.used then "d" else "_" end) .. "): string" }
+  local head: mut {string} = { "function(" .. (if g.root.used then "d" else "_" end) .. "): string" .. pieces }
   -- A stage reads its module's value; only a slot that takes a safe value names a type of cosmic.html's.
   local typed = false
   for ctx in pairs(g.helpers) do
@@ -725,7 +795,6 @@ function Codegen.inline(template: types.Template): string
       head[#head + 1] = made
     end
   end
-  head[#head + 1] = PIECES
   local names: mut {string: boolean} = {}
   for name in pairs(OWN) do
     names[name] = true
