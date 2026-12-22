@@ -408,14 +408,14 @@ local function test_the_core_lines_that_turn_on_the_processor_are_found()
   assert(found["core/compress.c:stream"] == nil, "a call into xz computes the same output")
   assert(found["core/vector.c:kernel_avx"] ~= nil, "a function compiled for a feature")
   local used = assert(found["core/vector.c:use"], "a call through the pointer it is assigned to")
-  assert(#used.lines == 1 and used.lines[1] == 11)
+  assert(#used.lines == 2 and used.lines[1] == 10 and used.lines[2] == 11)
   assert(found["core/vector.c:pick"] == nil, "the choice runs whenever the file loads")
   assert(found["core/vector.c:kernel_generic"] == nil, "the code any processor runs")
   -- A core that compiles no code for a feature has nothing in the file that turns on the processor.
   local bare: {string:{string}} = { ["core/vector.c"] = { "static void use (void) {", "}" } }
   local bare_functions: {Coverage.Function} = { { path = "core/vector.c", name = "use", line = 1 } }
   assert(#DispatchSites.reaching(c_functions.spans(bare_functions, bare), bare) == 0)
-  -- The tree's own C: the kernels, and the scan that calls the one chosen, but not the function
+  -- The tree's own C: the kernels, and the function that calls the one chosen, but not the function
   -- that registers the module and picks (which every open of a database enters).
   local text = assert(Fs.read("core/vector.c"))
   local own_lines: mut {string} = {}
@@ -425,7 +425,7 @@ local function test_the_core_lines_that_turn_on_the_processor_are_found()
   local own: {string:{string}} = { ["core/vector.c"] = own_lines }
   local own_functions: mut {Coverage.Function} = {}
   for _, name in ipairs({ "dot_i8_avx512_vnni", "dot_i8_avx_vnni", "dot_i8_generic", "cosmic_vector_functions",
-      "row_key", "vector_kernel" }) do
+      "row_codes_dot", "vector_kernel" }) do
     for at, line in ipairs(own_lines) do
       if line:match("^[%a_]") ~= nil and line:find(" " .. name .. " (", 1, true) ~= nil then
         own_functions[#own_functions + 1] = { path = "core/vector.c", name = name, line = at }
@@ -438,7 +438,7 @@ local function test_the_core_lines_that_turn_on_the_processor_are_found()
   assert(real["core/vector.c:dot_i8_avx_vnni"] ~= nil and real["core/vector.c:dot_i8_avx512_vnni"] ~= nil)
   assert(real["core/vector.c:dot_i8_generic"] == nil)
   assert(real["core/vector.c:cosmic_vector_functions"] == nil, "the function that registers and picks")
-  assert(real["core/vector.c:row_key"] ~= nil, "the scan that calls the kernel chosen")
+  assert(real["core/vector.c:row_codes_dot"] ~= nil, "the function that calls the kernel chosen")
   assert(real["core/vector.c:vector_kernel"] ~= nil, "the function that names the kernel in use")
   -- A core that compiles no kernel gives no kernel's name.
   local kernelless: {string:{string}} = { ["core/vector.c"] = { "static int vector_kernel (void) {", "}" } }

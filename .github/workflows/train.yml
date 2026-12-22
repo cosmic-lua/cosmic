@@ -3,19 +3,19 @@
 {
   name: "train",
 
-  # Lands the pull requests that carry the `train` label, several at once:
+  # Lands the pull requests that are ready and passed their checks, several at once:
   # each step builds a branch `train/run-<run id>-<attempt>` of them, whose push runs
   # ci.yml whole, moves main to that very commit once it passed, or takes
-  # a failed train apart (ci/train.tl). It starts when a train's run of ci
-  # ends, and on a schedule, for the first train and for a run made again
-  # with the job's own token, whose end starts no workflow. A workflow_run
-  # and a schedule run main's copy of this file, in main's context; a pull
-  # request's code is only merged here by git, and never run.
+  # a failed train apart (ci/train.tl). It starts when any run of ci ends:
+  # a train's, or a pull request's, which may board then. The schedule is
+  # for one made ready later, and GitHub may leave it out for hours. A
+  # workflow_run and a schedule run main's copy of this file, in main's
+  # context, and read nothing of the run that ended; a pull request's code
+  # is only merged here by git, and never run.
   "on": {
     workflow_run: {
       workflows: ["ci"],
       types: ["completed"],
-      branches: ["train/**"],
     },
     schedule: [{cron: "*/10 * * * *"}],
     workflow_dispatch: {},
@@ -28,12 +28,17 @@
 
   jobs: {
     train: {
-      if: "github.ref == 'refs/heads/main' && github.repository == 'cosmic-lua/cosmic'",
+      if: "github.ref == 'refs/heads/main' && github.ref_protected && github.repository == 'cosmic-lua/cosmic'",
       "runs-on": "ubuntu-24.04",
       "timeout-minutes": 15,
+      # The App's key is a secret of the environment `train`, which only
+      # main may use (and no longer a repository secret): a workflow pushed
+      # on another branch cannot read it.
+      # No deployment is recorded: the job runs every ten minutes.
+      environment: {name: "train", deployment: false},
       # To read the checks and runs, re-run a train's failed jobs, and
-      # comment on, label and close its pull requests; `issues` to make
-      # a label again that someone deleted.
+      # comment on and close its pull requests. It may set no status and no
+      # check, which could stand in for the `ci` that main requires.
       permissions: {contents: "read", checks: "read", actions: "write", "pull-requests": "write", issues: "write"},
       steps: [
         # main with its history, for the merges.

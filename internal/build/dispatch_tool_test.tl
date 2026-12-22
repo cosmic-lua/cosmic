@@ -29,7 +29,7 @@ end)
 --- The modules of the verbs ([`cmd/cosmic/verb_list.tl`]) and what only they read: `-e` loads the checker it
 --- checks its chunk with, and none of these.
 local verbs <const>: {string} = {
-  "internal.build.test", "cmd.cosmic.test", "internal.build.fix", "cmd.cosmic.fix", "internal.build.lsp", "internal.build.embed", "cmd.cosmic.build", "cmd.cosmic.db", "cmd.cosmic.lsp", "cmd.cosmic.sql",
+  "internal.build.test", "cmd.cosmic.test", "internal.build.fix", "cmd.cosmic.fix", "internal.build.lsp", "internal.build.embed", "cmd.cosmic.build", "cmd.cosmic.lsp", "cmd.cosmic.sql",
   "cmd.cosmic.cache", "cmd.cosmic.json", "cmd.cosmic.hash", "cmd.cosmic.codec", "cmd.cosmic.archive", "cmd.cosmic.fetch", "cmd.cosmic.time",
   "cmd.cosmic.rand", "cmd.cosmic.compile", "cmd.cosmic.docs", "cmd.cosmic.uses", "cmd.cosmic.todos", "cmd.cosmic.bom", "cmd.cosmic.refresh", "cmd.cosmic.release",
   "cmd.cosmic.sandbox", "cmd.cosmic.version", "cmd.cosmic.help", "cmd.cosmic.verb_list", "cmd.cosmic.cli", "cosmic.flags",
@@ -109,7 +109,7 @@ local function test_eval_version_and_run_are_typed_by_their_names(tmp: string)
   local e = ran(tmp, { "eval", 'print(...) return 3', "a" })
   assert(e.code == 3 and e.stdout == "a\n", tostring(e.code) .. tostring(e.stdout) .. tostring(e.stderr))
   local named, short = ran(tmp, { "version" }), ran(tmp, { "--version" })
-  assert(named.code == 0 and named.stdout == short.stdout and (named.stdout or ""):find("^cosmic %x+\n$") ~= nil,
+  assert(named.code == 0 and named.stdout == short.stdout and (named.stdout or ""):find("^cosmic %x+[^\n]*\n$") ~= nil,
     tostring(named.stdout) .. tostring(named.stderr))
   assert(Fs.write(tmp .. "/hi.tl", 'print("hi " .. tostring(arg[1]))\n'))
   local runs: {{string}} = { { "run", "hi.tl", "x" }, { "run", "./hi.tl", "x" }, { "run", "--standalone", "hi.tl", "x" } }

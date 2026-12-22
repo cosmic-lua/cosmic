@@ -94,18 +94,30 @@ local function test_a_newer_prerelease_than_the_promoted_one_is_promoted()
   assert(seen.calls[2] == "PATCH /releases/2", table.concat(seen.calls, "|"))
 end
 
---- An asset named twice, an extra asset, or the three assets of a release from before the host programs, is no
---- release `publish` makes.
+--- A required asset named twice or missing, or an asset not yet uploaded, is no release `publish` finished.
 local function test_a_release_of_other_assets_is_passed_over()
-  local twice = '[{"name":"cosmic"},{"name":"cosmic"},{"name":"source.json"}]'
-  local extra = all:sub(1, -2) .. ',{"name":"extra"}]'
-  local three = '[{"name":"cosmic"},{"name":"SHA256SUMS"},{"name":"source.json"}]'
+  local twice = '[{"name":"cosmic"},{"name":"cosmic"},{"name":"SHA256SUMS"},{"name":"source.json"}]'
+  local missing = '[{"name":"cosmic"},{"name":"source.json"},{"name":"cosmic-linux-x86_64"}]'
+  local open = all:sub(1, -2) .. ',{"name":"cosmic-macos-arm64","state":"open"}]'
   local client, seen = fake(list(release(1, "20261205-" .. newer_sha, true, "2026-12-05T10:00:00Z", twice),
-    release(2, "20261205-" .. older_sha, true, "2026-12-05T11:00:00Z", extra),
-    release(3, "20261204-" .. older_sha, true, "2026-12-04T11:00:00Z", three)))
+    release(2, "20261205-" .. older_sha, true, "2026-12-05T11:00:00Z", missing),
+    release(3, "20261204-" .. older_sha, true, "2026-12-04T11:00:00Z", open)))
   local said = ReleasePromote.promote(context(client))
   assert(said:find("nothing to do", 1, true), said)
   assert(#seen.calls == 1, table.concat(seen.calls, "|"))
+end
+
+--- Assets beyond the required three are passed over: a release from before the host programs, and one with an asset a
+--- later publish adds, are each promoted.
+local function test_a_release_with_more_or_fewer_extra_assets_is_promoted()
+  local three = '[{"name":"cosmic"},{"name":"SHA256SUMS"},{"name":"source.json"}]'
+  local more = all:sub(1, -2) .. ',{"name":"cosmic-plan9-mips","state":"uploaded"}]'
+  for _, assets in ipairs({ three, more }) do
+    local tag = "20261205-" .. newer_sha
+    local client, _ = fake(list(release(1, tag, true, "2026-12-05T10:00:00Z", assets)), '{"tag_name":"' .. tag .. '"}')
+    local said = ReleasePromote.promote(context(client))
+    assert(said == tag .. " is promoted: it is the latest release", said)
+  end
 end
 
 --- Where the newest release is already no prerelease, nothing is edited.

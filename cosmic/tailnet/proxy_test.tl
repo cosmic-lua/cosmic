@@ -69,6 +69,8 @@ local function with_proxy(opts: Settings, body: function(port: integer, dialed: 
         end,
         pac = function(): string return Proxy.pac("127.0.0.1:1080", "example.ts.net") end,
         status = function(): string return "the status page\n" end,
+        home = function(): string return "the home page" end,
+        own = function(host: string): boolean return host == "laptop" end,
         stats = opts.stats, timeouts = { idle = opts.idle },
       })
     end, function(port: integer) body(port, dialed, logged) end)
@@ -332,5 +334,26 @@ local function test_the_status_page_asks_for_the_password()
     assert(proxied:write("CONNECT wiki:443 HTTP/1.1\r\n\r\n"))
     assert(read_until(proxied, "\r\n\r\n"):find("^HTTP/1.1 407 ") ~= nil)
     assert(#logged == 1, "a CONNECT yet to send its credential is no news: " .. table.concat(logged, "; "))
+  end)
+end
+
+local function test_the_home_page_at_the_nodes_own_name()
+  with_proxy({ password = "sesame" }, function(port: integer, dialed: {string})
+    local bare <close> = client(port)
+    assert(bare:write("GET http://laptop/ HTTP/1.1\r\nHost: laptop\r\n\r\n"))
+    local refused, _ = read_to_end(bare)
+    assert(refused:find("^HTTP/1.1 407 ") ~= nil, refused)
+    local authed <close> = client(port)
+    assert(authed:write("GET http://laptop/ HTTP/1.1\r\nHost: laptop\r\nProxy-Authorization: Basic " ..
+        Codec.base64("u:sesame") .. "\r\n\r\n"))
+    local got, _ = read_to_end(authed)
+    assert(got:find("^HTTP/1.1 200 ") ~= nil and got:find("text/html", 1, true) ~= nil and
+        got:find("the home page", 1, true) ~= nil, got)
+    local icon <close> = client(port)
+    assert(icon:write("GET http://laptop/favicon.ico HTTP/1.1\r\nHost: laptop\r\nProxy-Authorization: Basic " ..
+        Codec.base64("u:sesame") .. "\r\n\r\n"))
+    local none, _ = read_to_end(icon)
+    assert(none:find("^HTTP/1.1 404 ") ~= nil, none)
+    assert(#dialed == 0, "its own name is never dialed")
   end)
 end

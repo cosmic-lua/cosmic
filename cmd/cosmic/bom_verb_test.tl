@@ -27,7 +27,7 @@ local function test_the_verb_prints_the_binary_s_own_rows(tmp: string)
   assert(listed.code == 0, listed.stderr)
   assert(listed.stdout:find("\nlua %S+  MIT  %(%d+ patches%)\n") or listed.stdout:find("^lua %S+  MIT  %(%d+ patches%)\n"),
     listed.stdout)
-  -- Data is what `cosmic refresh` updates, and the line says so.
+  -- Data is what `cosmic pack --refresh` updates, and the line says so.
   assert(listed.stdout:find("\ntzdata %S+  %S+  %(data: `cosmic pack %-%-refresh` updates it%)\n"), listed.stdout)
   assert(listed.stdout:find("\ncacert %S+  %S+  %(data: `cosmic pack %-%-refresh` updates it%)\n"), listed.stdout)
   local path = tmp .. "/bom.json"
@@ -55,4 +55,19 @@ local function test_a_failure_says_why_and_no_summary(tmp: string)
   local failed = invoke.run({ "bom", "cyclonedx", "-o", tmp .. "/nowhere/bom.json" }, { cwd = tmp })
   assert(failed.code == 1 and failed.stdout == "", failed.stdout)
   assert(failed.stderr:find("^cosmic: bom: ") ~= nil and not failed.stderr:find("\nbom: "), failed.stderr)
+end
+
+--- A file `cosmic bom` cannot read is refused by its name. One that is missing and is spelled nearly as a
+--- subcommand names the subcommand.
+local function test_a_file_is_read_or_refused_by_name(tmp: string)
+  local missing = invoke.run({ "bom", "licences" }, { cwd = tmp })
+  assert(missing.code == 1 and missing.stderr:find("licences: ", 1, true) ~= nil and
+      missing.stderr:find("did you mean licenses?", 1, true) ~= nil, missing.stderr)
+  assert(Fs.write(tmp .. "/plain", ("no artifact\n"):rep(20)))
+  for _, words in ipairs({ { "bom", "plain" }, { "bom", "licenses", "plain" } }) do
+    local plain = invoke.run(words, { cwd = tmp })
+    assert(plain.code == 1 and plain.stdout == "" and plain.stderr:find("bom: plain: ", 1, true) ~= nil, plain.stderr)
+  end
+  local two = invoke.run({ "bom", "list", "a", "b" }, { cwd = tmp })
+  assert(two.code == 2 and two.stderr:find("takes one file, not b too", 1, true) ~= nil, two.stderr)
 end

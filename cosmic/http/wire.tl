@@ -45,6 +45,9 @@ local record wire
     mut buf: string
     --- Where in `buf` the bytes not yet taken start.
     mut at: integer
+    --- The parser of the last head read, where that request had no body:
+    --- nothing feeds it again, so the next head takes it.
+    mut spare?: Parser
   end
 
   --- A request's head, read whole.
@@ -283,6 +286,9 @@ local record wire
     --- Content-Length already passes it, and every later step returns
     --- it too; nil where the body may be read.
     limit_body: function(Parser, bytes: integer): Event?
+    --- Makes it a parser of another message, held to `g`, as one
+    --- [`wire.parser`] returns: what it gave of the last stays as it was.
+    again: function(Parser, g: Grammar)
   end
 
   --- A reply to write, checked by [`wire.check`] first.
@@ -345,7 +351,7 @@ end
 
 --- An Input over `source`, holding nothing read yet.
 function wire.input(source: Stream.Reader): wire.Input
-  return { source = source, buf = "", at = 1 }
+  return { source = source, buf = "", at = 1, spare = nil }
 end
 
 --- Whether `input` holds bytes read and not taken.
@@ -430,6 +436,10 @@ end
 --- empty or no digits, or is a list, or the joined values of a repeated
 --- header, whose sizes differ (RFC 9112 6.3).
 local function content_length(value: string): (integer) | (nil, Failure)
+  -- One size, as nearly every message gives.
+  if #value <= 18 and value:find("^%d+$") ~= nil then
+    return assert(math.tointeger(tonumber(value)))
+  end
   local lengths = members(value)
   if #lengths == 0 then return nil, Failure.new("Content-Length is empty") end
   local first = decimal(lengths[1])
@@ -559,7 +569,16 @@ end
 --- 0, why reading failed, "" where the source ended before the
 --- request's first line.
 function wire.read_head(input: wire.Input, limits: wire.Limits): wire.Read
-  local parser = wire.parser(grammar_of(limits))
+  local grammar = grammar_of(limits)
+  local spare = input.spare
+  local parser: wire.Parser
+  if spare ~= nil then
+    parser = spare
+    parser:again(grammar)
+    input.spare = nil
+  else
+    parser = wire.parser(grammar)
+  end
   while true do
     if not wire.buffered(input) then
       local ok, why = wire.fill(input)
@@ -611,6 +630,9 @@ function wire.read_head(input: wire.Input, limits: wire.Limits): wire.Read
     end
     headers["host"] = authority
   end
+  -- A body's Reader may be read late, by a task its handler left: its
+  -- parser is its own.
+  if not parsed.bodied then input.spare = parser end
   return { status = 0, why = "", head = {
     method = method, target = target, path = parts.path, query = parts.query, version = version,
     headers = headers, length = if parsed.chunked then nil else (parsed.length or 0) end, chunked = parsed.chunked,
@@ -768,6 +790,23 @@ function wire.write_lines(out: mut {string}, lines: {wire.Line})
       end
     end
   end
+end
+
+--- The head of a request of HTTP/1.1, its blank line included, or nil
+--- and a Failure that says why it cannot be written: a `method` that is
+--- no token, a `target` with a byte outside visible ASCII, or a line
+--- [`Fields.sendable`] refuses.
+function wire.request_head(method: string, target: string, lines: {wire.Line}): (string) | (nil, Failure)
+  if not Fields.token(method) then return nil, Failure.new("the method is no token") end
+  if not wire.target(target) then
+    return nil, Failure.new("the target holds a byte outside visible ASCII, or a '#'")
+  end
+  local sendable, trouble = wire.lines_trouble(lines)
+  if not sendable then return nil, trouble end
+  local out: mut {string} = { method .. " " .. target .. " HTTP/1.1" }
+  wire.write_lines(out, lines)
+  out[#out + 1] = "\r\n"
+  return table.concat(out, "\r\n")
 end
 
 --- The size a Content-Length value to write names, the rule its reader
@@ -1344,7 +1383,7 @@ end
 --- A parser and its state: a class, so that making one per request
 --- makes no closures.
 local class StepParser is wire.Parser
-  g: wire.Grammar
+  mut g: wire.Grammar
   mut final?: wire.Event
   mut phase: Phase
   --- Whether the message is a response, which the first line settles.
@@ -1368,8 +1407,8 @@ local class StepParser is wire.Parser
   mut third: string
   --- Each header's first value by lowercased name, and every value of
   --- a name repeated.
-  headers: mut {string:string}
-  repeated: mut {string: mut {string}}
+  mut headers: mut {string:string}
+  mut repeated: mut {string: mut {string}}
   mut count: integer
   --- Bytes left of the Content-Length, or of the chunk being read.
   mut left: integer
@@ -1441,14 +1480,16 @@ local class StepParser is wire.Parser
         local got = size - pos + 1
         if most ~= nil and most < got then got = most end
         if got > self.body_bytes - self.body_size then return over_body(self) end
-        local piece = chunk:sub(pos, pos + got - 1)
+        -- A chunk that is all body, as most of a long one are, goes on
+        -- as it is: a copy costs as much as its read.
+        local piece = if pos == 1 and got == size then chunk else chunk:sub(pos, pos + got - 1) end
         self.body_size = self.body_size + got
         self.used = self.used + got
         return { step = "data", next = pos + got, piece = piece, code = 0, reason = "" }
       else
         local want = self.left
         if most ~= nil and most < want then want = most end
-        local piece = chunk:sub(pos, pos + want - 1)
+        local piece = if pos == 1 and want >= size then chunk else chunk:sub(pos, pos + want - 1) end
         pos = pos + #piece
         self.body_size = self.body_size + #piece
         self.used = self.used + #piece
@@ -1496,6 +1537,14 @@ local class StepParser is wire.Parser
     self.body_bytes = bytes
     if self.phase == "length" and self.left > bytes then return over_body(self) end
     return nil
+  end
+
+  function again(self, g: wire.Grammar)
+    self.g, self.final, self.head, self.phase, self.response = g, nil, nil, "start", g.kind == "response"
+    self.first, self.second, self.third, self.pieces, self.line_size = "", "", "", {}, 0
+    self.used, self.spent, self.count, self.left, self.body_size, self.body_bytes = 0, 0, 0, 0, 0, g.body_bytes
+    self.headers, self.repeated = {}, {}
+    head_line(self)
   end
 end
 

@@ -166,15 +166,16 @@ local function run_projected(file: string, argv: {string}, tree_root: Root, name
   -- `arg[0]` is the script, so the table is keyed by position and not a sequence.
   local arguments: mut {integer: string} = {}
   arguments[0] = file
+  local words: mut {string} = {}
   local slot = 2
   local given = argv[slot]
   while given ~= nil do
     arguments[slot - 1] = given
+    words[#words + 1] = given
     slot = slot + 1
     given = argv[slot]
   end
-  -- The file's top level, which `require` hands its own name and loader
-  -- data as `...`, finds its words in `arg`, as `lua file a b` gives them.
+  -- The file's top level finds its words in `arg` and in its `...`, as `lua file a b` gives them.
   rawset(_G as {string:any}, "arg", arguments) -- checked: cast_refused, unchecked_binding
   -- What [`Proc.relaunch`] takes as `script`, so the program can start itself again.
   local source_run = require("internal.cosmic.source_run")
@@ -183,7 +184,7 @@ local function run_projected(file: string, argv: {string}, tree_root: Root, name
   source_run.main = name
   source_run.projection = database
   local load_module = require("internal.build.load_module")
-  local entry = standalone.entry(load_module.load(name))
+  local entry = standalone.entry(load_module.run(name, words))
   if entry ~= nil then
     return exit_status.of(file, entry(arguments))
   end
@@ -220,9 +221,9 @@ end
 -- TODO: hold a module of the tree that a run calls as an entry point ([`Declarations.Input.entry`]); the checker holds
 -- only a program's cmd/<name>/main.tl and a file run alone so, since any module of a tree may be run.
 
---- Runs a file. The file is a module: it is required once its tree is
---- built, with its arguments (below) set in the global `arg` before its
---- top level runs, and if what it returns is a function, that function is
+--- Runs a file. The file is a module: it is loaded once its tree is
+--- built. Its top level finds its arguments (below) in the global `arg`
+--- and in its `...`. If what it returns is a function, that function is
 --- called with one argument: an array of the arguments after the
 --- file's own path on the command line, indexed from 1 like any
 --- ordinary Lua array, so `#argv` and `ipairs(argv)` see exactly
@@ -382,7 +383,7 @@ end
 --- ([`standalone.runs_alone`]) and the tree is not cosmic's own, whose `cosmic.*` modules are its sources: so it
 --- stages nothing and writes no build directory. nil where the file runs in its tree, which then reads, checks and
 --- reports it as ever. The run is still a source run of the module the file is: [`Proc.relaunch`] names the file as
---- its `script`, and its top level finds its module's name as its `...`. A tool built from a checkout holds itself
+--- its `script`. A tool built from a checkout holds itself
 --- to it first, as the tree run does ([`reboot.checkout_exit`]); a release is built from none.
 --- @param argv the whole command line, the file at slot 1
 local function run_alone(file: string, argv: {string}): integer?
@@ -490,8 +491,8 @@ local RETIRED_FLAGS <const>: {string: string} = {
 local function profiled(argv: {string}, main: function({string}): integer): integer
   local dir = argv[2]
   if dir == nil or dir == "" or dir:sub(1, 1) == "-" or argv[3] == nil then
-    log:complain("--profile takes a directory and the command to profile, `cosmic --profile <dir> <file.tl> " ..
-        "[args]` or `cosmic --profile <dir> <verb> ...`, not " .. (if dir == nil then "nothing" else dir end) ..
+    log:complain("--profile takes a directory and the command to profile, `cosmic --profile <dir> " ..
+        "<file.tl|verb> ...`, not " .. (if dir == nil then "nothing" else dir end) ..
         "; see `cosmic help profile`")
     return 2
   end
@@ -647,7 +648,7 @@ function Dispatch.main(argv: {string}): integer
   local verb = if word == nil or word == "-h" or word == "--help" then "help" else word end
   local chosen = spec_of(verb)
   -- TODO: give the rest of the verbs the line Flags.dispatch read (their spec's `parsed`, as time, rand, qr, hash,
-  -- fetch, acme, cache, archive, tailscale, release, codec, compile, pack and profile take it) and delete each one's
+  -- fetch, acme, cache, archive, tailscale, release, codec, compile and profile take it) and delete each one's
   -- own parse of it: until then a line is parsed twice, to the same result. agent reads its
   -- subcommands itself still; json reads its raw line for where `--` fell; a tree verb's line is rewritten by
   -- its move after it is read. `sql`, which says more of its usage than one line (a line a subcommand), needs its
@@ -811,6 +812,14 @@ function Dispatch.main(argv: {string}): integer
     log:complain("no such option: " .. verb .. require("cmd.cosmic.help").meant(verb, spelled))
     log:complain("`cosmic help` is the whole discovery surface")
     return 2
+  end
+  local gone = require("cmd.cosmic.verb_list").removed[verb]
+  if gone ~= nil then
+    local there, _ = Fs.status(verb)
+    if there == nil or not there.exists then
+      log:complain("cosmic " .. verb .. " was removed: " .. gone)
+      return 2
+    end
   end
   -- A word that could not be a file to run is a mistyped verb, told as
   -- one rather than as a file that is not there.

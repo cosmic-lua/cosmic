@@ -53,6 +53,11 @@ Test.policy{
     "http_proxy",
     "no_proxy",
   },
+  -- The zig its children run, and zig's caches, stay the host's: an
+  -- unsandboxed worker that declares no host cache gets a HOME of its own,
+  -- so zig would install there, and the leg's shared zig configuration cache
+  -- would then name a zig that is gone by the next build.
+  grants = { { path = "/cache/zig", letters = "rwxc" } },
   requires = {
     "env:COSMIC_FIXTURE_BUILD",
     "env:COSMIC_FIXTURE_ROOT",

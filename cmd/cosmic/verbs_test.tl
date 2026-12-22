@@ -12,7 +12,7 @@ local verb_cases = require("cmd.cosmic.verb_cases")
 
 local passthrough = verb_cases.passthrough
 local surplus = verb_cases.surplus
---- Only which verbs have cases is read here, so the bundle `refresh`
+--- Only which verbs have cases is read here, so the bundle `pack`
 --- reads is named as the tree holds it, unresolved.
 local cases = verb_cases.cases("vendor/cacert/certdata.txt")
 

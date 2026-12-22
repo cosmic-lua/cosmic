@@ -11,6 +11,16 @@ local record Waits
   mut parks?: function(): boolean
   --- Parks the calling task for `ns` nanoseconds, of any length.
   mut delay?: function(ns: integer): (true) | (nil, Failure)
+  --- [`Poll.wait`] on a descriptor whose owner says of its close: before
+  --- it closes it, or puts another file on its number, it calls
+  --- [`Poll.closing`], or does it through a call the core notes
+  --- (`epoll_closed` of cosmic.sys: `close`, `dup2`, a socket's close).
+  --- The run then keeps the descriptor in its epoll set from one wait to
+  --- the next. A descriptor a library closes by itself, as curl and
+  --- c-ares do, is waited on by [`Poll.wait`] alone: the next file under
+  --- its number would be taken for it, and never watched. True, or false
+  --- and why, in the words of [`Poll.wait`]'s Failure.
+  mut owned?: function(fd: integer, events: integer, timeout_ns: integer?): boolean, string
   --- Gives the run's other tasks a turn where the calling task has held
   --- the thread a while: called by what waits only where it has nothing
   --- to do (a read of a socket whose bytes are here already), so a peer
@@ -18,6 +28,9 @@ local record Waits
   --- returns at once anywhere [`parks`] is false, and fails for nothing: a
   --- cancel is the next wait's to report.
   mut give_way?: function()
+  --- The number of the run in progress, which no other of the process
+  --- has; 0 outside one.
+  mut run?: function(): integer
 end
 
 return Waits

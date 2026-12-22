@@ -2,6 +2,7 @@
 --- client here writes a request's bytes as given and reads the reply as
 --- sent, so what the server does on the wire is what is checked.
 
+local Bench = require("cosmic.bench")
 local Clock = require("cosmic.clock")
 local Compress = require("cosmic.compress")
 local Failure = require("cosmic.failure")
@@ -2037,4 +2038,44 @@ local function test_a_client_that_pipelines_without_pause_does_not_hold_the_othe
   assert(#said == 0, table.concat(said, "\n"))
   assert(flooded == most, tostring(flooded))
   assert(assert(flooded_when_other_served) < most, "the other client was served after every pipelined request")
+end
+
+--- The collector is generational while a server runs, and back in the mode it had once the server ends.
+local function test_the_collectors_mode_is_generational_while_serving()
+  local before = collectgarbage("incremental")
+  for _, mode in ipairs({ "incremental", "generational" }) do
+    if mode == "generational" then collectgarbage("generational") end
+    local during = ""
+    serving(function(_: Server.Request): Server.Reply
+      during = collectgarbage("incremental")
+      return { status = 200 }
+    end, function(address: Net.Address)
+      local p <close> = peer(address)
+      send(p, get("/"))
+      assert(reply(p).status == 200)
+    end)
+    local after = collectgarbage("incremental")
+    assert(during == "generational" and after == mode, during .. " then " .. after .. ", not " .. mode)
+  end
+  if before == "generational" then collectgarbage("generational") end
+end
+
+--- Small requests one after another on a kept connection, the client in the server's own process: the server's cost and
+--- a small client's.
+local function bench_a_request_on_a_kept_connection(b: Bench.B)
+  local request = get("/")
+  local n = b.n
+  serving(function(_: Server.Request): Server.Reply
+    return { status = 200, headers = { ["Content-Type"] = "text/plain" }, body = "hello\n" }
+  end, function(address: Net.Address)
+    local p <close> = peer(address)
+    send(p, request)
+    assert(more(p))
+    local size = #p.buf
+    for _ = 2, n do
+      p.buf = ""
+      send(p, request)
+      assert(more(p) and #p.buf == size)
+    end
+  end)
 end

@@ -19,7 +19,7 @@ local String = require("cosmic.string")
 Test.policy{
   grants = {
     { path = ".github/", letters = "r" },
-    { path = "bin/cosmic-bootstrap", letters = "r" },
+    { path = "bin/cosmic", letters = "r" }, { path = "bin/cosmic-bootstrap", letters = "r" },
     { path = "ci/cosmic-driver.pin", letters = "r" },
     { path = "ci", letters = "r" },
     { path = "ci/images", letters = "r" },
@@ -51,6 +51,10 @@ local record Strategy
   ["fail-fast"]?: any
   matrix?: {string: any}
 end
+local record Environment
+  name: string
+  deployment?: boolean
+end
 local record Job
   name?: string
   ["runs-on"]?: string
@@ -64,6 +68,7 @@ local record Job
   ["continue-on-error"]?: boolean
   container?: any
   concurrency?: {string: any}
+  environment?: Environment
   strategy?: Strategy
   steps: {Step}
 end
@@ -391,10 +396,50 @@ local function job_writes(workflow: Workflow, job: Job): boolean
   return text:find("actions/create-github-app-token@", 1, true) ~= nil
 end
 
---- The condition that holds a job to main, as one of the `&&` terms at
+--- The environment that holds the App's key (APP_ID, APP_KEY): one that
+--- only main may use, set in the repository's settings.
+local KEY_ENVIRONMENT <const> = "train"
+
+--- A job that reads a secret other than the run's own token takes it from
+--- the environment only main may use, so a workflow pushed on a branch
+--- reads no key. The train job, which mints the App's token, is one such
+--- job, and records no deployment of its runs.
+local function test_a_job_that_reads_a_secret_names_the_main_only_environment()
+  local readers = 0
+  for name, workflow in pairs(decoded_workflows()) do
+    local whole = assert(Json.encode_any(workflow.env or {}))
+    assert(not whole:find("secrets", 1, true), name .. " hands a secret to every job in its env")
+    for job_name, job in pairs(workflow.jobs) do
+      -- The whole job: its env, outputs and container take secrets as its steps do.
+      local text = assert(Json.encode_any(job))
+      assert(not text:find("secrets%s*%[") and not text:find("toJSON%(%s*secrets"),
+        name .. " " .. job_name .. " reads secrets by index or whole: name each one as secrets.NAME")
+      for secret in text:gmatch("secrets%.([%w_]+)") do
+        if secret:lower() ~= "github_token" then
+          local environment = job.environment
+          assert(environment ~= nil and environment.name == KEY_ENVIRONMENT,
+            name .. " " .. job_name .. " reads secrets." .. secret .. " outside the environment " .. KEY_ENVIRONMENT)
+          readers = readers + 1
+        end
+      end
+    end
+  end
+  assert(readers > 0, "no job reads the App's key: the environment " .. KEY_ENVIRONMENT .. " holds nothing used")
+  local train = assert(assert(decoded_workflows()[DIR .. "/train.yml"]).jobs["train"])
+  local environment = assert(train.environment, "the train job names no environment")
+  assert(environment.deployment == false, "the train job records a deployment every ten minutes")
+end
+
+--- The conditions that hold a job to main, each one of the `&&` terms at
 --- the top of its `if`: not inside parentheses (`!(a && <it>)`), nor
---- where a top-level `||` could widen it; quoted text is skipped.
+--- where a top-level `||` could widen it; quoted text is skipped. GitHub
+--- compares strings ignoring case, so MAIN_ONLY holds a branch named
+--- Main too; `github.ref_protected`, true where a ruleset holds the ref,
+--- holds it to main alone (the repository's one branch ruleset takes
+--- ~DEFAULT_BRANCH, and no ruleset takes a tag).
 local MAIN_ONLY <const> = "github.ref == 'refs/heads/main'"
+local PROTECTED <const> = "github.ref_protected"
+local MAIN_GUARD <const> = MAIN_ONLY .. " && " .. PROTECTED
 
 local function held_to_main(condition?: string): boolean
   if condition == nil then return false end
@@ -422,23 +467,31 @@ local function held_to_main(condition?: string): boolean
     i = i + 1
   end
   terms[#terms + 1] = text:sub(from)
+  local main, protected = false, false
   for _, term in ipairs(terms) do
-    if (term:gsub("%s+", "")) == (MAIN_ONLY:gsub("%s+", "")) then return true end
+    local bare = term:gsub("%s+", "")
+    main = main or bare == (MAIN_ONLY:gsub("%s+", ""))
+    protected = protected or bare == PROTECTED
   end
-  return false
+  return main and protected
 end
 
 --- Only a top-level `&&` term holds a job to main.
 local function test_held_to_main_reads_only_top_level_terms()
-  assert(held_to_main(MAIN_ONLY))
-  assert(held_to_main("${{ github.repository == 'o/r' && github.ref=='refs/heads/main' }}"))
-  assert(held_to_main(MAIN_ONLY .. " && !cancelled() && needs.review.result != 'skipped'"))
+  assert(held_to_main(MAIN_GUARD))
+  assert(held_to_main("${{ github.repository == 'o/r' && github.ref=='refs/heads/main' && github.ref_protected }}"))
+  assert(held_to_main(MAIN_GUARD .. " && !cancelled() && needs.review.result != 'skipped'"))
   assert(not held_to_main(nil))
-  assert(not held_to_main("!(always() && " .. MAIN_ONLY .. " && true)"))
-  assert(not held_to_main("always() || " .. MAIN_ONLY))
-  assert(not held_to_main("github.ref_name == 'main'"))
-  assert(held_to_main(MAIN_ONLY .. " && (inputs.a || inputs.b) && 'x)' != ''"))
-  assert(not held_to_main("'(' != '' && " .. MAIN_ONLY .. " || always()"))
+  assert(not held_to_main("!(always() && " .. MAIN_GUARD .. " && true)"))
+  assert(not held_to_main("always() || " .. MAIN_GUARD))
+  assert(not held_to_main("github.ref_name == 'main' && " .. PROTECTED))
+  assert(held_to_main(MAIN_GUARD .. " && (inputs.a || inputs.b) && 'x)' != ''"))
+  assert(not held_to_main("'(' != '' && " .. MAIN_GUARD .. " || always()"))
+  -- Either alone is not enough: MAIN_ONLY holds a branch Main too, and
+  -- a protected ref may be another than main.
+  assert(not held_to_main(MAIN_ONLY))
+  assert(not held_to_main(PROTECTED))
+  assert(not held_to_main("(" .. MAIN_ONLY .. ") && " .. "!" .. PROTECTED))
 end
 
 --- What a step that names any of these takes is the branch's head, not
@@ -455,10 +508,11 @@ local BRANCH_HEADS <const> = { "head.sha", "head_sha", "head_ref", "HEAD_REF", "
 --- holds for such a branch only while review_open refuses a fix that
 --- touches .github/ or ci/, which the next test holds. Each such job:
 ---
---- - is held to main by its `if` (`github.ref == 'refs/heads/main'` as a
----   top-level `&&` term), or, in a workflow that runs on pull_request
----   alone, checks out the base's commit: unnamed, checkout takes the
----   pull request's merge, which holds the branch's code (D026);
+--- - is held to main by its `if` (`github.ref == 'refs/heads/main'`
+---   and `github.ref_protected` as top-level `&&` terms), or, in a
+---   workflow that runs on pull_request alone, checks out the base's
+---   commit: unnamed, checkout takes the pull request's merge, which
+---   holds the branch's code (D026);
 --- - checks out no other repository, and no other commit than the run's
 ---   (`ref` unset or `github.sha`, which on main is main's), or the
 ---   base's on pull_request;
@@ -476,7 +530,7 @@ local function test_a_job_that_writes_runs_only_mains_code()
           local named = path .. ": job " .. name
           assert(held_to_main(job["if"]) or pull_only,
             named .. " holds a token that writes and runs on a branch's trigger: hold it to main with an `if` " ..
-              "whose top-level `&&` terms include " .. MAIN_ONLY)
+              "whose top-level `&&` terms include " .. MAIN_ONLY .. " and " .. PROTECTED)
           for _, step in ipairs(job.steps) do
             if (step.uses or ""):find("^actions/checkout@") ~= nil then
               local with = with_of(step)
@@ -663,6 +717,80 @@ local function texts_of(map: {string: any}): {string: string}
     out[k] = if v is string then v else "json:" .. assert(Json.encode_any(v)) end
   end
   return out
+end
+
+--- The commands that hold a workflow_run's head to main's history: a
+--- job that runs one is a gate.
+local GATES <const> = { "cosmic-ci main-history", "cosmic-ci prerelease-gate" }
+
+local function runs_a_gate(steps: {Step}): boolean
+  for _, step in ipairs(steps) do
+    for _, gate in ipairs(GATES) do
+      if (step.run or "") == gate then return true end
+    end
+  end
+  return false
+end
+
+--- A job that holds a token that writes, in a workflow a workflow_run
+--- starts, runs main's copy of the workflow in main's context, but the
+--- run it follows may be of any ref: a run of a tag or a branch named
+--- main shows `head_branch` main too, and GitHub compares strings
+--- ignoring case. So each such job runs main's own code, and takes the
+--- run's head as data:
+---
+--- - it checks out no other repository, and the run's commit (`ref`
+---   unset or `github.sha`, main's), or a commit a gate job it needs
+---   wrote out (`needs.<gate>.outputs.*`), a gate being a job that runs
+---   one of GATES (ci/prerelease_gate.tl);
+--- - a step names the run's head (`workflow_run.head_*`) only in its
+---   env, as data main's code reads: ci/prerelease_follow.tl compares it
+---   with main's tip, and ci-images-publish.yml holds it to main's
+---   history (`cosmic-ci main-history`) before it tags images by it.
+local function test_a_workflow_run_job_that_writes_holds_the_runs_head_to_main()
+  local writers = 0
+  for path, workflow in pairs(decoded_workflows()) do
+    if workflow["on"]["workflow_run"] ~= nil then
+      for name, job in pairs(workflow.jobs) do
+        if job_writes(workflow, job) then
+          writers = writers + 1
+          local named = path .. ": job " .. name
+          local gated_by: mut {string:boolean} = {}
+          for _, need in ipairs(needs_of(job)) do
+            local needed = workflow.jobs[need]
+            if needed ~= nil and runs_a_gate(needed.steps) then gated_by[need] = true end
+          end
+          for _, step in ipairs(job.steps) do
+            if (step.uses or ""):find("^actions/checkout@") ~= nil then
+              local with = with_of(step)
+              assert(with["repository"] == nil, named .. " holds a token that writes and checks out another repository")
+              local ref = with["ref"]
+              local gate = if ref is string then ref:match("^%${{ needs%.([%w_-]+)%.outputs%.[%w_]+ }}$") else nil end
+              assert(ref == nil or ref == "${{ github.sha }}" or (gate ~= nil and gated_by[gate] == true),
+                named .. " holds a token that writes on workflow_run and checks out " .. tostring(ref) ..
+                  ", not main's commit (github.sha) or one a gate job it needs wrote out")
+            end
+            local outside: Step = { uses = step.uses, run = step.run, with = step.with, ["if"] = step["if"] }
+            local text = assert(Json.encode_any(outside))
+            assert(text:find("workflow_run.head_", 1, true) == nil,
+              named .. " holds a token that writes and names the triggering run's head outside a step's env")
+          end
+        end
+      end
+    end
+  end
+  assert(writers > 0, "no job that writes runs on workflow_run; ci-images-publish.yml's does")
+end
+
+--- ci-images-publish.yml tags the images it joins by the triggering
+--- run's head, so it holds that commit to main's history first.
+local function test_ci_images_publish_holds_the_head_to_main_first()
+  local workflow = assert(decoded_workflows()[DIR .. "/ci-images-publish.yml"])
+  local order: mut {string} = {}
+  for _, step in ipairs(assert(workflow.jobs["publish"]).steps) do
+    if step.run ~= nil then order[#order + 1] = step.run end
+  end
+  assert(table.concat(order, "|") == "cosmic-ci main-history|cosmic-ci image-publish", table.concat(order, "|"))
 end
 
 --- A matrix's `include` or `exclude` entries, each value as its text.
@@ -2609,6 +2737,11 @@ local function test_the_gate_needs_every_job_and_compares_the_legs_products()
     "prerelease.yml's publish reads other than the run gate names: " ..
       tostring(ids) .. " ids, " .. tostring(shas) .. " commits, " .. tostring(swept) .. " swept, " ..
       tostring(bare) .. " bare ids")
+  -- The step that stages holds no token, so the gate, which does, names the release.
+  local stage_step = step_named(publish_job.steps, "verify and stage the tested product")
+  assert(map_of(gate_job.outputs)["release"] == "${{ steps.gate.outputs.release }}" and
+      map_of(stage_step.env)["RELEASE_NAME"] == "${{ needs.gate.outputs.release }}" and
+      map_of(stage_step.env)["GH_TOKEN"] == nil, "prerelease.yml's stage does not take the release's name from gate")
   -- The vendor library bundles are published from the artifact a full
   -- run's linux-x86_64 leg uploads, and neither the pack nor the
   -- download can fail the run or the prerelease.
@@ -2899,6 +3032,37 @@ local function test_only_the_train_holds_the_apps_key()
   for name, level in pairs(with) do
     assert(name:find("^permission%-") == nil or name == "permission-contents",
       "the App's token holds " .. name .. ": " .. tostring(level))
+  end
+end
+
+--- review-rehearsal.yml starts the review's agent as review.yml does, on
+--- a pull request that changes what starts it, so a start that fails is
+--- met there and not a week later: the same runner, environment and steps,
+--- `review-rehearse` in the review's place, under the name the train reads.
+local function test_a_rehearsal_starts_the_review_as_the_review_does()
+  local workflow = assert(decoded_workflows()[DIR .. "/review-rehearsal.yml"])
+  local rehearse = job_of(workflow.jobs, "rehearse")
+  local review = job_of(assert(decoded_workflows()[DIR .. "/review.yml"]).jobs, "review")
+  assert(rehearse.name == "review-rehearsal", "ci/train.tl reads the rehearsal by another name")
+  assert(assert(Fs.read("ci/train.tl")):find('"review-rehearsal"', 1, true) ~= nil, "the train reads no rehearsal")
+  assert(rehearse["runs-on"] == review["runs-on"], "the rehearsal runs on another image than the review")
+  assert(Json.encode_any(rehearse.env) == Json.encode_any(review.env), "the rehearsal's environment is not the review's")
+  -- The review's first five steps; its last hands the fixes on.
+  assert(#rehearse.steps == 5 and #review.steps == 6, "the rehearsal's steps are not the review's")
+  for i, step in ipairs(rehearse.steps) do
+    local real = assert(review.steps[i])
+    if step.run == "cosmic-ci review-rehearse" then
+      assert(real.run == "cosmic-ci review" and step["working-directory"] == real["working-directory"],
+        "the rehearsal runs elsewhere than the review")
+    else
+      assert(Json.encode_any(step) == Json.encode_any(real), "the rehearsal's step " .. tostring(i) .. " is not the review's")
+    end
+  end
+  local paths = assert(assert(filters_of(workflow["on"])["pull_request"]).paths)
+  local named = table.concat(paths, "\n") .. "\n"
+  for _, path in ipairs({ ".github/workflows/review.yml", ".github/scripts/review-user.sh", "ci/review.tl",
+      "ci/review_open.tl", "ci/cosmic-driver.pin" }) do
+    assert(named:find(path .. "\n", 1, true) ~= nil, "a change to " .. path .. " starts no rehearsal")
   end
 end
 

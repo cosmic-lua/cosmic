@@ -345,11 +345,14 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
   -- output (`fatal`: a failing terminal ends the run) and the notes.
   local record Queued
     fd: integer
-    mut data: string
+    data: string
+    --- How many bytes of `data` are written.
+    mut sent: integer
     fatal: boolean
   end
   local record Relaying
     mut pending: string
+    mut sent: integer
     mut master_open: boolean
     mut failure?: string
     mut queue: mut {Queued}
@@ -357,9 +360,10 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
     mut notes_open: boolean
     mut note_tail: string
   end
-  -- `pending` is what the master is yet to be written, `queue` what the
-  -- caller is, `queued` the bytes in it; `failure` ends the run.
-  local relay: Relaying = { pending = "", master_open = true, queue = {}, queued = 0,
+  -- `pending` is what the master is yet to be written, past its first
+  -- `sent` bytes; `queue` what the caller is, `queued` the bytes in it;
+  -- `failure` ends the run.
+  local relay: Relaying = { pending = "", sent = 0, master_open = true, queue = {}, queued = 0,
     notes_open = notes ~= nil, note_tail = "" }
 
   --- Writes what the caller's terminal takes of the queue, without waiting.
@@ -370,19 +374,17 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
     while true do
       local item = relay.queue[1]
       if item == nil then break end
-      local count, why, errno = sys.write(item.fd, item.data)
+      local count, why, errno = sys.write(item.fd, item.data, item.sent + 1)
       if count ~= nil then
         written = written + count
         relay.queued = relay.queued - count
-        if count < #item.data then
-          item.data = item.data:sub(count + 1)
-          break
-        end
+        item.sent = item.sent + count
+        if item.sent < #item.data then break end
         table.remove(relay.queue, 1)
       elseif errno == sys.EAGAIN then
         break
       elseif errno ~= sys.EINTR then
-        relay.queued = relay.queued - #item.data
+        relay.queued = relay.queued - (#item.data - item.sent)
         table.remove(relay.queue, 1)
         if item.fatal and not echo_only then
           relay.failure = "terminal: writing the program's output: " .. why
@@ -394,19 +396,31 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
   end
 
   local function enqueue(fd: integer, data: string, fatal: boolean)
-    relay.queue[#relay.queue + 1] = { fd = fd, data = data, fatal = fatal }
+    relay.queue[#relay.queue + 1] = { fd = fd, data = data, sent = 0, fatal = fatal }
     relay.queued = relay.queued + #data
     local _ = flush_queue()
   end
 
+  --- How many bytes the master is yet to be written.
+  local function unsent(): integer
+    return #relay.pending - relay.sent
+  end
+
+  --- Puts `more` after what the master is yet to be written.
+  local function pend(more: string)
+    relay.pending = string.sub(relay.pending, relay.sent + 1) .. more
+    relay.sent = 0
+  end
+
   --- Writes what the master will take of `pending`.
   local function flush_pending(): boolean
-    local count, _, errno = sys.write(master, relay.pending)
+    local count, _, errno = sys.write(master, relay.pending, relay.sent + 1)
     if count ~= nil then
-      relay.pending = relay.pending:sub(count + 1)
+      relay.sent = relay.sent + count
     elseif errno ~= sys.EAGAIN and errno ~= sys.EINTR then
       -- A master that fails is a program that has gone: its exit says so.
       relay.pending = ""
+      relay.sent = 0
       relay.master_open = false
       return false
     end
@@ -430,8 +444,8 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
       return -1
     end
     local passed, answers = filter:feed(data)
-    if #answers > 0 and #relay.pending + #answers <= MOST_PENDING then
-      relay.pending = relay.pending .. answers
+    if #answers > 0 and unsent() + #answers <= MOST_PENDING then
+      pend(answers)
     end
     -- Once a signal is passed on, a full queue drops the program's output
     -- instead of holding the program on its pty: a tty's last close waits
@@ -494,13 +508,13 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
       result = status.result
       break
     end
-    local keys_fd = if keys_open and #relay.pending < MOST_PENDING then input else -1 end
+    local keys_fd = if keys_open and unsent() < MOST_PENDING then input else -1 end
     -- Nothing is read for a terminal that has a full queue of output
     -- waiting: the program waits on its pty instead. After a signal the
     -- program's output is read and dropped (`relay_output`).
     local room = relay.queued < MOST_QUEUED
     local reading_output = room or signals > 0
-    local master_events = (if relay.master_open and reading_output then sys.POLLIN else 0 end) | (if #relay.pending > 0 then sys.POLLOUT else 0 end)
+    local master_events = (if relay.master_open and reading_output then sys.POLLIN else 0 end) | (if unsent() > 0 then sys.POLLOUT else 0 end)
     local master_fd = if master_events ~= 0 then master else -1 end
     local notes_fd = (if relay.notes_open and room then notes else nil end) or -1
     local head = relay.queue[1]
@@ -524,7 +538,7 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
     end
     local master_ready = assert(ready[2], "poll answers a slot for each descriptor given")
     if master_ready ~= 0 then
-      if master_ready & sys.POLLOUT ~= 0 and #relay.pending > 0 then
+      if master_ready & sys.POLLOUT ~= 0 and unsent() > 0 then
         local _ = flush_pending()
       end
       if relay.master_open and reading_output and master_ready & (sys.POLLIN | sys.POLLHUP | sys.POLLERR) ~= 0 then
@@ -540,7 +554,7 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
     if ready[1] ~= 0 then
       local typed, _, errno = sys.read(input, CHUNK)
       if typed ~= nil and typed ~= "" then
-        relay.pending = relay.pending .. typed
+        pend(typed)
         local _ = flush_pending()
       elseif typed == "" or (errno ~= sys.EAGAIN and errno ~= sys.EINTR) then
         -- The caller's terminal has gone: hang the program up as its own
