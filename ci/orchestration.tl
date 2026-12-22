@@ -109,7 +109,10 @@ local function write(path: string, data: string) assert(Fs.write(path, data)) en
 --- A pull request's suites stand on main's verdicts as a train's do, so
 --- they run only the tests its change reaches, and a failure a train
 --- would meet shows on the pull request first.
-local standing_events: {string:boolean} = { push = true, pull_request = true }
+---
+--- `local` is ci/run-local's: it stands on the verdicts its own last runs of the checkout reached, keyed by
+--- declaration as the tree's tool keys them (COSMIC_CI_DECLARED_KEYS=1).
+local standing_events: {string:boolean} = { push = true, pull_request = true, ["local"] = true }
 
 --- Whether a suite in `env` stands on verdicts other runs reached, keyed
 --- by what its tests declare (internal/build/declared_key.tl) and shared through
@@ -427,8 +430,8 @@ local function request_for(c: Context, command: {string}, timeout: integer,
   end
   -- bin/zig shares one project cache among checkouts unless told otherwise
   -- (internal/build/zig.tl). A candidate uses the zig-cache under
-  -- COSMIC_ZIG_CACHE_SEED where CI restored it, else keeps its own in
-  -- its build directory, which the build phase seeds. zig keys what it
+  -- COSMIC_ZIG_CACHE_SEED where CI restored it or ci/run-local keeps it, else keeps its own in
+  -- its build directory. zig keys what it
   -- compiles by its own cache's path too, and CI puts the checkout at a
   -- path of the commit's own (ci/place_tree.tl), whose build
   -- directory is new with it, so a cache there would never be reused:
@@ -1296,7 +1299,7 @@ local function checked_suite(c: Context, target: string, work: string,
   -- such as an assert's __FILE__, would move every key each run and
   -- stand on none. These are plain finds over the core already read
   -- above, some 35 ms for 38 MB. The tree root may be named under the
-  -- checkout's own zig cache (run-local's, in its build directory, whose vendored
+  -- checkout's own zig cache (where one is in its build directory, whose vendored
   -- trees' paths the core's assert strings hold; internal/build/vendor_libs.zig's
   -- `debug_dir`), which is no path CI's builds name.
   -- TODO: hold each compile unit's DW_AT_comp_dir to "." here, reading
@@ -1458,7 +1461,8 @@ local function snapshot(c: Context, diagnostics: string, label: string,
       not String.starts_with(destination, candidate .. "/"),
     "snapshot path must be outside candidate checkout")
   local out = destination .. "/" .. label
-  assert(not assert(Fs.status(out)).exists, "snapshot already exists: " .. out)
+  -- An earlier attempt's, where a phase is run again on the same work directory.
+  assert(Fs.remove_tree(out))
   mkdir(out)
   -- The file, and beside it what SQLite reads with it: a rollback
   -- journal, or the write-ahead log the working database is kept in
@@ -1546,6 +1550,8 @@ local function suite(c: Context, name: string, executable: string,
   local err = diagnostics .. "/" .. name .. "-test.err"
   local run = Orchestration.suite_run(env)
   local values = if name == "portable" then Orchestration.portable_promise(run.env) else run.env end
+  -- What an earlier attempt left: its boundary would otherwise pass for this run's.
+  assert(Fs.remove_tree(diagnostics .. "/" .. name .. "-boundary"))
   -- Its key parts said, as the checked suite's are, for its row.
   local words = with_census(run.words)
   local argv: mut {string} = { executable }
@@ -1630,33 +1636,39 @@ local function boot(p: PlatformContext): integer
   assert(not assert(Fs.status(BuildPaths.directory(root) .. "/build.db")).exists, "build requires fresh working database")
   -- zig's caches are used where CI restored them: its global cache
   -- (COSMIC_ZIG_GLOBAL_CACHE, internal/build/zig.tl) and the project cache, the
-  -- zig-cache under COSMIC_ZIG_CACHE_SEED (see `operation`). Only a
-  -- local run's is copied into the build directory, from the project cache
-  -- COSMIC_ZIG_CACHE_FROM names, a developer's shared one.
+  -- zig-cache under COSMIC_ZIG_CACHE_SEED (see `operation`). A
+  -- local run (ci/run-local) keeps its own there from run to run, and starts it, where there is none, as a copy of the
+  -- project cache COSMIC_ZIG_CACHE_FROM names, a developer's shared one.
   local seed = named("COSMIC_ZIG_CACHE_SEED")
   local from = named("COSMIC_ZIG_CACHE_FROM")
-  local cache = if seed then seed .. "/zig-cache" else from end
+  local cache = if seed then seed .. "/zig-cache" else nil end
+  if seed ~= nil and from ~= nil and not assert(Fs.status(seed .. "/zig-cache")).exists and
+      assert(Fs.status(from)).is_dir then
+    local source: string = from
+    local kept: string = seed
+    local copied = step(c, "start zig-cache", function(): boolean, string
+      -- Named only once whole: a copy cut off would hold manifests of outputs it lacks, which fail a build.
+      local partial = kept .. "/zig-cache.partial"
+      local cleared, unclear = Fs.remove_tree(partial)
+      if not cleared then return false, tostring(unclear) end
+      local copied_tree, copy_why = Fs.copy_tree(source, partial)
+      if not copied_tree then return false, tostring(copy_why) end
+      local named_it, unnamed = Fs.rename(partial, kept .. "/zig-cache")
+      if not named_it then return false, tostring(unnamed) end
+      return true, ""
+    end)
+    if copied ~= 0 then return copied end
+  end
   -- A cache named but absent costs a cold compile of vendor/ and core/
   -- (minutes) and fails nothing, so say so where the log shows it.
   if cache ~= nil and not assert(Fs.status(cache)).is_dir then
     local _, _ = Fs.put(Fs.stderr, "build: no zig-cache at " .. cache ..
         "; compiling from nothing\n")
   end
-  if seed == nil and from ~= nil and assert(Fs.status(from)).is_dir then
-    local source: string = from
-    mkdir(BuildPaths.directory(root))
-    local copied = step(c, "restore zig-cache", function(): boolean, string
-      local copied_tree, copy_why = Fs.copy_tree(source, BuildPaths.directory(root) .. "/zig-cache")
-      if not copied_tree then return false, tostring(copy_why) end
-      return true, ""
-    end)
-    if copied ~= 0 then return copied end
-  end
   -- A restore or a copy gives every file of zig's caches a new inode,
   -- which zig 0.17 reads as a changed C source (ci/zig_restat.tl).
   if cache then
-    local project = seed and cache or BuildPaths.directory(root) .. "/zig-cache"
-    local restat = ZigRestat.run(root, project, named("COSMIC_ZIG_GLOBAL_CACHE"))
+    local restat = ZigRestat.run(root, cache, named("COSMIC_ZIG_GLOBAL_CACHE"))
     local _, _ = Fs.put(Fs.stderr, restat.out .. restat.err)
   end
   -- What changes in CI's restored caches after this is what the build
@@ -1676,8 +1688,14 @@ local function boot(p: PlatformContext): integer
   -- a release is made of; a bare `boot` writes a tool of the host's core alone.
   -- A tree with a file the compiler refuses, be it a test alone, gets no tool
   -- (COSMIC_BOOT_WHOLE): the job cannot pass, so it ends here and not after its suite.
-  return checked(c, "core build and boot", { root .. "/bin/zig", "build", "cores", "boot", "-Dboot-cores=all" }, 0,
+  local unfinished = (seed or "") .. ".unfinished"
+  -- Left where a signal or a failure ends the build, whose cache ci/run-local then starts again.
+  if seed then assert(Fs.write(unfinished, "")) end
+  local s = checked(c, "core build and boot", { root .. "/bin/zig", "build", "cores", "boot", "-Dboot-cores=all" }, 0,
     nil, environment({ COSMIC_BOOT_WHOLE = "1" }))
+  -- 5 is a tree the compiler refuses, once the cores are built (above): the cache is whole.
+  if seed and (s == 0 or s == 5) then assert(Fs.remove(unfinished)) end
+  return s
 end
 
 --- The list, in the checkout, of the test modules whose code takes a
@@ -2067,6 +2085,31 @@ local function build_runtime(p: PlatformContext): integer
   return 0
 end
 
+--- Removes `names` of the work directory, what the phase `phase` makes, so that it can be run again, after a failure
+--- or by hand, on the same work directory: each of its setups refuses an output that is there. The build directory of
+--- the unpacked source ([`PlatformContext`]'s `fresh`) goes with the source.
+local function clear(p: PlatformContext, phase: string, names: {string}): integer
+  return step(p.operation, phase .. " clear", function(): boolean, string
+    for _, name in ipairs(names) do
+      local path = p.work .. "/" .. name
+      if path == p.fresh then
+        -- Even where the source is gone, as after a new `build`. The candidate's resolver names it, and resolves the
+        -- path, which must be there.
+        mkdir(path)
+        local built, unbuilt = Fs.remove_tree(BuildPaths.directory(path, nil, p.root))
+        if not built then return false, tostring(unbuilt) end
+      end
+      local removed, why = Fs.remove_tree(path)
+      if not removed then return false, tostring(why) end
+    end
+    return true, ""
+  end)
+end
+
+--- What `assemble` makes in the work directory.
+local assembled <const>: {string} = { "product", "product-setup", "contract", "launcher-setup", "prebuilt", "runtime",
+  "runtime-setup", "portable-source", "portable-source.tar", "portable-diagnostics" }
+
 local function phase_assemble(p: PlatformContext): integer
   local c = p.operation
   local root = p.root
@@ -2077,6 +2120,8 @@ local function phase_assemble(p: PlatformContext): integer
   local portable_d = p.portable_diagnostics
   local fresh = p.fresh
   local s = format_check(p)
+  if s ~= 0 then return s end
+  s = clear(p, "assemble", assembled)
   if s ~= 0 then return s end
   s = checked(c, "codesign verification",
     { root .. "/bin/verify-codesign",
@@ -2526,15 +2571,8 @@ local function phase_self_rebuild(p: PlatformContext): integer
   local c = p.operation
   local root = p.root
   local product = p.product
-  -- What the phase makes, made again each time: a run by hand repeats it on the same work directory.
-  local s = step(c, "self-rebuild clear", function(): boolean, string
-    for _, name in ipairs({ "product", "product-setup", "prebuilt", "runtime", "runtime-setup", "portable-source",
-        "portable-source.tar", "fixture-source" }) do
-      local removed, why = Fs.remove_tree(p.work .. "/" .. name)
-      if not removed then return false, tostring(why) end
-    end
-    return true, ""
-  end)
+  local s = clear(p, "self-rebuild", { "product", "product-setup", "prebuilt", "runtime", "runtime-setup",
+    "portable-source", "portable-source.tar", "fixture-source" })
   if s ~= 0 then return s end
   s = checked(c, "checked build", { root .. "/bin/zig", "build", "sanitized", "-Dboot-cores=all" })
   if s ~= 0 then return s end

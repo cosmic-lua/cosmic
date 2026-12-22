@@ -171,6 +171,8 @@ stands on another checkout's pass.
   it, in this checkout or another. It is the way to run a test again that
   passed.
 - `--no-shared` (`COSMIC_TEST_NO_SHARED=1`) stands on no shared verdict.
+  `COSMIC_TEST_NO_SHARED=unsandboxed` does so, and shares none, only where
+  no worker is sandboxed.
 - `COSMIC_TEST_FOREIGN_KERNEL=1` is set only by CI's checked gathering
   run. It also looks a test up in the shared cache under the key of
   another host. That key differs from this host's in its kernel alone

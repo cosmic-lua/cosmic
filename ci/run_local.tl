@@ -142,6 +142,10 @@ end
 --- The most of a `running` record read: one holds a few short lines.
 local record_limit <const> = 4096
 
+--- The most the candidates' zig cache may hold and be kept, in bytes: zig removes nothing from it, and a full run fills
+--- some 1 GB, to which each edit of the core's C adds.
+local zig_kept_limit <const> = 4 * 1024 * 1024 * 1024
+
 --- The text of the `running` record at `path`, or nil where there is none to read: the driver's user may have
 --- replaced it, so it is read only as a regular file, through no link, without waiting on a FIFO, and only so much.
 local function read_record(path: string): string?
@@ -245,6 +249,19 @@ end
 
 local function present(path: string): boolean
   return assert(Fs.status(path)).exists
+end
+
+--- The bytes of the files under `path`, links not followed; what cannot be read counts for none.
+local function tree_bytes(path: string): integer
+  local stat, _ = sys.lstat(path)
+  if stat == nil then return 0 end
+  if stat.kind ~= "dir" then return stat.size end
+  local total = 0
+  local names, _ = Fs.list(path)
+  for _, name in ipairs(names or {}) do
+    total = total + tree_bytes(path .. "/" .. name)
+  end
+  return total
 end
 
 --- Resolve the existing prefix before appending missing components.
@@ -400,6 +417,11 @@ local function execute(argv: {string}, program: string): integer
   assert(state ~= "/" and not Fs.within(state, root) and not Fs.within(root, state),
     "state must be outside and not contain the checkout")
   local candidate, project = state .. "/candidate", state .. "/ci"
+  -- The candidates' own project cache, which each leaves for the next. zig keys what it compiles by the paths of its
+  -- cache and its sources, and both stay the same from candidate to candidate.
+  local zig_kept = state .. "/zig-build"
+  -- There while a candidate boots on it, and after a boot that did not end well ([`ci.orchestration`]'s `boot`).
+  local zig_unfinished = zig_kept .. ".unfinished"
   local credentials: Child.Credentials? = nil
   local user = ""
   if uid == 0 then
@@ -513,10 +535,13 @@ local function execute(argv: {string}, program: string): integer
   local boot, now_s = boot_id(), Clock.now_ns() // Clock.seconds(1)
   local own_pid = sys.getpid()
   local last_record = read_record(running_path)
+  -- Another run may be building on what this one would clear.
+  local shared_state = false
   if last_record ~= nil then
     local said = Local.unended(last_record, boot, now_s, function(pid: integer): Local.Liveness
       if pid == own_pid then return "unknown" end
       local alive, _, errno = sys.kill(pid, 0)
+      shared_state = alive or errno ~= sys.ESRCH
       if alive then return "alive" end
       return if errno == sys.ESRCH then "gone" else "unknown" end
     end)
@@ -532,6 +557,27 @@ local function execute(argv: {string}, program: string): integer
       assert(Fs.chmod(base, 0x1ed))
     end
     if assert(Fs.stat(state)).uid ~= credentials.user then reown(state, true) end
+  end
+  owned_root(zig_kept)
+  -- A boot that failed or was cut off may have been failed by its cache, and one past its limit only grows: a new
+  -- candidate, which a named phase does not make, starts another from the seed. Its driver's user removes it.
+  local builds = #argv == 0
+  for _, phase in ipairs(argv) do
+    builds = builds or phase == "build"
+  end
+  if builds and not shared_state and present(zig_kept) and
+      (present(zig_unfinished) or tree_bytes(zig_kept) > zig_kept_limit) then
+    say("removing the candidates' zig cache " .. zig_kept .. ": " ..
+        (if present(zig_unfinished) then "the last boot on it did not end well" else "it is past its limit" end))
+    successful(probe("local F = require('cosmic.fs') assert(F.remove_tree(" .. string.format("%q", zig_kept) ..
+        ")) assert(F.remove_tree(" .. string.format("%q", zig_unfinished) .. "))"), "zig cache removal")
+  end
+  -- Only the start of that cache ([`ci.orchestration`]'s `boot`) reads the seed, and its copy below.
+  if present(zig_kept .. "/zig-cache") then
+    seed = ""
+    assert(Fs.remove_tree(state .. "/zig-seed"))
+  end
+  if credentials then
     for _, path in ipairs({ state .. "/home", state .. "/tmp" }) do
       owned_root(path)
       assert(Fs.mkdirs(path))
@@ -564,7 +610,7 @@ local function execute(argv: {string}, program: string): integer
     successful(probe("local s = require('cosmic.sys') assert(s.access(" .. string.format("%q", state) ..
         ", s.W_OK)) assert(s.access(" .. string.format("%q", cosmic) .. ", s.X_OK)) assert(s.access(" ..
         string.format("%q", root .. "/ci/driver.tl") .. ", s.R_OK))", env), "driver access")
-    if present(seed) and not probe("local s = require('cosmic.sys') assert(s.access(" ..
+    if seed ~= "" and present(seed) and not probe("local s = require('cosmic.sys') assert(s.access(" ..
           string.format("%q", seed) .. ", s.R_OK | s.X_OK))", env).ok then
       -- Root reads the seed where the driver's user cannot (a private home
       -- directory), so hand that user a copy; without one the candidate
@@ -636,6 +682,18 @@ local function execute(argv: {string}, program: string): integer
   driver_env["GITHUB_RUN_ID"], driver_env["GITHUB_RUN_ATTEMPT"], driver_env["COSMIC_WORKER"] = "local", "1", "local"
   driver_env["TARGET"], driver_env["XDG_CACHE_HOME"] = target, state .. "/cache"
   driver_env["COSMIC_ZIG_CACHE_FROM"], driver_env["COSMIC_ZIG_GLOBAL_CACHE"] = seed, zig_global
+  driver_env["COSMIC_ZIG_CACHE_SEED"] = zig_kept
+  -- The caller's is the seed, never what a candidate builds in.
+  driver_env["COSMIC_ZIG_CACHE"] = ""
+  -- What a run of this checkout reached stands for the next, as main's verdicts stand for a pull request's run: a test
+  -- is keyed by what it declares, and runs again where any of it moved. Where no worker can be sandboxed nothing holds
+  -- a test to that, as CI's Linux legs hold it for the macOS one, so there every test runs. A caller's values are kept:
+  -- COSMIC_CI_EVENT= (empty) stands on nothing and runs every test.
+  for name, value in pairs({ COSMIC_CI_EVENT = "local", COSMIC_CI_DECLARED_KEYS = "1",
+      COSMIC_TEST_NO_SHARED = "unsandboxed",
+      COSMIC_VERDICT_CACHE = state .. "/cache/verdicts/verdicts.db" }) do
+    if env[name] == nil then driver_env[name] = value end
+  end
   -- Gating CI skips the fixed-point regression, its slowest fixture (ci.yml's
   -- COSMIC_CI_FIXED_POINT). On a small host its compiles also outlast the per-test
   -- bound. A caller's value, even "", is kept: any value but "skip" runs it.
@@ -715,9 +773,11 @@ local function execute(argv: {string}, program: string): integer
     assert(present(candidate), "no candidate; run the build phase first")
     owned_root(state .. "/runner")
     owned_root(state .. "/logs")
+    owned_root(zig_kept)
     successful(probe("local F = require('cosmic.fs') assert(F.mkdirs(" ..
         string.format("%q", state .. "/runner") .. ")) assert(F.mkdirs(" ..
-        string.format("%q", state .. "/logs") .. "))", env), "phase directories")
+        string.format("%q", state .. "/logs") .. ")) assert(F.mkdirs(" ..
+        string.format("%q", zig_kept) .. "))", env), "phase directories")
     local path = state .. "/logs/" .. phase .. ".log"
     local fd, open_why = sys.open(path, sys.O_WRONLY | sys.O_CREAT | sys.O_TRUNC | sys.O_NOFOLLOW, 0x1a4)
     local log <close>: Opened = { fd = assert(fd, path .. ": " .. tostring(open_why)) }
