@@ -219,42 +219,20 @@ static int open_through_no_link (const char *path) {
   return -1;
 }
 
-/* Whether `dir`, which the name at `name` in `target` (a path in the root
- * being built, its first `skip` bytes the root's) is to be made in, is the
- * host's directory of that same name: shown there by a bind at its own
- * name, or where that name no longer opens. `target` is written into and
- * put back.
- * TODO: compare `dir`'s mount (statx STATX_MNT_ID) with the root's own
- * mounts too: a program that renames the bound directory away and puts
- * another directory at its name still has the name made in the first. */
-static bool host_dir_at_own_name (int dir, char *target, size_t skip, char *name) {
-  char saved = name[-1];
-  name[-1] = '\0';
-  int host = open_through_no_link(target[skip] == '\0' ? "/" : target + skip);
-  name[-1] = saved;
-  /* The bind's own path, a prefix of which this is, opened a moment ago:
-   * a prefix gone since was renamed away, so nothing is made. */
-  if (host < 0) return true;
-  struct stat here, there;
-  bool same = fstat(dir, &here) == 0 && fstat(host, &there) == 0 && here.st_dev == there.st_dev &&
-              here.st_ino == there.st_ino;
-  close(host);
-  return same;
-}
-
 /* Makes the place a path is bound at: `target`, a path in the root being
  * built, of which the first `skip` bytes name the root. Each directory
  * on the way is made where it is missing, with the mode of the one it
  * stands for ([`mirrored_mode`]), and its last name a directory, with
  * `directory`, or else an empty file, where it is not there -- going
- * through no link. A bind at its own name (`own_name`) makes nothing in
- * the host's directory of the same name, which a bind of that directory
- * at its own name shows ([`host_dir_at_own_name`]): its path was
- * resolved there, so a name missing there was renamed away on the host
- * since, by a program writing beneath a grant, and the start fails with
- * ENOENT rather than make it on the host. A bind placed `at` another name
- * is made where its caller names, beneath a bind too: that name was never
- * the host's, and a test's scratch is placed so. A link on the way or at
+ * through no link. Nothing is made for a path another bind already shows
+ * there (`shown`, core/sandbox.h's `struct sandbox_file_id`): it was
+ * resolved in the host's directory that bind shows, so a name missing
+ * there was renamed away on the host since, by a program writing beneath
+ * a grant, and the start fails with ENOENT rather than make it on the
+ * host, whatever that program put at the names above it. Every other name
+ * is in the root's own directories, or beneath a bind of some other
+ * directory, where the caller names what is made: a test's scratch is
+ * placed so. A link on the way or at
  * its end is refused with ELOOP: a name placed beneath a path bound from the
  * host (`at`) could otherwise lead out through a link there, and make
  * a file where the host has the link's target. `target` is written
@@ -263,7 +241,7 @@ static bool host_dir_at_own_name (int dir, char *target, size_t skip, char *name
  * descriptor ([`build_root`]), not onto the name again, so a link a host
  * process puts on the way between this walk and the mount is not
  * followed either. */
-static int make_target (char *target, size_t skip, int directory, bool own_name, int *held) {
+static int make_target (char *target, size_t skip, int directory, bool shown, int *held) {
   *held = -1;
   char saved = target[skip];
   target[skip] = '\0';
@@ -280,9 +258,7 @@ static int make_target (char *target, size_t skip, int directory, bool own_name,
     if (*name != '\0') {
       next = open_unlinked_directory(dir, name);
       if (next < 0 && errno == ENOENT) {
-        number = own_name && host_dir_at_own_name(dir, target, skip, name)
-                   ? ENOENT
-                   : make_directory(dir, name, mirrored_mode(target, skip) | 0700);
+        number = shown ? ENOENT : make_directory(dir, name, mirrored_mode(target, skip) | 0700);
         if (number == 0) next = open_unlinked_directory(dir, name);
       }
       if (number == 0 && next < 0) number = errno;
@@ -300,7 +276,7 @@ static int make_target (char *target, size_t skip, int directory, bool own_name,
       if (S_ISLNK(st.st_mode)) number = ELOOP;
     } else if (errno != ENOENT) {
       number = errno;
-    } else if (own_name && host_dir_at_own_name(dir, target, skip, name)) {
+    } else if (shown) {
       number = ENOENT;
     } else if (directory) {
       if (mkdirat(dir, name, 0755) != 0 && errno != EEXIST) number = errno;
@@ -322,10 +298,9 @@ static int make_target (char *target, size_t skip, int directory, bool own_name,
 
 /* Makes a link at `path`, under the root being built, to `to`, making its
  * parents with the mode each stands for, going through no link and making
- * nothing where something already is: 0, or an errno.
- * TODO: make no parent in a host directory of the same name, as
- * [`make_target`] does for a bind at its own name, should a name ever lie
- * beneath a placed path: `spawn` drops those today (drop_held_names). */
+ * nothing where something already is: 0, or an errno. Every parent is in
+ * the root's own directories, never the host's: core/spawn.c's
+ * `settle_names` drops a link that lies beneath a placed path. */
 static int make_link (char *path, size_t skip, const char *to) {
   struct stat st;
   for (char *at = path + skip + 1; *at != '\0'; at++) {
@@ -499,7 +474,10 @@ static int relay_listeners (int channel, const int *ports) {
         listen(fds[i], SOMAXCONN) != 0)
       number = errno;
   }
-  if (!number) number = cosmic_send_rights(channel, fds, 2);
+  if (!number) {
+    COSMIC_RIGHTS_ROOM(2) room;
+    number = cosmic_send_rights(channel, fds, 2, &room);
+  }
   for (int i = 0; i < 2; i++) {
     if (fds[i] >= 0) close(fds[i]);
   }
@@ -725,7 +703,7 @@ static int build_root (const char *root, char *const *paths, char *const *names,
       return ENAMETOOLONG;
     }
     int held;
-    if ((number = make_target(target, strlen(root), S_ISDIR(st.st_mode), at[i] == NULL, &held)) != 0) {
+    if ((number = make_target(target, strlen(root), S_ISDIR(st.st_mode), ids[i].shown, &held)) != 0) {
       close(source);
       return number;
     }

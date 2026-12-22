@@ -51,10 +51,10 @@ end
 
 --- `{{use htmx}}`, in the header beside `{{mode}}`, reads the attributes of
 --- htmx: a request URL is a same-origin reference or a part after text, a
---- selector slot stands inside an identifier after `#` or `.`, and
+--- selector slot stands inside an identifier after `#` or `.` or a quoted string, and
 --- `hx-vals`, `hx-headers` and `hx-request` take a `SafeJson` as the whole
---- value. A slot in `hx-trigger` (a filter is script) is refused, as `hx-on`
---- is without `{{use}}`.
+--- value. A slot in a piece of `hx-trigger` (a filter is script) is refused:
+--- [`Htmx.trigger`] makes a whole one.
 function Example.htmx()
   local source = assert(Template.compile([[
 {{type Row from site.row}}

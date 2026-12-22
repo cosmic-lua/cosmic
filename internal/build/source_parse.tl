@@ -42,6 +42,12 @@ local record SourceParse
     pinned: string
   end
 
+  --- A parse of `text` by a file's name and dialect, for a reader of the same text to take in place of its own.
+  record Reading
+    text: string
+    parsed: Parser.Parsed
+  end
+
   --- What a caller knows of a file of an index that its name does not say: whether it is a test module.
   record Extra
     tests: boolean
@@ -127,8 +133,10 @@ local record SourceParse
   --- ([`SourceParse.lowering`]): the text and the tree are then the lowered ones, the places replaced are its
   --- `splices`, and a template the lowering refused is a syntax error at its literal. `takes` says which functions of
   --- the modules it requires take a template; where it is not given, none does. `found` is given the module's own
-  --- takers before it is lowered, so that a module it requires that requires it back (a cycle) finds them.
-  read: function(source: Source, written?: string, takes?: Takes, found?: function(takers: {string: string})): Read
+  --- takers before it is lowered, so that a module it requires that requires it back (a cycle) finds them. A `reading` of the text read, made by the
+  --- source's file name and dialect, is taken as its parse.
+  read: function(source: Source, written?: string, takes?: Takes, found?: function(takers: {string: string}),
+    reading?: Reading): Read
 
   --- What lowers a module before it is checked, which [`internal.build.pipeline`] sets to [`internal.build.template_lower`]'s: a build
   --- from the seed has none, and its code calls no [`Template.text`].
@@ -263,9 +271,10 @@ end
 local none: {string: string} = {}
 
 function SourceParse.read(source: SourceParse.Source, written?: string, takes?: SourceParse.Takes,
-                          found?: function(takers: {string: string})): SourceParse.Read
+                          found?: function(takers: {string: string}), reading?: SourceParse.Reading): SourceParse.Read
   local text = written or source.text
-  local parsed = Parser.parse(Lexer.lex(text, source.filename), source.filename, source.dialect)
+  local parsed = if reading ~= nil and reading.text == text then reading.parsed
+    else Parser.parse(Lexer.lex(text, source.filename), source.filename, source.dialect) end
   local lower = hooks.lower
   if lower == nil or #parsed.errors > 0 then
     return { source = source, text = text, chunk = parsed.chunk, errors = parsed.errors, splices = {}, takers = none }

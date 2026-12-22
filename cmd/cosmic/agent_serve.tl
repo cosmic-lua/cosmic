@@ -342,8 +342,9 @@ local function shown(line: string): string
         local kind = (Json.object_of(block) or {})["type"]
         blocks[i] = if kind == "image" or kind == "input_audio" then { type = kind } else block end
       end
-      text = Json.encode({ type = "message",
-        message = { role = if role is string then role else "user" end, content = Json.array(blocks) } }) or line
+      local without, _ = Json.encode({ type = "message",
+        message = { role = if role is string then role else "user" end, content = Json.array(blocks) } })
+      text = without or line
     end
   end
   return if #text > Serve.MAX_EVENT then stub(text) else text end

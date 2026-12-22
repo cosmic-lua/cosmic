@@ -41,14 +41,16 @@ local meta_of = fresh_tool.meta_of
 
 --- Whether the running binary's database carries stamps of its own rows
 --- ([`internal.build.stamp`]), or `seen` says a `stamp_of` in its place. A stale
---- tool whose stamping code the tree moved writes none ([`internal.build.stamps`]).
+--- tool whose stamping code the tree moved writes none ([`internal.build.stamps`]). That the row is there is all
+--- this asks ([`internal.build.stamp`]'s `written`): a build writes the database whole, stamps and rows in one, and every start in a
+--- tree asks it, so the digest that binds the two is left to a read of a stamp (its `read`).
 function fresh_tool.stamped(seen?: fresh_tool.Seen): boolean
   local Stamp = require("internal.build.stamp")
   if seen ~= nil then
     local given = seen.meta[Stamp.of]
     if given ~= nil then return given ~= "" end
   end
-  return Stamp.carried()
+  return Stamp.written(Stamp.of) ~= nil
 end
 
 --- Whether the running binary's database was compiled or written by
@@ -59,7 +61,7 @@ end
 --- more itself; then it matches what a boot writes. A database that
 --- records neither identity is unsettled too. What it was compiled by
 --- is the tool string the new checker keys its compiles by, over the code of the checker the binary carries
---- ([`code_identity.coded`]), worked out last, as the dearest.
+--- ([`code_identity.coded_as_written`]), worked out last, as the dearest.
 function fresh_tool.unsettled(seen?: fresh_tool.Seen): boolean
   local written_by = meta_of("written_by", seen)
   local compiled_by = meta_of("compiled_by", seen)
@@ -69,7 +71,7 @@ function fresh_tool.unsettled(seen?: fresh_tool.Seen): boolean
     return true
   end
   local GrammarMode = require("internal.build.grammar_mode")
-  return compiled_by ~= require("internal.build.code_identity").coded(GrammarMode.tool(carried))
+  return compiled_by ~= require("internal.build.code_identity").coded_as_written(GrammarMode.tool(carried))
 end
 
 --- The checkout the running tool holds itself to from a tree that is not

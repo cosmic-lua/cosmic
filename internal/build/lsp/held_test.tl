@@ -8,9 +8,11 @@ local Sqlite = require("cosmic.sqlite")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local check = require("internal.build.lsp.check")
+local type Driver = require("internal.build.driver")
 local session = require("internal.build.lsp.session")
 local held = require("internal.build.lsp.held")
 local schema = require("internal.build.schema")
+local type SourceParse = require("internal.build.source_parse")
 local session_fixture = require("internal.build.lsp.session_fixture")
 
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
@@ -96,6 +98,32 @@ local function test_an_edit_lowers_the_document_again_and_not_the_standard_libra
     assert(program.build.timing.lowerings == lowered + n,
       ("edit %d lowered %d modules, one was wanted"):format(n, program.build.timing.lowerings - lowered - n + 1))
   end
+end
+
+--- One parse of an edited text serves its check: the program is given the parse the document's plan was read off, and its
+--- tree is that one. The document lets the parse go once the check took it.
+local function test_an_edit_is_parsed_once()
+  local root = helped()
+  local checker = checker_at(root)
+  local main = document_of(root, "main.tl", MAIN)
+  check.opened(checker, main)
+  assert(#check.diagnose(checker, main, "utf-16") == 0)
+  local build = assert(checker.program).build
+  local real = build.replace
+  local given: mut {SourceParse.Reading} = {}
+  build.replace = function(self: Driver.Build, name: string, text: string, reading?: SourceParse.Reading): Driver.Outcome?
+    if reading ~= nil then given[#given + 1] = reading end
+    local outcome = real(self, name, text, reading)
+    assert(outcome == nil or (reading ~= nil and outcome.chunk == reading.parsed.chunk), name .. " was parsed again")
+    return outcome
+  end
+  local edited = MAIN .. "-- edited\n"
+  check.set_text(main, edited)
+  local told = check.diagnose(checker, main, "utf-16")
+  build.replace = real
+  assert(#told == 0, table.concat(told, "\n"))
+  assert(#given == 1 and given[1]!.text == edited, tostring(#given) .. " readings of the edited text")
+  assert(main.reading == nil, "the reading is held after the check")
 end
 
 --- What a session at `root` publishes of `first`, then of `second` once `between` has run: one session, so the program it holds

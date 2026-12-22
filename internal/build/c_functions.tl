@@ -51,6 +51,13 @@ local record c_functions
   end
 end
 
+--- Why a function of core/spawn.c that removes an unmapped child's root
+--- is entered by the checked core's run alone.
+local unmapped_only <const> = "a release core calls it " ..
+  "only for an unmapped child, which root of a user namespace that gave CAP_SETFCAP up starts, or for a start that " ..
+  "finds no room to record its init; the checked core's fault points map_root and spawn_pair_room reach it " ..
+  "(core/spawn_unmapped_root_checked_test.tl), and its run enters it"
+
 local read_only <const> = "the store's VFS is read-only: SQLite never writes, syncs, locks or sizes sectors through it"
 local forwarded <const> = "passes to the base VFS a call SQLite never makes on the store's read-only database"
 local sandbox_only <const> =
@@ -98,10 +105,17 @@ local exempt: {string: string} = {
   ["core/sandbox_root.c:make_mirrored"] = sandbox_only,
   ["core/syscalls.c:cosmic_mountinfo_local_flock"] = "a release core calls it only for a file on NFS, which no " ..
     "test's host has; the checked core's testing table reaches it (`mountinfo_local_flock`), and its run enters it",
-  ["core/spawn.c:remove_root"] = "a release core calls it only for an unmapped child, which root of a user " ..
-    "namespace that gave CAP_SETFCAP up starts, or for a start that finds no room to record its init; the " ..
-    "checked core's fault points map_root and spawn_pair_room reach it (core/spawn_unmapped_root_checked_test.tl), " ..
-    "and its run enters it",
+  ["core/spawn.c:end_sandbox"] = unmapped_only,
+  ["core/spawn.c:hoist"] = unmapped_only,
+  ["core/spawn.c:keep_root"] = unmapped_only,
+  ["core/spawn.c:listing"] = unmapped_only,
+  ["core/spawn.c:leave_root"] = unmapped_only,
+  ["core/spawn.c:may_step"] = unmapped_only,
+  ["core/spawn.c:open_to_empty"] = unmapped_only,
+  ["core/spawn.c:refused_root"] = unmapped_only,
+  ["core/spawn.c:remove_directory"] = unmapped_only,
+  ["core/spawn.c:remove_root"] = unmapped_only,
+  ["core/spawn.c:remove_top"] = unmapped_only,
   ["core/store.c:die_unreadable"] = "the store's own database cannot be read, and the process ends",
   ["core/vfs.c:vfs_delete"] = forwarded,
   ["core/vfs.c:vfs_access"] = forwarded,
@@ -131,7 +145,22 @@ local exempt_on: {string: {string: string}} = {
       "(core/promises_child_test.tl)",
     ["core/spawn.c:resolve_root"] = "runs only for an unveiled or offline start, which spawn refuses " ..
       "off Linux, ENOSYS, before it; a Linux run enters it (cosmic/child_policy_isolate_test.tl)",
-    ["core/spawn.c:compare_names"] = "resolve_root's drop_held_names calls it, and resolve_root runs only for " ..
+    ["core/spawn.c:compare_names"] = "resolve_root's host_links sorts by it, and resolve_root runs only for " ..
+      "an unveiled or offline start, which spawn refuses off Linux, ENOSYS, before it; a Linux run enters it " ..
+      "(cosmic/child_policy_isolate_test.tl)",
+    ["core/spawn.c:compare_placed_names"] = "resolve_root's settle_names sorts by it, and resolve_root runs only for " ..
+      "an unveiled or offline start, which spawn refuses off Linux, ENOSYS, before it; a Linux run enters it " ..
+      "(cosmic/child_policy_isolate_test.tl)",
+    ["core/spawn.c:first_from"] = "resolve_root's host_links calls it, and resolve_root runs only for " ..
+      "an unveiled or offline start, which spawn refuses off Linux, ENOSYS, before it; a Linux run enters it " ..
+      "(cosmic/child_policy_isolate_test.tl)",
+    ["core/spawn.c:placed_at"] = "resolve_root's settle_names calls it, and resolve_root runs only for " ..
+      "an unveiled or offline start, which spawn refuses off Linux, ENOSYS, before it; a Linux run enters it " ..
+      "(cosmic/child_policy_isolate_test.tl)",
+    ["core/spawn.c:shows"] = "resolve_root's settle_names calls it, and resolve_root runs only for " ..
+      "an unveiled or offline start, which spawn refuses off Linux, ENOSYS, before it; a Linux run enters it " ..
+      "(cosmic/child_policy_isolate_test.tl)",
+    ["core/spawn.c:shown_by"] = "resolve_root's settle_names calls it, and resolve_root runs only for " ..
       "an unveiled or offline start, which spawn refuses off Linux, ENOSYS, before it; a Linux run enters it " ..
       "(cosmic/child_policy_isolate_test.tl)",
     ["core/spawn.c:compare_placed"] = "resolve_root's resolve_unveiled sorts by it, and resolve_root runs only " ..

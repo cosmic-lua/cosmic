@@ -536,7 +536,9 @@ local function test_one_verbs_help_loads_no_other_verb(tmp: string)
     assert(r.ok and (r.stdout or ""):find("cosmic hash", 1, true) ~= nil, tostring(r.stdout) .. tostring(r.stderr))
     local loaded = tool_fixture.loaded(dir)
     assert(loaded["cmd.cosmic.hash"] == true, "the profile names no load of cmd.cosmic.hash")
-    local absent: mut {string} = { "internal.build.test", "internal.build.fix", "internal.build.lsp", "cmd.cosmic.sql", "cmd.cosmic.archive" }
+    -- Nor is another verb's overview, or the view of every module's docs: the page is this verb's one row.
+    local absent: mut {string} = { "internal.build.test", "internal.build.fix", "internal.build.lsp", "cmd.cosmic.sql", "cmd.cosmic.archive",
+      "cmd.cosmic.cli", "cmd.cosmic.help.sql", "cosmic.doc", "internal.build.docs" }
     if not own then
       for _, name in ipairs({ "internal.build.reboot", "internal.build.rebuild", "internal.build.work", "internal.build.writer" }) do
         absent[#absent + 1] = name

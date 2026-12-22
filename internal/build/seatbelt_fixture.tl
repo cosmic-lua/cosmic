@@ -1,7 +1,6 @@
---- What the tests of Seatbelt's hold on a child share
---- (cosmic/child_seatbelt_*_test.tl and cosmic/child_relay_seatbelt_test.tl):
---- the skip off macOS and the system log's account of what was denied. Test
---- support.
+--- What the tests of Seatbelt's hold on a program share: the skip off
+--- macOS, the system log's account of what was denied, and the wait for a
+--- process to go. Test support.
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -16,6 +15,20 @@ end
 function seatbelt_fixture.macos_only(held?: string)
   if assert(sys.uname()).sysname ~= "Darwin" then
     Test.skip("Seatbelt holds " .. (held or "a child") .. " on macOS alone")
+  end
+end
+
+--- Whether `pid` names no process now, waiting up to 5 s for it to go
+--- (an orphan killed is reaped by launchd); where one does, false and which.
+function seatbelt_fixture.goes(pid: integer): boolean, string
+  local deadline = Clock.monotonic_ns() + Clock.seconds(5)
+  while true do
+    local alive, _, errno = sys.kill(pid, 0)
+    if not alive and errno == sys.ESRCH then return true, "" end
+    if Clock.monotonic_ns() >= deadline then
+      return false, "process " .. tostring(pid) .. " is there after 5 s"
+    end
+    assert(Clock.sleep(Clock.ms(20)))
   end
 end
 

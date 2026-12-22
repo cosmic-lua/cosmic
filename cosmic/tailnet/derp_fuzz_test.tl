@@ -1,16 +1,16 @@
---- Fuzz properties for [`cosmic.tailnet.derp`]'s frame codec, which
+--- Fuzz properties for [`internal.cosmic.derp_wire`]'s frame codec, which
 --- reads what a server sends: frames written are read back whole
 --- however the bytes are split, and any bytes are frames, the end, or a
 --- failure, each frame a message or passed over, never a raise.
 --- `FUZZ_SEED` and `FUZZ_ITERS` pick the inputs (cosmic/fuzz.tl).
 
-local Derp = require("cosmic.tailnet.derp")
+local DerpWire = require("internal.cosmic.derp_wire")
 local Fuzz = require("cosmic.fuzz")
 local Stream = require("cosmic.stream")
 
 local TYPES <const> = {
-  Derp.SERVER_KEY, Derp.SERVER_INFO, Derp.RECV_PACKET, Derp.KEEP_ALIVE, Derp.PEER_GONE, Derp.PEER_PRESENT, Derp.PING,
-  Derp.PONG, Derp.HEALTH, Derp.RESTARTING, 0x00, 0x7f, 0xff,
+  DerpWire.SERVER_KEY, DerpWire.SERVER_INFO, DerpWire.RECV_PACKET, DerpWire.KEEP_ALIVE, DerpWire.PEER_GONE, DerpWire.PEER_PRESENT, DerpWire.PING,
+  DerpWire.PONG, DerpWire.HEALTH, DerpWire.RESTARTING, 0x00, 0x7f, 0xff,
 }
 
 local BOX_KEY <const> = string.rep("k", 32)
@@ -39,13 +39,13 @@ local function fuzz_frames_read_back(): Fuzz.Target
       local chunk = math.tointeger(tonumber(fields[1]))!
       local parts: mut {string} = {}
       for i = 2, #fields - 1, 2 do
-        local framed = Derp.frame(fields[i]!:byte()!, fields[i + 1]!)
+        local framed = DerpWire.frame(fields[i]!:byte()!, fields[i + 1]!)
         parts[#parts + 1] = framed
       end
-      local frames = Derp.frames(Stream.from_string(table.concat(parts), chunk))
+      local frames = DerpWire.frames(Stream.from_string(table.concat(parts), chunk))
       for i = 2, #fields - 1, 2 do
         local frame, why = frames:next()
-        if not (frame is Derp.Frame) then
+        if not (frame is DerpWire.Frame) then
           return false, "frame " .. tostring(i // 2) .. ": " .. tostring(why)
         end
         if frame.type ~= fields[i]!:byte() or frame.payload ~= fields[i + 1] then
@@ -64,7 +64,7 @@ local function gen_bytes(src: Fuzz.Source): string
   local framed = Fuzz.unpack(gen_frames(src))
   local parts: mut {string} = {}
   for i = 2, #framed - 1, 2 do
-    local one = Derp.frame(framed[i]!:byte()!, framed[i + 1]!)
+    local one = DerpWire.frame(framed[i]!:byte()!, framed[i + 1]!)
     parts[#parts + 1] = one
   end
   return Fuzz.pack({ framed[1]!, Fuzz.mutate(src, table.concat(parts), src:int(0, 6)) })
@@ -73,7 +73,7 @@ end
 --- Reads every frame of `text`, split into chunks of `chunk` bytes, and
 --- decodes each, labeling what each came to.
 local function walk(text: string, chunk: integer): boolean
-  local frames = Derp.frames(Stream.from_string(text, chunk))
+  local frames = DerpWire.frames(Stream.from_string(text, chunk))
   while true do
     local frame, _ = frames:next()
     if frame == false then return true end
@@ -81,8 +81,8 @@ local function walk(text: string, chunk: integer): boolean
       Fuzz.label("failed")
       return true
     end
-    local message, _ = Derp.decode(frame, BOX_KEY)
-    Fuzz.label(if message is Derp.Received then "message" else "passed over" end)
+    local message, _ = DerpWire.decode(frame, BOX_KEY)
+    Fuzz.label(if message is DerpWire.Received then "message" else "passed over" end)
   end
 end
 

@@ -25,6 +25,7 @@ local function test_only_the_checked_core_instruments()
     open_descriptors = function() testing.open_descriptors() end,
     socket_sigpipe = function() local _, _ = testing.socket_sigpipe(-1, false) end,
     socket_send_rights = function() local _, _ = testing.socket_send_rights(-1, -1, 1) end,
+    drop_capabilities = function() local _, _ = testing.drop_capabilities() end,
     c_heap = function() testing.c_heap() end,
     fail_at = function() testing.fail_at() end,
     live_transfers = function() testing.live_transfers() end,

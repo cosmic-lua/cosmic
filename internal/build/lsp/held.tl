@@ -15,6 +15,7 @@ local Driver = require("internal.build.driver")
 local Pipeline = require("internal.build.pipeline")
 local StandardMeant = require("internal.build.standard_meant")
 local TreeProgram = require("internal.build.tree_program")
+local type SourceParse = require("internal.build.source_parse")
 
 local record held
   --- The document being checked: the module it is and the source the program was given for it.
@@ -93,7 +94,7 @@ end
 --- Makes the module `source` is the document being checked, and the module that was before it the stub it serves again.
 --- Returns the program's reading of the document, or nil where the program lost a module on the way (`dead`): it holds the
 --- document it left as full source still, so nothing is checked in it, and the caller makes the program again.
-function held.document(self: Program, source: Driver.Source): Driver.Outcome?
+function held.document(self: Program, source: Driver.Source, reading?: SourceParse.Reading): Driver.Outcome?
   local before = self.slot.focus
   if before ~= nil and before.module ~= source.module then
     local served = self.serve(before.module)
@@ -111,7 +112,9 @@ function held.document(self: Program, source: Driver.Source): Driver.Outcome?
     return nil
   end
   -- A module the program just met was read from the source given; one it held is read from the text again.
-  if outcome.source ~= source then return self.build:replace(source.module, source.text) end
+  if outcome.source ~= source then
+    return self.build:replace(source.module, source.text, reading)
+  end
   return outcome
 end
 

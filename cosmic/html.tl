@@ -19,9 +19,13 @@
 ---   [`Html.url_query`].
 --- - [`Html.SafeJson`] is JSON text for an attribute such as `hx-vals`,
 ---   made by [`Html.json`] or [`Html.json_text`]. It has no unchecked door.
+--- - [`Html.SafeSelector`] is a whole CSS selector the program wrote, for an
+---   attribute such as `hx-target`, made by [`Html.trust_selector`].
+--- - [`Html.SafeTrigger`] is an `hx-trigger`, made by
+---   [`cosmic.web.htmx`]'s `trigger`. It has no unchecked door.
 --- - [`Html.raw`], [`Html.raw_attr`], [`Html.raw_url`],
----   [`Html.raw_resource_url`], [`Html.raw_url_part`] and [`Html.raw_json`]
----   are the way back to the
+---   [`Html.raw_resource_url`], [`Html.raw_url_part`], [`Html.raw_json`],
+---   [`Html.raw_selector`] and [`Html.raw_trigger`] are the way back to the
 ---   string.
 ---
 ---     local item = Html.escape("Fish & Chips")
@@ -80,6 +84,16 @@ local record Html
   --- JSON text. Opaque: a value is made by [`Html.json`] or
   --- [`Html.json_text`], which check it. Its text is not attribute-escaped.
   type SafeJson = raw_html.SafeJson
+
+  --- A whole CSS selector, or htmx's extension of one (`closest tr`).
+  --- Opaque: a value is made by [`Html.trust_selector`] alone. Its text is
+  --- not attribute-escaped.
+  type SafeSelector = raw_html.SafeSelector
+
+  --- The value of an `hx-trigger`. Opaque: a value is made by
+  --- [`cosmic.web.htmx`]'s `trigger`, which writes no `[filter]`, the part
+  --- htmx runs as script. Its text is not attribute-escaped.
+  type SafeTrigger = raw_html.SafeTrigger
 end
 
 --- `s` as text in element content, or in a quoted attribute value: `&`,
@@ -259,12 +273,32 @@ end
 --- selector piece; those and every other ASCII byte are a backslash, the
 --- code point in lowercase hex and a space (`,` is `\2c `); NUL is U+FFFD.
 --- The space ends the escape, so a literal space after the slot is still a
---- combinator. Only identifier text is covered, not the inside of a CSS
---- string.
+--- combinator. The same text is right inside a quoted CSS string
+--- (`[data-id='...']`), where CSS reads an escape by the same rule and no
+--- quote, backslash or newline is left to end the string.
 ---
 ---     Html.raw_attr(Html.escape_css_attr("x, body")) -- "x\\2c \\20 body"
 function Html.escape_css_attr(s: string | number): Html.SafeAttr
   return raw.escape_css_attr(s)
+end
+
+--- `s` as a whole CSS selector, unchecked: the program vouches that it
+--- wrote it. A selector chosen by data picks where a response lands, so a
+--- part from data goes through [`Html.escape_css_attr`] first.
+---
+---     Html.raw_selector(Html.trust_selector("closest tr")) -- "closest tr"
+function Html.trust_selector(s: string): Html.SafeSelector
+  return raw.trust_selector(s)
+end
+
+--- The string a [`Html.SafeSelector`] holds.
+function Html.raw_selector(x: Html.SafeSelector): string
+  return raw.raw_selector(x)
+end
+
+--- The string a [`Html.SafeTrigger`] holds.
+function Html.raw_trigger(x: Html.SafeTrigger): string
+  return raw.raw_trigger(x)
 end
 
 --- `value` as JSON text, encoded as [`Json.encode_any`] encodes it.
