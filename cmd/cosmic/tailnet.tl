@@ -433,7 +433,8 @@ function verb.policy_of(path: string, root: string): string?
       end
       for _, dir in ipairs(dirs) do
         if dir:sub(1, 1) == "/" and dir:find(root, 1, true) ~= 1 then dir = root .. dir end
-        for _, name in ipairs((Fs.list(dir)) or {}) do
+        local names, _ = Fs.list(dir)
+        for _, name in ipairs(names or {}) do
           local file = dir .. "/" .. name
           -- Chromium reads every file there; Firefox `policies.json` alone.
           if (entry[1] ~= "firefox" or name == "policies.json") and sets_proxy(file) then

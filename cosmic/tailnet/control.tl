@@ -611,9 +611,10 @@ end
 --- rate-limited where it asks the client to wait.
 local function status_refusal(what: string, response: H2.Response): Failure
   local wait = retry_after(response)
-  local body = body_of(response, BODY_MOST) or ""
+  -- The status is the failure to tell: a body that cannot be read adds no words to it.
+  local body, _ = body_of(response, BODY_MOST)
   local _, _ = response:close()
-  local words = String.trim(body):sub(1, 200)
+  local words = String.trim(body or ""):sub(1, 200)
   local note = ""
   if response.status == 404 then
     note = " (control no longer knows the node)"
@@ -974,7 +975,8 @@ local class Connected is Control.Client
       local killed, _ = pcall(function() task:kill() end)
       if not killed then task:cancel() end
     end
-    return self.h2:close()
+    self.h2:close()
+    return true
   end
 end
 
