@@ -525,6 +525,9 @@ function tree_checks.whole(given: tree_checks.Whole): tree_checks.Found
   for _, line in ipairs(tree_readers.text_loaders(root)) do
     findings[#findings + 1] = "loaders: " .. line
   end
+  for _, line in ipairs(tree_readers.descriptor_senders(root)) do
+    findings[#findings + 1] = "sent descriptors: " .. line
+  end
   for _, line in ipairs(tree_tests.test_returns(root)) do
     findings[#findings + 1] = "early returns: " .. line
   end

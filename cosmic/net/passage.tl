@@ -56,6 +56,7 @@ local type Net = require("cosmic.net")
 local type Stream = require("cosmic.stream")
 local Poll = require("cosmic.poll")
 local type Tailscale = require("cosmic.tailscale")
+local Handoff = require("internal.cosmic.handoff")
 local raw = require("internal.cosmic.socket")
 local Splice = require("internal.cosmic.splice")
 local String = require("cosmic.string")
@@ -278,7 +279,7 @@ local class Gate
   serving: mut {Serving: boolean}
   --- Internal: the ends sent to the child and held until it says it took
   --- them, oldest first.
-  mut held: mut {raw.Socket}
+  mut held: mut {Handoff.Sent}
   --- Internal: the task reading the child's word on the channel, while
   --- an end is held or a serving runs.
   mut hearing?: Poll.Task
@@ -313,7 +314,7 @@ local class Gate
       else
         for _ = 1, #data do
           local oldest = table.remove(self.held, 1)!
-          local _, _ = oldest:close()
+          oldest:release()
         end
         if #self.held == 0 and next(self.serving) == nil then break end
       end
@@ -334,7 +335,7 @@ local class Gate
   function went(self)
     self.gone = true
     for _, held in ipairs(self.held) do
-      local _, _ = held:close()
+      held:release()
     end
     self.held = {}
     for serving in pairs(self.serving) do
@@ -377,22 +378,14 @@ local class Gate
       if not slept then return nil, failure end
     end
     if self.closed or self.gone then return nil, Failure.new("passage: the child's end is gone") end
-    local pair, why = raw.pair()
-    if pair == nil then return nil, Failure.new("passage: a socket pair: " .. why) end
-    local near, far = pair[1]!, pair[2]!
-    local deadline = Clock.monotonic_ns() + LINE_NS
-    local sent, sent_why, errno = raw.sendfds(self.mine:fd(), { far:fd() })
-    while not sent and errno == raw.EAGAIN and not self.closed do
-      local ready, _ = Poll.writable(self.mine:fd(), math.max(1, deadline - Clock.monotonic_ns()))
-      if not ready or self.closed then break end
-      local again, again_why, again_errno = raw.sendfds(self.mine:fd(), { far:fd() })
-      sent, sent_why, errno = again, again_why, again_errno
-    end
-    if not sent or self.closed or self.gone then
-      local _, _ = far:close()
+    local passed, why = Handoff.pass(self.mine:fd(), Clock.monotonic_ns() + LINE_NS,
+      function(): boolean return self.closed end)
+    if passed == nil then return nil, Failure.new("passage: the child's end: " .. why) end
+    local near, far = passed.mine, passed.sent
+    if self.closed or self.gone then
+      far:release()
       local _, _ = near:close()
-      if sent then return nil, Failure.new("passage: the child's end is gone") end
-      return nil, Failure.new("passage: the child's end: " .. tostring(sent_why))
+      return nil, Failure.new("passage: the child's end is gone")
     end
     -- Held until the child says it took it (see the module's note).
     self.held[#self.held + 1] = far
@@ -576,7 +569,7 @@ local class Gate
       local hearing = self.hearing
       if hearing ~= nil then hearing:cancel() end
       for _, held in ipairs(self.held) do
-        local _, _ = held:close()
+        held:release()
       end
       self.held = {}
       Poll.closing(self.mine:fd())
