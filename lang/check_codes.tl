@@ -466,7 +466,7 @@ Codes.catalog = {
   },
   {
     code = "failure_ignored", rule = "multiple returns are bound and tested",
-    why = "a function that answers one of several value lists answers a failure in one of them; a call standing as a " ..
+    why = "a function that returns one of several value lists returns a failure in one of them; a call standing as a " ..
       "statement, or given to one name that begins with `_` and nothing reads, drops which list it returned, so a failure would pass unseen",
     fix = "bind its values and test the first (`local v, why = <call>`), or discard them on purpose: " ..
       "`local _, _ = <call>`",

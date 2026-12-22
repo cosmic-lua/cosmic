@@ -440,7 +440,7 @@ local record Ctx
   --- The locals, by id, that a first store by field name (`c.x = v`) made a map of string: a field of one is written and
   --- read as the key of its name ([`lang.check.unfilled`]).
   field_maps: mut {integer: boolean}
-  --- The statement that drops both values of the call on purpose, by the id of the one local that a call which may return a
+  --- The statement that drops every value of the call on purpose, by the id of the one local that a call which may return a
   --- failure is given to: what the warning of one that nothing reads names.
   discards: mut {integer: string}
   --- The result columns of each call of `rows` or `one` on a handle of a `local schema` with literal SQL

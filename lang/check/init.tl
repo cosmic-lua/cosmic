@@ -852,7 +852,7 @@ local function check_counts(ctx: Ctx, node: Ast.Node, n: integer, vals: Values, 
       return false
     end
     local bound = if node.kind == "Local" then node.bindings[1] else nil end
-    if bound ~= nil then
+    if bound ~= nil and bound.attr ~= "close" then
       ctx.discards[bound.id] = "local " .. Naming.bound(several, true) .. " = " .. Naming.call(ctx, last)
     end
     -- One name keeps the first value alone: `string?` from `Fs.read(path)`, or refused where the lists are not told apart.
@@ -927,10 +927,10 @@ local function check_closable(ctx: Ctx, b: Ast.Binding, t: Type, written?: Ast.E
   if closable(t) then
     if t.tag == "nil" or nilable(t) then
       local kind = show(ctx, ctx.store:non_nil(t))
-      if t.tag ~= "nil" and (written == nil or (declared ~= nil and declared.tag ~= "nil" and not nilable(declared))) then
+      if t.tag ~= "nil" and written ~= nil and declared ~= nil and declared.tag ~= "nil" and not nilable(declared) then
         report(ctx, "close_not_closable", b, quoted(b.name) .. " is a `<close>` local declared " .. tq(ctx, t) ..
             ", which may be nil, and Lua closes nothing for nil",
-          (if written == nil then "give it a value, and declare it " else "declare it " end) .. quoted(kind), { show(ctx, t) })
+          "declare it " .. quoted(kind), { show(ctx, t) })
         return
       end
       local call = if written ~= nil then peel(written) else nil end
@@ -1154,6 +1154,11 @@ local function local_statement(ctx: Ctx, s: Ast.Local)
       if wants[i] == nil then
         report(ctx, "local_untyped", b, quoted(b.name) .. " has no type and no value",
           "write its type: `local " .. b.name .. ": T` (`T?` if it may stay unset), or give it a value")
+      elseif b.attr == "close" and want ~= nil and want.tag ~= "invalid" and closable(want) then
+        report(ctx, "close_not_closable", b, quoted(b.name) .. " is a `<close>` local with no value, and Lua closes nothing for nil",
+          "give it a value of type " .. quoted(show(ctx, ctx.store:non_nil(want))) .. " where it is declared, since a `<close>` " ..
+            "local is never assigned", { show(ctx, want) })
+        Tests.closes(ctx)
       elseif b.attr == "close" then
         check_closable(ctx, b, wants[i]) -- checked: index_may_be_nil
         Tests.closes(ctx)
