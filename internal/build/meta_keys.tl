@@ -90,11 +90,11 @@ meta_keys.rows = {
   {
     key = "projected", class = "tree_wide",
     readers = {
-      "internal.build.fix", "internal.build.run_stamp", "internal.build.tree_checks", "internal.build.writer",
+      "internal.build.closure_store", "internal.build.fix", "internal.build.run_stamp", "internal.build.tree_checks", "internal.build.writer",
     },
     why = "the signature of the whole projection, which an edit to a test moves. The writer reads it from a " ..
-      "projection it wrote, to skip writing the same one again; fix, the tree checks and run stamps name a memo " ..
-      "or a cache entry by it. A tool carries it only where an older writer wrote its database. " ..
+      "projection it wrote, to skip writing the same one again; fix, the tree checks, run stamps and the kept basis of a " ..
+      "test's store name a memo or a cache entry by it. A tool carries it only where an older writer wrote its database. " ..
       tree_wide_why,
   },
   {

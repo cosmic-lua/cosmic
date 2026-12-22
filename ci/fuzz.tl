@@ -1,8 +1,13 @@
-local BuildPaths = require("ci.build_paths")
 -- fuzz.yml's run: every property fuzzed on the checked core, from the
 -- checkout's root, its log streamed as it runs and kept for the run's
 -- summary, which says what failed; and, for a run cancelled before it
 -- finished, how far it got. FUZZ_SEED and FUZZ_ITERS come from the job.
+--
+-- The run is `test --fuzz-deep` of the sanitized tool in GITHUB_WORKSPACE. Its
+-- output goes to `$RUNNER_TEMP/fuzz.out` and its status to
+-- `$RUNNER_TEMP/fuzz.status`. `fuzz-cancelled` says the last progress line of
+-- that output, the slow tests and its last lines, where there is an output.
+local BuildPaths = require("ci.build_paths")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Context = require("ci.context")
