@@ -593,10 +593,11 @@ local type Leave = function(): string?
 --- `sandboxed` whether this process runs in a sandboxed worker's sandbox,
 --- which every process it starts inherits. It starts each process as it
 --- was asked to, and adds to a failure what the worker's sandbox lacked
---- for it ([`confine.unseen`]). A start the core refused since this
---- process is held by a Landlock ruleset fails the test too, whatever it
---- made of the result, so a test of the sandbox cannot pass over a
---- process it never ran. Every running stand-in hears both, one inside
+--- for it ([`confine.unseen`]). A start in a root or with a /proc of its
+--- own, each of which mounts, is refused by the core where a Landlock
+--- ruleset holds this process, and fails the test too, whatever it made
+--- of the result, so a test of the sandbox cannot pass over a process it
+--- never ran. Every running stand-in hears both, one inside
 --- another included. Returns what ends it, with that refusal if any, and
 --- the list of what it added.
 local function enter(own?: {string}, sandboxed?: boolean): Leave, {string}
@@ -613,7 +614,8 @@ local function enter(own?: {string}, sandboxed?: boolean): Leave, {string}
     if pid ~= nil then return pid end
     local sandbox = options.sandbox
     -- The core refuses it before any step of the sandbox is built, so it names no stage.
-    if errno == sys.EPERM and stage == nil and held_by() ~= nil and sandbox ~= nil and sandbox.unveil ~= nil then
+    if errno == sys.EPERM and stage == nil and held_by() ~= nil and sandbox ~= nil and
+        (sandbox.unveil ~= nil or sandbox.proc == true) then
       for _, each in ipairs(entered) do
         each.refused = each.refused or trouble
       end

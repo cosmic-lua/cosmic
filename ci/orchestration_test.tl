@@ -672,7 +672,7 @@ local function test_an_unsandboxed_fixture_neither_reads_nor_writes_shared_verdi
 end
 
 --- A fixture keeps its leg's promises and is promised each COSMIC_FIXTURE_* variable its environment sets (`env:`),
---- which a fixture requires of each it reads: a held run fails one the driver did not set.
+--- which a fixture requires of each it reads: the leg's run fails one the driver did not set.
 local function test_a_fixture_is_promised_its_variables(tmp: string)
   local Orchestration = require("ci.orchestration")
   local env: {string:string} = { COSMIC_CI_REQUIRE_SANDBOX = "1",
@@ -1934,7 +1934,7 @@ local function test_noexec_launcher_declares_its_grant_and_keeps_keyed_verdicts(
 end
 
 --- A suite on a leg is given the requirements the leg promises
---- (ci/capabilities.json) and its name, so a held `cosmic test`
+--- (ci/capabilities.json) and its name, so its `cosmic test`
 --- fails a module for lacking one; a worker that is no leg's is given
 --- none, and a list the caller set is left alone.
 local function test_a_leg_is_given_the_requirements_it_promises()
@@ -1947,7 +1947,8 @@ local function test_a_leg_is_given_the_requirements_it_promises()
   mac = Orchestration.promise(mac)
   assert(mac["COSMIC_TEST_LEG"] == "macos-aarch64")
   local given = "," .. assert(mac["COSMIC_TEST_PROMISES"]) .. ","
-  assert(given:find(",path:/bin/sh,", 1, true) and given:find(",path:/usr/bin/env,", 1, true),
+  assert(given:find(",path:/bin/sh,", 1, true) and given:find(",path:/usr/bin/env,", 1, true) and
+      given:find(",loopback,", 1, true),
     mac["COSMIC_TEST_PROMISES"])
   assert(not given:find(",sandbox,", 1, true) and not given:find(",nest,", 1, true),
     mac["COSMIC_TEST_PROMISES"])
@@ -1962,7 +1963,7 @@ local function test_a_leg_is_given_the_requirements_it_promises()
 end
 
 --- The portable suite is promised `portable` beside its leg's names, once,
---- so a held run fails a module that requires it and finds it n/a; a suite
+--- so the leg's run fails a module that requires it and finds it n/a; a suite
 --- that is promised nothing is left so.
 local function test_the_portable_suite_is_promised_portable()
   local Orchestration = require("ci.orchestration")

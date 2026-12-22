@@ -192,8 +192,9 @@ end
 --- A held run (COSMIC_CI_REQUIRE_SANDBOX=1,
 --- COSMIC_TEST_SANDBOX=1) fails a module for an absence of a requirement
 --- its leg promises (COSMIC_TEST_PROMISES), naming the requirement and the
---- leg (COSMIC_TEST_LEG); one it does not promise it passes, and a run that
---- is not held ignores the promises. COSMIC_TEST_PLATFORM=other makes the
+--- leg (COSMIC_TEST_LEG); one it does not promise it passes. The run of a named
+--- leg does so held or not, as the macOS leg's is not, and a run that is
+--- neither ignores the promises. COSMIC_TEST_PLATFORM=other makes the
 --- Linux-class requirement absent as n/a, on any host.
 local function test_a_held_run_fails_what_its_leg_promised_and_lacks(tmp: string)
   local root = project(tmp)
@@ -226,17 +227,19 @@ error("a module with an absent requirement must not load")
     out, code = run(root, extra)
     assert(code == 0, out)
     assert(out:find("test: N/A  linux_test: 2 tests, requires nest: ", 1, true), out)
-    -- A run that is not held ignores what the leg promised.
-    extra["COSMIC_TEST_PROMISES"] = "nest,proc"
-    extra["COSMIC_CI_REQUIRE_SANDBOX"] = nil
-    out, code = run(root, extra)
-    assert(code == 0 and out:find("N/A  linux_test: 2 tests", 1, true) ~= nil, out)
   end
+  -- A run that is not held, and no leg's, ignores the promises; a leg's does not.
+  local unheld: mut {string:string} = { COSMIC_TEST_PLATFORM = "other", COSMIC_TEST_PROMISES = "nest,proc" }
+  local out, code = run(root, unheld)
+  assert(code == 0 and out:find("N/A  linux_test: 2 tests", 1, true) ~= nil, out)
+  unheld["COSMIC_TEST_LEG"] = "mac-test"
+  out, code = run(root, unheld)
+  assert(code ~= 0 and out:find("the leg mac-test promises nest", 1, true) ~= nil, out)
 end
 
 --- A test that skips and names the requirement it lacks (`Test.skip(reason, need)`) fails a held run whose
---- leg promises that requirement, naming the leg; one that names a requirement the leg does not promise, or
---- none, stays a skip, and a run that is not held ignores the promises.
+--- leg promises that requirement, naming the leg, and so does the run of a named leg that is not held; one that
+--- names a requirement the leg does not promise, or none, stays a skip, and any other run ignores the promises.
 local function test_a_held_run_fails_a_skip_for_what_its_leg_promised(tmp: string)
   local root = project(tmp)
   assert(Fs.write(root .. "/skips_test.tl", [[
@@ -256,6 +259,9 @@ local function test_names_nothing() Test.skip("no reason to run") end
   -- A run that is not held ignores the promises.
   out, code = run(root, { COSMIC_TEST_PROMISES = "nest" })
   assert(code == 0 and out:find("3 skipped", 1, true) ~= nil, out)
+  -- The run of a named leg does not.
+  out, code = run(root, { COSMIC_TEST_PROMISES = "nest", COSMIC_TEST_LEG = "mac-test" })
+  assert(code ~= 0 and out:find("skipped for nest, which the leg mac-test promises", 1, true) ~= nil, out)
 end
 
 --- A promise of a known name that breaks its rule fails a held run before

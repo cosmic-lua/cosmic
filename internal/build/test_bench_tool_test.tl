@@ -507,13 +507,24 @@ end
   assert(files["adder.tl"] ~= nil and files["adding_test.tl"] ~= nil and files["tally_test.tl"] == nil, out)
   out, code = run(root, { "--bench", "--against", id })
   assert(code == 0, out)
-  assert(out:find("none of the round's 2 source files changed since, and the binary is the same: an A/A", 1,
+  assert(out:find("none of the 2 source files its benches load changed since, and the binary is the same: an A/A", 1,
     true), out)
   assert(Fs.write(root .. "/adder.tl", "local function add(a: integer, b: integer): integer return b + a end\n" ..
       "return add\n"))
   out, code = run(root, { "--bench", "--against", id })
   assert(code == 0, out)
-  assert(out:find("1 source file of the round's 2 changed since: adder.tl\n", 1, true), out)
+  assert(out:find("1 source file of the 2 its benches load changed since: adder.tl\n", 1, true), out)
+  -- A round of two test files' benches names, for a compare of one of them, only the files that one loads.
+  out, code = run(root, { "--bench", "--rounds", "6", "--target-ms", "1", "adding_test.tl", "tally_test.tl" })
+  assert(code == 0, out)
+  local both = assert(out:match("kept round (bench%-%d+) in"), out)
+  assert(Fs.write(root .. "/adder.tl", "local function add(a: integer, b: integer): integer return a + b end\n" ..
+      "return add\n"))
+  out, code = run(root, { "--bench", "--against", both, "tally_test.tl" })
+  assert(code == 0 and out:find(" its benches load changed since", 1, true) ~= nil and
+      out:find("adder.tl", 1, true) == nil, out)
+  out, code = run(root, { "--bench", "--against", both, "adding_test.tl" })
+  assert(code == 0 and out:find("1 source file of the 2 its benches load changed since: adder.tl\n", 1, true) ~= nil, out)
   -- A compare's round keeps none: what changed since it is not known.
   local newer = assert(out:match("kept round (bench%-%d+) in"), out)
   out, code = run(root, { "--bench", "--against", newer })

@@ -661,7 +661,7 @@ end
 --- checked, and the caller that wants to stop returns itself.
 ---
 --- `need`, where the host's lack is one a leg can promise (`nest`, `all_cores`,
---- `landlock`: a name `requires` takes), names it: a held run whose leg promises
+--- `landlock`: a name `requires` takes), names it: the run of a CI leg that promises
 --- `need` fails the test instead of skipping it, as it fails a module that
 --- `requires` it, so a leg that loses what it promised does not stay green.
 --- @param reason what the host cannot give

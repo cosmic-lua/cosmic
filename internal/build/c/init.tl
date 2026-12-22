@@ -51,6 +51,7 @@ local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local Sandbox = require("cosmic.sandbox")
 local String = require("cosmic.string")
+local sys = require("cosmic.sys")
 local gen_syscalls = require("internal.build.gen_syscalls")
 local confine = require("internal.build.confine")
 local layout = require("internal.build.c.layout")
@@ -279,15 +280,20 @@ end
 --- and the test's own directories to change, beside the system's programs;
 --- `env`, their environment; and no network. Nil where they are started
 --- as they are: no test runs (`cosmic check`), a sandboxed worker holds them
---- with itself, or this host gives no such sandbox.
+--- with itself, or this host lacks what a policy needs (Landlock, user
+--- namespaces, a /proc of its own, and a root caller's right to map another
+--- user). internal/build/c/rules_test.tl skips for the last, naming `nest`, which fails the
+--- run of a CI leg that promises it.
 -- TODO: hold the compilers of `cosmic check` too, which run on every
 -- machine that checks the tree, once their start's cost is measured.
 local function compiler_policy(reads: {string}, writes: {string}, env: {string:string}): Sandbox.Policy?
   local own = confine.unheld_test()
-  if own == nil or not confine.own_proc_given() then return nil end
+  if own == nil then return nil end
   local abi, _ = confine.landlock_abi()
   local userns, _ = confine.userns_available()
-  if abi == nil or not userns then return nil end
+  if abi == nil or not userns or not confine.own_proc_given() or (sys.getuid() == 0 and not confine.may_map_ids()) then
+    return nil
+  end
   local grants: mut {Sandbox.Grant} = { { profile = "system" }, { profile = "programs" }, { calls = "fork" } }
   local function give(paths: {string}, letters: string)
     for _, path in ipairs(paths) do

@@ -498,7 +498,9 @@ int map_ids (int unmap_root, const char *uid_map, const char *gid_map, int *mapp
    * user its own does not map. So `spawn`'s `user` runs a root caller's
    * child as a user of its own instead, mapped from outside
    * ([`map_from_outside`]), which confines at any depth, as any mapped
-   * child does; `cosmic test` runs root's sandboxed workers so. */
+   * child does; `cosmic test` runs root's sandboxed workers so. A child
+   * so left unmapped that asked for a root of its own is refused it
+   * ([`build_root`]); one that asked for no more than a namespace runs. */
   *mapped = 1;
   /* The checked core's fault point "map_root" stands for the kernel's
    * refusal, which needs a root that gave CAP_SETFCAP up to see. */

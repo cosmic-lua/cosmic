@@ -188,8 +188,9 @@ function c_functions.prerequisites(): mut {string: string}
 end
 
 --- Known absent prerequisites, with their reasons. `promises` is the
---- held run's list, nil for an unheld one: no promised absence, refused
---- name or failed probe can remove a function's obligation.
+--- list the run holds its leg to, nil or none for a run that holds it to
+--- nothing: no promised absence, refused name or failed probe can remove a
+--- function's obligation.
 function c_functions.unavailable(answers: {host_requires.Answer}, promises?: {string}): {string: string}
   local out: mut {string: string} = {}
   for _, answer in ipairs(answers) do
@@ -320,7 +321,7 @@ end
 --- `sysname`, the host's uname(2) sysname, adds that host's own
 --- exemptions (`exempt_on`) to those every host shares.
 --- `unavailable` holds only prerequisites actually found absent, with
---- their reasons: never an unknown result or one a held run promised.
+--- their reasons: never an unknown result or one the run's leg promised.
 function c_functions.tally(functions: {Coverage.Function}, hits: Coverage.Hits,
                            sources?: {string: {string}}, sysname?: string,
                            unavailable?: {string: string}): c_functions.Tally

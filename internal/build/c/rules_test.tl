@@ -801,7 +801,7 @@ local function test_a_compiler_reads_no_path_it_was_not_given(tmp: string)
   if not sandboxed and not not_found then
     -- The kernel could confine none: the compiler read what it found,
     -- which, not being C, it reports errors for rather than findings.
-    Test.skip("a compiler ran unconfined, and read " .. root .. "/AGENTS.md")
+    Test.skip("a compiler ran unconfined, and read " .. root .. "/AGENTS.md", "nest")
     return
   end
   assert(outcome.findings == nil, "the header was read")

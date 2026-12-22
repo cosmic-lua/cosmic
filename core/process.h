@@ -601,7 +601,7 @@ COSMIC_SYSCALL(promise_filter, 3);
 /*
  * --- The numbers this table's calls take, from this build.
  * ---@class Constants
- * ---@field UNVEIL_MAX integer the most paths a sandbox unveils, its reads and writes together
+ * ---@field UNVEIL_MAX integer the most paths a sandbox binds in its root
  * ---@field SIGNAL_STAMP_UNIT integer what a stamp counts each caught signal as, above the last one's number
  * ---@field SPAWN_PLACED_ABOVE integer how many descriptors `spawn` places above the highest it hands a child, besides a copy of each it hands
  * ---@field SEATBELT_PARAMETER_MAX integer the most parameters a `seatbelt` profile takes

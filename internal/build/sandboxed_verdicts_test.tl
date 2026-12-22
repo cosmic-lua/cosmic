@@ -22,6 +22,7 @@ local Sqlite = require("cosmic.sqlite")
 local Clock = require("cosmic.clock")
 local sys = require("cosmic.sys")
 local artifact = require("internal.build.artifact")
+local build_paths = require("internal.build.paths")
 local confine = require("internal.build.confine")
 local harness_epoch = require("internal.build.harness_epoch")
 local Test = require("cosmic.test")
@@ -184,6 +185,33 @@ local function test_a_run_reaches_the_same_keys_from_the_tools_stamps_as_without
   env["COSMIC_STAMPS"] = "0"
   local without = said("0 ran, 3 stood")
   assert(without:find("(0 compiled, ", 1, true) ~= nil and without:find(" parsed", 1, true) == nil, without)
+end
+
+--- A run that runs no test writes a closure store again, to hold it to its digest, where the row that says what the last
+--- sample was of names another projection or other digests; and writes none after a sample of the same.
+local function test_a_standing_run_samples_a_store_only_where_one_may_have_moved(tmp: string)
+  local _, said, root = seeded(tmp)
+  local records = support.build_dir(root) .. "/build.db"
+  local stores = build_paths.resolve(root).stores
+  local function sampled(): string
+    local _ = said("0 ran, 3 stood")
+    local db = assert(Sqlite.open(records))
+    local row = assert(db:one("SELECT value FROM meta WHERE key = 'store_sample'"), "no sample was recorded")
+    assert(db:close())
+    return row:text(1)
+  end
+  -- The first run wrote its stores, which is sample enough of them: the one after it takes the first.
+  local first = sampled()
+  -- A sample is written into the stores' directory and removed, which moves its times.
+  local before = assert(sys.stat(stores))
+  assert(sampled() == first)
+  local same = assert(sys.stat(stores))
+  assert(same.mtime == before.mtime and same.mtime_ns == before.mtime_ns, "a sample was taken where nothing moved")
+  -- A module no test loads moves the projection and no key.
+  assert(Fs.write(root .. "/suite/apart.tl", "local record apart\nend\nreturn apart\n"))
+  assert(sampled() ~= first, "no sample was taken of another projection")
+  local after = assert(sys.stat(stores))
+  assert(after.mtime ~= before.mtime or after.mtime_ns ~= before.mtime_ns, "the row moved with no sample taken")
 end
 
 --- Forced, by `--all` or COSMIC_TEST_ALL, every test runs.

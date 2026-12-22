@@ -29,11 +29,28 @@ local function test_a_cosmic_a_sandboxed_test_starts_relays_its_profile(tmp: str
   assert(Fs.mkdirs(root .. "/suite"))
   assert(Fs.write(root .. "/suite/starts_test.tl", [[
 local Child = require("cosmic.child")
+local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
+local Sandbox = require("cosmic.sandbox")
 local Test = require("cosmic.test")
 
-Test.policy { profiles = { "cosmic" } }
+Test.policy { profiles = { "cosmic", "proc" }, grants = { { calls = "nest" } } }
+
+-- Runs `cosmic sql "select 'WORD'"`, whose profile's command line would name `word`, under `policy` where one is given.
+local function selects(word: string, policy?: Sandbox.Policy)
+  local started = Test.cosmic({ "sql", "select '" .. word .. "'", "-", "--as", "csv" },
+    { policy = policy, input = "a\n1\n", stdout = "capture", stderr = "stdout", timeout_ns = Clock.seconds(60) })
+  local result, trouble = Child.run(started.argv, started.options)
+  assert(result ~= nil, trouble)
+  assert(result.code == 0, result.stdout)
+end
+
+-- A cosmic started under a policy is not handed the relay; the same one under none is.
+local function test_a_held_cosmic_relays_no_profile()
+  selects("free-start")
+  selects("held-start", {})
+end
 
 -- A profile directory the start names wins over the relay.
 local function test_a_cosmic_given_a_directory_profiles_into_it(tmp: string)
@@ -74,5 +91,8 @@ end
   assert(said:find(" --version\n", 1, true) ~= nil or said:sub(-10) == " --version", said)
   -- The one given a directory of its own wrote there, not to the relay.
   assert(said:find("--own-directory", 1, true) == nil, said)
-  assert(text:find("2 tests passed", 1, true) ~= nil, text)
+  -- Of the two that ran the same query, the one under a policy was handed no relay to write to.
+  assert(said:find("free-start", 1, true) ~= nil, said)
+  assert(said:find("held-start", 1, true) == nil, said)
+  assert(text:find("3 tests passed", 1, true) ~= nil, text)
 end

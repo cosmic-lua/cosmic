@@ -1,4 +1,4 @@
---- A strict raw start reports a namespace or idmapped-bind refusal
+--- A raw start reports a namespace or idmapped-bind refusal
 --- without needing the policy wrapper to map a user first. The start
 --- names no executable and binds only this test's scratch.
 
@@ -35,7 +35,7 @@ local function start(tmp: string, sandbox: raw_process.Sandbox, stage: string, m
   assert(errno == sys.ENOENT and why == "No such file or directory", why)
 end
 
-local function test_a_strict_namespace_start_refuses_explicitly_before_exec(tmp: string)
+local function test_a_raw_namespace_start_refuses_explicitly_before_exec(tmp: string)
   start(tmp, { offline = true, unveil = root_fixture.of { reads = {}, writes = {} },
     promises = { "nest" } }, "this sandbox's user, mount, pid or network namespace was refused")
 end

@@ -490,7 +490,7 @@ local function test_a_bind_from_a_descriptor_fails_where_its_path_was_swapped(tm
   local real = assert(sys.realpath(path))
   local held = assert(sys.open(path, sys.O_RDONLY))
   local function start(): (string?, string, integer)
-    local sandbox: raw_process.Sandbox = {   unveil = root_fixture.of { reads = reads, writes = {}, binds = { { path = real, idmap = false, fd = held } } } }
+    local sandbox: raw_process.Sandbox = { unveil = root_fixture.of { reads = reads, writes = {}, binds = { { path = real, idmap = false, fd = held } } } }
     local report = create(tmp .. "/report")
     local pid, why, errno = process.spawn({ path = probe, argv = { probe, "bound", real }, cwd = "/",
       stdout = report, stderr = report, sandbox = sandbox })

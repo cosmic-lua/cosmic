@@ -806,8 +806,10 @@ change where a module first requires it. `bin/cosmic check .`
 fails a requirement no leg promises, because a module that is n/a or
 skipped on every leg runs nowhere.
 
-A run that is not held ignores the promises. A held run (below) fails a
-module for an n/a or a skip of a requirement its leg promises. A promised
+A leg's run (`COSMIC_TEST_LEG` names the leg) fails a module for an n/a or
+a skip of a requirement the leg promises. This is so on macOS too, where
+no sandbox holds the run. A held run (below) does the same with no leg
+named. Any other run ignores the promises. A promised
 name whose base this cosmic does not know is left out, with a note: some
 legs start an older cosmic (the release, a rebuild's first stage), which
 no module needing the new name can run under. A name of a known base that
@@ -834,8 +836,9 @@ passes having checked nothing.
   it naming what it waits on.
 
 `Test.skip(reason, need)` names the requirement the skip stands for:
-one of the `requires` names, such as `"nest"`. In a held run
-(`COSMIC_CI_REQUIRE_SANDBOX=1` or `COSMIC_TEST_SANDBOX=1`), the test fails when the leg promises that
+one of the `requires` names, such as `"nest"`. In a leg's run or a held
+run (`COSMIC_CI_REQUIRE_SANDBOX=1` or
+`COSMIC_TEST_SANDBOX=1`), the test fails when the leg promises that
 name in ci/capabilities.json. A skip for a promised host
 fact cannot hide lost coverage. A skip with no `need`, or for a name
 the leg does not promise, stays a skip.
@@ -1423,9 +1426,10 @@ so it has no row either.
 
 ### coverage
 
-Every run records the lines the tests reached in the `coverage` table of
-the build directory's `build.db`. Each line has a row of `ran_at_ns` (when
-the run started), `path` (the module's name), `line` and `hit`. Query
+A run records the lines the tests reached in the `coverage` table of
+the build directory's `build.db`. A run after which nothing changed records none:
+the newest rows are its own. Each line has a row of `ran_at_ns` (when
+the run that recorded it started), `path` (the module's name), `line` and `hit`. Query
 the latest run with `cosmic sql --build`:
 
 ```text

@@ -355,9 +355,17 @@ end
 --- doc, the code) says nothing. [`FILE_BLOCK`] is the same cut in SQL.
 local function leading_block(text: string): string
   local out: mut {string} = {}
-  for line in (text:gsub("\r\n", "\n") .. "\n"):gmatch("([^\n]*)\n") do
-    if line:sub(1, 2) ~= "--" then break end
-    out[#out + 1] = line
+  local at = 1
+  -- Read a line at a time, since a build asks this of every module it holds and most of a file is past its block.
+  while text:sub(at, at + 1) == "--" do
+    local stop = text:find("\n", at, true)
+    if stop == nil then
+      out[#out + 1] = text:sub(at)
+      break
+    end
+    local last = if text:sub(stop - 1, stop - 1) == "\r" then stop - 2 else stop - 1 end
+    out[#out + 1] = text:sub(at, last)
+    at = stop + 1
   end
   return table.concat(out, "\n") .. "\n"
 end
