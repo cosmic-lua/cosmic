@@ -128,6 +128,9 @@ local function landed_line(number: integer): string
   return ("log --format=%%H --fixed-strings --grep=Landed-from: #%d at  "):format(number) .. MAIN
 end
 
+--- The search of main for a commit that takes `c1` back.
+local REVERTS <const> = "log --format=%H --fixed-strings --grep=This reverts commit c1 c1.." .. MAIN
+
 local EPOCH_FILE <const> = "internal/build/harness_epoch.tl"
 
 --- The search of a branch's own commits for a bump of the harness's epoch.
@@ -378,6 +381,7 @@ local function test_a_train_that_passed_lands()
     train(w, { 1, 2 }, "completed", "success", 1)
     if already then w.git["merge-base --is-ancestor " .. TRAIN_SHA .. " " .. MAIN] = "" end
     w.git[landed_line(1)] = "c1\n"
+    w.git[REVERTS] = ""
     w.get["issues/1/comments?per_page=100"] = "[" .. own(8, "x") .. "]"
     -- One that cannot be told is closed all the same.
     if already then w.status["PATCH issues/comments/8"] = 500 end
@@ -440,6 +444,7 @@ local function pushed_since(): World
   w.git["merge-base --is-ancestor aa1 bb1"] = ""
   w.git[landed_line(1)] = "c1\n"
   w.git["merge-base --is-ancestor c1 bb1"] = "!"
+  w.git[REVERTS] = ""
   w.git["rev-parse c1^{tree}"] = "def\n"
   w.git["commit-tree def -p c1 -p aa1 -m joined"] = "joined\n"
   w.git["merge-tree --write-tree --no-messages --name-only bb1 joined"] = "abc\n"
@@ -471,13 +476,16 @@ local function test_what_was_pushed_since_may_not_merge()
     ["What was pushed since conflicts with main"] = function(w: World)
       w.git[merge] = "!abc\nx.tl\ny.tl\n"
     end,
-    ["GitHub refused the push"] = function(w: World)
+    ["into this branch, for what was pushed since, failed"] = function(w: World)
       w.git[CAUGHT_UP] = "!"
       w.git["ls-remote origin refs/heads/b"] = "bb1\trefs/heads/b\n"
     end,
     [""] = function(w: World)
       w.git[CAUGHT_UP] = "!"
       w.git["ls-remote origin refs/heads/b"] = "cc1\trefs/heads/b\n"
+    end,
+    ["PATCH pulls/9"] = function(w: World)
+      w.get["issues/1/comments?per_page=100"] = "[" .. own(8, "<!-- off bb1 -->\\nx") .. "]"
     end,
     [" "] = function(w: World) w.git["rev-parse c1^{tree}"] = "!" end,
   }
@@ -488,7 +496,9 @@ local function test_what_was_pushed_since_may_not_merge()
     assert(#w.unknown == 0, table.concat(w.unknown, "\n"))
     assert(said:find("train/run-77-1 holds 1: #2", 1, true) ~= nil, said)
     local calls = table.concat(w.api, "|")
-    if want:find("%S") ~= nil then
+    if want == "PATCH pulls/9" then
+      assert(at(w.ran, CAUGHT_UP) == nil and calls:find("s/1", 1, true) == nil, "one off is left alone: " .. calls)
+    elseif want:find("%S") ~= nil then
       assert(calls:find(want, 1, true) ~= nil, want .. ": " .. calls)
     else
       assert(calls:find("s/1", 1, true) == nil, calls)
@@ -508,13 +518,30 @@ local function test_the_rest_of_one_that_landed_boards()
     w.git["log -1 --format=%B c1"] = "Fix 1 (#1)\n\nLanded-from: #1 at 0a1\n"
     w.git["merge-base --is-ancestor 0a1 aa1"] = if kept then "" else "!" end
     w.git["merge-base --is-ancestor c1 aa1"] = ""
+    w.git[bumps_of("aa1 ^0a1")] = ""
+    w.git["log --reverse --no-merges --format=%an <%ae> base..aa1 ^0a1"] = "B <b@b>\n"
+    w.git[REVERTS] = ""
     w.git["rev-list --count --no-merges base..aa1 ^0a1"] = "1\n"
     w.git["log --reverse --no-merges --format=%b base..aa1 ^0a1"] = "The rest.\n"
     local said = step(w)
     assert(said == "train/run-77-1 holds 1: #1", said)
     local made = w.ran[assert(at(w.ran, "commit --no-verify --quiet --cleanup=verbatim"))] or ""
-    assert((made:find("The rest.", 1, true) ~= nil) == kept, made)
+    assert((made:find("The rest.", 1, true) ~= nil) == kept and (made:find("--author=B ", 1, true) ~= nil) == kept, made)
   end
+end
+
+--- Main took the change back since, so its commit of it stands for nothing: the branch boards as it is, and is not
+--- merged with that commit, which would take the change out of it.
+local function test_one_that_main_reverted_is_not_merged()
+  local w = world()
+  open(w, { 1 })
+  w.get["git/matching-refs/heads/train/run-"] = "[]"
+  w.git[landed_line(1)] = "c1\n"
+  w.git["log -1 --format=%B c1"] = "Fix 1 (#1)\n\nLanded-from: #1 at 0a1\n"
+  w.git[REVERTS] = "c2\n"
+  local said = step(w)
+  assert(said == "train/run-77-1 holds 1: #1", said)
+  assert(at(w.ran, "commit-tree") == nil, table.concat(w.ran, "\n"))
 end
 
 --- A train that main moved past is built again, whatever its run does, and

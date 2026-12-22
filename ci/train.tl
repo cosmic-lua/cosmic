@@ -488,15 +488,35 @@ local function members_of(c: Train.Context, sha: string): {Member}?
   return members
 end
 
---- The heads of `number` main holds, each with the commit that brought it, newest first.
+--- The heads of `number` main holds, each with the commit that brought it, newest first. None that
+--- main reverted since: it holds the change no more, and a merge with that commit would take it out of the branch.
 local function landed_heads(c: Train.Context, number: integer): {Member}
   local found: mut {Member} = {}
   local line = "Landed-from: #" .. tostring(number) .. " at "
   for commit in git(c, { "log", "--format=%H", "--fixed-strings", "--grep=" .. line, MAIN }):gmatch("%x+") do
     local member = named_by(git(c, { "log", "-1", "--format=%B", commit }), commit)
-    if member ~= nil and member.number == number then found[#found + 1] = member end
+    if member ~= nil and member.number == number and
+        git(c, { "log", "--format=%H", "--fixed-strings", "--grep=This reverts commit " .. commit, commit .. ".." .. MAIN }) == "" then
+      found[#found + 1] = member
+    end
   end
   return found
+end
+
+--- What the branch at `head` of `number` adds to `base`, as `git log` takes it: without what landed with an older
+--- head, unless there is nothing else.
+local function own_range(c: Train.Context, number: integer, base: string, head: string): {string}
+  local whole = base .. ".." .. head
+  local range: mut {string} = { whole }
+  for _, member in ipairs(landed_heads(c, number)) do
+    if c.git({ "merge-base", "--is-ancestor", member.head, head }).ok then
+      range[#range + 1] = "^" .. member.head
+    end
+  end
+  if #range > 1 and git(c, { "rev-list", "--count", "--no-merges", table.unpack(range) }) == "0" then
+    return { whole }
+  end
+  return range
 end
 
 --- Merges main into the branch of `pull`, which was pushed to since main got
@@ -506,6 +526,7 @@ end
 --- joined. True where main holds all of it already, and nothing was pushed.
 local function caught_up(c: Train.Context, pull: PullItem, member: Member): boolean
   local head = pull.head.sha
+  if standing(c, pull.number, head).state == "off" then return false end
   local tree = git(c, { "rev-parse", member.commit .. "^{tree}" })
   local joined = git(c, { "commit-tree", tree, "-p", member.commit, "-p", member.head, "-m", "joined" })
   local merged = c.git({ "merge-tree", "--write-tree", "--no-messages", "--name-only", head, joined })
@@ -522,13 +543,13 @@ local function caught_up(c: Train.Context, pull: PullItem, member: Member): bool
     "Merge main, which holds #" .. tostring(pull.number) .. " up to " .. member.head })
   -- Never forced, so git refuses it where the branch was pushed to again: the next step makes another.
   if pushed(c, made .. ":refs/heads/" .. pull.head.ref, "") then
-    tell(c, pull.number, holds .. "What was pushed since stays open here, and lands with a later train. Main is merged into this branch for it: " ..
+    tell(c, pull.number, holds .. "What was pushed since stays open here, and lands with a later train, once its checks pass and, where it needs one, its new head is approved. Main is merged into this branch for it: " ..
         "fetch the branch before the next push.", true, "")
     return false
   end
   if git(c, { "ls-remote", "origin", "refs/heads/" .. pull.head.ref }):match("^%x+") == head then
-    put_off(c, pull, holds .. "GitHub refused the push that merges main into this branch, for what was pushed since. " ..
-        "Merge main, and keep this branch's side where main's is only the older push.")
+    put_off(c, pull, holds .. "The push that merges main into this branch, for what was pushed since, failed. " ..
+        "Delete this comment to have it tried again, or merge main, and keep this branch's side where main's is only the older push.")
   end
   return false
 end
@@ -555,8 +576,7 @@ local function close_landed(c: Train.Context, pulls: {PullItem}): {PullItem}
       end
     end
     local boards = commit == nil
-    if older ~= nil and not c.git({ "merge-base", "--is-ancestor", older.commit, pull.head.sha }).ok and
-        standing(c, pull.number, pull.head.sha).state ~= "off" then
+    if older ~= nil and not c.git({ "merge-base", "--is-ancestor", older.commit, pull.head.sha }).ok then
       local last = older
       boards = false
       local called, became = pcall(function(): boolean return caught_up(c, pull, last) end)
@@ -591,7 +611,7 @@ end
 local EPOCH_FILE <const> = "internal/build/harness_epoch.tl"
 local EPOCH_LINE <const> = 'harness_epoch%.epoch = "%d+%-(%x+)"'
 
---- Why `tree`, main with the change from `base` to `head`, may stand on verdicts no run of it earned, "" where it
+--- Why `tree`, main with the change that `range` names ([`own_range`]), may stand on verdicts no run of it earned, "" where it
 --- does not. A branch that bumped the epoch before it held main's newest bump must end on a token of neither: under
 --- either stand the verdicts earned without the other's change. A bump made on top of main's is no such one, whatever
 --- token it sets, nor is one whose token main retired, which came with a change that landed, unless the branch ends on
@@ -600,9 +620,11 @@ local EPOCH_LINE <const> = 'harness_epoch%.epoch = "%d+%-(%x+)"'
 --- history does not tell either from a resolution that kept a value. What it does not see is a rebase, which leaves no
 --- trace of when a bump was made. `--full-history`, as git else leaves out the side of a merge whose file was not
 --- kept, and `--cc`, which shows a token drawn in a merge.
-local function epoch_kept(c: Train.Context, base: string, head: string, tree: string): string
-  local bumps = git(c, { "log", "--full-history", "--cc", "--format=%x00%H", "--unified=0", base .. ".." .. head, "--",
-    EPOCH_FILE })
+local function epoch_kept(c: Train.Context, range: {string}, tree: string): string
+  local words: mut {string} = { table.unpack(range) }
+  words[#words + 1] = "--"
+  words[#words + 1] = EPOCH_FILE
+  local bumps = git(c, { "log", "--full-history", "--cc", "--format=%x00%H", "--unified=0", table.unpack(words) })
   if bumps:find("\n%++" .. EPOCH_LINE) == nil then return "" end
   local mains = c.git({ "show", MAIN .. ":" .. EPOCH_FILE })
   local merged = c.git({ "show", tree .. ":" .. EPOCH_FILE })
@@ -638,9 +660,11 @@ local function changed(c: Train.Context, members: {Member}): string
       return which .. " was closed or made a draft"
     end
     -- What was tested lands without what was pushed on top of it since, which stays for a later train.
-    if pull.head.sha ~= member.head and not (c.git({ "fetch", "--no-tags", "origin", pull.head.sha }).ok and
-        c.git({ "merge-base", "--is-ancestor", member.head, pull.head.sha }).ok) then
-      return which .. " no longer holds the commit that was tested"
+    if pull.head.sha ~= member.head then
+      git(c, { "fetch", "--no-tags", "origin", pull.head.sha })
+      if not c.git({ "merge-base", "--is-ancestor", member.head, pull.head.sha }).ok then
+        return which .. " no longer holds the commit that was tested"
+      end
     end
   end
   return ""
@@ -847,15 +871,8 @@ end
 --- The message of `pull`'s commit: its title, its own commits' messages
 --- since `base` (cut to [`MOST_BODY`]), and the lines that name the train's
 --- share of the checked suites and it. A `[skip ci]` in either would leave the whole train with no run.
-local function message_of(c: Train.Context, pull: PullItem, base: string, share: TrainSuites.Share): string
+local function message_of(c: Train.Context, pull: PullItem, range: {string}, share: TrainSuites.Share): string
   local head = pull.head.sha
-  local range: mut {string} = { base .. ".." .. head }
-  -- Not again what landed with an older head of it.
-  for _, member in ipairs(landed_heads(c, pull.number)) do
-    if c.git({ "merge-base", "--is-ancestor", member.head, head }).ok then
-      range[#range + 1] = "^" .. member.head
-    end
-  end
   local one = git(c, { "rev-list", "--count", "--no-merges", table.unpack(range) }) == "1"
   local body = git(c, { "log", "--reverse", "--no-merges", "--format=" .. (if one then "%b" else "* %s%n%n%b" end), table.unpack(range) })
   if #body > MOST_BODY then body = body:sub(1, MOST_BODY) .. "\n(cut)" end
@@ -897,7 +914,8 @@ local function board_or_raise(c: Train.Context, pull: PullItem, share: TrainSuit
     put_off(c, pull, "This branch changes nothing main does not hold already.")
     return "off"
   end
-  local kept = epoch_kept(c, base, head, tree)
+  local range = own_range(c, pull.number, base, head)
+  local kept = epoch_kept(c, range, tree)
   if kept ~= "" then
     put_off(c, pull, kept)
     return "off"
@@ -907,9 +925,9 @@ local function board_or_raise(c: Train.Context, pull: PullItem, share: TrainSuit
   if not c.git({ "merge", "--squash", head }).ok or c.git({ "diff", "--cached", "--quiet" }).ok then
     return "waits"
   end
-  local author = git(c, { "log", "--reverse", "--no-merges", "--format=%an <%ae>", base .. ".." .. head }):match("^[^\n]+")
+  local author = git(c, { "log", "--reverse", "--no-merges", "--format=%an <%ae>", table.unpack(range) }):match("^[^\n]+")
   git(c, { "commit", "--no-verify", "--quiet", "--cleanup=verbatim",
-    "--author=" .. assert(author, "it has no commit of its own"), "--message=" .. message_of(c, pull, base, share) })
+    "--author=" .. assert(author, "it has no commit of its own"), "--message=" .. message_of(c, pull, range, share) })
   return "on"
 end
 
