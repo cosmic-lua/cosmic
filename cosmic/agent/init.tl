@@ -70,7 +70,7 @@
 --- Each message, and each tool's whole output, is kept in sessions.db
 --- before it is shown (`cosmic docs cosmic.agent.sessions`). So a run that ends in
 --- the middle of a turn loses nothing it showed, and `cosmic agent resume`
---- (or ask or chat, which go on with the newest session) takes the turn up where it was:
+--- (or ask or chat with --continue) takes the turn up where it was:
 --- each tool call that ended gets its kept output as its result, one
 --- that never ended gets a result of interrupted, not run again, and the
 --- request the run was in is sent again. A turn is started again at
@@ -1168,7 +1168,7 @@ local function call(s: Agent.Session, r: Sessions.Request, warming?: integer, su
   -- Audio kept by another provider (a resumed session) would only fail at the API, every turn.
   if not provider.takes_audio and s.holds_audio then
     return failed("this session holds audio, which the " .. provider.name .. " provider takes no audio of: " ..
-        "go on with --provider openrouter, or start a fresh session with --new")
+        "go on with --provider openrouter, or start a fresh session (without --continue)")
   end
   local input = input_of(s, warming, summing == true)
   local sum_up = provider.summary

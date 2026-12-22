@@ -10,12 +10,13 @@
 --- `cosmic agent ask [prompt...]` runs one prompt to the end: the words
 --- given, else all of standard input. `chat` takes a prompt a line, in
 --- one conversation, until `/exit` or the end of standard input. `resume`
---- finishes the turn a run left unfinished. ask and chat go on with the
---- newest session here unless `--new`; `--fork` goes on in a copy of
---- one. `rpc` runs one session for
---- another program. `sessions` lists the newest sessions in the working
---- directory, `prompt` prints the system prompt the model reads (then the
---- working directory, which follows it past its cache mark), and
+--- finishes the turn a run left unfinished. `rpc` runs one session for
+--- another program, and `serve` shows one as a web page. ask, chat, rpc
+--- and serve start a session: `--continue` goes on with the newest one
+--- here instead, `--session` with any, and `--fork` in a copy of one. `sessions` lists the newest sessions in the working
+--- directory, `prompt` prints what the model reads before a prompt (the
+--- system prompt, then the working directory and the MCP servers, which
+--- follow it past its cache mark, then the run tool's description), and
 --- `policy` the sandbox the tools would run under (`policy clear-home`
 --- empties the commands' kept home).
 ---
@@ -571,12 +572,11 @@ local function sweep_after(r: Run, got: Flags.Parsed, s: Agent.Session)
 end
 
 --- The session the options of `got` name, kept in `db`, or nil and why.
---- Where `newest`, no session named is the newest in the directory; where `by_default`, the newest is gone on with
---- unless --new, and a fresh one starts where there is none, or another run holds it. `items` are what the prompt
---- carries beside its words: sound on a provider that takes none, or more than the session may keep, is refused before
---- any session row.
+--- With no --session, it is the newest in the directory under --continue or --fork, or where `newest`, and else a
+--- fresh one. `items` are what the prompt carries beside its words: sound on a provider that takes none, or more than
+--- the session may keep, is refused before any session row.
 local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boolean,
-                       by_default: boolean, items: {Attachment.Item}): Opened?, string
+                       items: {Attachment.Item}): Opened?, string
   local budget: Agent.Budget? = nil
   local limits = got.values["--budget"]
   if limits ~= nil then
@@ -588,35 +588,27 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
   if forge == nil then return nil, tostring(forge_why) end
   local github = if forge ~= false then forge else nil end
   local here = cwd(r)
-  local fresh, fork = got.set["--new"] == true, got.set["--fork"] == true
-  if fresh and (newest or fork or got.set["--continue"] == true or got.values["--session"] ~= nil) then
-    return nil, "--new starts a session, so it takes no --continue, --session or --fork, and resume none"
-  end
-  -- Only the default goes past a session another run holds; a session asked for by name or flag is refused.
-  local asked = got.values["--session"] ~= nil or got.set["--continue"] == true or newest or fork
+  local fork = got.set["--fork"] == true
   local id: integer? = nil
   local given = got.values["--session"]
   if given ~= nil then
     local n, _ = Number.integer(given)
     if n == nil then return nil, "--session takes a session's id" end
     id = n
-  elseif got.set["--continue"] == true or newest or fork or (by_default and not fresh) then
+  elseif got.set["--continue"] == true or newest or fork then
     local latest, why = Sessions.latest(db, here)
-    if latest == nil and why ~= "" then return nil, why end
-    -- Going on is the default, so a directory with no session yet starts one.
-    if latest == nil and asked then return nil, "no session in " .. here .. " to go on with" end
+    if latest == nil then
+      return nil, if why ~= "" then why else "no session in " .. here .. " to go on with" end
+    end
     id = latest
   end
   local lock: integer? = nil
-  local passed: integer? = nil
   -- A fork holds the other session while it copies it, so it never copies a turn another run is in.
   if id ~= nil then
     local fd, hold_why = hold_session(r, id)
-    if fd == nil and hold_why ~= "" then return nil, hold_why end
-    if fd == nil and asked then
-      return nil, "session " .. tostring(id) .. " is in use by another run"
+    if fd == nil then
+      return nil, if hold_why ~= "" then hold_why else "session " .. tostring(id) .. " is in use by another run" end
     end
-    if fd == nil then passed, id = id, nil end
     lock = fd
   end
   local function refused(why: string): (nil, string)
@@ -691,14 +683,11 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
     lock = fd
     if forked ~= nil then
       r.io.err("cosmic: agent: session " .. tostring(started) .. ", forked from session " .. tostring(forked))
-    elseif passed ~= nil then
-      r.io.err("cosmic: agent: session " .. tostring(passed) .. " is in use by another run; started session " ..
-          tostring(started))
     end
   elseif #held > 0 then
     local unfinished = if not ended then ", and first finishes the turn it left unfinished" else "" end
     r.io.err("cosmic: agent: going on with session " .. tostring(id) .. " (" .. String.counted(#held, "message") ..
-        ", " .. model .. unfinished .. "); --new starts a fresh one")
+        ", " .. model .. unfinished .. ")")
   end
   local forge_of_session: AgentGithub.Forge? = nil
   if github ~= nil then
@@ -795,8 +784,7 @@ local function with_session(r: Run, name: string, got: Flags.Parsed, go: functio
     r.complain(name .. ": " .. why)
     return bare.failed
   end
-  -- ask and chat go on with the newest session here unless told not to.
-  local opened, session_why = session(r, got, db, newest == true, name == "ask" or name == "chat", items or {})
+  local opened, session_why = session(r, got, db, newest == true, items or {})
   local code = bare.refused
   if opened == nil then
     r.complain(name .. ": " .. session_why)
@@ -1232,10 +1220,24 @@ local function prompt(r: Run, got: Flags.Parsed): integer
     r.complain("prompt: " .. loads_why)
     return bare.refused
   end
-  -- The system prompt, then the working directory that follows it.
-  say(r.io, Prompt.build(here, Prompt.contexts(here, r.complain), { commands = got.set["--commands"] == true,
-    loads = loads }) .. "\n\n" ..
-      Prompt.where(here))
+  local forge, forge_why = AgentGithub.from(r.io.env)
+  if forge == nil then
+    r.complain("prompt: " .. tostring(forge_why))
+    return bare.refused
+  end
+  local servers, servers_why = mcp_servers(r, got)
+  if servers == nil then
+    r.complain("prompt: " .. servers_why)
+    return bare.refused
+  end
+  local commands = got.set["--commands"] == true
+  -- The system prompt, then the working directory and the MCP servers that follow it, then the tools.
+  local parts: mut {string} = { Prompt.build(here, Prompt.contexts(here, r.complain), { commands = commands,
+    loads = loads, github = if forge ~= false then forge.prefix else nil end }), Prompt.where(here, servers) }
+  for _, t in ipairs(Tools.all()) do
+    parts[#parts + 1] = "<tool name=\"" .. t.name .. "\">\n" .. Tools.described(t, commands) .. "\n</tool>"
+  end
+  say(r.io, table.concat(parts, "\n\n"))
   return bare.ok
 end
 

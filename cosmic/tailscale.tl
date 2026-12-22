@@ -2,8 +2,8 @@
 --- a tailnet address belongs to, the node's status and preferences, a
 --- TLS certificate for its `ts.net` name, a ping across the tailnet,
 --- files sent and received with Taildrop, the daemon's stream of
---- events, and sites and ports put up through Serve and Funnel for as
---- long as the program runs ([`Client.serve`]).
+--- events, and a site put up through Serve or Funnel for as long as
+--- the program runs ([`Client.serve`]).
 ---
 ---     local Tailscale = require("cosmic.tailscale")
 ---     local ts = assert(Tailscale.connect())
@@ -211,12 +211,14 @@ local PREFS <const> = Shape.record_of("WirePrefs")
 local PING <const> = Shape.record_of("WirePing")
 local NOTIFY <const> = Shape.record_of("WireNotify")
 
---- What a call of the LocalAPI came to: the body of a 200, or why not.
+--- What a call of the LocalAPI came to: the body of a 2xx, or why not.
 local record Answer
   body?: string
   reason: string
   --- The reply's status; 0 where there was none.
   status: integer
+  --- The reply's headers; none where there was none.
+  headers: {string: string}
 end
 
 --- Where the daemon listens, and what proves the caller may talk to it.
@@ -454,67 +456,30 @@ local record WatchOptions
   engine?: boolean
 end
 
---- What one path of a [`ServeSite`] responds with: exactly one field.
+--- What [`Client.serve`] puts up: a web server the daemon runs on a port
+--- of the node's tailnet name, over HTTPS with the node's `ts.net`
+--- certificate, which passes every request on to a local server.
 ---
---- A handler is open to every peer the tailnet's policy lets reach the
---- site's port, and with [`ServeSite.funnel`] to anyone on the internet.
---- Each request to its path reaches the local server, file or directory
---- as the daemon's own machine would, so a `proxy` to a service that
---- trusts local callers, or a `path` holding more than the site should
---- show, opens that to them. A request through Funnel names no tailnet
---- user. Check who asks in the service itself where it matters.
-local record ServeHandler
-  --- The URL of a local server the daemon passes requests to, with
-  --- the `Tailscale-User-*` headers that name the tailnet user:
-  --- `http://127.0.0.1:8080`, `https+insecure://...` to skip
-  --- checking its certificate, or `unix:/path` for a server at a unix
-  --- socket, which only the users who can reach the path can send to.
-  proxy?: string
-  --- A body the daemon responds with itself.
-  text?: string
-  --- A file or directory of the daemon's machine it serves.
-  path?: string
-  --- The capabilities the daemon passes on to `proxy`, in a
-  --- `Tailscale-App-Capabilities` header: those of each name here the
-  --- tailnet policy grants the peer (`example.com/cap/admin`).
-  accept_caps?: {string}
-end
-
---- A web server the daemon runs on a port of the node's tailnet name.
-local record ServeSite
-  --- The port: 443 by default, 80 where `http` is set.
+--- The site is open to every peer the tailnet's policy lets reach the
+--- port, and with `funnel` to anyone on the internet. Each request
+--- reaches the local server as the daemon's own machine would, so a
+--- service that trusts local callers is opened to them: check who asks in
+--- the service itself where it matters. The daemon sets `X-Forwarded-For`
+--- to the address a request came from, which [`Client.whois`] names, and
+--- `Tailscale-Funnel-Request: ?1` on one Funnel brought.
+local record ServeSpec
+  --- The URL of the local server: `http://127.0.0.1:8080`,
+  --- `https+insecure://...` to skip checking its certificate, or
+  --- `unix:/path` for a server at a unix socket, which only the users who
+  --- can reach the path can send to.
+  proxy: string
+  --- The port of the node's name: 443 by default.
   port?: integer
-  --- Plain HTTP rather than HTTPS with the node's `ts.net` certificate.
-  http?: boolean
   --- Open the site to the internet as well (Funnel): ports 443, 8443
   --- and 10000 only, and only where the tailnet's policy lets the
   --- node.
   funnel?: boolean
-  --- What each path responds with, by the path it is mounted at (`/`,
-  --- `/api`); the longest that a request's path starts with wins.
-  handlers: {string: ServeHandler}
-end
-
---- A TCP port of the node the daemon passes on, bytes as they come.
-local record ServeForward
-  --- The node's port the connections come to.
-  port: integer
-  --- Where the connections go: `127.0.0.1:5432`.
-  to: string
-  --- End TLS with the node's `ts.net` certificate before passing the
-  --- bytes on.
-  terminate_tls?: boolean
-  --- Open the port to the internet as well, as [`ServeSite.funnel`].
-  funnel?: boolean
-end
-
---- What [`Client.serve`] puts up. Two entries may not share a port.
-local record ServeSpec
-  --- The web servers, one a port.
-  sites?: {ServeSite}
-  --- The TCP ports passed on, one a port.
-  forwards?: {ServeForward}
-  --- The name the sites take requests at: the node's first certificate
+  --- The name the site takes requests at: the node's first certificate
   --- name by default, else its MagicDNS name.
   domain?: string
 end
@@ -729,16 +694,148 @@ end
 --- to megabytes.
 local REPLY_BYTES <const> = 256 * 1024 * 1024
 
---- `method` sent to `path` at `endpoint`, with `extra` headers, and the
---- whole reply, within `timeout_ns` (`default_ns` when nil, none when 0)
---- in all. It speaks
---- HTTP/1.1 over a connection of its own, which it closes, rather than
---- through [`cosmic.http`]: a wait here is [`cosmic.net`]'s, so in a task
---- of [`Poll.run`] (a server's handler) the other tasks run meanwhile.
-local function sent(endpoint: Endpoint, default_ns: integer, method: string, path: string, body?: string,
-                    timeout_ns?: integer, extra?: {string: string}): Http.Body?, string
-  local limit = timeout_ns or default_ns
-  local deadline = if limit == 0 then nil else Clock.monotonic_ns() + limit end
+--- A request of the LocalAPI, as [`exchange`] sends it.
+local record Ask
+  method: string
+  path: string
+  --- Headers besides those every request has.
+  headers?: {string: string}
+  --- The body, whole.
+  body?: string
+  --- The body as it is read, of `size` bytes, in place of `body`.
+  file?: Stream.Reader
+  size?: integer
+  --- How long the next wait may take, nil for no limit: to connect or
+  --- write, or with `replying`, to read the reply.
+  limit: function(replying: boolean): integer?
+  --- The most bytes of the reply's body; nil for no bound.
+  most?: integer
+end
+
+--- The daemon's reply: its status and headers, and its body as it
+--- arrives over the connection it holds. A wait here is [`cosmic.net`]'s,
+--- so in a task of [`Poll.run`] the other tasks run meanwhile. Its
+--- failures are a read's, as the connection gives them, or the refusal of
+--- a reply it cannot read.
+local class Reply is Stream.Reader
+  --- The status; 0 until [`head`] read it.
+  mut status: integer
+  --- The headers, by name in lowercase.
+  mut headers: {string: string}
+  --- Internal: the connection.
+  conn: Net.Conn
+  --- Internal: [`Ask.limit`].
+  limit: function(replying: boolean): integer?
+  --- Internal: the reply, read a step at a time.
+  steps: Message.StepReader
+  --- Internal: the last bytes read.
+  mut chunk: string
+  --- Internal: where in `chunk` the bytes not yet fed start.
+  mut at: integer
+  --- Internal: set once the last step took every byte, so the next
+  --- needs more from the connection.
+  mut hungry: boolean
+  --- Internal: bytes of the body decoded and not yet handed out.
+  mut rest: string
+  --- Internal: set at the reply's end.
+  mut ended: boolean
+  --- Internal: why the reply cannot be read, for every read after.
+  mut refused?: Failure
+  --- Internal: set by `close`.
+  mut closed: boolean
+  --- Not offered: the reply is read in order.
+  skip?: function(Reply, integer): (true) | (nil, Failure)
+
+  --- Internal: the reply's next step: fed from `chunk` while the last
+  --- took no `more`, even past its end (where a message that ended there
+  --- is `done`), else from the connection's next bytes.
+  function step(self): (Message.Step) | (nil, Failure)
+    local held = self.refused
+    if held ~= nil then return nil, held end
+    local step: Message.Step
+    if self.hungry then
+      self.conn:set_timeout(self.limit(true))
+      local got, why = self.conn:read()
+      if got == nil then return nil, why end
+      if got == false then
+        step = self.steps:finish()
+      else
+        self.chunk, self.at = got, 1
+        step = self.steps:feed(got, 1)
+      end
+    else
+      step = self.steps:feed(self.chunk, self.at)
+    end
+    self.at = step.next
+    self.hungry = step.status == "more"
+    if step.status == "refused" or step.status == "empty" then
+      local why = Failure.new("the daemon's reply: " .. (if step.reason ~= "" then step.reason else step.status end))
+      self.refused = why
+      return nil, why
+    end
+    return step
+  end
+
+  --- Internal: reads the status and the headers.
+  function head(self): (true) | (nil, Failure)
+    while true do
+      local step, why = self:step()
+      if step == nil then return nil, why end
+      local response = step.response
+      if response ~= nil then
+        -- The daemon sends no interim reply; one would not be its response.
+        if response.status < 200 then return nil, Failure.new("the daemon's reply is interim") end
+        self.status, self.headers = response.status, response.headers
+        return true
+      end
+    end
+  end
+
+  --- The next bytes of the body, at most `max_bytes` (what the daemon
+  --- sent, by default); `false` at its end, or nil and a [`Failure`],
+  --- also where the connection ends before the body does.
+  function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
+    if self.closed then return nil, Failure.new("the reply is closed") end
+    if max_bytes ~= nil and max_bytes < 1 then
+      error("tailscale: read's max_bytes must be positive", 2)
+    end
+    while self.rest == "" do
+      if self.ended then return false end
+      local step, why = self:step()
+      if step == nil then return nil, why end
+      if step.status == "data" then
+        self.rest = step.piece or ""
+      elseif step.status == "done" then
+        self.ended = true
+      end
+    end
+    local out = self.rest
+    if max_bytes ~= nil and #out > max_bytes then
+      self.rest = out:sub(max_bytes + 1)
+      return out:sub(1, max_bytes)
+    end
+    self.rest = ""
+    return out
+  end
+
+  --- Ends the reply, and the connection. Safe to call more than once.
+  function close(self): (true) | (nil, Failure)
+    if self.closed then return true end
+    self.closed = true
+    return self.conn:close()
+  end
+
+  function __close(self)
+    local _, _ = self:close()
+  end
+end
+
+--- Sends `ask` to `endpoint`, and returns the reply once its head is
+--- read, whatever its status, or why there is none. It speaks HTTP/1.1
+--- over a connection of its own, which the reply holds, rather than
+--- through [`cosmic.http`], which cannot check who listens before it
+--- sends the token.
+local function exchange(endpoint: Endpoint, ask: Ask): Reply?, string
   local headers: mut {string: string} = {
     ["Host"] = HOST,
     ["Tailscale-Cap"] = CAPABILITY,
@@ -747,52 +844,123 @@ local function sent(endpoint: Endpoint, default_ns: integer, method: string, pat
   }
   local token = endpoint.token
   if token ~= nil then headers["Authorization"] = "Basic " .. Codec.base64(":" .. token) end
-  if body ~= nil then headers["Content-Type"] = "application/json" end
-  for name, value in pairs(extra or {}) do
+  local body = ask.body
+  local file, size = ask.file, ask.size or 0
+  if file ~= nil then
+    headers["Content-Type"] = "application/octet-stream"
+    headers["Content-Length"] = tostring(size)
+  elseif body ~= nil then
+    headers["Content-Type"] = "application/json"
+  elseif ask.method ~= "GET" then
+    -- A POST with no body says so, as the daemon's own client does.
+    body = ""
+  end
+  for name, value in pairs(ask.headers or {}) do
     headers[name] = value
   end
-  -- A POST with no body says so, as the daemon's own client does.
-  local sending = body or (if method == "GET" then nil else "" end)
-  local request, bad = Message.format_request({ method = method, target = path, headers = headers, body = sending })
+  local request, bad = Message.format_request({ method = ask.method, target = ask.path, headers = headers, body = body })
   if request == nil then return nil, "tailscale: " .. tostring(bad) end
-  local conn <close>, why = dialed(endpoint, Clock.left(deadline))
+  local conn, why = dialed(endpoint, ask.limit(false))
   if conn == nil then return nil, why end
-  conn:set_timeout(Clock.left(deadline))
+  local reply: Reply = { status = 0, headers = {}, conn = conn, limit = ask.limit,
+    steps = Message.response_steps({ body_bytes = ask.most }), chunk = "", at = 1, hungry = true, rest = "",
+    ended = false, refused = nil, closed = false, skip = nil }
+  local function failed(reason: string | Failure): Reply?, string
+    local _, _ = reply:close()
+    return nil, "tailscale: " .. tostring(reason)
+  end
+  conn:set_timeout(ask.limit(false))
   local wrote, refused = conn:write(request)
-  if not wrote then return nil, "tailscale: " .. tostring(refused) end
-  local reader = Message.response_reader({ body_bytes = REPLY_BYTES })
-  while true do
-    conn:set_timeout(Clock.left(deadline))
-    local chunk, trouble = conn:read()
-    local read = if chunk == false then reader:finish() elseif chunk ~= nil then reader:feed(chunk) else nil end
-    if read == nil then return nil, "tailscale: " .. tostring(trouble) end
-    if read.status == "done" then
-      local response = read.response
-      if response == nil then return nil, "tailscale: the reply holds no response" end
-      -- The daemon sends no interim reply; one would not be its response.
-      if response.status < 200 then return nil, "tailscale: the daemon's reply is interim" end
-      return { status = response.status, body = response.body, headers = response.headers }, ""
+  if not wrote then return failed(refused) end
+  if file ~= nil then
+    local sent_bytes = 0
+    while true do
+      local chunk, trouble = file:read(65536)
+      if chunk == nil then return failed(trouble) end
+      if chunk == false then
+        break
+      end
+      sent_bytes = sent_bytes + #chunk
+      if sent_bytes > size then
+        return failed("the file is longer than its size, " .. tostring(size))
+      end
+      conn:set_timeout(ask.limit(false))
+      local put, lost = conn:write(chunk)
+      if not put then
+        -- The daemon may have cut the write short by refusing the
+        -- request: its refusal is the result, not the write's failure.
+        if reply:head() and reply.status >= 300 then return reply, "" end
+        return failed(lost)
+      end
     end
-    if read.status ~= "more" then
-      return nil, "tailscale: the daemon's reply: " .. (if read.reason ~= "" then read.reason else read.status end)
+    if sent_bytes ~= size then
+      return failed("the file is " .. String.counted(sent_bytes, "byte") .. ", not its size, " .. tostring(size))
     end
+  end
+  local read, trouble = reply:head()
+  if not read then return failed(trouble) end
+  return reply, ""
+end
+
+--- Why the daemon refused `path`, from the text of its reply.
+local function refusal(path: string, status: integer, text: string): string
+  local said = text:gsub("%s+$", "")
+  -- Some endpoints refuse with `{"error": "..."}`, others with text.
+  local decoded, _ = Json.decode_object(said)
+  local message = if decoded ~= nil then decoded["error"] else nil end
+  if message is string then said = message end
+  if said == "" then said = "status " .. tostring(status) end
+  return "tailscale: " .. (path:match("^[^?]*") or path) .. ": " .. said
+end
+
+--- The reply to `ask`, its body yet to be read, or why it is no 2xx.
+local function opened(endpoint: Endpoint, ask: Ask): Reply?, string
+  local reply, why = exchange(endpoint, ask)
+  if reply == nil then return nil, why end
+  if reply.status < 300 then return reply, "" end
+  -- What came of the reason is kept where the reply is cut short: a
+  -- daemon that refuses an upload may close on it.
+  local said = ""
+  while #said < 4096 do
+    local piece, _ = reply:read(4096 - #said)
+    if piece == nil or piece == false then
+      break
+    end
+    said = said .. piece
+  end
+  local _, _ = reply:close()
+  return nil, refusal(ask.path, reply.status, said)
+end
+
+--- An [`Ask.limit`] that holds each wait to `wait_ns`, 0 for no limit.
+local function each(wait_ns: integer): function(replying: boolean): integer?
+  return function(_: boolean): integer?
+    return if wait_ns == 0 then nil else wait_ns end
   end
 end
 
---- `path`'s body, or why it is not one of status 200.
-local function ok(endpoint: Endpoint, default_ns: integer, method: string, path: string, body?: string, timeout_ns?: integer): Answer
-  local got, why = sent(endpoint, default_ns, method, path, body, timeout_ns)
-  if got == nil then return { reason = why, status = 0 } end
-  if got.status ~= 200 then
-    local said = got.body:gsub("%s+$", "")
-    -- Some endpoints refuse with `{"error": "..."}`, others with text.
-    local refusal, _ = Json.decode_object(said)
-    local message = if refusal ~= nil then refusal["error"] else nil end
-    if message is string then said = message end
-    if said == "" then said = "status " .. tostring(got.status) end
-    return { reason = "tailscale: " .. (path:match("^[^?]*") or path) .. ": " .. said, status = got.status }
+--- `method` sent to `path` at `endpoint`, with `extra` headers, and the
+--- whole reply, within `timeout_ns` (0 for no limit) in all.
+local function sent(endpoint: Endpoint, timeout_ns: integer, method: string, path: string, body?: string,
+                    extra?: {string: string}): Http.Body?, string
+  local deadline = if timeout_ns == 0 then nil else Clock.monotonic_ns() + timeout_ns end
+  local reply <close>, why = exchange(endpoint, { method = method, path = path, headers = extra, body = body,
+    most = REPLY_BYTES, limit = function(_: boolean): integer? return Clock.left(deadline) end })
+  if reply == nil then return nil, why end
+  local text, trouble = Stream.read_all(reply)
+  if text == nil then return nil, "tailscale: " .. tostring(trouble) end
+  return { status = reply.status, body = text, headers = reply.headers }, ""
+end
+
+--- `path`'s body, as [`sent`] has it, or why it is not one of a 2xx.
+local function ok(endpoint: Endpoint, timeout_ns: integer, method: string, path: string, body?: string,
+                  extra?: {string: string}): Answer
+  local got, why = sent(endpoint, timeout_ns, method, path, body, extra)
+  if got == nil then return { reason = why, status = 0, headers = {} } end
+  if got.status >= 300 then
+    return { reason = refusal(path, got.status, got.body), status = got.status, headers = got.headers }
   end
-  return { body = got.body, reason = "", status = 200 }
+  return { body = got.body, reason = "", status = got.status, headers = got.headers }
 end
 
 --- Why a status that names no node of the daemon's own is refused.
@@ -815,118 +983,32 @@ local FUNNEL_PORTS <const>: {integer: boolean} = { [443] = true, [8443] = true, 
 --- another writer changed it between its read and its write.
 local SERVE_TRIES <const> = 8
 
---- Raises, naming `where`, unless `port` is one a node can serve.
-local function checked_port(port: integer, where: string): integer
+--- Raises, at the caller of [`Client.serve`], on a `spec` it cannot file.
+local function check_spec(spec: ServeSpec)
+  local port = spec.port or 443
   if math.type(port) ~= "integer" or port < 1 or port > 65535 then
-    error("tailscale: " .. where .. ".port must be 1 to 65535", 4)
+    error("tailscale: serve: port must be 1 to 65535", 3)
   end
-  return port
+  if spec.funnel == true and FUNNEL_PORTS[port] ~= true then
+    error("tailscale: serve: Funnel opens ports 443, 8443 and 10000 only, not " .. tostring(port), 3)
+  end
+  local proxy = tostring(spec.proxy)
+  if proxy:match("^https?://.") == nil and proxy:match("^https%+insecure://.") == nil and
+      proxy:match("^unix:/.") == nil then
+    error("tailscale: serve: proxy must be an http://, https:// or https+insecure:// URL, or unix:/path", 3)
+  end
 end
 
---- The daemon's handler for `handler`, mounted at `mount` of `where`;
---- raises on one that is not exactly one thing.
-local function handler_of(handler: ServeHandler, mount: string, where: string): {string: Json.Value}
-  if mount:sub(1, 1) ~= "/" then
-    error("tailscale: " .. where .. ": a mount path starts with /", 4)
-  end
-  local out: mut {string: Json.Value} = {}
-  local count = 0
-  local proxy = handler.proxy
-  if proxy ~= nil then
-    if proxy:match("^https?://.") == nil and proxy:match("^https%+insecure://.") == nil and
-        proxy:match("^unix:/.") == nil then
-      error("tailscale: " .. where .. "[" .. mount .. "].proxy must be an http://, https:// or " ..
-          "https+insecure:// URL, or unix:/path", 4)
-    end
-    out["Proxy"] = proxy
-    count = count + 1
-  end
-  if handler.text ~= nil then
-    out["Text"] = handler.text
-    count = count + 1
-  end
-  if handler.path ~= nil then
-    out["Path"] = handler.path
-    count = count + 1
-  end
-  if count ~= 1 then
-    error("tailscale: " .. where .. "[" .. mount .. "] takes exactly one of proxy, text and path", 4)
-  end
-  local caps = handler.accept_caps
-  if caps ~= nil and #caps > 0 then
-    if proxy == nil then
-      error("tailscale: " .. where .. "[" .. mount .. "].accept_caps needs a proxy", 4)
-    end
-    local names: mut {Json.Value} = {}
-    for _, name in ipairs(caps) do
-      names[#names + 1] = name
-    end
-    out["AcceptAppCaps"] = names
-  end
-  return out
-end
-
---- What [`Client.serve`] files for `spec` at `domain`, as the daemon's
---- JSON reads it, and the URLs of its sites. Raises on a spec it
---- cannot file: one of the wrong shape, or Funnel where it does not go.
-local function foreground_of(spec: ServeSpec, domain: string): {string: Json.Value}, {string}
-  local tcp: mut {string: Json.Value} = {}
-  local web: mut {string: Json.Value} = {}
-  local funnel: mut {string: Json.Value} = {}
-  local urls: mut {string} = {}
-  local used: mut {integer: boolean} = {}
-  local function claim(port: integer, where: string, opened: boolean)
-    if used[port] == true then
-      error("tailscale: " .. where .. ": port " .. tostring(port) .. " is served twice", 4)
-    end
-    used[port] = true
-    if opened and FUNNEL_PORTS[port] ~= true then
-      error("tailscale: " .. where .. ": Funnel opens ports 443, 8443 and 10000 only, not " .. tostring(port), 4)
-    end
-  end
-  for i, site in ipairs(spec.sites or {}) do
-    local where = "sites[" .. tostring(i) .. "]"
-    local plain = site.http == true
-    local port = checked_port(site.port or (if plain then 80 else 443 end), where)
-    if plain and site.funnel == true then
-      error("tailscale: " .. where .. ": Funnel serves HTTPS only, not plain HTTP", 3)
-    end
-    claim(port, where, site.funnel == true)
-    local host = domain .. ":" .. tostring(port)
-    local handlers: mut {string: Json.Value} = {}
-    local any = false
-    for mount, handler in pairs(site.handlers) do
-      handlers[mount] = handler_of(handler, mount, where .. ".handlers")
-      any = true
-    end
-    if not any then error("tailscale: " .. where .. ".handlers is empty", 3) end
-    tcp[tostring(port)] = if plain then { HTTP = true } else { HTTPS = true } end
-    web[host] = { Handlers = handlers }
-    if site.funnel == true then funnel[host] = true end
-    local default = if plain then 80 else 443 end
-    urls[#urls + 1] = (if plain then "http://" else "https://" end) .. domain ..
-      (if port == default then "" else ":" .. tostring(port) end) .. "/"
-  end
-  for i, forward in ipairs(spec.forwards or {}) do
-    local where = "forwards[" .. tostring(i) .. "]"
-    local port = checked_port(forward.port, where)
-    if forward.to:match("^.+:%d+$") == nil then
-      error("tailscale: " .. where .. ".to must be host:port", 3)
-    end
-    if forward.funnel == true and forward.terminate_tls ~= true then
-      error("tailscale: " .. where .. ": Funnel forwards only what it terminates TLS for (terminate_tls)", 3)
-    end
-    claim(port, where, forward.funnel == true)
-    local handler: mut {string: Json.Value} = { TCPForward = forward.to }
-    if forward.terminate_tls == true then handler["TerminateTLS"] = domain end
-    tcp[tostring(port)] = handler
-    if forward.funnel == true then funnel[domain .. ":" .. tostring(port)] = true end
-  end
-  if next(used) == nil then error("tailscale: serve takes at least one site or forward", 3) end
-  local config: mut {string: Json.Value} = { TCP = tcp }
-  if next(web) ~= nil then config["Web"] = web end
-  if next(funnel) ~= nil then config["AllowFunnel"] = funnel end
-  return config, urls
+--- What [`Client.serve`] files for `spec` at `domain` and `port`, as the
+--- daemon's JSON reads it.
+local function foreground_of(spec: ServeSpec, domain: string, port: integer): {string: Json.Value}
+  local host = domain .. ":" .. tostring(port)
+  local config: mut {string: Json.Value} = {
+    TCP = { [tostring(port)] = { HTTPS = true } },
+    Web = { [host] = { Handlers = { ["/"] = { Proxy = spec.proxy } } } },
+  }
+  if spec.funnel == true then config["AllowFunnel"] = { [host] = true } end
+  return config
 end
 
 --- The ports `config` (the daemon's JSON, or one of its foreground
@@ -939,23 +1021,6 @@ local function ports_of(config: {string: Json.Value}): {integer: boolean}
     if port ~= nil then ports[port] = true end
   end
   return ports
-end
-
---- How many handlers of `config` (a foreground entry) forward
---- capabilities, by a non-empty `AcceptAppCaps`.
-local function forwarding(config: {string: Json.Value}): integer
-  local count = 0
-  local web, _ = Json.to_object(config["Web"])
-  for _, site in pairs(web or {}) do
-    local fields, _ = Json.to_object(site)
-    local handlers, _ = Json.to_object((fields or {})["Handlers"])
-    for _, handler in pairs(handlers or {}) do
-      local body, _ = Json.to_object(handler)
-      local names, _ = Json.to_array((body or {})["AcceptAppCaps"])
-      if names ~= nil and #names > 0 then count = count + 1 end
-    end
-  end
-  return count
 end
 
 --- `why`, a read's failure, as this module says it: its text after
@@ -972,249 +1037,30 @@ end
 local class FileReader is Stream.Reader
   --- The file's size, in bytes, as the daemon names it.
   size: integer
-  --- Internal: the connection.
-  conn: Net.Conn
-  --- Internal: bytes read with the reply's head, not yet handed out.
-  mut rest: string
-  --- Internal: bytes left to hand out.
-  mut left: integer
-  --- Internal: set by `close`.
-  mut closed: boolean
+  --- Internal: the daemon's reply.
+  reply: Stream.Reader
   --- Not offered: a file is read in order.
   skip?: function(FileReader, integer): (true) | (nil, Failure)
 
   --- The next bytes of the file, at most `max_bytes` (64 KiB by
-  --- default); `false` at its end, or nil and a [`Failure`]. A connection that
-  --- ends before `size` bytes fails it.
+  --- default); `false` at its end, or nil and a [`Failure`]. A
+  --- connection that ends before `size` bytes fails it.
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
-    if self.closed then return nil, Failure.new("tailscale: the file is closed") end
-    if self.left == 0 then return false end
-    local most = math.min(max_bytes or 65536, self.left)
-    if most < 1 then error("tailscale: read's max_bytes must be positive", 2) end
-    local chunk: string
-    if self.rest ~= "" then
-      chunk = self.rest:sub(1, most)
-      self.rest = self.rest:sub(most + 1)
-    else
-      local got, why = self.conn:read(most)
-      if got == false then
-        return nil, Failure.new("tailscale: the daemon ended the file " .. String.counted(self.left, "byte") .. " short")
-      end
-      if got == nil then return nil, read_failure(why) end
-      chunk = got
+    if max_bytes ~= nil and max_bytes < 1 then
+      error("tailscale: read's max_bytes must be positive", 2)
     end
-    self.left = self.left - #chunk
-    return chunk
+    local got, why = self.reply:read(max_bytes or 65536)
+    if got == nil then return nil, read_failure(why) end
+    return got
   end
 
   --- Ends the transfer, and the connection. Safe to call more than once.
   function close(self): (true) | (nil, Failure)
-    if self.closed then return true end
-    self.closed = true
-    return self.conn:close()
+    return self.reply:close()
   end
 
   function __close(self)
     local _, _ = self:close()
-  end
-end
-
---- The headers of every request to the daemon, with `token`'s proof.
-local function base_headers(endpoint: Endpoint): mut {string: string}
-  local headers: mut {string: string} = {
-    ["Host"] = HOST,
-    ["Tailscale-Cap"] = CAPABILITY,
-    ["Connection"] = "close",
-    ["User-Agent"] = "cosmic",
-  }
-  local token = endpoint.token
-  if token ~= nil then headers["Authorization"] = "Basic " .. Codec.base64(":" .. token) end
-  return headers
-end
-
---- What [`exchanged`] returns: the reply's head, and the connection with
---- the bytes after the head that came with it.
-local record Exchange
-  response: Message.Response
-  conn: Net.Conn
-  rest: string
-end
-
---- `method` sent to `path` at `endpoint`, with `size` bytes of `body`
---- after the head where given, and the reply's head, read as it comes:
---- every wait, to connect, write or read, is held to `wait_ns`. A reply
---- that is no 2xx is read whole (4 KiB of it) and returned as a reason,
---- as `ok` returns one, with the connection closed.
-local function exchanged(endpoint: Endpoint, wait_ns: integer, method: string, path: string,
-                         body?: Stream.Reader, size?: integer): Exchange?, string
-  local headers = base_headers(endpoint)
-  if body ~= nil then
-    headers["Content-Type"] = "application/octet-stream"
-    headers["Content-Length"] = tostring(size or 0)
-  end
-  local head, bad = Message.format_request({ method = method, target = path, headers = headers,
-    body = if body == nil and method ~= "GET" then "" else nil end })
-  if head == nil then return nil, "tailscale: " .. tostring(bad) end
-  -- 0 is no limit, as everywhere in this module.
-  local limit = if wait_ns == 0 then nil else wait_ns end
-  local conn, why = dialed(endpoint, limit)
-  if conn == nil then return nil, why end
-  local function failed(reason: string): Exchange?, string
-    local _, _ = conn:close()
-    return nil, "tailscale: " .. reason
-  end
-  conn:set_timeout(limit)
-  -- Set once a reply's head is read: when the daemon cut a write short by
-  -- refusing the request, the refusal is returned, not the write's failure.
-  local replied = false
-  local answered: function(): Exchange?, string
-  answered = function(): Exchange?, string
-    local reader = Message.response_reader({ head_only = true })
-    while true do
-      local chunk, trouble = conn:read()
-      local read = if chunk == false then reader:finish() elseif chunk ~= nil then reader:feed(chunk) else nil end
-      if read == nil then return failed(tostring(trouble)) end
-      if read.status == "done" then
-        replied = true
-        local response = assert(read.response)
-        local rest = if chunk is string then chunk:sub(read.next) else "" end
-        if response.status >= 200 and response.status < 300 then
-          return { response = response, conn = conn, rest = rest }, ""
-        end
-        -- The reply's body says why; the daemon closes the connection after it.
-        local said: mut {string} = { rest }
-        local total = #rest
-        while total < 4096 do
-          local more, _ = conn:read(4096 - total)
-          if more == nil or more == false then break end
-          said[#said + 1] = more
-          total = total + #more
-        end
-        local _, _ = conn:close()
-        local text = table.concat(said):sub(1, 4096):gsub("%s+$", "")
-        local refusal, _ = Json.decode_object(text)
-        local message = if refusal ~= nil then refusal["error"] else nil end
-        if message is string then text = message end
-        if text == "" then text = "status " .. tostring(response.status) end
-        return nil, "tailscale: " .. (path:match("^[^?]*") or path) .. ": " .. text
-      end
-      if read.status ~= "more" then
-        return failed("the daemon's reply: " .. (if read.reason ~= "" then read.reason else read.status end))
-      end
-    end
-  end
-  local wrote, refused = conn:write(head)
-  if not wrote then return failed(tostring(refused)) end
-  if body ~= nil then
-    local sent_bytes = 0
-    while true do
-      local chunk, trouble = body:read(65536)
-      if chunk == nil then return failed(tostring(trouble)) end
-      if chunk == false then
-        break
-      end
-      sent_bytes = sent_bytes + #chunk
-      if sent_bytes > (size or 0) then
-        return failed("the file is longer than its size, " .. tostring(size))
-      end
-      local put, lost = conn:write(chunk)
-      if not put then
-        local early, said = answered()
-        if early ~= nil then
-          local _, _ = early.conn:close()
-          return failed(tostring(lost))
-        end
-        if replied then return nil, said end
-        return failed(tostring(lost))
-      end
-    end
-    if sent_bytes ~= (size or 0) then
-      return failed("the file is " .. String.counted(sent_bytes, "byte") .. ", not its size, " .. tostring(size))
-    end
-  end
-  return answered()
-end
-
---- The body of the daemon's reply on the IPN bus, its chunks decoded as
---- they come over the connection [`Client.watch`] holds: a wait here is
---- [`cosmic.net`]'s, so in a task of [`Poll.run`] the other tasks run
---- meanwhile. Its failures are a read's, as the connection gives them,
---- or the refusal of a reply it cannot read.
-local class BusBody is Stream.Reader
-  --- Internal: the connection.
-  conn: Net.Conn
-  --- Internal: the reply, read a step at a time.
-  steps: Message.StepReader
-  --- Internal: the last bytes read.
-  mut chunk: string
-  --- Internal: where in `chunk` the bytes not yet fed start.
-  mut at: integer
-  --- Internal: set once the last step took every byte, so the next
-  --- needs more from the connection.
-  mut hungry: boolean
-  --- Internal: set at the reply's end.
-  mut ended: boolean
-  --- Internal: why the reply cannot be read, for every read after.
-  mut refused?: Failure
-  --- Internal: set by `close`.
-  mut closed: boolean
-  --- Not offered: the stream is read in order.
-  skip?: function(BusBody, integer): (true) | (nil, Failure)
-
-  --- The reply's next step: fed from `chunk` while the last took no
-  --- `more`, even past its end (where a message that ended there is
-  --- `done`), else from the connection's next bytes.
-  function step(self): (Message.Step) | (nil, Failure)
-    local step: Message.Step
-    if self.hungry then
-      local got, why = self.conn:read()
-      if got == nil then return nil, why end
-      if got == false then
-        step = self.steps:finish()
-      else
-        self.chunk, self.at = got, 1
-        step = self.steps:feed(got, 1)
-      end
-    else
-      step = self.steps:feed(self.chunk, self.at)
-    end
-    self.at = step.next
-    self.hungry = step.status == "more"
-    if step.status == "refused" or step.status == "empty" then
-      self.refused = Failure.new("watch-ipn-bus: the daemon's reply: " ..
-          (if step.reason ~= "" then step.reason else step.status end))
-    end
-    return step
-  end
-
-  --- The next piece of the body; `false` at its end, or nil and a
-  --- [`Failure`]. `max_bytes` is not held to: a piece is what the
-  --- daemon sent, decoded.
-  function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
-    if self.closed then return nil, Failure.new("the events are closed") end
-    if max_bytes ~= nil and max_bytes < 1 then
-      error("tailscale: read's max_bytes must be positive", 2)
-    end
-    while not self.ended do
-      local held = self.refused
-      if held ~= nil then return nil, held end
-      local step, why = self:step()
-      if step == nil then return nil, why end
-      if step.status == "data" then
-        local piece = step.piece or ""
-        if piece ~= "" then return piece end
-      elseif step.status == "done" then
-        self.ended = true
-      end
-    end
-    return false
-  end
-
-  --- Ends the stream, and the connection. Safe to call more than once.
-  function close(self): (true) | (nil, Failure)
-    if self.closed then return true end
-    self.closed = true
-    return self.conn:close()
   end
 end
 
@@ -1258,42 +1104,15 @@ end
 
 --- The events at `endpoint` that `mask` asks for, as [`Client.watch`]
 --- returns them: the connection is made, and the request sent, within
---- `default_ns`; the reply, and each event, may take as long as they do.
-local function bus(endpoint: Endpoint, default_ns: integer, mask: integer): Events?, string
-  local path = "/localapi/v0/watch-ipn-bus?mask=" .. tostring(mask)
-  local request, bad = Message.format_request({ method = "GET", target = path, headers = base_headers(endpoint) })
-  if request == nil then return nil, "tailscale: " .. tostring(bad) end
-  local conn, why = dialed(endpoint, default_ns)
-  if conn == nil then return nil, why end
-  conn:set_timeout(default_ns)
-  local wrote, refused = conn:write(request)
-  if not wrote then
-    local _, _ = conn:close()
-    return nil, "tailscale: " .. tostring(refused)
-  end
-  conn:set_timeout(nil)
-  local body: BusBody = { conn = conn, steps = Message.response_steps(), chunk = "", at = 1, hungry = true,
-    ended = false, refused = nil, closed = false, skip = nil }
-  local function failed(reason: string): Events?, string
-    local _, _ = body:close()
-    return nil, "tailscale: " .. reason
-  end
-  -- The head first: no step before it takes a piece of the body.
-  local response: Message.Response? = nil
-  while response == nil do
-    local step, trouble = body:step()
-    if step == nil then return failed(tostring(trouble)) end
-    local held = body.refused
-    if held ~= nil then return failed(tostring(held)) end
-    response = step.response
-  end
-  local status = assert(response).status
-  if status ~= 200 then
-    local said, _ = Stream.read_up_to(body, 4096)
-    return failed("watch-ipn-bus: " .. ((said or ""):sub(1, 4096):gsub("%s+$", "")) .. " (status " ..
-        tostring(status) .. ")")
-  end
-  local events: Events = { body = body, lines = Stream.lines(body, 64 * 1024 * 1024), closed = false }
+--- `timeout_ns`; the reply, and each event, may take as long as they do.
+local function bus(endpoint: Endpoint, timeout_ns: integer, mask: integer): Events?, string
+  local sending = each(timeout_ns)
+  local reply, why = opened(endpoint, { method = "GET", path = "/localapi/v0/watch-ipn-bus?mask=" .. tostring(mask),
+    limit = function(replying: boolean): integer?
+      return if replying then nil else sending(false) end
+    end })
+  if reply == nil then return nil, why end
+  local events: Events = { body = reply, lines = Stream.lines(reply, 64 * 1024 * 1024), closed = false }
   return events, ""
 end
 
@@ -1306,10 +1125,10 @@ local SERVE_MASK <const> = 2 | 16
 local class Serving
   --- The stream's name, under which the configuration is filed.
   session: string
-  --- The name the sites take requests at.
+  --- The name the site takes requests at.
   domain: string
-  --- The URLs of the sites, in the order of [`ServeSpec.sites`].
-  urls: {string}
+  --- The site's URL.
+  url: string
   --- Internal: the stream the daemon ties the configuration to.
   events: Events
 
@@ -1468,7 +1287,7 @@ local class Client is Types.Source
       -- Go's duration, in whole seconds rounded up.
       query = query .. "&min_validity=" .. tostring((validity + 999999999) // 1000000000) .. "s"
     end
-    local answer = ok(self.endpoint, self.timeout_ns, "GET", "/localapi/v0/cert/" .. domain .. query, nil, o.timeout_ns or CERT_TIMEOUT_NS)
+    local answer = ok(self.endpoint, o.timeout_ns or CERT_TIMEOUT_NS, "GET", "/localapi/v0/cert/" .. domain .. query)
     local text = answer.body
     if text == nil then return nil, Failure.new(answer.reason) end
     local pair, why = pair_of(text)
@@ -1569,10 +1388,11 @@ local class Client is Types.Source
       error("tailscale: size must be an integer of at least 0", 2)
     end
     local o: FileOptions = opts or {}
-    local got, why = exchanged(self.endpoint, o.timeout_ns or self.timeout_ns, "PUT",
-      "/localapi/v0/file-put/" .. to .. "/" .. Url.escape(name), body, size)
-    if got == nil then return nil, Failure.new(why) end
-    local _, _ = got.conn:close()
+    local reply, why = opened(self.endpoint, { method = "PUT",
+      path = "/localapi/v0/file-put/" .. to .. "/" .. Url.escape(name), file = body, size = size,
+      limit = each(o.timeout_ns or self.timeout_ns) })
+    if reply == nil then return nil, Failure.new(why) end
+    local _, _ = reply:close()
     return true
   end
 
@@ -1587,7 +1407,7 @@ local class Client is Types.Source
     end
     local seconds = (wait + 999999999) // 1000000000
     local path = "/localapi/v0/files/" .. (if seconds > 0 then "?waitsec=" .. tostring(seconds) else "" end)
-    local answer = ok(self.endpoint, self.timeout_ns, "GET", path, nil, self.timeout_ns + seconds * 1000000000)
+    local answer = ok(self.endpoint, if self.timeout_ns == 0 then 0 else self.timeout_ns + seconds * 1000000000 end, "GET", path)
     local text = answer.body
     if text == nil then return nil, Failure.new(answer.reason) end
     if text:match("^%s*null%s*$") ~= nil then return {} end
@@ -1617,21 +1437,21 @@ local class Client is Types.Source
       return nil, Failure.new("tailscale: no file may be named " .. string.format("%q", name))
     end
     local o: FileOptions = opts or {}
-    local got, why = exchanged(self.endpoint, o.timeout_ns or self.timeout_ns, "GET",
-      "/localapi/v0/files/" .. Url.escape(name))
-    if got == nil then return nil, Failure.new(why) end
-    local headers = got.response.headers
+    local reply, why = opened(self.endpoint, { method = "GET", path = "/localapi/v0/files/" .. Url.escape(name),
+      limit = each(o.timeout_ns or self.timeout_ns) })
+    if reply == nil then return nil, Failure.new(why) end
+    local headers = reply.headers
     local length = headers["content-length"]
     if headers["transfer-encoding"] ~= nil or length == nil then
-      local _, _ = got.conn:close()
+      local _, _ = reply:close()
       return nil, Failure.new("tailscale: files: the daemon names no length for " .. name)
     end
     local size = Fields.length(length)
     if size == nil then
-      local _, _ = got.conn:close()
+      local _, _ = reply:close()
       return nil, Failure.new("tailscale: files: the daemon names a length that is no size for " .. name .. ": " .. length)
     end
-    local reader: FileReader = { size = size, conn = got.conn, rest = got.rest, left = size, closed = false, skip = nil }
+    local reader: FileReader = { size = size, reply = reply, skip = nil }
     return reader
   end
 
@@ -1640,9 +1460,8 @@ local class Client is Types.Source
     if not file_name_ok(name) then
       return nil, Failure.new("tailscale: no file may be named " .. string.format("%q", name))
     end
-    local got, why = exchanged(self.endpoint, self.timeout_ns, "DELETE", "/localapi/v0/files/" .. Url.escape(name))
-    if got == nil then return nil, Failure.new(why) end
-    local _, _ = got.conn:close()
+    local answer = ok(self.endpoint, self.timeout_ns, "DELETE", "/localapi/v0/files/" .. Url.escape(name))
+    if answer.body == nil then return nil, Failure.new(answer.reason) end
     return true
   end
 
@@ -1667,26 +1486,24 @@ local class Client is Types.Source
     return events
   end
 
-  --- Puts up `spec` through the daemon's Serve, and Funnel where a site
-  --- asks for it: the daemon terminates TLS with the node's `ts.net`
+  --- Puts up `spec` through the daemon's Serve, and Funnel where it
+  --- asks for that: the daemon terminates TLS with the node's `ts.net`
   --- certificate and passes each request on. The configuration is the
   --- program's own, filed in the daemon as a foreground one (as
   --- `tailscale serve` without `--bg` files its own) under a stream of
   --- [`Client.watch`] that the result holds. The daemon drops it when
   --- that stream ends, which [`Serving.close`] does, and so does the
   --- program's exit, however it ends; it never changes what the node
-  --- serves for others, and fails where they already serve a port it
-  --- names. A daemon that restarts drops it too, and the program is not
-  --- told.
+  --- serves for others, and fails where they already serve its port. A
+  --- daemon that restarts drops it too, and the program is not told.
   --- Raises on a spec it cannot file, before it asks the daemon.
   ---
-  ---     local served <close> = assert(ts:serve({
-  ---       sites = { { funnel = true, handlers = { ["/"] = { proxy = "http://127.0.0.1:8080" } } } },
-  ---     }))
-  ---     print(served.urls[1]) -- https://box.tail1234.ts.net/
+  ---     local served <close> = assert(ts:serve({ proxy = "http://127.0.0.1:8080", funnel = true }))
+  ---     print(served.url) -- https://box.tail1234.ts.net/
   function serve(self, spec: ServeSpec): (Serving) | (nil, Failure)
     -- The spec is checked before the daemon is asked.
-    local _, _ = foreground_of(spec, spec.domain or "")
+    check_spec(spec)
+    local port = spec.port or 443
     local domain = spec.domain
     if domain == nil then
       local status, why = self:status()
@@ -1697,7 +1514,7 @@ local class Client is Types.Source
         return nil, Failure.new("tailscale: serve: the node has no name yet: is it logged in?")
       end
     end
-    local config, urls = foreground_of(spec, domain)
+    local config = foreground_of(spec, domain, port)
     local events, why = bus(self.endpoint, self.timeout_ns, SERVE_MASK)
     if events == nil then return nil, Failure.new(why) end
     local function failed(reason: string | Failure): (Serving) | (nil, Failure)
@@ -1712,14 +1529,11 @@ local class Client is Types.Source
     if session == nil then
       return failed("tailscale: serve: the daemon names no session: it predates foreground serving")
     end
-    local wanted = ports_of(config)
     for _ = 1, SERVE_TRIES do
-      local got, trouble = sent(self.endpoint, self.timeout_ns, "GET", "/localapi/v0/serve-config")
-      if got == nil then return failed(trouble) end
-      if got.status ~= 200 then
-        return failed("tailscale: serve-config: " .. got.body:gsub("%s+$", "") .. " (status " .. tostring(got.status) .. ")")
-      end
-      local text = got.body:gsub("%s+$", "")
+      local got = ok(self.endpoint, self.timeout_ns, "GET", "/localapi/v0/serve-config")
+      local held = got.body
+      if held == nil then return failed(got.reason) end
+      local text = held:gsub("%s+$", "")
       local whole: mut {string: Json.Value} = {}
       if text ~= "null" and text ~= "" then
         local decoded, wrong = Json.decode_object(text)
@@ -1739,10 +1553,8 @@ local class Client is Types.Source
         end
       end
       for _, taken in ipairs(served) do
-        for port, _ in pairs(ports_of(taken)) do
-          if wanted[port] == true then
-            return failed("tailscale: serve: port " .. tostring(port) .. " is already served")
-          end
+        if ports_of(taken)[port] == true then
+          return failed("tailscale: serve: port " .. tostring(port) .. " is already served")
         end
       end
       foreground[session] = config
@@ -1753,32 +1565,14 @@ local class Client is Types.Source
       if etag == nil then
         return failed("tailscale: serve-config: the daemon's reply holds no ETag")
       end
-      local put, lost = sent(self.endpoint, self.timeout_ns, "POST", "/localapi/v0/serve-config", body, nil,
-        { ["If-Match"] = etag })
-      if put == nil then return failed(lost) end
-      if put.status == 200 then
-        -- A daemon that predates AcceptAppCaps drops it from what it
-        -- keeps, and passes a client's own Tailscale-App-Capabilities
-        -- on: read the entry back, and fail (which takes it down)
-        -- where a forward was lost.
-        local asked = forwarding(config)
-        if asked > 0 then
-          local kept, unkept = sent(self.endpoint, self.timeout_ns, "GET", "/localapi/v0/serve-config")
-          if kept == nil then return failed(unkept) end
-          local back, _ = Json.decode_object((kept.body:gsub("%s+$", "")))
-          local fore, _ = Json.to_object((back or {})["Foreground"])
-          local mine, _ = Json.to_object((fore or {})[session])
-          if kept.status ~= 200 or mine == nil or forwarding(mine) < asked then
-            return failed("tailscale: serve: the daemon did not keep AcceptAppCaps: it predates forwarding " ..
-                "capabilities, and would pass a client's own header on")
-          end
-        end
-        local serving: Serving = { session = session, domain = domain, urls = urls, events = events }
+      local put = ok(self.endpoint, self.timeout_ns, "POST", "/localapi/v0/serve-config", body, { ["If-Match"] = etag })
+      if put.body ~= nil then
+        local url = "https://" .. domain .. (if port == 443 then "" else ":" .. tostring(port) end) .. "/"
+        local serving: Serving = { session = session, domain = domain, url = url, events = events }
         return serving
       end
-      if put.status ~= 412 then
-        return failed("tailscale: serve-config: " .. put.body:gsub("%s+$", "") .. " (status " .. tostring(put.status) .. ")")
-      end
+      -- 412: another writer changed it since the read.
+      if put.status ~= 412 then return failed(put.reason) end
     end
     return failed("tailscale: serve-config: others changed it between each read and write")
   end
@@ -1805,9 +1599,6 @@ local record Tailscale
   type Notify = Notify
   type WatchOptions = WatchOptions
   type Events = Events
-  type ServeHandler = ServeHandler
-  type ServeSite = ServeSite
-  type ServeForward = ServeForward
   type ServeSpec = ServeSpec
   type Serving = Serving
   type FileTarget = FileTarget

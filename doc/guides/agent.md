@@ -18,11 +18,11 @@ What it gives you:
   runs no other program. [`Host.bash`] runs one only with `--commands`.
 - **A sandbox the kernel holds.** The tools change only the working
   directory and a home of their own. They get no network, and none of
-  your environment but `LANG`, `LC_ALL` and `TERM`, so not your API
-  key.
+  your environment but `PATH`, `LANG`, `LC_ALL` and `TERM`, so not your
+  API key.
 - **Everything is kept.** Each session's messages, each tool's whole
-  output and each request's cost go to a SQLite database. A later
-  prompt goes on with the same session.
+  output and each request's cost go to a SQLite database. With
+  `--continue`, a later prompt goes on with the same session.
 - **Limits per turn.** `--budget` caps the cost, requests, time or
   tokens of one prompt.
 
@@ -160,14 +160,15 @@ there too.
 
 ## a change
 
-`ask` goes on with the newest session in the directory, so the model
-still knows what it found. It says so on standard error.
+Each `ask` starts a fresh session. `--continue` goes on with the newest
+one in the directory, so the model still knows what it found. It says so
+on standard error.
 
 ```sh
-cosmic agent ask 'fix the broken links. for the #undo link, add a short Undo section to usage.md that says what the FAQ already says.'
+cosmic agent ask --continue 'fix the broken links. for the #undo link, add a short Undo section to usage.md that says what the FAQ already says.'
 ```
 
-> cosmic: agent: going on with session 1 (4 messages, claude-haiku-5-5); --new starts a fresh one
+> cosmic: agent: going on with session 1 (4 messages, claude-haiku-5-5)
 > ```teal
 > for _, p in ipairs({ "README.md", "docs/install.md", "docs/usage.md", "docs/configuration.md", "docs/faq.md" }) do
 >   print("== " .. p)
@@ -231,10 +232,10 @@ To check the work, ask again, or look with your own tools
 refusal goes back to the model as an error:
 
 ```sh
-cosmic agent ask 'now check every relative link in every .md file, including #anchors, and list any that are still broken'
+cosmic agent ask --continue 'now check every relative link in every .md file, including #anchors, and list any that are still broken'
 ```
 
-> cosmic: agent: going on with session 1 (10 messages, claude-haiku-5-5); --new starts a fresh one
+> cosmic: agent: going on with session 1 (10 messages, claude-haiku-5-5)
 > ```teal
 > local mds = {}
 > for _, p in ipairs(Shell.find(".", ".md")!) do
@@ -298,10 +299,20 @@ give values in place of text, and raise where they fail:
 - [`Fetch.request`] (`url, options?`): an HTTP request to a public address
   with `--network`, or to a `--connect` target. It follows no
   redirect.
+- [`Host.git_status`], [`Host.git_diff`], [`Host.git_log`], [`Host.git_add`]
+  and [`Host.git_commit`]: the repository, read and committed with no git
+  program and no hook.
+- [`Host.check`]: checks a file the program wrote, by its type, and
+  [`Host.test`] runs a cosmic project's tests.
+- [`Host.uses`], [`Host.rename`] and [`Host.unused`]: where a cosmic
+  project's names are used, a name changed everywhere, and the functions
+  that nothing uses.
+- [`Host.reply`]: the turn's whole answer, with values the program found.
 - `Host.output(id)` and `Host.history(query)`: what the sessions
   database keeps (see "sessions" below).
 - [`Host.modules()`] lists the `cosmic.*` modules a program may require,
-  `Host.docs(name)` shows one module or function whole, and
+  `Host.docs(name)` shows a module, a line for each of its functions
+  (their names alone, in the largest modules), or one function whole, and
   `Host.docs("walk")` lists a line for each function a word finds,
   across them all.
 
@@ -310,75 +321,37 @@ give values in place of text, and raise where they fail:
 - `Host.bash(command)`: a shell command in the directory, under the
   same sandbox, as `{output, ok, code}`.
 
-`cosmic agent prompt` prints the system prompt the model reads.
+`cosmic agent prompt` prints what the model reads before your prompt: the
+system prompt, the MCP servers and the text of `run` (not the JSON schema
+of its input). It takes `--commands`, `--modules` and `--mcp`, as a session does.
 
 Without `--commands`, the model does with `Host` and cosmic's modules
-what a program would. With it, the model runs your programs (`git`,
-`make`, the project's tests), so the sandbox is its only fence. The
-same prompt, both ways:
+what a program would. That covers most work in a repository. To write a
+commit message, it reads the change with [`Host.git_diff`], and to commit
+it calls [`Host.git_add`] and [`Host.git_commit`]. With `--commands`, the
+model runs your programs too (`make`, the project's own tests), so the
+sandbox is its only fence.
 
-```sh
-cosmic agent ask --new 'write a one-line commit message for the uncommitted changes'
+### MCP servers
+
+A program may call the tools of MCP servers that you name. The list is
+`~/.config/cosmic/mcp.json` (`$XDG_CONFIG_HOME/cosmic/mcp.json`), or the
+file that `--mcp` gives:
+
+```text
+{"servers": {
+  "notes": {"command": ["/usr/local/bin/notes-mcp"],
+            "description": "the team's notes"},
+  "docs":  {"url": "https://docs.example.com/mcp"}
+}}
 ```
 
-Here the model reads the docs of [`cosmic.child`] and tries to start
-`git` with it. The checker refuses three of its programs, and it fixes
-each one, but the sandbox refuses to start `git`. The model then
-reads its earlier edits back from the sessions database:
-
-> ...
-> ```teal
-> local Child = require("cosmic.child")
-> local r, e = Child.run({ "git", "status", "--short" }, { stdout = "capture", timeout_ns = Child.FOREVER })
-> if r == nil then print("no git: " .. tostring(e)) else print(r.stdout or "") end
-> local d, e2 = Child.run({ "git", "diff" }, { stdout = "capture", timeout_ns = Child.FOREVER })
-> if d ~= nil then print((d.stdout or ""):sub(1, 6000)) end
-> local l, e3 = Child.run({ "git", "log", "--oneline", "-5" }, { stdout = "capture", timeout_ns = Child.FOREVER })
-> if l ~= nil then print(l.stdout or "") end
-> ```
-> ```output
-> no git: child: start: Operation not permitted
-> ```
-> ...
-> Suggested message:
->
-> `Fix broken doc links and document undo and [ignore]`
->
-> I couldn't run `git status` or `git diff` here (the sandbox refused starting git), so I inferred this from the edits made earlier in this session. They cover `README.md` and `docs/faq.md` (link fixes), `docs/usage.md` (new Undo section), and `docs/configuration.md` (new `[ignore]` section). If other changes exist, the message would need updating.
-
-This takes 8 programs, 3 of them refused and fixed, and $0.004.
-
-```sh
-cosmic agent ask --new --commands 'write a one-line commit message for the uncommitted changes'
-```
-
-> ```teal
-> local r = Host.bash("git status --short && echo --- && git diff HEAD --stat && echo --- && git diff HEAD")
-> print(r[1])
-> ```
-> ```error
-> The checker refused the snippet, so it did not run:
-> run.tl:2:7: `1` is `integer`, which names no field of `Host.Ran`: a record is not a map (record_index): write the fie...
-> run.tl: 1 error of record_index in its bodies on line 2; follow the fix above
-> ```
-> ```teal
-> local r = Host.bash("git status --short && echo --- && git diff HEAD --stat && echo --- && git diff HEAD")
-> print(r.output)
-> ```
-> ```output
->  M README.md
->  M docs/configuration.md
->  M docs/faq.md
->  M docs/usage.md
-> ---
->  README.md             | 2 +-
-> ... 55 more lines
-> ```
-> Commit message:
->
-> `docs: fix broken links and document the [ignore] table and undo`
-
-This takes 2 programs, 1 of them refused and fixed, and $0.001.
+A program calls the server `notes` by `require("mcp.notes")`. A server
+with a `command` runs in a sandbox of its own, which reaches only what a
+`policy` beside the command grants. A server with a `url` is asked with
+no credential: the config takes no token and no OAuth sign-in, so a
+server that wants one refuses the call with HTTP 401.
+`cosmic docs cosmic.agent.mcp` has the whole form.
 
 ## the sandbox
 
@@ -413,8 +386,11 @@ What the default sandbox holds:
 - **Files.** The tools read, write and create in the working
   directory and in their home. They read and run the system's
   programs (`/usr`, `/bin`, the directories on `PATH`), and read the
-  files programs need, such as `/etc/ssl`. Nothing else is there. In a
-  git worktree, its git directories are granted too.
+  files programs need, such as `/etc/ssl`. Nothing else is there.
+- **Git.** `.git` is capped to r, as are the git directories of a
+  worktree, so no command writes a hook or a config. `git commit` by
+  [`Host.bash`] fails for that reason. [`Host.git_add`] and
+  [`Host.git_commit`] commit, because the agent's own process does it.
 - **Programs.** Without `--commands`, no file but cosmic's own may
   run. With `--sandbox off`, a `run` program still may run one.
 - **Home.** The commands get a home of their own, not yours, kept
@@ -458,7 +434,7 @@ These flags change it:
 With no network, a fetch fails, and the model says so:
 
 ```sh
-cosmic agent ask --new 'do the external (http) links in the docs still work?'
+cosmic agent ask 'do the external (http) links in the docs still work?'
 ```
 
 > ...
@@ -477,13 +453,13 @@ cosmic agent ask --new 'do the external (http) links in the docs still work?'
 >
 > ...
 
-With `--network`, the same session goes on:
+With `--continue --network`, the same session goes on:
 
 ```sh
-cosmic agent ask --network 'ok, try again'
+cosmic agent ask --continue --network 'ok, try again'
 ```
 
-> cosmic: agent: going on with session 4 (8 messages, claude-haiku-5-5); --new starts a fresh one
+> cosmic: agent: going on with session 4 (8 messages, claude-haiku-5-5)
 > ```teal
 > local r = Fetch.request("https://www.iana.org/assignments/media-types/media-types.xhtml", { any_status = true })!
 > print(tostring(r.status))
@@ -513,7 +489,7 @@ reads the limits with the prompt, and the first limit reached ends the
 turn:
 
 ```sh
-cosmic agent ask --new --budget turns=2 'document the [ignore] table in docs/configuration.md: it lists file names tidy never moves. keep it short.'
+cosmic agent ask --budget turns=2 'document the [ignore] table in docs/configuration.md: it lists file names tidy never moves. keep it short.'
 ```
 
 > ```teal
@@ -544,10 +520,10 @@ summary or that request fails, the turn ends at once.
 A turn that its budget ended exits 1. To go on, send a prompt with a larger budget:
 
 ```sh
-cosmic agent ask --budget turns=6 'go on'
+cosmic agent ask --continue --budget turns=6 'go on'
 ```
 
-> cosmic: agent: going on with session 3 (5 messages, claude-haiku-5-5); --new starts a fresh one
+> cosmic: agent: going on with session 3 (5 messages, claude-haiku-5-5)
 > ...
 > ```teal
 > Host.edit("docs/configuration.md", { { old = "The [ignore] table is not documented yet.\n", new = "## [ignore]\n\nThe...
@@ -594,17 +570,17 @@ written before it is shown.
 
 ```text
   id  started              model              msgs  context     cost  first prompt
-   6  2026-11-25 21:47:27  claude-haiku-5-5      6     7.2k   $0.001  write a one-line commit message for the uncommitted changes
-   5  2026-11-25 21:47:14  claude-haiku-5-5     18    16.7k   $0.004  write a one-line commit message for the uncommitted changes
    4  2026-11-25 21:47:06  claude-haiku-5-5     14     7.5k   $0.001  do the external (http) links in the docs still work?
    3  2026-11-25 21:46:54  claude-haiku-5-5     11     8.7k   $0.002  document the [ignore] table in docs/configuration.md: it lists file names tid...
    2  2026-11-25 21:46:49  claude-haiku-5-5      6     6.8k   $0.001  how would you document the [ignore] table in docs/configuration.md? it lists ...
    1  2026-11-25 21:46:34  claude-haiku-5-5     16    12.1k   $0.004  what does this repository do? keep it short
 ```
 
-- `ask` and `chat` go on with the newest session in the directory.
-  `--new` starts a fresh one, `--session <id>` goes on with any
-  session, and `--fork` goes on in a copy.
+- `ask`, `chat`, `rpc` and `serve` start a fresh session. `--continue`
+  goes on with the newest one in the directory, `--session <id>` with
+  any session, and `--fork` in a copy.
+- `cosmic agent show` prints the newest session as Markdown, and
+  `--session <id>` another.
 - A tool output too long to give the model is cut, and a note atop it
   names the output's id. In a `run` program, `Host.output(id)` reads
   it back as the database keeps it, and `Host.history(query)` runs one
@@ -698,10 +674,20 @@ then read and change all of `/work`, the key too.
 [`cosmic.agent.policy`]: ../../cosmic/agent/policy.tl
 [`cosmic.agent.show`]: ../../cosmic/agent/show.tl
 [`cosmic.agent`]: ../../cosmic/agent/init.tl
-[`cosmic.child`]: ../../cosmic/child/init.tl
 [`Fetch.request`]: ../../cosmic/fetch.tl
 [`Host.bash`]: ../../cosmic/agent/host.tl
+[`Host.check`]: ../../cosmic/agent/host.tl
 [`Host.edit`]: ../../cosmic/agent/host.tl
+[`Host.git_add`]: ../../cosmic/agent/host.tl
+[`Host.git_commit`]: ../../cosmic/agent/host.tl
+[`Host.git_diff`]: ../../cosmic/agent/host.tl
+[`Host.git_log`]: ../../cosmic/agent/host.tl
+[`Host.git_status`]: ../../cosmic/agent/host.tl
 [`Host.modules()`]: ../../cosmic/agent/host.tl
+[`Host.rename`]: ../../cosmic/agent/host.tl
+[`Host.reply`]: ../../cosmic/agent/host.tl
+[`Host.test`]: ../../cosmic/agent/host.tl
+[`Host.unused`]: ../../cosmic/agent/host.tl
+[`Host.uses`]: ../../cosmic/agent/host.tl
 [`Host.write`]: ../../cosmic/agent/host.tl
 [`Host`]: ../../cosmic/agent/host.tl

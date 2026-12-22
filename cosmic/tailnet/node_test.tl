@@ -500,7 +500,7 @@ local class FakeClient is Control.Client
     if old ~= nil and world.refuse_renewals > 0 then
       world.refuse_renewals = world.refuse_renewals - 1
       world.registers[#world.registers + 1] = "refused"
-      return nil, Failure.new("tailnet.control: control refused the registration: busy")
+      return nil, Failure.coded("tailnet.control: control refused the registration: busy", Control.REFUSED)
     end
     if n == nil and old ~= nil then
       -- A new key for a node control knows: the same node.
@@ -555,7 +555,7 @@ local class FakeClient is Control.Client
     elseif opts.auth_key ~= nil then
       world.registers[#world.registers + 1] = "auth"
       if opts.auth_key ~= GOOD_KEY then
-        return nil, Failure.new("tailnet.control: control refused the registration: bad key")
+        return nil, Failure.coded("tailnet.control: control refused the registration: bad key", Control.REFUSED)
       end
     else
       world.registers[#world.registers + 1] = "none"
@@ -1214,10 +1214,12 @@ end
 --- A followup on a connection that died with no word ends at its own
 --- limit, and the login follows up again at once on a new connection,
 --- with no plain register between: control answers the node registered
---- once the person has approved.
+--- once the person has approved. A register rate-limited before the
+--- login URL leaves the followup its own limit.
 local function test_a_silent_followup_ends_at_its_limit_and_asks_again()
   local world = new_world()
   world.silent_followups = 1
+  world.rate_limited, world.rate_wait_ns = 1, Clock.ms(50)
   local urls: mut {string} = {}
   Poll.run(function()
     local opts = options(world, "a", 1, {

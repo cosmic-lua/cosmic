@@ -331,11 +331,11 @@ local function test_a_raise_in_a_persistent_keepalive_leaves_the_next_due()
   local ok, err = pcall(function()
     assert(a:set_peer(public, { allowed_ips = { "100.64.0.2/32" }, keepalive = 25 }))
   end)
-  assert(not ok and err == "clock" and #sent == 0)
+  assert(not ok and tostring(err):find("^clock\n") ~= nil and #sent == 0)
   assert(a:deadline() == now + 25 * SECOND)
   now = now + 25 * SECOND
   local ticked, why = pcall(a.tick, a)
-  assert(not ticked and why == "clock" and #sent == 0)
+  assert(not ticked and tostring(why):find("^clock\n") ~= nil and #sent == 0)
   assert(a:deadline() == now + 25 * SECOND)
   raise = false
   now = now + 25 * SECOND
@@ -605,15 +605,17 @@ local function test_a_cookie_is_not_used_past_cookie_refresh_time()
   assert(last ~= nil and last:sub(-16) == zero)
 end
 
+--- A callback's raise reaches the caller with the stack it came from.
 local function test_a_raising_callback_leaves_none_owed()
   local a_key, b_key = Key.generate("x25519"), Key.generate("x25519")
   local from_a: mut {string} = {}
   local from_b: mut {string} = {}
+  local function goes_wrong() error("boom", 0) end
   local a = Wireguard.new({
     secret = a_key, deliver = function(_p: string) end,
     send = function(d: string)
       from_a[#from_a + 1] = d
-      if #from_a == 2 then error("boom", 0) end
+      if #from_a == 2 then goes_wrong() end
     end,
   })
   local b = Wireguard.new({
@@ -630,7 +632,10 @@ local function test_a_raising_callback_leaves_none_owed()
   -- The response sends the three packets held, in one call: the first
   -- send raises, the other two are made all the same, then it raises.
   local ok, err = pcall(a.receive, a, from_b[1]!, "b")
-  assert(not ok and err == "boom")
+  local raised = tostring(err)
+  assert(not ok and raised:find("^boom\n") ~= nil and raised:find("goes_wrong", 1, true) ~= nil, raised)
+  local _, stacks = raised:gsub("stack traceback:", "")
+  assert(stacks == 1, raised)
   assert(#from_a == 4)
 end
 
@@ -652,7 +657,7 @@ local function test_a_raise_inside_a_call_does_not_stop_later_callbacks()
   })
   assert(a:set_peer(b_key.public.bytes, { allowed_ips = { "100.64.0.2/32" } }))
   local ok, err = pcall(a.send, a, Packet.ip(A4, B4, UDP, "1"))
-  assert(not ok and err == "clock" and #sent == 0)
+  assert(not ok and tostring(err):find("^clock\n") ~= nil and #sent == 0)
   now = now + 6 * SECOND
   assert(a:send(Packet.ip(A4, B4, UDP, "2")))
   assert(#sent == 1 and Noise.kind(sent[1]!) == Noise.INITIATION)

@@ -512,7 +512,10 @@ published. It also holds `HEAD_SHA` to no older than the newest
 releases: each dated release of the two newest tag days on the first page
 of the releases list (a tag's day, its commit's committer date, need not
 grow along history) must be `HEAD_SHA`'s or one it is `ahead` of;
-otherwise the run is skipped with a warning. `publish` checks that again
+otherwise the run is skipped with a warning. A release whose commit the
+repository no longer holds is passed over, and named in a warning, and
+its day counts as neither of the two: main's ruleset refuses a
+force-push, so that commit is not in main's history. `publish` checks that again
 just before it un-drafts, and leaves the draft where a newer commit was
 published meanwhile. It reads `REPOSITORY`, `RUN_ID`, `HEAD_SHA`,
 `GITHUB_OUTPUT` and `GH_TOKEN`; [`ci/prerelease_gate_test.tl`] drives it

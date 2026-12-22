@@ -585,6 +585,10 @@ local function test_a_command_line_it_cannot_use_is_refused()
       { "--until", "yesterday" },
       { "get", "-o", "a", "--cache" },
       { "get" },
+      { "get", "--system", "", "-o", "a" },
+      { "get", "--system", "../cosmic", "-o", "a" },
+      { "get", "--system", "Linux", "-o", "a" },
+      { "list", "--system", "linux-x86_64" },
       { "get", "--json" },
       { "list", "-o", "a" },
       { "list", "word" },
@@ -646,6 +650,53 @@ local function test_sums_digest_reads_the_cosmic_line()
   assert(release.sums_digest(string.rep("a", 63) .. "  cosmic\n") == nil)
   local twice = string.rep("a", 64) .. "  cosmic\n"
   assert(release.sums_digest(twice .. twice) == nil)
+end
+
+--- `--system` takes a host program: the asset asked for, the digest it is
+--- held to, the URL printed and pinned, and the cache's name are its own,
+--- and source.json, which names the portable binary's digest, is held to
+--- that one's line.
+local function test_system_takes_a_host_program_by_its_own_digest(tmp: string)
+  local host <const> = "a host program's bytes"
+  local host_digest = Hash.hex_sha256(host)
+  local both = ok(digest .. "  cosmic\n" .. string.rep("1", 64) .. "  cosmic-linux-aarch64\n" ..
+      host_digest .. "  cosmic-linux-x86_64\n")
+  local want = newest .. "\nhttps://github.com/cosmic-lua/cosmic/releases/download/" .. tag_for(newest) ..
+    "/cosmic-linux-x86_64\n" .. host_digest .. "\n"
+  local words: {string} = { "--system", "linux-x86_64" }
+  local shown = run(words, newest_then(both, source(newest)))
+  assert(shown.code == 0 and shown.out == want, shown.err .. shown.out)
+  local json = run({ "--json", "--system", "linux-x86_64" }, newest_then(both, source(newest)))
+  assert(json.code == 0 and json.out:find('/cosmic-linux-x86_64"', 1, true) ~= nil and
+      json.out:find(host_digest, 1, true) ~= nil, json.err .. json.out)
+  local path = tmp .. "/host"
+  local got = run({ "get", "-o", path, "--system", "linux-x86_64" }, newest_then(both, source(newest), ok(host)))
+  assert(got.code == 0, got.err)
+  assert(assert(Fs.read(path)) == host)
+  -- The portable binary served in its place is refused, and so is a
+  -- URL other than the host program's: a miss names what was asked for.
+  local swapped = run({ "get", "-o", tmp .. "/no", "--system", "linux-x86_64" },
+    newest_then(both, source(newest), ok(binary)))
+  failed(swapped, "sha256 mismatch")
+  local missing = run({ "get", "-o", tmp .. "/no", "--system", "linux-x86_64" },
+    newest_then(both, source(newest), reply("404 Not Found", "")))
+  assert(missing.code == 5 and missing.err:find("/cosmic-linux-x86_64: HTTP 404", 1, true) ~= nil, missing.err)
+  assert(not assert(Fs.status(tmp .. "/no")).exists)
+  local cached = run({ "get", "--cache", "--system", "linux-x86_64" }, newest_then(both, source(newest), ok(host)),
+    { XDG_CACHE_HOME = tmp .. "/cache" })
+  assert(cached.code == 0 and cached.out == tmp .. "/cache/cosmic/bootstrap/cosmic-" .. host_digest .. "\n",
+    cached.err .. cached.out)
+  local launched = run({ "launcher", "--system", "linux-x86_64", tmp .. "/run" },
+    newest_then(both, source(newest), ok(host)))
+  assert(launched.code == 0, launched.err)
+  assert(assert(Fs.read(tmp .. "/run.pin")) == want)
+  -- source.json disagrees with the portable binary's line.
+  failed(run(words, newest_then(both, source(newest, host_digest))), "source.json names digest " .. host_digest)
+  -- A release with no such host program is refused, saying which it has.
+  failed(run({ "--system", "linux-riscv64" }, newest_then(both, source(newest))),
+    "no digest for cosmic-linux-riscv64: the release's host programs are for linux-aarch64, linux-x86_64")
+  failed(run(words, newest_then(sums(), source(newest))),
+    "no digest for cosmic-linux-x86_64: the release holds no host programs")
 end
 
 --- A TLS 1.2 server's first flight presenting the root the binary

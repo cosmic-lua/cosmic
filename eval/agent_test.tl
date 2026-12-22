@@ -496,8 +496,8 @@ local function test_a_task_of_a_site_gives_each_run_the_site()
   assert(#results == 2 and truths == 1 and asked == 2 and started == 2 and stopped == 2)
 end
 
---- A task with a follow-up asks it once the first ask ends well, with the same flags in place of the first
---- prompt, and the run's words, stderr and wall time join both; a first ask that fails is not followed up.
+--- A task with a follow-up asks it once the first ask ends well, with the same flags and --continue in place of
+--- the first prompt, and the run's words, stderr and wall time join both; a first ask that fails is not followed up.
 local function test_a_task_with_a_follow_up_asks_twice_in_one_run()
   local o = options({ "--tool", "t=/c", "--fixture", "/f", "--out", "/o", "--tasks", "earlier-log", "--reps", "2" })
   local task = assert(o.tasks[1])
@@ -542,7 +542,7 @@ local function test_a_task_with_a_follow_up_asks_twice_in_one_run()
   assert(next(left) == nil, "a directory the evals made is left: " .. tostring((next(left))))
   assert(#results == 2 and #asks == 3, tostring(#asks))
   local first, second = assert(asks[1]), assert(asks[2])
-  assert(#second == #first, table.concat(second, " "))
+  assert(#second == #first + 1 and second[#first] == "--continue", table.concat(second, " "))
   for i = 1, #first - 1 do
     assert(second[i] == first[i], table.concat(second, " "))
   end

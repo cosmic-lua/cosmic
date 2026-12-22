@@ -158,7 +158,7 @@ local function test_a_session_past_its_total_refuses_more_and_keeps_nothing()
   table.insert(k.session.messages, { role = "assistant", content = Json.array({ { type = "text", text = "seen" } }) })
   assert(Attachment.carried(k.session.messages) == #big)
   local ok, why = k.session:prompt("and this?", { (assert(Attachment.new(PNG))) })
-  assert(not ok and has(why, "already carries") and has(why, "--new") and has(why, "32 MB"), why)
+  assert(not ok and has(why, "already carries") and has(why, "without --continue") and has(why, "32 MB"), why)
   assert(#k.session.messages == 2 and #k.api.sent == 0)
   -- Words alone add nothing, so they go on.
   local words, words_why = k.session:prompt("and now?")
@@ -176,7 +176,7 @@ local function test_one_prompt_past_the_total_is_told_to_send_less()
   assert(Attachment.fits_session(held, { image }))
   local fresh, fresh_why = Attachment.fits_session({}, { { kind = "image", media_type = "image/png",
     data = string.rep("x", Attachment.SESSION_MAX) } })
-  assert(not fresh and has(fresh_why, "send fewer") and not has(fresh_why, "--new"), fresh_why)
+  assert(not fresh and has(fresh_why, "send fewer") and not has(fresh_why, "--continue"), fresh_why)
 end
 
 local function test_an_image_in_a_tool_result_counts_toward_the_total()
