@@ -1978,6 +1978,8 @@ local function linked_name_meets_cap(grants: {rules.Path}, names: {string}, real
         end
         -- A capped directory this process cannot enter meets a file granted by its own name alone: such directories
         -- are common beneath a cap of /etc or /usr, and files of many names in any directory.
+        -- TODO: a file of such a directory with another name in a directory granted is let through; waits on a way to
+        -- read the names there, such as a start that asks a caller that may.
         local shut = shut_on[name.on]
         if shut ~= nil and (shut.open or name.path == real) then
           loose[#loose + 1] = { name = name, grant = grant.path }
