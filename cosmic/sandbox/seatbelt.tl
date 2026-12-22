@@ -148,7 +148,7 @@ local function unsupported(policy: rules.Policy): string
   return ""
 end
 
---- The write operations [`allow`] names, each by itself: a cap denies
+--- The write operations [`allowed`] names, each by itself: a cap denies
 --- each by name, since a rule naming an operation was seen to win over a
 --- later one of a wildcard that covers it (on macOS 27, `(deny file-write* P)`
 --- after `(allow file-write-data P)` let P be written).
@@ -344,9 +344,9 @@ function Seatbelt.compile(policy: rules.Policy, options?: Seatbelt.Options): (Se
     runs = core_held.path
   end
   -- One rule for each set of operations, holding a filter for each grant
-  -- that allows them, which matches where any one filter does: Seatbelt's
-  -- compile of a rule per grant grew with the square of the grants (4000
-  -- took 29 s on a macos-15 runner, against 0.2 s as one rule).
+  -- that allows them, which matches where any one filter does: on a
+  -- macos-15 runner Seatbelt compiled a rule per grant of 1000 grants in
+  -- 1.4 s and of 4000 in 29 s, and one rule of 4000 filters in 0.2 s.
   local filters: mut {string: mut {string}} = {}
   local order: mut {string} = {}
   for i, grant in ipairs(rules.paths(merged)) do
@@ -387,7 +387,7 @@ function Seatbelt.compile(policy: rules.Policy, options?: Seatbelt.Options): (Se
   -- the verdict: what a grant above gives, a cap takes back beneath it.
   -- The terminal's rules come before it too; the relay's name no path.
   -- A rule that names an operation wins over a wildcard (WRITES), so the
-  -- deny names each write [`allow`] gives; file-write* after it holds any
+  -- deny names each write [`allowed`] gives; file-write* after it holds any
   -- other. A hard link from a capped path or into it is refused (checked
   -- with sandbox-exec), so no alias of a capped inode is written through.
   for i, cap in ipairs(rules.caps(merged)) do
