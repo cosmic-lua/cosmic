@@ -245,3 +245,21 @@ local function test_a_padded_syn_is_answered_as_the_bare_one()
   local rst = assert(tcp.parse(Packet.payload(assert(Packet.parse(out[1]!)))))
   assert(rst.flags == tcp.RST | tcp.ACK and rst.ack == 0x364435cb)
 end
+
+--- [`Packet.addresses`] gives what [`Packet.parse`] does of a packet's
+--- addresses, and nil for one too short for them.
+local function test_addresses_are_those_of_the_header()
+  local v4 = Packet.header("\1\2\3\4", "\5\6\7\8", Packet.UDP, 5) .. "12345"
+  local source, destination, length = Packet.addresses(v4)
+  assert(source == "\1\2\3\4" and destination == "\5\6\7\8" and length == 25)
+  local a, b = string.rep("a", 16), string.rep("b", 16)
+  local v6 = Packet.header(a, b, Packet.UDP, 5) .. "12345"
+  source, destination, length = Packet.addresses(v6)
+  assert(source == a and destination == b and length == 45)
+  -- The head alone will do.
+  source, destination, length = Packet.addresses(v6:sub(1, 40))
+  assert(source == a and destination == b and length == 45)
+  for _, bad in ipairs({ "", "\x45", v4:sub(1, 19), v6:sub(1, 39), "\x55" .. v4:sub(2), "\x45\0\0\x13" .. v4:sub(5) }) do
+    assert(Packet.addresses(bad) == nil, "taken: " .. bad)
+  end
+end

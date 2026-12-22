@@ -9,6 +9,7 @@
 local Key = require("cosmic.key")
 local Noise = require("cosmic.tailnet.wireguard.noise")
 local Packet = require("cosmic.netstack.packet")
+local Rand = require("cosmic.rand")
 local Wireguard = require("cosmic.tailnet.wireguard")
 
 local SECOND <const> = 1000000000
@@ -661,4 +662,99 @@ local function test_a_raise_inside_a_call_does_not_stop_later_callbacks()
   now = now + 6 * SECOND
   assert(a:send(Packet.ip(A4, B4, UDP, "2")))
   assert(#sent == 1 and Noise.kind(sent[1]!) == Noise.INITIATION)
+end
+
+--- When the first timer of any peer of `d` is due, from a look at all.
+local function first_timer(d: Wireguard.Device): integer?
+  local best: integer? = nil
+  for _, peer in pairs(d.peers) do
+    for _, at in pairs(peer.timers) do
+      if best == nil or at < best then best = at end
+    end
+  end
+  return best
+end
+
+--- A device of 100 peers that never answer, on the clock `now` answers.
+--- `sent` counts its datagrams by the peer they go to, and `raises`,
+--- while true, makes the next initiation raise.
+local function many_peers(now: function(): integer, sent: mut {string: integer},
+                          raises: mut {boolean}): Wireguard.Device, {string}
+  local d = Wireguard.new({
+    secret = Key.generate("x25519"), clock = now, seed = 5, deliver = function(_p: string) end,
+    wall_clock = function(): integer
+      if raises[1] == true then
+        raises[1] = false
+        error("clock", 0)
+      end
+      return 1700000000 * SECOND + now()
+    end,
+    send = function(_d: string, public: string?) sent[public!] = (sent[public!] or 0) + 1 end,
+  })
+  local keys: mut {string} = {}
+  for i = 1, 100 do
+    local key = Key.generate("x25519").public.bytes
+    keys[i] = key
+    assert(d:set_peer(key, { allowed_ips = { "100.64.1." .. tostring(i) .. "/32" } }))
+  end
+  return d, keys
+end
+
+--- Whatever peers are sent to, removed and timed out, the deadline is
+--- the first timer of any of them, and every one due runs.
+local function test_the_deadline_is_the_first_timer_of_any_peer()
+  local now = 1000 * SECOND
+  local d, keys = many_peers(function(): integer return now end, {}, {})
+  local draw = Rand.new(3)
+  assert(d:deadline() == nil)
+  for step = 1, 600 do
+    local i = draw:int(1, #keys)
+    if step % 7 == 0 then
+      d:remove_peer(keys[i]!)
+    else
+      local _ = d:send(Packet.ip(A4, string.char(100, 64, 1, i), UDP, "x"))
+    end
+    assert(d:deadline() == first_timer(d), "step " .. tostring(step))
+    now = now + draw:int(0, SECOND)
+    d:tick()
+    local at = d:deadline()
+    assert(at == first_timer(d) and (at == nil or at > now), "after the tick of step " .. tostring(step))
+  end
+end
+
+--- Two peers' timers come due at once and the first to run raises: the
+--- other stays due, and runs at the next tick.
+local function test_a_raise_in_one_peers_timer_leaves_the_others_due()
+  local now = 1000 * SECOND
+  local sent: mut {string: integer} = {}
+  local raises: mut {boolean} = {}
+  local d, keys = many_peers(function(): integer return now end, sent, raises)
+  for i = 1, 3 do
+    assert(d:send(Packet.ip(A4, string.char(100, 64, 1, i), UDP, "x")))
+  end
+  now = now + 10 * SECOND
+  raises[1] = true
+  local ok, err = pcall(d.tick, d)
+  assert(not ok and tostring(err):find("^clock") ~= nil, tostring(err))
+  local at = d:deadline()
+  assert(at ~= nil and at <= now, "what did not run is due still")
+  d:tick()
+  local again = 0
+  for i = 1, 3 do
+    if sent[keys[i]!] == 2 then again = again + 1 end
+  end
+  assert(again == 2, tostring(again) .. " of the other two ran")
+end
+
+--- A timer cleared and set a little sooner each time leaves an entry in
+--- the heap; they do not pile up.
+local function test_stale_heap_entries_are_dropped()
+  local now = 1000 * SECOND
+  local d, keys = many_peers(function(): integer return now end, {}, {})
+  local peer = d.peers[keys[1]!]!
+  for i = 1, 5000 do
+    d:arm(peer, "zero_key_material", now + 1000 * SECOND - i)
+  end
+  assert(d.wakes_size <= 64, tostring(d.wakes_size))
+  assert(d:deadline() == now + 1000 * SECOND - 5000)
 end

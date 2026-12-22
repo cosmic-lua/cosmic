@@ -14,6 +14,8 @@ local Packet = require("cosmic.netstack.packet")
 local Poll = require("cosmic.poll")
 local Rand = require("cosmic.rand")
 local tcp = require("cosmic.netstack.tcp")
+local Test = require("cosmic.test")
+local text = require("internal.cosmic.text")
 
 local A4 <const> = "100.64.0.1"
 local B4 <const> = "100.64.0.2"
@@ -533,6 +535,34 @@ local function test_the_ranges_a_peer_reports_are_capped()
   assert(#tcb.sacked_at == 128 and tcb.sacked_bytes == 128 * 64, tostring(#tcb.sacked_at))
   tcb:mark_sacked(264, 300)
   assert(#tcb.sacked_at == 128 and tcb.sacked_bytes == 128 * 64 + 36, tostring(tcb.sacked_bytes))
+end
+
+--- A range of a packet that is most of it is kept as that, a small one
+--- copied out, and reads of any size across them give the stream back.
+local function test_ranges_of_packets_read_as_the_stream()
+  local w = wire()
+  local _client, server = connected(w, B4, 80)
+  local tcb = only_tcb(w.b)
+  local data = payload(12000, 9)
+  local at = 1
+  for i, size in ipairs({ 1200, 300, 5, 1200, 700, 1, 2, 1200, 1200 }) do
+    local before, after = i * 7, if i % 2 == 0 then 0 else 2 * size end
+    local packet = string.rep("h", before) .. data:sub(at, at + size - 1) .. string.rep("t", after)
+    tcb:accept_in_order(packet, before + 1, before + size)
+    at = at + size
+  end
+  for i = tcb.recv_first, tcb.recv_last do
+    local kept, held = #tcb.recv[i]!, tcb.recv_to[i]! - tcb.recv_from[i]! + 1
+    assert(held >= kept // 2, "a chunk pins " .. tostring(kept) .. " bytes for " .. tostring(held))
+  end
+  local parts: mut {string} = {}
+  for _, n in ipairs({ 1, 1198, 2, 400, 1800, 3, 9000 }) do
+    local got = server:read(n)
+    assert(got is string and #got <= n, tostring(got))
+    parts[#parts + 1] = got
+  end
+  assert(table.concat(parts) == data:sub(1, at - 1), "the stream arrives exact")
+  assert(tcb.recv_len == 0 and tcb.recv_first > tcb.recv_last)
 end
 
 --- Data that comes a byte at a time is held in few chunks, and reads
@@ -1909,4 +1939,32 @@ local function test_a_sack_of_the_fin_past_a_hole_counts_as_new()
   ack_with(una + 3 * mss)
   ack_with(una + 3 * mss + 1)
   assert(tcb.recovering, "the third report, of the FIN, starts recovery")
+end
+
+--- `list` as the map by index the core's `slices` reads.
+local function by_index<T>(list: {T}): {integer: T}
+  local map: mut {integer: T} = {}
+  for i, v in ipairs(list) do
+    map[i] = v
+  end
+  return map
+end
+
+--- The core's `slices` joins ranges as cut and concatenated, and refuses
+--- one its string does not hold.
+local function test_slices_join_ranges()
+  local function slices(strings: {string}, firsts: {integer}, lasts: {integer}, from: integer, to: integer): string
+    return text.slices(by_index(strings), by_index(firsts), by_index(lasts), from, to)
+  end
+  local strings: {string} = { "abcdef", "", "xyz", "12345" }
+  assert(slices(strings, { 1, 1, 2, 5 }, { 6, 0, 2, 5 }, 1, 4) == "abcdefy5")
+  assert(slices(strings, { 1, 1, 4, 5 }, { 6, 0, 3, 5 }, 3, 4) == "5", "an empty range, from the third")
+  assert(slices(strings, {}, {}, 1, 0) == "")
+  local long = string.rep("0123456789", 5000)
+  assert(slices({ long, long }, { 11, 1 }, { #long, #long - 1 }, 1, 2) == long:sub(11) .. long:sub(1, -2))
+  for _, bad in ipairs({ { 0, 3 }, { 1, 7 }, { 1, -1 }, { 5, 3 }, { 8, 7 }, { math.maxinteger, 6 } }) do
+    Test.raises(function() local _ = slices(strings, { bad[1]! }, { bad[2]! }, 1, 1) end, "outside its string")
+  end
+  Test.raises(function() local _ = slices(strings, { 1 }, { 1 }, 1, 2) end, "no integer at index 2")
+  Test.raises(function() local _ = slices({}, { 1 }, { 1 }, 1, 1) end, "no string at index 1")
 end
