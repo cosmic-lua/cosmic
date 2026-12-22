@@ -77,6 +77,7 @@ extern int clone (int (*)(void *), void *, int, void *, ...);
 #include "memory.h"
 #include "crypto.h"
 #include "environment.h"
+#include "cache_owner.h"
 #include "profile.h"
 #include "syscalls.h"
 #include "portable.h"
@@ -582,17 +583,13 @@ static bool sandbox_room (void) {
   return true;
 }
 
-/* Reaps the init of the pair at `at`, whose program is gone, waiting at
- * most a second: it is sent SIGKILL -- its pid is still its own, not
- * reaped -- which ends every process left in its namespace before the
- * init itself ends, so once it is reaped nothing of the sandbox runs. A
- * pair whose init is reaped is forgotten; one whose init outlasts the
- * second -- a process in the namespace the kernel cannot end, stuck in
- * an uninterruptible wait -- is kept, for [`end_sandbox_inits`] to reap
- * later. */
-static void end_sandbox_init (size_t at) {
-  pid_t init = pairs[at].init;
-  pairs[at].program = -1;
+/* Sends `init`, an unveiled child's init this process has not reaped,
+ * SIGKILL -- its pid is still its own -- which ends every process left
+ * in its namespace before the init itself ends, and reaps it, waiting at
+ * most a second: whether it was reaped. One that outlasts the second is
+ * a process in the namespace the kernel cannot end, stuck in an
+ * uninterruptible wait. */
+static bool reap_init (pid_t init) {
   struct timespec now;
   clock_gettime(CLOCK_MONOTONIC, &now);
   int64_t deadline = (int64_t)now.tv_sec * 1000000000 + now.tv_nsec + 1000000000;
@@ -601,11 +598,12 @@ static void end_sandbox_init (size_t at) {
    * is up, however often a signal breaks the wait. */
   int watched = (int)syscall(SYS_pidfd_open, init, 0);
   kill(init, SIGKILL);
+  bool reaped = false;
   for (;;) {
     int ignored;
     pid_t answer = waitpid(init, &ignored, WNOHANG);
     if (answer == init || (answer < 0 && errno == ECHILD)) {
-      pairs[at] = pairs[--pair_count];
+      reaped = true;
       break;
     }
     clock_gettime(CLOCK_MONOTONIC, &now);
@@ -621,6 +619,16 @@ static void end_sandbox_init (size_t at) {
     }
   }
   if (watched >= 0) close(watched);
+  return reaped;
+}
+
+/* Reaps the init of the pair at `at`, whose program is gone
+ * ([`reap_init`]). A pair whose init is reaped is forgotten; one whose
+ * init outlasts the second is kept, for [`end_sandbox_inits`] to reap
+ * later. */
+static void end_sandbox_init (size_t at) {
+  pairs[at].program = -1;
+  if (reap_init(pairs[at].init)) pairs[at] = pairs[--pair_count];
 }
 
 /* Reaps, without waiting, every init whose program is gone and that a
@@ -2016,45 +2024,12 @@ COSMIC_SYSCALL(spawn, 1) {
   /* Validate everything that can raise before allocating native memory. */
   size_t argc = checked_argv(L, 2, 1);
 
-  /* The environment, checked and made into its "NAME=value" entries in
-   * one walk, as execve's are: the table of them, left on the stack,
-   * keeps their bytes alive past the start, so `envp` holds only
-   * pointers into it. */
-  lua_Integer envc = 0;
-  int entries = 0;
-  if (!lua_isnoneornil(L, 3)) {
-    lua_newtable(L);
-    entries = lua_gettop(L);
-    lua_pushnil(L);
-    while (lua_next(L, 3) != 0) {
-      checked_variable(L, 1);
-      lua_pushvalue(L, -2);
-      lua_pushliteral(L, "=");
-      lua_pushvalue(L, -3);
-      lua_concat(L, 3);
-      lua_rawseti(L, entries, ++envc);
-      lua_pop(L, 1);
-    }
-  }
-
-  char **argv = cosmic_calloc((size_t)argc + 1, sizeof *argv);
-  if (argv == NULL) return cosmic_fail(L, ENOMEM);
-  for (size_t i = 1; i <= argc; i++) {
-    lua_rawgeti(L, 2, (lua_Integer)i);
-    argv[i - 1] = (char *)lua_tostring(L, -1);
-    lua_pop(L, 1);
-  }
-
-  char **envp = COSMIC_ENVIRON;
-  if (entries != 0) {
-    envp = cosmic_calloc((size_t)envc + 1, sizeof *envp);
-    if (envp == NULL) { cosmic_free(argv); return cosmic_fail(L, ENOMEM); }
-    for (lua_Integer i = 1; i <= envc; i++) {
-      lua_rawgeti(L, entries, i);
-      envp[i - 1] = (char *)lua_tostring(L, -1);
-      lua_pop(L, 1);
-    }
-  }
+  /* `envp` holds pointers into the table of entries exec_arrays leaves
+   * on the stack, which keeps their bytes alive past the start. */
+  char **argv, **envp;
+  int failed = exec_arrays(L, 2, argc, 3, 1, &argv, &envp);
+  if (failed != 0) return cosmic_fail(L, failed);
+  if (envp == NULL) envp = COSMIC_ENVIRON;
 
   /* A relayed profile's descriptor is handed on at its own number to a
    * child that is this program's core, started unheld, whose environment
@@ -2133,7 +2108,7 @@ COSMIC_SYSCALL(spawn, 1) {
   char **resolved_paths = root.resolved_paths, **given_names = root.given_names;
   int unmap_root = 0;
 #if defined(__linux__)
-  unmap_root = (o.unveiling || o.offline) && inner_user_namespace() && geteuid() == 0;
+  unmap_root = (o.unveiling || o.offline) && cosmic_userns_here() == COSMIC_USERNS_YES && geteuid() == 0;
 #endif
   /* Built last of what can fail, so the one cleanup below serves it: a
    * ruleset to close is the only thing past here that is not the
@@ -2378,14 +2353,30 @@ COSMIC_SYSCALL(spawn, 1) {
 #if defined(__linux__)
     /* Room was made before the child started, but a finalizer the Lua
      * calls since then ran could have spawned into it: where there is
-     * none left and no more to be had, the init is ended at once, and
-     * its program with it, rather than left unrecorded, where nothing
-     * would ever reap it. */
-    if (init > 0 && (pair_count < pair_room || sandbox_room())) {
+     * none left and no more to be had, the start fails, its init and
+     * program ended and reaped rather than left unrecorded, where nothing
+     * would ever reap the init. The program is reaped first: an init
+     * ended by SIGKILL waits for every process of its namespace to be
+     * reaped before it ends, and the program is this process's child.
+     * One that outlasts reap_init's second is left, as there is no room
+     * to record it. The checked core's fault point "spawn_pair_room"
+     * stands for the lack of room. */
+    bool room = init > 0 && !COSMIC_FAULT("spawn_pair_room") &&
+                (pair_count < pair_room || sandbox_room());
+    if (room) {
       pairs[pair_count++] = (struct sandbox_pair){ init, program };
       if (program < 0) end_sandbox_init(pair_count - 1);
     } else if (init > 0) {
       kill(init, SIGKILL);
+      if (program > 0) cosmic_reap(program);
+      (void)reap_init(init);
+      /* A program that never started has said why, which spawn_answer
+       * reports. */
+      if (program > 0) {
+        close(status_read);
+        if (root_dir[0] != '\0') rmdir(root_dir);
+        return cosmic_fail(L, ENOMEM);
+      }
     }
 #endif
   }

@@ -240,7 +240,16 @@ const char *plain_string (lua_State *L, int index, int arg, const char *what);
 
 size_t checked_argv (lua_State *L, int index, int arg);
 
-void checked_variable (lua_State *L, int arg);
+/* Builds execve's NULL-ended `argv`, from the `argc` strings
+ * [`checked_argv`] passed at `argv_index`, and `envp`, of "NAME=value"
+ * entries from the table at `env_index`, raising as an error of
+ * argument `env_arg` at a name or value that is not a plain string or a
+ * name that is empty or holds '='. Leaves the table of entries, which
+ * keeps their bytes alive, on the stack. `envp` is NULL where the
+ * environment is nil. Returns 0, or ENOMEM with both arrays NULL; the
+ * caller frees both with cosmic_free. */
+int exec_arrays (lua_State *L, int argv_index, size_t argc, int env_index, int env_arg,
+                 char ***argv, char ***envp);
 
 bool restored_descriptor_limit (rlim_t least, struct rlimit *limits);
 
@@ -299,8 +308,6 @@ void close_child_descriptors (int from, long limit);
 
 void staged_message (int stage, int number, const char *path, char *message,
                      size_t room);
-
-bool inner_user_namespace (void);
 
 int map_ids (int unmap_root, const char *uid_map, const char *gid_map, int *mapped);
 

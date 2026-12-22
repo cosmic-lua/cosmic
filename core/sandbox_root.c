@@ -64,7 +64,6 @@ extern int clone (int (*)(void *), void *, int, void *, ...);
 #include <unistd.h>
 #include <sys/utsname.h>
 
-#include "cache_owner.h"
 #include "check.h"
 #include "coverage.h"
 #include "fail.h"
@@ -469,21 +468,6 @@ static int relay_listeners (int channel, const int *ports) {
   }
   close(channel);
   return staged(STAGE_RELAY, number);
-}
-
-/* Whether this process is in a user namespace other than the host's,
- * as cosmic_userns_of_map (core/cache_owner.h) reads its uid_map: a map that is not the
- * host's one line, unreadable text included, is another's. False where
- * there is no map to read, as without /proc. */
-bool inner_user_namespace (void) {
-  int fd = open("/proc/self/uid_map", O_RDONLY | O_CLOEXEC);
-  if (fd < 0) return false;
-  char text[128];
-  ssize_t got = read(fd, text, sizeof text - 1);
-  close(fd);
-  if (got <= 0) return false;
-  text[got] = '\0';
-  return cosmic_userns_of_map(text) == COSMIC_USERNS_YES;
 }
 
 /* In a child whose user namespace is its own and fresh: maps its user
