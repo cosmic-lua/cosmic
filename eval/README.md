@@ -511,12 +511,13 @@ database that cannot say whether a run was made (it is locked, say) ends the rou
 database, for a round spread over calls; it exits 0 when it stops early, as the database notes the stop, so any other
 exit is a crash, and the round that started it writes no report). `--drop BULLETS` (or `--drop NAME=BULLETS`) leaves bullets out of the run
 text of an arm, by their first words, such as `--drop Host.sed,Host.sort` (COSMIC_RUN_TEXT_DROP): the ablation of a
-bullet is a round that differs from another in this flag alone. `--against FILE` (a runs.db or a results.json) sets the report against an earlier
-round, from a runs.db (the newest other round in it, or `--against-round ID`) or a results.json; `--against-as NEW=OLD`
-names the arm of that round an arm here is set against, and the report says when no arm matches. From a runs.db, an
+bullet is a round that differs from another in this flag alone. `--against RUNS.db` sets the report against an earlier
+round of that database (the newest other round in it, or `--against-round ID`); `--against-as NEW=OLD`
+names the arm of that round an arm here is set against, and the report says when no arm matches. An
 arm renamed since is matched by the sha256 of its binary with no `--against-as`.
 
-Give `--out` a directory in /tmp, then copy report.md and results.json where they should stay: on a network mount
+Give `--out` a directory in /tmp, then, once the round has ended, copy runs.db (which a later `--against` reads),
+report.md and results.json where they should stay: on a network mount
 (such as the project's) every run ends with "cache leaf has a different owner". A run that ends with an error before
 its first request is graded "broken", not "fail", with the first line of its error in the report. When no run before
 it made a request, it ends the round at once and the command prints why, so a wrong flag or path costs seconds.

@@ -390,7 +390,7 @@ lane executed the same bytes, and writes the release under `RELEASE`:
 `cosmic`, `SHA256SUMS`, `source.json` and `notes.md`. `RELEASE_NAME` is
 the `<YYYYMMDD>-<commit>` that `gate` wrote, since this step holds no
 token to read it with. The staged `cosmic` carries it in its database
-(the `release` row of `meta`), where `cosmic --version` reads it, and
+(the `released_as` row of `meta`), where `cosmic --version` reads it, and
 `prerelease-publish` refuses a `cosmic` that carries another name than the
 tag. `prerelease-publish` reads
 `GH_TOKEN` (else `GITHUB_TOKEN`), `REPOSITORY`, `RELEASE`, `SOURCE_COMMIT`,

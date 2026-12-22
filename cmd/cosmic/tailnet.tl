@@ -77,7 +77,11 @@ local function serve(plan: verb.Plan, err: function(line: string)): integer
     log = function(line: string) err("cosmic: tailnet: " .. line) end,
   }
   local password = plan.password
-  local pac = function(): string return Proxy.pac(plan.shown, Proxy.suffix(node)) end
+  local pac = function(): string
+    return Proxy.pac(plan.shown, Proxy.suffix(node))
+  end
+  local stats: Proxy.Stats = { open = 0, served = 0, refused = 0, up = 0, down = 0 }
+  local status = function(): string return Proxy.report(node, stats) end
   -- Listened at before the node is up, so a port in use is found before a sign-in.
   local listener, refused = Net.listen(plan.listen)
   if listener == nil then
@@ -94,13 +98,14 @@ local function serve(plan: verb.Plan, err: function(line: string)): integer
     end,
     on_end = function() node:close() end,
     on_ready = function(_: {Net.Address}, _: Net.Server)
-      local pac_line = "; PAC file at http://" .. plan.shown .. "/proxy.pac"
+      local pac_line = "; PAC file at http://" .. plan.shown .. "/proxy.pac, status at http://" .. plan.shown ..
+        "/status"
       err(("cosmic: tailnet: %s is on the tailnet as %s; proxy (HTTP CONNECT, SOCKS5) at %s%s"):format(
         plan.hostname, table.concat(node:addresses(), " "), plan.shown, pac_line))
     end,
     serve = function(conn: Net.Conn)
       Proxy.serve(conn, {
-        dial = Proxy.tailnet(node), password = password, pac = pac,
+        dial = Proxy.tailnet(node), password = password, pac = pac, status = status, stats = stats,
         log = function(line: string) err("cosmic: tailnet: " .. bare.escape(line)) end,
       })
     end,

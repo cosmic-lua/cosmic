@@ -24,9 +24,11 @@
 ---
 --- `http://127.0.0.1:1080/proxy.pac` is a PAC file. Give it to a browser
 --- or to the system's automatic proxy setting: it sends full names under
---- the tailnet's suffix (`wiki.example.ts.net`) and its addresses to the
---- proxy, and the rest direct. A short name (`wiki`) goes direct, as it
---- may be a name of the local network: write the full name in a browser.
+--- the tailnet's suffix (`wiki.example.ts.net`), every short name
+--- (`wiki`) and the tailnet's addresses to the proxy, and the rest
+--- direct. The proxy refuses a short name the tailnet lacks, a local
+--- network's among them. Write a short name as `wiki/` in Chrome's
+--- location bar, or it searches.
 ---
 --- Whoever reaches the port acts as the node's user on the tailnet, so
 --- the proxy listens on the loopback. `--password-file` makes every
@@ -34,6 +36,13 @@
 --- machine cannot use it: Chrome asks for it once a session, over HTTP
 --- (it sends none to a SOCKS5 proxy). `--listen` at another address
 --- needs one. The PAC file is served without it, as it holds no secret.
+---
+--- `http://127.0.0.1:1080/status` shows how the tailnet is reached: the
+--- node, its home DERP region and health, the tunnels open and the bytes
+--- moved, and each peer with the path it takes (`direct ip:port`, or
+--- `derp <region>`, relayed), a round trip measured as the page loads,
+--- and the bytes received and sent. It asks for the password where there
+--- is one.
 ---
 --- It serves at most 128 clients at once; one more waits until one ends.
 --- It runs until it is stopped (Ctrl-C, SIGTERM). Exit 0 is a stop, 2 a

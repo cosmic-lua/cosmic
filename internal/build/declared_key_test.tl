@@ -1070,7 +1070,7 @@ end
 --- A program is keyed by what it runs as: its image and the rows it
 --- carries. The `meta` rows that every edit of the tree moves are left
 --- out: `boot_hash`, over every file of the tool's trees but their
---- tests, `projected`, over the whole projection, and `release`, the name
+--- tests, `projected`, over the whole projection, and `released_as`, the name
 --- a release was published under. So a tool written
 --- again for an edit that changes nothing it carries (a boot after a
 --- comment in a test) keeps its key, both as the running program and in
@@ -1093,12 +1093,12 @@ local function test_a_program_is_keyed_by_what_it_runs_as(tmp: string)
   local bytes = assert(Fs.read(tool))
   meta["boot_hash"], meta["projected"] = "two", "two"
   -- And published: the name a release carries is no part of it.
-  meta["release"] = "20261221-" .. ("a"):rep(40)
+  meta["released_as"] = "20261221-" .. ("a"):rep(40)
   program_at(tool, "core one", meta, "bytecode one")
   assert(assert(Fs.read(tool)) ~= bytes, "the rebuilt program's bytes did not move")
   local rebuilt_program, rebuilt_key = keys()
-  assert(rebuilt_program == program, "boot_hash, projected or release moved the program")
-  assert(rebuilt_key == key, "boot_hash, projected or release moved the key")
+  assert(rebuilt_program == program, "boot_hash, projected or released_as moved the program")
+  assert(rebuilt_key == key, "boot_hash, projected or released_as moved the key")
   -- Any other row of its meta does.
   meta["writer"] = "another writer"
   program_at(tool, "core one", meta, "bytecode one")
@@ -1427,6 +1427,27 @@ local function test_a_projection_written_at_another_path_keys_the_same(tmp: stri
   meta["built_from"] = "/ci/another/place/entirely"
   projection_at(projection, meta, "return 2")
   assert(key_of(tmp, whole) ~= before, "a module's source left the key")
+  meta["writer"] = "another writer"
+  projection_at(projection, meta, "return 1")
+  assert(key_of(tmp, whole) ~= before, "another row of the meta left the key")
+end
+
+--- A projection written again for an edit that moved nothing it holds but the rows that move with the whole tree --
+--- `boot_hash`, and its signatures `projected` and `projected_code` -- keys the same, as a tool rebuilt so does
+--- ([`internal.build.meta_keys`]).
+local function test_a_projection_written_again_for_an_edit_it_does_not_hold_keys_the_same(tmp: string)
+  tree(tmp)
+  assert(support.build_dir(tmp))
+  local projection = support.build_dir(tmp) .. "/cosmic.db"
+  local whole = stored(nil, nil)
+  local meta: mut {string:string} = { boot_hash = "one", projected = "one", projected_code = "one", writer = "w" }
+  projection_at(projection, meta, "return 1")
+  local before = key_of(tmp, whole)
+  local bytes = assert(Fs.read(projection))
+  meta["boot_hash"], meta["projected"], meta["projected_code"] = "two", "two", "two"
+  projection_at(projection, meta, "return 1")
+  assert(assert(Fs.read(projection)) ~= bytes, "the projection's bytes did not move")
+  assert(key_of(tmp, whole) == before, "boot_hash and the projection's signatures moved a store worker's key")
   meta["writer"] = "another writer"
   projection_at(projection, meta, "return 1")
   assert(key_of(tmp, whole) ~= before, "another row of the meta left the key")

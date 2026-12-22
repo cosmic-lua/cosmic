@@ -235,7 +235,7 @@ end
 --- binary that records one keeps it: cmd/cosmic/standalone_cache_tool_test.tl.)
 local function test_e_keeps_no_compile_where_the_program_records_no_boot_hash(tmp: string)
   local Store = require("cosmic.store")
-  assert(Store.meta("boot_hash") == nil, "a test's closure store records a boot hash")
+  assert(Store.booting(), "a test's closure store records a boot hash")
   local chunk = 'local exit_status = require("internal.build.exit_status") print(exit_status.uncompiled) return 0'
   for round = 1, 2 do
     local dir = tmp .. "/prof-" .. tostring(round)

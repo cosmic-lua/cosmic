@@ -1165,3 +1165,51 @@ local function test_extract_of_a_large_piped_tar_gz_keeps_memory_bounded(tmp: st
   assert(grown < 4, ("memory grew %.1f MiB extracting %d MiB"):format(grown, total >> 20))
   assert(table.concat(tree_of(tmp), ",") == "big.tar.gz,dest,dest/big.bin", table.concat(tree_of(tmp), ","))
 end
+
+--- A subcommand's own refusals name it, as the refusals of its options do.
+local function test_a_refusal_of_a_subcommand_names_it()
+  local lines: {{string}} = { { "list" }, { "extract", "" }, { "extract", "x.tar", "" }, { "create", "out.tar" },
+    { "list", "--bogus", "x" } }
+  for _, words in ipairs(lines) do
+    local ran = run(words)
+    local label = "cosmic: archive: " .. words[1]! .. ": "
+    assert(ran.code == 2 and ran.err:find(label, 1, true) == 1, ran.err)
+  end
+  local none = run({})
+  assert(none.code == 2 and none.err:find("cosmic: archive: needs a command: create, extract, list;", 1, true) == 1,
+    none.err)
+end
+
+--- A Reader of `inner` that makes a FIFO at `fifo` when it is closed: once a staged extraction has written its
+--- stage, before the stage moves into place.
+local class PlantsOnClose is Stream.Reader
+  inner: Stream.Reader
+  fifo: string
+  mut planted: boolean
+
+  function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
+    return self.inner:read(max_bytes)
+  end
+
+  function close(self): (true) | (nil, Failure)
+    if not self.planted then
+      self.planted = true
+      assert(sys.mkfifo(self.fifo, 384))
+    end
+    return self.inner:close()
+  end
+end
+
+--- A FIFO that appears in the destination while a staged extraction reads its input is refused when the stage moves
+--- into place, and left as it was: the move never replaces a FIFO with a regular file.
+local function test_a_staged_move_refuses_a_fifo_that_appeared_since(tmp: string)
+  local tar = make_tar(tmp .. "/a.tar", { file_member("a", "new") })
+  local dest = tmp .. "/dest"
+  assert(Fs.mkdirs(dest))
+  local piped: PlantsOnClose = { inner = assert(Stream.open(tar)), fifo = dest .. "/a", planted = false, skip = nil }
+  local ran = run({ "extract", "--force", "-", "-C", dest }, piped)
+  assert(piped.planted, "the input was never closed")
+  assert(ran.code == 2 and ran.err:find("/dest/a: a FIFO, which writing a file here would replace", 1, true) ~= nil,
+    ran.err)
+  assert(assert(sys.lstat(dest .. "/a")).kind == "fifo", "the FIFO was replaced")
+end

@@ -58,6 +58,11 @@ local record node
     --- When its last WireGuard handshake with this node completed, RFC
     --- 3339; nil before one has, and for the node itself.
     last_handshake?: string
+    --- Bytes of WireGuard datagrams received from it; nil for the node
+    --- itself, and where the source does not count them.
+    rx_bytes?: integer
+    --- Bytes of WireGuard datagrams sent to it; nil as for `rx_bytes`.
+    tx_bytes?: integer
   end
 
   --- The node's status: what a [`Source`] returns.

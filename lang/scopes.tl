@@ -86,13 +86,8 @@ local record Scopes
   --- rule, why it holds and the fix.
   type Code = SyntaxCodes.ScopesCode
 
-  --- A place of a token.
-  record Place
-    y: integer
-    x: integer
-    offset: integer
-    length: integer
-  end
+  --- A place of a token or a run of tokens.
+  type Place = Lexer.Place
 
   --- An error, with the places of [`lang.parser`]'s: `y`, `x`, `offset` and
   --- `length` place the name at fault.
@@ -369,11 +364,7 @@ local function quoted(name: string): string
 end
 
 local function place_of(token: integer): Scopes.Place
-  local tokens = S.tokens
-  return {
-    y = Lexer.y(tokens, token), x = Lexer.x(tokens, token), offset = Lexer.offset(tokens, token),
-    length = Lexer.length(tokens, token),
-  }
+  return Lexer.place(S.tokens, token)
 end
 
 local function shown(token: integer): string
@@ -381,10 +372,10 @@ local function shown(token: integer): string
 end
 
 local function report(code: Scopes.Code, token: integer, msg: string, fix: string, other?: Scopes.Place)
-  local tokens = S.tokens
+  local at = place_of(token)
   table.insert(S.errors, {
-    filename = S.filename, code = code, msg = msg, fix = fix, y = Lexer.y(tokens, token), x = Lexer.x(tokens, token),
-    offset = Lexer.offset(tokens, token), length = Lexer.length(tokens, token), other = other,
+    filename = S.filename, code = code, msg = msg, fix = fix, y = at.y, x = at.x, offset = at.offset, length = at.length,
+    other = other,
   })
 end
 

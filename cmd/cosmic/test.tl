@@ -9,6 +9,7 @@ local Proc = require("cosmic.proc")
 local testing = require("internal.cosmic.testing")
 local Verb = require("cmd.cosmic.help.test")
 local logger = require("internal.build.logger")
+local mutate = require("internal.build.mutate")
 local log = logger.log
 local plural = require("internal.build.plural")
 local test = require("internal.build.test")
@@ -154,6 +155,57 @@ local function limits_of(parsed: Flags.Parsed, checked: boolean): State.Limits?,
   return limits, ""
 end
 
+--- How long one run of the tests of a mutant may take, in seconds: a hung run is told as timed out, not waited out.
+local mutant_seconds <const> = 1800
+
+--- `cosmic test --mutate <file>[:<line>,...]` ([`internal.build.mutate`]): the file relative to the tree's root, the
+--- lines it names, and the selectors and the options it passes on to each run of the tests.
+local function mutation_run(root: string, asked: string, parsed: Flags.Parsed): integer
+  local file, listed = asked:match("^(.-):([%d,]+)$")
+  if file == nil then file = asked end
+  local lines: {integer}? = nil
+  if listed ~= nil then
+    local read: mut {integer} = {}
+    for digits in listed:gmatch("%d+") do
+      read[#read + 1] = math.tointeger(tonumber(digits)) or 0
+    end
+    if #read == 0 then
+      log:complain("test: --mutate: " .. asked .. " names no line; name them as `file:12,40`")
+      return 2
+    end
+    lines = read
+  end
+  local absolute, absolute_trouble = Fs.absolute(file)
+  if absolute == nil then
+    log:complain("test: --mutate: " .. tostring(absolute_trouble))
+    return 2
+  end
+  if absolute:sub(1, #root + 1) ~= root .. "/" then
+    log:complain("test: --mutate: " .. file .. " is not in the tree at " .. root)
+    return 2
+  end
+  local relative = absolute:sub(#root + 2)
+  local status, _ = Fs.status(absolute)
+  if status == nil or not status.exists or relative:sub(-3) ~= ".tl" then
+    log:complain("test: --mutate: " .. file .. " is no Teal file of the tree; name one, as `--mutate cosmic/acme.tl`")
+    return 2
+  end
+  local selectors: mut {string} = {}
+  for _, word in ipairs(parsed.words) do
+    selectors[#selectors + 1] = test.selector(word, root)
+  end
+  local passed: mut {string} = {}
+  for _, flag in ipairs({ "--jobs", "--timeout" }) do
+    local value = parsed.values[flag]
+    if parsed.all[flag] ~= nil and value ~= nil then
+      passed[#passed + 1] = flag
+      passed[#passed + 1] = value
+    end
+  end
+  return mutate.run({ root = root, file = relative, lines = lines, selectors = selectors, passed = passed,
+    seconds = mutant_seconds })
+end
+
 --- What [`options_of`] read: the options to run, or the exit code to stop with and none.
 local record Read
   options?: test.Options
@@ -174,6 +226,8 @@ local function options_of(argv: {string}): Read
     log:complain("test: " .. parse_trouble)
     return { code = 2 }
   end
+  local mutated = parsed.values["--mutate"]
+  if mutated ~= nil then return { code = mutation_run(root, mutated, parsed) } end
   local fuzz_deep = false
   local floors: test_report.Floors? = nil
   local shard: test.Shard? = nil

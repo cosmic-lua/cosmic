@@ -38,7 +38,7 @@ local record Prerelease
     release: string
     --- The name the release is published under, which `gate` read
     --- ([`Prerelease.release_name`]); the released tool carries it as its
-    --- `release` row, for `cosmic --version` to print.
+    --- `released_as` row, for `cosmic --version` to print.
     name: string
     commit: string
     run_url: string
@@ -339,7 +339,7 @@ end
 --- notes. The lanes agree on their tool minus the `built_from` row,
 --- normalised by a vacuum and three header counters ([`ArtifactRow.with`]),
 --- which `executed-cosmic.sha256` names. The executable is those bytes with
---- the `release` row that names it, and SHA256SUMS names it. It is run once
+--- the `released_as` row that names it, and SHA256SUMS names it. It is run once
 --- (`s.smoke`) before anything is published. Raises on the first product
 --- that fails a check.
 function Prerelease.stage(s: Prerelease.Stage)
@@ -810,7 +810,7 @@ function Prerelease.publish(p: Prerelease.Publish): string
   local cosmic = read(p.release .. "/cosmic")
   local digest = Hash.hex_sha256(cosmic)
   assert(Fs.mkdirs(p.temp))
-  local named = ArtifactRow.meta(cosmic, p.temp .. "/release-name.db")["release"]
+  local named = ArtifactRow.meta(cosmic, p.temp .. "/release-name.db")["released_as"]
   assert(named == tag, "the staged cosmic names its release " .. tostring(named) .. ", not " .. tag)
   local ids = release_ids(p)
   assert(#ids <= 1, String.counted(#ids, "release") .. (if #ids == 1 then " is" else " are" end) .. " tagged " .. tag)

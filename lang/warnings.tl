@@ -159,14 +159,13 @@ end
 
 function Warnings.add(list: mut {Warnings.Warning}, filename: string, tokens: Lexer.Tokens, code: Warnings.Code, -- checked: view_as_mut
                       first: integer, last: integer, msg: string, fix: string)
-  local to = math.max(first, last)
-  if tokens.text[first] == nil or tokens.text[to] == nil then
+  if tokens.text[first] == nil or tokens.text[math.max(first, last)] == nil then
     return
   end
+  local at = Lexer.span(tokens, first, last)
   table.insert(list, {
-    filename = filename, code = code, kind = Warnings.kind_of(code), msg = msg, fix = fix, y = Lexer.y(tokens, first),
-    x = Lexer.x(tokens, first), offset = Lexer.offset(tokens, first),
-    length = math.max(0, Lexer.stop(tokens, to) - Lexer.offset(tokens, first)),
+    filename = filename, code = code, kind = Warnings.kind_of(code), msg = msg, fix = fix, y = at.y, x = at.x,
+    offset = at.offset, length = at.length,
   })
 end
 

@@ -754,6 +754,13 @@ local function replaces_special(path: string): Failure?
   return Failure.new("a " .. words .. ", which writing a file here would replace with a regular file", path)
 end
 
+--- Why [`Fs.create`] refuses to write a file at `path`: a device, a FIFO or a socket there, a link to one, or one
+--- of the process's own descriptors, which its rename would replace with a regular file; nil where it would not
+--- refuse for that. A caller that writes elsewhere and moves the file to `path` later asks it first.
+function Fs.create_refusal(path: string): Failure?
+  return replaces_special(path)
+end
+
 --- The file [`Fs.create`] starts, as its own class, so [`Fs.write`] reads
 --- its failure as a value.
 local function staged_file(path: string, mode?: integer): (StagedFile) | (nil, Failure)

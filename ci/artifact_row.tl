@@ -1,7 +1,7 @@
 --- The one row of a tool's database that names the tree it was built from (`built_from`, in `meta`), read and
 --- rewritten in an artifact (a portable or a host program). A tool records the root of the checkout a boot or a
 --- rebuild built it from; a release is built from no checkout, so it carries none ([`ci.prerelease`]).
---- A release carries the name it is published under instead (`release`), which `cosmic --version` prints.
+--- A release carries the name it is published under instead (`released_as`), which `cosmic --version` prints.
 --- This project cannot require internal/build/artifact.tl, so the artifact is read apart at its trailer here.
 
 local Fs = require("cosmic.fs")
@@ -57,7 +57,7 @@ end
 --- different paths differ in is that row alone: with the row removed they are the same bytes, however many times
 --- either was rewritten.
 --- `scratch` is a path to write the database at while it is rewritten. `release`, where given, is set as the
---- `release` row, which names the release the bytes are.
+--- `released_as` row, which names the release the bytes are.
 function ArtifactRow.with(bytes: string, scratch: string, built_from: string?, release?: string): string
   local parts = ArtifactRow.apart(bytes)
   assert(Fs.write(scratch, parts.database))
@@ -69,7 +69,7 @@ function ArtifactRow.with(bytes: string, scratch: string, built_from: string?, r
       { { text = built_from } }))
   end
   if release ~= nil then
-    assert(db:run("INSERT OR REPLACE INTO meta (key, value) VALUES ('release', ?1)", { { text = release } }))
+    assert(db:run("INSERT OR REPLACE INTO meta (key, value) VALUES ('released_as', ?1)", { { text = release } }))
   end
   assert(db:run("VACUUM"))
   assert(db:close())

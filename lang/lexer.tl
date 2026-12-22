@@ -90,6 +90,15 @@ local record Lexer
     x: integer
   end
 
+  --- Where a token or a run of tokens is: its line and column (from 1, the column in bytes), the byte offset of its
+  --- first byte (from 1), and its length in bytes.
+  record Place
+    y: integer
+    x: integer
+    offset: integer
+    length: integer
+  end
+
   --- One token, as [`Lexer.token`] copies it out of [`Tokens`]. The
   --- positions are those of its first and last byte; for the `$EOF$` token,
   --- which is empty, `xend` is `x - 1`.
@@ -222,6 +231,16 @@ local record Lexer
   --- Token `i`, which is there, as a table of its own. It costs a table, so a
   --- reader that looks at every token reads the arrays of [`Tokens`] instead.
   token: function(tokens: Tokens, i: integer): Token
+
+  --- The place of the tokens `first` to `last`, which are there, from the first byte of `first` to the last of `last`;
+  --- a `last` before `first` is taken as `first`.
+  span: function(tokens: Tokens, first: integer, last: integer): Place
+
+  --- The place of token `i`, which is there.
+  place: function(tokens: Tokens, i: integer): Place
+
+  --- `s` as a Lua string literal on one line: `%q`, with a newline written `\n`.
+  lua_string: function(s: string): string
 
   --- Every reserved word, as `keyword` tokens.
   reserved: {string: boolean}
@@ -1054,6 +1073,22 @@ function Lexer.long(tokens: Lexer.Tokens, i: integer): boolean
   end
   -- A long string begins with a bracket and a short one with a quote, which sorts before it.
   return kind == "string" and text >= "["
+end
+
+function Lexer.span(tokens: Lexer.Tokens, first: integer, last: integer): Lexer.Place
+  local start = Lexer.offset(tokens, first)
+  return {
+    y = Lexer.y(tokens, first), x = Lexer.x(tokens, first), offset = start,
+    length = Lexer.stop(tokens, math.max(first, last)) - start,
+  }
+end
+
+function Lexer.place(tokens: Lexer.Tokens, i: integer): Lexer.Place
+  return Lexer.span(tokens, i, i)
+end
+
+function Lexer.lua_string(s: string): string
+  return (string.format("%q", s):gsub("\\\n", "\\n"))
 end
 
 function Lexer.token(tokens: Lexer.Tokens, i: integer): Lexer.Token

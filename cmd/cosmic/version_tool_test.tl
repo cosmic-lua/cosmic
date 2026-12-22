@@ -142,7 +142,7 @@ local function retold(tmp: string, path: string, rows: {string: string})
   local scratch = tmp .. "/retold.db"
   assert(Fs.write(scratch, assert(Store.own_database())))
   local db = assert(Sqlite.open(scratch, { writable = true }))
-  assert(db:run("DELETE FROM meta WHERE key IN ('built_from', 'release')"))
+  assert(db:run("DELETE FROM meta WHERE key IN ('built_from', 'released_as')"))
   for key, value in pairs(rows) do
     assert(db:run("INSERT INTO meta (key, value) VALUES (?1, ?2)", { { text = key }, { text = value } }))
   end
@@ -161,7 +161,7 @@ local function test_version_names_the_release(tmp: string)
     assert(result.code == 0, tostring(result.stderr))
     return result.stdout or "", Hash.hex_sha256((assert(Fs.read(path))))
   end
-  local said, digest = version({ release = name })
+  local said, digest = version({ released_as = name })
   assert(said == "cosmic " .. digest .. " " .. name .. "\n", said)
   said, digest = version({})
   assert(said == "cosmic " .. digest .. "\n", said)

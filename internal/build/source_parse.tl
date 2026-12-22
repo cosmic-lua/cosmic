@@ -14,6 +14,7 @@ local Declarations = require("lang.declarations")
 local Lexer = require("lang.lexer")
 local Parser = require("lang.parser")
 local type Codes = require("lang.check_codes")
+local type Rewrite = require("lang.rewrite")
 local type Scopes = require("lang.scopes")
 
 local record SourceParse
@@ -170,12 +171,7 @@ local record SourceParse
     refused: {Refused}
   end
 
-  --- A place of the text replaced: its first byte, how many bytes it spanned, and what stands there now.
-  record Splice
-    offset: integer
-    length: integer
-    text: string
-  end
+  type Splice = Rewrite.Splice
 
   --- A template the lowering refused, where its reason is about.
   record Refused

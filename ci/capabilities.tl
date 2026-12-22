@@ -33,8 +33,6 @@
 ---   (`pinned_zig`).
 --- - Every leg's runner has two processors or more (a hosted runner's
 ---   least), so a build forks copies of the process (`processors`).
---- - The ubuntu runner has curl, which cosmic/child_relay_curl_test.tl
----   runs in a sandbox as a client that honours the proxy variables.
 --- - The checked leg's core is the checked build, whose instruments the
 ---   tests that require `checked` use: a held run fails them if they
 ---   skip.

@@ -108,7 +108,7 @@ end
 --- the commit of the checkout whose tool it is ([`fresh_tool.commit`]); nil for any other build.
 local function build_name(): string?
   local Store = require("cosmic.store")
-  local release = Store.meta("release")
+  local release = Store.meta("released_as")
   if release ~= nil then return release end
   if Store.meta("built_from") == nil then return nil end
   return require("internal.build.fresh_tool").commit()

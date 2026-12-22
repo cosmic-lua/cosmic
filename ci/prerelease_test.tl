@@ -301,7 +301,7 @@ local function test_stage_releases_a_tool_built_from_no_checkout(tmp: string)
   Prerelease.stage(s)
   local meta = Fixture.meta(s.release .. "/cosmic", tmp .. "/release.db")
   assert(meta["built_from"] == nil and meta["boot_hash"] == "kept", "the release records a checkout")
-  assert(meta["release"] == tag, "the release does not name itself")
+  assert(meta["released_as"] == tag, "the release does not name itself")
   for _, lane in ipairs({ linux, macos }) do
     assert(read(s.release .. "/cosmic") == ArtifactRow.with(read(lane), tmp .. "/again.db", nil, tag))
   end
