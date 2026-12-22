@@ -153,13 +153,13 @@ link_index.library_key = "library_docs"
 --- The digest of what a project's links may read of the library in `db` ([`add_library`]): the modules it covers, which
 --- are public, each row of its docs but the text and the line, which no link reads, and the names its modules bind. It
 --- holds the names every module binds, since a name may be followed through a module with no docs, so a new `require`
---- in one moves it too. The builder of a
---- tool's database records it there ([`internal.build.writer`]'s `carried`) under [`link_index.library_key`]. Nil and
---- why where `db` cannot be read.
+--- in one moves it too. The builder of a tool's database records it there ([`internal.build.writer`]'s `carried`) under
+--- [`link_index.library_key`]. Nil and why where `db` cannot be read.
 function link_index.library_digest(db: Sqlite.Handle): string?, string
   local row, trouble = db:one("SELECT lower(hex(sha256(" ..
       "coalesce((SELECT group_concat(quote(path), char(10)) FROM (" .. symbols.owned_modules("") .. ")), '') " ..
       "|| char(10, 10) || " ..
+      Stamp.joined("quote(path)", "public_modules", "path") .. " || char(10, 10) || " ..
       Stamp.joined("quote(id) || ' ' || quote(module) || ' ' || quote(symbol) || ' ' || quote(source_symbol) || ' ' || " ..
           "quote(file) || ' ' || quote(kind) || ' ' || quote(signature) || ' ' || quote(exported)", "docs", "id") ..
       " || char(10, 10) || " ..
