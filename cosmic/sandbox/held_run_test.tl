@@ -2,14 +2,17 @@
 --- error are files open for writing alone, which [`Child.start`] would refuse to hand it, writes them through pumps.
 
 local Child = require("cosmic.child")
+local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
+local HeldRun = require("cosmic.sandbox.held_run")
 local Proc = require("cosmic.proc")
+local type Sandbox = require("cosmic.sandbox")
+local type Stream = require("cosmic.stream")
+local type TsStatus = require("cosmic.tailscale.node")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
 local ChildPolicy = require("internal.build.child_policy_fixture")
 local searchable = require("internal.build.searchable")
---- What the script requires, as its run loads it.
-local type _ = require("cosmic.sandbox.held_run")
 
 --- The temporary directory, this program, which runs the script, the held program and the pumps, the system's programs (this program's file is a script /bin/sh runs), and `nest`,
 --- which the held program promises. A host with no sandbox to give cannot start it: the module is skipped there.
@@ -73,4 +76,32 @@ local function test_without_it_the_start_is_refused_naming_it(tmp: string)
   end
   assert(code == 9 and out == "" and err:find("a file not open for reading and writing", 1, true) ~= nil and
       err:find("HeldRun.run (cosmic.sandbox.held_run)", 1, true) ~= nil, tostring(code) .. ": " .. err)
+end
+
+--- A node that is asked nothing: a run that names one is refused.
+local class StandInNode is TsStatus.Dialer
+  function status(self): (TsStatus.Status) | (nil, Failure)
+    return nil, Failure.new("not asked")
+  end
+
+  function dial_duplex(self, _host: string, _port: integer, _timeout_ns: integer): (Stream.Duplex) | (nil, Failure)
+    return nil, Failure.new("not dialled")
+  end
+end
+
+--- A start whose connections a task of this process would serve is refused by name, before anything runs: the wait
+--- holds the thread, and a `tailnet` dropped without a word would send the target to the host's network.
+local function test_a_start_that_routes_connections_is_refused()
+  local node: StandInNode = {}
+  local policy: Sandbox.Policy = { grants = { { connect = "100.64.0.3:5432" } } }
+  local function dial(_: string, _: integer, _: integer): (Stream.Duplex) | (nil, Failure)
+    return nil, Failure.new("not dialled")
+  end
+  local by_node, node_why = HeldRun.run({ "/bin/true" }, { timeout_ns = Child.FOREVER, policy = policy, tailnet = node })
+  assert(by_node == nil and tostring(node_why):find("held run: start: tailnet is not taken here", 1, true) ~= nil,
+    tostring(node_why))
+  local by_route, route_why = HeldRun.run({ "/bin/true" }, { timeout_ns = Child.FOREVER, policy = policy,
+    routes = { ["100.64.0.3:5432"] = dial } })
+  assert(by_route == nil and tostring(route_why):find("held run: start: routes is not taken here", 1, true) ~= nil,
+    tostring(route_why))
 end

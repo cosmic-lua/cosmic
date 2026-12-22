@@ -422,16 +422,6 @@ local function members(value: string): {string}
   return out
 end
 
---- The size a Content-Length's digits name, `math.maxinteger` for one
---- past what an integer holds; nil where they are no digits.
-local function decimal(digits: string): integer?
-  if not digits:find("^%d+$") then return nil end
-  digits = digits:gsub("^0+", "")
-  if digits == "" then return 0 end
-  if #digits > 18 then return math.maxinteger end
-  return assert(Number.integer(digits))
-end
-
 --- The size a Content-Length's value names; nil and a Failure where it is
 --- empty or no digits, or is a list, or the joined values of a repeated
 --- header, whose sizes differ (RFC 9112 6.3).
@@ -442,10 +432,10 @@ local function content_length(value: string): (integer) | (nil, Failure)
   end
   local lengths = members(value)
   if #lengths == 0 then return nil, Failure.new("Content-Length is empty") end
-  local first = decimal(lengths[1])
+  local first = Fields.length_or_most(lengths[1])
   if first == nil then return nil, Failure.new("Content-Length is not digits") end
   for _, member in ipairs(lengths) do
-    local n = decimal(member)
+    local n = Fields.length_or_most(member)
     if n == nil then return nil, Failure.new("Content-Length is not digits") end
     if n ~= first then return nil, Failure.new("Content-Length's values differ") end
   end
@@ -843,7 +833,7 @@ local function fields_of(headers: {string: string | {string}}): (string, integer
     return nil, Failure.new(("header %s: Content-Length is one value, not a list"):format(name))
   end
   if length == false then return text, false end
-  local size = decimal(length)
+  local size = Fields.length_or_most(length)
   if size == nil then
     return nil, Failure.new(("header %s: %q is not digits"):format(name, length))
   end

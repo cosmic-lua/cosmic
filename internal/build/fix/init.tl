@@ -30,8 +30,8 @@
 --- ([`internal.build.tree_checks`]), and that every public example and user-guide example compiles as shown, alone
 --- ([`internal.build.example_checks`]). A tree that does not build fails, since the checks need its projection, and a note on the
 --- standard library fails the run instead of being a note. A run over some paths of cosmic's own tree makes the few of
---- these that cost it seconds -- the doc references, the public and rendered docs and plurals of the Teal files named -- and holds their
---- markers to the merge base; a run in its `ci/` holds the files named to the plurals.
+--- these that cost it seconds -- the doc references, the public and rendered docs of the Teal files named -- and holds their
+--- markers to the merge base.
 ---
 --- `--changed` names the paths that changed since the whole tree passed
 --- (`cosmic check --changed $(git diff --name-only main)`): it checks only those, yet reports as a run over the whole
@@ -150,8 +150,6 @@ local record fix
     facts: {string: links.Facts}
     read_salt?: string
     ready: {string: {near.Candidate}}
-    --- What the tree checks' plurals read of each file, for a run over the whole tree.
-    plurals?: {string: tree_checks.Plurals}
     --- How many files it parsed: none of a tree whose files the read memo and the layout memo hold.
     parsed: integer
   end
@@ -1366,7 +1364,6 @@ local record Fix
   mut facts?: {string: links.Facts}
   mut read_salt?: string
   mut ready?: {string: {near.Candidate}}
-  mut plurals?: {string: tree_checks.Plurals}
 
   -- The build's refusal ([`find_unbuilt`]).
   mut unbuilt?: string
@@ -1735,9 +1732,6 @@ function fix.read_teal(given: fix.TealGiven): fix.TealRead
   local facts: mut {string: links.Facts} = {}
   -- What the notes compare of each file.
   local ready: mut {string: {near.Candidate}} = {}
-  -- What the tree checks' plurals read of each file, when they will run.
-  local plurals: mut {string: tree_checks.Plurals}? = nil
-  if picked.whole then plurals = {} end
   -- What the formatter found laid out is kept in the build directory, so that a file whose text and formatter have not
   -- changed is not formatted again; without the memo every file is.
   local memo: Sqlite.Handle? = nil
@@ -1764,7 +1758,7 @@ function fix.read_teal(given: fix.TealGiven): fix.TealRead
     local _ = laid.fan(kept, pairs_of)
   end
   -- What was read off each file is kept too, by its path and text, so a file laid out as it stands is not parsed again.
-  -- A run over the whole tree reads the plurals of every file, so only its reads are kept whole.
+  -- Only a run over the whole tree keeps what the tree checks read of each file, so only its reads are kept.
   local reads_kept = false
   local read_salt = ""
   if memo ~= nil and kept ~= nil then
@@ -1773,7 +1767,7 @@ function fix.read_teal(given: fix.TealGiven): fix.TealRead
     read_salt = ReadMemo.salt(given.root)
   end
   -- A run over the whole tree reads, in copies, the files laid out as they stand that the memo holds no read of.
-  if reads_kept and plurals ~= nil and kept ~= nil then
+  if reads_kept and picked.whole and kept ~= nil then
     local due: mut {{string}} = {}
     for _, pair in ipairs(pairs_of) do
       local file, source = pair[1] or "", pair[2] or ""
@@ -1800,10 +1794,10 @@ function fix.read_teal(given: fix.TealGiven): fix.TealRead
     if reads_kept and source ~= nil then
       local text = check_memo.get(assert(memo), READS, read_key)
       -- What its links read stays in the memo until the links ask ([`recall_reads`]): only the rest is decoded.
-      if text ~= nil then held = ReadMemo.decode(text, source, true) end
+      if text ~= nil then held = ReadMemo.decode(text, true) end
     end
     if source ~= nil and held ~= nil and laid.format(kept, source, file).text == source then
-      FixRead.take(file, source, held, nil, ready, plurals)
+      FixRead.take(file, source, held, nil, ready)
     elseif source == nil then
       failures[#failures + 1] = read_trouble or file .. ": not read"
     else
@@ -1826,8 +1820,8 @@ function fix.read_teal(given: fix.TealGiven): fix.TealRead
         end
         chunk = done.chunk
         local text = done.text
-        local made = FixRead.off(file, chunk, text, facts, ready, plurals)
-        if reads_kept and plurals ~= nil and done.state == "laid" then
+        local made = FixRead.off(file, chunk, text, facts, ready, picked.whole)
+        if reads_kept and picked.whole and done.state == "laid" then
           check_memo.put(assert(memo), READS, read_key, ReadMemo.encode(made))
           facts[file] = nil
         end
@@ -1837,7 +1831,7 @@ function fix.read_teal(given: fix.TealGiven): fix.TealRead
   -- A run of `--changed` lays out only the files named, but its tree checks read every file's requires and early
   -- returns: the files not named tell them what the memo kept of their read, or each test file is parsed again.
   local every = picked.every
-  if reads_kept and every ~= nil and plurals ~= nil then
+  if reads_kept and every ~= nil and picked.whole then
     local named: mut {string: boolean} = {}
     for _, file in ipairs(files) do
       named[file] = true
@@ -1846,8 +1840,8 @@ function fix.read_teal(given: fix.TealGiven): fix.TealRead
       local source = if named[file] == true then nil else Fs.read(file) end
       if source ~= nil then
         local text = check_memo.get(assert(memo), READS, check_memo.key(read_salt, "tl", file .. "\0" .. source))
-        local held = if text ~= nil then ReadMemo.decode(text, source, true) else nil end
-        if held ~= nil then FixRead.take(file, source, held, nil, {}, plurals) end
+        local held = if text ~= nil then ReadMemo.decode(text, true) else nil end
+        if held ~= nil then FixRead.take(file, source, held, nil, {}) end
       end
     end
   end
@@ -1862,7 +1856,7 @@ function fix.read_teal(given: fix.TealGiven): fix.TealRead
   end
   return {
     failures = failures, changed = changed, unlaid = unlaid, unlaid_diff = unlaid_diff, facts = facts,
-    read_salt = if reads_kept then read_salt else nil end, ready = ready, plurals = plurals, parsed = parsed,
+    read_salt = if reads_kept then read_salt else nil end, ready = ready, parsed = parsed,
   }
 end
 
@@ -1892,7 +1886,6 @@ local function lay_out_teal(ctx: Fix)
   ctx.facts = read.facts
   ctx.read_salt = read.read_salt
   ctx.ready = read.ready
-  ctx.plurals = read.plurals
 end
 
 --- The named files that are no input of the project ([`fix.Chosen`]'s `alone`), which the build never reads and so
@@ -2152,7 +2145,7 @@ local function run_tree_checks(ctx: Fix)
   ctx.findings = findings
   if picked.whole then
     local mends = ctx.checking ~= true
-    local found = tree_checks.whole({ root = root, standing = assert(ctx.standing), plurals = ctx.plurals,
+    local found = tree_checks.whole({ root = root, standing = assert(ctx.standing),
       mends = mends, started = ctx.started })
     for _, line in ipairs(found.lines) do
       findings[#findings + 1] = line
@@ -2232,7 +2225,7 @@ local function recall_reads(root: string, salt?: string, open?: Sqlite.Handle): 
   local db = found
   return function(file: string, source: string): links.Facts?
     local text = check_memo.peek(db, READS, check_memo.key(salt, "tl", file .. "\0" .. source))
-    local read = if text ~= nil then ReadMemo.decode(text, source) else nil end
+    local read = if text ~= nil then ReadMemo.decode(text) else nil end
     if read == nil then return nil end
     return SyntaxLinks.facts_of(read.settled, source)
   end, function()

@@ -1035,7 +1035,6 @@ local function test_a_whole_run_parses_again_only_what_the_read_memo_does_not_ho
   end
   local first = read(picked(files))
   assert(first.parsed == 3 and #first.failures == 1 and #first.unlaid == 0, tostring(first.parsed))
-  assert(first.plurals ~= nil, "a whole run reads plurals")
   local candidates = assert(first.ready[support.nth(files, 1)], "a's functions are compared")
 
   local second = read(picked(files))

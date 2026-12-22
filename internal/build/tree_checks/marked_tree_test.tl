@@ -12,6 +12,7 @@ local Tree = require("internal.build.tree")
 local build_paths = require("internal.build.paths")
 local tree_build = require("internal.build.tree_checks.build")
 local tree_checked = require("internal.build.tree_checks.checked")
+local tree_checks = require("internal.build.tree_checks")
 local work_schema = require("internal.build.work_schema")
 
 Test.policy{
@@ -228,4 +229,20 @@ local function test_the_markers_are_kept_by_each_files_text(dir: string)
   local edited = tree_checked.markers(root, memo)
   assert(assert(edited.counts["internal/build/bad.tl"])["checked not_assignable"] == 2, "the edit was not counted")
   assert(memo:close())
+end
+
+--- A run of some paths that finds another tool's file in the place of the working database its build wrote, as a run
+--- beside it leaves one, builds again and tells the markers of those paths.
+local function test_a_working_database_replaced_since_the_build_is_made_again(dir: string)
+  local bad = "internal/build/bad.tl"
+  local root = own_tree(dir, "replaced", { [bad] = source("local a = 1 " .. KEY .. " not_assignable", "print(a)", RETURNED) })
+  assert(built(root) == "")
+  local working = assert(Sqlite.open(build_paths.resolve(root).working, { writable = true }))
+  assert(working:run("DROP TABLE observed_verdicts"))
+  assert(working:run("UPDATE meta SET value = '1' WHERE key = 'schema'"))
+  assert(working:close())
+  local standing = assert(Tree.standing(root, (assert(Tree.built_from(root)))))
+  local lines = joined(tree_checks.named(root, standing, { [root .. "/" .. bad] = bad }, true))
+  assert(lines:find("does not hold the schema", 1, true) == nil, lines)
+  assert(lines:find("markers: " .. bad .. ":1: its marker holds 1 finding of not_assignable", 1, true) ~= nil, lines)
 end

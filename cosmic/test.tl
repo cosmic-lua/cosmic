@@ -223,7 +223,9 @@ local record Test
     --- host, and another name fails the build. Only for
     --- a cache whose contents never change a result -- content-addressed,
     --- there to save time: what a test reads or writes there enters no
-    --- verdict's key. A sandboxed
+    --- verdict's key. Only the tests of the tree the running cosmic was
+    --- built from are given one: later runs execute what a cache holds, so
+    --- a sandboxed test of any other project that declares one fails. A sandboxed
     --- worker has each writable at its own path, with the variables that
     --- locate it. A cache the code under test keeps for itself (a directory
     --- under `out/`, say) is none of these: a sandboxed worker reads only
@@ -866,16 +868,7 @@ function Test.cosmic(args: {string}, opts?: Child.Options): Test.Start
     end
     env = fresh
   end
-  -- Field by field: a record has no copy that keeps its type. A field
-  -- [`Child.Options`] gains is copied here too.
-  local options: Child.Options = {
-    env = env, fds = fds, cwd = given.cwd, stdin = given.stdin, input = given.input,
-    stdout = given.stdout, stderr = given.stderr, capture_limit = given.capture_limit,
-    process_group = given.process_group, ends_with_parent = given.ends_with_parent, timeout_ns = given.timeout_ns,
-    grace_ns = given.grace_ns,
-    sandbox = given.sandbox, credentials = given.credentials, policy = given.policy, layers = given.layers,
-    relay_log = given.relay_log, tailscale = given.tailscale,
-  }
+  local options: Child.Options = { ...given, env = env, fds = fds }
   return { argv = argv, options = options }
 end
 

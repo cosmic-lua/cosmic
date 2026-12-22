@@ -1437,7 +1437,8 @@ end
 ---
 --- A policy with no `jit` holds the process to MDWE too where the kernel
 --- has it (Linux 6.3): no mapping of it, or of what it starts, may become
---- executable that was not.
+--- executable that was not. That is no boundary: a memfd mapped twice,
+--- writable and executable, still runs what was written to it.
 ---
 --- On macOS, Seatbelt holds the process instead: the policy is compiled
 --- as [`Child.start`]'s is ([`Seatbelt.compile`], whose refusals it

@@ -9,7 +9,6 @@ local Proc = require("cosmic.proc")
 local fanout = require("internal.build.compile_fanout")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
-local PluralSites = require("internal.build.plural_sites")
 local SyntaxNode = require("internal.build.syntax_node")
 local fixture = require("internal.build.docs_fixture")
 local rebuild = require("internal.build.rebuild")
@@ -529,6 +528,7 @@ local function test_a_module_building_a_chunk_from_text_outside_the_list_is_refu
   put("internal/build/dofiled.tl", "dofile(\"x.lua\")\n")
   put("internal/build/globals_field.tl", "local f = _G.load(\"return 1\")\nreturn f\n")
   put("internal/build/globals_index.tl", "local f = _G[\"load\"]\nreturn f\n")
+  put("internal/build/globals_spaced.tl", "local f = _G[\"\\zload\"]\nreturn f\n")
   put("internal/build/globals_rawget.tl", "local f = rawget(_G, \"loadfile\")\nreturn f\n")
   put("internal/build/fine.tl", "local t = { load = 1 }\nlocal s = \"load(x)\"\n-- load(x)\n" ..
       "local record R\n  load: function(): integer\nend\nfunction R.load(): integer return 1 end\n" ..
@@ -541,7 +541,8 @@ local function test_a_module_building_a_chunk_from_text_outside_the_list_is_refu
   end
   table.sort(files)
   assert(table.concat(files, " ") == "internal/build/aliased.tl internal/build/called.tl internal/build/dofiled.tl internal/build/file.tl internal/build/globals_field.tl " ..
-      "internal/build/globals_index.tl internal/build/globals_rawget.tl internal/build/passed.tl",
+      "internal/build/globals_index.tl internal/build/globals_rawget.tl internal/build/globals_spaced.tl " ..
+      "internal/build/passed.tl",
     table.concat(found, "\n"))
 end
 
@@ -953,7 +954,7 @@ local function test_a_run_in_copies_tells_what_the_process_tells(dir: string)
   local meminfo = fanout.meminfo
   fanout.meminfo = "MemAvailable: 67108864 kB\n"
   local ran, told = pcall(function(): {string}
-    return tree_checks.run(db, nil, nil, nil, nil, function(): build_schema.Build?, build_schema.Build?
+    return tree_checks.run(db, nil, nil, function(): build_schema.Build?, build_schema.Build?
       local opened, _ = Sqlite.open(path, { schema = build_schema.Build })
       return opened, nil
     end)
@@ -978,16 +979,18 @@ local function test_a_held_checks_lines_stand_for_it(dir: string)
   local none: tree_checks.Held = { lines = {}, found = function(name: string, lines: {string})
     told[name] = lines
   end }
-  assert(table.concat(tree_checks.run(db, nil, nil, nil, nil, nil, none), "\n") == alone)
-  assert(told["rendered docs"] ~= nil and told["plurals"] ~= nil, "a check that ran was not told")
+  assert(table.concat(tree_checks.run(db, nil, nil, nil, none), "\n") == alone)
+  assert(told["rendered docs"] ~= nil and told["public docs"] ~= nil, "a check that ran was not told")
+  -- The check whose lines a run once left out, so that no run held them all: the fixture lacks the readers it names.
+  assert(told["left-out meta readers"] ~= nil and alone:find("left-out meta readers: ", 1, true) ~= nil, alone)
   local all: tree_checks.Held = { lines = told, found = function(name: string, _: {string})
     error("a check ran though every one was held: " .. name)
   end }
-  assert(table.concat(tree_checks.run(db, nil, nil, nil, nil, nil, all), "\n") == alone)
+  assert(table.concat(tree_checks.run(db, nil, nil, nil, all), "\n") == alone)
   told = {}
   local some: tree_checks.Held = { lines = { ["rendered docs"] = { "held line", "" } },
     found = function(name: string, lines: {string}) told[name] = lines end }
-  local lines = tree_checks.run(db, nil, nil, nil, nil, nil, some)
+  local lines = tree_checks.run(db, nil, nil, nil, some)
   assert(told["rendered docs"] == nil, "a held check ran")
   local rendered: mut {string} = {}
   for _, line in ipairs(lines) do
@@ -1072,141 +1075,6 @@ local function test_a_public_doc_naming_internals_is_refused(dir: string)
   })
   found = tree_docs.public_docs(clean, {})
   assert(#found == 0, table.concat(found, "\n"))
-end
-
---- The checkers that read the sources for the plurals.
---- A literal plural after a number is refused -- joined by `..` to a
---- length, `tostring(...)` or a literal, or after a `%d` -- with the fix;
---- [`plural.count`], a verb after a number, a label (`at byte %d`), a
---- comment and a test source pass, and an exemption nothing needs is stale.
-local function test_a_literal_plural_after_a_number_is_refused(dir: string)
-  local db = fixture.database(dir, {
-    ["internal/build/count.tl"] = source(
-      "local record count",
-      "end",
-      "function count.a(rows: {string}): string",
-      "  return #rows .. \" tests\"",
-      "end",
-      "function count.b(n: integer): string",
-      "  return \"has \" .. tostring(n) ..",
-      "    \" files in it\"",
-      "end",
-      "function count.c(n: integer): string",
-      "  return (\"%d of %d tests\"):format(n, n)",
-      "end",
-      "function count.d(a: integer, b: integer): string",
-      "  return (a - b) .. \" rows\"",
-      "end",
-      "function count.e(stores: integer): string",
-      "  return stores .. \" closure stores\"",
-      "end",
-      "return count"),
-    ["internal/build/fine.tl"] = source(
-      "local plural = { count = function(n: integer, s: string): string return s end }",
-      "local record fine",
-      "end",
-      "function fine.a(rows: {string}, at: integer, name: string): string",
-      "  -- #rows .. \" tests\" in a comment",
-      "  return plural.count(#rows, \"test\") .. name .. \" is here\" ..",
-      "    (\"at byte %d needs\"):format(at) .. (\"%d of %s\"):format(at, name) ..",
-      "    (\"iters=%d\"):format(at) .. #rows .. \" is the count\" .. name .. \" needs it\"",
-      "end",
-      "return fine"),
-    ["internal/build/fine_test.tl"] = source(
-      "local function test_x(rows: {string})",
-      "  local _ = #rows .. \" tests\"",
-      "end"),
-  })
-  local found = tree_docs.plurals(db, {}, {})
-  local text = table.concat(found, "\n")
-  assert(#found == 5, text)
-  assert(found[1]:find("^internal/build/count%.tl:4: .*`tests`.*plural%.count") ~= nil, text)
-  assert(support.nth(found, 2):find("^internal/build/count%.tl:8: .*`files`") ~= nil, text)
-  assert(support.nth(found, 3):find("^internal/build/count%.tl:11: .*`tests`.*plural%.noun") ~= nil, text)
-  assert(support.nth(found, 4):find("^internal/build/count%.tl:14: .*`rows`") ~= nil, text)
-  assert(support.nth(found, 5):find("^internal/build/count%.tl:17: .*`stores`") ~= nil, text)
-  found = tree_docs.plurals(db, { { "ci/x.tl", "return #arg .. \" arguments\"\n" } }, {
-    ["internal/build/count.tl:tests"] = "always many", ["internal/build/count.tl:files"] = "always many",
-    ["internal/build/count.tl:rows"] = "always many", ["internal/build/count.tl:stores"] = "always many",
-    ["internal/build/fine.tl:tests"] = "unneeded" })
-  assert(#found == 2 and found[1]:find("^ci/x%.tl:1: .*`arguments`") ~= nil and
-      support.nth(found, 2):find("^internal/build/fine%.tl:tests: exempt, but nothing") ~= nil, table.concat(found, "\n"))
-  -- A source with an optional type is read as written.
-  local newer = { { "ci/x.tl", "local function f(rows: {string}, x: string?): string\n" ..
-      "  return #rows .. \" tests\"\nend\nreturn f\n" } }
-  local second = tree_docs.plurals(db, newer, {})
-  local last = assert(second[#second])
-  assert(last:find("^ci/x%.tl:2: .*`tests`") ~= nil, table.concat(second, "\n"))
-end
-
---- The plurals found before the checks stand for a file's only while its text is the one read: a file whose text has moved
---- since is read again, a file the check does not read is found nothing in, and a source that does not parse is found
---- nothing in and is named by the check.
-local function test_plurals_found_before_stand_for_the_same_text(dir: string)
-  local text = source("local n = 2", "return n .. \" tests\"")
-  local db = fixture.database(dir, {
-    ["internal/build/count.tl"] = text,
-    ["internal/build/moved.tl"] = source("local n = 2", "return n .. \" rows\""),
-  })
-  assert(PluralSites.found_in("internal/build/count_test.tl", text) == nil)
-  assert(PluralSites.found_in("examples/count.tl", text) == nil)
-  assert(PluralSites.found_in("internal/build/count.tl", "if x then\n") == nil)
-  local counted = assert(PluralSites.found_in("internal/build/count.tl", text))
-  assert(counted.source == text and #counted.sites == 1)
-  local site = assert(counted.sites[1])
-  assert(site[1] == "2" and site[2] == "tests", table.concat(site, "|"))
-  local edited: mut {string} = {}
-  for at, part in ipairs(site) do
-    edited[#edited + 1] = if at == 2 then "kept" else part end
-  end
-  local kept: tree_docs.Plurals = { source = counted.source, sites = { edited } }
-  local read: {string: tree_docs.Plurals} = {
-    ["internal/build/count.tl"] = kept,
-    ["internal/build/moved.tl"] = { source = "return 1\n", sites = {} },
-  }
-  local found = tree_docs.plurals(db, {}, {}, read)
-  local all = table.concat(found, "\n")
-  assert(#found == 2, all)
-  assert(assert(found[1]):find("^internal/build/count%.tl:2: .*`kept`") ~= nil, all)
-  assert(assert(found[2]):find("^internal/build/moved%.tl:2: .*`rows`") ~= nil, all)
-  local unread = tree_docs.plurals(db, { { "ci/bad.tl", "if x then\n" } }, {})
-  assert(assert(unread[#unread]):find("^ci/bad%.tl: cannot read it to check its plurals: ") ~= nil,
-    table.concat(unread, "\n"))
-end
-
---- The plurals of some files, as a run of `cosmic fix` over some paths holds them: each file the whole tree's check reads
---- is held to it, an exemption still counts, a file the check does not read (a test, one outside the tool's trees, one
---- under `testdata/`) is passed over, and an exemption nothing
---- named matches is no line, since the files not named may match it.
-local function test_the_plurals_of_some_files_are_the_whole_checks_lines_for_them()
-  local counting = source("local n = 2", "return n .. \" tests\"")
-  local found = tree_docs.plurals_of({
-    { "cosmic/count.tl", counting },
-    { "ci/rows.tl", source("local n = 2", "return n .. \" rows\"") },
-    { "internal/build/kept.tl", source("local n = 2", "return n .. \" files\"") },
-    { "cosmic/count_test.tl", counting },
-    { "examples/count.tl", counting },
-    { "ci/testdata/portable/count.tl", counting },
-  }, { ["internal/build/kept.tl:files"] = "always many", ["internal/build/gone.tl:files"] = "nothing answers" })
-  local all = table.concat(found, "\n")
-  assert(#found == 2, all)
-  assert(assert(found[1]):find("^cosmic/count%.tl:2: .*`tests`") ~= nil, all)
-  assert(assert(found[2]):find("^ci/rows%.tl:2: .*`rows`") ~= nil, all)
-end
-
---- The whole tree's check reads the files a run of some paths does: a module of `ci/` is held to the plurals, one under
---- its `testdata/` is not, so `cosmic fix ci/x.tl` and `cosmic check .` agree on it.
-local function test_the_whole_check_holds_ci_to_the_plurals(dir: string)
-  local counting = source("local n = 2", "return n .. \" rows\"")
-  local db = fixture.database(dir, {
-    ["ci/rows.tl"] = counting,
-    ["ci/testdata/portable/rows.tl"] = counting,
-  })
-  local found = tree_docs.plurals(db, {}, {})
-  local all = table.concat(found, "\n")
-  assert(#found == 1 and assert(found[1]):find("^ci/rows%.tl:2: .*`rows`") ~= nil, all)
-  local some = tree_docs.plurals_of({ { "ci/rows.tl", counting }, { "ci/testdata/portable/rows.tl", counting } }, {})
-  assert(table.concat(some, "\n") == all, "a run of some paths found " .. table.concat(some, "\n"))
 end
 
 --- A file under `ci/testdata` that does not type-check is named with its

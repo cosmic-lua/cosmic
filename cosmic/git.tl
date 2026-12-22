@@ -413,14 +413,13 @@ local record Git
     --- Keeps `pack` (version 2 or 3, its trailing checksum checked) in the
     --- store with an index of version 2: every delta is resolved and every
     --- object named, each against its bytes. Refused, with nothing kept:
-    --- a delta whose base is neither in the pack nor in the store, an
-    --- object a commit, tree or tag of the pack names that neither holds
-    --- (a submodule's commit and a shallow commit's parents aside), an
-    --- object held twice, more than 2097152 objects, a delta chain deeper
-    --- than 4095, entries that expand to more than 2 GiB, objects that
+    --- a delta whose base is not in the pack (a thin pack, which git also
+    --- refuses to keep), an object a commit, tree or tag of the pack names
+    --- that neither it nor the store holds (a submodule's commit and a
+    --- shallow commit's parents aside), an object held twice, more than
+    --- 2097152 objects, a delta chain deeper than 4095, entries that expand to more than 2 GiB, objects that
     --- come to more than 8 GiB, or one chain's bases holding more than
-    --- 1 GiB at once, or past what `limits` lowers those bounds to. A
-    --- delta on a base in the store counts the base's own chain. The
+    --- 1 GiB at once, or past what `limits` lowers those bounds to. The
     --- number of objects.
     index_pack: function(Repo, pack: string, limits?: PackLimits): (integer) | (nil, Failure)
     --- Moves HEAD's branch (or a detached HEAD) forward to the commit
@@ -884,17 +883,17 @@ local function include_holds(cond: string, from: ConfigSource): boolean
 end
 
 --- A path a config value names, for [`Git.config_paths`]: git 2.52's
---- `:(optional)` dropped, and `~/`, or `~name/` of this process's user, read
---- as HOME. One that still starts with `~` names another user's home.
+--- `:(optional)` dropped, `~/` read as HOME, and `~name/` as the home the
+--- account service gives `name`, this process's user too. One that still
+--- starts with `~` names an account with no home that could be looked up.
 local function config_path(value: string): string
   -- git's value ends at a NUL.
   local path = value:gsub("%z.*$", ""):gsub("^:%(optional%)", "")
   local name, rest = path:match("^~([^/]+)(.*)$")
   if name ~= nil and rest ~= nil then
     local user, _ = Proc.user(name)
-    if user ~= nil and user.uid == sys.geteuid() then
-      path = "~" .. (if rest == "" then "/" else rest end)
-    end
+    local home = if user ~= nil then user.home else nil end
+    if home ~= nil then return home .. rest end
   end
   return expand_home(path)
 end
@@ -987,7 +986,7 @@ local function parse_config(text: string, into: Config, from: ConfigSource): (tr
           end
           local target = if named ~= nil then config_path(value) else expand_home(value) end
           if named ~= nil and target:sub(1, 1) == "~" then
-            return refuse("an include under another user's home, which is not looked up: " .. target, from.file)
+            return refuse("an include under the home of an account that was not found: " .. target, from.file)
           end
           if target:sub(1, 1) ~= "/" then target = Fs.dirname(from.file) .. "/" .. target end
           from.included.files = from.included.files + 1
@@ -2733,95 +2732,6 @@ local class Repository is Git.Repo
     self.cache[key] = object
     self.cached = self.cached + #object.data
     return object
-  end
-
-  --- How many deltas the stored object `oid` stands on, as a read finds
-  --- them: 0 for a loose or whole object. Read from entry headers alone,
-  --- and refused once a walk passes MAX_DELTA_DEPTH within a pack; a
-  --- result may still exceed it by one hop to a loose base, so callers
-  --- compare. `memo` keeps the depth of each object walked through, for
-  --- the next call to stop at.
-  function chain_depth(self, oid: string, memo: mut {string:integer}): (integer) | (nil, Failure)
-    local depth = 0
-    local current = oid
-    -- Each object the walk passes through, and the depth reached there.
-    local passed: mut {string} = {}
-    local at_depth: mut {integer} = {}
-    local function done(total: integer): integer
-      for i, o in ipairs(passed) do
-        memo[o] = total - at_depth[i]!
-      end
-      return total
-    end
-    while true do
-      local known = memo[current]
-      if known ~= nil then return done(depth + known) end
-      passed[#passed + 1] = current
-      at_depth[#at_depth + 1] = depth
-      for _, dir in ipairs(self.object_dirs) do
-        local st, _ = sys.lstat(dir .. "/" .. current:sub(1, 2) .. "/" .. current:sub(3))
-        if st ~= nil then return done(depth) end
-      end
-      local packs, ptrouble = self:list_packs()
-      if packs == nil then return nil, ptrouble end
-      local raw = raw_of(current)
-      local p: Pack? = nil
-      local offset: integer? = nil
-      for _, each in ipairs(packs) do
-        offset = pack_find(each, raw)
-        if offset ~= nil then
-          p = each
-          break
-        end
-      end
-      if p == nil or offset == nil then
-        return refuse("object " .. current .. " is not in the store")
-      end
-      local opened, otrouble = Fs.open_read(p.path)
-      if opened == nil then return nil, otrouble end
-      local file <close> = opened
-      local fd = file.fd
-      -- Follows offset bases within the pack: the oid of a REF_DELTA's
-      -- base, or false at a whole object.
-      local function walk(pack: Pack, at_offset: integer): (string | false) | (nil, Failure)
-        while true do
-          if depth > MAX_DELTA_DEPTH then return refuse("delta chain too deep", pack.path) end
-          local stop, strouble = pack_entry_end(pack, at_offset)
-          if stop == nil then return nil, strouble end
-          if stop <= at_offset then return refuse("pack entry has no end", pack.path) end
-          -- A header is at most 10 bytes of size and 20 of base.
-          local head, htrouble = Fs.take_at(fd, math.min(stop - at_offset, 32), at_offset, pack.path)
-          if head == nil then return nil, htrouble end
-          local c = head:byte(1)!
-          local code = (c >> 4) & 7
-          local at = 2
-          while c & 0x80 ~= 0 do
-            c = head:byte(at) or 0
-            at = at + 1
-            if at > 12 then return refuse("pack entry too large", pack.path) end
-          end
-          if code == 6 then
-            local back = offset_varint(head, at)
-            if back <= 0 or back > at_offset then
-              return refuse("delta base outside the pack", pack.path)
-            end
-            at_offset = at_offset - back
-            depth = depth + 1
-          elseif code == 7 then
-            if #head < at + 19 then return refuse("pack entry is truncated", pack.path) end
-            depth = depth + 1
-            return Codec.hex(head:sub(at, at + 19))
-          else
-            return false
-          end
-        end
-      end
-      local next_oid, wtrouble = walk(p, offset)
-      local _, _ = file:close()
-      if next_oid == nil then return nil, wtrouble end
-      if next_oid == false then return done(depth) end
-      current = next_oid
-    end
   end
 
   function read_loose(self, oid: string): (Git.Object | false) | (nil, Failure)
@@ -4903,9 +4813,8 @@ local class Repository is Git.Repo
     end
     if at ~= limit + 1 then return refuse("the pack holds bytes after its last entry") end
     -- Each delta is resolved from its base's bytes in hand, base before
-    -- delta, so each object is made once: whole objects first, then the
-    -- deltas on bases in the store. Children are found by the base's
-    -- offset or name.
+    -- delta, so each object is made once. Children are found by the
+    -- base's offset or name.
     local by_oid: mut {string:integer} = {}
     local by_base_offset: mut {integer:mut {integer}} = {}
     local by_base_oid: mut {string:mut {integer}} = {}
@@ -5019,37 +4928,10 @@ local class Repository is Git.Repo
         if not ok then return nil, trouble end
       end
     end
-    -- Each base in the store is read once, for all the deltas on it.
-    local depths: mut {string:integer} = {}
+    -- What is left stands on an object the pack does not hold: a thin
+    -- pack, which no fetch asks for, and which git refuses on disk.
     for _, e in ipairs(entries) do
-      local key = e.base_oid
-      if e.oid == nil and key ~= nil and by_oid[key] == nil then
-        if not self:has(key) then
-          return refuse("a delta's base is neither in the pack nor in the store")
-        end
-        -- The base's own chain counts, so each object kept reads back.
-        local below, ctrouble = self:chain_depth(key, depths)
-        if below == nil then return nil, ctrouble end
-        if below >= MAX_DELTA_DEPTH then return refuse("delta chain too deep") end
-        local base, btrouble = self:read(key)
-        if base == nil then return nil, btrouble end
-        resolved = resolved + #base.data
-        for _, c in ipairs(by_base_oid[key]!) do
-          if entries[c]!.oid == nil then
-            local delta, dtrouble = inflate(entries[c]!)
-            if delta == nil then return nil, dtrouble end
-            local result, atrouble = apply_delta(base.data, delta)
-            if result == nil then return nil, atrouble end
-            local ok, trouble = resolve(c, base.kind, result, below + 1)
-            if not ok then return nil, trouble end
-          end
-        end
-      end
-    end
-    for _, e in ipairs(entries) do
-      if e.oid == nil then
-        return refuse("a delta's base is neither in the pack nor in the store")
-      end
+      if e.oid == nil then return refuse("a delta's base is not in the pack") end
     end
     local absent: mut {string} = {}
     for oid in pairs(names) do
@@ -5088,7 +4970,7 @@ local class Repository is Git.Repo
         return file:write(piece)
       end, pack.size)
       if not wrote then
-        file:abort()
+        local _, _ = file:abort()
         return nil, wtrouble
       end
       local closed, ctrouble = file:close()
@@ -7218,8 +7100,8 @@ end
 --- the system's (GIT_CONFIG_SYSTEM, else /etc/gitconfig and Homebrew's) and
 --- the user's own. What GIT_CONFIG_COUNT or a command line sets is not read.
 --- A line git would refuse is passed over, and what the rest names is
---- given all the same. Refused are a file past 1 MiB and a path under
---- another user's home (`~name/`).
+--- given all the same. Refused are a file past 1 MiB and a path under the
+--- home of an account that is not found (`~name/`).
 ---
 ---     local paths = assert(Git.config_paths({ ".git/config" }))
 ---     for _, dir in ipairs(paths.hooks) do print("hooks are run from " .. dir) end
@@ -7249,7 +7131,7 @@ function Git.config_paths(files?: {string}): (Git.ConfigPaths) | (nil, Failure)
   for _, dir in ipairs(config["core.hookspath"] or {}) do
     local at = config_path(dir)
     if at:sub(1, 1) == "~" then
-      return refuse("core.hooksPath under another user's home, which is not looked up: " .. dir)
+      return refuse("core.hooksPath under the home of an account that was not found: " .. dir)
     end
     if at ~= "" then hooks[#hooks + 1] = at end
   end

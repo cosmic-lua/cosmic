@@ -443,6 +443,14 @@ These flags change it:
   be loopback or private (`--connect 127.0.0.1:8123`).
 - `--grant path[:rwxc]`: one more path, read alone unless the letters
   say more.
+- `--uncap dir`: commands may make and change git repositories in this
+  directory below the working one. Elsewhere there, a repository is read
+  alone, and one a command makes (`git clone`, `cargo new`) is renamed
+  `.git.refused` once the command ends, because git runs the hooks and
+  config of any repository it is run in. Run no git of your own in `dir`
+  that you would not let the agent run. It holds for other agents live in
+  the same tree too, and a link a command makes to `dir` from elsewhere is
+  renamed.
 - `--sandbox off`: no sandbox. The tools get your user's rights and
   environment, your API key included.
 

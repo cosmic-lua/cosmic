@@ -116,6 +116,7 @@ local Sessions = require("cosmic.agent.sessions")
 local Show = require("cosmic.agent.show")
 local Signal = require("cosmic.signal")
 local Sqlite = require("cosmic.sqlite")
+local Tools = require("cosmic.agent.tools")
 local Url = require("cosmic.url")
 local HeldRun = require("cosmic.sandbox.held_run")
 local bare = require("internal.build.bare")
@@ -408,6 +409,7 @@ local function policy_of(r: Run, got: Flags.Parsed, here: string): Sandbox.Polic
   return Policy.of(here, { mode = got.values["--sandbox"] or "write", home = sandbox_home(r),
     path = r.io.env("PATH"), user_home = r.io.env("HOME"), kept_out = kept_out(r, got.values["--mcp"]),
     network = got.set["--network"] == true, connect = connect, grants = grants,
+    uncapped = got.all["--uncap"],
     cert_file = r.io.env("SSL_CERT_FILE"), executable = executable })
 end
 
@@ -531,6 +533,25 @@ local function backend(r: Run, got: Flags.Parsed, kept?: string): Backend?, stri
   local sign, sign_why = Auth.from(r.io.env, base)
   if sign == nil then return nil, sign_why end
   return { provider = Anthropic.provider, model = assert(model), sign = sign, base = base }, ""
+end
+
+--- Has `s` take aside, after each tool call, the repositories its commands made ([`Policy.sweeper`]), and tell the
+--- person and the model of each.
+local function sweep_after(r: Run, got: Flags.Parsed, s: Agent.Session)
+  if (got.values["--sandbox"] or "write") ~= "write" then return end
+  local data, _ = Fs.data_dir("cosmic", { environment = r.environment, make = false })
+  if data == nil then return end
+  local sweep = Policy.sweeper(s.cwd, data .. "/agent")
+  s.after = function(call: Agent.Call, result: Tools.Result): Tools.Result?
+    -- What a snippet calls is part of the tool call the model made.
+    if call.caller ~= "model" then return nil end
+    local lines = sweep()
+    if #lines == 0 then return nil end
+    for _, line in ipairs(lines) do
+      r.complain(line)
+    end
+    return { ...result, text = result.text .. "\n\n" .. table.concat(lines, "\n") }
+  end
 end
 
 --- The session the options of `got` name, kept in `db`, or nil and why.
@@ -684,6 +705,7 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
     s:close()
     return refused("--budget cost: no price is known for " .. model .. ", so its cost cannot be counted")
   end
+  sweep_after(r, got, s)
   local settled, settle_why = s:settle()
   if not settled then
     s:close()
@@ -1505,7 +1527,8 @@ local function hold_git(r: Run, sub: string, got: Flags.Parsed): Policy.Held?, s
     local real, _ = Fs.absolute(if grant.path:sub(1, 1) == "/" then grant.path else cwd(r) .. "/" .. grant.path end)
     if real ~= nil and grant.letters:find("[wc]") ~= nil then opened[#opened + 1] = real end
   end
-  return Policy.hold_git(cwd(r), locks, opened)
+  -- `policy` runs no command, so it opens nothing to the runs live here.
+  return Policy.hold_git(cwd(r), locks, opened, got.all["--uncap"], sub == "policy")
 end
 
 local SUBCOMMANDS <const>: {string: function(Run, Flags.Parsed): integer} = {

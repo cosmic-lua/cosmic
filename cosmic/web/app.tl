@@ -326,12 +326,36 @@ function App.new(spec: Types.AppSpec): Types.App
   return app
 end
 
+--- What a refusal of a development-mode app says to do: the variable may be
+--- left over in the environment of a deployment, where nobody set `enabled`.
+local DEV_OFF <const> = "unset COSMIC_WEB_DEV (1 turns development mode on), " ..
+  "or drop `enabled = true` from Dev.app's options, to serve as in production"
+
 --- Runs `app` over [`Server.serve`]: its lifespan first, in a task of
 --- the server's run before it listens, then the server until it stops,
---- then the lifespan's cleanup: true when the server
---- stopped cleanly, or nil and a [`Failure`]. See [`Web.serve`].
+--- then the lifespan's cleanup. [`Web.serve`] is this function.
+---
+--- It returns once the server stops: SIGHUP, SIGINT or SIGTERM stops it, as
+--- `server:stop()` does. It returns nil and a [`Failure`] when:
+---
+--- - the lifespan returns nil and why;
+--- - an address cannot be listened at, or the first load of the
+---   certificate fails for good;
+--- - the app is in development mode ([`Dev.app`]) and a listener is beyond
+---   the loopback, a socket file or a stack's, or the app has a
+---   `trusted_proxy`;
+--- - `tailnet` is given and the machine's tailscaled cannot be asked or
+---   refuses, or its node cannot serve: it is not running, or has no
+---   address or certificate name to serve at.
+---
+--- It raises for more than one of `acme`, `tls` and `tailnet`, for an
+--- option of the wrong shape, and when called in a task of a [`Poll.run`], as
+--- [`Server.serve`] does. What the lifespan, `on_ready` or `on_listen` raises,
+--- it raises, once the server has closed.
 --- @param app Types.App The app
 --- @param opts Types.ServeOptions Where and how
+--- @return boolean True once the server has stopped cleanly
+--- @return Failure Why it did not serve, or did not stop cleanly
 function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Failure)
   local sink = assert(app.spec.sink)
   local listeners: mut {Net.Address} = {}
@@ -403,12 +427,12 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
   end
   if app.spec.dev == true then
     if app.proxies ~= nil then
-      return declined(Failure.new("web: an app in development mode (Dev.app) cannot also have a trusted_proxy"))
+      return declined(Failure.new("web: an app in development mode (Dev.app) cannot also have a trusted_proxy; " .. DEV_OFF))
     end
     sink:line("development mode: stacks are shown and pages reload; serving on the loopback only")
     if beyond then
       return declined(Failure.new("web: an app in development mode (Dev.app) serves only on the loopback, " ..
-          "never a socket file or a stack's listener"))
+          "never a socket file or a stack's listener; " .. DEV_OFF))
     end
   end
   if app.spec.debug == true and beyond then

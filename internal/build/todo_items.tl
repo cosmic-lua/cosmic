@@ -1166,7 +1166,7 @@ function Todos.format(todo: Todos.Todo): string
   field("check", todo.check_how)
   local fresh = Todos.fresh_sightings(todo)
   if fresh > 0 then
-    local stale = "  stale triage: " .. tostring(fresh) .. " sighting(s) since " .. (todo.triaged_at or "") ..
+    local stale = "  stale triage: " .. plural.count(fresh, "sighting") .. " since " .. (todo.triaged_at or "") ..
       "; triage again"
     lines[#lines + 1] = stale
   end

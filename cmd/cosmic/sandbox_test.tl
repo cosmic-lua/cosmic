@@ -8,6 +8,7 @@ local bare_fixture = require("internal.build.bare_fixture")
 local bare = require("internal.build.bare")
 local Child = require("cosmic.child")
 local Verb = require("cmd.cosmic.help.sandbox")
+local Defer = require("cosmic.defer")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local Sandbox = require("cosmic.sandbox")
@@ -39,6 +40,8 @@ local record Answer
   why?: string
   --- What standard input holds, for `--database -`; a read that fails when nil.
   stdin?: string
+  --- What looks at the start while it runs, before the run cleans up.
+  started?: function(opts: Child.Options)
 end
 
 local function finished(code: integer?, signal?: integer, timed_out?: boolean): Child.Result
@@ -57,6 +60,8 @@ local function run(words: {string}, answer?: Answer): Ran
       out = io.out,
       run = function(command: {string}, opts: Child.Options): Child.Result?, string
         ran.argv, ran.opts = command, opts
+        local started = given.started
+        if started ~= nil then started(opts) end
         local result = given.result
         if result == nil then
           return nil, (assert(given.why, "a run that gives no result says why"))
@@ -381,6 +386,26 @@ local function test_database_sets_the_policys_database(tmp: string)
   same(ran.argv, { (assert(Proc.executable())) })
   local missing = refused({ "--database", tmp .. "/absent.db", "prog" })
   assert(missing.err:find("absent.db", 1, true), missing.err)
+end
+
+--- The program a run seals is in a directory only this user may search, whatever the umask, which the start is told is
+--- the run's own.
+local function test_a_sealed_program_is_shut_to_other_users()
+  for _, umask in ipairs({ 0, 63 }) do
+    local before = sys.umask(umask)
+    local _ <close> = Defer.new(function()
+      local _ = sys.umask(before)
+    end)
+    local seen: mut {string} = {}
+    local ran = run({ "--database", "-", "--", "prog" }, { result = finished(0), stdin = "sealed\n",
+      started = function(opts: Child.Options)
+        local path = assert(assert(assert(opts.policy).setup).database).path
+        assert(opts.own_database == true, "the start is to give it to the program's user")
+        seen[1] = ("%04o"):format(assert(sys.stat(Fs.dirname(path))).mode & 4095)
+      end })
+    assert(ran.code == 0, ran.err)
+    assert(seen[1] == "0700", "umask " .. tostring(umask) .. ": " .. tostring(seen[1]))
+  end
 end
 
 --- `--database -` keeps standard input in a file of the run's own, which the policy names and the run's

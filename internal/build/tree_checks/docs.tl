@@ -8,7 +8,6 @@ local docs = require("internal.build.docs")
 local Doc = require("cosmic.doc")
 local ErrorRender = require("internal.build.error_render")
 local link_text = require("internal.cosmic.link_text")
-local PluralSites = require("internal.build.plural_sites")
 local symbols = require("internal.cosmic.symbols")
 local String = require("cosmic.string")
 local _ = require("internal.build.reads.all")
@@ -19,8 +18,6 @@ local type Build = build_schema.Build
 local nth = tree_common.nth
 
 local record tree_docs
-  --- What [`plurals`] finds in one text of a file ([`PluralSites.found_in`]).
-  type Plurals = PluralSites.Plurals
 end
 
 --- `source` without the line comments and blank lines at its end, nor a
@@ -524,128 +521,6 @@ function tree_docs.public_docs(db: Build, excused?: {string: string}, files?: {s
   for _, line in ipairs(stale) do
     out[#out + 1] = line
   end
-  return out
-end
-
---- The literal plurals after a number that may stay, by
---- `<file>:<noun>`, and why each does. An entry masks every place in
---- that file that puts `<noun>` after a number, so the reason holds for
---- all of them.
-local plural_exempt: mut {string: string} = {}
-
-plural_exempt["internal/build/vendor.tl:files"] = "runs on the bootstrap release " ..
-  "(bin/vendor), which cannot require internal.build.plural"
-plural_exempt["internal/build/confine.tl:paths"] = "a count above the unveil limit, so never 1; " ..
-  "every worker loads internal.build.confine, and none loads internal.build.plural"
-plural_exempt["cmd/cosmic/fetch.tl:digests"] = "\"name different sha256 digests\": two differ, so never 1"
-plural_exempt["internal/build/test_key.tl:tables"] = "a label before its value (\"tables <digest>\"), not a count"
-plural_exempt["cosmic/net.tl:bytes"] = "SOCKET_NAME_MAX is the platform's sun_path size, never 1"
-plural_exempt["internal/build/patch.tl:matches"] = "runs on the bootstrap release " ..
-  "(bin/vendor applies patches), which cannot require internal.build.plural"
-plural_exempt["internal/build/zig_fetch.tl:attempts"] = "runs on the bootstrap release " ..
-  "(bin/zig), which cannot require internal.build.plural"
-
---- The lines [`plurals`] says of `sources` (`{file, source}` pairs), and the `<file>:<noun>` keys found, which an exemption in
---- `excused` matches; `read` as [`plurals`] takes it.
-local function plural_lines(sources: {{string}}, excused: {string: string}, read?: {string: tree_docs.Plurals}):
-    mut {string}, {string: boolean}
-  local out: mut {string} = {}
-  local found: mut {string: boolean} = {}
-  for _, row in ipairs(sources) do
-    local file_name, source_text = row[1], row[2]
-    local kept = if read ~= nil and file_name ~= nil then read[file_name] else nil end
-    local sites: {{string}}?
-    local parse_trouble: string?
-    if file_name == nil or source_text == nil then
-      out[#out + 1] = "a source to check for plurals is a file's path and its text"
-      sites = {}
-    elseif kept ~= nil and kept.source == source_text then
-      sites = kept.sites
-    else
-      sites, parse_trouble = PluralSites.of_source(source_text, file_name)
-    end
-    if sites == nil then
-      out[#out + 1] = (file_name or "?") .. ": cannot read it to check its plurals: " .. (parse_trouble or "")
-    else
-      for _, site in ipairs(sites) do
-        local line, noun, literal, fix = site[1], site[2], site[3], site[4]
-        if file_name ~= nil and line ~= nil and noun ~= nil and literal ~= nil and fix ~= nil then
-          local key = file_name .. ":" .. noun
-          found[key] = true
-          if excused[key] == nil then
-            out[#out + 1] = file_name .. ":" .. line .. ": `" .. literal ..
-              "` puts the literal plural `" .. noun .. "` after a number, which reads \"1 " ..
-              noun .. "\" -- " .. fix
-          end
-        end
-      end
-    end
-  end
-  return out, found
-end
-
---- Every place in the Teal sources of `db` that a run over some paths
---- reads too ([`PluralSites.read_by_check`]), and in `extra` (`{file,
---- source}` pairs), that puts a literal plural noun
---- after a number, as `<file>:<line>: ...` with the fix, and then each
---- name in `excused` (by default `plural_exempt`) that nothing matches
---- any more.
----
---- The two spellings refused are a value that is not provably a string
---- joined to a literal by `..` (`#rows .. " tests"`, `tostring(n) ..
---- " files"`, `(a - b) .. " rows"`, `count .. " closure stores"`), and a
---- `%d` in a literal followed by one (`"%d files"`). Either prints "1
---- tests"; `plural.count(n, "test")` is right for every count, and
---- [`plural.noun`] when the line prints the number itself. The noun is
---- the first word of the literal after its space, or the second when
---- the first is not a verb or particle; a value in front of a verb
---- (`name .. " needs"`) is passed over, and a count spelled by a name
---- in front of a plural that is right for it (a count that cannot be 1)
---- goes in `plural_exempt` with the reason.
---- @param read what [`PluralSites.found_in`] found before the checks, by file: a
----   file whose text is the one read there is not parsed again
-function tree_docs.plurals(db: Build, extra?: {{string}}, excused?: {string: string},
-                           read?: {string: tree_docs.Plurals}): {string}
-  excused = excused or plural_exempt
-  -- The files are those a run of some paths holds to the plurals too ([`PluralSites.read_by_check`]), so the two agree.
-  local rows, trouble = db:rows(
-    "SELECT file, CAST(inflate(source) AS TEXT) FROM modules WHERE kind <> 'test' AND file GLOB '*.tl' ORDER BY file")
-  if rows == nil then
-    return { "reading the sources: " .. tostring(trouble) }
-  end
-  local sources: mut {{string}} = {}
-  for _, row in ipairs(rows) do
-    local file = row:text(1)
-    if PluralSites.read_by_check(file) then sources[#sources + 1] = { file, row:text(2) } end
-  end
-  for _, row in ipairs(extra or {}) do
-    sources[#sources + 1] = row
-  end
-  local out, found = plural_lines(sources, excused, read)
-  local stale: mut {string} = {}
-  for key in pairs(excused) do
-    if found[key] ~= true then
-      stale[#stale + 1] = key .. ": exempt, but nothing there writes a literal plural " ..
-        "after a number any more -- remove the exemption"
-    end
-  end
-  table.sort(stale)
-  for _, tail in ipairs(stale) do
-    out[#out + 1] = tail
-  end
-  return out
-end
-
---- [`plurals`] over `sources` alone (`{file, source}` pairs, each file a path from the tree's root), with no word on an
---- exemption nothing matches: what a run of `cosmic fix` over some paths holds them to, where the whole tree's check
---- takes its sources from the projection. A file [`plurals`] does not read is passed over.
-function tree_docs.plurals_of(sources: {{string}}, excused?: {string: string}): {string}
-  local read: mut {{string}} = {}
-  for _, row in ipairs(sources) do
-    local file = row[1]
-    if file ~= nil and PluralSites.read_by_check(file) then read[#read + 1] = row end
-  end
-  local out, _ = plural_lines(read, excused or plural_exempt)
   return out
 end
 

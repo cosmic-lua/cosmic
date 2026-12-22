@@ -39,7 +39,7 @@ local function test_a_fan_keeps_what_the_run_would_read_of_each_file_and_leaves_
     local one = assert(due[index])
     local file, source, key = assert(one[1]), assert(one[2]), assert(one[3])
     local chunk = assert(SyntaxNode.parse(source, file))
-    local own = ReadMemo.encode(FixRead.off(file, chunk, source, {}, {}, {}))
+    local own = ReadMemo.encode(FixRead.off(file, chunk, source, {}, {}, true))
     assert(check_memo.get(db, "read", key) == own, file .. ": the copy's read is not the run's")
   end
   assert(check_memo.get(db, "read", "refused") == nil, "a file that does not parse was kept")

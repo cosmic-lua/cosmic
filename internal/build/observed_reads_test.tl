@@ -5,19 +5,24 @@
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local Coverage = require("cosmic.coverage")
 local Fs = require("cosmic.fs")
 local Store = require("cosmic.store")
 local Test = require("cosmic.test")
+local sys = require("cosmic.sys")
+local process = require("internal.cosmic.process")
 local build_paths = require("internal.build.paths")
+local status_of = require("internal.build.fork_fixture").status_of
 local test_inputs = require("internal.build.test_inputs")
 local worker = require("internal.build.test_worker")
 
 --- The program itself, which it starts as a worker, and which that worker's test starts.
-Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
+Test.policy{ profiles = { "cosmic" }, grants = { { path = "/bin/sh", letters = "r" }, { path = "o/bin", letters = "rx" } } }
 
 --- What a worker of this file is to have read of its policy, as the runner hands it over: the policy above.
 local function needs(): string
-  local stands = assert(Test.needs_of({ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }))
+  local stands = assert(Test.needs_of({ profiles = { "cosmic" },
+    grants = { { path = "/bin/sh", letters = "r" }, { path = "o/bin", letters = "rx" } } }))
   return test_inputs.canonical(test_inputs.as_declared(stands))
 end
 
@@ -78,6 +83,157 @@ local function test_a_process_killed_is_a_read_of_every_module(tmp: string)
   local report = report_of(tmp, "test_starts_one_that_is_killed")
   local loads = assert(report.child_loads, "the report says nothing of what was read")
   assert(loads.all == "a process's report of its reads was cut short", loads.all)
+end
+
+--- Starts a shell, which tells nothing of what it reads or starts.
+local function test_starts_a_shell()
+  local result = assert(Child.run({ "/bin/sh", "-c", ":" }, { timeout_ns = Clock.seconds(30) }))
+  assert(result.code == 0, "the shell failed")
+end
+
+--- Starts a shell that replaces itself with this program, given no directory to tell its reads in.
+local function test_starts_one_through_a_shell_that_drops_the_directory()
+  local started = Test.cosmic({ "-e", "return 0" },
+    { stdout = "capture", stderr = "stdout", timeout_ns = Clock.seconds(30) })
+  local result = assert(Child.run({ "/bin/sh", "-c", "unset COSMIC_COVERAGE_CHILDREN; exec \"$@\"", "sh",
+    table.unpack(started.argv) }, started.options))
+  assert(result.code == 0, tostring(result.stdout))
+end
+
+--- Starts a program that is not there.
+local function test_starts_nothing()
+  local result, _ = Child.run({ "/nowhere/at/all" }, { timeout_ns = Clock.seconds(30) })
+  assert(result == nil, "a program that is not there started")
+end
+
+--- Runs `cosmic test` on a project whose one test reads the program's file, which its worker alone does. Its
+--- workers run unsandboxed, since this test's own sandbox nests none.
+local function test_runs_tests_that_read_the_program(tmp: string)
+  local root = tmp .. "/project"
+  assert(Fs.mkdirs(root))
+  assert(Fs.write(root .. "/reads_test.tl", [[
+local Fs = require("cosmic.fs")
+local Proc = require("cosmic.proc")
+local Test = require("cosmic.test")
+Test.policy { profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
+local function test_reads_the_program_file()
+  assert(Fs.read(assert(Proc.executable())))
+end
+]]))
+  local env = Test.environment()
+  env["COSMIC_TEST_SANDBOX"] = "0"
+  env["COSMIC_SANDBOX"] = nil
+  env["COSMIC_TEST_ALL"] = nil
+  local started = Test.cosmic({ "test", "--jobs", "1", "reads_test.tl" },
+    { cwd = root, env = env, stdout = "capture", stderr = "stdout", timeout_ns = Clock.seconds(60) })
+  local result = assert(Child.run(started.argv, started.options))
+  assert(result.code == 0, tostring(result.stdout))
+end
+
+--- What the workers of a `cosmic test` a test starts read is told as that run's own.
+local function test_a_test_run_tells_what_its_workers_read(tmp: string)
+  local loads = assert(report_of(tmp, "test_runs_tests_that_read_the_program").child_loads)
+  assert(loads.all:find("the worker: it opened the program's file", 1, true) ~= nil,
+    "a nested worker's read was not told: " .. loads.all)
+end
+
+--- Runs `ended` in a copy of this process (a fork), and waits for it.
+local function copied(ended: function())
+  local pid, why = process.fork(false)
+  if pid == 0 then
+    ended()
+    sys.exit(0)
+  end
+  assert(pid ~= nil, why)
+  local _ = status_of(pid)
+end
+
+--- Copies this process, the copy reading nothing more before it exits.
+local function test_starts_a_copy()
+  copied(function() end)
+  assert(true)
+end
+
+--- Copies this process, the copy killed.
+local function test_starts_a_copy_that_is_killed()
+  copied(function()
+    local _, _, _ = sys.kill(sys.getpid(), sys.SIGKILL)
+  end)
+  assert(true)
+end
+
+--- The directory the worker of a test handed `tmp` gathers its processes' reports in ([`report_of`]).
+local function gathered(tmp: string): string
+  return Fs.dirname(tmp) .. "/children"
+end
+
+--- Starts this program while the directory it is to tell its reads in is not there.
+local function test_starts_one_with_nowhere_to_tell(tmp: string)
+  local directory = gathered(tmp)
+  assert(Fs.remove_tree(directory))
+  test_starts_one_that_reads_cbor()
+  assert(Fs.mkdirs(directory))
+end
+
+--- Starts this program where it tells its reads in another directory than its worker gathers.
+local function test_starts_one_that_tells_elsewhere(tmp: string)
+  assert(Fs.mkdirs(tmp .. "/elsewhere"))
+  Coverage.children(tmp .. "/elsewhere")
+  test_starts_one_that_reads_cbor()
+end
+
+--- Leaves a report its worker cannot read: a directory of a report's name.
+local function test_leaves_a_report_that_cannot_be_read(tmp: string)
+  assert(Fs.mkdirs(gathered(tmp) .. "/1.0.loads.unread"))
+end
+
+--- Starts this program on a script that tries to become this program with an argument no exec takes, reads a module
+--- more, and is killed.
+local function test_starts_one_killed_after_a_failed_exec()
+  local started = Test.cosmic({ "-e", "local sys = require('cosmic.sys') " ..
+      "local own = assert(require('cosmic.proc').executable()) " ..
+      "assert(not sys.execve(own, { own, ('x'):rep(4000000) }, {})) local Cbor = require('cosmic.cbor') " ..
+      "assert(Cbor.encode(Cbor.integer(1)) == '\\1') local _, _, _ = sys.kill(sys.getpid(), sys.SIGKILL)" },
+    { stdout = "capture", stderr = "stdout", timeout_ns = Clock.seconds(30) })
+  local result = assert(Child.run(started.argv, started.options))
+  assert(result.signal == sys.SIGKILL, tostring(result.stdout))
+end
+
+--- A copy of a process tells what it read as a process of its own does; one killed, a process with nowhere to tell
+--- or that tells elsewhere, a report that cannot be read, and one killed once an exec failed, which told what it had read before it, are each a read of every module.
+local function test_what_cannot_be_told_is_a_read_of_every_module(tmp: string)
+  local cases: {{string}} = {
+    { "test_starts_a_copy", "" },
+    { "test_starts_a_copy_that_is_killed", "a process's report of its reads was cut short" },
+    { "test_starts_one_with_nowhere_to_tell", "the worker: a process it started had no file to tell its reads in" },
+    { "test_starts_one_that_tells_elsewhere",
+      "the worker: it had its processes tell their reads in another directory than it gathers" },
+    { "test_leaves_a_report_that_cannot_be_read", "a process's report of its reads was cut short" },
+    { "test_starts_one_killed_after_a_failed_exec", "it went on after a start in its place that failed" },
+  }
+  for _, case in ipairs(cases) do
+    local test, wanted = assert(case[1]), assert(case[2])
+    local loads = assert(report_of(tmp .. "/" .. test, test).child_loads)
+    assert(loads.all == wanted, test .. ": " .. loads.all)
+    if wanted == "" then assert(loads.processes == 1, "the copy told nothing") end
+  end
+end
+
+--- Another program tells nothing, whatever it reads of this one or starts, so starting one is a read of every
+--- module.
+local function test_another_program_is_a_read_of_every_module(tmp: string)
+  local tests = { "test_starts_a_shell", "test_starts_one_through_a_shell_that_drops_the_directory" }
+  for index, test in ipairs(tests) do
+    local report = report_of(tmp .. "/" .. tostring(index), test)
+    local loads = assert(report.child_loads, test .. ": the report says nothing of what was read")
+    assert(loads.all ~= "", test .. ": the start of another program was not told")
+  end
+end
+
+--- A start that failed read nothing.
+local function test_a_failed_start_reads_nothing(tmp: string)
+  local loads = report_of(tmp, "test_starts_nothing").child_loads
+  assert(loads == nil or loads.all == "", "a failed start was told as a read: " .. (if loads ~= nil then loads.all else "" end))
 end
 
 --- Starts this program on a script that reads the stamp of every module's rows.

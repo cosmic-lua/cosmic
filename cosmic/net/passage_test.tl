@@ -150,6 +150,43 @@ local function test_serving_admits_refuses_and_ends_with_the_child()
   end)
 end
 
+--- A child that stops reading still answers: what the client goes on
+--- sending ends that way alone. A client that breaks its connection frees
+--- its slot while the child holds its own end and says nothing.
+local function test_a_side_that_stops_reading_answers_and_a_broken_one_ends()
+  Poll.run(function()
+    local server <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+    local gate <close> = assert(Passage.open())
+    local listener = child_side(gate)
+    gate:started()
+    local serving = Poll.spawn(function() gate:serve(server) end)
+    local client: Net.Conn = assert(Net.connect(server.address, { timeout_ns = Clock.seconds(5) }))
+    local inside: Net.Conn = assert(listener:accept())
+    assert(inside:shutdown("read"))
+    assert(client:write("more"))
+    assert(Clock.sleep(Clock.ms(100)))
+    assert(inside:write("answer"))
+    assert(exactly(client, 6) == "answer")
+    assert(inside:close())
+    assert(client:close())
+    -- Closed with a byte unread, a TCP connection is reset.
+    client = assert(Net.connect(server.address, { timeout_ns = Clock.seconds(5) }))
+    inside = assert(listener:accept())
+    assert(inside:write("unread"))
+    assert(Poll.readable(client.fd, Clock.seconds(5)))
+    assert(client:close())
+    local held = next(gate.serving)!
+    local deadline = Clock.monotonic_ns() + Clock.seconds(5)
+    while held.busy > 0 and Clock.monotonic_ns() < deadline do
+      assert(Clock.sleep(Clock.ms(10)))
+    end
+    assert(held.busy == 0, "a broken connection still holds its slot")
+    assert(inside:close())
+    assert(listener:close())
+    assert(serving:join(Clock.seconds(5)))
+  end)
+end
+
 --- A connection the listener's predicate is still judging when serving is
 --- cancelled never reaches the child.
 local function test_a_cancelled_serving_passes_nothing_more()

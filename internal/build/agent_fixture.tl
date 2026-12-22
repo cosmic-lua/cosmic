@@ -67,9 +67,18 @@ function agent_fixture.scratch(): string
   return (assert(Fs.mkdtemp("agent-test-")))
 end
 
+--- A repository at `dir` with `config`, as git makes one.
+function agent_fixture.repository(dir: string, config: string)
+  for _, name in ipairs({ "objects", "refs", "hooks" }) do
+    assert(Fs.mkdirs(dir .. "/.git/" .. name))
+  end
+  assert(Fs.write(dir .. "/.git/HEAD", "ref: refs/heads/main\n"))
+  assert(Fs.write(dir .. "/.git/config", config))
+end
+
 --- `reply`, a message, as the API streams it: its events, in pieces
 --- of 7 bytes, so an event is split across reads.
-local function streamed(reply: string): Stream.Reader
+function agent_fixture.streamed(reply: string): Stream.Reader
   local m = assert(Json.decode_object(reply))
   local events: mut {Json.Value} = {}
   local usage: mut {string: Json.Value} = {}
@@ -176,7 +185,7 @@ function agent_fixture.api(replies: {Json.Value}): Api
     if body["stream"] == false then
       return { status = 200, headers = h, body = Stream.from_string(reply) }
     end
-    return { status = 200, headers = h, body = streamed(reply) }
+    return { status = 200, headers = h, body = agent_fixture.streamed(reply) }
   end
   return { replies = texts, sent = sent, bodies = bodies, headers = headers, send = send }
 end
