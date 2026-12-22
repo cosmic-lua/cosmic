@@ -78,6 +78,7 @@ local record compile_grammar
     standard: Driver.Provider
     --- What a project's program may not say of a checked file ([`internal.build.project_refusals`]), which a standalone run refuses; the
     --- caller supplies it, since the seed that holds this module does not hold that one.
+    --- Each is at a place of the text its tree was read from, the byte `offset`, and is told at that of the file.
     refusals: function(chunk: Ast.Chunk, scoped: Scopes.Scoped): {compile_grammar.Problem}
   end
 
@@ -444,7 +445,8 @@ function compile_grammar.compile(sources: {compile_grammar.Source}, facts?: bool
       end
       if not source.declaration then
         for _, p in ipairs(alone.refusals(result.chunk, result.scoped)) do
-          errors[#errors + 1] = p
+          local at = Driver.placed(result, p.offset, 0)
+          errors[#errors + 1] = problem(p.code, p.msg, p.fix, at.y, at.x, at.offset)
         end
       end
       table.sort(errors, function(a: compile_grammar.Problem, b: compile_grammar.Problem): boolean

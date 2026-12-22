@@ -916,8 +916,9 @@ local record Connection
   --- The connection over `carrier`, every call of it the carrier's, its
   --- `listener` the address of the listener that accepted it (nil for
   --- one dialed), and `timeout_ns` the carrier's own: how
-  --- [`cosmic.netstack`] gives its connections as [`Net.Conn`]s.
-  over: function(carrier: Carrier, listener?: raw_socket.Address, timeout_ns?: integer): Conn
+  --- [`cosmic.netstack`] gives its connections as [`Net.Conn`]s. Its
+  --- `peer` is the one given, where the carrier's is only who passed it on.
+  over: function(carrier: Carrier, listener?: raw_socket.Address, timeout_ns?: integer, peer?: raw_socket.Address): Conn
 
   --- The connection over the accepted `socket`, as [`new`]'s, through
   --- a TLS session of `config`, the server's side; nil and why where
@@ -953,11 +954,12 @@ function Connection.passed(socket: raw_socket.Socket, peer: raw_socket.Address?,
   return conn
 end
 
-function Connection.over(carrier: Carrier, listener?: raw_socket.Address, timeout_ns?: integer): SocketConn
+function Connection.over(carrier: Carrier, listener?: raw_socket.Address, timeout_ns?: integer,
+                         peer?: raw_socket.Address): SocketConn
   local conn: SocketConn = {
     socket = nil, fd = -1, dialed = nil, open = true, limit = timeout_ns, read_failure = "", write_failure = "", skip = nil, session = nil,
     listener = listener, carrier = carrier, outgoing = {}, flushing = false, queued = 0, sent = 0, flushed = Poll.waiters(OUTSIDE),
-    named_peer = nil, named_at = nil, whois = nil }
+    named_peer = peer, named_at = nil, whois = nil }
   return conn
 end
 

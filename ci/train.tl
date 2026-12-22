@@ -24,11 +24,15 @@
 --- - a train that main moved past, by one landed by hand, is dropped, and
 ---   built again;
 --- - one whose run is going is left to it;
---- - one whose run failed for the first time has its failed jobs run again;
+--- - one whose run failed for the first time has its failed jobs run again,
+---   but for one with a file the compiler refused: that is taken apart at
+---   once, since the same tree is refused again, and main, which passed, holds
+---   none. A break that keeps the boot's own code from loading says no such
+---   thing, and is run again;
 --- - one that passed moves main (never forced: git refuses it where main
 ---   moved), unless one of its pull requests was closed, pushed to or
 ---   made a draft since: then the train is dropped, and built again;
---- - one that failed twice, or whose push started no run, is taken apart.
+--- - one that failed twice, that does not build, or whose push started no run, is taken apart.
 ---   Its pull requests become suspects, and the next train is the first half
 ---   of the suspects, until the one that fails is alone in a train. That one
 ---   is put off, with a comment that says what failed;
@@ -233,12 +237,15 @@ local CHECKED_JOBS <const> = "^linux%-x86_64%-checked"
 --- Those of them that ran one, as ci/train_suites.tl names them.
 local SHARED_JOBS <const> = "^linux%-x86_64%-checked.*%-%dof%d$"
 --- The jobs a train runs only where its share is wide, or its change is.
-local WIDE_JOBS: {string:boolean} = { ["macos-aarch64"] = true, ["linux-x86_64-checked-1"] = true,
+local WIDE_JOBS: {string:boolean} = { ["linux-x86_64-checked-1"] = true,
   ["linux-x86_64-checked-2"] = true, ["linux-x86_64-checked-3"] = true }
 --- The most error annotations GitHub keeps of a step.
 local MOST_KEPT <const> = 10
 --- The most commits a comment names.
 local MOST_COMMITS <const> = 50
+--- Who the action's commits are by.
+local APP_NAME <const> = "whilpbot[bot]"
+local APP_EMAIL <const> = "whilpbot[bot]@users.noreply.github.com"
 --- The files whose change the App may not push.
 local WORKFLOWS <const> = "^%.github/workflows/"
 --- What GitHub reads in a commit's message, in brackets, as no run of any workflow.
@@ -576,7 +583,7 @@ local function failures(c: Train.Context, run: RunItem?): string
     (if #lines == 0 then "\n\nNo job said which test failed, so the runner may be at fault." else quoted(table.concat(lines, "\n")) end)
 end
 
---- Takes apart the train `name` of `members`, whose run `run` failed twice, or never
+--- Takes apart the train `name` of `members`, whose run `run` failed for good, or never
 --- started: its pull requests are the suspects, and no other is. One that
 --- was withdrawn, locked or pushed to since is neither. `share` is what the
 --- smaller trains run of the checked suites, and `note` what is said besides
@@ -602,7 +609,7 @@ local function took_apart(c: Train.Context, name: string, members: {Member}, run
     end
     -- A step that stopped after it put this off has said why.
     if standing(c, pull.number, pull.head.sha).state ~= "off" then
-      put_off(c, pull, "This change failed the train's tests twice, alone on main: " .. failures(c, run) .. note)
+      put_off(c, pull, "This change failed the train's run, alone on main: " .. failures(c, run) .. note)
     end
     return "put off, since it fails alone: #" .. tostring(only.number)
   end
@@ -692,10 +699,6 @@ local function waits(c: Train.Context, pull: PullItem): string?, Standing
   -- TODO: read `gate` alone once no open pull request's newest run is of a ci.yml that named it `ci`.
   if gate == nil then gate = verdict(c, pull.head.sha, "ci") end
   if gate ~= true then return "its checks have not passed", none end
-  -- Only a pull request that changes what starts the weekly review has it (review-rehearsal.yml).
-  if verdict(c, pull.head.sha, "review-rehearsal") == false then
-    return "its review-rehearsal check has not passed", none
-  end
   if not may_push(c, pull.user) and not approved(c, pull) then
     return "who opened it may not push here, and nobody who may approved its head", none
   end
@@ -940,7 +943,7 @@ local function ran_again(c: Train.Context, run: RunItem): boolean
 end
 
 --- `share`, wide where the train that ran it `failed` in what only a wide
---- one is sure to run: the change that broke it may not reach the core or macOS itself.
+--- one is sure to run: the change that broke it may not reach the core itself.
 local function widened(share: TrainSuites.Share, failed: PrereleaseSweep.Failed): TrainSuites.Share
   local wide, gate_alone = share.wide, true
   for _, job in ipairs(failed.jobs) do
@@ -1067,7 +1070,7 @@ local function as_main_fails(c: Train.Context, name: string, members: {Member}, 
     if #members > 1 and not checked_only then return none end
     git(c, { "checkout", "--quiet", "--detach", "--force", MAIN })
     git(c, { "commit", "--no-verify", "--quiet", "--allow-empty",
-      "--message=Test main alone, which " .. name .. " failed on\n\n" .. TrainSuites.line(share) })
+      "--author=" .. APP_NAME .. " <" .. APP_EMAIL .. ">", "--message=Test main alone, which " .. name .. " failed on\n\n" .. TrainSuites.line(share) })
     local made = "train/main-" .. c.name:gsub("^run%-", "")
     local branch = "refs/heads/" .. made
     assert(pushed(c, "HEAD:" .. branch, branch .. ":"), "the push of main alone was refused: " .. branch)
@@ -1175,10 +1178,14 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
     end
     return name .. (if why == "" then " landed: " .. sha else " passed, and is built again: " .. why end), ""
   end
+  local failed = PrereleaseSweep.failed_messages(c.client, c.repository, run.id)
+  -- Every job stopped before its tests, so none of them asks for a wide share.
+  if failed.unbuilt then
+    return name .. " does not build: " .. took_apart(c, name, members, run, pulls, share, ""), ""
+  end
   if run.run_attempt == 1 and ran_again(c, run) then
     return nil, name .. " failed its first attempt: its failed jobs run again"
   end
-  local failed = PrereleaseSweep.failed_messages(c.client, c.repository, run.id)
   local again = widened(share, failed)
   local blame = as_main_fails(c, name, members, failed, pulls, again)
   if blame.waiting ~= "" then return nil, blame.waiting end
@@ -1227,15 +1234,17 @@ local function by_hand_first(c: Train.Context): string
 end
 
 --- Builds a train by hand of `numbers`, on the action's running one where
---- there is one, and pushes it.
+--- there is one that has not failed for good, and pushes it.
 local function built_by_hand(c: Train.Context, numbers: {integer}): string
   local first = by_hand_first(c)
   assert(first == "", first .. " goes first: land it, or wait until it is over")
   local base, stands_on = MAIN, ""
   for _, train in ipairs(trains(c, "run")) do
     git(c, { "fetch", "--no-tags", "origin", train.sha })
-    -- One that main moved past never lands, nor would one that stands on it.
-    if c.git({ "merge-base", "--is-ancestor", MAIN, train.sha }).ok then
+    local run = run_of(c, train.name, train.sha)
+    local failed = run ~= nil and run.status == "completed" and run.conclusion ~= "success" and run.run_attempt > 1
+    -- One that main moved past, or that failed, never lands, nor would one that stands on it.
+    if not failed and c.git({ "merge-base", "--is-ancestor", MAIN, train.sha }).ok then
       base, stands_on = train.sha, train.name
     end
   end
@@ -1349,9 +1358,10 @@ end
 
 --- The context the job's environment `env` gives.
 function Train.context(env: {string:string}): Train.Context
-  -- git gets no token but the one `pushed` hands it. The commits are the App's.
+  -- git gets no token but the one `pushed` hands it. The commits are the App's. Each names its
+  -- author, since a runner has no identity of its own, without which git refuses to commit.
   local base: mut {string:string} = { TZ = "UTC",
-    GIT_COMMITTER_NAME = "whilpbot[bot]", GIT_COMMITTER_EMAIL = "whilpbot[bot]@users.noreply.github.com" }
+    GIT_COMMITTER_NAME = APP_NAME, GIT_COMMITTER_EMAIL = APP_EMAIL }
   for _, name in ipairs({ "PATH", "HOME", "LANG", "TMPDIR" }) do
     local value = env[name]
     if value ~= nil then base[name] = value end

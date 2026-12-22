@@ -72,6 +72,8 @@ local RESOLVE_SENT <const>: Shape.Typed<ResolveSent> = Shape.record_of("ResolveS
 
 local COMPLETION_SENT <const>: Shape.Typed<CompletionSent> = Shape.record_of("CompletionSent")
 
+local SNIPPETS <const> = '{"textDocument":{"completion":{"completionItem":{"snippetSupport":true}}}}'
+
 local METHOD <const>, FUNCTION <const>, FIELD <const>, VARIABLE <const>, MODULE <const> = 2, 3, 5, 6, 9
 
 --- The completion `id` asks, at the line and character of the document `name` below `root`.
@@ -1025,6 +1027,79 @@ local function test_a_class_function_offered_as_a_method_has_its_docs()
   assert(make.kind == METHOD and assert(make.documentation).value == "Makes one.", answer(ran, 2))
 end
 
+--- A record's `function R.m` that takes a value of it first is offered after a `:`, which calls it, and not after a `.`, which
+--- reads no such field: from the rows of a module, and from the checker for a record whose name is declared again, which has none.
+local function test_a_record_function_taking_a_value_first_is_offered_after_a_colon_alone()
+  local root = session_fixture.project()
+  assert(Fs.mkdirs(root .. "/lib"))
+  assert(Fs.write(root .. "/lib/r.tl", 'local record R\n  w: integer\nend\n--- How big.\n' ..
+      'function R.area(self: R, by: integer): integer return self.w * by end\n' ..
+      'function R.make(): R return { w = 1 } end\nreturn R\n'))
+  local required = 'local R = require("lib.r")\nlocal r: R = R.make()\n'
+  local head = 'local record R\n  w: integer\nend\nfunction R.area(self: R): integer return self.w end\n' ..
+    'function R.make(): R return { w = 1 } end\nlocal r = R.make()\n'
+  local tail = "local type R = integer\n"
+  local ran = served(root, { initialize(root), open(root, "main.tl", required .. "local _ = r\n"),
+    change(root, "main.tl", required .. "local _ = r:\n"), ask(2, root, "main.tl", 2, 12),
+    change(root, "main.tl", required .. "local _ = r.\n"), ask(3, root, "main.tl", 2, 12),
+    open(root, "other.tl", head .. "local _ = r\n" .. tail),
+    change(root, "other.tl", head .. "local _ = r:\n" .. tail), ask(4, root, "other.tl", 6, 12),
+    change(root, "other.tl", head .. "local _ = r.\n" .. tail), ask(5, root, "other.tl", 6, 12),
+  })
+  local called = items(ran, 2)
+  assert(has(called, { "area", "make", "w" }) == "area", answer(ran, 2) .. ran.err)
+  local area = assert(called["area"])
+  assert(area.kind == METHOD and assert(area.documentation).value == "How big.", answer(ran, 2))
+  assert(has(items(ran, 3), { "area", "make", "w" }) == "w", answer(ran, 3) .. ran.err)
+  assert(has(items(ran, 4), { "area", "make", "w" }) == "area", answer(ran, 4) .. ran.err)
+  assert(has(items(ran, 5), { "area", "make", "w" }) == "w", answer(ran, 5) .. ran.err)
+  assert(ran.tally.member_declarations == 2, tostring(ran.tally.member_declarations))
+end
+
+--- What a `:` offers of a record is what the checker lets a method call reach: no function of a record whose table the module
+--- cannot name, none that a member from an interface hides, and one that takes the value by an alias of its type, whose call
+--- leaves the value out whatever its parameter is called.
+local function test_a_record_function_the_checker_refuses_a_method_call_of_is_not_offered()
+  local root = session_fixture.project()
+  assert(Fs.mkdirs(root .. "/lib"))
+  assert(Fs.write(root .. "/lib/h.tl", 'local record Hidden\n  w: integer\nend\n' ..
+      'function Hidden.area(self: Hidden): integer return self.w end\nlocal record H\n  made: Hidden\nend\n' ..
+      'local h: H = { made = { w = 1 } }\nprint(Hidden.area(h.made))\nreturn h\n'))
+  local required = 'local h = require("lib.h")\nlocal v = h.made\n'
+  local head = 'local interface I\n  size: integer\nend\nlocal record R is I\n  w: integer\nend\nlocal type A = R\n' ..
+    'function R.size(self: R): integer return self.w end\n' ..
+    'function R.grow(r: A, by: integer): integer return r.w + by end\n' ..
+    'function R.make(): R return { w = 1, size = 2 } end\n'
+  assert(Fs.write(root .. "/lib/rows.tl", head .. "return R\n"))
+  local rows = 'local R = require("lib.rows")\nlocal r = R.make()\n'
+  head = head .. "local r = R.make()\n"
+  -- The name declared again leaves the module without rows, so the checker's declarations are read.
+  local tail = "local type R = integer\n"
+  local ran = served(root, { initialize(root, SNIPPETS), open(root, "main.tl", required .. "local _ = v\n"),
+    change(root, "main.tl", required .. "local _ = v:\n"), ask(2, root, "main.tl", 2, 12),
+    open(root, "rows.tl", rows .. "local _ = r\n"),
+    change(root, "rows.tl", rows .. "local _ = r:\n"), ask(3, root, "rows.tl", 2, 12),
+    open(root, "other.tl", head .. "local _ = r\n" .. tail),
+    change(root, "other.tl", head .. "local _ = r:\n" .. tail), ask(4, root, "other.tl", 11, 12),
+    -- A union has the members all its types have, and a function of a record is a member of none.
+    open(root, "either.tl", rows .. "local record S\nend\nlocal function f(v: R | S, o: R?)\n  print(v)\n  print(o)\nend\nf(r)\n"),
+    change(root, "either.tl", rows .. "local record S\nend\nlocal function f(v: R | S, o: R?)\n  print(v:)\n  print(o)\nend\nf(r)\n"),
+    ask(5, root, "either.tl", 5, 10),
+    change(root, "either.tl", rows .. "local record S\nend\nlocal function f(v: R | S, o: R?)\n  print(v)\n  print(o:)\nend\nf(r)\n"),
+    ask(6, root, "either.tl", 6, 10),
+  })
+  assert(has(items(ran, 2), { "area", "w" }) == "", answer(ran, 2) .. ran.err)
+  assert(has(items(ran, 5), { "grow" }) == "", answer(ran, 5) .. ran.err)
+  assert(has(items(ran, 6), { "grow" }) == "grow", answer(ran, 6) .. ran.err)
+  for _, id in ipairs({ 3, 4 }) do
+    local found = items(ran, id)
+    assert(has(found, { "size", "grow", "w" }) == "grow", answer(ran, id) .. ran.err)
+    local grow = assert(found["grow"]).textEdit.newText
+    assert(grow == "grow(${1:by})", grow)
+  end
+  assert(ran.tally.member_declarations == 1, tostring(ran.tally.member_declarations))
+end
+
 --- A function field that takes a value of the record first is a field every value holds: offered of an instance and not of
 --- the table of the record's functions.
 local function test_a_record_function_field_taking_self_is_offered_of_a_value_and_not_of_the_table()
@@ -1096,7 +1171,6 @@ local function test_a_type_position_after_a_module_offers_the_types_nested_in_it
   assert(has(items(ran, 4), { "Pt", "size", "make" }) == "size,make", has(items(ran, 4), { "Pt", "size", "make" }))
 end
 
-local SNIPPETS <const> = '{"textDocument":{"completion":{"completionItem":{"snippetSupport":true}}}}'
 local LAZY <const> = '{"textDocument":{"completion":{"completionItem":{"resolveSupport":{"properties":["documentation"]}}}}}'
 
 --- The request `id` of `completionItem/resolve` for `item`, as an editor sends it back.

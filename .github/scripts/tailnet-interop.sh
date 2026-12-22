@@ -20,7 +20,7 @@
 set -eu
 
 HEADSCALE=headscale/headscale@sha256:f549a444481d7ab0ad8b506a7ee43cadb00001a20fbaec34b56f8ccb136735e0 # v0.29.8
-TAILSCALE=tailscale/tailscale@sha256:72c1e19e0aedca96b8533bbb0b4368564410ff20b17e53b804eb6c1f04a31be4 # v1.104.7
+TAILSCALE=tailscale/tailscale@sha256:b6f00ab1c0a8423591e587847c58ac21f64c043fc644a161a7f85791dbd94f45 # v1.106.6
 NET=container:cosmic-leg
 URL=http://127.0.0.1:8080
 SOCKS=1055

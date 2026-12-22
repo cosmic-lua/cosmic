@@ -8,10 +8,13 @@
  * configuration it was built with. */
 #include "expat_config.h"
 #include "expat.h"
+#include "bytes.h"
+#include "escape.h"
 #include "fail.h"
 #include "lauxlib.h"
 #include "memory.h"
 #include "meta.h"
+#include "simd_text.h"
 
 #define PARSER_TYPE "cosmic.xml.parser"
 
@@ -398,7 +401,90 @@ static const luaL_Reg parser_methods[] = {
   {NULL, NULL},
 };
 
+/* What `escape_text` writes as references: `&` and `<`, `>` so that no
+ * `]]>` is left, and a carriage return, which a reader would otherwise
+ * fold into a line feed. */
+#define TEXT_REFERENCES \
+  COSMIC_REFERENCE('&', "amp;"), COSMIC_REFERENCE('<', "lt;"), \
+  COSMIC_REFERENCE('>', "gt;"), COSMIC_REFERENCE('\r', "#13;")
+
+static const struct cosmic_reference text_references[256] = { TEXT_REFERENCES };
+
+/* What `escape_attribute` writes as references: those of text, the `"`
+ * that ends the value, and tab and line feed, which a reader would
+ * otherwise read as spaces. */
+static const struct cosmic_reference attribute_references[256] = {
+  TEXT_REFERENCES,
+  COSMIC_REFERENCE('"', "quot;"), COSMIC_REFERENCE('\t', "#9;"), COSMIC_REFERENCE('\n', "#10;"),
+};
+
+/* Whether any of the 32 bytes in `x` is one `text_references` names. */
+static inline bool any_text_reference (cosmic_bytes32 x) {
+  cosmic_bytes32 hit = (cosmic_bytes32)(x == '&') | (cosmic_bytes32)(x == '<') |
+                       (cosmic_bytes32)(x == '>') | (cosmic_bytes32)(x == '\r');
+  return __builtin_reduce_or(hit) != 0;
+}
+
+/* Whether any of the 32 bytes in `x` is one `attribute_references`
+ * names. */
+static inline bool any_attribute_reference (cosmic_bytes32 x) {
+  cosmic_bytes32 hit = (cosmic_bytes32)(x == '"') | (cosmic_bytes32)(x == '\t') | (cosmic_bytes32)(x == '\n');
+  return __builtin_reduce_or(hit) != 0 || any_text_reference(x);
+}
+
+/* `escape_text(s)`: `s` as character data; see `text_references`. */
+static int xml_escape_text (lua_State *L) {
+  luaL_checkstring(L, 1);
+  cosmic_push_escaped(L, 1, text_references, any_text_reference);
+  return 1;
+}
+
+/* `escape_attribute(s)`: `s` as an attribute's value in double quotes; see
+ * `attribute_references`. */
+static int xml_escape_attribute (lua_State *L) {
+  luaL_checkstring(L, 1);
+  cosmic_push_escaped(L, 1, attribute_references, any_attribute_reference);
+  return 1;
+}
+
+/* Whether XML 1.0 can carry the character `c` begins: any but a C0 control
+ * other than tab, line feed and carriage return. */
+static bool carried_byte (unsigned char c) {
+  return c >= 0x20 || c == '\t' || c == '\n' || c == '\r';
+}
+
+/* `carried(s)`: whether `s` is UTF-8 that XML 1.0 can carry: every byte
+ * one [`carried_byte`] passes, and neither U+FFFE nor U+FFFF in it. */
+static int xml_carried (lua_State *L) {
+  size_t len;
+  const char *s = luaL_checklstring(L, 1, &len);
+  const unsigned char *p = (const unsigned char *)s;
+  bool carried = cosmic_utf8_valid(p, len);
+  size_t i = 0;
+  for (; carried && len - i >= sizeof(cosmic_bytes32); i += sizeof(cosmic_bytes32)) {
+    cosmic_bytes32 x;
+    memcpy(&x, p + i, sizeof x);
+    cosmic_bytes32 bad = (cosmic_bytes32)(x < 0x20) & (cosmic_bytes32)(x != '\t') & (cosmic_bytes32)(x != '\n') &
+                         (cosmic_bytes32)(x != '\r');
+    carried = __builtin_reduce_or(bad) == 0;
+  }
+  for (; carried && i < len; i++) carried = carried_byte(p[i]);
+  /* The two are EF BF BE and EF BF BF, and `s` is UTF-8 here, so two bytes
+   * follow each EF. */
+  const char *end = s + len;
+  const char *at = carried ? cosmic_find_byte(s, 0xef, len) : NULL;
+  while (carried && at != NULL) {
+    carried = !((unsigned char)at[1] == 0xbf && (unsigned char)at[2] >= 0xbe);
+    at = cosmic_find_byte(at + 3, 0xef, (size_t)(end - (at + 3)));
+  }
+  lua_pushboolean(L, carried);
+  return 1;
+}
+
 static const luaL_Reg module[] = {
+  {"carried", xml_carried},
+  {"escape_attribute", xml_escape_attribute},
+  {"escape_text", xml_escape_text},
   {"parser", xml_parser},
   {NULL, NULL},
 };
