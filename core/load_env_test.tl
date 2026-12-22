@@ -185,8 +185,11 @@ end
 --- handed too ([`Svg.map`]), or that raises again what a function raised ([`Env.with`]), with `require` as the handler of
 --- an `xpcall` around it, which runs on the frame of `error`.
 local function test_a_loaded_chunk_may_not_have_a_tree_function_require_cosmic_internal()
+  -- `require` and no other way to the tables: `package.loaded` of the globals holds them.
+  local globals = Globals.table()
+  local held: mut {string: any} = { require = globals["require"], pcall = globals["pcall"], select = globals["select"] }
   local mapped = assert(load("local name, map = ... return select(2, pcall(map, { name }, require))", "=loaded", "t",
-      Globals.table()))
+      held))
   local handled = assert(load([=[
     local name, with = ...
     -- A refusal raises in the handler, which Lua calls again on the refusal's message: loaded as a module of that

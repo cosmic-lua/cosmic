@@ -148,31 +148,33 @@ function onecrl.parse(text: string): {onecrl.Entry}?, string
     if change == nil then
       return nil, ("not a OneCRL changeset: $.changes[%d]: %s"):format(i - 1, change_why)
     end
-    local enabled = change["enabled"]
-    if enabled ~= nil and not rawequal(enabled, Json.null) and not (enabled is boolean) then
-      return nil, ("not a OneCRL changeset: $.changes[%d].enabled: want boolean, got %s"):format(i - 1,
-        kind_of(enabled))
-    end
-    local names: mut {string: string} = {}
-    for _, name in ipairs({ "issuerName", "serialNumber", "subject", "pubKeyHash" }) do
-      local got, why_not = text_field(change, name, i - 1)
-      if why_not ~= "" then
-        return nil, why_not
+    if change["deleted"] ~= true then
+      local enabled = change["enabled"]
+      if enabled ~= nil and not rawequal(enabled, Json.null) and not (enabled is boolean) then
+        return nil, ("not a OneCRL changeset: $.changes[%d].enabled: want boolean, got %s"):format(i - 1,
+          kind_of(enabled))
       end
-      if got ~= nil then
-        names[name] = got
+      local names: mut {string: string} = {}
+      for _, name in ipairs({ "issuerName", "serialNumber", "subject", "pubKeyHash" }) do
+        local got, why_not = text_field(change, name, i - 1)
+        if why_not ~= "" then
+          return nil, why_not
+        end
+        if got ~= nil then
+          names[name] = got
+        end
       end
-    end
-    if enabled ~= false and change["deleted"] ~= true then
-      local issuer, serial = bytes(names["issuerName"]), bytes(names["serialNumber"])
-      local subject, hash = bytes(names["subject"]), bytes(names["pubKeyHash"])
-      if issuer ~= nil and serial ~= nil then
-        found[#found + 1] = { kind = "serial", name = issuer, value = serial }
-      elseif subject ~= nil and hash ~= nil and #hash == 32 then
-        found[#found + 1] = { kind = "key", name = subject, value = hash }
-      else
-        return nil, ("change %d names neither an issuer and a serial number nor a subject " ..
-          "and a key's SHA-256, in base64"):format(i)
+      if enabled ~= false then
+        local issuer, serial = bytes(names["issuerName"]), bytes(names["serialNumber"])
+        local subject, hash = bytes(names["subject"]), bytes(names["pubKeyHash"])
+        if issuer ~= nil and serial ~= nil then
+          found[#found + 1] = { kind = "serial", name = issuer, value = serial }
+        elseif subject ~= nil and hash ~= nil and #hash == 32 then
+          found[#found + 1] = { kind = "key", name = subject, value = hash }
+        else
+          return nil, ("change %d names neither an issuer and a serial number nor a subject " ..
+            "and a key's SHA-256, in base64"):format(i)
+        end
       end
     end
   end

@@ -658,17 +658,22 @@ static const char internal_prefix[] = "internal.cosmic";
 
 /* Whether the tree's own code asked for the module that the running
  * surface_require is to load: a chunk named with '@', as the store and
- * the compiler name theirs and surface_load never does, which called
- * `require` itself, by that name. The tree spells no other call of it
- * (lang/parser.tl refuses a name that is no literal, and `require` as a
- * value). So `require` that a loaded chunk handed to a tree function, which
- * calls it as `f(item)`, raises to it as an `xpcall` handler, or reaches
- * it as a metamethod or an iterator, is not the tree's call, and
- * neither is one through any C function, `pcall` among them. A
- * stripped dump keeps no upvalue's name, so a global of its is a
- * "field" to lua_getinfo. With no Lua function below, the caller is the
- * core's own C on the main thread, or a coroutine whose body is
- * `require` itself, which any chunk can make. */
+ * the compiler name theirs and surface_load never does, whose own
+ * instruction calls the global `require`. A tree function that calls what
+ * it was handed calls it by another name, or by none: `f(item)`, an
+ * `xpcall` handler over what it raises, a metamethod, an iterator. So a
+ * loaded chunk that hands `require` to one borrows no trust. Nor is a call
+ * through a C function the tree's: `pcall(require, name)` is refused to
+ * the tree too, which writes `pcall(function() return require(name) end)`
+ * for one of these modules. The bytecode the store ships keeps its source and
+ * drops the names of upvalues, `_ENV` among them (internal/build/lua_tail.tl),
+ * so its globals are each a "field" to lua_getinfo. With no Lua function
+ * below, the caller is the core's own C on the main thread, or a coroutine
+ * whose body is `require` itself, which any chunk can make.
+ *
+ * TODO: refuse the tool's loaders of a name or a text its caller chose
+ * (internal.build.load_module, internal.build.standalone) to a chunk that
+ * `load` built: each runs it as a tree chunk, which this serves. */
 static bool asked_by_tree (lua_State *L) {
   lua_Debug ar;
   int level = 1;
@@ -689,7 +694,7 @@ static bool asked_by_tree (lua_State *L) {
 }
 
 /* Lua's `require` (upvalue 1), except that a module under
- * `internal.cosmic` is served to the tree's own code alone
+ * `internal.cosmic` is served only where a tree chunk calls it
  * (asked_by_tree). The checker refuses such a `require` in a project's
  * code (internal/build/project_refusals.tl), but no checker read the text
  * a program hands to `load`, which may name any module through a
@@ -710,9 +715,10 @@ static int surface_require (lua_State *L) {
       strcmp(name, LUA_GNAME) == 0) {
     if (!asked_by_tree(L))
       return luaL_error(L, "require(\"%s\"): internal.cosmic, `package` and "
-                           "`_G` are the tool's own, and a chunk that load built "
-                           "may not require them: require the public module "
-                           "that wraps what it needs", name);
+                           "`_G` are the tool's own, served to its own code "
+                           "where that calls `require` directly, not to a "
+                           "chunk that load built nor through pcall: require "
+                           "the public module that wraps what it needs", name);
   }
   lua_pushvalue(L, lua_upvalueindex(1));
   lua_insert(L, 1);

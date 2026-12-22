@@ -92,6 +92,10 @@ local function test_a_deleted_change_revokes_nothing()
   local found = assert(onecrl.parse(with_deleted))
   assert(#found == 1, tostring(#found))
   assert(assert(found[1]).name == "an issuer")
+  -- `false` is a change like any other, in both.
+  local undeleted = changeset({ kept, (deleted:gsub("true", "false")) })
+  assert(onecrl.signed_message(undeleted) ~= onecrl.signed_message(plain))
+  assert(#assert(onecrl.parse(undeleted)) == 2)
   -- A tombstone names neither pair, and is no change to refuse.
   local tombstone = assert(onecrl.parse(changeset({ kept, '{"id":"c","deleted":true,"last_modified":25}' })))
   assert(#tombstone == 1, tostring(#tombstone))
