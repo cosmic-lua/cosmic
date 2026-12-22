@@ -29,6 +29,7 @@ local Proc = require("cosmic.proc")
 local Signal = require("cosmic.signal")
 local Sqlite = require("cosmic.sqlite")
 local build_paths = require("internal.build.paths")
+local identity = require("internal.build.identity")
 local logger = require("internal.build.logger")
 local log = logger.log
 local plural = require("internal.build.plural")
@@ -294,7 +295,7 @@ function mutate.line(file: string, v: mutate.Verdict): string
 end
 
 --- The test modules, by file, whose import closure holds `module`, nearest first, from the projection `projection`.
-local function closure_tests(projection: string, file: string): {string}?, string
+function mutate.closure_tests(projection: string, file: string): {string}?, string
   local db, why = Sqlite.open(projection)
   if db == nil then return nil, projection .. ": " .. tostring(why) end
   local named, named_why = db:map("SELECT path FROM modules WHERE file = ?1", { file },
@@ -316,7 +317,12 @@ GROUP BY modules.file ORDER BY min(near.depth), modules.file]], { named[1] },
     function(r: Sqlite.Row): string return r:text(1) end)
   local _, _ = db:close()
   if found == nil then return nil, projection .. ": " .. tostring(found_why) end
-  return found, ""
+  -- A fixture of the CI driver is a test module that `cosmic test` in cosmic's tree never runs, and refuses by name.
+  local runnable: mut {string} = {}
+  for _, test_file in ipairs(found) do
+    if not identity.is_driver_fixture(test_file) then runnable[#runnable + 1] = test_file end
+  end
+  return runnable, ""
 end
 
 --- Where a run keeps the file it changed, so a run that was killed can be put right.
@@ -508,7 +514,7 @@ function mutate.run(options: mutate.Options): integer
   end
   local tests = options.selectors
   if #tests == 0 then
-    local found, found_why = closure_tests(build_paths.resolve(root).projection, options.file)
+    local found, found_why = mutate.closure_tests(build_paths.resolve(root).projection, options.file)
     if found == nil then
       log:complain("test: --mutate: " .. found_why)
       return 5

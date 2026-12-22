@@ -1,3 +1,4 @@
+local Sqlite = require("cosmic.sqlite")
 local mutate = require("internal.build.mutate")
 
 local SOURCE <const> = [[
@@ -109,4 +110,23 @@ end
 local function test_a_child_takes_no_reboot_mark()
   local env = mutate.child_environment({ COSMIC_REBOOTED = "1", COSMIC_REBOOTED_TOOL = "/t", PATH = "/bin" })
   assert(env["COSMIC_REBOOTED"] == nil and env["COSMIC_REBOOTED_TOOL"] == nil and env["PATH"] == "/bin")
+end
+
+--- The tests chosen are the test modules whose imports reach the module, nearest first, but a fixture of the CI
+--- driver, which `cosmic test` in the tree never runs.
+local function test_the_closure_holds_the_importers_nearest_first(tmp: string)
+  local path = tmp .. "/cosmic.db"
+  local db = assert(Sqlite.open(path, { writable = true }))
+  assert(db:exec([[
+CREATE TABLE modules (path TEXT PRIMARY KEY, file TEXT, kind TEXT);
+CREATE TABLE imports (path TEXT, requires TEXT);
+INSERT INTO modules VALUES ('a', 'a.tl', 'module'), ('b', 'b.tl', 'module'), ('a_test', 'a_test.tl', 'test'),
+  ('z_test', 'z_test.tl', 'test'), ('ci.fixtures.f_test', 'ci/fixtures/f_test.tl', 'test'), ('c_test', 'c_test.tl', 'test');
+INSERT INTO imports VALUES ('b', 'a'), ('a_test', 'a'), ('z_test', 'b'), ('ci.fixtures.f_test', 'a');
+]]))
+  assert(db:close())
+  local found = assert(mutate.closure_tests(path, "a.tl"))
+  assert(table.concat(found, ",") == "a_test.tl,z_test.tl", table.concat(found, ","))
+  local none, why = mutate.closure_tests(path, "nope.tl")
+  assert(none == nil and why == "nope.tl is no module of the tree", why)
 end
