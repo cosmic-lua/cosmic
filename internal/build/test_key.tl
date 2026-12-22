@@ -1895,8 +1895,7 @@ local sealed_schema <const>: {string} = {
 --- source, and its `places` (what `cosmic lsp` responds to a go to
 --- definition of a standard-library symbol from) go along too. The time
 --- zones, CA roots and web assets go where the base holds the module that
---- reads them, else where a sealed database's closure does, as
---- [`Store.seal`] does: they are most of a small database's bytes.
+--- reads them, else where a sealed database's closure does: they are most of a small database's bytes.
 ---
 --- The base of a run's narrowed databases ([`library_of`]) holds only what every worker loads: each of them then runs
 --- these statements again, with `temp.extra` the modules of the library its closure requires.
@@ -2031,9 +2030,12 @@ local library_relay <const> = "internal.cosmic.relay_main"
 
 --- The modules of the program that the sealed database of `m`'s worker holds beside its closure's and what every worker
 --- loads, sorted: each that the tree lacks and the closure requires, directly or not, with what the library reaches by
---- name alone ([`library_asked`], [`library_relay`]). Nil where it holds every one the tree lacks: for a module that
---- declares `lua` or `nests`, and any whose worker is not sandboxed, whose tests may start this program again on that
---- database, to run a chunk that requires any of them; and in cosmic's own tree, which lacks none. Nil too where the program's `imports` cannot be read.
+--- name alone ([`library_asked`], [`library_relay`]).
+---
+--- Nil where it holds every one the tree lacks. A module that declares `lua` or `nests`, or whose worker is not
+--- sandboxed, may start this program again on that database, to run a chunk that requires any of them. A closure whose
+--- own modules require [`cosmic.store`] may read any of them, and the tables of data beside them, by name. Cosmic's own
+--- tree lacks none. And where the program's `imports` cannot be read, what the library requires is not known.
 local function library_of(rec: Recording, sealing: Sealing, m: Module): {string}?
   local roots, effective = rec.required_elsewhere, rec.effective[m.path]
   if not rec.sandbox or roots == nil or effective == nil or effective.lua == true or effective.nests == true then
@@ -2065,6 +2067,7 @@ local function library_of(rec: Recording, sealing: Sealing, m: Module): {string}
   end
   for _, name in ipairs(rec.closures[m.path] or {}) do
     for _, required in ipairs(roots[name] or {}) do
+      if required == "cosmic.store" then return nil end
       wanted[#wanted + 1] = required
     end
   end
