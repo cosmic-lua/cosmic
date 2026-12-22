@@ -419,13 +419,6 @@ local class Tcb
       self.destination_port, seq, ack, flags, field, o, data), data)
   end
 
-  --- Sends an ACK that carries nothing, at the end of all sent: after a
-  --- timeout `snd_nxt` goes back, and an ACK there is before the window
-  --- of a peer that took what followed, which drops it.
-  function acknowledge(self)
-    self:emit(self.snd_max, ACK, "")
-  end
-
   --- The SYN's options: MSS, the window scale this end takes, and
   --- SACK-permitted where this end offers it, and on a SYN-ACK only
   --- where the peer's SYN did (RFC 2018 2).
@@ -557,7 +550,7 @@ local class Tcb
       return
     end
     if state == "CLOSED" or state == "TIME-WAIT" then
-      if self.ack_now and state == "TIME-WAIT" then self:acknowledge() end
+      if self.ack_now and state == "TIME-WAIT" then self:emit(self.snd_nxt, ACK, "") end
       return
     end
     local sacking = self.sack_ok and self.recovering
@@ -620,7 +613,7 @@ local class Tcb
       self:arm(at)
     end
     if self.ack_now then
-      self:acknowledge()
+      self:emit(self.snd_nxt, ACK, "")
     elseif self.unacked > 0 and self.delack_at == nil then
       local at = now + self.delayed_ack
       self.delack_at = at
@@ -662,7 +655,7 @@ local class Tcb
   --- Internal: sends an ACK no data drew, a challenge ACK (RFC 5961) or
   --- one for a segment outside the window, unless [`limited`].
   function challenge(self, now: integer)
-    if not self:limited(now) then self:acknowledge() end
+    if not self:limited(now) then self:emit(self.snd_nxt, ACK, "") end
   end
 
   --- Enters TIME-WAIT, its timer started at `now`; where the stack
@@ -670,7 +663,7 @@ local class Tcb
   --- instead, as Linux does past tcp_max_tw_buckets.
   function enter_time_wait(self, now: integer)
     if not self.link.time_wait(true) then
-      if self.ack_now then self:acknowledge() end
+      if self.ack_now then self:emit(self.snd_nxt, ACK, "") end
       self:finish("")
       return
     end
@@ -1199,11 +1192,11 @@ local class Tcb
       local last = off + length - 1
       acceptable = wnd > 0 and ((off >= 0 and off < wnd) or (last >= 0 and last < wnd))
     end
+    local probed = false
     if not acceptable and wnd == 0 and off == 0 then
       -- A shut window takes the ACK and RST of a segment at its edge,
-      -- not its data, which is ACKed: a zero-window probe may carry a
-      -- byte (RFC 9293 3.8.6.1), as BSD's does.
-      if length > 0 and flags & (RST | SYN) == 0 then self.ack_now = true end
+      -- not its data.
+      probed = length > 0
       acceptable, data, fin, length = true, "", false, 0
     end
     if flags & RST ~= 0 then
@@ -1242,16 +1235,17 @@ local class Tcb
       local again = #s.data > 0 or flags & FIN ~= 0
       -- A keepalive or zero-window probe: one before the window, its ACK
       -- neither older than the newest taken nor of what was never sent.
-      -- The answer, at the end of all sent, is no probe to the peer,
-      -- so two ends never answer each other's answers.
-      local probe = off == -1 and flags & ACK ~= 0 and diff(s.ack, self.snd_una) >= 0 and diff(s.ack, self.snd_max) <= 0
+      -- None is one while a timeout has put snd_nxt back: the answer
+      -- would be before the peer's window, and so may look a probe to it,
+      -- and two ends gone back would answer each other for good.
+      local probe = off == -1 and flags & ACK ~= 0 and self.snd_nxt == self.snd_max and diff(s.ack, self.snd_una) >= 0 and diff(s.ack, self.snd_max) <= 0
       if flags & SYN == 0 and (again or probe) then
         -- Data or a FIN sent again, its ACK lost: answered each time,
         -- as Linux's tcp_oow_rate_limited leaves it. A probe too, though
         -- Linux limits it: else a flood of the segments below, by
         -- whoever can forge the peer's address, holds its answers back
         -- until the peer takes this end for gone.
-        self:acknowledge()
+        self:emit(self.snd_nxt, ACK, "")
       else
         -- A SYN at any sequence number (RFC 5961 4.2), or a bare ACK.
         self:challenge(now)
@@ -1298,6 +1292,9 @@ local class Tcb
     self.heard_at = now
     self.probes = 0
     if self.state == "CLOSED" then return end
+    -- A zero-window probe may carry a byte (RFC 9293 3.8.6.1), as BSD's
+    -- does: it is ACKed, the byte not taken.
+    if probed then self.ack_now = true end
     if self:fin_acked() then
       if state == "FIN-WAIT-1" then
         self.state = "FIN-WAIT-2"
