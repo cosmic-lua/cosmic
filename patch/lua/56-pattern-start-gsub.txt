@@ -8,8 +8,11 @@ note: gsub goes to the next place that can match, as find does, and adds what it
 --- replace
     else if (anchor || src == ms.src_end) break;
     else {  /* otherwise, skip to where it can match */
-      const char *next = next_start(&ms, src + 1, p);
-      luaL_addlstring(&b, src, ct_diff2sz(next - src));
+      const char *next = (ms.lead == ms.p_end) ? src + 1 : next_start(&ms, src + 1, p);
+      if (next == src + 1)
+        luaL_addchar(&b, *src);
+      else
+        luaL_addlstring(&b, src, ct_diff2sz(next - src));
       src = next;
     }
     if (anchor) break;

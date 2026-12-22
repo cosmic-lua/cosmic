@@ -69,7 +69,7 @@ end
 --- is no item at all.
 local STARTS <const> = { "a", "ab", "a+b", "a$", "(a)(b)", "((a)b)", "()a", "()", "(()a)b", "%a", "%A%a", "%s", "%S+", "%z", "%%",
   "%$", "%.", "%d%d", "[abc]", "[^%z\1-\250]", "[%s%d]+x", "[]]", "[^]]", "[%]a-]", "[\200-\255]", "\255", "\0", "\0a", ".", "..$",
-  "$", "$a", "($)", "($)a", "a*", "a?b", "a-b", "%a*%d", "(%d?)a", "%bab", "%f[%a]%a", "(%f[%d])%d", "(a)%1", "(%a)%1",
+  "$", "$a", "($)", "($)a", "a*", "a?b", "a-b", "%a*%d", "(%d?)a", "%bab", "%f[%a]%a", "(%f[%d])%d", "(a)%1", "(%a)%1", "(())b", "(()())a", "a%z", "[a-z]x", ".%z",
   "[%a]b*%s", "(%s)(%s)" }
 
 --- What `gsub` and `gmatch` do, by each start: a match that is empty where the last one ended is passed over. The text
@@ -103,6 +103,28 @@ local function walks_as_each_start(text: string, pattern: string)
   local seen = 0
   for _ in text:gmatch(pattern) do seen = seen + 1 end
   assert(seen == matches, said)
+end
+
+--- What an anchor, a bound on `gsub`, a start and the captures give after bytes are passed over.
+local function test_what_follows_a_passed_place_is_as_written()
+  local far = ("-"):rep(300)
+  local text = far .. "ab" .. far .. "ab"
+  local seen: mut {string} = {}
+  for at, a, after in text:gmatch("()(%a)b()") do seen[#seen + 1] = ("%s %s %s"):format(at, a, after) end
+  assert(table.concat(seen, ";") == "301 a 303;603 a 605", table.concat(seen, ";"))
+  local swapped, count = text:gsub("(%a)(b)", "%2%1", 1)
+  assert(swapped == far .. "ba" .. far .. "ab" and count == 1)
+  swapped, count = text:gsub("(%a)(b)", "%2%1", 0)
+  assert(swapped == text and count == 0)
+  for _, pattern in ipairs({ "^a", "^%a", "^-a" }) do
+    local same, none = text:gsub(pattern, "x")
+    assert(same == text and none == 0, pattern)
+    assert(text:find(pattern) == nil and text:match(pattern) == nil, pattern)
+  end
+  assert(text:gsub("^-", "") == text:sub(2))
+  assert(text:find("^a", 301) == 301 and text:find("%a", 302) == 302 and text:find("%a", 303) == 603)
+  local found, _, first_taken, second_taken = ("a)b"):find("(())b")
+  assert(found == 3 and first_taken == "" and second_taken == 3)
 end
 
 local function test_a_walk_of_the_matches_is_that_of_each_start()

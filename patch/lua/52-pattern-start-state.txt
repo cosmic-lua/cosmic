@@ -7,7 +7,8 @@ note: a search goes from a place its pattern fails at to the next place its firs
   FailedRun failed[MAXFAILED];
   const char *lead;  /* the item each match starts with; NULL if not looked for, 'p_end' if none */
   const char *lead_end;
-  int npassed;  /* bytes the item was tried on, up to LEADTRIES */
+  int npassed;  /* bytes the item did not match, up to LEADTRIES */
+  int nstayed;  /* places in a row that the item matched, with none passed over */
   unsigned char leadset[(UCHAR_MAX + 1) / CHAR_BIT];  /* what it matches, after LEADTRIES */
   lua_State *L;
 --- end
