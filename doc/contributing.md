@@ -242,7 +242,7 @@ removed lines in `git diff origin/main...HEAD | grep '^-.*TODO:'`.
   pull request enters the queue, and takes a branch that no longer
   rebases out of the queue and turns its auto-merge off.
 - `git push -u origin <branch>`, and open the PR as a draft (`gh pr create
-  --draft`): its check is a ready one's, linux-x86_64's leg alone.
+  --draft`): its check is a ready one's.
 - title it `area: summary`.
 - the description says what changed and why, how it was verified, what
   review found and what was done about it, and lists each TODO added
@@ -253,11 +253,11 @@ removed lines in `git diff origin/main...HEAD | grep '^-.*TODO:'`.
 main takes changes only through the merge queue, which runs CI on the
 queued merge commit ([`.github/workflows/ci.yml`] runs on
 `merge_group`). a push to a branch runs no CI: the checks above, run
-locally, are the branch's. a pull request runs one light check, the `ci`
-check the queue requires of it: the tree booted, `fix --check` of what it
-changed, with the checks spanning files over the whole tree, and
-linux-x86_64's native suite, which stands on main's verdicts and so runs
-only the tests the
+locally, are the branch's. a pull request runs two jobs, which
+report the `ci` check the queue requires of it. `check` runs `fix --check`
+of what it changed, with the checks spanning files over the whole tree, and
+the root caller's tests. `linux-x86_64` runs the native suite, which stands
+on main's verdicts and so runs only the tests the
 change reaches. once it is ready, mark it so (`gh pr ready`), then enable auto-merge, and watch the
 queue's run.
 start a next PR that depends on this one only once it has merged.

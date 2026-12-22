@@ -2091,7 +2091,7 @@ local function test_a_gating_download_is_tried_twice()
   assert(retries > 0, "no retried download found: the test reads nothing")
 end
 
---- A pull request runs linux-x86_64's leg, a light gate; the merge queue every leg but macOS; a push to main the three
+--- A pull request runs linux-x86_64's suite and `check`; the merge queue a job for each part of a Linux leg it runs; a push to main the three
 --- Linux legs whole; the daily scheduled run and a manual run of main all four. A leg has the same values whatever the
 --- run, every entry sets the same values, and alpine-x86_64,
 --- linux-x86_64's runner and target in the alpine image, is the only leg in

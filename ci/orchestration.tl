@@ -2138,8 +2138,7 @@ local function phase_portable(p: PlatformContext): integer
   -- tool does (`ProductSetup`);
   -- each leg's launcher, runtime and identity fixtures still run the
   -- portable product's launcher (phase_fixtures). ci.yml runs it on
-  -- every leg of every run but the merge queue's, which runs no
-  -- assemble; COSMIC_CI_PORTABLE_SUITE=skip skips it (ci/run-local).
+  -- every whole leg; COSMIC_CI_PORTABLE_SUITE=skip skips it (ci/run-local).
   -- A leg that skips it still checks the artifact unchanged since
   -- assemble (attest).
   if Env.get("COSMIC_CI_PORTABLE_SUITE") == "skip" then
@@ -2405,16 +2404,6 @@ local function phase_fixtures(p: PlatformContext): integer
   local source = work .. "/fixture-source"
   local s = fixture_source(p, source)
   if s ~= 0 then return s end
-  -- The product fixture ran on these bytes in assemble
-  -- (product-verification); run again on the same bytes and inputs, it
-  -- would check nothing more than that none of them moved since.
-  local function unmoved(): integer
-    local changed = ProductSetup.changed(product,
-      read(work .. "/product.before.sha256"))
-    assert(changed == nil, "product mutated by fixtures: " .. tostring(changed))
-    assert(hash(product .. "/cosmic") .. "\n" == read(work .. "/cosmic.before.sha256"), "product mutated by fixtures")
-    return 0
-  end
   -- The self-rebuild regression: a rename, an unlink or a lock gone
   -- wrong under a running tool.
   s = self_rebuild_fixture(p, source)
@@ -2504,7 +2493,14 @@ local function phase_fixtures(p: PlatformContext): integer
   add(performance_spec(c, work, "release", product .. "/cosmic"))
   s = Orchestration.run_groups(high, low, high_jobs ~= nil)
   if s ~= 0 then return s end
-  return unmoved()
+  -- The product fixture ran on these bytes in assemble
+  -- (product-verification); run again on the same bytes and inputs, it
+  -- would check nothing more than that none of them moved since.
+  local changed = ProductSetup.changed(product,
+    read(work .. "/product.before.sha256"))
+  assert(changed == nil, "product mutated by fixtures: " .. tostring(changed))
+  assert(hash(product .. "/cosmic") .. "\n" == read(work .. "/cosmic.before.sha256"), "product mutated by fixtures")
+  return 0
 end
 
 --- What ci/run-local's `self-rebuild` phase runs: the self-rebuild regression and what it reads, without the rest of

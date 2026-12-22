@@ -120,10 +120,8 @@
     # (linux-x86_64's assemble and regressions) and the checked jobs.
     # Every other run has whole legs: a push to main the three Linux ones,
     # with the portable suite, the attestation and the product, whose bytes
-    # the join compares. What only a whole leg runs is met after the change
-    # lands, and holds up the prerelease: from 1 to 21 December 2026 the
-    # queue's portable suites, and its regressions on the other legs,
-    # failed for no defect another job missed.
+    # the join compares. What only a whole leg runs (ci/README.md lists it)
+    # is met after the change lands, and holds up the prerelease.
     # macOS runs in none of these: five macOS runners served them all, and
     # on 2026-12-22 the queue landed nothing for an hour while 25 macOS
     # jobs waited. The daily scheduled run runs all four legs whole, as
@@ -218,14 +216,14 @@
         # drops a branch whose merge of main resolved a conflict, though
         # GitHub calls it mergeable (#4930). Fail that here, on the pull
         # request, from GitHub's own `rebaseable` (driver.tl rebaseable).
-        # It stops the leg on purpose: such a branch is redone on a new
+        # It stops the job on purpose: such a branch is redone on a new
         # one, whose run tests it. It also fails where none of its reads
         # got any reply from GitHub: the one GitHub API call a pull
         # request's run makes through the pinned driver, so a pin that
         # cannot reach api.github.com fails here, not in the queue.
         {
           name: "refuse a branch the merge queue cannot rebase",
-          if: "github.event_name == 'pull_request' && matrix.leg == 'linux-x86_64' && steps.setup.outcome == 'success'",
+          if: "github.event_name == 'pull_request' && matrix.part == 'check' && steps.setup.outcome == 'success'",
           shell: "sh",
           env: {GH_TOKEN: "${{ github.token }}", REPOSITORY: "${{ github.repository }}", NUMBER: "${{ github.event.pull_request.number }}"},
           run: "cosmic-ci rebaseable",
@@ -705,7 +703,8 @@
         # leg red for days adds one entry, not one a run. A
         # suite job builds only its boot, and would save it under
         # `<vendor>boot-`, so it does not stand in for the whole leg's
-        # entry; only the queue has one, which saves no cache.
+        # entry; only a pull request and the queue have one, and they save no
+        # cache.
         {
           name: "save zig build outputs",
           if: "always() && (steps.assemble.outcome == 'success' || steps.boot.outcome == 'success' && (matrix.part == 'suite' || steps.assemble.outcome == 'failure' && !startsWith(steps.setup.outputs.build-matched-key, format('{0}part-{1}-', steps.setup.outputs.vendor, steps.setup.outputs.core)))) && env.COSMIC_CI_SAVES == 'true' && (github.event.schedule == '41 3 * * 0' || !startsWith(steps.setup.outputs.build-matched-key, format('{0}full-', steps.setup.outputs.vendor))) && (matrix.part != 'suite' || !startsWith(steps.setup.outputs.build-matched-key, format('{0}boot-', steps.setup.outputs.vendor)))",

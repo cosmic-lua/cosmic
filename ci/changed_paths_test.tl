@@ -68,7 +68,6 @@ end
 local function test_it_names_every_path_the_branch_changed(tmp: string)
   local listed, said, printed, code = named(tmp, "edited", RECORDED_BASE)
   assert(code == 0 and listed == "doc/a b.md\nedited.tl\nremoved.tl\n", tostring(listed))
-  -- None of them reaches the launcher and startup fixtures.
   assert(said == "paths=" .. tmp .. "/changed\n", said)
   assert(printed == "the format check lays out the 3 paths changed since " .. RECORDED_BASE .. "\n", printed)
   -- Past its limit, it names none.

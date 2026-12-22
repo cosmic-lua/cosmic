@@ -648,10 +648,12 @@ branch's push runs nothing.
   (linux-x86_64's assemble and regressions, the self-rebuild one among
   them); and both phases of the checked job. A leg's suite job runs the
   credential proofs too.
-  What only a whole leg runs (the portable suite, the comparison of the
-  products, the regressions on the other legs) runs after a change lands
-  and holds up the prerelease: from 1 to 21 December 2026 those jobs of
-  the queue failed for no defect that another job missed.
+  What only a whole leg runs is met after a change lands, on main's push,
+  and holds up the prerelease: the portable suite, the comparison of the
+  products, and, on linux-aarch64 and alpine-x86_64, assemble and the
+  regressions. linux-aarch64's assemble runs the modules of
+  [`ci/aarch64-linux-tests.txt`] on the checked core; the queue runs them in
+  that leg's native suite, on the release core.
   It runs no macOS: five macOS runners served the queue, main's push and
   every ready pull request, and on 2026-12-22 nothing landed for an hour
   while 25 macOS jobs waited. A failure only macOS shows is met by the
@@ -924,6 +926,7 @@ the first tried once, with the clearing and sleeping step between them.
 [`agents/weekly-review.md`]: agents/weekly-review.md
 [`BuildPaths.directory`]: build_paths.tl
 [`BuildPaths.driver`]: build_paths.tl
+[`ci/aarch64-linux-tests.txt`]: aarch64-linux-tests.txt
 [`ci/bootstrap-files.txt`]: bootstrap-files.txt
 [`ci/bootstrap_test.tl`]: bootstrap_test.tl
 [`ci/build_paths.tl`]: build_paths.tl
