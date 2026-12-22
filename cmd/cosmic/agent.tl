@@ -1498,7 +1498,14 @@ local function hold_git(r: Run, sub: string, got: Flags.Parsed): Policy.Held?, s
   local locks = data .. "/agent"
   local made, made_why = Fs.mkdirs(locks, 0x1c0)
   if not made then return none(locks .. ": " .. tostring(made_why)) end
-  return Policy.hold_git(cwd(r), locks)
+  local opened: mut {string} = {}
+  for _, given in ipairs(got.all["--grant"] or {}) do
+    local grant = Sandbox.split_grant(given)
+    -- One that is not there is refused where the policy is made.
+    local real, _ = Fs.absolute(if grant.path:sub(1, 1) == "/" then grant.path else cwd(r) .. "/" .. grant.path end)
+    if real ~= nil and grant.letters:find("[wc]") ~= nil then opened[#opened + 1] = real end
+  end
+  return Policy.hold_git(cwd(r), locks, opened)
 end
 
 local SUBCOMMANDS <const>: {string: function(Run, Flags.Parsed): integer} = {
@@ -1541,7 +1548,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   if sub == "serve" then return serve(r, parsed, argv) end
   local git, git_why = hold_git(r, sub, parsed)
   if git == nil and git_why ~= "" then
-    complain(sub .. ": the empty .git the sandbox holds: " .. git_why)
+    complain(sub .. ": holding .git for the sandbox: " .. git_why)
     return bare.refused
   end
   if git ~= nil then
