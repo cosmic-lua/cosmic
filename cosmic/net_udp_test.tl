@@ -23,11 +23,12 @@ end
 local function test_each_datagram_arrives_whole_with_its_sender()
   local receiver <close> = bound()
   local sender <close> = bound()
-  for _, data in ipairs({ "one", "", string.rep("x", 9000), "four" }) do
+  for _, data in ipairs({ "one", "", string.rep("x", 9000), "four\0five" }) do
     assert(sender:send(data, receiver.address))
   end
   -- Whole, each once, in whatever order: UDP promises none.
-  local waiting: mut {string: boolean} = { one = true, [""] = true, [string.rep("x", 9000)] = true, four = true }
+  local waiting: mut {string: boolean} = { one = true, [""] = true, [string.rep("x", 9000)] = true,
+    ["four\0five"] = true }
   for _ = 1, 4 do
     local packet = assert(receiver:receive())
     assert(waiting[packet.data] == true, "a datagram of " .. tostring(#packet.data) .. " bytes")
@@ -117,8 +118,10 @@ local function test_send_waits_no_longer_than_the_socket_does_once_it_is_set()
 end
 
 local function test_a_name_is_refused_not_looked_up()
-  local socket, why = Net.datagram(Net.udp("localhost", 0))
-  assert(socket == nil and tostring(why):find("not a numeric IPv4 or IPv6 address", 1, true) ~= nil, why)
+  for _, host in ipairs({ "localhost", "2130706433", "0x7f.0.0.1" }) do
+    local socket, why = Net.datagram(Net.udp(host, 0))
+    assert(socket == nil and tostring(why):find("not a numeric IPv4 or IPv6 address", 1, true) ~= nil, host .. ": " .. tostring(why))
+  end
   local sender <close> = bound()
   local sent, send_why = sender:send("x", Net.udp("localhost", 9))
   assert(not sent and send_why.message:find("not a numeric IPv4 or IPv6 address", 1, true) ~= nil, send_why)
@@ -127,7 +130,7 @@ end
 local function test_a_port_in_use_is_refused()
   local first <close> = bound()
   local second, why = Net.datagram(Net.udp("127.0.0.1", assert(first.address.port)))
-  assert(second == nil and tostring(why):find("127.0.0.1:", 1, true) == 1, why)
+  assert(second == nil and tostring(why):find("^127%.0%.0%.1:%d+: Address in use") ~= nil, why)
 end
 
 local function test_what_is_no_datagram_raises()
