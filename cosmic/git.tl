@@ -406,8 +406,9 @@ local record Git
     --- `opts.prune` drops tracking refs of gone branches. A shallow store
     --- says so to the remote; a shallow remote's cut commits that the fetch
     --- brings become cut in the store too. A URL with credentials in it is
-    --- refused, as `push` refuses it. A pack refused once kept is taken
-    --- out again, but a failure while refs move (a tracking ref, a tag)
+    --- refused, as `push` refuses it. A reply is checked before its
+    --- pack is kept, and a pack once kept stays: another process may have
+    --- kept the same one. A failure while refs move (a tracking ref, a tag)
     --- leaves the refs moved before it. A tag whose object the remote does
     --- not send (one without `include-tag`) is not followed.
     fetch: function(Repo, url: string, refs: {string}, opts: FetchOptions): (Fetched) | (nil, Failure)
@@ -5213,10 +5214,8 @@ local class Repository is Git.Repo
 
   --- Adds the cuts `added` to the store's `shallow` file and takes out
   --- `removed`, as git keeps the commits a shallow history is cut at:
-  --- read under its lock, which then holds what the file is to be, "" for
-  --- no file. [`commit_shallow`] puts it in place; [`drop_lock`] leaves the
-  --- file as it was.
-  function stage_shallow(self, added: {string}, removed: {string}): (string) | (nil, Failure)
+  --- read and written under its lock, and gone once it names none.
+  function write_shallow(self, added: {string}, removed: {string}): (true) | (nil, Failure)
     local path = self.commondir .. "/shallow"
     local lock, ltrouble = take_lock(self.config, path, "")
     if lock == nil then return nil, ltrouble end
@@ -5240,26 +5239,19 @@ local class Repository is Git.Repo
       cuts[#cuts + 1] = oid
     end
     table.sort(cuts)
-    if #cuts == 0 then return lock end
+    self.shallow = nil
+    if #cuts == 0 then
+      local gone, gtrouble = Fs.remove(path)
+      drop_lock(lock)
+      if not gone and gtrouble.errno ~= sys.ENOENT then return nil, gtrouble end
+      return true
+    end
     local wrote, wtrouble = write_locked(self.config, lock, table.concat(cuts, "\n") .. "\n")
     if not wrote then
       drop_lock(lock)
       return nil, wtrouble
     end
-    return lock
-  end
-
-  --- Makes what [`stage_shallow`] left in `lock` the store's `shallow`
-  --- file; the lock is gone either way.
-  function commit_shallow(self, lock: string): (true) | (nil, Failure)
-    self.shallow = nil
-    local st, _, errno = sys.lstat(lock)
-    if st == nil then return nil, Failure.system(errno, lock) end
-    if st.size > 0 then return commit_lock(lock) end
-    local gone, gtrouble = Fs.remove(self.commondir .. "/shallow")
-    drop_lock(lock)
-    if not gone and gtrouble.errno ~= sys.ENOENT then return nil, gtrouble end
-    return true
+    return commit_lock(lock)
   end
 
   function fetch(self, url: string, refs: {string}, opts: Git.FetchOptions): (Git.Fetched) | (nil, Failure)
@@ -5473,17 +5465,12 @@ local class Repository is Git.Repo
         if not self:has(oid) then cut_now[oid] = true end
       end
       -- The pack is checked against the cut it makes, as a cut commit's
-      -- parents may be missing, and every refusal comes before the pack is
-      -- in the store. The cuts wait in shallow's lock until it is, so no
-      -- commit is there without its parents and uncut for longer than a
-      -- rename takes.
+      -- parents may be missing. New cuts are in `shallow` before the pack
+      -- is in the store, and old ones leave it after: wherever this stops,
+      -- no commit is there uncut without its parents. A new cut whose
+      -- pack then fails to be written stays, as another process may have
+      -- made the same one: it names a commit the store lacks.
       if body.size - at + 1 < 32 then return refuse(url .. " sent no pack") end
-      local staged_cuts: string? = nil
-      local _ <close> = Defer.new(function()
-        self.shallow = nil
-        local lock = staged_cuts
-        if lock ~= nil then drop_lock(lock) end
-      end)
       local function settle(arriving: function(string): Git.Kind?): (true) | (nil, Failure)
         local function held(oid: string): boolean
           return arriving(oid) ~= nil or self:has(oid)
@@ -5495,7 +5482,7 @@ local class Repository is Git.Repo
         -- has them already: a pack that names an object neither it nor the
         -- store holds is refused before this.
         for _, oid in ipairs(unshallowed) do
-          local whole = arriving(oid) == "commit"
+          local whole = arriving(oid) == "commit" and cut_now[oid] == nil
           if arriving(oid) == nil then
             local c, _ = self:commit_info(oid)
             whole = c ~= nil
@@ -5510,11 +5497,11 @@ local class Repository is Git.Repo
           end
         end
         -- Cuts the store will not hold are no cuts of its history; one
-        -- that is no commit is refused.
+        -- that is no commit is refused. An old cut the pack brings again is
+        -- added again: `git gc` may have dropped it since it was read.
         local added: mut {string} = {}
-        local removed: mut {string} = {}
         for oid in pairs(cut_now) do
-          if shallow[oid] == nil and held(oid) then
+          if arriving(oid) ~= nil or (shallow[oid] == nil and self:has(oid)) then
             local kind = arriving(oid)
             if kind == nil then
               local c, _ = self:read_kind(oid, "commit")
@@ -5526,25 +5513,24 @@ local class Repository is Git.Repo
             added[#added + 1] = oid
           end
         end
-        for oid in pairs(shallow) do
-          if cut_now[oid] == nil then removed[#removed + 1] = oid end
-        end
-        if #added == 0 and #removed == 0 then return true end
-        local lock, ltrouble = self:stage_shallow(added, removed)
-        if lock == nil then return nil, ltrouble end
-        staged_cuts = lock
-        return true
+        if #added == 0 then return true end
+        return self:write_shallow(added, {})
       end
+      -- Another process may have kept a pack since the packs were listed.
+      self.packs = nil
+      self.pack_trouble = nil
       self.shallow = cut_now
       local indexed, itrouble = self:keep_pack_bytes(body, at, opts.limits, settle)
+      self.shallow = nil
       if indexed == nil then return nil, itrouble end
       objects = indexed
-      self.shallow = nil
-      local lock = staged_cuts
-      staged_cuts = nil
-      if lock ~= nil then
-        local cut, ctrouble = self:commit_shallow(lock)
-        if not cut then return nil, ctrouble end
+      local removed: mut {string} = {}
+      for oid in pairs(shallow) do
+        if cut_now[oid] == nil then removed[#removed + 1] = oid end
+      end
+      if #removed > 0 then
+        local wrote, wtrouble = self:write_shallow({}, removed)
+        if not wrote then return nil, wtrouble end
       end
     end
     local who, _ = self:identity("committer")
