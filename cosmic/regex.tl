@@ -41,8 +41,8 @@
 ---   `\w`s: an ASCII one without the flag `u`).
 --- - Flags: `i` (case-insensitive), `m` (`^` and `$` at lines), `s` (`.`
 ---   matches a newline), `u` (`\d` `\w` `\s` `\b` and their capitals are
----   Unicode's: `\w` is a letter (a circled one too), a mark, a decimal
----   digit, a letter number (U+2160 ROMAN NUMERAL ONE), a connector such as
+---   Unicode's: `\w` is a letter (one in a circle or a square too), a mark, a
+---   decimal digit, a letter number (U+2160 ROMAN NUMERAL ONE), a connector such as
 ---   `_` or a zero-width joiner or non-joiner, in any script; `\d` is
 ---   `\p{Nd}`, `\s` is White_Space), `x` (white space and `#` comments are
 ---   ignored), given to [`Regex.compile`] or in the pattern as `(?i)` or
@@ -74,9 +74,10 @@
 --- text times the size of the compiled program, and groups add to the
 --- constant, as does each repeat of what can match empty within another
 --- (`((a*)*)*`): a pattern of thousands of instructions, or of hundreds in
---- a deep nest of such repeats, takes seconds over 100 KB. A pattern where
---- the next character always says which way to go (`\d+-\d+`, not
---- `\w+\d`) runs several times faster. A literal that every match holds
+--- a deep nest of such repeats, takes seconds over 100 KB. A pattern of up
+--- to 256 instructions where the next character always says which way to go
+--- (`\d+-\d+`, not `\w+\d`), and no repeat is of what can match empty, finds
+--- short matches several times faster. A literal that every match holds
 --- (`-foo-` in `\d+-foo-\d+`) is looked for first, a vector of bytes at a
 --- time, so a text without it is passed over without the machine. A search
 --- that cannot match where it starts goes on to the next byte, so
@@ -85,11 +86,12 @@
 --- and the text's where both come from outside.
 ---
 --- A pattern is refused at compile time past 65536 bytes, 10000
---- instructions, 99 groups, a repeat count of 1000, or groups nested 200
---- deep, where its instructions times twice its groups plus two pass
---- 131072, where they times one more than the depth of its nested repeats
---- of what can match empty pass 32768, and where its classes add more than
---- about a million ranges of characters (some 250 of `\pL`).
+--- instructions, 99 groups, a repeat count of 1000, groups nested 200 deep,
+--- or about a million ranges of characters in its classes (some 250 of
+--- `\pL`). It is also refused where its instructions multiplied by twice its
+--- groups plus two come to more than 131072, or multiplied by one more than
+--- the depth of its nested repeats of what can match empty, to more than
+--- 32768.
 --- Offsets are 1-based bytes, as `string.sub` takes them.
 
 local Failure = require("cosmic.failure")

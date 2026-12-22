@@ -81,7 +81,7 @@ local function test_the_leftmost_match_is_the_one_perl_finds()
   -- And of a counted one, from the turn that reaches its least count.
   assert(first("(?:|a|b){2,}b", "abb") == "ab")
   assert(first("(?:(?:b?|a)*?){2,}b", "abb") == "ab")
-  assert(first("(?:(?:.?)*?){0,3}b", "abb") == "ab")
+  assert(first("(?:b|a??){1,3}b", "abb") == "abb")
 end
 
 local function test_repeats_count_as_written()
@@ -342,7 +342,7 @@ local function test_a_pattern_too_large_to_run_is_refused()
   local function nested(depth: integer, length: integer): string
     return string.rep("(?:", depth) .. "a?" .. string.rep(")*", depth) .. string.rep("b", length)
   end
-  assert(refusal(nested(100, 2000)):find("too large", 1, true))
+  assert(refusal(nested(50, 1000)):find("too large", 1, true))
   assert(re(nested(50, 200)):test("aa" .. string.rep("b", 200)))
 end
 
@@ -644,21 +644,21 @@ local function test_patterns_that_backtrack_badly_run_in_linear_time()
   -- Each of these takes a backtracking engine time exponential in the
   -- text's length: at 20,000 bytes it would never finish.
   local a = string.rep("a", 20000)
-  assert(not re("(a*)*b"):test(a))
+  assert(not re("(a*)*[bc]"):test(a))
   assert(not re("(((a*)*)*)*[bc]"):test(a))
   -- One way through, but each start would read the rest of the text again:
   -- the square of this length is more steps than the test's deadline holds.
   local long = string.rep("a", 400000)
   assert(not re("a*[bc]"):test(long))
   assert(re("(a+)[bc]"):find(long .. "-ac")!:group(1) == "a")
-  assert(not re("(a|aa)+b"):test(a))
-  assert(not re("(a|a)*b"):test(a))
-  assert(not re("(x+x+)+y"):test(string.rep("x", 20000)))
+  assert(not re("(a|aa)+[bc]"):test(a))
+  assert(not re("(a|a)*[bc]"):test(a))
+  assert(not re("(x+x+)+[yz]"):test(string.rep("x", 20000)))
   assert(not re("^(\\w+\\s?)*$"):test(string.rep("word ", 4000) .. "!"))
   assert(re("(a*)*$"):find(a)!.stop == 20000)
   assert(re("a{0,1000}a{0,1000}b"):find(a .. "b") ~= nil)
   -- With groups, each step copies the offsets threads carry.
-  local groups = re(string.rep("(a?)", 40) .. "b")
+  local groups = re(string.rep("(a?)", 40) .. "[bc]")
   assert(not groups:test(a))
 end
 
