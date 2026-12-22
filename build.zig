@@ -926,6 +926,9 @@ pub fn build(b: *std.Build) void {
     // A bundle of the host's, unpacked and checked by bin/zig, which the
     // host's release core links in place of compiling them.
     const prebuilt_dir = b.option([]const u8, "vendor-libs", "a directory of the host's prebuilt release vendor libraries; bin/zig passes it");
+    // What installs the host's zstd decode stub and its release core, set
+    // below: hostTarget admits only a host among `targets`.
+    var host_core: [2]*std.Build.Step = undefined;
     for (targets) |t| {
         // The zstd decode stub of this target ([`unzstdStub`]), built
         // apart from the core and installed beside it. Only the host's is
@@ -937,7 +940,10 @@ pub fn build(b: *std.Build) void {
             b.fmt("core/{s}/cosmic-unzstd", .{t.name}),
         );
         cores.dependOn(&stub_out.step);
-        if (std.mem.eql(u8, t.name, host_name)) boot.dependOn(&stub_out.step);
+        if (std.mem.eql(u8, t.name, host_name)) {
+            boot.dependOn(&stub_out.step);
+            host_core[0] = &stub_out.step;
+        }
 
         const resolved = b.resolveTargetQuery(t.query);
         const compiled = vendorLibraries(b, t, release_configuration, resolved, sources);
@@ -958,6 +964,7 @@ pub fn build(b: *std.Build) void {
             b.fmt("core/{s}/cosmic-core", .{t.name}),
         );
         cores.dependOn(&out.step);
+        if (std.mem.eql(u8, t.name, host_name)) host_core[1] = &out.step;
 
         const hooked = core(b, t, release_configuration, resolved, sources, vendor, true, .off);
         const hooked_out = b.addInstallFile(
@@ -994,9 +1001,9 @@ pub fn build(b: *std.Build) void {
 
     // A fourth core, checked for undefined behavior: same sources, built
     // for the host's shipped target only, and installed beside the release
-    // cores. Its portable artifact still carries all three required release
-    // entries, plus this host's configuration-2 entry selected by its private
-    // launcher.
+    // cores. Its portable artifact still carries an entry for each of the
+    // three required release targets, plus this host's configuration-2 entry
+    // selected by its private launcher.
     //
     // It is built for the shipped triple, static musl on Linux and
     // libSystem on macOS, never the build host's own libc: the libc under
@@ -1062,13 +1069,13 @@ pub fn build(b: *std.Build) void {
         checked_records,
         "sanitized/targets.tsv",
     );
-    // TODO: split this boot into a stage and an assembly as the release
-    // one is, once a cold `bin/zig build sanitized` shows the checked core
-    // linked well before the cores it waits for: nothing measures that yet.
+    // Its tool carries the release cores the boot's does (`-Dboot-cores`),
+    // so a host-only one waits for the host's alone.
     const checked_boot = b.addRunArtifact(checked);
     checked_boot.addArg("--boot");
     checked_boot.addDirectoryArg2(b.path("."), .{});
     checked_boot.addDirectoryArg2(seed, .{});
+    if (boot_cores == .host) checked_boot.addArg("--host-only");
     checked_boot.addArg(checked_target.name);
     checked_boot.addFileArg2(target_records, .{});
     checked_boot.addDirectoryArg2(
@@ -1081,7 +1088,9 @@ pub fn build(b: *std.Build) void {
         .{ .relative = .{ .base = .install_prefix, .sub_path = "sanitized" } },
         .{ .make_absolute = true },
     );
-    checked_boot.step.dependOn(cores);
+    if (boot_cores == .all) {
+        checked_boot.step.dependOn(cores);
+    } else for (host_core) |step| checked_boot.step.dependOn(step);
     checked_boot.step.dependOn(vendored);
     checked_boot.has_side_effects = true;
     sanitized.dependOn(&checked_install.step);
@@ -2327,9 +2336,16 @@ fn vendorLinked(
         .aarch64 => "aarch64linux",
         else => @panic("build.zig: vendorLinked names no LLD emulation for this architecture"),
     };
+    // `sh` finds zig in the environment (internal/build/zig.tl's
+    // `build_environment`), which is no part of the step's key: an argument
+    // is, and zig's absolute path as one would run LTO again for the same
+    // cache with zig kept elsewhere. The key still names the compiler:
+    // zig's cache puts its version in every key.
+    //
     // zig's own flags for an LTO link of a ReleaseFast core (`zig build-exe
     // -flto --verbose-link`): the same optimization level and float ABI.
-    const link = b.addSystemCommand(&.{ b.graph.zig_exe, "ld.lld", "-r", "--error-limit=0", "-mllvm", "-float-abi=hard", "--lto-O3", "-O3", "-m", emulation, "-o" });
+    const link = b.addSystemCommand(&.{ "/bin/sh", "-c", "exec \"${COSMIC_ZIG_PROGRAM:?names the running zig, which bin/zig sets}\" \"$@\"", "sh", "ld.lld", "-r", "--error-limit=0", "-mllvm", "-float-abi=hard", "--lto-O3", "-O3", "-m", emulation, "-o" });
+    link.setName(b.fmt("link the vendored libraries for {s}", .{emulation}));
     const object = link.addOutputFileArg("cosmic-vendor.o");
     link.addArg("--whole-archive");
     for (archives) |archive| link.addFileArg(archive);

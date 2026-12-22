@@ -223,7 +223,9 @@ null-argument and `_FORTIFY_SOURCE` checks, which musl's lack. a
 header the checked build force-includes would recover them.
 
 `bin/zig build sanitized` boots with that core and embeds it in the
-build directory's `sanitized/bin/cosmic`. the scheduled
+build directory's `sanitized/bin/cosmic`, beside the release cores a
+boot would carry: the host's alone, or every one under
+`-Dboot-cores=all`, which CI passes. the scheduled
 runs, a manual run and main's push build that checked artifact on every platform
 leg, and verify its embedded core bytes. a train does both on
 linux-x86_64 alone. on all these runs, the `checked` job on linux-x86_64's host runs the
