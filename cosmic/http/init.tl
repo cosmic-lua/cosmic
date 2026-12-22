@@ -1196,17 +1196,16 @@ local function raw_options(given: Http.Options, sent?: Sent,
       type(identity.key) ~= "string") then
     error("http: opts.identity must be a table of cert and key, PEM strings, as Tls.Pair", CALLER - 1)
   end
-  local trust, untold = Trust.chosen(opts.roots, opts.ca, "http", CALLER - 1)
-  if untold ~= "" then
-    return nil, untold
-  end
   local blob: string? = nil
-  if trusting == true and trust ~= nil then
-    local made, why = Trust.pem(trust, "http")
-    if made == nil then
-      return nil, why
+  -- Where nothing is chosen, the client in Teal reads the default itself.
+  if trusting == true or opts.roots ~= nil or opts.ca ~= nil then
+    local trust, untold = Trust.chosen(opts.roots, opts.ca, "http", CALLER - 1)
+    if untold ~= "" then return nil, untold end
+    if trusting == true and trust ~= nil then
+      local made, why = Trust.pem(trust, "http")
+      if made == nil then return nil, why end
+      blob = made
     end
-    blob = made
   end
   -- The request sends a copy of a table of headers, which no one else
   -- holds: the caller's table, checked once, could change before a retry
@@ -1301,6 +1300,8 @@ end
 --- reads it, with any number of slashes after its `:`, and a URL with
 --- none starts with its authority.
 local function sendable(url: string): string?, string
+  -- Nearly every URL: nothing in it to escape or refuse.
+  if not url:find('[\0-\32\127-\255"<>\\^`{|}%%]') then return url, "" end
   local _, scheme_end = url:find("^[A-Za-z][A-Za-z0-9+.-]*:/*")
   local rest = url:find("[/?#]", (scheme_end or 0) + 1) or #url + 1
   local at = url:sub(1, rest - 1):find("[\0-\32\127]")

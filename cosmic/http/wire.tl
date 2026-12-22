@@ -430,6 +430,10 @@ end
 --- empty or no digits, or is a list, or the joined values of a repeated
 --- header, whose sizes differ (RFC 9112 6.3).
 local function content_length(value: string): (integer) | (nil, Failure)
+  -- One size, as nearly every message gives.
+  if #value <= 18 and value:find("^%d+$") ~= nil then
+    return assert(math.tointeger(tonumber(value)))
+  end
   local lengths = members(value)
   if #lengths == 0 then return nil, Failure.new("Content-Length is empty") end
   local first = decimal(lengths[1])
@@ -768,6 +772,23 @@ function wire.write_lines(out: mut {string}, lines: {wire.Line})
       end
     end
   end
+end
+
+--- The head of a request of HTTP/1.1, its blank line included, or nil
+--- and a Failure that says why it cannot be written: a `method` that is
+--- no token, a `target` with a byte outside visible ASCII, or a line
+--- [`Fields.sendable`] refuses.
+function wire.request_head(method: string, target: string, lines: {wire.Line}): (string) | (nil, Failure)
+  if not Fields.token(method) then return nil, Failure.new("the method is no token") end
+  if not wire.target(target) then
+    return nil, Failure.new("the target holds a byte outside visible ASCII, or a '#'")
+  end
+  local sendable, trouble = wire.lines_trouble(lines)
+  if not sendable then return nil, trouble end
+  local out: mut {string} = { method .. " " .. target .. " HTTP/1.1" }
+  wire.write_lines(out, lines)
+  out[#out + 1] = "\r\n"
+  return table.concat(out, "\r\n")
 end
 
 --- The size a Content-Length value to write names, the rule its reader

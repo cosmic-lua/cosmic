@@ -10,10 +10,10 @@
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Fields = require("cosmic.http.fields")
-local Message = require("cosmic.http.message")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local Upload = require("cosmic.http.upload")
+local wire = require("cosmic.http.wire")
 local type Net = require("cosmic.net")
 
 --- The raw process table, for whether a signal waits to be read.
@@ -56,13 +56,16 @@ local record H1
     target: string
     --- Every header line, but a body's Content-Length or
     --- Transfer-Encoding, which the exchange writes.
-    fields: {Message.Field}
+    fields: {wire.Line}
+    --- Whether a field asks for the connection to be closed.
+    closing: boolean
     --- The body: none, all of it, or a Reader of `length` bytes, sent
     --- chunked where that is nil.
     body?: string | Stream.Reader
     length?: integer
-    --- The peer, for a failure: "example.com port 80".
-    peer: string
+    --- The peer, for a failure.
+    host: string
+    port: integer
     limits: H1.Limits
     --- Whether the whole body goes before any of the response is read: a
     --- script's reply waits for the request it answers.
@@ -187,8 +190,8 @@ end
 --- Whether a signal waits that the innermost [`Signal.guard`] caught and
 --- has not read, which ends a call of a caller that is no task even where
 --- it has nothing to wait for.
-local function interrupted(): boolean
-  return not Poll.in_task() and process.child_signal_caught()
+local function interrupted(tasked: boolean): boolean
+  return not tasked and process.child_signal_caught()
 end
 
 --- One exchange: its connection, and the response as it is read.
@@ -196,7 +199,7 @@ local class Exchange is Stream.Reader
   conn: Net.Conn
   request: H1.Request
   meter: Meter
-  mut steps: Message.StepReader
+  mut steps: wire.Parser
   --- The chunk last read, and where in it the bytes not yet taken begin.
   mut chunk: string
   mut at: integer
@@ -208,6 +211,8 @@ local class Exchange is Stream.Reader
   mut status: integer
   --- Whether any byte of a response has come.
   mut answered: boolean
+  --- Whether the request was made in a task, where a signal ends nothing.
+  tasked: boolean
   --- The response allows another request on its connection.
   mut keep: boolean
   mut sending?: Sending
@@ -244,7 +249,9 @@ local class Exchange is Stream.Reader
       local text, task = sending.text, sending.task
       local waited, why: (true)?, Failure? = true, nil
       if text ~= nil then
-        if self:offer(sending, text) == 0 then waited, why = self.conn:stirred(false, meter:patience(now)) end
+        if self:offer(sending, text) == 0 then
+          waited, why = self.conn:stirred(false, meter:patience(now))
+        end
       elseif task ~= nil then
         waited, why = task:join(meter:patience(now))
       end
@@ -302,7 +309,9 @@ local class Exchange is Stream.Reader
       if why.kind ~= "timeout" then
         -- A server that refuses a request without reading its body and
         -- closes resets the connection once its answer is read.
-        if why.kind ~= "cancelled" and self.status >= 400 and self.request.body ~= nil then return false end
+        if why.kind ~= "cancelled" and self.status >= 400 and self.request.body ~= nil then
+          return false
+        end
         return nil, why
       end
       now = Clock.monotonic_ns()
@@ -310,11 +319,11 @@ local class Exchange is Stream.Reader
   end
 
   --- The next step of the response but `more`.
-  function step(self): (Message.Step) | (nil, Failure)
+  function step(self): (wire.Event) | (nil, Failure)
     while true do
       local step = self.steps:feed(self.chunk, self.at)
       self.at = step.next
-      if step.status ~= "more" then return step end
+      if step.step ~= "more" then return step end
       local chunk, why = self:fill()
       if chunk == nil then return nil, why end
       if chunk == false then
@@ -345,7 +354,7 @@ local class Exchange is Stream.Reader
     if sending ~= nil and sending.trouble ~= nil then
       trouble = sending.trouble!
     elseif why.kind ~= "timeout" and why.kind ~= "cancelled" then
-      trouble = Failure.within(why, "http: the connection to " .. self.request.peer .. " failed")
+      trouble = Failure.within(why, ("http: the connection to %s port %d failed"):format(self.request.host, self.request.port))
     end
     self.state, self.failure = "failed", trouble
     self:hush()
@@ -376,7 +385,7 @@ local class Exchange is Stream.Reader
       error("http: read's max_bytes must be positive", 2)
     end
     if self.state == "closed" then return nil, Failure.new("http: the response is closed") end
-    if interrupted() then return nil, Failure.cancelled(Poll.INTERRUPTED) end
+    if interrupted(self.tasked) then return nil, Failure.cancelled(Poll.INTERRUPTED) end
     local piece = self.spare
     while piece == "" do
       if self.state == "failed" then return nil, self.failure! end
@@ -391,12 +400,12 @@ local class Exchange is Stream.Reader
       if step == nil then
         -- A signal ends the call, not the response: the caller is no task,
         -- and may read on.
-        if why.kind == "cancelled" and not Poll.in_task() then return nil, why end
+        if why.kind == "cancelled" and not self.tasked then return nil, why end
         return nil, self:fail(why)
       end
-      if step.status == "data" then
+      if step.step == "data" then
         piece = step.piece or ""
-      elseif step.status == "done" then
+      elseif step.step == "done" then
         if sending ~= nil and not sending.whole and self.status // 100 == 2 then
           local gone, unsent = self:drain(sending)
           if self.state == "closed" then return nil, Failure.new("http: the response is closed") end
@@ -478,40 +487,48 @@ local function send_body(conn: Net.Conn, meter: Meter, body: string | Stream.Rea
   sending.ended = true
 end
 
---- Whether `value`, a Connection header's, names `token`.
-local function names_token(value: string, token: string): boolean
+--- Whether `value`, a Connection header's, asks for the connection to be
+--- closed.
+function H1.closes(value: string): boolean
   for item in value:gmatch("[^,]+") do
-    if Fields.trim(item):lower() == token then return true end
+    if Fields.trim(item):lower() == "close" then return true end
   end
   return false
 end
 
 --- The response's headers as [`H1.Answer.headers`] says, and its first
 --- Location that is not empty.
-local function headers_of(response: Message.Response): {string:string}, string?
-  local headers: mut {string:string} = {}
-  for name, value in pairs(response.headers) do
-    headers[name] = value
-  end
-  local cookies = response.values["set-cookie"]
+local function headers_of(response: wire.Parsed): {string:string}, string?
+  -- The parser is done with them.
+  local headers, repeated = response.headers, response.repeated
+  local cookies = repeated["set-cookie"]
   if cookies ~= nil then headers["set-cookie"] = table.concat(cookies, "\n") end
-  for _, value in ipairs(response.values["location"] or {}) do
+  for _, value in ipairs(repeated["location"] or {}) do
     if value ~= "" then return headers, value end
   end
-  return headers, nil
+  local location = headers["location"]
+  return headers, if location ~= "" and repeated["location"] == nil then location else nil end
 end
 
+--- What a response may be: `bare` is one to a HEAD.
+local function grammar(bare: boolean): wire.Grammar
+  return {
+    accepted = { ["HTTP/1.1"] = true, ["HTTP/1.0"] = true }, head_bytes = HEAD_BYTES, line_bytes = HEAD_BYTES,
+    max_headers = MOST_HEADERS, body_bytes = math.maxinteger, head_only = bare, lengthless = nil, kind = "response",
+  }
+end
+
+local BODIED <const>, BARE <const> = grammar(false), grammar(true)
+
 --- A reader of one response to `method`.
-local function steps_for(method: string): Message.StepReader
-  return Message.response_steps({
-    head_bytes = HEAD_BYTES, line_bytes = HEAD_BYTES, max_headers = MOST_HEADERS, head_only = method == "HEAD",
-  })
+local function steps_for(method: string): wire.Parser
+  return wire.parser(if method == "HEAD" then BARE else BODIED end)
 end
 
 --- [`H1.Answer.left`] of `response`, whose head `e` has read.
-local function left_of(e: Exchange, response: Message.Response): integer?
+local function left_of(e: Exchange, response: wire.Parsed): integer?
   if not e.keep then return nil end
-  local status = response.status
+  local status = e.status
   if e.request.method == "HEAD" or status == 204 or status == 304 then return 0 end
   if response.headers["transfer-encoding"] ~= nil then return math.maxinteger end
   return math.tointeger(tonumber(response.headers["content-length"] or ""))
@@ -521,30 +538,27 @@ end
 --- returns it. Nil and why, the exchange failed.
 local function heard(e: Exchange, wrote: boolean): (H1.Answer) | (nil, Failure)
   for _ = 0, MOST_INTERIM do
-    if interrupted() then return nil, e:fail(Failure.cancelled(Poll.INTERRUPTED)) end
+    if interrupted(e.tasked) then return nil, e:fail(Failure.cancelled(Poll.INTERRUPTED)) end
     local step, why = e:step()
     if step == nil then return nil, e:fail(why) end
-    local response = step.response
-    if step.status ~= "head" or response == nil then
-      if step.status == "empty" then
+    local response = if step.step == "head" then e.steps:message() else nil end
+    if response == nil then
+      if step.step == "empty" then
         return nil, e:fail(Failure.new("the server closed it with no response"))
       end
       return nil, e:fail(Failure.new("a malformed response: " .. step.reason))
     end
-    local status = response.status
+    -- The parser refuses a status that is not three digits.
+    local status = assert(math.tointeger(tonumber(response.second)), "a status the parser took is a number")
     if status == 101 then
       return nil, e:fail(Failure.new("the server switched to a protocol no one asked for"))
     end
     if status >= 200 then
       e.status = status
-      local connection = response.headers["connection"] or ""
+      local connection = response.headers["connection"]
       -- Nothing more can go over a connection that refused a write.
-      e.keep = wrote and response.protocol == "HTTP/1.1" and not names_token(connection, "close")
-      for _, field in ipairs(e.request.fields) do
-        if field.name:lower() == "connection" and names_token(field.value, "close") then
-          e.keep = false
-        end
-      end
+      e.keep = wrote and response.protocol == "HTTP/1.1" and not e.request.closing and
+        (connection == nil or not H1.closes(connection))
       local headers, location = headers_of(response)
       return { status = status, headers = headers, location = location, left = left_of(e, response), body = e }
     end
@@ -573,34 +587,31 @@ end
 --- request went. In a task of [`Poll.run`].
 function H1.send(conn: Net.Conn, request: H1.Request): (H1.Answer) | (nil, Failure, boolean)
   local body = request.body
-  local fields: mut {Message.Field} = {}
-  for _, field in ipairs(request.fields) do
-    fields[#fields + 1] = field
-  end
+  local fields = request.fields
   local first: string? = nil
-  if body is string then
-    fields[#fields + 1] = { name = "Content-Length", value = tostring(#body) }
-    if #body <= WRITTEN_FIRST or request.body_first then first = body end
-  elseif body ~= nil then
-    local length = request.length
-    fields[#fields + 1] = if length ~= nil then { name = "Content-Length", value = tostring(length) }
+  if body ~= nil then
+    local length = if body is string then #body else request.length end
+    local framed: mut {wire.Line} = { table.unpack(fields) }
+    framed[#framed + 1] = if length ~= nil then { name = "Content-Length", value = tostring(length) }
       else { name = "Transfer-Encoding", value = "chunked" } end
+    fields = framed
+    if body is string and (#body <= WRITTEN_FIRST or request.body_first) then first = body end
   end
-  local head, unwritable = Message.format_request({ method = request.method, target = request.target, fields = fields })
+  local head, unwritable = wire.request_head(request.method, request.target, fields)
   if head == nil then
     local _, _ = conn:close()
     return nil, Failure.within(unwritable, "http: cannot send the request"), false
   end
-  local now = Clock.monotonic_ns()
+  local now, tasked = Clock.monotonic_ns(), Poll.in_task()
   local meter: Meter = { limits = request.limits, moved = 0, since = now, before = 0, slow_ns = 0, left = now }
   local e: Exchange = {
     conn = conn, request = request, meter = meter,
-    steps = steps_for(request.method), chunk = "", at = 1, spare = "", ended = false, status = 0, answered = false, keep = false,
+    steps = steps_for(request.method), chunk = "", at = 1, spare = "", ended = false, status = 0, answered = false, keep = false, tasked = tasked,
     sending = nil, state = "open", failure = nil, skip = nil,
   }
   local opening <close>: Opening = { exchange = e }
   -- Before anything goes: a request refused for a signal is not sent.
-  if interrupted() then return nil, e:fail(Failure.cancelled(Poll.INTERRUPTED)), false end
+  if interrupted(tasked) then return nil, e:fail(Failure.cancelled(Poll.INTERRUPTED)), false end
   -- One write, which the peer must take within a stall's time.
   local limits = request.limits
   local most: integer? = if limits.low_speed_bytes > 0 and limits.low_speed_ns > 0 then limits.low_speed_ns else nil end
@@ -622,7 +633,7 @@ function H1.send(conn: Net.Conn, request: H1.Request): (H1.Answer) | (nil, Failu
       return nil, e:fail(unsent), false
     end
   elseif body ~= nil and first == nil then
-    local by_turns: string? = if body is string and not Poll.in_task() then body else nil end
+    local by_turns: string? = if body is string and not tasked then body else nil end
     local sending: Sending = { text = by_turns, at = 1, whole = false, ended = false, over = false, asking = false }
     e.sending = sending
     if request.body_first then

@@ -21,7 +21,6 @@ local Fields = require("cosmic.http.fields")
 local H1 = require("cosmic.http.h1")
 local type H2 = require("cosmic.http.h2")
 local Ip = require("internal.cosmic.ip")
-local type Message = require("cosmic.http.message")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Scripts = require("cosmic.http.script")
@@ -29,6 +28,7 @@ local Stream = require("cosmic.stream")
 local Tls = require("cosmic.tls")
 local Url = require("cosmic.url")
 local Waits = require("internal.cosmic.waits")
+local type wire = require("cosmic.http.wire")
 
 --- The function of [`Http.Options.dial`].
 local type Dial = function(host: string, port: integer): (Net.Conn) | (nil, Failure)
@@ -228,12 +228,6 @@ local function origin_of(parts: Url.Parts): string
   return parts.scheme .. "://" .. authority_of(parts)
 end
 
---- `parts` as a URL again, without user info.
-local function shown(parts: Url.Parts): string
-  local fragment = parts.fragment
-  return parts.scheme .. "://" .. authority_of(parts) .. path_of(parts) .. (if fragment ~= nil then "#" .. fragment else "" end)
-end
-
 --- The proxy variable curl would read for `scheme`, where one is set:
 --- core/http.c's `env_proxy`. This path sends through no proxy, so a
 --- request one would carry is refused, not sent direct.
@@ -357,6 +351,9 @@ end
 --- One hop: where it goes and what it sends.
 local record Hop
   mut parts: Url.Parts
+  --- What [`authority_of`] and [`origin_of`] make of `parts`.
+  mut authority: string
+  mut origin: string
   mut method: string
   mut sent: Fetch.Sent
   --- The header fields, by lowercased name.
@@ -365,6 +362,12 @@ local record Hop
   mut first: boolean
   --- When the whole request ends.
   deadline?: integer
+end
+
+--- The URL of `hop`, without user info.
+local function shown(hop: Hop): string
+  local fragment = hop.parts.fragment
+  return hop.origin .. path_of(hop.parts) .. (if fragment ~= nil then "#" .. fragment else "" end)
 end
 
 --- A hop's response, its head in.
@@ -406,7 +409,7 @@ local function over_h2(hop: Hop, opts: Fetch.Options): (Heard) | (nil, Failure)
   -- Loaded here, so that a request with `dial` does not load HTTP/2.
   local client = require("cosmic.http.h2").client(conn, conn)
   local response, refused = client:request({
-    method = hop.method, path = path_of(parts), authority = authority_of(parts), scheme = parts.scheme,
+    method = hop.method, path = path_of(parts), authority = hop.authority, scheme = parts.scheme,
     headers = hop.fields, body = body, timeout_ns = Clock.left(deadline),
   })
   if response == nil then
@@ -463,7 +466,7 @@ end
 
 --- The use of the connections of `hop`.
 local function use_of(hop: Hop, opts: Fetch.Options): Use
-  local origin = origin_of(hop.parts)
+  local origin = hop.origin
   local dial, via = opts.dial, opts.via
   local socket = via and via.path
   if hop.parts.scheme ~= "https" then
@@ -664,10 +667,10 @@ end
 
 --- The header lines of `hop`: a Host unless the caller names one, what
 --- curl adds, and the caller's, their names as `names` spells them.
-local function lines_of(hop: Hop, names: {string:string}): {Message.Field}
+local function lines_of(hop: Hop, names: {string:string}): {wire.Line}
   local fields = hop.fields
-  local lines: mut {Message.Field} = {}
-  if fields["host"] == nil then lines[1] = { name = "Host", value = authority_of(hop.parts) } end
+  local lines: mut {wire.Line} = {}
+  if fields["host"] == nil then lines[1] = { name = "Host", value = hop.authority } end
   if fields["accept"] == nil and names["accept"] == nil then
     lines[#lines + 1] = { name = "Accept", value = "*/*" }
   end
@@ -686,6 +689,7 @@ end
 --- Sends `hop` over HTTP/1.1, on a kept connection or a new one.
 local function over_h1(hop: Hop, opts: Fetch.Options, names: {string:string}): (Heard) | (nil, Failure)
   local use = use_of(hop, opts)
+  local connection = hop.fields["connection"]
   local scripted = opts.script ~= nil
   local parts, sent = hop.parts, hop.sent
   local port = parts.port or (if parts.scheme == "https" then 443 else 80 end)
@@ -696,7 +700,7 @@ local function over_h1(hop: Hop, opts: Fetch.Options, names: {string:string}): (
   local run: integer? = nil
   local request: H1.Request = {
     method = hop.method, target = path_of(parts), fields = lines_of(hop, names),
-    body = body, length = sent.length, peer = ("%s port %d"):format(parts.host, port),
+    body = body, length = sent.length, host = parts.host, port = port, closing = connection ~= nil and H1.closes(connection),
     limits = { deadline = hop.deadline, low_speed_bytes = opts.low_speed_bytes or 1,
       low_speed_ns = opts.low_speed_ns or STALL_NS },
     body_first = scripted,
@@ -795,8 +799,9 @@ function Fetch.open(url: string, method: string, sent: Fetch.Sent, opts: Fetch.O
   end
   sign(parts, fields, names)
   local hops = 0
-  local first = origin_of(parts)
-  local hop: Hop = { parts = parts, method = method, sent = sent, fields = fields, first = true,
+  local authority = authority_of(parts)
+  local first = parts.scheme .. "://" .. authority
+  local hop: Hop = { parts = parts, authority = authority, origin = first, method = method, sent = sent, fields = fields, first = true,
     deadline = deadline_of(opts.timeout_ns, Clock.monotonic_ns()) }
   while true do
     -- Each hop: a redirect from this machine may lead off it.
@@ -821,14 +826,14 @@ function Fetch.open(url: string, method: string, sent: Fetch.Sent, opts: Fetch.O
     if location == "" then location = nil end
     local redirect = status >= 300 and status < 400 and status ~= 304
     if not (follow and redirect and location ~= nil) then
-      return { status = status, headers = got.headers, url = shown(hop.parts), body = got.body }
+      return { status = status, headers = got.headers, url = shown(hop), body = got.body }
     end
     skip(got.body, got.left)
     hops = hops + 1
     if hops > most then
       return nil, Failure.new(("http: the redirects went past opts.max_redirects, %d"):format(most))
     end
-    local escaped, unescaped = opts.escape(Url.resolve(shown(hop.parts), location))
+    local escaped, unescaped = opts.escape(Url.resolve(shown(hop), location))
     if escaped == nil then return nil, Failure.new(unescaped) end
     local next_parts, unparsed = Url.parse(escaped)
     if next_parts == nil then return nil, unparsed end
@@ -836,11 +841,12 @@ function Fetch.open(url: string, method: string, sent: Fetch.Sent, opts: Fetch.O
       return nil, Failure.new(("http: a redirect to %s, a scheme opts.redirect_protocols does not allow")
           :format(next_parts.scheme))
     end
-    local crossed = origin_of(hop.parts) ~= origin_of(next_parts)
+    local origin = origin_of(next_parts)
+    local crossed = hop.origin ~= origin
     if crossed and opts.pin ~= nil then
       return nil, Failure.new("http: a redirect to another origin, whose key opts.pin does not pin")
     end
-    hop.parts, hop.first = next_parts, origin_of(next_parts) == first
+    hop.parts, hop.first, hop.origin, hop.authority = next_parts, origin == first, origin, authority_of(next_parts)
     local again: boolean
     hop.method, again = redirected(status, hop.method)
     local body = hop.sent.body
@@ -854,7 +860,7 @@ function Fetch.open(url: string, method: string, sent: Fetch.Sent, opts: Fetch.O
       end
       if crossed then
         return nil, Failure.new(("http: a redirect to another origin would send the request's body there, to %s; " ..
-          "follow = false and follow Location yourself"):format(origin_of(next_parts)))
+          "follow = false and follow Location yourself"):format(origin))
       end
     end
     if crossed then
