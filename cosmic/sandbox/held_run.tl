@@ -24,6 +24,7 @@
 --- @public
 
 local Child = require("cosmic.child")
+local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Poll = require("cosmic.poll")
@@ -336,8 +337,11 @@ function HeldRun.run(argv: {string}, start: Child.Options): (Child.Result) | (ni
     if cut ~= nil then return nil, cut end
     return result
   end
-  local held, _ = Signal.guard()
-  local guard <close> = held
+  -- A process with no descriptor left for a guard runs without one.
+  local guard, _ = Signal.guard()
+  local _guard_held <close> = Defer.new(function()
+    if guard ~= nil then local _, _ = guard:close() end
+  end)
   local started, trouble = Child.start(argv, options)
   if started == nil then return nil, Failure.within(trouble, "held run: start") end
   local handle <close> = started
