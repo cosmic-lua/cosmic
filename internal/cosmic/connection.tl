@@ -78,6 +78,9 @@ local class SocketConn is Duplex
   socket?: raw_socket.Socket
   --- Internal: see `socket`.
   fd: integer
+  --- Internal: whether this end made the connection; nil for one
+  --- accepted, or of which that is not known.
+  dialed?: boolean
   --- Internal: what carries a connection that is no socket's, as
   --- [`Connection.over`] made it; nil for a socket's. Every method of the
   --- connection is the carrier's, but over TLS, whose session is the
@@ -521,16 +524,18 @@ local class SocketConn is Duplex
 
   --- The user id that owns the far end, where the kernel says: over a
   --- unix socket the peer's credentials, and over TCP to this host (the
-  --- loopback), the owner of the far end's socket, which is the user
-  --- that made the listener that accepted it -- so a client tells a
-  --- server of root, or its own user, from another user's. Nil and a
-  --- Failure where it cannot be told: a peer elsewhere, or gone (ESRCH),
-  --- a connection closed, or a system with no table to read (ENOSYS).
+  --- loopback), the owner of the far end's socket, or of the listener
+  --- that has yet to accept it -- so a client tells a server of root, or
+  --- its own user, from another user's. Nil and a Failure where it cannot
+  --- be told: a peer elsewhere (ESRCH), a connection closed, or a system
+  --- with no table to read (ENOSYS). A peer that has closed its end is
+  --- ESRCH too, even while what it sent is still to be read, but where the
+  --- system still names its user.
   function peer_user(self): (integer) | (nil, Failure)
     local carrier = self.carrier
     if carrier ~= nil then return carrier:peer_user() end
     if not self.open then return nil, Failure.new("net: the connection is closed") end
-    local uid, why, errno = raw.peer_user(self.fd)
+    local uid, why, errno = raw.peer_user(self.fd, self.dialed == true)
     if uid == nil then
       return nil, Failure.within(Failure.of_errno(errno, why), "net: peer_user")
     end
@@ -741,8 +746,9 @@ local record Connection
   --- it. A class, so a `<close>` local holds one.
   type Conn = SocketConn
 
-  --- The connection over `socket`, waiting `timeout_ns` on its reads and writes.
-  new: function(socket: raw_socket.Socket, timeout_ns: integer?): Conn
+  --- The connection over `socket`, waiting `timeout_ns` on its reads and
+  --- writes; `dialed` is true for one this end made, not accepted.
+  new: function(socket: raw_socket.Socket, timeout_ns: integer?, dialed?: boolean): Conn
 
   --- The connection over `socket`, which another process handed over
   --- ([`cosmic.net.passage`]), as [`new`]'s, its `peer` and `address`
@@ -781,9 +787,9 @@ local record Connection
   plain_fd: function(conn: Conn): integer?
 end
 
-function Connection.new(socket: raw_socket.Socket, timeout_ns: integer?): SocketConn
+function Connection.new(socket: raw_socket.Socket, timeout_ns: integer?, dialed?: boolean): SocketConn
   local conn: SocketConn = {
-    socket = socket, fd = socket:fd(), open = true, limit = timeout_ns,
+    socket = socket, fd = socket:fd(), dialed = dialed, open = true, limit = timeout_ns,
     read_failure = "", write_failure = "", skip = nil, session = nil, listener = nil, carrier = nil,
     outgoing = {}, flushing = false, queued = 0, sent = 0, flushed = {}, named_peer = nil, named_at = nil }
   return conn
@@ -792,7 +798,7 @@ end
 function Connection.passed(socket: raw_socket.Socket, peer: raw_socket.Address?, at: raw_socket.Address?,
                            timeout_ns: integer?): SocketConn
   local conn: SocketConn = {
-    socket = socket, fd = socket:fd(), open = true, limit = timeout_ns,
+    socket = socket, fd = socket:fd(), dialed = nil, open = true, limit = timeout_ns,
     read_failure = "", write_failure = "", skip = nil, session = nil, listener = nil, carrier = nil,
     outgoing = {}, flushing = false, queued = 0, sent = 0, flushed = {}, named_peer = peer, named_at = at }
   return conn
@@ -800,7 +806,7 @@ end
 
 function Connection.over(carrier: Carrier, listener?: raw_socket.Address, timeout_ns?: integer): SocketConn
   local conn: SocketConn = {
-    socket = nil, fd = -1, open = true, limit = timeout_ns, read_failure = "", write_failure = "", skip = nil, session = nil,
+    socket = nil, fd = -1, dialed = nil, open = true, limit = timeout_ns, read_failure = "", write_failure = "", skip = nil, session = nil,
     listener = listener, carrier = carrier, outgoing = {}, flushing = false, queued = 0, sent = 0, flushed = {},
     named_peer = nil, named_at = nil }
   return conn
