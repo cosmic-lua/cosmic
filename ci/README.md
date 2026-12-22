@@ -452,29 +452,39 @@ attempt failed, it re-runs the failed jobs once. It reads `REPOSITORY`,
 drives it against a fake client.
 
 `train` is train.yml's, which runs when a train's run of ci ends and every
-ten minutes. It lands the open pull requests that carry the `train` label,
+ten minutes. It lands the open pull requests that are ready and whose checks passed,
 several at once. Such a train is a branch `train/run-<run id>-<attempt>`: main, with each
 pull request squashed onto it as one commit (`MOST` of them, 16, those labelled
 `security` first), whose message ends in a `Landed-from: #N at <head>` line.
 Its push runs ci.yml whole. Once that run passed, main moves to that very
 commit, never forced, and each pull request is closed with the commit that
-holds it. Where main moved meanwhile, or a pull request was closed, pushed
-to, made a draft or lost the label, the train is built again. A failed run
+holds it. Where a pull request was closed, pushed
+to or made a draft meanwhile, the train is built again, as is one that main
+moved past, without waiting for its run. A failed run
 has its failed jobs run again once. A second failure, or a push that started
-no run within half an hour, labels the train's pull requests
-`train-suspect`, and the next train is the first half of the suspects, until
-one fails alone: that one loses the `train` label, with a comment that says
-what failed. One that conflicts with main loses it too, with the files named,
-as does one that changes a file under .github/workflows/, which the App may
-not push. A draft, a branch of a fork, and one whose checks have not passed
-wait. The label holds for what is pushed later as well, so take it off before
-a push that needs a review. The labels, the branch and main's own commits are
+no run within half an hour, makes the train's pull requests suspects, and the
+next train is the first half of the suspects, until one fails alone: that one
+is put off, with a comment that says what failed. One that conflicts with main
+is put off too, with the files named, as is one that changes a file under
+.github/workflows/, which the App may not push. A draft, a branch of a fork,
+one whose conversation is locked, and one whose checks have not passed wait, as does one that an App or
+someone who may not push here opened, until someone who may approves its very
+head. Each pull request holds one comment of the trains', edited as it joins a
+train, leaves one or lands; one that is put off gets it anew, since GitHub
+tells nobody of an edit. A line of it that GitHub does not show names a head
+that is off the trains, or a suspect. A push makes a new head that is neither,
+which boards once its checks pass; whoever may push can delete the comment
+instead. It is no commit status, since a job that may set one could report the
+`ci` that main requires. The comments, the branch and main's own commits are
 all that is kept between runs. It uses
 the job's own token for the API and the whilpbot App's for git's pushes
 alone, since a push by the job's own starts no run; the App cannot bypass
 main's ruleset, so GitHub refuses it a commit with no passed `ci` check. A
-`train/` branch of any other name was pushed by hand, and it leaves
-that to its owner. It reads `REPOSITORY`, `RUN_ID`, `RUN_ATTEMPT`, `MOST`, `GITHUB_WORKSPACE`,
+change to a workflow file lands with `train-by-hand` instead, which holds a
+train `train/hand-<numbers>-<time>` to the same rules with the rights and git
+credentials of who runs it, reading `GH_TOKEN` (`doc/contributing.md`,
+"merge"); `train` builds none before it, for up to 90 minutes. A `train/`
+branch of any other name is its owner's. It reads `REPOSITORY`, `RUN_ID`, `RUN_ATTEMPT`, `MOST`, `GITHUB_WORKSPACE`,
 `GH_TOKEN` and `PUSH_TOKEN`; [`ci/train_test.tl`] drives it against a fake
 client and a fake git.
 
@@ -515,9 +525,10 @@ add or drop; [`ci/zig_mirrors_test.tl`] drives it against a fake fetch.
 at 15:17 UTC (07:17 in Los Angeles in winter, 08:17 in summer) and on a
 manual run of main. Of the first page of 100 releases, it takes those
 `publish` made and finished: a `<YYYYMMDD>-<commit>` tag, published, and
-the assets `publish` uploads (`cosmic`, the three host programs,
-`SHA256SUMS` and `source.json`), each uploaded (a draft is one still
-being uploaded). A release from before the host programs is passed over.
+`cosmic`, `SHA256SUMS` and `source.json` once each, every asset
+uploaded (a draft is one still being uploaded). Other assets, such as the
+host programs, need not be there (any that are must be uploaded), so a
+release from before them counts.
 The newest, by the tag's day and then by when it was published, is made
 no prerelease and the latest release (`PATCH .../releases/<id>` with
 `prerelease: false` and `make_latest: "true"`), and `releases/latest` is

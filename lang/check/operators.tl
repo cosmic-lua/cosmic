@@ -463,7 +463,7 @@ end
 
 --- Reports a test at `node` of whether the value of `value_node`, of type `value`, is a `tested`, written as `type_node`,
 --- where the run-time Lua cannot tell it, and notes how the code generator tells a record ([`Check.Checked`]'s `tags`).
---- `arm` says the test is the arm of a typed `match`, which the messages name.
+--- `arm` says the test is the arm of a `match`, which the messages name.
 function Operators.tested(ctx: Ctx, node: Ast.Node, type_node: Ast.Type, value_node: Ast.Node, value: Type, tested: Type,
                           arm: boolean)
   local store = ctx.store

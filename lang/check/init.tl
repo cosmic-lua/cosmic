@@ -18,7 +18,7 @@
 --- of overloads; table literals against the expected type (records included); assignments, writes to fields (fixed
 --- unless `mut`) and indexes (views are never written, and an array grows by an append); returns against the declared
 --- list; conditions (booleans or optionals) and the honest `or` and `and`; numeric keys, views and `mut` collections,
---- records and maps; `match` over a call that returns one of several lists of values.
+--- records and maps; `match` over the types a value may have.
 ---
 --- **Generic calls.** A call of a generic function, an overload among them, instantiates it: each type parameter is
 --- solved from the receiver and the arguments, then from the type the call is expected to return ([`lang.generics`]),
@@ -26,10 +26,8 @@
 --- `table.insert` and the typed `Coroutine<Y, R, S>` are declarations of this ([`lang/stdlib.d.tl`]); a generic
 --- function is a value of the function types its parameters can be taken from ([`lang.relation`]).
 ---
---- **`match`.** The arms cover the lists the call returns exactly: `true`, `false` and `nil` select the lists that have
---- the value at their position (`nil` the lists whose value there is never nil apart), a name takes the union of what
---- the lists it selects have there, a list no arm takes is `match_missing`, an arm that takes no list `match_redundant`,
---- and a pattern that tests a position the lists do not tell apart, or names another number of values, `match_pattern`.
+--- **`match`.** Each arm tests the value for a type, as `is` does, and takes what the arms before it leave of it: a type no
+--- arm takes is `match_missing`, and an arm that takes nothing `match_redundant`.
 ---
 --- **Calls.** A method called through a union of declarations is typed when every member declares it alike once the
 --- receiver is the union, and reported (`not_callable`) otherwise. The last argument of a call may add values (a call
@@ -150,7 +148,6 @@ local function_type = Functions.function_type
 local index_read = Narrowing.index_read
 local key_names = Fields.key_names
 local key_ok = Fields.key_ok
-local lists_text = Functions.lists_text
 local member_read = Fields.member_read
 local member_types = Fields.member_types
 local members_index = Lookup.members_index
@@ -2535,64 +2532,10 @@ local function jump_statement(ctx: Ctx, leaves: boolean)
   ctx.flow = Flow.dead(ctx.flow)
 end
 
---- How the tests of `arm` stand against the list `alt` the call may return: "yes" when each `true`, `false` and `nil`
---- is the value the list has at its position, "no" when the list has another value there that the test tells from it
---- (`false` at a `true`, `nil` at a `true` or `false`, a value that is never nil at a `nil`), and "unclear" when the
---- test does not tell what the list has there (the position it is, or 0, for the message).
-local function arm_against(ctx: Ctx, arm: Ast.MatchArm, alt: Alt): string, integer
-  local unclear = 0
-  for i, p in ipairs(arm.pats) do
-    if (p.kind == "PatBool") or (p.kind == "PatNil") then
-      local item = alt.items[i]
-      local tag = ""
-      if item ~= nil then
-        tag = item.tag
-      end
-      local verdict = "unclear"
-      if (p.kind == "PatBool") then
-        if tag == "true" or tag == "false" then
-          verdict = if (tag == "true") == p.value then "yes" else "no" end
-        elseif tag == "nil" then
-          verdict = "no"
-        end
-      elseif tag == "nil" then
-        verdict = "yes"
-      elseif item ~= nil and Operands.present(ctx, item) then
-        verdict = "no"
-      end
-      if verdict == "no" then
-        return "no", i
-      elseif verdict == "unclear" and unclear == 0 then
-        unclear = i
-      end
-    end
-  end
-  if unclear > 0 then
-    return "unclear", unclear
-  end
-  return "yes", 0
-end
-
---- The arm that takes the list `alt`: `true`, `false` and `nil` where the list has them, and a name for each other value.
-local function arm_for(alt: Alt): string
-  local pats: mut {string} = {}
-  for i, item in ipairs(alt.items) do
-    local pat = "v" .. tostring(i)
-    if item.tag == "true" or item.tag == "false" or item.tag == "nil" then
-      pat = item.tag
-    end
-    pats[i] = pat
-  end
-  if #pats == 0 and alt.tail ~= nil then
-    pats[1] = "v1"
-  end
-  return "| (" .. table.concat(pats, ", ") .. ") then ..."
-end
-
---- A typed `match`: each arm tests the value for a type, as `is` does, and takes what the arms before it leave of the
+--- A `match`: each arm tests the value for a type, as `is` does, and takes what the arms before it leave of the
 --- value of that type. An arm that takes nothing is `match_redundant`; the types no arm takes are `match_missing`,
 --- unless an arm `| _` takes them. In an arm the name, and the value where it is a place, have the type the arm takes.
-local function typed_match(ctx: Ctx, s: Ast.Match)
+local function match_statement(ctx: Ctx, s: Ast.Match)
   local value = expr(ctx, s.scrutinee, nil)
   local p = place_of(ctx, ctx.flow, s.scrutinee)
   local start = ctx.flow
@@ -2600,10 +2543,10 @@ local function typed_match(ctx: Ctx, s: Ast.Match)
   local ends: mut {Flow.State} = {}
   local caught = false
   for _, arm in ipairs(s.arms) do
-    local pat = arm.pats[1]
+    local pat = arm.pat
     local kept = rest
     local leaves = ctx.store.never
-    if (pat ~= nil) and (pat.kind == "PatType") then
+    if pat ~= nil then
       local tested = ctx.lowered.types[pat.type.id] or ctx.invalid
       if tested.tag == "invalid" or value.tag == "invalid" then
         kept, leaves = ctx.invalid, rest
@@ -2659,113 +2602,6 @@ local function typed_match(ctx: Ctx, s: Ast.Match)
   end
 end
 
---- `match`: the arms cover the lists the call may return exactly. An arm
---- takes the lists whose value at each position it tests with `true` or
---- `false` is that one, and a list some earlier arm takes is not its: the
---- names of the arm are the union of what those lists have where the name
---- stands, and each arm names every value of them. An arm that takes no
---- list, or only lists the arms before it took, is `match_redundant`; a
---- list no arm takes is `match_missing`. Each arm is walked from the state
---- after the call, and what follows is where their ends meet.
-local function match_statement(ctx: Ctx, s: Ast.Match)
-  if s.typed then
-    typed_match(ctx, s)
-    return
-  end
-  local c = s.scrutinee
-  local alts = unknown_lists(ctx)
-  if (c.kind == "Call") or (c.kind == "MethodCall") then
-    alts = lists_of(ctx, c, nil)
-  end
-  local unknown = false
-  for _, alt in ipairs(alts) do
-    local tail = alt.tail
-    unknown = unknown or (tail ~= nil and tail.tag == "invalid")
-  end
-  local start = ctx.flow
-  local ends: mut {Flow.State} = {}
-  local taken: mut {integer: boolean} = {}
-  for _, arm in ipairs(s.arms) do
-    ctx.flow = start
-    local mine: mut {Alt} = {}
-    local explained = false
-    if not unknown then
-      local selected = 0
-      for k, alt in ipairs(alts) do
-        local verdict, at = arm_against(ctx, arm, alt)
-        if verdict == "unclear" then
-          explained = true
-          taken[k] = true
-          local pat = assert(arm.pats[at])
-          local item = alt.items[at]
-          local tested = "nil"
-          if (pat.kind == "PatBool") then
-            tested = if pat.value then "true" else "false" end
-          end
-          report(ctx, "match_pattern", pat, "this pattern tests position " .. tostring(at) .. " with `" .. tested ..
-              "`, and the list " .. quoted(lists_text(ctx, { alt })) .. " has " ..
-              (item ~= nil and tq(ctx, item) or "no value") .. " there, which `" .. tested .. "` does not tell", -- checked: and_ternary
-            "test only the positions that are `true`, `false` or `nil` in the lists the call answers, and name the others",
-            { lists_text(ctx, { alt }) })
-        elseif verdict == "yes" then
-          selected = selected + 1
-          local have, n = #alt.items, #arm.pats
-          -- A list an arm before took is not this arm's, so its count of values does not bind this arm.
-          if taken[k] ~= true and (n < have or (alt.tail == nil and n > have)) then
-            explained = true
-            report(ctx, "match_pattern", arm, "this arm names " .. plural(n, "value") .. ", and the list " ..
-                quoted(lists_text(ctx, { alt })) .. " it takes has " .. (if alt.tail ~= nil then "at least " else "" end) ..
-                plural(have, "value"),
-              "write " .. (if alt.tail ~= nil then "at least " else "" end) .. plural(have, "pattern") .. ", `_` for a value the arm " ..
-                "does not use: " .. quoted(arm_for(alt)), { lists_text(ctx, { alt }) })
-          end
-          if taken[k] ~= true then
-            mine[#mine + 1] = alt
-            taken[k] = true
-          end
-        end
-      end
-      if #mine == 0 and not explained then
-        report(ctx, "match_redundant", arm, if selected == 0 then "this arm takes no list the call answers: no list has the " ..
-            "values its `true`, `false` and `nil` test" else "this arm takes only lists the arms before it take, so it never runs" end,
-          "delete the arm, or change its `true`, `false` and `nil` to take a list no arm before it takes")
-      end
-    end
-    for i, p in ipairs(arm.pats) do
-      if (p.kind == "PatBind") then
-        local types: mut {Type} = {}
-        for _, alt in ipairs(mine) do
-          local item = alt.items[i]
-          local tail = alt.tail
-          if item ~= nil then
-            types[#types + 1] = item
-          elseif tail ~= nil then
-            types[#types + 1] = ctx.store:optional(tail)
-          else
-            types[#types + 1] = ctx.nil_type
-          end
-        end
-        ctx.vars[p.name.id] = #types > 0 and ctx.store:union(types) or ctx.invalid -- checked: and_ternary
-        declare_local(ctx, p.name.id, false)
-      end
-    end
-    ctx.walk.block(ctx, arm.body)
-    ends[#ends + 1] = ctx.flow
-  end
-  if not unknown then
-    for k, alt in ipairs(alts) do
-      if taken[k] ~= true then
-        report(ctx, "match_missing", s, "this `match` takes no arm for the list " .. quoted(lists_text(ctx, { alt })) ..
-            " the call may answer",
-          "add the arm " .. quoted(arm_for(alt)), { lists_text(ctx, { alt }) })
-      end
-    end
-  end
-  if #ends > 0 then
-    ctx.flow = merge_all(ctx, ends)
-  end
-end
-
 local function stat(ctx: Ctx, s: Ast.Stat)
   if (s.kind == "Local") then
     local_statement(ctx, s)
@@ -2777,7 +2613,7 @@ local function stat(ctx: Ctx, s: Ast.Stat)
         local call = Naming.call(ctx, c)
         report(ctx, "failure_ignored", c, subject(ctx, c) .. " answers one of " .. tostring(#alts) .. " lists of values, " ..
             "one of which may be a failure, and as a statement it drops which one it answered, so a failure would pass unseen",
-          "bind its values and test the first (`local " .. Naming.bound(alts) .. " = " .. call .. "`), match the call, " ..
+          "bind its values and test the first (`local " .. Naming.bound(alts) .. " = " .. call .. "`), " ..
             (if ValueLists.asserted(ctx, alts, true) ~= nil then "raise where it fails with `" .. call .. "!`, " else "" end) ..
             "or discard them on purpose: `local " .. Naming.bound(alts, true) .. " = " .. call .. "`")
       end

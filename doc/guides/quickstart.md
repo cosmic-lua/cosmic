@@ -102,8 +102,8 @@ with [`Json.decode`] and [`Json.get`].
 
 ## questions about a data file
 
-`cosmic sql --from` loads a JSON, CSV or NDJSON file as a table and runs
-one read-only SQL statement on it.
+`cosmic sql` loads a JSON, CSV or NDJSON file as a table and runs one
+read-only SQL statement on it.
 
 ```teal file=sales.csv
 region,amount
@@ -113,7 +113,7 @@ east,7
 ```
 
 ```sh
-cosmic sql --from sales.csv 'SELECT region, sum(amount) AS total FROM sales GROUP BY region'
+cosmic sql 'SELECT region, sum(amount) AS total FROM sales GROUP BY region' sales.csv
 ```
 
 ```output
@@ -122,7 +122,7 @@ east	17
 west	5
 ```
 
-The table is named for the file. With no statement, `cosmic sql --from
+The table is named for the file. With no statement, `cosmic sql
 sales.csv` lists each table's columns and a sample row. `cosmic help sql`
 has the rest.
 

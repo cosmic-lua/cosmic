@@ -103,7 +103,7 @@ local function test_a_statement_a_member_a_value_a_match_arm_and_a_closer_begin_
   assert(starts_of("if a then b() else c() end d()") == "if b else c end d")
   assert(starts_of("local record R x: integer record I y: integer end end") == "local x record y end end")
   assert(starts_of("local enum E \"a\" \"b\" end") == "local \"a\" \"b\" end")
-  assert(starts_of("match f() do | (true) then x() | (false) then y() end") == "match | x | y end")
+  assert(starts_of("match f() do | (true) then x()\n| (false) then y() end") == "match | x | y end")
   assert(starts_of("f(function() return 1 end)") == "f return end")
 end
 

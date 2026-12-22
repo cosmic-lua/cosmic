@@ -10,9 +10,9 @@
 ---
 --- `cosmic acme issue --account <file> --key <file> (--webroot <dir> |
 --- --dns-hook <program>) [options] <name>...` asks for a certificate for
---- the names and prints the chain as PEM, or writes it to `--out` (`-`:
+--- the names and prints the chain as PEM, or writes it to `-o` (`-`:
 --- standard output), once its leaf is found to certify `--key` for
---- exactly the names. `--out` is written over, for a renewal, unless it
+--- exactly the names. `-o` is written over, for a renewal, unless it
 --- is a key file or holds a private key. When the write fails, the chain,
 --- issued already, is printed instead. Each
 --- key file is PEM as `key` writes it, or as OpenSSL does
@@ -223,11 +223,11 @@ local function issue(to: verb.Io, complain: function(line: string), parsed: Flag
   end
   local one_read = Flags.one_stdin(parsed.values, { "--account", "--key" })
   if one_read ~= "" then return refuse(one_read) end
-  local out = parsed.values["--out"]
+  local out = parsed.values["-o"]
   if out == "" then return refuse(bare.empty_file) end
   if out == "-" then out = nil end
   if out ~= nil and (out == parsed.values["--account"] or out == parsed.values["--key"]) then
-    return refuse("--out names a key file, which the chain would write over")
+    return refuse("-o names a key file, which the chain would write over")
   end
   if out ~= nil then
     -- A file there that holds a private key, by another name for it, is not written over either.

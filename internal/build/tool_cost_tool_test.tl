@@ -147,12 +147,11 @@ end
 local function bench_docs_one_symbol(b: Bench.B) working(b, { "docs", "Fs.read" }, "Fs.read") end
 local function bench_uses_one_symbol(b: Bench.B) working(b, { "uses", "Fs.read" }, ".tl:") end
 local function bench_sql_modules_that_require_one(b: Bench.B)
-  working(b, { "sql", "--store", "SELECT path FROM imports WHERE requires = 'cosmic.sqlite' ORDER BY path" },
-    "cosmic.store")
+  working(b, { "sql", "SELECT path FROM imports WHERE requires = 'leaf' ORDER BY path" }, "branch")
 end
 local function bench_sql_symbols_one_module_uses(b: Bench.B)
-  working(b, { "sql", "--store", "SELECT module, symbol, line FROM uses WHERE from_module = 'cosmic.sqlite' " ..
-      "ORDER BY module, symbol, line" }, "cosmic.")
+  working(b, { "sql", "SELECT module, symbol, line FROM uses WHERE from_module = 'branch' " ..
+      "ORDER BY module, symbol, line" }, "leaf")
 end
 local function bench_build_host_program(b: Bench.B)
   working(b, { "build", "--host" }, "/bin/noop")
@@ -209,8 +208,9 @@ local function history(root: string): History
 end
 
 --- A verb that builds, run in a project nothing moved in, adds one build to the history that read no source and
---- compiled no module; a verb that reads the store alone adds none. An edit of a leaf's body is then read, and it alone
---- compiled, since its declaration did not move; the test that reaches it runs and the other stands.
+--- compiled no module; `sql`, which reads what the last build left, and `-e`, which reads nothing of the project, add
+--- none. An edit of a leaf's body is then read, and it alone compiled, since its declaration did not move; the test
+--- that reaches it runs and the other stands.
 local function test_a_build_reads_and_compiles_only_what_moved(tmp: string)
   local root = program_project(tmp)
   -- A source is taken by its times, not read, only once they are two seconds old, so this waits for that. The clock
@@ -234,7 +234,7 @@ local function test_a_build_reads_and_compiles_only_what_moved(tmp: string)
       verb .. " compiled " .. tostring(after.compiled) .. " modules and took " .. tostring(after.cached) .. " as they stood")
     before = after
   end
-  local others: {{string}} = { { "sql", "--store", "SELECT count(*) FROM imports" }, { "-e", "" } }
+  local others: {{string}} = { { "sql", "SELECT count(*) FROM imports" }, { "-e", "" } }
   for _, words in ipairs(others) do
     ran(root, words)
     assert(history(root).builds == before.builds, assert(words[1]) .. " built the project")

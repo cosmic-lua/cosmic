@@ -78,18 +78,16 @@ local record SyntaxCodes
     "generic_function_literal" "bad_attribute"
     -- `f<T>(x)`, a call with a type argument; a record type in braces whose key is no name, or names a field twice
     "type_argument" "inline_record"
-    -- an `if` expression with no `else`; a `match` of what is no call
-    "if_needs_else" "match_needs_call"
+    -- an `if` expression with no `else`; a `match` arm that is a list of values
+    "if_needs_else" "match_value_list"
     -- a method whose first parameter is not `self`, and a method named as if outside its class
     "method_needs_self" "method_path"
     -- a second `<close>` local in one declaration
     "close_repeated"
-    -- a comma with nothing after it in a list of parameters or patterns
+    -- a comma with nothing after it in a list of parameters
     "trailing_comma"
-    -- two `match` arms on a line
-    "arm_on_same_line"
-    -- a `match` arm after one that every value matches, and a name bound twice in an arm
-    "unreachable_arm" "duplicate_binding"
+    -- a `match` arm after one that every value matches
+    "unreachable_arm"
     -- `obj:goto()`, a method call by a word Lua 5.5 reserves
     "reserved_method"
     -- a suffix on what is not a name or a parenthesis
@@ -444,11 +442,11 @@ SyntaxCodes.parser = {
     fix = "write `else <value>` before `end`; to run statements on a condition, write an `if` statement",
   },
   {
-    code = "match_needs_call", rule = GRAMMAR,
-    why = "a `match` whose arms are lists, `| (true, v)`, selects among the lists of values a call may answer, so what it " ..
-      "takes is a call; a `match` whose arms are types takes any value",
-    fix = "call a function that returns a union of value lists: `match f(x) do | (true, v) then ... end`; to branch on the " ..
-      "type of a value write its arms as types: `match v do | string s then ... | integer n then ... end`",
+    code = "match_value_list", rule = GRAMMAR,
+    why = "a `match` takes a value apart by its type; the lists of values a call may answer are told apart by a test of " ..
+      "the first, which narrows the others",
+    fix = "bind the values and test the first: `local ok, v = pcall(f)`, then `if ok then ... else ... end`, or `local v, why = f()`, " ..
+      "then `if v == nil then ... end`",
   },
   {
     code = "method_needs_self", rule = GRAMMAR,
@@ -471,19 +469,9 @@ SyntaxCodes.parser = {
     fix = "delete the `,` before the closer",
   },
   {
-    code = "arm_on_same_line", rule = GRAMMAR,
-    why = "an arm of a `match` begins its line, so that the arms read as a column",
-    fix = "start each arm on its own line",
-  },
-  {
     code = "unreachable_arm", rule = GRAMMAR,
     why = "an arm after one that matches every value never runs",
-    fix = "delete the arm, or move the arm that matches every value (`| (a, b) then`, with no `true` or `false`) to the end",
-  },
-  {
-    code = "duplicate_binding", rule = GRAMMAR,
-    why = "a name bound twice in one arm names two values, and the second hides the first",
-    fix = "give each value of the pattern a name of its own, or `_` for one the arm does not use",
+    fix = "delete the arm, or move the arm that matches every value (`| _ then`) to the end",
   },
   {
     code = "reserved_method", rule = GRAMMAR,

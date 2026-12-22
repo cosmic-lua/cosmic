@@ -127,9 +127,10 @@ local record WirePeer
 end
 
 --- The part of the status [`Client.whois`] reads: which node
---- this one is.
+--- this one is. [`Client.self_key`] reads it too.
 local record WireSelf
   ID: string
+  PublicKey?: string
   TailscaleIPs?: {string}
 end
 
@@ -793,6 +794,19 @@ local function ok(endpoint: Endpoint, default_ns: integer, method: string, path:
   return { body = got.body, reason = "", status = 200 }
 end
 
+--- Why a status that names no node of the daemon's own is refused.
+local NAMELESS <const> = "tailscale: status: the daemon names no node of its own"
+
+--- Which node the daemon at `endpoint` is, and its version.
+local function me_of(endpoint: Endpoint, timeout_ns: integer): (WireMe) | (nil, Failure)
+  local mine = ok(endpoint, timeout_ns, "GET", "/localapi/v0/status?peers=false")
+  local text = mine.body
+  if text == nil then return nil, Failure.new(mine.reason) end
+  local status, unread = ME:decode_into(text)
+  if status == nil then return nil, Failure.new("tailscale: status: " .. unread) end
+  return status
+end
+
 --- The ports Funnel opens to the internet.
 local FUNNEL_PORTS <const>: {integer: boolean} = { [443] = true, [8443] = true, [10000] = true }
 
@@ -1375,11 +1389,8 @@ local class Client is Types.Source
     if wire == nil then return nil, Failure.new("tailscale: whois: " .. bad) end
     -- The daemon reports its own node for its own address; only its
     -- status tells that node from a peer's.
-    local mine = ok(self.endpoint, self.timeout_ns, "GET", "/localapi/v0/status?peers=false")
-    local status_text = mine.body
-    if status_text == nil then return nil, Failure.new(mine.reason) end
-    local status, unread = ME:decode_into(status_text)
-    if status == nil then return nil, Failure.new("tailscale: status: " .. unread) end
+    local status, unread = me_of(self.endpoint, self.timeout_ns)
+    if status == nil then return nil, unread end
     if service ~= nil and not scopes_services(status.Version) then
       return nil, Failure.new("tailscale: whois: the daemon (" .. (status.Version or "an unknown version") ..
           ") cannot scope capabilities to a Service: it needs 1.100 or later")
@@ -1387,7 +1398,7 @@ local class Client is Types.Source
     -- A node that cannot be told from this one is taken for it.
     local me = status.Self
     if me == nil or me.ID == "" or wire.Node.StableID == "" then
-      return nil, Failure.new("tailscale: status: the daemon names no node of its own")
+      return nil, Failure.new(NAMELESS)
     end
     local host = address:match("^%[(.*)%]") or address:match("^([^:]*):%d+$") or address
     local own = me.ID == wire.Node.StableID
@@ -1395,6 +1406,23 @@ local class Client is Types.Source
       if mine_ip == host then own = true end
     end
     return whois_of(wire, own)
+  end
+
+  --- The public key this node holds on its tailnet (`nodekey:...`):
+  --- another one where the daemon joins another tailnet, or this one
+  --- anew, and what [`Client.whois`] said before holds no more. A node's
+  --- `stable_id` does not tell that, since a control server of one's own
+  --- may count from 1, as another does. Nil and a Failure where the
+  --- daemon cannot be asked, or has no node of its own (logged out).
+  ---
+  ---     local before = assert(ts:self_key())
+  function self_key(self): (string) | (nil, Failure)
+    local status, why = me_of(self.endpoint, self.timeout_ns)
+    if status == nil then return nil, why end
+    local me = status.Self
+    local held = if me ~= nil and me.ID ~= "" then me.PublicKey else nil end
+    if held == nil or held == "" then return nil, Failure.new(NAMELESS) end
+    return held
   end
 
   --- The node's status and its peers' (`tailscale status`).
