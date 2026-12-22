@@ -56,7 +56,7 @@ verb_list.tree_paths = {
 verb_list.groups = {
   { "Running code", "run", "standalone", "eval", "version", "sandbox", "agent" },
   { "Project", "test", "fix", "build", "db", "lsp" },
-  { "Quick tools", "sql", "cache", "json", "hash", "codec", "archive", "fetch", "time", "rand", "qr", "profile", "acme", "tailscale", "tailnet", "mcp", "compile" },
+  { "Quick tools", "sql", "cache", "json", "hash", "codec", "archive", "fetch", "time", "rand", "qr", "profile", "acme", "tailscale", "mcp", "compile" },
   { "Lookup", "docs", "uses", "todos", "help" },
   { "This binary", "pack", "bom", "refresh", "release" },
 }
@@ -169,10 +169,6 @@ verb_list.verbs = {
   tailscale = {
     command = function(): Flags.Command return require("cmd.cosmic.help.tailscale") end,
     spec = function(): verb_spec.Spec return require("cmd.cosmic.tailscale").spec end,
-  },
-  tailnet = {
-    command = function(): Flags.Command return require("cmd.cosmic.help.tailnet") end,
-    spec = function(): verb_spec.Spec return require("cmd.cosmic.tailnet").spec end,
   },
   mcp = {
     command = function(): Flags.Command return require("cmd.cosmic.help.mcp") end,

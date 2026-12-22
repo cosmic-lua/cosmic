@@ -286,7 +286,7 @@ its options.
 - `cosmic tailscale status` lists this machine's Tailscale node and its
   peers, with no `tailscale` binary. A program uses
   [`Tailscale.connect`].
-- `cosmic tailnet proxy` joins a tailnet as a node of its own, with no
+- `cosmic tailscale proxy` joins a tailnet as a node of its own, with no
   Tailscale installed, and serves an HTTP CONNECT and SOCKS5 proxy into
   it at 127.0.0.1:1080. A program uses [`Proxy.serve`].
 - `cosmic mcp tools -- server.tl` starts an MCP server and lists its

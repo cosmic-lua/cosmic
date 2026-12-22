@@ -1,7 +1,9 @@
---- `cosmic tailnet proxy`: a node of a tailnet in this process
+--- `cosmic tailscale proxy`: a node of a tailnet in this process
 --- ([`cosmic.tailnet`]) and a proxy into it ([`cosmic.tailnet.proxy`]),
 --- for a machine where Tailscale is not installed. The help page
---- ([`cmd.cosmic.help.tailnet`]) says what it serves.
+--- ([`cmd.cosmic.help.tailscale`]) says what it serves.
+--- [`cmd/cosmic/tailscale.tl`] loads this module for that command alone:
+--- its others ask the machine's own node.
 ---
 --- The command line is checked before the node starts: `--listen` is a
 --- numeric `host:port` (`[::1]:1080` for IPv6), one off the loopback
@@ -12,10 +14,9 @@
 ---
 --- Exit 0 is a stop (SIGINT, SIGTERM), 2 a command line it refuses, 5 a
 --- node that could not join or a port that could not be listened at.
---- Complaints go to standard error as `cosmic: tailnet: ...`. Its
---- `spec` (cmd/cosmic/verb_spec.tl) is `bare`.
+--- Complaints go to standard error as `cosmic: tailscale: ...`.
 
-local Verb = require("cmd.cosmic.help.tailnet")
+local Verb = require("cmd.cosmic.help.tailscale")
 local type Failure = require("cosmic.failure")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
@@ -26,10 +27,8 @@ local Tailnet = require("cosmic.tailnet")
 local bare = require("internal.build.bare")
 local verb_spec = require("cmd.cosmic.verb_spec")
 
---- The `cosmic tailnet` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
+--- `cosmic tailscale proxy`: `run` is what [`cmd/cosmic/tailscale.tl`] calls.
 local record verb
-  --- The verb's registration: see cmd/cosmic/verb_spec.tl.
-  mut spec: verb_spec.Spec
   --- What a checked command line asks for.
   record Plan
     --- Where the proxy listens.
@@ -64,14 +63,14 @@ local CONNECTIONS <const> = 128
 
 --- Refuses the line on `complain`: why, then the usage line.
 local function refuse(complain: function(line: string), why: string): integer
-  return Flags.refuser(Verb, "cosmic tailnet", complain)(why, "proxy")
+  return Flags.refuser(Verb, "cosmic tailscale", complain)(why, "proxy")
 end
 
 --- Joins the tailnet and serves the proxy until a signal stops it.
 local function serve(plan: verb.Plan, err: function(line: string)): integer
   -- Lines quote what control and clients sent.
   local function say(line: string)
-    err("cosmic: tailnet: " .. bare.escape(line, { strict_utf8 = true }))
+    err("cosmic: tailscale: " .. bare.escape(line, { strict_utf8 = true }))
   end
   local node = Tailnet.new{
     hostname = plan.hostname, state = plan.state, ephemeral = plan.ephemeral, control_url = plan.control_url,
@@ -92,7 +91,7 @@ local function serve(plan: verb.Plan, err: function(line: string)): integer
   local listener, refused = Net.listen(plan.listen)
   if listener == nil then
     node:close()
-    err("cosmic: tailnet: " .. tostring(refused))
+    err("cosmic: tailscale: " .. tostring(refused))
     return bare.undone
   end
   local ok, why = Net.serve{
@@ -108,7 +107,7 @@ local function serve(plan: verb.Plan, err: function(line: string)): integer
         "/status"
       -- Whoever reaches the port acts as the node.
       local open_line = if password == nil then "; any program on this machine may use it" else "" end
-      err(("cosmic: tailnet: %s is on the tailnet as %s; proxy (HTTP CONNECT, SOCKS5) at %s%s%s"):format(
+      err(("cosmic: tailscale: %s is on the tailnet as %s; proxy (HTTP CONNECT, SOCKS5) at %s%s%s"):format(
         plan.hostname, table.concat(node:addresses(), " "), plan.shown, pac_line, open_line))
     end,
     serve = function(conn: Net.Conn)
@@ -120,7 +119,7 @@ local function serve(plan: verb.Plan, err: function(line: string)): integer
     grace_ns = 0,
     -- A failure's stack is many lines.
     on_error = function(trouble: string)
-      err("cosmic: tailnet: " .. bare.escape(trouble, { strict_utf8 = true, keep_tab_newline = true }))
+      err("cosmic: tailscale: " .. bare.escape(trouble, { strict_utf8 = true, keep_tab_newline = true }))
     end,
   }
   if ok == nil then
@@ -205,21 +204,14 @@ local function plan_of(io: verb.Io, parsed: Flags.Parsed): verb.Plan?, Miss
   }, { why = "", code = bare.ok }
 end
 
---- `cosmic tailnet proxy ...`: checks the line and serves the proxy;
---- the exit code as the module's header says.
---- @param argv the command line, `tailnet` at slot 1
+--- `cosmic tailscale proxy ...`: checks the line Flags.dispatch read and
+--- serves the proxy; the exit code as the module's header says.
+--- @param line the line, its path `proxy`
 --- @param io what it reads and runs; the process's own when nil
-function verb.run(argv: {string}, io?: verb.Io): integer
+function verb.run(line: verb_spec.Read, io?: verb.Io): integer
   local to = io or standard
-  local complain = bare.complainer("tailnet", to.err)
-  local sub = argv[2]
-  local described = if sub ~= nil and Verb.subcommands ~= nil then Verb.subcommands[sub] else nil end
-  if described == nil then
-    return refuse(complain, if sub == nil then "name proxy" else "no subcommand " .. sub end)
-  end
-  local parsed, trouble = Flags.parse(argv, 3, described.spec or {})
-  if parsed == nil then return refuse(complain, "proxy: " .. trouble) end
-  local plan, miss = plan_of(to, parsed)
+  local complain = bare.complainer("tailscale", to.err)
+  local plan, miss = plan_of(to, line.line)
   if plan == nil then
     if miss.code == bare.refused then return refuse(complain, miss.why) end
     complain(miss.why)
@@ -227,18 +219,5 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   end
   return to.serve(plan, to.err)
 end
-
---- The `tailnet` verb as [`cmd/cosmic/verb_list.tl`] lists it. It reads no
---- tree, so it is never stale-checked.
-verb.spec = {
-  name = "tailnet",
-  guide = "more quick tools",
-  tests = { "cmd.cosmic.tailnet_test" },
-  run = function(argv: {string}): integer return verb.run(argv) end,
-  bare = true,
-  takes = "proxy and its options",
-  exits = "`tailnet` proxy runs until it is stopped; it exits 0 on a stop, 2 when it refuses its command line, 5 when the node could not join, the port could not be listened at, or the password file could not be read or its group or others may read it.",
-  passthrough = "it serves until stopped, so its exit status is the verdict (cmd/cosmic/tailnet_test.tl)",
-}
 
 return verb
