@@ -1,5 +1,5 @@
 --- [`Sandbox.restrict`] (cosmic/sandbox/init.tl) in a network namespace of the process's own: a child a policy's start
---- held there, with a loopback grant, restricts itself to a loopback grant and keeps its sockets. Apart from
+--- held there, with a loopback or a `u` grant, restricts itself to such a grant and keeps its sockets. Apart from
 --- cosmic/sandbox_restrict_test.tl since its start makes a root of its own, which needs `nest` in the worker.
 
 -- The child loads these from the store, which holds this test's closure alone.
@@ -90,7 +90,7 @@ end
 --- A process a policy's start held in a network namespace of its own (a `u` grant gives one) restricts itself to a
 --- `u` grant on one socket file and keeps its sockets: it connects to that socket, and not to another its start's
 --- hold let it reach, which its own grant does not name. Landlock holds the socket files a connect reaches from ABI
---- 9, and a kernel below it refuses the start, naming that. Where this worker can make no socket (its root
+--- 9: below it the start refuses its own `u` grants, and the fixture skips the case. Where this worker can make no socket (its root
 --- binds a host directory, below ABI 9), the files are plain ones, and only the restriction's answer is checked.
 local function test_a_u_grant_keeps_unix_sockets_in_a_network_namespace_of_its_own(tmp: string)
   local granted, other = tmp .. "/granted.sock", tmp .. "/other.sock"
@@ -116,14 +116,10 @@ say("other", out ~= nil, out_why)
   for _, listener in ipairs(listeners) do
     local _, _ = listener:close()
   end
-  -- Below ABI 9 the start refuses its own `u` grants, before the child could restrict itself.
-  if said.raw:find("Landlock ABI 9 is needed for a `u` grant", 1, true) ~= nil then
-    Test.skip("this kernel's Landlock holds no socket file a connect reaches: " .. said.raw)
-  end
   assert(said.lines["restrict"] == "true ", said.raw)
   if refused ~= nil then Test.skip(refused) end
   assert(assert(said.lines["granted"]):find("^true"), said.raw)
-  assert(assert(said.lines["other"]):find("^false"), said.raw)
+  assert(assert(said.lines["other"]):find("^false") and said.raw:find("Permission denied", 1, true) ~= nil, said.raw)
 end
 
 --- A `u` grant is refused where no start named a network namespace the process is not in: the sockets it would
