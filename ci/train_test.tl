@@ -1513,6 +1513,64 @@ local function deletes(name: string, sha: string): string
   return PUSH .. "--force-with-lease=refs/heads/" .. name .. ":" .. sha .. " " .. TO .. ":refs/heads/" .. name
 end
 
+--- Once two jobs failed one test, the change at fault is looked for before the others end, and the run is cancelled;
+--- one job's word, a lone pull request, a second attempt and suspects wait for the end.
+local function test_two_jobs_that_agree_end_the_run()
+  local record Case
+    members: {integer}
+    second: string
+    attempt: integer
+    suspects?: boolean
+    asks: boolean
+  end
+  local c <const> = "test: FAIL  a.b_test test_c: no"
+  local cases: {Case} = {
+    { members = { 1, 2 }, second = c, attempt = 1, asks = true },
+    { members = { 1, 2 }, second = "test: FAIL  a.b_test test_d: no", attempt = 1, asks = false },
+    { members = { 1 }, second = c, attempt = 1, asks = false },
+    { members = { 1, 2 }, second = c, attempt = 2, asks = false },
+    { members = { 1, 2 }, second = c, attempt = 1, suspects = true, asks = false },
+  }
+  for i, case in ipairs(cases) do
+    local w = world()
+    open(w, case.members)
+    train(w, case.members, "in_progress", "", case.attempt)
+    if case.suspects == true then
+      for _, number in ipairs(case.members) do
+        stands(w, number, "suspect", "2")
+      end
+    end
+    w.get["actions/runs/3/jobs?filter=latest&per_page=100"] = '{"jobs":[{"id":7,"name":"check","conclusion":null},' ..
+      '{"id":8,"name":"linux-x86_64","conclusion":"failure"},{"id":9,"name":"linux-aarch64","conclusion":"failure"}]}'
+    for id, message in pairs({ ["8"] = c, ["9"] = case.second }) do
+      w.get["check-runs/" .. id .. "/annotations?per_page=100"] = '[{"annotation_level":"failure","message":"' .. message .. '"}]'
+    end
+    local said = step(w)
+    local where = "case " .. tostring(i) .. ": " .. said
+    assert((said:find("find/5-1 tests each of its changes", 1, true) ~= nil) == case.asks, where)
+    assert((at(w.api, "POST actions/runs/3/cancel") ~= nil) == case.asks and #w.pushes == (if case.asks then 1 else 0 end), where)
+  end
+end
+
+--- A run that was cancelled for its search is read by it: the change at fault is put off, and where none is, or main
+--- fails too, the jobs run again, since the cancelled ones said nothing.
+local function test_a_run_cancelled_for_its_search()
+  for name, says in pairs({ ["2 #2"] = "put off, since the tests fail from it on: #2", [""] = "its failed jobs run again", ["0 main"] = "its failed jobs run again" }) do
+    local fails: mut {string:boolean} = {}
+    local from = false
+    for _, point in ipairs({ "0 main", "1 #1", "2 #2", "3 #3" }) do
+      from = from or point == name
+      fails[point] = from
+    end
+    local w = search(fails, 1)
+    train(w, { 1, 2, 3 }, "completed", "cancelled", 1)
+    w.get["actions/runs/3/jobs?filter=latest&per_page=100"] =
+      '{"jobs":[{"id":8,"name":"linux-x86_64","conclusion":"failure"},{"id":9,"name":"alpine-x86_64","conclusion":"cancelled"}]}'
+    local said = step(w)
+    assert(said:find(says, 1, true) ~= nil, name .. ": " .. said)
+  end
+end
+
 --- A search whose train is over ends with it, though two trains go: its run is cancelled and its branch deleted.
 local function test_a_search_nobody_waits_for_ends()
   local w = world()

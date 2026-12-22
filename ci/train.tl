@@ -27,7 +27,10 @@
 ---   for goes on until that is known. One of suspects goes on too, as
 ---   what it fails still says who is at fault; where it passes, its pull
 ---   requests are suspects no more;
---- - one whose run is going is left to it;
+--- - one whose run is going is left to it, but where two of its jobs failed the
+---   same test: then the change at fault is looked for at once, as below, and
+---   the run is cancelled. A step sees that when it next runs, which any
+---   run of ci that ends starts, as a pull request's;
 --- - one whose run failed for the first time has its failed jobs run again,
 ---   but for one that most likely fails again. A file the compiler refused has the train
 ---   taken apart at once, since the same tree is refused again, and main, which
@@ -1383,8 +1386,9 @@ local record Search
 end
 
 --- Looks for the change of the train `name` at `sha` whose run `failed`: asks for a run of find.yml, waits for it,
---- then reads it.
-local function searched(c: Train.Context, name: string, sha: string, members: {Member}, failed: PrereleaseSweep.Failed): Search
+--- then reads it. Where `early`, as its run goes on, only a test that two jobs failed is worth asking about.
+local function searched(c: Train.Context, name: string, sha: string, members: {Member}, failed: PrereleaseSweep.Failed,
+                        early: boolean): Search
   local none: Search = { waiting = "" }
   local branch = finds(c, name)[1]
   if branch == nil then
@@ -1392,7 +1396,7 @@ local function searched(c: Train.Context, name: string, sha: string, members: {M
     for _, member in ipairs(members) do
       points[#points + 1] = { name = "#" .. tostring(member.number), sha = member.commit }
     end
-    local asked = Find.asked(failed, points)
+    local asked = Find.asked(failed, points, early)
     if asked == nil then return none end
     git(c, { "checkout", "--quiet", "--detach", "--force", sha })
     git(c, { "commit", "--no-verify", "--quiet", "--allow-empty",
@@ -1496,6 +1500,15 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
   if run.status ~= "completed" then
     -- It runs again, since its search named nobody.
     if past and held == "" then return rebuilt() end
+    -- What two jobs failed will not pass in the others, so they need not end first.
+    if run.run_attempt == 1 and #members > 1 and held == "" then
+      local so_far = PrereleaseSweep.failed_messages(c.client, c.repository, run.id)
+      local search = searched(c, name, sha, members, so_far, true)
+      if search.waiting ~= "" or search.found ~= nil then
+        cancelled(c, name, sha)
+        return { over = false, said = if search.waiting ~= "" then search.waiting else name .. " failed: its run is cancelled" end }
+      end
+    end
     return { over = false, said = name .. " is in its run " .. tostring(run.id) .. ": " .. run.status, sound = not past and run.run_attempt == 1 }
   end
   if run.conclusion == "success" then
@@ -1517,11 +1530,12 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
   if failed.unbuilt then
     return { over = true, said = name .. " does not build: " .. took_apart(c, name, members, run, pulls, share, "", aboard) }
   end
-  local final = run.run_attempt > 1 or fails_again(failed)
+  -- A run that was cancelled for its search says too little by itself.
+  local final = run.run_attempt > 1 or fails_again(failed) or #finds(c, name) > 0
   local broken = false
   -- Suspects were taken apart where no search told them apart. One off was put off by a step that stopped before the branch went.
   if final and #members > 1 and held ~= "suspect" then
-    local search = searched(c, name, sha, members, failed)
+    local search = searched(c, name, sha, members, failed, false)
     if search.waiting ~= "" then return { over = false, said = search.waiting } end
     local found, by = search.found, search.run
     if found ~= nil and by ~= nil then
@@ -1530,7 +1544,8 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
       end
       broken = found.main
       -- No change is at fault, so it may be a flake after all.
-      final = broken or run.run_attempt > 1
+      -- Main alone is held to what a whole run failed.
+      final = run.run_attempt > 1 or broken and run.conclusion ~= "cancelled"
     end
     if past and held == "" then return rebuilt() end
   end

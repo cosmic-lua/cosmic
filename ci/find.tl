@@ -49,6 +49,9 @@ local MOST <const> = 10
 --- The most points: what a train holds, with room.
 local MOST_POINTS <const> = 40
 
+--- What the gate says of a test, which it only repeats.
+local NOTHING <const>: {string} = {}
+
 --- The tests that `said`, what a failed job said, names, each as `module name`, up to `most` of them.
 local function named_in(said: {string}, most: integer): {string}
   local found: mut {string} = {}
@@ -66,18 +69,37 @@ local function named_in(said: {string}, most: integer): {string}
   return found
 end
 
+--- The tests that two jobs or more of a run that `failed` name, but for the gate.
+local function shared(failed: PrereleaseSweep.Failed): {string:boolean}
+  local seen, twice: mut {string:boolean}, mut {string:boolean} = {}, {}
+  for _, job in ipairs(failed.jobs) do
+    for _, test in ipairs(if job.name == "ci" then NOTHING else named_in(job.said, MOST) end) do
+      if seen[test] == true then twice[test] = true end
+      seen[test] = true
+    end
+  end
+  return twice
+end
+
 --- What to ask of a run that `failed`, at `points`; nil where no native
---- suite named a test that failed.
-function Find.asked(failed: PrereleaseSweep.Failed, points: {Find.Point}): Find.Asked?
+--- suite named a test that failed, or, where `agreed`, none that another job
+--- failed too. A leg that names such a one is asked before the others.
+function Find.asked(failed: PrereleaseSweep.Failed, points: {Find.Point}, agreed: boolean): Find.Asked?
+  local twice = shared(failed)
+  local other: Find.Asked? = nil
   for _, leg in ipairs(LEGS) do
     for _, job in ipairs(failed.jobs) do
-      local tests = named_in(job.said, MOST)
-      if job.name == leg and #tests > 0 then
-        return { leg = leg, tests = tests, points = points }
+      if job.name == leg then
+        local tests = named_in(job.said, MOST)
+        local asked: Find.Asked = { leg = leg, tests = tests, points = points }
+        for _, test in ipairs(tests) do
+          if twice[test] == true then return asked end
+        end
+        if other == nil and #tests > 0 then other = asked end
       end
     end
   end
-  return nil
+  return if agreed then nil else other end
 end
 
 --- The message of the commit that asks for `asked` of the train `name`.

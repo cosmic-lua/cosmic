@@ -445,6 +445,8 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   apart after that one run. Any other failure has its failed
   jobs run again once, as it may be a flake. A flake seldom hits two machines,
   so where every test that failed did so in two jobs, the first failure counts.
+  A train of several does not wait for its other jobs then: the next run of train.yml, which any
+  run of ci that ends starts, cancels them.
   Then find.yml looks for the change at fault ([`ci/find.tl`]): it runs the tests that failed
   on main and on each of the train's commits, all at once, some 5 minutes. A change
   that a test fails with, and passes before, is put off, and the

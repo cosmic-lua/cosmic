@@ -30,21 +30,26 @@ end
 --- a checked suite, the gate and what is no test ask for nothing.
 local function test_what_failed_is_asked_of_one_native_leg()
   local asked = assert(Find.asked(run_of({ ["linux-aarch64"] = { C, D, C, "error: no" }, ["alpine-x86_64"] = { D },
-    ["linux-x86_64"] = { "error: no" }, ["linux-x86_64-checked-1of4"] = { D } }, {}), points()))
+    ["linux-x86_64"] = { "error: no" }, ["linux-x86_64-checked-1of4"] = { D } }, {}), points(), false))
   assert(asked.leg == "linux-aarch64" and table.concat(asked.tests, "|") == "a.b_test test_c|a.d_test test_e", asked.leg)
   local many: mut {string} = {}
   for i = 1, 12 do
     many[i] = "test: FAIL  a.b_test test_n" .. tostring(i) .. ": no"
   end
-  assert(#assert(Find.asked(run_of({ ["linux-x86_64"] = many }, {}), points())).tests == 10)
+  assert(#assert(Find.asked(run_of({ ["linux-x86_64"] = many }, {}), points(), false)).tests == 10)
   for _, said in ipairs({ { ["linux-x86_64-checked-1of4"] = { C } }, { ci = { C } }, { ["linux-x86_64"] = { "test: FAIL  a.b_test: no such module" } } }) do
-    assert(Find.asked(run_of(said, {}), points()) == nil)
+    assert(Find.asked(run_of(said, {}), points(), false) == nil)
   end
+  -- A leg that names a test another job failed too goes first; before the run ended, only such a one is asked.
+  local flaky = run_of({ ["linux-x86_64"] = { D }, ["linux-aarch64"] = { C }, ["linux-x86_64-checked-1of4"] = { C } }, {})
+  assert(assert(Find.asked(flaky, points(), true)).leg == "linux-aarch64")
+  assert(assert(Find.asked(flaky, points(), false)).leg == "linux-aarch64")
+  assert(Find.asked(run_of({ ["linux-x86_64"] = { C }, ["linux-aarch64"] = { D }, ci = { C } }, {}), points(), true) == nil)
 end
 
 --- The commit's message carries the question whole, and the first job makes the matrix of it.
 local function test_the_question_goes_by_the_commits_message()
-  local asked = assert(Find.asked(run_of({ ["linux-aarch64"] = { C, D, "test: FAIL  a.b_test test_f: no" } }, {}), points()))
+  local asked = assert(Find.asked(run_of({ ["linux-aarch64"] = { C, D, "test: FAIL  a.b_test test_f: no" } }, {}), points(), false))
   local message = Find.message("train/run-5-1", asked)
   assert(Find.message("train/run-5-1", assert(Find.named(message))) == message, message)
   local fake = GithubFake.new(function(_path: string, _nth: integer): string? return nil end)
