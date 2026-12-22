@@ -18,10 +18,13 @@ local function exists(path: string): boolean
   return sys.lstat(path) ~= nil
 end
 
---- A directory in the shape of `/proc` with process 7, which runs `exe` where given and has `open` open where given.
+--- A process of a made-up `/proc`, past every id a kernel gives, as this process's own may be any of those.
+local NO_PID <const> = 99999999
+
+--- A directory in the shape of `/proc` with process `NO_PID`, which runs `exe` where given and has `open` open where given.
 local function processes(tmp: string, exe?: string, open?: string): string
   local base = assert(Fs.scratch(tmp)).path
-  local process = base .. "/7"
+  local process = base .. "/" .. tostring(NO_PID)
   assert(Fs.mkdirs(process .. "/fd"))
   if exe ~= nil then assert(sys.symlink(exe, process .. "/exe")) end
   if open ~= nil then assert(sys.symlink(open, process .. "/fd/3")) end
@@ -38,7 +41,7 @@ local function test_holders_are_what_processes_run_and_have_open(tmp: string)
   assert(Fs.write(real .. "/tree-2", "x"))
   local function held(path: string, procs: string): boolean
     local pid = retire.holder_of(path, assert(retire.holders(procs)))
-    assert(pid == nil or pid == 7)
+    assert(pid == nil or pid == NO_PID)
     return pid ~= nil
   end
   assert(held(dir, processes(tmp, nil, dir .. "/bin/tool")), "an open file under it")
