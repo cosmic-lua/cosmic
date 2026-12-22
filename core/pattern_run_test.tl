@@ -1,6 +1,6 @@
 --- A pattern search tries no repeat again at a place where it has failed (patch/lua/48-pattern-run-state.txt and those
 --- after it): it finds what trying every start finds, and its work is in proportion to the text where the pattern has no
---- `%b` and no repeat before a back reference.
+--- `%b`, no repeat before a back reference and no more than 16 repeats that fail.
 
 local Test = require("cosmic.test")
 
@@ -11,7 +11,7 @@ Test.policy{}
 local PATTERNS <const> = { "a+$", "a*$", "a-$", "a*b", "a+b", "a-b", "[ab]+ ", "[^a]*a$", "%s*b", "%s+$", ".*b", ".+ ", ".-b ",
   "(a+)b", "(a*)()b", "()a+$", "((a+)b)$", "(a+)(b*)$", "a+a", "a*ab", "a+%f[b]", "a*%f[%z]", "%a+%s", "a+b?$", "a?b",
   "a", "ab+", "(a)%1", "(a+)%1$", "(a*)b%1", "(a-)b%1$", "%bab", "%f[a]a+ ", "", "$", "b*", "[%s]*$",
-  "a%a*$", "a?a*$", "a?a-$", "a*.*b ", "a-.-b ", "a*a*b*$", "(a*)(.-)a*b$", "a?b*a* a", "(a?)a*%1b", "(a)%1a*$",
+  "a%a*$", "a?a*$", "a?a-$", "a*.*b ", "a-.-b ", "a*a*b*$", "(a*)(.-)a*b$", "a?b*a* a", "(a?)a*%1b", "(a)%1a*$", "(.-)a*bab%1", "(.*)b*bb%1",
   ("a*"):rep(20) .. "b$", ("a-"):rep(20) .. "$",
   "a-", "%b*+", "(a+)%b %%1", "(a-)%b %%1b" }
 
@@ -29,7 +29,7 @@ local function texts(): {string}
     end
     from = upto + 1
   end
-  for _, text in ipairs({ "bb*b+", "*+", "aa %a", "aaa %ab" }) do out[#out + 1] = text end
+  for _, text in ipairs({ "bb*b+", "*+", "aa %a", "aaa %ab", "bbbab", "ababbab" }) do out[#out + 1] = text end
   for i = 1, #out do
     local later = "bbbbbbb" .. assert(out[i])
     out[#out + 1] = later
@@ -100,7 +100,7 @@ local function test_a_long_run_is_searched_once()
   local run = ("a"):rep(size)
   for _, pattern in ipairs({ "a+$", "a*$", "a-$", "(a+)$", "()a+$", "[^b]*$", "%a*c", ".*c", ".-c",
     "aa*$", "a?a*$", "(a)(a-)$", "a*.*c", "a-.-c", "a+a+a+$", "aaa*a?a*c", "(b?)%1a*$",
-    "a+" .. ("b*c-"):rep(12) .. "d" }) do
+    "a+" .. ("b*c-"):rep(16) .. "d" }) do
     local text = run .. "b"
     local from = text:find(pattern)
     assert(from == nil or from > size, pattern)
