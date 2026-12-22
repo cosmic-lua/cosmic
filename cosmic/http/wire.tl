@@ -1441,14 +1441,16 @@ local class StepParser is wire.Parser
         local got = size - pos + 1
         if most ~= nil and most < got then got = most end
         if got > self.body_bytes - self.body_size then return over_body(self) end
-        local piece = chunk:sub(pos, pos + got - 1)
+        -- A chunk that is all body, as most of a long one are, goes on
+        -- as it is: a copy costs as much as its read.
+        local piece = if pos == 1 and got == size then chunk else chunk:sub(pos, pos + got - 1) end
         self.body_size = self.body_size + got
         self.used = self.used + got
         return { step = "data", next = pos + got, piece = piece, code = 0, reason = "" }
       else
         local want = self.left
         if most ~= nil and most < want then want = most end
-        local piece = chunk:sub(pos, pos + want - 1)
+        local piece = if pos == 1 and want >= size then chunk else chunk:sub(pos, pos + want - 1) end
         pos = pos + #piece
         self.body_size = self.body_size + #piece
         self.used = self.used + #piece
