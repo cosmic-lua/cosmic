@@ -8,6 +8,7 @@
 -- new grammar's, and the guarantee these tests hold, that a slot of the wrong safe type is refused, is the checker's.
 local Fs = require("cosmic.fs")
 local Html = require("cosmic.html")
+local Slots = require("cosmic.template.slots")
 local GrammarMode = require("internal.build.grammar_mode")
 local Test = require("cosmic.test")
 local importer = require("internal.build.importer")
@@ -78,6 +79,11 @@ local function project(tmp: string, case: string, files: {string: string}): {str
   return compile(root)
 end
 
+--- `value` as generated code's `require` answers it, which has no one type.
+local function untyped(value: any): any
+  return value
+end
+
 -- TODO: once a `load` environment can hold a module and a function together without `any` (or a test can hand
 -- `require` the real [`cosmic.html`] another way), [`load_module`] returns it typed and loses its `any_use`.
 
@@ -87,7 +93,9 @@ local function load_module(lua: {string: string}, path: string, loaded?: mut {st
   local held: mut {string: any} = loaded or {}
   local function req(name: string): any
     if name == "cosmic.html" then
-      return Html -- checked: any_use
+      return untyped(Html)
+    elseif name == "cosmic.template.slots" then
+      return untyped(Slots)
     end
     if held[name] == nil then
       local env: mut {string: any} = setmetatable({}, { __index = _G }) -- checked: setmetatable_call, unchecked_binding

@@ -427,3 +427,31 @@ local function test_the_assets_arrive_through_the_middleware_of_the_app()
   assert(Web.test_client(app):get(Htmx.path()).status == 200)
   assert(seen[1] == Htmx.path())
 end
+
+local function trigger_of(events: {Htmx.Trigger}): string
+  return Html.raw_trigger(assert(Htmx.trigger(events)))
+end
+
+local function test_a_trigger_is_written_from_events_and_modifiers()
+  assert(trigger_of({ { event = "click" } }) == "click")
+  assert(trigger_of({ { event = "load" }, { every_ms = 2000 } }) == "load, every 2000ms")
+  assert(trigger_of({ { event = "keyup", changed = true, delay_ms = 500, from = "#search-1", queue = "last" } }) ==
+      "keyup changed delay:500ms from:#search-1 queue:last")
+  assert(trigger_of({ { event = "sse:row.new", once = true, consume = true, throttle_ms = 0, from = "body" } }) ==
+      "sse:row.new once consume throttle:0ms from:body")
+end
+
+local function test_a_trigger_refuses_what_htmx_would_read_as_another_or_as_script()
+  local cases: {{Htmx.Trigger}} = { {}, { {} }, { { event = "" } }, { { event = "every" } }, { { event = "click[alert(1)]" } },
+    { { event = "click, load" } }, { { event = "click once" } }, { { event = "click\n" } }, { { event = "[x]" } },
+    { { event = "a'b" } }, { { event = "1" } }, { { event = "caf\u{e9}" } }, { { every_ms = 0 } }, { { every_ms = -1 } },
+    { { every_ms = 2147483648 } }, { { every_ms = 10, once = true } }, { { event = "load", every_ms = 10 } },
+    { { event = "click", delay_ms = -1 } }, { { event = "click", throttle_ms = 2147483648 } },
+    { { event = "click", from = "#a, [x]" } }, { { event = "click", from = "closest form" } },
+    { { event = "click", from = "" } }, { { event = "click", from = "#1" } },
+    { { event = "click" }, { event = "x[y]" } } }
+  for index, case in ipairs(cases) do
+    local made, why = Htmx.trigger(case)
+    assert(made == nil and tostring(why):find("htmx: trigger: ", 1, true) == 1, tostring(index) .. ": " .. tostring(why))
+  end
+end

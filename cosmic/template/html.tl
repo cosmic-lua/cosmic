@@ -12,7 +12,7 @@
 ---
 --- The template is checked as a file's is, with `{{use htmx}}` always on: each slot is escaped by where it lands in the
 --- markup, a slot where no escaping is right (an unquoted value, an `on...` or `style` attribute, `hx-on*`,
---- `hx-trigger`, a tag name) is refused with its line and column in the file, and a value of the wrong type for its
+--- a piece of an `hx-trigger`, a tag name) is refused with its line and column in the file, and a value of the wrong type for its
 --- place (a `SafeHtml` in an attribute, a string in `hx-vals`) is a type error at the call. A `SafeHtml` in a text slot
 --- is taken as it is, so one call's markup goes into another's, and an `{{if}}` inside a tag writes an attribute or
 --- leaves it out (`<details{{if .open}} open{{end}}>`). The template has no header and no `{{define}}`, and it ends in
@@ -28,18 +28,16 @@
 --- @public
 
 local Html = require("cosmic.html")
+-- What a lowered call's function requires. The build follows a module's requires as they are written, before it lowers
+-- its templates, so this is what brings the escapers with every module that takes a template from this one.
+local _ = require("cosmic.template.slots")
 
 local record Markup
-  --- An `html` template filled from the value it reads, as a lowered call makes it ([`Markup.fill`]).
-  record Filled
-    --- The markup the template made, each slot escaped for its place.
-    html: Html.SafeHtml
-  end
-
-  --- What a parameter that takes an `html` template is declared as: the template, or what a build lowered it to. A
+  --- What a parameter that takes an `html` template is declared as: the template, or the markup a build's lowering
+  --- made of it ([`Markup.fill`]). A
   --- function whose first parameter is one, and whose second is the value the template reads (`data?: any`), takes a
   --- template as [`Markup.html`] does.
-  type Source = string | Filled
+  type Source = string | Html.SafeHtml
 end
 
 --- Markup made from an `html` template and the value it is given, as dot and as `$`.
@@ -51,7 +49,7 @@ end
 --- @return Html.SafeHtml The markup
 function Markup.html(src: Markup.Source, data?: any): Html.SafeHtml
   local _ = data
-  if src is Markup.Filled then return src.html end
+  if not src is string then return src end
   error("cosmic.template.html: Markup.html takes its template as a string literal, which the build turns into " ..
       "code; this one was not: " .. string.format("%q", src:sub(1, 60)), 2)
 end
@@ -61,9 +59,9 @@ end
 --- function, this vouches for its text as [`Html.trust`] does.
 --- @param render function The template, lowered
 --- @param data T The value the template reads
---- @return Markup.Filled The markup
-function Markup.fill<T>(render: function(d: T): string, data: T): Markup.Filled
-  return { html = Html.trust(render(data)) }
+--- @return Html.SafeHtml The markup
+function Markup.fill<T>(render: function(d: T): string, data: T): Html.SafeHtml
+  return Html.trust(render(data))
 end
 
 return Markup

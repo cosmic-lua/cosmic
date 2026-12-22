@@ -8,9 +8,12 @@ local Pipeline = require("internal.build.pipeline")
 local TemplateLower = require("internal.build.template_lower")
 local standalone = require("internal.build.standalone")
 -- The modules the snippets below require: the store carries their stubs for a test that names them.
+local type Bench = require("cosmic.bench")
 local type _ = require("cosmic.html")
+local Markup = require("cosmic.template.html")
 local type _ = require("cosmic.template")
 local type _ = require("cosmic.template.html")
+local type _ = require("cosmic.template.slots")
 
 --- What `text` checked alone as `t.tl` makes.
 local function checked(text: string): Pipeline.Alone
@@ -191,6 +194,32 @@ local function test_an_html_template_of_a_wrong_type_for_its_place_is_a_type_err
   assert(told:find("t.tl:4:", 1, true) ~= nil, told)
 end
 
+local function test_an_html_template_makes_no_escaper_and_no_safe_value_of_its_own()
+  local made = checked(HTML_HEAD .. 'return Html.raw(Template.html("<b title=\'{{.a}}\'>{{.b}}{{.a}}</b>", { a = "x", b = "y" }))\n')
+  local code = assert(made.code)
+  assert(run(made) == "<b title='x'>yx</b>")
+  -- One function, the template's; the escapers are the core's, and only the whole is made markup.
+  local _, functions = code:gsub("function", "")
+  assert(functions == 1, code)
+  assert(not code:find("escape", 1, true) and not code:find("raw_attr", 1, true), code)
+  -- The call reaches `fill` by the name it is made on.
+  assert(code:find("Template.html(Template.fill(function", 1, true), code)
+end
+
+local function test_a_condition_makes_no_function_either()
+  local made = checked(HTML_HEAD .. 'local a: string? = "x"\nreturn Html.raw(Template.html("{{if .a}}<b>{{.a}}</b>{{end}}", { a = a }))\n')
+  local code = assert(made.code, table.concat(made.lines, "\n"))
+  local _, functions = code:gsub("function", "")
+  assert(functions == 1, code)
+end
+
+local function test_a_lowered_call_on_no_name_requires_the_module_of_fill()
+  local made = checked('local Html = require("cosmic.html")\n' ..
+      'return Html.raw((require("cosmic.template.html")).html("<b>{{.}}</b>", "<"))\n')
+  assert(run(made) == "<b>&lt;</b>")
+  assert(assert(made.code):find('require("cosmic.template.html").fill(', 1, true), made.code)
+end
+
 local function test_a_template_names_nothing_that_shadows_a_local_where_it_stands()
   local made = checked(HTML_HEAD .. 'local function f(parts: {string}, d: string, v: integer, html: string): string\n' ..
       '  local p = Template.html(\'<b title="{{.d}}" hx-get="/x/{{.v}}">{{range .parts}}{{.}}{{end}}{{if .html}}!{{end}}</b>\', ' ..
@@ -204,4 +233,12 @@ local function test_an_html_template_given_no_literal_is_refused()
   assert(made.code == nil)
   local told = table.concat(made.lines, "\n")
   assert(told:find("t.tl:4:", 1, true) ~= nil and told:find("string literal", 1, true) ~= nil, told)
+end
+
+--- A row of a list, as a page writes one for each item: three slots, in an attribute, a URL and text.
+local function bench_an_inline_html_row_of_three_slots(b: Bench.B)
+  for _ = 1, b.n do
+    local _ = Markup.html('<li class="{{.kind}}"><a href="/s/{{.id}}">{{.name}}</a></li>',
+      { kind = "ok", id = "a1", name = "Some name" })
+  end
 end

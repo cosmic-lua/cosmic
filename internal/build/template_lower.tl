@@ -10,6 +10,8 @@
 --- Which functions take a template is read from the declarations of the modules a module requires ([`Lower.takers`]),
 --- so a module that takes a template the same way declares it, and nothing here names it.
 ---
+--- A call on the name of the module that has `fill` itself ([`Template.text`]) reaches it by that name, not a `require`.
+---
 --- Only three places of a call change: `require("cosmic.template").fill(` goes before the literal, the literal becomes
 --- the function, on as many lines as the literal took, and `)` goes after the data. Every other byte stays where it
 --- was, so a line of the module is the line it was, and a place after a call on its line moves by what the call grew by
@@ -167,6 +169,9 @@ function Lower.lower(text: string, name: string, chunk: Ast.Chunk, takes: Source
     literal: Ast.String
     data?: Ast.Exp
     mode: string
+    --- What the call reaches the module of `fill` by: the name it is itself made on, where that is the module, else a
+    --- `require` of it.
+    filler: string
   end
   --- The calls of an `html` taker given no literal, by their first argument: refused.
   local loose: mut {Ast.Exp} = {}
@@ -186,7 +191,9 @@ function Lower.lower(text: string, name: string, chunk: Ast.Chunk, takes: Source
     local literal = node.args[1]
     local mode = if module ~= nil then takes(module, callee.name) else nil end
     if mode ~= nil and literal ~= nil and literal.kind == "String" then
-      calls[#calls + 1] = { literal = literal, data = node.args[2], mode = mode }
+      local fills = FILLER[mode] or TEMPLATE
+      local filler = if object.kind == "Name" and module == fills then object.text else 'require("' .. fills .. '")' end
+      calls[#calls + 1] = { literal = literal, data = node.args[2], mode = mode, filler = filler }
     elseif mode == "html" and literal ~= nil then
       loose[#loose + 1] = literal
     end
@@ -234,7 +241,7 @@ function Lower.lower(text: string, name: string, chunk: Ast.Chunk, takes: Source
         body = made:gsub("\n", " ") .. string.rep("\n", lines)
       end
       splices[#splices + 1] = { offset = Lexer.offset(tokens, at), length = Lexer.length(tokens, at),
-        text = 'require("' .. (FILLER[call.mode] or TEMPLATE) .. '").fill(' .. body }
+        text = call.filler .. ".fill(" .. body }
       -- An html template with no slot and no data is lowered too, given nil: unlowered, it raises.
       local last = if data ~= nil then data.last else literal.last end
       local after = Lexer.offset(tokens, last) + Lexer.length(tokens, last)
