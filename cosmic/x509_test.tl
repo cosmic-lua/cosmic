@@ -329,4 +329,10 @@ local function test_read_refuses_an_extension_given_twice()
   -- AWS-LC refuses it first, or the reading does.
   assert(cert == nil and (tostring(why):find("given twice", 1, true) ~= nil or
     tostring(why):find("not an X.509 certificate", 1, true) ~= nil), tostring(why))
+  -- AWS-LC lets an extension it does not cache come twice: the reading alone refuses it.
+  local unknown = x509_fixture.issue({ name = "unknown", serial = 11, extensions = {
+    x509_fixture.extension("1.2.3.4", false, "\5\0"), x509_fixture.extension("1.2.3.4", false, "\5\0"),
+  } })
+  local again, again_why = X509.read(unknown.der)
+  assert(again == nil and tostring(again_why):find("the extension 1.2.3.4 is given twice", 1, true) ~= nil, tostring(again_why))
 end

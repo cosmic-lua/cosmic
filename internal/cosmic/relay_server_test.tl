@@ -1164,7 +1164,7 @@ local record Proxy
   server: Origin
 end
 
-local function proxy(status: string, answer?: string): Proxy
+local function proxy(status: string, answer?: string, closes?: boolean): Proxy
   local state: Proxy?
   local server = origin(function(conn: Net.Conn, seen: Origin)
     local text = ""
@@ -1177,9 +1177,9 @@ local function proxy(status: string, answer?: string): Proxy
     end
     assert(state, "the proxy is made before it is dialled").head = text
     if answer ~= nil then
-      -- The answer as given, and the connection held open after it.
+      -- The answer as given, and the connection held open after it unless it `closes`.
       local _, _ = conn:write(answer)
-      local _, _ = conn:read()
+      if closes ~= true then local _, _ = conn:read() end
       return
     end
     if status ~= "200" then
@@ -1410,6 +1410,33 @@ local function test_an_upstream_that_does_not_answer_in_time_is_told_so(tmp: str
     assert(line:find("^HTTP/1%.1 502 ") and line:find("the upstream proxy did not answer in time", 1, true), line)
     local _, _ = conn:close()
     finish(rig, through.server)
+  end)
+end
+
+--- An upstream proxy that closes before the end of its answer's head is
+--- told to the program as one that closed, not as one that took too long.
+local function test_an_upstream_that_closes_before_answering_is_told_so(tmp: string)
+  Poll.run(function()
+    local through = proxy("200", "HTTP/1.1 200 OK\r\n", true)
+    local up: Relay.Upstream = { host = "127.0.0.1", port = through.server.port, no_proxy = {}, addresses = { "127.0.0.1" } }
+    local rig = start(tmp, { grants = { "api.test:443", "127.0.0.1:" .. tostring(through.server.port) }, upstream = up })
+    local conn, head = connect_to(rig, "api.test:443")
+    local line = status_line(head)
+    assert(line:find("^HTTP/1%.1 502 ") and line:find("the upstream proxy closed without answering", 1, true), line)
+    local _, _ = conn:close()
+    finish(rig, through.server)
+  end)
+end
+
+--- A request whose wait is spent before its first read is refused as one that did not come in time.
+local function test_a_request_whose_wait_is_spent_at_once_times_out(tmp: string)
+  Poll.run(function()
+    local rig = start(tmp, { grants = { "api.test:443" }, timeouts = { head = 1 } })
+    local conn, head = connect_to(rig, "api.test:443")
+    local line = status_line(head)
+    assert(line:find("^HTTP/1%.1 408 "), line)
+    local _, _ = conn:close()
+    finish(rig)
   end)
 end
 

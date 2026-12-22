@@ -80,6 +80,8 @@ local record Seen
   mut root_at_path?: boolean
   --- The path a 401 names as `resource_metadata` in root mode (none where nil); the root metadata is served there.
   mut named?: string
+  --- Whether the root metadata names no authorization server.
+  mut no_servers?: boolean
 end
 
 local function json_reply(status: integer, value: {string: Json.Value}): HttpServer.Reply
@@ -127,15 +129,17 @@ local function serving(base: string, seen: Seen): function(HttpServer.Request): 
       return json_reply(200, doc)
     end
     local root = seen.root_resource
+    local named_servers: {Json.Value} = if seen.no_servers == true then {} else { base } end
+    local servers = Json.array(named_servers)
     if root ~= nil and req.path == "/.well-known/oauth-protected-resource" then
-      return json_reply(200, { resource = root, authorization_servers = { base } })
+      return json_reply(200, { resource = root, authorization_servers = servers })
     end
     if root ~= nil and req.path == seen.named then
-      return json_reply(200, { resource = root, authorization_servers = { base } })
+      return json_reply(200, { resource = root, authorization_servers = servers })
     end
     if root ~= nil and req.path == "/.well-known/oauth-protected-resource/mcp" then
       if seen.root_at_path == true then
-        return json_reply(200, { resource = root, authorization_servers = { base } })
+        return json_reply(200, { resource = root, authorization_servers = servers })
       end
       return json_reply(404, { error = "none" })
     end
@@ -405,6 +409,10 @@ local function test_a_client_takes_the_origin_as_the_resource_of_root_metadata()
     local named_none, named_why = client(base .. "/mcp", { 0 }):call("read", {})
     assert(named_none == nil and named_why.message:find("is for", 1, true) ~= nil,
       "metadata a challenge names elsewhere names the origin: " .. tostring(named_why))
+    seen.root_at_path, seen.named, seen.no_servers = false, nil, true
+    local serverless, serverless_why = client(base .. "/mcp", { 0 }):call("read", {})
+    assert(serverless == nil and serverless_why.message:find("names no authorization server", 1, true) ~= nil,
+      tostring(serverless_why))
   end))
 end
 
@@ -447,6 +455,7 @@ local function test_a_client_refuses_unsafe_endpoints_and_a_plain_403()
       { metadata = { token_endpoint = "http://auth.example.com/token" }, said = "is not https" },
       { metadata = { authorization_endpoint = "http://u@127.0.0.1/authorize" }, said = "has a user or a fragment" },
       { metadata = { token_endpoint = base .. "/token#f" }, said = "has a user or a fragment" },
+      { metadata = { token_endpoint = 5 }, said = "names no authorization or token endpoint" },
     }
     for _, case in ipairs(cases) do
       seen.metadata = case.metadata
