@@ -15,12 +15,13 @@
 --- **A failure as a value.** A function that answers its value alone or a [`cosmic.failure`] record (`(T) | (nil,
 --- Failure)`, or `(true) | (false, Failure)` for an effect) is the failure convention of the new grammar. A call of one
 --- that stands alone ignores the failure, and rule 1 refuses it. A value read alone from `(T) | (nil, Failure)` is `T?`,
---- whose nil is the failure: the checker holds it to a test, so its record may be left unread. Two places take that nil with
---- no test of it, and rule 1 refuses the call there: an `any` parameter, and the left of an `or`, whose right then stands
---- for every failure. The lone `boolean` of an effect is a dropped slot, as a `boolean, string` function's is. Rule 5
+--- whose nil is the failure: the checker holds it to a test, so its record may be left unread. Two places lose
+--- the failure with no one told, and rule 1 refuses the call there: an `any` parameter, which takes the nil untested, and
+--- the left of an `or` whose value is used, which goes on whatever the failure was (`f() or ""`, and `f() or g()` alike).
+--- A value put in a field or a name first is not followed to an `any`. The lone `boolean` of an effect is a dropped slot, as a `boolean, string` function's is. Rule 5
 --- holds a function whose signature is its own: one whose every return answers a value never fails. Where a slot declares the
---- signature, the slot declares the failure, so what fills it may never fail: a function literal handed to a typed
---- place, or a function of a record or class that an interface it lists declares ([`fills_slot`]). A named function stored
+--- signature, the slot declares the failure, so what fills it may never fail: a function literal put in a typed
+--- place, or a function of a record or class that lists an interface that declares it ([`fills_slot`]). A named function stored
 --- into a slot is let off by an exemption. Rules 2 to 4 need no reading of it, since the checker holds each return to one
 --- of the two lists. Any other function that returns one of several lists (`(true, R) | (false, E)`) no rule reads.
 ---
@@ -715,43 +716,106 @@ local function declares_failure_union(run: Run, rets: Ast.Rets?): boolean
   return false
 end
 
---- Whether an interface listed by the declaration `fn` is a function of (`function get(self)` in its body, or a statement
---- `function R.get(...)`) declares it.
-local function of_interface(run: Run, fn: Ast.Node): boolean
+--- The declaration that owns the function `fn`: the one whose body holds a method, or the one the names before the last of
+--- `function R.S.get(...)` name; nil where neither is found.
+local function owner_of(run: Run, fn: Ast.Node): Types.Decl?
+  local lowered = run.subject.lowered
   if (fn.kind == "Method") then
     local above = run.index.parent[Node.base(fn).id]
-    local decl = if above ~= nil then run.subject.lowered.decls[Node.base(above).id] else nil end
-    return decl ~= nil and Report.declaring(decl, fn.name.name) ~= nil
-  elseif (fn.kind == "Function") then
-    local names: mut {string} = {}
-    for _, part in ipairs(fn.path) do
-      names[#names + 1] = part.text
-    end
-    local own = table.remove(names)
-    local owner = table.concat(names, ".")
-    if own == nil or owner == "" then
-      return false
-    end
-    for _, decl in pairs(run.subject.lowered.decls) do
-      if table.concat(decl.names, ".") == owner and Report.declaring(decl, own) ~= nil then
-        return true
-      end
+    return if above ~= nil then lowered.decls[Node.base(above).id] else nil end
+  elseif not (fn.kind == "Function") or #fn.path < 2 then
+    return nil
+  end
+  local root = nth(fn.path, 1)
+  local entry = lowered.entries[run.subject.scoped.resolved[root.id] or 0]
+  local decl = if entry ~= nil then entry.decl else nil end
+  if decl == nil or #fn.path == 2 then
+    return decl
+  end
+  local names: mut {string} = { decl.name }
+  for i = 2, #fn.path - 1 do
+    names[#names + 1] = nth(fn.path, i).text
+  end
+  local wanted = table.concat(names, ".")
+  for _, nested in pairs(lowered.decls) do
+    if nested.name == wanted then
+      return nested
     end
   end
-  return false
+  return nil
 end
 
---- Whether the signature of `fn` is that of a slot declared elsewhere, whose failure it keeps though it may never fail: a
---- function an interface declares ([`of_interface`]), or a function literal, but for one a `local` with no type written binds.
-local function fills_slot(run: Run, fn: Ast.Node): boolean
-  if not (fn.kind == "FunctionLit") then
-    return of_interface(run, fn)
+--- The node that takes the value of `n` as it is, and the child of it that gives the value: past parentheses, an arm of an
+--- `if` expression, and the right of an `and` or an `or`.
+local function taker(run: Run, n: Ast.Node): Ast.Node?, Ast.Node
+  local at = n
+  local above = run.index.parent[Node.base(at).id]
+  while above ~= nil do
+    local passes = (above.kind == "Paren") or (above.kind == "IfExp") or (above.kind == "ExpArm") and above.value == at or
+      (above.kind == "Binary") and (above.op == "and" or above.op == "or") and above.right == at
+    if not passes then
+      break
+    end
+    at = above
+    above = run.index.parent[Node.base(at).id]
   end
-  local above = run.index.parent[Node.base(fn).id]
-  if above ~= nil and (above.kind == "Local") then
-    return #above.types > 0
+  return above, at
+end
+
+--- Whether the parameter of the call `call` that its argument `given` lands in is an `any`, and the type of the
+--- parameter after it, which a second result lands in: nil where there is none, or `given` is not the last argument.
+local function lands_in_any(run: Run, call: Ast.Node, given: Ast.Node): boolean, Types.Type?
+  local f = callee_fn(run, call)
+  if f == nil or not ((f.tag == "fn")) then
+    return false, nil
+  end
+  -- A method call's receiver is the first parameter.
+  local receiver = if (call.kind == "MethodCall") then 1 else 0 end
+  local args = arguments_of(call)
+  for i, held in ipairs(args) do
+    if held == given then
+      local param, spare = f.params[i + receiver], f.params[i + receiver + 1]
+      return tag_of(if param ~= nil then param.type else f.rest end) == "any",
+        if i == #args and spare ~= nil then spare.type else nil end
+    end
+  end
+  return false, nil
+end
+
+--- Whether a type written elsewhere says what the place `n` is put in holds. None does where a `local` with no type
+--- written binds it, alone or in a table; nor does an `any` parameter.
+local function in_typed_place(run: Run, n: Ast.Node): boolean
+  local above, at = taker(run, n)
+  if above == nil then
+    return true
+  elseif (above.kind == "Local") then
+    for i, value in ipairs(above.values) do
+      if value == at then
+        return above.types[i] ~= nil
+      end
+    end
+  elseif (above.kind == "Named") or (above.kind == "Keyed") or (above.kind == "Positional") then
+    local constructor = run.index.parent[Node.base(above).id]
+    return constructor == nil or in_typed_place(run, constructor)
+  elseif is_call(above) then
+    local any, _ = lands_in_any(run, above, at)
+    return not any
   end
   return true
+end
+
+--- Whether a slot declares the signature of `fn`, and so the failure that `fn` need never answer: an interface that the
+--- owner of `fn` lists, or the typed place a function literal is put in.
+local function fills_slot(run: Run, fn: Ast.Node): boolean
+  if (fn.kind == "FunctionLit") then
+    return in_typed_place(run, fn)
+  end
+  local owner = owner_of(run, fn)
+  if owner == nil then
+    return false
+  end
+  local name = if (fn.kind == "Method") then fn.name.name elseif (fn.kind == "Function") then nth(fn.path, #fn.path).text else "" end
+  return Report.declaring(owner, name) ~= nil
 end
 
 --- Rule 5 over a function that declares a value alone or a failure ([`declares_failure_union`]): where every return
@@ -901,38 +965,45 @@ local function takes_failure(t: Types.Type?): boolean
   return is_failure_record(t)
 end
 
---- Where the value read alone from `call`, a call of a `(T) | (nil, Failure)` function, goes with no test of its nil, as
---- the words of a problem; "" where the checker holds it to one. A last argument whose failure lands in the parameter after
---- it is handed on whole.
-local function untested(run: Run, call: Ast.Node): string
-  local at = call
+--- Whether only the truth of `n` is read: it is a condition, or an operand of `not`, or of an `and` or `or` that is one.
+local function is_condition(run: Run, n: Ast.Node): boolean
+  local at = n
   local above = run.index.parent[Node.base(at).id]
-  while above ~= nil and (above.kind == "Paren") do
+  while above ~= nil do
+    if (above.kind == "Arm") or (above.kind == "ExpArm") or (above.kind == "While") or (above.kind == "Repeat") then
+      return above.cond == at
+    elseif (above.kind == "Unary") then
+      return above.op == "not"
+    elseif (above.kind == "Binary") then
+      if above.op == "and" and above.left == at then
+        return true
+      elseif above.op ~= "and" and above.op ~= "or" then
+        return false
+      end
+    elseif not (above.kind == "Paren") then
+      return false
+    end
     at = above
     above = run.index.parent[Node.base(at).id]
   end
+  return false
+end
+
+--- Where the value read alone from `call`, a call of a `(T) | (nil, Failure)` function, loses its failure with no one
+--- told, as the words of a problem; "" where the checker holds the value to a test, or the failure is handed on beside it.
+local function unread(run: Run, call: Ast.Node): string
+  local above, at = taker(run, call)
   if above == nil then
     return ""
   elseif (above.kind == "Binary") then
-    return if above.op == "or" and above.left == at then "`or` takes any failure for the value on its right" else "" end
+    -- `f() or g()` in a condition tests the nil, as `f()` alone there does.
+    return if above.op == "or" and not is_condition(run, above) then "`or` drops it and goes on with what is on its right" else "" end
   elseif not is_call(above) or is_assert(above) then
     return ""
   end
-  local f = callee_fn(run, above)
-  if f == nil or not ((f.tag == "fn")) then
-    return ""
-  end
-  -- A method call's receiver is the first parameter.
-  local receiver = if (above.kind == "MethodCall") then 1 else 0 end
-  local args = arguments_of(above)
-  for i, given in ipairs(args) do
-    if given == at then
-      local param, after = f.params[i + receiver], f.params[i + receiver + 1]
-      local handed_on = i == #args and at == call and after ~= nil and takes_failure(after.type)
-      if tag_of(if param ~= nil then param.type else f.rest end) == "any" and not handed_on then
-        return callee_text(above) .. " takes `any`, so nothing tests the value for nil"
-      end
-    end
+  local any, spare = lands_in_any(run, above, at)
+  if any and not (at == call and takes_failure(spare)) then
+    return callee_text(above) .. " takes `any`, so nothing tests the value for nil"
   end
   return ""
 end
@@ -2078,9 +2149,9 @@ function SyntaxContracts.check(subject: Subject, given?: Rules.Exemptions, decla
       elseif head == "nil" then
         -- A value read alone from `(T) | (nil, Failure)` is `T?`: bound or tested, its nil is the failure, the record left
         -- unread. An effect's lone `boolean` is no such value, and is held as a dropped slot.
-        local why = untested(run, n)
+        local why = unread(run, n)
         if why ~= "" then
-          report(run, line_of(subject, n), string.format("%s: its failure is never tested: %s; bind both results and " ..
+          report(run, line_of(subject, n), string.format("%s: its failure is never read: %s; bind both results and " ..
               "test the failure, or discard it on purpose: local v, _ = ...", callee_text(n), why))
         end
       else

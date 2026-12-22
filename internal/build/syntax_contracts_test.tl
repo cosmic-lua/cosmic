@@ -720,16 +720,19 @@ end
 
 local function test_a_failure_that_no_test_reads_is_refused_where_a_value_is_handed_on()
   local any = "takes `any`, so nothing tests the value for nil"
-  local other = "`or` takes any failure for the value on its right"
+  local other = "`or` drops it and goes on with what is on its right"
   for body, wanted in pairs({
       ["use(f(1))"] = any, ["use((f(1)))"] = any, ["use(f(1), 2)"] = any, ["use(1, f(1))"] = any, ["print(tostring(f(1)))"] = any,
       ["local function one(_v: any) end\none(f(1))"] = any, ["l:note(f(1))"] = any, ["use(o:from_field(1))"] = any,
       ["use(f(1) or 0)"] = other, ["local v = f(1) or 0\nuse(v)"] = other, ["local v = (f(1)) or 0\nuse(v)"] = other,
       ["local v = c:from_body() or f(2)\nuse(v)"] = other,
+      -- past an `if` expression, and the right of an `and` or an `or`
+      ["use(if c.n > 0 then f(1) else 0 end)"] = any, ["use(c.n > 0 and f(1))"] = any,
+      ["local v = (if c.n > 0 then f(1) else nil end) or 0\nuse(v)"] = other, ["local m: integer? = nil\nlocal v = m or f(1) or 0\nuse(v)"] = other,
   }) do
     local notes = "local record L\n  note: function(L, any)\nend\nlocal l: L = { note = function(_: L, _v: any) end }\n"
     local said = after(METHODS .. notes, body .. "\n")
-    assert(#said == 1 and said[1]:find("its failure is never tested", 1, true) ~= nil and said[1]:find(wanted, 1, true) ~= nil,
+    assert(#said == 1 and said[1]:find("its failure is never read", 1, true) ~= nil and said[1]:find(wanted, 1, true) ~= nil,
       body .. ": " .. table.concat(said, "\n"))
   end
   -- the checker holds a value typed `T?` to a test, a name bound beside it says that the failure is dropped on purpose, and a
@@ -738,6 +741,9 @@ local function test_a_failure_that_no_test_reads_is_refused_where_a_value_is_han
       "local v = f(1)\nif v ~= nil then use(v) end", "local v, _ = f(1)\nuse(v or 0)", "if f(1) == 1 then use(1) end",
       "local function took(_v: integer?) end\ntook(f(1))", "local function both(_v: any, _why?: Failure) end\nboth(f(1))",
       "local v = 0 or f(1)\nuse(v)", "use(assert(f(1)))", "use(f(1)! or 0)",
+      -- a condition tests the nil
+      "if f(1) or f(2) then use(1) end", "while (f(1) or f(2)) and c.n > 0 do use(1) end", "use(not (f(1) or f(2)))",
+      "use(if f(1) or f(2) then 1 else 2 end)", "repeat use(1) until f(1) or f(2)",
   }) do
     local said = after(METHODS, body .. "\n")
     assert(#said == 0, body .. ": " .. table.concat(said, "\n"))
@@ -751,10 +757,18 @@ local function test_a_function_that_never_fails_is_let_off_only_where_a_slot_dec
       ["C:get"] = "local class C\n  n: integer\n  " .. get .. "end\nlocal _: C = { n = 1 }\n",
       ["D.get"] = "local record D\n  n: integer\nend\nfunction D.get(self: D): (integer) | (nil, Failure)\n  return self.n + 1\nend\n" ..
         "local _: D = { n = 1 }\n",
+      -- the `D` that lists the interface is another
+      ["D.get "] = "local interface Source\n  n: integer\n  get: function(Source): (integer) | (nil, Failure)\nend\n" ..
+        "local function z()\n  local class D is Source\n    n: integer\n  " .. get .. "  end\n  local _: D = { n = 1 }\nend\nuse(z)\n" ..
+        "local record D\n  n: integer\nend\nfunction D.get(self: D): (integer) | (nil, Failure)\n  return self.n + 1\nend\n" ..
+        "local _: D = { n = 1 }\n",
+      ["a function literal "] = "local g = (function(): (integer) | (nil, Failure) return 1 end)\nlocal v, e = g()\nuse(v, e)\n",
+      ["a function literal  "] = "local g = { get = function(): (integer) | (nil, Failure) return 1 end }\nlocal v, e = g.get()\nuse(v, e)\n",
+      ["a function literal   "] = "use(function(): (integer) | (nil, Failure) return 1 end)\n",
       ["a function literal"] = "local g = function(): (integer) | (nil, Failure) return 1 end\nlocal v, e = g()\nuse(v, e)\n",
   }) do
     local said = after(UNION, body)
-    assert(#said == 1 and said[1]:find(name .. ": " .. never, 1, true) ~= nil, name .. ": " .. table.concat(said, "\n"))
+    assert(#said == 1 and said[1]:find(name:gsub(" +$", "") .. ": " .. never, 1, true) ~= nil, name .. ": " .. table.concat(said, "\n"))
   end
   local source = "local interface Source\n  n: integer\n  get: function(Source): (integer) | (nil, Failure)\nend\n"
   for _, body in ipairs({

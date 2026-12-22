@@ -689,7 +689,7 @@ end
 
 --- Has `fields` send the user info of `parts`, if any, as Basic
 --- credentials, unless the caller names an Authorization of its own.
---- Why it cannot, where an escape in the user info is malformed.
+--- Returns nil, or why it cannot: a malformed escape in the user info.
 local function sign(parts: Url.Parts, fields: mut {string:string}, names: {string:string}): Failure?
   local info = parts.userinfo
   if info == nil or names["authorization"] ~= nil then return nil end

@@ -732,6 +732,21 @@ local function test_a_malformed_escape_in_the_user_info_is_refused_before_a_conn
   end)
 end
 
+local function test_a_malformed_escape_in_the_user_info_of_a_redirect_is_refused()
+  local requests = 0
+  scripted(function(conn: Net.Conn, n: integer)
+    requests = n
+    local _ = asked_of(conn)
+    local _, _ = conn:write(reply("302 Found", "Location: http://bob:50%@other.test/x\r\n", ""))
+  end, function(port: integer)
+    local got, why = Http.request("GET", "http://peer.test:" .. tostring(port) .. "/",
+      { timeout_ns = Clock.seconds(10), dial = to_loopback({ count = 0 }) })
+    assert(got == nil and tostring(why):find("not followed by two hex digits", 1, true) ~= nil, tostring(why))
+    assert(tostring(why):find("50%", 1, true) == nil, tostring(why))
+  end)
+  assert(requests == 1)
+end
+
 local function test_a_response_is_read_past_interim_ones_and_a_malformed_one_fails()
   local T = Clock.seconds(10)
   local got, why = answered("HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 103 Early Hints\r\nLink: </x>\r\n\r\n" ..
