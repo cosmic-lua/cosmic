@@ -323,8 +323,8 @@ local record Http
   --- With `decompress` the limit counts the decoded bytes.
   --- [`Http.open`] and the downloads take no `max_bytes`: their caller
   --- reads the body a chunk at a time. A response's headers are bounded
-  --- by curl: 300 KiB in one response, and twenty times that across the
-  --- redirects of one request, past which it fails.
+  --- to 300 KiB, past which the request fails; curl also bounds those of
+  --- all the redirects of one request, to twenty times that.
   ---
   --- While the innermost open [`Signal.guard`] has caught SIGHUP, SIGINT or SIGTERM
   --- that nothing has read, an open fails with "interrupted", and so
@@ -339,8 +339,8 @@ local record Http
   --- `low_speed_bytes` (default 1) per second for `low_speed_ns`
   --- (default 60 seconds) straight; 0 turns either check off.
   --- `timeout_ns` bounds the whole request, and every request states
-  --- it ([`Http.FOREVER`] for no bound): one without it raises. The
-  --- transfer counts them in milliseconds, and `low_speed_ns` in whole
+  --- it ([`Http.FOREVER`] for no bound): one without it raises. curl
+  --- counts them in milliseconds, and `low_speed_ns` in whole
   --- seconds, each rounded up, so no span but 0 is read as none.
   --- `digests` is read only by [`Http.download`].
   ---
@@ -370,9 +370,9 @@ local record Http
   --- against the URL's host, and a followed redirect calls `dial` again
   --- for the host and port it names, whatever they are. No proxy is
   --- used, and no name is resolved. The connection is the request's to
-  --- close. One whose response is read to its end is kept, for two
-  --- minutes at most, for a later request with the same `dial` function
-  --- to the same host and port, with the same `classical`, `roots`,
+  --- close. One whose response is read to its end is kept for a later
+  --- request of the same [`Poll.run`], within two minutes, with the same
+  --- `dial` function to the same host and port, with the same `classical`, `roots`,
   --- `ca`, `pin` and `identity`, which then dials nothing: so make the
   --- function once, and pass it to each request, rather than a new one
   --- per request. No request without `dial`, or with another function,
@@ -397,7 +397,11 @@ local record Http
   --- are read as [`cosmic.http.message`] reads them, stricter than curl:
   --- a line that ends in a bare LF, or is folded, fails the request. So
   --- does a Content-Length or Transfer-Encoding in `headers`, which the
-  --- request writes itself.
+  --- request writes itself, a header named there twice in two cases, and
+  --- a URL [`Url.parse`] refuses: one with no scheme, or an IPv6 address
+  --- with a zone. A 304 is never followed, whatever its Location. The
+  --- low-speed check counts what is sent once the connection has taken
+  --- 16 KiB of it, or all of a body up to 64 KiB.
   ---
   --- `script` is for tests: instead of connecting anywhere, the Nth
   --- connection curl opens (one request each) reads `script[N]` as the
@@ -463,7 +467,7 @@ local record Http
   --- request waits the longer of the two, not their sum. A request
   --- that fails to connect still counts as a start. Each call and each
   --- retry attempt is paced, not each redirect hop followed inside one
-  --- open (curl follows them there). A caller who needs every hop paced
+  --- open. A caller who needs every hop paced
   --- passes `follow = false` and follows `Location` itself, as the
   --- [pacing guide](../../doc/guides/http-pacing.md#every-redirect-hop)
   --- shows. The same entry points as `retry` pace. The wait ends as a
@@ -568,7 +572,8 @@ local record Http
     --- A certificate and its key to present to an https server that asks
     --- for one (mutual TLS), as [`Tls.ClientOptions.identity`]: see above.
     identity?: Tls.Pair
-    --- The HTTP version: "1.1", the default, through curl; or "2",
+    --- The HTTP version: "1.1", the default, through curl but
+    --- with `dial`; or "2",
     --- through [`cosmic.http.h2`] with no curl: TLS that must choose
     --- `h2` by ALPN for https, and HTTP/2 from the first byte (h2c, prior
     --- knowledge) for http. Version 2 opens one connection per request
@@ -1489,9 +1494,13 @@ local function fetched(url: string, opts: Http.Options, sent: Sent?, headers: {s
   end
   local method = method_of(sent)
   local body = sent and sent.body
-  -- As core/http.c's set_method: a HEAD sends no body, and a POST always
-  -- says how long its is.
-  if method == "HEAD" then body = nil elseif method == "POST" and body == nil then body = "" end
+  -- As core/http.c's set_method: a HEAD sends no body, and an HTTP/1.1
+  -- POST always says how long its is.
+  if method == "HEAD" then
+    body = nil
+  elseif method == "POST" and body == nil and opts.dial ~= nil then
+    body = ""
+  end
   local got, why = require("cosmic.http.fetch").open(url, method, { body = body, length = sent and sent.length }, {
     dial = opts.dial, headers = headers, follow = opts.follow, max_redirects = opts.max_redirects,
     redirect_protocols = opts.redirect_protocols, connect_timeout_ns = opts.connect_timeout_ns,
@@ -1560,7 +1569,7 @@ local function opened(url: string, opts: Http.Options, sent: Sent?): (Response) 
   if raw == nil then
     return nil, Failure.of_words(unmade)
   end
-  -- None with version 2, which [`fetched`] refuses them with.
+  -- Unused with version 2: [`fetched`] refuses them.
   local policy = retry_of(opts, CALLER - 1)
   local pacer = pace_of(opts, CALLER - 1)
   local attempt = 1

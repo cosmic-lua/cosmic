@@ -868,7 +868,7 @@ local function test_a_transfer_slower_than_low_speed_bytes_fails_and_a_slow_read
       dial = to_loopback({ count = 0 }) }
     local slow <close> = assert(Http.open(url, opts))
     local text, why = Stream.read_all(slow)
-    assert(text == nil and why.kind == "timeout" and why.message:find("fewer than 1000 bytes a second", 1, true) ~= nil,
+    assert(text == nil and why.kind == "timeout" and why.message:find("under opts.low_speed_bytes, 1000 a second, for 0.2 s", 1, true) ~= nil,
       tostring(why))
     local held <close> = assert(Http.open(url, opts))
     local _, _ = Clock.sleep(Clock.ms(500))
@@ -880,5 +880,165 @@ local function test_dial_with_version_2_says_it_is_not_taken()
   Poll.run(function()
     local none, why = Http.get("http://x.test/", { timeout_ns = Clock.seconds(1), version = "2", dial = to_loopback({ count = 0 }) })
     assert(none == nil and tostring(why):find('opts.version "2" does not take opts.dial yet', 1, true) ~= nil, tostring(why))
+  end)
+end
+
+--- A connection whose request was answered before all of its body went
+--- is not kept: the rest of the body would be read as a request.
+local function test_a_connection_answered_before_its_body_went_is_not_kept()
+  local calls: Calls = { count = 0 }
+  local dial = to_loopback(calls)
+  scripted(function(conn: Net.Conn, _: integer)
+    local _ = asked_of(conn)
+    assert(conn:write(reply("413 Content Too Large", "", "no")))
+    local _, _ = Clock.sleep(Clock.seconds(5))
+  end, function(port: integer)
+    local url = "http://peer.test:" .. tostring(port) .. "/"
+    for _, body in ipairs({ ("x"):rep(32 << 20), "" }) do
+      local got = assert(Http.request("POST", url, { timeout_ns = Clock.seconds(10), body = body, dial = dial }))
+      assert(got.status == 413, tostring(got.status))
+    end
+  end)
+  assert(calls.count == 2, tostring(calls.count))
+end
+
+--- The time a write takes, and what it moved, count together.
+local function test_a_body_sent_before_a_slow_answer_counts_as_moved()
+  scripted(function(conn: Net.Conn, _: integer)
+    local _ = asked_of(conn)
+    local _, _ = Clock.sleep(Clock.ms(350))
+    assert(conn:write(reply("200 OK", "", "ok")))
+  end, function(port: integer)
+    local dial = function(_: string, to: integer): (Net.Conn) | (nil, Failure)
+      return Net.connect(Net.tcp("127.0.0.1", to))
+    end
+    local got, why = Http.request("POST", "http://peer.test:" .. tostring(port) .. "/",
+      { timeout_ns = Clock.seconds(10), body = ("x"):rep(60000), low_speed_bytes = 1000, low_speed_ns = Clock.ms(300), dial = dial })
+    assert(got ~= nil and got.body == "ok", tostring(why))
+  end)
+end
+
+local function test_a_killed_request_leaves_no_task_that_holds_the_run()
+  local began = Clock.monotonic_ns()
+  scripted(function(conn: Net.Conn, _: integer)
+    local _ = asked_of(conn)
+    local _, _ = Clock.sleep(Clock.seconds(20))
+  end, function(port: integer)
+    local asking = Poll.spawn(function()
+      local _, _ = Http.request("POST", "http://peer.test:" .. tostring(port) .. "/",
+        { timeout_ns = Http.FOREVER, body = ("x"):rep(32 << 20), dial = to_loopback({ count = 0 }) })
+    end)
+    local _, _ = Clock.sleep(Clock.ms(100))
+    asking:kill()
+  end)
+  local took = Clock.monotonic_ns() - began
+  assert(took < Clock.seconds(5), tostring(took))
+end
+
+--- Stacks no task runs any more keep their connections open and quiet:
+--- a later run must not take one for a good one.
+local function test_a_connection_of_an_ended_run_is_not_used_though_it_looks_open()
+  local asked = 0
+  local current: Netstack.Stack? = nil
+  local dial = function(_: string, port: integer): (Net.Conn) | (nil, Failure)
+    asked = asked + 1
+    return assert(current):dial("100.64.1.2", port, { timeout_ns = Clock.seconds(5) })
+  end
+  for round = 1, 2 do
+    Poll.run(function()
+      local a, b = pair()
+      current = a
+      local listener = assert(b:listen(80))
+      local tasks = {
+        Poll.spawn(function() a:run() end),
+        Poll.spawn(function() b:run() end),
+        Poll.spawn(function()
+          local conn = assert(listener:accept())
+          local _ = asked_of(conn)
+          assert(conn:write(reply("200 OK", "", "ok")))
+          local _, _ = conn:read()
+        end),
+      }
+      local got, why = Http.get("http://peer.test/", { timeout_ns = Clock.seconds(5), dial = dial })
+      assert(got ~= nil and got.body == "ok", tostring(round) .. ": " .. tostring(why))
+      for _, task in ipairs(tasks) do
+        task:kill()
+      end
+    end)
+  end
+  assert(asked == 2, tostring(asked))
+end
+
+local function test_a_kept_connection_serves_no_request_with_another_identity_or_classical()
+  local calls: Calls = { count = 0 }
+  local dial = to_loopback(calls)
+  assert(Server.serving({
+    tls = Tls.certs(Tls.static({ { cert = fixture("a.pem"), key = fixture("a.key") } }),
+      { clients = { ca = fixture("client-ca.pem"), required = false } }),
+    handle = function(req: Server.Request): Server.Reply
+      local peer = assert(req.tls).peer
+      return { status = 200, body = if peer ~= nil then "known" else "unknown" end }
+    end,
+  }, function(address: Net.Address)
+    local url = "https://node.a.test:" .. tostring(assert(address.port)) .. "/"
+    local record Case
+      identity?: Tls.Pair
+      classical: boolean
+      body: string
+      count: integer
+    end
+    local shown: Tls.Pair = { cert = fixture("client.pem"), key = fixture("client.key") }
+    local cases: {Case} = {
+      { identity = shown, classical = false, body = "known", count = 1 },
+      { identity = shown, classical = false, body = "known", count = 1 },
+      { identity = nil, classical = false, body = "unknown", count = 2 },
+      { identity = nil, classical = true, body = "unknown", count = 3 },
+    }
+    for _, case in ipairs(cases) do
+      local got = assert(Http.get(url, { timeout_ns = Clock.seconds(10), roots = "none", ca = fixture("ca.pem"), dial = dial,
+        identity = case.identity, classical = case.classical }))
+      assert(got.body == case.body, got.body)
+      assert(calls.count == case.count, tostring(calls.count))
+    end
+  end))
+end
+
+local function test_connect_timeout_bounds_a_dial_and_its_handshake()
+  Poll.run(function()
+    local opts: Http.GetOptions = {
+      timeout_ns = Clock.seconds(20), connect_timeout_ns = Clock.ms(100),
+      dial = function(_: string, _: integer): (Net.Conn) | (nil, Failure)
+        local _, _ = Clock.sleep(Clock.seconds(20))
+        return nil, Failure.new("too late")
+      end,
+    }
+    local began = Clock.monotonic_ns()
+    local none, why = Http.get("http://slow.test/", opts)
+    assert(none == nil and why.kind == "timeout", tostring(why))
+    assert(Clock.monotonic_ns() - began < Clock.seconds(5))
+  end)
+  scripted(function(conn: Net.Conn, _: integer)
+    while true do
+      local chunk = conn:read()
+      if chunk == nil or chunk == false then return end
+    end
+  end, function(port: integer)
+    local none, why = Http.get("https://silent.test:" .. tostring(port) .. "/",
+      { timeout_ns = Clock.seconds(20), connect_timeout_ns = Clock.ms(100), dial = to_loopback({ count = 0 }) })
+    assert(none == nil and why.kind == "timeout", tostring(why))
+  end)
+end
+
+local function test_a_connection_already_over_tls_is_refused_for_an_https_url()
+  local ca = fixture("ca.pem")
+  served_at_loopback(true, function(_: Server.Request): Server.Reply
+    return { status = 200, body = "x" }
+  end, function(port: integer)
+    local none, why = Http.get("https://node.a.test:" .. tostring(port) .. "/", { timeout_ns = Clock.seconds(10), roots = "none", ca = ca,
+      dial = function(_: string, to: integer): (Net.Conn) | (nil, Failure)
+        return Net.connect(Net.tcp("127.0.0.1", to),
+          { tls = assert(Tls.client({ roots = "none", ca = ca })), server_name = "node.a.test" })
+      end })
+    assert(none == nil and tostring(why):find("already over TLS", 1, true) ~= nil, tostring(why))
   end)
 end

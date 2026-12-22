@@ -197,9 +197,10 @@ local function origin_of(parts: Url.Parts): string
   return parts.scheme .. "://" .. authority_of(parts)
 end
 
---- `parts` as a URL again, without user info or fragment.
+--- `parts` as a URL again, without user info.
 local function shown(parts: Url.Parts): string
-  return parts.scheme .. "://" .. authority_of(parts) .. path_of(parts)
+  local fragment = parts.fragment
+  return parts.scheme .. "://" .. authority_of(parts) .. path_of(parts) .. (if fragment ~= nil then "#" .. fragment else "" end)
 end
 
 --- The proxy variable curl would read for `scheme`, where one is set:
@@ -409,6 +410,8 @@ local record Idle
   conn: Net.Conn
   use: Use
   since: integer
+  --- One of the run it was kept in, which no other run may wait on.
+  run: Poll.Notifier
 end
 
 --- The kept connections, the longest idle first.
@@ -427,10 +430,12 @@ local function use_of(hop: Hop, opts: Fetch.Options, dial: Dial): Use
   if hop.parts.scheme ~= "https" then
     return { dial = dial, origin = origin, roots = "", ca = "", pin = "", classical = false, identity = nil }
   end
+  local shown_pair = if hop.first then opts.identity else nil end
   return {
     dial = dial, origin = origin, roots = flat(opts.roots), ca = opts.ca or "",
     pin = if hop.first then flat(opts.pin) else "" end, classical = opts.classical == true,
-    identity = if hop.first then opts.identity else nil end,
+    -- A copy: the caller may write another pair into its table.
+    identity = if shown_pair ~= nil then { cert = shown_pair.cert, key = shown_pair.key } else nil end,
   }
 end
 
@@ -446,13 +451,17 @@ local function same_use(a: Use, b: Use): boolean
     a.classical == b.classical
 end
 
---- Whether `conn`, idle, is still open with nothing to read. A byte that
---- came with no request asking for it, such as a 408 before the server
---- closed, would be read as the next request's response. A connection of
---- a run that ended may raise.
-local function quiet(conn: Net.Conn): boolean
+--- Whether the connection of `entry` is still open with nothing to read.
+--- A byte that came with no request asking for it, such as a 408 before
+--- the server closed, would be read as the next request's response. One
+--- of an earlier run is not good: what carried it, a stack or a relay,
+--- may have ended with that run, and looks quiet.
+local function quiet(entry: Idle): boolean
+  local conn = entry.conn
   local still = false
   local _, _ = pcall(function()
+    -- Raises in a run that is not its own.
+    local _, _ = entry.run:wait(0)
     conn:set_timeout(0)
     local got, why = conn:read(1)
     still = got == nil and why.kind == "timeout"
@@ -467,7 +476,8 @@ end
 
 --- Keeps `conn`, idle from now, for a request of the same `use`.
 local function keep(conn: Net.Conn, use: Use)
-  local entry: Idle = { conn = conn, use = use, since = Clock.monotonic_ns() }
+  if not Poll.in_task() then return discard(conn) end
+  local entry: Idle = { conn = conn, use = use, since = Clock.monotonic_ns(), run = Poll.notifier() }
   idle[#idle + 1] = entry
   if #idle > MOST_IDLE then discard(table.remove(idle, 1)!.conn) end
 end
@@ -483,9 +493,9 @@ local function take(use: Use): Net.Conn?
   while i >= 1 do
     local entry = idle[i]!
     if same_use(entry.use, use) then
-      local conn = table.remove(idle, i)!.conn
-      if quiet(conn) then return conn end
-      discard(conn)
+      table.remove(idle, i)
+      if quiet(entry) then return entry.conn end
+      discard(entry.conn)
       -- Other tasks may have run and changed the list.
       i = #idle
     else
@@ -509,7 +519,7 @@ local class Dialing
     local task = self.task
     if task ~= nil then task:cancel() end
     local conn = self.conn
-    if conn ~= nil then local _, _ = conn:close() end
+    if conn ~= nil then local _, _ = conn:abort() end
   end
 end
 
@@ -530,10 +540,12 @@ local function dialed(hop: Hop, opts: Fetch.Options, dial: Dial): (Net.Conn) | (
   local task = Poll.spawn(function()
     local ran, raised = pcall(function()
       local conn, why = dial(host, port)
-      if conn ~= nil and call.over then
+      if type(conn) ~= "table" then
+        call.why = why
+      elseif call.over then
         local _, _ = conn:close()
       else
-        call.conn, call.why = conn, why
+        call.conn = conn
       end
     end)
     if not ran then call.why = Failure.new("the dial raised: " .. tostring(raised)) end

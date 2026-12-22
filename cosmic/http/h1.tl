@@ -135,7 +135,7 @@ local class Meter
     end
     self.since, self.before = now, self.moved
     if self.slow_ns < limits.low_speed_ns then return nil end
-    return Failure.timeout(("http: the transfer moved fewer than %d bytes a second for %.0f seconds")
+    return Failure.timeout(("http: the transfer moved under opts.low_speed_bytes, %d a second, for %g s")
         :format(limits.low_speed_bytes, limits.low_speed_ns / 1e9))
   end
 
@@ -313,16 +313,17 @@ local class Exchange is Stream.Reader
   end
 end
 
---- Writes `text` a piece at a time from the task `sending` names, which
---- waits as long as the exchange lasts: its end closes the connection.
+--- Writes `text` a piece at a time from a task of its own.
 --- False once the connection takes no more.
 local function push(conn: Net.Conn, meter: Meter, text: string): boolean
   local at = 1
   while at <= #text do
     local to = math.min(at + PIECE - 1, #text)
-    -- The reader sets the same limit for itself: a call takes the one
-    -- set as it begins.
-    conn:set_timeout(nil)
+    -- The request's end alone, which nothing else may be left to keep
+    -- where the reader is gone. The reader sets the same limit for
+    -- itself: a call takes the one set as it begins.
+    local rest = Clock.left(meter.limits.deadline)
+    conn:set_timeout(if rest ~= nil then math.min(rest, Poll.MOST_NS) else nil end)
     local wrote, _ = conn:write_span(text, at, to)
     if not wrote then return false end
     meter.moved = meter.moved + (to - at + 1)
@@ -427,7 +428,18 @@ local function heard(e: Exchange): (H1.Answer) | (nil, Failure)
     if over == nil then return nil, e:fail(unread) end
     e.steps = steps_for(e.request.method)
   end
-  return nil, e:fail(Failure.new(("the server sent more than %d interim responses"):format(MOST_INTERIM)))
+  return nil, e:fail(Failure.new("the server sent interim responses without end"))
+end
+
+--- Ends an exchange whose head has not come where its task is killed or
+--- raises: its connection, and the task that writes its body.
+local class Opening
+  mut exchange?: Exchange
+
+  function __close(self)
+    local e = self.exchange
+    if e ~= nil and e.state == "open" then local _, _ = e:close() end
+  end
 end
 
 --- Sends `request` over `conn` and reads the final response's head. Nil
@@ -461,13 +473,16 @@ function H1.send(conn: Net.Conn, request: H1.Request): (H1.Answer) | (nil, Failu
     steps = steps_for(request.method), chunk = "", at = 1, spare = "", ended = false, answered = false, keep = false,
     sending = nil, state = "open", failure = nil, skip = nil,
   }
+  local opening <close>: Opening = { exchange = e }
   -- One write, which the peer must take within a stall's time.
   local limits = request.limits
   local most: integer? = if limits.low_speed_bytes > 0 and limits.low_speed_ns > 0 then limits.low_speed_ns else nil end
   local rest = Clock.left(limits.deadline)
   if rest ~= nil and (most == nil or rest < most) then most = rest end
   conn:set_timeout(if most ~= nil then math.min(most, Poll.MOST_NS) else nil end)
-  local wrote, unsent = conn:write(head .. (first or ""))
+  local bytes = head .. (first or "")
+  local wrote, unsent = conn:write(bytes)
+  if wrote then meter.moved = #bytes end
   meter:leave()
   if not wrote then
     -- The server may have answered before it closed; that answer says
@@ -485,6 +500,7 @@ function H1.send(conn: Net.Conn, request: H1.Request): (H1.Answer) | (nil, Failu
   if answer == nil then
     return nil, why, not e.answered and why.kind ~= "timeout" and why.kind ~= "cancelled"
   end
+  opening.exchange = nil
   return answer
 end
 
