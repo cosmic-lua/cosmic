@@ -1,7 +1,9 @@
+local Checks = require("internal.build.todo_checks")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
+local Json = require("cosmic.json")
 local Log = require("cosmic.log")
 local Sqlite = require("cosmic.sqlite")
 local plural = require("internal.build.plural")
@@ -15,6 +17,9 @@ local type Reader = function(): ({Code.Row}) | (nil, string)
 
 --- Set by the entry point for the run; nil where no tree is at hand.
 local held: mut {string: Reader} = {}
+
+--- The root of the tree the run is in, under "root"; none where no tree is at hand.
+local tree: mut {string: string} = {}
 
 --- The tree's TODO rows, or nil after saying why.
 local function code_rows(): {Code.Row}?
@@ -104,6 +109,144 @@ local function on_title(got: Flags.Parsed, name: string, did: string, act: funct
   return 0
 end
 
+--- One item a run changes: its title, where the row that names it is (`line 3: `, or ""), why the change is refused
+--- (nil when it is not), and the change, which returns how many items it changed.
+local record Work
+  title: string
+  at: string
+  refusal: function(Todos.Todo): string?
+  --- What is said when the change finds nothing to change.
+  none: string
+  act: function(Sqlite.Handle): (integer) | (nil, Failure)
+end
+
+--- Does each of `work`, `did` naming the change. Every item is checked before any is changed: one that is missing or
+--- refused stops the run. One whose change then fails does
+--- not stop the rest. Prints each title, or with `counted` only how many were done.
+local function do_all(got: Flags.Parsed, work: {Work}, did: string, counted: boolean): integer
+  local db = open(got)
+  if db == nil then return Flags.FAILED end
+  local _closing <close> = db
+  local code = 0
+  local seen: mut {string: boolean} = {}
+  for _, each in ipairs(work) do
+    if seen[each.title] == true then
+      log:complain(each.at .. each.title .. " is named twice; give each item once")
+      code = Flags.REFUSED
+    end
+    seen[each.title] = true
+    local found, why = Todos.find(db, each.title)
+    if found == nil then
+      log:complain(tostring(why))
+      return Flags.FAILED
+    end
+    local todo = found[1]
+    if todo == nil then
+      log:complain(each.at .. "no item " .. each.title)
+      if code == 0 then code = Flags.UNDONE end
+    else
+      local refused = each.refusal(todo)
+      if refused ~= nil then
+        log:complain(each.at .. refused)
+        code = Flags.REFUSED
+      end
+    end
+  end
+  if code ~= 0 then
+    if #work > 1 then log:complain("nothing was changed") end
+    return code
+  end
+  local done = 0
+  for _, each in ipairs(work) do
+    local count, why = each.act(db)
+    if count == nil or count == 0 then
+      log:complain(each.at .. (if count == nil then tostring(why) else each.title .. " " .. each.none end))
+      code = if count == nil then Flags.FAILED elseif code == 0 then Flags.UNDONE else code end
+    else
+      done = done + 1
+      if not counted then print(did .. " " .. each.title) end
+    end
+  end
+  if counted then print(did .. " " .. tostring(done) .. " of " .. plural.count(#work, "item")) end
+  return code
+end
+
+--- One line of a `--from` file: where it is, and its fields as text.
+local record Line
+  at: string
+  fields: {string: string}
+end
+
+--- The rows of the `--from` file `file` (`-` for standard input), JSON lines that each hold a `title` and some of
+--- `names`, blank lines left out; or nil and the exit, after saying every line that is no row.
+local function lines_of(file: string, names: {string}): ({Line}) | (nil, integer)
+  local text, why = Fs.read(if file == "-" then "/dev/stdin" else file end)
+  if text == nil then
+    log:complain("--from " .. file .. ": " .. tostring(why))
+    return nil, Flags.FAILED
+  end
+  local known: mut {string: boolean} = { title = true }
+  for _, name in ipairs(names) do
+    known[name] = true
+  end
+  local out: mut {Line} = {}
+  local bad = false
+  local number = 0
+  for line in (text .. "\n"):gmatch("([^\n]*)\n") do
+    number = number + 1
+    if line:match("%S") ~= nil then
+      local at = "line " .. tostring(number) .. ": "
+      local object, trouble = Json.decode_object(line, { null_value = Json.null })
+      local problem = if object == nil then tostring(trouble) else "" end
+      local fields: mut {string: string} = {}
+      for name, value in pairs(object or {}) do
+        if known[name] ~= true then
+          problem = "no field " .. name .. "; use title, " .. table.concat(names, ", ")
+        elseif type(value) == "string" then
+          fields[name] = value
+        elseif type(value) == "number" and math.type(value) == "integer" then
+          fields[name] = tostring(value)
+        else
+          problem = name .. " is neither text nor a whole number (\"\" clears a field)"
+        end
+      end
+      if problem == "" and (fields["title"] or "") == "" then problem = "it has no title" end
+      if problem ~= "" then
+        log:complain(at .. problem)
+        bad = true
+      end
+      out[#out + 1] = { at = at, fields = fields }
+    end
+  end
+  if bad then return nil, Flags.REFUSED end
+  if #out == 0 then
+    log:complain("--from " .. file .. " holds no row")
+    return nil, Flags.REFUSED
+  end
+  return out
+end
+
+--- The triage that `fields` asks for, or nil and why it is none: an empty one, or an impact that is no whole number.
+local function change_of(fields: {string: string}): (Todos.Change) | (nil, string)
+  local sets = false
+  for name in pairs(fields) do
+    sets = sets or name ~= "title"
+  end
+  if not sets then
+    return nil, "it sets nothing: give group, impact, effort, note, part_of or blocked_by"
+  end
+  local impact: integer? = nil
+  local said = fields["impact"]
+  if said ~= nil then
+    impact = math.tointeger(tonumber(said))
+    if impact == nil then
+      return nil, "--impact " .. said .. " is not a whole number from 1 to 5"
+    end
+  end
+  return { group = fields["group"], impact = impact, effort = fields["effort"], note = fields["note"],
+    part_of = fields["part_of"], blocked_by = fields["blocked_by"] }
+end
+
 local TOPICS: {string:Flags.Topic} = {
   kinds = {
     about = "what each kind of item needs",
@@ -165,6 +308,7 @@ a pick: a thread that ends without finishing an item runs `unpick`. To change wh
     text = [[
   cosmic todos items [--kind K] [--state S] [--area A] [--full]   open items, oldest first
   cosmic todos search <words>      full-text search over title, what, why, evidence, fix, notes
+  cosmic todos items --stale-check  items whose --check names a file the tree does not have
   cosmic todos show <title>        one item in full, with the state of its code TODO
   cosmic todos code [words]        TODO comments of the tree, read live (path:line, --unlogged, --oldest, --pin, --check)
   cosmic todos promote <key>       log an item that tracks a code TODO
@@ -198,6 +342,8 @@ and the local loop, 1 the rest.
   cosmic todos groups                      the groups, with open and triaged counts
   cosmic todos rank [--group G] [--top N]  triaged open items, best score first
   cosmic todos triage --group G --impact N --effort E [--note T] [--part-of L] [--blocked-by X] <title>
+  cosmic todos triage --part-of L <title...>   change one field of one or more items: the others stay
+  cosmic todos triage --from rows.jsonl    triage many, a JSON line each (`verify --from` checks many)
   cosmic todos rank --quick                items of effort S and impact 3 or more
   cosmic todos rank --unblocked            leave out items that name a blocker
   cosmic todos items --blocked             items that name a blocker: has it landed?
@@ -229,6 +375,9 @@ rewrite it, and deleting it costs only speed.]],
     see = { "add", "index" },
   },
 }
+
+--- What a triage sets, as a `--from` line names it; the option is the same with a `-`.
+local TRIAGED: {string} = { "group", "impact", "effort", "note", "part_of", "blocked_by" }
 
 local KINDS = { "idea", "friction", "flake" }
 
@@ -264,14 +413,17 @@ local function reconcile(db: Sqlite.Handle, dir: string, rows: {Code.Row}, relin
       local followed = at.state == "moved" or at.state == "changed"
       if live and followed and relink and at_row ~= nil and tracked[at_row.key] ~= true and
           claimed[at_row.key] ~= true then
-        local moved, moved_why = Todos.relink(db, dir, todo.title, at_row.key)
+        local moved, moved_why = Todos.relink(db, dir, todo.title, key, at_row.key)
         if moved == nil then
           log:complain(tostring(moved_why))
           return Flags.FAILED
         end
-        tracked[at_row.key] = true
-        claimed[at_row.key] = true
-        print(todo.title .. " [" .. state .. "]: relinked " .. key .. " to " .. at_row.key .. " at line " .. tostring(at_row.line))
+        -- 0: another run closed the item or gave it another TODO, so none holds this one.
+        if moved > 0 then
+          tracked[at_row.key] = true
+          claimed[at_row.key] = true
+          print(todo.title .. " [" .. state .. "]: relinked " .. key .. " to " .. at_row.key .. " at line " .. tostring(at_row.line))
+        end
       elseif live and at.state ~= "present" then
         drift = drift + 1
         local row = at.row
@@ -561,12 +713,19 @@ local commands: {string:Flags.Command} = {
       ["--untriaged"] = { about = "only items with no group, impact and effort yet" },
       ["--stale"] = { about = "only triaged items that got a sighting after their triage" },
       ["--blocked"] = { about = "only items that name a blocker: check whether it landed, then `triage --unblock`" },
+      ["--stale-check"] = { about = "only items whose --check names a file the tree does not have, and where it is " ..
+          "now: the fix landed, or the check needs an `edit --check`" },
     },
     run = function(got: Flags.Parsed): integer
       local db = open(got)
       if db == nil then return Flags.FAILED end
       local found, why = Todos.list(db, got.values["--kind"] or "all", got.values["--state"] or "open", got.values["--area"])
+      local every, every_why = Todos.list(db, "all", "all", nil)
       local _, _ = db:close()
+      if every == nil then
+        log:complain(tostring(every_why))
+        return Flags.FAILED
+      end
       if found == nil then
         log:complain(tostring(why))
         return Flags.FAILED
@@ -592,12 +751,51 @@ local commands: {string:Flags.Command} = {
         end
         found = rest
       end
+      local gone: mut {string: {Checks.Gone}} = {}
+      if got.set["--stale-check"] == true then
+        local root = tree["root"]
+        if root == nil then
+          log:complain("no tree to look for files in")
+          return Flags.FAILED
+        end
+        local looked: Checks.Tree = { root = root }
+        local rest: mut {Todos.Todo} = {}
+        for _, todo in ipairs(found) do
+          local missing, look_why = Checks.gone(looked, todo.check_how)
+          if missing == nil then
+            log:complain(tostring(look_why))
+            return Flags.FAILED
+          end
+          if #missing > 0 then
+            rest[#rest + 1] = todo
+            gone[todo.title] = missing
+          end
+        end
+        -- The items asked for may all name files that are gone: every item tells whether this is their tree.
+        for _, item in ipairs(every) do
+          if looked.found == true then break end
+          local _, look_why = Checks.gone(looked, item.check_how)
+          if look_why ~= nil then
+            log:complain(tostring(look_why))
+            return Flags.FAILED
+          end
+        end
+        if looked.named == true and looked.found ~= true then
+          log:complain("no check names a file that " .. root .. " has: run it in the checkout the items are about")
+          return Flags.FAILED
+        end
+        log:complain(tostring(#rest) .. " of " .. plural.count(#found, "check") .. " name a file that " .. root .. " does not have")
+        found = rest
+      end
       if got.set["--full"] == true then
         show_all(found)
       else
         for _, todo in ipairs(found) do
           print_line(todo)
           if got.set["--blocked"] == true then print("    blocked by " .. todo.blocked_by) end
+          for _, each in ipairs(gone[todo.title] or {}) do
+            print("    check names " .. each.path .. (if each.now ~= nil then "; the tree has " .. each.now else "" end))
+          end
         end
       end
       return 0
@@ -744,19 +942,52 @@ local commands: {string:Flags.Command} = {
   },
   verify = {
     about = "Record what a check of the code found: fixed, open or obsolete.",
-    usage = "--as fixed|open|obsolete --evidence <file:line, PR or command> <title>",
+    usage = "--as fixed|open|obsolete --evidence <file:line, PR or command> <title> | --from <file>",
     spec = {
       ["--overlay"] = DIR,
-      ["--as"] = { value = "verdict", required = true, choices = { "fixed", "open", "obsolete" }, about = "what the check found" },
-      ["--evidence"] = { value = "text", required = true, about = "what shows it: file and line, PR or command (10-800)" },
+      ["--as"] = { value = "verdict", choices = { "fixed", "open", "obsolete" }, about = "what the check found (required without --from)" },
+      ["--evidence"] = { value = "text", about = "what shows it: file and line, PR or command (10-800, required without --from)" },
+      ["--from"] = { value = "file", about = "check many: JSON lines with title, as and evidence (`-` for standard " ..
+          "input); every line is checked before any item is changed" },
     },
     examples = {
       { line = "--as fixed --evidence \"cosmic/json.tl:546 decodes a top-level null\" json-null-top-level", about = "record a check; then `cosmic todos done` if fixed" },
     },
     run = function(got: Flags.Parsed): integer
-      return on_title(got, "verify", "verified", function(db: Sqlite.Handle, title: string): (integer) | (nil, Failure)
-        return Todos.verify(db, dir_of(got), title, got.values["--as"] or "", got.values["--evidence"] or "")
-      end)
+      local file = got.values["--from"]
+      local lines: {Line}
+      if file ~= nil then
+        if got.words[1] ~= nil or got.values["--as"] ~= nil or got.values["--evidence"] ~= nil then
+          log:complain("--from gives each line's title, as and evidence; give no title, --as or --evidence with it")
+          return Flags.REFUSED
+        end
+        local read, exit = lines_of(file, { "as", "evidence" })
+        if read == nil then return exit end
+        lines = read
+      else
+        local title = title_arg(got, "verify")
+        if title == nil then return Flags.REFUSED end
+        local verdict, evidence = got.values["--as"], got.values["--evidence"]
+        if verdict == nil or evidence == nil then
+          log:complain("give --as and --evidence, or --from with a line for each item")
+          return Flags.REFUSED
+        end
+        lines = { { at = "", fields = { title = title, as = verdict, evidence = evidence } } }
+      end
+      local work: mut {Work} = {}
+      for _, line in ipairs(lines) do
+        local title, verdict, evidence = line.fields["title"] or "", line.fields["as"] or "", line.fields["evidence"] or ""
+        work[#work + 1] = { title = title, at = line.at,
+          none = "is missing",
+          refusal = function(_: Todos.Todo): string?
+            if verdict == "" or evidence == "" then return "give both as and evidence" end
+            return Todos.verify_refusal(verdict, evidence)
+          end,
+          act = function(db: Sqlite.Handle): (integer) | (nil, Failure)
+            return Todos.verify(db, dir_of(got), title, verdict, evidence)
+          end }
+      end
+      return do_all(got, work, "verified", file ~= nil)
     end,
   },
   pick = {
@@ -800,61 +1031,89 @@ local commands: {string:Flags.Command} = {
     end,
   },
   triage = {
-    about = "Set an item's work group, impact and effort; `cosmic todos rank` orders by them.",
-    usage = "--group G --impact 1-5 --effort S|M|L [--note T] [--part-of L] [--blocked-by X | --unblock] <title>; or --unblock <title>",
+    about = "Set an item's work group, impact and effort (`cosmic todos rank` orders by them), note, label or blocker; what is not given is kept.",
+    usage = "[--group G] [--impact 1-5] [--effort S|M|L] [--note T] [--part-of L] [--blocked-by X | --unblock] <title...> | --from <file>",
     spec = {
       ["--overlay"] = DIR,
-      ["--group"] = { value = "group", about = "see `cosmic todos groups` (with --impact and --effort, unless only --unblock)" },
+      ["--group"] = { value = "group", about = "see `cosmic todos groups` (a first triage needs --impact and --effort too)" },
       ["--impact"] = { value = "1-5", about = "1 a nuisance to 5 blocks work for everyone" },
       ["--effort"] = { value = "size", choices = { "S", "M", "L" }, about = "S under an hour, M a PR, L several PRs" },
-      ["--unblock"] = { about = "clear the item's blocker (its PR landed); alone, it changes nothing else" },
-      ["--note"] = { value = "text", about = "why it ranks so (up to 400 bytes)" },
-      ["--part-of"] = { value = "label", about = "a label shared by the items one change or PR series would fix (see `cosmic todos clusters`)" },
+      ["--unblock"] = { about = "clear the item's blocker (its PR landed)" },
+      ["--note"] = { value = "text", about = "why it ranks so (up to 400 bytes; \"\" clears it)" },
+      ["--part-of"] = { value = "label", about = "a label shared by the items one change or PR series would fix (see `cosmic todos clusters`; \"\" clears it)" },
       ["--blocked-by"] = { value = "title-or-pr", about = "an item title or PR that must land first" },
+      ["--from"] = { value = "file", about = "triage many: JSON lines with title and any of group, impact, effort, " ..
+          "note, part_of and blocked_by (`-` for standard input); every line is checked before any item is changed" },
     },
     examples = {
       { line = "--group boot-stale-and-locks --impact 4 --effort M --note \"every thread waits 3 min\" build-readonly-file-runs-take-tree-lock", about = "triage one item" },
       { line = "--unblock build-readonly-file-runs-take-tree-lock", about = "its blocker landed: clear it" },
+      { line = "--part-of boot-locks build-one-item build-another-item", about = "label several items; their triage stays" },
+      { line = "--from rows.jsonl", about = "one line an item: {\"title\": \"json-skip-bom\", \"part_of\": \"json-bom\", \"impact\": 3}" },
     },
     run = function(got: Flags.Parsed): integer
-      local impact = math.tointeger(tonumber(got.values["--impact"] or "") or 0) or 0
+      local file = got.values["--from"]
       local unblock = got.set["--unblock"] == true
-      local given = (if got.values["--group"] ~= nil then 1 else 0 end) + (if got.values["--impact"] ~= nil then 1 else 0 end) +
-        (if got.values["--effort"] ~= nil then 1 else 0 end)
-      if unblock and got.values["--blocked-by"] ~= nil then
-        log:complain("--unblock clears the blocker and --blocked-by sets one: give one of them")
-        return Flags.REFUSED
+      local fields: mut {string: string} = {}
+      for _, name in ipairs(TRIAGED) do
+        local value = got.values["--" .. name:gsub("_", "-")]
+        if value ~= nil then fields[name] = value end
       end
-      if unblock and given == 0 and (got.values["--note"] ~= nil or got.values["--part-of"] ~= nil) then
-        log:complain("--unblock alone changes nothing else: add --group, --impact and --effort to set --note or --part-of")
-        return Flags.REFUSED
-      end
-      if given == 0 and not unblock then
-        log:complain("give --group, --impact and --effort, or --unblock alone; see `cosmic todos triage --help`")
-        return Flags.REFUSED
-      end
-      if given > 0 and given < 3 then
-        log:complain("--group, --impact and --effort go together: give all three")
-        return Flags.REFUSED
-      end
-      return on_title(got, "triage", "triaged", function(db: Sqlite.Handle, title: string): (integer) | (nil, Failure)
-        local count = 0
-        if given == 3 then
-          local triaged, why = Todos.triage(db, dir_of(got), title, got.values["--group"] or "", impact,
-            got.values["--effort"] or "", got.values["--note"] or "",
-            got.values["--part-of"], got.values["--blocked-by"])
-          if triaged == nil then return nil, why end
-          count = triaged
+      local lines: {Line}
+      if file ~= nil then
+        if got.words[1] ~= nil or unblock or next(fields) ~= nil then
+          log:complain("--from gives each line's title and fields; give no title or other option with it")
+          return Flags.REFUSED
         end
-        if unblock then
-          local cleared, why = Todos.unblock(db, dir_of(got), title)
-          if cleared == nil then return nil, why end
-          if given == 0 then
-            count = cleared
+        local read, exit = lines_of(file, TRIAGED)
+        if read == nil then return exit end
+        lines = read
+      else
+        if unblock and fields["blocked_by"] ~= nil then
+          log:complain("--unblock clears the blocker and --blocked-by sets one: give one of them")
+          return Flags.REFUSED
+        end
+        if got.words[1] == nil or (next(fields) == nil and not unblock) then
+          log:complain("give a title and what to set, or --from; see `cosmic todos triage --help`")
+          return Flags.REFUSED
+        end
+        local given: mut {Line} = {}
+        for _, title in ipairs(got.words) do
+          local own: mut {string: string} = { title = title }
+          for name, value in pairs(fields) do
+            own[name] = value
           end
+          given[#given + 1] = { at = "", fields = own }
         end
-        return count
-      end)
+        lines = given
+      end
+      -- With nothing else to set, an item that names no blocker is said to name none.
+      local only_unblock = unblock and next(fields) == nil
+      local work: mut {Work} = {}
+      for _, line in ipairs(lines) do
+        local title = line.fields["title"] or ""
+        local change: Todos.Change? = nil
+        local problem: string? = nil
+        if not only_unblock then
+          local asked: mut {string: string} = {}
+          for name, value in pairs(line.fields) do
+            asked[name] = value
+          end
+          if unblock then asked["blocked_by"] = "" end
+          change, problem = change_of(asked)
+        end
+        work[#work + 1] = { title = title, at = line.at,
+          none = if only_unblock then "names no blocker" else "is missing" end,
+          refusal = function(todo: Todos.Todo): string?
+            if change == nil then return problem end
+            return Todos.triage_refusal(todo, change)
+          end,
+          act = function(db: Sqlite.Handle): (integer) | (nil, Failure)
+            if change == nil then return Todos.unblock(db, dir_of(got), title) end
+            return Todos.triage(db, dir_of(got), title, change)
+          end }
+      end
+      return do_all(got, work, "triaged", file ~= nil)
     end,
   },
   merge = {
@@ -1128,7 +1387,7 @@ local commands: {string:Flags.Command} = {
         why = got.values["--why"] or "The author left this TODO in the code, so it is work the code still owes.",
         cost = "see the TODO at " .. where,
         evidence = where .. (if row.date ~= "" then " " .. row.date .. " " .. row.commit else "" end) .. ", key " .. key,
-        fix = "", check_how = "the TODO at " .. row.path .. " is gone from the tree (`cosmic todos code --check`)",
+        fix = "", check_how = Todos.promoted_check(row.path),
         notes = "", code_ref = key,
       }, got.values["--distinct"])
       local _, _ = db:close()
@@ -1219,14 +1478,14 @@ local commands: {string:Flags.Command} = {
         log:complain(target .. " is already tracked by " .. other)
         return Flags.UNDONE
       end
-      local moved, moved_why = Todos.relink(db, dir_of(got), title, target)
+      local moved, moved_why = Todos.relink(db, dir_of(got), title, old, target)
       local _, _ = db:close()
       if moved == nil then
         log:complain(tostring(moved_why))
         return Flags.FAILED
       end
       if moved == 0 then
-        log:complain(title .. " already follows " .. target)
+        log:complain(title .. " already follows " .. target .. ", is closed, or was relinked meanwhile")
         return Flags.UNDONE
       end
       print("relinked " .. title .. " from " .. old .. " to " .. target)
@@ -1270,7 +1529,10 @@ end
 --- Runs `cosmic todos <command>`; `argv` starts at the command.
 --- @param argv the command and its words
 --- @param reader how to read the tree's TODOs; nil where there is no tree
-return function(argv: {string}, reader?: Reader): integer
+--- @param root the tree's root; nil where there is no tree
+return function(argv: {string}, reader?: Reader, root?: string): integer
+  tree["root"] = nil
+  if root ~= nil then tree["root"] = root end
   held["read"] = nil
   if reader ~= nil then held["read"] = reader end
   return run_line(argv)

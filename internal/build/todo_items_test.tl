@@ -1,4 +1,5 @@
 local Clock = require("cosmic.clock")
+local Failure = require("cosmic.failure")
 local Sqlite = require("cosmic.sqlite")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
@@ -189,4 +190,119 @@ local function test_open_reads_through_the_cache_and_sees_every_change()
   local empty = assert(Todos.open(dir))
   assert(#assert(Todos.find(empty, "agent-cache-one")) == 0)
   assert(empty:close())
+end
+
+local function test_a_cache_among_the_items_is_no_item_and_the_items_folder_is_no_log()
+  local db, dir = a_db()
+  assert(assert(Todos.add(db, dir, an_entry("agent-kept", "An idea beside a stray cache file."), nil)).id ~= nil)
+  assert(db:close())
+  assert(Fs.write(Todos.items(dir) .. "/items.cache.json", "{\"files\": {}, \"version\": 1}\n"))
+  local again = assert(Todos.open(dir))
+  assert(#assert(Todos.list(again, "all", "all", nil)) == 1)
+  assert(again:close())
+  -- What put it there: the folder of items given as the log's.
+  local wrong, why = Todos.open(Todos.items(dir))
+  assert(wrong == nil and tostring(why):find("give " .. assert(Fs.absolute(dir)), 1, true) ~= nil, tostring(why))
+end
+
+--- A change writes the whole item, so it reads the file again first and keeps what another run wrote since it opened.
+local function test_a_change_keeps_what_another_run_wrote()
+  local changes: {string: function(Sqlite.Handle, string, string): (integer) | (nil, Failure)} = {
+    triage = function(db: Sqlite.Handle, dir: string, title: string): (integer) | (nil, Failure)
+      return Todos.triage(db, dir, title, { part_of = "g-one" })
+    end,
+    verify = function(db: Sqlite.Handle, dir: string, title: string): (integer) | (nil, Failure)
+      return Todos.verify(db, dir, title, "open", "cosmic/x.tl:1 shows it")
+    end,
+    seen = function(db: Sqlite.Handle, dir: string, title: string): (integer) | (nil, Failure)
+      return Todos.seen(db, dir, title, "today, in another thread")
+    end,
+    relink = function(db: Sqlite.Handle, dir: string, title: string): (integer) | (nil, Failure)
+      return Todos.relink(db, dir, title, "build/x.tl#1", "internal/build/x.tl#2")
+    end,
+    done = function(db: Sqlite.Handle, dir: string, title: string): (integer) | (nil, Failure)
+      return Todos.stamp(db, dir, title, "done", "#1")
+    end,
+    unblock = function(db: Sqlite.Handle, dir: string, title: string): (integer) | (nil, Failure)
+      return Todos.unblock(db, dir, title)
+    end,
+    edit = function(db: Sqlite.Handle, dir: string, title: string): (integer) | (nil, Failure)
+      local edited, why = Todos.edit(db, dir, title, { why = "a better reason than before" })
+      if edited == nil then return nil, why end
+      return edited.changed
+    end,
+  }
+  for name, change in pairs(changes) do
+    local db, dir = a_db()
+    local base = an_entry("agent-shared", "An idea that two runs change at once.")
+    assert(assert(Todos.add(db, dir, { kind = base.kind, title = base.title, area = base.area, source_thread = "t",
+      what = base.what, why = base.why, cost = "", evidence = "", fix = "", check_how = base.check_how, notes = "",
+      code_ref = "build/x.tl#1" }, nil)).id ~= nil)
+    assert(assert(Todos.triage(db, dir, "agent-shared", { blocked_by = "#9" })) == 1)
+    local other = assert(Todos.open(dir))
+    assert(stamped(other, dir, "agent-shared", "picked", "thread x") == 1)
+    assert(other:close())
+    assert(assert(change(db, dir, "agent-shared")) == 1, name)
+    -- Two threads cannot both pick it.
+    assert(stamped(db, dir, "agent-shared", "picked", "thread y") == 0, name)
+    assert(db:close())
+    local again = assert(Todos.open(dir))
+    assert(assert(Todos.find(again, "agent-shared"))[1]!.picked_by == "thread x", name)
+    assert(again:close())
+  end
+end
+
+--- An item that another run logged or closed since is not written over by this one.
+local function test_a_change_sees_what_another_run_logged_and_closed()
+  local db, dir = a_db()
+  assert(assert(Todos.add(db, dir, an_entry("agent-let-go", "An idea that one run picks and another closes."), nil)).id ~= nil)
+  assert(stamped(db, dir, "agent-let-go", "picked", "thread x") == 1)
+  local other = assert(Todos.open(dir))
+  assert(assert(Todos.add(other, dir, an_entry("agent-raced", "Hold children with a signal at their parent's end."), nil)).id ~= nil)
+  local late = assert(Todos.add(db, dir, an_entry("agent-raced", "Sort lines of text before they are shown."), nil))
+  assert(late.id == nil and late.problems[1]!:find("exists", 1, true) ~= nil)
+  assert(assert(Fs.read(Todos.items(dir) .. "/agent-raced.json")):find("signal", 1, true) ~= nil)
+  assert(stamped(other, dir, "agent-let-go", "done", "#1") == 1)
+  assert(other:close())
+  assert(assert(Todos.unpick(db, dir, "agent-let-go", "the thread has ended")) == 0)
+  assert(assert(Fs.read(Todos.items(dir) .. "/agent-let-go.json")):find("done_at", 1, true) ~= nil)
+  assert(db:close())
+end
+
+--- relink leaves an item that another run relinked or closed, and refuses a file that holds another item.
+local function test_relink_leaves_what_another_run_changed()
+  local db, dir = a_db()
+  local base = an_entry("agent-moved", "An idea that tracks a TODO in a file.")
+  assert(assert(Todos.add(db, dir, { kind = base.kind, title = base.title, area = base.area, source_thread = "t",
+    what = base.what, why = base.why, cost = "", evidence = "", fix = "", check_how = base.check_how, notes = "",
+    code_ref = "build/x.tl#1" }, nil)).id ~= nil)
+  local other = assert(Todos.open(dir))
+  assert(assert(Todos.relink(other, dir, "agent-moved", "build/x.tl#1", "build/x.tl#2")) == 1)
+  assert(assert(Todos.relink(db, dir, "agent-moved", "build/x.tl#1", "build/x.tl#3")) == 0)
+  assert(assert(Todos.find(db, "agent-moved"))[1]!.code_ref == "build/x.tl#2")
+  assert(stamped(other, dir, "agent-moved", "dropped", "no use") == 1)
+  assert(other:close())
+  assert(assert(Todos.relink(db, dir, "agent-moved", "build/x.tl#2", "build/x.tl#3")) == 0)
+  assert(assert(Todos.find(db, "agent-moved"))[1]!.code_ref == "build/x.tl#2")
+  local path = Todos.items(dir) .. "/agent-moved.json"
+  local renamed = assert(Fs.read(path)):gsub("agent%-moved", "agent-other")
+  assert(Fs.write(path, renamed))
+  local moved, why = Todos.relink(db, dir, "agent-moved", "build/x.tl#2", "build/x.tl#3")
+  assert(moved == nil and tostring(why):find("it holds the item agent-other", 1, true) ~= nil, tostring(why))
+  assert(db:close())
+end
+
+local function test_relink_moves_the_check_that_promote_wrote()
+  local db, dir = a_db()
+  local base = an_entry("agent-promoted", "An idea that tracks a TODO in a file.")
+  local function log_as(title: string, what: string, check: string)
+    assert(assert(Todos.add(db, dir, { kind = base.kind, title = title, area = base.area, source_thread = "t", what = what,
+      why = base.why, cost = "", evidence = "", fix = "", check_how = check, notes = "", code_ref = "build/x.tl#1" }, "apart")).id ~= nil)
+    assert(assert(Todos.relink(db, dir, title, "build/x.tl#1", "internal/build/x.tl#1")) == 1)
+  end
+  log_as("agent-promoted", base.what, Todos.promoted_check("build/x.tl"))
+  log_as("agent-own-check", "Another idea with its own words for a check.", "build/x.tl prints one line")
+  assert(assert(Todos.find(db, "agent-promoted"))[1]!.check_how == Todos.promoted_check("internal/build/x.tl"))
+  assert(assert(Todos.find(db, "agent-own-check"))[1]!.check_how == "build/x.tl prints one line")
+  assert(db:close())
 end
