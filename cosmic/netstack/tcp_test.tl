@@ -392,7 +392,7 @@ local function test_a_dial_that_crosses_the_peers_syn_connects()
     local conn = assert(dialed)
     assert(conn:write("ping"))
     local ping = sent_by(w.a)[1]!
-    assert(ping.data == "ping" and ping.seq == next_seq, ping.data)
+    assert(tcp.data(ping) == "ping" and ping.seq == next_seq, tcp.data(ping))
     w.a:input(segment_to_a(80, syn.source_port, 1001, (next_seq + 4) & 0xffffffff, tcp.ACK, "pong"))
     assert(conn:read() == "pong")
     -- A reset ends it: no listener is looked for at its end either.
@@ -502,7 +502,7 @@ end
 --- come: what was unread may miss a part.
 local function test_an_error_in_the_stack_drops_what_was_unread()
   local held = held_data(function(_message: string) end)
-  held.tcb:accept_in_order("unread")
+  held.tcb:accept_in_order("unread", 1, 6)
   held.stack:writable()
   local got, why = held.conn:read()
   assert(got == nil and why.message == "netstack: an error in the stack", tostring(why))
@@ -543,12 +543,12 @@ local function test_small_segments_join()
   local tcb = only_tcb(w.b)
   local data = payload(10000, 5)
   for i = 1, 5000 do
-    tcb:accept_in_order(data:sub(i, i))
+    tcb:accept_in_order(data, i, i)
   end
   assert(tcb.recv_last - tcb.recv_first + 1 == 2, tostring(tcb.recv_last - tcb.recv_first + 1))
   local first = server:read(4500)
   for i = 5001, 10000 do
-    tcb:accept_in_order(data:sub(i, i))
+    tcb:accept_in_order(data, i, i)
   end
   assert(tcb.recv_last - tcb.recv_first + 1 == 2, tostring(tcb.recv_last - tcb.recv_first + 1))
   local rest = server:read()
@@ -1478,7 +1478,7 @@ local function test_two_ends_gone_back_by_a_timeout_do_not_flood()
   local bare = 0
   w.faults.drop = function(_from_a: boolean, bytes: string): boolean
     if a.snd_nxt ~= a.snd_max and b.snd_nxt ~= b.snd_max then both_back = true end
-    if #assert(tcp.parse(Packet.payload(assert(Packet.parse(bytes))))).data > 0 then
+    if #tcp.data(assert(tcp.parse(Packet.payload(assert(Packet.parse(bytes)))))) > 0 then
       return false
     end
     if both_back then bare = bare + 1 end
@@ -1618,7 +1618,7 @@ local function silence_b(w: Wire): {integer}
   w.faults.drop = function(from_a: boolean, bytes: string): boolean
     if from_a then
       local s = assert(tcp.parse(bytes:sub(21)))
-      if #s.data == 0 and s.flags & 0x07 == 0 then probes[1] = probes[1]! + 1 end
+      if #tcp.data(s) == 0 and s.flags & 0x07 == 0 then probes[1] = probes[1]! + 1 end
     end
     return not from_a
   end

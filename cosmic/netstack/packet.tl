@@ -188,6 +188,23 @@ local function parse6(packet: string): (Packet.Header) | (nil, string)
   }
 end
 
+--- The source and destination addresses' bytes of the IP packet
+--- `packet`, and the length its header gives it, for a layer that routes
+--- by address alone: nothing else of it is checked, and it may be cut
+--- short after its fixed header. Nil where it is shorter than that, of
+--- another version, or gives a length less than its header's.
+function Packet.addresses(packet: string): (string, string, integer) | (nil)
+  local version = (string.byte(packet, 1) or 0) >> 4
+  if version == 4 and #packet >= 20 then
+    local length = string.unpack(">I2", packet, 3)
+    if length < 20 then return nil end
+    return packet:sub(13, 16), packet:sub(17, 20), length
+  elseif version == 6 and #packet >= 40 then
+    return packet:sub(9, 24), packet:sub(25, 40), 40 + string.unpack(">I2", packet, 5)
+  end
+  return nil
+end
+
 --- The header of the IP packet `packet`, as [`Packet.Header`] says; nil
 --- and why where it is no packet this module reads: of another version,
 --- cut short, with lengths that disagree, an IPv4 header whose checksum

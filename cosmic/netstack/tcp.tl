@@ -19,6 +19,7 @@
 
 local Packet = require("cosmic.netstack.packet")
 local Poll = require("cosmic.poll")
+local raw = require("internal.cosmic.text")
 
 local FIN <const> = 0x01
 local SYN <const> = 0x02
@@ -128,7 +129,13 @@ local record Segment
   ack: integer
   flags: integer
   window: integer
-  data: string
+  --- What holds the segment's data, from byte `first` to byte `last`:
+  --- the packet it came in, read in place. [`tcp.data`] copies it out.
+  bytes: string
+  --- See `bytes`.
+  first: integer
+  --- See `bytes`; one before `first` where there is no data.
+  last: integer
   --- The MSS option, on a SYN that has one.
   mss?: integer
   --- The window scale option, on a SYN that has one.
@@ -143,9 +150,9 @@ end
 --- What a Tcb needs of its stack.
 local record Link
   --- Sends a segment, its TCP header `head` (checksum filled in) and
-  --- `data`, from `source` to `destination`: apart, so that the packet
-  --- is made in one concatenation.
-  emit: function(source: string, destination: string, head: string, data: string)
+  --- bytes `first` to `last` of `data`, from `source` to `destination`:
+  --- apart, so that the data is not copied before it must be.
+  emit: function(source: string, destination: string, head: string, data: string, first: integer, last: integer)
   --- Whether the way out to `destination` takes another data segment
   --- now. Where it does not, the segment stays unsent, not lost, and the
   --- Tcb tells `stalled`; ACKs, resets and retransmissions on duplicate
@@ -191,24 +198,18 @@ local record Options
   sack: boolean
 end
 
---- The segment's header and options, `data` not in it but beside it, from `source_port`
+--- The segment's header and options, bytes `first` to `last` of `data`
+--- not in it but beside it, from `source_port`
 --- to `destination_port` as `seq`, `ack`, `flags` and `window` say, its
 --- checksum over the pseudo-header of `source` and `destination`.
 local function header(source: string, destination: string, source_port: integer, destination_port: integer,
                       seq: integer, ack: integer, flags: integer, window: integer, options: string,
-                      data: string): string
+                      data: string, from: integer, to: integer): string
   local offset = (20 + #options) // 4
   local first = string.pack(">I2I2I4I4BBI2", source_port, destination_port, seq, ack, offset << 4, flags, window)
-  local sum = Packet.pseudo(source, destination, Packet.TCP, 20 + #options + #data)
-  sum = Packet.sum(data, Packet.sum(options, Packet.sum(first, sum)))
+  local sum = Packet.pseudo(source, destination, Packet.TCP, 21 + #options + to - from)
+  sum = Packet.sum(data, Packet.sum(options, Packet.sum(first, sum)), from, to)
   return first .. string.pack(">I2I2", (~sum) & 0xffff, 0) .. options
-end
-
---- The whole segment, [`header`] and `data`.
-local function segment(source: string, destination: string, source_port: integer, destination_port: integer,
-                       seq: integer, ack: integer, flags: integer, window: integer, options: string,
-                       data: string): string
-  return header(source, destination, source_port, destination_port, seq, ack, flags, window, options, data) .. data
 end
 
 --- One connection's state.
@@ -308,12 +309,14 @@ local class Tcb
   mut rcv_adv: integer
   --- The stream offset of `rcv_nxt`.
   mut rcv_at: integer
-  --- In-order bytes not yet read, a chunk a segment, from `recv_first`.
+  --- In-order bytes not yet read, a chunk a segment, from `recv_first`:
+  --- bytes `recv_from` to `recv_to`, by the same index, of `recv`, the
+  --- packet they came in or their own copy.
   mut recv: mut {integer: string}
+  mut recv_from: mut {integer: integer}
+  mut recv_to: mut {integer: integer}
   mut recv_first: integer
   mut recv_last: integer
-  --- How much of the first chunk has been read.
-  mut recv_skip: integer
   mut recv_len: integer
   receive_bytes: integer
   --- Out-of-order data, held until the gap before it fills: segments
@@ -396,9 +399,11 @@ local class Tcb
     return field << scale, field
   end
 
-  --- Sends a segment of `flags` at `seq` with `data`, the ACK and window
-  --- filled in where ACK is among `flags`.
-  function emit(self, seq: integer, flags: integer, data: string, options?: string)
+  --- Sends a segment of `flags` at `seq` with bytes `first` to `last` of
+  --- `data` (all of it where nil), the ACK and window filled in where ACK
+  --- is among `flags`.
+  function emit(self, seq: integer, flags: integer, data: string, options?: string, first?: integer, last?: integer)
+    local from, to = first or 1, last or #data
     local ack, field = 0, 0
     if flags & ACK ~= 0 then
       ack = self.rcv_nxt
@@ -414,10 +419,10 @@ local class Tcb
     end
     local o = options or ""
     if flags & ACK ~= 0 and flags & (SYN | RST) == 0 and self.sack_ok and #self.ooo_at > 0 then
-      o = self:sack_option(#data)
+      o = self:sack_option(to - from + 1)
     end
     self.link.emit(self.source, self.destination, header(self.source, self.destination, self.source_port,
-      self.destination_port, seq, ack, flags, field, o, data), data)
+      self.destination_port, seq, ack, flags, field, o, data, from, to), data, from, to)
   end
 
   --- The SYN's options: MSS, the window scale this end takes, and
@@ -470,8 +475,10 @@ local class Tcb
     return self.una_at + diff(self.snd_nxt, self.snd_una)
   end
 
-  --- The `n` bytes of the stream from offset `at`, which `send` holds.
-  function slice(self, at: integer, n: integer): string
+  --- The `n` bytes of the stream from offset `at`, which `send` holds:
+  --- a string and the range of it they are, copied only where they
+  --- cross from one write to the next.
+  function slice(self, at: integer, n: integer): string, integer, integer
     local i = self.send_cursor
     if i < self.send_first or i > self.send_last or self.send_at[i]! > at then
       i = self.send_first
@@ -480,7 +487,7 @@ local class Tcb
     self.send_cursor = i
     local chunk = self.send[i]!
     local start = at - self.send_at[i]!
-    if start + n <= #chunk then return chunk:sub(start + 1, start + n) end
+    if start + n <= #chunk then return chunk, start + 1, start + n end
     local parts: mut {string} = { chunk:sub(start + 1) }
     local got = #chunk - start
     while got < n do
@@ -494,7 +501,7 @@ local class Tcb
         got = n
       end
     end
-    return table.concat(parts)
+    return table.concat(parts), 1, n
   end
 
   --- Sends the segment of the `n` data bytes at stream offset `at`, with
@@ -502,13 +509,13 @@ local class Tcb
   function transmit(self, at: integer, n: integer)
     local seq = add(self.snd_una, at - self.una_at)
     local flags = ACK
-    local data = ""
-    if n > 0 then data = self:slice(at, n) end
+    local data, first, last = "", 1, 0
+    if n > 0 then data, first, last = self:slice(at, n) end
     if at + n == self.written then
       if n > 0 then flags = flags | PSH end
       if self.fin_queued then flags = flags | FIN end
     end
-    self:emit(seq, flags, data)
+    self:emit(seq, flags, data, nil, first, last)
   end
 
   --- Starts the retransmission timer where it is not running.
@@ -1027,19 +1034,19 @@ local class Tcb
     return true
   end
 
-  --- Takes `data`, which starts at `seq`, inside the window, and a FIN
-  --- after it where `fin`.
-  function take_data(self, seq: integer, data: string, fin: boolean, now: integer)
+  --- Takes bytes `first` to `last` of `bytes`, which start at `seq`,
+  --- inside the window, and a FIN after them where `fin`.
+  function take_data(self, seq: integer, bytes: string, first: integer, last: integer, fin: boolean, now: integer)
     local off = diff(seq, self.rcv_nxt)
     -- Where a FIN after the data falls, before the data moves `rcv_at`.
-    local fin_at = self.rcv_at + off + #data
-    if #data > 0 then
+    local fin_at = self.rcv_at + off + last - first + 1
+    if last >= first then
       if self.released then
         self:reset("")
         return
       end
       if off == 0 then
-        self:accept_in_order(data)
+        self:accept_in_order(bytes, first, last)
         self.unacked = self.unacked + 1
         if self.unacked >= 2 then self.ack_now = true end
         if #self.ooo_at > 0 then
@@ -1047,7 +1054,7 @@ local class Tcb
           self.ack_now = true
         end
       else
-        self:hold(self.rcv_at + off, data)
+        self:hold(self.rcv_at + off, bytes:sub(first, last))
         self.ack_now = true
       end
     end
@@ -1063,22 +1070,28 @@ local class Tcb
     end
   end
 
-  --- Appends in-order `data` to what the reader has. A small segment
-  --- joins the last chunk while that is short: the window counts bytes
-  --- alone, and a chunk costs more than a few of them.
-  function accept_in_order(self, data: string)
-    self.rcv_nxt = add(self.rcv_nxt, #data)
-    self.rcv_at = self.rcv_at + #data
+  --- Appends bytes `first` to `last` of `bytes`, in order, to what the
+  --- reader has. A small segment joins the last chunk while that is
+  --- short: the window counts bytes alone, and a chunk costs more than a
+  --- few of them. One that is most of its packet is kept as that, not
+  --- copied out; else a peer could pad a few bytes to hold many.
+  function accept_in_order(self, bytes: string, first: integer, last: integer)
+    local n = last - first + 1
+    self.rcv_nxt = add(self.rcv_nxt, n)
+    self.rcv_at = self.rcv_at + n
     if self.read_shut then return end
-    local last = self.recv_last
-    local tail = if last >= self.recv_first then self.recv[last] else nil end
-    if tail ~= nil and #data < SMALL_SEGMENT and #tail < JOINED_CHUNK then
-      self.recv[last] = tail .. data
+    local at = self.recv_last
+    local held = if at >= self.recv_first then self.recv_to[at]! - self.recv_from[at]! + 1 else 0 end
+    if held > 0 and held < JOINED_CHUNK and n < SMALL_SEGMENT then
+      bytes = self.recv[at]!:sub(self.recv_from[at]!, self.recv_to[at]!) .. bytes:sub(first, last)
+      first, last = 1, held + n
     else
-      self.recv[last + 1] = data
-      self.recv_last = last + 1
+      if n < #bytes // 2 then bytes, first, last = bytes:sub(first, last), 1, n end
+      at = at + 1
+      self.recv_last = at
     end
-    self.recv_len = self.recv_len + #data
+    self.recv[at], self.recv_from[at], self.recv_to[at] = bytes, first, last
+    self.recv_len = self.recv_len + n
     self.waiters:wake()
   end
 
@@ -1134,7 +1147,7 @@ local class Tcb
       reached = reached + 1
       local at, data = starts[reached]!, held[reached]!
       self.ooo_bytes = self.ooo_bytes - #data
-      if at + #data > self.rcv_at then self:accept_in_order(data:sub(self.rcv_at - at + 1)) end
+      if at + #data > self.rcv_at then self:accept_in_order(data, self.rcv_at - at + 1, #data) end
     end
     if reached == 0 then return end
     local rest_at: mut {integer} = {}
@@ -1178,10 +1191,11 @@ local class Tcb
       self:output(now)
       return
     end
-    local data = s.data
+    local first, last = s.first, s.last
     local fin = flags & FIN ~= 0
     local seq = s.seq
-    local length = #data + (if fin then 1 else 0 end) + (if flags & SYN ~= 0 then 1 else 0 end)
+    local size = last - first + 1
+    local length = size + (if fin then 1 else 0 end) + (if flags & SYN ~= 0 then 1 else 0 end)
     local wnd = diff(self.rcv_adv, self.rcv_nxt)
     if wnd < 0 then wnd = 0 end
     local off = diff(seq, self.rcv_nxt)
@@ -1190,15 +1204,15 @@ local class Tcb
     if length == 0 then
       acceptable = (wnd == 0 and off == 0) or (off >= 0 and off < math.max(wnd, 1))
     else
-      local last = off + length - 1
-      acceptable = wnd > 0 and ((off >= 0 and off < wnd) or (last >= 0 and last < wnd))
+      local ends = off + length - 1
+      acceptable = wnd > 0 and ((off >= 0 and off < wnd) or (ends >= 0 and ends < wnd))
     end
     local probed = false
     if not acceptable and wnd == 0 and off == 0 then
       -- A shut window takes the ACK and RST of a segment at its edge,
       -- not its data.
       probed = true
-      acceptable, data, fin, length = true, "", false, 0
+      acceptable, last, fin, length = true, first - 1, false, 0
     end
     if flags & RST ~= 0 then
       -- TIME-WAIT keeps its time whatever resets come (RFC 1337).
@@ -1228,12 +1242,12 @@ local class Tcb
       -- for any FIN, or a peer could keep it as long as it liked.
       local behind = diff(s.ack, self.snd_nxt)
       if state == "TIME-WAIT" and flags & FIN ~= 0 and flags & ACK ~= 0 and (behind == 0 or behind == -1) and
-          diff(add(seq, #s.data), self.rcv_nxt) == -1 and now + self.time_wait <= self.wait_since + MAX_TIME_WAITS * self.time_wait then
+          diff(add(seq, size), self.rcv_nxt) == -1 and now + self.time_wait <= self.wait_since + MAX_TIME_WAITS * self.time_wait then
         local at = now + self.time_wait
         self.wait_at = at
         self:arm(at)
       end
-      local again = #s.data > 0 or flags & FIN ~= 0
+      local again = size > 0 or flags & FIN ~= 0
       -- A keepalive or zero-window probe: one before the window, its ACK
       -- neither older than the newest taken nor of what was never sent.
       -- While a timeout has put snd_nxt back, no segment counts as a
@@ -1262,18 +1276,18 @@ local class Tcb
     if flags & ACK == 0 then return end
     -- Trim what is before the window and past it.
     if off < 0 then
-      data = data:sub(-off + 1)
+      first = math.min(first - off, last + 1)
       seq = self.rcv_nxt
       off = 0
     end
-    if off + #data > wnd then
-      data = data:sub(1, math.max(wnd - off, 0))
+    if off + last - first + 1 > wnd then
+      last = first + math.max(wnd - off, 0) - 1
       fin = false
     end
     if state == "SYN-RECEIVED" then
       if diff(s.ack, self.snd_una) <= 0 or diff(s.ack, self.snd_max) > 0 then
         self.link.emit(self.source, self.destination, header(self.source, self.destination, self.source_port,
-          self.destination_port, s.ack, 0, RST, 0, "", ""), "")
+          self.destination_port, s.ack, 0, RST, 0, "", "", 1, 0), "", 1, 0)
         return
       end
       self.state = "ESTABLISHED"
@@ -1322,8 +1336,8 @@ local class Tcb
       return
     end
     if state == "ESTABLISHED" or state == "FIN-WAIT-1" or state == "FIN-WAIT-2" then
-      self:take_data(seq, data, fin, now)
-    elseif #data > 0 or fin then
+      self:take_data(seq, s.bytes, first, last, fin, now)
+    elseif last >= first or fin then
       -- CLOSE-WAIT, CLOSING, LAST-ACK: the peer's FIN came already, so
       -- this is a retransmission; ACK it again.
       self.ack_now = true
@@ -1338,7 +1352,7 @@ local class Tcb
       if diff(s.ack, self.iss) <= 0 or diff(s.ack, self.snd_max) > 0 then
         if flags & RST == 0 then
           self.link.emit(self.source, self.destination, header(self.source, self.destination, self.source_port,
-            self.destination_port, s.ack, 0, RST, 0, "", ""), "")
+            self.destination_port, s.ack, 0, RST, 0, "", "", 1, 0), "", 1, 0)
         end
         return
       end
@@ -1549,26 +1563,34 @@ local class Tcb
   function take(self, most: integer, now: integer): string?
     if self.recv_len == 0 then return nil end
     local before = self:window()
-    local parts: mut {string} = {}
-    local got = 0
-    while got < most and self.recv_first <= self.recv_last do
-      local first = self.recv_first
-      local chunk = self.recv[first]!
-      local skip = self.recv_skip
-      local left = #chunk - skip
-      if left <= most - got then
-        parts[#parts + 1] = if skip == 0 then chunk else chunk:sub(skip + 1) end
-        got = got + left
-        self.recv[first] = nil
-        self.recv_first = first + 1
-        self.recv_skip = 0
-      else
-        local n = most - got
-        parts[#parts + 1] = chunk:sub(skip + 1, skip + n)
-        got = most
-        self.recv_skip = skip + n
-      end
+    local from, to, last = self.recv_from, self.recv_to, self.recv_last
+    -- The chunks read, `first` to `upto`, and what of the last is not.
+    local first = self.recv_first
+    local upto = first
+    local got = to[first]! - from[first]! + 1
+    while got < most and upto < last do
+      upto = upto + 1
+      got = got + to[upto]! - from[upto]! + 1
     end
+    local over = math.max(got - most, 0)
+    got = got - over
+    local ends = to[upto]! - over
+    to[upto] = ends
+    local chunk = self.recv[first]!
+    if upto > first then
+      chunk = raw.slices(self.recv, from, to, first, upto)
+    elseif from[first]! ~= 1 or ends ~= #chunk then
+      chunk = chunk:sub(from[first]!, ends)
+    end
+    if over > 0 then
+      from[upto], to[upto] = ends + 1, ends + over
+      upto = upto - 1
+    end
+    for i = first, upto do
+      self.recv[i], from[i], to[i] = nil, nil, nil
+    end
+    -- From the start again once empty, so that the tables stay lists.
+    if upto == last then self.recv_first, self.recv_last = 1, 0 else self.recv_first = upto + 1 end
     self.recv_len = self.recv_len - got
     -- Tell the peer of the room once it is worth a segment, or once the
     -- window it last heard of was shut or small (a window update).
@@ -1581,8 +1603,7 @@ local class Tcb
         self:output(now)
       end
     end
-    if #parts == 1 then return parts[1] end
-    return table.concat(parts)
+    return chunk
   end
 
   --- Ends what this end sends: the FIN goes after what is queued.
@@ -1610,8 +1631,8 @@ local class Tcb
 
   --- Drops what has arrived and is not read.
   function drop_unread(self)
-    self.recv = {}
-    self.recv_first, self.recv_last, self.recv_skip, self.recv_len = 1, 0, 0, 0
+    self.recv, self.recv_from, self.recv_to = {}, {}, {}
+    self.recv_first, self.recv_last, self.recv_len = 1, 0, 0
   end
 
   --- Drops what has arrived and what comes after.
@@ -1678,7 +1699,7 @@ function tcp.new(link: Link, key: string, source: string, source_port: integer, 
     limited_at = iss, avoided = 0,
     dupacks = 0, recovering = false, recover = iss, srtt = 0, rttvar = 0, rto = INITIAL_RTO,
     min_rto = opts.min_rto_ns, retries = 0, timing = false, rtt_seq = 0, rtt_at = 0,
-    irs = 0, rcv_nxt = 0, rcv_adv = 0, rcv_at = 0, recv = {}, recv_first = 1, recv_last = 0, recv_skip = 0,
+    irs = 0, rcv_nxt = 0, rcv_adv = 0, rcv_at = 0, recv = {}, recv_from = {}, recv_to = {}, recv_first = 1, recv_last = 0,
     recv_len = 0, receive_bytes = opts.receive_bytes, ooo_at = {}, ooo_data = {}, ooo_bytes = 0, ooo_fin = nil, ooo_last = -1,
     fin_received = false, read_shut = false, released = false, unacked = 0, ack_now = false,
     rto_at = nil, persist_at = nil, delack_at = nil, wait_at = nil, keep_at = nil, stalled_at = nil, heard_at = 0, probes = 0,
@@ -1713,8 +1734,8 @@ end
 
 --- The segment `bytes` parsed, its checksum already checked; nil and why
 --- where its header does not fit. With `first` and `last` the segment is
---- those bytes of `bytes` (an IP packet's payload read in place), and
---- its data the one copy made.
+--- those bytes of `bytes` (an IP packet's payload read in place). Its
+--- data is not copied: it is a range of `bytes`.
 function tcp.parse(bytes: string, first?: integer, last?: integer): (Segment) | (nil, string)
   local base = (first or 1) - 1
   local stop = last or #bytes
@@ -1758,9 +1779,14 @@ function tcp.parse(bytes: string, first?: integer, last?: integer): (Segment) | 
   end
   return {
     source_port = source_port, destination_port = destination_port, seq = seq, ack = ack, flags = flags,
-    window = window, data = bytes:sub(head_end + 1, stop), mss = mss, scale = scale,
+    window = window, bytes = bytes, first = head_end + 1, last = stop, mss = mss, scale = scale,
     sack_permitted = sack_permitted, sacks = sacks,
   }
+end
+
+--- The data of the segment `s`, copied out.
+function tcp.data(s: Segment): string
+  return s.bytes:sub(s.first, s.last)
 end
 
 --- A reset answering the segment `s`, which no connection takes, from
@@ -1769,11 +1795,11 @@ end
 function tcp.refusal(source: string, destination: string, s: Segment): string?
   if s.flags & RST ~= 0 then return nil end
   if s.flags & ACK ~= 0 then
-    return segment(source, destination, s.destination_port, s.source_port, s.ack, 0, RST, 0, "", "")
+    return header(source, destination, s.destination_port, s.source_port, s.ack, 0, RST, 0, "", "", 1, 0)
   end
-  local length = #s.data + (if s.flags & SYN ~= 0 then 1 else 0 end) + (if s.flags & FIN ~= 0 then 1 else 0 end)
-  return segment(source, destination, s.destination_port, s.source_port, 0, add(s.seq, length), RST | ACK, 0, "",
-    "")
+  local length = s.last - s.first + 1 + (if s.flags & SYN ~= 0 then 1 else 0 end) + (if s.flags & FIN ~= 0 then 1 else 0 end)
+  return header(source, destination, s.destination_port, s.source_port, 0, add(s.seq, length), RST | ACK, 0, "", "",
+    1, 0)
 end
 
 --- Whether the sequence number `a` is past `b`.

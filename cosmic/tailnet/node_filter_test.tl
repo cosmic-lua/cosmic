@@ -57,7 +57,7 @@ local function test_udp_replies_pass_and_no_rules_allow_nothing_new()
   local f = NodeFilter.new({})
   assert(not NodeFilter.allows_in(f, udp("100.64.0.2", 53, SELF, 40000)))
   assert(not NodeFilter.allows_in(f, tcp("100.64.0.2", 5000, SELF, 80, SYN)))
-  NodeFilter.note_out(f, udp(SELF, 40000, "100.64.0.2", 53))
+  NodeFilter.note_out(f, udp(SELF, 40000, "100.64.0.2", 53).packet)
   assert(NodeFilter.allows_in(f, udp("100.64.0.2", 53, SELF, 40000)))
   assert(not NodeFilter.allows_in(f, udp("100.64.0.2", 54, SELF, 40000)))
   -- New rules keep the flows sent.
@@ -148,11 +148,11 @@ end
 --- newer flows push out the one not answered, not the one answered.
 local function test_udp_flows_are_least_recently_used()
   local f = NodeFilter.new({})
-  NodeFilter.note_out(f, udp(SELF, 1000, "100.64.0.2", 53))
-  NodeFilter.note_out(f, udp(SELF, 1001, "100.64.0.2", 53))
+  NodeFilter.note_out(f, udp(SELF, 1000, "100.64.0.2", 53).packet)
+  NodeFilter.note_out(f, udp(SELF, 1001, "100.64.0.2", 53).packet)
   assert(NodeFilter.allows_in(f, udp("100.64.0.2", 53, SELF, 1000)))
   for port = 2000, 2000 + 510 do
-    NodeFilter.note_out(f, udp(SELF, port, "100.64.0.3", 53))
+    NodeFilter.note_out(f, udp(SELF, port, "100.64.0.3", 53).packet)
   end
   assert(NodeFilter.allows_in(f, udp("100.64.0.2", 53, SELF, 1000)))
   assert(not NodeFilter.allows_in(f, udp("100.64.0.2", 53, SELF, 1001)))

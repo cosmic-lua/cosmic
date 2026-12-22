@@ -15,9 +15,9 @@ local function test_a_stream_sent_in_parts_arrives_exact()
   local split, whole = 0, 0
   a = assert(Netstack.new({
     addresses = { "100.64.0.1" },
-    output_parts = function(head: string, rest: string)
-      if rest == "" then whole = whole + 1 else split = split + 1 end
-      local packet = head .. rest
+    output_parts = function(head: string, rest: string, first: integer, last: integer)
+      if last < first then whole = whole + 1 else split = split + 1 end
+      local packet = head .. rest:sub(first, last)
       assert(Packet.parse(packet) ~= nil, "the parts join to a packet")
       assert(b):input(packet)
     end,
@@ -54,7 +54,7 @@ local function test_a_stack_takes_output_or_output_parts_not_both()
   Test.raises(function()
     local _ = Netstack.new({
       addresses = { "100.64.0.1" }, output = function(_: string) end,
-      output_parts = function(_: string, _: string) end,
+      output_parts = function(_: string, _: string, _: integer, _: integer) end,
     })
   end, "not both")
 end

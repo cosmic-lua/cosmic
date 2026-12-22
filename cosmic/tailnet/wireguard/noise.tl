@@ -435,12 +435,14 @@ function Noise.padding(size: integer, mtu: integer): integer
   return padded - last
 end
 
---- A transport message: `plaintext` then `rest` (padded already) sealed
---- under `key` with `counter`, to the peer's `receiver` index.
+--- A transport message: `plaintext`, then bytes `first` to `last` of
+--- `rest` (all of it where nil), then `pad` zero bytes, sealed under
+--- `key` with `counter`, to the peer's `receiver` index.
 function Noise.transport(key: string, receiver: integer, counter: integer, plaintext: string,
-                         rest?: string): string
+                         rest?: string, first?: integer, last?: integer, pad?: integer): string
   local header = string.pack("<I4I4i8", Noise.TRANSPORT, receiver, counter)
-  return raw.seal("chacha20-poly1305", key, nonce_of(counter), plaintext, nil, header, rest)
+  return raw.seal("chacha20-poly1305", key, nonce_of(counter), plaintext, nil, header, rest, first, last,
+    pad)
 end
 
 --- The plaintext of the transport message `message` under `key`, and its
