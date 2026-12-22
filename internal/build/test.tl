@@ -94,8 +94,9 @@
 --- asked to (CI's macOS leg).
 ---
 --- With `--check-types` (or `COSMIC_TEST_CHECK_TYPES=1`) the run compiles
---- the tree with a check of each declared parameter, return value and record
---- field write ([`importer.compile`]'s `checks`), and ends with what the workers
+--- the tree (of a run that names its tests, the modules those may load:
+--- [`internal.build.checked_reach`]) with a check of each declared parameter,
+--- return value and record field write ([`importer.compile`]'s `checks`), and ends with what the workers
 --- reported: the values whose kind their declared type does not admit. A
 --- checked run stands on verdicts of its own kind, held apart by a part of the
 --- key that names the mode ([`internal.build.test_key`]); a test that meets any
@@ -133,6 +134,7 @@ local Proc = require("cosmic.proc")
 local Sqlite = require("cosmic.sqlite")
 local lua_tail = require("internal.build.lua_tail")
 local sys = require("cosmic.sys")
+local checked_reach = require("internal.build.checked_reach")
 local clock = require("internal.build.clock")
 local progress = require("internal.build.progress")
 local c_functions = require("internal.build.c_functions")
@@ -2025,13 +2027,46 @@ local function choose_sandbox(ctx: Run): integer?
   return nil
 end
 
+--- The modules of `modules` whose tests a selector may choose. A fixture of the CI driver runs only where the driver
+--- places it, never in the tree.
+local function testable(ctx: Run, modules: {Module}): {Module}
+  local testy: mut {Module} = {}
+  for _, m in ipairs(modules) do
+    if (m.kind == "test" or m.kind == "example") and not (ctx.own_tree == true and identity.is_driver_fixture(m.file)) then
+      testy[#testy + 1] = m
+    end
+  end
+  return testy
+end
+
+--- What says which modules a checked run compiles with its checks: those the tests its selectors choose may load
+--- ([`internal.build.checked_reach`]). Nil, for every module, where the run is not checked or no selector narrows it.
+local function checks_wanted(ctx: Run): importer.Wanted?
+  local asked = assert(ctx.selectors)
+  if ctx.checks ~= true or #asked == 0 then return nil end
+  return function(db: Sqlite.Handle, modules: {Module}): {string:boolean}?, string
+    local testy = testable(ctx, modules)
+    local selectors = TestSelection.by_name(asked, modules, testy, {}, assert(ctx.root)) or asked
+    local chosen: mut {Module} = {}
+    for _, m in ipairs(testy) do
+      local matched = false
+      for _, selector in ipairs(selectors) do
+        if TestSelection.matches(selector, m.path, m.file) then matched = true end
+      end
+      if matched then chosen[#chosen + 1] = m end
+    end
+    return checked_reach.of(db, modules, chosen)
+  end
+end
+
 --- The tree compiled into the working database and its build said.
 --- The exit code to stop with, or nil to go on.
 local function build_tree(ctx: Run): integer?
   local handle, staged, started = assert(ctx.handle), assert(ctx.staged), assert(ctx.started)
   local outcome = importer.telling()
   local result, compile_trouble = importer.compile(handle,
-    GrammarMode.tool(assert(ctx.tool)), false, shared_compiles.for_build(), ctx.checks, nil, outcome)
+    GrammarMode.tool(assert(ctx.tool)), false, shared_compiles.for_build(), ctx.checks, nil, outcome,
+    checks_wanted(ctx))
   if result == nil then
     local _, _ = work.record(handle, clock.elapsed_ms(started), staged, 0, 0, "FAIL")
     local _, _ = work.close(handle)
@@ -2066,14 +2101,7 @@ end
 --- matching one. The exit code to stop with, or nil to go on.
 local function select_tests(ctx: Run): integer?
   local result, shard = assert(ctx.result), ctx.shard
-  -- The modules whose tests a selector may choose. A fixture of the CI driver runs only where the driver places it,
-  -- never in the tree.
-  local testy: mut {Module} = {}
-  for _, m in ipairs(result.modules) do
-    if (m.kind == "test" or m.kind == "example") and not (ctx.own_tree == true and identity.is_driver_fixture(m.file)) then
-      testy[#testy + 1] = m
-    end
-  end
+  local testy = testable(ctx, result.modules)
   local asked = assert(ctx.selectors)
   local by_name = TestSelection.by_name(asked, result.modules, testy, result.refused, assert(ctx.root))
   local selectors = by_name or asked
@@ -2296,6 +2324,10 @@ local function make_recording(ctx: Run)
   local sandbox_mode = ctx.sandbox_mode
   local ctx_root = ctx.root
   local ask = ctx.bench
+  local modules_unchecked = 0
+  for _ in pairs(assert(ctx.result).unchecked or {}) do
+    modules_unchecked = modules_unchecked + 1
+  end
   local rec: Recording = {
     records = records, root = assert(ctx_root),
     -- What every key holds of the harness and the runtime, which
@@ -2306,7 +2338,7 @@ local function make_recording(ctx: Run)
     timings = if ask ~= nil then {} else nil end,
     checks = ctx.checks == true, files = {}, violations = {}, violation_order = {}, violation_tests = {},
     violations_dropped = 0, fact_wraps = assert(ctx.result).fact_wraps,
-    parameter_checks = assert(ctx.result).parameter_checks, violation_met = {}, violators = {}, violator_ns = {},
+    parameter_checks = assert(ctx.result).parameter_checks, modules_unchecked = modules_unchecked, violation_met = {}, violators = {}, violator_ns = {},
     ran_ns = {}, ran_times = {}, failures = failures, errors = errors, outputs = {}, reruns = {},
     show_output = ctx.show_output == true, shown = {}, printed = 0,
     failed = {}, skips = {}, unchecked = {}, deliberate = {}, stopped = {}, cases_checked = 0, cases_skipped = {}, held = ctx.held == true, promises = ctx.promises or {}, leg = ctx.leg or "", nas = {}, unmet = {}, answered = {},
@@ -2361,7 +2393,8 @@ end
 --- on.
 local function gather_key_inputs(ctx: Run): integer?
   local handle = assert(ctx.handle)
-  local trouble = test_key.gather(assert(ctx.rec), {
+  local rec = assert(ctx.rec)
+  local trouble = test_key.gather(rec, {
     records = assert(ctx.records), records_path = assert(ctx.records_path),
     modules = assert(ctx.result).modules, selected = assert(ctx.selected_modules),
     database = assert(ctx.database), root = assert(ctx.root), own_tree = ctx.own_tree == true,
@@ -2374,6 +2407,22 @@ local function gather_key_inputs(ctx: Run): integer?
     local _, _ = work.close(handle)
     log:complain("test: " .. trouble)
     return 1
+  end
+  local unchecked = assert(ctx.result).unchecked
+  if unchecked ~= nil then
+    for _, m in ipairs(assert(ctx.selected_modules)) do
+      local closure: {string} = rec.closures[m.path] or {}
+      for _, name in ipairs(closure) do
+        if unchecked[name] == true then
+          local _, _ = work.rollback(handle)
+          local _, _ = work.close(handle)
+          log:complain("test: --check-types: " .. name .. ", which the tests of " .. m.path .. " may load, was compiled " ..
+              "without its checks: internal.build.checked_reach does not follow what reaches it; a run of the whole " ..
+              "tree compiles every module with them")
+          return 1
+        end
+      end
+    end
   end
   return nil
 end
@@ -2771,8 +2820,10 @@ local function say_violations(rec: Recording)
     plural.count(total, "violation"), distinct, plural.count(places, "place"),
     if rec.violations_dropped > 0 then string.format("; %s more went unrecorded",
       plural.count(rec.violations_dropped, "kind")) else "" end))
-  log:say(string.format("test: run-time types: %s and %s written in the compile; %s stood on checked verdicts",
+  log:say(string.format("test: run-time types: %s and %s written in the compile%s; %s stood on checked verdicts",
     plural.count(rec.fact_wraps, "fact wrap"), plural.count(rec.parameter_checks, "parameter check"),
+    if rec.modules_unchecked > 0 then " (none in " .. plural.count(rec.modules_unchecked, "module") ..
+        " these tests do not load)" else "" end,
     plural.count(rec.tally.cached, "test")))
   local tests, seconds = 0, 0
   for id, _ in pairs(rec.violators) do
