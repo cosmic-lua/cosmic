@@ -1257,6 +1257,13 @@ local function sessions(r: Run, got: Flags.Parsed): integer
     r.complain("sessions: " .. list_why)
     return bare.undone
   end
+  if got.set["--json"] == true then
+    for _, e in ipairs(list) do
+      emit(r, { id = e.id, started = e.started, model = e.model, messages = e.messages, context = e.context,
+        cost = e.cost, first = String.as_utf8(e.first) })
+    end
+    return bare.ok
+  end
   if #list == 0 then
     r.io.err("sessions: none in " .. cwd(r))
     return bare.ok

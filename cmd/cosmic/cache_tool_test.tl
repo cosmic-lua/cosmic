@@ -32,7 +32,7 @@ local function test_bare_success_usage_and_help_ignore_broken_project(tmp: strin
   assert((result.stdout or ""):find('"state":"missing"', 1, true), result.stdout)
   for _, words in ipairs({ { "cache", "--help" }, { "help", "cache" } }) do
     local help = run(tmp, words)
-    assert(help.code == 0 and (help.stdout or ""):find("usage: cosmic cache [clean [name...]]", 1, true) ~= nil, help.stderr)
+    assert(help.code == 0 and (help.stdout or ""):find("usage: cosmic cache [--json | clean [name...]]", 1, true) ~= nil, help.stderr)
   end
   for _, words in ipairs({ { "cache", "trim", "verdicts", "--help" }, { "help", "cache", "trim", "verdicts" } }) do
     local help = run(tmp, words)
@@ -167,6 +167,9 @@ local function test_the_caches_are_listed_and_removed(tmp: string)
   assert(out:find("2 KiB  tree/build.db    " .. own .. "/build.db\n", 1, true) ~= nil, out)
   assert(out:find("4 KiB  zig              " .. cosmic .. "/zig\n", 1, true) ~= nil, out)
   assert(out:find("$COSMIC_VERDICT_CACHE", 1, true) ~= nil and out:find("notes", 1, true) == nil, out)
+  local json = ran({ "cache", "--json" })
+  assert(json.code == 0 and (json.stdout or ""):find('{"bytes":2048,"name":"tree/build.db","path":' ..
+      Json.quote(own .. "/build.db") .. "}\n", 1, true) ~= nil, json.stdout)
   local wrong = ran({ "cache", "clean", "notes" })
   assert(wrong.code == 2 and (wrong.stderr or ""):find("no such cache: notes", 1, true) ~= nil, wrong.stderr)
   local near = ran({ "cache", "clean", "vendr" })

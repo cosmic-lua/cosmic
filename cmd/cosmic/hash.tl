@@ -310,7 +310,6 @@ local function run_read(given: verb_spec.Read, to: verb.Io): integer
 
   local check = request.check
   if check == nil then
-    local rows: mut {string} = {}
     for _, name in ipairs(request.files) do
       local digest, why = digest_named(to, request, name)
       if digest == nil then
@@ -324,18 +323,12 @@ local function run_read(given: verb_spec.Read, to: verb.Io): integer
           complain(Json.quote(name) .. ": --json cannot write this path: " .. tostring(refused))
           code = bare.undone
         else
-          rows[#rows + 1] = "  " .. row
+          if not bare.delivered(complain, to.out(row .. "\n")) then return bare.undone end
         end
       else
         if not bare.delivered(complain, to.out(verb.format_line(digest, name) .. "\n")) then
           return bare.undone
         end
-      end
-    end
-    if request.json then
-      local text = if #rows == 0 then "[]\n" else "[\n" .. table.concat(rows, ",\n") .. "\n]\n" end
-      if not bare.delivered(complain, to.out(text)) then
-        return bare.undone
       end
     end
     return code

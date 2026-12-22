@@ -6,6 +6,7 @@ local Clock = require("cosmic.clock")
 local Defer = require("cosmic.defer")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
+local Json = require("cosmic.json")
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
 local artifact = require("internal.build.artifact")
@@ -22,11 +23,19 @@ local record verb
   spec: verb_spec.Spec
 end
 
---- Prints (or, for `cyclonedx` with a path at `out`, writes) the bill of
+--- The options of a command line.
+local record Ask
+  --- Where `cyclonedx` writes, standard output where nil or "-".
+  out: string?
+  --- Whether `list` prints a JSON object a line.
+  json: boolean
+end
+
+--- Prints (or, for `cyclonedx` with a path at `ask.out`, writes) the bill of
 --- materials the database `binary` holds: `command` is `list`, `licenses`
 --- or `cyclonedx`, and `version` the binary's (its `boot_hash`), which a
 --- CycloneDX document names, with `component`, the binary's name. `started` times it.
-local function report(binary: build_schema.Build, command: string, out: string?, version: string, component: string,
+local function report(binary: build_schema.Build, command: string, ask: Ask, version: string, component: string,
                       started: integer): integer
   local function passed(detail: string): integer
     local _, _ = logger.summary("bom", detail .. ", " .. clock.took(started))
@@ -52,7 +61,7 @@ local function report(binary: build_schema.Build, command: string, out: string?,
       log:complain("bom: " .. encode_trouble)
       return 5
     end
-    local path = out
+    local path = ask.out
     if path == nil or path == "-" then
       log:say(document)
       return passed(plural.count(#rows, "component"))
@@ -63,6 +72,17 @@ local function report(binary: build_schema.Build, command: string, out: string?,
       return 5
     end
     return passed(plural.count(#rows, "component") .. " written to " .. path)
+  end
+  if ask.json then
+    local objects, objects_trouble = bom.objects(rows)
+    if objects == nil then
+      log:complain("bom: " .. objects_trouble)
+      return 5
+    end
+    for _, object in ipairs(objects) do
+      log:say(Json.encode(object)!)
+    end
+    return passed(plural.count(#rows, "component"))
   end
   local lines, lines_trouble = bom.lines(rows)
   if lines == nil then
@@ -75,9 +95,10 @@ local function report(binary: build_schema.Build, command: string, out: string?,
   return passed(plural.count(#rows, "component"))
 end
 
---- The bill of materials of the program in the file `path`, "-" for standard input: `command` and `out` as
+--- The bill of materials of the program in the file `path`, "-" for standard input: `command` and `ask` as
 --- `report` takes them. Its database is read from a copy in a directory of its own.
-local function of_file(path: string, command: string, out: string?, started: integer): integer
+local function of_file(path: string, command: string, ask: Ask, started: integer): integer
+  local out = ask.out
   local function fail(why: string): integer
     log:complain("bom: " .. why)
     return 5
@@ -114,7 +135,7 @@ local function of_file(path: string, command: string, out: string?, started: int
   for _, row in ipairs(rows or {}) do
     version = row:text(1)
   end
-  return report(binary, command, out, version, if path == "-" then "program" else Fs.basename(path) end, started)
+  return report(binary, command, ask, version, if path == "-" then "program" else Fs.basename(path) end, started)
 end
 
 --- `cosmic bom [list | licenses | cyclonedx [-o <path>]] [file]`: what the running binary's
@@ -143,8 +164,8 @@ local function run(argv: {string}): integer
   if #parsed.words > 1 then return refuse("takes one file, not " .. parsed.words[2] .. " too") end
   local file = parsed.words[1]
   if file == "" then return refuse("an empty word names no file") end
-  local out = parsed.values["-o"]
-  if file ~= nil then return of_file(file, command, out, started) end
+  local ask: Ask = { out = parsed.values["-o"], json = parsed.set["--json"] == true }
+  if file ~= nil then return of_file(file, command, ask, started) end
   local databases = Store.databases()
   local carried = databases[#databases]
   if carried == nil then
@@ -157,7 +178,7 @@ local function run(argv: {string}): integer
         "run bin/zig build boot to build the tool again (" .. tostring(hold_trouble) .. ")")
     return 5
   end
-  return report(binary, command, out, Store.meta("boot_hash") or "", "cosmic", started)
+  return report(binary, command, ask, Store.meta("boot_hash") or "", "cosmic", started)
 end
 
 --- The `bom` verb as [`cmd/cosmic/verb_list.tl`] lists it. With no file the rows are the

@@ -22,7 +22,7 @@ local type Failure = require("cosmic.failure")
 
 Test.policy{ cpu_features = true }
 
---- One member of `--json`'s array.
+--- One line of `--json`.
 local record Row
   path: string
   algorithm: string
@@ -30,10 +30,14 @@ local record Row
 end
 local ROW <const> = Shape.record_of("Row")
 
---- `--json`'s array, checked against [`Row`].
+--- `--json`'s lines, each checked against [`Row`].
 local function rows_of(text: string): {Row}
-  local rows, why: {Row}?, string = Shape.decode_into(text, Shape.list(ROW.spec))
-  assert(rows ~= nil, tostring(why) .. ": " .. text)
+  local rows: mut {Row} = {}
+  for line in text:gmatch("([^\n]*)\n") do
+    local row, why = ROW:decode_into(line)
+    assert(row ~= nil, tostring(why) .. ": " .. text)
+    rows[#rows + 1] = row
+  end
   return rows
 end
 
@@ -229,7 +233,7 @@ local function test_a_key_from_standard_input_with_a_dash(tmp: string)
   assert(listed.code == 5 and listed.err:find("standard input holds the key", 1, true) ~= nil, listed.err)
 end
 
-local function test_json_is_an_array_of_path_algorithm_digest(tmp: string)
+local function test_json_is_a_line_of_path_algorithm_digest_per_input(tmp: string)
   local a = file(tmp, "a", "abc")
   local ran = run({ "--json", "-a", "unsafe-sha1", a, "-" }, "abc")
   assert(ran.code == 0, ran.err)

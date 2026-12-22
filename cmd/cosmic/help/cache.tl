@@ -1,6 +1,6 @@
 --- `cosmic cache`: lists what cosmic keeps outside your project and can
 --- make or fetch again, one line for each place: its size, its name and its
---- path. `cosmic cache clean [name...]` removes it.
+--- path. With `--json` the line is a JSON object, with the size in bytes. `cosmic cache clean [name...]` removes it.
 ---
 --- - `tree` is this project's build directory: its databases, which are
 ---   listed after it (`tree/build.db`), its tool and its programs. The next
@@ -40,14 +40,15 @@ local json: Flags.Option = { about = "print one versioned JSON maintenance repor
 
 local command: Flags.Command = {
   about = "list or remove what cosmic caches",
-  usage = "[clean [name...]]",
+  usage = "[--json | clean [name...]]",
   examples = {
     { line = "", about = "each cache, with its size and path" },
     { line = "clean", about = "remove this project's build directory and the shared caches" },
     { line = "clean tree", about = "remove this project's build directory alone" },
   },
   subcommands = {
-    list = { typed = "", about = "each cache, with its size and path", usage = "" },
+    list = { typed = "", about = "each cache, with its size and path", usage = "[--json]",
+      spec = { ["--json"] = { about = "print a JSON object per cache, one a line: {name, path, bytes}" } } },
     clean = { about = "remove the caches named, or this project's build directory and the shared caches",
       usage = "[name...]" },
     -- What CI's cache steps run ([`ci/cache_trim.tl`]), on the pinned release: the formats are this binary's.

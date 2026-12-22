@@ -169,6 +169,10 @@ local function test_budget_ends_a_turn()
   -- A prompt with a budget is kept as blocks, and the sessions list still shows its words.
   local listed = cli({ "sessions" }, KEYED, {})
   assert(listed.out:find("%$0%.000%s+go\n?$") ~= nil, listed.out)
+  local rows = cli({ "sessions", "--json" }, KEYED, {})
+  local _, sessions = listed.out:gsub("\n", "")
+  local _, objects = rows.out:gsub('{"context":%d+,"cost":[%d.]+,"first":"[^\n]*","id":%d+,[^\n]+}\n', "")
+  assert(rows.code == 0 and objects == sessions - 1, rows.out)
   for _, bad in ipairs({ "", "turns=0", "turns=1.5", "cost=-1", "cost=x", "time=10d", "time=0", "speed=1",
       "turns=1,turns=2", "turns" }) do
     r, a = cli({ "ask", "--budget", bad, "go" }, KEYED, {})
@@ -583,7 +587,7 @@ local function test_the_command_line_is_refused_where_it_should_be()
   assert(none.code == Flags.REFUSED and none.err:find("name ask, chat", 1, true) ~= nil, none.err)
   assert(cli({ "nope" }, KEYED, {}).err:find("no such command: nope; usage: cosmic agent ask [prompt...] | <chat|", 1,
     true) ~= nil)
-  assert(cli({ "sessions", "--json" }, KEYED, {}).err:find("sessions: no such option: --json", 1, true) ~= nil)
+  assert(cli({ "sessions", "--jsn" }, KEYED, {}).err:find("sessions: no such option: --jsn", 1, true) ~= nil)
   assert(cli({ "chat", "--json" }, KEYED, {}).code == Flags.REFUSED)
   for _, given in ipairs({ "", "localhost", "0.0.0.0 " }) do
     local bound = cli({ "serve", "--bind", given }, KEYED, {})

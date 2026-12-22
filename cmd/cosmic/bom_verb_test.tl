@@ -10,6 +10,7 @@ local invoke = require("cmd.cosmic.invoke")
 local record Component
   name: string
 end
+local COMPONENT <const> = Shape.record_of("Component")
 local record Document
   components: {Component}
 end
@@ -44,6 +45,14 @@ local function test_the_verb_prints_the_binary_s_own_rows(tmp: string)
   assert(printed.code == 0 and printed.stdout == assert(Fs.read(path)), printed.stderr)
   local named = invoke.run({ "bom", "list" }, { cwd = tmp })
   assert(named.code == 0 and named.stdout == listed.stdout, named.stderr)
+  local json = invoke.run({ "bom", "--json" }, { cwd = tmp })
+  local _, lines = json.stdout:gsub("[^\n]+\n", "")
+  local _, components = listed.stdout:gsub("[^\n]+\n", "")
+  assert(json.code == 0 and lines == components and lines > 0, json.stderr)
+  for line in json.stdout:gmatch("[^\n]+") do
+    local component, line_why = COMPONENT:decode_into(line)
+    assert(component ~= nil and names[component.name] == true, tostring(line_why) .. ": " .. line)
+  end
   local notices = invoke.run({ "bom", "licenses" }, { cwd = tmp })
   assert(notices.code == 0, notices.stderr)
   assert(notices.stdout:find("Lua.org, PUC-Rio", 1, true), "lua's notice is printed")

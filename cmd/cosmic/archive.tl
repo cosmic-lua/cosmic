@@ -219,18 +219,20 @@ local function list(file: string, as_json: boolean, to: verb.Io): Outcome
   return with_entries(file, to, function(entries: {Archive.Entry}): Outcome
     local text: string
     if as_json then
-      local rows: mut {Json.Value} = {}
+      local rows: mut {string} = {}
       for _, entry in ipairs(entries) do
         local row: mut {string: Json.Value} = {
           path = entry.path, type = entry.kind, size = entry.size,
           mode = string.format("%04o", entry.mode & 0xfff), mtime = entry.mtime,
         }
         if entry.linkpath ~= "" then row["linkpath"] = entry.linkpath end
-        rows[#rows + 1] = row
+        local encoded, encode_why = Json.encode(row)
+        if encoded == nil then
+          return fail(bare.undone, escaped(entry.path) .. ": " .. tostring(encode_why))
+        end
+        rows[#rows + 1] = encoded .. "\n"
       end
-      local encoded, encode_why = Json.encode(Json.array(rows), { layout = "expanded" })
-      if encoded == nil then return fail(bare.undone, tostring(encode_why)) end
-      text = encoded .. "\n"
+      text = table.concat(rows)
     else
       local lines: mut {string} = {}
       for _, entry in ipairs(entries) do

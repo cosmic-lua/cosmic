@@ -612,9 +612,11 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
       shown[#shown + 1] = r
     end
     if as_json then
-      if #shown == 0 then return written(to.out("[]\n")) end
-      local encoded = assert(Json.encode_any(shown, { layout = "expanded" }))
-      return written(to.out(encoded .. "\n"))
+      local rows: mut {string} = {}
+      for _, r in ipairs(shown) do
+        rows[#rows + 1] = assert(Json.encode_any(r)) .. "\n"
+      end
+      return written(to.out(table.concat(rows)))
     end
     local lines: mut {string} = {}
     for _, r in ipairs(shown) do

@@ -6,6 +6,7 @@ local Env = require("cosmic.env")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
+local String = require("cosmic.string")
 local bare = require("internal.build.bare")
 local cache_places = require("internal.build.cache_places")
 local maintenance = require("internal.build.cache_maintenance")
@@ -37,10 +38,12 @@ local function project(complain: function(string)): string?, string
 end
 
 --- `cosmic cache`: a line for each place, its size, name and path, and one for each database of the project's.
-local function list(root: string, to: verb.Io, complain: function(string)): integer
+local function list(root: string, as_json: boolean, to: verb.Io, complain: function(string)): integer
   local lines: mut {string} = {}
   local function line(name: string, path: string, size: integer)
-    local text = ("%10s  %-15s  %s\n"):format(shown(size), name, bare.escape(path))
+    local text = if as_json
+      then Json.encode({ name = name, path = String.as_utf8(path), bytes = size })! .. "\n"
+      else ("%10s  %-15s  %s\n"):format(shown(size), name, bare.escape(path)) end
     lines[#lines + 1] = text
   end
   local found = cache_places.list(root)
@@ -131,7 +134,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
       complain(trouble)
       return bare.refused
     end
-    return if command == "list" then list(root, to, complain) else clean(root, words, to, complain) end
+    return if command == "list" then list(root, read.line.set["--json"] == true, to, complain) else clean(root, words, to, complain) end
   end
   local family = read.path[2]
   -- Flags.dispatch runs only `trim compiles` and `trim verdicts`.

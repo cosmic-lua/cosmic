@@ -644,6 +644,8 @@ local commands: {string:Flags.Command} = {
     spec = {
       ["--overlay"] = DIR,
       ["--oldest"] = { about = "list the oldest first, even when searching" },
+      ["--json"] = { about = "print a JSON object per TODO of the tree, one a line, and none of the overlay's items, " ..
+          "which are JSON files already" },
     },
     examples = {
       { line = "", about = "every TODO of the tree" },
