@@ -14,7 +14,7 @@ local record template_fixture
     --- What `render` returns for `page`, which must be a string: a `{{mode text}}` template's. Raises what `render` raises.
     text: function(page: any): string
     --- The string of the markup `render` returns for `page`, read by the `raw` of the module's [`cosmic.html`]: an html
-    --- template's. Raises what `render` and `raw` raise.
+    --- template's. Raises for a string, and what `render` and `raw` raise.
     markup: function(page: any): string
     --- Whether the module `name` was loaded or required so far.
     required: function(name: string): boolean
@@ -61,7 +61,12 @@ return module.render, function(name) return required[name] == true end
 
 local load_module = assert(load(LOAD, "=template_fixture", "t"))
 local call = assert(load("local fn, value = ... return fn(value)", "=template_fixture", "t"))
-local call_raw = assert(load("local render, given, page = ... return given['cosmic.html'].raw(render(page))", "=template_fixture", "t"))
+local call_raw = assert(load([[
+local render, given, page = ...
+local made = render(page)
+if type(made) == "string" then error("render returned a string, not markup", 0) end
+return given["cosmic.html"].raw(made)
+]], "=template_fixture", "t"))
 
 --- `value` as `any`, which a value of a type becomes only as an argument.
 local function untyped(value: any): any

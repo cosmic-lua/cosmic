@@ -11,7 +11,7 @@ local function test_text_and_markup_each_take_only_what_their_template_returns()
   assert(markup.markup("a<") == "a&lt;")
   assert(markup.required("cosmic.html") and not text.required("cosmic.html"))
   Test.raises(function() local _ = markup.text("a") end, "page: render returned a")
-  Test.raises(function() local _ = text.markup("a") end, "raw")
+  Test.raises(function() local _ = text.markup("a") end, "render returned a string, not markup")
 end
 
 local function test_a_module_is_loaded_at_its_first_require_and_once()
@@ -36,10 +36,15 @@ local function test_modules_share_no_global()
   assert(template_fixture.load(lua, "page").text(nil) == "nil")
 end
 
+local record StandIn
+  escape: function(s: string): {string}
+  raw: function(made: {string}): string
+end
+
 local function test_a_stand_in_for_html_reaches_the_module_and_reads_its_markup()
-  local stand_in: {string: function(s: string): string} = {
-    escape = function(s: string): string return "<" .. s end,
-    raw = function(s: string): string return s .. ">" end,
+  local stand_in: StandIn = {
+    escape = function(s: string): {string} return { "<" .. s } end,
+    raw = function(made: {string}): string return table.concat(made) .. ">" end,
   }
   assert(template_fixture.load({ page = MARKUP }, "page", { ["cosmic.html"] = stand_in }).markup("a") == "<a>")
 end
