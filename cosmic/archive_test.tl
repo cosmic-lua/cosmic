@@ -55,6 +55,15 @@ local function make_zip(path: string)
   assert(zw:close())
 end
 
+local function test_create_over_an_archive_keeps_its_permissions(tmp: string)
+  local path = tmp .. "/kept.tar"
+  assert(Fs.write(path, "old", 0x180))
+  local writer = assert(Archive.create(path))
+  assert(writer:add_file("a.txt", "a"))
+  assert(writer:close())
+  assert(assert(Fs.stat(path)).mode & 0x1ff == 0x180, "a private archive is opened to others")
+end
+
 local function test_open_detects_a_plain_tar_by_its_ustar_magic(tmp: string)
   local path = tmp .. "/a.tar"
   make_tar(path)

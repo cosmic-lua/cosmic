@@ -2045,7 +2045,7 @@ end
 --- "-". False and why, naming the file, when the bytes did not all go.
 --- @param path string The file, or "-"
 --- @param data string The bytes
---- @param mode integer | nil A new file's mode, as [`Fs.write_output`] takes it
+--- @param mode integer | nil The file's mode, as [`Fs.write_output`] takes it: nil keeps a replaced file's
 --- @return boolean Whether they all went
 --- @return string Why not, or "" when they did
 function Flags.write(path: string, data: string, mode?: integer): boolean, string

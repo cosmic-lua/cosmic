@@ -353,7 +353,7 @@ function verb.run_parsed(line: Flags.Parsed, streams?: verb.Io): integer
       if not bare.delivered(complain, to.out(code)) then return bare.undone end
     else
       local target = directory:gsub("/+$", "") .. "/" .. base_of(compiled.path):gsub("%.tl$", ".lua")
-      local ok, why = Fs.write(target, code)
+      local ok, why = Fs.write(target, code, Fs.output_mode(target))
       if not ok then
         complain(said(target, tostring(why)) .. ": name a directory this run can write in")
         return bare.undone

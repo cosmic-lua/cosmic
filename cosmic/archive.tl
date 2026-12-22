@@ -334,7 +334,8 @@ local compression_of: {Archive.Format:Compress.Format} = {
 --- reads any of them back. The bytes go to a temporary neighbor, as
 --- [`Stream.create`] writes, so `path` holds nothing until `close`
 --- succeeds, and then the whole archive; a failed call or `abort`
---- leaves `path` as it was. For any other name it returns nil and a
+--- leaves `path` as it was. An archive written over a file takes that
+--- file's permissions ([`Fs.output_mode`]). For any other name it returns nil and a
 --- Failure, naming the suffixes it knows, and creates nothing; where
 --- `path` cannot be created, the Failure [`Stream.create`] returned,
 --- its errno and path kept.
@@ -353,7 +354,7 @@ function Archive.create(path: string, opts?: Archive.CreateOptions): (Archive.Wr
     if made == nil then return nil, Failure.within(ctrouble, "archive: " .. path) end
     codec = made
   end
-  local file, trouble = Stream.create(path)
+  local file, trouble = Stream.create(path, Fs.output_mode(path))
   if file == nil then return nil, trouble end
   if format == "zip" then return Zip.writer(file, { deterministic = deterministic }) end
   local sink: Stream.Writer = file

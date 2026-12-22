@@ -888,6 +888,19 @@ function Fs.in_place(path: string): (boolean) | (nil, Failure)
   return in_place_kind(st.kind) or (st.kind == "link" and descriptor_name(path))
 end
 
+--- The permission bits of the file at `path`, or of the one a link there
+--- names, for a new file written over it: a private file (0600) stays
+--- private. The bits above them (setuid, setgid, sticky) are not kept. 0600
+--- where a link's file cannot be looked at; nil where nothing is there, or
+--- no regular file. Give it to [`Fs.create`], which takes the umask off it.
+--- The bits alone are kept: the new file has the writer's owner and group,
+--- so group bits open it to that group, not to the old file's.
+function Fs.output_mode(path: string): integer?
+  local there, _, errno = sys.stat(path)
+  if there == nil then return if errno == sys.ENOENT then nil else 0x180 end end
+  return if there.kind == "file" then there.mode & 0x1ff else nil end
+end
+
 --- Starts writing an output a person named, such as a verb's `-o`: as
 --- [`Fs.create`] does, but a device, a FIFO or one of the process's own
 --- descriptors ([`Fs.in_place`]) is written in place, as a shell's `>`
@@ -895,12 +908,14 @@ end
 --- There is then no temporary file: `mode` is not used, nothing written
 --- can be taken back, and `abort` only closes the descriptor. A FIFO's
 --- open waits for a reader. A descriptor that is a regular file is
---- appended to, so a shell's `>>` holds. Nil and a [`Failure`] naming
---- `path` when it cannot be opened.
+--- appended to, so a shell's `>>` holds. Without `mode`, a file written
+--- over another gets [`Fs.output_mode`]'s, so a private output stays
+--- private when it is written again; a `mode` given is the file's whatever
+--- was there. Nil and a [`Failure`] naming `path` when it cannot be opened.
 function Fs.output(path: string, mode?: integer): (Fs.Staged) | (nil, Failure)
   local in_place, trouble = Fs.in_place(path)
   if in_place == nil then return nil, trouble end
-  if not in_place then return Fs.create(path, mode) end
+  if not in_place then return Fs.create(path, mode or Fs.output_mode(path)) end
   local named = descriptor_name(path)
   -- A device itself is opened without following a link swapped in
   -- since the look; a descriptor's name is the system's link, followed.
@@ -929,7 +944,8 @@ end
 
 --- Writes `data` to an output a person named ([`Fs.output`]): in place
 --- for a device, a FIFO or one of the process's own descriptors, through
---- a temporary file and a rename, as [`Fs.write`], for anything else.
+--- a temporary file and a rename for anything else, which without `mode`
+--- keeps the permissions of a file it replaces.
 function Fs.write_output(path: string, data: string, mode?: integer): (true) | (nil, Failure)
   local file, trouble = Fs.output(path, mode)
   if file == nil then return nil, trouble end
