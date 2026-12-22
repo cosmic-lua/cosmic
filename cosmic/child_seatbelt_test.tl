@@ -280,7 +280,7 @@ local function test_a_start_takes_more_grants_than_argv_held_and_reads_the_last(
   local result = run({ CAT, last }, { grants = grants })
   local took = Clock.monotonic_ns() - began
   expect(result.ok and result.stdout == "bytes-4000", result)
-  assert(took < Clock.seconds(10), "4000 grants took " .. tostring(took // 1000000) .. " ms to start")
+  assert(took < Clock.seconds(5), "4000 grants took " .. tostring(took // 1000000) .. " ms to start")
   local refused = run({ CAT, other }, { grants = grants })
   expect(not refused.ok and (refused.stderr or ""):find("Operation not permitted", 1, true) ~= nil, refused)
 end
