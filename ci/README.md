@@ -443,6 +443,9 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   But where the compiler refuses a file of the tree, each job that builds ends
   at its boot, in minutes (`COSMIC_BOOT_WHOLE=1`), and the train is taken
   apart after that one run.
+  At most two trains go at once ([`ci/train.tl`]). Where one failed, the pull requests
+  that were not on it ride one train, and a half of its own another, on top of
+  that one; with no other to land, both halves go, each on main.
 - **a push to main** runs what fills the caches: a pull request's two jobs
   and the native suites of `linux-aarch64` and `alpine-x86_64`. Each suite
   saves its leg's verdicts, compiles and zig outputs, and `check` the memo of
