@@ -331,7 +331,7 @@ local function test_net_serve_over_a_closed_passage_returns()
   local gate = assert(Passage.open())
   local copy = assert(sys.dup(gate.child_fd))
   local listener = assert(Passage.listen(copy))
-  assert(gate:close())
+  gate:close()
   local reported: mut {string} = {}
   local served, why = Net.serve({ listeners = {}, listening = { listener }, serve = function(conn: Net.Conn)
     local _, _ = conn:close()

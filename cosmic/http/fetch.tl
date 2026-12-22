@@ -197,7 +197,7 @@ local class Body is Stream.Reader
     local timer = self.timer
     self.timer = nil
     if timer ~= nil then timer:cancel() end
-    local _, _ = self.client:close()
+    self.client:close()
   end
 
   function close(self): (true) | (nil, Failure)
@@ -670,7 +670,7 @@ local function over_h2(hop: Hop, opts: Fetch.Options): (Heard) | (nil, Failure)
     headers = hop.fields, body = body, timeout_ns = Clock.left(deadline),
   })
   if response == nil then
-    local _, _ = client:close()
+    client:close()
     return nil, refused
   end
   local reader: Body = { response = response, client = client, timer = nil, timed_out = false, closed = false, skip = nil }
@@ -680,7 +680,7 @@ local function over_h2(hop: Hop, opts: Fetch.Options): (Heard) | (nil, Failure)
       local slept, _ = Clock.sleep(left)
       if slept and not reader.closed then
         reader.timed_out = true
-        local _, _ = client:close()
+        client:close()
       end
     end)
   end
@@ -689,12 +689,18 @@ end
 
 --- Has `fields` send the user info of `parts`, if any, as Basic
 --- credentials, unless the caller names an Authorization of its own.
-local function sign(parts: Url.Parts, fields: mut {string:string}, names: {string:string})
+--- Why it cannot, where an escape in the user info is malformed.
+local function sign(parts: Url.Parts, fields: mut {string:string}, names: {string:string}): Failure?
   local info = parts.userinfo
-  if info == nil or names["authorization"] ~= nil then return end
+  if info == nil or names["authorization"] ~= nil then return nil end
   local user, password = info:match("^([^:]*):?(.*)$")
-  local text = (Url.unescape(user or "") or "") .. ":" .. (Url.unescape(password or "") or "")
-  fields["authorization"] = "Basic " .. Codec.base64(text)
+  local named, _ = Url.unescape(user or "")
+  local secret, _ = Url.unescape(password or "")
+  if named == nil or secret == nil then
+    return Failure.new("http: the user or the password in the URL holds a %, not followed by two hex digits; %25 is one")
+  end
+  fields["authorization"] = "Basic " .. Codec.base64(named .. ":" .. secret)
+  return nil
 end
 
 --- The header lines of `hop`: a Host unless the caller names one, what
@@ -845,7 +851,8 @@ function Fetch.open(url: string, method: string, sent: Fetch.Sent, opts: Fetch.O
     return nil, Failure.new("http: the request writes Content-Length and Transfer-Encoding itself; " ..
         "opts.body_length says how long a Stream.Reader opts.body is")
   end
-  sign(parts, fields, names)
+  local unsigned = sign(parts, fields, names)
+  if unsigned ~= nil then return nil, unsigned end
   local hops = 0
   local authority = authority_of(parts)
   local first = parts.scheme .. "://" .. authority
@@ -914,7 +921,8 @@ function Fetch.open(url: string, method: string, sent: Fetch.Sent, opts: Fetch.O
       -- The caller's own is gone, and no longer bars the Location's.
       names["authorization"] = nil
     end
-    sign(next_parts, fields, names)
+    local still_unsigned = sign(next_parts, fields, names)
+    if still_unsigned ~= nil then return nil, still_unsigned end
   end
 end
 

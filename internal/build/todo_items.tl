@@ -427,7 +427,8 @@ end
 local function misplaced(dir: string): Failure?
   local whole, _ = Fs.absolute(dir)
   if whole == nil or Fs.basename(whole) ~= "items" then return nil end
-  for _, name in ipairs(Fs.list(whole) or {}) do
+  local names, _ = Fs.list(whole)
+  for _, name in ipairs(names or {}) do
     if name:sub(-5) == ".json" and name ~= CACHE_NAME then
       return Failure.new(dir .. " is a log's folder of items, not the log's: give " .. Fs.dirname(whole))
     end

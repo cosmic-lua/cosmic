@@ -721,6 +721,17 @@ local function test_the_request_line_and_the_headers_are_as_curl_writes_them()
   assert(posted:find("\r\nContent-Length: 0\r\n", 1, true) ~= nil, posted)
 end
 
+local function test_a_malformed_escape_in_the_user_info_is_refused_before_a_connection()
+  Poll.run(function()
+    for _, info in ipairs({ "bob:50%", "b%zzb:pw" }) do
+      local dialed: Calls = { count = 0 }
+      local got, why = Http.request("GET", "http://" .. info .. "@peer.test/", { timeout_ns = Clock.seconds(10), dial = to_loopback(dialed) })
+      assert(got == nil and why.message:find("not followed by two hex digits", 1, true) ~= nil, tostring(why))
+      assert(why.message:find("bob", 1, true) == nil and dialed.count == 0, why.message)
+    end
+  end)
+end
+
 local function test_a_response_is_read_past_interim_ones_and_a_malformed_one_fails()
   local T = Clock.seconds(10)
   local got, why = answered("HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 103 Early Hints\r\nLink: </x>\r\n\r\n" ..

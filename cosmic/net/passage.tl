@@ -567,7 +567,7 @@ local class Gate
 
   --- Closes both ends of the channel and ends every [`serve`]: what they
   --- carry is closed. Safe to call more than once.
-  function close(self): (true) | (nil, Failure)
+  function close(self)
     if not self.closed then
       self.closed = true
       for serving in pairs(self.serving) do
@@ -583,11 +583,10 @@ local class Gate
       local _, _ = self.mine:close()
       local _, _ = self.theirs:close()
     end
-    return true
   end
 
   function __close(self)
-    local _, _ = self:close()
+    self:close()
   end
 end
 

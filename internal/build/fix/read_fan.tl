@@ -63,7 +63,9 @@ function ReadFan.fan(memo: Sqlite.Handle, kind: string, due: {{string}}): intege
   local kept = 0
   for copy = 1, copies do
     if ran.ended[copy] == true then
-      local text = Fs.read(dir .. "/" .. tostring(copy)) or ""
+      -- A copy's answers not read are worked out again where they are asked for.
+      local written, _ = Fs.read(dir .. "/" .. tostring(copy))
+      local text = written or ""
       local at = 1
       while true do
         local key, after_key = unframed(text, at)
