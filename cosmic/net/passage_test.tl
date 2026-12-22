@@ -129,7 +129,8 @@ local function test_an_untold_end_is_told_of_later()
   assert(none == nil and why.kind == "timeout", tostring(why))
   assert(listener.owed == 0 and drained() == 1, "the next accept told of the end")
   assert(conn:close())
-  assert(near:close() == true and far:close() == true)
+  assert(near:close())
+  assert(far:close())
 end
 
 --- A frame whose end the child cannot take (here two at once, cut short
@@ -230,7 +231,8 @@ local function test_a_line_of_no_length_is_refused()
     assert(raw.send(near:fd(), opening) == #opening)
     local none, why = listener:accept()
     assert(none == nil and tostring(why):find("no length of its line", 1, true) ~= nil, opening .. ": " .. tostring(why))
-    assert(near:close() == true and far:close() == true)
+    assert(near:close())
+    assert(far:close())
   end
 end
 

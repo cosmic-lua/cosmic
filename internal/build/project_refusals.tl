@@ -51,13 +51,17 @@ local record ProjectRefusals
   --- `<file>:<line>:<column>: <what>`, in source order. A name that is declared by the program itself (`local package`) is
   --- no use of the global and is not told. `kept`, where given, returns what is told of a `require` of a module the
   --- standard library keeps to its directory, and nil of any other: a file checked alone is given it, since no check of
-  --- positions runs over one ([`internal.build.positions`]'s `kept`).
-  check: function(file: string, chunk: Ast.Chunk, scoped: Scopes.Scoped, kept?: function(name: string): string?): {string}
+  --- positions runs over one ([`internal.build.positions`]'s `kept`). `placed`, where given, returns the line and column in the
+  --- file of a byte of the text `chunk` was read from, where a build put pieces in it.
+  check: function(file: string, chunk: Ast.Chunk, scoped: Scopes.Scoped, kept?: function(name: string): string?,
+    placed?: function(offset: integer): (integer, integer)): {string}
   --- The same places, each as its line, column and what is told, for a caller that lays them out itself.
   places: function(chunk: Ast.Chunk, scoped: Scopes.Scoped, kept?: function(name: string): string?): {ProjectRefusals.Place}
   record Place
     y: integer
     x: integer
+    --- The byte the place begins at, from 1.
+    offset: integer
     text: string
   end
 end
@@ -266,7 +270,7 @@ function ProjectRefusals.places(chunk: Ast.Chunk, scoped: Scopes.Scoped,
   local spoken: mut {integer: boolean} = {}
   local function say(node: Ast.Node, text: string)
     local at = Node.span(chunk, node)
-    table.insert(out, { y = at.y, x = at.x, text = text })
+    table.insert(out, { y = at.y, x = at.x, offset = Node.range(chunk, node).first, text = text })
   end
   --- `callee` is the global `name` and so is called here: the use is judged by the call, not as a name.
   local function is_global(callee: Ast.Exp, name: string): boolean
@@ -345,10 +349,13 @@ function ProjectRefusals.places(chunk: Ast.Chunk, scoped: Scopes.Scoped,
 end
 
 function ProjectRefusals.check(file: string, chunk: Ast.Chunk, scoped: Scopes.Scoped,
-                               kept?: function(name: string): string?): {string}
+                               kept?: function(name: string): string?,
+                               placed?: function(offset: integer): (integer, integer)): {string}
   local out: mut {string} = {}
   for _, at in ipairs(ProjectRefusals.places(chunk, scoped, kept)) do
-    out[#out + 1] = file .. ":" .. tostring(at.y) .. ":" .. tostring(at.x) .. ": " .. at.text
+    local y, x = at.y, at.x
+    if placed ~= nil then y, x = placed(at.offset) end
+    out[#out + 1] = file .. ":" .. tostring(y) .. ":" .. tostring(x) .. ": " .. at.text
   end
   return out
 end

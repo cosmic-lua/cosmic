@@ -300,7 +300,7 @@ function verb.run_parsed(line: Flags.Parsed, streams?: verb.Io): integer
       refusals = function(chunk: Ast.Chunk, scoped: Scopes.Scoped): {Grammar.Problem}
         local found: mut {Grammar.Problem} = {}
         for _, at in ipairs(ProjectRefusals.places(chunk, scoped, Pipeline.kept)) do
-          found[#found + 1] = { code = "project_refusal", msg = at.text, fix = "", y = at.y, x = at.x, offset = 0 }
+          found[#found + 1] = { code = "project_refusal", msg = at.text, fix = "", y = at.y, x = at.x, offset = at.offset }
         end
         return found
       end,
