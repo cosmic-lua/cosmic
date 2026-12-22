@@ -1527,8 +1527,8 @@ modules, tests, examples, guide examples and `.d.tl` files. the forms
 are `global x`, `global function`, `global record`, `global
 interface`, `global enum`, `global type`, and a `function f()` with no
 local `f` in scope, which writes a global. a module's compile key
-holds its kind, its source, the keys of the modules it requires, and
-the compiler's identity. a global reaches other modules by none of
+holds its kind, its source, what it names of the modules it requires
+([`internal.build.compile_reads`]), and the compiler's identity. a global reaches other modules by none of
 those. so a cached compile could stand after the module that declares
 the global changed. everything a module sees comes through a
 `require`, which the key covers. a Lua runtime trick the checker
@@ -2131,6 +2131,7 @@ with the status `proposed`.
 [`doc/guides/project.md`]: guides/project.md
 [`doc/performance/aws-lc.md`]: performance/aws-lc.md
 [`Fs.status`]: ../cosmic/fs.tl
+[`internal.build.compile_reads`]: ../internal/build/compile_reads.tl
 [`internal.build.identity.apart_from_tool`]: ../internal/build/identity.tl
 [`internal.build.pipeline`]: ../internal/build/pipeline.tl
 [`internal.build.refusals.uncarried_only`]: ../internal/build/refusals.tl

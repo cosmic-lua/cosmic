@@ -1271,6 +1271,9 @@ local record Compiling
   hinting: Hinting
   hints: Hints
   result: importer.Result
+  --- The modules, by path, that no compile of this database stands for and that the run has yet to come to: what the build
+  --- may still be asked to compile or to examine.
+  awaited: mut {string:boolean}
   --- The modules this run is to compile itself, made in copies of this process where there are many.
   mut fanned?: importer.Shared.Fanned
   --- Whether a module stopped the compile, and why.
@@ -1415,7 +1418,7 @@ end
 --- Compiles in copies of this process, where there are many ([`internal.build.compile_fanout`]), the modules this run is to
 --- compile itself: each neither held out, nor standing here, nor made by another checkout. A module one of them
 --- requires may yet fail, and [`compile_all`] then leaves it out as it does: its compile is made for nothing.
-local function fan_out(c: Compiling, cache: Cache, shared: importer.Shared)
+local function fan_out(c: Compiling, shared: importer.Shared)
   local fan = shared.fan
   if fan == nil then return end
   local order, keys, held_out, standing, reading = c.order, c.keys, c.held_out, c.standing, c.reading
@@ -1427,10 +1430,9 @@ local function fan_out(c: Compiling, cache: Cache, shared: importer.Shared)
     m.key = planned.key
     m.graph_key = planned.graph
     by_path[m.path] = m
-    if held_out[m.path] ~= true and plans.refusal(m) == nil then
-      local stands, _ = cached_stands(cache, planned.key)
+    if c.awaited[m.path] == true and held_out[m.path] ~= true and plans.refusal(m) == nil then
       local known = shared.known
-      if not stands and not (known ~= nil and known(m, standing.own)) then due[#due + 1] = m end
+      if not (known ~= nil and known(m, standing.own)) then due[#due + 1] = m end
     end
   end
   -- The tree is read before the copies are made, so each holds it: the first module [`compile_all`] compiles would read
@@ -1654,6 +1656,7 @@ local function refuse_leaning(c: Compiling, m: Module, refusal: string?)
     own_trouble = refusal
   elseif checked and examined ~= nil then
     own_trouble = require("internal.build.pipeline").examine(m, examined, judged, hints)
+    require("internal.build.pipeline").forget(examined, c.awaited)
   end
   if own_trouble ~= "" then
     if checked then
@@ -1738,6 +1741,9 @@ local function compile_one(c: Compiling, cache: Cache, ordinal: integer, m: Modu
         fact_wraps = taken.fact_wraps, parameter_checks = taken.parameter_checks, stale = taken.stale }
     else
       made_generated, generate_trouble = require("internal.build.pipeline").generate(m, assert(reading.built), checks, judged, hints)
+      -- The build has lowered what `m` requires, most of which stands and is never written here, so nothing else would
+      -- let go of its syntax: a few modules that reach the whole tree would hold it all.
+      require("internal.build.pipeline").forget(assert(reading.built), c.awaited)
     end
     if made_generated == nil then
       if lenient then
@@ -1859,13 +1865,22 @@ local function compile_all(c: Compiling): boolean, string
     return false, prepare_trouble
   end
   local shared = c.shared
-  if shared ~= nil then fan_out(c, cache, shared) end
+  for _, m in ipairs(c.order) do
+    local stands, _ = cached_stands(cache, assert(c.keys[m.path], "every module of the order was keyed").key)
+    if not stands then c.awaited[m.path] = true end
+  end
+  -- [`check_mended`] puts the repaired text of each in the build's place for it.
+  for _, one in ipairs(c.mended) do
+    c.awaited[one.path] = true
+  end
+  if shared ~= nil then fan_out(c, shared) end
 
   for ordinal, m in ipairs(c.order) do
     tell_due(c)
     local planned = assert(c.keys[m.path], "every module of the order was keyed")
     m.key = planned.key
     m.graph_key = planned.graph
+    c.awaited[m.path] = nil
 
     local refusal = plans.refusal(m)
     if c.held_out[m.path] == true then
@@ -1953,7 +1968,7 @@ local function compile_derived(handle: work.Handle, tool: string,
         return require("internal.build.error_catalog").insert(catalog_db, schema)
       end,
     },
-    fanned = nil, stopped = false, failure = "",
+    awaited = {}, fanned = nil, stopped = false, failure = "",
   }
   if lenient then
     local held, held_trouble = hold_broken(c, broken or {})

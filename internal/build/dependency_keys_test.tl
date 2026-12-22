@@ -258,7 +258,7 @@ local function test_the_keys_kept_for_one_compiler_are_not_served_for_another()
   assert(key_of("tool-one") == one, "the keys of a compiler came back other than they were")
 end
 
---- A compile's key holds a module it requires by its shape ([`internal.build.shape_key`]): an edit inside a body of `m1` leaves
+--- A compile's key holds of a module it requires what it names ([`internal.build.compile_reads`]): an edit inside a body of `m1` leaves
 --- the key of `m2`, which requires it, where it was, and moves its graph key, which a test's verdict is keyed by; an
 --- edit to a signature moves both; the key of `m1` itself moves with any edit.
 local function test_a_body_edit_moves_the_compile_key_of_its_module_alone()
@@ -284,6 +284,8 @@ local function test_a_body_edit_moves_the_compile_key_of_its_module_alone()
   assert(body1.key ~= first1.key, "the key of the module edited did not move")
   assert(body2.key == first2.key, "a body edit moved the compile key of a module that requires it")
   assert(body2.graph ~= first2.graph, "a body edit left the graph key of a module that requires it")
+  local _, added2 = keys_with((m1("1", "integer"):gsub("return M1\n$", "function M1.g(): string return \"\" end\nreturn M1\n")))
+  assert(added2.key == first2.key, "a function added moved the compile key of a module that does not name it")
   local _, typed2 = keys_with(m1("2", "number"))
   assert(typed2.key ~= first2.key, "a signature edit left the compile key of a module that requires it")
 end

@@ -26,6 +26,23 @@ local record ShapeKey
   digest: function(text: string, name: string): string
   --- The digest of a source the parser took with no error, from its tree `chunk`: [`digest`]'s of its text.
   parsed: function(chunk: Ast.Chunk): string
+  --- What the source of the tree `chunk` reads of the modules it requires, and its *parts*, for the modules that require it
+  --- to be keyed by the ones they read ([`internal.build.compile_reads`], which reads this text). A line each, its fields by
+  --- tabs:
+  ---
+  --- - `u`, then each read of the whole source, bodies too: `module member` for a member of a module read by its name, and
+  ---   `module *` where the module is used in any other way;
+  --- - `o`, then the modules it requires, in order;
+  --- - `r` where the source returns a record it declares at its top, whose members are parts read one by one, and `w`
+  ---   where it returns anything else, which is read whole;
+  --- - a part: `p`, its names, its digest (its tokens, and for each name it writes the module it is bound to, and where and in which
+  ---   scopes it is declared), the names it writes that parts of this source have (`*` for the record returned, used as more
+  ---   than a prefix), and its reads as in `u`. The first part has no name and is read with any other.
+  ---
+  --- "" where a module it requires has a name with a space or a control byte, which a line cannot hold.
+  reads: function(chunk: Ast.Chunk): string
+  --- [`ShapeKey.reads`] of the source `text` of the file `name`; "" where it does not parse.
+  reads_of: function(text: string, name: string): string
 end
 
 --- The tokens of `chunk` inside a function's body, each by its index, or nil where the source did not parse: what the files
@@ -55,6 +72,14 @@ local function in_bodies(chunk: Ast.Chunk): {integer: boolean}
   return inside
 end
 
+--- The token `i` of `tokens` as a digest holds it: its kind, whether it begins its line, its column and its bytes. `ended`
+--- is the last line of the token before it.
+local function spelled(tokens: Lexer.Tokens, i: integer, ended: integer): string
+  local bytes = Lexer.text(tokens, i)
+  return Lexer.kind(tokens, i) .. (if Lexer.y(tokens, i) > ended then " n " else " s " end) .. tostring(Lexer.x(tokens, i)) ..
+    " " .. tostring(#bytes) .. ":" .. bytes
+end
+
 --- The digest of the tokens `tokens`, less those `skipped` holds, the modules `requires`, in order, and the lexical
 --- errors `errors`.
 local function digest_of(tokens: Lexer.Tokens, skipped: {integer: boolean}, requires: {Ast.Require},
@@ -63,11 +88,8 @@ local function digest_of(tokens: Lexer.Tokens, skipped: {integer: boolean}, requ
   -- The last line the previous token is on: a token on a later one begins a line.
   local ended = 0
   for i = 1, Lexer.count(tokens) do
-    local y = Lexer.y(tokens, i)
     if skipped[i] ~= true then
-      local bytes = Lexer.text(tokens, i)
-      parts[#parts + 1] = Lexer.kind(tokens, i) .. (if y > ended then " n " else " s " end) .. tostring(Lexer.x(tokens, i)) ..
-        " " .. tostring(#bytes) .. ":" .. bytes
+      parts[#parts + 1] = spelled(tokens, i, ended)
     end
     ended = Lexer.yend(tokens, i)
   end
@@ -92,6 +114,400 @@ end
 
 function ShapeKey.parsed(chunk: Ast.Chunk): string
   return digest_of(chunk.tokens, in_bodies(chunk), chunk.requires, {})
+end
+
+--- The calls the build completes from a record's declaration ([`internal.build.syntax_record_splices`]). They name the record
+--- in a string, and what is written for it may use any member and any alias of the modules the source requires.
+local COMPLETED <const>: {string: boolean} = { record_of = true, message_of = true, enum_of = true }
+
+--- A set of words, listed in order.
+local record Words
+  held: mut {string: boolean}
+end
+
+local function listed(words: Words, between: string): string
+  local out: mut {string} = {}
+  for word in pairs(words.held) do
+    out[#out + 1] = word
+  end
+  table.sort(out)
+  return table.concat(out, between)
+end
+
+--- What the names of a source are bound to by its requires.
+local record Bound
+  --- The modules each name is bound to, anywhere in the source: two functions may each bind one name.
+  modules: mut {string: mut {string}}
+  --- The tokens that are those names where they are bound, each with its module and whether it is bound as a
+  --- `type` (which makes a function that takes a template of it no taker, [`internal.build.template_lower`]) or a `value`,
+  --- and the name of the record returned where it is declared, with "": none is a use of the name.
+  at: mut {integer: string}
+  --- The module of each `require` that binds no name of its own, by the id of its node.
+  unbound: mut {integer: string}
+end
+
+local function bound_of(chunk: Ast.Chunk): Bound
+  local out: Bound = { modules = {}, at = {}, unbound = {} }
+  for _, r in ipairs(chunk.requires) do
+    out.unbound[r.node] = r.module
+  end
+  local function bind(name: Ast.Binding, node: integer, form: string)
+    local module = out.unbound[node]
+    if module == nil then return end
+    out.unbound[node] = nil
+    out.at[name.first] = form .. " " .. module
+    local list = out.modules[name.name] or {}
+    out.modules[name.name] = list
+    list[#list + 1] = module
+  end
+  Ast.walk(chunk, function(node: Ast.Node): boolean
+    if node.kind == "Import" then
+      bind(node.name, node.id, "type")
+    elseif node.kind == "Local" and #node.bindings == #node.values then
+      for i, name in ipairs(node.bindings) do
+        local value = node.values[i]
+        -- A name with a type written beside it is not the module's own type.
+        if value ~= nil and value.kind == "Call" and node.types[i] == nil then
+          bind(name, value.id, "value")
+        end
+      end
+    end
+    return true
+  end)
+  return out
+end
+
+--- What the tokens `first` to `last` of a source read, but those `skipped` holds: into `inside` the names among `names`, the
+--- parts of the source (`*` for `own`, the record it returns, used as more than a prefix), and into `outside` the members of
+--- the modules it binds, `module *` where a module is used as more than a prefix.
+local function read_tokens(tokens: Lexer.Tokens, first: integer, last: integer, skipped: {integer: boolean}, bound: Bound,
+                           names: {string: boolean}, own: string, inside: Words, outside: Words)
+  for i = first, last do
+    if skipped[i] ~= true and Lexer.kind(tokens, i) == "identifier" then
+      local name = Lexer.text(tokens, i)
+      -- The name after a dot is a member's, never one bound here; before one it is a prefix, and the member is read by name.
+      local member = i > 1 and Lexer.kind(tokens, i - 1) == "."
+      local after: string? = nil
+      if Lexer.kind(tokens, i + 1) == "." and Lexer.kind(tokens, i + 2) == "identifier" then
+        after = Lexer.text(tokens, i + 2)
+      end
+      if names[name] == true then inside.held[name] = true end
+      if not member and bound.at[i] == nil then
+        if name == own and after == nil then inside.held["*"] = true end
+        for _, module in ipairs(bound.modules[name] or {}) do
+          outside.held[module .. " " .. (after or "*")] = true
+        end
+      end
+    end
+  end
+end
+
+--- A part of a source: the tokens of a declaration or a statement of its top level, or of a member of the record it returns.
+local record Part
+  names: {string}
+  first: integer
+  last: integer
+  --- Whether another module reads what its tokens name: false for a statement no lowering takes a type from.
+  names_read: boolean
+  node?: Ast.Node
+end
+
+--- A place a name is declared: a part, or a require that binds it, in a scope inside the top level too.
+local record Site
+  first: integer
+  --- "part", or "bound" and what [`Bound`]'s `at` says, each after the scopes that hold it ([`paths_of`]): a use sees a name of
+  --- its own scope or of one that holds it, so two sites that change scopes change what it means.
+  kind: string
+end
+
+--- A scope inside the top level of a source.
+local record Scope
+  first: integer
+  last: integer
+  name: string
+end
+
+--- The scopes of `chunk` inside its top level: each record, class, interface, function and block, in source order, those that hold
+--- another before it.
+local function scopes_of(chunk: Ast.Chunk): {Scope}
+  local out: mut {Scope} = {}
+  Ast.walk(chunk, function(node: Ast.Node): boolean
+    local called: string? = nil
+    if node.kind == "Record" or node.kind == "Class" or node.kind == "Interface" then
+      called = node.name.name
+    elseif node.kind == "Fn" or node.kind == "Block" and node ~= chunk.body then
+      called = node.kind
+    end
+    if called ~= nil then
+      local base = Ast.base(node)
+      out[#out + 1] = { first = base.first, last = base.last, name = called }
+    end
+    return true
+  end)
+  table.sort(out, function(a: Scope, b: Scope): boolean
+    if a.first ~= b.first then return a.first < b.first end
+    if a.last ~= b.last then return a.last > b.last end
+    return a.name < b.name
+  end)
+  return out
+end
+
+--- For each token of `places`, the names of the scopes of `scopes` that hold it, outermost first: "" at the top level.
+local function paths_of(scopes: {Scope}, places: mut {integer}): {integer: string}
+  table.sort(places)
+  local out: mut {integer: string} = {}
+  -- The scopes that hold the token reached, and the path of each.
+  local held: mut {{ last: integer, path: string }} = {}
+  local at = 1
+  local function leave(place: integer): string
+    while #held > 0 and held[#held].last < place do
+      table.remove(held)
+    end
+    return if #held > 0 then held[#held].path else "" end
+  end
+  for _, place in ipairs(places) do
+    while true do
+      local scope = scopes[at]
+      if scope == nil or scope.first > place then break end
+      local path = leave(scope.first) .. scope.name .. "/"
+      held[#held + 1] = { last = scope.last, path = path }
+      at = at + 1
+    end
+    out[place] = leave(place)
+  end
+  return out
+end
+
+--- For each name `part` writes that the source declares at `sites`, which of them come before the part, are it and come
+--- after: one name may be declared twice (a type of the record over one of the source, an overload), and which a use
+--- means depends on the order, which the tokens of the part do not say. Nor do they say which module a name is bound to: a
+--- part that names two would read the same two if they changed places.
+local function order_of(tokens: Lexer.Tokens, part: Part, skipped: {integer: boolean}, sites: {string: {Site}}): string
+  local out: Words = { held = {} }
+  for i = part.first, part.last do
+    if skipped[i] ~= true and Lexer.kind(tokens, i) == "identifier" then
+      local name = Lexer.text(tokens, i)
+      local list = sites[name]
+      if list ~= nil then
+        local text = name
+        for _, one in ipairs(list) do
+          text = text .. " " .. one.kind .. (if one.first < part.first then "<" elseif one.first > part.last then ">" else "=" end)
+        end
+        out.held[text] = true
+      end
+    end
+  end
+  return listed(out, "\n")
+end
+
+--- The name of the first member an assignment to `e` writes under a name, and that name: `M`, `f` for `M.f.g`.
+local function assigned(e: Ast.Exp): string, string
+  local at = e
+  local field = ""
+  while at.kind == "Field" do
+    field = at.name
+    at = at.object
+  end
+  return if at.kind == "Name" then at.text else "" end, field
+end
+
+--- The parts of `chunk`, whose module returns the record `own` declared at its top: the members of the record, and every
+--- statement of the top level but the record itself, the requires that bind a name and the `return`. Those with no name, and
+--- the metamethods, which an operator reads and no name does, are in the first part.
+local function parts_of(chunk: Ast.Chunk, own: Ast.Record, bound: Bound): {Part}
+  local out: mut {Part} = {}
+  local function add(names: {string}, node: Ast.Node, names_read: boolean)
+    local base = Ast.base(node)
+    out[#out + 1] = { names = names, first = base.first, last = base.last, names_read = names_read, node = node }
+  end
+  -- The head of the record: its kind, its type parameters, what it lists and its array part.
+  local members = own.members
+  local head_end = own.last
+  if members[1] ~= nil then head_end = Ast.base(members[1]).first - 1 end
+  out[1] = { names = {}, first = own.first, last = head_end, names_read = true }
+  for _, m in ipairs(members) do
+    local named = if m.kind == "Error" or m.kind == "Userdata" then "" else m.name.name end
+    add(if named == "" or named:sub(1, 2) == "__" then {} else { named } end, m, true)
+  end
+  for _, s in ipairs(chunk.body.stats) do
+    if s == own or s.kind == "Import" or s.kind == "Return" then
+      -- The record is above; an import is read by the name it binds, and the `return` returns the record.
+    elseif s.kind == "Local" then
+      local names: mut {string} = {}
+      for _, b in ipairs(s.bindings) do
+        if bound.at[b.first] == nil then names[#names + 1] = b.name end
+      end
+      if #names > 0 then add(names, s, true) end
+    elseif s.kind == "LocalFunction" or s.kind == "Record" or s.kind == "Interface" or s.kind == "Class" or
+        s.kind == "Enum" or s.kind == "Alias" then
+      add({ s.name.name }, s, true)
+    elseif s.kind == "Function" then
+      local head, member = s.path[1], s.path[2]
+      local name = if head ~= nil then head.text else "" end
+      if name == own.name.name and member ~= nil then name = member.text end
+      add(if name:sub(1, 2) == "__" then {} else { name } end, s, true)
+    elseif s.kind == "Assign" and #s.targets == 1 then
+      -- That a statement gives the field is all lowering reads of it ([`Declarations.Program.absent`]).
+      local name, field = assigned(assert(s.targets[1]))
+      if name == own.name.name then name = field end
+      add(if name == "" or name:sub(1, 2) == "__" then {} else { name } end, s, false)
+    else
+      add({}, s, false)
+    end
+  end
+  return out
+end
+
+--- The record the module of `chunk` returns, where that is one it declares at its top and nothing else there has its name;
+--- nil where it returns anything else.
+local function returned(chunk: Ast.Chunk): Ast.Record?
+  local stats = chunk.body.stats
+  local last = stats[#stats]
+  if last == nil or last.kind ~= "Return" or #last.values ~= 1 then return nil end
+  local value = assert(last.values[1])
+  if value.kind ~= "Name" then return nil end
+  local found: Ast.Record? = nil
+  for _, s in ipairs(stats) do
+    if s.kind == "Local" then
+      for _, b in ipairs(s.bindings) do
+        if b.name == value.text then return nil end
+      end
+    elseif s.kind == "LocalFunction" or s.kind == "Record" or s.kind == "Interface" or s.kind == "Class" or
+        s.kind == "Enum" or s.kind == "Alias" or s.kind == "Import" then
+      if s.name.name == value.text then
+        if found ~= nil or s.kind ~= "Record" then return nil end
+        found = s
+      end
+    end
+  end
+  return found
+end
+
+function ShapeKey.reads(chunk: Ast.Chunk): string
+  local tokens = chunk.tokens
+  local count = Lexer.count(tokens)
+  for _, r in ipairs(chunk.requires) do
+    if r.module == "" or r.module:find("[%s%c]") ~= nil then return "" end
+  end
+  local own = returned(chunk)
+  local bound = bound_of(chunk)
+  if own ~= nil then bound.at[own.name.first] = "" end
+  local none: {integer: boolean} = {}
+  local no_names: {string: boolean} = {}
+
+  local uses: Words = { held = {} }
+  read_tokens(tokens, 1, count, none, bound, no_names, "", { held = {} }, uses)
+  for _, module in pairs(bound.unbound) do
+    uses.held[module .. " *"] = true
+  end
+  local completed = false
+  for i = 1, count do
+    completed = completed or Lexer.kind(tokens, i) == "identifier" and COMPLETED[Lexer.text(tokens, i)] == true
+  end
+  if completed then
+    for _, r in ipairs(chunk.requires) do
+      uses.held[r.module .. " *"] = true
+    end
+  end
+  local ordered: mut {string} = {}
+  for _, r in ipairs(chunk.requires) do
+    ordered[#ordered + 1] = r.module
+  end
+  local lines: mut {string} = { "u\t" .. listed(uses, "\t"), "o\t" .. table.concat(ordered, "\t"),
+    if own ~= nil then "r" else "w" end }
+  local parts: {Part}
+  if own ~= nil then
+    parts = parts_of(chunk, own, bound)
+  else
+    parts = { { names = {}, first = 1, last = count, names_read = true, node = chunk } }
+  end
+  local names: mut {string: boolean} = {}
+  -- Where each name is declared: the parts that have it and the requires that bind it.
+  local sites: mut {string: mut {Site}} = {}
+  local function site(name: string, first: integer, kind: string)
+    local list = sites[name] or {}
+    sites[name] = list
+    list[#list + 1] = { first = first, kind = kind }
+  end
+  for _, part in ipairs(parts) do
+    for _, name in ipairs(part.names) do
+      names[name] = true
+      site(name, part.first, "part")
+    end
+  end
+  for i, module in pairs(bound.at) do
+    site(Lexer.text(tokens, i), i, "bound " .. module)
+  end
+  -- A name declared once means that wherever it is seen; only one declared twice needs its scopes told.
+  local places: mut {integer} = {}
+  for _, list in pairs(sites) do
+    if #list > 1 then
+      for _, one in ipairs(list) do
+        places[#places + 1] = one.first
+      end
+    end
+  end
+  local paths: {integer: string} = if #places > 0 then paths_of(scopes_of(chunk), places) else {} end
+  for name, list in pairs(sites) do
+    if #list > 1 then
+      local told: mut {Site} = {}
+      for i, one in ipairs(list) do
+        told[i] = { first = one.first, kind = (paths[one.first] or "") .. one.kind }
+      end
+      table.sort(told, function(a: Site, b: Site): boolean return a.first < b.first end)
+      sites[name] = told
+    end
+  end
+  local bodies = in_bodies(chunk)
+  local own_name = if own ~= nil then own.name.name else "" end
+  local function line_of(called: string, held: {Part}): string
+    local texts: mut {string} = {}
+    local inside: Words = { held = {} }
+    local outside: Words = { held = {} }
+    for _, part in ipairs(held) do
+      local ended = if part.first > 1 then Lexer.yend(tokens, part.first - 1) else 0 end
+      for i = part.first, part.last do
+        if bodies[i] ~= true then texts[#texts + 1] = spelled(tokens, i, ended) end
+        ended = Lexer.yend(tokens, i)
+      end
+      if part.names_read then
+        read_tokens(tokens, part.first, part.last, bodies, bound, names, own_name, inside, outside)
+        texts[#texts + 1] = order_of(tokens, part, bodies, sites)
+        local node = part.node
+        if node ~= nil then
+          Ast.walk(node, function(n: Ast.Node): boolean
+            local id = Ast.base(n).id
+            local module = bound.unbound[id]
+            if module ~= nil then outside.held[module .. " *"] = true end
+            -- A module bound to a member of the record is that member for whoever reads it.
+            if n.kind == "Import" then outside.held[n.module .. " *"] = true end
+            return n.kind ~= "Block" or n == chunk.body
+          end)
+        end
+      end
+    end
+    return table.concat({ "p", called, Hash.hex_sha256(table.concat(texts, "\n")), listed(inside, " "),
+      listed(outside, "\t") }, "\t")
+  end
+  local unnamed: mut {Part} = {}
+  local named: mut {string} = {}
+  for _, part in ipairs(parts) do
+    if #part.names == 0 then
+      unnamed[#unnamed + 1] = part
+    else
+      named[#named + 1] = line_of(table.concat(part.names, " "), { part })
+    end
+  end
+  lines[#lines + 1] = line_of("", unnamed)
+  for _, line in ipairs(named) do
+    lines[#lines + 1] = line
+  end
+  return table.concat(lines, "\n")
+end
+
+function ShapeKey.reads_of(text: string, name: string): string
+  local parsed = Parser.parse(Lexer.lex(text, name), name, "tl")
+  return if #parsed.errors == 0 then ShapeKey.reads(parsed.chunk) else "" end
 end
 
 return ShapeKey

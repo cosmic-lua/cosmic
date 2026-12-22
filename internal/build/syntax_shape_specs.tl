@@ -12,8 +12,8 @@
 --- - `Record` or `Record.Inner`, a record declared above the call in a block the call is in, however the module ends
 ---   (a test or an example declares its own and returns no type), or
 --- - `module.name.Record`, a record the module `module.name` declares inside the record it returns, which the calling
----   module must `require` at its top level (`local Fs = require("cosmic.fs")`), so the compile is keyed by it
----   ([`internal.build.plans`]'s `dependency_keys`).
+---   module must `require` at its top level (`local Fs = require("cosmic.fs")`), so the compile is keyed by the whole
+---   of it ([`internal.build.shape_key`]).
 ---
 --- What a record may hold is what [`cosmic.shape`] can check: strings, integers, numbers, booleans and `any`; arrays and
 --- string-keyed maps of those; enums, as `one_of` in byte order; records of those; a union of records each told by a
