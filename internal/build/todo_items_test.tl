@@ -1,4 +1,5 @@
 local Clock = require("cosmic.clock")
+local Failure = require("cosmic.failure")
 local Sqlite = require("cosmic.sqlite")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
@@ -204,17 +205,47 @@ local function test_a_cache_among_the_items_is_no_item_and_the_items_folder_is_n
   assert(wrong == nil and tostring(why):find("give " .. assert(Fs.absolute(dir)), 1, true) ~= nil, tostring(why))
 end
 
---- A run that changes many items reads each again, so it keeps what another run wrote since it opened.
-local function test_refresh_reads_what_another_run_wrote()
-  local db, dir = a_db()
-  assert(assert(Todos.add(db, dir, an_entry("agent-shared", "An idea that two runs change at once."), nil)).id ~= nil)
-  local other = assert(Todos.open(dir))
-  assert(stamped(other, dir, "agent-shared", "picked", "thread x") == 1)
-  assert(other:close())
-  assert(Todos.refresh(db, dir, "agent-shared"))
-  assert(assert(Todos.triage(db, dir, "agent-shared", { part_of = "g-one" })) == 1)
-  local found = assert(Todos.find(assert(Todos.open(dir)), "agent-shared"))[1]!
-  assert(found.picked_by == "thread x" and found.part_of == "g-one")
+--- A change writes the whole item, so it reads the file again first and keeps what another run wrote since it opened.
+local function test_a_change_keeps_what_another_run_wrote()
+  local changes: {string: function(Sqlite.Handle, string, string): (integer) | (nil, Failure)} = {
+    triage = function(db: Sqlite.Handle, dir: string, title: string): (integer) | (nil, Failure)
+      return Todos.triage(db, dir, title, { part_of = "g-one" })
+    end,
+    verify = function(db: Sqlite.Handle, dir: string, title: string): (integer) | (nil, Failure)
+      return Todos.verify(db, dir, title, "open", "cosmic/x.tl:1 shows it")
+    end,
+    seen = function(db: Sqlite.Handle, dir: string, title: string): (integer) | (nil, Failure)
+      return Todos.seen(db, dir, title, "today, in another thread")
+    end,
+    relink = function(db: Sqlite.Handle, dir: string, title: string): (integer) | (nil, Failure)
+      return Todos.relink(db, dir, title, "internal/build/x.tl#2")
+    end,
+    done = function(db: Sqlite.Handle, dir: string, title: string): (integer) | (nil, Failure)
+      return Todos.stamp(db, dir, title, "done", "#1")
+    end,
+    edit = function(db: Sqlite.Handle, dir: string, title: string): (integer) | (nil, Failure)
+      local edited, why = Todos.edit(db, dir, title, { why = "a better reason than before" })
+      if edited == nil then return nil, why end
+      return edited.changed
+    end,
+  }
+  for name, change in pairs(changes) do
+    local db, dir = a_db()
+    local base = an_entry("agent-shared", "An idea that two runs change at once.")
+    assert(assert(Todos.add(db, dir, { kind = base.kind, title = base.title, area = base.area, source_thread = "t",
+      what = base.what, why = base.why, cost = "", evidence = "", fix = "", check_how = base.check_how, notes = "",
+      code_ref = "build/x.tl#1" }, nil)).id ~= nil)
+    local other = assert(Todos.open(dir))
+    assert(stamped(other, dir, "agent-shared", "picked", "thread x") == 1)
+    assert(other:close())
+    assert(assert(change(db, dir, "agent-shared")) == 1, name)
+    -- Two threads cannot both pick it.
+    assert(stamped(db, dir, "agent-shared", "picked", "thread y") == 0, name)
+    assert(db:close())
+    local again = assert(Todos.open(dir))
+    assert(assert(Todos.find(again, "agent-shared"))[1]!.picked_by == "thread x", name)
+    assert(again:close())
+  end
 end
 
 local function test_relink_moves_the_check_that_promote_wrote()

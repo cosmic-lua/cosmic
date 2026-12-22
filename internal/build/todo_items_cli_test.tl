@@ -263,6 +263,8 @@ local function test_from_changes_many_or_none()
       "not json", "{\"part_of\": \"x\"}", "{\"title\": \"sandbox-hold-ports\"}",
       "{\"title\": \"sandbox-hold-ports\", \"label\": \"x\"}", "{\"title\": \"sandbox-hold-ports\", \"impact\": 9}",
       "{\"title\": \"sandbox-hold-ports\", \"impact\": 2}", "{\"title\": \"sandbox-hold-ports\", \"part_of\": [1]}",
+      "{\"title\": \"sandbox-hold-ports\", \"part_of\": \"x\", \"blocked_by\": null}",
+      "{\"title\": \"json-skip-bom\", \"note\": \"named twice\"}",
   }) do
     assert(Items({ "triage", "--overlay", dir, "--from", rows({ good, bad }) }) == Flags.REFUSED, bad)
     assert(body_of(dir, "json-skip-bom"):find("g-one", 1, true) == nil, bad)
@@ -281,10 +283,13 @@ local function test_from_changes_many_or_none()
   assert(Items({ "verify", "--overlay", dir, "json-skip-bom" }) == Flags.REFUSED)
 end
 
-local function test_stale_check_needs_a_tree()
+local function test_stale_check_needs_the_items_tree()
   local dir = two_items()
   local root = assert(Fs.mkdtemp("items-tree-"))
   assert(Fs.mkdirs(root .. "/cosmic"))
   assert(Items({ "items", "--overlay", dir, "--stale-check" }) == Flags.FAILED)
+  -- A folder with none of the files the checks name is not the items' tree.
+  assert(Items({ "items", "--overlay", dir, "--stale-check" }, nil, root) == Flags.FAILED)
+  assert(Fs.write(root .. "/cosmic/json_test.tl", ""))
   assert(Items({ "items", "--overlay", dir, "--stale-check" }, nil, root) == 0)
 end

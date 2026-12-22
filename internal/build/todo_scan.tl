@@ -125,15 +125,15 @@ local function header_end(lines: {string}): integer
 end
 
 --- Whether the line at `index`, written with `*`, is an item of a Markdown
---- list and not a line of a block comment: no `/*` opens above the run of
---- `*` lines it is in.
+--- list and not a line of a block comment: no comment opened above it is
+--- still open. A `/*` opens one only at a line's start or after a space, so
+--- a path such as `src/*` in prose does not.
 local function is_bullet(lines: {string}, index: integer): boolean
-  local at = index - 1
-  while at > 0 do
+  for at = index - 1, 1, -1 do
     local line = lines[at] or ""
-    local comment = comment_of(line)
-    if comment == nil or comment.marker ~= "*" then return line:find("/*", 1, true) == nil end
-    at = at - 1
+    local opened = (" " .. line):match(".*[ \t]/%*(.*)$")
+    if opened ~= nil then return opened:find("*/", 1, true) ~= nil end
+    if line:find("*/", 1, true) ~= nil then return true end
   end
   return true
 end

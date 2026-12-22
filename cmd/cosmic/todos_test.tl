@@ -125,13 +125,15 @@ end
 --- A Markdown list's next item does not carry on a TODO in the one above, whatever a line further up holds.
 local function test_a_markdown_bullet_ends_at_the_next()
   local found = todo_scan.scan(text({
-    "Files under `src/*` are read.",
-    "",
-    "* First.",
+    "/* A comment. */",
+    "Files under `src/*` are read:",
     "* TODO: a.",
     "* b.",
   }))
-  assert(#found == 1 and found[1].text == "a." and found[1].last == 4, "found " .. tostring(#found))
+  assert(#found == 1 and found[1].text == "a." and found[1].last == 3, "found " .. tostring(#found))
+  -- A block comment's own lines need no `*` for a TODO in it to carry on.
+  local block = todo_scan.scan(text({ "int x; /* An overview.", "   It goes on.", "", " * TODO: one", " * two", " */" }))
+  assert(#block == 1 and block[1].text == "one two", "found " .. tostring(#block))
 end
 
 local function test_block_comments_and_other_markers()
@@ -761,6 +763,18 @@ local function test_todos_takes_a_command_and_an_overlay_of_items(tmp: string)
   local listed = invoke.run({ "todos", "--overlay", overlay, "list" }, { cwd = root, env = env })
   assert(listed.code == 0 and listed.stdout:find("a.tl:1: ", 1, true) ~= nil and
       listed.stdout:find("json-skip-bom", 1, true) ~= nil, listed.stdout .. listed.stderr)
+  -- A check that names a file the tree lacks is listed with where the file is; one that names a file it has is not.
+  assert(Fs.mkdirs(root .. "/cosmic/json"))
+  assert(Fs.write(root .. "/cosmic/json/json_test.tl", ""))
+  local kept = invoke.run({ "todos", "--overlay", overlay, "add", "--title", "sandbox-hold-ports", "--area", "sandbox",
+    "--source", "a test", "--what", "Hold every listening socket until its worker ends.",
+    "--why", "Another process may take one meanwhile.", "--check", "cosmic/json/json_test.tl passes" },
+    { cwd = root, env = env })
+  assert(kept.code == 0, kept.stdout .. kept.stderr)
+  local stale = invoke.run({ "todos", "--overlay", overlay, "items", "--stale-check" }, { cwd = root, env = env })
+  assert(stale.code == 0 and stale.stdout:find("json-skip-bom", 1, true) ~= nil and
+      stale.stdout:find("cosmic/json_test.tl; the tree has cosmic/json/json_test.tl", 1, true) ~= nil and
+      stale.stdout:find("sandbox-hold-ports", 1, true) == nil, stale.stdout .. stale.stderr)
   -- With no overlay, the TODOs alone are listed.
   assert(alone.stdout:find("json-skip-bom", 1, true) == nil, alone.stdout)
   local through_env = invoke.run({ "todos", "list" }, { cwd = root,

@@ -5,8 +5,9 @@
 --- `cosmic todos items --stale-check` lists it. A word is read as a file of
 --- the tree when it is a relative path with a known extension and either its
 --- first directory is in the tree or the tree has a file whose path ends
---- with it. Any other path is another place's (a script beside a report, a
---- file of another repository). A path that the check says `exists` is one
+--- with it. Any other path is taken for another place's (a script beside a
+--- report, a file of another repository), so a file that left a directory
+--- which is gone, for one with another end to its path, is not told. A path that the check says `exists` is one
 --- the fix will add.
 
 local Failure = require("cosmic.failure")
@@ -25,6 +26,8 @@ local record Checks
     root: string
     --- Its files, read once a path is missing.
     mut files?: {string}
+    --- Whether some check named a file that is there: a tree with none of them is not the items' own.
+    mut found?: boolean
   end
 end
 
@@ -39,9 +42,11 @@ local function named(check: string): {string}
   local out: mut {string} = {}
   local seen: mut {string: boolean} = {}
   for word, after in check:gmatch("([^%s`'\"(),;|]+)()") do
-    local path = word:gsub("^%./", ""):gsub("[.:]+$", ""):gsub(":%d+$", ""):gsub(":%d+$", "")
+    local path = word:gsub("^%./", ""):gsub("[.:]+$", ""):gsub(":%d+%-%d+$", ""):gsub(":%d+$", ""):gsub(":%d+$", "")
     local extension = path:match("^[%w_%-][%w_%-./]*/[%w_%-.]*%.(%a+)$")
-    if extension ~= nil and EXTENSIONS[extension] == true and seen[path] ~= true and
+    -- `core/a.c/b.h` is two files in short, not a path.
+    local short = EXTENSIONS[path:match("%.(%a+)/") or ""] == true
+    if extension ~= nil and EXTENSIONS[extension] == true and not short and seen[path] ~= true and
         check:match("^[`'\"]?%s+exists%f[%A]", after) == nil then
       seen[path] = true
       out[#out + 1] = path
@@ -50,12 +55,12 @@ local function named(check: string): {string}
   return out
 end
 
---- The files of the tree, less hidden and vendored ones.
+--- The files of the tree, less hidden, vendored and fixture ones.
 local function files_of(tree: Checks.Tree): ({string}) | (nil, Failure)
   local held = tree.files
   if held ~= nil then return held end
   local walked, why = Fs.walk(tree.root, { skip = function(entry: string, name: string): boolean
-    return name:sub(1, 1) == "." or entry == "vendor"
+    return name:sub(1, 1) == "." or entry == "vendor" or name == "testdata"
   end })
   if walked == nil then return nil, why end
   tree.files = walked
@@ -70,7 +75,9 @@ function Checks.gone(tree: Checks.Tree, check: string): ({Checks.Gone}) | (nil, 
   for _, path in ipairs(named(check)) do
     local there, why = Fs.status(tree.root .. "/" .. path)
     if there == nil then return nil, why end
-    if not there.exists then
+    if there.exists then
+      tree.found = true
+    else
       local files, walk_why = files_of(tree)
       if files == nil then return nil, walk_why end
       local ends, alike: mut {string}, mut {string} = {}, {}

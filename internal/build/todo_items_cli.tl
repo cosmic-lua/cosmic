@@ -115,18 +115,26 @@ local record Work
   title: string
   at: string
   refusal: function(Todos.Todo): string?
+  --- What is said when the change finds nothing to change.
+  none: string
   act: function(Sqlite.Handle): (integer) | (nil, Failure)
 end
 
 --- Does each of `work`, `did` naming the change. Every item is checked before any is changed: one that is missing or
---- refused stops the run. Each is then read again just before its change ([`Todos.refresh`]), and one that fails does
+--- refused stops the run. One whose change then fails does
 --- not stop the rest. Prints each title, or with `counted` only how many were done.
 local function do_all(got: Flags.Parsed, work: {Work}, did: string, counted: boolean): integer
   local db = open(got)
   if db == nil then return Flags.FAILED end
   local _closing <close> = db
   local code = 0
+  local seen: mut {string: boolean} = {}
   for _, each in ipairs(work) do
+    if seen[each.title] == true then
+      log:complain(each.at .. each.title .. " is named twice; give each item once")
+      code = Flags.REFUSED
+    end
+    seen[each.title] = true
     local found, why = Todos.find(db, each.title)
     if found == nil then
       log:complain(tostring(why))
@@ -150,12 +158,9 @@ local function do_all(got: Flags.Parsed, work: {Work}, did: string, counted: boo
   end
   local done = 0
   for _, each in ipairs(work) do
-    local fresh, stale_why = Todos.refresh(db, dir_of(got), each.title)
-    local count: integer? = nil
-    local why: Failure? = stale_why
-    if fresh ~= nil then count, why = each.act(db) end
+    local count, why = each.act(db)
     if count == nil or count == 0 then
-      log:complain(each.at .. (if why ~= nil then tostring(why) else each.title .. " is missing, or already " .. did end))
+      log:complain(each.at .. (if count == nil then tostring(why) else each.title .. " " .. each.none end))
       code = if count == nil then Flags.FAILED elseif code == 0 then Flags.UNDONE else code end
     else
       done = done + 1
@@ -191,7 +196,7 @@ local function lines_of(file: string, names: {string}): ({Line}) | (nil, integer
     number = number + 1
     if line:match("%S") ~= nil then
       local at = "line " .. tostring(number) .. ": "
-      local object, trouble = Json.decode_object(line)
+      local object, trouble = Json.decode_object(line, { null_value = Json.null })
       local problem = if object == nil then tostring(trouble) else "" end
       local fields: mut {string: string} = {}
       for name, value in pairs(object or {}) do
@@ -202,7 +207,7 @@ local function lines_of(file: string, names: {string}): ({Line}) | (nil, integer
         elseif type(value) == "number" and math.type(value) == "integer" then
           fields[name] = tostring(value)
         else
-          problem = name .. " is neither text nor a whole number"
+          problem = name .. " is neither text nor a whole number (\"\" clears a field)"
         end
       end
       if problem == "" and (fields["title"] or "") == "" then problem = "it has no title" end
@@ -705,8 +710,8 @@ local commands: {string:Flags.Command} = {
       ["--untriaged"] = { about = "only items with no group, impact and effort yet" },
       ["--stale"] = { about = "only triaged items that got a sighting after their triage" },
       ["--blocked"] = { about = "only items that name a blocker: check whether it landed, then `triage --unblock`" },
-      ["--stale-check"] = { about = "only items whose --check names a file the tree does not have, and what to write: " ..
-          "the fix landed, the file moved, or it is in another place, which `edit --check` can name in full" },
+      ["--stale-check"] = { about = "only items whose --check names a file the tree does not have, and where it is " ..
+          "now: the fix landed, or the check needs an `edit --check`" },
     },
     run = function(got: Flags.Parsed): integer
       local db = open(got)
@@ -757,6 +762,10 @@ local commands: {string:Flags.Command} = {
             rest[#rest + 1] = todo
             gone[todo.title] = missing
           end
+        end
+        if #found > 0 and looked.found ~= true then
+          log:complain("no check names a file that " .. root .. " has: run it in the checkout the items are about")
+          return Flags.FAILED
         end
         log:complain(tostring(#rest) .. " of " .. plural.count(#found, "check") .. " name a file that " .. root .. " does not have")
         found = rest
@@ -952,7 +961,9 @@ local commands: {string:Flags.Command} = {
       for _, line in ipairs(lines) do
         local title, verdict, evidence = line.fields["title"] or "", line.fields["as"] or "", line.fields["evidence"] or ""
         work[#work + 1] = { title = title, at = line.at,
+          none = "is missing",
           refusal = function(_: Todos.Todo): string?
+            if verdict == "" or evidence == "" then return "give both as and evidence" end
             return Todos.verify_refusal(verdict, evidence)
           end,
           act = function(db: Sqlite.Handle): (integer) | (nil, Failure)
@@ -1059,7 +1070,7 @@ local commands: {string:Flags.Command} = {
         end
         lines = given
       end
-      -- With nothing else to set, an item that names no blocker is told apart from one it cleared.
+      -- With nothing else to set, an item that names no blocker is said to name none.
       local only_unblock = unblock and next(fields) == nil
       local work: mut {Work} = {}
       for _, line in ipairs(lines) do
@@ -1075,6 +1086,7 @@ local commands: {string:Flags.Command} = {
           change, problem = change_of(asked)
         end
         work[#work + 1] = { title = title, at = line.at,
+          none = if only_unblock then "names no blocker" else "is missing" end,
           refusal = function(todo: Todos.Todo): string?
             if change == nil then return problem end
             return Todos.triage_refusal(todo, change)

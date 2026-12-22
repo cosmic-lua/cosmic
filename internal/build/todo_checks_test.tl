@@ -28,6 +28,7 @@ end
 
 local function test_other_paths_are_not_the_tree_s()
   for _, check in ipairs({
+      "internal/build/x.tl/y.tl and ci/fixture.tl:10-20",
       "internal/build/x.tl:4 and ./ci/fixture.tl:1:2 are there",
       "/mnt/files/x.tl, ~/x.tl and https://example.com/ci/x.md",
       "tls-scripts/ed.tl shows 40 us",

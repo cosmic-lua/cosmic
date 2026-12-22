@@ -468,22 +468,25 @@ function Todos.open(dir: string): (Sqlite.Handle) | (nil, Failure)
   return db
 end
 
---- Reads the item with `title` from its file again, in place of its row. [`Todos.save`] writes the whole item, so a
---- run that changes many reads each just before it does, or it would undo what another thread wrote since it opened.
---- @param db the database
---- @param dir the log's folder
---- @param title the item's title
-function Todos.refresh(db: Sqlite.Handle, dir: string, title: string): (true) | (nil, Failure)
+--- Reads the item with `title` from its file again, in place of its row; false when the database has none.
+--- [`Todos.save`] writes the whole item, so each change calls this first: a row as old as the run would undo what
+--- another thread wrote to the file since.
+local function current(db: Sqlite.Handle, dir: string, title: string): (boolean) | (nil, Failure)
+  local rows, trouble = db:rows("SELECT 1 FROM todo WHERE title = ?1", { title })
+  if rows == nil then return nil, trouble end
+  if rows[1] == nil then return false end
   local name = title .. ".json"
   local body, why = Fs.read(Todos.items(dir) .. "/" .. name)
   if body == nil then return nil, why end
   local todo, bad = item_of(name, body)
   if todo == nil then return nil, bad end
-  return db:transact(function(): (true) | (nil, Failure)
-    local gone, trouble = db:run("DELETE FROM todo WHERE title = ?1", { title })
-    if not gone then return nil, trouble end
+  local ok, not_kept = db:transact(function(): (true) | (nil, Failure)
+    local gone, not_gone = db:run("DELETE FROM todo WHERE title = ?1", { title })
+    if not gone then return nil, not_gone end
     return Todos.insert(db, todo)
   end)
+  if not ok then return nil, not_kept end
+  return true
 end
 
 --- Writes the item with `title` to its file in `<dir>/items/`, replacing the old one.
@@ -813,6 +816,9 @@ end
 --- @param which "picked", "done" or "dropped"
 --- @param by who picked it, the fix, or why it was dropped
 function Todos.stamp(db: Sqlite.Handle, dir: string, title: string, which: string, by: string?): (integer) | (nil, Failure)
+  local there, unread = current(db, dir, title)
+  if there == nil then return nil, unread end
+  if not there then return 0 end
   local sql: string
   local values: {Sqlite.Param}
   if which == "picked" then
@@ -850,6 +856,9 @@ function Todos.unpick(db: Sqlite.Handle, dir: string, title: string, why: string
     return nil, Failure.new("--why is " .. plural.count(#why, "byte") ..
         "; say in one line of 10 to 300 of them why the pick is let go")
   end
+  local there, unread = current(db, dir, title)
+  if there == nil then return nil, unread end
+  if not there then return 0 end
   local rows, bad = db:rows("SELECT picked_by, notes FROM todo WHERE title = ?1 AND picked_at IS NOT NULL " ..
       "AND done_at IS NULL AND dropped_at IS NULL", { title })
   if rows == nil then return nil, Failure.new(tostring(bad)) end
@@ -897,6 +906,9 @@ function Todos.verify(db: Sqlite.Handle, dir: string, title: string, verdict: st
     (integer) | (nil, Failure)
   local refused = Todos.verify_refusal(verdict, evidence)
   if refused ~= nil then return nil, Failure.new(refused) end
+  local there, unread = current(db, dir, title)
+  if there == nil then return nil, unread end
+  if not there then return 0 end
   local ok, why = db:run("UPDATE todo SET verified_at = ?2, verified_as = ?3, verified_evidence = ?4 WHERE title = ?1",
     { title, Todos.now(), verdict, evidence })
   if not ok then return nil, why end
@@ -951,10 +963,12 @@ end
 --- @param title the item's title
 --- @param change what to set
 function Todos.triage(db: Sqlite.Handle, dir: string, title: string, change: Todos.Change): (integer) | (nil, Failure)
+  local there, unread = current(db, dir, title)
+  if there == nil then return nil, unread end
+  if not there then return 0 end
   local found, trouble = Todos.find(db, title)
   if found == nil then return nil, trouble end
-  local todo = found[1]
-  if todo == nil then return 0 end
+  local todo = found[1]!
   local refused = Todos.triage_refusal(todo, change)
   if refused ~= nil then return nil, Failure.new(refused) end
   local ranked = change.group ~= nil or change.impact ~= nil or change.effort ~= nil
@@ -975,6 +989,9 @@ end
 --- @param dir the log's folder
 --- @param title the item's title
 function Todos.unblock(db: Sqlite.Handle, dir: string, title: string): (integer) | (nil, Failure)
+  local there, unread = current(db, dir, title)
+  if there == nil then return nil, unread end
+  if not there then return 0 end
   local ok, why = db:run("UPDATE todo SET blocked_by = '' WHERE title = ?1 AND blocked_by != ''", { title })
   if not ok then return nil, why end
   local count = db:changes()
@@ -999,10 +1016,12 @@ end
 --- @param title the item's title
 --- @param key the key of the TODO it tracks now
 function Todos.relink(db: Sqlite.Handle, dir: string, title: string, key: string): (integer) | (nil, Failure)
+  local there, unread = current(db, dir, title)
+  if there == nil then return nil, unread end
+  if not there then return 0 end
   local found, trouble = Todos.find(db, title)
   if found == nil then return nil, trouble end
-  local todo = found[1]
-  if todo == nil then return 0 end
+  local todo = found[1]!
   local check = todo.check_how
   local was, now = check:match("^the TODO at (%S+) is gone"), key:match("^(.-)#")
   if was ~= nil and now ~= nil and check == Todos.promoted_check(was) then
@@ -1195,6 +1214,9 @@ function Todos.seen(db: Sqlite.Handle, dir: string, title: string, sighting: str
   if #sighting < 10 or #sighting > 800 then
     return nil, Failure.new("--evidence is " .. plural.count(#sighting, "byte") .. "; give when and where in 10 to 800 of them")
   end
+  local there, unread = current(db, dir, title)
+  if there == nil then return nil, unread end
+  if not there then return 0 end
   local ok, why = db:run("UPDATE todo SET evidence = evidence || char(10) || ?2 WHERE title = ?1",
     { title, "Seen again (" .. Todos.now() .. "): " .. sighting })
   if not ok then return nil, why end
@@ -1215,10 +1237,12 @@ end
 --- @param title the item's title
 --- @param changes the new value of each field to change, by field name
 function Todos.edit(db: Sqlite.Handle, dir: string, title: string, changes: {string:string}): (Todos.Edited) | (nil, Failure)
+  local there, unread = current(db, dir, title)
+  if there == nil then return nil, unread end
+  if not there then return { problems = {}, changed = 0 } end
   local found, why = Todos.find(db, title)
   if found == nil then return nil, why end
-  local old = found[1]
-  if old == nil then return { problems = {}, changed = 0 } end
+  local old = found[1]!
   local function pick(key: string, was: string): string
     local value = changes[key]
     if value == nil then return was end
