@@ -109,8 +109,6 @@ local record Worker
     path: string
     --- The directory, open and locked while the worker runs, so no other agent's sweep takes it for one left behind.
     fd: integer
-    --- What the worker is held to, which holds the chmod its removal may need too.
-    policy: Sandbox.Policy
   end
 
   --- The worker of a session: none until the first snippet.
@@ -169,22 +167,36 @@ local TEMP <const> = "agent-tmp."
 --- How long a new temporary directory waits for another agent's sweep that looks at it, in ms.
 local TEMP_WAIT_MS <const> = 2000
 
---- Removes the temporary directory `path`. A directory in it that a command left closed to writing or listing is
---- opened first, by a chmod held to `policy`, the one the commands ran under: a command of another session can put a
---- link at the name meanwhile, and then the chmod reaches nothing that command could not change itself. What cannot be
---- removed is left for the next worker's sweep to try.
-local function remove_temp(path: string, policy: Sandbox.Policy)
+--- How long opening a directory a command left closed may take.
+local OPEN_UP <const> = Clock.seconds(5)
+
+--- How long a sweep goes on to the next directory, however many a command made.
+local SWEEP <const> = Clock.seconds(5)
+
+--- Opens the temporary directory `path`, or all in it with `whole`, to its user, where a command closed it: by a chmod
+--- held to `home` alone, and to no more than the system's programs beside it. A command of any session can put a link
+--- at the name meanwhile, which chmod may follow: it then reaches only what every session's commands may change.
+local function open_up(path: string, home: string, whole: boolean)
+  local argv: mut {string} = { "/bin/chmod", "u+rwx", path }
+  if whole then table.insert(argv, 2, "-R") end
+  local policy: Sandbox.Policy = { isolate = if Sandbox.on_macos() then nil else { "file" } end,
+    grants = { { profile = "system" }, { path = home, letters = "rwc" }, { calls = "fattr" } } }
+  local _, _ = Child.run(argv, { cwd = home, policy = policy, stdin = "null", stdout = "null", stderr = "null",
+    timeout_ns = OPEN_UP })
+end
+
+--- Removes the temporary directory `path` in `home`, opening first what a command left closed to writing or listing.
+--- What cannot be removed is left for the next worker's sweep to try.
+local function remove_temp(path: string, home: string)
   local removed, _ = Fs.remove_tree(path)
   if removed then return end
-  local chmod, _ = Proc.find("chmod")
-  local _, _ = Child.run({ chmod or "/bin/chmod", "-R", "u+rwx", path }, { cwd = Fs.dirname(path), policy = policy,
-    stdin = "null", stdout = "null", stderr = "null", timeout_ns = Clock.seconds(60) })
+  open_up(path, home, true)
   local _, _ = Fs.remove_tree(path)
 end
 
 --- Removes `temp`, and lets go of it.
 local function drop_temp(temp: Worker.Temp)
-  remove_temp(temp.path, temp.policy)
+  remove_temp(temp.path, Fs.dirname(temp.path))
   local _, _ = sys.close(temp.fd)
 end
 
@@ -201,45 +213,58 @@ end
 
 --- Opens the temporary directory `path` to lock it. A command may have put anything at the name: a link is not
 --- followed, and a FIFO not waited for.
-local function open_temp(path: string): integer?
-  local fd, _ = sys.open(path, sys.O_RDONLY | sys.O_NOFOLLOW | sys.O_NONBLOCK)
+local function open_temp(path: string): (integer) | (nil, Failure)
+  local fd, why, errno = sys.open(path, sys.O_RDONLY | sys.O_NOFOLLOW | sys.O_NONBLOCK)
+  if fd == nil then return nil, Failure.of_errno(errno, why, path) end
   return fd
 end
 
---- A new temporary directory in `home`, for a worker held to `policy`, once those no live agent holds are removed. A
---- command can write `home`, so nothing here waits without a bound on what it finds there, and nothing is made or
---- removed through a link. Where the file system locks no directory (NFS refuses one open to read), it is held
---- unlocked: no sweep can lock it there either, so none removes it. A home that two hosts share over a file system
---- whose locks each keeps to itself is not supported: a sweep on one would remove a live worker's on the other.
-local function new_temp(home: string, policy: Sandbox.Policy): (Worker.Temp) | (nil, Failure)
-  local names, list_why = Fs.list(home)
-  if names == nil then return nil, list_why end
-  for _, name in ipairs(names) do
+--- Removes the temporary directories in `home` that no live agent holds, until [`SWEEP`] has passed: the rest wait
+--- for a next worker's.
+local function sweep_temps(home: string)
+  local names, _ = Fs.list(home)
+  local over = Clock.monotonic_ns() + SWEEP
+  for _, name in ipairs(names or {}) do
+    if Clock.monotonic_ns() > over then return end
     if name:match("^agent%-tmp%.%w%w%w%w%w%w$") then
       local path = home .. "/" .. name
-      local fd = open_temp(path)
+      local fd, _ = open_temp(path)
+      local st, _ = sys.lstat(path)
+      if fd == nil and st ~= nil and st.kind == "dir" then
+        -- One closed to its user cannot be locked. Opening it takes nothing from a live agent that holds it.
+        open_up(path, home, false)
+        local opened, _ = open_temp(path)
+        fd = opened
+      end
       if fd ~= nil then
         local dead, _ = sys.flock(fd, "exclusive", 0)
-        if dead then remove_temp(path, policy) end
+        if dead then remove_temp(path, home) end
         local _, _ = sys.close(fd)
       end
     end
   end
+end
+
+--- A new temporary directory in `home`, made and removed through no link, since a command can write `home`. Where the
+--- file system locks no directory, it is held unlocked: no sweep can lock it there either, so none removes it.
+--- TODO: keep a sweep off a live worker's directory where two hosts share the home and each keeps its locks to itself
+--- (Linux's NFS client does, for a directory's), once an agent's home is meant to be shared so.
+local function new_temp(home: string): (Worker.Temp) | (nil, Failure)
+  sweep_temps(home)
   -- Another agent's sweep may lock one before it is held here, and remove it: then another is made.
   local why: Failure = Failure.new("another agent took each directory made there", home)
   for _ = 1, 8 do
     local path, made_why, made_errno = sys.mkdtemp(home .. "/" .. TEMP .. "XXXXXX")
     if path == nil then return nil, Failure.of_errno(made_errno, made_why, home) end
-    local fd, open_why, open_errno = sys.open(path, sys.O_RDONLY | sys.O_NOFOLLOW | sys.O_NONBLOCK)
+    local fd, open_why = open_temp(path)
     if fd == nil then
-      why = Failure.of_errno(open_errno, open_why, path)
+      why = open_why
     else
       local locked, lock_why, lock_errno = sys.flock(fd, "exclusive", TEMP_WAIT_MS)
-      local unlockable = lock_errno == sys.EBADF or lock_errno == sys.EOPNOTSUPP
+      local lock_error = if locked then "" else sys.errno_name(lock_errno) end
+      local taken = lock_error == "ETIMEDOUT" or lock_error == "EINTR"
       local there, _ = sys.lstat(path)
-      if there ~= nil and (locked or unlockable) then
-        return { path = path, fd = fd, policy = policy }
-      end
+      if there ~= nil and not taken then return { path = path, fd = fd } end
       if not locked then why = Failure.of_errno(lock_errno, lock_why, path) end
       local _, _ = sys.close(fd)
     end
@@ -354,7 +379,7 @@ local function started(set: Worker.Set, opts: Worker.Options): (Stream.Lines) | 
     policy = held
     local home = running_home(held)
     if home ~= nil then
-      local made, made_why = new_temp(home, held)
+      local made, made_why = new_temp(home)
       if made == nil then
         return nil, Failure.within(made_why, "worker: its temporary directory")
       end
