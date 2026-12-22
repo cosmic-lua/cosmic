@@ -629,7 +629,8 @@ input to the build, never to the runtime. one database holds:
   against ([`internal/build/checker_declarations.tl`]).
 - **catalog**: the errors a program can meet. there is one row per
   literal `return nil, ...` or `return false, ...` message under a
-  top-level function, naming that function. hand-authored rows add the
+  top-level function or under a function it returns, naming the
+  documented method or the top-level function. hand-authored rows add the
   `strerror()` messages a syscall can raise. an FTS5 index over it,
   `catalog_fts`, is where an uncaught error's message is looked up. a
   row's own text prints as guidance. a row with none prints one line
