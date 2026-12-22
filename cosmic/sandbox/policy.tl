@@ -187,7 +187,8 @@ local record rules
     --- the root's own /tmp, which a grant of "/tmp" with no `from` and the
     --- letters `rwxc` lets the program run files from (`rwc`, the default,
     --- does not), and a `set_env` TMPDIR beneath /tmp is kept, for a
-    --- directory the program makes there.
+    --- directory the program makes there. So is one, with `isolate`
+    --- file or not, in a directory granted `w` and `c`.
     tmp?: boolean
     --- Whether the start must be held whole on Linux: refused where a
     --- descriptor handed to the program is a socket that this kernel's

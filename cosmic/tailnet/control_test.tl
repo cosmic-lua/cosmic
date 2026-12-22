@@ -586,7 +586,7 @@ local function test_c2n_requests_are_answered()
         seen[#seen + 1] = request.method .. " " .. request.target .. " " .. request.body
         if request.target == "/boom" then error("boom") end
         if request.target == "/hang" then
-          local _ = Clock.sleep(LIMIT * 10)
+          local _, _ = Clock.sleep(LIMIT * 10)
         end
         if request.target == "/bad" then return { status = 42 } end
         return { status = 200, headers = { ["Content-Type"] = "application/json" }, body = '{"ok":true}' }

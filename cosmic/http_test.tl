@@ -582,7 +582,7 @@ local function test_a_header_with_an_empty_value_is_sent()
   local signed = url:gsub("^(%a+://)", "%1u:p@")
   local response = assert(Both.open(signed, { timeout_ns = Clock.seconds(60), headers = { Authorization = " " },
     script = { reply("200 OK", "") } }))
-  local _ = response:read()
+  local _, _ = response:read()
   local unsigned = response:sent()
   local _, _ = response:close()
   assert(unsigned:find("Authorization", 1, true) == nil, unsigned)

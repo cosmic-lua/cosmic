@@ -241,6 +241,37 @@ function paths.record(canonical: string, view?: string): string
   return view .. "\n" .. canonical .. "\n" .. tostring(parent.dev)
 end
 
+--- Makes the build directory `out` where it is missing, checks it, and writes `record` as its use.
+local function recorded(out: string, record: string): boolean, string
+  local created, create_trouble, errno = mkdir(out, 0x1c0)
+  if not created and errno ~= EEXIST then
+    return false, "build directory " .. out .. ": " .. create_trouble
+  end
+  local valid, out_trouble = trusted(out)
+  if not valid then return false, "build directory " .. out_trouble end
+  local _, _ = Fs.write(under(out).used, record, 0x180)
+  return true, ""
+end
+
+--- The lock [`prepare`] takes shared, and [`internal.build.cache_lifetime`] exclusive to set a directory aside, by its
+--- name in the base.
+local GATE <const> = ".pruning.lock"
+
+--- How long one waits for the other, in milliseconds: each holds it for a few system calls.
+local GATE_MS <const> = 2000
+
+--- Takes the lock that keeps a use being recorded in `base` ("shared") apart from a directory of it being set aside
+--- ("exclusive"). Its descriptor, which the caller closes to let go; nil where it cannot be had, as in a base a
+--- sandbox holds read-only.
+function paths.gate(base: string, mode: string): integer?
+  local fd, _ = sys.open(base .. "/" .. GATE, sys.O_RDWR | sys.O_CREAT | sys.O_NOFOLLOW, 0x180)
+  if fd == nil then return nil end
+  local held, _ = sys.flock(fd, if mode == "shared" then "shared" else "exclusive" end, GATE_MS)
+  if held then return fd end
+  local _, _ = sys.close(fd)
+  return nil
+end
+
 --- `root`'s build directory, made where it is missing -- the base too,
 --- each new one 0700 -- and checked to be this user's alone. A directory
 --- that fails the check is never repaired, only refused. It records the
@@ -249,6 +280,11 @@ end
 --- the canonical root ([`record`]), so a pass can tell the checkout is
 --- gone. It is written whole beside the rest, and a failure to record it,
 --- in a directory a sandbox holds read-only, is no failure to prepare.
+--- The directory is made and its use recorded under the [`gate`], so that
+--- pass has either set the directory before aside, and this makes a new
+--- one, or reads the record this writes and leaves the directory, whether
+--- or not the caller goes on to take a lock. A gate not had in time, or in
+--- a base held read-only, is gone without.
 function paths.prepare(root: string, environment?: {string:string}): string?, string
   local selected, trouble = location(root, environment)
   if selected == nil then return nil, trouble end
@@ -267,14 +303,12 @@ function paths.prepare(root: string, environment?: {string:string}): string?, st
     if not valid then return nil, "COSMIC_BUILD_HOME " .. home_trouble end
   end
   local out = selected.output
-  local created, create_trouble, errno = mkdir(out, 0x1c0)
-  if not created and errno ~= EEXIST then
-    return nil, "build directory " .. out .. ": " .. create_trouble
-  end
-  local valid, out_trouble = trusted(out)
-  if not valid then return nil, "build directory " .. out_trouble end
   local canonical, _ = sys.realpath(root)
-  local _, _ = Fs.write(under(out).used, if canonical ~= nil then paths.record(canonical) else "" end, 0x180)
+  local record = if canonical ~= nil then paths.record(canonical) else "" end
+  local gate = paths.gate(selected.home, "shared")
+  local made, made_trouble = recorded(out, record)
+  if gate ~= nil then local _, _ = sys.close(gate) end
+  if not made then return nil, made_trouble end
   return out, ""
 end
 local prepare = paths.prepare
