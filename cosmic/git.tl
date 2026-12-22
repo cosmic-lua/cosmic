@@ -4788,12 +4788,14 @@ local class Repository is Git.Repo
   --- on, read a window at a time where `pack` is a file: what it holds
   --- of the pack is a window, not the whole. `settle` is called once the
   --- pack is whole and before any of it is in the store, with what tells
-  --- the kind of an object the pack holds: where it refuses, nothing is
-  --- kept. A pack once in the store is never taken out, as another
-  --- process may have kept the same one and moved its refs to it.
+  --- the kind of an object the pack holds, and `land` just before the
+  --- index makes the pack one that is read: where either refuses, no
+  --- object of it is. A pack once in the store is never taken out, as
+  --- another process may have kept the same one and moved its refs to it.
   function keep_pack_bytes(self, pack: Fs.Positional, first: integer, limits?: Git.PackLimits,
-                           settle?: function(function(string): Git.Kind?): (true) | (nil, Failure)): (integer) | (nil, Failure)
-    local kept, trouble = self:keep_pack_from(pack, first, limits, settle)
+                           settle?: function(function(string): Git.Kind?): (true) | (nil, Failure),
+                           land?: function(): (true) | (nil, Failure)): (integer) | (nil, Failure)
+    local kept, trouble = self:keep_pack_from(pack, first, limits, settle, land)
     local failed = pack.failed()
     if failed ~= nil then return nil, failed end
     if kept == nil then return nil, trouble end
@@ -4801,7 +4803,8 @@ local class Repository is Git.Repo
   end
 
   function keep_pack_from(self, pack: Fs.Positional, first: integer, limits?: Git.PackLimits,
-                          settle?: function(function(string): Git.Kind?): (true) | (nil, Failure)): (integer) | (nil, Failure)
+                          settle?: function(function(string): Git.Kind?): (true) | (nil, Failure),
+                          land?: function(): (true) | (nil, Failure)): (integer) | (nil, Failure)
     local given: Git.PackLimits = limits or {}
     local max_objects = math.min(MAX_PACK_OBJECTS, given.objects or MAX_PACK_OBJECTS)
     local max_inflated = math.min(MAX_INFLATED, given.inflated or MAX_INFLATED)
@@ -5094,6 +5097,12 @@ local class Repository is Git.Repo
         return file:close()
       end)
       if not packed then return nil, ptrouble end
+    end
+    if land ~= nil then
+      local landing, ltrouble = land()
+      if not landing then return nil, ltrouble end
+    end
+    if present == nil then
       local index = PackIndex.write(objects, checksum)
       local indexed, itrouble = store_file(self.config, name .. ".idx", function(target: string): (true) | (nil, Failure)
         return Fs.write(target, index, 0x124)
@@ -5216,8 +5225,8 @@ local class Repository is Git.Repo
   --- `removed`, as git keeps the commits a shallow history is cut at:
   --- read under its lock, which then holds what the file is to be, "" for
   --- no file. [`commit_shallow`] puts it in place; [`drop_lock`] leaves the
-  --- file as it was.
-  function stage_shallow(self, added: {string}, removed: {string}): (string) | (nil, Failure)
+  --- file as it was. Refused where a cut of `kept` is no longer there.
+  function stage_shallow(self, added: {string}, removed: {string}, kept: {string}): (string) | (nil, Failure)
     local path = self.commondir .. "/shallow"
     local lock, ltrouble = take_lock(self.config, path, "")
     if lock == nil then return nil, ltrouble end
@@ -5229,6 +5238,12 @@ local class Repository is Git.Repo
     local set: mut {string:boolean} = {}
     for oid in (text or ""):gmatch("%x+") do
       set[oid] = true
+    end
+    for _, oid in ipairs(kept) do
+      if set[oid] == nil then
+        drop_lock(lock)
+        return refuse("the cut at " .. oid .. " went while the fetch ran (the history was deepened, or pruned); fetch again")
+      end
     end
     for _, oid in ipairs(added) do
       set[oid] = true
@@ -5477,20 +5492,23 @@ local class Repository is Git.Repo
       self.packs = nil
       self.pack_trouble = nil
       -- A shallow remote's own cuts stay cuts here, for the commits this
-      -- fetch brings alone: a commit the store holds keeps its history.
+      -- fetch brings alone: a commit the store holds keeps its history,
+      -- which another process may have cut there since.
+      self.shallow = nil
+      local cut_since = self:shallow_set()
       for _, oid in ipairs(ad.shallow) do
-        if not self:has(oid) then cut_now[oid] = true end
+        if cut_since[oid] == true or not self:has(oid) then cut_now[oid] = true end
       end
       -- The pack is checked against the cut it makes, as a cut commit's
       -- parents may be missing, and every refusal comes before the pack is
-      -- in the store. `shallow` is locked from then until the pack is in
-      -- place, as git locks it, so `git gc` drops no cut whose commit is
+      -- in the store. Where the cuts change, `shallow` is locked while the
+      -- pack's index is written, so `git gc` drops no cut whose commit is
       -- about to land.
-      -- TODO: a process killed between the pack's last rename and
-      -- shallow's, or a refusal of the second, leaves a commit that is
-      -- uncut and lacks its parents, as in git. A fetch trusts what the
-      -- store has, so the next one moves a ref to it. The cure waits on a
-      -- walk of what a ref would reach before it moves, as git has.
+      -- TODO: a process killed between the index's rename and shallow's, or
+      -- a refusal of the second, leaves a commit that is uncut and lacks
+      -- its parents, as in git. A fetch trusts what the store has, so the
+      -- next one moves a ref to it. The cure waits on a walk of what a ref
+      -- would reach before it moves, as git has.
       if body.size - at + 1 < 32 then return refuse(url .. " sent no pack") end
       local staged_cuts: string? = nil
       local _ <close> = Defer.new(function()
@@ -5498,6 +5516,10 @@ local class Repository is Git.Repo
         local lock = staged_cuts
         if lock ~= nil then drop_lock(lock) end
       end)
+      local added: mut {string} = {}
+      local removed: mut {string} = {}
+      -- Old cuts the pack brings again: each is to be there still.
+      local kept: mut {string} = {}
       local function settle(arriving: function(string): Git.Kind?): (true) | (nil, Failure)
         local function held(oid: string): boolean
           return arriving(oid) ~= nil or self:has(oid)
@@ -5524,11 +5546,11 @@ local class Repository is Git.Repo
           end
         end
         -- Cuts the store will not hold are no cuts of its history; one
-        -- that is no commit is refused. An old cut the pack brings again is
-        -- added again: `git gc` may have dropped it since it was read.
-        local added: mut {string} = {}
+        -- that is no commit is refused.
         for oid in pairs(cut_now) do
-          if arriving(oid) ~= nil or (shallow[oid] == nil and self:has(oid)) then
+          if shallow[oid] ~= nil then
+            if arriving(oid) ~= nil then kept[#kept + 1] = oid end
+          elseif held(oid) then
             local kind = arriving(oid)
             if kind == nil then
               local c, _ = self:read_kind(oid, "commit")
@@ -5540,18 +5562,20 @@ local class Repository is Git.Repo
             added[#added + 1] = oid
           end
         end
-        local removed: mut {string} = {}
         for oid in pairs(shallow) do
           if cut_now[oid] == nil then removed[#removed + 1] = oid end
         end
-        if #added == 0 and #removed == 0 then return true end
-        local lock, ltrouble = self:stage_shallow(added, removed)
+        return true
+      end
+      local function land(): (true) | (nil, Failure)
+        if #added == 0 and #removed == 0 and #kept == 0 then return true end
+        local lock, ltrouble = self:stage_shallow(added, removed, kept)
         if lock == nil then return nil, ltrouble end
         staged_cuts = lock
         return true
       end
       self.shallow = cut_now
-      local indexed, itrouble = self:keep_pack_bytes(body, at, opts.limits, settle)
+      local indexed, itrouble = self:keep_pack_bytes(body, at, opts.limits, settle, land)
       if indexed == nil then return nil, itrouble end
       objects = indexed
       local lock = staged_cuts

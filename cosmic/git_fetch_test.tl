@@ -6,10 +6,13 @@
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Compress = require("cosmic.compress")
+local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
 local GitFixture = require("internal.build.git_fixture")
 local Hash = require("cosmic.hash")
+local Net = require("cosmic.net")
+local Poll = require("cosmic.poll")
 local Rand = require("cosmic.rand")
 local Test = require("cosmic.test")
 local HttpReplyFixture = require("internal.build.http_reply_fixture")
@@ -636,6 +639,78 @@ local function test_fetch_sees_a_pack_kept_since_the_last_read(tmp: string)
   assert(got ~= nil, tostring(why))
   assert(sent[2]!:find(pkt("shallow " .. THIRD .. "\n"), 1, true) ~= nil, sent[2]!)
   assert(#assert(repo:log({ from = THIRD })) == 3 and not repo:is_shallow())
+end
+
+--- Fetches main into the repository at `root` from a server on the
+--- loopback that sends `replies`, and runs `rival` once the fetch has asked
+--- for the pack and before it is sent: what another process does meanwhile.
+local function fetch_beside(root: string, replies: {string}, depth: integer?,
+                            rival: function()): (Git.Fetched) | (nil, Failure)
+  local got, why: Git.Fetched?, Failure?
+  local asked = 0
+  Poll.run(function()
+    Net.with_loopback(function(conn: Net.Conn)
+      local request = ""
+      while true do
+        local head, body = request:match("^(.-\r\n\r\n)(.*)$")
+        if head ~= nil and #body! >= math.tointeger(tonumber(head:lower():match("content%-length: (%d+)") or "0"))! then
+          break
+        end
+        local chunk, _ = conn:read(4096)
+        if chunk == nil or chunk == false then return end
+        request = request .. chunk
+      end
+      asked = asked + 1
+      if asked == 2 then rival() end
+      assert(conn:write(replies[asked]!))
+    end, function(port: integer)
+      got, why = assert(Git.open(root)):fetch("http://127.0.0.1:" .. tostring(port) .. "/r.git", { "refs/heads/main" },
+        { timeout_ns = Clock.seconds(30), depth = depth })
+    end)
+  end)
+  assert(asked == 2, "the fetch did not ask for the pack: " .. tostring(why))
+  local fetched = got
+  if fetched == nil then return nil, why! end
+  return fetched
+end
+
+--- Two fetches at once of a shallow remote's history both keep it: the
+--- commit the other one has just kept is a cut here too.
+local function test_two_fetches_from_a_shallow_remote_race(tmp: string)
+  local source = assert(Git.open(scratch(tmp)))
+  local root = tmp .. "/r"
+  empty(root)
+  local replies = { advertised_with({ { "refs/heads/main", THIRD } }, CAPS, pkt("shallow " .. THIRD .. "\n")),
+    packed(cut_pack(source, THIRD)) }
+  local got, why = fetch_beside(root, replies, nil, function()
+    assert(assert(Git.open(root)):fetch(URL, { "refs/heads/main" }, { timeout_ns = Clock.seconds(30), script = replies }))
+  end)
+  assert(got ~= nil, tostring(why))
+  assert(Fs.read(root .. "/.git/shallow") == THIRD .. "\n")
+end
+
+--- A fetch does not cut again what another deepened while it ran: the
+--- parents that one fetched would hang on no history, for `git gc` to drop.
+local function test_a_fetch_keeps_what_another_deepened_meanwhile(tmp: string)
+  local source = assert(Git.open(scratch(tmp)))
+  local root = tmp .. "/r"
+  empty(root)
+  local refs = advertised_with({ { "refs/heads/main", THIRD } }, CAPS)
+  local function fetch(depth: integer, lines: string, pack: string): (Git.Fetched) | (nil, Failure)
+    return assert(Git.open(root)):fetch(URL, { "refs/heads/main" }, {
+      timeout_ns = Clock.seconds(30), depth = depth, script = { refs, packed_after(lines .. "0000", pack) },
+    })
+  end
+  local cut = cut_pack(source, THIRD)
+  assert(fetch(1, pkt("shallow " .. THIRD .. "\n"), cut))
+  local none, why = fetch_beside(root, { refs, packed_after("0000", cut) }, 1, function()
+    assert(fetch(5, pkt("unshallow " .. THIRD .. "\n"), (assert(source:pack({ SECOND }, {})))))
+  end)
+  assert(none == nil and tostring(why):find("the cut at " .. THIRD .. " went while the fetch ran", 1, true) ~= nil,
+    tostring(why))
+  local repo = assert(Git.open(root))
+  assert(not repo:is_shallow() and #assert(repo:log({ from = THIRD })) == 3)
+  assert(not assert(Fs.status(root .. "/.git/shallow.lock")).exists)
 end
 
 --- A shallow remote's cut is the store's cut too: the fetch keeps a
