@@ -348,8 +348,8 @@ local function timed_in(output: string): {string: boolean}
 end
 
 --- Raises where a side timed no bench, as where each lacks what its test file requires, or lacks one that the first
---- of `sides` timed: `timed` holds each side's.
-local function refuse_untimed(copy: Copy, sides: {Side}, timed: {{string: boolean}})
+--- of `sides` timed, or where it timed none of a file or bench that `ask` selects by name: `timed` holds each side's.
+local function refuse_untimed(ask: test_against.Ask, copy: Copy, sides: {Side}, timed: {{string: boolean}})
   for i, s in ipairs(sides) do
     local here = assert(timed[i])
     if next(here) == nil then
@@ -363,10 +363,18 @@ local function refuse_untimed(copy: Copy, sides: {Side}, timed: {{string: boolea
     for name in pairs(assert(timed[1])) do
       if here[name] == nil then missing[#missing + 1] = shown(copy, name) end
     end
+    for _, selector in ipairs(ask.selectors) do
+      local found = selector:find("%.tl$") == nil and selector:find("%.tl:bench_[%w_]*$") == nil
+      for name in pairs(here) do
+        local whole = shown(copy, name)
+        found = found or whole == selector or whole:sub(1, #selector + 1) == selector .. ":"
+      end
+      if not found then missing[#missing + 1] = selector end
+    end
     table.sort(missing)
     if #missing > 0 then
       error("test: --against: the " .. s.label .. " cosmic " .. s.binary .. " did not time " ..
-          table.concat(missing, ", ") .. "; name the benches both sides have, as x_test.tl:bench_x", 0)
+          table.concat(missing, ", ") .. "; name benches that both sides have and this host can run, as x_test.tl:bench_x", 0)
     end
   end
 end
@@ -374,7 +382,7 @@ end
 --- Runs `rounds` rounds of a child of each of `sides`, alternating which goes first, after one untimed child of
 --- each, and keeps each bench's fastest batch of each child (of `timing.best_of`) as that side's sample of the
 --- round.
-local function run_rounds(copy: Copy, sides: {Side}, rounds: integer, timing: results.Timing, guard: Signal.Guard)
+local function run_rounds(ask: test_against.Ask, copy: Copy, sides: {Side}, rounds: integer, timing: results.Timing, guard: Signal.Guard)
   local words: mut {string} = { "--rounds", tostring(timing.best_of), "--target-ms", tostring(timing.target_ms) }
   for _, selector in ipairs(copy.selectors) do
     words[#words + 1] = selector
@@ -386,7 +394,7 @@ local function run_rounds(copy: Copy, sides: {Side}, rounds: integer, timing: re
     stop_on_signal(guard)
     timed[i] = timed_in(child(s, words, FIRST_SECONDS, guard))
   end
-  refuse_untimed(copy, sides, timed)
+  refuse_untimed(ask, copy, sides, timed)
   local tty = Proc.is_tty(2)
   for round = 1, rounds do
     if tty then
@@ -411,7 +419,7 @@ end
 
 local function compare(ask: test_against.Ask, copy: Copy, old: Side, new: Side, guard: Signal.Guard)
   local rounds = ask.rounds or test_against.DEFAULT_ROUNDS
-  run_rounds(copy, { new, old }, rounds, compare_timing(ask), guard)
+  run_rounds(ask, copy, { new, old }, rounds, compare_timing(ask), guard)
   report(ask, copy, old, new, rounds)
 end
 
@@ -905,7 +913,7 @@ local function against_stored(ask: test_against.Ask, id: string, named_arm: stri
       local seconds = FIRST_SECONDS + #benches * (rounds + 8) * timing.target_ms // 100
       take_all(new, child(new, words, seconds, guard))
     else
-      run_rounds(copy, { new }, rounds, timing, guard)
+      run_rounds(ask, copy, { new }, rounds, timing, guard)
     end
     -- Only the benches both sides timed, each over the samples both have. A bench left out above was said.
     local only_new: mut {string} = {}

@@ -252,14 +252,26 @@ local function test_against_refuses_what_one_side_did_not_time(tmp: string)
   local root = project(tmp)
   local text = assert(Fs.read(root .. "/tally_test.tl"))
   assert(Fs.write(root .. "/tally_test.tl", text .. "\nlocal function bench_new(b: Bench.B)\n  for _ = 1, b.n do end\nend\n"))
-  local args = { "--bench", "--against", old_cosmic(tmp), "--rounds", "6", "--target-ms", "1", "tally_test.tl" }
+  local args: mut {string} = { "--bench", "--against", old_cosmic(tmp), "--rounds", "6", "--target-ms", "1", "tally_test.tl" }
   local ran = TestSandboxFixture.unsandboxed(root, { TEST_AGAINST_FAKE_ONCE = tmp .. "/once" }, args)
   local out, code = ran.text, ran.code
-  assert(code == 1 and out:find("did not time tally_test.tl:bench_new; name the benches both sides have", 1, true) ~= nil, out)
+  assert(code == 1 and out:find("did not time tally_test.tl:bench_new; name benches that both sides have", 1, true) ~= nil, out)
   local lacking = 'local Test = require("cosmic.test")\nTest.policy{ requires = { "path:/nowhere/at/all" }, grants = { { path = "/nowhere/at/all", letters = "r" } } }\n'
   assert(Fs.write(root .. "/tally_test.tl", lacking .. text))
   out, code = run(root, args)
   assert(code == 1 and out:find("the new cosmic [^\n]* timed no bench of tally_test%.tl; ") ~= nil, out)
+  -- A file named beside one that is timed is not left out in silence; one a directory holds is.
+  assert(Fs.write(root .. "/tally_test.tl", text))
+  assert(Fs.mkdirs(root .. "/other"))
+  assert(Fs.write(root .. "/other/skipped_test.tl", lacking .. "local Bench = require(\"cosmic.bench\")\n" ..
+      "local function bench_none(b: Bench.B)\n  for _ = 1, b.n do end\nend\n"))
+  args[#args + 1] = "other/skipped_test.tl"
+  out, code = run(root, args)
+  assert(code == 1 and out:find("the new cosmic [^\n]* did not time other/skipped_test%.tl; ") ~= nil, out)
+  table.remove(args)
+  args[#args + 1] = "other"
+  out, code = run(root, args)
+  assert(code == 0 and out:find("bench_none", 1, true) == nil, out)
 end
 
 --- A checkout of cosmic at `tmp`/old whose bin/cosmic is the old cosmic of [`old_cosmic`].
