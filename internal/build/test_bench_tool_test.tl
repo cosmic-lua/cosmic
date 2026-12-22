@@ -105,6 +105,19 @@ local function test_a_bench_run_with_json_prints_one_object_per_bench(tmp: strin
   assert(value["name"] == "tally_test.tl:bench_sum" and value["rounds"] == 3 and value["bytes"] == 8, line)
 end
 
+local function test_a_bench_run_with_json_writes_nothing_but_the_objects_on_stdout(tmp: string)
+  local root = project(tmp)
+  local env = Test.environment()
+  env["COSMIC_TEST_SANDBOX"] = "0"
+  local started = Test.cosmic({ "test", "--bench", "--json", "--rounds", "1", "--target-ms", "1" }, { cwd = root,
+    env = env, stdout = "capture", stderr = "capture", process_group = true, timeout_ns = Clock.seconds(60) })
+  local ran = assert(Child.run(started.argv, started.options))
+  local out, err = ran.stdout or "", ran.stderr or ""
+  assert(ran.code == 0, out .. err)
+  assert(out:find("^{[^\n]*}\n$"), out)
+  assert(err:find("kept round bench-", 1, true) and err:find("1 test passed", 1, true), err)
+end
+
 local function test_a_bench_option_without_bench_is_refused(tmp: string)
   local root = project(tmp)
   for _, flag in ipairs({ { "--rounds", "2" }, { "--target-ms", "1" }, { "--json" } }) do

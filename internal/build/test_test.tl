@@ -1083,5 +1083,6 @@ local function test_an_unmatched_file_names_the_tests_beside_it(tmp: string)
   assert(test.unmatched({ "suite/host_names_test.tl", "nowhere", "suite/many.tl" }, root) ==
       "test: no test module matches: suite/host_names_test.tl (tests nearby: suite/host_names_parse_test.tl, " ..
       "suite/probes_test.tl), nowhere, suite/many.tl (tests nearby: suite/many_1_test.tl, suite/many_2_test.tl, " ..
-      "suite/many_3_test.tl, suite/many_4_test.tl, suite/many_5_test.tl and 2 more)")
+      "suite/many_3_test.tl, suite/many_4_test.tl, suite/many_5_test.tl and 2 more); name a file, a directory, a " ..
+      "module, a test (test_x), or a test of a file (x_test.tl:test_x)")
 end
