@@ -49,6 +49,7 @@
 -- to hold no row a test planted: a parameter is checked only by the kinds of Lua value its type admits.
 local Boundaries = require("lang.boundaries")
 local Check = require("lang.check")
+local Lexer = require("lang.lexer")
 
 local record BoundaryChecks
   --- The check of a `return`: how many of its values are bound to locals (`__cosmic_r1` on) and the statement that checks
@@ -90,10 +91,7 @@ local record BoundaryChecks
   of: function(boundaries: {Check.Boundary}, file: string): Checks
 end
 
---- `text` as a Lua string literal, on one line.
-local function quoted(text: string): string
-  return (string.format("%q", text):gsub("\\\n", "\\n"))
-end
+local quoted = Lexer.lua_string
 
 --- A field of the worker's spec: it is split at ";", so none may hold one.
 local function field(text: string): string

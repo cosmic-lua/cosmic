@@ -62,12 +62,7 @@ local record Parser
   end
 
   --- A place of a token, as an error gives it.
-  record Place
-    y: integer
-    x: integer
-    offset: integer
-    length: integer
-  end
+  type Place = Lexer.Place
 
   --- What `parse` returns.
   record Parsed

@@ -33,6 +33,7 @@
 -- arithmetic on a nil value" and has lost "(local 'x')", as a call or an index does, for the operand is the result of a call.
 local Ast = require("lang.ast")
 local Check = require("lang.check")
+local Lexer = require("lang.lexer")
 
 local record FactWraps
   --- The arguments after the value of the call of `__fact` that wraps the read `n`, which is at `at`.
@@ -47,10 +48,7 @@ local record FactWraps
   once: function(narrowed: {Check.Narrowed}, chunk: Ast.Chunk): {Check.Narrowed}
 end
 
---- `text` as a Lua string literal, on one line.
-local function quoted(text: string): string
-  return (string.format("%q", text):gsub("\\\n", "\\n"))
-end
+local quoted = Lexer.lua_string
 
 --- The Lua text of the strings of `list`, as a table.
 local function lua_strings(list: {string}): string

@@ -575,14 +575,7 @@ function Context.subject(ctx: Ctx, node: Ast.Node): string
   return quoted(text_of(ctx, node))
 end
 
-function Context.peel(e: Ast.Node): Ast.Node
-  local at = e
-  while (at.kind == "Paren") do
-    at = at.inner
-  end
-  return at
-end
-local peel = Context.peel
+local peel = Ast.peel
 
 --- Whether `node` reads or writes a field of a local that a first store by field name made a map of string
 --- (`ctx.field_maps`): the field is the key of its name.

@@ -1365,7 +1365,7 @@ show = function(t: Type, names: Names, parenthesized: boolean): string
     local body = t.decl.body
     local literal = Types.literal_value(t)
     if literal ~= nil then
-      text = string.format("%q", literal):gsub("\\\n", "\\n")
+      text = Lexer.lua_string(literal)
       if utf8.len(literal) == nil then
         -- Bytes that are no UTF-8 are written as Lua escapes, so a message is text.
         text = text:gsub("[\128-\255]", function(c: string): string
