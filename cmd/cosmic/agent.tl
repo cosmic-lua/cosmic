@@ -408,13 +408,11 @@ local function policy_of(r: Run, got: Flags.Parsed, here: string): Sandbox.Polic
   if got.values["--sandbox"] == "off" and (#grants > 0 or #connect > 0 or got.set["--network"] == true) then
     return nil, "--network, --connect and --grant hold a sandbox, which --sandbox off has none of"
   end
-  local mark = r.mark
-  if mark ~= nil then grants[#grants + 1] = mark.grant end
   local executable, _ = Proc.executable()
   return Policy.of(here, { mode = got.values["--sandbox"] or "write", home = sandbox_home(r),
     path = r.io.env("PATH"), user_home = r.io.env("HOME"), kept_out = kept_out(r, got.values["--mcp"]),
     network = got.set["--network"] == true, connect = connect, grants = grants,
-    cert_file = r.io.env("SSL_CERT_FILE"), executable = executable })
+    cert_file = r.io.env("SSL_CERT_FILE"), executable = executable, mark = r.mark })
 end
 
 -- What each unit of --budget's time is, in seconds.
@@ -1506,10 +1504,16 @@ local function hold_git(r: Run, sub: string, got: Flags.Parsed): Policy.Held?, s
   -- A command that leaves its group and session outlives the run on
   -- macOS, where no namespace ends it, and could make a repository after
   -- release_git looked: the run's end finds and ends it by this mark.
-  if Sandbox.on_macos() then
+  -- `policy` runs no command, so has nothing to end.
+  -- TODO: end what the mark finds once a killed agent starts again in this
+  -- directory, as hold_git takes aside what such a run made: no end runs
+  -- where the agent itself is killed, and its mark is left in `locks`.
+  if Sandbox.on_macos() and sub ~= "policy" then
     local mark, mark_why = Sandbox.mark(locks)
     if mark == nil then
-      local _ = Policy.release_git(kept)
+      for _, line in ipairs(Policy.release_git(kept)) do
+        r.complain(line)
+      end
       return nil, "the mark that finds the run's processes: " .. tostring(mark_why)
     end
     r.mark = mark
@@ -1574,16 +1578,24 @@ function verb.run(argv: {string}, io?: verb.Io): integer
     return assert(SUBCOMMANDS[sub])(r, parsed)
   end)
   local mark = r.mark
+  local ended_all = true
   if mark ~= nil then
     local ended, end_why = Sandbox.end_marked(mark)
     if ended == nil then
-      complain("the processes the run's commands left could not all be ended: " .. tostring(end_why))
-    elseif ended > 0 then
-      complain("ended " .. String.counted(ended, "process", "processes") .. " the run's commands left running")
+      -- What lives on could still make a repository once the name is let
+      -- go: it stays held, and the next run here takes aside what this
+      -- one's commands made, as for a run that ended without letting go.
+      ended_all = false
+      complain("the processes the run's commands left could not all be ended, so its .git stays held until " ..
+          "the next run here: " .. tostring(end_why))
+    else
+      if ended > 0 then
+        complain("ended " .. String.counted(ended, "process", "processes") .. " the run's commands left running")
+      end
+      Sandbox.unmark(mark)
     end
-    Sandbox.unmark(mark)
   end
-  if git ~= nil then
+  if git ~= nil and ended_all then
     for _, line in ipairs(Policy.release_git(git)) do
       complain(line)
     end

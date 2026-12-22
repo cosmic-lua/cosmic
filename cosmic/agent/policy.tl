@@ -143,6 +143,10 @@ local record Policy
     connect?: {string}
     --- More paths, each with its letters of "rwxc".
     grants: {Sandbox.Path}
+    --- On macOS, the mark that finds the processes of the run's commands
+    --- at its end ([`Sandbox.mark`]): its grant is added, read only, though
+    --- it lies in the agent's data, which `kept_out` names.
+    mark?: Sandbox.Mark
     --- A home of the sandbox's own, kept from one session to the next:
     --- the commands' HOME, its .cache their XDG_CACHE_HOME, so a tool's
     --- downloads and builds (cosmic's, pip's, go's, npm's) outlive a
@@ -942,6 +946,8 @@ function Policy.of(cwd: string, config: Policy.Config): Sandbox.Policy?, string
     end
     grants[#grants + 1] = g
   end
+  local mark = config.mark
+  if mark ~= nil then grants[#grants + 1] = mark.grant end
   local executable = config.executable
   if executable ~= nil then
     local real, _ = Fs.absolute(executable)
@@ -1423,8 +1429,9 @@ end
 --- person's own) stays. The lock is let go either way. Nothing a run's
 --- sandbox started outlives the name: on Linux its root and pid namespace
 --- end with the run (and with the agent, by PR_SET_PDEATHSIG); on macOS
---- the caller ends first what the run's mark finds ([`Sandbox.end_marked`]),
---- and Seatbelt holds the cap by the path, which a removed `.git` keeps.
+--- the caller first ends what the run's mark finds
+--- ([`Sandbox.end_marked`]), and lets go of nothing where that fails, and
+--- Seatbelt holds the cap by the path, which a removed `.git` keeps.
 ---
 --- A repository below the working directory that was not there when the
 --- first live run here began, or is not the one that was

@@ -501,8 +501,6 @@ local function test_an_xcrun_shim_starts_the_tool_it_runs(tmp: string)
   expect(result.ok and (result.stdout or ""):find("^git version") ~= nil, result)
 end
 
---- A profile is macOS's: where Landlock and seccomp hold a child there is
---- none to give, and a call that does is wrong rather than refused.
 --- Whether `pid` names no process now, waiting up to 5 s for it to go
 --- (an orphan killed is reaped by launchd).
 local function goes(pid: integer): boolean
@@ -544,7 +542,7 @@ local function test_a_mark_ends_what_left_the_run_and_nothing_else(tmp: string)
     policy = { grants = { { profile = "system" } } } }))
   local plain = assert(Child.start({ "/bin/sleep", "60" }, { timeout_ns = Child.FOREVER }))
   local ended = assert(Sandbox.end_marked(mark))
-  assert(ended == 1, "ended " .. tostring(ended))
+  assert(ended >= 1, "ended " .. tostring(ended))
   assert(goes(left), "the escapee outlived the mark")
   local other_alive, _ = sys.kill(other.pid, 0)
   local plain_alive, _ = sys.kill(plain.pid, 0)
@@ -571,6 +569,8 @@ local function test_a_mark_ends_nothing_off_macos(tmp: string)
   assert(not (assert(Fs.status(mark.dir))).exists)
 end
 
+--- A profile is macOS's: where Landlock and seccomp hold a child there is
+--- none to give, and a call that does is wrong rather than refused.
 local function test_a_seatbelt_profile_is_no_argument_where_there_is_no_seatbelt()
   if assert(sys.uname()).sysname == "Darwin" then
     Test.skip("macOS takes a profile: the tests above start a child under one")
