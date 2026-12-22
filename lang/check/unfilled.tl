@@ -67,16 +67,12 @@ local function fill(ctx: Ctx, id: integer, t: Type)
     return
   end
   local asked = ctx.asked_fills[id]
-  if ctx.quiet > 0 then
-    if ctx.passed_over[id] == true then
-      ctx.asked_fills[id] = t
-    end
-  elseif asked ~= nil then
+  if asked ~= nil and ctx.quiet == 0 then
     ctx.asked_fills[id] = nil
     if asked ~= t and t.tag ~= "invalid" then
       -- What the quiet walk settled (the facts at the head of a loop, the calls that run no code) goes by the type it gave.
-      report(ctx, "literal_needs_type", lit, "the first value stored in this table is stored by the body of a function, and the " ..
-          "loop or the `if` around the function uses the table too, so the table takes no type from that value", DECLARE)
+      report(ctx, "literal_needs_type", lit, "the first value stored in this table is stored by the body of a function, and its " ..
+          "type is not the same on each pass of the loop around the function", DECLARE)
       t = ctx.invalid
     end
   end
@@ -183,6 +179,19 @@ function Unfilled.named(s: Ast.Assign, id: integer, beside: integer?): boolean
   return false
 end
 
+--- Runs `walk` with schemas of its own to stop reading (`ctx.unread_schemas`): what it sends a database ends no reads after it.
+function Unfilled.own_schemas(ctx: Ctx, walk: function())
+  local unread = ctx.unread_schemas
+  local own: mut {Types.Decl: boolean} = {}
+  for decl, on in pairs(unread) do
+    own[decl] = on
+  end
+  ctx.unread_schemas = own
+  walk()
+  ctx.unread_schemas = unread
+end
+local own_schemas = Unfilled.own_schemas
+
 --- Walks quietly (`ctx.quiet`), ahead of the walk that reports, and leaves each local that was unfilled before as it was: the
 --- walk that reports then reaches a read before a store first.
 function Unfilled.quietly(ctx: Ctx, walk: function())
@@ -192,14 +201,50 @@ function Unfilled.quietly(ctx: Ctx, walk: function())
       before[id] = lit
     end
   end
-  if ctx.quiet == 0 then
-    ctx.passed_over = {}
-  end
   ctx.quiet = ctx.quiet + 1
   walk()
   ctx.quiet = ctx.quiet - 1
   for id, lit in pairs(before) do
     Unfilled.declare(ctx, id, lit)
+  end
+end
+
+--- Gives the unfilled locals that the body of the function `fn_id` names the types the body gives them, in a quiet walk:
+--- the walk that reports reaches the body before what follows it, and finds the first store there. `walk` walks the
+--- body. It is walked once for each local, not on each pass of each loop around it, so a later pass may take a type that
+--- the body would not give any more: [`fill`] holds the walk that reports to that type.
+function Unfilled.asked_of_body(ctx: Ctx, fn_id: integer, walk: function())
+  local reads = ctx.reads[fn_id]
+  if ctx.unfilled_n == 0 or reads == nil then
+    return
+  end
+  local given = ctx.body_fills[fn_id] or {}
+  ctx.body_fills[fn_id] = given
+  local named: mut {integer} = {}
+  local known = true
+  for _, v in ipairs(reads) do
+    if ctx.unfilled[v.id] ~= nil then
+      named[#named + 1] = v.id
+      known = known and given[v.id] ~= nil
+    end
+  end
+  if known then
+    for _, id in ipairs(named) do
+      local t = given[id]
+      if t ~= nil and t ~= false then
+        fill(ctx, id, t)
+        ctx.asked_fills[id] = t
+      end
+    end
+    return
+  end
+  -- What the body reports and the SQL it sends are for the walk that reports.
+  local muted = ctx.muted
+  own_schemas(ctx, walk)
+  ctx.muted = muted
+  for _, id in ipairs(named) do
+    local t = ctx.vars[id]
+    given[id] = if ctx.unfilled[id] == nil and t ~= nil then t else false end
   end
 end
 
