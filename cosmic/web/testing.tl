@@ -99,8 +99,8 @@ local record Testing
     set_timeout: function(self: Loopback, wait_ns: integer?)
 
     --- One request over the connection; nil and a Failure when the server's reply
-    --- cannot be read. One that fails with part of its body unsent closes the
-    --- connection.
+    --- cannot be read. One that times out or is cancelled while its body
+    --- goes out closes the connection.
     request: function(self: Loopback, method: string, path: string,
         opts?: Types.TestOptions): (Types.TestResponse) | (nil, Failure)
     --- A GET.
