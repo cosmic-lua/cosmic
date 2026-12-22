@@ -289,7 +289,7 @@ local function test_relaunch_command_starts_this_same_program(tmp: string)
 end
 
 --- `environment` passes on each of `runtime_environment` this process
---- has, and no other but COSMIC_TEST_LAUNCHER (which no key holds), with
+--- has, and no other but COSMIC_TEST_LAUNCHER and COSMIC_TEST_SEALING (which no key holds), with
 --- TMPDIR the running test's own directory.
 local function test_environment_names_the_test_s_own_directory(tmp: string)
   local env = Test.environment()
@@ -299,6 +299,7 @@ local function test_environment_names_the_test_s_own_directory(tmp: string)
     kept[name] = true
   end
   kept["COSMIC_TEST_LAUNCHER"] = true
+  kept["COSMIC_TEST_SEALING"] = true
   for name, _ in pairs(env) do
     assert(kept[name] == true, name .. " is no runtime variable")
   end
