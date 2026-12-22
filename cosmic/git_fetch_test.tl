@@ -511,7 +511,7 @@ local function test_fetch_cuts_and_deepens_the_history(tmp: string)
   })
   assert(tostring(lacking):find("uncut " .. THIRD .. " but sent no parents", 1, true) ~= nil, tostring(lacking))
   assert(Fs.read(root .. "/.git/shallow") == THIRD .. "\n")
-  -- The pack it kept is taken out again.
+  -- Its pack was never kept.
   local empty_pack = root .. "/.git/objects/pack/pack-" .. Codec.hex(seal({}, 0):sub(-20))
   assert(not assert(Fs.status(empty_pack .. ".idx")).exists and not assert(Fs.status(empty_pack .. ".pack")).exists)
   -- Deeper: the request names the cut and asks again for what the store has.
@@ -541,6 +541,54 @@ local function test_fetch_cuts_and_deepens_the_history(tmp: string)
     timeout_ns = Clock.seconds(30), depth = 1, script = { advertised_with(refs, "ofs-delta symref=HEAD:refs/heads/main") },
   })
   assert(tostring(unable):find("cannot fetch a cut history", 1, true) ~= nil, tostring(unable))
+end
+
+--- A fetch that is refused touches no pack: another process that keeps
+--- the same one has put its `.pack` in place and is about to write the
+--- index, and what it fetched must still read after this fetch gives up.
+local function test_a_refused_fetch_leaves_the_pack_another_process_keeps(tmp: string)
+  local source = assert(Git.open(scratch(tmp)))
+  local blob = ""
+  for _, e in ipairs(assert(source:tree(assert(source:commit_info(THIRD)).tree))) do
+    if e.mode == "100644" then blob = e.oid end
+  end
+  local pack = cut_pack(source, THIRD)
+  local cut = pkt("shallow " .. THIRD .. "\n")
+  local cases: {{ref: string, lines: string, locked: boolean, says: string}} = {
+    { ref = THIRD, lines = cut, locked = true, says = "another git process holds the lock" },
+    { ref = SECOND, lines = cut, locked = false, says = "sent a pack without " .. SECOND },
+    { ref = THIRD, lines = cut .. pkt("shallow " .. blob .. "\n"), locked = false, says = blob .. ", which is no commit" },
+    { ref = THIRD, lines = cut .. pkt("unshallow " .. FIRST .. "\n"), locked = false, says = "uncut " .. FIRST },
+  }
+  for i, case in ipairs(cases) do
+    -- The rival's files, as its own fetch of the same pack writes them.
+    local rival = tmp .. "/rival" .. tostring(i)
+    empty(rival)
+    local got, why = assert(Git.open(rival)):fetch(URL, { "refs/heads/main" }, {
+      timeout_ns = Clock.seconds(30), depth = 1,
+      script = { advertised_with({ { "refs/heads/main", THIRD } }, CAPS), packed_after(cut .. "0000", pack) },
+    })
+    assert(got ~= nil, tostring(why))
+    local kept = "/.git/objects/pack/pack-" .. Codec.hex(pack:sub(-20))
+    local root = tmp .. "/r" .. tostring(i)
+    empty(root)
+    assert(Fs.mkdirs(root .. "/.git/objects/pack"))
+    assert(Fs.write(root .. kept .. ".pack", assert(Fs.read(rival .. kept .. ".pack"))))
+    local lock = root .. "/.git/shallow.lock"
+    if case.locked then assert(Fs.write(lock, "")) end
+    local none, refused = assert(Git.open(root)):fetch(URL, { "refs/heads/main" }, {
+      timeout_ns = Clock.seconds(30), depth = 1,
+      script = { advertised_with({ { "refs/heads/main", case.ref } }, CAPS), packed_after(case.lines .. "0000", pack) },
+    })
+    assert(none == nil and tostring(refused):find(case.says, 1, true) ~= nil, tostring(refused))
+    assert(assert(Fs.status(lock)).exists == case.locked, "shallow.lock after: " .. case.says)
+    assert(not assert(Fs.status(root .. kept .. ".idx")).exists, "an index was left after: " .. case.says)
+    -- The rival goes on: its index, its cut, and a read of what it fetched.
+    assert(Fs.write(root .. kept .. ".idx", assert(Fs.read(rival .. kept .. ".idx"))))
+    assert(Fs.write(root .. "/.git/shallow", THIRD .. "\n"))
+    local read, lost = assert(Git.open(root)):commit_info(THIRD)
+    assert(read ~= nil, case.says .. ": " .. tostring(lost))
+  end
 end
 
 --- A shallow remote's cut is the store's cut too: the fetch keeps a

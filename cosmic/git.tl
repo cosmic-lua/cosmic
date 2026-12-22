@@ -4785,16 +4785,22 @@ local class Repository is Git.Repo
 
   --- What [`keep_pack`] does with the pack in `pack` from byte `first`
   --- on, read a window at a time where `pack` is a file: what it holds
-  --- of the pack is a window, not the whole.
-  function keep_pack_bytes(self, pack: Fs.Positional, first: integer, limits?: Git.PackLimits): (integer) | (nil, Failure)
-    local kept, trouble = self:keep_pack_from(pack, first, limits)
+  --- of the pack is a window, not the whole. `settle` is called once the
+  --- pack is whole and before any of it is in the store, with what tells
+  --- the kind of an object the pack holds: where it refuses, nothing is
+  --- kept. A pack once in the store is never taken out, as another
+  --- process may have kept the same one and moved its refs to it.
+  function keep_pack_bytes(self, pack: Fs.Positional, first: integer, limits?: Git.PackLimits,
+                           settle?: function(function(string): Git.Kind?): (true) | (nil, Failure)): (integer) | (nil, Failure)
+    local kept, trouble = self:keep_pack_from(pack, first, limits, settle)
     local failed = pack.failed()
     if failed ~= nil then return nil, failed end
     if kept == nil then return nil, trouble end
     return kept
   end
 
-  function keep_pack_from(self, pack: Fs.Positional, first: integer, limits?: Git.PackLimits): (integer) | (nil, Failure)
+  function keep_pack_from(self, pack: Fs.Positional, first: integer, limits?: Git.PackLimits,
+                          settle?: function(function(string): Git.Kind?): (true) | (nil, Failure)): (integer) | (nil, Failure)
     local given: Git.PackLimits = limits or {}
     local max_objects = math.min(MAX_PACK_OBJECTS, given.objects or MAX_PACK_OBJECTS)
     local max_inflated = math.min(MAX_INFLATED, given.inflated or MAX_INFLATED)
@@ -5061,6 +5067,13 @@ local class Repository is Git.Repo
     -- A read that failed reads as no bytes: nothing is kept of it.
     local read_failed = pack.failed()
     if read_failed ~= nil then return nil, read_failed end
+    if settle ~= nil then
+      local settled, strouble = settle(function(oid: string): Git.Kind?
+        local i = by_oid[oid]
+        return if i ~= nil then entries[i]!.kind else nil end
+      end)
+      if not settled then return nil, strouble end
+    end
     local dir = self.object_dirs[1]! .. "/pack"
     local made, mtrouble = shared_dirs(self.config, dir)
     if not made then return nil, mtrouble end
@@ -5200,8 +5213,10 @@ local class Repository is Git.Repo
 
   --- Adds the cuts `added` to the store's `shallow` file and takes out
   --- `removed`, as git keeps the commits a shallow history is cut at:
-  --- read and written under its lock, and gone once it names none.
-  function write_shallow(self, added: {string}, removed: {string}): (true) | (nil, Failure)
+  --- read under its lock, which then holds what the file is to be, "" for
+  --- no file. [`commit_shallow`] puts it in place; [`drop_lock`] leaves the
+  --- file as it was.
+  function stage_shallow(self, added: {string}, removed: {string}): (string) | (nil, Failure)
     local path = self.commondir .. "/shallow"
     local lock, ltrouble = take_lock(self.config, path, "")
     if lock == nil then return nil, ltrouble end
@@ -5225,19 +5240,26 @@ local class Repository is Git.Repo
       cuts[#cuts + 1] = oid
     end
     table.sort(cuts)
-    self.shallow = nil
-    if #cuts == 0 then
-      local gone, gtrouble = Fs.remove(path)
-      drop_lock(lock)
-      if not gone and gtrouble.errno ~= sys.ENOENT then return nil, gtrouble end
-      return true
-    end
+    if #cuts == 0 then return lock end
     local wrote, wtrouble = write_locked(self.config, lock, table.concat(cuts, "\n") .. "\n")
     if not wrote then
       drop_lock(lock)
       return nil, wtrouble
     end
-    return commit_lock(lock)
+    return lock
+  end
+
+  --- Makes what [`stage_shallow`] left in `lock` the store's `shallow`
+  --- file; the lock is gone either way.
+  function commit_shallow(self, lock: string): (true) | (nil, Failure)
+    self.shallow = nil
+    local st, _, errno = sys.lstat(lock)
+    if st == nil then return nil, Failure.system(errno, lock) end
+    if st.size > 0 then return commit_lock(lock) end
+    local gone, gtrouble = Fs.remove(self.commondir .. "/shallow")
+    drop_lock(lock)
+    if not gone and gtrouble.errno ~= sys.ENOENT then return nil, gtrouble end
+    return true
   end
 
   function fetch(self, url: string, refs: {string}, opts: Git.FetchOptions): (Git.Fetched) | (nil, Failure)
@@ -5450,64 +5472,79 @@ local class Repository is Git.Repo
       for _, oid in ipairs(ad.shallow) do
         if not self:has(oid) then cut_now[oid] = true end
       end
-      -- The pack is checked against the cut it makes: a cut commit's
-      -- parents may be missing. A pack kept here and refused after is
-      -- taken out again, so no commit stays without its parents uncut.
+      -- The pack is checked against the cut it makes, as a cut commit's
+      -- parents may be missing, and every refusal comes before the pack is
+      -- in the store. The cuts wait in shallow's lock until it is, so no
+      -- commit is there without its parents and uncut for longer than a
+      -- rename takes.
       if body.size - at + 1 < 32 then return refuse(url .. " sent no pack") end
-      local pack_name = self.object_dirs[1]! .. "/pack/pack-" .. Codec.hex(body.sub(body.size - 19, body.size))
-      local pack_was, _ = sys.lstat(pack_name .. ".idx")
-      local function unkept(_: nil, trouble: Failure): (nil, Failure)
+      local staged_cuts: string? = nil
+      local _ <close> = Defer.new(function()
         self.shallow = nil
-        if pack_was == nil then
-          local _, _ = Fs.remove(pack_name .. ".idx")
-          local _, _ = Fs.remove(pack_name .. ".pack")
-          self.packs = nil
+        local lock = staged_cuts
+        if lock ~= nil then drop_lock(lock) end
+      end)
+      local function settle(arriving: function(string): Git.Kind?): (true) | (nil, Failure)
+        local function held(oid: string): boolean
+          return arriving(oid) ~= nil or self:has(oid)
         end
-        return nil, trouble
+        for _, oid in ipairs(wants) do
+          if not held(oid) then return refuse(url .. " sent a pack without " .. oid) end
+        end
+        -- A commit no longer cut has its parents now. One the pack holds
+        -- has them already: a pack that names an object neither it nor the
+        -- store holds is refused before this.
+        for _, oid in ipairs(unshallowed) do
+          local whole = arriving(oid) == "commit"
+          if arriving(oid) == nil then
+            local c, _ = self:commit_info(oid)
+            whole = c ~= nil
+            if c ~= nil then
+              for _, parent in ipairs(c.parents) do
+                if not held(parent) then whole = false end
+              end
+            end
+          end
+          if not whole then
+            return refuse(url .. " uncut " .. oid .. " but sent no parents of it")
+          end
+        end
+        -- Cuts the store will not hold are no cuts of its history; one
+        -- that is no commit is refused.
+        local added: mut {string} = {}
+        local removed: mut {string} = {}
+        for oid in pairs(cut_now) do
+          if shallow[oid] == nil and held(oid) then
+            local kind = arriving(oid)
+            if kind == nil then
+              local c, _ = self:read_kind(oid, "commit")
+              if c ~= nil then kind = "commit" end
+            end
+            if kind ~= "commit" then
+              return refuse(url .. " cut the history at " .. oid .. ", which is no commit")
+            end
+            added[#added + 1] = oid
+          end
+        end
+        for oid in pairs(shallow) do
+          if cut_now[oid] == nil then removed[#removed + 1] = oid end
+        end
+        if #added == 0 and #removed == 0 then return true end
+        local lock, ltrouble = self:stage_shallow(added, removed)
+        if lock == nil then return nil, ltrouble end
+        staged_cuts = lock
+        return true
       end
       self.shallow = cut_now
-      local indexed, itrouble = self:keep_pack_bytes(body, at, opts.limits)
-      if indexed == nil then
-        self.shallow = nil
-        return nil, itrouble
-      end
+      local indexed, itrouble = self:keep_pack_bytes(body, at, opts.limits, settle)
+      if indexed == nil then return nil, itrouble end
       objects = indexed
-      for _, oid in ipairs(wants) do
-        if not self:has(oid) then return unkept(refuse(url .. " sent a pack without " .. oid)) end
-      end
-      -- A commit no longer cut has its parents now.
-      for _, oid in ipairs(unshallowed) do
-        local c, _ = self:commit_info(oid)
-        local whole = c ~= nil
-        if c ~= nil then
-          for _, parent in ipairs(c.parents) do
-            if not self:has(parent) then whole = false end
-          end
-        end
-        if not whole then
-          return unkept(refuse(url .. " uncut " .. oid .. " but sent no parents of it"))
-        end
-      end
-      -- Cuts the store does not hold are no cuts of its history; one
-      -- that is no commit is refused.
-      local added: mut {string} = {}
-      local removed: mut {string} = {}
-      for oid in pairs(cut_now) do
-        if shallow[oid] == nil and self:has(oid) then
-          local c, _ = self:read_kind(oid, "commit")
-          if c == nil then
-            return unkept(refuse(url .. " cut the history at " .. oid .. ", which is no commit"))
-          end
-          added[#added + 1] = oid
-        end
-      end
-      for oid in pairs(shallow) do
-        if cut_now[oid] == nil then removed[#removed + 1] = oid end
-      end
       self.shallow = nil
-      if #added > 0 or #removed > 0 then
-        local wrote, wtrouble = self:write_shallow(added, removed)
-        if not wrote then return unkept(nil, wtrouble) end
+      local lock = staged_cuts
+      staged_cuts = nil
+      if lock ~= nil then
+        local cut, ctrouble = self:commit_shallow(lock)
+        if not cut then return nil, ctrouble end
       end
     end
     local who, _ = self:identity("committer")
