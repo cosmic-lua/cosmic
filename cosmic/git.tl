@@ -799,7 +799,7 @@ end
 --- The files includes named, as [`ConfigSource`] `named` keeps them.
 local record IncludeNames
   files: mut {string}
-  seen: mut {string: boolean}
+  seen: mut {string: integer}
 end
 
 --- How many files the includes of one open have read.
@@ -915,28 +915,57 @@ local function config_text(path: string): (string | false) | (nil, Failure)
   return text
 end
 
+--- A section header of a config file.
+local record ConfigHeader
+  --- `name` or `name.subsection`.
+  section: string
+  --- What follows the header on its line.
+  rest: string
+end
+
+--- The header at the start of `line`, nil where it is none. A subsection may hold any character, a "]" too.
+local function config_header(line: string): ConfigHeader?
+  local name, at = line:match("^%[%s*([%w%.%-]+)()")
+  if name == nil or at == nil then return nil end
+  local section = name:lower()
+  local quoted = line:match('^%s+"()', at)
+  if quoted ~= nil then
+    local parts: mut {string} = {}
+    at = quoted
+    while true do
+      local stop = line:find('["\\]', at)
+      if stop == nil then return nil end
+      parts[#parts + 1] = line:sub(at, stop - 1)
+      if line:sub(stop, stop) == '"' then
+        at = stop + 1
+        break
+      end
+      parts[#parts + 1] = line:sub(stop + 1, stop + 1)
+      at = stop + 2
+    end
+    section = section .. "." .. table.concat(parts)
+  end
+  local rest = line:match("^%s*%]%s*()", at)
+  if rest == nil then return nil end
+  return { section = section, rest = line:sub(rest) }
+end
+
 --- Reads the config text `text` into `into`, with the files it
 --- includes read in place. Refuses an include deeper than git allows.
 local function parse_config(text: string, into: Config, from: ConfigSource): (true) | (nil, Failure)
   local section = ""
   for number, raw_line in ipairs(config_lines(text)) do
-    local bad = "bad config line " .. tostring(number) .. ", which git refuses too"
+    local bad = Failure.at("git: bad config line, which git refuses too", number, nil, from.file)
     local line = raw_line:gsub("^%s+", "")
-    if line:sub(1, 1) == "[" then
-      local name, sub = line:match("^%[%s*([%w%.%-]+)%s+\"(.*)\"%s*%]")
-      if name ~= nil and sub ~= nil then
-        section = name:lower() .. "." .. sub:gsub("\\(.)", "%1")
-      else
-        local plain = line:match("^%[%s*([%w%.%-]+)%s*%]")
-        if plain == nil then return refuse(bad, from.file) end
-        section = plain:lower()
-      end
-      line = line:gsub("^%b[]%s*", "")
+    while line:sub(1, 1) == "[" do
+      local header = config_header(line)
+      if header == nil then return nil, bad end
+      section, line = header.section, header.rest
     end
     if line ~= "" and line:sub(1, 1) ~= "#" and line:sub(1, 1) ~= ";" then
       local key, rest = line:match("^(%a[%w%-]*)%s*(.*)$")
       if section == "" or key == nil or rest == nil or not (rest == "" or rest:find("^[=#;]") ~= nil) then
-        return refuse(bad, from.file)
+        return nil, bad
       end
       do
         local value = "true"
@@ -952,7 +981,9 @@ local function parse_config(text: string, into: Config, from: ConfigSource): (tr
         local named = from.named
         if key:lower() == "path" and (section == "include" or
             (cond ~= nil and (named ~= nil or include_holds(cond, from)))) then
-          if from.depth >= MAX_INCLUDE_DEPTH then
+          -- Where every include is followed, whether its condition holds or not, git may never get this deep; if it
+          -- does, it refuses the config and runs nothing.
+          if from.depth >= MAX_INCLUDE_DEPTH and named == nil then
             return refuse("config includes nest deeper than git allows", from.file)
           end
           local target = if named ~= nil then config_path(value) else expand_home(value) end
@@ -968,9 +999,10 @@ local function parse_config(text: string, into: Config, from: ConfigSource): (tr
           if named == nil then
             local read, _ = Fs.read(target)
             included = read
-          elseif named.seen[target] ~= true then
-            named.seen[target] = true
-            named.files[#named.files + 1] = target
+          elseif from.depth < MAX_INCLUDE_DEPTH and from.depth + 1 < (named.seen[target] or MAX_INCLUDE_DEPTH + 1) then
+            -- Read again where it is met less deep, since more of what it includes is then in reach.
+            if named.seen[target] == nil then named.files[#named.files + 1] = target end
+            named.seen[target] = from.depth + 1
             local read, trouble = config_text(target)
             if read == nil then return nil, trouble end
             if read ~= false then included = read end
@@ -3443,7 +3475,7 @@ local class Repository is Git.Repo
     if excludes == nil then
       local xdg = Env.get("XDG_CONFIG_HOME")
       local home = Env.get("HOME")
-      excludes = if xdg ~= nil then xdg .. "/git/ignore" elseif home ~= nil then home .. "/.config/git/ignore" else nil end
+      excludes = if xdg ~= nil and xdg ~= "" then xdg .. "/git/ignore" elseif home ~= nil then home .. "/.config/git/ignore" else nil end
     end
     local user_file = if excludes ~= nil then expand_home(excludes) else "" end
     for _, file in ipairs({ user_file, self.commondir .. "/info/exclude" }) do
@@ -6675,7 +6707,8 @@ end
 --- is there or not.
 local function user_config_files(): {string}
   local home = Env.get("HOME")
-  local xdg = Env.get("XDG_CONFIG_HOME") or (home and home .. "/.config")
+  local xdg = Env.get("XDG_CONFIG_HOME")
+  if xdg == nil or xdg == "" then xdg = home and home .. "/.config" end
   local global_file = Env.get("GIT_CONFIG_GLOBAL")
   local files: mut {string} = {}
   for _, file in ipairs(if global_file ~= nil then { global_file } else {
@@ -6841,7 +6874,7 @@ end
 --- git reads them, one that is not there passed over; where nil, they are
 --- the system's (GIT_CONFIG_SYSTEM, else /etc/gitconfig and Homebrew's) and
 --- the user's own. What GIT_CONFIG_COUNT or a command line sets is not read.
---- A file git would refuse, one past 1 MiB, or a path under another user's
+--- A file git would refuse (a failure of kind "parse"), one past 1 MiB, or a path under another user's
 --- home (`~name/`), is refused.
 ---
 ---     local paths = assert(Git.config_paths({ ".git/config" }))
@@ -6857,9 +6890,9 @@ function Git.config_paths(files?: {string}): (Git.ConfigPaths) | (nil, Failure)
   local named: IncludeNames = { files = {}, seen = {} }
   local included: IncludeCount = { files = 0 }
   for _, file in ipairs(asked) do
-    if named.seen[file] ~= true then
-      named.seen[file] = true
-      named.files[#named.files + 1] = file
+    if named.seen[file] ~= 0 then
+      if named.seen[file] == nil then named.files[#named.files + 1] = file end
+      named.seen[file] = 0
       local text, why = config_text(file)
       if text == nil then return nil, why end
       if text ~= false then

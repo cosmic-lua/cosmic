@@ -1338,4 +1338,15 @@ local function test_config_paths_names_includes_and_hooks(tmp: string)
     local got, why = Git.config_paths({ tmp .. "/bad" })
     assert(got == nil and tostring(why):find(want_why, 1, true) ~= nil, text:sub(1, 40) .. ": " .. tostring(why))
   end
+  -- A subsection may hold a bracket, a quote or a backslash, and a line several headers.
+  write("odd", '[branch "a]b"] remote = x\n[branch "a\\"[\\\\"]\n\tremote = y\n[x] [core] hooksPath = odd\n')
+  assert(assert(Git.config_paths({ tmp .. "/odd" })).hooks[1] == "odd")
+  -- Conditional includes past git's depth are not read, but where one is met again less deep, what it includes is.
+  for i = 1, 14 do
+    write("n" .. tostring(i), "[includeIf \"onbranch:x\"]\n\tpath = n" .. tostring(i + 1) .. "\n")
+  end
+  assert(#assert(Git.config_paths({ tmp .. "/n1" })).files == 11)
+  write("again", "[include]\n\tpath = n1\n\tpath = n9\n")
+  local again = assert(Git.config_paths({ tmp .. "/again" })).files
+  assert(again[#again] == tmp .. "/n15", table.concat(again, "\n"))
 end

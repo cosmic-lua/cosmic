@@ -758,6 +758,24 @@ local function test_what_gits_config_names_is_held()
   for _, name in ipairs({ "h/.githooks", "linked", "lib/sub/tools" }) do
     assert(not allows(spread, assert(Fs.absolute(far)) .. "/" .. name .. "/pre-commit", "c"), name)
   end
+  -- A linked worktree that was moved, which its repository looks for where it was; husky's own file a link; and
+  -- beside a fixture whose config git refuses.
+  local moved = scratch()
+  repository(moved, "[core]\n\thooksPath = .husky/_\n")
+  assert(Fs.mkdirs(moved .. "/.git/worktrees/wt"))
+  assert(Fs.write(moved .. "/.git/worktrees/wt/HEAD", "ref: refs/heads/wt\n"))
+  assert(Fs.write(moved .. "/.git/worktrees/wt/commondir", "../..\n"))
+  assert(Fs.write(moved .. "/.git/worktrees/wt/gitdir", moved .. "/before/.git\n"))
+  assert(Fs.mkdirs(moved .. "/after/.husky/_"))
+  assert(Fs.write(moved .. "/after/.git", "gitdir: " .. moved .. "/.git/worktrees/wt\n"))
+  assert(Fs.mkdirs(moved .. "/.husky/_"))
+  assert(Fs.write(moved .. "/check", ""))
+  assert(Fs.symlink("../check", moved .. "/.husky/pre-commit"))
+  repository(moved .. "/fixture", "[core\n")
+  local wide = assert(Policy.of(moved, { mode = "write", network = false, grants = {} }))
+  local wide_dir = assert(Fs.absolute(moved))
+  assert(not allows(wide, wide_dir .. "/after/.husky/_/pre-commit", "c"), "the moved worktree's hooks")
+  assert(not allows(wide, wide_dir .. "/check", "w"), "what husky's link leads to")
   -- From a directory of the repository, what its config names there.
   local top = scratch()
   repository(top, "[core]\n\thooksPath = web/.husky\n")
@@ -825,6 +843,9 @@ local function test_what_a_command_makes_for_gits_config_is_taken_aside()
     assert(there(steered .. "/" .. name), name .. ": " .. said)
   end
   assert(there(victim .. "/.git/HEAD"), said)
+  -- A name with a newline writes no line of its own.
+  said = run("d=$(printf 'a\\nb') && mkdir \"$d\" && echo 'gitdir: x' > \"$d/.git\"", steered)
+  assert(said:find("a\\x0Ab/.git", 1, true) ~= nil and said:find("\n", 1, true) == nil, said)
   -- What the person granted to be written is theirs to let a command make.
   local open = scratch()
   repository(open, "[core]\n\thooksPath = .githooks\n")

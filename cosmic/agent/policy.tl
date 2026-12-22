@@ -691,6 +691,7 @@ end
 local function git_names(root: string, nested: {string}): {string}?, string
   -- The repositories' own directories, by their real names: what lies in one is held with it.
   local held: mut {string} = {}
+  local holding: mut {string: boolean} = {}
   local asked: mut {string} = {}
   local seen: mut {string: boolean} = {}
   local function add(path: string)
@@ -705,6 +706,14 @@ local function git_names(root: string, nested: {string}): {string}?, string
     if file:sub(1, 1) == "/" then add(file) end
   end
   local read: mut {string: boolean} = {}
+  -- The common directories whose linked worktrees were read.
+  local listed: mut {string: boolean} = {}
+  -- Whether the repository being read is one below `root`.
+  local below = false
+  local function hold(dir: string)
+    if holding[dir] == nil then held[#held + 1] = dir end
+    holding[dir] = true
+  end
   --- Adds what the repository of `dirs` names: its own directory, then the common one where it is another. `top` is
   --- where its worktree is, but for a `core.worktree`. `linked` is whether the repository it is a worktree of named it,
   --- and names the others.
@@ -714,16 +723,23 @@ local function git_names(root: string, nested: {string}): {string}?, string
       dirs[#dirs + 1] = reached(dir)
     end
     local own = dirs[1]
-    if own == nil or read[own] == true then return true end
-    read[own] = true
+    -- Read again for another worktree: one that was moved is not where its repository says it is.
+    if own == nil or read[own .. "\0" .. top] == true then return true end
+    read[own .. "\0" .. top] = true
     local files: mut {string} = {}
     for _, dir in ipairs(dirs) do
-      held[#held + 1] = dir
+      hold(dir)
       files[#files + 1] = dir .. "/config"
       files[#files + 1] = dir .. "/config.worktree"
     end
     local config, why = Git.config_paths(files)
-    if config == nil then return nil, why end
+    if config == nil then
+      -- git runs nothing in a repository whose own config it refuses; that one is held with the repository.
+      if below and why.kind == "parse" and why.path == dirs[#dirs]! .. "/config" then
+        return true
+      end
+      return nil, why
+    end
     for _, file in ipairs(config.files) do
       add(file)
     end
@@ -742,7 +758,7 @@ local function git_names(root: string, nested: {string}): {string}?, string
           hooks[#hooks + 1] = dir
           -- husky's hooks in .husky/_ run the file of their name in .husky.
           local up = Fs.dirname(dir)
-          if Fs.basename(dir) == "_" and reached(up) ~= root then add(up) end
+          if Fs.basename(dir) == "_" and reached(up) ~= root then hooks[#hooks + 1] = up end
         end
       end
     end
@@ -756,7 +772,8 @@ local function git_names(root: string, nested: {string}): {string}?, string
     end
     local common = dirs[#dirs]!
     local trees: {string: string}? = nil
-    if linked ~= true then
+    if linked ~= true and listed[common] == nil then
+      listed[common] = true
       local entries, _ = sys.readdir(common .. "/worktrees")
       trees = entries
     end
@@ -791,16 +808,17 @@ local function git_names(root: string, nested: {string}): {string}?, string
   local at = root
   while true do
     local path = (if at == "/" then "" else at end) .. "/.git"
-    held[#held + 1] = path
+    hold(path)
     local ok, why = repository(dirs_of(path), at)
     if ok == nil then return nil, tostring(why) end
     if at == "/" then break end
     at = Fs.dirname(at)
   end
+  below = true
   for _, path in ipairs(nested) do
     local top = Fs.dirname(root .. "/" .. path)
     local own = if Fs.basename(path):lower() == ".git" then root .. "/" .. path else top end
-    held[#held + 1] = own
+    hold(own)
     local ok, why = repository(dirs_of(own), top)
     if ok == nil then return nil, tostring(why) end
   end
@@ -813,7 +831,10 @@ local function git_names(root: string, nested: {string}): {string}?, string
         local kept = false
         for _, dir in ipairs(held) do
           -- One that holds the working directory is not held whole ([`linked_caps`]).
-          if Fs.within(name, dir) and not Fs.within(root, dir) then kept = true end
+          if Fs.within(name, dir) and not Fs.within(root, dir) then
+            kept = true
+            break
+          end
         end
         if not kept then return true end
       end
@@ -1617,6 +1638,12 @@ local function without_devices(identity: string): string
   return (identity:gsub("(%a+) %-?%d+:(%d+)", "%1 %2"))
 end
 
+--- `path` for a line of [`Policy.release_git`], each control byte as `\xHH`: a command that names a directory with a
+--- newline does not write a line of its own.
+local function plain(path: string): string
+  return (path:gsub("%c", function(c: string): string return string.format("\\x%02X", c:byte()!) end))
+end
+
 --- Takes aside each repository below `root` that `before` does not hold
 --- as it is now, and each name of `before` that leads elsewhere now
 --- ([`Policy.release_git`]): a line for each, and one for a directory that
@@ -1634,8 +1661,10 @@ local function take_aside(root: string, before: Snapshot, who: string, mounted?:
   -- own user; git, which needs only to search it, would still find one.
   for _, dir in ipairs(seen.unlisted) do
     if before.closed[dir] == nil then
-      said[#said + 1] = who .. " made " .. root .. "/" .. dir .. " unlisted, so no repository it holds was " ..
+      local line = who .. " made " .. plain(root .. "/" .. dir) .. " unlisted, so no repository it holds was " ..
         "checked for; look before you run git there"
+
+      said[#said + 1] = line
     end
   end
   local taken: mut {string} = {}
@@ -1657,7 +1686,7 @@ local function take_aside(root: string, before: Snapshot, who: string, mounted?:
       -- repository; without its HEAD git takes it for none.
       local _, _ = Fs.rename(to .. "/HEAD", to .. "/HEAD.refused")
     end
-    local line = who .. " made or changed " .. from .. ", " .. what .. (if moved then "; it is renamed " .. to
+    local line = who .. " made or changed " .. plain(from) .. ", " .. what .. (if moved then "; it is renamed " .. plain(to)
       else ", and it could not be renamed: " .. tostring(move_why) .. "; remove it before you run git there" end)
     said[#said + 1] = line
     if not moved then all = false end

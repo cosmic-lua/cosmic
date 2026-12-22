@@ -1545,7 +1545,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   if sub == "serve" then return serve(r, parsed, argv) end
   local git, git_why = hold_git(r, sub, parsed)
   if git == nil and git_why ~= "" then
-    complain(sub .. ": the empty .git the sandbox holds: " .. git_why)
+    complain(sub .. ": holding .git for the sandbox: " .. git_why)
     return bare.refused
   end
   if git ~= nil then
