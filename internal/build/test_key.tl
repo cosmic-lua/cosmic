@@ -2784,7 +2784,7 @@ local sample_memo <const> = "store_sample"
 --- tests by another digest of a store, as where the shared verdicts gave one. So a run after which nothing moved
 --- writes no store, and an edit that moves a store's bytes under one address, whose tests all stand, still meets
 --- a sample. That is one store of all the run keyed: runs that only stand do not take the others in turn, and the
---- next run that runs a test takes one more.
+--- next run that runs a test and writes no store takes one more.
 local function hold_sample(rec: Recording, records: Sqlite.Handle, runs: boolean)
   if next(rec.store_digests) == nil then return end
   local projection = closure_store.identity(projection_of(rec))

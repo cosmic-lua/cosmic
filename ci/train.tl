@@ -489,12 +489,13 @@ local EPOCH_LINE <const> = 'harness_epoch%.epoch = "%d+%-(%x+)"'
 
 --- Why `tree`, main with the change from `base` to `head`, may stand on verdicts no run of it earned, "" where it
 --- does not. A branch that bumped the epoch before it held main's newest bump must end on a token of neither: under
---- either stand the verdicts earned without the other's change. A bump made on top of main's is no such one, nor is
---- one whose token main retired, which came with a change that landed, unless the branch ends on it, which would undo
---- main's newest. The rule errs to refuse, which costs a fresh token: a bump that the branch took back counts, and one
---- of a change that landed under a token drawn later, since history does not tell either from a resolution that kept
---- a value. What it does not see is a rebase, which leaves no trace of when a bump was made. `--full-history`, as git
---- else leaves out the side of a merge whose file was not kept, and `--cc`, which shows a token drawn in a merge.
+--- either stand the verdicts earned without the other's change. A bump made on top of main's is no such one, whatever
+--- token it sets, nor is one whose token main retired, which came with a change that landed, unless the branch ends on
+--- it. The rule errs to refuse, which costs a merge of main and a fresh token drawn on top of it: a bump that the branch
+--- took back counts, and so does one that came with another change whose token main neither holds nor retired, as
+--- history does not tell either from a resolution that kept a value. What it does not see is a rebase, which leaves no
+--- trace of when a bump was made. `--full-history`, as git else leaves out the side of a merge whose file was not
+--- kept, and `--cc`, which shows a token drawn in a merge.
 local function epoch_kept(c: Train.Context, base: string, head: string, tree: string): string
   local bumps = git(c, { "log", "--full-history", "--cc", "--format=%x00%H", "--unified=0", base .. ".." .. head, "--",
     EPOCH_FILE })
@@ -520,7 +521,7 @@ local function epoch_kept(c: Train.Context, base: string, head: string, tree: st
   end
   if not missed or not taken then return "" end
   return "This branch holds a bump of `epoch` in " .. EPOCH_FILE .. " made before it held main's newest bump, and ends on " ..
-    "one of the two values. Tests may stand on verdicts earned without the other's change. Keep neither: set `epoch` to its bare count " ..
+    "one of the two values. Tests may stand on verdicts earned without the other's change. Merge main, then keep neither: set `epoch` to its bare count " ..
     "and run `bin/cosmic test internal/build/harness_epoch_test.tl`, which prints a fresh value."
 end
 
