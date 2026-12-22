@@ -963,9 +963,7 @@ local function drop_shared(rec: Recording, trouble: string)
   local path = shared.path
   shared_verdicts.close(shared)
   rec.shared = nil
-  -- TODO: retire broken caches automatically once cache-wide lifetime
-  -- ownership and identity checks can exclude concurrent users and replacements.
-  log:complain("test: shared verdicts: " .. path .. ": " .. trouble ..
+  log:complain("test: shared verdicts: " .. path .. ": " .. trouble .. shared_sqlite.mend(path, trouble) ..
       "; running without them")
 end
 
