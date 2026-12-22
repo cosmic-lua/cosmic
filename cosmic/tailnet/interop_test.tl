@@ -121,6 +121,14 @@ local function test_a_node_meets_headscale_and_go_peers()
 
     assert(get(node, "gopeer") == "hello from gopeer")
     assert(get(node, "derppeer") == "hello from derppeer")
+    -- Go takes this node's hybrid handshake, and answers its TSMP ping.
+    local gopeer = ""
+    for _, peer in ipairs(assert(node:netmap()).peers) do
+      if peer.name:match("^gopeer%.") ~= nil then gopeer = peer.key end
+    end
+    local session = assert(assert(node.device):peer(gopeer), "the node has no WireGuard peer gopeer")
+    assert(session.established and session.hybrid, "the session with gopeer is not hybrid")
+    assert(assert(node:ping("gopeer", "TSMP", WAIT)).latency_ns > 0)
 
     -- Go dials this node's port 7000 from gopeer's own address: by
     -- the node's address, since headscale names a node that registers

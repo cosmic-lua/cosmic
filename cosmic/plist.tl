@@ -65,6 +65,7 @@
 --- object in the binary form and is written at each place in the XML form, so the XML of a value can be far
 --- larger than the binary it was read from: `max_bytes` bounds what [`Plist.encode`] writes.
 
+local raw = require("internal.cosmic.xml")
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
 local Xml = require("cosmic.xml")
@@ -256,10 +257,12 @@ local function real_text(real: number): string
   if x == math.huge then return "inf" end
   if x == -math.huge then return "-inf" end
   local sign, digits, exponent = "", "0", 0
-  for precision = 0, 16 do
+  -- A decimal of 15 digits or fewer that reads as `x` is what 15 digits of `x` spell, with zeros after it,
+  -- but for a subnormal `x`, which holds fewer digits than that.
+  for precision = if math.abs(x) >= 2.2250738585072014e-308 then 14 else 0 end, 16 do
     local text = ("%." .. tostring(precision) .. "e"):format(x)
     if tonumber(text) == x then
-      local minus, first, rest, power = text:match("^(%-?)(%d)%.?(%d*)e([+-]%d+)$")
+      local minus, first, rest, power = text:match("^(%-?)(%d)%.?(%d-)0*e([+-]%d+)$")
       sign = minus or ""
       digits = (first or "0") .. (rest or "")
       exponent = math.tointeger(tonumber(power)) or 0
@@ -323,8 +326,14 @@ local function integer_of(text: string): Plist.Value?
     if body:find("^%d+$") == nil then return nil end
     local digits = body:gsub("^0+", "")
     if #digits > 20 or #digits == 20 and digits > "18446744073709551615" then return nil end
-    for digit in digits:gmatch("%d") do
-      magnitude = magnitude * 10 + (math.tointeger(tonumber(digit)) or 0)
+    -- One of 19 digits or 20 may be past the largest Lua integer, so what follows the first 18 is added.
+    if #digits < 19 then
+      magnitude = math.tointeger(tonumber(digits)) or 0
+    else
+      magnitude = (math.tointeger(tonumber(digits:sub(1, 18))) or 0)
+      for digit in digits:sub(19):gmatch("%d") do
+        magnitude = magnitude * 10 + (math.tointeger(tonumber(digit)) or 0)
+      end
     end
   end
   if sign == "-" then
@@ -340,20 +349,6 @@ local function integer_text(n: integer, unsigned: boolean): string
   if n >= 0 or not unsigned then return ("%d"):format(n) end
   local tens = (n >> 1) // 5
   return ("%d%d"):format(tens, n - tens * 10)
-end
-
---- Whether `s` is UTF-8 that XML 1.0 can carry: no C0 control but tab, line feed and carriage return, and
---- neither U+FFFE nor U+FFFF.
-local function carried(s: string): boolean
-  return utf8.len(s) ~= nil and s:find("[\0-\8\11\12\14-\31]") == nil and s:find("\xEF\xBF[\xBE\xBF]") == nil
-end
-
-local ESCAPES <const>: {string: string} = { ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\r"] = "&#13;" }
-
---- `s` as character data. A carriage return is written as a reference, which a reader would otherwise fold
---- into a line feed.
-local function escaped(s: string): string
-  return (s:gsub("[&<>\r]", ESCAPES))
 end
 
 --- The text of a refusal: the place, then why.
@@ -962,8 +957,8 @@ local function write_xml(w: Writing, out: mut {string}, value: Plist.Value, leve
     write(w, out, indent .. "<real>" .. real_text(value.real or 0.0) .. "</real>\n")
   elseif kind == "string" then
     local text = value.text or ""
-    if not carried(text) then return "plist: a string holds a character XML cannot" end
-    write(w, out, indent .. "<string>" .. escaped(text) .. "</string>\n")
+    if not raw.carried(text) then return "plist: a string holds a character XML cannot" end
+    write(w, out, indent .. "<string>" .. raw.escape_text(text) .. "</string>\n")
   elseif kind == "data" then
     local data = value.data or ""
     -- The lines `plistlib` writes: 76 columns less the indent at 8 columns a tab, and 16 at least.
@@ -996,11 +991,11 @@ local function write_xml(w: Writing, out: mut {string}, value: Plist.Value, leve
   else
     local entered = enter(w, value, depth)
     if entered ~= "" then return entered end
-    local entries, entries_why = ordered(w, value.entries or {}, carried)
+    local entries, entries_why = ordered(w, value.entries or {}, raw.carried)
     if entries == nil then return entries_why end
     write(w, out, indent .. (if #entries == 0 then "<dict/>\n" else "<dict>\n" end))
     for _, entry in ipairs(entries) do
-      write(w, out, indent .. INDENT .. "<key>" .. escaped(entry.key) .. "</key>\n")
+      write(w, out, indent .. INDENT .. "<key>" .. raw.escape_text(entry.key) .. "</key>\n")
       local entry_why = write_xml(w, out, entry.value, level + 1, depth + 1)
       if entry_why ~= "" then return entry_why end
     end
@@ -1052,23 +1047,30 @@ local record Flat
   heights: mut {Plist.Value: integer}
 end
 
+--- The number of a new object for `value`, added to `flat`.
+local function add(flat: Flat, value: Plist.Value): integer
+  local nodes = flat.nodes
+  nodes[#nodes + 1] = { value = value }
+  return #nodes - 1
+end
+
+--- Whether `text` is UTF-8.
+local function is_utf8(text: string): boolean
+  return utf8.len(text) ~= nil
+end
+
 --- The number, from 0, of the object that stands for `value`, adding it and what it holds when it is new;
 --- nil and why when it cannot be written.
 local function flatten(flat: Flat, value: Plist.Value, depth: integer): integer?, string
   local why = unfit(value)
   if why ~= "" then return nil, why end
   local kind = value.kind
-  local nodes = flat.nodes
-  local function add(): integer
-    nodes[#nodes + 1] = { value = value }
-    return #nodes - 1
-  end
   if kind == "string" or kind == "data" then
     local by_value = if kind == "string" then flat.strings else flat.datas end
     local bytes = (if kind == "string" then value.text else value.data end) or ""
     local known = by_value[bytes]
     if known ~= nil then return known, "" end
-    local ref = add()
+    local ref = add(flat, value)
     by_value[bytes] = ref
     return ref, ""
   elseif kind == "integer" then
@@ -1076,7 +1078,7 @@ local function flatten(flat: Flat, value: Plist.Value, depth: integer): integer?
     local by_value = if n < 0 and value.unsigned == true then flat.unsigneds else flat.integers end
     local known = by_value[n]
     if known ~= nil then return known, "" end
-    local ref = add()
+    local ref = add(flat, value)
     by_value[n] = ref
     return ref, ""
   end
@@ -1092,7 +1094,7 @@ local function flatten(flat: Flat, value: Plist.Value, depth: integer): integer?
   if key ~= nil then
     local known = flat.others[key]
     if known ~= nil then return known, "" end
-    local ref = add()
+    local ref = add(flat, value)
     flat.others[key] = ref
     return ref, ""
   end
@@ -1108,12 +1110,12 @@ local function flatten(flat: Flat, value: Plist.Value, depth: integer): integer?
     end
     return known, ""
   end
-  local ref = add()
+  local ref = add(flat, value)
   flat.tables[value] = ref
   if kind ~= "array" and kind ~= "dict" then return ref, "" end
   local entered = enter(flat.writing, value, depth)
   if entered ~= "" then return nil, entered end
-  local node = assert(nodes[ref + 1])
+  local node = assert(flat.nodes[ref + 1])
   local refs: mut {integer} = {}
   local height = 1
   if kind == "array" then
@@ -1124,9 +1126,7 @@ local function flatten(flat: Flat, value: Plist.Value, depth: integer): integer?
       height = math.max(height, 1 + (flat.heights[item] or 0))
     end
   else
-    local entries, entries_why = ordered(flat.writing, value.entries or {}, function(key_text: string): boolean
-      return utf8.len(key_text) ~= nil
-    end)
+    local entries, entries_why = ordered(flat.writing, value.entries or {}, is_utf8)
     if entries == nil then return nil, entries_why end
     for _, entry in ipairs(entries) do
       local key_value: Plist.Value = { kind = "string", text = entry.key }
