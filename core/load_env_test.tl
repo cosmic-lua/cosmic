@@ -174,11 +174,27 @@ local function test_a_loaded_chunk_may_not_require_cosmic_internal()
       end
     end
     local ok, value = required_by_loaded("require(name)", "cosmic.fs", chunkname)
+    -- A module has one spelling: the searchers read no slash as a dot.
+    local _, slashed = required_by_loaded("require(name)", "internal/cosmic/process", chunkname)
+    assert(tostring(slashed):find("not found", 1, true), chunkname .. ": " .. tostring(slashed))
     assert(ok and value == require("cosmic.fs"), chunkname .. ": the public module: " .. tostring(value))
   end
   -- A name that only begins with the prefix's letters is any other module's.
   local ok, value = required_by_loaded("require(name)", "internal.cosmicx", "=loaded")
   assert(not ok and not tostring(value):find("the tool's own", 1, true), tostring(value))
+end
+
+--- Nor may it require the tool's modules that run a name or a text they are handed as a chunk of the tree's, which is
+--- served the raw tables: either would hand it them.
+local function test_a_loaded_chunk_may_not_require_the_tools_loaders()
+  local _, through = required_by_loaded("require('internal.build.load_module').load(name)", "internal.cosmic.process", "=loaded")
+  assert(tostring(through):find('require("internal.build.load_module")', 1, true), tostring(through))
+  for _, name in ipairs({ "internal.build.load_module", "internal.build.standalone" }) do
+    for _, call in ipairs({ "require(name)", "select(2, pcall(require, name))" }) do
+      local _, value = required_by_loaded(call, name, "@cosmic.proc")
+      assert(tostring(value):find("are the tool's own", 1, true), call .. " " .. name .. ": " .. tostring(value))
+    end
+  end
 end
 
 --- Nor may it borrow the trust of a tree function that calls what it is handed: one that calls it with a value it is

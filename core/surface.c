@@ -656,6 +656,27 @@ static int open_compiled (lua_State *L) {
  * public modules that wrap them. */
 static const char internal_prefix[] = "internal.cosmic";
 
+/* The tool's modules that run a name or a text their caller chose as a
+ * chunk of the tree, which is served the raw tables: one would hand them
+ * to a chunk that asks it. */
+static const char *const tree_loaders[] = {
+  "internal.build.load_module", "internal.build.standalone", NULL,
+};
+
+/* Whether `name` is a module served only to the tree's own code: one
+ * under `internal.cosmic`, one of `tree_loaders`, or `package` (its
+ * `loaded`, `preload` and `searchers` hold every raw table) and `_G`
+ * (which holds `package`), modules too by the names luaL_requiref gave
+ * them. */
+static bool tree_only (const char *name) {
+  size_t prefix = sizeof internal_prefix - 1;
+  if (strncmp(name, internal_prefix, prefix) == 0 &&
+      (name[prefix] == '\0' || name[prefix] == '.')) return true;
+  for (const char *const *loader = tree_loaders; *loader != NULL; loader++)
+    if (strcmp(name, *loader) == 0) return true;
+  return strcmp(name, LUA_LOADLIBNAME) == 0 || strcmp(name, LUA_GNAME) == 0;
+}
+
 /* Whether the tree's own code asked for the module that the running
  * surface_require is to load: a chunk named with '@', as the store and
  * the compiler name theirs and surface_load never does, whose own
@@ -669,11 +690,7 @@ static const char internal_prefix[] = "internal.cosmic";
  * drops the names of upvalues, `_ENV` among them (internal/build/lua_tail.tl),
  * so its globals are each a "field" to lua_getinfo. With no Lua function
  * below, the caller is the core's own C on the main thread, or a coroutine
- * whose body is `require` itself, which any chunk can make.
- *
- * TODO: refuse the tool's loaders of a name or a text its caller chose
- * (internal.build.load_module, internal.build.standalone) to a chunk that
- * `load` built: each runs it as a tree chunk, which this serves. */
+ * whose body is `require` itself, which any chunk can make. */
 static bool asked_by_tree (lua_State *L) {
   lua_Debug ar;
   int level = 1;
@@ -693,33 +710,25 @@ static bool asked_by_tree (lua_State *L) {
           strcmp(ar.namewhat, "field") == 0);
 }
 
-/* Lua's `require` (upvalue 1), except that a module under
- * `internal.cosmic` is served only where a tree chunk calls it
- * (asked_by_tree). The checker refuses such a `require` in a project's
- * code (internal/build/project_refusals.tl), but no checker read the text
- * a program hands to `load`, which may name any module through a
- * `require` its environment holds. A public module that requires its raw
+/* Lua's `require` (upvalue 1), except that a `tree_only` module is served
+ * only where a tree chunk calls it (asked_by_tree). The checker refuses a
+ * `require` of the raw tables in a project's code
+ * (internal/build/project_refusals.tl), but no checker read the text a
+ * program hands to `load`, which may name any module through a `require`
+ * its environment holds. A public module that requires its raw
  * table on such a chunk's behalf is its own caller, and is served. What
  * counts is the source a chunk carries, which a stripped dump drops ("=?",
  * refused) and bytecode attached unchecked may name as it likes; such
  * bytecode is trusted whole already. */
 static int surface_require (lua_State *L) {
   const char *name = luaL_checkstring(L, 1);
-  size_t prefix = sizeof internal_prefix - 1;
-  bool internal = strncmp(name, internal_prefix, prefix) == 0 &&
-                  (name[prefix] == '\0' || name[prefix] == '.');
-  /* `package` (its `loaded`, `preload` and `searchers` hold every raw
-   * table) and `_G` (which holds `package`) are modules too, by the
-   * names luaL_requiref gave them. */
-  if (internal || strcmp(name, LUA_LOADLIBNAME) == 0 ||
-      strcmp(name, LUA_GNAME) == 0) {
-    if (!asked_by_tree(L))
-      return luaL_error(L, "require(\"%s\"): internal.cosmic, `package` and "
-                           "`_G` are the tool's own, served to its own code "
-                           "where that calls `require` directly, not to a "
-                           "chunk that load built nor through pcall: require "
-                           "the public module that wraps what it needs", name);
-  }
+  if (tree_only(name) && !asked_by_tree(L))
+    return luaL_error(L, "require(\"%s\"): internal.cosmic, `package`, `_G` "
+                         "and the tool's loaders are the tool's own, served "
+                         "to its own code where that calls `require` "
+                         "directly, not to a chunk that load built nor "
+                         "through pcall: require the public module that "
+                         "wraps what it needs", name);
   lua_pushvalue(L, lua_upvalueindex(1));
   lua_insert(L, 1);
   lua_call(L, lua_gettop(L) - 1, LUA_MULTRET);
