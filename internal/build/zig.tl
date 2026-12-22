@@ -689,9 +689,8 @@ end
 --- build of every checkout shares it, COSMIC_ZIG_PROGRAM naming
 --- `program`, the zig that runs, and ZIG_DEBUG_CMD set.
 ---
---- build.zig's link of the vendored libraries (`vendorLinked`) starts
---- `program` from the variable, so that its cache key does not hold the
---- path.
+--- build.zig's `zigCommand` starts `program` from the variable, so that
+--- no step's cache key holds the path.
 ---
 --- zig compiles the maker that runs `zig build` for the host's own CPU
 --- model, ReleaseSafe unless ZIG_DEBUG_CMD is set at all, any value

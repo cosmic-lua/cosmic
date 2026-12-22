@@ -52,6 +52,34 @@ local function test_the_analyzer_runs_under_build_zigs_own_warnings()
     "build.zig's own_warnings are " .. table.concat(listed, " "))
 end
 
+--- `bin/zig build sanitized` waits for every release core only under `-Dboot-cores=all`: after an edit to one core C file
+--- it linked the cores of the other targets, which the loop of a checkout never runs.
+local function test_a_host_only_checked_boot_waits_for_the_hosts_core_alone()
+  local source = assert(Fs.read("build.zig"))
+  assert(source:find('if (boot_cores == .host) checked_boot.addArg("--host-only");', 1, true))
+  local waits: mut {string} = {}
+  for step in source:gmatch("checked_boot%.step%.dependOn(%b())") do
+    waits[#waits + 1] = step
+  end
+  assert(table.concat(waits, " ") == "(if (boot_cores == .all) cores else host_core) (vendored)", table.concat(waits, " "))
+end
+
+--- A step keyed by zig's absolute path runs again where zig is kept elsewhere: the vendored libraries' LTO is over a
+--- minute. Only the closure check, which runs on every build, names the path.
+local function test_no_cached_step_is_keyed_by_zigs_path()
+  local source = assert(Fs.read("build.zig"))
+  local commands: mut {string} = {}
+  for words in source:gmatch("addSystemCommand%(&%.{ b%.graph%.zig_exe, ([^}]*) }") do
+    commands[#commands + 1] = words
+  end
+  assert(table.concat(commands, "; ") == '"cc", "-MM"', table.concat(commands, "; "))
+  local link = assert(source:match("\nfn vendorLinked%((.-)\n}\n"))
+  assert(link:find('zigCommand(b, &.{ "ld.lld"', 1, true), "the vendored link does not go through zigCommand")
+  local command = assert(source:match("\nfn zigCommand%((.-)\n}\n"))
+  assert(command:find("COSMIC_ZIG_PROGRAM", 1, true) and command:find("zig_pin", 1, true),
+    "zigCommand names no zig, or no pin")
+end
+
 --- build.zig's `analyze` reads the C for the host's shipped target, a musl one on Linux, as `cosmic fix` reads it for
 --- x86_64-linux-musl (the first variant). For zig's native target, on a glibc host, it read glibc's headers, which
 --- hide O_CLOEXEC from a file with no feature define where musl's declare it, so the file passed `fix` and failed the

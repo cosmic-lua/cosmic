@@ -144,8 +144,8 @@ local function test_build_names_its_global_cache_in_the_environment()
   assert(got["ZIG_GLOBAL_CACHE_DIR"] == "/g" and got["PATH"] == "/bin")
 end
 
---- build.zig's link of the vendored libraries starts the zig that runs,
---- whatever the caller's variable names.
+--- build.zig's own zig commands start the zig that runs, whatever the
+--- caller's variable names.
 local function test_build_names_the_zig_that_runs()
   local got = Zig.build_environment("/g", "/pinned/zig", { COSMIC_ZIG_PROGRAM = "/mine" })
   assert(got["COSMIC_ZIG_PROGRAM"] == "/pinned/zig")
