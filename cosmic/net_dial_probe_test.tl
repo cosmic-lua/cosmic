@@ -44,12 +44,27 @@ local function probe(host: string, mask: integer, turns: integer): string
     late, never, slowest // 1000, table.concat(said, ", "))
 end
 
-local function test_probe()
+--- Probes with others at it beside.
+local function loaded(which: integer)
   local out: mut {string} = {}
-  for _, mask in ipairs({ sys.POLLOUT, sys.POLLOUT | sys.POLLIN, sys.POLLIN }) do
-    for _, host in ipairs({ "::1", "127.0.0.1" }) do
-      out[#out + 1] = probe(host, mask, 2000)
-    end
+  local host = if which % 2 == 0 then "::1" else "127.0.0.1" end
+  local until_ns = Clock.monotonic_ns() + Clock.seconds(40)
+  while Clock.monotonic_ns() < until_ns do
+    local said = probe(host, sys.POLLOUT, 2000)
+    if said:find("late 0, never 0", 1, true) == nil or #out == 0 then out[#out + 1] = said end
   end
   assert(false, table.concat(out, "\n"))
 end
+
+local function test_probe_0() loaded(0) end
+local function test_probe_1() loaded(1) end
+local function test_probe_2() loaded(2) end
+local function test_probe_3() loaded(3) end
+local function test_probe_4() loaded(4) end
+local function test_probe_5() loaded(5) end
+local function test_probe_6() loaded(6) end
+local function test_probe_7() loaded(7) end
+local function test_probe_8() loaded(8) end
+local function test_probe_9() loaded(9) end
+local function test_probe_10() loaded(10) end
+local function test_probe_11() loaded(11) end
