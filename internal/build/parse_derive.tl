@@ -55,7 +55,7 @@ local record ParseDerive
 
   --- Reads the sources `fresh` ([`internal.build.derivation`]'s `fresh`) as written, and writes the rows of each ([`internal.build.syntax_derivation`])
   --- into `db` beside the others, counting each in `tally` and listing it in `made`. A source that does not parse is listed
-  --- in `broken` when given and stops the derive otherwise, told by [`ParseDerive.line`].
+  --- in `broken` when given and stops the derive otherwise, told as [`ParseDerive.line`] does, or at the guide's own line for a guide.
   derive: function(db: Sqlite.Handle, own: boolean, fresh: {Derivation.Fresh}, tally: Derivation.Parses,
     made: mut {Derivation.Source}, broken?: mut {Derivation.Broken}, refusal?: Refusal, given?: Staged): boolean, string
 end
@@ -127,23 +127,12 @@ function ParseDerive.line(file: string, problem: SourceParse.Problem): string
     problem.fix
 end
 
---- `words` of the parser over `source`, the source of a guide's module, with each line they name (` on line 7`, ` before line
---- 9`) said as the guide's own.
-local function in_the_guide(source: string, words: string): string
-  return (words:gsub("( line )(%d+)", function(before: string, digits: string): string
-    local at = assert(math.tointeger(tonumber(digits)), "digits name an integer")
-    local line = Doctest.relocate(source, at)
-    if line == nil then return " generated line " .. digits end
-    return before .. tostring(line)
-  end))
-end
-
 --- [`ParseDerive.line`] for `problem` of the text `source`, which the parser read for `file`. Where that is the module written
 --- from a guide ([`internal.build.doctest`]), the line names the guide's own lines, and says so where the place is in what is
 --- written around the examples.
 local function told(file: string, problem: SourceParse.Problem, source: string): string
   if not Doctest.made(source) then return ParseDerive.line(file, problem) end
-  local said = in_the_guide(source, problem.msg) .. " (" .. problem.code .. "): " .. in_the_guide(source, problem.fix)
+  local said = Doctest.syntax_words(source, problem.msg) .. " (" .. problem.code .. "): " .. Doctest.syntax_words(source, problem.fix)
   local place = Doctest.syntax_place(source, problem.y, problem.x)
   if place == nil then
     return file .. ": the helpers internal/build/doctest/generate.tl adds to every guide, generated line " ..

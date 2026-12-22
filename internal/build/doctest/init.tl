@@ -55,7 +55,9 @@ local record Located
   line?: integer
   --- Whether it is a line of an example's statements.
   stated: boolean
-  --- The doc line of the last line of an example's statements at or before it, nil where none is.
+  --- Whether it is the line that opens an example's function.
+  opens: boolean
+  --- The doc line of the last line of an example's statements, or of the doc's policy, at or before it; nil where none is.
   last?: integer
 end
 
@@ -74,10 +76,15 @@ local function located(source: string, at: integer): Located
   local first = 0
   local count = 0
   local last: integer? = nil
+  local policy = 0
   for i = 1, math.min(at, #lines) do
     local each = lines[i] or ""
     local name = each:match("^local function ([%w_]+)%(tmp: string%)$")
-    if name ~= nil then
+    local ruled = each:match("^%-%- policy (%d+)$")
+    if ruled ~= nil then
+      policy = i
+      last = math.tointeger(tonumber(ruled))
+    elseif name ~= nil then
       current = name
       marker = nil
     elseif each == "end" then
@@ -95,14 +102,18 @@ local function located(source: string, at: integer): Located
     end
   end
   if marker ~= nil and at > marker and at <= marker + count then
-    return { line = first + (at - marker - 1), stated = true, last = last }
+    return { line = first + (at - marker - 1), stated = true, opens = false, last = last }
+  elseif policy > 0 and at == policy + 1 then
+    return { line = last, stated = false, opens = false, last = last }
   end
-  return { line = if current ~= nil then opened[current] else nil end, stated = false, last = last }
+  local opens = current ~= nil and (lines[at] or ""):find("^local function ") ~= nil
+  return { line = if current ~= nil then opened[current] else nil end, stated = false, opens = opens, last = last }
 end
 
 --- Where an error at line `at` of the source `extract` made stands in the doc: the doc's own line where the
 --- line is one of an example's statements, the line the example opens at where it is some other line of its
---- function (a `sh` command, the output check), nil where it is one of the helpers every doc's source starts with.
+--- function (a `sh` command, the output check), the policy's line where it is the policy's, nil where it is one of the
+--- helpers every doc's source starts with.
 --- @param source the generated source
 --- @param at 1-based line of that source
 --- @return integer | nil the doc line
@@ -111,18 +122,38 @@ function doctest.relocate(source: string, at: integer): integer?
 end
 
 --- Where the parser's error at a place of the source `extract` made stands in the doc: its own line and column where it is in
---- an example's statements, which stand in their function behind two spaces. What is written around the examples
---- parses, so an error met there is of the statements before it (a block with no `end`): it is told at the start of the
---- last line of them.
+--- an example's statements, which stand in their function behind two spaces. What the build writes around the examples
+--- parses, so an error met there is of the statements before it (a block with no `end`), or is in the doc's policy: it is
+--- told at the start of the last line of either.
 --- @param source the generated source
 --- @param at 1-based line of that source
 --- @param column 1-based column of that line
---- @return doctest.Place | nil the place in the doc, nil where no statement is at or before it
+--- @return doctest.Place | nil the place in the doc, nil where neither is at or before it
 function doctest.syntax_place(source: string, at: integer, column: integer): doctest.Place?
   local found = located(source, at)
   local line = found.last
   if line == nil then return nil end
   return { line = line, column = if found.stated then math.max(1, column - 2) else 1 end }
+end
+
+--- `words` of the parser about the source `extract` made, with each line that they name (` on line 7`, ` before line 9`) said as the
+--- doc's own, or as a generated line where the doc has no such line. What stands between backquotes is the
+--- reader's code, and is left as it is.
+--- @param source the generated source
+--- @param words the parser's message or fix
+function doctest.syntax_words(source: string, words: string): string
+  local said = ("`" .. words .. "`"):gsub("`([^`]*)`", function(plain: string): string
+    return "`" .. plain:gsub("( line )(%d+)", function(before: string, digits: string): string?
+      local at = math.tointeger(tonumber(digits))
+      if at == nil then return nil end
+      local found = located(source, at)
+      if found.line == nil or not (found.stated or found.opens) then
+        return " generated line " .. digits
+      end
+      return before .. tostring(found.line)
+    end) .. "`"
+  end)
+  return said:sub(2, -2)
 end
 
 --- Whether `source` is one [`doctest.extract`] made: the source of a guide's module.
