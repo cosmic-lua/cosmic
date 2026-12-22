@@ -1,0 +1,609 @@
+--- What train.yml does (`driver.tl train`): lands the pull requests that
+--- carry the `train` label, several at once, on one tested commit.
+---
+--- A train is a branch `train/run-<run id>-<attempt>`: main with each pull
+--- request squashed onto it as one commit, whose message ends in a
+--- `Landed-from: #N at <head>` line. Its push runs ci.yml whole, and main
+--- then moves to that very commit, so what lands is what was tested. One
+--- run of this command does what the train's state asks for and ends;
+--- train.yml starts it again when a train's run of ci ends, and on a
+--- schedule. Nothing is kept between runs but the branch, the labels and
+--- main's own commits, so a run that stops anywhere is taken up by the next:
+---
+--- - a train whose run is going is left to it;
+--- - one whose run failed for the first time has its failed jobs run again;
+--- - one that passed moves main (never forced: git refuses it where main
+---   moved), unless one of its pull requests was closed, pushed to, made a
+---   draft or lost the label since: then the train is dropped, and built again;
+--- - one that failed twice, or whose push started no run, is taken apart.
+---   Its pull requests get the `train-suspect` label, and the next train is
+---   the first half of the suspects, until the one that fails is alone in a
+---   train. That one loses the `train` label, with a comment that says what
+---   failed;
+--- - a labelled pull request whose head main names in a `Landed-from:` line
+---   is closed, with the commit that holds it.
+---
+--- A pull request that conflicts with main loses the label too, with a
+--- comment naming the files. One that conflicts only with another in the
+--- train waits for the next train.
+---
+--- It reads REPOSITORY, RUN_ID, RUN_ATTEMPT, MOST (the most pull requests a
+--- train holds), GITHUB_WORKSPACE (a checkout of main with its history),
+--- GH_TOKEN (the job's own token, for the API) and PUSH_TOKEN (the whilpbot
+--- App's, for git's pushes alone: a push by the job's own token starts no
+--- run of ci).
+local Child = require("cosmic.child")
+local Clock = require("cosmic.clock")
+local Codec = require("cosmic.codec")
+local Env = require("cosmic.env")
+local GithubApi = require("ci.github_api")
+local PrereleaseSweep = require("ci.prerelease_sweep")
+local Proc = require("cosmic.proc")
+local Report = require("ci.report")
+local Shape = require("cosmic.shape")
+local StepEnv = require("ci.step_env")
+
+local record Train
+  --- What a run of git answers: whether it succeeded, and its standard output.
+  record Ran
+    ok: boolean
+    output: string
+  end
+  --- Runs git with `argv` in the checkout; `env` adds variables to its environment.
+  type Git = function(argv: {string}, env?: {string:string}): Ran
+  record Context
+    client: GithubApi.Client
+    repository: string
+    --- Names the train this run builds, `run-<run id>-<attempt>`: no name
+    --- is used twice.
+    name: string
+    --- The most pull requests one train holds.
+    most: integer
+    --- The App's token, for git's pushes alone.
+    push_token: string
+    git: Git
+    --- The time, in seconds since the epoch.
+    now: integer
+  end
+end
+
+--- One pull request of a train, as its commit names it.
+local record Member
+  number: integer
+  head: string
+  commit: string
+end
+
+local record Label
+  name: string
+end
+local record RepoItem
+  full_name: string
+end
+local record Side
+  ref: string
+  sha: string
+  repo?: RepoItem
+end
+local record PullItem
+  number: integer
+  state: string
+  title: string
+  draft: boolean
+  labels: {Label}
+  head: Side
+  base: Side
+end
+local PULL <const> = Shape.record_of("PullItem")
+
+local record RefObject
+  sha: string
+end
+local record RefItem
+  ref: string
+  object: RefObject
+end
+local REF <const> = Shape.record_of("RefItem")
+
+local record RunItem
+  id: integer
+  status: string
+  conclusion?: string
+  run_attempt: integer
+end
+local record RunsAnswer
+  workflow_runs: {RunItem}
+end
+local RUNS <const> = Shape.record_of("RunsAnswer")
+
+local record AppItem
+  slug: string
+end
+local record CheckItem
+  status: string
+  conclusion?: string
+  started_at?: string
+  app: AppItem
+end
+local record ChecksAnswer
+  check_runs: {CheckItem}
+end
+local CHECKS <const> = Shape.record_of("ChecksAnswer")
+
+--- main, as each step fetches it.
+local MAIN <const> = "refs/remotes/origin/main"
+
+local WANTED <const> = "train"
+local SUSPECT <const> = "train-suspect"
+--- A pull request with this label boards before the others.
+local FIRST <const> = "security"
+--- The most bytes of a comment that quote what failed.
+local MOST_QUOTED <const> = 4000
+--- The most bytes of a pull request's own messages its commit holds.
+local MOST_BODY <const> = 6000
+--- How long a pushed train may show no run of ci, in seconds.
+local STARTED_WITHIN <const> = 30 * 60
+--- The files whose change the App may not push.
+local WORKFLOWS <const> = "^%.github/workflows/"
+--- What GitHub reads in a commit's message, in brackets, as no run of any workflow.
+local SKIPS: {string:boolean} = { ["skip ci"] = true, ["ci skip"] = true, ["no ci"] = true,
+  ["skip actions"] = true, ["actions skip"] = true }
+
+local function path_of(c: Train.Context, rest: string): string
+  return "repos/" .. c.repository .. "/" .. rest
+end
+
+--- Git's standard output, without its last newline; a git that fails raises.
+local function git(c: Train.Context, argv: {string}): string
+  local ran = c.git(argv)
+  assert(ran.ok, "git " .. table.concat(argv, " ") .. " failed")
+  return (ran.output:gsub("\n$", ""))
+end
+
+--- Pushes `refspec`, with the App's token in git's environment alone;
+--- `lease` is a `--force-with-lease` value, "" for none.
+local function pushed(c: Train.Context, refspec: string, lease: string): boolean
+  local header = "AUTHORIZATION: basic " .. Codec.base64("x-access-token:" .. c.push_token)
+  local env: {string:string} = { GIT_CONFIG_COUNT = "1",
+    GIT_CONFIG_KEY_0 = "http.https://github.com/.extraheader", GIT_CONFIG_VALUE_0 = header,
+    GIT_TERMINAL_PROMPT = "0" }
+  local argv: mut {string} = { "push", "--no-verify" }
+  if lease ~= "" then argv[#argv + 1] = "--force-with-lease=" .. lease end
+  argv[#argv + 1] = "https://github.com/" .. c.repository .. ".git"
+  argv[#argv + 1] = refspec
+  return c.git(argv, env).ok
+end
+
+--- Sends one change to the API; a status other than `wanted` raises.
+local function change(c: Train.Context, method: string, rest: string, value: any, wanted: integer)
+  local reply = assert(GithubApi.request(c.client, method, path_of(c, rest), value))
+  assert(reply.status == wanted, method .. " " .. rest .. " answered " .. tostring(reply.status) .. ": " .. reply.body)
+end
+
+local function comment(c: Train.Context, number: integer, text: string)
+  change(c, "POST", "issues/" .. tostring(number) .. "/comments", { body = text }, 201)
+end
+
+--- Takes `label` off `number`; one that is not there is no failure.
+local function unlabel(c: Train.Context, number: integer, label: string)
+  local rest = "issues/" .. tostring(number) .. "/labels/" .. label
+  local reply = assert(GithubApi.request(c.client, "DELETE", path_of(c, rest)))
+  assert(reply.status == 200 or reply.status == 404,
+    "DELETE " .. rest .. " answered " .. tostring(reply.status) .. ": " .. reply.body)
+end
+
+--- `text` as a Markdown code block that nothing in it ends, cut to
+--- [`MOST_QUOTED`]: four spaces a line, no other line end than a newline,
+--- and only ASCII where the cut, or the text, is no UTF-8.
+local function quoted(text: string): string
+  local short = text:gsub("\r", "")
+  if #short > MOST_QUOTED then short = short:sub(1, MOST_QUOTED) .. "\n(cut)" end
+  if utf8.len(short) == nil then short = short:gsub("[\128-\255]", "?") end
+  return "\n\n    " .. (short:gsub("\n", "\n    "))
+end
+
+--- Takes `number` out of the trains, saying `why` on it. The labels go
+--- first: a step that stops between leaves it unsaid, never said on
+--- every step.
+local function put_off(c: Train.Context, number: integer, why: string)
+  unlabel(c, number, SUSPECT)
+  unlabel(c, number, WANTED)
+  comment(c, number, why .. "\n\nThe `" .. WANTED .. "` label is off. Fix this, wait for the pull request's checks, " ..
+      "then add the label again.")
+end
+
+local function has_label(pull: PullItem, name: string): boolean
+  for _, label in ipairs(pull.labels) do
+    if label.name == name then return true end
+  end
+  return false
+end
+
+--- Whether the newest check named `name` from GitHub Actions on `sha`
+--- passed; nil where there is none. A closed and reopened pull request
+--- leaves a cancelled or skipped one of its earlier run, which says nothing.
+local function verdict(c: Train.Context, sha: string, name: string): boolean?
+  local text = assert(GithubApi.get(c.client, path_of(c, "commits/" .. sha .. "/check-runs?check_name=" .. name ..
+      "&filter=latest&per_page=100")))
+  local newest: CheckItem? = nil
+  for _, check in ipairs((assert(CHECKS:decode_into(text))).check_runs) do
+    if check.app.slug == "github-actions" and check.conclusion ~= "cancelled" and check.conclusion ~= "skipped" then
+      if newest == nil or (check.started_at or "") > (newest.started_at or "") then
+        newest = check
+      end
+    end
+  end
+  if newest == nil then return nil end
+  return newest.conclusion == "success"
+end
+
+--- The commit's number and head its message's last line names; nil for
+--- none. A line like it further up is the pull request's own text.
+local function named_by(message: string, commit: string): Member?
+  local last = message:gsub("%s+$", ""):match("([^\n]*)$") or ""
+  local number, head = last:match("^Landed%-from: #(%d+) at (%x+)$")
+  local whole = math.tointeger(tonumber(number))
+  if whole == nil or head == nil then return nil end
+  return { number = whole, head = head, commit = commit }
+end
+
+--- The pull requests the commits of `sha` above main hold, oldest first.
+local function members_of(c: Train.Context, sha: string): {Member}
+  local members: mut {Member} = {}
+  for commit in git(c, { "rev-list", "--reverse", MAIN .. ".." .. sha }):gmatch("%x+") do
+    local member = named_by(git(c, { "log", "-1", "--format=%B", commit }), commit)
+    members[#members + 1] = assert(member, "the train's commit " .. commit .. " names no pull request")
+  end
+  return members
+end
+
+--- Closes each of `pulls` whose very head main holds, with its commit:
+--- those of a train that landed, whichever step moved main. The rest.
+local function close_landed(c: Train.Context, pulls: {PullItem}): {PullItem}
+  local rest: mut {PullItem} = {}
+  for _, pull in ipairs(pulls) do
+    local commit: string? = nil
+    local line = "Landed-from: #" .. tostring(pull.number) .. " at " .. pull.head.sha
+    for each in git(c, { "log", "--format=%H", "--fixed-strings", "--grep=" .. line, MAIN }):gmatch("%x+") do
+      local member = named_by(git(c, { "log", "-1", "--format=%B", each }), each)
+      if member ~= nil and member.number == pull.number and member.head == pull.head.sha then
+        commit = each
+      end
+    end
+    if commit == nil then
+      rest[#rest + 1] = pull
+    else
+      change(c, "PATCH", "pulls/" .. tostring(pull.number), { state = "closed" }, 200)
+      comment(c, pull.number, "Landed on main as " .. commit .. ".")
+    end
+  end
+  return rest
+end
+
+--- Moves main to the train at `sha`, whose run passed: "", or why it did
+--- not, and the train is to be built again.
+local function moved(c: Train.Context, sha: string): string
+  if not c.git({ "merge-base", "--is-ancestor", MAIN, sha }).ok then return "main moved" end
+  if verdict(c, sha, "ci") ~= true then return "its commit holds no passed ci check" end
+  for _, member in ipairs(members_of(c, sha)) do
+    local pull = assert(PULL:decode_into((assert(GithubApi.get(c.client, path_of(c, "pulls/" .. tostring(member.number)))))))
+    if pull.state ~= "open" or pull.draft or pull.head.sha ~= member.head or not has_label(pull, WANTED) then
+      return "#" .. tostring(member.number) .. " was closed, pushed to, made a draft or lost its label"
+    end
+  end
+  -- Never forced, so git and main's ruleset both refuse a main that moved.
+  local took = pushed(c, sha .. ":refs/heads/main", "")
+  git(c, { "fetch", "--no-tags", "origin", "+refs/heads/main:" .. MAIN })
+  if c.git({ "merge-base", "--is-ancestor", sha, MAIN }).ok then return "" end
+  return if took then "main moved back" else "the push to main was refused" end
+end
+
+--- What the failed jobs of `run` say failed, for a comment.
+local function failures(c: Train.Context, run: RunItem?): string
+  if run == nil then return "its push started no run of ci" end
+  local lines: mut {string} = {}
+  for message in pairs(PrereleaseSweep.failed_messages(c.client, c.repository, run.id).messages) do
+    lines[#lines + 1] = message
+  end
+  table.sort(lines)
+  return "https://github.com/" .. c.repository .. "/actions/runs/" .. tostring(run.id) ..
+    (if #lines == 0 then "\n\nNo job said which test failed, so the runner may be at fault." else quoted(table.concat(lines, "\n")) end)
+end
+
+--- Takes apart the train at `sha`, whose run `run` failed twice, or never
+--- started: its pull requests are the suspects, and no other is. One that
+--- was withdrawn or pushed to since is neither.
+local function took_apart(c: Train.Context, sha: string, run: RunItem?, pulls: {PullItem}): string
+  local members = members_of(c, sha)
+  local held: mut {integer:boolean} = {}
+  for _, member in ipairs(members) do
+    for _, pull in ipairs(pulls) do
+      if pull.number == member.number and pull.head.sha == member.head then
+        held[pull.number] = true
+      end
+    end
+  end
+  local only = members[1]
+  if only ~= nil and #members == 1 then
+    if held[only.number] ~= true then
+      return "its one pull request changed since: #" .. tostring(only.number)
+    end
+    put_off(c, only.number, "This change failed the full tests twice, alone on main: " .. failures(c, run))
+    return "put off, since it fails alone: #" .. tostring(only.number)
+  end
+  for _, pull in ipairs(pulls) do
+    local suspect = has_label(pull, SUSPECT)
+    if held[pull.number] == true and not suspect then
+      change(c, "POST", "issues/" .. tostring(pull.number) .. "/labels", { labels = { SUSPECT } }, 200)
+    elseif held[pull.number] ~= true and suspect then
+      unlabel(c, pull.number, SUSPECT)
+    end
+  end
+  return "its pull requests are suspects (" .. tostring(#members) .. ")"
+end
+
+--- The open pull requests that carry the `train` label.
+local function wanted(c: Train.Context): {PullItem}
+  local pages = assert(GithubApi.pages(c.client, path_of(c, "pulls?state=open&base=main&sort=created&direction=asc&per_page=100")))
+  local found: mut {PullItem} = {}
+  for _, page in ipairs(pages) do
+    for _, pull in ipairs((assert(Shape.decode_into(page, Shape.list(PULL.spec))))) do
+      if has_label(pull, WANTED) then found[#found + 1] = pull end
+    end
+  end
+  return found
+end
+
+--- Why `pull` cannot board now, or nil where it can. Its owner sees each
+--- of these on the pull request, so none is said there again.
+local function waits(c: Train.Context, pull: PullItem): string?
+  if pull.draft then return "it is a draft" end
+  local repo = pull.head.repo
+  if repo == nil or repo.full_name ~= c.repository then
+    return "its branch is not in this repository"
+  end
+  local gate = verdict(c, pull.head.sha, "gate")
+  -- TODO: read `gate` alone once no open pull request's newest run is of a ci.yml that named it `ci`.
+  if gate == nil then gate = verdict(c, pull.head.sha, "ci") end
+  return if gate == true then nil else "its checks have not passed" end
+end
+
+--- What became of a pull request the train was given.
+local enum Boarded
+  "on"
+  "waits"
+  "off"
+end
+
+--- The message of `pull`'s commit: its title, its own commits' messages
+--- since `base` (cut to [`MOST_BODY`]), and the line that names it. A
+--- `[skip ci]` in either would leave the whole train with no run.
+local function message_of(c: Train.Context, pull: PullItem, base: string): string
+  local head = pull.head.sha
+  local range = base .. ".." .. head
+  local one = git(c, { "rev-list", "--count", "--no-merges", range }) == "1"
+  local body = git(c, { "log", "--reverse", "--no-merges", "--format=" .. (if one then "%b" else "* %s%n%n%b" end), range })
+  if #body > MOST_BODY then body = body:sub(1, MOST_BODY) .. "\n(cut)" end
+  local text = pull.title .. " (#" .. tostring(pull.number) .. ")\n\n" .. body:gsub("%s+$", "")
+  text = text:gsub("%[([%a ]+)%]", function(words: string): string?
+    return if SKIPS[words:lower()] == true then "(" .. words .. ")" else nil end
+  end)
+  text = text:gsub("([Ss]kip%-[Cc]hecks):", "%1 =")
+  return text .. "\n\nLanded-from: #" .. tostring(pull.number) .. " at " .. head .. "\n"
+end
+
+--- Puts `pull` on HEAD as one commit, or raises.
+local function board_or_raise(c: Train.Context, pull: PullItem): Boarded
+  local head = pull.head.sha
+  local ref = "refs/train/" .. tostring(pull.number)
+  git(c, { "fetch", "--no-tags", "origin", "+refs/pull/" .. tostring(pull.number) .. "/head:" .. ref })
+  -- A push since the list was read: its checks have not passed.
+  if git(c, { "rev-parse", ref }) ~= head then return "waits" end
+  local base = git(c, { "merge-base", MAIN, head })
+  for path in git(c, { "diff", "--name-only", "--no-renames", "-z", base, head }):gmatch("[^%z]+") do
+    if path:find(WORKFLOWS) ~= nil then
+      put_off(c, pull.number, "The train cannot push a change to a workflow file. This one lands by hand, " ..
+          "as doc/contributing.md says:" .. quoted(path))
+      return "off"
+    end
+  end
+  -- What main alone with it would be: `merged` holds the tree's name.
+  local merged = c.git({ "merge-tree", "--write-tree", "--no-messages", MAIN, head })
+  if not merged.ok then
+    c.git({ "merge", "--squash", head })
+    local files = git(c, { "diff", "--name-only", "--diff-filter=U" })
+    put_off(c, pull.number, "This branch conflicts with main, in:" .. quoted(files))
+    return "off"
+  end
+  if merged.output:gsub("%s+$", "") == git(c, { "rev-parse", MAIN .. "^{tree}" }) then
+    put_off(c, pull.number, "This branch changes nothing main does not hold already.")
+    return "off"
+  end
+  -- A conflict with the train, or nothing left to add to it, is another's
+  -- change in it: that one may not land.
+  if not c.git({ "merge", "--squash", head }).ok or c.git({ "diff", "--cached", "--quiet" }).ok then
+    return "waits"
+  end
+  local author = git(c, { "log", "--reverse", "--no-merges", "--format=%an <%ae>", base .. ".." .. head }):match("^[^\n]+")
+  git(c, { "commit", "--no-verify", "--quiet", "--cleanup=verbatim",
+    "--author=" .. assert(author, "it has no commit of its own"), "--message=" .. message_of(c, pull, base) })
+  return "on"
+end
+
+--- Puts `pull` on HEAD as one commit. HEAD and the tree are as they were
+--- where it does not go on; one that git or the API fails for waits, and
+--- keeps no other from boarding: that failure goes to `said`.
+local function board(c: Train.Context, pull: PullItem, said: mut {string}): Boarded
+  local called, became = pcall(function(): Boarded return board_or_raise(c, pull) end)
+  if not called then
+    local why = tostring(became):gsub("[\r\n].*", "")
+    local warning = "::warning::train: #" .. tostring(pull.number) .. " did not board: " .. why
+    said[#said + 1] = warning
+  end
+  if called and became == "on" then return "on" end
+  git(c, { "reset", "--quiet", "--hard", "HEAD" })
+  return if called and became == "off" then "off" else "waits" end
+end
+
+--- Builds and pushes the next train from `pulls`, and says what it did.
+local function built(c: Train.Context, pulls: {PullItem}): string
+  local ready, suspects: mut {PullItem}, mut {PullItem} = {}, {}
+  local said: mut {string} = {}
+  for _, first in ipairs({ true, false }) do
+    for _, pull in ipairs(pulls) do
+      if has_label(pull, FIRST) == first then
+        local why = waits(c, pull)
+        if why ~= nil then
+          said[#said + 1] = "not ready, " .. why .. ": #" .. tostring(pull.number)
+        else
+          ready[#ready + 1] = pull
+          if has_label(pull, SUSPECT) then suspects[#suspects + 1] = pull end
+        end
+      end
+    end
+  end
+  local most = c.most
+  local from: {PullItem} = ready
+  if #suspects > 0 then
+    from, most = suspects, (#suspects + 1) // 2
+  end
+  git(c, { "checkout", "--quiet", "--detach", "--force", MAIN })
+  local on: mut {string} = {}
+  for _, pull in ipairs(from) do
+    if #on < most then
+      local named = "#" .. tostring(pull.number)
+      local became = board(c, pull, said)
+      if became == "on" then
+        on[#on + 1] = named
+      else
+        said[#said + 1] = (if became == "waits" then "left for the next train: " else "put off: " end) .. named
+      end
+    end
+  end
+  if #on == 0 then
+    said[#said + 1] = "no pull request can board: no train"
+    return table.concat(said, "\n")
+  end
+  local branch = "refs/heads/train/" .. c.name
+  -- A lease on no value: the push makes the branch, and refuses one that exists.
+  assert(pushed(c, "HEAD:" .. branch, branch .. ":"), "the push of the train was refused: " .. branch)
+  local holds = "train/" .. c.name .. " holds " .. tostring(#on) .. ": " .. table.concat(on, ", ")
+  said[#said + 1] = holds
+  return table.concat(said, "\n")
+end
+
+--- The newest run of ci a push of the train's branch started on `sha`, nil for none.
+local function run_of(c: Train.Context, name: string, sha: string): RunItem?
+  local text = assert(GithubApi.get(c.client, path_of(c, "actions/workflows/ci.yml/runs?event=push&branch=" .. name ..
+      "&head_sha=" .. sha .. "&per_page=1")))
+  return assert(RUNS:decode_into(text)).workflow_runs[1]
+end
+
+--- Does what the state of the train `name` at `sha` asks for: what it
+--- did where the train is over, or nil and why it goes on.
+local function settled(c: Train.Context, name: string, sha: string, pulls: {PullItem}): string?, string
+  git(c, { "fetch", "--no-tags", "origin", sha })
+  -- A step that stopped after it moved main left the rest to this one.
+  if c.git({ "merge-base", "--is-ancestor", sha, MAIN }).ok then
+    return name .. " landed: " .. sha, ""
+  end
+  local run = run_of(c, name, sha)
+  if run == nil then
+    local at = Report.seconds_of(git(c, { "log", "-1", "--format=%cd", "--date=format-local:%Y-%m-%dT%H:%M:%SZ", sha }))
+    if at ~= nil and c.now - at < STARTED_WITHIN then
+      return nil, name .. " has no run of ci yet"
+    end
+    return name .. " started no run of ci: " .. took_apart(c, sha, nil, pulls), ""
+  end
+  if run.status ~= "completed" then
+    return nil, name .. " is in its run " .. tostring(run.id) .. ": " .. run.status
+  end
+  if run.conclusion == "success" then
+    local why = moved(c, sha)
+    return name .. (if why == "" then " landed: " .. sha else " passed, and is built again: " .. why end), ""
+  end
+  if run.run_attempt == 1 then
+    local again = assert(GithubApi.request(c.client, "POST", path_of(c, "actions/runs/" .. tostring(run.id) .. "/rerun-failed-jobs")))
+    if again.status == 201 then
+      return nil, name .. " failed its first attempt: its failed jobs run again"
+    end
+  end
+  return name .. " failed: " .. took_apart(c, sha, run, pulls), ""
+end
+
+--- Acts on the trains and builds the next one where none is left, and
+--- says what it did, for the log. A `train/` branch of another name was
+--- pushed by hand, and is its owner's to land.
+function Train.step(c: Train.Context): string
+  local said: mut {string} = {}
+  local pages = assert(GithubApi.pages(c.client, path_of(c, "git/matching-refs/heads/train/run-")))
+  git(c, { "fetch", "--no-tags", "origin", "+refs/heads/main:" .. MAIN })
+  local pulls = wanted(c)
+  for _, page in ipairs(pages) do
+    for _, item in ipairs((assert(Shape.decode_into(page, Shape.list(REF.spec))))) do
+      local name = item.ref:match("^refs/heads/(train/run%-%d+%-%d+)$")
+      if name ~= nil then
+        local sha = item.object.sha
+        local over, why = settled(c, name, sha, pulls)
+        if over == nil then return why end
+        said[#said + 1] = over
+        assert(pushed(c, ":refs/heads/" .. name, "refs/heads/" .. name .. ":" .. sha), "the branch was not deleted: " .. name)
+      end
+    end
+  end
+  -- Read again: what became of a train changed the labels.
+  said[#said + 1] = built(c, close_landed(c, wanted(c)))
+  return table.concat(said, "\n")
+end
+
+--- Git, run in `workspace` with this process's environment and `env`.
+local function git_in(workspace: string, base: {string:string}): Train.Git
+  local program = Proc.find("git")
+  return function(argv: {string}, env?: {string:string}): Train.Ran
+    if program == nil then return { ok = false, output = "" } end
+    local words: mut {string} = { program }
+    for _, word in ipairs(argv) do
+      words[#words + 1] = word
+    end
+    local whole: mut {string:string} = {}
+    for name, value in pairs(base) do
+      whole[name] = value
+    end
+    for name, value in pairs(env or {}) do
+      whole[name] = value
+    end
+    local result, _ = Child.run(words, { env = whole, cwd = workspace, stdin = "null", stdout = "capture",
+      timeout_ns = Clock.minutes(5) })
+    if result == nil then return { ok = false, output = "" } end
+    return { ok = result.ok, output = result.stdout or "" }
+  end
+end
+
+--- The context the job's environment `env` gives.
+function Train.context(env: {string:string}): Train.Context
+  -- git gets no token but the one `pushed` hands it. The commits are the App's.
+  local base: mut {string:string} = { TZ = "UTC",
+    GIT_COMMITTER_NAME = "whilpbot[bot]", GIT_COMMITTER_EMAIL = "whilpbot[bot]@users.noreply.github.com" }
+  for _, name in ipairs({ "PATH", "HOME", "LANG", "TMPDIR" }) do
+    local value = env[name]
+    if value ~= nil then base[name] = value end
+  end
+  return {
+    client = assert(GithubApi.live(env)),
+    repository = StepEnv.required(env, "REPOSITORY"),
+    name = "run-" .. StepEnv.required(env, "RUN_ID") .. "-" .. StepEnv.required(env, "RUN_ATTEMPT"),
+    most = assert(StepEnv.whole(env, "MOST", 16)),
+    push_token = StepEnv.required(env, "PUSH_TOKEN"),
+    git = git_in(StepEnv.required(env, "GITHUB_WORKSPACE"), base),
+    now = Clock.now_ns() // 1000000000,
+  }
+end
+
+--- `driver.tl train`.
+function Train.command(argv: {string}, context?: Train.Context): integer
+  return StepEnv.run_command("train", argv, function(): string
+    return Train.step(context or Train.context(Env.all()))
+  end)
+end
+
+return Train

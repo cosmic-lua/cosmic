@@ -1,0 +1,79 @@
+# Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
+# JSON5 read alike; a longer script lives under .github/scripts/.
+{
+  name: "train",
+
+  # Lands the pull requests that carry the `train` label, several at once:
+  # each step builds a branch `train/run-<run id>-<attempt>` of them, whose push runs
+  # ci.yml whole, moves main to that very commit once it passed, or takes
+  # a failed train apart (ci/train.tl). It starts when a train's run of ci
+  # ends, and on a schedule, for the first train and for a run made again
+  # with the job's own token, whose end starts no workflow. A workflow_run
+  # and a schedule run main's copy of this file, in main's context; a pull
+  # request's code is only merged here by git, and never run.
+  "on": {
+    workflow_run: {
+      workflows: ["ci"],
+      types: ["completed"],
+      branches: ["train/**"],
+    },
+    schedule: [{cron: "*/10 * * * *"}],
+    workflow_dispatch: {},
+  },
+
+  permissions: {contents: "read"},
+
+  # One at a time, and never cancelled between a push and what follows it.
+  concurrency: {group: "train", "cancel-in-progress": false},
+
+  jobs: {
+    train: {
+      if: "github.ref == 'refs/heads/main' && github.repository == 'cosmic-lua/cosmic'",
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 15,
+      # To read the checks and runs, re-run a train's failed jobs, and
+      # comment on, label and close its pull requests.
+      permissions: {contents: "read", checks: "read", actions: "write", "pull-requests": "write"},
+      steps: [
+        # main with its history, for the merges.
+        {
+          uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
+          with: {"fetch-depth": 0, "persist-credentials": false},
+        },
+        {
+          name: "bootstrap the pinned CI driver",
+          uses: "./.github/actions/cosmic-driver",
+        },
+        # For git's pushes alone: a push by the job's own token would start
+        # no run of ci. The App cannot bypass main's ruleset, so GitHub
+        # refuses it a commit whose `ci` check has not passed.
+        {
+          name: "mint the whilpbot token",
+          id: "app",
+          uses: "actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc", # v3.4.0
+          with: {
+            "app-id": "${{ secrets.APP_ID }}",
+            "private-key": "${{ secrets.APP_KEY }}",
+            repositories: "cosmic",
+            "permission-contents": "write",
+          },
+        },
+        {
+          name: "land the train that passed, or build the next",
+          "working-directory": "ci",
+          run: "cosmic-ci train",
+          env: {
+            GH_TOKEN: "${{ github.token }}",
+            PUSH_TOKEN: "${{ steps.app.outputs.token }}",
+            REPOSITORY: "${{ github.repository }}",
+            RUN_ID: "${{ github.run_id }}",
+            RUN_ATTEMPT: "${{ github.run_attempt }}",
+            # The most pull requests one train holds. A bad one costs a
+            # train some log2 of its size in further runs.
+            MOST: "16",
+          },
+        },
+      ],
+    },
+  },
+}

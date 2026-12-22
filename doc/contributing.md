@@ -245,7 +245,8 @@ push reports one before the commit lands. a train is a branch `train/N`
 on main's tip that holds several reviewed changes, one commit each. its
 push runs the full tests once for all of them ([`.github/workflows/ci.yml`]);
 when they pass, main moves to that very commit, and each pull request in
-it is closed. a push to any other branch runs no CI: the checks above, run
+it is closed. train.yml builds and lands the trains, from the pull requests
+that carry the `train` label ([`ci/README.md`]). a push to any other branch runs no CI: the checks above, run
 locally, are the branch's.
 
 a pull request runs two jobs. `check` runs `fix --check` of what it
@@ -256,8 +257,10 @@ and regressions, and asks GitHub's API for an answer through the driver.
 `linux-x86_64` runs the native suite, which stands on main's verdicts and
 so runs only the tests the change reaches. its last check is named `gate`,
 not `ci`, since these jobs are not enough to move main. once it is green
-and reviewed, mark the pull request ready (`gh pr ready`): that hands it to
-the next train. do not merge it by the button, and do not turn auto-merge
+and reviewed, mark the pull request ready (`gh pr ready`) and add the
+`train` label: that hands it to the next train. a comment says so where the
+train takes the label off again, and why. take it off yourself to keep a
+change from landing. do not merge it by the button, and do not turn auto-merge
 on. start a next PR that depends on this one only once it has landed.
 
 on a failure, find the cause, fix it in the worktree, re-run the checks
@@ -279,12 +282,16 @@ daily run does. without `macos` a branch's manual run runs no macOS.
 
 a train tests each change with the others in it, so it can fail where each
 change passed alone. every job runs, and a suite runs every
-test, so one run names most failures: leave out the change each one names, and push the rest under the
-next number. a name main has moved past, or one whose run failed for a
-cache its ref held, is not used again. a change left out for a conflict, or for
+test, so one run names most failures. the train is halved until the change that
+fails is alone. a change left out for a conflict, or for
 an error in code it did not touch, has met another change: once that one
 has landed, bring main in as "open the PR" says and fix what the checks
 report. a flake or a runner's loss is not this: find its cause as above.
+
+a change to a file under .github/workflows/ lands by hand, since the App that
+pushes the trains may not change one: put it on main as one commit, push that
+as `train/<words>` (never `run-`, and never a name used before), and once
+that push's `ci` passed, push the very commit to main, unforced.
 
 once it has merged, clean up:
 

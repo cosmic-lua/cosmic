@@ -27,6 +27,7 @@ local Report = require("ci.report")
 local Review = require("ci.review")
 local ReviewOpen = require("ci.review_open")
 local State = require("ci.state")
+local Train = require("ci.train")
 local Unentered = require("ci.unentered")
 local SuiteOutput = require("ci.suite_output")
 local RefCaches = require("ci.ref_caches")
@@ -171,6 +172,8 @@ local commands: {string:Command} = {
     usage = "", handler = ReleasePromote.command },
   ["unentered-join"] = { about = "fail for a C function none of the checked suite's shares entered, from each share's list",
     usage = "DIR", handler = Unentered.command },
+  train = { about = "land the pull requests labelled train, several at once, on one tested commit, for train.yml",
+    usage = "", handler = Train.command },
   fuzz = { about = "fuzz every property on the checked core, for fuzz.yml",
     usage = "", handler = Fuzz.fuzz },
   ["fuzz-cancelled"] = { about = "say how far a cancelled fuzz run got",

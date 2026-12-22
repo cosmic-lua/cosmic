@@ -447,6 +447,33 @@ attempt failed, it re-runs the failed jobs once. It reads `REPOSITORY`,
 `GITHUB_OUTPUT` and `GH_TOKEN`; [`ci/prerelease_sweep_test.tl`]
 drives it against a fake client.
 
+`train` is train.yml's, which runs when a train's run of ci ends and every
+ten minutes. It lands the open pull requests that carry the `train` label,
+several at once. Such a train is a branch `train/run-<run id>-<attempt>`: main, with each
+pull request squashed onto it as one commit (`MOST` of them, 16, those labelled
+`security` first), whose message ends in a `Landed-from: #N at <head>` line.
+Its push runs ci.yml whole. Once that run passed, main moves to that very
+commit, never forced, and each pull request is closed with the commit that
+holds it. Where main moved meanwhile, or a pull request was closed, pushed
+to, made a draft or lost the label, the train is built again. A failed run
+has its failed jobs run again once. A second failure, or a push that started
+no run within half an hour, labels the train's pull requests
+`train-suspect`, and the next train is the first half of the suspects, until
+one fails alone: that one loses the `train` label, with a comment that says
+what failed. One that conflicts with main loses it too, with the files named,
+as does one that changes a file under .github/workflows/, which the App may
+not push. A draft, a branch of a fork, and one whose checks have not passed
+wait. The label holds for what is pushed later as well, so take it off before
+a push that needs a review. The labels, the branch and main's own commits are
+all that is kept between runs. It uses
+the job's own token for the API and the whilpbot App's for git's pushes
+alone, since a push by the job's own starts no run; the App cannot bypass
+main's ruleset, so GitHub refuses it a commit with no passed `ci` check. A
+`train/` branch of any other name was pushed by hand, and it leaves
+that to its owner. It reads `REPOSITORY`, `RUN_ID`, `RUN_ATTEMPT`, `MOST`, `GITHUB_WORKSPACE`,
+`GH_TOKEN` and `PUSH_TOKEN`; [`ci/train_test.tl`] drives it against a fake
+client and a fake git.
+
 `prerelease-gate` is prerelease.yml's `gate` job, which runs before
 `publish` checks out the commit it would publish, on main's own `ci/`
 and a read-only token. A run's `head_branch` is only the name of the ref
@@ -871,6 +898,7 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/run_local_proof.tl`]: run_local_proof.tl
 [`ci/strict-files.txt`]: strict-files.txt
 [`ci/suite_output.tl`]: suite_output.tl
+[`ci/train_test.tl`]: train_test.tl
 [`ci/unentered.tl`]: unentered.tl
 [`ci/zig_mirrors_test.tl`]: zig_mirrors_test.tl
 [`ci/zig_prune.tl`]: zig_prune.tl
