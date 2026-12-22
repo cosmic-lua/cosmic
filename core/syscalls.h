@@ -1266,7 +1266,7 @@ COSMIC_SYSCALL(epoll_wait, 2);
 
 /*
  * --- The numbers an epoll instance is on or a set holds (`epoll_create`, `epoll_ctl` "add", until "del"; every number from 2^20) that were closed (`close`, a socket's close) or made another file's (`dup2`) since the last call, each once, in the order they were: the set keeps a closed descriptor's file while it is open elsewhere, and does not watch a file that took a number it watched, where `poll` goes by the number. Past 4096 numbers it is false instead: the caller makes its set again, and gives up rather than closes an instance it cannot tell is its own. The read empties the list for the whole process, so one caller keeps it: cosmic/poll.tl's run. A forked child starts with its parent's.
- * ---@return {integer}|boolean closed the numbers, oldest first, or false where more were closed than are kept
+ * ---@return {integer}|boolean closed the numbers, oldest first; true where there are none, or false where more were closed than are kept
  */
 COSMIC_SYSCALL(epoll_closed, 0);
 

@@ -689,3 +689,46 @@ local function test_a_reply_with_many_headers_writes_them_all()
     assert(sink:result() == want, sink:result())
   end
 end
+
+--- One input's heads, read one after another by a parser it keeps, are what a fresh input reads of each: nothing of a
+--- head (its headers, a repeated one, its size, its body's) shows in the next.
+local function test_each_head_of_one_input_is_read_as_the_first_is()
+  local heads: {string} = {
+    "GET /a HTTP/1.1\r\nHost: one\r\nCookie: a=1\r\nCookie: b=2\r\nX-Long: " .. ("v"):rep(700) .. "\r\n\r\n",
+    "GET /b?q HTTP/1.1\r\nHost: two\r\nCookie: c=3\r\n\r\n",
+    "PUT /c HTTP/1.1\r\nHost: three\r\nContent-Length: 3\r\n\r\n",
+    "\r\nHEAD /d HTTP/1.1\r\nHost: four\r\nX-Long: " .. ("w"):rep(700) .. "\r\n\r\n",
+    "PUT /e HTTP/1.1\r\nHost: five\r\nTransfer-Encoding: chunked\r\n\r\n",
+    "POST /f HTTP/1.1\r\nHost: six\r\nContent-Length: 0\r\n\r\n",
+    "GET /g HTTP/1.0\r\n\r\n",
+  }
+  local bodies: {string:string} = { ["/c"] = "abc", ["/e"] = "2\r\nhi\r\n0\r\n\r\n" }
+  local function said(head: wire.Head): string
+    local names: mut {string} = {}
+    for name, value in pairs(head.headers) do
+      names[#names + 1] = name .. "=" .. value
+    end
+    table.sort(names)
+    return table.concat({ head.method, head.target, head.version, tostring(head.length), tostring(head.chunked),
+      tostring(head.close), tostring(head.parser:taken()), table.concat(names, ";") }, " ")
+  end
+  local all: mut {string} = {}
+  for _, text in ipairs(heads) do
+    all[#all + 1] = text
+    all[#all + 1] = bodies[text:match("(/%l)") or ""] or ""
+  end
+  local input = wire.input(Stream.from_string(table.concat(all)))
+  for i, text in ipairs(heads) do
+    local head = assert(wire.read_head(input, LIMITS).head, "head " .. tostring(i))
+    local alone = assert(read(text).head)
+    assert(said(head) == said(alone), said(head) .. "\n" .. said(alone))
+    local body = wire.body(input, head)
+    local bodied = bodies[head.path] ~= nil
+    -- One request's own limit on its body is not the next one's.
+    if not bodied then assert(head.parser:limit_body(0) == nil) end
+    -- A parser that reads a body is not the next head's: a task may hold the body's Reader still.
+    assert((input.spare ~= nil) == not bodied, head.path)
+    assert(body:drain(), head.path)
+  end
+  assert(wire.read_head(input, LIMITS).status == 0)
+end

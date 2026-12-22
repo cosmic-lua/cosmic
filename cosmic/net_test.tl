@@ -86,6 +86,30 @@ local function test_a_write_waits_while_the_peer_does_not_read()
   assert(got == string.rep("x", #got) and #got <= 10)
 end
 
+--- In a run, a write that must wait for room is woken by it on a connection that last waited to read: each wait asks
+--- for its own events.
+local function test_a_write_waits_for_room_after_a_read_that_waited()
+  local p <close> = pair()
+  local size = 16 * 1024 * 1024
+  local got = 0
+  Poll.run(function()
+    p.client:set_timeout(Clock.ms(5))
+    local data, why = p.client:read()
+    assert(data == nil and why.kind == "timeout", why)
+    p.client:set_timeout(Clock.seconds(10))
+    local reader = Poll.spawn(function()
+      -- After the writer has filled the socket and waits.
+      assert(Clock.sleep(Clock.ms(20)))
+      while got < size do
+        got = got + #Test.chunk(p.accepted)
+      end
+    end)
+    assert(p.client:write(string.rep("x", size)))
+    assert(reader:join())
+  end)
+  assert(got == size, tostring(got))
+end
+
 --- A read that times out takes nothing, so a later one still reads,
 --- and writing is left be. The accepted connection has its listener's
 --- timeout.

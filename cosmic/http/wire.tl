@@ -45,6 +45,9 @@ local record wire
     mut buf: string
     --- Where in `buf` the bytes not yet taken start.
     mut at: integer
+    --- The parser of the last head read, where that request had no body:
+    --- nothing feeds it again, so the next head takes it.
+    mut spare?: Parser
   end
 
   --- A request's head, read whole.
@@ -283,6 +286,9 @@ local record wire
     --- Content-Length already passes it, and every later step returns
     --- it too; nil where the body may be read.
     limit_body: function(Parser, bytes: integer): Event?
+    --- Makes it a parser of another message, held to `g`, as one
+    --- [`wire.parser`] returns: what it gave of the last stays as it was.
+    again: function(Parser, g: Grammar)
   end
 
   --- A reply to write, checked by [`wire.check`] first.
@@ -345,7 +351,7 @@ end
 
 --- An Input over `source`, holding nothing read yet.
 function wire.input(source: Stream.Reader): wire.Input
-  return { source = source, buf = "", at = 1 }
+  return { source = source, buf = "", at = 1, spare = nil }
 end
 
 --- Whether `input` holds bytes read and not taken.
@@ -559,7 +565,16 @@ end
 --- 0, why reading failed, "" where the source ended before the
 --- request's first line.
 function wire.read_head(input: wire.Input, limits: wire.Limits): wire.Read
-  local parser = wire.parser(grammar_of(limits))
+  local grammar = grammar_of(limits)
+  local spare = input.spare
+  local parser: wire.Parser
+  if spare ~= nil then
+    parser = spare
+    parser:again(grammar)
+    input.spare = nil
+  else
+    parser = wire.parser(grammar)
+  end
   while true do
     if not wire.buffered(input) then
       local ok, why = wire.fill(input)
@@ -611,6 +626,9 @@ function wire.read_head(input: wire.Input, limits: wire.Limits): wire.Read
     end
     headers["host"] = authority
   end
+  -- A body's Reader may be read late, by a task its handler left: its
+  -- parser is its own.
+  if not parsed.bodied then input.spare = parser end
   return { status = 0, why = "", head = {
     method = method, target = target, path = parts.path, query = parts.query, version = version,
     headers = headers, length = if parsed.chunked then nil else (parsed.length or 0) end, chunked = parsed.chunked,
@@ -1344,7 +1362,7 @@ end
 --- A parser and its state: a class, so that making one per request
 --- makes no closures.
 local class StepParser is wire.Parser
-  g: wire.Grammar
+  mut g: wire.Grammar
   mut final?: wire.Event
   mut phase: Phase
   --- Whether the message is a response, which the first line settles.
@@ -1368,8 +1386,8 @@ local class StepParser is wire.Parser
   mut third: string
   --- Each header's first value by lowercased name, and every value of
   --- a name repeated.
-  headers: mut {string:string}
-  repeated: mut {string: mut {string}}
+  mut headers: mut {string:string}
+  mut repeated: mut {string: mut {string}}
   mut count: integer
   --- Bytes left of the Content-Length, or of the chunk being read.
   mut left: integer
@@ -1496,6 +1514,14 @@ local class StepParser is wire.Parser
     self.body_bytes = bytes
     if self.phase == "length" and self.left > bytes then return over_body(self) end
     return nil
+  end
+
+  function again(self, g: wire.Grammar)
+    self.g, self.final, self.head, self.phase, self.response = g, nil, nil, "start", g.kind == "response"
+    self.first, self.second, self.third, self.pieces, self.line_size = "", "", "", {}, 0
+    self.used, self.spent, self.count, self.left, self.body_size, self.body_bytes = 0, 0, 0, 0, 0, g.body_bytes
+    self.headers, self.repeated = {}, {}
+    head_line(self)
   end
 end
 

@@ -33,6 +33,9 @@ local SPAN <const> = 0x100000000
 local MS <const> = 1000000
 local SECOND <const> = 1000 * MS
 
+--- The words of a wait outside a task.
+local OUTSIDE <const> = "netstack: a wait on a stack runs only in a task of Poll.run"
+
 --- The clock's granularity RFC 6298 adds to an RTO, 1 ms.
 local GRANULARITY <const> = MS
 --- The RTO before any round trip is measured (RFC 6298 2.1).
@@ -364,17 +367,10 @@ local class Tcb
   --- Why the connection failed: "" until it does. Set with CLOSED.
   mut failure: string
   --- Tasks waiting on a change: data, room, a state.
-  waiters: mut {Poll.Notifier: boolean}
+  waiters: Poll.Waiters
   --- Set once a passive open is on its listener's accept queue, or
   --- taken: the stack's to set.
   mut queued: boolean
-
-  --- Wakes every task waiting on the connection.
-  function wake(self)
-    for notifier in pairs(self.waiters) do
-      notifier:notify_all()
-    end
-  end
 
   --- Arms a timer at `at`, telling the stack. Every write of a time to
   --- `rto_at`, `persist_at`, `delack_at`, `wait_at` or `keep_at` calls it: the
@@ -635,7 +631,7 @@ local class Tcb
     self.rto_at, self.persist_at, self.delack_at, self.wait_at, self.keep_at = nil, nil, nil, nil, nil
     self.stalled_at = nil
     self.link.closed(self.key)
-    self:wake()
+    self.waiters:wake()
   end
 
   --- Sends a reset at `snd_nxt` and ends the connection, `why` its failure.
@@ -677,7 +673,7 @@ local class Tcb
     local at = now + self.time_wait
     self.wait_at = at
     self:arm(at)
-    self:wake()
+    self.waiters:wake()
   end
 
   --- Updates the round-trip estimate with a sample `r` (RFC 6298 2).
@@ -978,7 +974,7 @@ local class Tcb
       self.dupacks = 0
       self.rto_at = nil
       if self.snd_una ~= self.snd_max then self:start_rto(now) end
-      self:wake()
+      self.waiters:wake()
     elseif acked == 0 and length == 0 and wnd == old_wnd and wnd > 0 and self.snd_una ~= self.snd_max then
       -- A duplicate ACK (RFC 5681 2): one that moved the window is a
       -- window update, and counting those resends what was never lost
@@ -1082,7 +1078,7 @@ local class Tcb
       self.recv_last = last + 1
     end
     self.recv_len = self.recv_len + #data
-    self:wake()
+    self.waiters:wake()
   end
 
   --- Holds `data`, out of order at stream offset `at`, past `rcv_at`,
@@ -1163,7 +1159,7 @@ local class Tcb
     elseif state == "FIN-WAIT-2" then
       self:enter_time_wait(now)
     end
-    self:wake()
+    self.waiters:wake()
   end
 
   --- Whether the FIN this end sent is acked.
@@ -1356,7 +1352,7 @@ local class Tcb
       self.heard_at = now
       self:start_keepalive(now)
       self.ack_now = true
-      self:wake()
+      self.waiters:wake()
     else
       -- A simultaneous open: answer the SYN with a SYN-ACK.
       self.state = "SYN-RECEIVED"
@@ -1635,6 +1631,8 @@ local record tcp
   type Link = Link
   type Options = Options
   type Tcb = Tcb
+  --- The words of a stack's wait outside a task.
+  OUTSIDE: string
   --- Whether the sequence number `a` is past `b`.
   after: function(a: integer, b: integer): boolean
   --- The flag bits.
@@ -1668,7 +1666,7 @@ function tcp.new(link: Link, key: string, source: string, source_port: integer, 
     fin_received = false, read_shut = false, released = false, unacked = 0, ack_now = false,
     rto_at = nil, persist_at = nil, delack_at = nil, wait_at = nil, keep_at = nil, stalled_at = nil, heard_at = 0, probes = 0,
     keepalive = opts.keepalive_ns, wait_since = 0, challenged_at = nil, persist_backoff = 0,
-    time_wait = opts.time_wait_ns, delayed_ack = opts.delayed_ack_ns, failure = "", waiters = {}, queued = false,
+    time_wait = opts.time_wait_ns, delayed_ack = opts.delayed_ack_ns, failure = "", waiters = Poll.waiters(OUTSIDE), queued = false,
   }
   return tcb
 end
@@ -1770,5 +1768,7 @@ tcp.FIN = FIN
 tcp.SYN = SYN
 tcp.RST = RST
 tcp.ACK = ACK
+
+tcp.OUTSIDE = OUTSIDE
 
 return tcp

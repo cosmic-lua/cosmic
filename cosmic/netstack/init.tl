@@ -84,48 +84,6 @@ local OUT_QUEUE <const> = 4096
 local DATAGRAM_QUEUE <const> = 256
 --- The first port of the ephemeral range (RFC 6335).
 local EPHEMERAL <const> = 49152
---- The words of a wait outside a task.
-local OUTSIDE <const> = "netstack: a wait on a stack runs only in a task of Poll.run"
-
---- Tasks waiting on one thing (a connection, a listener, a socket), each
---- on a notifier of its own made for the wait, so a stack outlives the
---- run its waits were made in.
-local class Waiters
-  --- Each waiting task's notifier.
-  set: mut {Poll.Notifier: boolean}
-
-  --- Waits for a wake, at most `timeout_ns` (nil for no limit).
-  function wait(self, timeout_ns?: integer): (true) | (nil, Failure)
-    if timeout_ns == 0 then return nil, Failure.of_words(Poll.TIMEOUT) end
-    if not Poll.in_task() then return nil, Failure.new(OUTSIDE) end
-    local notifier = Poll.notifier()
-    self.set[notifier] = true
-    local ok, why = notifier:wait(timeout_ns)
-    self.set[notifier] = nil
-    if ok == nil then return nil, why end
-    return true
-  end
-
-  --- Wakes every waiter.
-  function wake(self)
-    for notifier in pairs(self.set) do
-      notifier:notify_all()
-    end
-  end
-end
-
---- A wait on `tcb`, as [`Waiters.wait`] does.
-local function tcb_wait(tcb: tcp.Tcb, timeout_ns?: integer): (true) | (nil, Failure)
-  if timeout_ns == 0 then return nil, Failure.of_words(Poll.TIMEOUT) end
-  if not Poll.in_task() then return nil, Failure.new(OUTSIDE) end
-  local notifier = Poll.notifier()
-  tcb.waiters[notifier] = true
-  local ok, why = notifier:wait(timeout_ns)
-  tcb.waiters[notifier] = nil
-  if ok == nil then return nil, why end
-  return true
-end
-
 --- Whether `source`, an address's bytes, is none a peer could send
 --- from: unspecified, "this network" (0/8), the loopback, multicast or
 --- broadcast (224/4 and past), IPv6's ::/96 (unspecified, loopback,
@@ -314,7 +272,7 @@ local class Conn is Connection.Carrier
       if tcb.read_shut or tcb.fin_received then return false end
       if tcb.failure ~= "" then return nil, Failure.of_words(tcb.failure) end
       if tcb.state == "CLOSED" then return false end
-      local waited, why = tcb_wait(tcb, Clock.left(deadline))
+      local waited, why = tcb.waiters:wait(Clock.left(deadline))
       if waited == nil then return nil, why end
     end
   end
@@ -352,7 +310,7 @@ local class Conn is Connection.Carrier
       -- answers at once, as a stack joined back to back does), and
       -- their wake with them: wait only where there is still no room.
       if at <= #data and (tcb:room() <= 0 or tcb.state == "SYN-SENT" or tcb.state == "SYN-RECEIVED") then
-        local ok, why = tcb_wait(tcb, Clock.left(deadline))
+        local ok, why = tcb.waiters:wait(Clock.left(deadline))
         if ok == nil then return nil, why end
       end
     end
@@ -386,7 +344,7 @@ local class Conn is Connection.Carrier
   function wait_gone(self, timeout_ns?: integer): (true) | (nil, Failure)
     Poll.checked_ns(timeout_ns, "netstack", "timeout_ns", 2)
     while not self:gone() do
-      local ok, why = tcb_wait(self.tcb, timeout_ns)
+      local ok, why = self.tcb.waiters:wait(timeout_ns)
       if ok == nil then return nil, why end
     end
     if self.closed then return nil, Failure.new("netstack: the connection is closed") end
@@ -409,7 +367,7 @@ local class Conn is Connection.Carrier
       if not ok then stack:broke(tcb, err) end
     end
     stack:settle()
-    tcb:wake()
+    tcb.waiters:wake()
     return true, ""
   end
 
@@ -425,7 +383,7 @@ local class Conn is Connection.Carrier
     local ok, err = pcall(tcb.release, tcb, stack.clock())
     if not ok then stack:broke(tcb, err) end
     stack:settle()
-    tcb:wake()
+    tcb.waiters:wake()
     return true
   end
 
@@ -474,7 +432,7 @@ local class Listener
   --- Internal: whether it still listens.
   mut open: boolean
   --- Internal: the tasks waiting in `accept`.
-  waiters: Waiters
+  waiters: Poll.Waiters
 
   --- Sets how long `accept` waits by default; nil for no limit.
   function set_timeout(self, wait_ns: integer?)
@@ -562,7 +520,7 @@ local class Datagram
   --- Internal: whether it is still bound.
   mut open: boolean
   --- Internal: the tasks waiting in `receive`.
-  waiters: Waiters
+  waiters: Poll.Waiters
 
   --- Sets how long `receive` waits by default; nil for no limit.
   function set_timeout(self, wait_ns: integer?)
@@ -722,7 +680,7 @@ local class Stack
   --- Internal: see `tcbs`.
   sockets: mut {integer: Datagram}
   --- Internal: tasks waiting for a packet, and the timer task.
-  out_waiters: Waiters
+  out_waiters: Poll.Waiters
   --- Internal: a min-heap of when a connection's timer is due, by `at`.
   --- Each running timer has an entry, pushed when its Tcb arms it; an
   --- entry goes stale when its connection ends or its timer moves, and is
@@ -874,7 +832,7 @@ local class Stack
     tcb:drop_unread()
     -- A read then fails, not ends as if all had come.
     tcb.fin_received = false
-    tcb:wake()
+    tcb.waiters:wake()
   end
 
   --- Internal: resets the connection `tcb`, `why` its failure.
@@ -1253,7 +1211,7 @@ local class Stack
     local listener: Listener = {
       address = all[1]!, all = all, addresses = addresses, stack = self, port = port,
       backlog = opts.backlog or 128, limit = opts.timeout_ns, queue = {}, pending = 0, open = true,
-      waiters = { set = {} },
+      waiters = Poll.waiters(tcp.OUTSIDE),
     }
     if addresses == nil then
       self.listeners[port] = listener
@@ -1281,7 +1239,7 @@ local class Stack
     end
     local socket: Datagram = {
       address = Net.udp(Packet.text(self.v4 or self.v6 or ""), port), stack = self, port = port, limit = nil,
-      queue = {}, open = true, waiters = { set = {} },
+      queue = {}, open = true, waiters = Poll.waiters(tcp.OUTSIDE),
     }
     self.sockets[port] = socket
     return socket
@@ -1346,7 +1304,7 @@ local class Stack
     local limit = conn.limit
     if limit ~= nil then deadline = Clock.monotonic_ns() + limit end
     while tcb.state == "SYN-SENT" or tcb.state == "SYN-RECEIVED" do
-      local ok, waiting = tcb_wait(tcb, Clock.left(deadline))
+      local ok, waiting = tcb.waiters:wait(Clock.left(deadline))
       if ok == nil then
         local _, _ = conn:abort()
         return nil, waiting
@@ -1398,8 +1356,6 @@ local record Netstack
   --- What carries a stack's [`Net.Conn`]: internal, named for the
   --- methods that take it.
   type Conn = Conn
-  --- The tasks waiting on a listener or a socket: internal.
-  type Waiters = Waiters
   --- An entry of a stack's timer heap: internal.
   type Due = Due
 end
@@ -1427,7 +1383,7 @@ local function link_of(stack: Stack): tcp.Link
       local port = tcb.listener
       if port == nil then
         -- A simultaneous open: this end dialed, and the dial waits.
-        tcb:wake()
+        tcb.waiters:wake()
         return
       end
       local listener = stack:listener_at(tcb.source, port)
@@ -1538,7 +1494,7 @@ function Netstack.new(opts: Options): (Stack) | (nil, Failure)
       delayed_ack_ns = opts.delayed_ack_ns or Clock.ms(40), keepalive_ns = keepalive_ns, sack = opts.sack ~= false,
     },
     draw = draw, secret = secret, out = {}, out_rest = {}, out_first = 1, out_last = 0, depth = 0, flushing = false, tcbs = {},
-    listeners = {}, bound = {}, held = {}, sockets = {}, timers = {}, timers_size = 0, timers_kept = 0, time_waiting = 0, time_wait_limit = time_wait_limit, out_waiters = { set = {} }, ticker = Tickers.new(), closed = false,
+    listeners = {}, bound = {}, held = {}, sockets = {}, timers = {}, timers_size = 0, timers_kept = 0, time_waiting = 0, time_wait_limit = time_wait_limit, out_waiters = Poll.waiters(tcp.OUTSIDE), ticker = Tickers.new(), closed = false,
     link = UNLINKED,
   }
   stack.link = link_of(stack)

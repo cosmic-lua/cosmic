@@ -341,34 +341,6 @@ local record CertOptions
   pause?: function(ns: integer): (true) | (nil, Failure)
 end
 
---- Tasks waiting for one thing, each on a notifier of its own.
-local class Waiters
-  --- Each waiting task's notifier.
-  set: mut {Poll.Notifier: boolean}
-
-  --- Waits for a wake, at most `timeout_ns` (nil for no limit).
-  function wait(self, timeout_ns?: integer): (true) | (nil, Failure)
-    if timeout_ns == 0 then return nil, Failure.of_words(Poll.TIMEOUT) end
-    -- Outside a task nothing could bring the node up while this waited.
-    if not Poll.in_task() then
-      return nil, Failure.new("tailnet: a wait on a node runs only in a task of Poll.run")
-    end
-    local notifier = Poll.notifier()
-    self.set[notifier] = true
-    local ok, why = notifier:wait(timeout_ns)
-    self.set[notifier] = nil
-    if ok == nil then return nil, why end
-    return true
-  end
-
-  --- Wakes every waiter.
-  function wake(self)
-    for notifier in pairs(self.set) do
-      notifier:notify_all()
-    end
-  end
-end
-
 --- An address of a prefix (`100.64.0.1/32` gives `100.64.0.1`).
 local function bare(prefix: string): string
   return (prefix:gsub("/%d+$", ""))
@@ -515,7 +487,7 @@ local class Listener is Net.Acceptor
   --- Internal: what the node does once it closes.
   mut on_close?: function()
   --- Internal: what wakes a wait for the node to come up.
-  ready: Waiters
+  ready: Poll.Waiters
   --- Internal: whether the node has closed.
   gone: function(): boolean
   --- Internal: the node's open listeners, which it leaves once closed.
@@ -722,7 +694,7 @@ local class Node is WebTailnet.Node
   --- Internal: the tasks it runs that have not ended.
   tasks: mut {Poll.Task: boolean}
   --- Internal: tasks waiting for the node to come up or close.
-  ready: Waiters
+  ready: Poll.Waiters
   --- Internal: why the node stopped, if it did on its own.
   mut failure?: Failure
   --- Internal: whether [`close`] ran.
@@ -2355,8 +2327,6 @@ local record Tailnet
   type Ping = Ping
   type Node = Node
   type Listener = Listener
-  --- Tasks waiting on a node: internal.
-  type Waiters = Waiters
 end
 
 --- A node as `opts` says, which does nothing until [`Node.up`]: it may
@@ -2391,7 +2361,7 @@ function Tailnet.new(opts: Options): Node
     expiry_task = nil, expiry_armed = 0, peer_expiry = nil, peer_ticker = Tickers.new(), stack_error_at = nil, version = Control.CAPABILITY_VERSION, reporting = false, report_owed = false, report_notifier = nil, listeners = {}, services = {},
     services_changed = false, services_notifier = nil, tagged = false,
     owned = setmetatable({}, { __mode = "k" }), tasks = {},
-    ready = { set = {} }, failure = nil, closed = false, started = false,
+    ready = Poll.waiters("tailnet: a wait on a node runs only in a task of Poll.run"), failure = nil, closed = false, started = false,
   }
 end
 

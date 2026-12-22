@@ -16,6 +16,10 @@ local raw = require("internal.cosmic.socket")
 local tls = require("internal.cosmic.tls")
 local Waits = require("internal.cosmic.waits")
 
+--- Waits for a connection's socket: whatever closes it (this module, after
+--- Poll.closing, or the collector) does so through the core, which notes it.
+local owned_wait = assert(Waits.owned, "net: cosmic.poll sets owned as it loads")
+
 --- Called once a call has read or written: a peer that keeps a socket
 --- full, or empty, lets none of them wait, and would hold the run. Not
 --- before, for the calling task's [`SocketConn.set_timeout`] and the call
@@ -32,17 +36,20 @@ local WRITE_SLICE <const> = 64 * 1024
 --- behind another call's hand-over before it waits too.
 local OUTGOING_MOST <const> = 64 * 1024
 
+--- The words of a wait for another call's flush outside a task.
+local OUTSIDE <const> = "net: a wait over a carrier runs only in a task of Poll.run"
+
 --- How often [`SocketConn.wait_gone`] asks whether the peer has gone,
 --- where the system has no event that says it (macOS).
 local GONE_SLICE_NS <const> = Clock.ms(250)
 
 --- Waits for `fd` to be readable, or writable, at most `timeout_ns`, which
---- the caller has held to what a wait can last, through [`Poll.wait`]: in a
+--- the caller has held to what a wait can last, as [`Poll.wait`] does: in a
 --- task of a run, through it; anywhere else, holding the thread, until a
 --- signal the innermost [`Signal.guard`] caught ends it ("interrupted").
 local function waited(fd: integer, writable: boolean, timeout_ns: integer?): boolean, string
-  local ready, why = Poll.wait(fd, if writable then sys.POLLOUT else sys.POLLIN end, timeout_ns)
-  if not ready then return false, why.message end
+  local ready, why = owned_wait(fd, if writable then sys.POLLOUT else sys.POLLIN end, timeout_ns)
+  if not ready then return false, why end
   return true, ""
 end
 
@@ -121,7 +128,7 @@ local class SocketConn is Duplex
   mut sent: integer
   --- Internal: the calls waiting for another's [`flush`] to end. No
   --- caller reads or writes it.
-  flushed: mut {Poll.Notifier: boolean}
+  flushed: Poll.Waiters
   --- Internal: whether a call is handing `outgoing` to the carrier, so
   --- that another call's records wait behind it rather than cut into
   --- it. No caller reads or writes it.
@@ -173,19 +180,13 @@ local class SocketConn is Duplex
         else
           self.sent = self.sent + #chunk
         end
-        for notifier in pairs(self.flushed) do
-          notifier:notify_all()
-        end
+        self.flushed:wake()
       elseif not whole and self.queued - self.sent <= OUTGOING_MOST then
         return true, ""
       else
-        if not Poll.in_task() then
-          return false, "net: a wait over a carrier runs only in a task of Poll.run"
-        end
-        local notifier = Poll.notifier()
-        self.flushed[notifier] = true
-        local ok, why = notifier:wait(Clock.left(deadline))
-        self.flushed[notifier] = nil
+        -- With no time left it still gives the call that hands over one turn.
+        local left = Clock.left(deadline)
+        local ok, why = self.flushed:wait(if left == 0 then 1 else left end)
         if ok == nil then
           if whole then self.write_failure = why.message end
           return false, why.message
@@ -827,7 +828,7 @@ function Connection.new(socket: raw_socket.Socket, timeout_ns: integer?, dialed?
   local conn: SocketConn = {
     socket = socket, fd = socket:fd(), dialed = dialed, open = true, limit = timeout_ns,
     read_failure = "", write_failure = "", skip = nil, session = nil, listener = nil, carrier = nil,
-    outgoing = {}, flushing = false, queued = 0, sent = 0, flushed = {}, named_peer = nil, named_at = nil }
+    outgoing = {}, flushing = false, queued = 0, sent = 0, flushed = Poll.waiters(OUTSIDE), named_peer = nil, named_at = nil }
   return conn
 end
 
@@ -836,14 +837,14 @@ function Connection.passed(socket: raw_socket.Socket, peer: raw_socket.Address?,
   local conn: SocketConn = {
     socket = socket, fd = socket:fd(), dialed = nil, open = true, limit = timeout_ns,
     read_failure = "", write_failure = "", skip = nil, session = nil, listener = nil, carrier = nil,
-    outgoing = {}, flushing = false, queued = 0, sent = 0, flushed = {}, named_peer = peer, named_at = at }
+    outgoing = {}, flushing = false, queued = 0, sent = 0, flushed = Poll.waiters(OUTSIDE), named_peer = peer, named_at = at }
   return conn
 end
 
 function Connection.over(carrier: Carrier, listener?: raw_socket.Address, timeout_ns?: integer): SocketConn
   local conn: SocketConn = {
     socket = nil, fd = -1, dialed = nil, open = true, limit = timeout_ns, read_failure = "", write_failure = "", skip = nil, session = nil,
-    listener = listener, carrier = carrier, outgoing = {}, flushing = false, queued = 0, sent = 0, flushed = {},
+    listener = listener, carrier = carrier, outgoing = {}, flushing = false, queued = 0, sent = 0, flushed = Poll.waiters(OUTSIDE),
     named_peer = nil, named_at = nil }
   return conn
 end

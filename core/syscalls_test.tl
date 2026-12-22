@@ -2231,7 +2231,7 @@ local function test_epoll_closed_notes_only_numbers_a_set_holds()
     local _, _ = sys.close(ends.reader)
     local _, _ = sys.close(ends.writer)
     assert(not ok and ctl_errno == sys.ENOSYS and ready == nil and wait_errno == sys.ENOSYS)
-    assert(not (closed is boolean) and #closed == 0, "no number is noted where no set holds one")
+    assert(closed == true, "no number is noted where no set holds one")
     return
   end
   local epoll: integer = made
@@ -2243,10 +2243,11 @@ local function test_epoll_closed_notes_only_numbers_a_set_holds()
   for _, fd in ipairs({ held.reader, dropped.reader, never.reader }) do
     local _, _ = sys.close(fd)
   end
-  local closed = sys.epoll_closed()
+  local closed, then_closed = sys.epoll_closed(), sys.epoll_closed()
   for _, fd in ipairs({ held.writer, dropped.writer, never.writer, epoll }) do
     local _, _ = sys.close(fd)
   end
   local _ = sys.epoll_closed()
   assert(not (closed is boolean) and #closed == 1 and closed[1] == held.reader, "only the held number is noted")
+  assert(then_closed == true, "a read empties the list")
 end

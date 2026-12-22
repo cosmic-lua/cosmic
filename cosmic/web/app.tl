@@ -265,7 +265,7 @@ function App.new(spec: Types.AppSpec): Types.App
   end
   local stack = Middleware.compose(middleware, Errors.wrap(dispatch))
   app.handle = function(raw: Server.Request): Types.Response
-    local parts: Request.Parts = { path = "/", segments = {}, trailing = false }
+    local parts: Request.Parts? = nil
     local outcome: Types.Outcome? = nil
     if raw.path == "*" then
       outcome = Router.star(router, raw.method)
@@ -280,7 +280,7 @@ function App.new(spec: Types.AppSpec): Types.App
         end
       end
     end
-    local req = Request.new(app, raw, parts)
+    local req = Request.new(app, raw, parts or { path = "/", segments = {}, trailing = false })
     if trusted ~= nil then
       if not Request.trusts_host(trusted, req.host) then
         outcome = { kind = "bad_host", detail = "the host is not one this app answers to",
