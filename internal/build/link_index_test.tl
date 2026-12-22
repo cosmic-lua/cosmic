@@ -535,6 +535,39 @@ local function test_a_digest_is_the_kept_one_while_the_disk_says_the_same(tmp: s
   assert(work.close(handle))
 end
 
+--- What an earlier call found nothing at is asked again by a listing of its directory, so a file that comes there is
+--- seen whatever case its name is spelled in, one beside it that no link asked for moves nothing, and neither does a
+--- name a listing cannot answer for. A directory that comes where there was none is seen with what it holds.
+local function test_a_file_that_comes_where_nothing_was_is_seen(tmp: string)
+  local root = assert(Fs.absolute(tmp)) .. "/project"
+  write_project(root, "greet.hello", "bye")
+  assert(Fs.write(root .. "/doc.md", source("# Doc\n\nSee [a](sub/late.md), [b](sub/./none.md) and [c](\xc3\xa9.md).")))
+  local handle = assert(work.open(root))
+  assert(work.stage(handle, { own = false }))
+  assert(importer.compile(handle, "link-index-test"))
+  local first = assert(link_index.pending(handle.db, root, link_index.none, "one"))
+  local function recalls(what: string)
+    local again = assert(link_index.pending(handle.db, root, link_index.none, "one"))
+    assert(again.remembered and again.digest == first.digest, what .. " was not recalled")
+    assert(link_index.digest(handle.db, root, link_index.none) == first.digest, what)
+    for path, kind in pairs(first.memo.kinds) do
+      assert(again.memo.kinds[path] == kind, what .. ": the recalled memo lacks " .. path)
+    end
+  end
+  recalls("an unmoved tree")
+  assert(Fs.write(root .. "/unasked.bin", ""))
+  recalls("a file no link asked for")
+  -- A name that is not ASCII keeps the listing from answering, and a stat of each path does.
+  assert(Fs.write(root .. "/\xc3\xb1.bin", ""))
+  recalls("a directory whose listing cannot answer")
+  assert(Fs.mkdirs(root .. "/sub"))
+  recalls("an empty directory")
+  assert(Fs.write(root .. "/sub/late.md", "# Late\n"))
+  assert(link_index.digest(handle.db, root, link_index.none) ~= first.digest, "a file that came was not seen")
+  assert(not assert(link_index.pending(handle.db, root, link_index.none, "two")).remembered)
+  assert(work.close(handle))
+end
+
 --- A digest asked without code is served from what was kept only for the root and the rows it was kept for: once a row of
 --- the links or the kept root differs, it is worked out again. (The kept digest is poisoned to tell a served one from a
 --- resolution.)
@@ -553,13 +586,36 @@ local function test_a_kept_digest_holds_only_for_its_root_and_its_rows(tmp: stri
   poison()
   assert(handle.db:exec("UPDATE link_answers SET value = '/elsewhere' WHERE kind = 'root'"))
   assert(link_index.digest(handle.db, root, link_index.none) ~= "poisoned", "a digest kept for another root was served")
+  -- What the rows are a function of, each part moved in turn: the code that parsed them, the code that found those of
+  -- a file that is no module, the sources, which of them are parsed, the plan and the files that are no module.
+  for _, moved in ipairs({
+      "UPDATE meta SET value = value || ' moved' WHERE key = 'analyzer'",
+      "INSERT OR REPLACE INTO meta (key, value) VALUES ('links_by', 'moved')",
+      "UPDATE files SET sha256 = upper(sha256) WHERE path GLOB '*.tl'",
+      "DELETE FROM parsed",
+      "DELETE FROM plan",
+      "INSERT INTO linked (path, size, ino, dev, sha256, kind) VALUES ('moved.md', 1, 1, 1, 'moved', 'markdown')",
+  }) do
+    poison()
+    assert(handle.db:exec("SAVEPOINT moved"))
+    assert(handle.db:exec(moved))
+    assert(link_index.digest(handle.db, root, link_index.none) ~= "poisoned", "the kept digest was served after " .. moved)
+    assert(handle.db:exec("ROLLBACK TO moved"))
+    assert(handle.db:exec("RELEASE moved"))
+  end
+  -- With no analyzer named, nothing says the rows are the same.
   poison()
-  assert(handle.db:exec("UPDATE links SET text = text || ' moved'"))
-  assert(link_index.digest(handle.db, root, link_index.none) ~= "poisoned", "a digest kept for other rows was served")
+  assert(handle.db:exec("SAVEPOINT moved"))
+  assert(handle.db:exec("DELETE FROM meta WHERE key = 'analyzer'"))
+  assert(link_index.pending(handle.db, root, link_index.none, "one"))
+  assert(link_index.digest(handle.db, root, link_index.none) ~= "poisoned", "a digest of rows no analyzer made was served")
+  assert(handle.db:exec("ROLLBACK TO moved"))
+  assert(handle.db:exec("RELEASE moved"))
   -- A module's link that only moves lines recalls the memo, and the rows it records move with it: the kept digest is
   -- served again, not worked out at each later call.
   poison()
   assert(handle.db:exec("UPDATE links SET line = line + 2"))
+  assert(handle.db:exec("UPDATE meta SET value = value || ' moved' WHERE key = 'analyzer'"))
   assert(link_index.digest(handle.db, root, link_index.none) ~= "poisoned", "a digest kept for other rows was served")
   local recalled = assert(link_index.pending(handle.db, root, link_index.none, "one"))
   assert(recalled.remembered, "a line move was not recalled")

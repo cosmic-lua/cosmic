@@ -59,10 +59,14 @@ local record stamp
   read_all: function(keys: {string}, db: Sqlite.Handle): {string:string}
 
   --- Whether the running binary's database carries stamps of its own
-  --- rows, whatever COSMIC_STAMPS says: what tells a tool the code it
-  --- carries stamped from one a stale tool wrote without
-  --- ([`internal.build.reboot`]).
+  --- rows, whatever COSMIC_STAMPS says: what a read of one rests on.
   carried: function(): boolean
+
+  --- The `meta` row `key` of the running binary's database as its build wrote it, whatever COSMIC_STAMPS says, and
+  --- without the check that the stamps are of its rows, which digests every module: nil for none, or an empty one.
+  --- Only for telling whether the tool is to be written again ([`internal.build.fresh_tool`]), where a stamp of other
+  --- rows costs that answer alone; what keys a result reads [`stamp.read`].
+  written: function(key: string): string?
 end
 
 stamp.of = StampRows.of
@@ -116,6 +120,14 @@ function stamp.carried(): boolean
     own.bound = is_bound
   end
   return is_bound
+end
+
+function stamp.written(key: string): string?
+  local databases = Store.databases()
+  local binary = databases[#databases]
+  if binary == nil then return nil end
+  local value = meta_of(binary, key)
+  return if value ~= "" then value else nil end
 end
 
 -- Whether the stamps are of the rows digests every module of the database: a forking test worker works it out once,

@@ -103,24 +103,60 @@ local function test_a_warm_start_refuses_a_leaf_others_can_write(tmp: string)
       err:find("chmod go-w", 1, true) ~= nil, err)
 end
 
---- A sticky leaf other than the default one under HOME takes the full path, which reads its mode, as no builtin
---- can see whether another user can write the leaf and add a hard link to a file this user owns.
-local function test_a_named_leaf_never_starts_warm(tmp: string)
+--- A sticky leaf other than the default one under HOME takes the full path, which reads its mode, until that path has
+--- found that no one else can write it and marked it: no builtin can see whether another user can write the leaf and
+--- add a hard link to a file this user owns. The mark names the leaf, so one moved elsewhere counts for nothing.
+local function test_a_named_leaf_starts_warm_once_its_mode_was_read(tmp: string)
   local program, cache = stamped_cache(tmp)
   local home = assert(cache:match("^(.*)/%.cache/cosmic/cores$"))
   local spelled = launch_bare(program, cache, tmp, { XDG_CACHE_HOME = home .. "/.cache" })
   assert(spelled.ok and spelled.stdout == "ok\n", "XDG_CACHE_HOME=$HOME/.cache did not start warm: " ..
       tostring(spelled.stderr))
+  assert(not assert(Fs.status(cache .. "/.private")).exists, "the leaf under HOME, which needs no mark, has one")
   assert(Fs.mkdirs(tmp .. "/xdg/cosmic"))
   assert(Fs.rename(cache, tmp .. "/xdg/cosmic/cores"))
-  local other = launch_bare(program, cache, tmp, { XDG_CACHE_HOME = tmp .. "/xdg" })
-  assert(not other.ok and (other.stderr or ""):find("cannot inspect cache leaf", 1, true) ~= nil,
-    "a leaf XDG_CACHE_HOME names started warm: " .. tostring(other.stderr))
   local named = tmp .. "/named"
-  assert(Fs.rename(tmp .. "/xdg/cosmic/cores", named))
-  local r = launch_bare(program, named, tmp)
-  assert(not r.ok and (r.stderr or ""):find("cannot inspect cache leaf", 1, true) ~= nil,
-    "a named leaf started warm: " .. tostring(r.stderr))
+  for n, leaf in ipairs({ tmp .. "/xdg/cosmic/cores", named }) do
+    if leaf == named then assert(Fs.rename(tmp .. "/xdg/cosmic/cores", named)) end
+    local extra = if n == 1 then { XDG_CACHE_HOME = tmp .. "/xdg" } else { COSMIC_PORTABLE_CACHE = named } end
+    local cold = launch_bare(program, cache, tmp, extra)
+    assert(not cold.ok and (cold.stderr or ""):find("cannot inspect cache leaf", 1, true) ~= nil,
+      leaf .. " started warm before its mode was read: " .. tostring(cold.stderr))
+    local env = environment()
+    name_leaf(env, cache)
+    for name, value in pairs(extra) do env[name] = value end
+    local full = assert(Child.run({ program, "ok.tl" }, { env = env, cwd = tmp,
+      stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) }))
+    assert(full.ok and full.stdout == "ok\n", tostring(full.stderr))
+    assert(assert(Fs.read(leaf .. "/.private")) == "cosmic private cache leaf " .. leaf .. "\n", "the leaf is not marked")
+    local warm = launch_bare(program, cache, tmp, extra)
+    assert(warm.ok and warm.stdout == "ok\n", leaf .. " did not start warm: " .. tostring(warm.stderr))
+  end
+end
+
+--- A mark is taken only from a file of its own: one that is a link counts for nothing, and is replaced by a file, what
+--- it led to left as it was. A leaf group or others can write is refused by the full path and given no mark.
+local function test_a_linked_mark_and_an_open_leaf_start_nothing_warm(tmp: string)
+  local program, cache = stamped_cache(tmp)
+  local named = tmp .. "/named"
+  assert(Fs.rename(cache, named))
+  local mark, text = named .. "/.private", "cosmic private cache leaf " .. named .. "\n"
+  assert(Fs.write(tmp .. "/elsewhere", text))
+  assert(Fs.symlink(tmp .. "/elsewhere", mark))
+  local linked = launch_bare(program, named, tmp)
+  assert(not linked.ok and (linked.stderr or ""):find("cannot inspect cache leaf", 1, true) ~= nil,
+    "a linked mark started the leaf warm: " .. tostring(linked.stderr))
+  launch(program, named, tmp)
+  assert(assert(sys.lstat(mark)).kind == "file" and assert(Fs.read(mark)) == text, "the link was not replaced")
+  assert(assert(Fs.read(tmp .. "/elsewhere")) == text, "the mark was written through the link")
+  assert(Fs.remove(mark))
+  assert(Fs.chmod(named, 0x3f8))
+  local env = environment()
+  name_leaf(env, named)
+  local r = assert(Child.run({ program, "ok.tl" }, { env = env, cwd = tmp,
+    stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) }))
+  assert(not r.ok and not assert(Fs.status(mark)).exists, "a leaf its group can write was marked: " .. tostring(r.stderr))
+  assert(Fs.chmod(named, 0x3c0))
 end
 
 --- The default leaf with no sticky bit takes the full path, which gives it the bit, so the next start is warm.

@@ -83,7 +83,7 @@ end
 --- The names of what a run keeps in any cache while it writes, and the records of when a cache was last swept.
 local passing <const>: {string} = {
   "^%.scratch", "%.writing%.%d", "^%.repair%-owner", "^%.stub%.", "^%.core%.", "^%.entry%-", "^%.cosmic%-",
-  "^%.verified", "^%.retired$", "^%.swept$",
+  "^%.verified", "^%.private$", "^%.retired$", "^%.swept$",
 }
 
 --- What zig keeps in a cache directory, and what [`internal.build.zig`] adds.
@@ -92,7 +92,8 @@ local zig_dirs <const>: {string} = { "^[bchopz]$", "^tmp$", "^args$", "^cosmic%-
 --- Every shared cache, by the module that writes it: [`internal.build.launcher`] (`cores`),
 --- [`internal.build.shared_compiles`] and [`internal.build.check_memo`] (`build`),
 --- [`internal.build.shared_verdicts`], [`internal.build.standalone`], [`cmd.cosmic.version`], internal/build/zig.tl,
---- [`internal.build.vendor`], [`internal.build.vendor_libs`] and [`bin/cosmic-bootstrap`]. A new one is added here.
+--- [`internal.build.vendor`], [`internal.build.vendor_libs`], [`bin/cosmic-bootstrap`] and [`bin/cosmic`] (`outputs`).
+--- A new one is added here.
 --- A database has SQLite's files and copies that were set aside beside it.
 local shared: {Shared} = {
   { name = "cores", variable = "COSMIC_PORTABLE_CACHE", files = { "^core%-[%x%-]+$" }, dirs = {} },
@@ -110,7 +111,7 @@ local shared: {Shared} = {
     "^certdata%.txt$", "^onecrl%.json$", "^onecrl%.chain$", "^CaseFolding%.txt$", "^DerivedGeneralCategory%.txt$",
     "^Scripts%.txt$", "^urltestdata%.json$" } },
   { name = "vendor-libs", files = { "^" .. ("%x"):rep(64) .. "%.tar%.zst$" }, dirs = { "^" .. ("%x"):rep(64) .. "$" } },
-  { name = "bootstrap", files = { "^cosmic%-%x+$", "^entry%-%x+$" }, dirs = {} },
+  { name = "bootstrap", files = { "^cosmic%-%x+$", "^entry%-%x+$" }, dirs = { "^outputs$" } },
 }
 
 --- What a directory set aside to be removed has after its name, before the process's id.

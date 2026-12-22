@@ -41,6 +41,7 @@ local AnalysisSchema = require("internal.build.analysis_schema")
 local bind = require("internal.build.bind")
 local link_resolve = require("internal.build.link_resolve")
 local link_text = require("internal.cosmic.link_text")
+local Stamp = require("internal.build.stamp")
 local symbol_index = require("internal.build.symbol_index")
 local symbols = require("internal.cosmic.symbols")
 local String = require("cosmic.string")
@@ -189,30 +190,28 @@ local raw_links =
   "FROM linked f JOIN linked_found l ON l.sha256 = f.sha256 AND l.kind = f.kind " ..
   "ORDER BY 2, 3, 4"
 
---- One digest of the rows of `r`, a CTE of [`raw_links`], worked out in SQLite: what [`recorded_digest`] compares
---- with the one a memo kept, without reading each row out. The aggregate orders its rows by every column itself: the
---- CTE's ORDER BY binds no aggregate over it, and ties on its three keys, so SQLite could join the same rows in another
---- order and miss the kept digest.
-local rows_digest_of_r =
-  "SELECT lower(hex(sha256(coalesce(group_concat(coalesce(a, '') || char(0) || coalesce(b, '') || char(0) || " ..
-  "coalesce(c, '') || char(0) || coalesce(d, '') || char(0) || coalesce(e, '') || char(0) || coalesce(f, '') || " ..
-  "char(0) || coalesce(g, '') || char(0) || coalesce(h, '') || char(0) || coalesce(i, '') || char(0) || " ..
-  "coalesce(j, ''), char(10) ORDER BY a, b, c, d, e, f, g, h, i, j), '')))) FROM r"
+--- One digest of what the rows of [`raw_links`] are a function of, without reading a link: the links of a source are
+--- what `meta`'s `analyzer` parsed of the text its hash names, and those of a file that is no module what its
+--- `links_by` found in the bytes `linked` names, so the two, the sources and files with their hashes, which of them
+--- are parsed, and the plan say every row. A change to either code forgets the rows it made
+--- ([`internal.build.importer`], [`internal.build.work`]). It covers a little more than the rows, such as an edit
+--- that touches no link: then the call that reads them says they are the same, and its key is kept in turn.
+local rows_key_sql <const> = "SELECT (SELECT value FROM meta WHERE key = 'analyzer'), lower(hex(sha256(" ..
+  Stamp.joined("key || ' ' || value", "meta", "key", "key IN ('analyzer', 'links_by')") .. " || char(10, 10) || " ..
+  Stamp.joined("path || ' ' || sha256", "files", "path", "path GLOB '*.tl'") .. " || char(10, 10) || " ..
+  Stamp.joined("file || ' ' || path || ' ' || kind || ' ' || origin || ' ' || source_hash", "derived",
+    "file, path, origin") .. " || char(10, 10) || " ..
+  Stamp.joined("path", "plan", "path") .. " || char(10, 10) || " ..
+  Stamp.joined("source_hash", "parsed", "source_hash") .. " || char(10, 10) || " ..
+  Stamp.joined("path || ' ' || kind || ' ' || sha256", "linked", "path") .. ")))"
 
---- The digest of [`rows_digest_of_r`] alone.
-local rows_digest_sql = "WITH r (a, b, c, d, e, f, g, h, i, j) AS (" .. raw_links .. ") " .. rows_digest_of_r
-
---- The rows of [`raw_links`] in key order, each with the digest of them all ([`rows_digest_of_r`]): the links are
---- read once, materialized, for both.
-local rows_and_digest_sql =
-  "WITH r (a, b, c, d, e, f, g, h, i, j) AS MATERIALIZED (" .. raw_links .. ") " ..
-  "SELECT a, b, c, d, e, f, g, h, i, j, (" .. rows_digest_of_r .. ") FROM r ORDER BY b, c, d"
-
---- The digest of [`rows_digest_sql`] in `db`, or nil where it cannot be read.
-local function rows_digest(db: Database): string?
-  local row, _ = db:one(rows_digest_sql)
+--- The digest of [`rows_key_sql`] in `db`, or nil where it cannot be read or `db` names no analyzer.
+local function rows_key(db: Database): string?
+  local row, _ = db:one(rows_key_sql)
   if row == nil then return nil end
-  return row:as_text(1)
+  local analyzer = row:as_text(1)
+  if analyzer == nil or analyzer == "" then return nil end
+  return row:text(2)
 end
 
 --- A context over the tree at `root` on disk that keeps each result in
@@ -367,6 +366,56 @@ local function kept_answer(found: boolean, value: string): string?
   return nil
 end
 
+--- What a directory holds, read once to answer for every path in it that an earlier call found nothing at.
+local record Listing
+  --- Whether it is no directory now, so nothing is under it.
+  gone: boolean
+  --- The names in it, each in lower case, since a disk may find a file by another case of its name. Nil where it
+  --- cannot be listed, or holds a name that is not ASCII, which a disk may find by yet other spellings.
+  names?: {string:boolean}
+end
+
+local function listing_of(directory: string): Listing
+  local status, _ = Fs.status(directory)
+  if status == nil then return { gone = false } end
+  if not status.is_dir then return { gone = true } end
+  local entries, _ = Fs.list(directory)
+  if entries == nil then return { gone = false } end
+  local names: mut {string:boolean} = {}
+  for _, name in ipairs(entries) do
+    if name:find("[\128-\255]") ~= nil then return { gone = false } end
+    names[name:lower()] = true
+  end
+  return { gone = false, names = names }
+end
+
+--- The directory and the name of `path` where the listing of the one can say that nothing is at the other: false for a
+--- name that is not one entry's, or is not ASCII.
+local function listable(path: string): string | false, string
+  local directory, name = path:match("^(/.*)/([^/]+)$")
+  if directory == nil or name == nil or name == "." or name == ".." or name:find("[\128-\255%z\n]") ~= nil then
+    return false, ""
+  end
+  return directory, name
+end
+
+--- Whether nothing is, now, at any of `names` (a line each) in `directory`, where an earlier call found nothing. Most
+--- of what a tree's links ask of the disk is a name that is no file's, a shortcut's looked for in the directory of the
+--- file that holds it and in the root, so a listing of each directory answers for thousands of stats. It says so only
+--- of a name no entry has in any case; any other is looked at.
+local function still_absent(directory: string, names: string): boolean
+  local listing = listing_of(directory)
+  if listing.gone then return true end
+  local entries = listing.names
+  for name in names:gmatch("[^\n]+") do
+    if entries == nil or entries[name:lower()] ~= nil then
+      local st, _ = Fs.stat(directory .. "/" .. name)
+      if st ~= nil then return false end
+    end
+  end
+  return true
+end
+
 --- The memo an earlier [`link_index.pending`] kept under `fingerprint`, and
 --- whether a link asked for a symbol, when the disk still says of each
 --- question it holds what it did: a path's kind, a path's real path, a
@@ -378,8 +427,9 @@ end
 --- With them, the digest of those results and the links ([`digest_of`])
 --- the call that kept them made, and what it signed in ([`link_index.Pending`]'s
 --- `digest`): it is a function of the rows, the results and that, which is
---- all `recalled` has found the same.
-local function recalled(db: Database, fingerprint: string): link_index.Memo?, boolean, string?, string
+--- all `recalled` has found the same. Where `unread`, the caller wants the digest alone, and the memo lacks the
+--- paths nothing was at.
+local function recalled(db: Database, fingerprint: string, unread?: boolean): link_index.Memo?, boolean, string?, string
   local kept, _ = db:rows(
     "SELECT kind, path, value, found FROM link_answers ORDER BY kind, path")
   if kept == nil then return nil, false, nil, "" end
@@ -404,6 +454,13 @@ local function recalled(db: Database, fingerprint: string): link_index.Memo?, bo
         return nil, false, nil, ""
       end
       memo.kinds[path] = value
+    elseif what == "absent" then
+      if not still_absent(path, value) then return nil, false, nil, "" end
+      if unread ~= true then
+        for name in value:gmatch("[^\n]+") do
+          memo.kinds[path .. "/" .. name] = ""
+        end
+      end
     elseif what == "real" then
       local now, _ = Fs.absolute(path)
       if now ~= kept_answer(found, value) then return nil, false, nil, "" end
@@ -424,7 +481,7 @@ end
 --- transaction, replacing any other. A failure to keep it costs a later
 --- call its resolution and nothing else.
 local function remember(db: Database, fingerprint: string, code: string, root: string, memo: link_index.Memo,
-                        asked: boolean, signed: string, digest: string, rows_digest_now: string)
+                        asked: boolean, signed: string, digest: string, rows_key_now: string)
   local prepared, _ = db:prepare(
     "INSERT INTO link_answers (kind, path, value, found) VALUES (?1, ?2, ?3, ?4)")
   if prepared == nil then return end
@@ -439,9 +496,24 @@ local function remember(db: Database, fingerprint: string, code: string, root: s
     add("digest", signed, digest)
     add("code", "", code)
     add("root", "", root)
-    add("rows", "", rows_digest_now)
+    add("rows", "", rows_key_now)
+    -- The paths nothing was at, by their directory, for [`still_absent`].
+    local absent: mut {string: mut {string}} = {}
     for path, kind in pairs(memo.kinds) do
-      add("kind", path, kind)
+      local directory: string | false = false
+      local name = ""
+      if kind == "" then directory, name = listable(path) end
+      if directory == false then
+        add("kind", path, kind)
+      else
+        local names = absent[directory] or {}
+        names[#names + 1] = name
+        absent[directory] = names
+      end
+    end
+    for directory, names in pairs(absent) do
+      table.sort(names)
+      add("absent", directory, table.concat(names, "\n"))
     end
     for path, answer in pairs(memo.reals) do
       add("real", path, answer[1])
@@ -453,20 +525,13 @@ local function remember(db: Database, fingerprint: string, code: string, root: s
   put:close()
 end
 
---- The rows of [`raw_links`] and their digest ([`rows_digest_sql`]).
-local record RawRows
-  rows: {link_index.Raw}
-  digest: string
-end
-
---- The rows of [`raw_links`] in `db` and their digest, read once; or nil and why.
-local function raw_rows(db: Database): RawRows?, string
-  local found, trouble = db:rows(rows_and_digest_sql)
+--- The rows of [`raw_links`] in `db`, or nil and why.
+local function raw_rows(db: Database): {link_index.Raw}?, string
+  local found, trouble = db:rows(raw_links)
   if found == nil then
     return nil, tostring(trouble)
   end
   local rows: mut {link_index.Raw} = {}
-  local digest: string? = nil
   for _, row in ipairs(found) do
     rows[#rows + 1] = {
       from_module = row:text(1), from_file = row:text(2),
@@ -474,12 +539,8 @@ local function raw_rows(db: Database): RawRows?, string
       form = row:text(5), source = row:text(6), text = row:text(7), target = row:text(8),
       own = row:integer(9) == 1, alias = row:text(10),
     }
-    digest = digest or row:text(11)
   end
-  -- No rows give no row to carry the digest: it is the one of none.
-  if digest == nil then digest = rows_digest(db) end
-  if digest == nil then return nil, "the digest of no links cannot be read" end
-  return { rows = rows, digest = digest }, ""
+  return rows, ""
 end
 
 --- The links the parse recorded in `db`'s planned modules and the stage
@@ -493,11 +554,10 @@ function link_index.pending(db: Database, root: string,
                             library: link_index.Library?, code?: string): link_index.Pending?, string
   local absolute, _ = Fs.absolute(root)
   root = absolute or root
-  local read, trouble = raw_rows(db)
-  if read == nil then
+  local rows, trouble = raw_rows(db)
+  if rows == nil then
     return nil, trouble
   end
-  local rows, rows_now = read.rows, read.digest
   local fingerprint: string? = nil
   if code ~= nil then fingerprint = memo_fingerprint(code, root, rows) end
   local recalled_memo: link_index.Memo? = nil
@@ -539,7 +599,8 @@ function link_index.pending(db: Database, root: string,
     digest = digest_of(root, memo, rows, signed)
     if fingerprint ~= nil then
       if recalled_memo == nil then
-        remember(db, fingerprint, assert(code), root, memo, library_asked, signed or "", digest, rows_now)
+        remember(db, fingerprint, assert(code), root, memo, library_asked, signed or "", digest,
+          rows_key(db) or "")
       else
         -- Results kept before the digest was, or by a call that signed another library in.
         local _, _ = db:run("DELETE FROM link_answers WHERE kind = 'digest'")
@@ -549,9 +610,10 @@ function link_index.pending(db: Database, root: string,
     end
   end
   if recalled_memo ~= nil then
-    -- The fingerprint leaves a module link's line out, so rows that only moved lines recall the memo; the rows it
-    -- records move with them, or [`recorded_digest`] would miss and each later call recall it again.
-    local _, _ = db:run("UPDATE link_answers SET value = ?1 WHERE kind = 'rows' AND value <> ?1", { text(rows_now) })
+    -- The fingerprint leaves a module link's line out, and holds nothing of an edit that touches no link, so rows
+    -- under another key recall the memo; the key it records moves with them, or [`recorded_digest`] would miss and
+    -- each later call read every link again.
+    local _, _ = db:run("UPDATE link_answers SET value = ?1 WHERE kind = 'rows' AND value <> ?1", { text(rows_key(db) or "") })
   end
   return { root = root, rows = rows, memo = memo, library = if library_asked then library else nil end,
     digest = digest, remembered = recalled_memo ~= nil, fingerprint = fingerprint,
@@ -570,10 +632,11 @@ local function recorded_digest(db: Database, root: string, library: link_index.L
   end
   -- The rows and the root the fingerprint was made of, the same now: the fingerprint is what it would be.
   local fingerprint = kept["fingerprint"]
-  if fingerprint == nil or kept["root"] ~= root or kept["rows"] == nil or kept["rows"] ~= rows_digest(db) then
+  local kept_key = kept["rows"]
+  if fingerprint == nil or kept["root"] ~= root or kept_key == nil or kept_key == "" or kept_key ~= rows_key(db) then
     return nil
   end
-  local memo, asked, kept_digest, kept_signed = recalled(db, fingerprint)
+  local memo, asked, kept_digest, kept_signed = recalled(db, fingerprint, true)
   if memo == nil or kept_digest == nil then return nil end
   local signed = if library ~= nil and asked then library.identity else "" end
   if kept_signed ~= signed then return nil end

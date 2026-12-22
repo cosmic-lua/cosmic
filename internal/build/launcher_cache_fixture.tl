@@ -21,7 +21,7 @@ function launcher_cache_fixture.environment(): mut {string:string}
 end
 
 --- Names `cache` to a launch in `env`: a leaf that ends in /.cache/cosmic/cores as the default one under HOME, the
---- only leaf a warm start takes (internal/build/launcher.tl), and any other by COSMIC_PORTABLE_CACHE.
+--- only leaf a warm start takes unmarked (internal/build/launcher.tl), and any other by COSMIC_PORTABLE_CACHE.
 function launcher_cache_fixture.name_leaf(env: mut {string:string}, cache: string)
   local home = cache:match("^(.*)/%.cache/cosmic/cores$")
   if home ~= nil then

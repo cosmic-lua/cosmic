@@ -164,7 +164,10 @@ execs the core at once: on Linux the file it opened, through
 In a sticky leaf no one else can rename or remove this user's entry. A leaf
 named any other way may be another user's to write, and another user who can
 write a leaf can add a hard link to a file this user owns there, which no
-builtin can see, so such a leaf always takes the full path. The launcher makes
+builtin can see, so such a leaf takes the full path, which reads its mode.
+Where that finds a sticky leaf that no one else can write, it leaves a mark in it
+(`.private`, this user's file, naming the leaf), and the next start there is warm
+too. The launcher makes
 the leaf sticky (`mkdir -m 1700`), and gives the bit to a default leaf that
 lacks it. Startup then
 checks what the shell's builtins cannot see: the leaf is this user's (or

@@ -22,6 +22,8 @@ Test.policy{
     { path = "/bin/chmod", letters = "r" }, { path = "/usr/bin/chmod", letters = "r" },
     { path = "/bin/mkdir", letters = "r" }, { path = "/usr/bin/mkdir", letters = "r" },
     { path = "/bin/cat", letters = "r" }, { path = "/usr/bin/cat", letters = "r" },
+    { path = "/bin/stat", letters = "r" }, { path = "/usr/bin/stat", letters = "r" },
+    { path = "/bin/mv", letters = "r" }, { path = "/usr/bin/mv", letters = "r" },
 
     { path = "bin/cosmic", letters = "r" },
     { path = "bin/cosmic-bootstrap", letters = "r" },
@@ -162,4 +164,109 @@ local function test_the_entrypoint_is_no_bootstrap_stand_in(tmp: string)
   assert(result.code == 1, tostring(result.stderr))
   assert(tostring(result.stderr):find("is this checkout's entrypoint", 1, true), tostring(result.stderr))
   assert(zig_calls(tmp) == "", zig_calls(tmp))
+end
+
+--- A pin of the release `digest` in the checkout `root`.
+local function pin(root: string, digest: string)
+  assert(Fs.write(root .. "/ci/cosmic-driver.pin", "commit\nurl\n" .. digest .. "\n"))
+end
+
+--- A checkout whose bin/cosmic-bootstrap is a stand-in that appends a line to `$CALLS` and answers `$BASE/tree`, the
+--- build directory [`asked`] makes there, and whose resolver is older than any record of its answer.
+local function kept_checkout(tmp: string): string
+  local root, _ = checkout(tmp)
+  assert(Fs.write(root .. "/bin/cosmic-bootstrap",
+    "#!/bin/sh\necho asked >> \"$CALLS\"\nprintf '%s/tree\\n' \"$BASE\"\n", 0x1ed))
+  pin(root, "one")
+  assert(Fs.set_mtime(root .. "/internal/build/paths.tl", 1000000000))
+  return root
+end
+
+--- Runs `root`'s bin/cosmic with the cache in `tmp`/xdg and `base`, whose build directory holds a tool that prints its
+--- own path, as the base the stand-in answers; `extra` is added to the environment. How many times it asked the
+--- stand-in where the build directory is.
+local function asked(tmp: string, root: string, base: string, extra?: {string:string}): integer
+  local real = assert(Fs.absolute(tmp))
+  local calls = real .. "/calls"
+  assert(Fs.write(calls, ""))
+  for _, dir in ipairs({ real .. "/xdg", real .. "/xdg/cosmic", real .. "/xdg/cosmic/bootstrap", base, base .. "/tree",
+      base .. "/tree/bin" }) do
+    if not assert(Fs.status(dir)).exists then
+      assert(Fs.mkdirs(dir))
+      assert(Fs.chmod(dir, 0x1c0))
+    end
+  end
+  assert(Fs.write(base .. "/tree/bin/cosmic", "#!/bin/sh\necho \"$0\"\n", 0x1ed))
+  local env: mut {string:string} = { PATH = assert(Env.get("PATH")), XDG_CACHE_HOME = real .. "/xdg", CALLS = calls,
+    BASE = base }
+  for name, value in pairs(extra or {}) do
+    env[name] = value
+  end
+  local result = assert(Child.run({ root .. "/bin/cosmic" }, { cwd = tmp, env = env, stdout = "capture",
+    stderr = "capture", timeout_ns = Clock.seconds(20) }))
+  assert(result.ok and result.stdout == base .. "/tree/bin/cosmic\n", tostring(result.stdout) .. tostring(result.stderr))
+  return #assert(Fs.read(calls)) // #"asked\n"
+end
+
+--- The record of where the build directory of `root` is, under the cache in `tmp`/xdg.
+local function record_of(tmp: string, root: string): string
+  return assert(Fs.absolute(tmp)) .. "/xdg/cosmic/bootstrap/outputs" .. root .. "/.cosmic-output"
+end
+
+--- The resolver's answer is kept, so the next run starts no release to ask it again, and is asked for again where what
+--- it is a function of moved: the pin, the resolver's file or the base.
+local function test_the_build_directory_is_asked_for_once(tmp: string)
+  local root = kept_checkout(tmp)
+  local base = assert(Fs.absolute(tmp)) .. "/xdg/cosmic/trees"
+  assert(asked(tmp, root, base) == 1, "the first run asked nothing")
+  assert(asked(tmp, root, base) == 0, "the answer was asked for again")
+  pin(root, "two")
+  assert(asked(tmp, root, base) == 1, "a moved pin kept the answer of the one before it")
+  assert(asked(tmp, root, base) == 0, "the answer under the moved pin was not kept")
+  assert(Fs.set_mtime(root .. "/internal/build/paths.tl", Clock.now_ns() // Clock.seconds(1) + 60))
+  assert(asked(tmp, root, base) == 1, "a resolver written since kept the answer of the one before it")
+  assert(Fs.set_mtime(root .. "/internal/build/paths.tl", 1000000000))
+  assert(asked(tmp, root, base) == 0)
+  local other = assert(Fs.absolute(tmp)) .. "/other base"
+  assert(asked(tmp, root, other, { COSMIC_BUILD_HOME = other }) == 1, "another base was given this one's answer")
+  assert(asked(tmp, root, other, { COSMIC_BUILD_HOME = other }) == 0, "the answer in the named base was not kept")
+end
+
+--- The release is asked on every run where the caller names a stand-in for it or has it hashed every time.
+local function test_a_named_or_verified_release_is_always_asked(tmp: string)
+  local root = kept_checkout(tmp)
+  local base = assert(Fs.absolute(tmp)) .. "/xdg/cosmic/trees"
+  assert(asked(tmp, root, base) == 1 and asked(tmp, root, base) == 0)
+  for _, name in ipairs({ "COSMIC_BOOTSTRAP", "COSMIC_BOOTSTRAP_VERIFY" }) do
+    assert(asked(tmp, root, base, { [name] = "1" }) == 1, name .. " ran on the kept answer")
+  end
+end
+
+--- The record answers only for a directory no one else can write, as the resolver itself holds: where the base, the
+--- build directory or a cache directory above them is opened to others, the resolver is asked, which refuses it. So it is
+--- where the record is a link, or names a directory that is not straight under the base.
+local function test_a_kept_answer_is_not_taken_where_others_could_have_written(tmp: string)
+  local root = kept_checkout(tmp)
+  local real = assert(Fs.absolute(tmp))
+  local base = real .. "/xdg/cosmic/trees"
+  assert(asked(tmp, root, base) == 1 and asked(tmp, root, base) == 0)
+  for _, dir in ipairs({ real .. "/xdg", real .. "/xdg/cosmic", base, base .. "/tree" }) do
+    for _, mode in ipairs({ 0x1d0, 0x1c2 }) do
+      assert(Fs.chmod(dir, mode))
+      assert(asked(tmp, root, base) == 1, dir .. " is open to others, and the kept answer was taken")
+      assert(Fs.chmod(dir, 0x1c0))
+      assert(asked(tmp, root, base) == 0)
+    end
+  end
+  local record = record_of(tmp, root)
+  local text = assert(Fs.read(record))
+  assert(text == "one\n" .. base .. "/tree\n", text)
+  for _, elsewhere in ipairs({ real .. "/tree", base .. "/deep/tree", "", base .. "/tree/.." }) do
+    assert(Fs.write(record, "one\n" .. elsewhere .. "\n"))
+    assert(asked(tmp, root, base) == 1, "a record that names " .. elsewhere .. " was taken")
+  end
+  assert(Fs.rename(record, real .. "/moved"))
+  assert(Fs.symlink(real .. "/moved", record))
+  assert(asked(tmp, root, base) == 1, "a linked record was taken")
+  assert(asked(tmp, root, base) == 0, "the linked record was not replaced")
 end
