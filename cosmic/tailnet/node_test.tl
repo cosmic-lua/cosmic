@@ -1665,6 +1665,69 @@ local function test_an_expired_peer_is_left_out()
   end)
 end
 
+--- A peer whose KeyExpiry passes on control's clock is left out as one
+--- control flags is, though no map flags it: at the map, where it has
+--- passed by then, or between maps, once it does. `skew_ns` is how far
+--- control's clock is ahead of the node's, and `left_ns` how long the
+--- key has left on control's.
+local function a_lapsed_peer_is_left_out(skew_ns: integer, left_ns: integer)
+  local world = new_world()
+  Poll.run(function()
+    local a = assert(Tailnet.start(options(world, "a", 1), WAIT))
+    local b = assert(Tailnet.start(options(world, "b", 2), WAIT))
+    local sock = assert(world.socks[assert(a:netmap()).node_key])
+    eventually(function(): boolean return #sock.peers == 1 end, "b among a's peers")
+    local listener <close> = assert(b:listen(7))
+    do
+      local conn <close> = assert(a:dial("100.64.0.2", 7, { timeout_ns = WAIT }))
+      local _ = conn
+    end
+    world.control_skew_ns = skew_ns
+    local known = world.known[2]!
+    local expiry = Clock.now_ns() + skew_ns + left_ns
+    known.key_expiry = Time.format_rfc3339(expiry)
+    -- To a alone: b would renew its own key.
+    local key = assert(a:netmap()).node_key
+    for _, p in ipairs(world.pollers) do
+      if p.key == key then
+        local text = map_of(world, key)
+        p.queue[#p.queue + 1] = text
+        p.notifier:notify_all()
+      end
+    end
+    eventually(function(): boolean return assert(a:netmap()).peers[1]!.key_expiry ~= "" end, "the expiry in a's map")
+    if left_ns > 0 then
+      assert(#sock.peers == 1 or Clock.now_ns() + skew_ns >= expiry, "left out before its time")
+    end
+    eventually(function(): boolean return #sock.peers == 0 end, "b out of a's peers")
+    assert(Clock.now_ns() + skew_ns >= expiry)
+    assert(not assert(a:netmap()).peers[1]!.expired)
+    local gone, why = a:dial("100.64.0.2", 7, { timeout_ns = Clock.ms(300) })
+    assert(gone == nil and why.kind == "timeout", tostring(why))
+    -- An extended key is a peer again.
+    known.key_expiry = Time.format_rfc3339(Clock.now_ns() + skew_ns + Clock.hours(1))
+    changed(world)
+    eventually(function(): boolean return #sock.peers == 1 end, "b among a's peers again")
+    local conn <close> = assert(a:dial("100.64.0.2", 7, { timeout_ns = WAIT }))
+    local _, _ = conn, listener
+    a:close()
+    b:close()
+  end)
+end
+
+local function test_a_peer_whose_key_expiry_passed_is_left_out()
+  a_lapsed_peer_is_left_out(0, -Clock.hours(1))
+end
+
+local function test_a_peer_whose_key_expires_between_maps_is_left_out()
+  a_lapsed_peer_is_left_out(0, Clock.seconds(1))
+end
+
+--- The peer's key has time left on the node's clock, none on control's.
+local function test_a_peers_key_expiry_is_read_on_controls_clock()
+  a_lapsed_peer_is_left_out(Clock.hours(1), Clock.seconds(1))
+end
+
 --- Under load, WireGuard answers a handshake with a cookie reply, which
 --- names no peer, only where the handshake came from: the socket takes
 --- it there, and the handshake that follows, with the cookie, completes.

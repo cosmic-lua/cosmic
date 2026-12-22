@@ -11,6 +11,7 @@ local Hash = require("cosmic.hash")
 local Net = require("cosmic.net")
 local Netstack = require("cosmic.netstack")
 local Packet = require("cosmic.netstack.packet")
+local Poll = require("cosmic.poll")
 local Rand = require("cosmic.rand")
 local tcp = require("cosmic.netstack.tcp")
 
@@ -346,6 +347,145 @@ local function test_a_dial_to_a_closed_port_is_refused()
   end))
   assert(assert(why).message == "connection refused", tostring(why))
   assert(count(w.a) == 0)
+end
+
+--- A TCP segment from B to A over IPv4.
+local function segment_to_a(source_port: integer, port: integer, seq: integer, ack: integer, flags: integer,
+                            data: string): string
+  local source, destination = Packet.address(B4)!, Packet.address(A4)!
+  local head = string.pack(">I2I2I4I4BBI2I2I2", source_port, port, seq, ack, 5 << 4, flags, 65535, 0, 0) .. data
+  local sum = Packet.checksum(head, Packet.pseudo(source, destination, Packet.TCP, #head))
+  return Packet.ip(source, destination, Packet.TCP, head:sub(1, 16) .. string.pack(">I2", sum) .. head:sub(19))
+end
+
+--- The TCP segments among the packets `stack` sent.
+local function sent_by(stack: Netstack.Stack): {tcp.Segment}
+  local out: mut {tcp.Segment} = {}
+  for _, bytes in ipairs(stack:packets()) do
+    local header = assert(Packet.parse(bytes))
+    out[#out + 1] = assert(tcp.parse(bytes, header.first, header.last))
+  end
+  return out
+end
+
+--- A simultaneous open: the peer answers the SYN of a dial with a bare
+--- SYN of its own, then an ACK. The waiting dial returns, and the
+--- connection carries data both ways.
+local function test_a_dial_that_crosses_the_peers_syn_connects()
+  local w = wire()
+  Poll.run(function()
+    local dialed: Net.Conn? = nil
+    local dial = Poll.spawn(function()
+      dialed = assert(w.a:dial(B4, 80, { timeout_ns = Clock.seconds(10) }))
+    end)
+    -- The dial sends its SYN, and waits.
+    assert(Clock.sleep(0))
+    local syn = sent_by(w.a)[1]!
+    assert(syn.flags == tcp.SYN)
+    w.a:input(segment_to_a(80, syn.source_port, 1000, 0, tcp.SYN, ""))
+    local answer = sent_by(w.a)[1]!
+    assert(answer.flags == tcp.SYN | tcp.ACK and answer.seq == syn.seq and answer.ack == 1001)
+    local next_seq = (syn.seq + 1) & 0xffffffff
+    w.a:input(segment_to_a(80, syn.source_port, 1001, next_seq, tcp.ACK, ""))
+    assert(only_tcb(w.a).state == "ESTABLISHED")
+    assert(dial:join(Clock.seconds(5)))
+    local conn = assert(dialed)
+    assert(conn:write("ping"))
+    local ping = sent_by(w.a)[1]!
+    assert(ping.data == "ping" and ping.seq == next_seq, ping.data)
+    w.a:input(segment_to_a(80, syn.source_port, 1001, (next_seq + 4) & 0xffffffff, tcp.ACK, "pong"))
+    assert(conn:read() == "pong")
+    -- A reset ends it: no listener is looked for at its end either.
+    w.a:input(segment_to_a(80, syn.source_port, 1005, (next_seq + 4) & 0xffffffff, tcp.RST | tcp.ACK, ""))
+    assert(count(w.a) == 0)
+  end)
+end
+
+--- A peer that resets a dial in SYN-RECEIVED ends it, and so does the
+--- dial's own end.
+local function test_a_crossed_syn_then_reset_fails_the_dial()
+  local w = wire()
+  local _conn = assert(w.a:open(B4, 80))
+  local syn = sent_by(w.a)[1]!
+  w.a:input(segment_to_a(80, syn.source_port, 1000, 0, tcp.SYN, ""))
+  local tcb = only_tcb(w.a)
+  assert(tcb.state == "SYN-RECEIVED")
+  w.a:input(segment_to_a(80, syn.source_port, 1001, 0, tcp.RST, ""))
+  assert(count(w.a) == 0 and tcb.failure == "connection reset by peer", tcb.failure)
+end
+
+--- A stack with a connection to B's port 80, whose way out has no room
+--- and which holds data unsent. Asked for room again, it raises: a
+--- stand-in for a defect in the stack's work on the connection.
+local record Held
+  stack: Netstack.Stack
+  conn: Net.Conn
+  tcb: tcp.Tcb
+  clock: mut {integer}
+  --- An ACK from B that has the stack try to send again.
+  ack: string
+end
+
+local function held_data(on_error?: function(message: string)): Held
+  local clock: mut {integer} = { 1000000000 }
+  local raising = false
+  local stack = assert(Netstack.new({
+    addresses = { A4 }, seed = 1, clock = function(): integer return clock[1]! end, on_error = on_error,
+    room = function(_destination: string): integer
+      if raising then error("boom") end
+      return 0
+    end,
+  }))
+  local conn = assert(stack:open(B4, 80))
+  conn:set_timeout(0)
+  local syn = sent_by(stack)[1]!
+  local next_seq = (syn.seq + 1) & 0xffffffff
+  stack:input(segment_to_a(80, syn.source_port, 1000, next_seq, tcp.SYN | tcp.ACK, ""))
+  assert(conn:write("held"))
+  local _ = sent_by(stack)
+  local made: Held = {
+    stack = stack, conn = conn, tcb = only_tcb(stack), clock = clock,
+    ack = segment_to_a(80, syn.source_port, 1001, next_seq, tcp.ACK, "x"),
+  }
+  raising = true
+  return made
+end
+
+--- An error in the stack's own work on a packet, a timer or room on the
+--- way out ends the connection it was on alone: the call returns,
+--- `on_error` hears of it, and the stack goes on.
+local function test_an_error_in_the_stack_ends_one_connection()
+  for _, by in ipairs({ "input", "tick", "writable" }) do
+    local errors: mut {string} = {}
+    local held = held_data(function(message: string) errors[#errors + 1] = message end)
+    local stack = held.stack
+    if by == "input" then
+      stack:input(held.ack)
+      assert(stack.counts.dropped == 1 and stack.counts.why == "an error in the stack", stack.counts.why)
+    elseif by == "tick" then
+      held.clock[1] = assert(stack:deadline())
+      stack:tick()
+    else
+      stack:writable()
+    end
+    assert(#errors == 1 and errors[1]!:find("boom", 1, true) ~= nil, by .. ": " .. tostring(#errors) .. " errors")
+    assert(held.tcb.state == "CLOSED" and count(stack) == 0 and stack.depth == 0, by)
+    local why = held.tcb.failure
+    assert(why == "netstack: an error in the stack", why)
+    local _other = assert(stack:open(B4, 81))
+    assert(#sent_by(stack) == 1, "the stack still sends")
+  end
+end
+
+--- With no `on_error`, the call raises, and the stack still takes the next.
+local function test_an_error_in_the_stack_raises_with_no_handler()
+  local held = held_data()
+  local stack = held.stack
+  local ok, err = pcall(stack.input, stack, held.ack)
+  assert(not ok and tostring(err):find("boom", 1, true) ~= nil, tostring(err))
+  assert(stack.depth == 0 and count(stack) == 0)
+  local _other = assert(stack:open(B4, 81))
+  assert(#sent_by(stack) == 1, "the stack still sends")
 end
 
 local function test_an_abort_resets_the_peer()

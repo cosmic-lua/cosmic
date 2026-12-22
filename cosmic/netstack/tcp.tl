@@ -141,7 +141,8 @@ local record Link
   --- any the stack knew of.
   armed: function(key: string, at: integer)
   --- The Tcb has reached ESTABLISHED from SYN-RECEIVED: a listener's
-  --- accept queue takes it.
+  --- accept queue takes it, or, where this end dialed and the peer's
+  --- bare SYN crossed its own, the dial that waits is woken.
   established: function(key: string)
   --- The Tcb is CLOSED and holds nothing more: the stack forgets it.
   closed: function(key: string)

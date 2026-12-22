@@ -127,6 +127,7 @@ local Time = require("cosmic.time")
 local type Tailscale = require("cosmic.tailscale")
 local type WebTailnet = require("cosmic.web.tailnet")
 local Wireguard = require("cosmic.tailnet.wireguard")
+local Tickers = require("internal.cosmic.ticker")
 
 --- The control server of a node that names none: Tailscale's.
 local DEFAULT_CONTROL <const> = "https://controlplane.tailscale.com"
@@ -602,6 +603,17 @@ local class Node is WebTailnet.Node
   --- Internal: counts the expiry watches armed; a task whose count is no
   --- longer the last does nothing, as a cancel may come after it woke.
   mut expiry_armed: integer
+  --- Internal: when the next key expiry among the last map's peers
+  --- passes on control's clock, as this one's time; nil for none.
+  mut peer_expiry?: integer
+  --- Internal: the loop that drops a peer once its key expires.
+  peer_ticker: Tickers.Ticker
+  --- Internal: when the stack's last error was logged, on the monotonic
+  --- clock; nil before one.
+  mut stack_error_at?: integer
+  --- Internal: the capability version of the connection to control that
+  --- gave the last map.
+  mut version: integer
   --- Internal: the connection to control, while there is one.
   mut client?: Control.Client
   --- Internal: the last network map.
@@ -616,6 +628,9 @@ local class Node is WebTailnet.Node
   mut filter: NodeFilter.Filter
   --- Internal: the WireGuard configuration of each peer set, by node key.
   configured: mut {string: string}
+  --- Internal: the peers of the last map left out for a key expiry
+  --- that passed with no `Expired` flag, by node key.
+  mut lapsed: {string: boolean}
   --- Internal: the disco key of each peer set, by node key: a new one
   --- means the peer restarted.
   discos: mut {string: string}
@@ -950,6 +965,8 @@ local class Node is WebTailnet.Node
     end
     self.derp_text = ""
     self:watch_expiry("")
+    -- The new device has no peers until the next map.
+    self.peer_expiry = nil
     self.endpoints = {}
     self.home_derp = 0
     self.reported_home = 0
@@ -1033,6 +1050,23 @@ local class Node is WebTailnet.Node
         local _, _ = client:close()
       end
     end)
+  end
+
+  --- Internal: drops the peers whose key expired since the last map.
+  function expire_peers(self)
+    local at, map = self.peer_expiry, self.map
+    if self.closed or at == nil or map == nil or at > Clock.now_ns() then return end
+    self:configure(map)
+  end
+
+  --- Internal: logs an error the stack raised, at most one a minute: a
+  --- peer may be able to cause each.
+  function stack_error(self, message: string)
+    local now = Clock.monotonic_ns()
+    local last = self.stack_error_at
+    if last ~= nil and now - last < Clock.seconds(60) then return end
+    self.stack_error_at = now
+    self.log("the network stack dropped a packet or a connection on an error: " .. message)
   end
 
   --- Internal: waits `ns`, unless the node closes or the wait is
@@ -1247,6 +1281,7 @@ local class Node is WebTailnet.Node
       addresses = addresses, keepalive_ns = self.options.keepalive_ns,
       output_parts = function(head: string, rest: string) self:outbound(head, rest) end,
       room = function(destination: string): integer return self:room(destination) end,
+      on_error = function(message: string) self:stack_error(message) end,
     })
     if stack == nil then return nil, why end
     local ok, why2 = self:plane()
@@ -1257,6 +1292,16 @@ local class Node is WebTailnet.Node
     self.stack = stack
     self:spawn(function() stack:run() end)
     self:spawn(function() self:telling_services() end)
+    self:spawn(function()
+      -- The key expiries are wall-clock times, which a sleep of the
+      -- machine or a step of its clock brings nearer: looked at again
+      -- each minute at least.
+      self.peer_ticker:run(Clock.now_ns, function(): integer?
+        local at = self.peer_expiry
+        if at == nil then return nil end
+        return math.min(at, Clock.now_ns() + Clock.seconds(60))
+      end, function() self:expire_peers() end)
+    end)
     for listener in pairs(self.listeners) do
       self:bind(listener, stack)
     end
@@ -1393,13 +1438,37 @@ local class Node is WebTailnet.Node
         end
       end
     end
-    local device = assert(self.device)
     local client = self.client
-    local version = if client ~= nil then client.version else Control.CAPABILITY_VERSION end
+    self.version = if client ~= nil then client.version else Control.CAPABILITY_VERSION end
+    self:configure(map)
+    self.ready:wake()
+  end
+
+  --- Internal: gives the device and the socket the peers of `map`, the
+  --- last, whose keys hold, and removes the others. A key holds until
+  --- control flags it expired or its KeyExpiry passes on control's
+  --- clock, whichever is first, as in Go's expiry manager: control may
+  --- leave the second to the node, which may be cut off from it.
+  function configure(self, map: ControlMap.NetMap)
+    local device, sock = self.device, self.sock
+    if device == nil or sock == nil then return end
+    local version = self.version
     local wanted: mut {string: boolean} = {}
     local peers: mut {SockPeer} = {}
+    local past: mut {string: boolean} = {}
+    local now = self:control_now()
+    local next_expiry: integer? = nil
     for _, p in ipairs(map.peers) do
-      if p.key ~= "" and not p.expired then
+      local expiry = self:expiry_of(p.key_expiry)
+      if p.key ~= "" and not p.expired and expiry ~= nil and expiry <= now then
+        past[p.key] = true
+        if self.lapsed[p.key] == nil then
+          self.log("peer " .. p.name .. ": its node key expired at " .. p.key_expiry)
+        end
+      elseif p.key ~= "" and not p.expired then
+        if expiry ~= nil and (next_expiry == nil or expiry < next_expiry) then
+          next_expiry = expiry
+        end
         -- Hybrid handshakes take both sides at 152 or past: control
         -- tells each side the other's version.
         local hybrid = version >= HYBRID_VERSION and p.cap >= HYBRID_VERSION and p.cap_map[DISABLE_HYBRID] == nil
@@ -1442,7 +1511,14 @@ local class Node is WebTailnet.Node
       if wanted[public] == nil then self.discos[public] = nil end
     end
     sock:set_peers(peers)
-    self.ready:wake()
+    self.lapsed = past
+    if next_expiry == nil then
+      self.peer_expiry = nil
+    else
+      local at = next_expiry - self.skew_ns
+      self.peer_expiry = at
+      self.peer_ticker:armed(at)
+    end
   end
 
   --- Connects to control, registers, and runs the node's tasks in the
@@ -2149,9 +2225,9 @@ function Tailnet.new(opts: Options): Node
     options = opts, store = store, hostname = opts.hostname or "cosmic", control_url = url, auth_key = auth_key,
     log = opts.log or to_stderr, connect = opts.control or Control.connect, make_sock = opts.sock or new_magicsock,
     machine = nil, node_key = nil, disco = nil, enrolled = false, client = nil, map = nil, stack = nil,
-    device = nil, sock = nil, filter = NodeFilter.new({}), configured = {}, discos = {}, by_address = {}, derp_text = "", derp_codes = {}, auth_url = "",
+    device = nil, sock = nil, filter = NodeFilter.new({}), configured = {}, lapsed = {}, discos = {}, by_address = {}, derp_text = "", derp_codes = {}, auth_url = "",
     endpoints = {}, home_derp = 0, reported_home = 0, renew_from = nil, plane_key = "", expiry_text = "", skew_ns = 0,
-    expiry_task = nil, expiry_armed = 0, reporting = false, report_owed = false, report_notifier = nil, listeners = {}, services = {},
+    expiry_task = nil, expiry_armed = 0, peer_expiry = nil, peer_ticker = Tickers.new(), stack_error_at = nil, version = Control.CAPABILITY_VERSION, reporting = false, report_owed = false, report_notifier = nil, listeners = {}, services = {},
     services_changed = false, services_notifier = nil, tagged = false,
     owned = setmetatable({}, { __mode = "k" }), tasks = {},
     ready = { set = {} }, failure = nil, closed = false, started = false,
