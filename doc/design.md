@@ -1272,7 +1272,7 @@ zig keys a C object by its source's path, so it compiles a vendored
 file once for all of them. a record whose anchor does not match fails
 the build by name.
 
-vendored: Lua 5.5, the SQLite amalgamation and twelve of its ext/misc
+vendored: Lua 5.5, the SQLite amalgamation and eight of its ext/misc
 extensions, miniz, bzip2, xz's liblzma (decoder and LZMA2
 encoder), zstd, c-ares, curl, yyjson, expat, nanopb, sha1dc,
 mimalloc, AWS-LC, Mozilla's CA bundle, the IANA time zone database's compiled
