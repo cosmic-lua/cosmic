@@ -754,7 +754,7 @@ local function test_a_load_that_raises_leaves_no_text_and_no_savepoint(tmp: stri
   local text = "a,b\n1,2\n"
   assert(Fs.write(path, text))
   local db = assert(Sqlite.memory())
-  local loads = 0
+  local count = 0
   local sources: {Csv.Source} = { { text = text }, { path = path } }
   for _, source in ipairs(sources) do
     -- Made here, since a refusal outside pcall would end the test.
@@ -769,10 +769,10 @@ local function test_a_load_that_raises_leaves_no_text_and_no_savepoint(tmp: stri
         after = after + 1
       until refused == 0
       assert(after > 1, "a load allocates")
-      loads = loads + after
+      count = count + after
     end
   end
-  for n = 1, loads do
+  for n = 1, count do
     local held = "cosmic_csv_load_" .. tostring(n)
     local ok, why = db:exec("CREATE VIRTUAL TABLE temp.x USING csv(held=" .. held .. ")")
     assert(not ok and tostring(why):find("no text is held as '" .. held .. "'", 1, true) ~= nil, tostring(why))
