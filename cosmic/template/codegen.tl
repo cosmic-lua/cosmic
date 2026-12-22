@@ -76,7 +76,8 @@
 --- so a template's variable is never declared under its own name and can
 --- shadow nothing; `v` (a slot's value, in a block of its own, and
 --- `_one`'s parameter), `s1`, `s2` and so on (the text of each slot
---- of a piece that joins it to others or to literal text), `T` (`_one`'s type parameter), and the helpers
+--- that is joined to others or to literal text, or is all a function
+--- makes), `T` (`_one`'s type parameter), and the helpers
 --- `_one`, `_text`, `_rtext`, `_ftext`, `_attr`, `_url`, `_lurl`, `_part`, `_json`,
 --- `_sel`, `_wsel`, `_trig` and `_turl`; a module that
 --- is required is named by the last word of its path, or that word, `_`
