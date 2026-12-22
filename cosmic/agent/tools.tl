@@ -25,9 +25,7 @@
 
 local AgentMcp = require("cosmic.agent.mcp")
 local Clock = require("cosmic.clock")
-local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
-local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
 local AgentGithub = require("cosmic.agent.github")
 local type AgentEdit = require("cosmic.edit")
@@ -42,14 +40,6 @@ local Worker = require("cosmic.agent.worker")
 local record Tools
   --- A JSON object.
   type Object = {string: Json.Value}
-
-  --- A text less its dropped bullets, and the prefixes that started none ([`Tools.without_bullets`]).
-  record Dropped
-    --- The text with the bullets taken out.
-    text: string
-    --- Each prefix that started no bullet.
-    lost: {string}
-  end
 
   --- Who may call a tool: the model, code (a snippet of run, by [`Host.use`]), or both.
   enum Callers
@@ -835,47 +825,9 @@ local KEPT_TABLES <const> = "Tables: sessions (id, cwd, started (Unix time), mod
   "FTS5 over outputs.text (rowid = outputs.id): outputs_fts MATCH '\"some text\"' (3 characters or more), " ..
   "snippet(outputs_fts, 0, '>>', '<<', '...', 64), ORDER BY rank. ?1 is this session's id."
 
---- `text` without each bullet line (`- `) that starts with one of the comma-apart prefixes of `spec`, such as
---- `Host.sed,Json.read`, and the prefixes no bullet started with (a [`Tools.Dropped`]). An ablation of the run text for the evals
---- (eval/agent --drop sets COSMIC_RUN_TEXT_DROP): the bullet is gone at render time, with no template edit.
-function Tools.without_bullets(text: string, spec: string): Tools.Dropped
-  local prefixes: mut {string} = {}
-  for prefix in spec:gmatch("[^,]+") do
-    prefixes[#prefixes + 1] = prefix
-  end
-  local seen: mut {string: boolean} = {}
-  local kept: mut {string} = {}
-  for line in (text .. "\n"):gmatch("(.-)\n") do
-    local dropped = false
-    for _, prefix in ipairs(prefixes) do
-      if line:sub(1, 2 + #prefix) == "- " .. prefix then
-        dropped = true
-        seen[prefix] = true
-      end
-    end
-    if not dropped then kept[#kept + 1] = line end
-  end
-  local lost: mut {string} = {}
-  for _, prefix in ipairs(prefixes) do
-    if seen[prefix] == nil then lost[#lost + 1] = prefix end
-  end
-  return { text = table.concat(kept, "\n"), lost = lost }
-end
-
---- The description of the run tool, with or without `commands`: its template, less the bullets COSMIC_RUN_TEXT_DROP
---- names, which only the evals set (a prefix that starts no bullet is said on standard error, so a typo is not read
---- as an ablation).
+--- The description of the run tool, with or without `commands`: its template, filled.
 local function run_description(commands: boolean): string
-  local text = RunText.render({ kb = RUN_BYTES // 1024, tables = KEPT_TABLES, commands = commands })
-  local spec = Env.get("COSMIC_RUN_TEXT_DROP")
-  if spec == nil or spec == "" then return text end
-  local dropped = Tools.without_bullets(text, spec)
-  -- Said once, against the full text: the text without commands lacks Host.bash, which a spec may name.
-  if not commands then return dropped.text end
-  for _, prefix in ipairs(dropped.lost) do
-    local _, _ = Fs.put(Fs.stderr, "COSMIC_RUN_TEXT_DROP: no bullet of the run text starts with " .. prefix .. "\n")
-  end
-  return dropped.text
+  return RunText.render({ kb = RUN_BYTES // 1024, tables = KEPT_TABLES, commands = commands })
 end
 
 --- The run text where a snippet runs no program: it names no Host.bash. [`Tools.definitions`] shows it in place of
@@ -948,6 +900,15 @@ end
 --- `commands`, since a snippet then runs no program. A run tool given a description of its own keeps it.
 function Tools.described(t: Tools.Tool, commands?: boolean): string
   return if t.description == RUN_TEXT and commands ~= true then RUN_WITHOUT_COMMANDS else t.description end
+end
+
+--- The tools of [`Tools.all`] with `text` for run's description: what the model reads of it, with or without commands.
+function Tools.with_run_text(text: string): {Tools.Tool}
+  local out: mut {Tools.Tool} = {}
+  for _, t in ipairs(ALL) do
+    out[#out + 1] = if t.name == "run" then { ...t, description = text } else t end
+  end
+  return out
 end
 
 --- The tools of `tools` the model may call ([`Tools.for_model`]), as the Messages API takes them. The last is a cache breakpoint: the tools come first in a request, and

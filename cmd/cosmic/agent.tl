@@ -571,6 +571,17 @@ local function sweep_after(r: Run, got: Flags.Parsed, s: Agent.Session)
   end
 end
 
+--- The tools a run offers the model: the stock ones, run's text from the file `--run-text` names where `got` gives
+--- it. Nil and why where the file cannot be read or is empty.
+local function tools_of(got: Flags.Parsed): {Tools.Tool}?, string
+  local path = got.values["--run-text"]
+  if path == nil then return Tools.all(), "" end
+  local text, why = Fs.read(path)
+  if text == nil then return nil, "--run-text " .. path .. ": " .. tostring(why) end
+  if text:match("^%s*$") then return nil, "--run-text " .. path .. ": it is empty" end
+  return Tools.with_run_text(text), ""
+end
+
 --- The session the options of `got` name, kept in `db`, or nil and why.
 --- With no --session, it is the newest in the directory under --continue or --fork, or where `newest`, and else a
 --- fresh one. `items` are what the prompt carries beside its words: sound on a provider that takes none, or more than
@@ -665,6 +676,8 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
   local commands = got.set["--commands"] == true
   local modules, modules_why = modules_of(got)
   if modules == nil and modules_why ~= "" then return refused(modules_why) end
+  local tools, tools_why = tools_of(got)
+  if tools == nil then return refused(tools_why) end
   local now = Clock.now_ns() // Clock.seconds(1)
   if id == nil then
     -- A fork copies all the other session kept; this run goes on in the copy, and the other is left as it was.
@@ -707,7 +720,7 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
   -- A held session's starter said which instructions files it left out ([`session_policy`]).
   local skipped = if r.io.env("COSMIC_AGENT_HELD") == "1" then nil else r.complain end
   local s = Agent.new({ model = model, effort = got.values["--effort"], sign = sign, base_url = base,
-    provider = chosen.provider, cwd = here,
+    provider = chosen.provider, cwd = here, tools = tools,
     send = r.io.send, system = Prompt.build(here, Prompt.contexts(here, skipped),
       { commands = commands, loads = modules, github = if github ~= nil then github.prefix else nil end }),
     sandbox = if policy == nil then nil else { policy } end, commands = commands, modules = modules,
@@ -1237,11 +1250,16 @@ local function prompt(r: Run, got: Flags.Parsed): integer
     r.complain("prompt: " .. servers_why)
     return bare.refused
   end
+  local tools, tools_why = tools_of(got)
+  if tools == nil then
+    r.complain("prompt: " .. tools_why)
+    return bare.refused
+  end
   local commands = got.set["--commands"] == true
   -- The system prompt, then the working directory and the MCP servers that follow it, then the tools.
   local parts: mut {string} = { Prompt.build(here, Prompt.contexts(here, r.complain), { commands = commands,
     loads = loads, github = if forge ~= false then forge.prefix else nil end }), Prompt.where(here, servers) }
-  for _, t in ipairs(Tools.all()) do
+  for _, t in ipairs(tools) do
     parts[#parts + 1] = "<tool name=\"" .. t.name .. "\">\n" .. Tools.described(t, commands) .. "\n</tool>"
   end
   say(r.io, table.concat(parts, "\n\n"))
@@ -1392,7 +1410,7 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string): Holding
   -- projected one is a link into a directory swapped whole) is still read
   -- anew at each exchange.
   local named: mut {string} = { got.values["--mcp"] or mcp_config(r), r.io.env("SSL_CERT_FILE") or "",
-    r.io.env("GITHUB_APP_KEY_FILE") or "" }
+    r.io.env("GITHUB_APP_KEY_FILE") or "", got.values["--run-text"] or "" }
   local token = r.io.env("ANTHROPIC_IDENTITY_TOKEN_FILE") or ""
   if token ~= "" then
     named[#named + 1] = Fs.dirname(if token:sub(1, 1) == "/" then token else here .. "/" .. token end)

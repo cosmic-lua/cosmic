@@ -4,6 +4,7 @@ local Agent = require("eval.agent")
 local AgentMcp = require("cosmic.agent.mcp")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
+local Runs = require("eval.runs")
 local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
 
@@ -49,13 +50,26 @@ local function test_the_command_line_names_tools_a_fixture_and_tasks()
   assert(assert(options({ "--tool", "a=/c", "--fixture", "/f", "--out", "/o" }).tools[1]).effort == nil)
   assert(assert(options({ "--tool", "a=cosmic", "--fixture", "/f", "--out", "/o" }).tools[1]).path == "cosmic")
   assert(Agent.parse({ "--tool", "a=/c", "--effort", "a=hard", "--fixture", "/f", "--out", "/o" }) == nil)
-  assert(Agent.parse({ "--effort", "a=low", "--tool", "a=/c", "--fixture", "/f", "--out", "/o" }) == nil)
+  -- A value another replaces is still one the option takes.
+  assert(Agent.parse({ "--tool", "a=/c", "--effort", "hard", "--effort", "a=low", "--fixture", "/f", "--out", "/o",
+    "--testdata", "/td" }) == nil)
+  assert(Agent.parse({ "--tool", "a=/c", "--drop", ",", "--drop", "a=Host.x", "--fixture", "/f", "--out", "/o",
+    "--testdata", "/td" }) == nil)
+  -- An option may name a tool given after it, but not one that is not given.
+  assert(assert(options({ "--effort", "a=low", "--tool", "a=/c", "--fixture", "/f", "--out", "/o" }).tools[1]).effort == "low")
+  for _, option in ipairs({ "--effort", "--drop", "--against-as" }) do
+    assert(Agent.parse({ "--tool", "a=/c", option, "z=low", "--against", "/x", "--fixture", "/f", "--out", "/o" }) == nil, option)
+  end
+  for _, option in ipairs({ "--arm", "--control", "--commands" }) do
+    assert(Agent.parse({ "--tool", "a=/c", option, "z", "--fixture", "/f", "--out", "/o" }) == nil, option)
+  end
   for _, bad in ipairs({ { "--fixture", "/f", "--out", "/o" }, { "--tool", "t=/c", "--out", "/o" },
       { "--tool", "t", "--fixture", "/f", "--out", "/o" }, { "--tool", "t=/c", "--tool", "t=/d", "--fixture", "/f",
           "--out", "/o" }, { "--tool", "t=/c", "--fixture", "/f", "--out", "/o", "--tasks", "nope" },
       { "--tool", "t=/c", "--fixture", "/f", "--out", "/o", "--reps", "0" }, { "--tool" },
       { "--tool", "t=bin/cosmic", "--fixture", "/f", "--out", "/o" }, { "--tool", "t=/c", "--fixture", "f", "--out", "/o" },
-      { "--tool", "t=/c", "--fixture", "/f", "--out", "evals/x" } }) do
+      { "--tool", "t=/c", "--fixture", "/f", "--out", "evals/x" }, { "--tool", "t=/c", "--fixture", "/f", "--out", "/o",
+          "word" }, { "--tool", "t=/c", "--fixture", "/f", "--out", "/o", "--drop", "," } }) do
     assert(Agent.parse(bad) == nil, table.concat(bad, " "))
   end
 end
@@ -219,10 +233,9 @@ local function test_a_report_of_no_task_is_its_totals()
       "$0.250 in all\n", report)
 end
 
---- `--control` names a tool given before it; the report puts each other tool against the controls' spread, and
+--- `--control` names a tool; the report puts each other tool against the controls' spread, and
 --- shows the tuned tasks apart from the held-out ones.
 local function test_a_report_puts_a_tool_against_its_controls_and_the_held_out_tasks_apart()
-  assert(Agent.parse({ "--control", "a", "--tool", "a=/c", "--fixture", "/f", "--out", "/o" }) == nil)
   local controlled = assert(options({ "--tool", "a=/c", "--tool", "b=/c", "--control", "a", "--fixture", "/f", "--out", "/o" }).controls)
   assert(controlled[1] == "a")
   local tune: Agent.Task = { name = "tune", prompt = "p", truth = "t", check = "c" }
@@ -855,7 +868,6 @@ end
 local function test_a_task_of_a_testdata_project_copies_it_and_runs_its_setup()
   local base = { "--tool", "t=/c", "--fixture", "/f", "--out", "/o", "--tasks", "shop-make-build", "--reps", "1" }
   assert(Agent.parse(base) == nil)
-  assert(Agent.parse({ "--commands", "t", "--tool", "t=/c", "--fixture", "/f", "--out", "/o" }) == nil)
   assert(Agent.parse({ "--tool", "t=/c", "--testdata", "td", "--fixture", "/f", "--out", "/o" }) == nil)
   local o = options({ "--tool", "t=/c", "--tool", "u=/d", "--commands", "t", "--testdata", "/td", "--fixture", "/f",
     "--out", "/o", "--tasks", "shop-make-build", "--reps", "1" })
@@ -1085,6 +1097,12 @@ local function test_an_earlier_arm_that_ran_the_same_binary_is_set_against_an_ar
   assert(both["p"] == nil and both["q"] == nil and both["old"] == e)
 end
 
+local function test_an_arms_process_is_told_its_arm_though_the_line_ends_its_options()
+  local o = options(Agent.arm_words("b", { "--testdata", "/td", "--tool", "a=/c", "--tool", "b=/c", "--fixture", "/f",
+    "--out", "/o", "--" }))
+  assert(#o.arms! == 1 and o.arms![1] == "b")
+end
+
 local function test_an_arm_process_that_crashed_is_told_apart_from_one_that_stopped()
   assert(Agent.arm_ended(0))
   assert(not Agent.arm_ended(1) and not Agent.arm_ended(2) and not Agent.arm_ended(nil))
@@ -1132,7 +1150,7 @@ local function test_a_template_task_draws_its_target_by_the_seed_the_task_and_th
   assert(Agent.bound(plain, 7, 1) == plain)
   assert(options({ "--tool", "a=/a", "--fixture", "/f", "--out", "/o", "--seed", "3" }).seed == 3)
   local bad, why = Agent.parse({ "--tool", "a=/a", "--fixture", "/f", "--out", "/o", "--seed", "-1" })
-  assert(bad == nil and why:find("--seed takes an integer", 1, true) ~= nil, why)
+  assert(bad == nil and why:find("--seed takes a whole number, at least 0", 1, true) ~= nil, why)
 end
 
 local function test_at_least_eight_tasks_are_templates_and_every_target_fills_every_name()
@@ -1220,4 +1238,195 @@ local function test_the_seed_reaches_each_runs_target_and_each_target_has_its_tr
   end
   assert(#one_truths == n and n > 1, tostring(#one_truths))
   assert(#two_truths >= 1 and table.concat(one, ",") ~= table.concat(two, ","), table.concat(one, ","))
+end
+
+--- What the tool of the tests of `--drop` prints: a prompt whose AGENTS.md shows a tool too, then the run tool.
+local RUN_TEXT <const> = "Run a program.\n- Host.sed(x): a\n- Host.sort(y): b\n- `..` joins\nlast"
+
+--- [`Agent.ablate`] of a tool with `drop` through a fake whose `agent prompt` prints `RUN_TEXT`, or the text given it
+--- where `takes`: what it answered, the text it wrote, and the command lines it ran.
+local function ablated(drop: string?, takes: boolean): (boolean, string, string?, {string})
+  local wrote: string? = nil
+  local path = ""
+  local ran: mut {string} = {}
+  local system: Agent.System = {
+    retarget = function(_: string, _: string, _: string) end,
+    fresh = function(prefix: string): string return "/tmp/" .. prefix end,
+    discard = function(_: string) end,
+    run = function(argv: {string}, _: string, _: {string: string}?, _: integer): Agent.Output
+      local line = table.concat(argv, " ")
+      ran[#ran + 1] = line
+      local text = RUN_TEXT
+      if argv[4] == "--run-text" then
+        if not takes then
+          return { code = 2, stdout = "", stderr = "no such option: --run-text\n" }
+        end
+        text = assert(wrote)
+      end
+      return { code = 0, stdout = '<tool name="run">\nnot this\n</tool>\n\n<tool name="run">\n' .. text .. "\n</tool>\n",
+        stderr = "" }
+    end,
+    spent = function(_: string, _: string): Agent.Spent? return nil end,
+    put = function(to: string, text: string)
+      path, wrote = to, text
+    end,
+    serve = function(_: {string}, _: string, _: string, _: integer): (string, function()) | (nil, string)
+      return nil, "none"
+    end,
+  }
+  local ok, why = Agent.ablate({ name = "a", path = "/c", drop = drop, commands = true }, "/o", system, {})
+  if ok ~= nil then assert(ok.run_text == (if drop ~= nil then path else nil end), ok.run_text) end
+  return ok ~= nil, tostring(why), wrote, ran
+end
+
+local function test_dropped_bullets_are_taken_out_of_the_tools_own_run_text()
+  local ok, why, wrote, ran = ablated("Host.sed,`..`", true)
+  assert(ok, why)
+  assert(wrote == "Run a program.\n- Host.sort(y): b\nlast", wrote)
+  -- Another text is another file: a refused call changes none that a running arm reads.
+  local _, _, _, other = ablated("Host.sort", true)
+  assert(#other == 2 and other[2] ~= ran[2], other[2])
+  assert(#ran == 2 and ran[1] == "/c agent prompt --commands" and
+      ran[2]!:find("^/c agent prompt %-%-run%-text /o/a/run_text%-%x+%.txt %-%-commands$") ~= nil, table.concat(ran, "; "))
+  local none, _, nothing, idle = ablated(nil, true)
+  assert(none and nothing == nil and #idle == 0)
+  -- Two prefixes may start the same bullet.
+  assert(Agent.without_bullets(RUN_TEXT, "Host.s,Host.sed") == "Run a program.\n- `..` joins\nlast")
+end
+
+local function test_a_drop_that_starts_no_bullet_is_refused_before_any_run()
+  for _, typo in ipairs({ "Host.sed,Host.nope", "sed", "Run" }) do
+    local ok, why, wrote, ran = ablated(typo, true)
+    assert(not ok and wrote == nil and #ran == 1, typo)
+    assert(why:find("tool a: no bullet of the run text starts with " .. (typo:match("[^,]+$") or ""), 1, true) ~= nil, why)
+  end
+  -- So is a tool that takes no text.
+  local ok, why = ablated("Host.sed", false)
+  assert(not ok and why:find("no such option: --run-text", 1, true) ~= nil, why)
+end
+
+local function test_a_run_the_database_refuses_once_is_put_again()
+  local tries, told = 0, 0
+  local function put_after(failures: integer): function(): (true) | (nil, string)
+    tries, told = 0, 0
+    return function(): (true) | (nil, string)
+      tries = tries + 1
+      if tries <= failures then return nil, "database is locked" end
+      return true
+    end
+  end
+  local function failed(why: string)
+    assert(why == "database is locked")
+    told = told + 1
+  end
+  assert(Agent.keep(put_after(1), failed))
+  assert(tries == 2 and told == 1)
+  local ok, why = Agent.keep(put_after(100), failed)
+  assert(ok == nil and why == "database is locked" and tries == 5 and told == 4, tostring(tries))
+end
+
+--- What `agent ask` is given for the task `name`, for a tool with a run text of its own.
+local function asked_for(name: string): string
+  local o = options({ "--tool", "t=/c", "--fixture", "/f", "--out", "/o", "--tasks", name, "--reps", "1" })
+  o = { ...o, tools = { { name = "t", path = "/c", run_text = "/o/t/text" } } }
+  local asked = ""
+  local system: Agent.System = {
+    retarget = function(_: string, _: string, _: string) end,
+    fresh = function(prefix: string): string return "/tmp/" .. prefix .. "1" end,
+    discard = function(_: string) end,
+    run = function(argv: {string}, _: string, _: {string: string}?, _: integer): Agent.Output
+      if argv[2] == "agent" then asked = table.concat(argv, " ") end
+      return { code = 0, stdout = "", stderr = "" }
+    end,
+    spent = function(_: string, _: string): Agent.Spent? return nil end,
+    put = function(_: string, _: string) end,
+    serve = function(_: {string}, _: string, _: string, _: integer): (string, function()) | (nil, string)
+      return nil, "none"
+    end,
+  }
+  local _ = Agent.execute(o, system, "k", {}, function(_: string, _: string) end)
+  return asked
+end
+
+local function test_a_task_that_changes_sources_is_granted_them_and_a_dropped_bullet_gives_a_text()
+  assert(asked_for("append-many"):find("--grant .:rwxc --run-text /o/t/text Add the line", 1, true) ~= nil,
+    asked_for("append-many"))
+  assert(asked_for("todos"):find("--grant", 1, true) == nil)
+  -- Each task on the fixture that is checked by the hash of a source changes one.
+  for _, task in ipairs(Agent.tasks) do
+    if task.fixture == nil then
+      local hashed = task.check:find("sha256sum", 1, true) ~= nil
+      assert(hashed == (task.edits_sources == true), task.name)
+    end
+  end
+end
+
+--- A round of one run by [`Agent.main`] with `more` on its command line, in `tmp`: its exit status, how often the agent
+--- was asked, how often the round paused, which calls `paused`, and the last command line the agent was asked by.
+local function round_of(tmp: string, more: {string}, paused?: function()): (integer, integer, integer, {string})
+  assert(Fs.write(tmp .. "/cosmic", "a binary"))
+  local asked, pauses = 0, 0
+  local line: {string} = {}
+  local shown = RUN_TEXT
+  local system: Agent.System = {
+    retarget = function(_: string, _: string, _: string) end,
+    fresh = function(prefix: string): string return "/tmp/" .. prefix .. "1" end,
+    discard = function(_: string) end,
+    run = function(argv: {string}, _: string, _: {string: string}?, _: integer): Agent.Output
+      if argv[3] == "ask" then
+        asked = asked + 1
+        line = argv
+      end
+      if argv[4] == "--run-text" then shown = assert(Fs.read(argv[5]!)) end
+      local said = if argv[3] == "prompt" then '<tool name="run">\n' .. shown .. "\n</tool>\n" else "x.tl:1\n" end
+      return { code = 0, stdout = said, stderr = "" }
+    end,
+    spent = function(_: string, _: string): Agent.Spent? return nil end,
+    put = function(path: string, text: string)
+      assert(Fs.write(path, text))
+    end,
+    serve = function(_: {string}, _: string, _: string, _: integer): (string, function()) | (nil, string)
+      return nil, "none"
+    end,
+  }
+  local argv: mut {string} = { "--tool", "a=" .. tmp .. "/cosmic", "--fixture", "/f", "--out", tmp .. "/out", "--tasks",
+    "todos", "--reps", "1" }
+  for _, word in ipairs(more) do
+    argv[#argv + 1] = word
+  end
+  local code = Agent.main(argv, { system = system, env = { ANTHROPIC_API_KEY = "k" }, pause = function()
+    pauses = pauses + 1
+    if paused ~= nil then paused() end
+  end })
+  return code, asked, pauses, line
+end
+
+local function test_a_round_with_a_mistyped_drop_asks_no_agent(tmp: string)
+  local code, asked = round_of(tmp, { "--drop", "Host.nope" })
+  assert(code == 2 and asked == 0, tostring(code) .. " " .. tostring(asked))
+end
+
+local function test_a_round_gives_its_agent_the_run_text_less_the_dropped_bullets(tmp: string)
+  local code, asked, _, line = round_of(tmp, { "--drop", "Host.sed" })
+  assert(code == 0 and asked == 1)
+  local file: string? = nil
+  for i, word in ipairs(line) do
+    if word == "--run-text" then file = line[i + 1] end
+  end
+  assert(Fs.read(assert(file)) == "Run a program.\n- Host.sort(y): b\n- `..` joins\nlast")
+end
+
+local function test_a_round_keeps_a_paid_run_whose_row_was_refused_once(tmp: string)
+  local path = tmp .. "/runs.db"
+  local db = assert(Runs.open(path))
+  assert(db:exec("CREATE TRIGGER refuse BEFORE INSERT ON runs BEGIN SELECT RAISE(ABORT, 'refused'); END"))
+  local code, asked, pauses = round_of(tmp, { "--db", path }, function()
+    assert(db:exec("DROP TRIGGER refuse"))
+  end)
+  assert(code == 0 and asked == 1 and pauses == 1, tostring(code) .. " " .. tostring(asked) .. " " .. tostring(pauses))
+  assert(#assert(Runs.results(db, "out")) == 1)
+  local _, _ = db:close()
+  -- The round that goes on asks for it no more.
+  local _, again = round_of(tmp, { "--db", path })
+  assert(again == 0)
 end
