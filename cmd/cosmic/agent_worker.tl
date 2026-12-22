@@ -50,6 +50,7 @@ local Pipeline = require("internal.build.pipeline")
 local Rewrite = require("lang.rewrite")
 local Poll = require("cosmic.poll")
 local Worker = require("cosmic.agent.worker")
+local Sandbox = require("cosmic.sandbox")
 local Store = require("cosmic.store")
 local StandardText = require("internal.build.standard_text")
 local String = require("cosmic.string")
@@ -648,6 +649,29 @@ local function checks_of(loading: Loading): Host.Checks
   end
 end
 
+--- The error a write that the sandbox refuses gives: EROFS on Linux (30, with no name in [`cosmic.sys`]), whose root holds
+--- a path read-only by its mount, and EPERM on macOS. EACCES is none: a file's own mode refuses a read by it too.
+local REFUSED <const> = if Sandbox.on_macos() then sys.EPERM else 30 end
+
+--- What `value`, which a snippet raised, says: where that is a file and why a write of it was refused, as a call of Fs
+--- fails (`cosmic/x.tl: Read-only file system`), and the sandbox holds the file read-only beneath one of `held`, which
+--- name holds it and the --grant that reopens it too, as Host.write says ([`Policy.held_why`]).
+local function raised(value: any, held: {string}): string
+  local said = String.as_utf8(tostring(value))
+  local why = Failure.system(REFUSED)
+  local ending = ": " .. why.message
+  if said:sub(-#ending) ~= ending then return said end
+  -- What stands before it (`error("write: " .. why)`, which adds its line too) is no part of the path, though a name may
+  -- hold a colon: better no hint than that of another path.
+  local path = said:sub(1, -#ending - 1):gsub("^.*: ", "")
+  -- The policy module is loaded only for a refused write; where it cannot be, the failure is told as it is.
+  local ok, holds = pcall(function(): string?
+    return require("cosmic.agent.policy").held_why(".", path, why, held)
+  end)
+  if ok and holds ~= nil then return said .. ": " .. holds end
+  return said
+end
+
 --- The response line to the request `line` holds, checked by `kept` and run within `capture`, its calls sent on `channel`;
 --- the MCP modules a snippet requires are made into `modules`, which `kept` reads.
 local function answer_to(loading: Loading, modules: Modules, capture: Capture, channel: Channel, line: string): Answer
@@ -714,7 +738,7 @@ local function answer_to(loading: Loading, modules: Modules, capture: Capture, c
   -- The agent sends each request an integer id, which marks its output.
   local answer = capture:run(if id is integer then id else 0 end, function(): Answer
     local done, value = pcall(function(): any return (chunk()) end)
-    if not done then return { ok = false, error = String.as_utf8(tostring(value)) } end
+    if not done then return { ok = false, error = raised(value, held) } end
     if value == nil then return { ok = true } end
     return { ok = true, value = value_of(value) }
   end)
