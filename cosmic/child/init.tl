@@ -346,7 +346,8 @@ local record Options
   ---   /dev/stderr into it, and, with `tmp`, a /tmp that is a tmpfs of 256
   ---   MiB, noexec unless a grant of "/tmp" with no `from` has the letters
   ---   `rwxc`, `TMPDIR` naming it (or a `set_env` TMPDIR beneath /tmp,
-  ---   which the program makes), gone with the sandbox. Landlock
+  ---   which the program makes, or one in a directory granted `w` and
+  ---   `c`), gone with the sandbox. Landlock
   ---   holds the same grants from inside, with the root's own /proc and
   ---   /tmp added to it; it cannot list the root's directories above a
   ---   grant. A `u` grant is held by Landlock ABI 9 where there is one;
@@ -418,7 +419,8 @@ local record Options
   ---   environment and `set_env` the ones set: the child's whole
   ---   environment, so `env` beside `policy` raises. `tmp` makes a fresh
   ---   directory the child may write, `TMPDIR` naming it (over a
-  ---   variable of the policy's), removed after the child is settled; under
+  ---   variable of the policy's, but a `set_env` TMPDIR in a directory
+  ---   granted `w` and `c` stays), removed after the child is settled; under
   ---   `isolate` file, the sandbox's own /tmp instead.
   --- - `limits` are rlimits on every process of the child: 1024 open
   ---   files (this process's own hard limit where that is lower) unless
@@ -2866,16 +2868,20 @@ local function reruns_core(merged: Rules.Policy, core_grant: Rules.Path, base?: 
   return core ~= nil and reaching(core, runs_in, base) ~= ""
 end
 
---- Whether `chosen`, the TMPDIR a policy's `set_env` names under `tmp`,
---- stays: a normalized path beneath /tmp, with no empty, `.` or `..`
---- component, which the program makes in the /tmp it has. Any other value
---- is /tmp.
-local function tmpdir_kept(chosen?: string): boolean
-  if chosen == nil or chosen:find("^/tmp/[^/]") == nil then return false end
+--- Whether the TMPDIR `merged`'s `set_env` names under `tmp` stays: a
+--- normalized absolute path, with no empty, `.` or `..` component, that
+--- the grants let the program write and make files in, or, where `own` is
+--- true (`isolate` file), one beneath the /tmp it has, which it makes
+--- there. Any other value is the directory `tmp` makes.
+local function tmpdir_kept(merged: Rules.Policy, own: boolean): boolean
+  local chosen = (setup_of(merged).set_env or {})["TMPDIR"]
+  if chosen == nil or chosen:find("^/[^/]") == nil then return false end
   for part in chosen:gmatch("[^/]*") do
     if part == "." or part == ".." then return false end
   end
-  return chosen:find("//", 1, true) == nil and chosen:sub(-1) ~= "/"
+  if chosen:find("//", 1, true) ~= nil or chosen:sub(-1) == "/" then return false end
+  if own and chosen:find("^/tmp/") ~= nil then return true end
+  return require("cosmic.sandbox").allows(merged, chosen, "wc").ok
 end
 
 --- What [`held_to`] starts a relaunch `given` from under `nest` (`nest`
@@ -3427,7 +3433,7 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
     group = if user ~= nil and drop == nil then user.gid else nil end }
   if root ~= nil then
     sandbox.unveil = root -- checked: field_fixed
-    if setup_of(merged).tmp == true and not tmpdir_kept((setup_of(merged).set_env or {}).TMPDIR) then -- checked: map_field
+    if setup_of(merged).tmp == true and not tmpdir_kept(merged, true) then
       env.TMPDIR = "/tmp" -- checked: map_field
     end
   end
@@ -3444,6 +3450,7 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   local over_count = count_refused(merged, nest, file, boots, grants, layer, root)
   if over_count ~= "" then return nil, Failure.new(over_count) end
   return { path = path, env = env, tmp = "", wants_tmp = setup_of(merged).tmp == true and not file,
+    keeps_tmpdir = tmpdir_kept(merged, false),
     layer = if boots then layer else nil end,
     sandbox = sandbox, cwd = if file then base else nil end, user = user, drop = drop, nests = nest,
     argv = run_argv, fds = if relaunch ~= nil then relaunch.fds else nil end,
@@ -3617,6 +3624,7 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
     rlimits = profile.rlimits,
   }
   return { path = path, env = env, tmp = "", wants_tmp = setup_of(merged).tmp, tmp_parameter = profile.tmp, -- checked: nil_not_allowed*2
+    keeps_tmpdir = tmpdir_kept(merged, false),
     sandbox = sandbox, nests = false, seatbelt = true, argv = run_argv,
     fds = if relaunch ~= nil then relaunch.fds else nil end, relay = if relayed then require("cosmic.sandbox").connects(merged) else nil end,
     seatbelt_policy = policy, seatbelt_options = options }
@@ -4369,7 +4377,7 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
   if pty ~= nil and pty.streams[0] == true then
     terminal = if pty.name ~= nil then pty.name else true end
   end
-  local called, pid, trouble, errno = pcall(raw.spawn, { path = path, argv = run_argv, environment = env, cwd = cwd, -- checked: overload_none -- untyped: call
+  local called, pid, trouble, errno = pcall(raw.spawn, { path = path!, argv = run_argv, environment = env, cwd = cwd,
     stdin = slots[0], stdout = slots[1], stderr = slots[2], process_group = grouped, fds = extra, sandbox = sandbox, credentials = credentials, terminal = terminal, ends_with_parent = opts.ends_with_parent == true or (early ~= nil and held ~= nil and held.seatbelt == true) })
   if not called then
     unwire(wiring, false)
@@ -4392,9 +4400,10 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
     end
     -- The errno stays the cause a caller tests; the words say the step
     -- and why it may have come.
-    local said = "child: start: " .. trouble .. spawn_hint(trouble, errno, held, argv, opts, path, slots)
-    if errno == nil or errno == 0 then return nil, Failure.new(said) end
-    return nil, Failure.system(errno, nil, said)
+    local reason, code = trouble!, errno or 0
+    local said = "child: start: " .. reason .. spawn_hint(reason, code, held, argv, opts, path, slots)
+    if code == 0 then return nil, Failure.new(said) end
+    return nil, Failure.system(code, nil, said)
   end
   local deadline: integer?
   local timeout = opts.timeout_ns

@@ -10,15 +10,19 @@ local Http = require("cosmic.http")
 local Test = require("cosmic.test")
 local VendorLibs = require("internal.build.vendor_libs")
 
-Test.policy{ grants = { { path = "build.zig", letters = "r" } } }
+Test.policy{ grants = { { path = "build.zig", letters = "r" }, { path = "core", letters = "r" } } }
 
---- The text of build.zig's `vendorLibraries`, the function that compiles
---- the libraries.
-local function vendor_libraries_source(): string
+--- The text of build.zig's function `name`.
+local function function_source(name: string): string
   local source = assert(Fs.read("build.zig"))
-  local from = assert(source:find("\nfn vendorLibraries(", 1, true))
+  local from = assert(source:find("\nfn " .. name .. "(", 1, true))
   local to = assert(source:find("\n}\n", from, true))
   return source:sub(from, to)
+end
+
+--- The text of `vendorLibraries`, the function that compiles the libraries.
+local function vendor_libraries_source(): string
+  return function_source("vendorLibraries")
 end
 
 --- The libraries are build.zig's `vendor_library_names`, in its order,
@@ -51,31 +55,77 @@ local function test_the_trees_are_those_the_libraries_compile_from()
   assert(count >= #VendorLibs.trees, tostring(count))
 end
 
---- A file of the tree's own that `vendorLibraries` compiles is one the key
---- reads: none is the core's own C, Teal or Zig, which the key leaves out.
-local function test_the_own_files_the_libraries_compile_are_keyed()
-  local count = 0
-  for path in vendor_libraries_source():gmatch('own%.file%("([^"]+)"%)') do
-    count = count + 1
-    assert(path:sub(1, 5) == "core/", path)
-    for _, suffix in ipairs({ ".c", ".tl", ".lua", ".zig" }) do
-      assert(path:sub(-#suffix) ~= suffix, path .. " is compiled into a library but not keyed")
+--- The files and directories under core/ that `vendorLibraries` and the functions it makes a release library with name are
+--- those the key reads, all of them and no other. `checkedLibc` is left out, as the next test holds.
+local function test_the_core_files_the_libraries_read_are_keyed()
+  local text = vendor_libraries_source()
+  for _, name in ipairs({ "vendorPart", "harden", "configHeaders", "darwinCompat" }) do
+    text = text .. function_source(name)
+  end
+  local seen: mut {string:boolean} = {}
+  local named: mut {string} = {}
+  for path in text:gmatch('"(core[^"]*)"') do
+    if seen[path] == nil then
+      seen[path] = true
+      named[#named + 1] = path
     end
   end
-  assert(count >= 1, "vendorLibraries compiles none of the tree's own files")
+  for _, call in ipairs({ "own%.file%(", "configFile%(b, ", "b%.path%(" }) do
+    for path in text:gmatch(call .. '"([^"]*)"') do
+      assert(path:sub(1, 5) == "core/", path .. " is compiled into a library but not keyed")
+    end
+  end
+  table.sort(named)
+  assert(table.concat(named, " ") == table.concat(VendorLibs.core, " "):gsub("/%f[ \0]", ""), table.concat(named, " "))
+end
+
+--- core/checked-libc/ reaches the checked core's libraries alone, which no bundle holds: `harden` adds it before it
+--- returns for the checked core, and nothing else that makes a library does.
+local function test_the_checked_libc_reaches_no_release_library()
+  local harden = function_source("harden")
+  local checked = assert(harden:match("if %(configuration%.sanitize%) {.-\n    }\n"))
+  assert(checked:find("config.checked_libc", 1, true) ~= nil and checked:find("return;", 1, true) ~= nil, checked)
+  local _, uses = (harden .. vendor_libraries_source() .. function_source("vendorPart")):gsub("config%.checked_libc", "")
+  assert(uses == 1, "core/checked-libc/ is used " .. tostring(uses) .. " times, but not keyed")
+end
+
+--- A core file that a keyed one includes is keyed too.
+local function test_what_a_keyed_core_file_includes_is_keyed()
+  local keyed: mut {string:boolean} = {}
+  for _, path in ipairs(VendorLibs.core) do
+    keyed[path] = true
+  end
+  local count = 0
+  for _, path in ipairs(VendorLibs.core) do
+    if path:sub(-1) ~= "/" then
+      for name in assert(Fs.read(path)):gmatch('#%s*include%s*"([^"]+)"') do
+        local status = Fs.status("core/" .. name)!
+        if status.exists then
+          count = count + 1
+          assert(keyed["core/" .. name] == true, path .. " includes core/" .. name .. ", which the key does not name")
+        end
+      end
+    end
+  end
+  assert(count >= 1, "no keyed file includes another of core/")
 end
 
 --- A tree with each of the key's inputs, and its manifest.
 local function tree(tmp: string): string, string
   local root = tmp .. "/tree"
-  for _, dir in ipairs({ "/bin", "/internal/build", "/core", "/patch/zig-lib/std" }) do
+  for _, dir in ipairs({ "/bin", "/internal/build", "/core/darwin-compat/SystemConfiguration", "/core/xz_config",
+      "/patch/zig-lib/std" }) do
     assert(Fs.mkdirs(root .. dir))
   end
   assert(Fs.write(root .. "/build.zig", "build"))
   assert(Fs.write(root .. "/internal/build/aws_lc.zig", "sources"))
   assert(Fs.write(root .. "/build.zig.zon", "zon"))
   assert(Fs.write(root .. "/bin/zig.pin", "zig"))
-  assert(Fs.write(root .. "/core/config.h", "#define A 1\n"))
+  for _, path in ipairs(VendorLibs.core) do
+    local file = if path:sub(-1) == "/" then path .. "some.h" else path end
+    assert(Fs.write(root .. "/" .. file, "#define A 1\n"))
+  end
+  assert(Fs.write(root .. "/core/socket.h", "#define S 1\n"))
   assert(Fs.write(root .. "/core/main.c", "int main(void) { return 0; }\n"))
   assert(Fs.write(root .. "/core/boot.tl", "return {}\n"))
   assert(Fs.write(root .. "/patch/zig-lib/std/x.zig.patch", "patch"))
@@ -88,21 +138,26 @@ end
 
 --- The key moves with a configuration header, a patched tree, build.zig,
 --- AWS-LC's file lists and the zig library's patches, and stands across an edit of the core's
---- own C or Teal, which the libraries are not compiled from.
+--- own C, Teal or headers, which the libraries are not compiled from.
 local function test_the_key_moves_with_the_libraries_inputs_only(tmp: string)
   local root, manifest = tree(tmp)
   local key = assert(VendorLibs.key(root, manifest))
   assert(#key == 64, key)
   assert(Fs.write(root .. "/core/main.c", "int main(void) { return 1; }\n"))
   assert(Fs.write(root .. "/core/boot.tl", "return { 1 }\n"))
+  assert(Fs.write(root .. "/core/socket.h", "#define S 2\n"))
+  assert(Fs.write(root .. "/core/new.h", "#define N 1\n"))
   assert(VendorLibs.key(root, manifest) == key, "an edit of the core's own C moved the key")
   local function moves(what: string)
     local moved = assert(VendorLibs.key(root, manifest))
     assert(moved ~= key, what .. " did not move the key")
     key = moved
   end
-  assert(Fs.write(root .. "/core/config.h", "#define A 2\n"))
-  moves("a configuration header")
+  for _, path in ipairs(VendorLibs.core) do
+    local file = if path:sub(-1) == "/" then path .. "some.h" else path end
+    assert(Fs.write(root .. "/" .. file, "#define A 2\n"))
+    moves(file)
+  end
   manifest = manifest:gsub("zstd%-aaaa", "zstd-bbbb")
   moves("a patched tree")
   assert(Fs.write(root .. "/build.zig", "build 2"))

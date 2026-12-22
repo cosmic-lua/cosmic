@@ -5,7 +5,6 @@
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
-local Fs = require("cosmic.fs")
 local H2 = require("cosmic.http.h2")
 local Fetch = require("cosmic.http.fetch")
 local Http = require("cosmic.http")
@@ -15,15 +14,12 @@ local Server = require("cosmic.http.server")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local Tls = require("cosmic.tls")
+local HttpsFixture = require("internal.build.https_fixture")
+local TlsFixture = require("internal.build.tls_fixture")
 
 Test.policy{ loopback = { "127.0.0.1" }, grants = { { path = "testdata/tls", letters = "r" } } }
 
 local TIMEOUT <const> = Clock.seconds(10)
-
---- The fixture `name` of testdata/tls.
-local function fixture(name: string): string
-  return (assert(Fs.read("testdata/tls/" .. name)))
-end
 
 --- Serves `handle` on the loopback, over TLS with ALPN `alpn` where it
 --- is given, while `fn` runs with the server's base URL; what went to
@@ -31,7 +27,7 @@ end
 local function serving(handle: function(Server.Request): Server.Reply, fn: function(base: string), alpn?: {string}): {string}
   local tls: Tls.Certs? = nil
   if alpn ~= nil then
-    tls = Tls.certs(Tls.static({ { cert = fixture("a.pem"), key = fixture("a.key") } }), { alpn = alpn })
+    tls = Tls.certs(Tls.static({ TlsFixture.pair("a") }), { alpn = alpn })
   end
   return assert(Server.serving({ handle = handle, tls = tls }, function(address: Net.Address)
     local scheme = if alpn ~= nil then "https" else "http" end
@@ -61,7 +57,7 @@ local function test_a_post_over_tls_that_chose_h2_streams_its_response()
     return { status = 201, body = req.version .. " " .. tostring(req.headers["content-type"]) .. " " .. assert(Stream.read_all(req.body)) }
   end, function(base: string)
     local response <close> = assert(Http.open(base .. "/echo", {
-      timeout_ns = TIMEOUT, version = "2", method = "POST", body = "x=1", roots = "none", ca = fixture("ca.pem"),
+      timeout_ns = TIMEOUT, version = "2", method = "POST", body = "x=1", roots = "none", ca = TlsFixture.read("ca.pem"),
     }))
     assert(response.status == 201, tostring(response.status))
     assert(response.url == base .. "/echo", response.url)
@@ -75,7 +71,7 @@ local function test_a_server_whose_alpn_chose_http1_fails_naming_alpn()
   local said = serving(function(_: Server.Request): Server.Reply
     return { status = 200 }
   end, function(base: string)
-    local got, why = Http.get(base .. "/", { timeout_ns = TIMEOUT, version = "2", roots = "none", ca = fixture("ca.pem") })
+    local got, why = Http.get(base .. "/", { timeout_ns = TIMEOUT, version = "2", roots = "none", ca = TlsFixture.read("ca.pem") })
     assert(got == nil)
     assert(why.message:find("did not choose h2 by ALPN", 1, true) ~= nil, why.message)
   end, { "http/1.1" })
@@ -311,7 +307,7 @@ local function test_a_request_goes_through_a_proxy_by_connect_over_tls_and_in_th
       local asked = ""
       local proxy = Poll.spawn(function() asked = tunnelled(listener, port) end)
       assert(Env.with(scheme .. "_proxy", "http://127.0.0.1:" .. tostring(listener.address.port), function()
-        local got, why = Http.get(scheme .. "://node.a.test:8443/", { timeout_ns = TIMEOUT, version = "2", ca = fixture("ca.pem") })
+        local got, why = Http.get(scheme .. "://node.a.test:8443/", { timeout_ns = TIMEOUT, version = "2", ca = TlsFixture.read("ca.pem") })
         assert(got ~= nil, tostring(why))
         assert(got.body == "HTTP/2 node.a.test:8443", got.body)
       end))
@@ -382,25 +378,20 @@ end
 --- A client certificate (`opts.identity`) reaches a server that asks
 --- for one; without it, a server that requires one refuses.
 local function test_an_identity_is_presented_to_a_server_that_asks()
-  assert(Server.serving({
-    tls = Tls.certs(Tls.static({ { cert = fixture("b.pem"), key = fixture("b.key") } }),
-      { alpn = { "h2" }, clients = { ca = fixture("client-ca.pem"), required = true } }),
-    handle = function(req: Server.Request): Server.Reply
-      local info = req.tls
-      local peer = info and info.peer
-      return { status = 200, body = if peer ~= nil and peer.verified then peer.uris[1] or "?" else "none" end }
-    end,
-  }, function(address: Net.Address)
-    local base = "https://127.0.0.1:" .. tostring(assert(address.port)) .. "/"
+  HttpsFixture.serving(function(req: Server.Request): Server.Reply
+    local info = req.tls
+    local peer = info and info.peer
+    return { status = 200, body = if peer ~= nil and peer.verified then peer.uris[1] or "?" else "none" end }
+  end, function(base: string)
     local opts: Http.GetOptions = {
-      timeout_ns = TIMEOUT, version = "2", roots = "none", ca = fixture("ca.pem"),
-      identity = { cert = fixture("client.pem"), key = fixture("client.key") },
+      timeout_ns = TIMEOUT, version = "2", roots = "none", ca = TlsFixture.read("ca.pem"),
+      identity = TlsFixture.pair("client"),
     }
     local got = assert(Http.get(base, opts))
     assert(got.status == 200 and got.body == "spiffe://cosmic.test/client", got.body)
-    local refused, why = Http.get(base, { timeout_ns = TIMEOUT, version = "2", roots = "none", ca = fixture("ca.pem") })
+    local refused, why = Http.get(base, { timeout_ns = TIMEOUT, version = "2", roots = "none", ca = TlsFixture.read("ca.pem") })
     assert(refused == nil and tostring(why):find("certificate required", 1, true) ~= nil, tostring(why))
-  end))
+  end, { alpn = { "h2" }, clients = { ca = TlsFixture.read("client-ca.pem"), required = true } })
 end
 
 --- Only the first origin is shown the identity, a redirect back to it
@@ -414,8 +405,8 @@ local function test_an_identity_is_not_shown_to_another_origin_a_redirect_leads_
   local seen: mut {string} = {}
   assert(Server.serving({
     listening = { a, b },
-    tls = Tls.certs(Tls.static({ { cert = fixture("b.pem"), key = fixture("b.key") } }),
-      { alpn = { "h2" }, clients = { ca = fixture("client-ca.pem"), required = false } }),
+    tls = Tls.certs(Tls.static({ TlsFixture.pair("b") }),
+      { alpn = { "h2" }, clients = { ca = TlsFixture.read("client-ca.pem"), required = false } }),
     handle = function(req: Server.Request): Server.Reply
       local info = req.tls
       local peer = info and info.peer
@@ -428,8 +419,8 @@ local function test_an_identity_is_not_shown_to_another_origin_a_redirect_leads_
     end,
   }, function(_: Net.Address)
     local got = assert(Http.get(a_base .. "/", {
-      timeout_ns = TIMEOUT, version = "2", roots = "none", ca = fixture("ca.pem"),
-      identity = { cert = fixture("client.pem"), key = fixture("client.key") },
+      timeout_ns = TIMEOUT, version = "2", roots = "none", ca = TlsFixture.read("ca.pem"),
+      identity = TlsFixture.pair("client"),
     }))
     assert(got.status == 200 and got.body == "ok", got.body)
   end))
@@ -447,14 +438,14 @@ local function test_a_redirect_to_another_origin_fails_with_a_pin()
   local seen: mut {string} = {}
   assert(Server.serving({
     listening = { a, b },
-    tls = Tls.certs(Tls.static({ { cert = fixture("b.pem"), key = fixture("b.key") } }), { alpn = { "h2" } }),
+    tls = Tls.certs(Tls.static({ TlsFixture.pair("b") }), { alpn = { "h2" } }),
     handle = function(req: Server.Request): Server.Reply
       seen[#seen + 1] = req.path
       return { status = 302, headers = { Location = b_base .. "/b" } }
     end,
   }, function(_: Net.Address)
-    local got, why = Http.get(a_base .. "/", { timeout_ns = TIMEOUT, version = "2", roots = "none", ca = fixture("ca.pem"),
-      pin = assert(Http.public_key_pin(fixture("b.pem"))) })
+    local got, why = Http.get(a_base .. "/", { timeout_ns = TIMEOUT, version = "2", roots = "none", ca = TlsFixture.read("ca.pem"),
+      pin = assert(Http.public_key_pin(TlsFixture.read("b.pem"))) })
     assert(got == nil and tostring(why):find("whose key opts.pin does not pin", 1, true) ~= nil, tostring(why))
   end))
   assert(table.concat(seen, ", ") == "/", table.concat(seen, ", "))

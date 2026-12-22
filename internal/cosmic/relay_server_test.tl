@@ -6,7 +6,7 @@ local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Relay = require("internal.cosmic.relay_server")
 local Test = require("cosmic.test")
-local Udp = require("internal.build.udp_fixture")
+local await = require("internal.build.await_fixture").await
 
 Test.policy{ loopback = { "127.0.0.1" } }
 
@@ -271,15 +271,6 @@ local function lines_with(rig: Rig, text: string): {string}
   return out
 end
 
---- Waits until `done` holds, at most five seconds.
-local function until_it(done: function(): boolean)
-  local deadline = Clock.monotonic_ns() + Clock.seconds(5)
-  while not done() do
-    assert(Clock.monotonic_ns() < deadline, "timed out waiting")
-    assert(Clock.sleep(Clock.ms(5)))
-  end
-end
-
 local function test_a_granted_name_is_carried_both_ways_over_connect(tmp: string)
   Poll.run(function()
     local server = origin(echo)
@@ -296,7 +287,7 @@ local function test_a_granted_name_is_carried_both_ways_over_connect(tmp: string
     assert(rig.given[1] == Clock.seconds(10), "the connect timeout is given to `connect`")
     assert(#lines_with(rig, "allowed via 127.0.0.1:" .. tostring(port)) == 1, table.concat(rig.log, "\n"))
     local _, _ = conn:close()
-    until_it(function(): boolean return rig.server:stats().open == 0 end)
+    await("the tunnel to close", function(): boolean return rig.server:stats().open == 0 end)
     assert(server.received == "hello again", server.received)
     finish(rig, server)
   end)
@@ -591,7 +582,7 @@ end
 local function test_a_lookup_that_is_not_answered_times_out(tmp: string)
   Poll.run(function()
     -- A socket nothing reads: the query is sent and never gets a reply.
-    local silent = assert(Udp.bind("127.0.0.1", 0))
+    local silent = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
     local silent_port = silent.address.port
     assert(silent_port, "the socket is bound")
     local rig = start(tmp, { grants = { "slow.test:80" }, timeouts = { resolve = Clock.ms(200) },
@@ -603,7 +594,7 @@ local function test_a_lookup_that_is_not_answered_times_out(tmp: string)
     local socks, code = socks_to(rig, "slow.test", 80)
     assert(code == 6, code)
     local _, _ = socks:close()
-    silent:close()
+    local _, _ = silent:close()
     finish(rig)
   end)
 end
@@ -613,7 +604,7 @@ end
 --- relay stops without waiting for the lookup's time.
 local function test_a_lookup_that_is_not_answered_stalls_only_its_own_connection(tmp: string)
   Poll.run(function()
-    local silent = assert(Udp.bind("127.0.0.1", 0))
+    local silent = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
     local silent_port = silent.address.port
     assert(silent_port, "the socket is bound")
     local server = origin(echo)
@@ -646,7 +637,7 @@ local function test_a_lookup_that_is_not_answered_stalls_only_its_own_connection
     local stopped = (Clock.monotonic_ns() - stopping) // 1000000
     assert(stopped < 1500, "the relay took " .. tostring(stopped) .. " ms to stop with a lookup pending")
     waiting:cancel()
-    silent:close()
+    local _, _ = silent:close()
   end)
 end
 
@@ -654,7 +645,7 @@ end
 --- while another connection's lookup gets its reply at once.
 local function test_a_lookup_out_of_time_is_refused_while_another_is_answered(tmp: string)
   Poll.run(function()
-    local silent = assert(Udp.bind("127.0.0.1", 0))
+    local silent = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
     local silent_port = silent.address.port
     assert(silent_port, "the socket is bound")
     local server = origin(echo)
@@ -674,12 +665,12 @@ local function test_a_lookup_out_of_time_is_refused_while_another_is_answered(tm
     assert(conn:write("hosts"))
     assert(Fixture.read_exact(conn, 5) == "hosts")
     assert(head == "", "the slow lookup ended before its time")
-    until_it(function(): boolean return head ~= "" end)
+    await("the head", function(): boolean return head ~= "" end)
     local line = status_line(head)
     assert(line:find("^HTTP/1.1 504 ") and line:find("resolving slow.test timed out after 300 milliseconds", 1, true), line)
     assert(waiting:join())
     local _, _ = conn:close()
-    silent:close()
+    local _, _ = silent:close()
     finish(rig, server)
   end)
 end
@@ -883,7 +874,7 @@ local function test_bytes_that_are_not_tls_pass_on_any_port(tmp: string)
     assert(Clock.sleep(Clock.ms(30)))
     assert(server.received == "SSH-2.0-client\r\n", server.received)
     assert(conn:write("and plain bytes " .. ("\22\3\1"):rep(3)))
-    until_it(function(): boolean return #server.received > 16 end)
+    await("the server to receive the bytes", function(): boolean return #server.received > 16 end)
     assert(#lines_with(rig, "refused") == 0, table.concat(rig.log, "\n"))
     local _, _ = conn:close()
     -- The first bytes the client sends are read as a hello, whenever they come.
@@ -987,7 +978,9 @@ local function test_a_client_that_waits_for_a_server_that_speaks_first_is_not_ti
     assert(Clock.sleep(Clock.ms(450)))
     assert(rig.server:stats().open == 1, "still open")
     assert(conn:write("SSH-2.0-client\r\n"))
-    until_it(function(): boolean return server.received == "SSH-2.0-client\r\n" end)
+    await("the client's greeting", function(): boolean
+      return server.received == "SSH-2.0-client\r\n"
+    end)
     assert(#lines_with(rig, "refused") == 0 and #lines_with(rig, "closed") == 0, table.concat(rig.log, "\n"))
     -- The clock starts at the first byte of a hello that then stops.
     local late = connect_to(rig, "127.0.0.1:" .. tostring(server.port))
@@ -1062,9 +1055,9 @@ local function test_a_connection_made_after_stop_is_closed(tmp: string)
     assert(conn:write(Fixture.connect("127.0.0.1:" .. tostring(server.port))))
     assert(Clock.sleep(Clock.ms(40)))
     rig.server:stop()
-    until_it(function(): boolean return server.connections == 1 end)
+    await("the connection", function(): boolean return server.connections == 1 end)
     rig.server:wait()
-    until_it(function(): boolean return server.eof end)
+    await("the end of input", function(): boolean return server.eof end)
     local data, _ = conn:read()
     assert(data == nil or data == false, "no reply to a connection made after stop")
     local _, _ = conn:close()
@@ -1091,7 +1084,7 @@ local function test_each_side_ending_what_it_sends_is_passed_on(tmp: string)
     assert(data == false, "the end of what the server sends")
     assert(other:write("late"))
     assert(other:shutdown("write"))
-    until_it(function(): boolean return greeter.eof end)
+    await("the greeter's end of input", function(): boolean return greeter.eof end)
     assert(greeter.received == "late", greeter.received)
     local _, _ = other:close()
     finish(rig, seen, greeter)
@@ -1116,7 +1109,7 @@ local function test_a_tunnel_nothing_moves_in_ends_at_the_idle_timeout(tmp: stri
     assert(data == nil or data == false, "the relay ended the idle tunnel")
     -- The relay closes the tunnel first and writes its line once both
     -- directions have stopped.
-    until_it(function(): boolean
+    await("the idle tunnel to be closed", function(): boolean
       return #lines_with(rig, "closed: idle for 250 milliseconds") > 0
     end)
     assert(#lines_with(rig, "closed: idle for 250 milliseconds") == 1, table.concat(rig.log, "\n"))
@@ -1175,7 +1168,7 @@ local function test_too_many_open_connections_are_refused_saying_so(tmp: string)
     assert(#lines_with(rig, "too many open connections") == 2, table.concat(rig.log, "\n"))
     -- Room again once the first is closed.
     local _, _ = first:close()
-    until_it(function(): boolean return rig.server:stats().open == 0 end)
+    await("the tunnel to close", function(): boolean return rig.server:stats().open == 0 end)
     local again, answer = connect_to(rig, "127.0.0.1:" .. tostring(server.port))
     assert(status_line(answer):find("^HTTP/1.1 200 "), answer)
     local _, _ = again:close()
@@ -1351,7 +1344,9 @@ local function test_a_plain_request_goes_through_the_upstream_proxy_as_a_connect
     assert(conn:write("GET http://api.test/ HTTP/1.1\r\n\r\n"))
     local want = "GET / HTTP/1.1\r\nHost: api.test\r\nConnection: close\r\n\r\n"
     -- The upstream echoes, which is no HTTP response: the relay passes the head on, and ends the reply.
-    until_it(function(): boolean return through.server.received == want end)
+    await("the bytes to come through", function(): boolean
+      return through.server.received == want
+    end)
     assert(read_all(conn) == "")
     assert(through.head:find("^CONNECT api.test:80 HTTP/1.1\r\nHost: api.test:80\r\n\r\n"), through.head)
     local _, _ = conn:close()
@@ -1610,7 +1605,7 @@ local function test_every_connection_has_one_decision_line(tmp: string)
     local head = read_head(bad)
     assert(status_line(head):find("^HTTP/1.1 405 plain HTTP is relayed only as a request to an absolute http:// URL"), head)
     local _, _ = bad:close()
-    until_it(function(): boolean return rig.server:stats().open == 0 end)
+    await("the tunnel to close", function(): boolean return rig.server:stats().open == 0 end)
     local decided: mut {integer: integer} = {}
     for _, line in ipairs(rig.log) do
       local id_text = line:match("^#(%d+) ")
@@ -1656,7 +1651,7 @@ local function test_stop_does_not_wait_for_a_request_that_is_not_finished(tmp: s
     local rig = start(tmp, { grants = { "svc.test:80" } })
     local conn = dial(rig.http)
     assert(conn:write("CONNECT svc.te"))
-    until_it(function(): boolean return rig.server:stats().open == 1 end)
+    await("the connection to open", function(): boolean return rig.server:stats().open == 1 end)
     local started = Clock.monotonic_ns()
     finish(rig)
     assert(Clock.monotonic_ns() - started < Clock.seconds(3), "stop ended the half-read request, not the head timeout")
@@ -1762,7 +1757,7 @@ local function test_a_token_lets_a_connect_with_its_basic_credential_through(tmp
       { "proxy-authorization: bAsIc " .. Codec.base64("u:" .. TOKEN) })
     assert(status_line(lowered) == "HTTP/1.1 200 Connection established", lowered)
     local _, _ = lower:close()
-    until_it(function(): boolean return rig.server:stats().open == 0 end)
+    await("the tunnel to close", function(): boolean return rig.server:stats().open == 0 end)
     assert(rig.server:stats().accepted == 4, "each is counted once it has authenticated")
     assert(#lines_with(rig, "not authenticated") == 0, table.concat(rig.log, "\n"))
     finish(rig, server)
@@ -1875,7 +1870,7 @@ local function test_a_mixed_listener_reads_each_connection_as_its_first_byte_say
     local silent = dial(rig.http)
     assert(ended(silent), "a connection that sends nothing is closed")
     local _, _ = silent:close()
-    until_it(function(): boolean
+    await("the refusal to be logged", function(): boolean
       return #lines_with(rig, "mixed: refused: nothing received") == 1
     end)
     assert(server.connections == 2, "only the two with the token reached the server")
@@ -1960,14 +1955,14 @@ local function test_connections_not_yet_authenticated_do_not_spend_the_cap(tmp: 
     local second, over = connect_to(rig, "127.0.0.1:" .. tostring(server.port), { basic("u", TOKEN) })
     assert(status_line(over):find("^HTTP/1.1 503 too many open connections: at most 1 at once", 1), over)
     local _, _ = second:close()
-    until_it(function(): boolean return rig.server:stats().open == 1 end)
+    await("the connection to open", function(): boolean return rig.server:stats().open == 1 end)
     local stats = rig.server:stats()
     assert(stats.accepted == 2, ("accepted %d"):format(stats.accepted))
     local _, _ = first:close()
     for _, conn in ipairs(idle) do
       local _, _ = conn:close()
     end
-    until_it(function(): boolean return rig.server:stats().open == 0 end)
+    await("the connection to close", function(): boolean return rig.server:stats().open == 0 end)
     finish(rig, server)
   end)
 end
@@ -2014,7 +2009,7 @@ local function test_without_a_token_no_credential_is_asked_or_read(tmp: string)
     local only = dial(rig.socks)
     assert(socks_greet(only, "\2") == "\5\255")
     local _, _ = only:close()
-    until_it(function(): boolean return rig.server:stats().open == 0 end)
+    await("the connection to close", function(): boolean return rig.server:stats().open == 0 end)
     assert(rig.server:stats().accepted == 3, "every connection is counted as it is accepted")
     finish(rig, server)
   end)

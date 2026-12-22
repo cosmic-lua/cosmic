@@ -39,7 +39,7 @@ The pinned release reads the new grammar by default, and
 the CI driver is put on the job's PATH by a two-line wrapper that runs the entry
 point (below), so the release reads `ci/`, the scripts `bin/cosmic-bootstrap` runs and the
 ones `internal/build/zig.tl` runs on that release's binary (`internal/build/patch.tl`,
-`internal/build/zig_fetch.tl`, `internal/build/seeded_boot.tl`) in the new checker's grammar, held to every rule and to
+`internal/build/zig_fetch.tl`, `internal/build/retire.tl`, `internal/build/seeded_boot.tl`) in the new checker's grammar, held to every rule and to
 no ceiling. `islands.txt` lists nothing: the pinned release reads a file it
 lists as Teal. The `check-islands` command (`cosmic-ci
 check-islands ROOT`, which `bin/cosmic check .` runs on a staged copy,
@@ -101,8 +101,8 @@ it. The users of the binary's own path found by reading every `Proc.executable` 
 `Proc.relaunch` of `ci/` and the tree's scripts are these; a new one is the
 residual below:
 
-- `internal/build/zig.tl`, which runs `internal/build/patch.tl`, `internal/build/zig_fetch.tl` and
-  `internal/build/seeded_boot.tl` that way: its `standalone(` calls are counted, and
+- `internal/build/zig.tl`, which runs `internal/build/patch.tl`, `internal/build/zig_fetch.tl`,
+  `internal/build/retire.tl` and `internal/build/seeded_boot.tl` that way: its `standalone(` calls are counted, and
   each file must be in the list.
 - `internal/build/seeded_boot.tl`, which starts the release again to compile the
   seed (`Proc.relaunch`), and, only under `COSMIC_BOOT_SEED=newest`, starts the
@@ -344,6 +344,7 @@ The other workflows, by job, run:
 - fuzz.yml `fuzz`: `fuzz` and `fuzz-cancelled`, [`ci/fuzz.tl`]
 - ci-images.yml: `image-build` and `image-publish`, [`ci/images.tl`]
 - zig-mirrors.yml `check`: `zig-mirrors`, [`ci/zig_mirrors.tl`]
+- agent-eval.yml `eval`: `identity-run`, [`ci/identity.tl`]
 
 A person runs `report` ([`ci/report.tl`]) and `train-by-hand`
 ([`ci/train.tl`]); `bin/cosmic check .` runs `check-islands`
@@ -441,7 +442,12 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   train are several, and one run of a suite names each to leave out.
   But where the compiler refuses a file of the tree, each job that builds ends
   at its boot, in minutes (`COSMIC_BOOT_WHOLE=1`), and the train is taken
-  apart after that one run.
+  apart after that one run. Any other failure has its failed
+  jobs run again once, as it may be a flake. A flake seldom hits two machines,
+  so where every test that failed did so in two jobs, the first failure counts.
+  At most two trains go at once ([`ci/train.tl`]). Where one failed, the pull requests
+  that were not on it ride one train, and a half of its own another, on top of
+  that one; with no other to land, both halves go, each on main.
 - **a push to main** runs what fills the caches: a pull request's two jobs
   and the native suites of `linux-aarch64` and `alpine-x86_64`. Each suite
   saves its leg's verdicts, compiles and zig outputs, and `check` the memo of
@@ -660,6 +666,7 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/fuzz.tl`]: fuzz.tl
 [`ci/github.tl`]: github.tl
 [`ci/host_id.tl`]: host_id.tl
+[`ci/identity.tl`]: identity.tl
 [`ci/images.tl`]: images.tl
 [`ci/islands.tl`]: islands.tl
 [`ci/jobs.tl`]: jobs.tl

@@ -6,7 +6,7 @@
 --- state's allocator, the box's included. Another core has no such mark,
 --- so this module requires `checked`.
 
-local Fs = require("cosmic.fs")
+local TlsFixture = require("internal.build.tls_fixture")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local testing = require("internal.cosmic.testing")
@@ -68,17 +68,12 @@ local function test_a_big_read_is_whole_and_a_small_one_after_it_its_own(tmp: st
   local _, _ = sys.close(fd)
 end
 
---- The fixture `name` of testdata/tls.
-local function fixture(name: string): string
-  return (assert(Fs.read("testdata/tls/" .. name)))
-end
-
 --- A read of a TLS session allocates about what it returns too, whatever
 --- came behind the first record -- another small one, the peer's end --
 --- so that a request's memory hangs on no race between them.
 local function test_a_small_tls_read_allocates_what_it_returns()
-  local server <close> = assert(tls.session(assert(tls.config({ { cert = fixture("a.pem"), key = fixture("a.key") } })), false))
-  local client <close> = assert(tls.session(assert(tls.client(fixture("ca.pem"))), false, "localhost"))
+  local server <close> = assert(tls.session(assert(tls.config({ TlsFixture.pair("a") })), false))
+  local client <close> = assert(tls.session(assert(tls.client(TlsFixture.read("ca.pem"))), false, "localhost"))
   for _ = 1, 10 do
     local done, _, _ = client:handshake()
     server:feed(client:drain())

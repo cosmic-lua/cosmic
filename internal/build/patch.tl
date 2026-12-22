@@ -471,8 +471,8 @@ end
 --- modification time is now, before it is looked for: a tree no build
 --- names any more (each edit that changes a tree's bytes leaves the one
 --- before, tens of MB when every tree changes at once) is removed once no
---- run has dated it for thirty days, by internal/build/zig.tl's
---- [`Zig.retire_unused`], which puts back at once one dated between its
+--- run has dated it for thirty days, by
+--- [`internal/build/retire.tl`], which puts back at once one dated between its
 --- look and its removal. A stamp that cannot be written is no failure.
 function Patch.prepare(root: string, name: string, cache: string): string?, string
   local inputs, trouble = read_inputs(root, name)

@@ -12,6 +12,7 @@ local Fs = require("cosmic.fs")
 local Fuzz = require("ci.fuzz")
 local HostId = require("ci.host_id")
 local Github = require("ci.github")
+local Identity = require("ci.identity")
 local Images = require("ci.images")
 local Islands = require("ci.islands")
 local Jobs = require("ci.jobs")
@@ -186,6 +187,8 @@ local commands: {string:Command} = {
     usage = "", handler = Images.publish_command },
   ["zig-mirrors"] = { about = "fail where internal/build/zig_fetch.tl's mirrors differ from those zig publishes",
     usage = "", handler = ZigMirrors.command },
+  ["identity-run"] = { about = "run a command with a Claude access token, traded for the job's GitHub OIDC token and kept fresh in a file, for agent-eval.yml",
+    usage = "-- EXECUTABLE [ARG...]", handler = Identity.command },
   report = { about = "print CI's recent runs' times and suites, from GitHub's API",
     usage = "[options]", spec = Report.spec(), options = Report.command },
 }

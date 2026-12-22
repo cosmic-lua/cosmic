@@ -12,6 +12,7 @@ local Server = require("cosmic.mcp.server")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local wire = require("cosmic.mcp.wire")
+local await = require("internal.build.await_fixture").await
 
 local function add(args: {string: Json.Value}, _: Server.Call): (Mcp.ToolResult) | (nil, Failure)
   local a, b = math.tointeger(args["a"]), math.tointeger(args["b"])
@@ -582,15 +583,6 @@ local function test_a_stdio_client_hears_progress_and_cancels()
   assert(#seen == 1, table.concat(seen, "; "))
 end
 
---- Waits in a run until `ready` returns true, a millisecond at a time, for at most 20 seconds.
-local function until_true(ready: function(): boolean)
-  for _ = 1, 20000 do
-    if ready() then return end
-    assert(Clock.sleep(Clock.ms(1)))
-  end
-  error("waited 20 seconds")
-end
-
 --- A subscription over stdio hears the acknowledgment first, then a notice of each change it asked for, while
 --- other calls of the session go on. The server's end makes it return true; a cancelled one tells the server,
 --- and the session goes on after it.
@@ -620,7 +612,7 @@ local function test_a_stdio_subscription_hears_changes_while_calls_go_on()
       assert(ok, tostring(why))
       ended = ok
     end)
-    until_true(function(): boolean return agreed ~= nil end)
+    await("the acknowledgment", function(): boolean return agreed ~= nil end)
     local a = assert(agreed)
     assert(a.tools == true and a.prompts == false and #assert(a.uris) == 2)
     local said = assert(session:call("add", { a = 1, b = 2 }))
@@ -631,7 +623,7 @@ local function test_a_stdio_subscription_hears_changes_while_calls_go_on()
     server:update({ tools = {} })
     server:resource_updated("note://elsewhere")
     server:resource_updated("note://hello")
-    until_true(function(): boolean return #notices >= 2 end)
+    await("the two notices", function(): boolean return #notices >= 2 end)
     server:end_subscriptions()
     assert(listener:join(Clock.seconds(20)))
     assert(ended == true)
@@ -642,7 +634,7 @@ local function test_a_stdio_subscription_hears_changes_while_calls_go_on()
         function(_: Client.Subscription) acked = true end)
       assert(not ok and why.kind == "cancelled", tostring(why))
     end)
-    until_true(function(): boolean return acked end)
+    await("the acknowledgment of the cancel", function(): boolean return acked end)
     second:cancel()
     assert(second:join(Clock.seconds(20)))
     assert(session:close())
@@ -1043,7 +1035,7 @@ local function test_a_feature_offered_while_empty_is_announced_when_it_comes()
         function(a: Client.Subscription) agreed = a end)
       assert(ok, tostring(why))
     end)
-    until_true(function(): boolean return agreed ~= nil end)
+    await("the acknowledgment", function(): boolean return agreed ~= nil end)
     assert(assert(agreed).prompts == true, "a feature offered while empty is one a subscription hears of")
     server:update({ prompts = { {
       prompt = { name = "hi" },
@@ -1051,7 +1043,7 @@ local function test_a_feature_offered_while_empty_is_announced_when_it_comes()
         return { messages = {} }
       end,
     } } })
-    until_true(function(): boolean return #notices >= 1 end)
+    await("the notice", function(): boolean return #notices >= 1 end)
     assert(notices[1] == "prompts")
     assert(#assert(session:prompts()) == 1)
     server:end_subscriptions()

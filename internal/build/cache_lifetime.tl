@@ -1,8 +1,8 @@
 --- How long the build directories under `$XDG_CACHE_HOME/cosmic/trees`
---- (or `COSMIC_BUILD_HOME`) live, and the one place that removes them.
+--- (or `COSMIC_BUILD_HOME`) live. `cosmic cache clean`
+--- ([`internal.build.cache_places`]) removes them when asked, whatever their age.
 ---
---- The rule is the one the shared caches' rows follow
---- ([`internal.build.shared_compiles`], [`internal.build.shared_verdicts`]): what no run
+--- The rule is the one [`internal.build.retire`] holds for every cache: what no run
 --- has used in thirty days goes, and so does what was built for a
 --- checkout that is gone. A build directory's use is the
 --- modification time of its `used` file ([`internal.build.paths`]' [`Layout.used`]),
@@ -25,10 +25,16 @@
 ---   It is read again once the lock is held;
 --- - its rebuild lock ([`internal.build.rebuild_lock`]) is taken, so no run is
 ---   building, testing or writing there, and stays held to the end;
---- - the directory is renamed aside before anything is removed, and put
----   back if a use was recorded or its checkout came back in the
----   meantime, so a run that records its use before the pass reads it is
----   never pruned.
+--- - no live process runs or has open a file in it
+---   ([`retire.holders`]): a tool left running for weeks with no other
+---   run in its checkout reads its modules from there. Where that cannot be
+---   told, every directory stays;
+--- - the directory is renamed aside before anything is removed, under
+---   the lock that a run records its use under ([`internal.build.paths`]'
+---   `gate`). So a run that has prepared its directory keeps it, before
+---   it takes the rebuild lock and where it takes none. A tool from before that lock
+---   takes none: the directory is read again once aside, and put back if
+---   a use was recorded or its checkout came back in the meantime.
 ---
 --- A record written before records named their root, one a pass
 --- dated, or one written in another view of the file system names none,
@@ -51,24 +57,11 @@
 --- goes as such. This removal is not held to the pass's five seconds; it
 --- comes at most once a day.
 ---
---- A pass stops starting removals after five seconds and runs again at
+--- A pass stops starting removals after five seconds, not counting the time it
+--- takes to ask what processes hold, and runs again at
 --- the next `cosmic test`, so one run is not held up by a base of many
 --- large directories; it spares its base for a day only once it has
 --- walked all of it.
-
--- TODO: close the window between a run's `prepare` and its taking the
--- lock, in which a pass that read the record before the run wrote it
--- moves the directory aside and the run's lock file cannot be opened
--- (the run fails with a missing file, and is run again): take the lock
--- inside `prepare` and check the locked file is still the directory's
--- own, once a caller of `prepare` that takes no lock (a verb that only
--- opens the working database) can hold one.
--- TODO: keep a directory a run uses without the rebuild lock for over
--- thirty days (a tool left running, with no other `cosmic` run in the
--- checkout) by recording its use again while it runs, once a verb has a
--- loop to record it in: the directory is removed from under it as a
--- file is from under a process that has it open, and the next build
--- makes it again.
 
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
@@ -76,6 +69,7 @@ local Hash = require("cosmic.hash")
 local sys = require("cosmic.sys")
 local build_paths = require("internal.build.paths")
 local rebuild_lock = require("internal.build.rebuild_lock")
+local retire = require("internal.build.retire")
 
 local record cache_lifetime
   --- What a pass did.
@@ -84,7 +78,7 @@ local record cache_lifetime
     removed: mut {string}
     --- The commit checkouts of compares it removed ([`prune_against`]).
     checkouts: mut {string}
-    --- The directories it left because a run held their lock.
+    --- The directories it left because a run held their lock, or a process a file in them.
     busy: mut {string}
     --- What it could not do, one line each; a failure keeps what it
     --- touched.
@@ -93,16 +87,6 @@ local record cache_lifetime
     mut ran: boolean
   end
 end
-
---- Thirty days, in seconds: the same age the shared caches' rows keep
---- ([`internal.build.shared_compiles`]'s `kept_ns`).
-local kept_s <const> = 30 * 24 * 3600
-
---- How long a pass spares its base after the one before.
-local spared_s <const> = 24 * 3600
-
---- Where a build directory is set aside to be removed: its name and this.
-local aside_infix <const> = ".pruning-"
 
 --- How long a pass goes on starting removals.
 local budget_ns <const> = Clock.seconds(5)
@@ -132,7 +116,7 @@ local enum Age
 end
 
 --- The age of the record of use at `path`: stale when it is a regular
---- file last modified more than `kept_s` before `now`, recent when not,
+--- file last modified more than thirty days before `now`, recent when not,
 --- missing where there is none, and odd for anything else (a link, a
 --- directory), or what cannot be looked at, or is dated after `now`.
 local function age(path: string, now: integer): Age
@@ -142,7 +126,7 @@ local function age(path: string, now: integer): Age
     return "odd"
   end
   if st.kind ~= "file" or st.mtime > now then return "odd" end
-  return if now - st.mtime > kept_s then "stale" else "recent" end
+  return if now - st.mtime > retire.KEPT_S then "stale" else "recent" end
 end
 
 --- Whether the record of use at `path` ([`internal.build.paths`]' `record`), in
@@ -191,37 +175,32 @@ end
 --- Removes `path`, a build directory under the held `lock`.
 local function remove(path: string, name: string, base: string, now: integer,
                       report: cache_lifetime.Report)
-  -- Read again under the lock: a run may have recorded its use since.
-  if not expired(build_paths.under(path).used, name, now) then return end
-  local aside = base .. "/" .. name .. aside_infix .. tostring(sys.getpid())
-  local moved, move_why = Fs.rename(path, aside)
-  if not moved then
-    local said = tostring(move_why)
-    report.troubles[#report.troubles + 1] = said
+  local gate = build_paths.gate(base, "exclusive")
+  if gate == nil then
+    report.busy[#report.busy + 1] = path
     return
   end
-  -- A run that recorded its use after the check above, and has not yet
-  -- taken the lock, or a checkout made again at the root, is given its
-  -- directory back.
-  if not expired(build_paths.under(aside).used, name, now) then
-    local back, back_why = Fs.rename(aside, path)
-    if not back then
-      local said = tostring(back_why)
-      report.troubles[#report.troubles + 1] = said
+  local aside, why: string?, string = nil, ""
+  -- Read again under the gate: a run may have recorded its use since.
+  if expired(build_paths.under(path).used, name, now) then
+    aside, why = retire.set_aside(path, function(at: string): boolean
+      return expired(build_paths.under(at).used, name, now)
+    end)
+  end
+  local _, _ = sys.close(gate)
+  if aside ~= nil then
+    local gone, gone_why = Fs.remove_tree(aside)
+    if gone then
+      report.removed[#report.removed + 1] = path
+    else
+      why = tostring(gone_why)
     end
-    return
   end
-  local gone, gone_why = Fs.remove_tree(aside)
-  if not gone then
-    local said = tostring(gone_why)
-    report.troubles[#report.troubles + 1] = said
-    return
-  end
-  report.removed[#report.removed + 1] = path
+  if why ~= "" then report.troubles[#report.troubles + 1] = why end
 end
 
 --- One entry of the base, a candidate by its name.
-local function consider(base: string, name: string, now: integer,
+local function consider(base: string, name: string, now: integer, asker: retire.Asker,
                         report: cache_lifetime.Report)
   local path = base .. "/" .. name
   local st = look(path)
@@ -236,6 +215,12 @@ local function consider(base: string, name: string, now: integer,
   end
   if not expired(layout.used, name, now) then return end
   if not built(layout) then return end
+  -- Before the lock: a run in that checkout would wait for the answer.
+  local holders = retire.held(asker)
+  if holders == nil or retire.holder_of(path, holders) ~= nil then
+    report.busy[#report.busy + 1] = path
+    return
+  end
   local lock, lock_why = rebuild_lock.claim(path)
   if lock == nil then
     if lock_why == "" then
@@ -251,14 +236,16 @@ end
 
 --- A directory set aside by a pass that ended before it removed it:
 --- removed if its record of use is stale, names a checkout that is gone,
---- or is missing (a removal that began takes it first), as the pass
---- would have.
-local function sweep(base: string, name: string, now: integer, report: cache_lifetime.Report)
+--- or is missing (a removal that began takes it first), and no process
+--- holds it, as the pass would have.
+local function sweep(base: string, name: string, now: integer, asker: retire.Asker, report: cache_lifetime.Report)
   local path = base .. "/" .. name
   local st = look(path)
   if st == nil or st.kind ~= "dir" or st.uid ~= sys.getuid() then return end
   local used = build_paths.under(path).used
   if age(used, now) ~= "missing" and not expired(used, name:sub(1, 64), now) then return end
+  local holders = retire.held(asker)
+  if holders == nil or retire.holder_of(path, holders) ~= nil then return end
   local gone, gone_why = Fs.remove_tree(path)
   if gone then
     report.removed[#report.removed + 1] = path
@@ -274,7 +261,8 @@ local function prune_against(own: string, now: integer, report: cache_lifetime.R
   local names, _ = Fs.list(own)
   if names == nil then return end
   for _, name in ipairs(names) do
-    if name:find("^against" .. aside_infix:gsub("%p", "%%%0") .. "%d+$") ~= nil then
+    local left = retire.aside_of(name)
+    if left ~= nil and left.name == "against" then
       local path = own .. "/" .. name
       local st = look(path)
       if st ~= nil and st.kind == "dir" and st.uid == sys.getuid() then
@@ -308,19 +296,11 @@ local function prune_against(own: string, now: integer, report: cache_lifetime.R
   dated = age(stamp, now)
   if dated == "stale" or dated == "missing" then
     local _, _ = Fs.remove(stamp)
-    local aside = checkout .. aside_infix .. tostring(sys.getpid())
-    local moved, move_why = Fs.rename(checkout, aside)
-    if not moved then
-      local said = tostring(move_why)
-      report.troubles[#report.troubles + 1] = said
-    else
-      local gone, gone_why = Fs.remove_tree(aside)
-      if gone then
-        report.checkouts[#report.checkouts + 1] = checkout
-      else
-        local said = tostring(gone_why)
-        report.troubles[#report.troubles + 1] = said
-      end
+    local gone, gone_why = retire.remove(checkout, function(_at: string): boolean return true end)
+    if gone == true then
+      report.checkouts[#report.checkouts + 1] = checkout
+    elseif gone == nil then
+      report.troubles[#report.troubles + 1] = gone_why
     end
   end
   local _, _ = sys.close(fd)
@@ -330,9 +310,11 @@ end
 --- checkout holds the lock of ([`rebuild_lock.hold`]), as the rules above
 --- say, at `now` (default the present), starting no removal after `budget`
 --- nanoseconds (default five seconds), judging records of use in `view`
---- (default this process's, [`internal.build.paths`]' `view`). Never removes `own`, only the checkout a compare
+--- (default this process's, [`internal.build.paths`]' `view`), and what processes hold by `procs`
+--- ([`retire.holders`]). Never removes `own`, only the checkout a compare
 --- wrote in it.
-function cache_lifetime.prune(own: string, now?: integer, budget?: integer, view?: string): cache_lifetime.Report
+function cache_lifetime.prune(own: string, now?: integer, budget?: integer, view?: string,
+                              procs?: string): cache_lifetime.Report
   local report: cache_lifetime.Report = { removed = {}, checkouts = {}, busy = {}, troubles = {}, ran = false }
   viewing.current = view or build_paths.view()
   now = now or (Clock.now_ns() // 1000000000)
@@ -343,10 +325,7 @@ function cache_lifetime.prune(own: string, now?: integer, budget?: integer, view
     return report
   end
   local pass = base .. "/" .. pass_name
-  local last = look(pass)
-  if last ~= nil and last.kind == "file" and now - last.mtime >= 0 and now - last.mtime < spared_s then
-    return report
-  end
+  if not retire.due(pass, now) then return report end
   local names, list_why = Fs.list(base)
   if names == nil then
     report.troubles[1] = tostring(list_why)
@@ -355,17 +334,19 @@ function cache_lifetime.prune(own: string, now?: integer, budget?: integer, view
   report.ran = true
   prune_against(own, now, report)
   local own_name = Fs.basename(own)
+  local asker = retire.asker(procs)
   local started_ns = Clock.monotonic_ns()
   local finished = true
   for _, name in ipairs(names) do
-    if Clock.monotonic_ns() - started_ns >= (budget or budget_ns) then
+    local aside = retire.aside_of(name)
+    if Clock.monotonic_ns() - started_ns - asker.took_ns >= (budget or budget_ns) then
       finished = false
       break
     end
     if named(name) and name ~= own_name then
-      consider(base, name, now, report)
-    elseif named(name:sub(1, 64)) and name:sub(65):find("^" .. aside_infix:gsub("%p", "%%%0") .. "%d+$") ~= nil then
-      sweep(base, name, now, report)
+      consider(base, name, now, asker, report)
+    elseif aside ~= nil and named(aside.name) then
+      sweep(base, name, now, asker, report)
     end
   end
   if finished then

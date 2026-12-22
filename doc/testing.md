@@ -603,12 +603,13 @@ places declares `store_text`. A test that starts the program (`lua`,
 
 What makes the store sound is that a read of text it withholds fails: a
 source is withheld ([`Store.withheld`]) and a table is absent.
-`cosmic check .` also runs a lint, `text_readers`
-([`internal.build.tree_checks`]). It finds most modules that read text and asks
-them to declare it, so the failure is met early. A reader it misses (a
-table named at run time) is met by the first test that reaches it. That
-test declares `store_text`, or its module declares the read. The lint is
-a heuristic and no part of the guarantee.
+The failure of a query says what to declare: a view of the table's name
+stands in its place, and SQLite prints its words after "no such table".
+The first test that reaches such a read declares `store_text`, or its
+module declares the read. A reader that first asks the schema whether the
+table is there must not take a withheld one for an absent one: it asks for a
+table or a view, and so meets the failure, or refuses a store whose `meta`
+has a `pure_store` row, as [`cosmic.doc`] does.
 
 The pure store is held for a sandboxed worker alone: unsandboxed, a worker
 reads the real tree, which a key without the imports' sources would not follow.
@@ -1402,6 +1403,48 @@ processors), not how many ran at once.
 `settling` is the coverage and the records kept. The `runs` table holds
 each test's own time ([measuring](guides/measuring.md)).
 
+### waits
+
+A test of a timeout, a retry or a timer holds the clock, so that it does
+not wait. [`Testing.hold`] of [`cosmic.clock.testing`] holds it to the end
+of the block:
+
+```text
+local Testing = require("cosmic.clock.testing")
+
+local function test_a_quiet_peer_times_out()
+  local time <close> = Testing.hold()
+  local got, why = client:read()
+  assert(got == nil and why.kind == "timeout")
+  assert(time:passed() == Clock.seconds(30))
+end
+```
+
+The clock stands still while code runs, and goes to the nearest deadline
+once every task waits. So a slow host makes no timeout early, and the test
+can name the exact time that passed. To let time pass, call [`Clock.sleep`].
+A wait on a descriptor outside a task ends on a whole millisecond, as it
+does on the host's clock.
+
+Take the hold before [`Poll.run`]. It raises in a run, since the tasks
+would go on past the hold with deadlines of the held clock.
+
+The held clock reaches what waits through [`cosmic.clock`] and
+[`cosmic.poll`]. Some waits need the host's clock:
+
+- A child process, or a task that waits on a request of [`cosmic.http`].
+  The clock runs at the host's speed meanwhile, so the test is right and
+  saves no time.
+- A program that is not a child of the test, and a name server that does
+  not answer. The clock can pass a deadline before the answer, so do not
+  hold it there.
+- A wait that holds the whole thread in C: SQLite's lock wait outside a
+  task. It takes real time, and the held clock does not count it.
+- Work that never stops. No time passes until every task waits.
+
+A test moved to a held clock can stop catching its bug. Break the code it
+guards, and see it fail.
+
 ### failures
 
 `runs` holds only each test's latest run, so a rerun that passes replaces
@@ -1541,9 +1584,10 @@ alone, and the closure of [`internal/build/declared_key.tl`] and the shared verd
 [`internal.build.harness_epoch_test`] holds that set to everything a worker runs
 and to the standard-library modules `library` in
 [`internal.build.harness_epoch`] names. The runner around it,
-[`internal/build/test.tl`], and the types they share, [`internal/build/test_state.tl`], are
-not held: an edit to either (a progress line, the coverage, the summary)
-moves no digest. Where a part of the runner could be either, it is in
+[`internal/build/test.tl`], with its parts ([`internal.build.test_selection`],
+[`internal.build.test_hits`], [`internal.build.test_coverage`]), and the types they
+share, [`internal/build/test_state.tl`], are not held: an edit to one of them (a
+progress line, the coverage, the summary) moves no digest. Where a part of the runner could be either, it is in
 [`internal/build/test_key.tl`].
 
 The hooks of a checked run (`install_checks`, the hooks it defines, what
@@ -1594,15 +1638,21 @@ Other rules:
 [`Check.Checked.narrowed`]: ../lang/check/init.tl
 [`Child.Options`]: ../cosmic/child/init.tl
 [`ci/capabilities.json`]: ../ci/capabilities.json
+[`Clock.sleep`]: ../cosmic/clock.tl
 [`confine.own_proc_given`]: ../internal/build/confine.tl
 [`confine.userns_available`]: ../internal/build/confine.tl
 [`cosmic.bench`]: ../cosmic/bench.tl
+[`cosmic.clock.testing`]: ../cosmic/clock/testing.tl
+[`cosmic.clock`]: ../cosmic/clock.tl
+[`cosmic.doc`]: ../cosmic/doc/init.tl
 [`cosmic.fake.steps`]: ../cosmic/fake/steps.tl
 [`cosmic.fake`]: ../cosmic/fake/init.tl
 [`cosmic.flags.testing`]: ../cosmic/flags/testing.tl
 [`cosmic.flags`]: ../cosmic/flags.tl
 [`cosmic.fuzz`]: ../cosmic/fuzz.tl
+[`cosmic.http`]: ../cosmic/http/init.tl
 [`cosmic.layout`]: ../cosmic/layout.tl
+[`cosmic.poll`]: ../cosmic/poll.tl
 [`cosmic.sandbox`]: ../cosmic/sandbox/init.tl
 [`cosmic.store`]: ../cosmic/store.tl
 [`cosmic.template`]: ../cosmic/template/init.tl
@@ -1652,9 +1702,12 @@ Other rules:
 [`internal.build.stamps`]: ../internal/build/stamps.tl
 [`internal.build.standard_text`]: ../internal/build/standard_text.tl
 [`internal.build.test_child`]: ../internal/build/test_child.tl
+[`internal.build.test_coverage`]: ../internal/build/test_coverage.tl
+[`internal.build.test_hits`]: ../internal/build/test_hits.tl
 [`internal.build.test_returns`]: ../internal/build/test_returns.tl
 [`internal.build.test_sandbox_probe`]: ../internal/build/test_sandbox_probe.tl
 [`internal.build.test_sandbox`]: ../internal/build/test_sandbox.tl
+[`internal.build.test_selection`]: ../internal/build/test_selection.tl
 [`internal.build.test_worker`]: ../internal/build/test_worker.tl
 [`internal.build.tree_checks`]: ../internal/build/tree_checks/init.tl
 [`internal.cosmic.symbols`]: ../internal/cosmic/symbols.tl
@@ -1679,6 +1732,7 @@ Other rules:
 [`lang/check_assigned_fuzz_test.tl`]: ../lang/check_assigned_fuzz_test.tl
 [`lang/check_flow_fuzz_test.tl`]: ../lang/check_flow_fuzz_test.tl
 [`lang/check_total_fuzz_test.tl`]: ../lang/check_total_fuzz_test.tl
+[`Poll.run`]: ../cosmic/poll.tl
 [`Proc.relaunch`]: ../cosmic/proc.tl
 [`results.test_times`]: ../internal/build/results.tl
 [`Store.withheld`]: ../cosmic/store.tl
@@ -1693,3 +1747,4 @@ Other rules:
 [`test_key.sealed_stamps`]: ../internal/build/test_key.tl
 [`Testing.capture`]: ../cosmic/flags/testing.tl
 [`Testing.check`]: ../cosmic/flags/testing.tl
+[`Testing.hold`]: ../cosmic/clock/testing.tl

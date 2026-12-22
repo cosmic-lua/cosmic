@@ -560,10 +560,9 @@ local function test_a_row_whose_key_this_checkout_does_not_reach_does_not_stand(
   assert(second:find("host kernel %x+, host %x+, system %x+, runtime %x+") ~= nil, second)
 end
 
---- A cache that cannot be read -- its pages overwritten, or this
---- format's table in another shape -- is said so once and done without:
---- the run runs what it must and passes.
-local function test_a_cache_that_cannot_answer_is_done_without(tmp: string)
+--- A cache whose pages are overwritten is said so once and done without: the run runs what it must, passes, and
+--- empties the file in its place, which the next run fills.
+local function test_a_damaged_cache_is_done_without_and_emptied(tmp: string)
   local env = environment()
   env["COSMIC_TEST_SANDBOX"] = "0"
   env["FLAVOUR"] = "sweet"
@@ -575,23 +574,26 @@ local function test_a_cache_that_cannot_answer_is_done_without(tmp: string)
   local bytes = assert(Fs.read(corrupt))
   assert(#bytes > 4096, "more than one page")
   assert(Fs.write(corrupt, bytes:sub(1, 4096) .. string.rep("\xff", #bytes - 4096)))
-  local before = assert(Fs.stat(corrupt))
-  local damaged = assert(Fs.read(corrupt))
   local sibling = corrupt .. ".corrupt-older"
   assert(Fs.write(sibling, "earlier evidence"))
-  for _, name in ipairs({ "second", "third" }) do
-    checkout(tmp .. "/" .. name, "one\n")
-    local output = run(tmp .. "/" .. name, tmp .. "/" .. name .. ".out", env,
-      { "suite/reads_test.tl" })
-    assert(output:find("4 ran, 0 stood", 1, true), output)
-    local _, complaints = output:gsub("running without them", "")
-    assert(complaints == 1, output)
-    assert(not output:find("moved aside", 1, true), output)
-    local after = assert(Fs.stat(corrupt))
-    assert(after.ino == before.ino and after.dev == before.dev)
-    assert(assert(Fs.read(corrupt)) == damaged and assert(Fs.read(sibling)) == "earlier evidence")
-    assert(#assert(Fs.list(Fs.dirname(corrupt))) == 2, "a cache was renamed or replaced")
-  end
+  checkout(tmp .. "/second", "one\n")
+  local second = run(tmp .. "/second", tmp .. "/second.out", env, { "suite/reads_test.tl" })
+  assert(second:find("4 ran, 0 stood", 1, true), second)
+  local _, complaints = second:gsub("it was damaged, and is now empty for the next run to fill; running without them", "")
+  assert(complaints == 1, second)
+  assert(assert(Fs.read(sibling)) == "earlier evidence")
+  checkout(tmp .. "/third", "one\n")
+  local third = run(tmp .. "/third", tmp .. "/third.out", env, { "suite/reads_test.tl" })
+  assert(third:find("4 ran, 0 stood", 1, true) and not third:find("shared verdicts: ", 1, true), third)
+  checkout(tmp .. "/fourth", "one\n")
+  local fourth = run(tmp .. "/fourth", tmp .. "/fourth.out", env, { "suite/reads_test.tl" })
+  assert(fourth:find(corrupt .. " holds 4 rows, 4 of them of those tests", 1, true), "the emptied cache kept nothing: " .. fourth)
+  -- One that does not open for it is left where what is damaged is its schema, and the run says what to do.
+  local filled = assert(Fs.read(corrupt))
+  assert(Fs.write(corrupt, ("\0"):rep(4096) .. filled:sub(4097)))
+  local fifth = run(tmp .. "/fourth", tmp .. "/fifth.out", env, { "suite/reads_test.tl" })
+  assert(fifth:find("if nothing else uses " .. corrupt .. ", remove it, and a run makes it again; running without them", 1,
+    true), fifth)
 end
 
 --- A cache holding this format's table in the shape of none is said so
