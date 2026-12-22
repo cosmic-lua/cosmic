@@ -924,8 +924,11 @@ local function to_read(s: Agent.Session): integer
   return total
 end
 
---- The least a reply may be: with less room, the provider says that the request does not fit.
-local LEAST_TOKENS <const> = 1000
+--- The least a reply may be: with less room by the count here, which is more than most text is, the provider says
+--- whether the request fits.
+local LEAST_TOKENS <const> = 4000
+--- The least a summary may be.
+local LEAST_SUMMARY <const> = 1000
 
 --- The most tokens a reply of `s` may be, of `most`, to a request that reads `reads`: a quarter of what the model takes
 --- or what is left of it, where those are less, since a request whose input and `max_tokens` pass the model's context
@@ -933,7 +936,8 @@ local LEAST_TOKENS <const> = 1000
 local function reply_tokens(s: Agent.Session, most: integer, reads: integer): integer
   local context = s.context
   if context == nil then return most end
-  return math.min(most, context // 4, math.max(context - reads, LEAST_TOKENS))
+  local least = if most == SUMMARY_TOKENS then LEAST_SUMMARY else LEAST_TOKENS end
+  return math.min(most, context // 4, math.max(context - reads, least))
 end
 
 --- Where the newest step of `s` begins, which a summary leaves out so the model still reads it as it is: the user's
@@ -1461,19 +1465,26 @@ local function crowded(s: Agent.Session): boolean
   end
   local most, reads, context = compact_at(s.context), to_read(s), s.context
   local newest, at = newest_of(s), s.compacted_at
+  local little = false
   if reads < most or newest <= 1 then return false end
   if at ~= nil and newest <= at then
     -- The newest step begins with the reply to the last summary: what is left to sum up is that summary and the step
     -- it left out, where it left one out.
     local message = Json.object_of(s.messages[at])
-    if newest < at or (Json.integer_of(message and message["carried"]) or 0) == 0 then
-      return false
+    local carried = Json.integer_of(message and message["carried"]) or 0
+    if newest < at or carried == 0 then return false end
+    local left_out = 0
+    for i = at - carried, at - 1 do
+      local m = Json.object_of(s.messages[i])
+      left_out = left_out + tokens_in(m and m["content"])
     end
+    -- A new summary would be mostly the old one again.
+    little = left_out < most // 4
   end
   local before = reads - standing(s) - newest_tokens(s)
   -- Where what a summary would cover is little of it (the system prompt and the tools, or the newest step, are the
   -- most), it would save little, and be asked for at each step: only a request that would not fit is worth one then.
-  if before >= most // 2 then return true end
+  if before >= most // 2 and not little then return true end
   return context ~= nil and reads + reply_tokens(s, MAX_TOKENS, 0) > context and
     before > reply_tokens(s, SUMMARY_TOKENS, 0)
 end
@@ -1513,12 +1524,8 @@ local function loop(s: Agent.Session): boolean, string
         s.summed = nil
         return stop(s)
       end
-      -- The summary may have spent what was left.
-      local over_now = spent_why(s, spent)
-      if over_now ~= nil then
-        s.summed, s.spent = nil, true
-        return finish(s, false, over_now)
-      end
+      -- Where the summary spent the budget, one request still goes: its reply keeps the summary, which the next turn
+      -- would else pay for again, and end the same way.
     end
     local request = request_of(s)
     local reply, why = call(s, request)

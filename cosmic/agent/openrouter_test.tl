@@ -436,12 +436,17 @@ local function test_a_summary_with_no_usage_after_it_is_not_asked_for_twice()
   assert(#sent == 4, tostring(#sent))
 end
 
-local function test_a_summary_that_spends_the_budget_ends_the_turn()
-  local s, sent = session_on({ streamed_text("first answer", 38400), streamed_text("the summary", 900) }, 64000)
+local function test_a_summary_that_spends_the_budget_is_kept_by_one_reply()
+  local s, sent = session_on({ streamed_text("first answer", 38400), streamed_text("the summary", 900),
+    streamed_text("second answer", 400), streamed_text("third answer", 500) }, 64000)
   assert(s:prompt("first question"))
   s.budget = { cost = 0.005 }
   local ok, why = s:prompt("second question")
-  assert(not ok and s.spent and has(why, Agent.BUDGET_SPENT) and #sent == 2 and s.summed == nil, why)
+  assert(ok, why)
+  assert(#sent == 3 and has(assert(Json.encode(s.messages[4]!)), "the summary"))
+  -- The next turn does not pay for the summary again.
+  assert(s:prompt("third question"))
+  assert(#sent == 4)
 end
 
 local function test_a_session_gone_on_with_is_summed_up_by_its_size()
