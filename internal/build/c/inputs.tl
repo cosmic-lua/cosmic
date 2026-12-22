@@ -6,7 +6,7 @@
 --- text of the file, the text of each header it includes and the command's defines. The key holds the file and every
 --- header the file could include, along any branch of a conditional: the headers of `dirs` and the file's own directory
 --- are found as the compiler finds them (a quoted name beside the including file first, then each directory in order),
---- by the text of each `#include`, and each is held by the hash of its bytes and the path it was found at, so a header
+--- by the text of each `#include`, and each is held by the hash of its bytes and the path it was found at (under the tree's root, where it is), so a header
 --- added ahead of another in the search order changes the key. A header found nowhere is the compiler's own, by the pinned
 --- zig's install, which the key's caller names, and is held by its name.
 ---
@@ -20,10 +20,13 @@
 --- the date and time macros.
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
+local String = require("cosmic.string")
 
 local record inputs
   --- What a run keeps of each header it has read: shared by the keys of one run, which have the same `dirs`.
   record Reader
+    --- The root of the tree, which a key leaves out of the paths under it, so checkouts at other paths make one key.
+    root: string
     dirs: {string}
     --- What the command defines, as [`Header.defines`] lists a header's.
     defined: {inputs.Define}
@@ -64,8 +67,10 @@ local record inputs
     macro: string
   end
 
-  --- A reader of headers searched through `dirs` (absolute paths), for the compiler `command`.
-  reader: function(dirs: {string}, command: {string}): inputs.Reader
+  --- A reader of the headers of the tree at `root` searched through `dirs` (absolute paths), for the compiler `command`. Given `beside`, a reader of
+  --- the same `dirs` for another command, the two share what each reads: what a header says is its text's and the
+  --- directories', whatever the command defines.
+  reader: function(root: string, dirs: {string}, command: {string}, beside?: inputs.Reader): inputs.Reader
   --- The key for compiling `file` (an absolute path) with `command` under `install`, the zig the compiler runs from; nil
   --- where it cannot be known.
   key: function(reader: inputs.Reader, file: string, command: {string}, install: string): string?
@@ -89,7 +94,7 @@ local function definition(name: string, text: string): inputs.Define
   return { name = name, kind = "other", text = trimmed }
 end
 
-function inputs.reader(dirs: {string}, command: {string}): inputs.Reader
+function inputs.reader(root: string, dirs: {string}, command: {string}, beside?: inputs.Reader): inputs.Reader
   local defined: mut {inputs.Define} = {}
   for _, argument in ipairs(command) do
     local name, text = argument:match("^%-D([%a_][%w_]*)=(.*)$")
@@ -102,7 +107,7 @@ function inputs.reader(dirs: {string}, command: {string}): inputs.Reader
       end
     end
   end
-  return { dirs = dirs, defined = defined, held = {} }
+  return { root = root, dirs = dirs, defined = defined, held = if beside ~= nil then beside.held else {} end }
 end
 
 --- Text that makes a file's includes unreadable from its text, apart from the directives [`header_of`] reads.
@@ -110,6 +115,12 @@ local function opaque(text: string): boolean
   return text:find("%:", 1, true) ~= nil or (text:find("??", 1, true) ~= nil and text:find("%?%?[=/'()!<>%-]") ~= nil) or
     text:find("__DATE__", 1, true) ~= nil or text:find("__TIME__", 1, true) ~= nil or
     text:find("__TIMESTAMP__", 1, true) ~= nil
+end
+
+--- `path` as a key names it: `./` and its path under the reader's root, or as it is where it is outside it.
+local function keyed(reader: inputs.Reader, path: string): string
+  if String.starts_with(path, reader.root .. "/") then return "." .. path:sub(#reader.root + 1) end
+  return path
 end
 
 --- Whether the file or directory `path` is there.
@@ -329,7 +340,7 @@ function inputs.key(reader: inputs.Reader, file: string, command: {string}, inst
       if header.unreadable then
         return nil
       end
-      entries[#entries + 1] = path .. "=" .. header.hash
+      entries[#entries + 1] = keyed(reader, path) .. "=" .. header.hash
       for _, name in ipairs(header.system) do
         if seen["<" .. name] == nil then
           seen["<" .. name] = true
@@ -341,7 +352,7 @@ function inputs.key(reader: inputs.Reader, file: string, command: {string}, inst
       end
       for _, written in ipairs(header.probes) do
         local at = resolved(reader, path, written:sub(2), written:sub(1, 1) == '"')
-        local mark = "has " .. written .. "=" .. (at or "-")
+        local mark = "has " .. written .. "=" .. (if at ~= nil then keyed(reader, at) else "-" end)
         if seen[mark] == nil then
           seen[mark] = true
           entries[#entries + 1] = mark
@@ -372,10 +383,10 @@ function inputs.key(reader: inputs.Reader, file: string, command: {string}, inst
         return nil
       end
       -- A macro defined nowhere (a word of a comment, a branch that is not taken) names no header.
-      local mark = from .. " macro " .. macro .. "="
+      local mark = keyed(reader, from) .. " macro " .. macro .. "="
       for _, t in ipairs(targets) do
         local at = resolved(reader, from, t.text, t.quoted)
-        mark = mark .. (if t.quoted then '"' else "<" end) .. t.text .. ">" .. (at or "-") .. ";"
+        mark = mark .. (if t.quoted then '"' else "<" end) .. t.text .. ">" .. (if at ~= nil then keyed(reader, at) else "-" end) .. ";"
         if at ~= nil and seen[at] == nil then
           seen[at] = true
           stack[#stack + 1] = at
@@ -393,7 +404,7 @@ function inputs.key(reader: inputs.Reader, file: string, command: {string}, inst
     end
   end
   table.sort(entries, function(a: string, b: string): boolean return a < b end)
-  return Hash.hex_sha256("c inputs 2\0" .. install .. "\0" .. table.concat(command, "\0") .. "\0" ..
+  return Hash.hex_sha256("c inputs 3\0" .. install .. "\0" .. table.concat(command, "\0") .. "\0" ..
       table.concat(entries, "\0"))
 end
 

@@ -486,9 +486,9 @@ function generator.read(header: string): Declarations?, string
         call.line = line_of(header:find("COSMIC_SYSCALL", at, true) or at)
         local arity = tonumber(arity_text) or -1
         if #call.parameters ~= arity then
-          return nil, name .. ": the header declares " .. tostring(arity) ..
-            " parameter(s) in COSMIC_SYSCALL but the annotation has " ..
-            tostring(#call.parameters) .. " @param line(s)"
+          return nil, name .. ": the header declares an arity of " .. tostring(arity) ..
+            " in COSMIC_SYSCALL but the annotation has " ..
+            plural.count(#call.parameters, "@param line")
         end
         calls[#calls + 1] = call
       else

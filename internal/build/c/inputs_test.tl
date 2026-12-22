@@ -24,7 +24,7 @@ local function key_of(dir: string, extra?: {string}, dirs?: {string}): string?
   for _, w in ipairs(extra or {}) do
     words[#words + 1] = w
   end
-  return inputs.key(inputs.reader(searched, words), dir .. "/main.c", words, "zig-1")
+  return inputs.key(inputs.reader(dir, searched, words), dir .. "/main.c", words, "zig-1")
 end
 
 local function test_a_key_is_the_same_for_the_same_inputs(tmp: string)
@@ -32,6 +32,22 @@ local function test_a_key_is_the_same_for_the_same_inputs(tmp: string)
   local first = key_of(tmp)
   assert(first ~= nil)
   assert(first == key_of(tmp))
+end
+
+--- Two checkouts of one tree make one key, a header found through a macro and one asked for among them, so what one keeps the
+--- other takes; a header outside the root is held by its whole path.
+local function test_a_tree_at_another_path_has_the_same_key(tmp: string)
+  local files: {string: string} = { ["main.c"] = '#include "a.h"\n#define H "m.h"\n#include H\n#if __has_include(<b.h>)\n#endif\n',
+    ["a.h"] = "int a;\n", ["m.h"] = "int m;\n", ["inc/b.h"] = "int b;\n" }
+  write(tmp .. "/one", files)
+  write(tmp .. "/two", files)
+  local first = key_of(tmp .. "/one")
+  assert(first ~= nil)
+  assert(key_of(tmp .. "/two") == first, "the key holds the root")
+  write(tmp .. "/two", { ["m.h"] = "int m2;\n" })
+  assert(key_of(tmp .. "/two") ~= first)
+  write(tmp, { ["outer/x/b.h"] = "int b;\n", ["outer/y/b.h"] = "int b;\n", ["three/main.c"] = "#include <b.h>\n" })
+  assert(key_of(tmp .. "/three", nil, { "../outer/x" }) ~= key_of(tmp .. "/three", nil, { "../outer/y" }))
 end
 
 local function test_a_changed_header_changes_the_key_however_deep(tmp: string)
@@ -87,8 +103,8 @@ local function test_a_name_found_nowhere_is_the_compilers_and_held_by_name(tmp: 
   write(tmp, { ["main.c"] = "#include <stddef.h>\n" })
   assert(key_of(tmp) ~= a)
   write(tmp, { ["main.c"] = "#include <stdint.h>\n" })
-  assert(inputs.key(inputs.reader({ tmp .. "/inc" }, { "cc" }), tmp .. "/main.c", { "cc" }, "zig-2") ~=
-      inputs.key(inputs.reader({ tmp .. "/inc" }, { "cc" }), tmp .. "/main.c", { "cc" }, "zig-1"),
+  assert(inputs.key(inputs.reader(tmp, { tmp .. "/inc" }, { "cc" }), tmp .. "/main.c", { "cc" }, "zig-2") ~=
+      inputs.key(inputs.reader(tmp, { tmp .. "/inc" }, { "cc" }), tmp .. "/main.c", { "cc" }, "zig-1"),
     "the compiler's install is not in the key")
 end
 

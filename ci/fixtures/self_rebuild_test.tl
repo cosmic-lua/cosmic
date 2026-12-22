@@ -707,6 +707,26 @@ local function test_self_rebuild_fix_verb(tmp: string)
   Fixture.contains(second.out, "step8-fix-marker")
   assert(not Fixture.read(second.err):find("the tool is stale", 1, true),
     "fix: second invocation reported staleness though the tool is fresh")
+
+  -- Files apart from the tool that the build refuses, one for what it holds and one that requires it: a run that
+  -- names neither passes and says so, and a run that names either fails.
+  Fixture.write(tree .. "/scratch_apart.tl", "local record scratch_apart\n  size: integer\nend\n\n" ..
+      "scratch_apart.size = \"not an integer\"\n\nreturn scratch_apart\n")
+  Fixture.write(tree .. "/scratch_reader.tl",
+    "local Apart = require(\"scratch_apart\")\n\nprint(tostring(Apart.size))\n")
+  local note = "fix: note: the build left out files apart from the tool that it refused"
+  for index, named in ipairs({ "internal/build/clock.tl", "scratch_apart.tl", "scratch_reader.tl" }) do
+    local want = if index == 1 then 0 else 1 end
+    local run = Fixture.call_with_environment("fix-apart-" .. tostring(index),
+      { program, "fix", "--check", named }, tree, diagnostics, values)
+    local said = Fixture.read(run.out) .. Fixture.read(run.err)
+    assert(run.result.code == want, "fix: with scratch_apart.tl refused, naming " .. named .. " exited " ..
+        tostring(run.result.code) .. ", want " .. tostring(want) .. "; it said:\n" .. said)
+    assert(said:find("scratch_apart.tl:5:", 1, true) ~= nil,
+      "fix: naming " .. named .. " did not say why scratch_apart.tl was refused:\n" .. said)
+    assert((said:find(note, 1, true) ~= nil) == (index == 1),
+      "fix: naming " .. named .. ": the note that the run goes on without the refused files is wrong:\n" .. said)
+  end
 end
 
 -- A cosmic that is not the tree's own tool (one outside its build
