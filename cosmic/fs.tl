@@ -418,27 +418,31 @@ local record Fs
   --- missing path is a Status, not a failure.
   type Status = Status
 
-  --- A file at a path being written through a temporary neighbor and a
-  --- rename, as [`Fs.create`] returns it: the calls of a
-  --- [`cosmic.stream`] Writer (`write`, `close` and `abort`), returning
-  --- a [`Failure`], and `sync`; [`Stream.create`] offers it as a Writer.
-  --- Every failure names the path, never the temporary file, and is
-  --- sticky.
-  interface Staged
-    --- Appends `data`: nil and a [`Failure`] when it cannot all be
-    --- written.
-    write: function(Staged, string): (true) | (nil, Failure)
+  --- What takes bytes a chunk at a time, as [`cosmic.stream`]
+  --- describes it: [`Stream.Writer`] is this type, declared here because
+  --- that module requires this one.
+  interface Writer
+    --- Takes one chunk; nil and a [`Failure`] when it cannot.
+    write: function(Writer, string): (true) | (nil, Failure)
+    --- Commits what was written. Safe to call more than once.
+    close: function(Writer): (true) | (nil, Failure)
+    --- Discards what was written, where that means anything. Safe to
+    --- call more than once.
+    abort: function(Writer): (true) | (nil, Failure)
+  end
+
+  --- A file at a path being written, as [`Fs.create`] and
+  --- [`Fs.output`] return it: a [`Writer`] that can also `sync`. Its
+  --- bytes go to a temporary neighbor, which `close` renames onto the
+  --- path and `abort` removes, leaving the path as it was. Where
+  --- [`Fs.output`] writes the path in place there is no neighbor: both
+  --- only close it, and what was written stays. `abort` always returns
+  --- true. Every failure names the path, never the neighbor, and is
+  --- sticky: every later `write`, `sync` and `close` returns it.
+  interface Staged is Writer
     --- Flushes what was written to storage, so that the rename `close`
     --- makes cannot reach it before the data does.
     sync: function(Staged): (true) | (nil, Failure)
-    --- Renames the file onto its path: nil and a [`Failure`] when a
-    --- write failed, or the rename or the closing of the file does.
-    --- Safe to call more than once; after `abort` it renames nothing
-    --- and returns true.
-    close: function(Staged): (true) | (nil, Failure)
-    --- Removes the temporary file and leaves the path as it was. It
-    --- cannot fail, and is safe to call more than once.
-    abort: function(Staged)
   end
 
   --- A directory held by a descriptor, as [`Fs.dir`] opens it.
@@ -639,11 +643,20 @@ local function failing(self: StagedFile, why: string, errno: integer): Failure
   return failure
 end
 
---- What [`Fs.create`] returns: its methods live on the record's own
---- table, so creating a file costs a table, not four closures.
+--- Removes the temporary file, where there is one.
+local function discard(self: StagedFile)
+  local temporary = self.temporary
+  if temporary ~= nil then local _, _ = sys.unlink(temporary) end
+end
+
+--- What [`Fs.create`] and [`Fs.output`] return: its methods live on the
+--- record's own table, so creating a file costs a table, not four closures.
 local class StagedFile is Fs.Staged
   path: string
-  temporary: sys.TemporaryFile
+  fd: integer
+  -- The temporary neighbor `fd` writes, renamed onto `path` by `close`;
+  -- nil where `fd` writes `path` in place.
+  temporary?: string
   -- nil until a call fails.
   mut failure?: Failure
   mut closed: boolean
@@ -652,7 +665,7 @@ local class StagedFile is Fs.Staged
     if self.closed then return nil, Failure.new("the file is closed", self.path) end
     local failed = self.failure
     if failed ~= nil then return nil, failed end
-    local ok, why, errno = write_all(self.temporary.fd, data, "")
+    local ok, why, errno = write_all(self.fd, data, "")
     if not ok then return nil, failing(self, why, errno) end
     return true
   end
@@ -661,40 +674,41 @@ local class StagedFile is Fs.Staged
     if self.closed then return nil, Failure.new("the file is closed", self.path) end
     local failed = self.failure
     if failed ~= nil then return nil, failed end
-    local ok, why, errno = sys.fsync(self.temporary.fd)
-    if not ok then return nil, failing(self, why, errno) end
+    local ok, why, errno = sys.fsync(self.fd)
+    if ok then return true end
+    -- A character device or a FIFO has no storage to flush, and fsync on
+    -- one fails EINVAL (Linux) or ENOTSUP: no failure of the write.
+    if self.temporary == nil and (errno == sys.EINVAL or errno == sys.EOPNOTSUPP) then
+      return true
+    end
+    return nil, failing(self, why, errno)
+  end
+
+  function abort(self): (true) | (nil, Failure)
+    if self.closed then return true end
+    self.closed = true
+    local _, _ = sys.close(self.fd)
+    discard(self)
     return true
   end
 
-  function abort(self)
-    if self.closed then return end
-    self.closed = true
-    local _, _ = sys.close(self.temporary.fd)
-    local _, _ = sys.unlink(self.temporary.path)
-  end
-
   function close(self): (true) | (nil, Failure)
-    local temporary = self.temporary
     local failed = self.failure
     if self.closed then
       if failed ~= nil then return nil, failed end
       return true
     end
     self.closed = true
+    local closed, close_why, close_errno = sys.close(self.fd)
+    if failed == nil and not closed then failed = failing(self, close_why, close_errno) end
+    local temporary = self.temporary
+    if failed == nil and temporary ~= nil then
+      local moved, why, errno = sys.rename(temporary, self.path)
+      if not moved then failed = failing(self, why, errno) end
+    end
     if failed ~= nil then
-      local _, _ = sys.close(temporary.fd)
-      local _, _ = sys.unlink(temporary.path)
+      discard(self)
       return nil, failed
-    end
-    local closed, close_trouble, close_errno = sys.close(temporary.fd)
-    if not closed then
-      local _, _ = sys.unlink(temporary.path)
-      return nil, failing(self, close_trouble, close_errno)
-    end
-    local moved, why, errno = sys.rename(temporary.path, self.path)
-    if not moved then
-      local _, _ = sys.unlink(temporary.path)
-      return nil, failing(self, why, errno)
     end
     return true
   end
@@ -758,7 +772,7 @@ local function staged_file(path: string, mode?: integer): (StagedFile) | (nil, F
   local temporary, why, errno = sys.open_temporary(path, mode or 0x1a4)
   if temporary == nil then return nil, Failure.of_errno(errno, why, path) end
   local staged: StagedFile = {
-    path = path, temporary = temporary, failure = nil, closed = false,
+    path = path, fd = temporary.fd, temporary = temporary.path, failure = nil, closed = false,
   }
   return staged
 end
@@ -798,7 +812,7 @@ function Fs.write(path: string, data: string, mode?: integer): (true) | (nil, Fa
   if file == nil then return nil, trouble end
   local wrote, write_failure = file:write(data)
   if not wrote then
-    file:abort()
+    local _, _ = file:abort()
     return nil, write_failure
   end
   return file:close()
@@ -834,9 +848,9 @@ end
 function Fs.write_new(path: string, data: string, mode?: integer): (true) | (nil, Failure)
   local file, trouble = staged_file(path, mode)
   if file == nil then return nil, trouble end
-  local temporary = file.temporary
-  local wrote, write_why, write_errno = write_all(temporary.fd, data, "")
-  local closed, close_why, close_errno = sys.close(temporary.fd)
+  local temporary = file.temporary!
+  local wrote, write_why, write_errno = write_all(file.fd, data, "")
+  local closed, close_why, close_errno = sys.close(file.fd)
   file.closed = true
   local why, errno = "", 0
   if not wrote then
@@ -844,79 +858,19 @@ function Fs.write_new(path: string, data: string, mode?: integer): (true) | (nil
   elseif not closed then
     why, errno = close_why, close_errno
   else
-    local linked, link_why, link_errno = sys.link(temporary.path, path)
+    local linked, link_why, link_errno = sys.link(temporary, path)
     if linked then
-      local _, _ = sys.unlink(temporary.path)
+      local _, _ = sys.unlink(temporary)
       return true
     end
     why, errno = link_why, link_errno
     if errno == sys.EPERM or errno == sys.EOPNOTSUPP or errno == sys.EXDEV then
-      local _, _ = sys.unlink(temporary.path)
+      local _, _ = sys.unlink(temporary)
       return exclusive_write(path, data, mode)
     end
   end
-  local _, _ = sys.unlink(temporary.path)
+  local _, _ = sys.unlink(temporary)
   return nil, Failure.of_errno(errno, why, path)
-end
-
---- What [`Fs.output`] returns for a path written in place (a device, a
---- FIFO, `/dev/stdout`): the calls of [`Fs.Staged`] over a descriptor,
---- with no temporary file, so `abort` only closes it.
-local class InPlaceFile is Fs.Staged
-  path: string
-  fd: integer
-  -- nil until a call fails.
-  mut failure?: Failure
-  mut closed: boolean
-
-  function write(self, data: string): (true) | (nil, Failure)
-    if self.closed then return nil, Failure.new("the file is closed", self.path) end
-    local failed = self.failure
-    if failed ~= nil then return nil, failed end
-    local ok, why, errno = write_all(self.fd, data, "")
-    if not ok then
-      local failure = Failure.of_errno(errno, why, self.path)
-      self.failure = failure
-      return nil, failure
-    end
-    return true
-  end
-
-  -- A character device or a FIFO has no storage to flush, and fsync on
-  -- one fails EINVAL (Linux) or ENOTSUP: no failure of the write.
-  function sync(self): (true) | (nil, Failure)
-    if self.closed then return nil, Failure.new("the file is closed", self.path) end
-    local failed = self.failure
-    if failed ~= nil then return nil, failed end
-    local ok, why, errno = sys.fsync(self.fd)
-    if ok or errno == sys.EINVAL or errno == sys.EOPNOTSUPP then return true end
-    local failure = Failure.of_errno(errno, why, self.path)
-    self.failure = failure
-    return nil, failure
-  end
-
-  function abort(self)
-    if self.closed then return end
-    self.closed = true
-    local _, _ = sys.close(self.fd)
-  end
-
-  function close(self): (true) | (nil, Failure)
-    local failed = self.failure
-    if self.closed then
-      if failed ~= nil then return nil, failed end
-      return true
-    end
-    self.closed = true
-    local closed, why, errno = sys.close(self.fd)
-    if failed ~= nil then return nil, failed end
-    if not closed then
-      local failure = Failure.of_errno(errno, why, self.path)
-      self.failure = failure
-      return nil, failure
-    end
-    return true
-  end
 end
 
 --- Whether [`Fs.output`] writes `path` in place: a device or a FIFO
@@ -969,7 +923,7 @@ function Fs.output(path: string, mode?: integer): (Fs.Staged) | (nil, Failure)
     if reopened == nil then return nil, Failure.of_errno(reopen_errno, reopen_why, path) end
     fd = reopened
   end
-  local file: InPlaceFile = { path = path, fd = fd, failure = nil, closed = false }
+  local file: StagedFile = { path = path, fd = fd, temporary = nil, failure = nil, closed = false }
   return file
 end
 
@@ -981,7 +935,7 @@ function Fs.write_output(path: string, data: string, mode?: integer): (true) | (
   if file == nil then return nil, trouble end
   local wrote, write_failure = file:write(data)
   if not wrote then
-    file:abort()
+    local _, _ = file:abort()
     return nil, write_failure
   end
   return file:close()

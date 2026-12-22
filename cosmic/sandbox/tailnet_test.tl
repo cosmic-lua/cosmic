@@ -239,6 +239,25 @@ local function test_a_node_routes_the_targets_of_its_peers()
   assert(tailnet.peer_address(status(), "100.64.0.1") == nil, "the node's own address is no peer's")
 end
 
+--- A peer that control names outside the node's MagicDNS suffix has no
+--- name here: a grant of a public host goes to that host, not to the peer.
+--- Nor has any peer a name where the status holds no suffix. Its address
+--- still routes.
+local function test_a_peer_named_outside_the_suffix_routes_nothing()
+  local function named(name: string, suffix: string): Tailscale.Status
+    return { ...status({ { ...peer("db", 9, { "100.64.0.3" }, {}), dns_name = name } }), magic_dns_suffix = suffix }
+  end
+  for _, case in ipairs({ { "api.github.com", "tail1234.ts.net" }, { "eviltail1234.ts.net", "tail1234.ts.net" },
+      { "tail1234.ts.net", "tail1234.ts.net" }, { "db.tail1234.ts.net", "" }, { "db.tail1234.ts.net.evil", "tail1234.ts.net" } }) do
+    local name, suffix = case[1]!, case[2]!
+    local seen = named(name, suffix)
+    assert(tailnet.peer_address(seen, name) == nil, name .. " under " .. suffix)
+    assert(table.concat(tailnet.routed({ name .. ":443", "100.64.0.3:443" }, seen), " ") == "100.64.0.3:443", name)
+  end
+  local dotted = named("DB.Tail1234.ts.net.", "Tail1234.TS.net.")
+  assert(tailnet.peer_address(dotted, "db.tail1234.ts.net") == "100.64.0.3", "case and a final dot do not matter")
+end
+
 --- A node that stands in for a cosmic.tailnet one: its status is the
 --- test's, and it dials nothing.
 local class StandInNode is TsStatus.Dialer

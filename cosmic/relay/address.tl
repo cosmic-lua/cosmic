@@ -200,6 +200,22 @@ local function classify(b: {integer}, own: {{integer}}): string?
   return nil
 end
 
+--- Whether `address`, numeric text, is a metadata or an unspecified
+--- address, IPv4-mapped or not: one no name of a proxy resolves to but by
+--- mistake or by malice, so the relay takes it for its upstream proxy's
+--- only where it is given as an address. False for text that is no address.
+---
+---     print(relay_address.never_a_proxy("169.254.169.254")) -- true
+---     print(relay_address.never_a_proxy("127.0.0.1")) -- false
+--- @param address string The address, as resolved
+--- @return boolean Whether it is of either class
+function relay_address.never_a_proxy(address: string): boolean
+  local bytes = relay_address.parse(address)
+  if bytes == nil then return false end
+  local class = classify(Ip.unmapped(bytes), {})
+  return class == "metadata" or class == "unspecified"
+end
+
 --- `address` as the host of a `connect` grant.
 local function target(address: string, port: integer): string
   local host = if address:find(":", 1, true) then "[" .. address .. "]" else address end

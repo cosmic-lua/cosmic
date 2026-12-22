@@ -241,3 +241,46 @@ local function test_an_end_in_flight_outlives_a_sweep()
     assert(listener:close())
   end)
 end
+
+--- Traffic one way keeps both: a download longer than the idle time, whose
+--- client sends nothing, is not half-closed; a connection with none either
+--- way is closed.
+local function test_a_one_way_transfer_outlives_the_idle_time()
+  Poll.run(function()
+    local listener = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+    local ended_after = -1
+    local sent = 0
+    local server = Poll.spawn(function()
+      local conn = assert(listener:accept())
+      local reading = Poll.spawn(function()
+        local _, _ = conn:read()
+        ended_after = sent
+      end)
+      for _ = 1, 40 do
+        assert(Clock.sleep(Clock.ms(50)))
+        assert(conn:write("."))
+        sent = sent + 1
+      end
+      assert(reading:join())
+      local _, _ = conn:close()
+    end)
+    local channel = assert(raw.pair())
+    local starter, relay = assert(channel[1]), assert(channel[2])
+    local serving = Poll.spawn(function()
+      Route.serve(starter:fd(), function(_: string, _: integer, timeout_ns: integer): (Stream.Duplex) | (nil, Failure)
+        return connected(listener.address, timeout_ns)
+      end, Clock.ms(1500))
+    end)
+    local conn = Connection.new(assert(Route.ask(relay:fd(), "db", 5432, Clock.seconds(5))), Clock.seconds(20))
+    assert(exactly(conn, 40) == ("."):rep(40))
+    local last = conn:read()
+    assert(last == false, "an idle connection is closed")
+    assert(server:join())
+    assert(ended_after == 40, "the client's side was ended after " .. tostring(ended_after) .. " of 40")
+    local _, _ = conn:close()
+    assert(relay:close())
+    assert(serving:join())
+    assert(starter:close())
+    assert(listener:close())
+  end)
+end

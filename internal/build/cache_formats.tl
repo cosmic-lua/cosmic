@@ -21,6 +21,8 @@ local record cache_formats
   mut declared: string
   --- Current closure-store digest table.
   mut stores: string
+  --- Current table of what each test that runs the program read of its modules.
+  mut observed: string
   --- Compile/parse prefixes and current versions, for writer migration.
   mut compile_versions: {Version}
   --- Statements the compile cache initializes with.
@@ -43,8 +45,9 @@ local compressed <const> = "compressed_v1"
 local bridge <const> = "bridge_v2"
 local declared <const> = "declared_v1"
 local stores <const> = "stores_v1"
+local observed <const> = "observed_v1"
 cache_formats.compiled, cache_formats.parsed, cache_formats.compressed = compiled, parsed, compressed
-cache_formats.declared, cache_formats.stores = declared, stores
+cache_formats.declared, cache_formats.stores, cache_formats.observed = declared, stores, observed
 cache_formats.bridge = bridge
 cache_formats.compile_versions = { { prefix = "compiled_v", number = 2 }, { prefix = "parsed_v", number = 1 },
   { prefix = "compressed_v", number = 1 } }
@@ -113,6 +116,15 @@ cache_formats.verdicts = {
                                                 digest TEXT NOT NULL,
                                                 used_ns INTEGER NOT NULL)]],
   "CREATE INDEX IF NOT EXISTS " .. stores .. "_by_use ON " .. stores .. " (used_ns)",
+  -- `verdict` is the key of the row of `declared` the test passed under, whose coverage and duration a run that
+  -- stands on these reads takes.
+  "CREATE TABLE IF NOT EXISTS " .. observed .. [[ (rest_key TEXT PRIMARY KEY,
+                                                  names BLOB NOT NULL,
+                                                  digest TEXT NOT NULL,
+                                                  verdict TEXT NOT NULL,
+                                                  used_ns INTEGER NOT NULL)]],
+  "CREATE INDEX IF NOT EXISTS " .. observed .. "_by_use ON " .. observed .. " (used_ns)",
+  "CREATE INDEX IF NOT EXISTS " .. observed .. "_by_verdict ON " .. observed .. " (verdict)",
 }
 
 --- The observation format that preceded declared-input verdicts. Only this

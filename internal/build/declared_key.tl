@@ -603,7 +603,15 @@ local function remembered(digests: declared_key.Digests, name: string, st: sys.S
     if was:sub(1, #said + 1) == said .. "\0" then return was:sub(#said + 2) end
   end
   local file = assert(name:match("^[^\0]*\0(.*)$"), "a remembered name holds a NUL before its file's path")
-  local data, _ = Fs.read(file)
+  -- Read to be named by a digest alone, so a test that started this run is not told it read every module of the
+  -- program where `file` is the program's ([`artifact.copied`]): a digest only names it in this run's keys.
+  local held: string? = nil
+  local _ = artifact.copied(function(): boolean
+    local read, _ = Fs.read(file)
+    held = read
+    return read ~= nil
+  end)
+  local data = held
   digests.read = digests.read + 1
   if data == nil then return "unreadable" end
   local hash = compute(data)
@@ -1680,8 +1688,16 @@ end
 --- out: it is there or not by whether a run has verified the core yet,
 --- not by what runs.
 function declared_key.program_parts(path: string): declared_key.ProgramParts?, string
-  local data, read_trouble = Fs.read(path)
-  if data == nil then return nil, path .. ": " .. tostring(read_trouble) end
+  local held: string? = nil
+  local read_trouble = ""
+  -- Each part only names in keys and digests what the program holds, as `remembered` does the whole of it.
+  local _ = artifact.copied(function(): boolean
+    local read, trouble = Fs.read(path)
+    held, read_trouble = read, tostring(trouble)
+    return read ~= nil
+  end)
+  local data = held
+  if data == nil then return nil, path .. ": " .. read_trouble end
   local parts, trouble = parts_of_data(data)
   if parts == nil then return nil, path .. ": " .. trouble end
   return parts, ""

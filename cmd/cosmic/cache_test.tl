@@ -94,16 +94,17 @@ local function test_verdicts_keep_unreached_then_trim_all_supported_tables(tmp: 
   assert(db:exec(formats.legacy_verdicts))
   assert(db:exec("INSERT INTO declared_v1 VALUES ('d','test',x'',0,1,'origin','')"))
   assert(db:exec("INSERT INTO stores_v1 VALUES ('address','digest',1)"))
+  assert(db:exec("INSERT INTO observed_v1 VALUES ('rest',x'','digest','d',1)"))
   assert(db:exec("INSERT INTO verdicts_v4 VALUES ('v','test','m',x'',x'',0,1,'origin')"))
   assert(db:close())
   local untouched = trim(path, "verdicts", 5)
-  assert(untouched.complete and support.nth(untouched.report.files, 1).kept == 3 and
+  assert(untouched.complete and support.nth(untouched.report.files, 1).kept == 4 and
       support.nth(untouched.report.files, 1).removed == 0 and support.nth(untouched.report.files, 1).reached ~= true)
   db = assert(Sqlite.open(path, { writable = true }))
   assert(db:exec("INSERT INTO stores_v1 VALUES ('new','digest',5)"))
   assert(db:close())
   local cut = trim(path, "verdicts", 5)
-  assert(cut.complete and support.nth(cut.report.files, 1).kept == 1 and support.nth(cut.report.files, 1).removed == 3)
+  assert(cut.complete and support.nth(cut.report.files, 1).kept == 1 and support.nth(cut.report.files, 1).removed == 4)
 end
 
 local function test_whole_verdicts_never_vacuum_or_delete_active_rows(tmp: string)

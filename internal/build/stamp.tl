@@ -145,9 +145,9 @@ function stamp.read(key: string, db?: Sqlite.Handle): string?
     local binary = databases[#databases]
     if binary ~= nil then value = meta_of(binary, key) end
     -- `stamp_of` stands for every module's rows, and a key of the rest of the program leaves it out
-    -- (internal/build/declared_key.tl's `not_stamps`); `stamp_extras`, left out too, holds a row of each module, and
-    -- its reader tells those it keeps ([`internal.build.test_key`]'s `extras_digest`); the others are held in that
-    -- rest.
+    -- (internal/build/declared_key.tl's `not_stamps`); `stamp_extras`, left out too, holds a row of each module, which
+    -- its reader only names a run's keys by ([`internal.build.test_key`]'s `extras_digest`); the others are held in
+    -- that rest.
     if value ~= nil and key == stamp.of then
       Store.reads({}, "it read the program's " .. key)
     end

@@ -161,7 +161,7 @@ static bool exec_mdwe_wanted (void) {
  * MFD_EXEC is asked for, as a kernel whose vm.memfd_noexec is 1 seals a
  * memfd against execution otherwise. One whose sysctl is 2 refuses it
  * (EACCES), and so does this process's own promises filter, which allows
- * only a memfd that can never be executed (EPERM; a process held to it
+ * only a memfd execveat cannot run (EPERM; a process held to it
  * with `jit` is not held by MDWE, so it asks). */
 static int exec_mdwe_open (void) {
   int fd = (int)syscall(SYS_memfd_create, "cosmic-exec-mdwe",
@@ -842,6 +842,24 @@ static bool runs_own_core (const char *path) {
   if (!cosmic_executable_path(core, sizeof core)) return false;
   if (stat(path, &ran) != 0 || stat(core, &running) != 0) return false;
   return ran.st_dev == running.st_dev && ran.st_ino == running.st_ino;
+}
+
+/* Tells that a program at `path` was started which is not this one, by its
+ * core or its file: it does not tell what it reads, and may read this
+ * program's file (`cat`, `unzip`) or start this program without the name
+ * of where to tell (`env -i`). A `path` this process does not find is
+ * none it knows. */
+void cosmic_observe_started (lua_State *L, const char *path) {
+  if (runs_own_core(path)) return;
+  const struct cosmic_artifact *artifact = cosmic_store_artifact(L);
+  struct stat ran;
+  if (artifact != NULL && stat(path, &ran) == 0 && (uint64_t)ran.st_dev == artifact->device &&
+      (uint64_t)ran.st_ino == artifact->inode)
+    return;
+  const char *name = strrchr(path, '/');
+  char why[96];
+  snprintf(why, sizeof why, "it started %s, which tells nothing of what it reads", name != NULL ? name + 1 : path);
+  cosmic_store_observe_all(why);
 }
 
 /* What `spawn`'s descriptor arguments ask: the standard streams
@@ -2435,10 +2453,11 @@ COSMIC_SYSCALL(spawn, 1) {
   if (o.unveiling || o.offline) held |= COSMIC_HELD_LIMITS | COSMIC_HELD_NETWORK;
   if (o.unveiling) held |= COSMIC_HELD_PIDS;
   /* A promising child with no `jit` runs core/exec_mdwe.c's program first,
-   * so PR_SET_MDWE holds its program's address space: memory it wrote
-   * never becomes executable, which the filter cannot see on aarch64,
+   * so PR_SET_MDWE holds its program's address space: a mapping it wrote
+   * to never turns executable, which the filter cannot see on aarch64,
    * where it lets PROT_EXEC | PROT_BTI through for glibc's loader
-   * (core/promises.c's RULE_MPROTECT). The status descriptor is top + 1
+   * (core/promises.c's RULE_MPROTECT); a file it maps twice still may be
+   * both (core/exec_mdwe.c). The status descriptor is top + 1
    * in the child (core/sandbox_root.c's `spawn_child`). */
   int exec_mdwe = -1;
   int exec_mdwe_pinned = -1;
@@ -2492,7 +2511,10 @@ COSMIC_SYSCALL(spawn, 1) {
     lua_pushinteger(L, grant_error);
     return 3;
   }
+  bool vouched = cosmic_coverage_vouched(envp);
   char **given = cosmic_coverage_environment(envp);
+  char told_in[COSMIC_LOADS_PATH];
+  cosmic_coverage_told_in(envp, given, told_in);
   struct spawn_plan plan = {
     .path = path, .argv = argv, .envp = given, .cwd = cwd, .source = source, .top = top,
     .status_read = status_read, .status_write = status_write,
@@ -2583,6 +2605,7 @@ COSMIC_SYSCALL(spawn, 1) {
   }
 #endif
   if (pid < 0) {
+    if (told_in[0] != '\0') (void)unlink(told_in);
     close(status_read);
     if (root_dir[0] != '\0') rmdir(root_dir);
     return cosmic_fail(L, fork_error);
@@ -2631,7 +2654,11 @@ COSMIC_SYSCALL(spawn, 1) {
 #endif
   }
 
-  return spawn_answer(L, status_read, pid, root_dir, &o, idmap_path);
+  int answered = spawn_answer(L, status_read, pid, root_dir, &o, idmap_path);
+  bool started = !lua_isnil(L, -answered);
+  if (!started && told_in[0] != '\0') (void)unlink(told_in);
+  if (started && !vouched) cosmic_observe_started(L, path);
+  return answered;
 }
 
 COSMIC_SYSCALL(waitpid, 2) {
@@ -2987,8 +3014,10 @@ COSMIC_SYSCALL(fork, 1) {
   }
 #endif
   fflush(NULL);
+  cosmic_coverage_before_fork();
   pid_t pid = fork();
   error = errno;
+  cosmic_coverage_forked(pid);
   /* The child's id is not the one `getpid` kept. */
   if (pid == 0) atomic_store(&cosmic_own_pid, 0);
   /* Before a Landlock ruleset holds it, which could refuse the file. */

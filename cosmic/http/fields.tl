@@ -54,6 +54,15 @@ function Fields.length(text: string): integer?
   return math.tointeger(tonumber(digits))
 end
 
+--- [`Fields.length`] for a reader that holds a body to a limit:
+--- `math.maxinteger`, over every limit, where the digits are more than
+--- it takes; nil only where they are not digits alone.
+function Fields.length_or_most(text: string): integer?
+  local size = Fields.length(text)
+  if size == nil and text:find("^%d+$") ~= nil then return math.maxinteger end
+  return size
+end
+
 --- Whether `text` is a token (RFC 9110 5.6.2): a method, a header's name,
 --- a coding. False for anything that is not a string.
 function Fields.token(text: any): boolean

@@ -354,6 +354,7 @@ end
 --- digits, cut toward the past, or with none given as few as hold it,
 --- trailing zeros dropped, and nothing for none.
 local function fraction_text(ns: integer, digits?: integer): string
+  if ns == 0 and digits == nil then return "" end
   local text = ("%09d"):format(ns)
   if digits == nil then return (text:gsub("0+$", "")) end
   return text:sub(1, digits)
@@ -392,11 +393,12 @@ end
 
 --- The `part` of `c`, zero-padded.
 local function civil_text(c: Time.CivilFields, part: Part): string
-  local date = ("%04d-%02d-%02d"):format(c.year, c.month, c.day)
-  local clock = ("%02d:%02d:%02d"):format(c.hour, c.minute, c.second)
-  if part == "date" then return date end
-  if part == "clock" then return clock end
-  return date .. "T" .. clock:sub(1, if part == "minute" then 5 else 8 end)
+  if part == "date" then return ("%04d-%02d-%02d"):format(c.year, c.month, c.day) end
+  if part == "clock" then return ("%02d:%02d:%02d"):format(c.hour, c.minute, c.second) end
+  if part == "minute" then
+    return ("%04d-%02d-%02dT%02d:%02d"):format(c.year, c.month, c.day, c.hour, c.minute)
+  end
+  return ("%04d-%02d-%02dT%02d:%02d:%02d"):format(c.year, c.month, c.day, c.hour, c.minute, c.second)
 end
 
 --- Where a reader of `text` is, and why it stopped, if it has. The

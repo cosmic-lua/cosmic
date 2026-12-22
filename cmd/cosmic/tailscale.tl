@@ -43,11 +43,15 @@
 --- overwrite` writes over it or `--conflict rename` writes `name (1).ext`.
 --- `--wait` waits for a file when none waits yet.
 ---
+--- `cosmic tailscale proxy` and `browse` ask no daemon: they join a
+--- tailnet as a node of their own ([`cmd/cosmic/tailnet.tl`], loaded for
+--- them alone).
+---
 --- `--json` prints the result of `status`, `whois`, `ping`, `file
 --- targets` or `file list` as JSON
 --- object, the fields of [`cosmic.tailscale`]'s record. `--socket
 --- <path>` names the daemon's socket, where it is not where
---- [`Tailscale.connect`] looks.
+--- [`Tailscale.connect`] looks; `proxy` and `browse` take neither.
 ---
 --- Each node chooses its own names, OS and tags, so the text a command
 --- prints, and each complaint, has its control bytes, C1 controls, bidi
@@ -59,7 +63,8 @@
 --- not running, an address or name no node has, a node with no name for a
 --- certificate, or a file that waits on a name already there, 2 a command
 --- line it refuses, 5 a daemon that could not be asked or refused, or a
---- read or a write that failed. Complaints go to standard error as
+--- read or a write that failed. `proxy` and `browse` exit as
+--- [`cmd/cosmic/tailnet.tl`] says. Complaints go to standard error as
 --- `cosmic: tailscale: ...`. Its `spec` (cmd/cosmic/verb_spec.tl) is `bare`.
 
 local Verb = require("cmd.cosmic.help.tailscale")
@@ -104,6 +109,8 @@ local record verb
     is_dir: function(path: string): boolean
     --- The client of the daemon: [`Tailscale.connect`].
     connect: function(opts: Tailscale.Daemon): Tailscale.Client?, string
+    --- Runs `proxy` or `browse`, which ask no daemon: the exit code.
+    join: function(read: verb_spec.Read): integer
   end
 end
 
@@ -165,6 +172,8 @@ local standard: verb.Io = {
     if client == nil then return nil, tostring(why) end
     return client, ""
   end,
+  -- Loaded here: the node's WireGuard and network stack are no part of asking the daemon.
+  join = function(read: verb_spec.Read): integer return require("cmd.cosmic.tailnet").run(read) end,
 }
 
 --- `text` safe to print: its control bytes, C1 controls, bidi and other
@@ -867,11 +876,13 @@ local SUBCOMMANDS <const>: {string: function(verb.Io, function(string), Tailscal
   status = show_status, whois = show_whois, cert = write_cert, ping = show_ping,
 }
 
---- Runs the subcommand Flags.dispatch read (`read`): asks the daemon and
---- returns the exit code as the module's header says: 0 ok, 1 a fault in
---- what it asked about, 2 a command line it refuses, 5 a daemon that could
---- not be asked or refused, or a read or a write that failed.
+--- Runs the subcommand Flags.dispatch read (`read`): asks the daemon, or
+--- joins the tailnet for `proxy` and `browse`, and returns the exit code as the
+--- module's header says: 0 ok, 1 a fault in what it asked about, 2 a
+--- command line it refuses, 5 a daemon that could not be asked or
+--- refused, or a read or a write that failed.
 local function run_read(read: verb_spec.Read, to: verb.Io): integer
+  if read.path[1] == "proxy" or read.path[1] == "browse" then return to.join(read) end
   local said = bare.complainer("tailscale", to.err)
   -- A complaint can name a peer or a file it sent.
   local function complain(line: string) said(safe(line)) end
@@ -890,7 +901,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   return assert(SUBCOMMANDS[line.command])(to, complain, ts, parsed)
 end
 
---- `cosmic tailscale <status|whois|cert|ping|file> ...`: returns the exit code, as [`run_read`] says.
+--- `cosmic tailscale <status|whois|cert|ping|file|proxy|browse> ...`: returns the exit code, as [`run_read`] says.
 --- @param argv the command line, `tailscale` at slot 1
 --- @param io where output goes and which daemon is asked; the process's own when nil
 function verb.run(argv: {string}, io?: verb.Io): integer
@@ -906,13 +917,13 @@ end
 verb.spec = {
   name = "tailscale",
   guide = "more quick tools",
-  tests = { "cmd.cosmic.tailscale_test" },
+  tests = { "cmd.cosmic.tailscale_test", "cmd.cosmic.tailnet_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
   parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
-  takes = "status, whois, cert, ping or file, and its options",
-  exits = "`tailscale` prints what the daemon answered, and nothing after; it exits 0 when it answered, 1 when the node is not running, no node has the address or name, the node has no name for a certificate, or a file waits on a name already there, 2 when it refuses its command line, 5 when the daemon could not be asked or refused, or a read or a write failed.",
-  passthrough = "its output is the daemon's answer, so its exit status is the verdict (cmd/cosmic/tailscale_test.tl)",
+  takes = "status, whois, cert, ping, file, proxy or browse, and its options",
+  exits = "`tailscale` prints what the daemon answered, and nothing after; it exits 0 when it answered, 1 when the node is not running, no node has the address or name, the node has no name for a certificate, or a file waits on a name already there, 2 when it refuses its command line, 5 when the daemon could not be asked or refused, or a read or a write failed. Its proxy and browse run until stopped: they exit 0 on a stop, 2 when they refuse the command line, 5 when the node could not join, the port could not be listened at, or the password file could not be read or its group or others may read it, and for browse when no browser is found or a managed policy sets its proxy.",
+  passthrough = "its output is the daemon's answer, or it serves until stopped, so its exit status is the verdict (cmd/cosmic/tailscale_test.tl, cmd/cosmic/tailnet_test.tl)",
 }
 
 return verb

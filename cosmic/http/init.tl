@@ -1689,7 +1689,7 @@ local function whole(response: Response, limit: integer, encoded: boolean, metho
   local held <close>: Response = response
   local status = held.status
   local bodiless = method == "HEAD" or status // 100 == 1 or status == 204 or status == 304
-  local length = math.tointeger(tonumber(response.headers["content-length"] or ""))
+  local length = Fields.length_or_most(response.headers["content-length"] or "")
   if not encoded and not bodiless and length ~= nil and length > limit then
     local _, _ = response:close()
     return nil, Failure.new(over(limit))

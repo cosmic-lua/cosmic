@@ -63,7 +63,7 @@
 ---
 --- [`dataset.load_text`], which `cosmic sql` loads with, makes the
 --- same table from a csv or tsv by copying it through [`Csv.load`], in C:
---- a million rows in seconds rather than half a minute.
+--- about 3 times faster than a row at a time here.
 ---
 --- The formats are a table kept here, one entry each -- a name, the
 --- file extensions it goes by, and a reader from text to rows -- so a
@@ -524,8 +524,8 @@ local DELIMITERS <const>: {string:string} = { csv = ",", tsv = "\t" }
 
 --- `text`, a csv or tsv, copied into the table `name` through
 --- [`Csv.load`], which reads it in C, from `path` when it is a regular file
---- of `text`'s size, which SQLite then reads at C's pace, and else from
---- `text`, which it reads as SQL text first. Nil and why for anything `load` refuses.
+--- of `text`'s size, and else from `text`, which SQLite reads as SQL text
+--- first. Nil and why for anything `load` refuses.
 local function copied(handle: Sqlite.Handle, name: string, format: string, text: string,
                       raw: boolean, path: string?): dataset.Table?, string
   local source: Csv.Source = { raw = raw, delimiter = DELIMITERS[format] }
@@ -562,21 +562,20 @@ end
 
 --- The table `name` on `handle` made from `text` in the format `format`,
 --- as [`dataset.read`] and [`dataset.load`] make it, with `opts`. A csv or
---- tsv is copied through [`Csv.load`], which reads it in C, about 15 times
+--- tsv is copied through [`Csv.load`], which reads it in C, about 3 times
 --- faster on a million rows than reading it here a row at a time: its
 --- columns and cells are `load`'s. When the copy refuses it, it is
 --- read here, so the table, or the reason there is none, is the one `read`
---- and `load` give: a fault's line and column, a NUL byte, which SQLite's
---- CSV table cannot read, kept as text, and text that is not UTF-8
---- refused. `path` is the file `text` was read
---- from, unchanged since, which SQLite then reads itself.
+--- and `load` give: a NUL byte, which [`Csv.load`] refuses, kept as text,
+--- and text that is not UTF-8 refused. `path` is the file `text` was read
+--- from, unchanged since, which the copy then reads itself.
 function dataset.load_text(handle: Sqlite.Handle, name: string, format: string, text: string,
                            opts?: dataset.ReadOptions, path?: string): dataset.Table?, string
   local options = opts or {}
   -- SQLite would copy text that is not UTF-8 as it is; the reader refuses it.
   if DELIMITERS[format] ~= nil and options.at == nil and name ~= "" and not name:find("\0", 1, true) and
       utf8.len(text) ~= nil then
-    -- Why it refused is read again below, where the reader names the place.
+    -- What it refused is read again below, which reads a NUL.
     local made, _ = copied(handle, name, format, text, options.raw == true, path)
     if made ~= nil then
       return made, ""
