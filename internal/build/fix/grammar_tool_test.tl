@@ -9,7 +9,7 @@ local Test = require("cosmic.test")
 --- The program itself, which its test starts.
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
 
---- `cosmic fix`, or `cosmic check` where `cosmic check`, in `root`, and what it said.
+--- `cosmic fix`, or `cosmic check` where `check`, in `root`, and what it said.
 local function fix_new(root: string, check: boolean): Child.Result, string
   local words = if check then { "check" } else { "fix" } end
   local started = Test.cosmic(words, { cwd = root, env = Test.environment(),
