@@ -348,9 +348,9 @@ The other workflows, by job, run:
 - agent-eval.yml `eval`: `identity-run`, [`ci/identity.tl`]
 
 A person runs `report` ([`ci/report.tl`]), `failed` ([`ci/failed.tl`]: what
-the jobs of a red run said failed, and which of it main's last full run
-failed too) and `train-by-hand` ([`ci/train.tl`]); `bin/cosmic check .` runs `check-islands`
-([`ci/islands.tl`]).
+the jobs of a red run said failed, and which of it main's newest full run
+failed too) and `train-by-hand` ([`ci/train.tl`]); `bin/cosmic check .` runs
+`check-islands` ([`ci/islands.tl`]).
 
 ## the workflow
 

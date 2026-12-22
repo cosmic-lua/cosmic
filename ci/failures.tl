@@ -81,6 +81,15 @@ function Failures.pick(text: string): {string}
   return picked
 end
 
+--- What a failure's line names, for two runs to be compared by: the test
+--- or bench of a `test:` line, whose message may hold a time or a path, and
+--- else the line, without the checkout's path, which each run names anew,
+--- and the place in the file, which a change above it moves.
+-- TODO: have ci/train.tl's `test_named`, which this copies, call this.
+function Failures.named(line: string): string
+  return line:match("^(test: %u+%s+%S+%s+[%w_]+)") or (line:gsub("^/%S-/work/[^/%s]+/[^/%s]+/", ""):gsub("^([^:%s]+):%d+:%d+: ", "%1: "))
+end
+
 --- Where the job keeps the lines, beside the operations database.
 function Failures.path(): string
   return (Context.database():gsub("operations%.db$", "failures.txt"))

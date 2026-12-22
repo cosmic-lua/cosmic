@@ -186,3 +186,11 @@ local function test_the_end_of_a_long_text_starts_at_a_line(tmp: string)
   end)
   assert(printed:find("the end of what it said:\nlast\n$") ~= nil, printed:sub(-200))
 end
+
+--- Two runs' lines for one failure name the same thing, whatever figure, path or place they hold.
+local function test_a_failure_is_named_without_what_moves()
+  assert(Failures.named("test: FAIL  a.b_test bench_x: 12 ms") == Failures.named("test: FAIL  a.b_test bench_x: 14 ms"))
+  assert(Failures.named("a.tl:12:2: no (unused)") == Failures.named("/home/runner/work/cosmic/cosmic/a.tl:11:2: no (unused)"))
+  assert(Failures.named("a.tl:12:2: no (unused)") ~= Failures.named("b.tl:12:2: no (unused)"))
+  assert(Failures.named("test: FAIL  a.b_test test_c: no") ~= Failures.named("test: FAIL  a.b_test test_d: no"))
+end

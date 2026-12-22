@@ -1,13 +1,14 @@
 --- `driver.tl failed RUN`: what the failed jobs of one run of ci.yml said
 --- failed, each line once with the jobs that said it, and whether main's
 --- newest other full run failed it too. A failure main has too is not the
---- change's. What only Sunday's run tests (the fixed-point regression) no
---- other full run can fail. It reads the jobs' annotations
---- ([`ci.failures`] writes them), not their logs.
+--- change's; one it lacks may be a test that run skipped, as the daily run
+--- does the format check and the fixed-point regression. It reads the jobs'
+--- annotations ([`ci.failures`] writes them), not their logs.
 ---
 --- For a person, with gh: `export GH_TOKEN=$(gh auth token)`. It reads
 --- GITHUB_REPOSITORY (else cosmic-lua/cosmic) and GITHUB_API_URL too.
 local Env = require("cosmic.env")
+local Failures = require("ci.failures")
 local Fs = require("cosmic.fs")
 local GithubApi = require("ci.github_api")
 local PrereleaseSweep = require("ci.prerelease_sweep")
@@ -26,6 +27,8 @@ local record RunItem
   status: string
   conclusion?: string
   created_at: string
+  --- The workflow's file, from the repository's root.
+  path?: string
 end
 local RUN <const> = Shape.record_of("RunItem")
 local record RunsAnswer
@@ -39,7 +42,7 @@ local record Fault
   jobs: mut {string}
 end
 
---- What the jobs of one run said, by [`key`], and in the order they said it.
+--- What the jobs of one run said, by [`Failures.named`], and in the order they said it.
 local record Said
   faults: mut {string:Fault}
   order: mut {string}
@@ -51,6 +54,7 @@ end
 
 --- GitHub keeps 10 annotations of a step.
 local KEPT <const> = 10
+local KEEPS <const> = "GitHub keeps 10 lines of a step, so "
 
 --- The events whose runs of main run every suite (ci/jobs.tl).
 local FULL_EVENTS <const>: {string:boolean} = { schedule = true, workflow_dispatch = true }
@@ -70,11 +74,8 @@ local function general(line: string): boolean
   return false
 end
 
---- What `line` says failed: a test's name, as its message can hold figures
---- that differ from run to run, else the line.
-local function key(line: string): string
-  return line:match("^test: FAIL  [%w_%.]+_test test_[%w_]+") or line
-end
+--- The job each other's failure fails too (ci.yml).
+local JOINS <const>: {string:boolean} = { ci = true, gate = true }
 
 local function said_by(failed: PrereleaseSweep.Failed): Said
   local said: Said = { faults = {}, order = {}, silent = {}, full = {} }
@@ -83,7 +84,7 @@ local function said_by(failed: PrereleaseSweep.Failed): Said
     for _, line in ipairs(job.said) do
       if not general(line) then
         told = true
-        local name = key(line)
+        local name = Failures.named(line)
         local fault = said.faults[name]
         if fault == nil then
           said.faults[name] = { line = line, jobs = { job.name } }
@@ -94,8 +95,7 @@ local function said_by(failed: PrereleaseSweep.Failed): Said
       end
     end
     if #job.said >= KEPT then said.full[#said.full + 1] = job.name end
-    -- The join fails whenever another job does.
-    if not told and (Report.is_platform_job(job.name) or #failed.jobs == 1) then
+    if not told and (JOINS[job.name] ~= true or #failed.jobs == 1) then
       said.silent[#said.silent + 1] = job.name
     end
   end
@@ -132,22 +132,25 @@ function Failed.report(client: GithubApi.Client, repository: string, id: integer
   local run = assert(RUN:decode_into(text))
   local out: mut {string} = { "run " .. described(run) }
   local failed = PrereleaseSweep.failed_messages(client, repository, id)
+  local ended = run.status == "completed"
   if #failed.jobs == 0 then
-    out[#out + 1] = if run.status == "completed" then "no job of it failed" else "no job of it has failed yet" end
+    out[#out + 1] = if not ended then "no job of it has failed yet"
+      elseif run.conclusion == "success" then "no job of it failed"
+      else "no job of it says why it did not pass" end
     return table.concat(out, "\n") .. "\n"
   end
   local here = said_by(failed)
-  local main = main_run(client, repository, run)
-  local there: Said = { faults = {}, order = {}, silent = {}, full = {} }
-  local passed: {string:boolean} = {}
-  if main == nil then
-    out[#out + 1] = "main has no full run to compare it with"
+  local main: RunItem? = nil
+  if (run.path or ""):find("/ci%.yml$") == nil then
+    out[#out + 1] = "it is no run of ci.yml, so main has no full run to compare it with"
   else
-    out[#out + 1] = "main's newest full run: " .. described(main)
-    if main.conclusion == "failure" then
-      local main_failed = PrereleaseSweep.failed_messages(client, repository, main.id)
-      there, passed = said_by(main_failed), main_failed.passed
-    end
+    main = main_run(client, repository, run)
+    out[#out + 1] = if main == nil then "main has no full run to compare it with"
+      else "main's newest full run: " .. described(main) end
+  end
+  local there: Said = { faults = {}, order = {}, silent = {}, full = {} }
+  if main ~= nil and main.conclusion == "failure" then
+    there = said_by(PrereleaseSweep.failed_messages(client, repository, main.id))
   end
   local too = 0
   for _, name in ipairs(here.order) do
@@ -158,22 +161,25 @@ function Failed.report(client: GithubApi.Client, repository: string, id: integer
       too = too + 1
       out[#out + 1] = "  main: failed too, on " .. table.concat(same.jobs, ", ")
     elseif main ~= nil then
-      local clear = main.conclusion == "success"
-      for _, job in ipairs(fault.jobs) do
-        clear = clear or passed[job] == true
-      end
-      out[#out + 1] = if clear then "  main: did not fail" else "  main: unknown, that run did not say" end
+      out[#out + 1] = "  main: that run shows no such failure"
     end
   end
   out[#out + 1] = ""
   if #here.silent > 0 then
-    out[#out + 1] = "ended with no line that says why (read the log): " .. table.concat(here.silent, ", ")
+    out[#out + 1] = (if ended then "ended" else "still running, or ended" end) ..
+      " with no line that says why (read the log): " .. table.concat(here.silent, ", ")
   end
   if #here.full > 0 then
-    out[#out + 1] = "GitHub keeps " .. tostring(KEPT) .. " lines of a step, so more may have failed on: " ..
-      table.concat(here.full, ", ")
+    out[#out + 1] = KEEPS .. "more may have failed on: " .. table.concat(here.full, ", ")
   end
-  out[#out + 1] = String.counted(#here.order, "failure") .. ", " .. tostring(too) .. " of them on main too"
+  if #there.silent > 0 then
+    out[#out + 1] = "main's run failed with no line that says why on: " .. table.concat(there.silent, ", ")
+  end
+  if #there.full > 0 then
+    out[#out + 1] = KEEPS .. "main's run may have failed more on: " .. table.concat(there.full, ", ")
+  end
+  out[#out + 1] = String.counted(#here.order, "failure") ..
+    (if main ~= nil then ", " .. tostring(too) .. " of them on main too" else "" end)
   return table.concat(out, "\n") .. "\n"
 end
 

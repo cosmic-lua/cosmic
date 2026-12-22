@@ -21,7 +21,7 @@ local function client_of(answers: {string:string}): GithubApi.Client
 end
 
 local function run_json(id: integer, event: string, conclusion: string, hour: integer): string
-  return assert(Json.encode_any({ id = id, event = event, head_branch = "main", status = "completed", conclusion = conclusion,
+  return assert(Json.encode_any({ id = id, path = ".github/workflows/ci.yml", event = event, head_branch = "main", status = "completed", conclusion = conclusion,
     created_at = ("2026-12-22T%02d:00:00Z"):format(hour) }))
 end
 
@@ -77,8 +77,9 @@ end
 
 --- Main's newest full run is the newer of the two events', a cancelled
 --- one and the run asked of passed over. What it failed is main's too,
---- by the test's name and not its message; a job it passed clears what
---- failed there, and what no job of it speaks of stays unknown.
+--- by the test's name and not its message, and by a finding's text and not
+--- its place. What it lacks is only not shown there, and where it says less
+--- than it failed, that is said.
 local function test_each_failure_is_said_once_with_mains_state()
   local answers = failed_run()
   main_runs(answers, { run_json(5, "schedule", "failure", 6), run_json(7, "schedule", "failure", 9) },
@@ -86,23 +87,27 @@ local function test_each_failure_is_said_once_with_mains_state()
   jobs(answers, 5, {
     { id = 51, name = "macos-aarch64", said = { "test: FAIL  a.b_test test_c: took 99 ms", "error: process exited with code 4" } },
     { id = 52, name = "linux-x86_64" },
+    { id = 53, name = "linux-aarch64", said = { "a.tl:7:2: no (unused)" } },
+    { id = 54, name = "alpine-x86_64", said = {} },
+    { id = 55, name = "gate", said = {} },
   })
   local text = Failed.report(client_of(answers), "o/r", 7)
   has(text, "main's newest full run: 5 (schedule on main, failure, 2026-12-22T06:00:00Z)\n")
   has(text, "test: FAIL  a.b_test test_c: took 12 ms\n  failed on: linux-x86_64, alpine-x86_64\n  main: failed too, on macos-aarch64\n")
-  has(text, "test: FAIL  a.b_test test_d: no\n  failed on: linux-x86_64\n  main: did not fail\n")
-  has(text, "a.tl:1:2: no (unused)\n  failed on: check\n  main: unknown, that run did not say\n")
+  has(text, "test: FAIL  a.b_test test_d: no\n  failed on: linux-x86_64\n  main: that run shows no such failure\n")
+  has(text, "a.tl:1:2: no (unused)\n  failed on: check\n  main: failed too, on linux-aarch64\n")
   has(text, "ended with no line that says why (read the log): product\n")
-  has(text, "3 failures, 1 of them on main too\n")
+  has(text, "main's run failed with no line that says why on: alpine-x86_64\n")
+  has(text, "3 failures, 2 of them on main too\n")
   assert(text:find("took 15 ms", 1, true) == nil and text:find("exited with code", 1, true) == nil, text)
 end
 
---- A full run of main that passed clears every failure, without a read of its jobs.
-local function test_a_green_main_clears_every_failure()
+--- A full run of main that passed shows no failure, and its jobs are not read.
+local function test_a_green_main_shows_no_failure()
   local answers = failed_run()
   main_runs(answers, {}, { run_json(6, "workflow_dispatch", "success", 8) })
   local text = Failed.report(client_of(answers), "o/r", 7)
-  has(text, "a.tl:1:2: no (unused)\n  failed on: check\n  main: did not fail\n")
+  has(text, "a.tl:1:2: no (unused)\n  failed on: check\n  main: that run shows no such failure\n")
   has(text, "3 failures, 0 of them on main too\n")
 end
 
@@ -123,13 +128,47 @@ local function test_a_full_list_is_said_to_be_cut()
   end
   jobs(answers, 7, { { id = 71, name = "linux-x86_64", said = lines } })
   main_runs(answers, {}, {})
-  has(Failed.report(client_of(answers), "o/r", 7), "more may have failed on: linux-x86_64\n")
+  local text = Failed.report(client_of(answers), "o/r", 7)
+  has(text, "so more may have failed on: linux-x86_64\n")
+  jobs(answers, 5, { { id = 51, name = "macos-aarch64", said = lines } })
+  main_runs(answers, { run_json(5, "schedule", "failure", 6) }, {})
+  has(Failed.report(client_of(answers), "o/r", 7), "so main's run may have failed more on: macos-aarch64\n")
 end
 
 local function test_a_run_that_failed_nothing_asks_no_more()
   local answers: mut {string:string} = { ["repos/o/r/actions/runs/7"] = run_json(7, "push", "success", 9) }
   jobs(answers, 7, { { id = 71, name = "linux-x86_64" } })
   has(Failed.report(client_of(answers), "o/r", 7), "no job of it failed\n")
+end
+
+--- The job that chooses the others is no join: where it fails and says
+--- nothing, it is named.
+local function test_a_silent_first_job_is_named()
+  local answers = failed_run()
+  jobs(answers, 7, { { id = 71, name = "jobs", said = {} }, { id = 72, name = "ci", said = {} } })
+  main_runs(answers, {}, {})
+  has(Failed.report(client_of(answers), "o/r", 7), "\nended with no line that says why (read the log): jobs\n0 failures\n")
+end
+
+--- A job that still runs has not ended, and a run that no job explains did not pass.
+local function test_a_run_that_did_not_end_well_is_not_said_to_be_clean()
+  local answers: mut {string:string} = { ["repos/o/r/actions/runs/7"] =
+      '{"id":7,"event":"push","path":".github/workflows/ci.yml","status":"in_progress","conclusion":null,"created_at":"2026-12-22T09:00:00Z"}' }
+  main_runs(answers, {}, {})
+  answers["repos/o/r/actions/runs/7/jobs?filter=latest&per_page=100"] = '{"jobs":[{"id":71,"name":"check","conclusion":null}]}'
+  has(Failed.report(client_of(answers), "o/r", 7), "\nstill running, or ended with no line that says why (read the log): check\n")
+  answers["repos/o/r/actions/runs/7"] = run_json(7, "push", "startup_failure", 9)
+  jobs(answers, 7, {})
+  has(Failed.report(client_of(answers), "o/r", 7), "no job of it says why it did not pass\n")
+end
+
+--- Main's full runs are ci.yml's, so another workflow's run is compared with none.
+local function test_a_run_of_another_workflow_is_not_compared()
+  local answers = failed_run()
+  answers["repos/o/r/actions/runs/7"] = (assert(answers["repos/o/r/actions/runs/7"]):gsub("ci%.yml", "find.yml"))
+  local text = Failed.report(client_of(answers), "o/r", 7)
+  has(text, "it is no run of ci.yml")
+  has(text, "3 failures\n")
 end
 
 local function test_a_run_is_named_by_its_id_or_its_page()
