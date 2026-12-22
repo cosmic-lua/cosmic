@@ -540,6 +540,8 @@ local function test_an_https_record_of_malformed_params_is_refused()
       "\x00\x01\x00\x00", "\x00\x01\x00\x01\x00", "\x00\x01\x00\x02\x02h", "\x00\x01\x00\x04\x02h2\x00",
       -- `no-default-alpn` with a value, and `port` of one byte and of three.
       "\x00\x02\x00\x01\x00", "\x00\x03\x00\x01\x50", "\x00\x03\x00\x03\x00\x00\x50",
+      -- `ech` of no bytes.
+      "\x00\x05\x00\x00",
       -- The hints: empty, and not whole addresses.
       "\x00\x04\x00\x00", "\x00\x04\x00\x05\xc0\x00\x02\x01\x00", "\x00\x06\x00\x00", "\x00\x06\x00\x04\x20\x01\x0d\xb8",
   }) do
@@ -594,6 +596,7 @@ local function test_encode_refuses_what_does_not_fit()
       { ...base, type = Dns.SVCB, svcb = { priority = 1, target = "a", alpn = { "" } } },
       { ...base, type = Dns.SVCB, svcb = { priority = 1, target = "a", alpn = { ("h"):rep(256) } } },
       { ...base, type = Dns.SVCB, svcb = { priority = 1, target = "a", port = 65536 } },
+      { ...base, type = Dns.SVCB, svcb = { priority = 1, target = "a", ech = "" } },
       { ...base, type = Dns.SVCB, svcb = { priority = 1, target = "a", ipv4hint = {} } },
       { ...base, type = Dns.SVCB, svcb = { priority = 1, target = "a", ipv4hint = { "::1" } } },
       { ...base, type = Dns.SVCB, svcb = { priority = 1, target = "a", ipv6hint = { "::1", "192.0.2.1" } } },

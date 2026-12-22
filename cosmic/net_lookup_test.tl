@@ -44,9 +44,18 @@ local zone: {string: Answer} = {
     { ...record_of("example.test", Dns.HTTPS), svcb = { priority = 1, target = ".", alpn = { "h2", "h3" }, port = 8443,
       ech = "\x00\x02ab", others = { [65280] = "" } } },
   } },
-  -- A port of one byte: c-ares hands a param on as bytes, and cosmic.dns refuses it.
+  -- A port of one byte: c-ares does not read a param's value, and cosmic.dns refuses it.
   ["misshapen.example.test 65"] = { rcode = 0, answers = {
     { ...record_of("misshapen.example.test", Dns.HTTPS), rdata = "\x00\x01\x00\x00\x03\x00\x01\x50" },
+  } },
+  -- A port given twice: c-ares alone sees both (patch/cares/).
+  ["repeated.example.test 65"] = { rcode = 0, answers = {
+    { ...record_of("repeated.example.test", Dns.HTTPS),
+      rdata = "\x00\x01\x00\x00\x03\x00\x02\x00\x50\x00\x03\x00\x02\x01\xbb" },
+  } },
+  ["repeated.example.test 64"] = { rcode = 0, answers = {
+    { ...record_of("repeated.example.test", Dns.SVCB),
+      rdata = "\x00\x01\x00\x00\x03\x00\x02\x00\x50\x00\x03\x00\x02\x01\xbb" },
   } },
   -- An alias: the answer leads through a CNAME to the records asked for.
   ["alias.example.test 16"] = { rcode = 0, answers = {
@@ -155,6 +164,15 @@ local function test_a_response_only_dns_decode_refuses_fails()
   with_server(function(port: integer)
     local none, why = Net.lookup("misshapen.example.test", Dns.HTTPS, at(port))
     assert(none == nil and why.message == "name server failed", tostring(why))
+  end)
+end
+
+local function test_a_param_given_twice_fails()
+  with_server(function(port: integer)
+    for _, rtype in ipairs({ Dns.HTTPS, Dns.SVCB }) do
+      local none, why = Net.lookup("repeated.example.test", rtype, at(port))
+      assert(none == nil and why.message == "name server failed", tostring(why))
+    end
   end)
 end
 

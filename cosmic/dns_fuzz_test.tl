@@ -46,7 +46,7 @@ local function gen_svcb(src: Fuzz.Source): Dns.Svcb
     no_default_alpn = has(),
     port = if has() then src:int(0, 65535) else nil end,
     ipv4hint = if has() then { "192.0.2.1", "0.0.0.0" } else nil end,
-    ech = if has() then Fuzz.bytes(src, 12) else nil end,
+    ech = if has() then "\x00" .. Fuzz.bytes(src, 12) else nil end,
     ipv6hint = if has() then { "2001:db8::1" } else nil end,
     others = if has() then { [src:int(7, 1000)] = Fuzz.bytes(src, 12), [65280] = "" } else nil end,
   }

@@ -88,7 +88,8 @@ local record Dns
   --- in `mandatory` a param it does not have or the client does not know.
   record Svcb
     --- The priority of the endpoint, from 0 to 65535; the lowest is tried first. 0 makes the record an alias: the
-    --- service is found at `target`, and the params mean nothing.
+    --- service is found at `target`, and the params mean nothing. [`Dns.decode`] holds them to their shape all the
+    --- same.
     priority: integer
     --- The name of the endpoint's host. `.` is the name the record is about, or in an alias says that there is no
     --- such service.
@@ -105,7 +106,8 @@ local record Dns
     port?: integer
     --- One or more IPv4 addresses of the endpoint, to use until its A records are known.
     ipv4hint?: {string}
-    --- The configurations of Encrypted ClientHello, the bytes of a TLS ECHConfigList, which are not read here.
+    --- The configurations of Encrypted ClientHello: the bytes of a TLS ECHConfigList, one or more, which are not read
+    --- here.
     ech?: string
     --- One or more IPv6 addresses of the endpoint, to use until its AAAA records are known.
     ipv6hint?: {string}
@@ -660,6 +662,7 @@ local function read_svcb(cursor: Cursor, stop: integer): (Dns.Svcb) | (nil, Fail
   if names ~= nil and alpn == nil then return nil, misshapen("alpn") end
   if none ~= nil and none ~= "" then return nil, misshapen("no_default_alpn") end
   if port ~= nil and #port ~= 2 then return nil, misshapen("port") end
+  if values[ECH] == "" then return nil, misshapen("ech") end
   local ipv4hint = if hint4 ~= nil then read_hint(hint4, 4) else nil end
   if hint4 ~= nil and ipv4hint == nil then return nil, misshapen("ipv4hint") end
   local ipv6hint = if hint6 ~= nil then read_hint(hint6, 16) else nil end
@@ -974,7 +977,10 @@ local function wire_svcb(svcb: Dns.Svcb): (string) | (nil, Failure)
     if bytes == nil then return nil, misshapen("ipv4hint") end
     param(IPV4HINT, bytes)
   end
-  if ech ~= nil then param(ECH, ech) end
+  if ech ~= nil then
+    if ech == "" then return nil, misshapen("ech") end
+    param(ECH, ech)
+  end
   if ipv6hint ~= nil then
     local bytes = hint_bytes(ipv6hint, 16)
     if bytes == nil then return nil, misshapen("ipv6hint") end
@@ -1088,8 +1094,9 @@ local record Section
 end
 
 --- `message` as bytes, or nil and why: a number does not fit its field, a name is no name, an address is no
---- address of its record's type, a string of a TXT record is over 255 bytes, a record has neither the field of
---- its type nor `rdata`, or the whole is over 65535 bytes. A record of the internet class is written from the
+--- address of its record's type, a string of a TXT record is over 255 bytes, a param of an SVCB or HTTPS record is
+--- not as [`Dns.Svcb`] says (a list with nothing in it, or `mandatory` out of order), a record has neither the
+--- field of its type nor `rdata`, or the whole is over 65535 bytes. A record of the internet class is written from the
 --- field of its type where it has one, whatever its `rdata` says, so a decoded record with a field changed is
 --- written as changed; any other record is written from `rdata` as it is. Names are written in full, with no
 --- compression.

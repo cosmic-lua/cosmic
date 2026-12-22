@@ -319,6 +319,60 @@ local function test_a_record_lookup_leaves_nothing_whenever_an_allocation_fails(
   assert(AllocationFixture.next_descriptor(tmp) == before, "a refused allocation left descriptor " .. tostring(before) .. " open")
 end
 
+--- With one allocation refused and the rest granted, a lookup of records
+--- still ends, answered or failed: no query is left with no timer to end
+--- it. The server answers each query, as c-ares may ask again.
+local function test_a_record_lookup_ends_whichever_allocation_fails()
+  local server <close> = assert(Udp.bind("127.0.0.1", 0))
+  local servers = "127.0.0.1:" .. tostring(server.address.port)
+  local bytes, blocks = testing.c_heap()
+  local lookup: raw_socket.Lookup? = nil
+  local ended = false
+  local function begin()
+    lookup = socket.lookup("a.example.test", 200, servers, nil, false, Dns.TXT)
+    ended = lookup == nil
+  end
+  local function advance()
+    local running = lookup
+    if running == nil then return end
+    local _, _ = running:wait(200)
+    ended = running:step(nil, nil)
+  end
+  local walked = 0
+  for after = 0, 10000 do
+    -- What is granted before the refusal, less what c-ares's part of the run has used of it. The server's own
+    -- allocations, between the parts, are not of the walk.
+    local left = after
+    local spent = false
+    local function part(work: function()): boolean
+      if not spent then testing.fail_allocations(left, true) end
+      local ok, _ = pcall(work)
+      local refused, used = testing.allow_allocations()
+      if refused > 0 then spent = true elseif not spent then left = left - used end
+      return ok
+    end
+    lookup, ended = nil, false
+    ended = not part(begin) or ended
+    local deadline = Clock.monotonic_ns() + Clock.seconds(5)
+    while not ended do
+      local asked = Udp.receive(server, 0)
+      if asked ~= nil then
+        local query = assert(Dns.decode(asked.data))
+        assert(Udp.send(server, assert(Dns.encode(Dns.reply(query))), asked.address))
+      end
+      local _ = part(advance)
+      assert(Clock.monotonic_ns() < deadline, ("the lookup does not end with allocation %d refused"):format(after))
+    end
+    local finished = lookup
+    if finished ~= nil then finished:close() end
+    lookup = nil
+    if not spent then break end
+    walked = walked + 1
+  end
+  assert(walked > 0, "a lookup of records allocates")
+  AllocationFixture.assert_c_heap(bytes, blocks, "a record lookup with one refusal")
+end
+
 --- A unix listener owns its socket file too: a refusal anywhere leaves
 --- neither the descriptor nor the file to the process, and the next
 --- listener takes the same path.
