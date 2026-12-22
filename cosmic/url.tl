@@ -308,12 +308,14 @@ local function unescaped_byte(text: string): string
     format(what, at)
 end
 
+--- Why [`read_host`] refuses a host.
+local function bad(why: string): (false, Failure)
+  return false, Failure.new("url: " .. why)
+end
+
 --- Sets `parts`' host, lowercased, and port from an authority past its
 --- user info; false and why when it is malformed.
 local function read_host(parts: Url.Parts, text: string): (true) | (false, Failure)
-  local function bad(why: string): (false, Failure)
-    return false, Failure.new("url: " .. why)
-  end
   local host, rest: string, string
   if text:sub(1, 1) == "[" then
     local inner, tail = text:match("^%[([^%]]*)%](.*)$")
