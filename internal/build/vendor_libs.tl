@@ -41,7 +41,7 @@
 --- libraries' compiles is the same ([`VendorLibs.key`]): the patched
 --- vendor trees, each named by its contents in the manifest; the files
 --- under core/ the release libraries read ([`VendorLibs.core`]), and none
---- of the others there, which are the core's own;
+--- of the others there;
 --- patch/zig-lib/, which changes zig's library; build.zig, which holds
 --- the flags, and internal/build/aws_lc.zig, AWS-LC's file lists;
 --- build.zig.zon; and bin/zig.pin, the compiler. A tree that

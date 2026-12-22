@@ -56,8 +56,7 @@ local function test_the_trees_are_those_the_libraries_compile_from()
 end
 
 --- The files and directories under core/ that `vendorLibraries` and the functions it makes a release library with name are
---- those the key reads, all of them and no other, and they name no file of the tree elsewhere. `checkedLibc` is left out:
---- `harden` adds its headers to the checked core's libraries alone.
+--- those the key reads, all of them and no other. `checkedLibc` is left out, as the next test holds.
 local function test_the_core_files_the_libraries_read_are_keyed()
   local text = vendor_libraries_source()
   for _, name in ipairs({ "vendorPart", "harden", "configHeaders", "darwinCompat" }) do
@@ -78,6 +77,16 @@ local function test_the_core_files_the_libraries_read_are_keyed()
   end
   table.sort(named)
   assert(table.concat(named, " ") == table.concat(VendorLibs.core, " "):gsub("/%f[ \0]", ""), table.concat(named, " "))
+end
+
+--- core/checked-libc/ reaches the checked core's libraries alone, which no bundle holds: `harden` adds it before it
+--- returns for the checked core, and nothing else that makes a library does.
+local function test_the_checked_libc_reaches_no_release_library()
+  local harden = function_source("harden")
+  local checked = assert(harden:match("if %(configuration%.sanitize%) {.-\n    }\n"))
+  assert(checked:find("config.checked_libc", 1, true) ~= nil and checked:find("return;", 1, true) ~= nil, checked)
+  local _, uses = (harden .. vendor_libraries_source() .. function_source("vendorPart")):gsub("config%.checked_libc", "")
+  assert(uses == 1, "core/checked-libc/ is used " .. tostring(uses) .. " times, but not keyed")
 end
 
 --- A core file that a keyed one includes is keyed too.
