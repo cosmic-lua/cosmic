@@ -598,6 +598,9 @@ local class Node is WebTailnet.Node
   --- last map that gave a `ControlTime` said. Go's expiry manager keeps
   --- it as its clock delta.
   mut skew_ns: integer
+  --- Internal: how far this one's wall clock was ahead of its monotonic
+  --- clock when `skew_ns` was taken.
+  mut wall_ahead_ns: integer
   --- Internal: the task that ends the map poll at the key expiry.
   mut expiry_task?: Poll.Task
   --- Internal: counts the expiry watches armed; a task whose count is no
@@ -1002,6 +1005,7 @@ local class Node is WebTailnet.Node
     -- A skew that moved arms the expiry watch again, at the new moment.
     if math.abs(skew - self.skew_ns) > Clock.seconds(1) then self.expiry_text = "" end
     self.skew_ns = skew
+    self.wall_ahead_ns = Clock.now_ns() - Clock.monotonic_ns()
   end
 
   --- Internal: whether `map`'s KeyExpiry has passed on control's clock.
@@ -1055,7 +1059,23 @@ local class Node is WebTailnet.Node
   --- Internal: drops the peers whose key expired since the last map.
   function expire_peers(self)
     local at, map = self.peer_expiry, self.map
-    if self.closed or at == nil or map == nil or at > Clock.now_ns() then return end
+    if self.closed or at == nil or map == nil then return end
+    local ahead = Clock.now_ns() - Clock.monotonic_ns()
+    if math.abs(ahead - self.wall_ahead_ns) > Clock.seconds(60) then
+      -- The wall clock was set, or the machine slept: the skew of
+      -- control's clock is known no more, and may be off by as much. A
+      -- new poll's map gives it; without one in a minute, the clock as
+      -- it now stands decides.
+      self.wall_ahead_ns = ahead
+      self.peer_expiry = Clock.now_ns() + Clock.seconds(60)
+      local client = self.client
+      if client ~= nil then
+        self.log("this machine's clock moved: asking control for a new map")
+        local _, _ = client:close()
+      end
+      return
+    end
+    if at > Clock.now_ns() then return end
     self:configure(map)
   end
 
@@ -2230,7 +2250,7 @@ function Tailnet.new(opts: Options): Node
     log = opts.log or to_stderr, connect = opts.control or Control.connect, make_sock = opts.sock or new_magicsock,
     machine = nil, node_key = nil, disco = nil, enrolled = false, client = nil, map = nil, stack = nil,
     device = nil, sock = nil, filter = NodeFilter.new({}), configured = {}, lapsed = {}, discos = {}, by_address = {}, derp_text = "", derp_codes = {}, auth_url = "",
-    endpoints = {}, home_derp = 0, reported_home = 0, renew_from = nil, plane_key = "", expiry_text = "", skew_ns = 0,
+    endpoints = {}, home_derp = 0, reported_home = 0, renew_from = nil, plane_key = "", expiry_text = "", skew_ns = 0, wall_ahead_ns = Clock.now_ns() - Clock.monotonic_ns(),
     expiry_task = nil, expiry_armed = 0, peer_expiry = nil, peer_ticker = Tickers.new(), stack_error_at = nil, version = Control.CAPABILITY_VERSION, reporting = false, report_owed = false, report_notifier = nil, listeners = {}, services = {},
     services_changed = false, services_notifier = nil, tagged = false,
     owned = setmetatable({}, { __mode = "k" }), tasks = {},

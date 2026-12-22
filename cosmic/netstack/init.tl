@@ -863,13 +863,17 @@ local class Stack
   end
 
   --- Internal: notes `err`, which the stack's work raised, and drops the
-  --- connection `tcb` it was on, whose state may be half changed.
+  --- connection `tcb` it was on, whose state may be half changed, with
+  --- what it held unread, which may miss a part.
   function broke(self, tcb: tcp.Tcb?, err: any)
     if self.fault == nil then self.fault = tostring(err) end
     if tcb == nil then return end
     local _, _ = pcall(tcb.finish, tcb, "netstack: an error in the stack")
     -- Where the error was in ending it, the above does nothing, or raises.
     if self.tcbs[tcb.key] == tcb then self.tcbs[tcb.key] = nil end
+    tcb:drop_unread()
+    -- A read then fails, not ends as if all had come.
+    tcb.fin_received = false
     tcb:wake()
   end
 

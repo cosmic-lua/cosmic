@@ -498,6 +498,16 @@ local function test_an_error_in_the_stack_ends_one_connection()
   end
 end
 
+--- A connection an error ends gives no read after it, though data had
+--- come: what was unread may miss a part.
+local function test_an_error_in_the_stack_drops_what_was_unread()
+  local held = held_data(function(_message: string) end)
+  held.tcb:accept_in_order("unread")
+  held.stack:writable()
+  local got, why = held.conn:read()
+  assert(got == nil and why.message == "netstack: an error in the stack", tostring(why))
+end
+
 --- With no `on_error`, the call raises, and the stack still takes the next.
 local function test_an_error_in_the_stack_raises_with_no_handler()
   local held = held_data()

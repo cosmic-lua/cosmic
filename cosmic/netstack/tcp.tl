@@ -1537,8 +1537,9 @@ local class Tcb
       return
     end
     self.fin_queued = true
-    -- In SYN-RECEIVED (a simultaneous open) the FIN waits for the
-    -- handshake's end (RFC 9293 3.10.4), its SYN-ACK's timer running.
+    -- In SYN-RECEIVED the FIN waits for the handshake's end, where RFC
+    -- 9293 3.10.4 would send it at once: until then the SYN-ACK's timer
+    -- runs, and ends the connection where the peer never does.
     if state == "ESTABLISHED" then
       self.state = "FIN-WAIT-1"
     elseif state == "CLOSE-WAIT" then
@@ -1547,12 +1548,17 @@ local class Tcb
     self:output(now)
   end
 
+  --- Drops what has arrived and is not read.
+  function drop_unread(self)
+    self.recv = {}
+    self.recv_first, self.recv_last, self.recv_skip, self.recv_len = 1, 0, 0, 0
+  end
+
   --- Drops what has arrived and what comes after.
   function shutdown_read(self, now: integer)
     if self.read_shut then return end
     self.read_shut = true
-    self.recv = {}
-    self.recv_first, self.recv_last, self.recv_skip, self.recv_len = 1, 0, 0, 0
+    self:drop_unread()
     self.ack_now = true
     if self.state ~= "CLOSED" then self:output(now) end
   end
