@@ -7,7 +7,6 @@
 --- whois, the store) is the node's own.
 
 local Acme = require("cosmic.acme")
-local Cipher = require("cosmic.cipher")
 local Bench = require("cosmic.bench")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
@@ -27,7 +26,6 @@ local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Proxy = require("cosmic.tailnet.proxy")
 local Store = require("cosmic.tailnet.store")
-local Stun = require("cosmic.tailnet.stun")
 local TailKey = require("cosmic.tailnet.key")
 local Tailnet = require("cosmic.tailnet")
 local Test = require("cosmic.test")
@@ -35,6 +33,7 @@ local Time = require("cosmic.time")
 local Tls = require("cosmic.tls")
 local Web = require("cosmic.web")
 local acme_fixture = require("internal.build.acme_fixture")
+local derp_fixture = require("internal.build.derp_fixture")
 
 -- The cookie test waits WireGuard's 5 s retry of a handshake, and the
 -- magicsock test a disco round on loopback.
@@ -1866,53 +1865,6 @@ local function test_a_cookie_reply_reaches_the_peer_under_load()
   end)
 end
 
---- A DERP server in the clear that relays SendPacket frames, as
---- magicsock's test has one.
-local class FakeDerp
-  secret: Key.Secret
-  clients: mut {string: Net.Conn}
-  mut relayed: integer
-
-  function serve(self, conn: Net.Conn)
-    local buffer = ""
-    while not buffer:find("\r\n\r\n", 1, true) do
-      local chunk, _ = conn:read()
-      if chunk == nil or chunk == false then return end
-      buffer = buffer .. chunk
-    end
-    local head_end = buffer:find("\r\n\r\n", 1, true)!
-    local fast = buffer:sub(1, head_end):find("Derp-Fast-Start: 1", 1, true) ~= nil
-    local upgraded = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: DERP\r\nConnection: Upgrade\r\n\r\n"
-    if not fast and not conn:write(upgraded) then return end
-    if not conn:write(Derp.frame(Derp.SERVER_KEY, Derp.MAGIC .. self.secret.public.bytes)) then
-      return
-    end
-    local frames = Derp.frames(conn, nil, buffer:sub(head_end + 4))
-    local login, _ = frames:next()
-    if not (login is Derp.Frame) then return end
-    local key = login.payload:sub(1, 32)
-    local box = assert(Cipher.box_key(self.secret, assert(Key.public("x25519", key))))
-    self.clients[key] = conn
-    local nonce = string.rep("\7", 24)
-    if not conn:write(Derp.frame(Derp.SERVER_INFO, nonce .. Cipher.seal("xsalsa20-poly1305", box, nonce,
-        '{"version":2}'))) then
-      return
-    end
-    while true do
-      local frame = frames:next()
-      if frame == nil or frame == false then break end
-      if frame.type == Derp.SEND_PACKET then
-        local to = self.clients[frame.payload:sub(1, 32)]
-        if to ~= nil then
-          self.relayed = self.relayed + 1
-          local _, _ = to:write(Derp.frame(Derp.RECV_PACKET, key .. frame.payload:sub(33)))
-        end
-      end
-    end
-    if self.clients[key] == conn then self.clients[key] = nil end
-  end
-end
-
 --- Starts two nodes on the real magicsock and checks them, with control
 --- taking `home_delay_ns` to put a reported home in the maps (see
 --- [`World.home_delay_ns`]), and leaving it out of a node's own map
@@ -1938,35 +1890,10 @@ local function two_nodes_over_the_real_magicsock(home_delay_ns: integer, own_hom
       local task = Poll.spawn(fn)
       background[#background + 1] = task
     end
-    local derp_listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
-    local server: FakeDerp = { secret = Key.generate("x25519"), clients = {}, relayed = 0 }
-    bg(function()
-      while true do
-        local conn = derp_listener:accept()
-        if conn == nil then return end
-        bg(function()
-          local c <close> = conn
-          server:serve(c)
-        end)
-      end
-    end)
-    local stun <close> = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
-    bg(function()
-      while true do
-        local packet = stun:receive()
-        if packet == nil then return end
-        local tx = Stun.parse_request(packet.data)
-        if tx ~= nil then
-          local _, _ = stun:send(Stun.response(tx, packet.address.host!, packet.address.port!), packet.address)
-        end
-      end
-    end)
-    world.derp_json = assert(Json.encode({ Regions = { ["1"] = {
-      RegionID = 1, RegionCode = "one", RegionName = "One", Nodes = { {
-        Name = "1a", RegionID = 1, HostName = "127.0.0.1", IPv4 = "127.0.0.1", IPv6 = "none",
-        DERPPort = derp_listener.address.port!, STUNPort = stun.address.port!,
-      } },
-    } } }))
+    local server = derp_fixture.start_derp(bg)
+    world.derp_json = assert(Json.encode({
+      Regions = { ["1"] = derp_fixture.region(1, server.port, derp_fixture.start_stun(bg), "one") },
+    }))
     -- Control puts a reported home in the maps `home_delay_ns` later: a
     -- peer that dials before its map names b's home has nowhere to send.
     world.homes_reported = true
