@@ -9,6 +9,7 @@
 --- a symbol's places is the one a declaration gives and not an addition to it.
 local Ast = require("lang.ast")
 local Lexer = require("lang.lexer")
+local Node = require("internal.build.syntax_node")
 
 local record Places
   --- What a place declares.
@@ -46,30 +47,7 @@ local record Places
   within: function(chunk: Ast.Chunk, id: integer): {Found}
 end
 
---- What a type declaration holds that a symbol is made of: its name and its members.
-local record Declared
-  name: Ast.Binding
-  members: {Ast.Member}
-  values: {Ast.EnumValue}
-end
-
---- What the node `n` declares if it declares a type, nil for anything else.
-local function declared(n: Ast.Node): Declared?
-  if n.kind == "Record" then
-    return { name = n.name, members = n.members, values = {} }
-  elseif n.kind == "Interface" then
-    return { name = n.name, members = n.members, values = {} }
-  elseif n.kind == "Class" then
-    return { name = n.name, members = n.members, values = {} }
-  elseif n.kind == "Enum" then
-    return { name = n.name, members = {}, values = n.values }
-  elseif n.kind == "Alias" then
-    return { name = n.name, members = {}, values = {} }
-  elseif n.kind == "Import" then
-    return { name = n.name, members = {}, values = {} }
-  end
-  return nil
-end
+local type Declared = Node.Declared
 
 --- The places read off `chunk` so far, and the function that adds the type `held` at `symbol` to them: its name, its
 --- members and enum values, and the types nested in it. Places are `plain` ([`Places.Found`]) where the `text` of the tree is given.
@@ -114,7 +92,7 @@ local function collector(chunk: Ast.Chunk, text?: string): {Places.Found}, funct
       elseif member.kind == "Method" then
         add(symbol .. "." .. member.name.name, "method", member.name.first)
       else
-        local nested = declared(member)
+        local nested = Node.declared(member)
         if nested ~= nil then add_type(nested, symbol .. "." .. nested.name.name) end
       end
     end
@@ -130,7 +108,7 @@ function Places.found(chunk: Ast.Chunk, text?: string): {Places.Found}
       if stat.kind == "Do" then
         add_types(stat.body.stats)
       else
-        local held = declared(stat)
+        local held = Node.declared(stat)
         if held ~= nil then add_type(held, held.name.name) end
       end
     end
@@ -161,7 +139,7 @@ function Places.within(chunk: Ast.Chunk, id: integer): {Places.Found}
   Ast.any(chunk, function(node: Ast.Node): boolean
     if node.kind == "Block" then
       for _, stat in ipairs(node.stats) do
-        local held = declared(stat)
+        local held = Node.declared(stat)
         if held ~= nil and stat.id == id then
           add_type(held, held.name.name)
           -- The `function R.f` statements of the block the type is declared in add to it, as at the top of a module.

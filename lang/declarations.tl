@@ -2932,6 +2932,26 @@ function Declarations.integer_enum_table(store: Store, decl: Types.Decl): {Types
   return out
 end
 
+--- Whether the Lua of the module `module` can reach the table of the record `decl`: one that module declares at its top, or
+--- what another module returns or a record nested in it, which a `require` of that module gives.
+function Declarations.reaches_table(program: Declarations.Program, module: string, decl: Types.Decl): boolean
+  if decl.module == module then
+    return #decl.names == 1
+  end
+  local m = program.modules[decl.module]
+  local export = if m ~= nil then m.export else nil end
+  local top = if export ~= nil and export.instance ~= true then export.decl else nil end
+  if top == nil or #top.names > #decl.names then
+    return false
+  end
+  for i, n in ipairs(top.names) do
+    if decl.names[i] ~= n then
+      return false
+    end
+  end
+  return true
+end
+
 --- The fields `decl`, an interface, record or class, has from the interfaces it lists and the ones they list, those
 --- it leaves out (interface agreement): each from the first interface of its closure that declares
 --- it, with that interface's arguments put in and the receiver of a function field replaced by `decl`. Where those
