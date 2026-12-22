@@ -673,7 +673,7 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
   end
   local s = Agent.new({ model = model, effort = got.values["--effort"], sign = sign, base_url = base,
     provider = chosen.provider, cwd = here,
-    send = r.io.send, system = Prompt.build(here, Prompt.contexts(here),
+    send = r.io.send, system = Prompt.build(here, Prompt.contexts(here, r.complain),
       { commands = commands, loads = modules, github = if github ~= nil then github.prefix else nil end }),
     sandbox = if policy == nil then nil else { policy } end, commands = commands, modules = modules,
     worker = if r.io.worker ~= nil then r.io.worker() else Worker.new() end,
@@ -1193,7 +1193,7 @@ local function prompt(r: Run, got: Flags.Parsed): integer
     return bare.refused
   end
   -- The system prompt, then the working directory that follows it.
-  say(r.io, Prompt.build(here, Prompt.contexts(here), { commands = got.set["--commands"] == true,
+  say(r.io, Prompt.build(here, Prompt.contexts(here, r.complain), { commands = got.set["--commands"] == true,
     loads = loads }) .. "\n\n" ..
       Prompt.where(here))
   return bare.ok
