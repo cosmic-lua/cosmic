@@ -1,5 +1,5 @@
 --- SQLite at the Lua boundary, as core/sqlite.c keeps it: a value keeps
---- its type across it, parameters are bound by an explicit call, and a
+--- its type across it, a parameter is bound by its type, and a
 --- handle or statement that has been closed raises from every method
 --- rather than failing quietly.
 ---

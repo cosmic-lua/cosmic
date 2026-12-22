@@ -414,10 +414,10 @@ static int failed_effect (lua_State *L, sqlite3 *db, int rc) {
 /* Pushes how a call on `db` that returned `rc` came out: an ExecResult's
  * fields, in a table with room for `extra` more. `h` is the handle whose
  * waits and limits the call ran under, NULL for a call that has none.
- * It is read from the connection as it is pushed, so nothing may touch
- * the connection between the call and this. An allocation here cannot:
- * the VM runs finalizers only where Lua code calls
- * (patch/lua/19-finalizers-at-calls-gc.txt), never inside a C function. */
+ * It is read from the connection as it is pushed, so between the call and
+ * this nothing may use the connection, call Lua code or run lua_gc: each
+ * of the last two can finalize a dropped statement of it. An allocation
+ * runs no finalizer (patch/lua/19-finalizers-at-calls-gc.txt). */
 static void push_outcome (lua_State *L, sqlite3 *db, int rc, struct handle *h, int extra) {
   int code = rc & 0xff;
   bool stopped = h != NULL && code == SQLITE_INTERRUPT;

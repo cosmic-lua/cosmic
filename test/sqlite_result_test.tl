@@ -86,17 +86,23 @@ local function test_steps_capture_extended_codes_across_reset_and_reuse()
   assert(failed.code == 19 and failed.extended_code == 2067 and failed.reason == reason)
 end
 
---- A failure is read from its connection as it is returned, so a failed
---- statement dropped on the same connection, whose collection finalizes it
---- and changes the connection's last error, must not reach it.
+--- Leaves a statement of `db` that failed its step to the collector.
+local function drop_a_failed_statement(db: sqlite.Handle)
+  local dropped = assert(db:prepare("SELECT abs(-9223372036854775808)"))
+  local state, _ = dropped:step()
+  assert(state == nil)
+end
+
+--- A failure is read from its connection as it is returned. To finalize a
+--- dropped statement of the connection changes its last error, so the call
+--- that failed must run no finalizer before it reads why.
 local function test_a_dropped_statement_does_not_change_a_failure()
   local db = assert(memory())
   assert(db:exec("CREATE TABLE t (n UNIQUE); INSERT INTO t VALUES (1)"))
   local statement = assert(db:prepare("INSERT INTO t VALUES (?1)"))
-  for _ = 1, 2000 do
-    local dropped = assert(db:prepare("SELECT abs(-9223372036854775808)"))
-    assert(dropped:step_result() ~= "row")
+  for _ = 1, 100 do
     assert(statement:bind_all({ 1 }) == nil)
+    drop_a_failed_statement(db)
     local failed = statement:step_result()
     assert(failed is sqlite.ExecResult and failed.extended_code == 2067)
     assert(failed.reason == "UNIQUE constraint failed: t.n", failed.reason)

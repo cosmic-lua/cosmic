@@ -1,8 +1,7 @@
 --- SQLite at the Lua boundary, as the core provides it. Values keep
---- their type across it: text and bytes are separate calls, a parameter
---- is bound by an explicit call rather than guessed from a Lua value,
---- and a handle that has been closed fails the same way from every
---- method.
+--- their type across it: a parameter is bound by its Lua type, or
+--- as the Value that names one (bytes, NULL, an array), and a handle that
+--- has been closed fails the same way from every method.
 --- @kind binding
 
 local record sqlite

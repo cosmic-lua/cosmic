@@ -13,8 +13,9 @@ local launcher_cache_fixture = require("internal.build.launcher_cache_fixture")
 ---
 --- Linux alone: a start leaves the same stamp on macOS, but the test writes
 --- the core in place after it has run. A macOS core is signed, and the
---- kernel there may kill a signed program written in place before its first
---- instruction, so the refusal this reads would not be what it met.
+--- kernel there may kill a signed program written in place (Apple's "Updating
+--- Mac Software"), so the third start could end by a signal and not by the
+--- core's refusal.
 Test.policy{
   profiles = { "cosmic" },
   grants = { { path = "o/bin", letters = "rx" } },
