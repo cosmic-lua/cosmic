@@ -1,16 +1,13 @@
 --- The names core/vendor_symbols.zig keeps when the vendored libraries are
---- optimized together. A name missing from `used` or `through_headers`
---- fails the core's link; what fails nothing there is held here: a name of
---- `used` the core no longer spells anywhere, comments too, and one of
---- mimalloc's stand-ins left out, for which libc's own would be linked. A
---- stale name of `through_headers` is not found.
+--- optimized together. A name missing from it fails the core's link, but
+--- for one of mimalloc's stand-ins, for which libc's own would be linked.
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
 
 Test.policy{
   grants = {
-    { path = "build.zig", letters = "r" },
-    { path = "core/", letters = "r" },
+    { path = "core/vendor_symbols.zig", letters = "r" },
+    { path = "vendor/lua/src/", letters = "r" },
     { path = "vendor/mimalloc/src/alloc/alloc-override.c", letters = "r" },
   },
 }
@@ -28,34 +25,9 @@ local function names_of(array: string): {string}
   return names
 end
 
---- Every identifier spelled in the C a release core compiles (build.zig's
---- `core_sources` and `ownCoreFiles`, without the checked core's) and in the
---- headers beside it.
-local function spelled(): {string:boolean}
-  local found: mut {string:boolean} = {}
-  local paths: mut {string} = { "core/entry.c", "core/testing.c", "core/startup_hook.c" }
-  local build = assert(Fs.read("build.zig"))
-  local from = assert(build:find("\nconst core_sources = ", 1, true))
-  local to = assert(build:find("\n};", from, true))
-  for name in build:sub(from, to):gmatch('"([^"]+)"') do
-    paths[#paths + 1] = "core/" .. name
-  end
-  for _, name in ipairs(assert(Fs.list("core"))) do
-    if name:find("%.h$") then
-      paths[#paths + 1] = "core/" .. name
-    end
-  end
-  for _, path in ipairs(paths) do
-    for word in assert(Fs.read(path)):gmatch("[%a_][%w_]*") do
-      found[word] = true
-    end
-  end
-  return found
-end
-
 local function test_each_array_is_sorted_and_no_name_is_in_two()
   local seen: mut {string:string} = {}
-  for _, array in ipairs{ "used", "through_headers", "allocator" } do
+  for _, array in ipairs{ "lua", "used", "allocator" } do
     local before = ""
     for _, name in ipairs(names_of(array)) do
       assert(before < name, array .. ": " .. name .. " goes before " .. before)
@@ -66,23 +38,23 @@ local function test_each_array_is_sorted_and_no_name_is_in_two()
   end
 end
 
-local function test_the_core_spells_each_name_used()
-  local found = spelled()
-  local unused: mut {string} = {}
-  for _, name in ipairs(names_of("used")) do
-    if not (found[name] == true) then
-      unused[#unused + 1] = name
+--- Lua's headers declare its API as `LUA_API int (lua_gettop) (...)`.
+local function test_luas_api_is_whole()
+  --- Declared, but in files of Lua's that cosmic does not compile.
+  local left_out <const>: {string:boolean} = { luaL_openselectedlibs = true, luaopen_debug = true, luaopen_io = true,
+    luaopen_os = true }
+  local kept: mut {string:boolean} = {}
+  for _, name in ipairs(names_of("lua")) do
+    kept[name] = true
+  end
+  local count = 0
+  for _, header in ipairs{ "lua.h", "lauxlib.h", "lualib.h" } do
+    for name in assert(Fs.read("vendor/lua/src/" .. header)):gmatch("LUA%u*_API[^;]-%((lua[%w_]*)%)") do
+      count = count + 1
+      assert(kept[name] == true or left_out[name] == true, "core/vendor_symbols.zig: `lua` lacks " .. name)
     end
   end
-  assert(#unused == 0, "core/vendor_symbols.zig: the core's C does not spell these; take them out of `used`, or move those a header's macro uses to `through_headers`: " ..
-      table.concat(unused, " "))
-end
-
-local function test_no_name_through_headers_is_spelled()
-  local found = spelled()
-  for _, name in ipairs(names_of("through_headers")) do
-    assert(not (found[name] == true), name .. " is spelled in the core's C: it belongs in `used`")
-  end
+  assert(count > 100, tostring(count))
 end
 
 --- mimalloc's overrides are what alloc-override.c defines past its C++

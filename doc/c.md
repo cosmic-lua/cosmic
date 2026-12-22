@@ -19,7 +19,7 @@ file whose inputs have not changed is not analyzed again.
 
 The release Linux cores can link only the vendored functions that
 [`core/vendor_symbols.zig`] names. When a link fails with `undefined
-symbol: <name>` for one of them, add it to the array there that fits.
+symbol: <name>` for one of them, add it there.
 
 ## what `cosmic fix` checks
 

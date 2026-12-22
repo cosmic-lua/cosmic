@@ -2358,7 +2358,7 @@ fn vendorLinked(
     const object = link.addPrefixedOutputFileArg("--lto-obj-path=", "cosmic-vendor.o");
     // A file, not arguments, which a failed step prints whole.
     var kept: std.ArrayList(u8) = .empty;
-    for (vendor_symbols.used ++ vendor_symbols.through_headers ++ vendor_symbols.allocator) |name| kept.print(b.allocator, "--undefined={s}\n", .{name}) catch @panic("OOM");
+    for (vendor_symbols.lua ++ vendor_symbols.used ++ vendor_symbols.allocator) |name| kept.print(b.allocator, "--undefined={s}\n", .{name}) catch @panic("OOM");
     link.addFileArg2(b.addWriteFiles().add("vendor-symbols.rsp", kept.items), .{ .prefix = "@" });
     for (archives) |archive| link.addFileArg(archive);
     const out = b.allocator.alloc(std.Build.LazyPath, 2) catch @panic("OOM");
