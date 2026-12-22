@@ -1363,7 +1363,7 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
   if run == nil then
     local at = Report.seconds_of(git(c, { "log", "-1", "--format=%cd", "--date=format-local:%Y-%m-%dT%H:%M:%SZ", sha }))
     if at ~= nil and c.now - at < STARTED_WITHIN then
-      return { over = false, said = name .. " has no run of ci yet", sound = true }
+      return { over = false, said = name .. " has no run of ci yet", sound = not past }
     end
     return { over = true, said = name .. " started no run of ci: " .. took_apart(c, name, members, nil, pulls, share, "", aboard) }
   end
