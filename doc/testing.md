@@ -1657,9 +1657,12 @@ Other rules:
 [`internal.build.stamps`]: ../internal/build/stamps.tl
 [`internal.build.standard_text`]: ../internal/build/standard_text.tl
 [`internal.build.test_child`]: ../internal/build/test_child.tl
+[`internal.build.test_coverage`]: ../internal/build/test_coverage.tl
+[`internal.build.test_hits`]: ../internal/build/test_hits.tl
 [`internal.build.test_returns`]: ../internal/build/test_returns.tl
 [`internal.build.test_sandbox_probe`]: ../internal/build/test_sandbox_probe.tl
 [`internal.build.test_sandbox`]: ../internal/build/test_sandbox.tl
+[`internal.build.test_selection`]: ../internal/build/test_selection.tl
 [`internal.build.test_worker`]: ../internal/build/test_worker.tl
 [`internal.build.tree_checks`]: ../internal/build/tree_checks/init.tl
 [`internal.cosmic.symbols`]: ../internal/cosmic/symbols.tl
