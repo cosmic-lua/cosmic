@@ -241,6 +241,17 @@ local record Git
     kept?: integer
   end
 
+  --- What git's config names on the file system ([`Git.config_paths`]).
+  record ConfigPaths
+    --- Each config file asked for and each that one of them includes,
+    --- whether it is there or not.
+    files: {string}
+    --- Each value of `core.hooksPath`, `~/` read as HOME: git takes a
+    --- relative one from the top of the worktree, or in a bare repository
+    --- from its own directory.
+    hooks: {string}
+  end
+
   --- What [`Repo.fetch`] brought.
   record Fetched
     --- Each ref asked for, by its full name on the remote (`HEAD` as the
@@ -775,6 +786,16 @@ local record ConfigSource
   branch?: string
   depth: integer
   included: IncludeCount
+  --- For [`Git.config_paths`]: each file an include names, in the order
+  --- met. Where set, every include is read whatever its condition, each
+  --- file once.
+  named?: IncludeNames
+end
+
+--- The files includes named, as [`ConfigSource`] `named` keeps them.
+local record IncludeNames
+  files: mut {string}
+  seen: mut {string: boolean}
 end
 
 --- How many files the includes of one open have read.
@@ -860,6 +881,21 @@ local function include_holds(cond: string, from: ConfigSource): boolean
   return false
 end
 
+--- The most bytes of a config file [`Git.config_paths`] reads.
+local MOST_CONFIG <const> = 1024 * 1024
+
+--- The text of the config file `path`, false where no regular file that can
+--- be read is there; refused past [`MOST_CONFIG`].
+local function config_text(path: string): (string | false) | (nil, Failure)
+  local st, _ = sys.stat(path)
+  -- A FIFO or a device a repository's config names would hold the read.
+  if st == nil or st.kind ~= "file" then return false end
+  local text, _ = Fs.read(path, MOST_CONFIG + 1)
+  if text == nil then return false end
+  if #text > MOST_CONFIG then return refuse("config is larger than 1 MiB", path) end
+  return text
+end
+
 --- Reads the config text `text` into `into`, with the files it
 --- includes read in place. Refuses an include deeper than git allows.
 local function parse_config(text: string, into: Config, from: ConfigSource): (true) | (nil, Failure)
@@ -894,21 +930,36 @@ local function parse_config(text: string, into: Config, from: ConfigSource): (tr
           list[#list + 1] = value
         end
         local cond = section:match("^includeif%.(.*)$")
-        if key:lower() == "path" and (section == "include" or (cond ~= nil and include_holds(cond, from))) then
+        local named = from.named
+        if key:lower() == "path" and (section == "include" or
+            (cond ~= nil and (named ~= nil or include_holds(cond, from)))) then
           if from.depth >= MAX_INCLUDE_DEPTH then
             return refuse("config includes nest deeper than git allows", from.file)
           end
           local target = expand_home(value)
+          if named ~= nil and target:sub(1, 1) == "~" then
+            return refuse("an include under another user's home, which is not looked up: " .. target, from.file)
+          end
           if target:sub(1, 1) ~= "/" then target = Fs.dirname(from.file) .. "/" .. target end
           from.included.files = from.included.files + 1
           if from.included.files > MAX_INCLUDED_FILES then
             return refuse("config includes read more than " .. tostring(MAX_INCLUDED_FILES) .. " in all", from.file)
           end
-          local included, _ = Fs.read(target)
+          local included: string? = nil
+          if named == nil then
+            local read, _ = Fs.read(target)
+            included = read
+          elseif named.seen[target] ~= true then
+            named.seen[target] = true
+            named.files[#named.files + 1] = target
+            local read, trouble = config_text(target)
+            if read == nil then return nil, trouble end
+            if read ~= false then included = read end
+          end
           if included ~= nil then
             local ok, trouble = parse_config(included, into, {
               file = target, gitdir = from.gitdir, branch = from.branch, depth = from.depth + 1,
-              included = from.included })
+              included = from.included, named = named })
             if not ok then return nil, trouble end
           end
         end
@@ -6601,6 +6652,20 @@ local function gitdir_of(dot_git: string): (string | false) | (nil, Failure)
   return target
 end
 
+--- The user's own config files, in the order git reads them, whether each
+--- is there or not.
+local function user_config_files(): {string}
+  local home = Env.get("HOME")
+  local xdg = Env.get("XDG_CONFIG_HOME") or (home and home .. "/.config")
+  local global_file = Env.get("GIT_CONFIG_GLOBAL")
+  local files: mut {string} = {}
+  for _, file in ipairs(if global_file ~= nil then { global_file } else {
+      xdg and xdg .. "/git/config" or "", home and home .. "/.gitconfig" or "" } end) do
+    if file ~= "" then files[#files + 1] = file end
+  end
+  return files
+end
+
 --- What [`Git.open`] does, its repository as this module makes it.
 function Late.open(path?: string, plain?: boolean): (Repository) | (nil, Failure)
   local start, atrouble = Fs.absolute(path or ".")
@@ -6658,18 +6723,11 @@ function Late.open(path?: string, plain?: boolean): (Repository) | (nil, Failure
   local function source(file: string): ConfigSource
     return { file = file, gitdir = real_gitdir or gitdir, branch = branch, depth = 0, included = included }
   end
-  local home = Env.get("HOME")
-  local xdg = Env.get("XDG_CONFIG_HOME") or (home and home .. "/.config")
-  local global_file = Env.get("GIT_CONFIG_GLOBAL")
-  local user_files: {string} = if global_file ~= nil then { global_file } else {
-    xdg and xdg .. "/git/config" or "", home and home .. "/.gitconfig" or "" } end
-  for _, file in ipairs(user_files) do
-    if file ~= "" then
-      local text, _ = Fs.read(file)
-      if text ~= nil then
-        local ok, trouble = parse_config(text, config, source(file))
-        if not ok then return nil, trouble end
-      end
+  for _, file in ipairs(user_config_files()) do
+    local text, _ = Fs.read(file)
+    if text ~= nil then
+      local ok, trouble = parse_config(text, config, source(file))
+      if not ok then return nil, trouble end
     end
   end
   local repo_config: Config = {}
@@ -6747,6 +6805,44 @@ end
 --- the three is read: the repository is the one found by looking up from `path`.
 function Git.open(path?: string, plain?: boolean): (Git.Repo) | (nil, Failure)
   return Late.open(path, plain)
+end
+
+--- What the config `files` name on the file system that git obeys, with
+--- what each includes: for a caller that keeps others from writing it.
+--- Every `includeIf` is followed, whether its condition holds now or not,
+--- since a branch switched to later may make it hold. `files` are read as
+--- git reads them, one that is not there passed over; where nil, they are
+--- the system's /etc/gitconfig and the user's own. A file git would refuse,
+--- one past 1 MiB, or a path under another user's home (`~name/`), is
+--- refused.
+---
+---     local paths = assert(Git.config_paths({ ".git/config" }))
+---     for _, dir in ipairs(paths.hooks) do print("hooks are run from " .. dir) end
+function Git.config_paths(files?: {string}): (Git.ConfigPaths) | (nil, Failure)
+  local config: Config = {}
+  local named: IncludeNames = { files = {}, seen = {} }
+  local included: IncludeCount = { files = 0 }
+  for _, file in ipairs(files or { "/etc/gitconfig", table.unpack(user_config_files()) }) do
+    if named.seen[file] ~= true then
+      named.seen[file] = true
+      named.files[#named.files + 1] = file
+      local text, why = config_text(file)
+      if text == nil then return nil, why end
+      if text ~= false then
+        local ok, trouble = parse_config(text, config, { file = file, depth = 0, included = included, named = named })
+        if not ok then return nil, trouble end
+      end
+    end
+  end
+  local hooks: mut {string} = {}
+  for _, dir in ipairs(config["core.hookspath"] or {}) do
+    local at = expand_home(dir)
+    if at:sub(1, 1) == "~" then
+      return refuse("core.hooksPath under another user's home, which is not looked up: " .. dir)
+    end
+    if at ~= "" then hooks[#hooks + 1] = at end
+  end
+  return { files = named.files, hooks = hooks }
 end
 
 return Git

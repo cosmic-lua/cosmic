@@ -666,7 +666,7 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
   local forge_of_session: AgentGithub.Forge? = nil
   if github ~= nil then
     local session_id = assert(id)
-    forge_of_session = { ...github, pushed = pushed,
+    forge_of_session = { ...AgentGithub.fixed(github, here), pushed = pushed,
       keep = function(repo: string, branch: string, oid: string): (true) | (nil, Failure)
         return Sessions.keep_push(db, session_id, repo, branch, oid)
       end }
