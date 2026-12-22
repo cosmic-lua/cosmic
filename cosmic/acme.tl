@@ -69,6 +69,7 @@ local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Codec = require("cosmic.codec")
 local Der = require("internal.cosmic.der")
+local quoted = require("internal.cosmic.quoted")
 local Hash = require("cosmic.hash")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
@@ -466,6 +467,12 @@ local function strings(object: {string: Json.Value}, name: string): {string}
   return out
 end
 
+--- `text`, which the server sent where the protocol has a word: as it is
+--- where it is a short one, else quoted.
+local function word(text: string): string
+  return if #text <= 40 and text:find("^%w+$") ~= nil then text else quoted(text) end
+end
+
 --- The why of a response that is not what was asked: its problem
 --- document's type and detail when it has one, else its status.
 local function problem(body: Http.Body, doing: string): Failure
@@ -473,7 +480,8 @@ local function problem(body: Http.Body, doing: string): Failure
   if object ~= nil and field(object, "type") ~= "" then
     local kind = field(object, "type"):gsub("^urn:ietf:params:acme:error:", "")
     local detail = field(object, "detail")
-    return Failure.new(("acme: %s: %s (HTTP %d): %s"):format(doing, kind, body.status, detail))
+    return Failure.new(("acme: %s: %s (HTTP %d): %s"):format(doing, word(kind), body.status,
+      quoted(detail)))
   end
   return Failure.new(("acme: %s: HTTP %d"):format(doing, body.status))
 end
@@ -596,13 +604,6 @@ end
 --- sends to is one, so a request and its JWS never go in the clear.
 local function is_https(url: string): boolean
   return url:sub(1, 8):lower() == "https://" and url:find("^[^/?#]", 9) ~= nil
-end
-
---- `text`, which the server sent, quoted for a why of one line.
-local function quoted(text: string): string
-  -- Bounded too: a server's string can be of any length.
-  local cut = if #text > 200 then text:sub(1, 200) .. "..." else text end
-  return (("%q"):format(cut):gsub("\\\n", "\\n"))
 end
 
 --- The why of a request to `url` refused for not being https.
@@ -997,7 +998,7 @@ function Acme.client(opts: Acme.ClientOptions): Acme.Client
         local again, trouble = paused(w, started, body, "poll")
         if again == nil then return nil, trouble end
         if not again then
-          return nil, Failure.new(("acme: %s is still %s after the wait"):format(url, status))
+          return nil, Failure.new(("acme: %s is still %s after the wait"):format(url, word(status)))
         end
       end
     end,
@@ -1091,11 +1092,11 @@ function Acme.client(opts: Acme.ClientOptions): Acme.Client
             if settled ~= nil then
               for _, challenge in ipairs(settled.challenges) do
                 if challenge.type == kind then
-                  detail = if challenge.error ~= "" then challenge.error else challenge.status end
+                  detail = if challenge.error ~= "" then quoted(challenge.error) else word(challenge.status) end
                 end
               end
             end
-            return nil, Failure.new(("acme: the authorization of %s is %s%s"):format(authorization.domain, status,
+            return nil, Failure.new(("acme: the authorization of %s is %s%s"):format(quoted(authorization.domain), word(status),
               if detail ~= "" then " (" .. detail .. ")" else "" end))
           end
         end

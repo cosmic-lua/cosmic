@@ -1,0 +1,27 @@
+--- Text a peer sent, quoted for a failure's message.
+
+--- `text` in double quotes on one line, cut to 200 bytes and "..."
+--- where it is longer: a failure goes to logs and terminals, so no byte
+--- of it ends the line or starts a terminal's control sequence. Each control
+--- character, U+0080 to U+009F and the line separators U+2028 and U+2029
+--- among them, is an escape, and so is every byte past ASCII where
+--- `text` is not UTF-8.
+local function quoted(text: string): string
+  local cut = text
+  if #text > 200 then
+    local last = 200
+    -- A character the cut would split goes whole.
+    while last > 197 and (text:byte(last + 1) or 0) & 0xc0 == 0x80 do last = last - 1 end
+    cut = text:sub(1, last) .. "..."
+  end
+  local out = ("%q"):format(cut):gsub("\\\n", "\\n")
+  local function escaped(bytes: string): string
+    return (bytes:gsub(".", function(byte: string): string
+      return ("\\%03d"):format(byte:byte() or 0)
+    end))
+  end
+  if utf8.len(out) == nil then return (out:gsub("[\127-\255]+", escaped)) end
+  return (out:gsub("\127", escaped):gsub("\194[\128-\159]", escaped):gsub("\226\128[\168\169]", escaped))
+end
+
+return quoted
