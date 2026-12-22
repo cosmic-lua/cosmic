@@ -343,7 +343,7 @@ local function test_the_command_line_is_refused_by_name(tmp: string)
   end
   -- Not a usage error, but never done: the binary it reads is not written.
   local itself = invoke.run({ "pack", path, "-o", path, "--cacert", pem }, { cwd = tmp })
-  assert(itself.code == 1 and itself.stderr:find("never written", 1, true) ~= nil, itself.stderr)
+  assert(itself.code == 5 and itself.stderr:find("never written", 1, true) ~= nil, itself.stderr)
   assert(not itself.stderr:find("\npack: ", 1, true), "a failure was summarized: " .. itself.stderr)
   local result = invoke.run({ "pack", path, "-o", tmp .. "/out", "--cacert", pem },
     { cwd = tmp })

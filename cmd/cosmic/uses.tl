@@ -44,17 +44,17 @@ local function run_unused(words: {string}, json: boolean): integer
   local view, view_trouble = docs.view(sources.handles, sources.public)
   if view == nil then
     log:complain("uses: " .. view_trouble)
-    return 1
+    return 5
   end
   local found, trouble = Doc.unused(view)
   if found == nil then
     log:complain("uses: " .. tostring(trouble))
-    return 1
+    return 5
   end
   local root, root_trouble = Fs.absolute(".")
   if root == nil then
     log:complain("uses: " .. tostring(root_trouble))
-    return 1
+    return 5
   end
   local paths = narrow.paths(root, words)
   local shown = 0
@@ -115,12 +115,12 @@ local function run_uses(argv: {string}): integer
   local view, view_trouble = docs.view(sources.handles, sources.public)
   if view == nil then
     log:complain("uses: " .. view_trouble)
-    return 1
+    return 5
   end
   local found, trouble = Doc.uses(view, query)
   if found == nil then
     log:complain("uses: " .. tostring(trouble))
-    return 1
+    return 5
   end
   local words: mut {string} = {}
   for slot, word in ipairs(parsed.words) do
@@ -129,7 +129,7 @@ local function run_uses(argv: {string}): integer
   local root, root_trouble = Fs.absolute(".")
   if root == nil then
     log:complain("uses: " .. tostring(root_trouble))
-    return 1
+    return 5
   end
   local paths = narrow.paths(root, words)
   local shown = 0

@@ -93,7 +93,7 @@ local function test_a_held_session_reads_only_instructions(tmp: string)
   if ran.err:find("the session's sandbox", 1, true) ~= nil and ChildPolicy.unsandboxable(ran.err) then
     Test.skip(ran.err)
   end
-  assert(ran.code == 1, tostring(ran.code) .. ": " .. ran.err)
+  assert(ran.code == 5, tostring(ran.code) .. ": " .. ran.err)
   local _, said = ran.err:gsub("work/AGENTS%.md is not read as instructions", "")
   assert(said == 1, ran.err)
   local db = assert(Sqlite.open(base .. "/home/.local/share/cosmic/agent/sessions.db"))

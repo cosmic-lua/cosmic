@@ -235,7 +235,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   local session, failed = session_of(to, request)
   if session == nil then
     complain((tostring(failed):gsub("^mcp: ", "")))
-    return bare.failed
+    return bare.undone
   end
   local value, flag_or_why = asked(session, request)
   local closed, close_why = session:close()
@@ -247,19 +247,19 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
     end
     complain(why)
     if not closed then complain((tostring(close_why):gsub("^mcp: ", ""))) end
-    return bare.failed
+    return bare.undone
   end
   local tool_error = flag_or_why == true
   local text, bad = Json.encode(value)
   if text == nil then
     complain("the answer cannot be printed as JSON: " .. tostring(bad))
-    return bare.failed
+    return bare.undone
   end
   local written = bare.written(complain, to.out(text .. "\n"))
   if written ~= bare.ok then return written end
   if not closed then
     complain(tostring(close_why))
-    return bare.failed
+    return bare.undone
   end
   return if tool_error then bare.failed else bare.ok end
 end
@@ -285,7 +285,7 @@ verb.spec = {
   bare = true,
   program_slot = verb.program_slot,
   takes = "an action and its words, then the server",
-  exits = "`mcp` prints the server's answer as one line of JSON, and nothing after; it exits 1 when the server failed or refused, or a tool's result is an error, 2 when it refuses its command line, 5 when a write fails.",
+  exits = "`mcp` prints the server's answer as one line of JSON, and nothing after; it exits 1 when a tool's result is an error, 2 when it refuses its command line, 5 when the server failed or refused, or a write fails.",
   passthrough = "its output is data for a pipe, so its exit status is the verdict (cmd/cosmic/mcp_test.tl)",
 }
 

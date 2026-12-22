@@ -220,7 +220,7 @@ local function options_of(argv: {string}): Read
   local root, root_trouble = Fs.absolute(".")
   if root == nil then
     log:complain("test: " .. tostring(root_trouble))
-    return { code = 1 }
+    return { code = 5 }
   end
   local parsed, parse_trouble = Flags.parse(argv, 2, assert(Verb.spec))
   if parsed == nil then

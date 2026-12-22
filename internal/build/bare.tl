@@ -52,9 +52,9 @@ local record bare
 
   --- The exit code of a run that did what was asked.
   mut ok: integer
-  --- The exit code of a run that ran and found a fault in what it
-  --- looked for: a checksum that did not match, a path or a member that
-  --- is not there, a value that cannot be printed.
+  --- The exit code of a run whose answer is no: a checksum that did not
+  --- match, a path or a member that is not there, a value that cannot be
+  --- printed.
   mut failed: integer
   --- The exit code of a command line refused as it was typed: an option, a value or a word that the
   --- line alone shows is wrong.
@@ -69,9 +69,6 @@ end
 bare.ok = 0
 bare.failed = Flags.FAILED
 bare.refused = Flags.REFUSED
--- TODO: give acme, agent and mcp `undone` for a read or a request that failed, and release for a failed listing
--- of its releases; then the verbs that are not bare, whose `cosmic help exit` text still counts a failed read or
--- write as 1, and a file run's missing file.
 bare.undone = Flags.UNDONE
 bare.empty_file = "an empty file name"
 

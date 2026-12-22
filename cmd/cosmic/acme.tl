@@ -173,7 +173,7 @@ local function make_key(to: verb.Io, complain: function(line: string), parsed: F
   local ok, why = to.create(file, pem, OWNER_ONLY)
   if not ok then
     complain(why)
-    return bare.refused
+    return bare.undone
   end
   return bare.ok
 end
@@ -234,7 +234,7 @@ local function issue(to: verb.Io, complain: function(line: string), parsed: Flag
     local there, _ = to.read(out)
     if there ~= nil and there:find("PRIVATE KEY-----", 1, true) ~= nil then
       complain(out .. ": holds a private key, which the chain would write over")
-      return bare.refused
+      return bare.undone
     end
   end
   -- Each name once, and each one a DNS name, before anything is sent.
@@ -253,12 +253,12 @@ local function issue(to: verb.Io, complain: function(line: string), parsed: Flag
     end
   end
   local account_key = read_key(to, complain, parsed, "--account")
-  if account_key == nil then return bare.refused end
+  if account_key == nil then return bare.undone end
   local key = read_key(to, complain, parsed, "--key")
-  if key == nil then return bare.refused end
+  if key == nil then return bare.undone end
   if key.public:spki() == account_key.public:spki() then
     complain("--key is the account's key; a certificate takes a key of its own")
-    return bare.refused
+    return bare.undone
   end
   local request, invalid = Acme.csr(key, names)
   if request == nil then return refuse((tostring(invalid):gsub("^acme: ", ""))) end
@@ -278,7 +278,7 @@ local function issue(to: verb.Io, complain: function(line: string), parsed: Flag
       why = why .. " (--agree-tos accepts the terms at " .. terms .. ")"
     end
     complain((why:gsub("^acme: ", "")))
-    return bare.failed
+    return bare.undone
   end
   local present: function(c: Acme.Challenge): (true) | (nil, Failure)
   local cleanup: function(c: Acme.Challenge)
@@ -313,7 +313,7 @@ local function issue(to: verb.Io, complain: function(line: string), parsed: Flag
   })
   if chain == nil then
     complain((tostring(trouble):gsub("^acme: ", "")))
-    return bare.failed
+    return bare.undone
   end
   if out == nil then return bare.written(complain, to.out(chain)) end
   local ok, write_why = to.write(out, chain, READABLE)
@@ -321,7 +321,7 @@ local function issue(to: verb.Io, complain: function(line: string), parsed: Flag
     -- The certificate is issued, and a server limits how often: print it rather than lose it.
     complain(write_why .. "; the chain follows on standard output instead")
     local _, _ = to.out(chain)
-    return bare.refused
+    return bare.undone
   end
   return bare.ok
 end
@@ -358,7 +358,7 @@ verb.spec = {
   parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
   takes = "key or issue, its options and the names",
-  exits = "`acme` prints a key or a chain when no file is named, and nothing after; it exits 1 when the server or a challenge refused an issue or a request failed, 2 when it refuses its command line or a key file, 5 when a write failed.",
+  exits = "`acme` prints a key or a chain when no file is named, and nothing after; it exits 0 when it wrote, 2 when it refuses its command line, 5 when the server or a challenge refused an issue, a request failed, or a file could not be read, used or written.",
   passthrough = "its output is data for a pipe, so its exit status is the verdict (cmd/cosmic/acme_test.tl)",
 }
 

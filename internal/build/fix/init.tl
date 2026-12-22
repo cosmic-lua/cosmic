@@ -228,6 +228,8 @@ local record fix
     --- are never rewritten.
     checked: {string}
     refused: {string}
+    --- Whether a path the line names cannot be read: the run then could not do what was asked, and exits 5.
+    missing?: boolean
     --- The templates (`.tmpl`), which are parsed and never rewritten:
     --- a template has no layout.
     templates: {string}
@@ -524,6 +526,7 @@ function fix.chosen(root: string, paths: {string}, standing: tree.Standing): fix
   local checked_out: mut {string} = {}
   local templates_out: mut {string} = {}
   local refused: mut {string} = {}
+  local absent = false
   local alone_out: mut {string} = {}
   local seen: mut {string: boolean} = {}
   local real_root, _ = Fs.absolute(root)
@@ -543,6 +546,7 @@ function fix.chosen(root: string, paths: {string}, standing: tree.Standing): fix
     end
     if what == nil then
       refused[#refused + 1] = tostring(missing)
+      absent = true
     elseif real ~= nil and under_static(real) then
       refused[#refused + 1] = path .. ": a static asset, which is carried verbatim, not laid out"
     elseif what.kind == "dir" then
@@ -612,7 +616,7 @@ function fix.chosen(root: string, paths: {string}, standing: tree.Standing): fix
     end
   end
   return { files = out, c_files = c_out, flow_files = flow_out, checked = checked_out,
-    templates = templates_out, refused = refused, whole = own and covers(root, out), alone = alone_out }, ""
+    templates = templates_out, refused = refused, missing = absent, whole = own and covers(root, out), alone = alone_out }, ""
 end
 
 --- The modules whose code checks each file alone, with every module each requires short of `file_check_runners`: the
@@ -1412,7 +1416,7 @@ local function read_command(ctx: Fix): integer?
   local root, root_trouble = Fs.absolute(".")
   if root == nil then
     log:complain(tostring(root_trouble))
-    return 1
+    return 5
   end
   ctx.root = root
   return nil
@@ -1430,7 +1434,7 @@ local function rename_first(ctx: Fix): integer?
   local done, trouble = Rename.run(assert(ctx.root), assert(ctx.standing).own, old, assert(new))
   if done == nil then
     voice.complain("--rename: " .. tostring(trouble))
-    return 1
+    return 5
   end
   if #done.left > 0 then
     voice.complain("--rename left " .. String.counted(#done.left, "line") .. " named above: edit them by hand")
@@ -1460,13 +1464,13 @@ local function choose_files(ctx: Fix): integer?
   local standing, standing_trouble = tree.standing(root)
   if standing == nil then
     log:complain(standing_trouble)
-    return 1
+    return 5
   end
   ctx.standing = standing
   local picked, list_trouble = fix.chosen(root, covered, standing)
   if picked == nil then
     log:complain(list_trouble)
-    return 1
+    return 5
   end
   if ctx.changes_only == true then
     if not picked.whole then
@@ -2540,7 +2544,7 @@ local function report(ctx: Fix): integer
       said[#said + 1] = "the links' build failing"
     end
     voice.summary(table.concat(said, ", ") .. ", " .. clock.took(ctx.started))
-    return 1
+    return if assert(ctx.picked).missing == true then 5 else 1 end
   end
   if checking == true and #changed > 0 then
     voice.summary(tostring(#changed) .. " of " .. plural.count(counted, "file") .. " to fix, " ..

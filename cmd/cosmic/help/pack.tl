@@ -70,7 +70,7 @@
 --- have no order, pack takes the new one and says so. The bill of materials
 --- records each release (`cosmic bom list <file>`).
 ---
---- It exits 0 when it printed or wrote, 1 when it cannot read the file or
+--- It exits 0 when it printed or wrote, 5 when it cannot read the file or
 --- write the copy, or when the file does not carry a part that is asked
 --- for, and 2 for a command line that it refuses.
 --- @public

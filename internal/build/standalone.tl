@@ -502,7 +502,7 @@ function standalone.run(argv: {string}, why?: string, name?: string): integer
   local source, read_trouble = Fs.read(file)
   if source == nil then
     log:complain(tostring(read_trouble))
-    return 1
+    return 5
   end
   local outcome: importer.Outcome = { refused = false }
   local chunk, trouble = standalone.compile(file, source, nil, nil, outcome, name)
@@ -521,7 +521,7 @@ function standalone.run(argv: {string}, why?: string, name?: string): integer
         local _, _ = Fs.put(Fs.stderr, "cosmic: " .. hint .. "\n")
       end
     end
-    return if outcome.refused then exit_status.uncompiled else 1 end
+    return if outcome.refused then exit_status.uncompiled else 5 end
   end
   local arguments = standalone.set_arg(argv, file)
   -- The words are the `...` of the file's top level, as they are of a chunk of `cosmic -e`.

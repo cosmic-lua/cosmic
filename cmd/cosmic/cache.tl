@@ -200,7 +200,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
     output = table.concat(lines, "\n") .. "\n"
   end
   if not bare.delivered(complain, to.out(output)) then return bare.undone end
-  return if complete then bare.ok else bare.failed end
+  return if complete then bare.ok else bare.undone end
 end
 
 --- Runs the line `argv`. `trim` infers neither a cache path nor a cutoff.

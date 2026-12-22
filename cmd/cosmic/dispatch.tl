@@ -173,7 +173,7 @@ local function run_projected(file: string, argv: {string}, tree_root: Root, name
   local attached, attach_trouble = Store.attach(database, { unchecked_bytecode = true })
   if not attached then
     log:complain(tostring(attach_trouble))
-    return 1
+    return 5
   end
 
   local standalone = require("internal.build.standalone")
@@ -264,25 +264,25 @@ local function run(file: string, argv: {string}): integer
   local tree_root, trouble = root_of(file)
   if tree_root == nil then
     log:complain(trouble)
-    return 1
+    return 5
   end
   local refused = refused_root(file, tree_root)
   if refused ~= nil then
     log:complain(refused)
-    return 1
+    return 5
   end
   local root = tree_root.dir
   local name, why = module_of(root, file)
   if name == nil then
     log:complain(why)
-    return 1
+    return 5
   end
 
   local started = Clock.monotonic_ns()
   local standing, standing_trouble = tree.standing(root)
   if standing == nil then
     log:complain(standing_trouble)
-    return 1
+    return 5
   end
   -- In a project, a tool older than the checkout it was built from
   -- rebuilds from that checkout and re-enters this command line first
@@ -299,7 +299,7 @@ local function run(file: string, argv: {string}): integer
   local opening, try_trouble = work.try_open(root, doing)
   if opening == nil then
     log:complain(try_trouble)
-    return 1
+    return 5
   end
   local held = opening.handle
   if held == nil and opening.other_schema == nil then
@@ -312,7 +312,7 @@ local function run(file: string, argv: {string}): integer
     local waited, open_trouble = work.open(root, nil, doing)
     if waited == nil then
       log:complain(open_trouble)
-      return 1
+      return 5
     end
     held = waited
   end
@@ -321,7 +321,7 @@ local function run(file: string, argv: {string}): integer
   if staged == nil then
     local _, _ = work.close(handle)
     log:complain(stage_trouble)
-    return 1
+    return 5
   end
 
   -- A stale tool refuses, or rebuilds itself or has zig boot the core
@@ -370,7 +370,7 @@ local function run(file: string, argv: {string}): integer
   local _, _ = work.close(handle)
   if not written then
     log:complain(write_trouble)
-    return 1
+    return 5
   end
   if made_key ~= nil then
     run_stamp.mark(handle.dir, made_key, name, signed.signature)
@@ -522,13 +522,13 @@ local function profiled(argv: {string}, main: function({string}): integer): inte
   local made, made_trouble = require("cosmic.fs").mkdirs(dir)
   if not made then
     log:complain("--profile: " .. tostring(made_trouble))
-    return 1
+    return 5
   end
   local Proc = require("cosmic.proc")
   local relaunch, trouble = Proc.relaunch()
   if relaunch == nil then
     log:complain("--profile: cannot start the tool again: " .. tostring(trouble))
-    return 1
+    return 5
   end
   local environment = Env.all()
   for name, value in pairs(relaunch.env) do
@@ -548,7 +548,7 @@ local function profiled(argv: {string}, main: function({string}): integer): inte
     timeout_ns = Child.FOREVER, process_group = false })
   if result == nil then
     log:complain("--profile: cannot start the tool again: " .. tostring(run_trouble))
-    return 1
+    return 5
   end
   local code = result.code
   if code ~= nil then return code end
@@ -754,7 +754,7 @@ function Dispatch.main(argv: {string}): integer
       local entered, enter_trouble = sys.chdir(moved.root)
       if not entered then
         log:complain(verb .. ": " .. moved.root .. ": " .. enter_trouble)
-        return 1
+        return 5
       end
       local _, _ = Fs.put(Fs.stderr, "cosmic: " .. verb .. " runs in " .. moved.root ..
           ", the tree this directory is in;\n  paths below are relative to " .. moved.root .. "\n")
@@ -770,7 +770,7 @@ function Dispatch.main(argv: {string}): integer
       local here, here_trouble = Fs.absolute(".")
       if here == nil then
         log:complain(verb .. ": " .. tostring(here_trouble))
-        return 1
+        return 5
       end
       local stale = require("cmd.cosmic.stale").checkout_exit(argv, here)
       if stale ~= nil then

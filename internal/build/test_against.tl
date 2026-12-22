@@ -721,7 +721,7 @@ local function against_stored(ask: test_against.Ask, id: string, named_arm: stri
   local dir, dir_trouble = paths.directory(ask.root)
   if dir == nil then
     log:complain("test: --against " .. id .. ": " .. dir_trouble)
-    return 1
+    return 5
   end
   local path = results.path(dir)
   local there, _ = Fs.status(path)
@@ -729,14 +729,14 @@ local function against_stored(ask: test_against.Ask, id: string, named_arm: stri
   local db, open_trouble = results.open(path)
   if db == nil then
     log:complain("test: --against " .. id .. ": " .. open_trouble)
-    return 1
+    return 5
   end
   local arms, arms_why = db:rows("SELECT name, binary, path FROM arms WHERE round = ?1 ORDER BY name",
     { { text = id } })
   if arms == nil then
     local _, _ = db:close()
     log:complain("test: --against " .. id .. ": results " .. path .. ": " .. tostring(arms_why))
-    return 1
+    return 5
   end
   if #arms == 0 then
     local _, _ = db:close()
@@ -780,7 +780,7 @@ local function against_stored(ask: test_against.Ask, id: string, named_arm: stri
   local _, _ = db:close()
   if samples == nil then
     log:complain("test: --against " .. id .. ": " .. tostring(samples_why))
-    return 1
+    return 5
   end
   -- The old side is shown as the round and arm it is, not as a binary that ran.
   local old: Side = { label = "old", binary = id .. ":" .. arm, argv = {}, env = {}, fds = {}, root = ask.root,
@@ -844,7 +844,7 @@ local function against_stored(ask: test_against.Ask, id: string, named_arm: stri
   local launched, launch_trouble = Proc.relaunch()
   if launched == nil then
     log:complain("test: --against: cannot start this cosmic again: " .. tostring(launch_trouble))
-    return 1
+    return 5
   end
   local named, _ = Proc.executable()
   local new = in_place("new", named or assert(launched.argv[1]), launched.argv, launched.env, launched.fds,
@@ -852,7 +852,7 @@ local function against_stored(ask: test_against.Ask, id: string, named_arm: stri
   local guard, guard_trouble = Signal.guard()
   if guard == nil then
     log:complain("test: --against: signal guard: " .. tostring(guard_trouble))
-    return 1
+    return 5
   end
   local missed = false
   local ok, err = pcall(function()
@@ -1007,7 +1007,7 @@ function test_against.run(ask: test_against.Ask): integer
   local launched, launch_trouble = Proc.relaunch()
   if launched == nil then
     log:complain("test: --against: cannot start this cosmic again: " .. tostring(launch_trouble))
-    return 1
+    return 5
   end
   -- Named as this program names itself, not by the core the relaunch starts.
   local named, _ = Proc.executable()
@@ -1018,7 +1018,7 @@ function test_against.run(ask: test_against.Ask): integer
   local guard, guard_trouble = Signal.guard()
   if guard == nil then
     log:complain("test: --against: signal guard: " .. tostring(guard_trouble))
-    return 1
+    return 5
   end
   local held: Held = {}
   local ok, err = pcall(function()
@@ -1065,7 +1065,7 @@ function test_against.run(ask: test_against.Ask): integer
   end
   -- Delivers a signal caught meanwhile, which ends this process now that its copies are gone.
   local _, _ = guard:close()
-  if not ok then return 1 end
+  if not ok then return 5 end
   return 0
 end
 

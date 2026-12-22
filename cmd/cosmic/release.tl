@@ -93,10 +93,10 @@
 --- https.
 ---
 --- It prints no summary: its output is data for a pipe. Exits 0 when it
---- did what was asked; 1 when the releases could not be listed, none
---- matches, or one fails verification; 2 for a command line it refused;
---- 5 when a file of the release could not be fetched, or a file or its
---- output could not be written.
+--- did what was asked; 1 when none matches, or one fails verification; 2
+--- for a command line it refused; 5 when the releases could not be
+--- listed, one could not be fetched, or a file or its output could not be
+--- written.
 ---
 --- The repository is cosmic-lua/cosmic, fixed: a fork's releases are
 --- not the ones the pin and bin/cosmic-bootstrap name.
@@ -605,7 +605,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   if listing then
     local count = assert(parsed.integers["-n"], "list's -n has a default")
     local found, why = matches(count)
-    if found == nil then return fail(why) end
+    if found == nil then return undone(why) end
     local shown: mut {verb.Release} = {}
     for _, r in ipairs(found) do
       if #shown == count then break end
@@ -624,7 +624,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   end
 
   local found, why = matches(1)
-  if found == nil then return fail(why) end
+  if found == nil then return undone(why) end
   local release = found[1]
   if release == nil then
     local where = ""
@@ -641,7 +641,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   end
 
   --- The release's file `name`, whole, or nil and a [`Miss`]: [`bare.undone`] when it could not be
-  --- fetched, [`bare.failed`] when it is larger than a release's own file can be.
+  --- fetched, or is larger than a release's own file can be.
   local function small(name: string): string?, Miss
     local url = assets_url .. release.tag .. "/" .. name
     local response, open_trouble = Http.open(url, opening())
@@ -660,7 +660,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
     end
     if body == nil then return nil, { code = bare.undone, why = url .. ": " .. read_trouble } end
     if #body > max_small then
-      return nil, { code = bare.failed, why = url .. ": more than " .. plural.count(max_small, "byte") }
+      return nil, { code = bare.undone, why = url .. ": more than " .. plural.count(max_small, "byte") }
     end
     return body, { code = bare.ok, why = "" }
   end
@@ -753,7 +753,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
     local _, _ = response:close()
     if body == nil then return undone(binary .. ": " .. tostring(read_trouble)) end
     if #body > max_binary then
-      return fail(binary .. ": more than " .. plural.count(max_binary, "byte"))
+      return undone(binary .. ": more than " .. plural.count(max_binary, "byte"))
     end
     local got = Hash.hex_sha256(body)
     if got ~= digest then
@@ -843,8 +843,8 @@ verb.spec = {
   bare = true,
   takes = "the criteria a release must meet",
   exits = "`release` prints the release, the list or the cached path and nothing after, and exits 0 when it " ..
-    "did what was asked, 1 when the releases could not be listed, none matches or one fails verification, 2 " ..
-    "for a command line it refused, 5 when a file of the release could not be fetched or a file or its output " ..
+    "did what was asked, 1 when no release matches or one fails verification, 2 " ..
+    "for a command line it refused, 5 when the releases could not be listed, one could not be fetched, or a file or its output " ..
     "could not be written.",
   passthrough = "every case reaches GitHub's API, so cmd/cosmic/release_test.tl holds it over a scripted transport",
 }

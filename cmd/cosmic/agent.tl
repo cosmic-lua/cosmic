@@ -844,7 +844,7 @@ local function with_session(r: Run, name: string, got: Flags.Parsed, go: functio
   local db, why = store(r)
   if db == nil then
     r.complain(name .. ": " .. why)
-    return bare.failed
+    return bare.undone
   end
   local opened, session_why = session(r, got, db, newest == true, items or {})
   local code = bare.refused
@@ -970,7 +970,7 @@ local function load_inputs<T>(r: Run, got: Flags.Parsed, flag: string, wants: bo
     end
     if item == nil then
       r.complain("ask: " .. flag .. " " .. why)
-      return nil, taken, bare.refused
+      return nil, taken, bare.undone
     end
     found[#found + 1] = item
   end
@@ -988,7 +988,7 @@ local function ask(r: Run, got: Flags.Parsed): integer
     -- A terminal would wait for an end of input it was never told to give.
     if r.io.tty() then
       r.complain("ask: standard input is a terminal: give the prompt as words, or pipe it in")
-      return bare.refused
+      return bare.undone
     end
     local read, read_why = r.io.read_all()
     if read == nil then
@@ -998,7 +998,7 @@ local function ask(r: Run, got: Flags.Parsed): integer
     input = read
     if input:match("^%s*$") then
       r.complain("ask: standard input is empty")
-      return bare.refused
+      return bare.undone
     end
   end
   local words: mut {string} = {}
@@ -1029,7 +1029,7 @@ local function ask(r: Run, got: Flags.Parsed): integer
     local fits, fit_why = Attachment.check(list)
     if not fits then
       r.complain("ask: " .. flag .. ": " .. fit_why)
-      return bare.refused
+      return bare.undone
     end
     for _, item in ipairs(list) do
       attachments[#attachments + 1] = item
@@ -1056,7 +1056,7 @@ local function ask(r: Run, got: Flags.Parsed): integer
         "; go on with `cosmic agent ask --session " .. tostring(s.id or 0) .. " 'go on'` and a larger --budget" else
         "" end
       r.complain("ask: " .. trouble .. next_step)
-      return bare.failed
+      return if s.spent or s.stopped then bare.failed else bare.undone end
     end
     return bare.ok
   end, false, attachments)
@@ -1120,7 +1120,7 @@ local function resume(r: Run, got: Flags.Parsed): integer
     local ok, trouble = turn(r, s, Show.text(liner(r.io), r.io.err, laid_out), resuming)
     if not ok then
       r.complain("resume: " .. trouble)
-      return bare.failed
+      return if s.spent or s.stopped then bare.failed else bare.undone end
     end
     return bare.ok
   end, true)
@@ -1234,13 +1234,13 @@ local function sessions(r: Run, got: Flags.Parsed): integer
   local db, why = store(r)
   if db == nil then
     r.complain("sessions: " .. why)
-    return bare.failed
+    return bare.undone
   end
   local list, list_why = Sessions.list(db, cwd(r), 20)
   local _, _ = db:close()
   if list == nil then
     r.complain("sessions: " .. list_why)
-    return bare.failed
+    return bare.undone
   end
   if #list == 0 then
     r.io.err("sessions: none in " .. cwd(r))
@@ -1274,14 +1274,14 @@ local function show(r: Run, got: Flags.Parsed): integer
   local db, why = store(r)
   if db == nil then
     r.complain("show: " .. why)
-    return bare.failed
+    return bare.undone
   end
   if id == nil then
     local latest, latest_why = Sessions.latest(db, cwd(r))
     if latest == nil then
       local _, _ = db:close()
       r.complain("show: " .. (if latest_why == "" then "no session in " .. cwd(r) else latest_why end))
-      return bare.failed
+      return if latest_why == "" then bare.failed else bare.undone end
     end
     id = latest
   end
@@ -1289,7 +1289,7 @@ local function show(r: Run, got: Flags.Parsed): integer
   local _, _ = db:close()
   if history == nil then
     r.complain("show: " .. read_why)
-    return bare.failed
+    return bare.undone
   end
   say(r.io, (Show.session(history, { most_lines = if got.set["--full"] == true then nil else 40 end }):gsub("\n$", "")))
   return bare.ok
@@ -1345,7 +1345,7 @@ local function clear_home(r: Run): integer
   local removed, why = Fs.remove_tree(home)
   if not removed then
     r.complain("policy: " .. home .. ": " .. tostring(why))
-    return bare.failed
+    return bare.undone
   end
   say(r.io, "removed " .. home)
   return bare.ok
@@ -1369,7 +1369,7 @@ local function policy(r: Run, got: Flags.Parsed): integer
   local merged, merged_why = Sandbox.union(p)
   if merged == nil then
     r.complain("policy: " .. tostring(merged_why))
-    return bare.failed
+    return bare.undone
   end
   -- The grants below hold Host.bash; without --commands the worker runs no program, however much x they give.
   if got.set["--commands"] == true then
@@ -1540,17 +1540,17 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
       return nil
     end
     r.complain("the session's sandbox: " .. holding.why)
-    return bare.refused
+    return bare.undone
   end
   local program, missing = Proc.executable()
   if program == nil then
     r.complain("the session's sandbox: this program: " .. tostring(missing))
-    return bare.refused
+    return bare.undone
   end
   local handed, hand_why = Auth.hand()
   if handed == nil then
     r.complain("the session's sandbox: " .. tostring(hand_why))
-    return bare.refused
+    return bare.undone
   end
   local result, trouble = HeldRun.run({ program, table.unpack(argv) }, { policy = held_to, cwd = here,
     fds = handed.fds, timeout_ns = Child.FOREVER })
@@ -1560,10 +1560,10 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
     -- A wait that failed is of a session that started: not a refusal of its sandbox.
     if said:find("held run: wait", 1, true) == 1 then
       r.complain("the session: " .. said)
-      return 1
+      return bare.undone
     end
     r.complain("the session's sandbox: " .. said)
-    return bare.refused
+    return bare.undone
   end
   return result.code or (128 + (result.signal or 0))
 end
@@ -1585,7 +1585,7 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
   local program, missing = Proc.executable()
   if program == nil then
     r.complain("serve: this program: " .. tostring(missing))
-    return bare.refused
+    return bare.undone
   end
   local command: mut {string} = { program, "agent", "rpc" }
   local i = 3
@@ -1823,7 +1823,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
     local taken, take_why = Auth.take()
     if taken == nil then
       complain("the credentials: " .. tostring(take_why))
-      return bare.refused
+      return bare.undone
     end
     Auth.hide_secrets()
   end
@@ -1850,7 +1850,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   local git, git_why = hold_git(r, sub, parsed)
   if git == nil and git_why ~= "" then
     complain(sub .. ": holding .git for the sandbox: " .. git_why)
-    return bare.refused
+    return bare.undone
   end
   if git ~= nil then
     for _, line in ipairs(git.left) do
@@ -1920,7 +1920,7 @@ verb.spec = {
   run = function(argv: {string}): integer return verb.run(argv) end,
   bare = true,
   takes = "ask, chat, resume, rpc, serve, sessions, show, prompt, policy or worker, and its options",
-  exits = "`agent` prints the model's words or its events, and nothing after; it exits 0 when it did what was asked, 1 when an ask or resume turn failed or the sessions database could not be opened, 2 when it refuses its command line or cannot start a session.",
+  exits = "`agent` prints the model's words or its events, and nothing after; it exits 0 when it did what was asked, 1 when a turn was stopped or spent its budget, or there is no session to show, 2 when it refuses its command line, 5 when a request failed, a file or the sessions database could not be read, or a session could not start.",
   passthrough = "its output is the model's words, so its exit status is the verdict (cmd/cosmic/agent_test.tl)",
 }
 

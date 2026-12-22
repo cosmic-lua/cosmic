@@ -210,7 +210,7 @@ stands on another checkout's pass.
   A failure of the environment (no portable core, a build directory that
   cannot be made) removes no executable of its own. But a program refused
   in the same run has had its executable removed before the failure is
-  found. A failure to read, stage or write is status 1. It outranks the
+  found. A failure to read, stage or write is status 5. It outranks the
   refusal, which is named all the same.
 
   The Teal a template compiles to is written in the new grammar

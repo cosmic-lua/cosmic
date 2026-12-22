@@ -967,13 +967,13 @@ local function run_files(inputs: {sql.Input}, statement: string, to: sql.Output,
   local opened, memory_trouble = Sqlite.memory()
   if opened == nil then
     complain(tostring(memory_trouble))
-    return 1
+    return 5
   end
   local db: Sqlite.Handle = opened
   local function fail(why: string): integer
     local _, _ = db:close()
     complain(why)
-    return 1
+    return 5
   end
   local tables: mut {dataset.Table} = {}
   for _, input in ipairs(inputs) do
@@ -1049,7 +1049,7 @@ local function run_database(source: sql.Source, statement: string, root: string,
   local opened, open_trouble = sql.open(source)
   if opened == nil then
     complain(source.name .. ": " .. open_trouble)
-    return 1
+    return 5
   end
   local db: Sqlite.Handle = opened
   -- A debugging read: another tool's working database is read as it
@@ -1066,13 +1066,13 @@ local function run_database(source: sql.Source, statement: string, root: string,
     local _, _ = db:close()
     if described == nil then
       complain(source.name .. ": " .. describe_trouble)
-      return 1
+      return 5
     end
     for _, line in ipairs(described.lines) do
       local written, write_trouble = to.out(line)
       if not written then
         complain(source.name .. ": " .. write_trouble)
-        return 1
+        return 5
       end
     end
     local counted = tostring(described.tables) .. (if described.tables == 1 then " table" else " tables" end)
@@ -1088,7 +1088,7 @@ local function run_database(source: sql.Source, statement: string, root: string,
   if rows == nil then
     local named = if build then "--build" elseif source.name == STDIN then "-" else bare.escape(source.name) end
     complain(source.name .. ": " .. trouble .. table_hint(trouble, named) .. dot_hint(statement, in_build_directory(root, source.path)))
-    return 1
+    return 5
   end
   summarize(tostring(rows) .. (if rows == 1 then " row" else " rows" end) .. " from " .. source.name)
   return 0
@@ -1097,7 +1097,7 @@ end
 --- `cosmic sql ['<statement>'] [<file>...]`, or with `--build`: runs the
 --- statement read-only against the files, or the database [`sql.source`]
 --- names where there is none, prints its rows, and returns the exit code: 0
---- when it ran (no rows is not a failure), 1 when a file, the database or
+--- when it ran (no rows is not a failure), 5 when a file, the database or
 --- the statement failed, 2 for a command line it cannot read.
 --- @param argv the command line, `sql` at slot 1
 --- @param root the directory whose build directory holds the databases; the working
@@ -1153,7 +1153,7 @@ function sql.run(argv: {string}, root?: string, output?: sql.Output, stdin?: bar
     local here, trouble = Fs.absolute(".")
     if here == nil then
       complain(tostring(trouble))
-      return 1
+      return 5
     end
     root = here
   end
@@ -1173,7 +1173,7 @@ function sql.run(argv: {string}, root?: string, output?: sql.Output, stdin?: bar
       local text, read_trouble = bare.read_all(stdin or bare.stdin)
       if text == nil then
         complain(read_trouble)
-        return 1
+        return 5
       end
       input.text = text
     end
@@ -1201,7 +1201,7 @@ function sql.run(argv: {string}, root?: string, output?: sql.Output, stdin?: bar
   local kept, spool_trouble = Flags.spool(database.text or "", "stdin.db")
   if kept == nil then
     complain(tostring(spool_trouble))
-    return 1
+    return 5
   end
   local spool <close> = kept
   return run_database({ name = database.label, path = spool.path }, statement, root, false, to, summarize, complain, make)
