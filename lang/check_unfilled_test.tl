@@ -111,12 +111,18 @@ local function test_a_store_of_several_targets_gives_each_table_its_type()
   refused("local a = {}\nlocal b: mut {string} = {}\na[1], a = 1, b\n", "literal_needs_type")
 end
 
---- A function in the value stored may run once the table holds that value, so it is not checked against an empty table.
-local function test_a_function_that_reads_the_table_its_statement_first_stores_in_is_refused()
-  refused("local a = {}\na.x = function(): string? return a[\"x\"] end\n", "literal_needs_type")
+--- What another target keeps of the table, itself or a function that reads it, is not typed by what the table holds before
+--- its first value is stored.
+local function test_a_table_let_out_by_the_statement_that_first_stores_in_it_is_refused()
   refused("local a = {}\nlocal f: function(): string? = function(): string? return nil end\n" ..
       "a.x, f = 1, function(): string? return a[\"x\"] end\n", "literal_needs_type")
-  accepted("local a = {}\na.x = function(): string? return nil end\n")
+  refused("local a = {}\nlocal b: {string: string} = {}\na.x, b = 1, a\n", "literal_needs_type")
+  refused("local a = {}\nlocal b: {{string: string}} = {}\na.x, b = 1, { a }\n", "literal_needs_type")
+  -- A read by key, or of the length, keeps none of it.
+  typed("local a = {}\nlocal n = 0\na.x, n = (a.x or 0) + 1, 2\nprint(n)\n", "a", "mut {string: integer}")
+  typed("local a = {}\nlocal n = 0\na[#a + 1], n = \"s\", #a\nprint(n)\n", "a", "mut {string}")
+  -- A function stored alone may remove itself.
+  accepted("local timers = {}\ntimers[\"a\"] = function(): integer\n  timers[\"a\"] = nil\n  return 1\nend\n")
 end
 
 local function test_a_passed_table_takes_the_type_the_parameter_wants()

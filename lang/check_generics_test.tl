@@ -181,7 +181,8 @@ local function test_a_union_or_any_expected_fixes_a_parameter_no_argument_does()
   assert(type_of(mark .. "local v = mark({ if on then (if on then { 1 } else { \"s\" } end) else { true } end })\n", "v") ==
       "{mut {boolean} | mut {integer} | mut {string}}")
   refused(mark .. "local v = mark({ 1 })\nlocal w = if on then 1 else \"x\" end\n", "arms_differ")
-  assert(type_of("local function same<T>(x: T): T return x end\nlocal v = same({ [{ a = { 1, \"x\" } }] = 1 })\n", "v") ~= "")
+  assert(type_of("local function same<T>(x: T): T return x end\nlocal v = same({ [{ a = { 1, \"x\" } }] = 1 })\n", "v") ==
+      "mut {{ a: mut {integer | string} }: integer}")
   -- Nothing is settled as `any` past a bound, or where a function is passed and would take `any`.
   refused("local function show(x: any): string return type(x) end\nlocal function e2<T is Ordered>(): {T} return {} end\n" ..
       "print(show(e2()))\n", "cannot_infer")

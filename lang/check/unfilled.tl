@@ -153,20 +153,31 @@ function Unfilled.stores(ctx: Ctx, s: Ast.Assign): {Unfilled.Store}
   return out
 end
 
---- Whether a function written in `values` names the local `id`. It may run once the table holds its first value, so what
---- [`Unfilled.hold`] says the table holds, which is nothing, is no type to check it with.
-function Unfilled.closed_over(values: {Ast.Exp}, id: integer): boolean
+--- Whether `values` let the local `id` out, read any other way than by a key or for its length, or in a function. The table
+--- holds a value once the statement has run, so what [`Unfilled.hold`] says it holds, which is nothing, is no type for
+--- another target to keep.
+function Unfilled.let_out(values: {Ast.Exp}, id: integer): boolean
+  local read: mut {integer: boolean} = {}
+  local out = false
   local function named(n: Ast.Node): boolean
     return n.kind == "Name" and n.binding == id
   end
   for _, value in ipairs(values) do
-    if Ast.any(value, function(n: Ast.Node): boolean
-      return n.kind == "FunctionLit" and Ast.any(n, named)
-    end) then
+    Ast.walk(value, function(n: Ast.Node): boolean
+      if n.kind == "Index" or n.kind == "Field" then
+        read[peel(n.object).id] = true
+      elseif n.kind == "Unary" and n.op == "#" then
+        read[peel(n.operand).id] = true
+      elseif n.kind == "FunctionLit" then
+        out = out or Ast.any(n, named)
+        return false
+      elseif named(n) and read[n.id] ~= true then
+        out = true
+      end
       return true
-    end
+    end)
   end
-  return false
+  return out
 end
 
 --- Holds the unfilled local `id` at the type `t` while the values of its first store are checked; [`Unfilled.release`]
