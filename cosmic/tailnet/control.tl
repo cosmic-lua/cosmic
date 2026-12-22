@@ -26,9 +26,10 @@
 --- is fetched only as the URL names it, so over TLS for an `https` URL:
 --- it is what the handshake authenticates the server by, and a key read
 --- in the clear could be anyone's. The upgrade of an `https` URL is tried
---- over TLS at its port (443), then, where it names no port, in the clear
---- at port 80, as Go falls back; the key already fetched authenticates
---- the server there. An `http` URL is tried in the clear alone. Its key
+--- over TLS at its port (443) alone. Go falls back to port 80 in the
+--- clear, which drops the post-quantum TLS around Noise; that is tried
+--- only where [`Control.Options.cleartext_fallback`] asks, and the key
+--- already fetched or given authenticates the server there. An `http` URL is tried in the clear alone. Its key
 --- is fetched in the clear only from a loopback address (a server of a
 --- test); for any other host the key must be given in `control_key`.
 ---
@@ -136,6 +137,13 @@ local record Control
     --- How long connecting may take, each attempt, in nanoseconds: 30
     --- seconds where nil.
     timeout_ns?: integer
+    --- Whether [`Control.connect`] to an `https` URL with no port tries
+    --- port 80 in the clear where the upgrade at port 443 fails, as Go's
+    --- controlhttp does: false where nil. The Noise session there is
+    --- X25519 alone, with no post-quantum TLS around it, and an attacker
+    --- who blocks the upgrade at 443 can force it. The key is still
+    --- fetched over TLS alone, unless `control_key` gives it.
+    cleartext_fallback?: boolean
   end
 
   --- What [`Client.register`] takes.
@@ -276,14 +284,15 @@ end
 
 --- What a URL names: the host, the `:authority` of requests (the host
 --- and any port the URL names, as Go sends its server URL's), and the
---- attempts in order, the first of them as the URL names it.
+--- attempts in order, the first of them as the URL names it, then port
+--- 80 in the clear for an `https` URL with no port where `fallback`.
 local record Target
   host: string
   authority: string
   attempts: {Attempt}
 end
 
-local function target(url: string): (Target) | (nil, Failure)
+local function target(url: string, fallback?: boolean): (Target) | (nil, Failure)
   local parts, why = Url.parse(url)
   if parts == nil then
     return nil, refuse("the URL " .. url .. " does not parse: " .. why.message)
@@ -298,8 +307,9 @@ local function target(url: string): (Target) | (nil, Failure)
     end
     -- TODO: Go's controlhttp also races the attempts, falls back to a
     -- WebSocket, honours a proxy and the DERP map's control dial plan.
-    return { host = host, authority = named,
-      attempts = { { scheme = "https", port = 443 }, { scheme = "http", port = 80 } } }
+    local attempts: mut {Attempt} = { { scheme = "https", port = 443 } }
+    if fallback == true then attempts[#attempts + 1] = { scheme = "http", port = 80 } end
+    return { host = host, authority = named, attempts = attempts }
   elseif parts.scheme == "http" then
     return { host = host, authority = named, attempts = { { scheme = "http", port = port or 80 } } }
   end
@@ -970,7 +980,7 @@ end
 function Control.connect(opts: Control.Options): (Control.Client) | (nil, Failure)
   if not Poll.in_task() then error("tailnet.control: connect runs in a task of Poll.run", 2) end
   if opts.machine.alg ~= "x25519" then error("tailnet.control: the machine key is X25519", 2) end
-  local t, why0 = target(opts.url)
+  local t, why0 = target(opts.url, opts.cleartext_fallback)
   if t == nil then return nil, why0 end
   local host = t.host
   local version = opts.version or Control.CAPABILITY_VERSION

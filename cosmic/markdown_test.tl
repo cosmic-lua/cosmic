@@ -182,6 +182,44 @@ local function test_pathological_input_is_linear()
   assert(#render(("*"):rep(n) .. "a" .. ("*"):rep(n)) > 0)
 end
 
+--- Blanks inside a heading stay, and those before its closing marks go with them.
+local function test_a_run_of_blanks_in_a_heading()
+  local size = 2000
+  local blanks = (" "):rep(size)
+  for text, want in pairs({
+      ["# a" .. blanks .. "b"] = "<h1>a" .. blanks .. "b</h1>\n",
+      ["# a" .. blanks .. "#"] = "<h1>a</h1>\n",
+      ["# a" .. blanks .. "#b"] = "<h1>a" .. blanks .. "#b</h1>\n",
+  }) do
+    assert(render(text) == want)
+  end
+end
+
+local function test_a_headings_closing_marks()
+  assert(render("# a ##") == "<h1>a</h1>\n")
+  assert(render("# a\t#") == "<h1>a</h1>\n")
+  assert(render("# a#") == "<h1>a#</h1>\n")
+  assert(render("# a # b") == "<h1>a # b</h1>\n")
+  assert(render("# ##") == "<h1></h1>\n")
+  assert(render("#") == "<h1></h1>\n")
+end
+
+--- Rows shorter than their header get empty cells up to a count held for the whole document, nested tables included,
+--- and then stay short: n columns over n short rows would make n * n cells.
+local function test_padding_of_short_rows_is_bounded()
+  local function cells(text: string): integer
+    local _, count = render(text):gsub("<td>", "")
+    return count
+  end
+  local function short(columns: integer, rows: integer, prefix: string): string
+    return prefix .. ("|a"):rep(columns) .. "\n" .. prefix .. ("|-"):rep(columns) .. "\n" .. (prefix .. "a\n"):rep(rows)
+  end
+  assert(cells(short(20, 100, "")) == 2000, "an ordinary table is filled in")
+  assert(cells(short(400, 400, "")) == 400 + 20000)
+  assert(cells(short(400, 400, "") .. "\n" .. short(400, 400, "> ")) == 800 + 20000, "one count for a document")
+  has(render(short(400, 400, "")), "<tr>\n<td>a</td>\n</tr>\n</tbody>")
+end
+
 --- The CommonMark forms the dialect once read otherwise: emphasis that
 --- closes out of order, a code span that holds the `]` of a link's text,
 --- a tab after a list marker, and an image in a link's text.

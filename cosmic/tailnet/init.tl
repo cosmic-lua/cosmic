@@ -132,6 +132,7 @@ local Time = require("cosmic.time")
 local type Tailscale = require("cosmic.tailscale")
 local type WebTailnet = require("cosmic.web.tailnet")
 local Wireguard = require("cosmic.tailnet.wireguard")
+local Tickers = require("internal.cosmic.ticker")
 
 --- The control server of a node that names none: Tailscale's.
 local DEFAULT_CONTROL <const> = "https://controlplane.tailscale.com"
@@ -145,6 +146,8 @@ local RETRY_FIRST_NS <const> = Clock.seconds(1)
 local RETRY_MOST_NS <const> = Clock.seconds(60)
 --- How long the map poll's login waits on control, before a person.
 local LOGIN_WAIT_NS <const> = Clock.seconds(30)
+--- How long one followup waits on a person by default ([`Options.followup_ns`]).
+local FOLLOWUP_WAIT_NS <const> = Clock.seconds(60)
 --- How long a set-dns request for a certificate may take. Control
 --- answers once the record is published, which on Tailscale's control
 --- takes about 30 s. Go gives the whole issuance 10
@@ -268,6 +271,12 @@ local record Options
   --- keepalive probe ([`Netstack.Options.keepalive_ns`]): 60 s where
   --- nil, 0 for none.
   keepalive_ns?: integer
+  --- How long one wait on control for a person's approval of a login
+  --- URL lasts, from 1 ns, before the login waits again at once on a new
+  --- connection: 60 s where nil. The wait is a request control holds
+  --- open; a connection that dies quietly meanwhile would leave it
+  --- waiting with no end.
+  followup_ns?: integer
   --- Connects to control: [`Control.connect`] where nil. A test gives
   --- a stand-in.
   control?: function(Control.Options): (Control.Client) | (nil, Failure)
@@ -599,11 +608,25 @@ local class Node is WebTailnet.Node
   --- last map that gave a `ControlTime` said. Go's expiry manager keeps
   --- it as its clock delta.
   mut skew_ns: integer
+  --- Internal: how far this one's wall clock was ahead of its monotonic
+  --- clock when `skew_ns` was taken.
+  mut wall_ahead_ns: integer
   --- Internal: the task that ends the map poll at the key expiry.
   mut expiry_task?: Poll.Task
   --- Internal: counts the expiry watches armed; a task whose count is no
   --- longer the last does nothing, as a cancel may come after it woke.
   mut expiry_armed: integer
+  --- Internal: when the next key expiry among the last map's peers
+  --- passes on control's clock, as this one's time; nil for none.
+  mut peer_expiry?: integer
+  --- Internal: the loop that drops a peer once its key expires.
+  peer_ticker: Tickers.Ticker
+  --- Internal: when the stack's last error was logged, on the monotonic
+  --- clock; nil before one.
+  mut stack_error_at?: integer
+  --- Internal: the capability version of the connection to control that
+  --- gave the last map.
+  mut version: integer
   --- Internal: the connection to control, while there is one.
   mut client?: Control.Client
   --- Internal: the last network map.
@@ -618,6 +641,9 @@ local class Node is WebTailnet.Node
   mut filter: NodeFilter.Filter
   --- Internal: the WireGuard configuration of each peer set, by node key.
   configured: mut {string: string}
+  --- Internal: the peers of the last map left out for a key expiry
+  --- that passed with no `Expired` flag, by node key.
+  mut lapsed: {string: boolean}
   --- Internal: the disco key of each peer set, by node key: a new one
   --- means the peer restarted.
   discos: mut {string: string}
@@ -852,8 +878,27 @@ local class Node is WebTailnet.Node
           self.log("to add this node to the tailnet, visit " .. url)
         end
       end
-      local followed, why3 = register(url)
-      if followed ~= nil and followed.auth_url ~= url then
+      -- Each wait has its own limit: control's answer to a followup
+      -- comes on a connection silent until then, which may have died.
+      local each = self.options.followup_ns or FOLLOWUP_WAIT_NS
+      local left_now = Clock.left(person_deadline)
+      if left_now ~= nil and left_now < each then each = left_now end
+      local followed, why3 = register(url, each)
+      local renewed = false
+      if followed == nil and why3.kind == "timeout" and (left_now == nil or left_now > each) then
+        -- The wait's own limit, no failure: the same followup again at
+        -- once, on a new connection, the person perhaps mid-approval.
+        local fresh, _ = self.connect({ url = self.control_url, machine = self.machine!,
+          control_key = self.options.control_key, timeout_ns = LOGIN_WAIT_NS })
+        if fresh ~= nil then
+          local _, _ = conn:close()
+          conn = fresh
+          renewed = true
+        end
+      end
+      if renewed then
+        -- `reg` still names `url`: the loop follows it up again.
+      elseif followed ~= nil and followed.auth_url ~= url then
         reg = followed
       else
         reg, why2 = nil, why3 or Failure.new("tailnet: control answered the login's wait with its login URL")
@@ -933,6 +978,8 @@ local class Node is WebTailnet.Node
     end
     self.derp_text = ""
     self:watch_expiry("")
+    -- The new device has no peers until the next map.
+    self.peer_expiry = nil
     self.endpoints = {}
     self.home_derp = 0
     self.reported_home = 0
@@ -968,6 +1015,7 @@ local class Node is WebTailnet.Node
     -- A skew that moved arms the expiry watch again, at the new moment.
     if math.abs(skew - self.skew_ns) > Clock.seconds(1) then self.expiry_text = "" end
     self.skew_ns = skew
+    self.wall_ahead_ns = Clock.now_ns() - Clock.monotonic_ns()
   end
 
   --- Internal: whether `map`'s KeyExpiry has passed on control's clock.
@@ -1016,6 +1064,39 @@ local class Node is WebTailnet.Node
         local _, _ = client:close()
       end
     end)
+  end
+
+  --- Internal: drops the peers whose key expired since the last map.
+  function expire_peers(self)
+    local at, map = self.peer_expiry, self.map
+    if self.closed or at == nil or map == nil then return end
+    local ahead = Clock.now_ns() - Clock.monotonic_ns()
+    if math.abs(ahead - self.wall_ahead_ns) > Clock.seconds(60) then
+      -- The wall clock was set, or the machine slept: the skew of
+      -- control's clock is known no more, and may be off by as much. A
+      -- new poll's map gives it; without one in a minute, the clock as
+      -- it now stands decides.
+      self.wall_ahead_ns = ahead
+      self.peer_expiry = Clock.now_ns() + Clock.seconds(60)
+      local client = self.client
+      if client ~= nil then
+        self.log("this machine's clock moved: asking control for a new map")
+        local _, _ = client:close()
+      end
+      return
+    end
+    if at > Clock.now_ns() then return end
+    self:configure(map)
+  end
+
+  --- Internal: logs an error the stack raised, at most one a minute: a
+  --- peer may be able to cause each.
+  function stack_error(self, message: string)
+    local now = Clock.monotonic_ns()
+    local last = self.stack_error_at
+    if last ~= nil and now - last < Clock.seconds(60) then return end
+    self.stack_error_at = now
+    self.log("the network stack dropped a packet or a connection on an error: " .. message)
   end
 
   --- Internal: waits `ns`, unless the node closes or the wait is
@@ -1230,6 +1311,7 @@ local class Node is WebTailnet.Node
       addresses = addresses, keepalive_ns = self.options.keepalive_ns,
       output_parts = function(head: string, rest: string) self:outbound(head, rest) end,
       room = function(destination: string): integer return self:room(destination) end,
+      on_error = function(message: string) self:stack_error(message) end,
     })
     if stack == nil then return nil, why end
     local ok, why2 = self:plane()
@@ -1240,6 +1322,16 @@ local class Node is WebTailnet.Node
     self.stack = stack
     self:spawn(function() stack:run() end)
     self:spawn(function() self:telling_services() end)
+    self:spawn(function()
+      -- The key expiries are wall-clock times, which a sleep of the
+      -- machine or a step of its clock brings nearer: looked at again
+      -- each minute at least.
+      self.peer_ticker:run(Clock.now_ns, function(): integer?
+        local at = self.peer_expiry
+        if at == nil then return nil end
+        return math.min(at, Clock.now_ns() + Clock.seconds(60))
+      end, function() self:expire_peers() end)
+    end)
     for listener in pairs(self.listeners) do
       self:bind(listener, stack)
     end
@@ -1376,13 +1468,40 @@ local class Node is WebTailnet.Node
         end
       end
     end
-    local device = assert(self.device)
     local client = self.client
-    local version = if client ~= nil then client.version else Control.CAPABILITY_VERSION end
+    self.version = if client ~= nil then client.version else Control.CAPABILITY_VERSION end
+    self:configure(map)
+    self.ready:wake()
+  end
+
+  --- Internal: gives the device and the socket the peers of `map`, the
+  --- last, whose keys hold, and removes the others. A key holds until
+  --- control flags it expired or its KeyExpiry passes on control's
+  --- clock, whichever is first, as in Go's expiry manager: control may
+  --- leave the second to the node, which may be cut off from it.
+  function configure(self, map: ControlMap.NetMap)
+    local device, sock = self.device, self.sock
+    if device == nil or sock == nil then return end
+    local version = self.version
     local wanted: mut {string: boolean} = {}
     local peers: mut {SockPeer} = {}
+    local past: mut {string: boolean} = {}
+    local now = self:control_now()
+    -- How long the first expiry to come has left.
+    local soonest: integer? = nil
     for _, p in ipairs(map.peers) do
-      if p.key ~= "" and not p.expired then
+      local expiry = self:expiry_of(p.key_expiry)
+      local left_ns = if expiry == nil then math.maxinteger elseif expiry <= now then 0 else expiry - now end
+      -- One left out stays out while its expiry is under a minute off: the
+      -- skew of control's clock moves by how late each map comes.
+      local was_out = self.lapsed[p.key] == true
+      if p.key ~= "" and not p.expired and (left_ns <= 0 or (was_out and left_ns < Clock.seconds(60))) then
+        past[p.key] = true
+        if not was_out then
+          self.log("peer " .. p.name .. ": its node key expired at " .. p.key_expiry)
+        end
+      elseif p.key ~= "" and not p.expired then
+        if expiry ~= nil and (soonest == nil or left_ns < soonest) then soonest = left_ns end
         -- Hybrid handshakes take both sides at 152 or past: control
         -- tells each side the other's version.
         local hybrid = version >= HYBRID_VERSION and p.cap >= HYBRID_VERSION and p.cap_map[DISABLE_HYBRID] == nil
@@ -1425,7 +1544,15 @@ local class Node is WebTailnet.Node
       if wanted[public] == nil then self.discos[public] = nil end
     end
     sock:set_peers(peers)
-    self.ready:wake()
+    self.lapsed = past
+    if soonest == nil then
+      self.peer_expiry = nil
+    else
+      -- At most a day on, which no expiry control may send overflows.
+      local at = Clock.now_ns() + math.min(soonest, Clock.hours(24))
+      self.peer_expiry = at
+      self.peer_ticker:armed(at)
+    end
   end
 
   --- Connects to control, registers, and runs the node's tasks in the
@@ -2165,8 +2292,10 @@ end
 
 --- A node as `opts` says, which does nothing until [`Node.up`]: it may
 --- be made outside a run. Raises for a node with no `state` that is not
---- ephemeral.
+--- ephemeral, or a `followup_ns` out of range.
 function Tailnet.new(opts: Options): Node
+  Poll.checked_ns(opts.followup_ns, "tailnet", "opts.followup_ns", 2)
+  if opts.followup_ns == 0 then error("tailnet: opts.followup_ns must be at least 1", 2) end
   local state = opts.state
   local store: Store.State
   if state == nil then
@@ -2187,9 +2316,9 @@ function Tailnet.new(opts: Options): Node
     options = opts, store = store, hostname = opts.hostname or "cosmic", control_url = url, auth_key = auth_key,
     log = opts.log or to_stderr, connect = opts.control or Control.connect, make_sock = opts.sock or new_magicsock,
     machine = nil, node_key = nil, disco = nil, enrolled = false, client = nil, map = nil, stack = nil,
-    device = nil, sock = nil, filter = NodeFilter.new({}), configured = {}, discos = {}, by_address = {}, derp_text = "", derp_codes = {}, auth_url = "",
-    endpoints = {}, home_derp = 0, reported_home = 0, renew_from = nil, plane_key = "", expiry_text = "", skew_ns = 0,
-    expiry_task = nil, expiry_armed = 0, reporting = false, report_owed = false, report_notifier = nil, listeners = {}, services = {},
+    device = nil, sock = nil, filter = NodeFilter.new({}), configured = {}, lapsed = {}, discos = {}, by_address = {}, derp_text = "", derp_codes = {}, auth_url = "",
+    endpoints = {}, home_derp = 0, reported_home = 0, renew_from = nil, plane_key = "", expiry_text = "", skew_ns = 0, wall_ahead_ns = Clock.now_ns() - Clock.monotonic_ns(),
+    expiry_task = nil, expiry_armed = 0, peer_expiry = nil, peer_ticker = Tickers.new(), stack_error_at = nil, version = Control.CAPABILITY_VERSION, reporting = false, report_owed = false, report_notifier = nil, listeners = {}, services = {},
     services_changed = false, services_notifier = nil, tagged = false,
     owned = setmetatable({}, { __mode = "k" }), tasks = {},
     ready = { set = {} }, failure = nil, closed = false, started = false,

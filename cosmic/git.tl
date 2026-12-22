@@ -25,11 +25,13 @@ local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Merge = require("cosmic.merge")
+local Proc = require("cosmic.proc")
 local Rand = require("cosmic.rand")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 local sums = require("internal.cosmic.compress")
 local PackIndex = require("internal.cosmic.git_pack_index")
+local RelativeName = require("internal.cosmic.relative_name")
 
 local record Git
   --- What an object is.
@@ -239,6 +241,20 @@ local record Git
     --- them to the one that resolves them: 64 MiB by default. Each entry
     --- past it is inflated again, which costs time and not memory.
     kept?: integer
+  end
+
+  --- What git's config names on the file system ([`Git.config_paths`]).
+  record ConfigPaths
+    --- Each config file asked for and each that one of them includes,
+    --- whether it is there or not.
+    files: {string}
+    --- Each value of `core.hooksPath`, `~/` read as HOME: git takes a
+    --- relative one from the top of the worktree, or in a bare repository
+    --- from its own directory.
+    hooks: {string}
+    --- Each value of `core.worktree`: git takes a relative one from the
+    --- repository's own directory.
+    worktrees: {string}
   end
 
   --- What [`Repo.fetch`] brought.
@@ -527,28 +543,12 @@ local function valid_ref(name: string): boolean
   return true
 end
 
---- The UTF-8 of each code point HFS+ ignores in a name, as git's
---- next_hfs_char lists them: U+200C-200F, U+202A-202E, U+206A-206F
---- and U+FEFF. HFS+ reads ".g\u{200c}it" as ".git".
-local HFS_IGNORED = "\xe2\x80[\x8c-\x8f\xaa-\xae]"
-local HFS_IGNORED_2 = "\xe2\x81[\xaa-\xaf]"
-local HFS_IGNORED_3 = "\xef\xbb\xbf"
-
---- `part` as a case-folding file system reads it: without the code
---- points HFS+ ignores, ASCII letters lowered, and, as NTFS reads it,
---- cut at a `:` (an alternate data stream, ".git::$INDEX_ALLOCATION")
---- and without the trailing dots and spaces.
-local function folded_part(part: string): string
-  local bare = part:gsub(HFS_IGNORED, ""):gsub(HFS_IGNORED_2, ""):gsub(HFS_IGNORED_3, "")
-  return (bare:lower():gsub(":.*$", ""):gsub("[%. ]+$", ""))
-end
-
 --- Whether the last part of `path` is `.gitmodules` in a spelling a
 --- case-folding, HFS+ or NTFS file system reads as it: NTFS short names
 --- included, "gitmod~1" to "gitmod~4" and the hashed "gi7eba~N" form
 --- git's is_ntfs_dotgitmodules names.
 local function is_gitmodules(path: string): boolean
-  local name = folded_part((path:gsub("^.*/", "")))
+  local name = RelativeName.folded((path:gsub("^.*/", "")))
   if name == ".gitmodules" or name:find("^gitmod~[1-4]$") ~= nil then return true end
   if #name > 8 then return false end
   local stem, number = name:match("^([^~]+)~([1-9]%d*)$")
@@ -576,8 +576,7 @@ local function path_trouble(path: string): string?
   for part in path:gmatch("[^/]+") do
     local c = part:byte(1)!
     if c == 46 or c == 103 or c == 71 or c >= 128 then
-      local folded = folded_part(part)
-      if part == "." or part == ".." or folded == ".git" or folded == "git~1" then
+      if part == "." or part == ".." or RelativeName.is_git(part) then
         return "path holds a \"" .. part .. "\" part"
       end
     end
@@ -775,6 +774,16 @@ local record ConfigSource
   branch?: string
   depth: integer
   included: IncludeCount
+  --- For [`Git.config_paths`]: each file an include names, in the order
+  --- met. Where set, every include is read whatever its condition, each
+  --- file once.
+  named?: IncludeNames
+end
+
+--- The files includes named, as [`ConfigSource`] `named` keeps them.
+local record IncludeNames
+  files: mut {string}
+  seen: mut {string: integer}
 end
 
 --- How many files the includes of one open have read.
@@ -860,30 +869,90 @@ local function include_holds(cond: string, from: ConfigSource): boolean
   return false
 end
 
+--- A path a config value names, for [`Git.config_paths`]: git 2.52's
+--- `:(optional)` dropped, and `~/`, or `~name/` of this process's user, read
+--- as HOME. One that still starts with `~` names another user's home.
+local function config_path(value: string): string
+  -- git's value ends at a NUL.
+  local path = value:gsub("%z.*$", ""):gsub("^:%(optional%)", "")
+  local name, rest = path:match("^~([^/]+)(.*)$")
+  if name ~= nil and rest ~= nil then
+    local user, _ = Proc.user(name)
+    if user ~= nil and user.uid == sys.geteuid() then
+      path = "~" .. (if rest == "" then "/" else rest end)
+    end
+  end
+  return expand_home(path)
+end
+
+--- The most bytes of a config file [`Git.config_paths`] reads.
+local MOST_CONFIG <const> = 1024 * 1024
+
+--- The text of the config file `path`, false where no regular file that can
+--- be read is there; refused past [`MOST_CONFIG`].
+local function config_text(path: string): (string | false) | (nil, Failure)
+  local st, _ = sys.stat(path)
+  -- A FIFO or a device a repository's config names would hold the read.
+  if st == nil or st.kind ~= "file" then return false end
+  local text, _ = Fs.read(path, MOST_CONFIG + 1)
+  if text == nil then return false end
+  if #text > MOST_CONFIG then return refuse("config is larger than 1 MiB", path) end
+  return text
+end
+
+--- A section header of a config file.
+local record ConfigHeader
+  --- `name` or `name.subsection`.
+  section: string
+  --- What follows the header on its line.
+  rest: string
+end
+
+--- The header at the start of `line`, nil where it is none. A subsection may hold any character, a "]" too.
+local function config_header(line: string): ConfigHeader?
+  local name, at = line:match("^%[%s*([%w%.%-]+)()")
+  if name == nil or at == nil then return nil end
+  local section = name:lower()
+  local quoted = line:match('^%s+"()', at)
+  if quoted ~= nil then
+    local parts: mut {string} = {}
+    at = quoted
+    while true do
+      local stop = line:find('["\\]', at)
+      if stop == nil then return nil end
+      parts[#parts + 1] = line:sub(at, stop - 1)
+      if line:sub(stop, stop) == '"' then
+        at = stop + 1
+        break
+      end
+      parts[#parts + 1] = line:sub(stop + 1, stop + 1)
+      at = stop + 2
+    end
+    section = section .. "." .. table.concat(parts)
+  end
+  local rest = line:match("^%s*%]%s*()", at)
+  if rest == nil then return nil end
+  return { section = section, rest = line:sub(rest) }
+end
+
 --- Reads the config text `text` into `into`, with the files it
---- includes read in place. Refuses an include deeper than git allows.
+--- includes read in place. Refuses an include deeper than git allows and
+--- a line git refuses; where `from.named` is set, passes over both.
 local function parse_config(text: string, into: Config, from: ConfigSource): (true) | (nil, Failure)
   local section = ""
   for number, raw_line in ipairs(config_lines(text)) do
-    local bad = "bad config line " .. tostring(number) .. ", which git refuses too"
+    local bad = Failure.at("git: bad config line, which git refuses too", number, nil, from.file)
     local line = raw_line:gsub("^%s+", "")
-    if line:sub(1, 1) == "[" then
-      local name, sub = line:match("^%[%s*([%w%.%-]+)%s+\"(.*)\"%s*%]")
-      if name ~= nil and sub ~= nil then
-        section = name:lower() .. "." .. sub:gsub("\\(.)", "%1")
-      else
-        local plain = line:match("^%[%s*([%w%.%-]+)%s*%]")
-        if plain == nil then return refuse(bad, from.file) end
-        section = plain:lower()
-      end
-      line = line:gsub("^%b[]%s*", "")
+    while line:sub(1, 1) == "[" do
+      local header = config_header(line)
+      if header == nil and from.named == nil then return nil, bad end
+      section, line = if header ~= nil then header.section else "" end, if header ~= nil then header.rest else "" end
     end
     if line ~= "" and line:sub(1, 1) ~= "#" and line:sub(1, 1) ~= ";" then
       local key, rest = line:match("^(%a[%w%-]*)%s*(.*)$")
       if section == "" or key == nil or rest == nil or not (rest == "" or rest:find("^[=#;]") ~= nil) then
-        return refuse(bad, from.file)
-      end
-      do
+        if from.named == nil then return nil, bad end
+      else
         local value = "true"
         if rest:sub(1, 1) == "=" then value = config_value((rest:sub(2):gsub("^%s+", ""))) end
         local name = section .. "." .. key:lower()
@@ -894,21 +963,39 @@ local function parse_config(text: string, into: Config, from: ConfigSource): (tr
           list[#list + 1] = value
         end
         local cond = section:match("^includeif%.(.*)$")
-        if key:lower() == "path" and (section == "include" or (cond ~= nil and include_holds(cond, from))) then
-          if from.depth >= MAX_INCLUDE_DEPTH then
+        local named = from.named
+        if key:lower() == "path" and (section == "include" or
+            (cond ~= nil and (named ~= nil or include_holds(cond, from)))) then
+          -- Where every include is followed, whether its condition holds or not, git may never get this deep; if it
+          -- does, it refuses the config and runs nothing.
+          if from.depth >= MAX_INCLUDE_DEPTH and named == nil then
             return refuse("config includes nest deeper than git allows", from.file)
           end
-          local target = expand_home(value)
+          local target = if named ~= nil then config_path(value) else expand_home(value) end
+          if named ~= nil and target:sub(1, 1) == "~" then
+            return refuse("an include under another user's home, which is not looked up: " .. target, from.file)
+          end
           if target:sub(1, 1) ~= "/" then target = Fs.dirname(from.file) .. "/" .. target end
           from.included.files = from.included.files + 1
           if from.included.files > MAX_INCLUDED_FILES then
             return refuse("config includes read more than " .. tostring(MAX_INCLUDED_FILES) .. " in all", from.file)
           end
-          local included, _ = Fs.read(target)
+          local included: string? = nil
+          if named == nil then
+            local read, _ = Fs.read(target)
+            included = read
+          elseif from.depth < MAX_INCLUDE_DEPTH and from.depth + 1 < (named.seen[target] or MAX_INCLUDE_DEPTH + 1) then
+            -- Read again where it is met less deep, since more of what it includes is then in reach.
+            if named.seen[target] == nil then named.files[#named.files + 1] = target end
+            named.seen[target] = from.depth + 1
+            local read, trouble = config_text(target)
+            if read == nil then return nil, trouble end
+            if read ~= false then included = read end
+          end
           if included ~= nil then
             local ok, trouble = parse_config(included, into, {
               file = target, gitdir = from.gitdir, branch = from.branch, depth = from.depth + 1,
-              included = from.included })
+              included = from.included, named = named })
             if not ok then return nil, trouble end
           end
         end
@@ -1280,80 +1367,6 @@ local function apply_delta(base: string, delta: string): (string) | (nil, Failur
   end
   if made ~= dst_size then return refuse("delta result size mismatch") end
   return table.concat(out)
-end
-
---- Reads `count` bytes at `offset` of the descriptor, all of them.
-local function pread_all(fd: integer, count: integer, offset: integer, path: string): (string) | (nil, Failure)
-  local parts: mut {string} = {}
-  local got = 0
-  while got < count do
-    local data, _, errno = sys.pread(fd, count - got, offset + got)
-    if data == nil then return nil, Failure.system(errno, path) end
-    if #data == 0 then return refuse("file ends early", path) end
-    -- One read of all of it is that string, not a copy.
-    if got == 0 and #data == count then return data end
-    parts[#parts + 1] = data
-    got = got + #data
-  end
-  return table.concat(parts)
-end
-
---- Bytes read by position, as `string.sub` and `string.byte` read
---- them: a string, or a file read a window at a time, so a pack in a
---- file is never held whole. A read of the file that fails reads as no
---- bytes, and `failed` gives the first such failure, so the caller
---- checks it once.
-local record Bytes
-  size: integer
-  sub: function(integer, integer): string
-  failed: function(): Failure?
-end
-
-local function bytes_of_string(s: string): Bytes
-  return {
-    size = #s,
-    sub = function(i: integer, j: integer): string return s:sub(i, j) end,
-    failed = function(): Failure? return nil end,
-  }
-end
-
---- The most bytes a file's [`Bytes`] holds at once, but for one read
---- longer than it.
-local BYTES_WINDOW <const> = 1 << 20
-
---- The first `size` bytes of the file `fd`, which stays open while they
---- are read; `what` names it in a failure. A read that goes on from the
---- last one reads a window ahead; one elsewhere reads what it asks for
---- alone, so reads that jump about cost no more than they take.
-local function bytes_of_file(fd: integer, size: integer, what: string): Bytes
-  local window = ""
-  local start = 1
-  -- Where the last read ended.
-  local last = 0
-  local failure: Failure? = nil
-  local function sub(i: integer, j: integer): string
-    if j > size then j = size end
-    if i < 1 then i = 1 end
-    if j < i then return "" end
-    if i >= start and j < start + #window then
-      last = j
-      return window:sub(i - start + 1, j - start + 1)
-    end
-    local n = j - i + 1
-    local onward = i == last + 1 or (i >= start and i < start + #window)
-    last = j
-    local want = if onward then math.max(n, math.min(BYTES_WINDOW, size - i + 1)) else n end
-    local got, trouble = pread_all(fd, want, i - 1, what)
-    if got == nil then
-      if failure == nil then failure = trouble end
-      return ""
-    end
-    window, start = got, i
-    -- A read of just the bytes asked for is that read, not a copy.
-    if #got == n then return got end
-    return window:sub(1, n)
-  end
-  return { size = size, sub = sub, failed = function(): Failure? return failure end }
 end
 
 ------------------------------------------------------------------
@@ -2121,7 +2134,7 @@ local KEEP_INFLATED <const> = 1 << 26
 --- to `out`, or dropped where `out` is nil, so a caller that only needs
 --- the stream's end holds none of it. Positions in messages count from
 --- `first`, the pack's byte 0.
-local function inflate_at(data: Bytes, at: integer, size: integer, limit: integer, first: integer,
+local function inflate_at(data: Fs.Positional, at: integer, size: integer, limit: integer, first: integer,
                           out: mut {string}?): (integer) | (nil, Failure)
   local decoder, dtrouble = Compress.decoder("zlib")
   if decoder == nil then return nil, dtrouble end
@@ -2346,7 +2359,7 @@ local class Repository is Git.Repo
     local raw, rtrouble: string?, Failure?
     do
       local file <close> = opened
-      raw, rtrouble = pread_all(file.fd, stop - offset, offset, p.path)
+      raw, rtrouble = Fs.take_at(file.fd, stop - offset, offset, p.path)
     end
     if raw == nil then return nil, rtrouble! end
     local c = raw:byte(1)!
@@ -2463,7 +2476,7 @@ local class Repository is Git.Repo
           if stop == nil then return nil, strouble end
           if stop <= at_offset then return refuse("pack entry has no end", pack.path) end
           -- A header is at most 10 bytes of size and 20 of base.
-          local head, htrouble = pread_all(fd, math.min(stop - at_offset, 32), at_offset, pack.path)
+          local head, htrouble = Fs.take_at(fd, math.min(stop - at_offset, 32), at_offset, pack.path)
           if head == nil then return nil, htrouble end
           local c = head:byte(1)!
           local code = (c >> 4) & 7
@@ -3373,7 +3386,7 @@ local class Repository is Git.Repo
     if excludes == nil then
       local xdg = Env.get("XDG_CONFIG_HOME")
       local home = Env.get("HOME")
-      excludes = if xdg ~= nil then xdg .. "/git/ignore" elseif home ~= nil then home .. "/.config/git/ignore" else nil end
+      excludes = if xdg ~= nil and xdg ~= "" then xdg .. "/git/ignore" elseif home ~= nil then home .. "/.config/git/ignore" else nil end
     end
     local user_file = if excludes ~= nil then expand_home(excludes) else "" end
     for _, file in ipairs({ user_file, self.commondir .. "/info/exclude" }) do
@@ -4348,13 +4361,13 @@ local class Repository is Git.Repo
   --- KEEP_INFLATED of entries kept from the first pass, and one chain's
   --- bases: an entry past that is inflated again when it is resolved.
   function keep_pack(self, bytes: string, first: integer, limits?: Git.PackLimits): (integer) | (nil, Failure)
-    return self:keep_pack_bytes(bytes_of_string(bytes), first, limits)
+    return self:keep_pack_bytes(Fs.positional_string(bytes), first, limits)
   end
 
   --- What [`keep_pack`] does with the pack in `pack` from byte `first`
   --- on, read a window at a time where `pack` is a file: what it holds
   --- of the pack is a window, not the whole.
-  function keep_pack_bytes(self, pack: Bytes, first: integer, limits?: Git.PackLimits): (integer) | (nil, Failure)
+  function keep_pack_bytes(self, pack: Fs.Positional, first: integer, limits?: Git.PackLimits): (integer) | (nil, Failure)
     local kept, trouble = self:keep_pack_from(pack, first, limits)
     local failed = pack.failed()
     if failed ~= nil then return nil, failed end
@@ -4362,7 +4375,7 @@ local class Repository is Git.Repo
     return kept
   end
 
-  function keep_pack_from(self, pack: Bytes, first: integer, limits?: Git.PackLimits): (integer) | (nil, Failure)
+  function keep_pack_from(self, pack: Fs.Positional, first: integer, limits?: Git.PackLimits): (integer) | (nil, Failure)
     local given: Git.PackLimits = limits or {}
     local max_objects = math.min(MAX_PACK_OBJECTS, given.objects or MAX_PACK_OBJECTS)
     local max_inflated = math.min(MAX_INFLATED, given.inflated or MAX_INFLATED)
@@ -5000,9 +5013,9 @@ local class Repository is Git.Repo
       local unshallowed: mut {string} = {}
       -- Read from the staged file a window at a time: the pack is kept
       -- from it with no copy of it held.
-      local body = bytes_of_string(sent.body)
+      local body = Fs.positional_string(sent.body)
       local staged_fd = sent.file
-      if staged_fd ~= nil then body = bytes_of_file(staged_fd, sent.size, "a fetch's reply") end
+      if staged_fd ~= nil then body = Fs.positional(staged_fd, sent.size, "a fetch's reply") end
       local at = 1
       while body.sub(at, at + 3) ~= "PACK" do
         local failed = body.failed()
@@ -6601,6 +6614,29 @@ local function gitdir_of(dot_git: string): (string | false) | (nil, Failure)
   return target
 end
 
+--- The user's own config files, in the order git reads them, whether each
+--- is there or not.
+local function user_config_files(): {string}
+  local home = Env.get("HOME")
+  local xdg = Env.get("XDG_CONFIG_HOME")
+  if xdg == nil or xdg == "" then xdg = home and home .. "/.config" end
+  local global_file = Env.get("GIT_CONFIG_GLOBAL")
+  local files: mut {string} = {}
+  for _, file in ipairs(if global_file ~= nil then { global_file } else {
+      xdg and xdg .. "/git/config" or "", home and home .. "/.gitconfig" or "" } end) do
+    if file ~= "" then files[#files + 1] = file end
+  end
+  return files
+end
+
+--- The system's config files: git reads the one it was built to, which this
+--- process cannot ask it for.
+local function system_config_files(): {string}
+  local given = Env.get("GIT_CONFIG_SYSTEM")
+  if given ~= nil and given ~= "" then return { given } end
+  return { "/etc/gitconfig", "/opt/homebrew/etc/gitconfig", "/usr/local/etc/gitconfig" }
+end
+
 --- What [`Git.open`] does, its repository as this module makes it.
 function Late.open(path?: string, plain?: boolean): (Repository) | (nil, Failure)
   local start, atrouble = Fs.absolute(path or ".")
@@ -6658,18 +6694,11 @@ function Late.open(path?: string, plain?: boolean): (Repository) | (nil, Failure
   local function source(file: string): ConfigSource
     return { file = file, gitdir = real_gitdir or gitdir, branch = branch, depth = 0, included = included }
   end
-  local home = Env.get("HOME")
-  local xdg = Env.get("XDG_CONFIG_HOME") or (home and home .. "/.config")
-  local global_file = Env.get("GIT_CONFIG_GLOBAL")
-  local user_files: {string} = if global_file ~= nil then { global_file } else {
-    xdg and xdg .. "/git/config" or "", home and home .. "/.gitconfig" or "" } end
-  for _, file in ipairs(user_files) do
-    if file ~= "" then
-      local text, _ = Fs.read(file)
-      if text ~= nil then
-        local ok, trouble = parse_config(text, config, source(file))
-        if not ok then return nil, trouble end
-      end
+  for _, file in ipairs(user_config_files()) do
+    local text, _ = Fs.read(file)
+    if text ~= nil then
+      local ok, trouble = parse_config(text, config, source(file))
+      if not ok then return nil, trouble end
     end
   end
   local repo_config: Config = {}
@@ -6747,6 +6776,52 @@ end
 --- the three is read: the repository is the one found by looking up from `path`.
 function Git.open(path?: string, plain?: boolean): (Git.Repo) | (nil, Failure)
   return Late.open(path, plain)
+end
+
+--- What the config `files` name on the file system that git obeys, with
+--- what each includes: for a caller that keeps others from writing it.
+--- Every `includeIf` is followed, whether its condition holds now or not,
+--- since a branch switched to later may make it hold. `files` are read as
+--- git reads them, one that is not there passed over; where nil, they are
+--- the system's (GIT_CONFIG_SYSTEM, else /etc/gitconfig and Homebrew's) and
+--- the user's own. What GIT_CONFIG_COUNT or a command line sets is not read.
+--- A line git would refuse is passed over, and what the rest names is
+--- given all the same. Refused are a file past 1 MiB and a path under
+--- another user's home (`~name/`).
+---
+---     local paths = assert(Git.config_paths({ ".git/config" }))
+---     for _, dir in ipairs(paths.hooks) do print("hooks are run from " .. dir) end
+function Git.config_paths(files?: {string}): (Git.ConfigPaths) | (nil, Failure)
+  local asked: mut {string} = {}
+  for _, list in ipairs(if files ~= nil then { files } else { system_config_files(), user_config_files() } end) do
+    for _, file in ipairs(list) do
+      asked[#asked + 1] = file
+    end
+  end
+  local config: Config = {}
+  local named: IncludeNames = { files = {}, seen = {} }
+  local included: IncludeCount = { files = 0 }
+  for _, file in ipairs(asked) do
+    if named.seen[file] ~= 0 then
+      if named.seen[file] == nil then named.files[#named.files + 1] = file end
+      named.seen[file] = 0
+      local text, why = config_text(file)
+      if text == nil then return nil, why end
+      if text ~= false then
+        local ok, trouble = parse_config(text, config, { file = file, depth = 0, included = included, named = named })
+        if not ok then return nil, trouble end
+      end
+    end
+  end
+  local hooks: mut {string} = {}
+  for _, dir in ipairs(config["core.hookspath"] or {}) do
+    local at = config_path(dir)
+    if at:sub(1, 1) == "~" then
+      return refuse("core.hooksPath under another user's home, which is not looked up: " .. dir)
+    end
+    if at ~= "" then hooks[#hooks + 1] = at end
+  end
+  return { files = named.files, hooks = hooks, worktrees = config["core.worktree"] or {} }
 end
 
 return Git

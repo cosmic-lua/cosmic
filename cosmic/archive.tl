@@ -14,6 +14,7 @@ local Failure = require("cosmic.failure")
 local Stream = require("cosmic.stream")
 local Tar = require("cosmic.tar")
 local Zip = require("cosmic.zip")
+local RelativeName = require("internal.cosmic.relative_name")
 local String = require("cosmic.string")
 
 --- What a function of this module returns when it refuses what it
@@ -359,28 +360,13 @@ end
 -- extraction
 ------------------------------------------------------------------
 
---- Whether `path` holds a NUL byte or a backslash anywhere, or starts
---- with a drive letter: a path no archive entry or link may name.
-local function foreign_syntax(path: string): boolean
-  return path:find("[%z\\]") ~= nil or path:find("^%a:") ~= nil
-end
-
---- False for an absolute path, a `\`-separated or drive/UNC path, one
---- holding a NUL byte (which every system call would silently cut the
---- path at), or one with a `..` component -- the archive path itself,
---- before `strip_prefix` or `strip_components` is applied, since each
---- only removes leading components and cannot make an escaping path
---- safe.
+--- False for a path [`RelativeName.parts`] refuses: absolute, a
+--- `\`-separated or drive/UNC path, one holding a NUL byte, or one with
+--- a `..` component -- the archive path itself, before `strip_prefix` or
+--- `strip_components` is applied, since each only removes leading
+--- components and cannot make an escaping path safe.
 local function safe_relative(path: string): boolean
-  if path == "" or path:byte(1) == 47 then return false end -- '/'
-  if foreign_syntax(path) then return false end
-  -- Only a path holding ".." at all can have it as a component.
-  if path:find("..", 1, true) ~= nil then
-    for segment in (path .. "/"):gmatch("([^/]*)/") do
-      if segment == ".." then return false end
-    end
-  end
-  return true
+  return RelativeName.parts(path) ~= nil
 end
 
 --- `path` split into its components, without empty or `.` ones.
@@ -418,7 +404,7 @@ end
 --- symlink, which would make this lexical walk meaningless.
 local function stays_inside(rel_dir: string, target: string): boolean
   if target == "" or target:sub(1, 1) == "/" then return false end
-  if foreign_syntax(target) then return false end
+  if RelativeName.foreign(target) then return false end
   local depth = #components(rel_dir)
   for seg in (target .. "/"):gmatch("([^/]*)/") do
     if seg == "" or seg == "." then

@@ -396,18 +396,20 @@ local function samples_of(copy: Copy, s: Side): {results.Sample}
   return out
 end
 
---- Keeps the compared rounds in the checkout's results store, or raises why it could not.
-local function keep(ask: test_against.Ask, copy: Copy, old: Side, new: Side, started_ns: integer)
+--- Keeps a round of the `sides`, by name, in the checkout's results store, or raises why it could not.
+local function keep(ask: test_against.Ask, copy: Copy, sides: {string: Side}, timing: results.Timing,
+                    started_ns: integer)
   local dir, dir_trouble = paths.prepare(ask.root)
   if dir == nil then error("test: --against: results: " .. dir_trouble, 0) end
-  local path = results.path(dir)
-  local db, open_trouble = results.open(path)
-  if db == nil then error("test: --against: " .. open_trouble, 0) end
-  local id, trouble = results.keep_bench(db, { started_ns = started_ns, timing = compare_timing(ask), arms = {
-    { name = "old", path = old.binary, samples = samples_of(copy, old) },
-    { name = "new", path = new.binary, samples = samples_of(copy, new) } } })
-  local _, _ = db:close()
-  if id == nil then error("test: --against: " .. trouble, 0) end
+  local arms: mut {results.Arm} = {}
+  for _, name in ipairs({ "old", "new" }) do
+    local kept = sides[name]
+    if kept ~= nil then
+      arms[#arms + 1] = { name = name, path = kept.binary, samples = samples_of(copy, kept) }
+    end
+  end
+  local id, path = results.keep_in(dir, results.keep_bench, { started_ns = started_ns, timing = timing, arms = arms })
+  if id == nil then error("test: --against: " .. path, 0) end
   log:say("test: --against: kept round " .. id .. " in " .. path)
 end
 
@@ -945,15 +947,7 @@ local function against_stored(ask: test_against.Ask, id: string, named_arm: stri
           (if #changed > CHANGED_SHOWN then ", and " .. tostring(#changed - CHANGED_SHOWN) .. " more" else "" end))
     end
     report(ask, copy, old, new, fewest)
-    local kept_dir, kept_trouble = paths.prepare(ask.root)
-    if kept_dir == nil then error("test: --against: results: " .. kept_trouble, 0) end
-    local store, store_trouble = results.open(results.path(kept_dir))
-    if store == nil then error("test: --against: " .. store_trouble, 0) end
-    local kept, keep_trouble = results.keep_bench(store, { started_ns = started_ns, timing = timing, arms = {
-      { name = "new", path = new.binary, samples = samples_of(copy, new) } } })
-    local _, _ = store:close()
-    if kept == nil then error("test: --against: " .. keep_trouble, 0) end
-    log:say("test: --against: kept round " .. kept .. " in " .. results.path(kept_dir))
+    keep(ask, copy, { new = new }, timing, started_ns)
   end)
   if not ok then log:complain(tostring(err)) end
   local _, _ = guard:close()
@@ -1061,12 +1055,12 @@ function test_against.run(ask: test_against.Ask): integer
       local started_ns = Clock.now_ns()
       compare(ask, copy, older, new, guard)
       older.binary = checkout_tool(checkout, older.env)
-      keep(ask, copy, older, new, started_ns)
+      keep(ask, copy, { old = older, new = new }, compare_timing(ask), started_ns)
       return
     end
     local started_ns = Clock.now_ns()
     compare(ask, copy, older, new, guard)
-    keep(ask, copy, older, new, started_ns)
+    keep(ask, copy, { old = older, new = new }, compare_timing(ask), started_ns)
   end)
   local lock_fd, tmp = held.lock, held.tmp
   if lock_fd ~= nil then local _, _ = sys.close(lock_fd) end

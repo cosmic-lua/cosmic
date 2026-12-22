@@ -79,6 +79,29 @@ local function test_what_a_read_left_out_stays_out_and_another_text_is_a_miss()
   assert(ReadMemo.decode("other 1\n", source) == nil)
 end
 
+--- A light decode gives the candidates, plurals and requires but none of what the links read, and decodes none of it:
+--- a block's text that a decode would refuse is not met.
+local function test_a_light_decode_leaves_out_what_the_links_read()
+  local chunk = assert(Node.parse(source, "box.tl"))
+  local read: ReadMemo.Read = {
+    settled = SyntaxLinks.settled(chunk, Node.scope(chunk, "box.tl")),
+    candidates = { { source_symbol = "box.f", text = "f", line = 8 } },
+    plurals = { source = source, sites = { { "a", "b" } } },
+    requires = { "cosmic.fs" },
+  }
+  local text = ReadMemo.encode(read)
+  local light = assert(ReadMemo.decode(text, source, true))
+  assert(#light.settled.blocks == 0 and next(light.settled.lines) == nil and next(light.settled.module_level) == nil)
+  assert(assert(light.candidates)[1] ~= nil and assert(light.plurals).sites[1] ~= nil)
+  assert(assert(light.requires)[1] == "cosmic.fs")
+  assert(#assert(ReadMemo.decode(text, source)).settled.blocks > 0)
+  -- What follows the links' row is never read by a light decode.
+  assert(ReadMemo.decode(text .. "\nblock\tnot a line", source) == nil)
+  assert(ReadMemo.decode(text .. "\nblock\tnot a line", source, true) ~= nil)
+  -- A text without the row is no memo a light decode knows.
+  assert(ReadMemo.decode("read 2\ncompared", source, true) == nil)
+end
+
 --- A read's salt is the code a read runs: what [`internal.build.fix.read`] loads, however far, holds none of the rest of fix or of
 --- the tree checks, so an edit there leaves every read kept.
 local function test_the_code_a_read_runs_holds_no_other_part_of_fix_or_the_tree_checks()

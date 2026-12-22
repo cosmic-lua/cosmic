@@ -250,8 +250,8 @@ stands on another checkout's pass.
 `--bail` (`COSMIC_TEST_BAIL=1`) starts no test after the first failure.
 The tests already running finish with their own verdicts, and the run
 reports every failure it met and fails. A test never started keeps no
-verdict, pass or fail, and the summary says how many did not run. The
-merge queue's suites use it ([`ci/README.md`]). A run without it runs
+verdict, pass or fail, and the summary says how many did not run. A
+run without it runs
 every test.
 
 `--deadline SECONDS` (`COSMIC_TEST_DEADLINE`) starts no test once that
@@ -1084,9 +1084,9 @@ one).
 
 CI runs the whole suite so in the `checked` job's `narrowing` phase
 (`cosmic-ci platform checked-narrowing`): whole
-on main's push and the scheduled run, and in three shares at once
+on the scheduled run and a manual run of main, and in three shares at once
 (`--check-types --shard I/3`, jobs `linux-x86_64-checked-narrowing-1` to
-`-3`) in the merge queue and a manual run of a branch. It stands on the
+`-3`) on a train and a manual run of a branch. It stands on the
 checked verdicts of earlier runs, as the legs' suites stand on theirs
 (ci/README.md's "what runs where"). `bin/cosmic test --check-types` runs
 it anywhere.
@@ -1544,7 +1544,7 @@ token to `retired` and draws a new one;
 `epoch`, keep neither side. Set the bare count, and the test prints a
 fresh value. Two bumps conflict on that line by design.
 
-A merge-queue run that finds the change's keys moved runs those tests,
+A train that finds the change's keys moved runs those tests,
 and the shared verdict cache has no entry under them.
 
 Other rules:
@@ -1581,7 +1581,6 @@ Other rules:
 [`bin/zig`]: ../bin/zig
 [`Check.Checked.narrowed`]: ../lang/check/init.tl
 [`ci/capabilities.json`]: ../ci/capabilities.json
-[`ci/README.md`]: ../ci/README.md
 [`confine.own_proc_given`]: ../internal/build/confine.tl
 [`confine.userns_available`]: ../internal/build/confine.tl
 [`cosmic.bench`]: ../cosmic/bench.tl

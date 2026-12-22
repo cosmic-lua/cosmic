@@ -100,9 +100,9 @@ static int collector_gc (lua_State *L) {
   return 0;
 }
 
-/* Which blocks' lines [`native_collect`] adds: every one, those hit since the
- * window opened, or those that begin a function. */
-enum native_want { NATIVE_ALL, NATIVE_HIT, NATIVE_ENTRY };
+/* Which blocks' lines [`native_collect`] adds: every one, or those hit since
+ * the window opened. */
+enum native_want { NATIVE_ALL, NATIVE_HIT };
 
 /* The core's own C, observed through clang's sancov: every basic block of
  * the files built with COSMIC_NATIVE_COVERAGE owns one flag byte, which the
@@ -180,7 +180,6 @@ static void native_collect (lua_State *L, int hits, enum native_want want) {
     uint16_t path = cosmic_native_coverage_path[block];
     if (path == UINT16_MAX) continue;
     if (want == NATIVE_HIT && !native_flags[block]) continue;
-    if (want == NATIVE_ENTRY && !cosmic_native_coverage_entry[block]) continue;
     const char *name = cosmic_native_coverage_paths[path];
     lua_getfield(L, hits, name);
     if (lua_isnil(L, -1)) {
@@ -676,8 +675,7 @@ static int coverage_lines (lua_State *L) {
 
 /* functions(): every one of the core's own C functions, as a sequence of
  * {path =, line =, name =}: its file by repository path, the line it
- * begins on (an `entries` line), and its name. Empty in a core built
- * without native coverage. */
+ * begins on, and its name. Empty in a core built without native coverage. */
 static int coverage_functions (lua_State *L) {
   lua_newtable(L);
 #ifdef COSMIC_NATIVE_COVERAGE
@@ -705,15 +703,6 @@ static int coverage_functions (lua_State *L) {
 static int coverage_children (lua_State *L) {
   if (!set_children(luaL_checkstring(L, 1))) return luaL_error(L, "coverage: out of memory");
   return 0;
-}
-
-/* The line each of the core's own C functions begins on, keyed like
- * `lines`: a function is entered when that line is hit. Empty in a core
- * built without native coverage. */
-static int coverage_entries (lua_State *L) {
-  lua_newtable(L);
-  native_collect(L, lua_gettop(L), NATIVE_ENTRY);
-  return 1;
 }
 
 void cosmic_coverage_prepare (void) {
@@ -773,8 +762,6 @@ void cosmic_coverage_install (lua_State *L) {
   lua_setfield(L, -2, "snapshot");
   lua_pushcfunction(L, coverage_lines);
   lua_setfield(L, -2, "lines");
-  lua_pushcfunction(L, coverage_entries);
-  lua_setfield(L, -2, "entries");
   lua_pushcfunction(L, coverage_children);
   lua_setfield(L, -2, "children");
   lua_pushcfunction(L, coverage_functions);

@@ -33,6 +33,8 @@ local function test_a_mistyped_verb_is_named(tmp: string)
   -- `-e` and `--version`, so they are guessed as any verb is.
   local far = cosmic(tmp, { "frobnicate" })
   assert(far.stderr == "cosmic: no such verb or file: frobnicate; see `cosmic help`\n", far.stderr)
+  local empty = cosmic(tmp, { "" })
+  assert(empty.stderr == "cosmic: no such verb or file: an empty word names none; see `cosmic help`\n", empty.stderr)
   local eval = cosmic(tmp, { "evla" })
   assert(eval.stderr == "cosmic: no such verb or file: evla; did you mean eval?; see `cosmic help`\n", eval.stderr)
   -- A verb spelled as an option is the guess for a mistyped option.

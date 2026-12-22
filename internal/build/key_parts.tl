@@ -10,9 +10,10 @@
 ---
 --- Nothing here is taken through a table a test can replace once this
 --- module has loaded, ahead of any test's: [`Fs.relative`] is taken as a
---- local at load, and the hexadecimal is its own.
+--- local at load, and so is the core's hexadecimal.
 
 local Fs = require("cosmic.fs")
+local raw_text = require("internal.cosmic.text")
 
 local relative = Fs.relative
 
@@ -38,44 +39,24 @@ local record key_parts
   end
 end
 
---- Every byte to its two lowercase hex digits, and every pair of hex
---- digits, either case, to the byte it spells.
-local hex_of: mut {string:string} = {}
-local byte_of_hex: mut {string:string} = {}
-do
-  local digits, upper = "0123456789abcdef", "0123456789ABCDEF"
-  for byte = 0, 255 do
-    local hi, lo = (byte >> 4) + 1, (byte & 15) + 1
-    local ch = string.char(byte)
-    hex_of[ch] = digits:sub(hi, hi) .. digits:sub(lo, lo)
-    for _, h in ipairs({ digits:sub(hi, hi), upper:sub(hi, hi) }) do
-      for _, l in ipairs({ digits:sub(lo, lo), upper:sub(lo, lo) }) do
-        byte_of_hex[h .. l] = ch
-      end
-    end
-  end
-end
-
 --- Bytes as lowercase hexadecimal, two digits a byte: what
 --- [`cosmic.codec`]'s `hex` returns.
-local function hex(data: string): string
-  return (data:gsub(".", hex_of))
-end
+local hex = raw_text.hex
 key_parts.hex = hex
+
+local text_unhex = raw_text.unhex
 
 --- The bytes hexadecimal text spells, in either case, or nil and why
 --- for an odd number of digits or a character that is none.
 local function unhex(text: string): string?, string
-  if #text % 2 ~= 0 then
+  local bytes, at = text_unhex(text)
+  if bytes ~= nil then return bytes, "" end
+  if at == 0 then
     return nil, ("hex text of odd length %d"):format(#text)
   end
-  local at = text:find("[^0-9a-fA-F]")
-  if at ~= nil then
-    -- `at` is where `find` met a character, so it is inside `text`.
-    local byte = assert(text:byte(at), "find answered a position outside the text")
-    return nil, ("byte 0x%02x at %d is not a hex digit"):format(byte, at)
-  end
-  return (text:gsub("..", byte_of_hex)), ""
+  -- `at` is where the core met a byte that is no digit, so it is inside `text`.
+  local byte = assert(text:byte(at), "unhex answered a position outside the text")
+  return nil, ("byte 0x%02x at %d is not a hex digit"):format(byte, at)
 end
 key_parts.unhex = unhex
 

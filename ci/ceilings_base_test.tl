@@ -14,7 +14,7 @@ local TIP <const> = "2222222222222222222222222222222222222222"
 local HEAD <const> = "3333333333333333333333333333333333333333"
 local ENTRY <const> = "4444444444444444444444444444444444444444"
 
-local QUEUE_REF <const> = "refs/heads/gh-readonly-queue/main/pr-1-" .. SHA
+local TRAIN_REF <const> = "refs/heads/train/1"
 
 --- The fetch of `want`'s history down to the ref `exclude`, as the step runs it.
 local function fetch(exclude: string, want: string): string
@@ -68,8 +68,7 @@ local function step(env: {string: string}, answers: {string: {string | boolean}}
     calls = fake.calls, sleeps = fake.sleeps }
 end
 
-local QUEUE <const>: {string: string} = { EVENT = "merge_group", REF = QUEUE_REF, SHA = SHA, REPOSITORY = "o/r",
-  BASE_REF = "refs/heads/main", QUEUE_BASE = ENTRY }
+local TRAIN <const>: {string: string} = { EVENT = "push", REF = TRAIN_REF, SHA = SHA, REPOSITORY = "o/r" }
 
 local PULL <const>: {string: string} = { EVENT = "pull_request", REF = "refs/pull/1/merge", SHA = SHA, REPOSITORY = "o/r",
   PR_BASE_REF = "main" }
@@ -95,18 +94,18 @@ local function test_a_pull_request_for_main_reads_its_base_from_the_checkout_and
   assert(ran.said:find("first parent", 1, true) ~= nil, ran.said)
 end
 
---- The merge queue's run fetches its commit's history down to main and holds the markers to the one commit of main
---- it is cut off at: not to its own base (`merge_group.base_sha`), the entry ahead, which already holds that entry's
---- markers, and with no call of the API.
-local function test_the_queue_holds_the_markers_to_the_commit_of_main_its_history_grew_from_not_to_its_own_base()
-  local ran = step(QUEUE, grown_from_one())
+--- A train's push fetches its commit's history down to main and holds the markers to the one commit of main it is cut
+--- off at, and with no call of the API: not to the commit under its last one ([`ENTRY`]), another change of the train,
+--- whose markers the commit already holds.
+local function test_a_train_holds_the_markers_to_the_commit_of_main_its_history_grew_from()
+  local ran = step(TRAIN, grown_from_one())
   assert(ran.code == 0 and ran.output == "sha=" .. BASE .. "\n", ran.output .. ran.said)
   assert(#ran.calls == 0 and #ran.git == 3 and ran.git[1] == fetch("refs/heads/main", SHA), table.concat(ran.git, "\n"))
-  assert(not ran.output:find(ENTRY, 1, true), "the queue's own base was named")
+  assert(not ran.output:find(ENTRY, 1, true), "another change of the train was named as the base")
 end
 
 --- A pull request whose base the checkout cannot name (too shallow, one parent, three, another commit's line) and one for
---- another branch than main fetch as the queue does.
+--- another branch than main fetch as a train does.
 local function test_a_pull_request_the_checkout_cannot_answer_fetches_its_history()
   local lines: {string | boolean} = { false, "", SHA .. "\n", SHA .. " " .. TIP .. "\n",
     SHA .. " " .. TIP .. " " .. HEAD .. " " .. OLDER .. "\n", HEAD .. " " .. TIP .. " " .. OLDER .. "\n", SHA .. " " .. TIP .. " abc\n" }
@@ -186,23 +185,23 @@ end
 local function test_a_fetch_that_fails_is_made_again_and_fails_the_step_when_none_succeeds()
   local answers = grown_from_one()
   answers[fetch("refs/heads/main", SHA)] = { false, false, false, false, false, "" }
-  local ran = step(QUEUE, answers)
+  local ran = step(TRAIN, answers)
   assert(ran.code == 0 and ran.output == "sha=" .. BASE .. "\n", tostring(ran.code) .. ran.output .. ran.said)
   assert(table.concat(ran.sleeps, " ") == "5 10 20 40 60", ran.said)
   local down: {string: {string | boolean}} = {
     [fetch("refs/heads/main", SHA)] = { false },
-    ["ls-remote origin refs/heads/main " .. QUEUE_REF] = { false },
-    [fetch(QUEUE_REF, "refs/heads/main")] = { false },
+    ["ls-remote origin refs/heads/main " .. TRAIN_REF] = { false },
+    [fetch(TRAIN_REF, "refs/heads/main")] = { false },
   }
-  local never = step(QUEUE, down)
+  local never = step(TRAIN, down)
   assert(never.code == 1 and never.output == "" and #never.calls == 0, tostring(never.code) .. never.output)
   assert(#never.sleeps == 10 and never.said:find("the job fails here", 1, true) ~= nil, never.said)
-  local once = step({ EVENT = "merge_group", REF = QUEUE_REF, SHA = SHA, BASE_REF = "refs/heads/main", TRIES = "1" }, down)
+  local once = step({ EVENT = "push", REF = TRAIN_REF, SHA = SHA, TRIES = "1" }, down)
   assert(once.code == 1 and #once.sleeps == 0 and #once.git == 3, once.said)
 end
 
---- Main's own runs hold no base, run no git and succeed; a run that must hold one and cannot name it (a queue with
---- no branch, no commit, a history cut off nowhere) fails.
+--- Main's own runs hold no base, run no git and succeed; a run that must hold one and cannot name it (no
+--- commit, half of one, a history cut off nowhere) fails.
 local function test_main_asks_nothing_and_a_run_that_names_no_base_fails()
   local mains: {{string: string}} = {
     { EVENT = "push", REF = "refs/heads/main", SHA = SHA },
@@ -215,13 +214,12 @@ local function test_main_asks_nothing_and_a_run_that_names_no_base_fails()
     assert(ran.code == 0 and ran.output == "" and #ran.git == 0, tostring(env["EVENT"]) .. ": " .. ran.output .. ran.said)
   end
   local unnamed: {{string: string}} = {
-    { EVENT = "merge_group", REF = QUEUE_REF, SHA = SHA },
-    { EVENT = "merge_group", REF = QUEUE_REF, SHA = SHA, BASE_REF = "main..x" },
+    { EVENT = "push", REF = TRAIN_REF, SHA = "" },
     { EVENT = "workflow_dispatch", REF = "refs/heads/topic", SHA = "abc" },
   }
   for _, env in ipairs(unnamed) do
     local ran = step(env, {})
-    assert(ran.code == 1 and ran.output == "" and #ran.git == 0, tostring(env["BASE_REF"]) .. ": " .. ran.output .. ran.said)
+    assert(ran.code == 1 and ran.output == "" and #ran.git == 0, tostring(env["REF"]) .. ": " .. ran.output .. ran.said)
   end
   -- a history with no commit of main under it (another repository's, or main rewritten) has no base
   local apart = step(MANUAL, {

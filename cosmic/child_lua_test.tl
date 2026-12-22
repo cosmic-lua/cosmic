@@ -772,10 +772,21 @@ end
 
 --- A child that exits by itself after its start's deadline, before
 --- anything waits on it, was not ended for it: its Result is its own.
+--- The child holds the only write end of a pipe, so the read's end of
+--- file comes as the kernel closes its descriptors on its way out, after
+--- the last of its own code, however slowly it started. The sleep after
+--- covers what of the kernel's exit follows that: on Linux only the
+--- notice to the parent (exit_files runs after exit_mm); on Darwin a wait
+--- that finds the exit underway waits for its end (cosmic.child's
+--- `exited`).
 local function test_a_child_that_exited_past_its_start_timeout_is_not_timed_out()
+  local ends = assert(sys.pipe())
   local h <close> = assert(Child.start(lua(sleep(200) .. "return 4", nil,
-    { timeout_ns = Clock.ms(50) })))
-  local _, _ = Clock.sleep(Clock.seconds(1))
+    { timeout_ns = Clock.ms(50), stdout = ends.writer })))
+  assert(sys.close(ends.writer))
+  while assert(Fs.take(ends.reader, 4096)) ~= "" do end
+  assert(sys.close(ends.reader))
+  local _, _ = Clock.sleep(Clock.ms(100))
   local r = assert(h:wait())
   assert(r.code == 4 and not r.timed_out, tostring(r.code))
 end

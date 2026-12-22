@@ -24,6 +24,7 @@ local function test_start_gives_the_codes()
   assert(sent[1]!.method == "POST" and sent[1]!.url == "https://github.com/login/device/code", sent[1]!.url)
   assert(sent[1]!.body["client_id"] == CLIENT)
   assert(sent[1]!.headers["Accept"] == "application/json")
+  assert(sent[1]!.max_bytes == 64 * 1024, tostring(sent[1]!.max_bytes))
 end
 
 local function test_poll_waits_slows_and_gets_a_token()
@@ -94,6 +95,7 @@ local function test_login_names_the_user()
   local opts = fake({ { status = 200, body = '{"login":"whilp","id":189851}' }, { status = 401, body = '{"message":"Bad credentials"}' } }, sent)
   assert(assert(GithubDevice.login("ghu_abc", opts)) == "whilp")
   assert(sent[1]!.url == "https://api.github.com/user" and sent[1]!.headers["Authorization"] == "Bearer ghu_abc")
+  assert(sent[1]!.max_bytes == 8 * 1024 * 1024 and sent[1]!.classical == true, tostring(sent[1]!.max_bytes))
   local got, why = GithubDevice.login("ghu_abc", opts)
   assert(got == nil and tostring(why):find("401", 1, true) ~= nil and tostring(why):find("ghu_abc", 1, true) == nil)
 end

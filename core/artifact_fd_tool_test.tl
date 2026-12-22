@@ -45,7 +45,7 @@ end
 --- is refused (core/syscalls_fs.c's `artifact_through_descriptor`,
 --- whose walk refusing descriptor links finds it by its own name).
 local function test_a_tool_opens_the_program_by_its_own_name()
-  ArtifactFd.relaunch_or_skip()
+  Test.relaunch()
   local program = assert(Proc.executable())
   local fd, trouble = sys.open(program, sys.O_RDONLY)
   assert(fd ~= nil, "a tool could not open " .. program .. ": " .. tostring(trouble))
@@ -60,7 +60,7 @@ end
 --- so does a relaunch, which starts it again there
 --- (internal/build/test_sandbox.tl's `program_name`).
 local function test_a_tool_has_the_tree_s_own_program_in_the_tree()
-  local relaunch = ArtifactFd.relaunch_or_skip()
+  local relaunch = Test.relaunch()
   if sys.getcwd() ~= "/tree" then Test.skip("this worker's root is not the sandbox's /tree") end
   local slot = ArtifactFd.slot_of(relaunch, "COSMIC_PORTABLE_ARTIFACT_FD")
   local artifact = sys.stat("/proc/self/fd/" .. tostring(ArtifactFd.fd_of(relaunch, slot)))
@@ -115,7 +115,7 @@ said("utimensat", touched, touch_errno)
 --- the link's own, which a change leaves the file's alone; on macOS,
 --- whose /dev/fd/<n> is no link, it is refused.
 local function test_a_change_through_the_artifact_descriptor_changes_nothing(tmp: string)
-  local relaunch = ArtifactFd.relaunch_or_skip()
+  local relaunch = Test.relaunch()
   local copy = tmp .. "/artifact"
   assert(Fs.write(copy, (assert(Fs.read((assert(Proc.executable())))))))
   assert(sys.chmod(copy, 493))
@@ -149,7 +149,7 @@ end
 --- The walk (core/syscalls_fs.c's `walk_without_descriptor_links`)
 --- follows each.
 local function test_the_artifact_reached_by_names_is_not_refused(tmp: string)
-  local relaunch = ArtifactFd.relaunch_or_skip()
+  local relaunch = Test.relaunch()
   local slot = ArtifactFd.slot_of(relaunch, "COSMIC_PORTABLE_ARTIFACT_FD")
   local core_slot = ArtifactFd.slot_of(relaunch, "COSMIC_PORTABLE_CORE_FD")
   local copy = tmp .. "/artifact"

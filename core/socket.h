@@ -43,6 +43,16 @@ int cosmic_open_socket (lua_State *L);
  * leaving `fd` the caller's to close. */
 void cosmic_socket_push (lua_State *L, int fd);
 
+/* The most descriptors one [`cosmic_send_rights`] sends. */
+#define COSMIC_RIGHTS_MOST 253
+
+/* Sends copies of the `count` descriptors `fds`, 1 to COSMIC_RIGHTS_MOST,
+ * over the Unix stream socket `channel`, as one NUL marker byte with
+ * SCM_RIGHTS: 0, or the errno that refused it, EPROTO where the marker
+ * was not sent whole. A peer gone fails EPIPE without SIGPIPE. Calls
+ * nothing of Lua's, and only what a child between clone and exec may. */
+int cosmic_send_rights (int channel, const int *fds, size_t count);
+
 #endif
 
 /* Entries, as core/syscalls.h's are: X-macros core/socket.c expands
@@ -221,6 +231,15 @@ COSMIC_SYSCALL(accept, 1);
 COSMIC_SYSCALL(adopt, 1);
 
 /*
+ * --- Takes a copy of a Unix stream descriptor this process holds, as a socket of its own, closed on exec and nonblocking, and on macOS kept from raising SIGPIPE (SO_NOSIGPIPE): one inherited, such as a channel a starting process handed its child. The original stays its holder's to close; making the copy nonblocking makes the original so. It fails ENOTSOCK for a descriptor that is no socket, EAFNOSUPPORT for a socket that is no Unix one, and EPROTOTYPE for one that is no stream; the retained artifact descriptor itself raises.
+ * ---@param fd integer the Unix stream descriptor
+ * ---@return Socket|nil socket the copy, or nil on failure
+ * ---@return string error what went wrong, when socket is nil
+ * ---@return integer errno the error number, when socket is nil
+ */
+COSMIC_SYSCALL(adopt_unix, 1);
+
+/*
  * --- Makes a pair of unix stream sockets connected to each other, each closed on exec and nonblocking, with no socket file: what one end writes the other reads. One end's descriptor passed to another process with `sendfds` connects that process to whoever keeps the other.
  * ---@return {Socket}|nil pair the two ends, or nil on failure
  * ---@return string error what went wrong, when pair is nil
@@ -278,7 +297,7 @@ COSMIC_SYSCALL(recv, 2);
 COSMIC_SYSCALL(unix_stream, 1);
 
 /*
- * --- Sends a batch of descriptor copies over a Unix stream socket. The caller retains ownership of its descriptors. The channel carries only batches sent with this call: one NUL marker byte and SCM_RIGHTS ancillary data per batch. A retained artifact descriptor or an alias of it raises. A closed descriptor fails EBADF; a non-Unix channel fails EAFNOSUPPORT, and another socket kind fails EPROTOTYPE. A peer gone fails EPIPE without SIGPIPE.
+ * --- Sends a batch of descriptor copies over a Unix stream socket. The caller retains ownership of its descriptors. The channel carries only batches sent with this call: one NUL marker byte and SCM_RIGHTS ancillary data per batch. A retained artifact descriptor or an alias of it raises. A closed descriptor fails EBADF; a non-Unix channel fails EAFNOSUPPORT, and another socket kind fails EPROTOTYPE. A peer gone fails EPIPE without SIGPIPE. Keep each original open until the receiver has taken its copy: macOS's sweep of descriptors in flight shuts a socket no process holds (its reads end, its waiting bytes are dropped), even one a message still carries.
  * ---@param fd integer the connected Unix stream descriptor
  * ---@param fds {integer} the descriptors to duplicate for the receiver, from 1 to 16
  * ---@return boolean ok false on failure: EAGAIN when the socket takes none now
@@ -307,13 +326,14 @@ COSMIC_SYSCALL(recvfds, 2);
 COSMIC_SYSCALL(peer, 1);
 
 /*
- * --- The user that owns the far end of a connected stream socket: over a unix socket the peer's credentials (SO_PEERCRED on Linux, getpeereid on macOS); over TCP, the owner of the socket of this host at the far end, found in the kernel's table of connections (/proc/self/net/tcp and tcp6 on Linux, the sysctl net.inet.tcp.pcblist_n on macOS), whose owner is the user that made the listener that accepted it. It fails ESRCH where no socket of this host is the far end (a peer elsewhere, or one gone), ENOTCONN for a socket that is not connected, EAFNOSUPPORT for one that is neither IPv4, IPv6 nor unix, and ENOSYS on a system with no such table.
+ * --- The user that owns the far end of a connected stream socket: over a unix socket the peer's credentials (SO_PEERCRED on Linux, getpeereid on macOS); over TCP, the owner of the socket of this host at the far end, found in the kernel's table of connections (/proc/self/net/tcp and tcp6 on Linux, the sysctl net.inet.tcp.pcblist_n on macOS), or, for one not yet accepted, the owner of its listener. It fails ESRCH where no socket of this host is the far end (a peer elsewhere, or one gone: on Linux one its process has closed, unless the table still names a user other than root for it), ENOTCONN for a socket that is not connected, EAFNOSUPPORT for one that is neither IPv4, IPv6 nor unix, and ENOSYS on a system with no such table.
  * ---@param fd integer the connected descriptor
+ * ---@param dialed boolean whether this end made the connection: only then can the far end be one yet to be accepted
  * ---@return integer|nil uid the user id, or nil on failure
  * ---@return string error what went wrong, when uid is nil
  * ---@return integer errno the error number, when uid is nil
  */
-COSMIC_SYSCALL(peer_user, 1);
+COSMIC_SYSCALL(peer_user, 2);
 
 /*
  * --- Whether the far end of a connected stream socket has gone: it has ended what it sends (closed, or shut its writing down) or the connection has failed (reset). Bytes it sent before its end, still unread, do not hide the end; bytes with no end after them say it is there. It reads nothing, waits for nothing and sends nothing. A descriptor that is no stream socket, or one the system cannot ask about, is gone: true unless the peer is plainly there.

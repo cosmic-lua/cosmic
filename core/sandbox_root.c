@@ -64,7 +64,6 @@ extern int clone (int (*)(void *), void *, int, void *, ...);
 #include <unistd.h>
 #include <sys/utsname.h>
 
-#include "cache_owner.h"
 #include "check.h"
 #include "coverage.h"
 #include "fail.h"
@@ -80,6 +79,7 @@ extern int clone (int (*)(void *), void *, int, void *, ...);
 #include "process.h"
 #include "rand.h"
 #include "retry.h"
+#include "socket.h"
 #include "startup.h"
 #include "store.h"
 
@@ -462,50 +462,12 @@ static int relay_listeners (int channel, const int *ports) {
         listen(fds[i], SOMAXCONN) != 0)
       number = errno;
   }
-  if (!number) {
-    union {
-      struct cmsghdr alignment;
-      unsigned char bytes[CMSG_SPACE(2 * sizeof(int))];
-    } control;
-    memset(&control, 0, sizeof control);
-    char marker = '\0';
-    struct iovec payload = { &marker, 1 };
-    struct msghdr message;
-    memset(&message, 0, sizeof message);
-    message.msg_iov = &payload;
-    message.msg_iovlen = 1;
-    message.msg_control = control.bytes;
-    message.msg_controllen = (socklen_t)CMSG_SPACE(2 * sizeof(int));
-    struct cmsghdr *rights = CMSG_FIRSTHDR(&message);
-    rights->cmsg_level = SOL_SOCKET;
-    rights->cmsg_type = SCM_RIGHTS;
-    rights->cmsg_len = (socklen_t)CMSG_LEN(2 * sizeof(int));
-    memcpy(CMSG_DATA(rights), fds, sizeof fds);
-    ssize_t sent;
-    COSMIC_RETRY(sent, sendmsg(channel, &message, MSG_NOSIGNAL));
-    if (sent < 0) number = errno;
-    else if (sent != 1) number = EPROTO;
-  }
+  if (!number) number = cosmic_send_rights(channel, fds, 2);
   for (int i = 0; i < 2; i++) {
     if (fds[i] >= 0) close(fds[i]);
   }
   close(channel);
   return staged(STAGE_RELAY, number);
-}
-
-/* Whether this process is in a user namespace other than the host's,
- * as cosmic_userns_of_map (core/cache_owner.h) reads its uid_map: a map that is not the
- * host's one line, unreadable text included, is another's. False where
- * there is no map to read, as without /proc. */
-bool inner_user_namespace (void) {
-  int fd = open("/proc/self/uid_map", O_RDONLY | O_CLOEXEC);
-  if (fd < 0) return false;
-  char text[128];
-  ssize_t got = read(fd, text, sizeof text - 1);
-  close(fd);
-  if (got <= 0) return false;
-  text[got] = '\0';
-  return cosmic_userns_of_map(text) == COSMIC_USERNS_YES;
 }
 
 /* In a child whose user namespace is its own and fresh: maps its user
@@ -634,6 +596,7 @@ static int place_proc (const char *target, int *own, int strict, int host_proc) 
  * A UTS namespace would change nothing a child sees: its host's name
  * and kernel stay what `uname` returns, which no key holds. */
 static int build_root (const char *root, char *const *paths, char *const *names,
+                       char *const *link_places, char *const *link_targets, int link_count,
                        const char *const *at, const int *writable, const int *noexec,
                        const int *idmapped, const struct sandbox_file_id *ids, int count, int mapped,
                        int noexec_scratch, int strict,
@@ -777,12 +740,11 @@ static int build_root (const char *root, char *const *paths, char *const *names,
     close(held);
     if (number != 0) return number;
   }
-  for (int i = 0; i < count; i++) {
-    /* A name a placed path holds is not here: `spawn` dropped it. */
-    if (names[i] == NULL) continue;
-    int length = snprintf(target, sizeof target, "%s%s", root, names[i]);
+  /* A link a placed path holds is not here: `spawn` dropped it. */
+  for (int i = 0; i < link_count; i++) {
+    int length = snprintf(target, sizeof target, "%s%s", root, link_places[i]);
     if (length < 0 || (size_t)length >= sizeof target) return ENAMETOOLONG;
-    if ((number = make_link(target, strlen(root), paths[i])) != 0) return number;
+    if ((number = make_link(target, strlen(root), link_targets[i])) != 0) return number;
   }
   /* With /proc, the links into it a program expects in /dev, as a
    * container's root has them. */
@@ -1192,6 +1154,7 @@ static _Noreturn int start_program (void *argument) {
   } else if (!failure) {
     failure = staged(STAGE_ROOT,
                      build_root(plan->root_dir, plan->resolved_paths, plan->given_names,
+                                plan->link_places, plan->link_targets, plan->link_count,
                                 plan->bound_at, plan->unveiled_writable, plan->unveiled_noexec,
                                 plan->idmap_fds, plan->resolved_ids,
                                 plan->unveil_count, start->mapped, plan->noexec_scratch,

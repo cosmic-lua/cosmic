@@ -35,7 +35,9 @@
 ---
 --- Work is linear in the text: a link, a code span or an emphasis that does
 --- not close costs a bounded scan, and blocks, and images in a link's
---- text, nest at most 16 deep, then stay text.
+--- text, nest at most 16 deep, then stay text. A table's row with fewer cells
+--- than its header gets empty ones, up to 20,000 in a document; past that it
+--- stays short.
 
 local Html = require("cosmic.html")
 
@@ -54,6 +56,15 @@ local MAX_FAILS <const> = 64
 
 --- The most delimiter runs of emphasis looked back over to find an opener.
 local MAX_LOOKBACK <const> = 64
+
+--- The most empty cells written in a document's tables for rows shorter than their headers: past it a short row
+--- stays short, which HTML allows. Each costs the text nothing, so n columns over n short rows would make n * n.
+local MAX_PADDING <const> = 20000
+
+--- The empty cells a document's tables may still be given.
+local record Padding
+  mut left: integer
+end
 
 local record Node
   mut text: string
@@ -481,10 +492,11 @@ local function atx(l: string): Heading?
   if hashes == nil or rest == nil or #hashes > 6 then return nil end
   if rest ~= "" and rest:find("^[ \t]") == nil then return nil end
   local text = trim(rest)
-  if text:find("^#+$") ~= nil then
-    text = ""
-  else
-    text = trim((text:gsub("[ \t]+#+$", "")))
+  -- A closing run of `#` goes when it is all the text or follows a blank.
+  local stop = #text
+  while text:byte(stop) == 35 do stop = stop - 1 end
+  if stop == 0 or (stop < #text and text:find("^[ \t]", stop) ~= nil) then
+    text = trim(text:sub(1, stop))
   end
   return { level = #hashes, text = text }
 end
@@ -598,7 +610,7 @@ local function interrupts(l: string): boolean
 end
 
 --- The list that begins at line `i` with marker `m`: its HTML and the next line.
-local function list(lines: {string}, first: integer, depth: integer, start: Marker): string, integer
+local function list(lines: {string}, first: integer, depth: integer, start: Marker, padding: Padding): string, integer
   local items: mut {{string}} = {}
   local loose = false
   local i = first
@@ -636,15 +648,15 @@ local function list(lines: {string}, first: integer, depth: integer, start: Mark
   local tag = if start.bullet then "ul" else "ol" end
   out[1] = if not start.bullet and start.num ~= 1 then "<ol start=\"" .. tostring(start.num) .. "\">\n" else "<" .. tag .. ">\n" end
   for _, body in ipairs(items) do
-    local html = Walk.blocks(body, depth + 1, not loose)
+    local html = Walk.blocks(body, depth + 1, not loose, padding)
     out[#out + 1] = "<li>" .. (html:gsub("\n$", "")) .. "</li>\n"
   end
   out[#out + 1] = "</" .. tag .. ">\n"
   return table.concat(out), i
 end
 
---- The HTML of the lines of a document or of a container's body.
-function Walk.blocks(lines: {string}, depth: integer, tight: boolean): string
+--- The HTML of the lines of a document or of a container's body, whose tables draw on the document's `padding`.
+function Walk.blocks(lines: {string}, depth: integer, tight: boolean, padding: Padding): string
   local out: mut {string} = {}
   local i = 1
   local n = #lines
@@ -690,9 +702,9 @@ function Walk.blocks(lines: {string}, depth: integer, tight: boolean): string
         body[#body + 1] = q
         i = i + 1
       end
-      out[#out + 1] = "<blockquote>\n" .. Walk.blocks(body, depth + 1, false) .. "</blockquote>\n"
+      out[#out + 1] = "<blockquote>\n" .. Walk.blocks(body, depth + 1, false, padding) .. "</blockquote>\n"
     elseif m ~= nil then
-      local html, next_line = list(lines, i, depth, m)
+      local html, next_line = list(lines, i, depth, m, padding)
       out[#out + 1] = html
       i = next_line
     else
@@ -702,6 +714,10 @@ function Walk.blocks(lines: {string}, depth: integer, tight: boolean): string
         local rows: mut {string} = { "<table>\n<thead>\n<tr>\n" }
         local function row(cells: {string}, cell: string)
           for c = 1, #aligns do
+            if c > #cells then
+              if padding.left <= 0 then break end
+              padding.left = padding.left - 1
+            end
             local a = aligns[c] or ""
             local content = inline(cells[c] or "", false, 0)
             rows[#rows + 1] = "<" .. cell .. (if a ~= "" then ' align="' .. a .. '"' else "" end) .. ">" ..
@@ -776,7 +792,7 @@ end
 --- @param text string Markdown, UTF-8
 --- @return Html.SafeHtml The markup
 function Markdown.html(text: string): Html.SafeHtml
-  return Html.trust(Walk.blocks(lines_of(text), 0, false))
+  return Html.trust(Walk.blocks(lines_of(text), 0, false, { left = MAX_PADDING }))
 end
 
 --- `text` as inline HTML alone, with no `<p>` and no block: for a title, a

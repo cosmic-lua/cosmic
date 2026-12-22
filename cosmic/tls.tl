@@ -489,6 +489,11 @@ local class Client
     if server_name ~= nil and (#server_name < 1 or #server_name > 255 or server_name:find("%z") ~= nil) then
       return nil, "tls: a server name is 1 to 255 bytes, with no NUL"
     end
+    -- One that starts with a dot would verify against a certificate of
+    -- any name under it.
+    if server_name ~= nil and (server_name:sub(1, 1) == "." or server_name:find("..", 1, true) ~= nil) then
+      return nil, "tls: a server name has no empty label: it starts with no dot and holds no two together"
+    end
     return raw.session(self.config, fd, server_name)
   end
 

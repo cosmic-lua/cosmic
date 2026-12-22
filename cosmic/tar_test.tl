@@ -7,6 +7,7 @@
 
 local Codec = require("cosmic.codec")
 local Fs = require("cosmic.fs")
+local Fuzz = require("cosmic.fuzz")
 local Stream = require("cosmic.stream")
 local String = require("cosmic.string")
 local Tar = require("cosmic.tar")
@@ -420,6 +421,53 @@ local function test_a_nul_byte_inside_a_gnu_long_name_is_refused()
   local r = Tar.reader(Stream.from_string(raw))
   local entry, trouble = r:next()
   assert(entry == nil and tostring(trouble):find("NUL", 1, true) ~= nil, tostring(trouble))
+end
+
+--- Every byte of a long name may be a NUL, and those at its end are dropped.
+local function test_the_nuls_after_a_long_name_are_dropped()
+  local size = 2000
+  for _, name in ipairs({ ("\0"):rep(size), "f" .. ("\0"):rep(size), ("\0"):rep(size) .. "x" }) do
+    local raw = header("././@LongLink", "L", #name) .. padded(name) .. header("g", "0", 0) .. END
+    local entry, trouble = Tar.reader(Stream.from_string(raw)):next()
+    if name:sub(-1) == "x" then
+      assert(entry == nil and tostring(trouble):find("NUL", 1, true) ~= nil, tostring(trouble))
+    else
+      assert(entry ~= nil and entry ~= false and entry.path == name:gsub("%z", ""), trouble)
+    end
+  end
+end
+
+--- A number is read again for each entry after a global header, so one long enough to make that slow is refused as the
+--- header is read, a global one as an entry's own.
+local function test_a_long_number_in_a_pax_header_is_refused()
+  for _, flag in ipairs({ "g", "x" }) do
+    for _, key in ipairs({ "size", "mtime", "uid", "gid" }) do
+      local rec = pax_rec(key, ("0"):rep(129))
+      local entry, trouble = Tar.reader(Stream.from_string(header("P", flag, #rec) .. padded(rec) ..
+          header("f", "0", 0) .. END)):next()
+      assert(entry == nil and tostring(trouble):find("a pax " .. key .. " of 129 bytes", 1, true) ~= nil, tostring(trouble))
+      rec = pax_rec(key, ("0"):rep(128))
+      entry_of(Tar.reader(Stream.from_string(header("P", flag, #rec) .. padded(rec) .. header("f", "0", 0) .. END)))
+    end
+  end
+end
+
+--- A pax record whose length is too short to hold its own digits ends the records. Stepping by such a length would read
+--- the same digits again from the next byte on, a copy of them each time.
+local function test_a_pax_record_shorter_than_its_own_length_ends_the_records()
+  local size = 20000
+  local records = ("0"):rep(size) .. "1 path=evil\n"
+  local raw = header("PaxHeaders/f", "x", #records) .. padded(records) .. header("f", "0", 0) .. END
+  local ok, why = Fuzz.replay({
+    name = "short pax record",
+    budget = 5 * size,
+    gen = function(_src: Fuzz.Source): string return "" end,
+    check = function(input: string): boolean, string
+      local entry, trouble = Tar.reader(Stream.from_string(input)):next()
+      return entry ~= nil and entry ~= false and entry.path == "f", tostring(trouble)
+    end,
+  }, raw)
+  assert(ok, why)
 end
 
 local function test_typeflag_7_is_a_file_and_sparse_or_unknown_ones_are_other()

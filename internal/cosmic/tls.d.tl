@@ -72,7 +72,8 @@ local record tls
 
     -- True once the handshake is done.
     handshake: function(Session): (true) | (false, string, integer)
-    -- At most max bytes, and at most 16 KiB, of what the peer sent.
+    -- At most max bytes, and at most 64 KiB, of what the peer sent:
+    -- one record or more, never waiting to join another to the first.
     -- Raises on a max below 1. ENDED only at the peer's close_notify:
     -- its socket ending with none is FAILED, as what it sent may have
     -- been cut short there.

@@ -4196,14 +4196,10 @@ local function say_timings(ctx: Run): string
   if #kept == 0 or handle == nil or Env.read("COSMIC_TEST_BENCH_KEEP") == "0" then return "" end
   local binary, binary_trouble = Proc.executable()
   if binary == nil then return "results: this cosmic's path: " .. tostring(binary_trouble) end
-  local path = results.path(handle.dir)
-  local db, open_trouble = results.open(path)
-  if db == nil then return open_trouble end
-  local id, keep_trouble = results.keep_bench(db, { started_ns = ctx.run_at_ns,
+  local id, path = results.keep_in(handle.dir, results.keep_bench, { started_ns = ctx.run_at_ns,
     timing = { target_ms = ask.target_ns // 1000000, best_of = 0 },
     arms = { { name = "this", path = binary, samples = kept } }, files = bench_files(ctx, names) })
-  local _, _ = db:close()
-  if id == nil then return keep_trouble end
+  if id == nil then return path end
   log:say("test: bench: kept round " .. id .. " in " .. path)
   return ""
 end
@@ -4219,16 +4215,9 @@ local function keep_test_times(ctx: Run)
     log:complain("test: results: this cosmic's path: " .. tostring(binary_trouble))
     return
   end
-  local path = results.path(handle.dir)
-  local db, open_trouble = results.open(path)
-  if db == nil then
-    log:complain("test: " .. open_trouble)
-    return
-  end
-  local _, keep_trouble = results.keep_tests(db, { started_ns = ctx.run_at_ns,
+  local id, trouble = results.keep_in(handle.dir, results.keep_tests, { started_ns = ctx.run_at_ns,
     arm = if ctx.checks == true then "checked" else "this" end, path = binary, times = rec.ran_times })
-  local _, _ = db:close()
-  if keep_trouble ~= nil then log:complain("test: " .. keep_trouble) end
+  if id == nil then log:complain("test: " .. trouble) end
 end
 
 --- The run's summary said, last on stdout, with the skips, failures and
