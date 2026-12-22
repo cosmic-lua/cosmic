@@ -15,7 +15,7 @@
 --- `Landed-from: #N at <head>` line. Its push runs ci.yml whole, and main
 --- then moves to that very commit, so what lands is what was tested. One
 --- run of this command does what the train's state asks for and ends;
---- train.yml starts it again when a train's run of ci ends, and on a
+--- train.yml starts it again when any run of ci ends, and on a
 --- schedule. Nothing is kept between runs but the branch, those comments and
 --- main's own commits, so a run that stops anywhere is taken up by the next:
 ---
@@ -584,6 +584,10 @@ local function waits(c: Train.Context, pull: PullItem): string?, boolean
   -- TODO: read `gate` alone once no open pull request's newest run is of a ci.yml that named it `ci`.
   if gate == nil then gate = verdict(c, pull.head.sha, "ci") end
   if gate ~= true then return "its checks have not passed", false end
+  -- Only a pull request that changes what starts the weekly review has it (review-rehearsal.yml).
+  if verdict(c, pull.head.sha, "review-rehearsal") == false then
+    return "its review-rehearsal check has not passed", false
+  end
   if not may_push(c, pull.user) and not approved(c, pull) then
     return "who opened it may not push here, and nobody who may approved its head", false
   end

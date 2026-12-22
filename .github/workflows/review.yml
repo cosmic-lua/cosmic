@@ -55,7 +55,7 @@
 
   jobs: {
     review: {
-      if: "github.repository == 'cosmic-lua/cosmic' && github.ref == 'refs/heads/main'",
+      if: "github.repository == 'cosmic-lua/cosmic' && github.ref == 'refs/heads/main' && github.ref_protected",
       "runs-on": "ubuntu-24.04",
       # id-token: the GitHub OIDC token that the agent trades for a Claude
       # token. The job's own token reads alone: the agent lists and reads
@@ -119,7 +119,7 @@
     open: {
       needs: ["review"],
       # Main's alone, as review's: its token writes.
-      if: "github.ref == 'refs/heads/main' && !cancelled() && needs.review.result != 'skipped'",
+      if: "github.ref == 'refs/heads/main' && github.ref_protected && !cancelled() && needs.review.result != 'skipped'",
       "runs-on": "ubuntu-24.04",
       # To push each fix's branch and open its pull request. The last step
       # alone is handed the token in its environment; the checkout, which
