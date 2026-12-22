@@ -13,6 +13,7 @@ local Json = require("cosmic.json")
 local Test = require("cosmic.test")
 local agent = require("cmd.cosmic.agent")
 local agent_fixture = require("internal.build.agent_fixture")
+local Sandbox = require("cosmic.sandbox")
 local Sessions = require("cosmic.agent.sessions")
 local Worker = require("cosmic.agent.worker")
 --- What the `cosmic agent worker` run's calls start loads, which the store of this module's run must hold.
