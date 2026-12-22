@@ -1392,7 +1392,8 @@ local function test_a_run_that_writes_no_store_checks_one(tmp: string)
 end
 
 --- In a project's tree a worker is given only the modules of the standard library that its closure requires,
---- directly or not. A module that declares `lua`, whose processes run any chunk, is given them all.
+--- directly or not, and those the library reaches by name alone. A module that declares `lua` or `nests`, whose tests
+--- may start the program again on that database, is given them all.
 local function test_a_projects_worker_is_given_the_library_its_closure_requires(tmp: string)
   local root = tmp .. "/root"
   assert(Fs.mkdirs(root .. "/suite"))
@@ -1411,22 +1412,30 @@ local function test_what_it_does_not_is_not()
   assert(Store.bytecode("cosmic.json") ~= nil, "a module the closure requires is not given")
   assert(Store.bytecode("cosmic.zip") == nil, "a module nothing requires is given")
 end
+
+local function test_what_is_reached_by_name_alone_is_given()
+  for _, name in ipairs({ "cosmic.child", "internal.cosmic.relay_main", "cosmic.errors", "cosmic.removed" }) do
+    assert(Store.bytecode(name) ~= nil, name .. " is not given")
+  end
+end
 ]]))
-  assert(Fs.write(root .. "/suite/lua_test.tl", [[
+  for name, declared in pairs({ lua = 'profiles = { "cosmic" }', nests = 'grants = { { calls = "nest" } }' }) do
+    assert(Fs.write(root .. "/suite/" .. name .. "_test.tl", [[
 local Store = require("cosmic.store")
 local Test = require("cosmic.test")
 
-Test.policy { profiles = { "cosmic" } }
+Test.policy { ]] .. declared .. [[ }
 
 local function test_all_of_it_is_given()
   assert(Store.bytecode("cosmic.zip") ~= nil, "a module of the library is not given")
 end
 ]]))
+  end
   local relaunched, _ = Proc.relaunch()
   if relaunched == nil or relaunched.argv[2] ~= "--artifact" then
     Test.skip("this program is no portable artifact, so its workers run on no sealed database", "relaunch")
   end
   local env = environment(tmp .. "/cache/verdicts.db")
   local text = run(root, tmp .. "/first.out", env)
-  assert(text:find("3 ran, 0 stood", 1, true), text)
+  assert(text:find("5 ran, 0 stood", 1, true), text)
 end
