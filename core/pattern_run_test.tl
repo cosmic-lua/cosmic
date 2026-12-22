@@ -1,19 +1,20 @@
---- A pattern search tries no start inside a run of its first item that it has failed over
---- (patch/lua/48-pattern-run-state.txt and those after it): it finds what trying every start finds, and where the
---- rest of the pattern is one item at each place, its work is in proportion to the run.
+--- A pattern search tries no repeat again at a place where it has failed (patch/lua/48-pattern-run-state.txt and those
+--- after it): it finds what trying every start finds, and its work is in proportion to the text.
 
 local Test = require("cosmic.test")
 
 Test.policy{}
 
---- Patterns that open with a repeat, inside captures too, and some that do not or that hold a back reference.
+--- Patterns with a repeat at each place, inside captures too, and some with none, more than a search keeps the failed
+--- runs of, or a back reference.
 local PATTERNS <const> = { "a+$", "a*$", "a-$", "a*b", "a+b", "a-b", "[ab]+ ", "[^a]*a$", "%s*b", "%s+$", ".*b", ".+ ", ".-b ",
   "(a+)b", "(a*)()b", "()a+$", "((a+)b)$", "(a+)(b*)$", "a+a", "a*ab", "a+%f[b]", "a*%f[%z]", "%a+%s", "a+b?$", "a?b",
   "a", "ab+", "(a)%1", "(a+)%1$", "(a*)b%1", "(a-)b%1$", "%bab", "%f[a]a+ ", "", "$", "b*", "[%s]*$",
+  "a%a*$", "a?a*$", "a?a-$", "a*.*b ", "a-.-b ", "a*a*b*$", "(a*)(.-)a*b$", "a?b*a* a", "(a?)a*%1b", "(a)%1a*$",
+  ("a*"):rep(20) .. "b$", ("a-"):rep(20) .. "$",
   "a-", "%b*+", "(a+)%b %%1", "(a-)%b %%1b" }
 
---- Every text of `a`, `b` and a blank up to five bytes long, some that a `%b` pattern matches, and each after seven
---- bytes, as a run is looked for from one start in eight.
+--- Every text of `a`, `b` and a blank up to five bytes long, some that a `%b` pattern matches, and each after a run.
 local function texts(): {string}
   local out: mut {string} = { "" }
   local from = 1
@@ -96,7 +97,8 @@ end
 local function test_a_long_run_is_searched_once()
   local size = 1000000
   local run = ("a"):rep(size)
-  for _, pattern in ipairs({ "a+$", "a*$", "a-$", "(a+)$", "()a+$", "[^b]*$", "%a*c", ".*c", ".-c" }) do
+  for _, pattern in ipairs({ "a+$", "a*$", "a-$", "(a+)$", "()a+$", "[^b]*$", "%a*c", ".*c", ".-c",
+    "aa*$", "a?a*$", "(a)(a-)$", "a*.*c", "a-.-c", "a+a+a+$", "aaa*a?a*c" }) do
     local text = run .. "b"
     local from = text:find(pattern)
     assert(from == nil or from > size, pattern)

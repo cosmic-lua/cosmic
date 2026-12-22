@@ -1,0 +1,111 @@
+file: src/lstrlib.c
+note: the two loops of a repeat stop where a failed run starts, and give up at once inside one. What a try matches depends on nothing but its places in the text and the pattern, unless it reaches a back reference: those tries leave no failed run.
+--- find
+static const char *max_expand (MatchState *ms, const char *s,
+                                 const char *p, const char *ep) {
+  ptrdiff_t i = 0;  /* counts maximum expand for item */
+  while (singlematch(ms, s + i, p, ep))
+    i++;
+  /* keeps trying to match with the maximum repetitions */
+  while (i>=0) {
+    const char *res = match(ms, (s+i), ep+1);
+    if (res) return res;
+    i--;  /* else didn't match; reduce 1 repetition to try again */
+  }
+  return NULL;
+}
+
+
+static const char *min_expand (MatchState *ms, const char *s,
+                                 const char *p, const char *ep) {
+  for (;;) {
+    const char *res = match(ms, s, ep+1);
+    if (res != NULL)
+      return res;
+    else if (singlematch(ms, s, p, ep))
+      s++;  /* try with one more repetition */
+    else return NULL;
+  }
+}
+--- replace
+/* The failed run of the repeat of the item at 'p', or NULL. */
+static FailedRun *failed_run (MatchState *ms, const char *p) {
+  int i;
+  for (i = 0; i < ms->nfailed; i++)
+    if (ms->failed[i].p == p) return &ms->failed[i];
+  return NULL;
+}
+
+
+/*
+** Keeps that the repeat of the item at 'p' failed over 'from' .. 'to', in
+** place of 'run', its last failed run (NULL if none). One run is enough: a
+** search comes to a repeat again in the same run, or in a run beside it.
+*/
+static void keep_failed (MatchState *ms, FailedRun *run, const char *p,
+                         const char *from, const char *to) {
+  if (ms->backref) return;  /* it may match with other captures */
+  if (run == NULL) {
+    if (ms->nfailed == MAXFAILED) return;
+    run = &ms->failed[ms->nfailed++];
+    run->p = p;
+  }
+  run->from = from;
+  run->to = to;
+}
+
+
+static const char *max_expand (MatchState *ms, const char *s,
+                                 const char *p, const char *ep) {
+  FailedRun *run = failed_run(ms, p);
+  const char *stop = NULL;  /* where a failed run after 's' starts */
+  const char *e = s;
+  const char *to;
+  if (run != NULL && s <= run->to) {
+    if (s >= run->from) return NULL;
+    stop = run->from;
+  }
+  while (e != stop && singlematch(ms, e, p, ep))
+    e++;
+  to = e;
+  if (e == stop) {  /* the rest fails from here on */
+    to = run->to;
+    e--;
+  }
+  /* keeps trying to match with the maximum repetitions */
+  for (;;) {
+    const char *res = match(ms, e, ep+1);
+    if (res) return res;
+    if (e == s) break;
+    e--;  /* else didn't match; reduce 1 repetition to try again */
+  }
+  keep_failed(ms, run, p, s, to);
+  return NULL;
+}
+
+
+static const char *min_expand (MatchState *ms, const char *s,
+                                 const char *p, const char *ep) {
+  FailedRun *run = failed_run(ms, p);
+  const char *stop = NULL;  /* where a failed run after 's' starts */
+  const char *e = s;
+  if (run != NULL && s <= run->to) {
+    if (s >= run->from) return NULL;
+    stop = run->from;
+  }
+  for (;;) {
+    const char *res = match(ms, e, ep+1);
+    if (res != NULL)
+      return res;
+    if (!singlematch(ms, e, p, ep))
+      break;
+    e++;  /* try with one more repetition */
+    if (e == stop) {  /* the rest fails from here on */
+      e = run->to;
+      break;
+    }
+  }
+  keep_failed(ms, run, p, s, e);
+  return NULL;
+}
+--- end
