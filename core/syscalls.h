@@ -215,6 +215,22 @@ COSMIC_SYSCALL(pread, 3);
 COSMIC_SYSCALL(write, 4);
 
 /*
+ * --- Copies bytes from one regular file to another inside the kernel,
+ * --- from each descriptor's own position, and moves both past them; 0
+ * --- is the end of `from`, or a file whose size says nothing of what it
+ * --- holds (one in /proc). Linux alone, and not between every two file
+ * --- systems: a caller copies the rest with `read` and `write` where it
+ * --- fails (`ENOSYS`, `EXDEV`, `EINVAL` and others).
+ * ---@param from integer the descriptor to read
+ * ---@param to integer the descriptor to write
+ * ---@param count integer the most bytes to copy, not negative
+ * ---@return integer|nil copied how many bytes were copied, or nil on failure
+ * ---@return string error what went wrong, when copied is nil
+ * ---@return integer errno the error number, when copied is nil
+ */
+COSMIC_SYSCALL(copy_file_range, 3);
+
+/*
  * --- Moves a descriptor's offset and returns the new one.
  * ---@param fd integer the descriptor to move
  * ---@param offset integer how far to move

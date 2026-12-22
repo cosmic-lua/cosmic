@@ -1947,7 +1947,9 @@ fn vendorLibraries(
     vendorPart(b, &libraries, configuration, target, "sha1dc", &.{sha1dc.path(b, "lib")}).addCSourceFiles(.{
         .root = sha1dc.path(b, "lib"),
         .files = &.{ "sha1.c", "ubc_check.c" },
-        .flags = &.{ "-std=c11", debug_dir },
+        // On x86 it reads words from wherever the data stands, which is
+        // undefined where that is unaligned: it copies each block first.
+        .flags = &.{ "-std=c11", debug_dir, "-DSHA1DC_FORCE_ALIGNED_ACCESS" },
     });
 
     // Monocypher signs and checks Ed25519 for cosmic.sign:

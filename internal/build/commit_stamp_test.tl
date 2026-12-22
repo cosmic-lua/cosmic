@@ -1,9 +1,12 @@
 --- [`commit_stamp.read`] on repositories cosmic.git makes here, with fixed
 --- names and dates, so the commit and its day are known.
 
+local Codec = require("cosmic.codec")
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
+local Hash = require("cosmic.hash")
 local Test = require("cosmic.test")
+local GitFixture = require("internal.build.git_fixture")
 local commit_stamp = require("internal.build.commit_stamp")
 
 Test.policy{ profiles = { "cosmic" } }
@@ -59,6 +62,221 @@ local function test_an_untracked_file_under_the_project_is_modified(tmp: string)
   put(root, "app/cmd/hi/extra.tl", "return 1\n")
   assert(commit_stamp.read(root .. "/app") == "20260101-" .. oid .. "+modified")
   assert(commit_stamp.read(root) == "20260101-" .. oid .. "+modified")
+end
+
+--- A file git ignores counts where the build reads it, by whatever rule it is ignored: a source, on its own or in a
+--- directory ignored whole, a static file, and a link to either. A log, a source the build passes over, and what an
+--- earlier build wrote do not.
+local function test_an_ignored_file_the_build_reads_is_modified(tmp: string)
+  local root, _ = committed(tmp)
+  put(root, ".gitignore", "*.log\nmade*\nout/\n.hidden/\n")
+  local repo = assert(Git.open(root, true))
+  assert(repo:add({ ".gitignore" }))
+  local oid = assert(repo:commit({ message = "two", author = WHO, committer = WHO }))
+  local clean = "20260101-" .. oid
+  put(root, "app/run.log", "log\n")
+  put(root, "app/made.txt", "text\n")
+  put(root, "app/.hidden/x.tl", "return 1\n")
+  put(root, "app/out/hi", "a program\n")
+  assert(commit_stamp.read(root .. "/app") == clean)
+  local function counted(path: string)
+    put(root, path, "return 1\n")
+    assert(commit_stamp.read(root .. "/app") == clean .. "+modified", path)
+    assert(Fs.remove(root .. "/" .. path))
+    assert(commit_stamp.read(root .. "/app") == clean, path .. " is gone")
+  end
+  counted("app/made.tl")
+  counted("app/made/deep/x.tl")
+  counted("app/static/made.css")
+  put(root, ".git/info/exclude", "app/own.tl\n")
+  counted("app/own.tl")
+  put(tmp, "elsewhere/lib.tl", "return 1\n")
+  for _, target in ipairs({ tmp .. "/elsewhere", tmp .. "/elsewhere/lib.tl" }) do
+    local link = root .. "/app/made-link" .. (if target:sub(-3) == ".tl" then ".tl" else "" end)
+    assert(Fs.symlink(target, link))
+    assert(commit_stamp.read(root .. "/app") == clean .. "+modified", target)
+    assert(Fs.remove(link))
+  end
+end
+
+--- A link the commit names is followed as the build follows it: what it leads to counts where that is not the commit's,
+--- ignored, changed, or outside the repository, and a link to a directory with nothing the build reads never does.
+local function test_what_a_link_leads_to_counts(tmp: string)
+  local root, _ = committed(tmp)
+  put(root, ".gitignore", "gen/\nmade*\n")
+  put(root, "lib/x.tl", "return 1\n")
+  put(root, "gen/y.tl", "return 1\n")
+  local paths: mut {string} = { ".gitignore", "lib/x.tl" }
+  local function link(target: string, path: string)
+    assert(Fs.symlink(target, root .. "/" .. path))
+    paths[#paths + 1] = path
+  end
+  link("../lib/x.tl", "app/x.tl")
+  link("../lib", "app/lib")
+  link("lib/x.tl", "app/through.tl")
+  link("../lib/none.tl", "app/none.tl")
+  local repo = assert(Git.open(root, true))
+  assert(repo:add(paths))
+  local function commit(): string
+    return "20260101-" .. assert(repo:commit({ message = "links", author = WHO, committer = WHO }))
+  end
+  local clean = commit()
+  assert(commit_stamp.read(root .. "/app") == clean)
+  put(root, "lib/x.tl", "return 2\n")
+  assert(commit_stamp.read(root .. "/app") == clean .. "+modified", "a changed file outside the project")
+  put(root, "lib/x.tl", "return 1\n")
+  assert(commit_stamp.read(root .. "/app") == clean)
+  put(root, "lib/made.tl", "return 1\n")
+  assert(commit_stamp.read(root .. "/app") == clean .. "+modified", "an ignored file in a linked directory")
+  assert(Fs.remove(root .. "/lib/made.tl"))
+  assert(Fs.mkdirs(root .. "/app/made-empty/logs"))
+  assert(Fs.symlink("made-empty", root .. "/app/made-link"))
+  assert(Fs.symlink("/", root .. "/app/made-top"))
+  assert(Fs.symlink("..", root .. "/app/made-up"))
+  assert(commit_stamp.read(root .. "/app") == clean, "an ignored link to nothing the build reads")
+  for i, target in ipairs({ "../gen/y.tl", "../gen", tmp .. "/repo/lib/x.tl", "../../outside.tl", "made.tl" }) do
+    put(tmp, "outside.tl", "return 1\n")
+    if target == "made.tl" then assert(Fs.symlink("../lib/x.tl", root .. "/app/made.tl")) end
+    local path = "app/bad" .. tostring(i) .. (if target:sub(-3) == ".tl" then ".tl" else "" end)
+    assert(Fs.symlink(target, root .. "/" .. path))
+    assert(repo:add({ path }))
+    clean = commit()
+    assert(commit_stamp.read(root .. "/app") == clean .. "+modified", target)
+    assert(Fs.remove(root .. "/" .. path))
+    if target == "made.tl" then assert(Fs.remove(root .. "/app/made.tl")) end
+    assert(repo:add({ path }))
+    clean = commit()
+    assert(commit_stamp.read(root .. "/app") == clean, target .. " is gone")
+  end
+end
+
+--- What earlier builds wrote under --out does not count, and what the build reads there does, wherever --out is: a
+--- changed source, an added one, one taken away.
+local function test_a_source_counts_under_out_too(tmp: string)
+  local root, oid = committed(tmp)
+  local clean = "20260101-" .. oid
+  put(root, "app/dist/hi", "a program\n")
+  assert(commit_stamp.read(root .. "/app") == clean .. "+modified")
+  for _, out in ipairs({ "/app/dist", "/app", "" }) do
+    assert(commit_stamp.read(root .. "/app", root .. out) == clean, out)
+    put(root, "app/dist/x.tl", "return 1\n")
+    assert(commit_stamp.read(root .. "/app", root .. out) == clean .. "+modified", "added, " .. out)
+    assert(Fs.remove(root .. "/app/dist/x.tl"))
+  end
+  assert(Fs.remove_tree(root .. "/app/dist"))
+  local main = assert(Fs.read(root .. "/app/cmd/hi/main.tl"))
+  for _, out in ipairs({ "/app/cmd", "/app", "" }) do
+    put(root, "app/cmd/hi/main.tl", main .. "-- more\n")
+    assert(commit_stamp.read(root .. "/app", root .. out) == clean .. "+modified", "changed, " .. out)
+    assert(Fs.remove(root .. "/app/cmd/hi/main.tl"))
+    assert(commit_stamp.read(root .. "/app", root .. out) == clean .. "+modified", "removed, " .. out)
+    put(root, "app/cmd/hi/main.tl", main)
+    assert(commit_stamp.read(root .. "/app", root .. out) == clean, out)
+  end
+end
+
+--- A file git was told to pass over counts by its bytes: the entry in the index is marked skip-worktree here, as
+--- `git update-index --skip-worktree` marks it (version 3, and the bit in the entry's second flags).
+local function test_a_file_git_passes_over_is_read(tmp: string)
+  local root, oid = committed(tmp)
+  local index = root .. "/.git/index"
+  local data = assert(Fs.read(index))
+  local path = "app/cmd/hi/main.tl"
+  local at = assert(data:find(path, 1, true))
+  assert(at == 12 + 62 + 1, "the first entry")
+  local flags = string.unpack(">I2", data, at - 2)
+  local entry = data:sub(13, at - 3) .. string.pack(">I2I2", flags | 0x4000, 0x4000) .. path
+  entry = entry .. string.rep("\0", 8 - #entry % 8)
+  local old = (62 + #path) // 8 * 8 + 8
+  local body = "DIRC" .. string.pack(">I4", 3) .. data:sub(9, 12) .. entry .. data:sub(13 + old, -21)
+  assert(Fs.write(index, body .. Hash.digest("unsafe-sha1", body)))
+  assert(commit_stamp.read(root .. "/app") == "20260101-" .. oid)
+  put(root, path, "return function(): integer return 2 end\n")
+  assert(#assert(assert(Git.open(root, true)):status()).unstaged == 0, "status passes it over")
+  assert(commit_stamp.read(root .. "/app") == "20260101-" .. oid .. "+modified")
+  assert(Fs.remove(root .. "/" .. path))
+  assert(commit_stamp.read(root .. "/app") == "20260101-" .. oid .. "+modified", "gone")
+end
+
+--- An input of the commit that is not there counts where status does not say so: one in a directory a link
+--- leads to, and one a link itself leads to.
+local function test_a_source_that_is_gone_counts(tmp: string)
+  local root, _ = committed(tmp)
+  put(root, "lib/sub/x.tl", "return 1\n")
+  put(root, "lib/sub/notes.log", "a log\n")
+  put(root, "one.tl", "return 1\n")
+  assert(Fs.symlink("../lib", root .. "/app/lib"))
+  assert(Fs.symlink("../one.tl", root .. "/app/one.tl"))
+  assert(Fs.symlink("..", root .. "/lib/sub/loop"))
+  local repo = assert(Git.open(root, true))
+  assert(repo:add({ "lib/sub/x.tl", "lib/sub/notes.log", "lib/sub/loop", "one.tl", "app/lib", "app/one.tl" }))
+  local clean = "20260101-" .. assert(repo:commit({ message = "two", author = WHO, committer = WHO }))
+  assert(commit_stamp.read(root .. "/app") == clean)
+  assert(Fs.remove(root .. "/lib/sub/notes.log"))
+  assert(commit_stamp.read(root .. "/app") == clean, "a file the build does not read")
+  for _, path in ipairs({ "lib/sub/x.tl", "one.tl" }) do
+    assert(Fs.remove(root .. "/" .. path))
+    assert(commit_stamp.read(root .. "/app") == clean .. "+modified", path)
+    put(root, path, "return 1\n")
+    assert(commit_stamp.read(root .. "/app") == clean, path .. " is back")
+  end
+end
+
+--- A submodule where the build looks counts, checked out or not, in the project or where a link leads; one elsewhere, or
+--- in a hidden directory, does not. cosmic.git adds none, so the commit and the index are written here.
+local function test_a_submodule_the_build_walks_into_counts(tmp: string)
+  local function stamped(name: string, app: {{string}}, top: {{string}}, link?: string): boolean
+    local root = tmp .. "/" .. name
+    empty(root)
+    assert(Fs.mkdirs(root .. "/app"))
+    local modules = '[submodule "s"]\n\tpath = sub\n\turl = ../s\n'
+    put(root, ".gitmodules", modules)
+    local modules_oid = GitFixture.loose(root, "blob", modules)
+    local under: mut {string} = {}
+    for _, e in ipairs(app) do
+      under[#under + 1] = e[1]! .. " " .. e[2]! .. "\0" .. Codec.unhex(e[3]!)!
+    end
+    if link ~= nil then
+      GitFixture.loose(root, "blob", link)
+      assert(Fs.symlink(link, root .. "/app/link"))
+    end
+    local entries: mut {{string}} = { { "100644", ".gitmodules", modules_oid } }
+    if #app > 0 then
+      entries[#entries + 1] = { "40000", "app", GitFixture.loose(root, "tree", table.concat(under)) }
+    end
+    for _, e in ipairs(top) do
+      entries[#entries + 1] = e
+    end
+    local oid = GitFixture.loose_commit(root, entries)
+    put(root, ".git/refs/heads/main", oid .. "\n")
+    local index = "DIRC" .. string.pack(">I4I4", 2, 1 + #app + #top)
+    local function entry(path: string, oid_there: string, mode: string)
+      index = index .. string.rep("\0", 24) .. string.pack(">I4", math.tointeger(tonumber(mode, 8))!) ..
+        string.rep("\0", 12) .. Codec.unhex(oid_there)! .. string.pack(">I2", #path) .. path ..
+        string.rep("\0", 8 - (62 + #path) % 8)
+      -- The empty directory a clone leaves for one.
+      if mode == "160000" then assert(Fs.mkdirs(root .. "/" .. path)) end
+    end
+    entry(".gitmodules", modules_oid, "100644")
+    for _, e in ipairs(app) do
+      entry("app/" .. e[2]!, e[3]!, e[1]!)
+    end
+    for _, e in ipairs(top) do
+      entry(e[2]!, e[3]!, e[1]!)
+    end
+    put(root, ".git/index", index .. Hash.digest("unsafe-sha1", index))
+    local st = assert(assert(Git.open(root, true)):status())
+    assert(#st.staged == 0 and #st.unstaged == 0 and #st.untracked == 0, name .. ": the index is not the commit's")
+    local stamp = assert(commit_stamp.read(root .. "/app"))
+    assert(stamp == "19700101-" .. oid or stamp == "19700101-" .. oid .. "+modified", stamp)
+    return stamp:find("+modified", 1, true) ~= nil
+  end
+  local sub = { "160000", "sub", string.rep("1", 40) }
+  local link = { "120000", "link", GitFixture.loose(tmp, "blob", "../sub") }
+  assert(stamped("inside", { sub }, {}), "in the project, not checked out")
+  assert(stamped("linked", { link }, { sub }, "../sub"), "where a link leads")
+  assert(not stamped("elsewhere", {}, { sub }), "outside the project")
+  assert(not stamped("hidden", { { "160000", ".sub", string.rep("1", 40) } }, {}), "where the build does not look")
 end
 
 local function test_a_staged_change_under_the_project_is_modified(tmp: string)

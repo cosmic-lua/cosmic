@@ -32,6 +32,26 @@ function Example.pread()
   clean(dir, path)
 end
 
+--- [`sys.copy_file_range`] copies between two open files with no
+--- read into this program, and moves both offsets; a system without the
+--- call answers ENOSYS. [`cosmic.fs`]'s `copy_tree` copies with it.
+function Example.copy_file_range()
+  local dir, path = scratch()
+  local from = assert(sys.open(path, sys.O_RDONLY))
+  local to = assert(sys.open(dir .. "/copy", sys.O_WRONLY | sys.O_CREAT, 0x180))
+  local copied, trouble, errno = sys.copy_file_range(from, to, 5)
+  if copied == nil and errno == sys.ENOSYS then
+    print("copy_file_range is unavailable on this platform")
+  else
+    assert(copied == 5, trouble)
+    print(assert(Fs.read(dir .. "/copy")))
+  end
+  assert(sys.close(from))
+  assert(sys.close(to))
+  assert(Fs.remove(dir .. "/copy"))
+  clean(dir, path)
+end
+
 --- [`sys.lseek`] moves a descriptor's offset and returns the new
 --- one: from the end, it is the file's size.
 function Example.lseek()

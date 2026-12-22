@@ -27,10 +27,10 @@ local record hash
   digest: function(algorithm: string, data: string): string
   -- The names of the digest algorithms, in the core's table order.
   algorithms: function(): {string}
-  -- The raw SHA-1 of data, by sha1dc, and whether data holds a block of
-  -- a known SHA-1 near-collision attack. The digest is plain SHA-1 either
-  -- way.
-  sha1dc: function(data: string): string, boolean
+  -- The raw SHA-1 of data, and of more after it where given, by sha1dc,
+  -- and whether the bytes hold a block of a known SHA-1 near-collision
+  -- attack. The digest is plain SHA-1 either way.
+  sha1dc: function(data: string, more?: string): string, boolean
   -- The raw HMAC of data under key, as long as the algorithm's digest.
   -- Raises when no algorithm has that name.
   hmac: function(algorithm: string, key: string, data: string): string
