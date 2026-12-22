@@ -1424,6 +1424,70 @@ local function test_acks_no_data_drew_are_rate_limited()
   assert(#segments(b:packets()) == 3)
 end
 
+--- A keepalive or zero-window probe, one before the window, is answered
+--- each time, in the half second after a challenge ACK too; one whose
+--- ACK is not of what is in flight is limited as any stale ACK.
+local function test_probes_are_answered_each_time()
+  local now: mut {integer} = { 1000000000 }
+  local b, conn, first = handshaken(4096, function(): integer return now[1]! end)
+  local tcb = only_tcb(b)
+  local function answers(seq: integer, ack: integer): integer
+    local n = 0
+    for _ = 1, 5 do
+      now[1] = now[1]! + 100000000
+      b:input(raw(A4, B4, 5000, 80, 900000, 0, tcp.SYN, 65535, ""))
+      local _ = b:packets()
+      b:input(raw(A4, B4, 5000, 80, seq, ack, tcp.ACK, 65535, ""))
+      for _, s in ipairs(segments(b:packets())) do
+        assert(s.flags == tcp.ACK and s.seq == tcb.snd_nxt and s.ack == tcb.rcv_nxt)
+        n = n + 1
+      end
+    end
+    return n
+  end
+  assert(answers(first - 1, tcb.snd_una) == 5, "keepalive probes")
+  b:input(raw(A4, B4, 5000, 80, first, tcb.snd_una, tcp.ACK, 65535, payload(4096, 3)))
+  local _ = b:packets()
+  assert(tcb.rcv_adv == tcb.rcv_nxt, "the window is shut")
+  assert(answers(tcb.rcv_nxt - 1, tcb.snd_una) == 5, "zero-window probes")
+  for _ = 1, 3 do
+    b:input(raw(A4, B4, 5000, 80, tcb.rcv_nxt, tcb.snd_una, tcp.ACK, 65535, "x"))
+    local got = segments(b:packets())
+    assert(#got == 1 and got[1]!.ack == tcb.rcv_nxt and got[1]!.window == 0, "a zero-window probe of one byte")
+  end
+  assert(answers(tcb.rcv_nxt - 1, tcb.snd_max + 1) == 0, "an ACK of what was never sent")
+  assert(answers(tcb.rcv_nxt - 1, tcb.snd_una - 1) == 0, "an ACK from before what is in flight")
+  assert(answers(tcb.rcv_nxt - 2, tcb.snd_una) == 0, "two before the window")
+  local _, _ = conn:close()
+end
+
+--- Two ends whose ACKs were all lost until both timed out, each having
+--- taken all the other sent, find that out, and do not answer each
+--- other's ACKs for good.
+local function test_two_ends_gone_back_by_a_timeout_settle()
+  local w = wire({ delay_ns = 10000000 })
+  local client, server = connected(w, B4, 80)
+  pump(w, function(): boolean return #w.flight == 0 end)
+  local a, b = only_tcb(w.a), only_tcb(w.b)
+  assert(client:write(payload(a.snd_mss + 1, 1)))
+  assert(server:write(payload(b.snd_mss + 1, 2)))
+  local both_back = false
+  local bare = 0
+  w.faults.drop = function(_from_a: boolean, bytes: string): boolean
+    if a.snd_nxt ~= a.snd_max and b.snd_nxt ~= b.snd_max then both_back = true end
+    if #assert(tcp.parse(Packet.payload(assert(Packet.parse(bytes))))).data > 0 then
+      return false
+    end
+    if both_back then bare = bare + 1 end
+    return not both_back
+  end
+  assert(pump(w, function(): boolean
+    return a.snd_una == a.snd_max and b.snd_una == b.snd_max
+  end, 2000), "each end learns that the other took all")
+  assert(both_back and bare < 10, tostring(bare))
+  assert(a.state == "ESTABLISHED" and b.state == "ESTABLISHED")
+end
+
 --- TIME-WAITs entered 10 ms apart each end one TIME-WAIT after it began,
 --- the earliest first. A bulk transfer then restarts a retransmission
 --- timer on every ACK: a heap that kept the stale entries this leaves
