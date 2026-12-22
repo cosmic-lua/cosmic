@@ -913,7 +913,8 @@ enum { stop_failed = 0, stop_read = 1, stop_write = 2, stop_ended = 3 };
 /* `first` (nil or false), why, and what stopped the call, of the
  * session's answer `ret`: stop_read or stop_write where it waits for
  * the socket, why "", stop_ended at the peer's end, why "", or
- * stop_failed and why. */
+ * stop_failed and why; then whether a stop_failed is the socket's
+ * failure: an errno of it, or its end in a strict client's handshake. */
 static int unfinished (lua_State *L, struct session *s, int ret, bool effect) {
   if (effect) {
     lua_pushboolean(L, 0);
@@ -950,6 +951,8 @@ static int unfinished (lua_State *L, struct session *s, int ret, bool effect) {
     }
     break;
   }
+  /* Whether the socket failed, not the TLS over it. */
+  bool lost = dropped || (stop == stop_failed && s->failure != 0);
   if (stop != stop_failed) {
     lua_pushliteral(L, "");
   } else if (dropped) {
@@ -978,7 +981,8 @@ static int unfinished (lua_State *L, struct session *s, int ret, bool effect) {
   }
   ERR_clear_error();
   lua_pushinteger(L, stop);
-  return 3;
+  lua_pushboolean(L, lost);
+  return 4;
 }
 
 /* session(config, fd, server_name?): a session of `config` over the

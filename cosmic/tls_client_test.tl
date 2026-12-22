@@ -153,6 +153,51 @@ local function test_a_pin_is_held_to_with_or_without_a_chain()
   end)
 end
 
+--- Dials 127.0.0.1 named twice as `localhost` over TLS, trusting `ca`,
+--- where the server drops the first `dropped` connections as their hello
+--- comes and presents `pair` on the rest: the dial's failure, "" for
+--- none, and the connections the server took.
+local function dialed_twice(dropped: integer, pair: Tls.Pair, client: Tls.Client): string, integer, integer
+  local taken, port = 0, 0
+  local failed = ""
+  local certs = Tls.certs(Tls.static({ pair }))
+  Net.with_loopback(function(conn: Net.Conn)
+    taken = taken + 1
+    if taken <= dropped then return end
+    if not conn:serve_tls(certs) then return end
+    local _, _ = conn:write("hi")
+  end, function(at: integer)
+    port = at
+    local conn, why = Net.dial("localhost", at, { addresses = { "127.0.0.1", "127.0.0.1" }, tls = client,
+      timeout_ns = Clock.seconds(20) })
+    if conn == nil then
+      failed = tostring(why)
+      return
+    end
+    local _held <close> = conn
+    assert(Test.chunk(conn) == "hi")
+  end)
+  return failed, taken, port
+end
+
+--- A server that drops the connection in the handshake costs the dial that
+--- address alone: the next is tried, and where each does so the failure
+--- names them all.
+local function test_a_dial_whose_handshake_is_dropped_tries_the_next_address()
+  local failed, taken = dialed_twice(1, A, trusting())
+  assert(failed == "" and taken == 2, failed .. ", " .. tostring(taken) .. " connections")
+  local all, both, port = dialed_twice(2, A, trusting())
+  local first, second = all:match("^localhost:" .. tostring(port) .. ": 127%.0%.0%.1: tls: ([^;]+);.*; 127%.0%.0%.1: tls: ([^;]+);")
+  assert(both == 2 and first ~= nil and second ~= nil, all)
+end
+
+--- A certificate that does not verify is the host's answer: no other
+--- address is asked for a better one.
+local function test_a_dial_whose_certificate_does_not_verify_tries_no_other_address()
+  local failed, taken = dialed_twice(0, B, trusting())
+  assert(failed:find("certificate", 1, true) ~= nil and taken == 1, failed .. ", " .. tostring(taken) .. " connections")
+end
+
 local function test_starttls_secures_a_connection_from_both_sides()
   local certs = Tls.certs(Tls.static({ A }))
   assert(Net.serve{

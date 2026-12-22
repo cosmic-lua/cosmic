@@ -70,8 +70,9 @@ local record tls
   record Session
     userdata
 
-    -- True once the handshake is done.
-    handshake: function(Session): (true) | (false, string, integer)
+    -- True once the handshake is done. A FAILED one says last whether
+    -- it is the socket that failed, ended or reset, not the TLS over it.
+    handshake: function(Session): (true) | (false, string, integer, boolean)
     -- At most max bytes, and at most 64 KiB, of what the peer sent:
     -- one record or more, never waiting to join another to the first.
     -- Raises on a max below 1. ENDED only at the peer's close_notify:
