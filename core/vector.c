@@ -1449,8 +1449,11 @@ static double row_squares_wide (const struct corpus *c, size_t row, const float 
 }
 
 /* The dot product of an int8 row's codes and the query's: exact, where the
- * row's `sum` is its codes', as only a hand-made block's may not be. */
-INLINE static double row_codes_dot (const struct corpus *c, size_t row, const struct query *q) {
+ * row's `sum` is its codes', as only a hand-made block's may not be. Never
+ * inlined, so that a run reports entering it: a test that does turns on
+ * the processor's features, whichever kernel is chosen
+ * ([`internal.build.dispatch_sites`]). */
+__attribute__((noinline)) static double row_codes_dot (const struct corpus *c, size_t row, const struct query *q) {
   const int8_t *codes = (const int8_t *)c->data + row * c->dims;
   return (double)dot_i8_kernel(codes, c->codes[row].sum, q->codes, q->biased, c->dims);
 }
@@ -1528,7 +1531,8 @@ struct rows {
 };
 
 /* [`scan`] under one metric, a constant where it is inlined, so that no
- * row pays for the choice, which measured about 7% of a scan. */
+ * row pays for the choice. Without that, an inner product scan of f32 rows
+ * measured 4% slower at 768 dimensions and 11% at 32. */
 INLINE static bool scan_by (const struct corpus *c, const struct rows *rows, const struct query *q,
                             enum metric metric, bool by_distance, struct heap *heap) {
   for (size_t at = 0; at < rows->count; at++) {
@@ -1948,7 +1952,6 @@ static int vector_nearest (lua_State *L) {
   for (size_t i = 0; i < dims; i++) {
     luaL_argcheck(L, isfinite(q[i]), 2, "a vector holds finite numbers");
   }
-  double *sims = lua_newuserdatauv(L, k * sizeof *sims, 0);
   struct heap heap = {0};
   heap.limit = (size_t)want;
   heap.items = lua_newuserdatauv(L, heap.limit * sizeof *heap.items, 0);
@@ -1965,11 +1968,8 @@ static int vector_nearest (lua_State *L) {
     for (size_t i = 0; i < dims; i++) {
       luaL_argcheck(L, isfinite(row[i]), 1, "a vector holds finite numbers");
     }
-    sims[j] = score(q, row, dims);
+    offer(&heap, (struct hit){score(q, row, dims), (int64_t)(j + 1)});
   }
-  /* Ranked after the scores, not beside them, which measured 15% slower on
-   * centroids of 32 dimensions. */
-  for (size_t j = 0; j < k; j++) offer(&heap, (struct hit){sims[j], (int64_t)(j + 1)});
   lua_createtable(L, 0, 0);
   while (heap.size > 0) {
     lua_Integer place = (lua_Integer)heap.size;
