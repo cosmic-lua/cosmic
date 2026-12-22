@@ -19,8 +19,9 @@ local function bytes(hex: string): string
   return assert(Codec.unhex(hex))
 end
 
---- A transport's checksum over its header, its data in place and its
---- pseudo-header makes the whole sum to nothing, and UDP's is never 0.
+--- A transport's checksum over its header and its data in place checks
+--- in the whole, under a pseudo-header but for ICMP over IPv4, and UDP's
+--- is never 0.
 local function test_a_transport_checksum_checks()
   local hosts = {
     { "100.64.0.1", "100.64.0.2" }, { "fd7a:115c:a1e0::1", "fd7a:115c:a1e0::2" },

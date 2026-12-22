@@ -1267,7 +1267,8 @@ local class Stack
   --- Starts a TCP connection to `host` (numeric) at `port` and returns it
   --- at once, its SYN sent: its first read or write waits for the
   --- handshake. Nil and a [`Failure`] where the stack has no address of
-  --- `host`'s family. Raises for a `host` that is no numeric address.
+  --- `host`'s family. Raises for a `host` that is no numeric address, a
+  --- `port` not from 1 to 65535, or a `timeout_ns` less than 0.
   function open(self, host: string, port: integer, opts?: DialOptions): (Net.Conn) | (nil, Failure)
     local conn, why = self:opened(host, port, opts)
     if conn == nil then return nil, why end
@@ -1308,7 +1309,8 @@ local class Stack
 
   --- Connects to `host` (numeric) at `port`, waiting for the handshake
   --- as long as `opts.timeout_ns`. Nil and a [`Failure`] where it fails:
-  --- "connection refused" for a reset, "timeout" for no answer.
+  --- "connection refused" for a reset, "timeout" for no answer. Raises as
+  --- [`open`] does.
   function dial(self, host: string, port: integer, opts?: DialOptions): (Net.Conn) | (nil, Failure)
     local conn, why = self:opened(host, port, opts)
     if conn == nil then return nil, why end

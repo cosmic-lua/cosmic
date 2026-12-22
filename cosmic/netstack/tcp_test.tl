@@ -336,7 +336,7 @@ local function test_a_half_closed_connection_still_carries_the_reply()
   assert(table.concat(reply) == "answer")
 end
 
---- A host or port that cannot be dialed is an error of the caller's
+--- A wrong host, port or timeout is an error of the caller's
 --- line, from `open` and `dial` alike.
 local function test_a_wrong_host_or_port_is_blamed_on_the_caller()
   local stack = assert(Netstack.new({ addresses = { A4 } }))
