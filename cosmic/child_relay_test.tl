@@ -16,6 +16,7 @@ local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
+local Passage = require("cosmic.net.passage")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
 local RelayConfig = require("internal.cosmic.relay_config")
@@ -144,6 +145,18 @@ return function(args)
     for i = 2, #args do
       through_connect(args[i], args[i])
     end
+  elseif args[1] == "passage" then
+    -- Takes one connection the starter passes at descriptor 3, replies
+    -- "child:" with the four bytes it sends, and says who it came from.
+    local listener = assert(require("cosmic.net.passage").listen(3, { timeout_ns = Clock.seconds(30) }))
+    local conn = assert(listener:accept())
+    local peer = assert(conn:peer())
+    say("peer", peer.host .. ":" .. tostring(peer.port))
+    local at = assert(conn:address())
+    say("at", at.host .. ":" .. tostring(at.port))
+    assert(conn:write("child:" .. bytes(conn, 4)))
+    conn:close()
+    listener:close()
   elseif args[1] == "wait" then
     local _, _ = sys.nanosleep(Clock.seconds(120))
   elseif args[1] == "later" then
@@ -164,7 +177,7 @@ end
 --- this program's core runs it.
 local function sealed_client(tmp: string): string, string
   local chunk = assert(load(CLIENT, "=relay_client"))
-  local requires = { "cosmic.clock", "cosmic.fs", "cosmic.net" }
+  local requires = { "cosmic.clock", "cosmic.fs", "cosmic.net", "cosmic.net.passage" }
   local path = tmp .. "/client.db"
   local digest = assert(Store.seal(Store.closure(requires), path, { unchecked_bytecode = true, extra = { name = "relay_client",
     bytecode = string.dump(chunk), source = CLIENT, requires = requires } })) -- checked: not_assignable
@@ -785,4 +798,73 @@ local function test_a_routed_start_outside_a_run_is_refused(tmp: string)
   end
   assert(message:find('connect "100.64.0.9:5432" goes through the tailnet node', 1, true) ~= nil, message)
   assert(#node.dialled == 0)
+end
+
+--- A connection the starter accepts where the child cannot listen is
+--- passed to the sandboxed child over a passage (cosmic/net/passage.tl),
+--- which takes it as at a listener of its own and is told its peer; a
+--- connection the starter's `accept` refuses never reaches the child. Once
+--- the child ends, serving ends.
+local function test_a_passage_hands_the_child_what_the_starter_admits(tmp: string)
+  local database = sealed_client(tmp)
+  local said: {string: string}? = nil
+  local refusal: string? = nil
+  local refused_read: string = ""
+  local reply: string = ""
+  local client = ""
+  local listen_port = 0
+  Poll.run(function()
+    local listener = assert(Net.listen(Net.tcp("127.0.0.2", 0)))
+    listen_port = assert(listener.address.port)
+    local gate = assert(Passage.open())
+    local child, why = Child.start({ assert(Proc.executable()), "passage" }, {
+      policy = { setup = { database = { path = database } } },
+      fds = { [3] = gate.child_fd }, stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60),
+    })
+    gate:started()
+    if child == nil then
+      assert(ChildPolicy.unsandboxable(tostring(why)), "the start was refused: " .. tostring(why))
+      refusal = tostring(why)
+      local _, _ = gate:close()
+      assert(listener:close())
+      return
+    end
+    local asked = 0
+    local passing = Poll.spawn(function()
+      gate:serve(listener, { accept = function(_: Net.Conn): boolean
+        asked = asked + 1
+        return asked > 1
+      end })
+    end)
+    -- The first connection is refused: it ends with no byte.
+    local first = assert(Net.connect(listener.address, { timeout_ns = Clock.seconds(20) }))
+    assert(first:write("nope"))
+    local got, _ = first:read(16)
+    refused_read = if got is string then got else "(end)" end
+    local _, _ = first:close()
+    local second = assert(Net.connect(listener.address, { timeout_ns = Clock.seconds(20) }))
+    local near = assert(second:address())
+    client = tostring(near.host) .. ":" .. tostring(near.port)
+    assert(second:write("ping"))
+    while #reply < 10 do
+      local chunk, _ = second:read(16)
+      if not chunk is string then break end
+      reply = reply .. chunk
+    end
+    local _, _ = second:close()
+    local result = assert(child:wait())
+    -- The child ended, so its end of the passage did: serving ends.
+    assert(passing:join(Clock.seconds(10)))
+    local _, _ = gate:close()
+    assert(listener:close())
+    assert(result.ok, "exit " .. tostring(result.code) .. ": " .. tostring(result.stderr))
+    said = fixture.fields(assert(result.stdout))
+  end)
+  local refusal_value = refusal
+  if refusal_value ~= nil then Test.skip(refusal_value) end
+  local fields = assert(said)
+  assert(refused_read == "(end)", "a refused connection reached the child: " .. refused_read)
+  assert(reply == "child:ping", reply)
+  assert(fields["peer"] == client, tostring(fields["peer"]) .. " is not " .. client)
+  assert(fields["at"] == "127.0.0.2:" .. tostring(listen_port), tostring(fields["at"]))
 end

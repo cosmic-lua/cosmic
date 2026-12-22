@@ -711,9 +711,23 @@ local function sides(h: Diff.Hunk): ({string}, {string}, integer, integer)
   return olds, news, lead, trail
 end
 
---- Whether the lines after the first `at` of `lines` are `want`.
-local function matches(lines: {string}, at: integer, want: {string}, from: integer, upto: integer): boolean
+--- How far from where it is expected every hunk is looked for.
+local NEAR <const> = 100
+
+--- The most work [`Diff.apply`] does before it looks no further than [`NEAR`] lines: a line tried or compared is 1.
+--- A hunk that fits nowhere is tried at every line, so many of them would take hunks times lines.
+local MAX_SEARCH <const> = 2000000
+
+--- What is left of [`MAX_SEARCH`].
+local record Search
+  mut left: integer
+end
+
+--- Whether the lines after the first `at` of `lines` are `want`; each line compared is taken off `search`.
+local function matches(lines: {string}, at: integer, want: {string}, from: integer, upto: integer,
+                       search: Search): boolean
   for k = from, upto do
+    search.left = search.left - 1
     if lines[at + k - from + 1] ~= want[k] then return false end
   end
   return true
@@ -731,6 +745,10 @@ end
 --- many context lines at each end ignored. A file changes whole or not at all: with one reject, `text` is nil.
 --- Matching is exact, so a line with no final newline differs from one with it. `opts` is [`Diff.ApplyOptions`].
 ---
+--- One call tries and compares 2,000,000 lines, over all its hunks and each amount of fuzz, so that hunks that fit
+--- nowhere take bounded time. After that a hunk is looked for no more than 100 lines from where it is expected, and
+--- the message of its reject says so.
+---
 ---     local result = Diff.apply("a\nb\nc\n", Diff.lines("a\nb\nc\n", "a\nB\nc\n"))
 ---     -- result.text == "a\nB\nc\n"; result.placed[1].offset == 0
 --- @param old string The text before
@@ -747,9 +765,11 @@ function Diff.apply(old: string, hunks: {Diff.Hunk}, opts?: Diff.ApplyOptions): 
   local spots: mut {Spot} = {}
   -- Lines before `floor` are taken by a hunk already placed; `shift` is how far the last hunk sat from its header.
   local floor, shift = 0, 0
+  local search: Search = { left = MAX_SEARCH }
   for index, h in ipairs(use) do
     local olds, news, lead, trail = sides(h)
     local found: Spot? = nil
+    local cut = false
     local found_offset, found_fuzz = 0, 0
     local fuzz = 0
     while found == nil and fuzz <= max_fuzz do
@@ -765,11 +785,16 @@ function Diff.apply(old: string, hunks: {Diff.Hunk}, opts?: Diff.ApplyOptions): 
       local reach = #lines + #olds + 1
       local k = 0
       while found == nil and k <= reach do
+        if k > NEAR and search.left <= 0 then
+          cut = true
+          break
+        end
+        search.left = search.left - 1
         for _, sign in ipairs({ 1, -1 }) do
           local at = want + sign * k
           if found == nil and (k > 0 or sign == 1) and at >= floor and at + width <= #lines and
               (width > 0 or k == 0) and (not at_start or at == cut_lead) and
-              (not at_end or at + width + cut_trail == #lines) and matches(lines, at, olds, from, upto) then
+              (not at_end or at + width + cut_trail == #lines) and matches(lines, at, olds, from, upto, search) then
             local replacement: mut {string} = {}
             for n = 1 + cut_lead, #news - cut_trail do
               replacement[#replacement + 1] = assert(news[n])
@@ -785,7 +810,8 @@ function Diff.apply(old: string, hunks: {Diff.Hunk}, opts?: Diff.ApplyOptions): 
     end
     if found == nil then
       rejects[#rejects + 1] = { index = index, hunk = assert(hunks[index]),
-        message = "hunk " .. tostring(index) .. " does not match the text near line " .. tostring(h.old_start) }
+        message = "hunk " .. tostring(index) .. " does not match the text near line " .. tostring(h.old_start) ..
+          (if cut then "; the search was cut short, so it may match far from there" else "" end) }
     else
       spots[#spots + 1] = found
       placed[#placed + 1] = { index = index, offset = found_offset, fuzz = found_fuzz }

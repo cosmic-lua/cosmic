@@ -18,16 +18,14 @@ function startup_fixture.environment(): mut {string:string}
   return env
 end
 
---- This start's relaunch, skipping the test where it has none or its argv
---- names no artifact (a host program, or a start with nothing to relaunch).
-function startup_fixture.relaunch_or_skip(): Proc.Relaunch
-  local relaunch, _ = Proc.relaunch()
-  if relaunch == nil then Test.skip("this program has no relaunch to start again") end
-  local found = assert(relaunch, "Test.skip ends the test where there is no relaunch")
-  if #found.argv < 3 then
-    Test.skip("this relaunch names no artifact: its argv is " .. table.concat(found.argv, " "))
+--- This start's [`Test.relaunch`], skipping the test where it runs no
+--- artifact (a start from a database), which its argv's third word names.
+function startup_fixture.artifact_relaunch(): Proc.Relaunch
+  local relaunch = Test.relaunch()
+  if relaunch.artifact == nil then
+    Test.skip("this relaunch names no artifact: its argv is " .. table.concat(relaunch.argv, " "))
   end
-  return found
+  return relaunch
 end
 
 --- Word `i` of the argv a relaunch starts: the core, `--artifact`, the artifact.

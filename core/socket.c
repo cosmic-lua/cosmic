@@ -1055,26 +1055,45 @@ static bool proc_address (const char *hex, unsigned char out[16]) {
   return true;
 }
 
-/* What the kernel's table says of a connection's far end: the owner of
- * its own socket, and of the listener at its address and port. */
+/* What one of the kernel's tables says of a connection's far end: the
+ * owner and inode of its own socket, and the owner of the listeners that
+ * may have accepted it. */
 struct proc_found {
   bool connected;
   uid_t connected_uid;
-  /* The listener at exactly the address, else one at the wildcard. */
+  /* 0 for a connection its listener has yet to accept. */
+  unsigned long inode;
   bool listener;
-  bool exact;
   uid_t listener_uid;
+  /* Listeners of more than one user: each may be bound to a device of
+   * its own, which the table does not say. */
+  bool disputed;
 };
 
-/* Whether `bytes` is the wildcard address, of either family. */
-static bool wildcard (const unsigned char bytes[16]) {
+/* Whether a listener at `at` may accept a connection whose own end is
+ * `there`: at the very address, or at a wildcard that covers it. The
+ * IPv4 wildcard covers no IPv6 address: another user may listen at that
+ * port there. */
+static bool may_accept (const unsigned char at[16], const unsigned char there[16]) {
   static const unsigned char any4[16] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0, 0, 0, 0 };
   static const unsigned char any6[16] = { 0 };
-  return memcmp(bytes, any4, 16) == 0 || memcmp(bytes, any6, 16) == 0;
+  if (memcmp(at, there, 16) == 0 || memcmp(at, any6, 16) == 0) return true;
+  return memcmp(at, any4, 16) == 0 && memcmp(there, any4, 12) == 0;
 }
 
+/* The states of /proc/net/tcp, as Linux's net/tcp_states.h numbers them,
+ * that tell a listener, one not connected yet, and a connection no process
+ * holds yet from one no process holds any more. */
+enum {
+  PROC_ESTABLISHED = 1,
+  PROC_SYN_SENT = 2,
+  PROC_SYN_RECV = 3,
+  PROC_CLOSE_WAIT = 8,
+  PROC_LISTEN = 10
+};
+
 /* Reads `path` (/proc/self/net/tcp or tcp6) for the socket whose own end
- * is `there` and whose far end is `here`, and the listener at `there`,
+ * is `there` and whose far end is `here`, and the listeners at `there`,
  * into `found`: 0, or why the table could not be read. */
 static int proc_owner (const char *path, const unsigned char there[16], uint16_t there_port,
                        const unsigned char here[16], uint16_t here_port, struct proc_found *found) {
@@ -1096,33 +1115,86 @@ static int proc_owner (const char *path, const unsigned char there[16], uint16_t
   while (fgets(line, sizeof line, table) != NULL) {
     char local[33], remote[33];
     unsigned int local_port = 0, remote_port = 0, state = 0, owner = 0;
-    /* sl, local, remote, state, tx:rx queues, timer, retransmits, uid. */
-    int fields = sscanf(line, " %*u: %32[0-9A-Fa-f]:%x %32[0-9A-Fa-f]:%x %x %*x:%*x %*x:%*x %*x %u",
-        local, &local_port, remote, &remote_port, &state, &owner);
-    if (fields != 6) continue;
+    unsigned long inode = 0;
+    /* sl, local, remote, state, tx:rx queues, timer, retransmits, uid,
+     * timeout, inode. */
+    int fields = sscanf(line,
+        " %*u: %32[0-9A-Fa-f]:%x %32[0-9A-Fa-f]:%x %x %*x:%*x %*x:%*x %*x %u %*d %lu",
+        local, &local_port, remote, &remote_port, &state, &owner, &inode);
+    if (fields != 7) continue;
     unsigned char local_bytes[16], remote_bytes[16];
     if (!proc_address(local, local_bytes) || !proc_address(remote, remote_bytes)) continue;
     if (local_port != ntohs(there_port)) continue;
-    if (state == 0x0A) {
-      /* LISTEN: a listener always has its socket, and so its owner. */
-      bool exact = memcmp(local_bytes, there, 16) == 0;
-      if ((exact || wildcard(local_bytes)) && (!found->listener || (exact && !found->exact))) {
+    if (state == PROC_LISTEN) {
+      /* A listener always has its socket, and so its owner. */
+      if (may_accept(local_bytes, there)) {
+        if (found->listener && found->listener_uid != (uid_t)owner) found->disputed = true;
         found->listener = true;
-        found->exact = exact;
         found->listener_uid = (uid_t)owner;
       }
       continue;
     }
-    /* TIME_WAIT (6) is no socket of a process: the kernel names its
-     * owner 0, which is no owner. */
-    if (state == 6) continue;
+    /* A connection with no inode is no process's, and the kernel may
+     * name its owner 0, which is no owner. Only in these states can it be
+     * one its listener has yet to accept; in any other its process has
+     * closed it, and its owner cannot be told. */
+    if (inode == 0 && state != PROC_ESTABLISHED && state != PROC_SYN_RECV &&
+        state != PROC_CLOSE_WAIT)
+      continue;
+    /* One still connecting is no far end of a connection made: it took
+     * the port of a far end that is gone. */
+    if (state == PROC_SYN_SENT) continue;
     if (remote_port != ntohs(here_port)) continue;
     if (memcmp(local_bytes, there, 16) != 0 || memcmp(remote_bytes, here, 16) != 0) continue;
     found->connected = true;
     found->connected_uid = (uid_t)owner;
+    found->inode = inode;
   }
+  int failed = ferror(table) ? EIO : 0;
   fclose(table);
-  return 0;
+  return failed;
+}
+
+/* The owner of the TCP socket whose own end is `there` and whose far end
+ * is `here`, from the kernel's tables. A connection and its listener are
+ * of one family, so each table is judged alone.
+ * Where the row names root, `dialed`, whether this end made the
+ * connection, says what else to ask. The far end was then a listener's,
+ * whose own row is right on every kernel: before Linux 6.17 one not yet
+ * accepted is named root's, and so on any is one that SMC accepts for a
+ * user, in a kernel thread. An accepted connection's far end made it, and
+ * has an inode while its process holds it; without one it has closed,
+ * though MPTCP may show it as live until what it sent is read.
+ *
+ * Root is believed only where two readings in a row agree. A row's state
+ * is read before its owner and inode, so one of a socket closed as the
+ * row was made can name root in a live connection's state, but the next
+ * reading finds the state the close left. */
+static int proc_peer (const unsigned char there[16], uint16_t there_port, const unsigned char here[16],
+                      uint16_t here_port, bool dialed, uid_t *uid) {
+  static const char *const tables[] = { "/proc/self/net/tcp", "/proc/self/net/tcp6" };
+  for (size_t at = 0; at < sizeof tables / sizeof tables[0]; at++) {
+    struct proc_found found, before;
+    memset(&before, 0, sizeof before);
+    /* A connection accepted between two readings takes a third. */
+    for (int reading = 0; reading < 4; reading++) {
+      memset(&found, 0, sizeof found);
+      int failed = proc_owner(tables[at], there, there_port, here, here_port, &found);
+      if (failed != 0) return failed;
+      if (!found.connected) break;
+      if (found.connected_uid != 0) {
+        *uid = found.connected_uid;
+        return 0;
+      }
+      if (before.connected && before.inode == found.inode) {
+        if (dialed ? !found.listener || found.disputed : found.inode == 0) break;
+        *uid = dialed ? found.listener_uid : 0;
+        return 0;
+      }
+      before = found;
+    }
+  }
+  return ESRCH;
 }
 #endif
 
@@ -1264,8 +1336,8 @@ static int pcb_owner (const unsigned char there[16], uint16_t there_port, const 
 /* The owner of the other end of the connected stream socket `fd`: the
  * peer's credentials over a unix socket; over TCP, the owner of the
  * socket of this host whose ends are this one's, reversed. 0 and `*uid`
- * set, or why not. */
-static int peer_owner (int fd, uid_t *uid) {
+ * set, or why not. `dialed` says that `fd` made the connection. */
+static int peer_owner (int fd, bool dialed, uid_t *uid) {
   struct sockaddr_storage here, there;
   socklen_t here_size = sizeof here, there_size = sizeof there;
   memset(&here, 0, sizeof here);
@@ -1290,37 +1362,19 @@ static int peer_owner (int fd, uid_t *uid) {
   address_bytes(&here, here_bytes);
   address_bytes(&there, there_bytes);
 #if defined(__linux__)
-  struct proc_found found;
-  memset(&found, 0, sizeof found);
-  int failed = proc_owner("/proc/self/net/tcp", there_bytes, address_port(&there), here_bytes,
-      address_port(&here), &found);
-  if (failed == 0) {
-    failed = proc_owner("/proc/self/net/tcp6", there_bytes, address_port(&there), here_bytes,
-        address_port(&here), &found);
-  }
-  if (failed != 0) return failed;
-  if (!found.connected) return ESRCH;
-  /* Before Linux 6.16 the table names a socket's inode owner: root (0)
-   * for one not yet accepted, which has none, and the accepting process's
-   * user once it is. The listener's owner is right on every kernel, and
-   * stands where the connection's says root; a connection accepted by
-   * another user is that user's. */
-  if (found.connected_uid != 0 || !found.listener) {
-    *uid = found.connected_uid;
-  } else {
-    *uid = found.listener_uid;
-  }
-  return 0;
+  return proc_peer(there_bytes, address_port(&there), here_bytes, address_port(&here), dialed, uid);
 #elif defined(__APPLE__)
+  (void)dialed;
   return pcb_owner(there_bytes, address_port(&there), here_bytes, address_port(&here), uid);
 #else
+  (void)dialed;
   return ENOSYS;
 #endif
 }
 
-COSMIC_SYSCALL(peer_user, 1) {
+COSMIC_SYSCALL(peer_user, 2) {
   uid_t uid = 0;
-  int failure = peer_owner(cosmic_checkfd(L, 1), &uid);
+  int failure = peer_owner(cosmic_checkfd(L, 1), lua_toboolean(L, 2), &uid);
   if (failure != 0) return cosmic_fail(L, failure);
   lua_pushinteger(L, (lua_Integer)uid);
   return 1;
@@ -1983,24 +2037,34 @@ COSMIC_SYSCALL(unix_stream, 1) {
   return cosmic_ok(L);
 }
 
-COSMIC_SYSCALL(sendfds, 2) {
+COSMIC_SYSCALL(adopt_unix, 1) {
   int fd = cosmic_checkfd(L, 1);
-  luaL_checktype(L, 2, LUA_TTABLE);
-  size_t count = lua_rawlen(L, 2);
-  luaL_argcheck(L, count >= 1 && count <= RIGHTS_MAX, 2, "expected 1 to 16 descriptors");
-  int descriptors[RIGHTS_MAX];
-  for (size_t i = 0; i < count; i++) {
-    lua_rawgeti(L, 2, (lua_Integer)i + 1);
-    descriptors[i] = cosmic_checkfd(L, -1);
-    int failure = rights_checked(L, 2, descriptors[i]);
-    lua_pop(L, 1);
-    if (failure != 0) return cosmic_fail_effect(L, failure);
+  struct owned *owned = owner_push(L, 0);
+  /* The copy is what is checked, as in adopt. */
+  owned->fd = fcntl(fd, F_DUPFD_CLOEXEC, 0);
+  if (owned->fd < 0) return cosmic_fail(L, errno);
+  int failure = rights_channel(owned->fd);
+  if (failure == 0) {
+    int flags = fcntl(owned->fd, F_GETFL);
+    if (flags < 0 || fcntl(owned->fd, F_SETFL, flags | O_NONBLOCK) != 0) failure = errno;
   }
-  int failure = rights_channel(fd);
-  if (failure != 0) return cosmic_fail_effect(L, failure);
+#if !defined(MSG_NOSIGNAL)
+  if (failure == 0) {
+    int on = 1;
+    if (setsockopt(owned->fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on) != 0) failure = errno;
+  }
+#endif
+  if (failure != 0) {
+    released(owned);
+    return cosmic_fail(L, failure);
+  }
+  return 1;
+}
+
+int cosmic_send_rights (int channel, const int *fds, size_t count) {
   union {
     struct cmsghdr alignment;
-    unsigned char bytes[CMSG_SPACE(RIGHTS_MAX * sizeof(int))];
+    unsigned char bytes[CMSG_SPACE(COSMIC_RIGHTS_MOST * sizeof(int))];
   } control;
   memset(&control, 0, sizeof control);
   char marker = '\0';
@@ -2015,23 +2079,40 @@ COSMIC_SYSCALL(sendfds, 2) {
   rights->cmsg_level = SOL_SOCKET;
   rights->cmsg_type = SCM_RIGHTS;
   rights->cmsg_len = (socklen_t)CMSG_LEN(count * sizeof(int));
-  memcpy(CMSG_DATA(rights), descriptors, count * sizeof(int));
+  memcpy(CMSG_DATA(rights), fds, count * sizeof(int));
 #if defined(MSG_NOSIGNAL)
   const int flags = MSG_NOSIGNAL;
 #else
   /* Received or inherited channels need not have been made here, so
    * macOS cannot rely on stream_socket having suppressed SIGPIPE. */
   int on = 1;
-  if (setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on) != 0)
-    return cosmic_fail_effect(L, errno);
+  if (setsockopt(channel, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on) != 0) return errno;
   const int flags = 0;
 #endif
   ssize_t sent;
   do {
-    sent = sendmsg(fd, &message, flags);
+    sent = sendmsg(channel, &message, flags);
   } while (sent < 0 && errno == EINTR);
-  if (sent < 0) return cosmic_fail_effect(L, errno);
-  if (sent != 1) return cosmic_fail_effect(L, EPROTO);
+  if (sent < 0) return errno;
+  return sent == 1 ? 0 : EPROTO;
+}
+
+COSMIC_SYSCALL(sendfds, 2) {
+  int fd = cosmic_checkfd(L, 1);
+  luaL_checktype(L, 2, LUA_TTABLE);
+  size_t count = lua_rawlen(L, 2);
+  luaL_argcheck(L, count >= 1 && count <= RIGHTS_MAX, 2, "expected 1 to 16 descriptors");
+  int descriptors[RIGHTS_MAX];
+  for (size_t i = 0; i < count; i++) {
+    lua_rawgeti(L, 2, (lua_Integer)i + 1);
+    descriptors[i] = cosmic_checkfd(L, -1);
+    int failure = rights_checked(L, 2, descriptors[i]);
+    lua_pop(L, 1);
+    if (failure != 0) return cosmic_fail_effect(L, failure);
+  }
+  int failure = rights_channel(fd);
+  if (failure == 0) failure = cosmic_send_rights(fd, descriptors, count);
+  if (failure != 0) return cosmic_fail_effect(L, failure);
   return cosmic_ok(L);
 }
 

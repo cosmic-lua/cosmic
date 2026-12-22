@@ -2,6 +2,7 @@
 --- that a restricted child starts. Its first argument names the case and
 --- the rest are that case's words.
 
+local Fs = require("cosmic.fs")
 local Steps = require("cosmic.fake.steps")
 local process = require("internal.cosmic.process")
 local sys = require("cosmic.sys")
@@ -30,6 +31,24 @@ local cases: {string:function({string}): integer} = {
     local said = Steps.print("restrict=" .. tostring(done) .. " " .. tostring(why))
     if said ~= nil or not done then return said or 0 end
     return Steps.cat(words[4]!) or 0
+  end,
+  -- As "restrict-relative", then says `<path>=read` or `<path>=refused` for each of `words[4]` on.
+  ["restrict-reads"] = function(words: {string}): integer
+    local moved, moved_why = sys.chdir(words[1]!)
+    if not moved then return Steps.fail("chdir", moved_why) end
+    local done, why = process.restrict_self({ grants = { { path = words[2]!, access = "rwc" },
+      { path = words[3]!, access = "r" } }, promises = {}, rlimits = {} }, {})
+    local said = Steps.print("restrict=" .. tostring(done) .. " " .. tostring(why))
+    if said ~= nil or not done then return said or 0 end
+    for k = 4, #words do
+      local text, _ = Fs.read(words[k]!)
+      said = Steps.print(words[k]! .. "=" .. (if text ~= nil then "read" else "refused" end))
+      if said ~= nil then return said end
+    end
+    return 0
+  end,
+  swap = function(words: {string}): integer
+    return Steps.swap(words[1]!, words[2]!, words[3]!, words[4]!)
   end,
 }
 

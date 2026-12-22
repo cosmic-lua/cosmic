@@ -42,6 +42,33 @@ local function test_civil_spans_every_integer()
   same_moment(Time.civil(math.maxinteger), civil(2262, 4, 11, 23, 47, 16, 854775807))
 end
 
+--- Time.instant joins whole seconds and nanoseconds past them, to both ends of an integer and no further.
+local function test_instant_joins_seconds_and_nanoseconds_to_the_ends_of_an_integer()
+  assert(assert(Time.instant(1700000000, 500000000)) == 1700000000500000000)
+  assert(assert(Time.instant(-2, 500000000)) == -1500000000)
+  assert(assert(Time.instant(math.mininteger // NS, math.mininteger % NS)) == math.mininteger)
+  assert(assert(Time.instant(math.maxinteger // NS, math.maxinteger % NS)) == math.maxinteger)
+  local past, why = Time.instant(math.maxinteger // NS, math.maxinteger % NS + 1)
+  assert(past == nil and tostring(why):find("^time: outside 1677%-09%-21") ~= nil, tostring(why))
+  local before, _ = Time.instant(math.mininteger // NS - 1, 999999999)
+  assert(before == nil, "a moment before the first is refused")
+  Test.raises(function() local _, _ = Time.instant(0, NS) end)
+  Test.raises(function() local _, _ = Time.instant(0, -1) end)
+end
+
+--- A fraction's digits read back as the nanoseconds they were written from.
+local function test_a_fraction_reads_back_from_its_digits()
+  assert(Time.fraction_ns("5") == 500000000 and Time.fraction_ns("000000001") == 1)
+  assert(Time.fraction_ns("") == nil and Time.fraction_ns("1234567890") == nil and Time.fraction_ns("1a") == nil)
+  assert(Time.fraction_text(500000000) == "5" and Time.fraction_text(0) == "")
+  assert(Time.fraction_text(500000000, 3) == "500" and Time.fraction_text(123456789, 2) == "12")
+  for _, ns in ipairs({ 1, 10, 123456789, 999999999, 500000000 }) do
+    assert(Time.fraction_ns(Time.fraction_text(ns)) == ns, tostring(ns))
+  end
+  Test.raises(function() Time.fraction_text(NS) end)
+  Test.raises(function() Time.fraction_text(1, 10) end)
+end
+
 local function test_weekday_is_iso()
   assert(Time.civil(0).weekday == 4) -- 1970-01-01, a Thursday
   assert(Time.civil(-1).weekday == 3)

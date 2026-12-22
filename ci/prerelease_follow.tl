@@ -146,8 +146,7 @@ local default_window <const> = 6 * 3600
 
 --- Whether `run` keeps another full run from starting: any but one that
 --- was cancelled or timed out. A failed one counts too, after its failed
---- jobs ran again: only a full run tests macOS's product, regressions and
---- portable suite (no push or queue entry does), so a break there leaves
+--- jobs ran again: only a full run tests macOS (no push does), so a break there leaves
 --- every push green, and a run started after each would fail the same way
 --- on the few macOS runners.
 local function counts(run: RunItem): boolean

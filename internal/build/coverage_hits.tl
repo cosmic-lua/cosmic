@@ -29,12 +29,4 @@ function coverage_hits.snapshot(): NativeCoverage.Hits
   return native.snapshot()
 end
 
---- The line each of the core's own C functions begins on, among
---- [`cosmic.coverage`]'s `native_lines`: a function was entered when a hit names
---- its line. Empty in a core built without native coverage.
---- @return Hits Every C function's first line, each true
-function coverage_hits.native_entries(): NativeCoverage.Hits
-  return native.entries()
-end
-
 return coverage_hits

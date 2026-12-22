@@ -10,6 +10,7 @@ local Failure = require("cosmic.failure")
 local Middleware = require("cosmic.web.middleware")
 local Net = require("cosmic.net")
 local Request = require("cosmic.web.request")
+local Response = require("cosmic.web.response")
 local Router = require("cosmic.web.router")
 local Server = require("cosmic.http.server")
 local type Stream = require("cosmic.stream")
@@ -17,6 +18,7 @@ local type Stream = require("cosmic.stream")
 -- tailscaled.
 local type Tailscale = require("cosmic.tailscale")
 local Defer = require("cosmic.defer")
+local Share = require("internal.cosmic.web_share")
 local Types = require("cosmic.web.types")
 
 --- What a request's handler returned, where the closer of its bodies can
@@ -97,6 +99,32 @@ local DEFAULT_STREAM_LIMIT <const> = 128
 --- `max_streams_per_client`, else a quarter of its stream limit, at least 1.
 local function per_client_limit(app: Types.App): integer
   return app.spec.max_streams_per_client or math.max(app.stream_limit // 4, 1)
+end
+
+--- `reply` to `req`, a 101 whose connection `upgrade` holds
+--- ([`WebSocket.accept`]'s), counted while it lasts among what the app and
+--- the request's client hold open; or a 503 where either holds its most.
+local function counted(app: Types.App, req: Types.Request, reply: Types.Response,
+                       upgrade: function(Server.Upgraded)): Types.Response
+  local client = Share.client_key(req)
+  local full = Share.refusal(app, client, "sockets")
+  if full ~= nil then
+    return Response.text(full, { status = 503, headers = { ["Retry-After"] = "5" } })
+  end
+  local out = Response.copy(reply)
+  out.upgrade = function(handed: Server.Upgraded)
+    -- Others may have taken the room while the 101 waited to be written:
+    -- the connection is closed where they did.
+    if Share.refusal(app, client, "sockets") ~= nil then return end
+    app.stream_count = app.stream_count + 1
+    Share.take(app, client)
+    local _leaving <close> = Defer.new(function()
+      app.stream_count = app.stream_count - 1
+      Share.leave(app, client)
+    end)
+    upgrade(handed)
+  end
+  return out
 end
 
 --- What `fn` raised, or nil when it returned.
@@ -231,7 +259,9 @@ function App.new(spec: Types.AppSpec): Types.App
       req.route = outcome.route
     end
     req.mount_path = outcome.mount_path
-    return outcome.handler(req)
+    local reply = outcome.handler(req)
+    local upgrade = reply.upgrade
+    return if upgrade ~= nil then counted(app, req, reply, upgrade) else reply end
   end
   local stack = Middleware.compose(middleware, Errors.wrap(dispatch))
   app.handle = function(raw: Server.Request): Types.Response
@@ -276,21 +306,22 @@ function App.new(spec: Types.AppSpec): Types.App
     end)
     local ok, reply = pcall(stack, req)
     if not ok then error(reply, 0) end
-    local given = reply.body
+    local sent = reply
+    local given = sent.body
     for _, body in ipairs(req.bodies) do
       if body ~= given then
         local _, _ = body:close()
       end
     end
     if given ~= nil and not given is string and #req.cleanups > 0 then
-      reply.body = carried(given, req.cleanups)
+      sent.body = carried(given, req.cleanups)
     else
       for _, cleanup in ipairs(req.cleanups) do
         local _, _ = cleanup:close()
       end
     end
-    answered.reply = reply
-    return reply
+    answered.reply = sent
+    return sent
   end
   return app
 end

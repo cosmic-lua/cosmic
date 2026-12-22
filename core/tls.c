@@ -42,6 +42,9 @@
  * certificate and key pairs it holds. */
 enum { alpn_most = 8, pairs_most = 64, name_most = 255 };
 
+/* A buffer that holds one record of any size: the library's default. */
+enum { record_most = 16704 };
+
 /* A certificate chain, its leaf apart, and the leaf's private key. */
 struct pair {
   X509 *leaf;
@@ -96,6 +99,9 @@ struct session {
   int failure;
   /* Whether a receive found the peer's socket ended (recv's 0). */
   bool peer_gone;
+  /* Whether a read over a socket takes only what the library already
+   * holds, and leaves the socket be. */
+  bool held_only;
   bool live;
   /* The name the client asked for (SNI), as it sent it; on a client's
    * session, the name or address it asked for. */
@@ -505,7 +511,7 @@ static int config_new (lua_State *L, bool client, int pairs_arg, int count,
   SSL_CTX_set_options(c->ctx, SSL_OP_NO_TICKET);
   SSL_CTX_set_session_cache_mode(c->ctx, SSL_SESS_CACHE_OFF);
   /* Each read of the transport (the socket, or what a memory session
-   * was fed) takes what has come, up to a buffer of 16704 bytes, not a
+   * was fed) takes what has come, up to a buffer's length, not a
    * record's 5-byte header and then its body: one recv for the records
    * a flight or a request brings, where there were two for each. The
    * buffer is allocated for a read and goes once it is read through, so
@@ -514,6 +520,11 @@ static int config_new (lua_State *L, bool client, int pairs_arg, int count,
    * the socket only after such an answer, so no record it holds is left
    * waiting. */
   SSL_CTX_set_read_ahead(c->ctx, 1);
+  /* A server's buffer holds one full record, the library's default, so
+   * that a peer that sends part of a record and stops holds no more than
+   * that. A client's holds four: a large download takes a recv, and
+   * `read` a string, for each 64 KiB rather than for each record. */
+  if (client) SSL_CTX_set_default_read_buffer_len(c->ctx, 4 * record_most);
   /* A write takes what one record holds, and is called again with the
    * same bytes, which may have moved, where it waited. */
   SSL_CTX_set_mode(c->ctx, SSL_MODE_ENABLE_PARTIAL_WRITE |
@@ -754,6 +765,10 @@ static int bio_write (BIO *bio, const char *data, int size) {
 static int bio_read (BIO *bio, char *data, int size) {
   struct session *s = BIO_get_data(bio);
   BIO_clear_retry_flags(bio);
+  if (s->held_only) {
+    BIO_set_retry_read(bio);
+    return -1;
+  }
   ssize_t got;
   do {
     got = recv(s->fd, data, (size_t)size, 0);
@@ -981,6 +996,7 @@ static int tls_session (lua_State *L) {
   s->ended = false;
   s->failure = 0;
   s->peer_gone = false;
+  s->held_only = false;
   s->live = true;
   s->name_size = 0;
   s->note.revoked[0] = '\0';
@@ -1069,10 +1085,43 @@ static int session_handshake (lua_State *L) {
   return 1;
 }
 
-/* read(max): at most `max` bytes of what the peer sent, at most a
- * record's 16 KiB, handshaking first where that is not done; nil and
- * what `handshake` says otherwise. An empty application record is no
- * end: the library reads on past it. */
+/* What a read gives of a full buffer of a client's ([`config_new`]), so
+ * that one call empties it. */
+enum { read_most = 65536 };
+
+/* Pushes the `got` bytes at `data`, a read's first, joined with what the
+ * records the library read ahead hold, at most `max` in all. A session
+ * over a socket takes nothing from it here: a receive may find an errno
+ * or the peer's end, which is told once and would be lost behind these
+ * bytes. What a record that fails says, the library says again at the
+ * next read; it has sent its alert by then, so a write before that read
+ * fails too, "protocol is shutdown". */
+static int push_held (lua_State *L, struct session *s,
+                      const unsigned char *data, size_t got, size_t max) {
+  /* No more than the library's buffer can hold beside them. */
+  size_t held = (size_t)(s->config->client ? 4 : 1) * record_most;
+  if (max > got + held) max = got + held;
+  luaL_Buffer b;
+  char *into = luaL_buffinitsize(L, &b, max);
+  memcpy(into, data, got);
+  s->held_only = true;
+  while (got < max && SSL_has_pending(s->ssl)) {
+    int more = SSL_read(s->ssl, into + got, (int)(max - got));
+    if (more <= 0) break;
+    got += (size_t)more;
+  }
+  s->held_only = false;
+  ERR_clear_error();
+  luaL_pushresultsize(&b, got);
+  return 1;
+}
+
+/* read(max): at most `max` bytes of what the peer sent, at most 64 KiB,
+ * handshaking first where that is not done; nil and what `handshake`
+ * says otherwise. It gives the record it waited for and those the
+ * library took with it, and what is still in the socket is the next
+ * read's. An empty application record is no end: the library reads on
+ * past it. */
 static int session_read (lua_State *L) {
   struct session *s = checked_session(L);
   lua_Integer max = luaL_checkinteger(L, 2);
@@ -1100,6 +1149,10 @@ static int session_read (lua_State *L) {
     return 3;
   }
   if (got <= 0) return unfinished(L, s, got, false);
+  if (max > read_most) max = read_most;
+  if (max > got && SSL_has_pending(s->ssl)) {
+    return push_held(L, s, data, (size_t)got, (size_t)max);
+  }
   lua_pushlstring(L, (const char *)data, (size_t)got);
   return 1;
 }
