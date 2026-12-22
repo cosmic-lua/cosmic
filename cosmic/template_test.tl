@@ -1157,7 +1157,7 @@ local function rendered(src: string): string
   local lua = compiled(src):gsub("^local type t = require%b() ", "")
   lua = lua:gsub("%(_: t%.T%): [%w%.]+", "()"):gsub("local parts: mut {string}", "local parts")
   lua = lua:gsub("local record _Module .- end local _module: _Module =", "local _module =")
-  local mod = template_fixture.load({ page = lua }, "page", Html, { "table" })
+  local mod = template_fixture.load({ page = lua }, "page", { trust = Html.trust, raw = Html.raw }, { "table" })
   return if src:find("{{mode text}}", 1, true) ~= nil then mod.text(nil) else mod.markup(nil) end
 end
 

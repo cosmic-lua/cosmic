@@ -26,10 +26,33 @@ local function test_a_module_is_loaded_at_its_first_require_and_once()
   assert(template_fixture.load(lua, "page", Html).text(nil) == "2", "two loads shared a module")
 end
 
+local function test_modules_share_no_global()
+  local lua: {string: string} = {
+    ["other"] = "leak = 'seen' return {}",
+    ["page"] = "return { render = function() require('other') return type(leak) end }",
+  }
+  assert(template_fixture.load(lua, "page", Html).text(nil) == "nil")
+end
+
+local function test_a_stand_in_for_html_reaches_the_module_and_reads_its_markup()
+  local stand_in: {string: function(s: string): string} = {
+    escape = function(s: string): string return "<" .. s end,
+    raw = function(s: string): string return s .. ">" end,
+  }
+  assert(template_fixture.load({ page = MARKUP }, "page", stand_in).markup("a") == "<a>")
+end
+
+local function test_what_render_raises_is_raised()
+  local page = template_fixture.load({ page = "return { render = function() error('from render') end }" }, "page", Html)
+  Test.raises(function() local _ = page.text(nil) end, "from render")
+  Test.raises(function() local _ = page.markup(nil) end, "from render")
+end
+
 local function test_a_module_given_globals_reads_no_other()
   local lua: {string: string} = { ["page"] = "return { render = function() return type(tostring) .. type(pairs) end }" }
   assert(template_fixture.load(lua, "page", Html, { "type", "tostring" }).text(nil) == "functionnil")
   assert(template_fixture.load(lua, "page", Html).text(nil) == "functionfunction")
+  Test.raises(function() local _ = template_fixture.load(lua, "page", Html, { "tostrin" }) end, "no global tostrin")
 end
 
 local function test_a_module_that_cannot_be_rendered_is_named()
@@ -39,5 +62,6 @@ local function test_a_module_that_cannot_be_rendered_is_named()
   refuses("return {}", "page exports no render")
   refuses("return nil", "page exports no render")
   refuses("return return", "page does not load: ")
+  refuses("return return", "\nreturn return")
   refuses("return require('other')", "no module other")
 end

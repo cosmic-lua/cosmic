@@ -229,24 +229,32 @@ local function esc_attr(s: string): string
   return Html.raw_attr(Html.escape_attr(s))
 end
 
---- What the html template `page` of `lua` renders `page` to.
-local function markup_of(lua: {string: string}, page: Page): string
-  return template_fixture.load(lua, "page", Html).markup(page)
+--- A loaded template, which takes the [`Page`] of these tests.
+local record Loaded
+  --- What a text template renders.
+  text: function(page: Page): string
+  --- What an html template renders.
+  markup: function(page: Page): string
 end
 
---- What the text template `page` of `lua` renders `page` to.
-local function text_of(lua: {string: string}, page: Page): string
-  return template_fixture.load(lua, "page", Html).text(page)
+--- The module `page` of `lua`, loaded once: what it keeps from one render is seen in the next.
+local function loaded(lua: {string: string}): Loaded
+  local mod = template_fixture.load(lua, "page", Html)
+  return {
+    text = function(page: Page): string return mod.text(page) end,
+    markup = function(page: Page): string return mod.markup(page) end,
+  }
 end
 
 --- What the module built from `template` renders for each page of `pages`: a string in `{{mode text}}`, else markup.
 local function renders(tmp: string, case: string, template: string, pages: {Page}): {string}
   local lua, trouble = project(tmp, case, template)
   assert(lua ~= nil, trouble)
-  local run = if template:find("{{mode text}}", 1, true) ~= nil then text_of else markup_of end
+  local mod = loaded(lua)
+  local run = if template:find("{{mode text}}", 1, true) ~= nil then mod.text else mod.markup end
   local outs: mut {string} = {}
   for _, page in ipairs(pages) do
-    outs[#outs + 1] = run(lua, page)
+    outs[#outs + 1] = run(page)
   end
   return outs
 end
@@ -665,7 +673,7 @@ local function test_markup_from_another_template_goes_into_text_outside_svg_math
   local lua, trouble = build(tmp, "composed", { ["data.tl"] = DATA, ["inner.tmpl"] = TITLED,
     ["page.tmpl"] = HEAD .. "<p>{{. | inner.render}}</p><svg></svg><select></select>{{. | inner.render}}" })
   assert(lua ~= nil, trouble)
-  local made = markup_of(lua, { title = "a\"b" })
+  local made = loaded(lua).markup({ title = "a\"b" })
   local inner = '\n<title><img src=x onerror="a&quot;b"></title>'
   assert(made == "\n<p>" .. inner .. "</p><svg></svg><select></select>" .. inner, made)
 end
@@ -732,10 +740,11 @@ local function test_a_block_that_adds_a_bare_attribute_renders_it_only_when_its_
       '<option {{if .flag}}selected {{end}}value="{{.cls}}">x</option><br{{if .flag}} hidden{{end}}/>\n' ..
       '<input{{if .flag}} required{{else}} readonly{{end}} name="b">')
   assert(lua ~= nil, trouble)
-  local on = markup_of(lua, { flag = true, cls = "c\"" })
+  local mod = loaded(lua)
+  local on = mod.markup({ flag = true, cls = "c\"" })
   assert(on == '\n<input type="checkbox" checked name="a"><input disabled>\n' ..
       '<option selected value="c&quot;">x</option><br hidden/>\n<input required name="b">', on)
-  local off = markup_of(lua, { flag = false, cls = "c\"" })
+  local off = mod.markup({ flag = false, cls = "c\"" })
   assert(off == '\n<input type="checkbox" name="a"><input>\n' ..
       '<option value="c&quot;">x</option><br/>\n<input readonly name="b">', off)
 end
@@ -768,10 +777,10 @@ local function test_a_range_runs_its_else_when_the_list_is_empty_and_reads_the_l
     ["page.tmpl"] = HEAD .. "<ul>{{range .list | counter.each}}<li>{{.}}</li>{{else}}<p>{{.title}}</p>{{end}}</ul>" ..
       "{{.title | counter.count}}" })
   assert(lua ~= nil, trouble)
-  -- Each call loads the modules again, so the counter starts at 0 for each.
-  local listed = markup_of(lua, { list = { "a", "<" }, title = "none" })
+  -- Each page has a load of its own, so the counter starts at 0 for it.
+  local listed = loaded(lua).markup({ list = { "a", "<" }, title = "none" })
   assert(listed == "\n<ul><li>a</li><li>&lt;</li></ul>1", listed)
-  local none = markup_of(lua, { list = {}, title = "<none>" })
+  local none = loaded(lua).markup({ list = {}, title = "<none>" })
   assert(none == "\n<ul><p>&lt;none&gt;</p></ul>1", none)
 end
 
@@ -779,13 +788,14 @@ local function test_a_range_else_reads_the_enclosing_dot(tmp: string)
   local lua, trouble = project(tmp, "else-dot", HEAD ..
       "{{range .items}}{{.name}};{{else}}{{range .list}}{{.}}{{else}}{{.title}}{{end}}{{end}}")
   assert(lua ~= nil, trouble)
+  local mod = loaded(lua)
   local rows: {Row} = {
     { page = { items = { { name = "a", n = 1 }, { name = "b", n = 2 } } }, want = "\na;b;" },
     { page = { items = {}, list = { "x", "y" } }, want = "\nxy" },
     { page = { items = {}, list = {}, title = "t<" }, want = "\nt&lt;" },
   }
   for _, case in ipairs(rows) do
-    local out = markup_of(lua, case.page)
+    local out = mod.markup(case.page)
     assert(out == case.want, out)
   end
   local wrong = refused(tmp, "else-dot-wrong", HEAD .. "{{range .items}}{{.name}}\n{{else}}{{.name}}{{end}}")
@@ -874,7 +884,7 @@ local function test_a_range_with_bindings_reads_its_list_once(tmp: string)
       "{{range $i, $s := .list | counter.each}}{{$i}}{{$s}}{{end}}|" ..
       "{{with $.list | counter.some}}{{range $s := .}}{{$s}}{{end}}{{end}}|{{.title | counter.count}}" })
   assert(lua ~= nil, trouble)
-  local out = text_of(lua, { list = { "a", "b" }, title = "" })
+  local out = loaded(lua).text({ list = { "a", "b" }, title = "" })
   assert(out == "1a2b|1a2b|ab|3", out)
 end
 

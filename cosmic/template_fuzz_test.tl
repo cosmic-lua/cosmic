@@ -334,7 +334,7 @@ local function fuzz_literal_text_is_rendered_byte_for_byte(): Fuzz.Target
       local lua = out:gsub("^local type t = require%b() ", "")
       lua = lua:gsub("%(_: t%.T%): [%w%.]+", "()"):gsub("local parts: mut {string}", "local parts")
       lua = lua:gsub("local record _Module .- end local _module: _Module =", "local _module =")
-      local module = template_fixture.load({ page = lua }, "page", Html, { "table" })
+      local module = template_fixture.load({ page = lua }, "page", { trust = Html.trust, raw = Html.raw }, { "table" })
       local rendered = if mode == "text" then module.text(nil) else module.markup(nil) end
       if rendered ~= body then
         return false, "rendered " .. string.format("%q", rendered) .. " for " .. string.format("%q", body)
@@ -721,8 +721,11 @@ local function lua_of(source: string): string
   return lua
 end
 
---- The globals a module [`lua_of`] writes may read: one that reads another raises.
-local GLOBALS <const>: {string} = { "table", "ipairs", "tostring", "type" }
+--- The globals a module [`lua_of`] writes finds: any other is nil to it.
+local GLOBALS <const>: {string} = { "table", "tostring", "type" }
+
+--- What a text template's module gets for [`cosmic.html`], which it has no use for.
+local NO_HTML <const>: {string: string} = {}
 
 --- The character references a browser reads in an attribute value, for the
 --- names the tests use.
@@ -821,7 +824,7 @@ local function fuzz_a_value_cannot_get_out_of_where_a_slot_puts_it(): Fuzz.Targe
       if kinds:find("r", 1, true) then Fuzz.label("rtext") end
       if kinds:find("f", 1, true) then Fuzz.label("ftext") end
       if kinds:find("k", 1, true) then Fuzz.label("resource url") end
-      local module = template_fixture.load({ page = lua_of(source) }, "page", STAND_IN, GLOBALS)
+      local module = template_fixture.load({ page = lua_of(source) }, "page", STAND_IN, { "table", "tostring", "type", "ipairs" })
       local each: {string: any} = { s = "" } -- checked: any_use
       setmetatable(each, { __index = function(_: any, key: string): any -- checked: setmetatable_call
         if key == "w" then
@@ -1152,7 +1155,7 @@ local function fuzz_a_string_action_renders_the_bytes_it_quotes(): Fuzz.Target
       if newlines(source) ~= newlines(src) + 1 then
         return false, "the module does not have the template's lines"
       end
-      local made = template_fixture.load({ page = lua_of(source) }, "page", Html, GLOBALS).text({ a = "P" })
+      local made = template_fixture.load({ page = lua_of(source) }, "page", NO_HTML, GLOBALS).text({ a = "P" })
       if made ~= table.concat(want) then
         return false, "rendered " .. string.format("%q", made) .. " for " .. string.format("%q", table.concat(want))
       end
