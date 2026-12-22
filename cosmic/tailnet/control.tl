@@ -116,9 +116,9 @@ local record Control
   --- handshake with ML-KEM-768. The versions between add node
   --- attributes and c2n paths that a client may ignore.
   CAPABILITY_VERSION: integer
-  --- The `code` of a failure of kind "library" that is control's own
-  --- refusal of a registration, its response's `Error`: 403, the status
-  --- of a request refused for good, as control answers it with 200.
+  --- The `code` of the failure of a register that control refused in a
+  --- response of status 200 with an `Error` field: 403, as for a request
+  --- refused by its status. The failure's kind is "library".
   REFUSED: integer
 
   --- How to reach a control server: what [`Control.connect`] and

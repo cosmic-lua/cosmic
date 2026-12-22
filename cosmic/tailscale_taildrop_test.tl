@@ -241,3 +241,24 @@ local function test_a_file_cut_short_fails_the_read(tmp: string)
   })
   assert(table.concat(said, "|") == "hel|lo|refused true", table.concat(said, "|"))
 end
+
+--- A refusal cut short still says what came of its reason.
+local function test_a_refusal_cut_short_keeps_its_reason(tmp: string)
+  local said: mut {string} = {}
+  assert(Net.serve{
+    listeners = { Net.unix(tmp .. "/ts.sock") },
+    on_stop = function(_: Net.Server) end,
+    serve = function(conn: Net.Conn)
+      local _, _ = conn:read()
+      assert(conn:write("HTTP/1.1 403 Forbidden\r\nContent-Length: 30\r\n\r\nfile access denied"))
+      assert(conn:close())
+    end,
+    on_ready = function(addresses: {Net.Address}, server: Net.Server)
+      local ts = assert(Tailscale.connect({ socket = assert(Array.at(addresses, 1).path) }))
+      local _, why = ts:open_file("a.txt")
+      say(said, why)
+      server:stop()
+    end,
+  })
+  assert(said[1] == "tailscale: /localapi/v0/files/a.txt: file access denied", said[1])
+end

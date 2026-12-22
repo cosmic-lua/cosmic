@@ -1214,10 +1214,12 @@ end
 --- A followup on a connection that died with no word ends at its own
 --- limit, and the login follows up again at once on a new connection,
 --- with no plain register between: control answers the node registered
---- once the person has approved.
+--- once the person has approved. A register rate-limited before the
+--- login URL leaves the followup its own limit.
 local function test_a_silent_followup_ends_at_its_limit_and_asks_again()
   local world = new_world()
   world.silent_followups = 1
+  world.rate_limited, world.rate_wait_ns = 1, Clock.ms(50)
   local urls: mut {string} = {}
   Poll.run(function()
     local opts = options(world, "a", 1, {

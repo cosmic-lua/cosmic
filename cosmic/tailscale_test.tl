@@ -572,3 +572,28 @@ local function test_watch_in_a_task_reads_a_chunked_stream_as_it_comes(tmp: stri
   assert(got == "Starting nil false|nil https://login.example/a false|Running nil true|end nil|" ..
       "tailscale: /localapi/v0/watch-ipn-bus: watch access denied", got)
 end
+
+--- A watch has no limit on how long the daemon says nothing: the
+--- client's `timeout_ns` holds for connecting and sending alone.
+local function test_a_watch_outlasts_a_silence_longer_than_the_timeout(tmp: string)
+  local said = ""
+  assert(Net.serve{
+    listeners = { Net.unix(tmp .. "/ts.sock") },
+    on_stop = function(_: Net.Server) end,
+    serve = function(conn: Net.Conn)
+      local _, _ = conn:read()
+      assert(conn:write("HTTP/1.1 200 OK\r\n\r\n"))
+      assert(Clock.sleep(Clock.ms(800)))
+      assert(conn:write(EVENTS))
+      assert(conn:close())
+    end,
+    on_ready = function(addresses: {Net.Address}, server: Net.Server)
+      local ts = assert(Tailscale.connect({ socket = assert(Array.at(addresses, 1).path), timeout_ns = Clock.ms(500) }))
+      local events <close> = assert(ts:watch())
+      local event, why = events:read()
+      said = if event == nil then tostring(why) elseif event == false then "end" else tostring(event.state) end
+      server:stop()
+    end,
+  })
+  assert(said == "Starting", said)
+end

@@ -918,9 +918,18 @@ local function opened(endpoint: Endpoint, ask: Ask): Reply?, string
   local reply, why = exchange(endpoint, ask)
   if reply == nil then return nil, why end
   if reply.status < 300 then return reply, "" end
-  local said, _ = Stream.read_up_to(reply, 4096)
+  -- What came of the reason is kept where the reply is cut short: a
+  -- daemon that refuses an upload may close on it.
+  local said = ""
+  while #said < 4096 do
+    local piece, _ = reply:read(4096 - #said)
+    if piece == nil or piece == false then
+      break
+    end
+    said = said .. piece
+  end
   local _, _ = reply:close()
-  return nil, refusal(ask.path, reply.status, said or "")
+  return nil, refusal(ask.path, reply.status, said)
 end
 
 --- An [`Ask.limit`] that holds each wait to `wait_ns`, 0 for no limit.
@@ -1037,6 +1046,9 @@ local class FileReader is Stream.Reader
   --- default); `false` at its end, or nil and a [`Failure`]. A
   --- connection that ends before `size` bytes fails it.
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
+    if max_bytes ~= nil and max_bytes < 1 then
+      error("tailscale: read's max_bytes must be positive", 2)
+    end
     local got, why = self.reply:read(max_bytes or 65536)
     if got == nil then return nil, read_failure(why) end
     return got

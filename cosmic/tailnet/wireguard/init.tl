@@ -327,8 +327,9 @@ local record Due
   timer: Timer
 end
 
---- What was raised, with the stack it was raised from, which is gone
---- once `xpcall` returns; as it is where it already holds one.
+--- What was raised, as text with the stack it was raised from, which is
+--- gone once `xpcall` returns; text that already holds a stack gets no
+--- second one.
 local function traced(err: any): string
   local text = tostring(err)
   return if text:find("\nstack traceback:", 1, true) ~= nil then text else Errors.trace(text, 2) end
