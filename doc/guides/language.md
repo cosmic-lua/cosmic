@@ -1074,9 +1074,10 @@ print(n, s, none, why)
 
 The caller binds the results to locals and tests one, most often the
 value. The test narrows the others. Where the value is nil, the failure
-is an `E`. Where the value is not nil, the failure is nil. A test of any
-of the locals rules out the lists that could not give it, and a test of
-another local after it rules out more. An assignment to any of the
+is an `E`. Where the value is not nil, the failure is nil. `if v`,
+`v == nil`, `v == true` or `v == false` on any of the locals rules out
+the lists that could not give it, and such a test of another local after
+it rules out more. An assignment to any of the
 locals ends this narrowing.
 
 - `if n then` tells the lists apart only where the value is never

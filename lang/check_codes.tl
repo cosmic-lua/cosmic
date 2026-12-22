@@ -460,15 +460,15 @@ Codes.catalog = {
   },
   {
     code = "alternatives_as_value", rule = "multiple returns are bound and tested",
-    why = "a function that answers one of several value lists is told apart by a test of its first value; used as a value it would " ..
+    why = "a function that answers one of several value lists is told apart by a test of one of its values; used as a value it would " ..
       "answer none of them, except where a nil first value tells them apart: then its first value alone is optional",
-    fix = "bind its values and test the first (`local v, why = <call>`)",
+    fix = "bind its values and test the one that tells them apart, most often the first (`local v, why = <call>`)",
   },
   {
     code = "failure_ignored", rule = "multiple returns are bound and tested",
     why = "a function that returns one of several value lists returns a failure in one of them; a call standing as a " ..
       "statement, or given to one name that begins with `_` and nothing reads, drops which list it returned, so a failure would pass unseen",
-    fix = "bind its values and test the first (`local v, why = <call>`), or discard them on purpose: " ..
+    fix = "bind its values and test the one that tells them apart, most often the first (`local v, why = <call>`), or discard them on purpose: " ..
       "`local _, _ = <call>`",
   },
   {

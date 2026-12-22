@@ -922,6 +922,15 @@ local function late(): (string, true, integer) | (string, false, string)
   end
   return "lost", false, "err"
 end
+local function three(): (integer, nil, string) | (nil, string, integer) | (nil, nil, string)
+  local n = tick() % 3
+  if n == 0 then
+    return 5, nil, "a"
+  elseif n == 1 then
+    return nil, "bb", 7
+  end
+  return nil, nil, "ccc"
+end
 local function mixed(): integer | string
   if tick() % 5 < 2 then
     return 4
@@ -1110,7 +1119,7 @@ local function gen_shape(g: Gen)
       return tied or g.src:int(0, 2) == 0
     end
     for _ = 1, g.src:int(2, 6) do
-      local step = g.src:int(0, 9)
+      local step = g.src:int(0, 10)
       if step == 0 and reads() then
         line("  if " .. first .. " then total = total + " .. second .. " end")
       elseif step == 1 and reads() then
@@ -1147,6 +1156,23 @@ local function gen_shape(g: Gen)
         first, second = fresh(g, "ok"), fresh(g, "r")
         called(first, second)
         tied = true
+      elseif step == 10 then
+        -- One to three tests in turn of the locals of a call of three lists, told apart by no one value.
+        line("  do")
+        line("    local v, why, k = three()")
+        local tests = g.src:int(1, 3)
+        for _ = 1, tests do
+          line("    if " .. Fuzz.pick(g.src, { "v == nil", "v ~= nil", "v", "not v", "why == nil", "why ~= nil", "why", "not why" }) .. " then")
+        end
+        line("    " .. Fuzz.pick(g.src, { "total = total + v", "total = total + #why", "total = total + #k", "total = total + k" }))
+        for i = 1, tests do
+          if i == 1 and g.src:int(0, 1) == 0 then
+            line("    else")
+            line("    " .. Fuzz.pick(g.src, { "total = total + v", "total = total + #why", "total = total + #k", "total = total + k" }))
+          end
+          line("    end")
+        end
+        line("  end")
       end
     end
     line("  return total")
