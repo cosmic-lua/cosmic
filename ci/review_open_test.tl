@@ -133,7 +133,7 @@ local function test_a_fix_is_held_to_main(tmp: string)
   assert((far.warned[1] or ""):find("past the most a fix may hold (20)", 1, true) ~= nil and #far.api == 0)
   -- ci/ and bin/cosmic-bootstrap whole: main's run with tokens that write.
   for _, path in ipairs({ ".github/workflows/ci.yml", "ci/agents/weekly-review.md", "ci/images/ubuntu/Dockerfile",
-      "ci/images.tl", "ci/cosmic-driver.pin", "ci/requeue.tl", "ci/driver.tl", "ci/github_api.tl",
+      "ci/images.tl", "ci/cosmic-driver.pin", "ci/ref_caches.tl", "ci/driver.tl", "ci/github_api.tl",
       "ci/bootstrap-files.txt", "bin/cosmic-bootstrap" }) do
     local edits = new_seen()
     edits.diffs["refs/review/1"] = "cosmic/x.tl\0" .. path .. "\0"

@@ -492,8 +492,8 @@ divide the runtime contract into observable boundaries:
 [`.github/workflows/ci.yml`](../../../.github/workflows/ci.yml) builds and tests
 the release product independently on Linux x86-64, Linux ARM64, macOS ARM64, and
 Alpine x86-64 -- the last running as a job container on an Ubuntu runner,
-building and testing natively on musl/BusyBox like every other leg. The
-merge queue on Linux x86-64, and every leg of the daily or a manual run of
+building and testing natively on musl/BusyBox like every other leg. A
+train on Linux x86-64, and every leg of the daily or a manual run of
 main, runs the runtime fixtures, identity proof, and
 delayed database boundaries, and a job of its own on the Linux x86-64 leg's
 host runs the checked core's suite beside them. Each producer records the

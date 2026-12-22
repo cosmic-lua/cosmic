@@ -1,4 +1,4 @@
---- The paths a pull request or the merge queue's commit changed since its
+--- The paths a pull request or a train changed since its
 --- base on main, for its format check (ci.yml's platform leg on
 --- linux-x86_64), which lays out only those and makes every check spanning
 --- files over the whole tree (`cosmic fix --check --changed`, through
@@ -7,7 +7,7 @@
 ---     BASE=<commit> OUT=<file> cosmic-ci changed-paths
 ---
 --- BASE is the tree's merge base with main (`ceilings-base`), whose tree the
---- queue held to the check, as it holds every commit main moves to. `changed-paths` fetches that one
+--- train held to the check, as one holds every commit main moves to. `changed-paths` fetches that one
 --- commit into the checkout (from origin, with the credentials
 --- actions/checkout keeps), writes every path HEAD adds, changes or
 --- removes since it to OUT, one a line, and `paths=<OUT>` to
@@ -61,10 +61,10 @@ local whole <const> = StepEnv.whole
 -- What assemble and the regressions run on that a pull request's other
 -- steps hold too little of: the pinned driver, the fixtures, and what
 -- sets them up. A path named here, or one under a directory named (ending
--- in `/`). Not the rest of the tree, which the queue's `product` job
+-- in `/`). Not the rest of the tree, which a train's `product` job
 -- covers.
 local product_paths <const>: {string} = {
-  "ci/cosmic-driver.pin", "ci/fixtures/", "ci/testdata/portable/", "ci/fixture.tl", "ci/orchestration.tl",
+  "ci/cosmic-driver.pin", ".github/workflows/ci.yml", "ci/fixtures/", "ci/testdata/portable/", "ci/fixture.tl", "ci/orchestration.tl",
   "ci/artifact_row.tl", "ci/launch.tl", "ci/launcher_fixture.tl", "ci/launcher_setup.tl", "ci/product_setup.tl",
   "ci/runtime_setup.tl", "test/portable/", "bin/cosmic-bootstrap", "bin/zig", "bin/zig.pin", "build.zig",
 }

@@ -24,13 +24,12 @@ local PrereleaseSweep = require("ci.prerelease_sweep")
 local ReleasePromote = require("ci.release_promote")
 local Runner = require("ci.runner")
 local Report = require("ci.report")
-local Requeue = require("ci.requeue")
 local Review = require("ci.review")
 local ReviewOpen = require("ci.review_open")
 local State = require("ci.state")
 local Unentered = require("ci.unentered")
 local SuiteOutput = require("ci.suite_output")
-local QueueRef = require("ci.queue_ref")
+local RefCaches = require("ci.ref_caches")
 local Verdicts = require("ci.verdicts")
 local ZigMirrors = require("ci.zig_mirrors")
 local ZigPrune = require("ci.zig_prune")
@@ -134,12 +133,10 @@ local commands: {string:Command} = {
     usage = "SINCE|whole", handler = Verdicts.trim_command },
   ["checks-seal"] = { about = "seal the tree checks' memo at PATH for a save: keep the rows used since SINCE, in one file",
     usage = "PATH [SINCE]", handler = ChecksSeal.command },
-  ["queue-ref-caches"] = { about = "fail a merge-queue run whose own ref, GITHUB_REF, holds a cache, which only code it ran could have saved",
-    usage = "", handler = QueueRef.ref_caches_command },
+  ["ref-caches"] = { about = "fail a train's run whose own ref, GITHUB_REF, holds a cache, which only code a run of it ran could have saved",
+    usage = "", handler = RefCaches.command },
   ["github-reach"] = { about = "fail where the pinned driver gets no answer from GitHub's API",
     usage = "", handler = Github.reach_command },
-  ["queue-head"] = { about = "say which commits a merge-queue run tests (the entry's) and where its pull request's branch is",
-    usage = "", handler = QueueRef.head_command },
   ["zig-prune"] = { about = "remove the zig build outputs no manifest of a current step vouches for",
     usage = "", handler = ZigPrune.prune_command },
   ["zig-restat"] = { about = "take restored zig caches' new inodes into their manifests",
@@ -174,8 +171,6 @@ local commands: {string:Command} = {
     usage = "", handler = ReleasePromote.command },
   ["unentered-join"] = { about = "fail for a C function none of the checked suite's shares entered, from each share's list",
     usage = "DIR", handler = Unentered.command },
-  requeue = { about = "after a merge queue run that passed, put its pull request back in the queue where the queue dropped it",
-    usage = "", handler = Requeue.command },
   fuzz = { about = "fuzz every property on the checked core, for fuzz.yml",
     usage = "", handler = Fuzz.fuzz },
   ["fuzz-cancelled"] = { about = "say how far a cancelled fuzz run got",

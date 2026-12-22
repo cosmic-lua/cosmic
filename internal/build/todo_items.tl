@@ -118,7 +118,7 @@ Todos.KINDS = { "idea", "friction", "flake" }
 Todos.AREAS = {
   { name = "agent", about = "the coding agent, its prompt, host functions and evals" },
   { name = "check", about = "the type checker, fix, and lint rules" },
-  { name = "ci", about = "CI, the merge queue, prerelease and test speed" },
+  { name = "ci", about = "CI, trains, prerelease and test speed" },
   { name = "codec", about = "base64, hex, UTF-8 and other encodings" },
   { name = "fake", about = "cosmic.fake and test helpers" },
   { name = "http", about = "HTTP client and server, TLS, MIME" },

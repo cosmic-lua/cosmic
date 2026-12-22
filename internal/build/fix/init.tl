@@ -37,7 +37,7 @@
 --- (`cosmic fix --check --changed $(git diff --name-only main)`): it checks only those, yet reports as a run over the whole
 --- tree would, making every check that spans files over all of it ([`fix.narrowed`]). Where a path named is part of what
 --- checks each file alone (the C rules, the readers of Teal), it covers the whole tree, and says why. A branch's CI runs it
---- in place of the whole tree's check; the merge queue still runs that.
+--- in place of the whole tree's check; main's push still runs that.
 ---
 --- In any project it also holds the links in comments and Markdown to resolving ([`internal.build.links`]): each Teal and C file it
 --- covers, and each Markdown and Zig file, whose layout it never changes. A plain code span that would link to one thing

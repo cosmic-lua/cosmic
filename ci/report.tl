@@ -1,6 +1,6 @@
 -- `driver.tl report`: what CI's recent runs took and what their suites
 -- ran, the figures that CI-speed decisions are made on. For the last N completed runs of ci.yml of one event
--- (merge_group by default; a push's on main), newest first, it reads
+-- (push by default, main's), newest first, it reads
 -- through GitHub's REST API (github_api.tl, with `GH_TOKEN` or
 -- `GITHUB_TOKEN`) each run's jobs
 -- and their steps' times and each leg's `ci-driver-<leg>` artifact, the
@@ -106,7 +106,7 @@ end
 
 --- The join job of ci.yml (`ci`): every other job of a run
 --- is a job of the platform matrix, named by its leg (or,
---- on a pull request and in the queue, `check` or `product`, a part of linux-x86_64's)
+--- on a pull request and a train, `check` or `product`, a part of linux-x86_64's)
 --- or a job of the checked suite (`linux-x86_64-checked`, its shares, its
 --- narrowing run), which run beside them.
 local join_job <const> = "ci"
@@ -123,7 +123,7 @@ local slowest_steps <const> = 3
 function Report.spec(): {string:Flags.Option}
   return {
     ["--runs"] = { value = "n", about = "how many completed runs to report (1 to 100; 10)" },
-    ["--event"] = { value = "event", about = "the event whose runs to report (merge_group)" },
+    ["--event"] = { value = "event", about = "the event whose runs to report (push)" },
     ["--branch"] = { value = "branch", about = "the branch whose runs to report (main for push)" },
     ["--repo"] = { value = "owner/name",
       about = "the repository ($GITHUB_REPOSITORY, else cosmic-lua/cosmic)" },
@@ -711,7 +711,7 @@ local function word(value: string): boolean
 end
 
 --- A branch's name as the runs list takes it: `word`'s, and "/" between
---- them (feature/x, gh-readonly-queue/main/pr-1-...), with no ".."
+--- them (feature/x, train/1), with no ".."
 --- and no "/" at either end.
 local function branch_name(value: string): boolean
   return value:match("^[%w_./-]+$") ~= nil and not value:find("..", 1, true) and
@@ -732,7 +732,7 @@ function Report.answer(got: Flags.Parsed, env: {string:string},
   if runs == nil or runs < 1 or runs > 100 then
     return refuse("--runs must be a whole number from 1 to 100")
   end
-  local event = got.values["--event"] or "merge_group"
+  local event = got.values["--event"] or "push"
   local branch = got.values["--branch"]
   if branch == nil and event == "push" then branch = "main" end
   local repository = got.values["--repo"] or env["GITHUB_REPOSITORY"] or ""

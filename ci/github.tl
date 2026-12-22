@@ -52,9 +52,9 @@ local record Github
   --- `host.fetch`, with the reason a failed lookup gives printed, so a
   --- step's log says why it asked again.
   ask: function(host: Host, path: string, paginate: boolean, seconds: integer): {string}?
-  --- `driver.tl github-reach`: 1 where GitHub's API answers `host` none of
-  --- three requests, else 0. ci.yml runs it on a pull request that moves
-  --- the driver's pin.
+  --- `driver.tl github-reach`: 0 where GitHub's API answers one of `host`'s
+  --- three requests with success, else 1. ci.yml runs it on a pull request
+  --- that runs the product's parts, one that moves the driver's pin among them.
   reach: function(host: Host): integer
   reach_command: function(argv: {string}): integer
 end
@@ -135,7 +135,7 @@ function Github.reach(host: Github.Host): integer
       return 0
     end
   end
-  host.print("github-reach: GitHub's API answered the pinned driver none of 3 requests")
+  host.print("github-reach: none of the pinned driver's 3 requests of GitHub's API succeeded")
   return 1
 end
 
