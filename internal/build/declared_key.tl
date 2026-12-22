@@ -832,12 +832,11 @@ local function parsed_parts(spelled: string): declared_key.ProgramParts?
   return { rest = rest, rows = rows }
 end
 
---- The parts of the program at `path`, which `st` describes ([`declared_key.program_parts`]), or nil and why. Remembered
---- as [`program`] is, so a run after an edit to a test, which moves no program, digests none of it.
-
 -- TODO: digest the program and its parts in one pass: a run that needs both of a new program digests its database
 -- twice. It waits on nothing.
 
+--- The parts of the program at `path`, which `st` describes ([`declared_key.program_parts`]), or nil and why. Remembered
+--- as [`program`] is, so a run after an edit to a test, which moves no program, digests none of it.
 local function remembered_parts(digests: declared_key.Digests, path: string,
                                 st: sys.Stat): declared_key.ProgramParts?, string
   local spelled = remembered(digests, parts_name(path), st, function(data: string): string

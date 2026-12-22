@@ -1377,7 +1377,7 @@ end
 
 --- Whether this run takes account of what its tests read of the program: every run but one given COSMIC_TEST_LAUNCHER,
 --- as one a test starts is ([`launcher_env`]). That one does where COSMIC_TEST_OBSERVED is set, and where an earlier run
---- kept a test's reads, in this checkout or the shared verdicts, or none can be told: a failure must forget them
+--- kept a test's reads, in this checkout or the shared verdicts, or it cannot be told: a failure must forget them
 --- ([`observed_keep`]), or a later run stands on the pass before it. Worked out once a run.
 local function observes(rec: Recording): boolean
   local observing = rec.observing
@@ -1487,7 +1487,7 @@ function test_key.observed_summary(rec: Recording): string?
     said = said .. "; " .. tostring(every) .. " read every module: " .. table.concat(reasons, ", ")
   end
   if observed.unkept ~= "" then
-    said = said .. "; a record of what one read was not kept: " .. observed.unkept
+    said = said .. "; a record of what one read was not kept, or not read back: " .. observed.unkept
   end
   return said
 end

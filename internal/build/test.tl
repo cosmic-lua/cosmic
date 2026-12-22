@@ -3810,14 +3810,14 @@ local class Removal
   end
 end
 
+-- TODO: forget kept reads where a run is rolled back. `rec.owed.unread` names the tests whose `observed_verdicts` rows
+-- it had deleted; the rollback brings those back, so a later run whose key moved can stand on the pass before a failure.
+-- Delete them again beside the tombstones here; where a finished run's commit is aborted ([`work.abort`]), no tombstone
+-- is written either, and both are due. It waits on nothing.
+
 --- An incomplete run contributes no passes or coverage, but its completed
 --- failures disprove old passes. Keep only those tombstones after rolling
 --- back the run, and remove only their keys from the shared cache.
-
--- TODO: forget what the failed tests read too: the rollback takes back the DELETE of [`test_key.keep`]'s
--- `observed_verdicts` rows, so a later run whose key moved can stand on the pass before the failure. Delete the
--- `owed.unread` rows beside the tombstones here, and where a finished run aborts. It waits on nothing.
-
 local function cancel_records(ctx: Run)
   local rec, handle = assert(ctx.rec), assert(ctx.handle)
   local ok, trouble = work.rollback(handle)

@@ -165,14 +165,15 @@ local function test_a_run_a_test_starts_keeps_no_reads(tmp: string)
   assert(unasked:find("1 ran, 0 stood", 1, true) and not unasked:find("observed reads:", 1, true), unasked)
 end
 
---- A failure in a run given COSMIC_TEST_LAUNCHER forgets the pass an earlier run kept with what it read, where
---- `forget` leaves that pass alone in one of the two places it is kept.
+--- A failure in a run given COSMIC_TEST_LAUNCHER forgets the pass an earlier run kept with what it read; `forget`
+--- first drops that pass from one of the two places it is kept, so the other alone holds it.
 local function check_forgets(tmp: string, forget: function(project: Project))
   local flag = assert(Fs.absolute(tmp)) .. "/flag"
   local project = project_in(tmp, flagged_source(flag))
   project.env["COSMIC_TEST_LAUNCHER"] = "x"
   local kept = project:run("kept")
   assert(kept:find("1 ran, 0 stood", 1, true), kept)
+  assert(kept:find("; 1 that passed read ", 1, true), kept)
   -- Kept under another key, as before an edit to a module the test does not read: the failure's own names no pass.
   edit(project.cache, "UPDATE declared_v1 SET key = 'was ' || key; UPDATE observed_v1 SET verdict = 'was ' || verdict")
   forget(project)

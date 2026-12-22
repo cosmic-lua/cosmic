@@ -145,7 +145,7 @@ local record test_state
     mut told: integer
     mut all: mut {string:integer}
     mut names: integer
-    --- Why a record of what one read was not kept, the first time one was not, or "": it only spares a later run
+    --- Why a record of what one read was not kept, or those kept were not read, the first time, or "": it only spares a later run
     --- the test, so no failure of the run.
     mut unkept: string
   end
