@@ -2868,9 +2868,8 @@ end
 --- for its share, which saves no verdicts; every other run runs each whole, as one job: `linux-x86_64-checked`, whose
 --- run checks the C functions, which a share cannot (internal/build/test.tl), and `linux-x86_64-checked-narrowing`.
 --- Whole, the checked suite took 1738-1749 s of its 1860 s deadline and missed it on slower runners (45557741219);
---- the narrowing suite took 1276 and 1289 s of its 1260 s deadline (#4241, #4245). The performance fixture runs in
---- the third checked share, and once elsewhere. Each phase keys its verdicts under a worker of its own, and each
---- job's uploads are named for it, so the shares' do not collide.
+--- the narrowing suite took 1276 and 1289 s of its 1260 s deadline (#4241, #4245). Each phase keys its
+--- verdicts under a worker of its own, and each job's uploads are named for it, so the shares' do not collide.
 local function test_the_queue_runs_each_checked_phase_in_three_shares()
   local checked = job_of(ci_workflow().jobs, "checked")
   assert(checked.name == "${{ matrix.name }}", "the checked job is not named for its share")
@@ -2878,23 +2877,22 @@ local function test_the_queue_runs_each_checked_phase_in_three_shares()
     local out: mut {string} = {}
     for _, entry in ipairs(legs_of(checked, kind)) do
       if entry["phase"] == phase then
-        out[#out + 1] = assert(entry["name"]) .. "=" .. assert(entry["shard"]) .. "=" .. assert(entry["performance"]) ..
-          "=" .. assert(entry["worker"])
+        out[#out + 1] = assert(entry["name"]) .. "=" .. assert(entry["shard"]) .. "=" .. assert(entry["worker"])
       end
     end
     table.sort(out)
     return table.concat(out, " ")
   end
   local queue: {string: string} = {
-    checked = "linux-x86_64-checked-1=1/3=skip=linux-x86_64-checked linux-x86_64-checked-2=2/3=skip=linux-x86_64-checked " ..
-      "linux-x86_64-checked-3=3/3=run=linux-x86_64-checked",
-    narrowing = "linux-x86_64-checked-narrowing-1=1/3=skip=linux-x86_64-checked-narrowing " ..
-      "linux-x86_64-checked-narrowing-2=2/3=skip=linux-x86_64-checked-narrowing " ..
-      "linux-x86_64-checked-narrowing-3=3/3=skip=linux-x86_64-checked-narrowing",
+    checked = "linux-x86_64-checked-1=1/3=linux-x86_64-checked linux-x86_64-checked-2=2/3=linux-x86_64-checked " ..
+      "linux-x86_64-checked-3=3/3=linux-x86_64-checked",
+    narrowing = "linux-x86_64-checked-narrowing-1=1/3=linux-x86_64-checked-narrowing " ..
+      "linux-x86_64-checked-narrowing-2=2/3=linux-x86_64-checked-narrowing " ..
+      "linux-x86_64-checked-narrowing-3=3/3=linux-x86_64-checked-narrowing",
   }
   local whole: {string: string} = {
-    checked = "linux-x86_64-checked==run=linux-x86_64-checked",
-    narrowing = "linux-x86_64-checked-narrowing==skip=linux-x86_64-checked-narrowing",
+    checked = "linux-x86_64-checked==linux-x86_64-checked",
+    narrowing = "linux-x86_64-checked-narrowing==linux-x86_64-checked-narrowing",
   }
   for _, phase in ipairs({ "checked", "narrowing" }) do
     assert(shares("queue", phase) == queue[phase], "the queue's " .. phase .. " shares: " .. shares("queue", phase))
@@ -2919,8 +2917,6 @@ local function test_the_queue_runs_each_checked_phase_in_three_shares()
     "the share does not reach the suite, or a share keys its verdicts apart")
   assert(param(step_with_id(checked.steps, "verdicts"), "host") == "${{ matrix.worker }}",
     "a phase restores another phase's verdicts")
-  local performance = step_named(checked.steps, "check performance fixture histories on the checked core")
-  assert(performance["if"] == "matrix.performance == 'run'", "the performance fixture runs in no share or in several")
   for _, id in ipairs({ "checked-suite", "checked-narrowing" }) do
     local phase = if id == "checked-suite" then "checked" else "narrowing" end
     assert(step_with_id(checked.steps, id)["if"] == "matrix.phase == '" .. phase .. "'", id .. " runs in the other phase")

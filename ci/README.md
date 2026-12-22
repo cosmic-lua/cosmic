@@ -183,14 +183,6 @@ last candidate, for a fixture edit. It remakes the product and the runtime, so r
 `internal/build/identity`, the seed or the startup handshake passed the suite and
 `fix --check` and failed this fixture in PR CI (PRs #4561 and #4563).
 
-`ci/run-local build performance` runs only the performance lifecycle
-regression ([`fixtures/performance_test.tl`]) on the product the booted tree
-makes, as `assemble` makes it. A build-history break in internal/build/perf.tl
-passed the suite and failed only this fixture in PR CI (#4742). After the
-`build` phase it takes about 20 s; `ci/run-local performance` runs it again
-on the last candidate. It remakes the product, so run `assemble` again
-before a later `fixtures` or `portable`.
-
 Like gating CI, run-local sets `COSMIC_CI_FIXED_POINT=skip` unless the
 caller sets it, so `fixtures` skips the fixed-point regression. Gating CI
 skips it as its slowest fixture; on a host of four CPUs its compiles also
@@ -986,7 +978,6 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/zig_mirrors_test.tl`]: zig_mirrors_test.tl
 [`ci/zig_prune.tl`]: zig_prune.tl
 [`Fixture.figure`]: fixture.tl
-[`fixtures/performance_test.tl`]: fixtures/performance_test.tl
 [`fixtures/self_rebuild_test.tl`]: fixtures/self_rebuild_test.tl
 [`Islands.complaint`]: islands.tl
 [`Islands.paths`]: islands.tl

@@ -1501,7 +1501,7 @@ To time full test execution, delete only the rows of the `verdicts`
 table in the build directory's `build.db`, and run with
 `COSMIC_VERDICT_CACHE=0`. Keep the staged database. Report the `ran`
 and `stood` counts with the elapsed time. [`doc/performance.md`] covers
-the repository's own timing fixtures, not this recipe.
+the benches of the tool itself.
 
 `bin/cosmic db` names the databases by their paths.
 
