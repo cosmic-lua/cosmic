@@ -1,9 +1,9 @@
---- `cosmic sql [--db <path> | --build | --store] [--to csv|ndjson] <statement>`: runs
---- one SQL statement, read-only (SQLite itself refuses a write). By
---- default it runs against the projection in the build directory, or the
---- binary's own database when there is none. An option names another
---- database. The build directory is the working directory's only, never
---- that of a project above it.
+--- `cosmic sql '<statement>' [<file>...]`: runs one SQL statement,
+--- read-only (SQLite itself refuses a write), on the files after it. With
+--- no file it runs on the projection in the build directory, and
+--- `--build` on the build's working database. The build directory is the
+--- working directory's only, never that of a project above it; where there
+--- is none, name a file.
 ---
 --- Nothing is built or staged. The projection is what the last run that
 --- builds wrote: `cosmic test`, `build`, `fix`, `docs`, `uses`, or running
@@ -18,38 +18,40 @@
 --- - A statement that starts with an SQL comment, `--`, is read as an
 ---   option unless `--` comes before it.
 ---
---- Data files:
+--- Files:
 ---
---- `cosmic sql --from <file> ['<statement>']` asks the question of a data
---- file instead. Use it to count, filter, join and sum, where `cosmic json`
---- only looks values up:
+--- Use it to count, filter, join and sum, where `cosmic json` only looks
+--- values up:
 ---
----     cosmic sql --from accounts.json 'SELECT type, sum(balance) FROM accounts GROUP BY type'
+---     cosmic sql 'SELECT type, sum(balance) FROM accounts GROUP BY type' accounts.json
 ---
---- Each `--from` is loaded as a table of an in-memory database, named for
---- the file's stem. `--from name=file` gives the name, and `-` reads
---- standard input.
+--- Each data file is loaded as a table of an in-memory database, named for
+--- the file's stem. `name=file` gives the name, and `-` reads standard
+--- input, as the table `stdin`.
 ---
 --- - The file is read as JSON; as JSON Lines for `.jsonl` and `.ndjson`;
 ---   as CSV for `.csv`; as TSV for `.tsv` and `.tab`. `--as
 ---   json|ndjson|csv|tsv` overrides the extension, and standard input
 ---   needs it.
---- - `--as`, `--at '<path>'` and `--raw` apply to the `--from` before
----   them. `--at` reads the rows from the array at a path: a JSONPath
----   query that names one value, as `cosmic json` reads it
----   (`--at '$.data.rows'`, indices from 0). A CSV or TSV has no path.
---- - With no statement, it prints each table's row count, its columns
----   with the types stored, and a sample row.
+--- - `--as`, `--at '<path>'` and `--raw` apply to the file before them, or
+---   to the only file wherever they stand. `--at` reads the rows from the
+---   array at a path: a JSONPath query that names one value, as `cosmic
+---   json` reads it (`--at '$.data.rows'`, indices from 0). A CSV or TSV
+---   has no path.
+--- - Files with no statement are described: each table's row count, its
+---   columns with the types stored, and a sample row.
 --- - The error for a missing column or table names the ones there are.
+--- - The first word is a file, not a statement, when a file of that name is
+---   there. Write one whose name begins with `-` or has a `=` with its
+---   directory: `./x=y.csv`.
 ---
---- A `--from` file that opens with SQLite's header is a database, not
---- data, whatever its extension: `cosmic sql --from sessions.db` reads it
---- as `--db sessions.db` does. Give it alone: it joins no data file, and
---- takes no `name=`, `--as`, `--at` or `--raw`. With no statement, `--from`
---- or `--db` on a database, or `--build`, lists each table and view with
---- its row count and its columns' declared types. `--db -` reads a
---- database from standard input, kept in a file while the statement runs:
---- `ssh host cat app.db | cosmic sql --db - 'SELECT count(*) FROM users'`.
+--- A file that opens with SQLite's header is a database, not data,
+--- whatever its extension: `cosmic sql 'SELECT * FROM users' app.db`. Give
+--- it alone: it joins no other file, and takes no `name=`, `--as`, `--at`
+--- or `--raw`. With no statement, a database, or `--build`, lists each
+--- table and view with its row count and its columns' declared types. A
+--- database on standard input is kept in a file while the statement runs:
+--- `ssh host cat app.db | cosmic sql 'SELECT count(*) FROM users' -`.
 --- Only the file comes through the pipe: commits still in its `-wal` are
 --- not read.
 ---
@@ -100,7 +102,7 @@
 ---   keeps it.
 --- - `--to ndjson` writes one JSON object per row, with the columns as
 ---   its members, in order. A repeated name gets `_2`. A result of one
----   column named `_json`, as `--from` gives for each JSON row, is written as
+---   column named `_json`, as each row of a JSON file has, is written as
 ---   that object's text, which holds the row's members with its keys in
 ---   byte order; a CSV's own `_json` column is a cell like any other. A
 ---   blob, an infinity, text or a name that is not UTF-8, or a `_json` that
@@ -108,8 +110,8 @@
 ---   is named.
 ---
 --- It exits 0 when the statement ran, with rows or none. It exits 1 when
---- the database or the statement failed (a write too), or when a `--from`
---- file cannot be read or loaded. It exits 2 for a command line it cannot
+--- the database or the statement failed (a write too), or when a file
+--- cannot be read or loaded. It exits 2 for a command line it cannot
 --- read.
 --- @public
 
@@ -117,25 +119,23 @@ local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
   about = "read-only SQL on a database or data files",
-  usage = "[--from <file|-> | --db <path|-> | --build | --store] ['<statement>']",
+  usage = "['<statement>'] [--build | [<name>=]<file|-> [--as <format>] [--at <path>] [--raw] ...]",
   examples = {
-    { line = "--from sales.csv 'SELECT region, sum(amount) FROM sales GROUP BY region'", about = "query a CSV file" },
-    { line = "--from accounts.json", about = "list a file's columns and a sample row" },
-    { line = "--from sessions.db", about = "list a SQLite database's tables, columns and row counts" },
-    { line = "--build 'SELECT count(*) FROM modules'", about = "query the build database" },
+    { line = "'SELECT region, sum(amount) FROM sales GROUP BY region' sales.csv", about = "query a CSV file" },
+    { line = "accounts.json", about = "list a file's columns and a sample row" },
+    { line = "sessions.db", about = "list a SQLite database's tables, columns and row counts" },
+    { line = "--build 'SELECT count(*) FROM runs'", about = "query the build database: the tests run" },
   },
   spec = {
-    ["--db"] = { value = "path", about = "run against this file", dash = "input" },
     ["--build"] = { about = "run against the build directory's build.db" },
-    ["--store"] = { about = "run against the binary's own; only PRAGMA data_version" },
-    ["--from"] = { value = "file", about = "load a data file as a table " ..
-        "named for its stem, or `name=file`; repeat for a join. A SQLite database is read as itself, as --db reads it",
-      dash = "input" },
-    ["--as"] = { value = "format", about = "read the --from before it as json, ndjson, csv " ..
+    ["--db"] = { moved = "name the file after the statement: `cosmic sql '<statement>' <file>`" },
+    ["--from"] = { moved = "name the file after the statement: `cosmic sql '<statement>' <file>`" },
+    ["--store"] = { moved = "`cosmic docs` and `cosmic uses` read what the binary carries" },
+    ["--as"] = { value = "format", about = "read the file before it as json, ndjson, csv " ..
         "or tsv, rather than by its extension" },
-    ["--raw"] = { about = "keep every cell of the csv or tsv --from before it as text: " ..
+    ["--raw"] = { about = "keep every cell of the csv or tsv file before it as text: " ..
         "no number is read, an empty cell is '' not NULL" },
-    ["--at"] = { value = "path", about = "read the --from before it from the array at this " ..
+    ["--at"] = { value = "path", about = "read the file before it from the array at this " ..
         "JSONPath ($.data.rows), not the document" },
     ["--to"] = { value = "format", choices = { "csv", "ndjson" }, about = "write the rows in this format; " ..
         "TSV when not given" },

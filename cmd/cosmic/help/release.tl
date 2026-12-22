@@ -5,8 +5,9 @@
 --- release. Each holds `cosmic`, which starts on every system through its
 --- launcher, and the newer ones a host program `cosmic-<system>` for each
 --- system (`cosmic pack --without launcher`). `get` and `pin` take
---- `cosmic`. A cosmic built before the host programs passes over every
---- release that holds them: download a newer cosmic by its URL first.
+--- `cosmic`; other assets are ignored. (An older cosmic that needs
+--- exactly three assets passes over every release that holds host
+--- programs: download a newer cosmic by its URL first.)
 ---
 --- Finding a release:
 ---

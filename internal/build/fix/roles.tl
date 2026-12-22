@@ -31,7 +31,7 @@ local record Roles
     "method_colon"
     -- `(` of a call, a parameter list or an `import`: tight on both sides
     "call_open"
-    -- `(` of a parenthesized expression or of the pattern of a `match` arm: tight after
+    -- `(` of a parenthesized expression: tight after
     "group_open"
     -- any `)`: tight before
     "paren_close"
@@ -166,7 +166,7 @@ function Roles.of(chunk: Ast.Chunk): Roles.Roled
     local first = if head == nil then nil else head end
     local second = kids[2]
     local next_one = if second == nil then nil else second end
-    if kind == "Paren" or kind == "MatchArm" then
+    if kind == "Paren" then
       mark(base.first, "(", "group_open")
     elseif kind == "MethodCall" then
       if first ~= nil then

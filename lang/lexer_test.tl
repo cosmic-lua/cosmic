@@ -588,7 +588,7 @@ local function test_a_whole_program_lexes_with_its_places()
     "",
     "local function show(r: Reply?): string",
     "  match fetch() do",
-    "    | (true, body) then return body",
+    "    | string body then return body",
     "  end",
     "  return if r then r.body else \"\" end",
     "end",
@@ -596,7 +596,7 @@ local function test_a_whole_program_lexes_with_its_places()
   }, "\n")
   local lexed = lex(source)
   assert(#lexed.errors == 0)
-  assert(shape(source):find("keyword:match identifier:fetch (:( ):) keyword:do op:| (:( keyword:true", 1, true))
+  assert(shape(source):find("keyword:match identifier:fetch (:( ):) keyword:do op:| identifier:string identifier:body", 1, true))
   assert(shape(source):find("keyword:return keyword:if identifier:r keyword:then", 1, true))
 end
 

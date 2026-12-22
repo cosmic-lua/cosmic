@@ -18,7 +18,7 @@
 ---
 --- Like `cosmic json` it prints no summary: its standard output is the
 --- code, or the text read. Exit 0 is ok, 1 a text too large for a code
---- of the allowed versions at the level or a drawing that holds no code
+--- at the level or a drawing that holds no code
 --- it can read, 2 a command line it refuses, 5 an input it cannot read or a
 --- write that failed. Complaints go to standard error as
 --- `cosmic: qr: ...`. Its `spec` (cmd/cosmic/verb_spec.tl) is `bare`.
@@ -38,7 +38,7 @@ local record verb
   record Io is bare.Io
     --- Standard input: [`bare.stdin`].
     stdin: bare.Stdin
-    --- Writes a file whole: [`Fs.write`].
+    --- Writes a file whole: [`Flags.write`].
     write: function(path: string, data: string): boolean, string
     --- Reads a file whole: [`Fs.read`].
     read: function(path: string): string?, string
@@ -50,14 +50,14 @@ local LEVELS <const>: {string: Qr.Level} = { L = "L", M = "M", Q = "Q", H = "H" 
 --- What the command line asks for.
 local record Request
   mut level: Qr.Level
-  mut max_version: integer
   mut quiet: integer
   mut invert: boolean
   mut ascii: boolean
   mut color: boolean
-  mut svg?: string
+  mut svg: boolean
   mut scale: integer
-  mut title?: string
+  --- `-o`: the file the drawing goes to, nil for standard output.
+  mut out?: string
   mut text?: string
   --- `read`: the drawing to read, "-" for standard input.
   mut reading?: string
@@ -72,25 +72,30 @@ local function arguments(command: string, parsed: Flags.Parsed): Request?, strin
     end
     local file = parsed.words[1] or "-"
     if file == "" then return nil, bare.empty_file end
-    return { level = "M", max_version = 40, quiet = 4, invert = false, ascii = false, color = false, scale = 8,
+    return { level = "M", quiet = 4, invert = false, ascii = false, color = false, svg = false, scale = 8,
       reading = file }, ""
   end
   -- The spec's choices, bounds and defaults hold these: Flags.parse refused any other value.
   local request: Request = { level = assert(LEVELS[assert(parsed.values["--level"])]),
-    max_version = assert(parsed.integers["--max-version"]), quiet = assert(parsed.integers["--border"]),
+    quiet = assert(parsed.integers["--border"]),
     invert = parsed.set["--invert"] == true, ascii = parsed.set["--ascii"] == true,
     color = parsed.set["--color"] == true, scale = assert(parsed.integers["--scale"]),
-    svg = parsed.values["--svg"], title = parsed.values["--title"] }
-  if request.svg == nil then
+    svg = parsed.set["--svg"] == true, out = parsed.values["-o"] }
+  if request.out == "" then return nil, bare.empty_file end
+  local first = parsed.words[1] or ""
+  if not request.svg then
     -- `all` holds what the line gave; `values` holds --scale's default too.
-    for _, name in ipairs({ "--scale", "--title" }) do
-      if parsed.all[name] ~= nil then return nil, name .. " is for --svg" end
+    if parsed.all["--scale"] ~= nil then return nil, "--scale is for --svg" end
+    if (request.out or ""):match("%.svg$") ~= nil then
+      return nil, "-o " .. tostring(request.out) .. " names an SVG image: add --svg to draw one"
     end
+  elseif request.out == nil and (first == "-" or first:match("%.svg$") ~= nil) then
+    -- The old `--svg <file>`, by the names it was given: any other name reads as text.
+    return nil, "--svg takes no file: -o " .. first .. " names the output, and -o - prints a code of all the words"
   else
     for _, name in ipairs({ "--invert", "--ascii", "--color" }) do
       if parsed.set[name] == true then return nil, name .. " is for text, not --svg" end
     end
-    if request.svg == "" then return nil, bare.empty_file end
   end
   if request.color and request.invert then
     return nil, "--invert is for a drawing without --color, which paints its own ground"
@@ -103,11 +108,7 @@ local standard: verb.Io = {
   out = bare.out,
   err = bare.err,
   stdin = bare.stdin,
-  write = function(path: string, data: string): boolean, string
-    local wrote, why = Fs.write(path, data)
-    if not wrote then return false, tostring(why) end
-    return true, ""
-  end,
+  write = Flags.write,
   read = function(path: string): string?, string
     local text, why = Fs.read(path)
     if text == nil then return nil, tostring(why) end
@@ -165,19 +166,16 @@ local function run_read(given: verb_spec.Read, to: verb.Io): integer
     complain("the text is empty; give the text or pipe it in")
     return bare.undone
   end
-  local code, why = Qr.encode(text, { level = request.level, max_version = request.max_version })
+  local code, why = Qr.encode(text, { level = request.level })
   if code == nil then
     complain((why.message:gsub("^qr: ", "")))
     return bare.failed
   end
-  local svg = request.svg
-  if svg == nil then
-    return bare.written(complain, to.out(Qr.text(code, { quiet = request.quiet, invert = request.invert,
-      ascii = request.ascii, color = request.color })))
-  end
-  local image = Qr.svg(code, { quiet = request.quiet, scale = request.scale, title = request.title }) .. "\n"
-  if svg == "-" then return bare.written(complain, to.out(image)) end
-  local ok, write_why = to.write(svg, image)
+  local drawing = if request.svg then Qr.svg(code, { quiet = request.quiet, scale = request.scale }) .. "\n" else
+    Qr.text(code, { quiet = request.quiet, invert = request.invert, ascii = request.ascii, color = request.color }) end
+  local out = request.out
+  if out == nil or out == "-" then return bare.written(complain, to.out(drawing)) end
+  local ok, write_why = to.write(out, drawing)
   if not ok then
     complain(write_why)
     return bare.undone
@@ -185,8 +183,8 @@ local function run_read(given: verb_spec.Read, to: verb.Io): integer
   return bare.ok
 end
 
---- `cosmic qr [options] [text...]`: prints the code of the text, or
---- writes its SVG, or with `read` prints the text of a code drawn,
+--- `cosmic qr [options] [text...]`: prints the code of the text or its
+--- SVG, or writes it to a file, or with `read` prints the text of a code drawn,
 --- and returns the exit code: 0 ok, 1 a text too large or a drawing it
 --- cannot read, 2 a command line it refuses, 5 an input or a write it could not use.
 --- @param argv the command line, `qr` at slot 1

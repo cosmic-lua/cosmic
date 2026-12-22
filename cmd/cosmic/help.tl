@@ -311,6 +311,8 @@ local function index_help(): string
       "  cosmic docs              every module of the standard library",
       "  cosmic docs <module>     a module, or a symbol such as Fs.read",
       "  cosmic - [args]          run the Teal that standard input holds",
+      "  cosmic --profile <dir> <file.tl|verb> ...",
+      "                           record where a command's time goes",
       "  - for a file             standard input or output, where help says so",
       "",
       "Lua's io, os and debug are absent (print stays): `cosmic docs",

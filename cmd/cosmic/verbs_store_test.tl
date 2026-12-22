@@ -75,8 +75,8 @@ local function test_help_takes_a_verb(tmp: string)
   local late = verbs_fixture.expect(tmp, "help", { "test", "good", "--jobs", "2", "--help" }, 0).stdout
   assert(late:find("`cosmic test", 1, true), late)
   local _ = verbs_fixture.expect(tmp, "help", { "sql", "SELECT 1", "-h" }, 0)
-  -- Not after a "--": there "-h" is the statement, which fails as SQL.
-  local _ = verbs_fixture.expect(tmp, "sql", { "sql", "--", "-h" }, 1)
+  -- Not after a "--": there "-h" is the statement, with no file to ask.
+  local _ = verbs_fixture.expect(tmp, "sql", { "sql", "--", "-h" }, 2)
   local refused = verbs_fixture.expect(tmp, "help", { "help", "tset" }, 2)
   local err = refused.stderr
   assert(err:find("help: no such verb: tset; did you mean test?", 1, true), err)
@@ -226,9 +226,9 @@ local function test_help_is_a_short_index_of_every_verb(tmp: string)
     end
     assert(all:find(assert(command.about), 1, true), verb .. " has no line:\n" .. all)
   end
-  -- A line a verb, and about 30 more: the guides, a heading and a blank
+  -- A line a verb, and about 32 more: the guides, a heading and a blank
   -- line a group, and the closing pointers.
-  assert(lines <= #Cli.order + alone + 32, tostring(lines) .. " lines:\n" .. all)
+  assert(lines <= #Cli.order + alone + 34, tostring(lines) .. " lines:\n" .. all)
   -- A usage follows the word that names its verb, or what is typed
   -- where a verb has no word of its own.
   for _, line in ipairs({ "\n  cosmic test [selector...]  ", "\n  cosmic <file.tl|-> [args]  ",
@@ -237,7 +237,7 @@ local function test_help_is_a_short_index_of_every_verb(tmp: string)
     assert(all:find(line, 1, true), line .. ":\n" .. all)
   end
   for _, pointer in ipairs({ "cosmic help <verb>", "cosmic help exit", "cosmic docs <module>",
-      "cosmic.removed" }) do
+      "cosmic --profile <dir> <file.tl|verb> ...", "cosmic.removed" }) do
     assert(all:find(pointer, 1, true), pointer .. ":\n" .. all)
   end
   assert(not all:find("--jobs", 1, true), all)
@@ -479,8 +479,9 @@ local function test_sql_never_stages_the_tree(tmp: string)
     end
     return readdir(...)
   end
+  assert(Fs.write(tmp .. "/one.csv", "n\n1\n"))
   local ok, asked = pcall(function(): string
-    local said = verbs_fixture.expect(tmp, "sql", { "sql", "SELECT 1" }, 0).stdout
+    local said = verbs_fixture.expect(tmp, "sql", { "sql", "SELECT 1", "one.csv" }, 0).stdout
     local _ = verbs_fixture.expect(tmp, "sql", { "sql", "--no-such-flag" }, 2)
     return said
   end)
@@ -529,7 +530,7 @@ end
 local function test_a_verb_takes_a_negative_number_as_a_word(tmp: string)
   verbs_fixture.write_tree(tmp)
   local earlier = verbs_fixture.run(tmp, { "time", "add", "2026-01-31", "-1d" })
-  assert(earlier.code == 0 and earlier.stdout == "2026-01-30T00:00:00+00:00\n", earlier.stdout .. earlier.stderr)
+  assert(earlier.code == 0 and earlier.stdout == "2026-01-30\n", earlier.stdout .. earlier.stderr)
   local drawn = verbs_fixture.run(tmp, { "rand", "int", "--seed", "1", "-5", "-5" })
   assert(drawn.code == 0 and drawn.stdout == "-5\n", drawn.stdout .. drawn.stderr)
 end

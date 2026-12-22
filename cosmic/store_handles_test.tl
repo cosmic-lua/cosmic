@@ -87,6 +87,12 @@ local function test_a_store_database_handle_only_reads()
     local statement = assert(db.connection:prepare("SELECT count(*) FROM modules"))
     assert(statement:step() == "row")
     statement:finalize()
+    -- A PRAGMA that reads runs, and so does a read of the clock, which goes through the store's own VFS.
+    for _, sql in ipairs({ "PRAGMA table_info(modules)", "SELECT 1 WHERE julianday('now') > 2460000" }) do
+      local reads = assert(db.connection:prepare(sql))
+      assert(reads:step() == "row", sql)
+      reads:finalize()
+    end
   end
   local Compress = require("cosmic.compress")
   local packed = assert(Compress.encode("zlib", "unaffected"))

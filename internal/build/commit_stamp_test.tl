@@ -94,3 +94,12 @@ local function test_a_repository_with_no_commit_is_refused(tmp: string)
   assert(stamp == nil)
   assert(why:find("has no commit yet", 1, true) ~= nil, why)
 end
+
+--- [`commit_stamp.head`] names the commit whatever the files hold, and nothing where there is no commit to name.
+local function test_head_names_the_commit_of_a_changed_checkout(tmp: string)
+  local root, oid = committed(tmp)
+  put(root, "app/cmd/hi/main.tl", "return function(): integer return 1 end\n")
+  assert(commit_stamp.head(root) == "20260101-" .. oid)
+  empty(tmp .. "/none")
+  assert(commit_stamp.head(tmp .. "/none") == nil)
+end

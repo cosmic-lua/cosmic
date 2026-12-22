@@ -2096,7 +2096,7 @@ local function serving(spec: Net.ServeSpec): (true) | (nil, Failure)
     grace = nil, renewer = nil, unloaded = nil,
   }
   local guard, guard_trouble = Signal.guard()
-  if guard == nil then return nil, Failure.new("net: signal guard: " .. tostring(guard_trouble)) end
+  if guard == nil then return nil, Failure.within(guard_trouble, "net: signal guard") end
   s.guard = guard
   local certs = spec.tls
   local clear = spec.clear or {}
@@ -2116,7 +2116,7 @@ local function serving(spec: Net.ServeSpec): (true) | (nil, Failure)
     local in_clear = i > #spec.listeners
     local address = if in_clear then clear[i - #spec.listeners] else spec.listeners[i] end
     local opened, trouble = listening(assert(address), spec.listen or {}, 1)
-    if opened == nil then return nil, Failure.new(tostring(trouble)) end
+    if opened == nil then return nil, trouble end
     s.accepts[#s.accepts + 1] = { listener = opened.listener, fd = opened.fd, clear = in_clear, failing = 0 }
     addresses[#addresses + 1] = opened.listener.address
   end
@@ -2206,11 +2206,10 @@ local function serving(spec: Net.ServeSpec): (true) | (nil, Failure)
   return true
 end
 
---- How [`Net.serve`]'s run went: `serving`'s answer, or what
---- `on_start` returned.
+--- How [`Net.serve`]'s run went: why it failed, as `serving` or
+--- `on_start` said.
 local record Served
   mut ok: boolean
-  mut why: string
   mut failure?: Failure
 end
 
@@ -2221,10 +2220,11 @@ end
 --- ended -- each connection's, and any [`Net.ServeSpec.on_ready`] or
 --- [`Net.ServeSpec.on_stop`] spawned -- and nil and a Failure, having
 --- called nothing but [`Net.ServeSpec.on_start`], where that returns
---- one, or a listener cannot listen or its signal guard cannot be
---- opened, or where the first load of `spec.tls` fails for good (`clear`
---- having served meanwhile), or, having served, where every listener
---- is closed for good (an accept fails [`Failure.closed`], as a
+--- one, or a listener cannot listen (with the Failure [`Net.listen`]
+--- gives, its errno kept) or its signal guard cannot be opened, or
+--- where the first load of `spec.tls` fails for good (`clear` having
+--- served meanwhile), or, having served, where every listener is closed
+--- for good (an accept fails [`Failure.closed`], as a
 --- [`cosmic.net.passage`] listener's does once its starter closed it:
 --- each is reported once, and the server stops as `stop` stops it), or
 --- where the guard cannot restore the dispositions it found. What
@@ -2268,25 +2268,25 @@ function Net.serve(spec: Net.ServeSpec): (true) | (nil, Failure)
         "from the same program, call serve outside any Poll.run and connect in a task that `spec.on_ready` spawns " ..
         "(`Poll.spawn`), or serve with `Net.with_loopback`", 2)
   end
-  local served: Served = { ok = true, why = "", failure = nil }
+  local served: Served = { ok = true, failure = nil }
   Poll.run(function()
     local on_start = spec.on_start
     if on_start ~= nil then
       local started, why = on_start()
       if not started then
         -- A Lua caller may give no Failure: the run still fails.
-        served.ok, served.why, served.failure = false, "net: spec.on_start failed, saying nothing", why
+        served.ok, served.failure = false, why
         return
       end
     end
-    local ok, failure = serving(spec)
-    if ok == nil then served.ok, served.why, served.failure = false, failure.message, failure end
+    local ok, why = serving(spec)
+    if not ok then served.ok, served.failure = false, why end
     local on_end = spec.on_end
     if on_end ~= nil then on_end() end
   end)
   local failure = served.failure
   if failure ~= nil then return nil, failure end
-  if not served.ok then return nil, Failure.new(served.why) end
+  if not served.ok then return nil, Failure.new("net: spec.on_start failed, saying nothing") end
   return true
 end
 

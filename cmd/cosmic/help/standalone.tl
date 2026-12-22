@@ -5,7 +5,7 @@
 --- is in. The file may require `cosmic.*` modules only; it is
 --- checked and compiled in memory (a clean compile is cached under
 --- $XDG_CACHE_HOME/cosmic/standalone), then called as `run` calls
---- one -- its words in `arg` and the returned function's `argv` --
+--- one -- its words in `...`, `arg` and the returned function's `argv` --
 --- with a record's `main` field standing for a returned function. A run
 --- lets a name the file never uses pass.
 --- `cosmic --standalone --check <file.tl>` only checks the file, as

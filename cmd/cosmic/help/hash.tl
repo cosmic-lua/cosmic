@@ -34,12 +34,11 @@
 ---   file is `FAILED open or read`. A sums file you do not trust can
 ---   still make it read any regular file you can read.
 ---
---- `--hmac <key>` makes each digest an HMAC under the key.
---- `--hmac-file <path>` reads the key from a file: its bytes exactly, a
---- trailing newline too, with a warning (write the file with
---- `printf %s`), or from standard input for `--hmac-file -` when the input to
---- hash is a file. Use the file: a key on the command line shows in `ps`
---- and in the shell's history. Every algorithm has an HMAC, which also
+--- `--hmac-file <path>` makes each digest an HMAC under the key in a file:
+--- its bytes exactly, a trailing newline too, with a warning (write the
+--- file with `printf %s`). `--hmac-file -` reads the key from standard
+--- input when the input to hash is a file. No option takes the key itself:
+--- it would show in `ps` and in the shell's history. Every algorithm has an HMAC, which also
 --- streams. `--json` names it `hmac-sha256` and so on, and `check`
 --- verifies HMACs when it is given a key.
 ---
@@ -58,7 +57,7 @@ local function shared(own: {string: boolean | Flags.Option}): {string: boolean |
   local spec: mut {string: boolean | Flags.Option} = {
     ["--algorithm"] = { value = "name", aliases = { "-a" }, default = "sha512", about = "the digest's algorithm",
       choices = Hash.algorithms },
-    ["--hmac"] = { value = "key", about = "make each digest an HMAC under key (visible in ps)" },
+    ["--hmac"] = { moved = "--hmac-file <path> reads the key from a file, or from standard input for -" },
     ["--hmac-file"] = { value = "path", about = "make each digest an HMAC under the bytes of a file", dash = "input" },
   }
   -- The SHA-2 and SHA-3 algorithms' own options, before -a named them.

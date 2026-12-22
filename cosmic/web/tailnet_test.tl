@@ -5,6 +5,7 @@ local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Net = require("cosmic.net")
+local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local Server = require("cosmic.http.server")
 local Tailscale = require("cosmic.tailscale")
@@ -12,8 +13,9 @@ local Tailnet = require("cosmic.web.tailnet")
 local Test = require("cosmic.test")
 local type TsStatus = require("cosmic.tailscale.node")
 local Web = require("cosmic.web")
+local sys = require("cosmic.sys")
 
---- The last test serves a stand-in daemon on a socket file.
+--- Some tests serve a stand-in daemon on a socket file.
 Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" }, requires = { "unix_socket" } }
 
 --- A user's node, which the policy grants `example.com/cap/admin`.
@@ -334,7 +336,7 @@ local function test_whois_names_who_asked_at_the_socket_named()
   app.serve_socket, app.serve_caps = "/run/app/s", { "example.com/cap/admin" }
   local client = Web.test_client(app)
   local function get(path: string, headers: {string:string}, listener?: Net.Address): Web.TestResponse
-    return client:get(path, { peer = side, listener = listener or named, headers = headers })
+    return client:get(path, { peer = side, peer_user = 0, listener = listener or named, headers = headers })
   end
   -- The identity headers a client wrote, with X-Forwarded-For `from` where given.
   local function forged(from?: string): {string:string}
@@ -394,13 +396,13 @@ local function test_whois_at_a_service_takes_its_capabilities()
   local named = Net.unix("/run/hub/hub.sock")
   local client = Web.test_client(app_of(seen, { whois = whois, socket = named.path, service = "svc:hub" }))
   local db = { ["X-Forwarded-For"] = "100.64.0.3" }
-  assert(client:get("/admin", { peer = Net.unix(""), listener = named, headers = db }).status == 200)
+  assert(client:get("/admin", { peer = Net.unix(""), peer_user = 0, listener = named, headers = db }).status == 200)
   -- A direct connection is asked about at the node.
   assert(client:get("/admin", { peer = Net.tcp("100.64.0.3", 40000) }).status == 403)
   -- A daemon that cannot scope to the Service is 503, and asked again next time.
   local old = { ["X-Forwarded-For"] = "fd7a:115c:a1e0::99" }
-  assert(client:get("/", { peer = Net.unix(""), listener = named, headers = old }).status == 503)
-  assert(client:get("/", { peer = Net.unix(""), listener = named, headers = old }).status == 503)
+  assert(client:get("/", { peer = Net.unix(""), peer_user = 0, listener = named, headers = old }).status == 503)
+  assert(client:get("/", { peer = Net.unix(""), peer_user = 0, listener = named, headers = old }).status == 503)
   assert(table.concat(asked, ",") == "100.64.0.3 svc:hub,100.64.0.3 nil,fd7a:115c:a1e0::99 svc:hub," ..
       "fd7a:115c:a1e0::99 svc:hub", table.concat(asked, ","))
 end
@@ -415,7 +417,7 @@ local function test_socket_options_that_cannot_be_raise()
   Test.raises(function() local _ = Web.tailnet({ socket = "/s", service = "hub" }) end, "svc:hub")
   Test.raises(function() local _ = Web.tailnet({ socket = "/s", service = "svc:a.b" }) end, "svc:hub")
   local ts = assert(Tailscale.connect({ socket = "/nonexistent/ts.sock" }))
-  Test.raises(function() local _ = Web.tailnet({ client = ts, whois = whois }) end, "one of node, whois and client")
+  Test.raises(function() local _ = Web.tailnet({ client = ts, whois = whois }) end, "whois or client")
 end
 
 --- `client` names the daemon asked: here one at a socket nobody serves,
@@ -674,8 +676,6 @@ local function test_a_node_names_who_came_in_at_its_own_listeners()
   local own = Net.tcp("100.64.0.1", 80)
   local node: StandInNode = { seen = seen, listener = own }
   local client = Web.test_client(app_of(seen, { node = node }))
-  -- The node's map knows nothing of the machine daemon's forwards.
-  Test.raises(function() local _ = Web.tailnet({ node = node, socket = "/s" }) end, "node or socket")
   local will = Net.tcp("100.64.0.2", 50123)
   local home = client:get("/", { peer = will, listener = own })
   assert(home.status == 200 and home.body == "will@example.com Will whois laptop.tail1234.ts.net tagged=false",
@@ -691,8 +691,171 @@ local function test_a_node_names_who_came_in_at_its_own_listeners()
   -- The node is asked at the address the connection came in at.
   local asked = table.concat(seen.asked, ",")
   assert(asked == "100.64.0.2@100.64.0.1,100.64.0.2@100.64.0.1", asked)
-  local ok, raised = pcall(Web.tailnet, { node = node, whois = stand_in(seen) })
-  assert(not ok and tostring(raised):find("one of node, whois and client", 1, true) ~= nil, tostring(raised))
+end
+
+--- With a node and a socket, one app is served both ways: at the
+--- node's listener its map says who asks, and at the socket the
+--- machine's daemon does: 100.64.0.3 is DB on the daemon's tailnet and
+--- nobody on the node's. So it is at the socket [`Web.serve`] opened itself.
+local function test_a_node_and_a_socket_each_name_their_own()
+  local by_node, by_daemon = new_seen(), new_seen()
+  local own, named = Net.tcp("100.64.0.1", 80), Net.unix("/run/hub/hub.sock")
+  local node: StandInNode = { seen = by_node, listener = own }
+  local app = app_of(new_seen(), { node = node, whois = stand_in(by_daemon), socket = named.path,
+    service = "svc:hub", cache_ns = Clock.seconds(60) })
+  app.serve_socket = "/run/app/s"
+  local client = Web.test_client(app)
+  local function at_socket(listener: Net.Address, headers: {string:string}): Web.TestResponse
+    return client:get("/", { peer = Net.unix(""), peer_user = 0, listener = listener, headers = headers })
+  end
+  local db, will = Net.tcp("100.64.0.3", 50123), Net.tcp("100.64.0.2", 50123)
+  assert(client:get("/", { peer = db, listener = own }).status == 403)
+  local tagged = at_socket(named, { ["X-Forwarded-For"] = "100.64.0.3" })
+  assert(tagged.body:find("^tagged%-devices") ~= nil, tagged.body)
+  assert(client:get("/", { peer = db, listener = own }).status == 403)
+  assert(client:get("/", { peer = will, listener = own }).status == 200)
+  assert(client:get("/", { peer = will, listener = Net.tcp("0.0.0.0", 80) }).status == 403)
+  local served = at_socket(Net.unix("/run/app/s"), { ["X-Forwarded-For"] = "100.64.0.3",
+    ["Tailscale-User-Login"] = "rene@example.com" })
+  assert(served.body:find("^rene@example.com") ~= nil, served.body)
+  local asked = table.concat(by_node.asked, ",") .. "|" .. table.concat(by_daemon.asked, ",")
+  assert(asked == "100.64.0.3@100.64.0.1,100.64.0.2@100.64.0.1|100.64.0.3,100.64.0.3", asked)
+end
+
+--- At `socket`, a connection counts only from root, as the daemon runs,
+--- or this program's own user: X-Forwarded-For from another user, or
+--- one the system does not name, is not even asked about, and the sink
+--- is told once of each.
+local function test_another_users_connection_at_the_socket_names_nobody()
+  local seen = new_seen()
+  local named = Net.unix("/run/hub/hub.sock")
+  local app = app_of(seen, { whois = stand_in(seen), socket = named.path })
+  local function from(uid: integer?): integer
+    local raw: Server.Request = { method = "GET", target = "/", path = "/", query = "", version = "HTTP/1.1",
+      headers = { ["host"] = "localhost", ["x-forwarded-for"] = "100.64.0.2" },
+      body = Stream.from_string(""), length = 0, peer = Net.unix(""), listener = named, peer_user = uid,
+      gone = function(): boolean return false end, wait_gone = function(_?: integer): boolean
+        return false
+      end }
+    return app.handle(raw).status
+  end
+  local me = sys.geteuid()
+  local other = me + 1
+  assert(from(other) == 403 and from(other) == 403 and from(nil) == 403)
+  assert(#seen.asked == 0, table.concat(seen.asked, ","))
+  assert(#seen.lines == 2, table.concat(seen.lines, "|"))
+  assert(Array.at(seen.lines, 1):find("^tailnet: user " .. tostring(other) .. " connected to /run/hub/hub%.sock") ~= nil,
+    Array.at(seen.lines, 1))
+  assert(from(0) == 200)
+  -- 65534 is every user a namespace does not map, so never this program's.
+  assert(from(me) == (if me == 65534 then 403 else 200 end))
+  -- The test client is this user's, unless it is told otherwise.
+  local client = Web.test_client(app)
+  local function get(uid: integer?): integer
+    return client:get("/", { peer = Net.unix(""), listener = named, peer_user = uid,
+      headers = { ["X-Forwarded-For"] = "100.64.0.2" } }).status
+  end
+  assert(get(nil) == from(me) and get(other) == 403 and get(0) == 200)
+end
+
+--- A stand-in daemon of node 1 of two tailnets in turn, as two control
+--- servers that each count from 1 name it: which one its `key` tells.
+local record Switched
+  mut key: string
+  mut login: string
+  --- Whether a whois waits before its reply, as it was when asked.
+  mut held: boolean
+  --- Whether it refuses to say its status.
+  mut mute: boolean
+  --- The addresses asked about, in order.
+  mut asked: mut {string}
+end
+
+--- Serves `d` at a socket under `tmp` while `fn` runs with a function
+--- that says whom the app takes the connection from an address for, ""
+--- for nobody and "unasked" for a 503. A reply is kept for 30 s, so the daemon's node is looked
+--- at after each half second.
+local function with_switched(tmp: string, d: Switched, fn: function(who: function(address: string): string))
+  local function daemon(req: Server.Request): Server.Reply
+    if req.target == "/localapi/v0/status?peers=false" then
+      if d.mute then return { status = 500, body = "no status\n" } end
+      return { status = 200, body = '{"Version": "1.90.0", "Self": {"ID": "1", "PublicKey": "' .. d.key .. '"}}' }
+    end
+    local address = req.target:match("addr=(.*)$") or ""
+    d.asked[#d.asked + 1] = address
+    -- A peer of the second tailnet alone.
+    if address == "100.64.0.4" and d.login == "will" then
+      return { status = 404, body = "no match\n" }
+    end
+    local reply: Server.Reply = { status = 200, body = '{"Node": {"ID": 7, "StableID": "7", ' ..
+        '"Name": "laptop.tail1234.ts.net.", "User": 42, "Addresses": ["' .. address .. '/32"]}, ' ..
+        '"UserProfile": {"ID": 42, "LoginName": "' .. d.login .. '", "DisplayName": "One"}}' }
+    while d.held and address == "100.64.0.2" do
+      assert(Clock.sleep(Clock.ms(5)))
+    end
+    return reply
+  end
+  assert(Server.serve{
+    listeners = { Net.unix(tmp .. "/ts.sock") },
+    handle = daemon,
+    on_ready = function(addresses: {Net.Address}, server: Net.Server)
+      local ts = assert(Tailscale.connect({ socket = assert(Array.at(addresses, 1).path),
+        timeout_ns = Clock.seconds(20) }))
+      local client = Web.test_client(app_of(new_seen(), { client = ts, cache_ns = Clock.seconds(30) }))
+      fn(function(address: string): string
+        local reply = client:get("/", { peer = Net.tcp(address, 50123) })
+        if reply.status == 403 then return "" end
+        if reply.status == 503 then return "unasked" end
+        return reply.body:match("^%S+") or ""
+      end)
+      server:stop()
+    end,
+  })
+end
+
+--- A reply is kept no longer than the daemon stays the same node: once
+--- it has joined another tailnet, where the address is another's, the
+--- next request asks again, of a stranger's address too. Where it
+--- cannot be told that it has not, a kept reply does not count.
+local function test_a_kept_reply_ends_with_the_daemons_tailnet(tmp: string)
+  local d: Switched = { key = "nodekey:01", login = "will", held = false, mute = false, asked = {} }
+  with_switched(tmp, d, function(who: function(address: string): string)
+    assert(who("100.64.0.2") == "will" and who("100.64.0.2") == "will")
+    assert(who("100.64.0.4") == "" and who("100.64.0.4") == "")
+    assert(#d.asked == 2, table.concat(d.asked, ","))
+    d.key, d.login = "nodekey:02", "rene"
+    assert(Clock.sleep(Clock.ms(600)))
+    local after = who("100.64.0.2") .. "," .. who("100.64.0.4")
+    assert(after == "rene,rene" and #d.asked == 4, after .. " " .. table.concat(d.asked, ","))
+    -- The same node still: the reply is kept past the next look.
+    assert(Clock.sleep(Clock.ms(600)))
+    assert(who("100.64.0.2") == "rene" and #d.asked == 4, table.concat(d.asked, ","))
+    d.mute = true
+    assert(Clock.sleep(Clock.ms(600)))
+    local blind = who("100.64.0.2")
+    assert(blind == "unasked" and #d.asked == 4, blind)
+  end)
+end
+
+--- A reply the daemon was asked for before it joined another tailnet,
+--- and that arrives after another request saw that it had, is not kept.
+local function test_a_reply_asked_for_before_a_switch_is_not_kept(tmp: string)
+  local d: Switched = { key = "nodekey:01", login = "will", held = true, mute = false, asked = {} }
+  with_switched(tmp, d, function(who: function(address: string): string)
+    local early = ""
+    local waiting = Poll.spawn(function() early = who("100.64.0.2") end)
+    while #d.asked == 0 do
+      assert(Clock.sleep(Clock.ms(5)))
+    end
+    d.key, d.login = "nodekey:02", "rene"
+    assert(Clock.sleep(Clock.ms(600)))
+    assert(who("100.64.0.3") == "rene")
+    d.held = false
+    assert(waiting:join())
+    assert(early == "will", early)
+    local after = who("100.64.0.2")
+    assert(after == "rene", after)
+  end)
 end
 
 --- A request over a connection the starter handed over with a whois

@@ -1,4 +1,4 @@
---- Data files as SQLite tables: the loader behind `cosmic sql --from`
+--- Data files as SQLite tables: the loader behind `cosmic sql`
 --- ([`cmd/cosmic/sql.tl`]).
 ---
 --- A format is a reader that turns a file's text into rows, and `load`
@@ -61,13 +61,13 @@
 --- A file whose header has no rows still has its columns (all of them
 --- empty); one with no header, or that is not UTF-8, is refused.
 ---
---- [`dataset.load_text`], which `cosmic sql --from` loads with, makes the
+--- [`dataset.load_text`], which `cosmic sql` loads with, makes the
 --- same table from a csv or tsv by copying it through [`Csv.load`], in C:
 --- a million rows in seconds rather than half a minute.
 ---
 --- The formats are a table kept here, one entry each -- a name, the
 --- file extensions it goes by, and a reader from text to rows -- so a
---- format is added as one entry and `cosmic sql --from` takes it by name
+--- format is added as one entry and `cosmic sql` takes it by name
 --- and by extension with no other change.
 
 local Csv = require("cosmic.csv")

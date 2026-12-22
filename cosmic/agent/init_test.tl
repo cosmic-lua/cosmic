@@ -307,7 +307,8 @@ local function test_warm_sends_the_last_request_again_asking_for_nothing()
     stop_reason = "max_tokens", usage = { input_tokens = 0, output_tokens = 0, cache_read_input_tokens = 1000000 } }))
   s.send = function(url: string, opts: Http.OpenOptions): (Agent.Reply) | (nil, Failure)
     assert(url == "https://api.test/v1/messages" and opts.method == "POST")
-    local body = assert(Json.decode_object(opts.body or ""))
+    local given = opts.body
+    local body = assert(Json.decode_object(if given is string then given else "" end))
     bodies[#bodies + 1] = body
     return { status = status, headers = { ["request-id"] = "req_w" }, body = Stream.from_string(answer) }
   end

@@ -40,13 +40,15 @@
 --- misplaced-`=` fault shows only at the end of the input, so a decoder
 --- reads all of a stream to find one -- in bounded memory, whatever its
 --- size -- and for an input of more than 64 KiB may have written most
---- of its bytes before it refuses. An invalid character is refused as
+--- of its bytes before it refuses. A file `-o` names is renamed into
+--- place at the end instead, so a refused input leaves it as it was. An invalid character is refused as
 --- soon as its chunk is read.
 
 local Verb = require("cmd.cosmic.help.codec")
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
 local Flags = require("cosmic.flags")
+local Fs = require("cosmic.fs")
 local Stream = require("cosmic.stream")
 local bare = require("internal.build.bare")
 local verb_spec = require("cmd.cosmic.verb_spec")
@@ -602,6 +604,8 @@ local record Request
   mut wrap: integer
   lenient: boolean
   mut file?: string
+  --- `-o`: the file the output goes to, nil for standard output.
+  mut target?: string
 end
 
 --- What the line `parsed` asks for, or nil and why it is refused.
@@ -625,6 +629,9 @@ local function arguments(parsed: Flags.Parsed): Request?, string
   local file = request.file
   if file == "" then return nil, bare.empty_file end
   if file == "-" then request.file = nil end
+  local target = parsed.values["-o"]
+  if target == "" then return nil, bare.empty_file end
+  if target ~= "-" then request.target = target end
   local wrap = parsed.integers["--wrap"]
   if wrap ~= nil then
     if request.decode then
@@ -648,30 +655,48 @@ local standard: verb.Io = {
 }
 
 --- The Writer a run gives [`Stream.transform_writer`]: what `to.out`
---- takes, and why it refused, which tells a lost write from a coder's
---- refusal.
+--- takes, or the file `-o` names, and why it refused (`lost`, as the
+--- complaint says it), which tells a lost write from a coder's refusal.
+--- A file is renamed into place as this closes, and `abort` leaves the
+--- one that was there.
 local class OutputWriter is Stream.Writer
   out: function(text: string): boolean, string
+  file: Fs.Staged?
   mut lost: string?
 
   function write(self, text: string): (true) | (nil, Failure)
+    local file = self.file
+    if file ~= nil then
+      local ok, why = file:write(text)
+      if ok then return true end
+      self.lost = tostring(why)
+      return nil, why
+    end
     local ok, why = self.out(text)
     if ok then return true end
-    self.lost = why
+    self.lost = bare.lost(why)
     return nil, Failure.new(why)
   end
 
   function close(self): (true) | (nil, Failure)
-    return true
+    local file = self.file
+    if file == nil then return true end
+    local ok, why = file:close()
+    if ok then return true end
+    self.lost = tostring(why)
+    return nil, why
   end
 
   function abort(self): (true) | (nil, Failure)
+    local file = self.file
+    if file ~= nil then file:abort() end
     return true
   end
 end
 
 --- `cosmic codec <encoding> [options] [<file>|-]`: writes the encoding
---- of the input, or with `-d` the bytes it spells, and returns the exit
+--- of the input, or with `-d` the bytes it spells, to standard output or
+--- the file `-o` names, and returns the exit
 --- code: 0 done, 2 a command line it refused, 5 an input or a write it could not use.
 --- @param argv the command line, `codec` at slot 1
 --- @param io where the text is read and written; the process's own when nil
@@ -701,17 +726,28 @@ function verb.run_parsed(given: Flags.Parsed, io?: verb.Io): integer
     return bare.undone
   end
   local reader: Stream.Reader = opened
+  local file: Fs.Staged? = nil
+  local target = request.target
+  if target ~= nil then
+    local made, make_trouble = Fs.output(target)
+    if made == nil then
+      complain(tostring(make_trouble))
+      local _, _ = reader:close()
+      return bare.undone
+    end
+    file = made
+  end
   local decode = request.decode
   local coder = if decode then verb.decoding(request.name, request.lenient) else encoding(request.name, request.wrap) end
   local source = request.file or "standard input"
   -- A Writer over `to.out`, local because no Stream helper adapts a
   -- function to a Writer and no other verb needs one. `lost` is why a
   -- write failed, which tells it from a coder's refusal.
-  local standard_output: OutputWriter = { out = to.out, lost = nil }
+  local output: OutputWriter = { out = to.out, file = file, lost = nil }
   -- A decoder's output is held one chunk back, so that an input of at
   -- most one chunk that is refused writes nothing: see the head of this
   -- file.
-  local sink = Stream.transform_writer(standard_output, coder, { hold = if decode then 1 else 0 end })
+  local sink = Stream.transform_writer(output, coder, { hold = if decode then 1 else 0 end })
   --- Complains of `line` and ends the run in failure, releasing the input.
   local function stop(line: string): integer
     complain(line)
@@ -721,8 +757,8 @@ function verb.run_parsed(given: Flags.Parsed, io?: verb.Io): integer
   end
   --- The complaint for what `sink` refused: a lost write or a coder's refusal.
   local function blame(why: string): string
-    local lost = standard_output.lost
-    return if lost ~= nil then bare.lost(lost) else source .. ": " .. why end
+    local lost = output.lost
+    return if lost ~= nil then lost else source .. ": " .. why end
   end
   while true do
     -- A read may come up short; fill the chunk, so that what is held

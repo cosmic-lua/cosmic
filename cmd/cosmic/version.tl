@@ -1,4 +1,4 @@
---- The `--version` verb: the SHA-256 of the file this binary runs from.
+--- The `--version` verb: the SHA-256 of the file this binary runs from, and the release or the commit it is of.
 
 local logger = require("internal.build.logger")
 local type Failure = require("cosmic.failure")
@@ -104,8 +104,19 @@ local function file_digest(path: string): (string) | (nil, Failure)
   return digest
 end
 
+--- The release this binary was published as, `YYYYMMDD-<commit>`, which [`ci/prerelease.tl`] wrote in its database, or
+--- the commit of the checkout whose tool it is ([`fresh_tool.commit`]); nil for any other build.
+local function build_name(): string?
+  local Store = require("cosmic.store")
+  local release = Store.meta("released_as")
+  if release ~= nil then return release end
+  if Store.meta("built_from") == nil then return nil end
+  return require("internal.build.fresh_tool").commit()
+end
+
 --- `cosmic --version`: the SHA-256 of the file this binary runs from,
---- read in pieces, as a release's SHA256SUMS names it: `cosmic <hex>`.
+--- read in pieces, as a release's SHA256SUMS names it, then the build's
+--- name where it has one ([`build_name`]): `cosmic <hex> [<name>]`.
 --- The digest is hashed once per file and kept ([`file_digest`]).
 function version.run(argv: {string}): integer
   local Proc = require("cosmic.proc")
@@ -125,7 +136,8 @@ function version.run(argv: {string}): integer
     return 1
   end
   require("cmd.cosmic.stale").say_if_stale()
-  log:say("cosmic " .. digest)
+  local name = build_name()
+  log:say("cosmic " .. digest .. (if name ~= nil then " " .. name else "" end))
   return 0
 end
 

@@ -1,15 +1,14 @@
---- `cosmic rand <gamma|int|normal|pick|shuffle|token|uuid> ...`: prints
---- an id, a token, a number, a shuffled list, or a normal or gamma draw,
---- with no script to write.
+--- `cosmic rand <int|pick|shuffle|token|uuid> ...`: prints an id, a token,
+--- a number or a shuffled list, with no script to write.
 ---
---- - `uuid [--v4|--v7] [-n N]` prints N UUIDs (default one, version 4).
+--- - `uuid [--v7] [-n N]` prints N UUIDs (default one, version 4).
 ---   Version 7 (RFC 9562) starts with the millisecond clock, then a 12-bit
 ---   counter, then entropy, so one run's values sort in the order they
 ---   were drawn. The counter is the RFC's method 3 (section 6.2): the
 ---   clock's fraction of the millisecond, increased by one where a draw
 ---   would not sort after the last. A clock that steps far back leaves
 ---   the values ahead of real time for the rest of the run.
---- - `token [--bytes N] [--hex|--base64url]` prints N random bytes
+--- - `token [--bytes N] [--hex]` prints N random bytes
 ---   (default 32, at most 1048576) as base64url without padding, or as hex.
 --- - `int [-n N] <lo> <hi>` prints N integers (default one), uniform over
 ---   lo..hi inclusive. It draws by rejection, so no value is more likely
@@ -21,31 +20,19 @@
 ---   the newline is dropped (CRLF input reads as LF). An empty input has
 ---   no lines. Asking `pick` for more lines than there are cannot be done
 ---   (exit 5), and nothing is printed.
---- - `normal [-n N] [--mean M] [--stddev SD]` prints N draws (default one)
----   from the normal distribution: mean 0 and standard deviation 1 unless
----   given. SD may be 0, but not negative.
---- - `gamma [-n N] --shape K [--scale T]` prints N draws from the gamma
----   distribution of shape K, which is required, and scale T (default 1).
----   The mean is K * T, and both must be above 0.
 ---
 --- `-n` is at most 10000000; more is refused (exit 2). Ten million UUIDs
 --- take about 40 seconds, and ten million integers about 15.
----
---- A parameter is a finite decimal number (`-5`, `.5`, `1e-3`). `inf`,
---- `nan`, hexadecimal and a value too large for a double are refused
---- (exit 2). Each float prints on a line as `%.17g`, which reads back as
---- the same double. A gamma draw can print 0 for a tiny shape, and a draw
---- can print inf where it overflows.
 ---
 --- Randomness:
 ---
 --- Everything secret-grade comes from the operating system's entropy
 --- source ([`Rand.entropy`]), never from a seeded generator: uuid, token,
 --- and the other commands without `--seed`. `--seed N` (int, pick,
---- shuffle, normal, gamma) draws from `Rand.new(N)` instead, so a test or
---- a script can replay it. A float draw agrees across targets only as far
---- as their `log` and `pow` do. Seeded output is NOT secret, and `--seed`
---- is refused with uuid and token.
+--- shuffle) draws from `Rand.new(N)` instead, so a test or a script can
+--- replay it. Seeded output is NOT secret, and `--seed` is refused with
+--- uuid and token. A program draws from other distributions with
+--- [`Rand.normal`] and [`Rand.gamma`].
 ---
 --- Its standard output is data, and it prints no summary. It exits 0 when
 --- it printed. It exits 2 for a command line that it refuses, and 5 for a
@@ -55,9 +42,12 @@
 
 local Flags = require("cosmic.flags")
 
+--- `--seed` for a command whose output is secret.
+local SECRET <const>: Flags.Option = { moved = "the output is secret, and a seed would make it replayable" }
+
 local command: Flags.Command = {
-  about = "uuids, tokens, integers, picks and draws",
-  usage = "<gamma|int|normal|pick|shuffle|token|uuid> ...",
+  about = "uuids, tokens, integers, picks and shuffles",
+  usage = "<int|pick|shuffle|token|uuid> ...",
   examples = {
     { line = "uuid", about = "a random UUID" },
     { line = "token", about = "a 32-byte token" },
@@ -67,19 +57,19 @@ local command: Flags.Command = {
     uuid = {
       about = "random UUIDs",
       spec = {
-        ["--v4"] = { about = "version 4, random (the default)" },
-        ["--v7"] = { about = "version 7, time-ordered within a run" },
+        ["--v4"] = { moved = "version 4 is what it prints without --v7" },
+        ["--v7"] = { about = "version 7, time-ordered within a run, not version 4" },
         ["-n"] = { value = "n", about = "how many", integer = { min = 1, max = 10000000 }, default = "1" },
-        ["--seed"] = { value = "n", about = "refused: the output is secret" },
+        ["--seed"] = SECRET,
       },
     },
     token = {
       about = "a random token",
       spec = {
         ["--bytes"] = { value = "n", about = "bytes of entropy", integer = { min = 1, max = 1048576 }, default = "32" },
-        ["--hex"] = { about = "lowercase hex" },
-        ["--base64url"] = { about = "unpadded base64url (the default)" },
-        ["--seed"] = { value = "n", about = "refused: the output is secret" },
+        ["--hex"] = { about = "lowercase hex, not unpadded base64url" },
+        ["--base64url"] = { moved = "base64url is what it prints without --hex" },
+        ["--seed"] = SECRET,
       },
     },
     int = {
@@ -105,24 +95,8 @@ local command: Flags.Command = {
         ["--seed"] = { value = "n", about = "replayable, NOT secret", integer = {} },
       },
     },
-    normal = {
-      about = "draws from the normal distribution",
-      spec = {
-        ["-n"] = { value = "n", about = "how many", integer = { min = 1, max = 10000000 }, default = "1" },
-        ["--seed"] = { value = "n", about = "replayable, NOT secret", integer = {} },
-        ["--mean"] = { value = "m", about = "the mean", default = "0" },
-        ["--stddev"] = { value = "sd", about = "the standard deviation, not negative", default = "1" },
-      },
-    },
-    gamma = {
-      about = "draws from the gamma distribution",
-      spec = {
-        ["-n"] = { value = "n", about = "how many", integer = { min = 1, max = 10000000 }, default = "1" },
-        ["--seed"] = { value = "n", about = "replayable, NOT secret", integer = {} },
-        ["--shape"] = { value = "k", about = "the shape, above 0", required = true },
-        ["--scale"] = { value = "t", about = "the scale, above 0", default = "1" },
-      },
-    },
+    normal = { moved = "a program draws one with `Rand.new(seed):normal(mean, stddev)`" },
+    gamma = { moved = "a program draws one with `Rand.new(seed):gamma(shape, scale)`" },
   },
 }
 

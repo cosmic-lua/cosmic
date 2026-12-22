@@ -55,8 +55,9 @@ end
 --- and everything else as it was. The database is vacuumed, as the writer leaves it, so what two tools built from
 --- different paths differ in is that row alone: with the row removed they are the same bytes, however many times
 --- either was rewritten.
---- `scratch` is a path to write the database at while it is rewritten.
-function ArtifactRow.with(bytes: string, scratch: string, built_from: string?): string
+--- `scratch` is a path to write the database at while it is rewritten. `release`, where given, is set as the
+--- `released_as` row, which names the release the bytes are.
+function ArtifactRow.with(bytes: string, scratch: string, built_from: string?, release?: string): string
   local parts = ArtifactRow.apart(bytes)
   assert(Fs.write(scratch, parts.database))
   local db = assert(Sqlite.open(scratch, { writable = true }))
@@ -65,6 +66,9 @@ function ArtifactRow.with(bytes: string, scratch: string, built_from: string?): 
   else
     assert(db:run("INSERT OR REPLACE INTO meta (key, value) VALUES ('built_from', ?1)",
       { { text = built_from } }))
+  end
+  if release ~= nil then
+    assert(db:run("INSERT OR REPLACE INTO meta (key, value) VALUES ('released_as', ?1)", { { text = release } }))
   end
   assert(db:run("VACUUM"))
   assert(db:close())

@@ -27,8 +27,8 @@
 --- column 2 when it holds that type, and raise when it does not;
 --- [`Handle.map`] turns each row into a record of such reads.
 ---
---- To query a database file from the shell, `cosmic sql --db notes.db
---- '<statement>'` runs one read-only statement; no `sqlite3` binary or
+--- To query a database file from the shell, `cosmic sql '<statement>'
+--- notes.db` runs one read-only statement; no `sqlite3` binary or
 --- other language is needed.
 ---
 --- To copy tables between database files, open the target writable and

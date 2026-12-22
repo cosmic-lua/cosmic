@@ -154,6 +154,10 @@ end
 --- "help".
 local function check_lines(command: Flags.Command, at: Level)
   local typed = at.typed
+  if command.moved ~= nil then
+    assert(command.moved ~= "", typed .. " says nothing of where it went")
+    return
+  end
   assert((command.about or "") ~= "", typed .. " has no line of its own")
   for _, example in ipairs(command.examples or {}) do
     local line = joined(typed, example.line)

@@ -113,12 +113,12 @@ function ValueLists.first_value(ctx: Ctx, node: Ast.Node, alts: {Alt}): Type
     end
     -- Where `must` tells the lists apart, `call!` takes the value, raising with the failure's reason.
     local protected = call:find("^x?pcall%(") ~= nil
-    local taken = if not protected and ValueLists.asserted(ctx, alts, true) ~= nil then ", take the value with `" .. call .. "!`, which raises " ..
-        "where it fails," else "" end
+    local taken = if not protected and ValueLists.asserted(ctx, alts, true) ~= nil then ", or take the value with `" .. call .. "!`, which raises " ..
+        "where it fails" else "" end
     report(ctx, "alternatives_as_value", node, subject(ctx, node) .. " answers one of " .. tostring(#alts) ..
         " lists of values, which is no value",
       raises .. "bind its values and test the first (`local " .. Naming.bound(alts) .. " = " .. call .. "`)" .. taken ..
-        " or match the call: `match " .. call .. " do | ... end`" .. Naming.json_hint(call))
+        Naming.json_hint(call))
     return ctx.invalid
   end
   local alt = alts[1]

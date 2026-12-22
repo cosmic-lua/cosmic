@@ -1317,15 +1317,12 @@ local function stat_match(s: Ast.Match)
   exp(s.scrutinee)
   for _, arm in ipairs(s.arms) do
     open(arm.body.close)
-    for _, p in ipairs(arm.pats) do
-      if (p.kind == "PatBind") then
-        declare(p.name, "pattern", p.name.first, true, nil, false)
-      elseif (p.kind == "PatType") then
-        ty(p.type)
-        local name = p.name
-        if name ~= nil then
-          declare(name, "pattern", name.first, true, nil, false)
-        end
+    local pat = arm.pat
+    if pat ~= nil then
+      ty(pat.type)
+      local name = pat.name
+      if name ~= nil then
+        declare(name, "pattern", name.first, true, nil, false)
       end
     end
     stats(arm.body.stats)
