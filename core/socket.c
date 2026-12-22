@@ -1158,11 +1158,13 @@ static int proc_owner (const char *path, const unsigned char there[16], uint16_t
 /* The owner of the TCP socket whose own end is `there` and whose far end
  * is `here`, from the kernel's tables. A connection and its listener are
  * of one family, so each table is judged alone.
- * Without an inode, root may be named only because no process holds the
- * socket: `dialed`, whether `here` made the connection, says whether its
- * far end can be one yet to be accepted. An end that dialed is no such
- * one, though MPTCP may show it so for as long as what it sent before it
- * closed waits.
+ * Where the row names root, `dialed`, whether this end made the
+ * connection, says what else to ask. The far end was then a listener's,
+ * whose own row is right on every kernel: before Linux 6.17 one not yet
+ * accepted is named root's, and so on any is one that SMC accepts for a
+ * user, in a kernel thread. An accepted connection's far end made it, and
+ * has an inode while its process holds it; without one it has closed,
+ * though MPTCP may show it as live until what it sent is read.
  *
  * Root is believed only where two readings in a row agree. A row's state
  * is read before its owner and inode, so one of a socket closed as the
@@ -1185,11 +1187,8 @@ static int proc_peer (const unsigned char there[16], uint16_t there_port, const 
         return 0;
       }
       if (before.connected && before.inode == found.inode) {
-        /* Before Linux 6.17 the table names a socket's inode owner: root
-         * (0) for one not yet accepted, which has none. Its listener's
-         * owner is right on every kernel. */
-        if (found.inode == 0 && (!dialed || !found.listener || found.disputed)) break;
-        *uid = found.inode == 0 ? found.listener_uid : 0;
+        if (dialed ? !found.listener || found.disputed : found.inode == 0) break;
+        *uid = dialed ? found.listener_uid : 0;
         return 0;
       }
       before = found;
