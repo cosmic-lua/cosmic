@@ -11,8 +11,7 @@
 ---     cosmic agent ask 'what does this repository do?'
 ---     cosmic agent chat                      a conversation, a prompt a line
 ---     cosmic agent sessions                  what was kept, newest first
----     cosmic agent ask 'and now?'            go on with the newest session here
----     cosmic agent ask --new 'start over'    a fresh session
+---     cosmic agent ask --continue 'and now?' go on with the newest session here
 ---
 --- Commands:
 ---
@@ -46,8 +45,12 @@
 ---   session is. Close the page and the session goes on; reopen it and the
 ---   page shows what happened.
 --- - `sessions` lists the newest sessions in this directory.
+--- - `show` prints a kept session as Markdown: the newest in this
+---   directory, or `--session`'s. `--full` prints every line of it.
 --- - `prompt` and `policy` show a run before it starts. `prompt` prints
----   the system prompt that the model reads. `policy` prints, path by
+---   what the model reads before your prompt: the system prompt, with
+---   the GitHub rule where a credential is set, the MCP servers and the
+---   text of the run tool. `policy` prints, path by
 ---   path, the sandbox that the tools would run under here, and
 ---   `policy clear-home` empties the commands' kept home.
 ---
@@ -66,11 +69,11 @@
 ---   turn may spend, any of the four; turns counts requests. The model
 ---   reads the limits with the prompt. The first limit reached ends the
 ---   turn for good, and the agent says which.
---- - `ask` and `chat` go on with the newest session in the directory,
----   and say so on standard error. `--new` starts a fresh one,
----   `--session <id>` goes on with any session, and `--fork` copies the
----   newest (or `--session`'s) and goes on in the copy. `rpc` goes on
----   with one only when told (`--continue`).
+--- - `ask`, `chat`, `rpc` and `serve` start a fresh session.
+---   `--continue` goes on with the newest one in the directory,
+---   `--session <id>` with any session, and `--fork` copies the newest
+---   (or `--session`'s) and goes on in the copy. Each says so on
+---   standard error. `resume` takes the newest, or `--session`'s.
 --- - The model's one tool is run. Its snippets run no program unless
 ---   `--commands` lets them (Host.bash).
 ---
@@ -171,9 +174,8 @@ local provider: Flags.Option = { value = "name", about = "where the conversation
   choices = { "anthropic", "openrouter" } }
 local effort: Flags.Option = { value = "level", about = "how hard it thinks (default low for haiku, medium for the rest, as cosmic.agent sets it)",
   choices = { "low", "medium", "high", "xhigh", "max" } }
-local continue_: Flags.Option = { about = "go on with the newest session in this directory " ..
-    "(ask and chat do unless --new)" }
-local new: Flags.Option = { about = "start a fresh session, not the newest one here" }
+local continue_: Flags.Option = { about = "go on with the newest session in this directory, not a fresh one" }
+local new: Flags.Option = { moved = "a run starts a fresh session by itself, and --continue goes on with the newest one here" }
 local fork: Flags.Option = { about = "copy the newest session here, or --session's, " ..
     "and go on in the copy" }
 local session: Flags.Option = { value = "id", about = "go on with the session of this id" }
@@ -251,9 +253,9 @@ local command: Flags.Command = {
     serve = { about = "one session as a web page on this machine", spec = serve_spec() },
     sessions = { about = "the newest sessions in this directory" },
     show = { about = "a kept session as Markdown: the newest in this directory, or --session's",
-      spec = { ["--session"] = session, ["--full"] = { about = "show every line of each tool result and call input" } } },
-    prompt = { about = "the system prompt the model reads",
-      spec = { ["--commands"] = commands, ["--modules"] = modules } },
+      spec = { ["--session"] = { value = "id", about = "show the session of this id" }, ["--full"] = { about = "show every line of each tool result and call input" } } },
+    prompt = { about = "what the model reads before a prompt: the system prompt, the MCP servers and the run tool's text",
+      spec = { ["--commands"] = commands, ["--modules"] = modules, ["--mcp"] = mcp } },
     policy = { about = "the sandbox the tools would run under here; clear-home empties their kept home",
       usage = "[options] [clear-home]",
       spec = { ["--sandbox"] = sandbox, ["--network"] = network, ["--connect"] = connect, ["--grant"] = grant,

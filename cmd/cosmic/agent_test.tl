@@ -187,7 +187,7 @@ local function test_ask_and_chat()
   assert(r.code == 0 and r.out == "hi back", r.out .. r.err)
   assert(r.err:find("```teal\nprint(1)\n```\n", 1, true) ~= nil, r.err)
   -- Run's code shows as `cosmic fix` lays it out, and as written where it does not parse.
-  r = cli({ "ask", "--new", "x" }, KEYED, {
+  r = cli({ "ask", "x" }, KEYED, {
     { content = { { type = "tool_use", id = "a", name = "run", input = { code = "for i = 1, 2 do if i > 1 then print(i) end end" } },
       { type = "tool_use", id = "b", name = "run", input = { code = "print((" } } }, stop_reason = "tool_use" },
     text_reply("done"),
@@ -211,10 +211,10 @@ local function test_ask_and_chat()
     stop_reason = "tool_use" }, text_reply("gone") })
   assert(r.code == 0 and r.err:find("```error\n", 1, true) ~= nil, r.err)
   -- run is the one tool, and it names Host.bash only with --commands.
-  r, a = cli({ "ask", "--new", "x" }, KEYED, { text_reply("ok") })
+  r, a = cli({ "ask", "x" }, KEYED, { text_reply("ok") })
   local body = assert(a.bodies[1])
   assert(r.code == 0 and body:find('"name":"run"', 1, true) ~= nil and body:find("Host.bash", 1, true) == nil, body)
-  r, a = cli({ "ask", "--new", "--commands", "x" }, KEYED, { text_reply("ok") })
+  r, a = cli({ "ask", "--commands", "x" }, KEYED, { text_reply("ok") })
   body = assert(a.bodies[1])
   assert(r.code == 0 and body:find("Host.bash", 1, true) ~= nil, body)
   r, a = cli({ "ask", "--tools", "run", "x" }, KEYED, {})
@@ -281,6 +281,8 @@ end
 
 local function test_sessions_are_kept_and_go_on()
   home = scratch()
+  local none = cli({ "ask", "--continue", "x" }, KEYED, {})
+  assert(none.code == Flags.REFUSED and none.err:find("no session in ", 1, true) ~= nil, none.err)
   local r, a = cli({ "ask", "--model", "sonnet", "first" }, KEYED, { text_reply("one") })
   assert(r.code == 0, r.err)
   assert(sent(a, 1)["model"] == "claude-sonnet-5-5" and sent(a, 1)["output_config"] ~= nil)
@@ -308,13 +310,13 @@ local function test_sessions_are_kept_and_go_on()
   assert(cli({ "show", "--session", "999" }, KEYED, {}).err:find("no session 999", 1, true) ~= nil)
   assert(cli({ "show", "--session", "x" }, KEYED, {}).code == Flags.REFUSED)
   assert(cli({ "show", "x" }, KEYED, {}).code == Flags.REFUSED)
-  -- ask goes on with the newest session by default and says so; --new starts one; --fork copies one.
-  r, a = cli({ "ask", "fourth" }, KEYED, { text_reply("four") })
+  -- --continue goes on with the newest session and says so; ask alone starts one; --fork copies one.
+  r, a = cli({ "ask", "--continue", "fourth" }, KEYED, { text_reply("four") })
   assert(r.code == 0, r.err)
   local went_on, _ = Json.to_array(sent(a, 1)["messages"])
   assert(r.code == 0 and went_on ~= nil and #went_on == 7, r.err)
-  assert(r.err:find("going on with session " .. id .. " (6 messages, claude-sonnet-5-5); --new starts a fresh one", 1, true) ~= nil, r.err)
-  r, a = cli({ "ask", "--new", "fifth" }, KEYED, { text_reply("five") })
+  assert(r.err:find("going on with session " .. id .. " (6 messages, claude-sonnet-5-5)", 1, true) ~= nil, r.err)
+  r, a = cli({ "ask", "fifth" }, KEYED, { text_reply("five") })
   assert(r.code == 0, r.err)
   local fresh, _ = Json.to_array(sent(a, 1)["messages"])
   assert(r.code == 0 and fresh ~= nil and #fresh == 1 and r.err == "", r.err)
@@ -327,15 +329,23 @@ local function test_sessions_are_kept_and_go_on()
   assert(r.code == 0, r.err)
   local kept_apart, _ = Json.to_array(sent(a, 1)["messages"])
   assert(kept_apart ~= nil and #kept_apart == 9, "the fork's turn stays out of the session it copied")
-  assert(cli({ "ask", "--new", "--continue", "x" }, KEYED, {}).code == Flags.REFUSED)
-  assert(cli({ "resume", "--new" }, KEYED, {}).code == Flags.REFUSED)
-  -- chat goes on with the newest session too.
-  r, a = cli({ "chat" }, KEYED, { text_reply("eight") }, { "eighth" })
-  assert(r.code == 0, r.err)
-  local chatted, _ = Json.to_array(sent(a, 1)["messages"])
-  assert(r.code == 0 and chatted ~= nil and #chatted > 1 and r.err:find("going on with session", 1, true) ~= nil,
-    r.err)
-  -- A session another run holds is passed by the default, and refused when asked for.
+  -- --new is gone, and its refusal says what a run does without it.
+  for _, sub in ipairs({ "ask", "chat", "rpc", "serve", "resume" }) do
+    local gone = cli({ sub, "--new" }, KEYED, {})
+    assert(gone.code == Flags.REFUSED and gone.err:find("no such option: --new; a run starts a fresh session by itself, " ..
+        "and --continue goes on with the newest", 1, true) ~= nil, gone.err)
+  end
+  -- chat and rpc start a session too, and go on with the newest under --continue.
+  for _, sub in ipairs({ "chat", "rpc" }) do
+    local line = if sub == "rpc" then '{"type":"prompt","text":"eighth"}' else "eighth" end
+    r, a = cli({ sub }, KEYED, { text_reply("eight") }, { line })
+    local alone, _ = Json.to_array(sent(a, 1)["messages"])
+    assert(r.code == 0 and alone ~= nil and #alone == 1 and r.err:find("going on with", 1, true) == nil, r.err)
+    r, a = cli({ sub, "--continue" }, KEYED, { text_reply("eight") }, { line })
+    local went, _ = Json.to_array(sent(a, 1)["messages"])
+    assert(r.code == 0 and went ~= nil and #went == 3 and r.err:find("going on with session", 1, true) ~= nil, r.err)
+  end
+  -- A session another run holds is left alone by a fresh run, and refused when asked for.
   local newest = assert(cli({ "sessions" }, KEYED, {}).out:match("\n%s*(%d+)"))
   local lock = assert(sys.open(home .. "/.local/share/cosmic/agent/held-" .. newest .. ".lock",
     sys.O_RDWR | sys.O_CREAT, 0x180))
@@ -344,7 +354,7 @@ local function test_sessions_are_kept_and_go_on()
   assert(r.code == 0, r.err)
   local apart, _ = Json.to_array(sent(a, 1)["messages"])
   assert(r.code == 0 and apart ~= nil and #apart == 1, r.err)
-  assert(r.err:find("session " .. newest .. " is in use by another run; started session", 1, true) ~= nil, r.err)
+  assert(r.err == "", r.err)
   local busy = cli({ "ask", "--session", newest, "tenth" }, KEYED, {})
   assert(busy.code == Flags.REFUSED and busy.err:find("is in use by another run", 1, true) ~= nil, busy.err)
   local busy_fork = cli({ "ask", "--fork", "--session", newest, "tenth" }, KEYED, {})
@@ -445,16 +455,16 @@ end
 local function test_the_provider_is_chosen_and_its_refusals_say_what_to_do()
   home = scratch()
   local keyed: {string: string} = { OPENROUTER_API_KEY = "k" }
-  local bare = cli({ "ask", "--new", "--provider", "openrouter", "x" }, keyed, {})
+  local bare = cli({ "ask", "--provider", "openrouter", "x" }, keyed, {})
   assert(bare.code == Flags.REFUSED and bare.err:find("needs --model vendor/name", 1, true) ~= nil, bare.err)
-  local alias = cli({ "ask", "--new", "--provider", "openrouter", "--model", "haiku", "x" }, keyed, {})
+  local alias = cli({ "ask", "--provider", "openrouter", "--model", "haiku", "x" }, keyed, {})
   assert(alias.code == Flags.REFUSED and alias.err:find("is not an OpenRouter model", 1, true) ~= nil, alias.err)
-  local keyless = cli({ "ask", "--new", "--model", "anthropic/claude-haiku-4.5", "x" }, {}, {})
+  local keyless = cli({ "ask", "--model", "anthropic/claude-haiku-4.5", "x" }, {}, {})
   assert(keyless.code ~= 0 and keyless.err:find("OPENROUTER_API_KEY", 1, true) ~= nil, keyless.err)
-  local unknown = cli({ "ask", "--new", "--provider", "mythos", "x" }, keyed, {})
+  local unknown = cli({ "ask", "--provider", "mythos", "x" }, keyed, {})
   assert(unknown.code == Flags.REFUSED, unknown.err)
   local env: {string: string} = { COSMIC_AGENT_PROVIDER = "openrouter", OPENROUTER_API_KEY = "k" }
-  local named = cli({ "ask", "--new", "x" }, env, {})
+  local named = cli({ "ask", "x" }, env, {})
   assert(named.err:find("needs --model vendor/name", 1, true) ~= nil, named.err)
 end
 
@@ -465,25 +475,25 @@ local function test_ask_sends_its_images_and_refuses_a_bad_one()
   assert(Fs.write(png, "\137PNG\r\n\26\nrest"))
   local text = dir .. "/notes.txt"
   assert(Fs.write(text, "words"))
-  local r, a = cli({ "ask", "--new", "--image", png, "--image", png, "what is this?" }, KEYED, { text_reply("a shot") })
+  local r, a = cli({ "ask", "--image", png, "--image", png, "what is this?" }, KEYED, { text_reply("a shot") })
   assert(r.code == 0 and r.out == "a shot", r.out .. r.err)
   local body = assert(Json.encode(sent(a, 1)))
   local _, count = body:gsub('"type":"image"', "")
   assert(count == 2 and body:find('"media_type":"image/png"', 1, true) ~= nil, body)
-  local bad = cli({ "ask", "--new", "--image", text, "x" }, KEYED, {})
+  local bad = cli({ "ask", "--image", text, "x" }, KEYED, {})
   assert(bad.code == Flags.REFUSED and bad.err:find("not an image", 1, true) ~= nil and
       bad.err:find(text, 1, true) ~= nil, bad.err)
-  local gone = cli({ "ask", "--new", "--image", dir .. "/none.png", "x" }, KEYED, {})
+  local gone = cli({ "ask", "--image", dir .. "/none.png", "x" }, KEYED, {})
   assert(gone.code == Flags.REFUSED and gone.err:find("none.png", 1, true) ~= nil, gone.err)
   -- Standard input holds one image at most, and not where it is the prompt.
-  local twice = cli({ "ask", "--new", "--image", "-", "--image", "-", "x" }, KEYED, {})
+  local twice = cli({ "ask", "--image", "-", "--image", "-", "x" }, KEYED, {})
   assert(twice.code == Flags.REFUSED, twice.err)
-  local stdin = cli({ "ask", "--new", "--image", "-", "x" }, KEYED, {})
+  local stdin = cli({ "ask", "--image", "-", "x" }, KEYED, {})
   assert(stdin.code == Flags.REFUSED and stdin.err:find("standard input: not an image", 1, true) ~= nil, stdin.err)
   -- Five large images pass what a session keeps: refused before the session starts.
   local large = dir .. "/large.png"
   assert(Fs.write(large, "\137PNG\r\n\26\n" .. string.rep("x", 3800000)))
-  local many = cli({ "ask", "--new", "--json", "--image", large, "--image", large, "--image", large, "--image", large,
+  local many = cli({ "ask", "--json", "--image", large, "--image", large, "--image", large, "--image", large,
     "--image", large, "x" }, KEYED, {})
   assert(many.code == Flags.REFUSED and many.out == "" and many.err:find("send fewer", 1, true) ~= nil,
     many.out .. many.err)
@@ -498,23 +508,23 @@ local function test_ask_refuses_audio_on_the_messages_api_and_a_bad_clip()
   assert(Fs.write(wav, "RIFF\0\0\0\0WAVEfmt "))
   local text = dir .. "/notes.txt"
   assert(Fs.write(text, "words"))
-  local refused, a = cli({ "ask", "--new", "--audio", wav, "what is said?" }, KEYED, { text_reply("never") })
+  local refused, a = cli({ "ask", "--audio", wav, "what is said?" }, KEYED, { text_reply("never") })
   assert(refused.code ~= 0 and refused.err:find("takes no audio", 1, true) ~= nil, refused.err)
   assert(#a.sent == 0)
   -- Refused before the session starts: --json shows no session event that no end event follows.
-  local json = cli({ "ask", "--new", "--json", "--audio", wav, "x" }, KEYED, {})
+  local json = cli({ "ask", "--json", "--audio", wav, "x" }, KEYED, {})
   assert(json.code == Flags.REFUSED and json.out == "" and json.err:find("takes no audio", 1, true) ~= nil,
     json.out .. json.err)
   -- A session already started on the Messages API is refused alike, and keeps going without the clip.
-  assert(cli({ "ask", "--new", "hi" }, KEYED, { text_reply("hello") }).code == 0)
+  assert(cli({ "ask", "hi" }, KEYED, { text_reply("hello") }).code == 0)
   local kept = cli({ "ask", "--json", "--audio", wav, "x" }, KEYED, {})
   assert(kept.code == Flags.REFUSED and kept.out == "" and kept.err:find("takes no audio", 1, true) ~= nil,
     kept.out .. kept.err)
-  local bad = cli({ "ask", "--new", "--audio", text, "x" }, KEYED, {})
+  local bad = cli({ "ask", "--audio", text, "x" }, KEYED, {})
   assert(bad.code == Flags.REFUSED and bad.err:find("not audio", 1, true) ~= nil and
       bad.err:find(text, 1, true) ~= nil, bad.err)
   -- Standard input is shared with the images: one reader only.
-  local both = cli({ "ask", "--new", "--image", "-", "--audio", "-", "x" }, KEYED, {})
+  local both = cli({ "ask", "--image", "-", "--audio", "-", "x" }, KEYED, {})
   assert(both.code == Flags.REFUSED, both.err)
   assert(cli({ "chat", "--audio", wav }, KEYED, {}).code == Flags.REFUSED)
 end
@@ -536,7 +546,7 @@ local function test_the_command_line_is_refused_where_it_should_be()
   assert(effort.err:find("ask: --effort takes low, medium, high, xhigh or max, not huge", 1, true) ~= nil, effort.err)
   local model = cli({ "chat", "--model", "mythos" }, KEYED, {})
   assert(model.err:find("chat: --model takes opus, sonnet or haiku, not mythos", 1, true) ~= nil, model.err)
-  local haiku, ha = cli({ "ask", "--new", "--model", "haiku", "x" }, KEYED, { text_reply("h") })
+  local haiku, ha = cli({ "ask", "--model", "haiku", "x" }, KEYED, { text_reply("h") })
   assert(haiku.code == 0, haiku.err)
   assert(sent(ha, 1)["model"] == "claude-haiku-5-5", haiku.err)
   local p = cli({ "prompt" }, {}, {})
@@ -545,6 +555,17 @@ local function test_the_command_line_is_refused_where_it_should_be()
   assert(p.out:find("- run: ", 1, true) ~= nil and p.out:find("Host.bash", 1, true) == nil, p.out)
   local every = cli({ "prompt", "--commands" }, {}, {})
   assert(every.code == 0 and every.out:find("Host.bash", 1, true) ~= nil, every.out)
+  -- The run tool's text is there, and what a session here would add: the GitHub rule and the MCP servers.
+  assert(p.out:find('<tool name="run">\nRun a program in cosmic', 1, true) ~= nil and
+      p.out:find("Host.git_push", 1, true) == nil, p.out)
+  local mcp = scratch() .. "/mcp.json"
+  assert(Fs.write(mcp, '{"servers": {"docs": {"url": "https://docs.example.com/mcp", "description": "the docs"}}}'))
+  local whole = cli({ "prompt", "--mcp", mcp }, { GITHUB_TOKEN = "t" }, {})
+  assert(whole.code == 0 and whole.out:find("Host.git_push", 1, true) ~= nil and
+      whole.out:find("the docs", 1, true) ~= nil, whole.out .. whole.err)
+  assert(cli({ "prompt", "--mcp", mcp .. ".none" }, {}, {}).code == Flags.REFUSED)
+  local both = cli({ "prompt" }, { GITHUB_TOKEN = "t", GITHUB_APP_CLIENT_ID = "c" }, {})
+  assert(both.code == Flags.REFUSED and both.err:find("prompt: ", 1, true) ~= nil, both.err)
   local extra = cli({ "prompt", "x" }, {}, {})
   assert(extra.code == Flags.REFUSED and extra.err:find("prompt: takes no words; usage: cosmic agent prompt", 1, true) ~=
       nil, extra.err)

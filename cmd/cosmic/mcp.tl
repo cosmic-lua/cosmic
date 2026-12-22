@@ -56,6 +56,8 @@ local ACTIONS <const>: {string: {integer}} = {
 local record Request
   action: string
   words: {string}
+  --- The arguments of `call` and `prompt`, none where the line gives none; every one a string for `prompt`.
+  mut args: {string: Json.Value}
   url?: string
   token_env?: string
   mut timeout_ns: integer
@@ -100,7 +102,7 @@ local function arguments(argv: {string}): Request?, string
       ("%d or %s"):format(least, String.counted(most, "word")) end
     return nil, action .. " takes " .. wanted .. " after it, not " .. tostring(#words)
   end
-  local request: Request = { action = action, words = words, url = parsed.values["--url"],
+  local request: Request = { action = action, words = words, args = {}, url = parsed.values["--url"],
     token_env = parsed.values["--token-env"], timeout_ns = Clock.seconds(30) }
   local timeout = parsed.values["--timeout"]
   if timeout ~= nil then
@@ -128,16 +130,19 @@ local function arguments(argv: {string}): Request?, string
   elseif request.token_env ~= nil and request.url == nil then
     return nil, "--token-env is for --url"
   end
-  return request, ""
-end
-
---- `text` as a JSON object, or nil and why.
-local function object_of(text: string, what: string): ({string: Json.Value}) | (nil, Failure)
-  local value, why = Json.decode_object(text)
-  if value == nil then
-    return nil, Failure.new(what .. " must be a JSON object: " .. tostring(why))
+  -- Read here, so that a bad one is refused before a server is started.
+  local given = if action == "call" or action == "prompt" then words[2] else nil end
+  if given ~= nil then
+    local args, why = Json.decode_object(given)
+    if args == nil then return nil, "the arguments must be a JSON object: " .. tostring(why) end
+    for k, v in pairs(args) do
+      if action == "prompt" and not v is string then
+        return nil, "the prompt's argument " .. k .. " must be a string"
+      end
+    end
+    request.args = args
   end
-  return value
+  return request, ""
 end
 
 --- The session `request` names, or nil and why.
@@ -231,28 +236,13 @@ local function asked(session: McpClient.Session, request: Request): (Json.Value,
     if contents == nil then return nil, why end
     return McpJson.list(contents, McpJson.contents), false
   elseif action == "call" then
-    local args: {string: Json.Value} = {}
-    local given = words[2]
-    if given ~= nil then
-      local object, bad = object_of(given, "the arguments")
-      if object == nil then return nil, bad end
-      args = object
-    end
-    local result, why = session:call(assert(words[1]), args)
+    local result, why = session:call(assert(words[1]), request.args)
     if result == nil then return nil, why end
     return McpJson.tool_result(result), result.isError == true
   end
   local args: mut {string: string} = {}
-  local given = words[2]
-  if given ~= nil then
-    local object, bad = object_of(given, "the arguments")
-    if object == nil then return nil, bad end
-    for k, v in pairs(object) do
-      if not v is string then
-        return nil, Failure.new("the prompt's argument " .. k .. " must be a string")
-      end
-      args[k] = v
-    end
+  for k, v in pairs(request.args) do
+    if v is string then args[k] = v end
   end
   local result, why = session:prompt(assert(words[1]), args)
   if result == nil then return nil, why end
@@ -282,7 +272,12 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   local value, flag_or_why = asked(session, request)
   local closed, close_why = session:close()
   if value == nil then
-    complain((tostring(flag_or_why):gsub("^mcp: ", "")))
+    local why = tostring(flag_or_why):gsub("^mcp: ", "")
+    -- What a refused request ends with ([`McpClient.http`]), whatever its body says.
+    if request.url ~= nil and request.token_env == nil and why:find("HTTP 401%)?$") ~= nil then
+      why = why .. "; the server wants a token: put it in a variable and name that with --token-env"
+    end
+    complain(why)
     if not closed then complain((tostring(close_why):gsub("^mcp: ", ""))) end
     return bare.failed
   end

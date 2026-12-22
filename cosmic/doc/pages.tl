@@ -1,5 +1,6 @@
 --- The page of an entry: its heading, its type's source, the members it lists and those it inherits of [`cosmic.doc`]. Use [`cosmic.doc`]; apart from it only to keep that module smaller.
 
+local Json = require("cosmic.json")
 local Sqlite = require("cosmic.sqlite")
 local String = require("cosmic.string")
 local alias_members = require("internal.cosmic.alias_members")
@@ -32,6 +33,7 @@ local is_call = Search.is_call
 local listed = Search.listed
 local members_of = Search.members_of
 local ranked_examples = Search.ranked_examples
+local shape = Search.shape
 local shown_source = Examples.shown_source
 local text = Examples.text
 local used_as = Usage.used_as
@@ -250,6 +252,50 @@ local function inherited_lines(view: View, entry: Entry): {string}?, string
   emit(inherited .. "fields:", fields)
   emit(inherited .. "methods:", methods)
   return lines, ""
+end
+
+--- How long the notes of a compact page run, longest first: each page takes the longest that keeps it in its size.
+local COMPACT_NOTES <const>: {integer} = { NOTE_LIMIT, 70, 45, 0 }
+
+-- Doc.compact, its failure in words: "" for a module that lists no call.
+function Pages.compact_text(view: View, entry: Entry, most: integer): string?, string
+  local declared, trouble = across(view, function(db: Sqlite.Handle, public: boolean): {Entry}?, string
+    return declared_in(db, public, entry.module)
+  end, entry_module)
+  if declared == nil then return nil, trouble end
+  local calls: mut {Entry} = {}
+  local kinds: mut {string} = {}
+  for _, item in ipairs(declared) do
+    if is_call(item) then
+      calls[#calls + 1] = item
+    elseif item.source_symbol:find(".", 1, true) ~= nil then
+      kinds[#kinds + 1] = item.source_symbol
+    end
+  end
+  local first = calls[1]
+  if first == nil then return nil, "" end
+  local head = heading(entry)
+  local about = String.trim(link_text.unlinked(entry.text))
+  about = about:match("^(.-)\n%s*\n") or about
+  if about ~= "" then head = head .. "\n" .. clipped((about:gsub("%s+", " ")), most // 8) end
+  local tail = "\n" .. "(print(Host.docs(" .. Json.quote(first.source_symbol) .. ")) shows one whole)"
+  if #kinds > 0 then tail = "\ntypes: " .. table.concat(kinds, ", ") .. tail end
+  -- Past the shortest notes, the signatures go too: every call is named, however many there are.
+  local page = ""
+  for _, limit in ipairs(COMPACT_NOTES) do
+    local lines: mut {string} = {}
+    for _, item in ipairs(calls) do
+      local note = if limit > 0 then clipped(first_sentence(item.text), limit) else "" end
+      lines[#lines + 1] = shape(item):gsub("^function ", "") .. (if note ~= "" then " -- " .. note else "" end)
+    end
+    page = head .. "\n" .. table.concat(lines, "\n") .. tail
+    if #page <= most then return page, "" end
+  end
+  local names: mut {string} = {}
+  for _, item in ipairs(calls) do
+    names[#names + 1] = item.source_symbol
+  end
+  return head .. "\n" .. table.concat(names, ", ") .. tail, ""
 end
 
 -- Doc.render, its failure in words.

@@ -815,11 +815,14 @@ end
 
 --- The first sentence of `documented`'s first paragraph, on one line:
 --- up to the first `.`, `?` or `!` that a space or the end follows,
---- outside backticks and not closing "e.g" or "i.e".
+--- outside backticks and not closing "e.g" or "i.e". Of a guide that
+--- opens with front matter, the first sentence of its `description`.
 function Search.first_sentence(documented: string): string
   -- The first paragraph is cut out before its links are read: a module's whole text costs many times as much, and
   -- what is past the paragraph is never shown.
   local whole = String.trim(documented)
+  local front = whole:match("^%-%-%-\n(.-)\n%-%-%-\n")
+  if front ~= nil then whole = ("\n" .. front):match("\ndescription: ([^\n]*)") or "" end
   local head = String.trim(link_text.unlinked(whole:match("^(.-)\n%s*\n") or whole))
   local paragraph = (head:match("^(.-)\n%s*\n") or head):gsub("%s+", " ")
   local quoted = false
@@ -862,12 +865,26 @@ function Search.is_call(item: Entry): boolean
 end
 local is_call = Search.is_call
 
---- One declared symbol as a module's listing shows it: a function,
---- method or metamethod by its signature (a function-typed field as
---- `function` and its name, then the signature's parameters and
---- results) and the first sentence of what it says, anything else (a
---- record's signature spans lines, and its fields follow it) by kind
---- and name, then its uses and examples.
+--- What a listing shows of one declared symbol: a function, method or
+--- metamethod by its signature (a function-typed field as `function`
+--- and its name, then the signature's parameters and results), anything
+--- else (a record's signature spans lines, and its fields follow it) by
+--- kind and name.
+function Search.shape(item: Entry): string
+  if (item.kind == "function" or item.kind == "method" or
+      item.kind == "metamethod") and
+      item.signature ~= "" and not item.signature:find("\n", 1, true) then
+    return item.signature
+  end
+  if item.kind == "field" then
+    local rest = item.signature:match("^[%w_]+: function(%(.*)$")
+    if rest ~= nil then return "function " .. item.source_symbol .. rest end
+  end
+  return item.kind .. " " .. item.source_symbol
+end
+
+--- One declared symbol as a module's listing shows it: its [`Search.shape`],
+--- a call's first sentence of what it says, then its uses and examples.
 function Search.listed(item: Entry): string
   local marks: mut {string} = {}
   if item.uses > 0 then
@@ -879,19 +896,8 @@ function Search.listed(item: Entry): string
   if item.examples > 0 then
     marks[#marks + 1] = String.counted(item.examples, "example")
   end
-  local shown = item.kind .. " " .. item.source_symbol
-  if (item.kind == "function" or item.kind == "method" or
-      item.kind == "metamethod") and
-      item.signature ~= "" and not item.signature:find("\n", 1, true) then
-    shown = item.signature
-  elseif item.kind == "field" then
-    local rest = item.signature:match("^[%w_]+: function(%(.*)$")
-    if rest ~= nil then
-      shown = "function " .. item.source_symbol .. rest
-    end
-  end
   local note = if is_call(item) then clipped(first_sentence(item.text), NOTE_LIMIT) else "" end
-  return shown .. (if note ~= "" then " -- " .. note else "" end) ..
+  return Search.shape(item) .. (if note ~= "" then " -- " .. note else "" end) ..
     (if #marks > 0 then "  (" .. table.concat(marks, ", ") .. ")" else "" end)
 end
 

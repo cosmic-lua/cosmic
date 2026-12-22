@@ -480,8 +480,12 @@ function Host.modules(index?: {Doc.Summary}): string
   return Docs.library(index, TOOLING)
 end
 
---- The docs of `query`, from this binary's docs, as `cosmic docs` prints them: a module (`"cosmic.fs"`, `"fs"`) or
---- functions (`"Fs.read"`, `"Fs.read Fs.write"`) whole. Where a word has no dot (a name several modules share, `"walk"`,
+--- The most bytes of a module's page, under the 4 KB a run's output is cut at, with room for what else it prints.
+local MODULE_BYTES <const> = 3600
+
+--- The docs of `query`, from this binary's docs: functions (`"Fs.read"`, `"Fs.read Fs.write"`) whole, as `cosmic docs`
+--- prints them, and a module (`"cosmic.fs"`, `"fs"`) as a line a function, short enough for a run's output
+--- ([`Doc.compact`]). Where a word has no dot (a name several modules share, `"walk"`,
 --- or words to search for), a line for each function found instead, `Module.name(signature) -- first sentence`, as
 --- `cosmic docs --brief` prints it ([`Doc.listing`]), so one call finds a function across the modules. A plain
 --- string, to print: where nothing is found, or the docs cannot be read, it says so.
@@ -504,6 +508,11 @@ function Host.docs(query: string): string
     if brief == nil then return "host: docs: " .. tostring(brief_why) end
     local listing = Docs.listing(brief)
     if listing ~= nil then return listing end
+  end
+  if #words == 1 then
+    local short, short_why = Docs.compact(view, query, MODULE_BYTES)
+    if short == nil then return "host: docs: " .. tostring(short_why) end
+    if short is string then return short end
   end
   local text, text_why = Docs.text(view, query)
   if text == nil then return "host: docs: " .. tostring(text_why) end
