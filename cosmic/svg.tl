@@ -18,8 +18,8 @@
 --- (`<circle ...></circle>`), which both HTML and XML read.
 ---
 --- Text and attribute values are escaped as they are written, and a
---- byte that is no UTF-8, or a control character XML cannot hold, is
---- written as U+FFFD. A name (of an element or an attribute) that is no
+--- byte that is no UTF-8, or a character XML cannot hold (a control one,
+--- U+FFFE or U+FFFF), is written as U+FFFD. A name (of an element or an attribute) that is no
 --- XML name raises, as does a number that is not finite: both are the
 --- program's mistake, and neither can be written.
 ---
@@ -29,6 +29,7 @@
 --- shown, never where it is run or followed unchecked.
 --- @public
 
+local raw = require("internal.cosmic.xml")
 local Html = require("cosmic.html")
 
 local record Svg
@@ -65,10 +66,10 @@ function Svg.num(x: number): string
   if x == math.floor(x) and math.abs(x) < 1e15 then
     return ("%d"):format(math.floor(x))
   end
-  for digits = 15, 17 do
-    local s = ("%." .. tostring(digits) .. "g"):format(x)
-    if tonumber(s) == x then return s end
-  end
+  local s = ("%.15g"):format(x)
+  if tonumber(s) == x then return s end
+  s = ("%.16g"):format(x)
+  if tonumber(s) == x then return s end
   return ("%.17g"):format(x)
 end
 
@@ -257,13 +258,12 @@ function Svg.svg(width: number, height: number, attrs?: {string: Svg.Value}, ...
   return Svg.el("svg", merged(base, attrs), ...)
 end
 
-local ESCAPES <const>: {string: string} = { ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;",
-  ["\t"] = "&#9;", ["\n"] = "&#10;", ["\r"] = "&#13;" }
 local CONTROL <const> = "[\0-\8\11\12\14-\31]"
 
---- `s` with each byte that is no UTF-8, and each control character XML
+--- `s` with each byte that is no UTF-8, and each character XML
 --- cannot hold, as U+FFFD.
 local function clean(s: string): string
+  if raw.carried(s) then return s end
   local out: mut {string} = {}
   local i = 1
   while i <= #s do
@@ -276,14 +276,8 @@ local function clean(s: string): string
     out[#out + 1] = "\u{FFFD}"
     i = bad + 1
   end
-  return (table.concat(out):gsub(CONTROL, "\u{FFFD}"))
-end
-
---- `s` escaped as text, or, where `value`, as an attribute's value, whose
---- tab, newline and carriage return a reader would make spaces.
-local function escape(s: string, value: boolean): string
-  local pattern = if value then '[&<>"\t\n\r]' else '[&<>"\r]' end
-  return (clean(s):gsub(pattern, ESCAPES))
+  local text = table.concat(out):gsub(CONTROL, "\u{FFFD}")
+  return (text:gsub("\xEF\xBF[\xBE\xBF]", "\u{FFFD}"))
 end
 
 local function write(node: Svg.Node, o: mut {string})
@@ -310,14 +304,14 @@ local function write(node: Svg.Node, o: mut {string})
       error("svg: " .. string.format("%q", name) .. " is no attribute name", 0)
     end
     local v = assert(node.attrs[name])
-    local s = if v is number then Svg.num(v) else v end
-    local attr = (' %s="%s"'):format(name, escape(s, true))
-    o[#o + 1] = attr
+    -- A number is written with nothing to escape.
+    local s = if v is number then Svg.num(v) else raw.escape_attribute(clean(v)) end
+    o[#o + 1] = " " .. name .. '="' .. s .. '"'
   end
   o[#o + 1] = ">"
   local text = node.text
   if text ~= nil then
-    local said = escape(text, false)
+    local said = raw.escape_text(clean(text))
     o[#o + 1] = said
   end
   for _, kid in ipairs(node.kids) do
