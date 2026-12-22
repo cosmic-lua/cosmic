@@ -795,7 +795,16 @@ local function test_callbacks_that_call_back_leave_no_entries()
   assert(a:send(packet) and a:send(packet))
   a:leave()
   assert(left == 0 and most <= 4, tostring(most) .. " entries held at once")
-  assert(next(a.out) == nil and #a.spare <= 64)
+  assert(next(a.out) == nil)
+  a:enter()
+  for _ = 1, 200 do
+    assert(a:send(packet))
+  end
+  a:leave()
+  assert(#a.spare == 64, tostring(#a.spare) .. " spare")
+  for _, o in ipairs(a.spare) do
+    assert(o.data == "", "a spare entry keeps no packet")
+  end
 end
 
 --- What waits for a session does not keep a long write of which it is a
@@ -811,7 +820,7 @@ local function test_what_is_staged_is_cut_out_and_outlives_a_session()
   pump(w)
   assert(#w.at_b == 1 and w.at_b[1]!.packet == whole)
   advance(w, 6 * SECOND)
-  -- One message short of the last a session seals.
+  -- The session has one message left.
   peer.current!.send_nonce = -(1 << 13) - 2
   for i = 1, 3 do
     local p = Packet.ip(A4, B4, UDP, tostring(i))

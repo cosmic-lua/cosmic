@@ -278,7 +278,12 @@ local function test_the_packet_queue_holds_only_what_waits()
   for _ in pairs(stack.out) do
     held = held + 1
   end
-  assert(held == 1 and #stack.spare <= 64, tostring(held) .. " held, " .. tostring(#stack.spare) .. " spare")
+  assert(held == 1, tostring(held) .. " held")
+  for _ = 1, 200 do
+    stack:send("\100\64\0\2", "head")
+  end
+  assert(#stack:packets() == 201 and next(stack.out) == nil)
+  assert(#stack.spare == 64, tostring(#stack.spare) .. " spare")
 end
 
 --- A queue entry filled again for a packet with no rest has none of the

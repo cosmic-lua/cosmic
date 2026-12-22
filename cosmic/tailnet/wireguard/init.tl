@@ -871,8 +871,9 @@ local class Device
   end
 
   --- Internal: puts the packet of `head` and then bytes `first` to `last`
-  --- of `rest` in `peer`'s queue, dropping the oldest when full. The range
-  --- is cut out where it is the lesser part of `rest`, which may wait long.
+  --- of `rest` in `peer`'s queue, dropping the oldest when full. A range
+  --- under half of `rest` is copied out: the packet may wait long, and
+  --- would keep all of `rest` till it goes.
   function stage(self, peer: Peer, head: string, rest: string, first: integer, last: integer)
     local staged = peer.staged
     if #staged >= STAGED then table.remove(staged, 1) end
