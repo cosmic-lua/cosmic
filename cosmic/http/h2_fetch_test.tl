@@ -6,7 +6,7 @@ local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local H2 = require("cosmic.http.h2")
-local H2Fetch = require("cosmic.http.h2_fetch")
+local Fetch = require("cosmic.http.fetch")
 local Http = require("cosmic.http")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
@@ -270,7 +270,7 @@ local function test_a_silent_server_fails_by_the_stall_guard_with_no_deadline()
       end
     end)
     local port = listener.address.port!
-    local got, why = H2Fetch.open(("http://127.0.0.1:%d/"):format(port), "GET", nil, {
+    local got, why = Fetch.open(("http://127.0.0.1:%d/"):format(port), "GET", {}, {
       timeout_ns = Http.FOREVER, stall_ns = Clock.ms(100),
       escape = function(url: string): (string?, string) return url, "" end,
     })
