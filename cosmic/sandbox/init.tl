@@ -290,7 +290,11 @@ end
 --- its real path, and on Linux a grant reached through a link, or from
 --- `from`, whose real path lies beneath or above a cap where its name
 --- does not, may give no letter the cap leaves out -- the merge meets caps
---- and grants by name, and a Landlock rule or bind holds the file. A
+--- and grants by name, and a Landlock rule or bind holds the file. For the
+--- same reason a grant that gives more than a cap may reach no other name
+--- of a file the cap holds: a hard link, or on Linux another mount that
+--- shows it. Every file beneath the caps is read by its stat, and, where
+--- one has a name outside them, every file beneath those grants. A
 --- relative path is named under `base`, or this process's working
 --- directory.
 ---
