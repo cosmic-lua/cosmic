@@ -36,6 +36,7 @@ local Cipher = require("cosmic.cipher")
 local raw_cipher = require("internal.cosmic.cipher")
 local Codec = require("cosmic.codec")
 local Compress = require("cosmic.compress")
+local Csv = require("cosmic.csv")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
@@ -612,6 +613,25 @@ local function test_vector_functions_leave_nothing_whenever_an_allocation_fails(
   -- Closed first, as above.
   assert(db:close())
   assert_c_heap(bytes, blocks, "the vector functions under refusal")
+end
+
+--- The `csv` virtual table holds its arguments, a window on its file and a row's cells in SQLite's allocator; a refusal
+--- of any leaves no block on the C heap, and the readers and the writer of [`cosmic.csv`] read in full when none is.
+local function test_csv_leaves_nothing_whenever_an_allocation_fails(tmp: string)
+  local path = tmp .. "/rows.csv"
+  local text = 'a,b\n1,"x ""y"""\n' .. ("z"):rep(70000) .. ",2\n"
+  assert(Fs.write(path, text))
+  collectgarbage("collect")
+  local bytes, blocks = testing.c_heap()
+  local ended = AllocationFixture.under_every_failure(function()
+    local db = assert(Sqlite.memory())
+    assert(assert(Csv.load(db, "t", { path = path, raw = true })).count == 2)
+    assert(assert(db:one("SELECT b FROM t")):text(1) == 'x "y"')
+    assert(db:close())
+    assert(Csv.encode(assert(Csv.parse(text))) == text and #assert(Csv.table(text)).rows == 2)
+  end)
+  assert(ended > 0, "a load allocates")
+  assert_c_heap(bytes, blocks, "a CSV load under refusal")
 end
 
 --- A vector of four small numbers that differ by `i`, so a corpus of

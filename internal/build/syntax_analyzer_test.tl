@@ -377,9 +377,9 @@ local function test_csv_parse_refusals_are_cataloged()
   end
   for _, want in ipairs({ "csv: unclosed quote opened", "csv: a quote inside an unquoted field",
       "csv: after a closing quote, expected the delimiter or the end of the line" }) do
-    assert(symbols[want] == "read", want)
+    assert(symbols[want] == "refused", want)
   end
-  assert(symbols["csv: the record has , the header "] == "Csv.table", "the record count refusal")
+  assert(symbols["csv: the record has , the header "] == "refused", "the record count refusal")
 end
 
 --- A refusal through the chunk's [`Failure.refuser`] is cataloged with the prefix the refuser gives it, as a program

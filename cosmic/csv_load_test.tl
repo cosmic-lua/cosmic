@@ -2,6 +2,7 @@
 --- the `csv` virtual table (core/csv.c), and what that table reads.
 
 local Array = require("cosmic.array")
+local Clock = require("cosmic.clock")
 local Csv = require("cosmic.csv")
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
@@ -102,6 +103,7 @@ local function test_a_csv_table_refuses_what_it_is_not_given(tmp: string)
     { "data='a', delimiter='ab'", "the delimiter is one byte" },
     { "data='a', delimiter=''", "the delimiter is one byte" },
     { "data='a', delimiter='\"'", "the delimiter is one byte" },
+    { "data='a' b", "data= takes one quoted value" },
     { "data=''", "holds no header" },
     { "filename='" .. tmp .. "'", "cannot read the file" },
     { "data='" .. (","):rep(2000) .. "'", "the header has 2001 fields, and a table at most 2000 columns" },
@@ -110,8 +112,28 @@ local function test_a_csv_table_refuses_what_it_is_not_given(tmp: string)
     local ok, why = db:exec("CREATE VIRTUAL TABLE temp.x USING csv(" .. Array.at(case, 1) .. ")")
     assert(not ok and tostring(why):find(Array.at(case, 2), 1, true) ~= nil, tostring(why))
   end
+  assert(db:exec("CREATE VIRTUAL TABLE temp.w USING csv(\n  data\t=\n'a'\n,\n  delimiter\n=\n|\n)"))
+  assert(quoted(db, "SELECT c0 FROM temp.w") == "a")
   assert(db:exec("CREATE VIRTUAL TABLE temp.x USING csv( data = \"\"\"a'\"\"|c\" , delimiter = |)"), "spaces, and quotes of either kind")
   assert(quoted(db, "SELECT c0, c1 FROM temp.x") == "a'|c")
+  assert(db:close())
+end
+
+--- Blank lines and a record longer than any row SQLite is given are read within one step of a statement, which still
+--- stops at the handle's time limit.
+local function test_a_long_step_stops_at_the_time_limit(tmp: string)
+  local db = assert(Sqlite.memory())
+  local path = tmp .. "/long.csv"
+  for _, rest in ipairs({ ("\n"):rep(20000000), '"' .. ("x"):rep(60000000) }) do
+    assert(Fs.write(path, "a,b\n" .. rest))
+    db:time_limit(nil)
+    assert(db:exec("CREATE VIRTUAL TABLE temp.x USING csv(filename='" .. path .. "')"))
+    db:time_limit(Clock.ms(1))
+    local rows, why = db:rows("SELECT count(*) FROM temp.x WHERE c0 IS NULL")
+    assert(rows == nil and tostring(why):find("ran past its time limit", 1, true) ~= nil, tostring(why))
+    db:time_limit(nil)
+    assert(db:exec("DROP TABLE temp.x"))
+  end
   assert(db:close())
 end
 

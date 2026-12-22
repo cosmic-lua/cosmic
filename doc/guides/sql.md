@@ -369,7 +369,7 @@ within another.
 - `csv`: a CSV as a virtual table, made only in the `temp` schema:
   `CREATE VIRTUAL TABLE temp.t USING csv(filename='rows.csv')`, or
   `data='...'` for the text itself, with `delimiter='X'` for a byte X
-  between fields other than a comma. Its columns are `c0`, `c1`, ..., one
+  between fields other than a comma, never a quote, CR or LF. Its columns are `c0`, `c1`, ..., one
   for each field of the header, every cell is TEXT, and a row's `rowid` is
   the line its record begins on. The header is its first row, so the rows
   of data are `WHERE rowid > (SELECT rowid FROM temp.t LIMIT 1)`.

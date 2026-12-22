@@ -18,6 +18,7 @@
 #include "errnos.h"
 #include "lauxlib.h"
 #include "retry.h"
+#include "sqlite.h"
 
 /* The scanner. cosmic/csv.tl's module comment says what CSV is here. */
 
@@ -28,9 +29,11 @@ enum step {
   STEP_RECORD,  /* a record begins */
   STEP_FIELD,   /* a field, and another follows it in the record */
   STEP_LAST,    /* a field, the last of its record */
-  STEP_FAULT,   /* text that is not CSV: the scan's `why`, and its place */
+  STEP_FAULT,   /* text that is not CSV: the scan's `fault`, and its place */
   STEP_MORE     /* the bytes held end before the step can tell */
 };
+
+enum fault { FAULT_UNCLOSED, FAULT_STRAY, FAULT_AFTER, FAULT_WIDTH, FAULT_NUL };
 
 struct scan {
   const char *text;
@@ -40,8 +43,9 @@ struct scan {
   int64_t line;       /* that line's number, from 1 */
   char delimiter;
   bool more;          /* bytes not held yet follow `text` */
-  char why[128];
+  enum fault fault;
   int64_t fault_line, fault_column;
+  size_t fields, width;  /* FAULT_WIDTH's: the record's and the header's */
 };
 
 /* A field as the text holds it, without its quotes. Where `doubled`, it
@@ -64,20 +68,18 @@ static void scan_start (struct scan *s, const char *text, size_t size, char deli
   s->line_start = s->at;
 }
 
-__attribute__((format(printf, 4, 5)))
-static enum step fault (struct scan *s, int64_t line, int64_t column, const char *why, ...) {
-  va_list args;
-  va_start(args, why);
-  vsnprintf(s->why, sizeof s->why, why, args);
-  va_end(args);
+static enum step refuse (struct scan *s, enum fault why, int64_t line, size_t column) {
+  s->fault = why;
   s->fault_line = line;
-  s->fault_column = column;
+  s->fault_column = (int64_t)column;
   return STEP_FAULT;
 }
 
-/* The fault of a record of `count` fields under a header of `width`. */
-static enum step fault_ragged (struct scan *s, int64_t line, size_t count, size_t width) {
-  return fault(s, line, 1, "the record has %zu field%s, the header %zu", count, count == 1 ? "" : "s", width);
+/* The fault of a record of `fields` fields under a header of `width`. */
+static enum step refuse_width (struct scan *s, int64_t line, size_t fields, size_t width) {
+  s->fields = fields;
+  s->width = width;
+  return refuse(s, FAULT_WIDTH, line, 1);
 }
 
 /* Passes the line end whose newline is at `newline`. */
@@ -130,7 +132,7 @@ static enum step quoted_field (struct scan *s, struct field *f) {
     const char *quote = cosmic_find_byte(s->text + close, '"', s->size - close);
     if (quote == NULL) {
       if (s->more) return STEP_MORE;
-      return fault(s, s->line, (int64_t)(opened - s->line_start) + 1, "unclosed quote opened");
+      return refuse(s, FAULT_UNCLOSED, s->line, opened - s->line_start + 1);
     }
     close = (size_t)(quote - s->text);
     if (close + 1 == s->size || s->text[close + 1] != '"') break;
@@ -151,9 +153,7 @@ static enum step quoted_field (struct scan *s, struct field *f) {
     if (after + 1 == s->size && s->more) return STEP_MORE;
     if (after + 1 < s->size && s->text[after + 1] == '\n') after++;
   }
-  if (s->text[after] != '\n')
-    return fault(s, s->line, (int64_t)(s->at - s->line_start) + 1,
-                 "after a closing quote, expected the delimiter or the end of the line");
+  if (s->text[after] != '\n') return refuse(s, FAULT_AFTER, s->line, s->at - s->line_start + 1);
   end_line(s, after);
   return STEP_LAST;
 }
@@ -172,8 +172,7 @@ static enum step next_field (struct scan *s, struct field *f) {
     s->at = stop;
     return STEP_LAST;
   }
-  if (s->text[stop] == '"')
-    return fault(s, s->line, (int64_t)(stop - s->line_start) + 1, "a quote inside an unquoted field");
+  if (s->text[stop] == '"') return refuse(s, FAULT_STRAY, s->line, stop - s->line_start + 1);
   if (s->text[stop] == '\n') {
     if (f->size > 0 && f->start[f->size - 1] == '\r') f->size--;
     end_line(s, stop);
@@ -221,16 +220,24 @@ static char check_delimiter (lua_State *L, int arg) {
 /* Starts a scan of argument 1 by the delimiter in argument 2. */
 static void check_scan (lua_State *L, struct scan *s) {
   size_t size = 0;
-  const char *text = luaL_checklstring(L, 1, &size);
+  /* A number is not read as its digits. */
+  luaL_checktype(L, 1, LUA_TSTRING);
+  const char *text = lua_tolstring(L, 1, &size);
   scan_start(s, text, size, check_delimiter(L, 2), false);
 }
 
+/* Returns nil, the fault's name in internal/cosmic/csv.d.tl, its line and
+ * column, and the record's fields where it is "width". */
 static int refused (lua_State *L, const struct scan *s) {
+  static const char *const names[] = {
+    [FAULT_UNCLOSED] = "unclosed", [FAULT_STRAY] = "stray", [FAULT_AFTER] = "after", [FAULT_WIDTH] = "width",
+  };
   lua_pushnil(L);
-  lua_pushfstring(L, "csv: %s", s->why);
+  lua_pushstring(L, names[s->fault]);
   lua_pushinteger(L, s->fault_line);
   lua_pushinteger(L, s->fault_column);
-  return 4;
+  lua_pushinteger(L, s->fault == FAULT_WIDTH ? (lua_Integer)s->fields : 0);
+  return 5;
 }
 
 /* The most fields of a record kept on the stack until its table is made,
@@ -265,7 +272,7 @@ static enum step push_record (lua_State *L, struct scan *s) {
 
 /* `records(text, delimiter, most)`: at most `most` records of `text`, blank
  * lines left out, each a list of its fields, and the line each began on;
- * or nil, why, the line and the column. */
+ * or what [`refused`] returns. */
 static int csv_records (lua_State *L) {
   struct scan s;
   check_scan(L, &s);
@@ -299,7 +306,7 @@ static void add_empty_row (lua_State *L, int64_t line, lua_Integer count) {
 
 /* `rows(text, delimiter, keys)`: each record of `text` after its first as a
  * table from `keys`, one for each field of the first, to its field, and the
- * line each began on; or nil, why, the line and the column, for a record of
+ * line each began on; or what [`refused`] returns, for a record of
  * another width too. Under one key a blank line before a later record is a
  * row of one empty field. */
 static int csv_rows (lua_State *L) {
@@ -340,7 +347,7 @@ static int csv_rows (lua_State *L) {
       continue;
     }
     if (fields != width) {
-      fault_ragged(&s, line, fields, width);
+      refuse_width(&s, line, fields, width);
       return refused(L, &s);
     }
     lua_rawseti(L, 4, ++count);
@@ -409,7 +416,11 @@ static int csv_encode (lua_State *L) {
   const char *line_end = luaL_checklstring(L, 3, &end_size);
   lua_settop(L, 3);
   for (lua_Integer i = 1; lua_rawgeti(L, 1, i) != LUA_TNIL; i++) {
-    luaL_checktype(L, 4, LUA_TTABLE);
+    if (!lua_istable(L, 4)) {
+      lua_pushnil(L);
+      lua_pushfstring(L, "record %I is a %s, not a list of fields", i, luaL_typename(L, 4));
+      return 2;
+    }
     lua_Integer count = (lua_Integer)lua_rawlen(L, 4);
     if (count == 0) {
       lua_pushnil(L);
@@ -474,6 +485,7 @@ int cosmic_open_csv (lua_State *L) {
 
 struct csv_table {
   sqlite3_vtab base;
+  sqlite3 *db;
   char *path;  /* the file to read, or NULL to read `text` */
   char *text;
   char delimiter;
@@ -483,6 +495,7 @@ struct csv_table {
 /* What reads a table's records: its text, or its file through a window. */
 struct source {
   struct scan scan;
+  sqlite3 *db;
   int fd;  /* -1 where no file is open */
   char *window;
   size_t room;
@@ -520,8 +533,21 @@ static int fail (char **message, const char *format, ...) {
   return *message == NULL ? SQLITE_NOMEM : SQLITE_ERROR;
 }
 
+/* Fails a call with the scan's fault, in the words of cosmic/csv.tl's
+ * `refused`. */
 static int fail_scan (char **message, const struct scan *s) {
-  return fail(message, "%s at line %lld, column %lld", s->why, (long long)s->fault_line, (long long)s->fault_column);
+  static const char *const words[] = {
+    [FAULT_UNCLOSED] = "unclosed quote opened",
+    [FAULT_STRAY] = "a quote inside an unquoted field",
+    [FAULT_AFTER] = "after a closing quote, expected the delimiter or the end of the line",
+    [FAULT_WIDTH] = "the record has",
+    [FAULT_NUL] = "the record holds a NUL byte",
+  };
+  char counts[80] = "";
+  if (s->fault == FAULT_WIDTH)
+    snprintf(counts, sizeof counts, " %zu field%s, the header %zu", s->fields, s->fields == 1 ? "" : "s", s->width);
+  return fail(message, "%s%s at line %lld, column %lld", words[s->fault], counts, (long long)s->fault_line,
+              (long long)s->fault_column);
 }
 
 /* Moves the window's unread bytes to its start and reads after them until
@@ -555,8 +581,12 @@ static int source_fill (struct source *in, char **message) {
   return SQLITE_OK;
 }
 
+/* Reads this many blank lines between looks at the call's time limit. */
+#define BLANKS_A_LOOK 65536
+
 /* Puts `in`, closed, at the start of what `table` reads. */
 static int source_open (struct source *in, const struct csv_table *table, char **message) {
+  in->db = table->db;
   if (table->path == NULL) {
     scan_start(&in->scan, table->text, strlen(table->text), table->delimiter, false);
     return SQLITE_OK;
@@ -573,7 +603,8 @@ static int source_open (struct source *in, const struct csv_table *table, char *
 
 /* Reads the next record: its fields' number into `*count`, the first
  * `room` of them into `fields`, its line into `*line`, and into `*blanks`
- * the blank lines just before it. `*count` is 0 at the end. */
+ * the blank lines just before it. `*count` is 0 at the end. SQLite asks its
+ * progress handler nothing until this returns, so a long read asks. */
 static int source_record (struct source *in, struct field *fields, size_t room, size_t *count, int64_t *line,
                           int64_t *blanks, char **message) {
   struct scan *s = &in->scan;
@@ -583,7 +614,7 @@ static int source_record (struct source *in, struct field *fields, size_t room, 
     size_t found = 0;
     enum step step = begin_record(s);
     if (step == STEP_BLANK) {
-      ++*blanks;
+      if (++*blanks % BLANKS_A_LOOK == 0 && cosmic_sqlite_stopped(in->db)) return SQLITE_INTERRUPT;
       continue;
     }
     if (step == STEP_RECORD) {
@@ -597,13 +628,14 @@ static int source_record (struct source *in, struct field *fields, size_t room, 
     if (step == STEP_FAULT) return fail_scan(message, s);
     if (step == STEP_MORE) {
       *s = before;
+      if (cosmic_sqlite_stopped(in->db)) return SQLITE_INTERRUPT;
       int rc = source_fill(in, message);
       if (rc != SQLITE_OK) return rc;
       continue;
     }
     /* SQL's text functions end a text at a NUL. */
     if (found > 0 && memchr(before.text + before.at, 0, s->at - before.at) != NULL) {
-      fault(s, before.line, 1, "the record holds a NUL byte");
+      refuse(s, FAULT_NUL, before.line, 1);
       return fail_scan(message, s);
     }
     *count = found;
@@ -612,31 +644,43 @@ static int source_record (struct source *in, struct field *fields, size_t room, 
   }
 }
 
+static const char *skip_blanks (const char *at) {
+  return at + strspn(at, " \t\r\n");
+}
+
 /* The value of the table argument `argument` where its name is `name`, its
- * quotes removed, as a string to free; NULL where it is another's or where
- * memory is short, which sets `*rc`. */
-static char *argument_value (const char *argument, const char *name, int *rc) {
+ * quotes removed, as a string to free. NULL where the name is another, and
+ * where `*rc` is set: memory is short, or bytes follow the closing quote. */
+static char *argument_value (const char *argument, const char *name, char **message, int *rc) {
   size_t length = strlen(name);
-  while (*argument == ' ' || *argument == '\n' || *argument == '\t') argument++;
-  if (sqlite3_strnicmp(argument, name, (int)length) != 0) return NULL;
-  argument += length;
-  while (*argument == ' ') argument++;
-  if (*argument != '=') return NULL;
-  do argument++;
-  while (*argument == ' ');
-  char *value = sqlite3_mprintf("%s", argument);
+  const char *at = skip_blanks(argument);
+  if (sqlite3_strnicmp(at, name, (int)length) != 0) return NULL;
+  at = skip_blanks(at + length);
+  if (*at != '=') return NULL;
+  at = skip_blanks(at + 1);
+  char *value = sqlite3_mprintf("%s", at);
   if (value == NULL) {
     *rc = SQLITE_NOMEM;
     return NULL;
   }
-  char quote = value[0];
-  if (quote != '\'' && quote != '"') return value;
+  char quote = *at;
+  if (quote != '\'' && quote != '"') {
+    size_t size = strlen(value);
+    while (size > 0 && strchr(" \t\r\n", value[size - 1]) != NULL) size--;
+    value[size] = '\0';
+    return value;
+  }
   char *put = value;
-  for (const char *at = value + 1; *at != '\0'; at++) {
+  for (at++; *at != '\0'; at++) {
     if (*at == quote && *++at != quote) break;
     *put++ = *at;
   }
   *put = '\0';
+  if (*skip_blanks(at) != '\0') {
+    sqlite3_free(value);
+    *rc = fail(message, "%s= takes one quoted value", name);
+    return NULL;
+  }
   return value;
 }
 
@@ -655,12 +699,12 @@ static int read_arguments (struct csv_table *table, int argc, const char *const 
     int rc = SQLITE_OK;
     char *delimiter = NULL;
     char **into = NULL;
-    char *value = argument_value(argv[i], "filename", &rc);
+    char *value = argument_value(argv[i], "filename", message, &rc);
     if (value != NULL) {
       into = &table->path;
-    } else if (rc == SQLITE_OK && (value = argument_value(argv[i], "data", &rc)) != NULL) {
+    } else if (rc == SQLITE_OK && (value = argument_value(argv[i], "data", message, &rc)) != NULL) {
       into = &table->text;
-    } else if (rc == SQLITE_OK && (value = argument_value(argv[i], "delimiter", &rc)) != NULL) {
+    } else if (rc == SQLITE_OK && (value = argument_value(argv[i], "delimiter", message, &rc)) != NULL) {
       into = &delimiter;
     }
     if (rc != SQLITE_OK) return rc;
@@ -717,6 +761,7 @@ static int csv_connect (sqlite3 *db, void *context, int argc, const char *const 
   struct csv_table *table = sqlite3_malloc64(sizeof *table);
   if (table == NULL) return SQLITE_NOMEM;
   memset(table, 0, sizeof *table);
+  table->db = db;
   int rc = read_arguments(table, argc, argv, message);
   if (rc == SQLITE_OK) rc = declare(db, table, message);
   if (rc != SQLITE_OK) {
@@ -774,7 +819,7 @@ static int csv_next (sqlite3_vtab_cursor *base) {
   cursor->ended = count == 0;
   if (cursor->ended) return SQLITE_OK;
   if (count != width) {
-    fault_ragged(&cursor->source.scan, cursor->record_line, count, width);
+    refuse_width(&cursor->source.scan, cursor->record_line, count, width);
     return fail_scan(message, &cursor->source.scan);
   }
   /* A blank line is a row only under a header of one field. */

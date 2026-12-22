@@ -63,7 +63,7 @@
 ---
 --- [`dataset.load_text`], which `cosmic sql --from` loads with, makes the
 --- same table from a csv or tsv by copying it through [`Csv.load`], in C:
---- a million rows in seconds rather than half a minute.
+--- about 3 times faster than a row at a time here.
 ---
 --- The formats are a table kept here, one entry each -- a name, the
 --- file extensions it goes by, and a reader from text to rows -- so a
@@ -562,12 +562,12 @@ end
 
 --- The table `name` on `handle` made from `text` in the format `format`,
 --- as [`dataset.read`] and [`dataset.load`] make it, with `opts`. A csv or
---- tsv is copied through [`Csv.load`], which reads it in C, about 15 times
+--- tsv is copied through [`Csv.load`], which reads it in C, about 3 times
 --- faster on a million rows than reading it here a row at a time: its
 --- columns and cells are `load`'s. When the copy refuses it, it is
 --- read here, so the table, or the reason there is none, is the one `read`
---- and `load` give: a NUL byte, which [`Csv.load`] refuses, kept as text, and text that is not UTF-8
---- refused. `path` is the file `text` was read
+--- and `load` give: a NUL byte, which [`Csv.load`] refuses, kept as text,
+--- and text that is not UTF-8 refused. `path` is the file `text` was read
 --- from, unchanged since, which the copy then reads itself.
 function dataset.load_text(handle: Sqlite.Handle, name: string, format: string, text: string,
                            opts?: dataset.ReadOptions, path?: string): dataset.Table?, string

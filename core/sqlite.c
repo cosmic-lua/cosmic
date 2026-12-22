@@ -209,6 +209,14 @@ static int progress (void *context) {
   return 0;
 }
 
+/* The name a connection keeps its handle under, for a module's code. */
+#define HANDLE_KEY "cosmic.handle"
+
+bool cosmic_sqlite_stopped (sqlite3 *db) {
+  struct handle *h = sqlite3_get_clientdata(db, HANDLE_KEY);
+  return h != NULL && progress(h) != 0;
+}
+
 /* What a call the progress handler stopped failed for, in place of
  * SQLite's "interrupted", or NULL for any other failure. */
 static const char *stopped_reason (const struct handle *h, int rc) {
@@ -1057,6 +1065,7 @@ static int handle_time_limit (lua_State *L) {
    * no destructor for a progress handler's context. */
   if (h->borrowed)
     return luaL_error(L, "sqlite: cannot set time_limit on a borrowed handle");
+  if (sqlite3_set_clientdata(h->db, HANDLE_KEY, h, NULL) != SQLITE_OK) return luaL_error(L, "sqlite: out of memory");
   h->run_ms = ns < 0 ? -1 : ns / 1000000 + (ns % 1000000 != 0);
   h->run_deadline_ms = -1;
   h->stop = STOP_NONE;

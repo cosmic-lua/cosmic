@@ -176,6 +176,20 @@ local function delimiter_of(named: string?): string
   return named
 end
 
+--- The failure of a text the core refused, by its fault, line and column,
+--- and for a "width" the record's fields and the header's.
+local function refused(fault: raw.Fault, line: integer, column: integer, fields: integer, width: integer): nil, Failure
+  if fault == "unclosed" then
+    return nil, Failure.at("csv: unclosed quote opened", line, column)
+  elseif fault == "stray" then
+    return nil, Failure.at("csv: a quote inside an unquoted field", line, column)
+  elseif fault == "after" then
+    return nil, Failure.at("csv: after a closing quote, expected the delimiter or the end of the line", line, column)
+  end
+  return nil, Failure.at("csv: the record has " .. tostring(fields) .. (if fields == 1 then " field" else " fields" end) ..
+      ", the header " .. tostring(width), line, column)
+end
+
 --- The records of `text`: each a list of its fields, all strings. Nil
 --- and why (with its `line N, column M`) for a quote in an unquoted
 --- field, text after a closing quote, or a quote never closed. Raises
@@ -185,9 +199,9 @@ end
 --- line, which counts the lines inside quoted fields, use [`Csv.records`].
 --- Text with no records is `{}`.
 function Csv.parse(text: string, opts?: Csv.Options): ({{string}}) | (nil, Failure)
-  local records, why, line, column = raw.records(text, delimiter_of(opts and opts.delimiter))
+  local records, fault, line, column = raw.records(text, delimiter_of(opts and opts.delimiter))
   if records == nil then
-    return nil, Failure.at(why, line, column)
+    return refused(fault, line, column, 0, 0)
   end
   return records
 end
@@ -219,7 +233,7 @@ end
 function Csv.records(text: string, opts?: Csv.Options): ({Csv.Record}) | (nil, Failure)
   local records, lines, line, column = raw.records(text, delimiter_of(opts and opts.delimiter))
   if records == nil then
-    return nil, Failure.at(lines, line, column)
+    return refused(lines, line, column, 0, 0)
   end
   local found: mut {Csv.Record} = {}
   for number, fields in ipairs(records) do
@@ -265,6 +279,7 @@ end
 --- too. A field is quoted only where it must be: when it holds the
 --- delimiter, a quote or a line break, begins with the UTF-8 byte order
 --- mark, or is the empty only field of its record. No records is `""`.
+--- The lists are read raw: no metamethod is asked.
 --- Raises for a record with no fields, which text cannot hold (a blank
 --- line is no record), a field that is not a string, a delimiter `parse`
 --- raises for, and a `line_end` that is not LF or CRLF.
@@ -332,18 +347,18 @@ end
 --- no rows.
 function Csv.table(text: string, opts?: Csv.Options): (Csv.Table) | (nil, Failure)
   local delimiter = delimiter_of(opts and opts.delimiter)
-  local head, why, line, column = raw.records(text, delimiter, 1)
+  local head, fault, line, column = raw.records(text, delimiter, 1)
   if head == nil then
-    return nil, Failure.at(why, line, column)
+    return refused(fault, line, column, 0, 0)
   end
   local header = head[1]
   if header == nil then
     return { columns = {}, rows = {}, lines = {} }
   end
   local names = Csv.column_names(header)
-  local rows, lines, bad_line, bad_column = raw.rows(text, delimiter, names)
+  local rows, lines, bad_line, bad_column, fields = raw.rows(text, delimiter, names)
   if rows == nil then
-    return nil, Failure.at(lines, bad_line, bad_column)
+    return refused(lines, bad_line, bad_column, fields, #names)
   end
   return { columns = names, rows = rows, lines = lines }
 end
@@ -373,14 +388,15 @@ local counts: integer = 0
 --- the cells with no Lua value made for any. It reads what `table` reads,
 --- with `source.delimiter` between fields, and refuses what `table` refuses
 --- in the same words: its header names the columns as `table` names them,
---- then `rowid`, `oid`, `_rowid_` and `source.reserved` are renamed as [`Csv.column_names`] renames, each with no declared type,
---- and blank lines are read by the header's width. A cell is typed as
+--- then `rowid`, `oid`, `_rowid_` and `source.reserved` are renamed as
+--- [`Csv.column_names`] renames, each with no declared type, and blank
+--- lines are read by the header's width. A cell is typed as
 --- `cosmic sql --from` types one: NULL when empty, an INTEGER or REAL when
 --- plainly a number (`-`, digits with no leading zero, an optional
 --- fraction and exponent), and TEXT otherwise; with `source.raw` every
 --- cell is the text `table` reads. Returns what it made, or nil and why:
 --- for what `table` refuses, a table `name` the main schema already
---- holds, a file SQLite cannot open or read, a NUL byte, CSV with no
+--- holds, a file that cannot be opened or read, a NUL byte, CSV with no
 --- header, or a header wider than SQLite's 2000 columns. Nothing is left
 --- behind on a failure. Raises unless exactly one of `path` and `text` is
 --- given, and for a delimiter `table` would raise for, or NUL. A `path` is
