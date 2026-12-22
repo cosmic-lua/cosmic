@@ -52,6 +52,7 @@ lang/load_order.tl
 lang/near_names.tl
 lang/parser.tl
 lang/relation.tl
+lang/rewrite.tl
 lang/scopes.tl
 lang/sql.tl
 lang/syntax_codes.tl
