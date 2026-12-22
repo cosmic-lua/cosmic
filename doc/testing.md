@@ -1425,9 +1425,10 @@ so it has no row either.
 
 ### coverage
 
-Every run records the lines the tests reached in the `coverage` table of
-the build directory's `build.db`. Each line has a row of `ran_at_ns` (when
-the run started), `path` (the module's name), `line` and `hit`. Query
+A run records the lines the tests reached in the `coverage` table of
+the build directory's `build.db`. A run after which nothing changed records none:
+the newest rows are its own. Each line has a row of `ran_at_ns` (when
+the run that recorded it started), `path` (the module's name), `line` and `hit`. Query
 the latest run with `cosmic sql --build`:
 
 ```text

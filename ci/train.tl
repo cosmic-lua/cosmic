@@ -17,8 +17,9 @@
 --- then moves to that very commit, so what lands is what was tested. One
 --- run of this command does what the train's state asks for and ends;
 --- train.yml starts it again when any run of ci ends, and on a
---- schedule. Nothing is kept between runs but the branch, those comments and
---- main's own commits, so a run that stops anywhere is taken up by the next:
+--- schedule. Nothing is kept between runs but the branch, those comments (no
+--- commit status: a job that may set one could report the `ci` that main
+--- requires) and main's own commits, so a run that stops anywhere is taken up by the next:
 ---
 --- - a train that main moved past, by one landed by hand, is dropped, and
 ---   built again;
@@ -487,28 +488,39 @@ local EPOCH_FILE <const> = "internal/build/harness_epoch.tl"
 local EPOCH_LINE <const> = 'harness_epoch%.epoch = "%d+%-(%x+)"'
 
 --- Why `tree`, main with the change from `base` to `head`, may stand on verdicts no run of it earned, "" where it
---- does not. A change that bumped the epoch, and met main's own bump of it, must draw a third token and retire
---- main's: under either side's token stand the verdicts that side earned without the other's change.
+--- does not. A branch that bumped the epoch before it held main's newest bump must end on a token of neither: under
+--- either stand the verdicts earned without the other's change. A bump made on top of main's is no such one, nor is
+--- one whose token main holds or held, which came with a change that landed. A bump that the branch took back counts,
+--- since its history does not tell that from a resolution that kept main's value; a rebase that drops one leaves none
+--- to see. `--full-history`, as git else leaves out the side of a merge whose file was not kept, and `--cc`, which
+--- shows a token drawn in a merge.
 local function epoch_kept(c: Train.Context, base: string, head: string, tree: string): string
-  local bumps = git(c, { "log", "--no-merges", "--format=", "--patch", "--unified=0", base .. ".." .. head, "--", EPOCH_FILE })
-  if bumps:find("\n%+" .. EPOCH_LINE) == nil then return "" end
-  local mains = git(c, { "show", MAIN .. ":" .. EPOCH_FILE })
-  local current = assert(mains:match(EPOCH_LINE), "main's " .. EPOCH_FILE .. " holds no epoch")
-  local bumped = false
-  for token in bumps:gmatch("\n%+" .. EPOCH_LINE) do
-    -- One main holds, or held, came with a change that landed already.
-    if token ~= current and mains:find('\n  "' .. token .. '",', 1, true) == nil then
-      bumped = true
+  local bumps = git(c, { "log", "--full-history", "--cc", "--format=%x00%H", "--unified=0", base .. ".." .. head, "--",
+    EPOCH_FILE })
+  if bumps:find("\n%++" .. EPOCH_LINE) == nil then return "" end
+  local mains = c.git({ "show", MAIN .. ":" .. EPOCH_FILE })
+  local merged = c.git({ "show", tree .. ":" .. EPOCH_FILE })
+  local current = if mains.ok then mains.output:match(EPOCH_LINE) else nil end
+  local kept = if merged.ok then merged.output:match(EPOCH_LINE) else nil end
+  -- A change to the file's place or form is no bump, and harness_epoch_test.tl holds what it makes of it.
+  if current == nil or kept == nil then return "" end
+  -- The commit that brought main its token, the oldest that holds it.
+  local brought = git(c, { "log", "--reverse", "--format=%H", "-S-" .. current .. '"', MAIN, "--", EPOCH_FILE }):match("^%x+")
+  local missed = false
+  local taken = kept == current
+  for commit, patch in bumps:gmatch("%z(%x+)([^%z]*)") do
+    for token in patch:gmatch("\n%++" .. EPOCH_LINE) do
+      if token ~= current and mains.output:find('\n  "' .. token .. '",', 1, true) == nil and
+          (brought == nil or not c.git({ "merge-base", "--is-ancestor", brought, commit }).ok) then
+        missed = true
+        if token == kept then taken = true end
+      end
     end
   end
-  if not bumped then return "" end
-  local merged = git(c, { "show", tree .. ":" .. EPOCH_FILE })
-  if merged:match(EPOCH_LINE) ~= current and merged:find('\n  "' .. current .. '",', 1, true) ~= nil then
-    return ""
-  end
-  return "This branch bumped `epoch` in " .. EPOCH_FILE .. ", and so did main, and the merge kept one side's value. Tests " ..
-    "would stand on verdicts earned without the other's change. Keep neither: set `epoch` to its bare count and run " ..
-    "`bin/cosmic test internal/build/harness_epoch_test.tl`, which prints both lines to paste."
+  if not missed or not taken then return "" end
+  return "This branch bumped `epoch` in " .. EPOCH_FILE .. " before it held main's newest bump, and ends on one of the two " ..
+    "values. Tests would stand on verdicts earned without the other's change. Keep neither: set `epoch` to its bare count " ..
+    "and run `bin/cosmic test internal/build/harness_epoch_test.tl`, which prints a fresh value."
 end
 
 --- Why `members` may not land as they were tested, "" where they may.

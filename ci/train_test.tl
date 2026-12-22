@@ -126,7 +126,7 @@ local EPOCH_FILE <const> = "internal/build/harness_epoch.tl"
 
 --- The search of a branch's own commits for a bump of the harness's epoch.
 local function bumps_of(head: string): string
-  return "log --no-merges --format= --patch --unified=0 base.." .. head .. " -- " .. EPOCH_FILE
+  return "log --full-history --cc --format=%x00%H --unified=0 base.." .. head .. " -- " .. EPOCH_FILE
 end
 
 --- The trains' own comment `id`, as JSON, saying `text`.
@@ -1209,20 +1209,23 @@ local function test_a_conflict_is_put_off_only_where_it_is_with_main()
   assert(#w.api == 2 and at(w.api, "POST issues/3/comments") == 2 and at(w.ran, "reset --quiet --hard HEAD") ~= nil)
 end
 
---- A branch that bumped the harness's epoch, and met main's bump of it, boards only with a token of neither side
---- that retires main's.
+--- A branch that bumped the harness's epoch before it held main's bump boards only with a token of neither.
 local function test_a_bump_that_met_mains_keeps_neither_value()
   local function epoch_file(token: string, ...: string): string
     return 'harness_epoch.epoch = "' .. tostring(select("#", ...) + 1) .. "-" .. token .. '" -- on a conflict\n' ..
       'harness_epoch.retired = {\n  "' .. table.concat({ ... }, '",\n  "') .. '",\n}\n'
   end
-  local function boards(bumped: string, merged: string): boolean
+  -- Whether a branch that set the token `bumped`, on top of main's bump where `after`, and ends on `merged`, boards.
+  local function boards(bumped: string, merged: string, after?: boolean): boolean
     local w = world()
     w.get["git/matching-refs/heads/train/run-"] = "[]"
     open(w, { 1 })
-    w.git[bumps_of("aa1")] = "\n@@ -1 +1 @@\n-harness_epoch.epoch = \"1-00000000\"\n+harness_epoch.epoch = \"2-" .. bumped .. '" -- on\n'
+    w.git[bumps_of("aa1")] = "\0c0de\n\n@@ -1 +1 @@\n-harness_epoch.epoch = \"1-00000000\"\n+harness_epoch.epoch = \"2-" ..
+      bumped .. '" -- on\n'
     w.git["show " .. MAIN .. ":" .. EPOCH_FILE] = epoch_file("aaaaaaaa", "00000000", "11111111")
     w.git["show treeaa1:" .. EPOCH_FILE] = merged
+    w.git['log --reverse --format=%H -S-aaaaaaaa" ' .. MAIN .. " -- " .. EPOCH_FILE] = "ab1e\nab2e\n"
+    w.git["merge-base --is-ancestor ab1e c0de"] = if after == true then "" else "!" end
     local said = step(w)
     if said:find("holds 1: #1", 1, true) ~= nil then return true end
     assert(said:find("put off: #1", 1, true) == 1, said)
@@ -1230,10 +1233,15 @@ local function test_a_bump_that_met_mains_keeps_neither_value()
     return false
   end
   assert(not boards("bbbbbbbb", epoch_file("bbbbbbbb", "00000000", "11111111")), "it kept its own")
+  assert(not boards("bbbbbbbb", epoch_file("bbbbbbbb", "00000000", "11111111", "aaaaaaaa")), "it kept its own, over main's")
   assert(not boards("bbbbbbbb", epoch_file("aaaaaaaa", "00000000", "11111111")), "it kept main's")
-  assert(boards("bbbbbbbb", epoch_file("cccccccc", "00000000", "11111111", "aaaaaaaa")), "it drew a fresh one")
+  -- What harness_epoch_test.tl has a conflict resolved to: main's token need not be retired.
+  assert(boards("bbbbbbbb", epoch_file("cccccccc", "00000000", "11111111")), "it drew a fresh one")
+  -- On top of main's bump: one kept, and one taken back.
+  assert(boards("bbbbbbbb", epoch_file("bbbbbbbb", "00000000", "11111111", "aaaaaaaa"), true))
+  assert(boards("bbbbbbbb", epoch_file("aaaaaaaa", "00000000", "11111111"), true))
   -- A bump that landed with another change, whose commits this branch holds, is not this one's.
-  assert(boards("aaaaaaaa", "unread") and boards("11111111", "unread"))
+  assert(boards("aaaaaaaa", epoch_file("aaaaaaaa", "00000000")) and boards("11111111", epoch_file("aaaaaaaa", "00000000")))
 end
 
 --- One that main holds already is put off; one that git fails for waits,

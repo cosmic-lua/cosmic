@@ -3765,7 +3765,7 @@ local function look_up_verdicts(ctx: Run)
       if held ~= nil then log:say(shared_verdicts.census_line(held)) end
     end
   end
-  test_key.close_keying(rec, #jobs > 0)
+  test_key.close_keying(rec, assert(ctx.records), #jobs > 0)
   local tests = 0
   for _, m in ipairs(selected_modules) do
     if rec.unmet[m.path] == nil then tests = tests + #chosen_tests(selected_tests, m) end
@@ -4125,11 +4125,11 @@ local function settle(ctx: Run)
   end
 
   -- Where every test stood here, the lines hit are those credited, so the snapshot follows from the credit's key, which
-  -- holds each module's text, and from the core, whose C lines are among them: the newest, where it is of the same,
-  -- stands for this run's.
+  -- holds each module's text, from the core, whose C lines are among them, and from the tool that says which lines are
+  -- executable: the newest, where it is of the same, stands for this run's.
   local by_test = assert(ctx.by_test)
   local snapshot_key = if credit ~= "" and tally.ran == 0 and next(by_test) == nil then
-    hex_sha256("snapshot-v1\n" .. credit .. "\n" .. assert(ctx.runtime)) else "" end
+    hex_sha256("snapshot-v2\n" .. credit .. "\n" .. assert(ctx.runtime) .. "\n" .. (rec.compiler or "")) else "" end
   local snapshot = if snapshot_key ~= "" then standing_snapshot(records, snapshot_key) else nil end
   local cov_trouble = ""
   if snapshot == nil then

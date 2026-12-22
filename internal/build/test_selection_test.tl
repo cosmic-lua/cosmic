@@ -96,6 +96,31 @@ local function test_a_standing_verdict_still_credits_its_coverage(tmp: string)
   assert(credits[1]:text(2):find("suite%.helper %x+\t"), support.nth(credits, 1):text(2))
 end
 
+--- A run that runs no test holds a closure store to its digest again where the last sample was of another projection or
+--- of other digests, which its row says: one of another is taken as moved, and a sample writes the row.
+local function test_a_standing_run_samples_a_store_again_once_what_it_is_of_moved(tmp: string)
+  local root = project(tmp)
+  local records = support.build_dir(root) .. "/build.db"
+  local function sampled(run: string): string
+    local output = tmp .. "/" .. run .. ".out"
+    assert(invoke(root, output, "suite/selected_test.tl").ok, run)
+    local text = assert(Fs.read(output))
+    if text:find("; sandboxed", 1, true) == nil then
+      Test.skip("no store is made for an unsandboxed worker", "nest")
+    end
+    local db = assert(Sqlite.open(records))
+    local row = assert(db:one("SELECT value FROM meta WHERE key = 'store_sample'"), "no sample after " .. run .. ": " .. text)
+    assert(db:close())
+    return row:text(1)
+  end
+  local _ = invoke(root, tmp .. "/first.out", "suite/selected_test.tl")
+  local once = sampled("second")
+  local db = assert(Sqlite.open(records, { writable = true }))
+  assert(db:exec("UPDATE meta SET value = 'of another projection' WHERE key = 'store_sample'"))
+  assert(db:close())
+  assert(sampled("third") == once, "a run that ran no test took no sample")
+end
+
 --- A standing row credits a module's lines only while the module's text is
 --- the one the row names: a comment that moves a harness module's lines moves
 --- no key, so the lines a row names can have moved. A row naming another text,

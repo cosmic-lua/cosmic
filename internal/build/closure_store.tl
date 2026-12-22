@@ -339,6 +339,11 @@ local function memo_token(whole: string, pure?: boolean, now_ns?: integer): stri
   return table.concat({ if pure == true then "basis-memo-5-pure" else "basis-memo-5" end, Hash.hex_sha256(code), st.size, st.ino, st.dev, written, changed, signature }, " ")
 end
 
+--- What says which rows the projection at `whole` holds ([`memo_token`]), or nil where nothing does.
+function closure_store.identity(whole: string): string?
+  return memo_token(whole)
+end
+
 --- Where a read of a kept basis is, and the basis it made.
 local record Reading
   mut at: integer
