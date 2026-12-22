@@ -50,11 +50,15 @@ Three facts shape the answer:
    unmerged, untracked (not ignored), or a file whose change cosmic.git
    cannot tell (`filtered`). The build reads the tree from disk, not from
    git, so an untracked file under the root can be built. It is also set
-   when a file the build reads does not hold the commit's bytes, whatever
-   `status` says of it: an ignored source, a file marked
-   `--assume-unchanged` or `--skip-worktree`, one written with other line
-   ends, one of a submodule (by the submodule's commit), and one a link
-   leads to, inside the repository or out of it. An ignored file the build
+   when a file the build reads does not hold the commit's bytes, or is
+   gone, whatever `status` says of it: an ignored source, a file marked
+   `--assume-unchanged` or `--skip-worktree`, one a sparse checkout left
+   out, and one a link leads to, inside the repository or out of it.
+   Three clean checkouts are `+modified` for good, because nothing shows
+   that what they build is the commit's: one whose sources git writes with
+   other line ends (`eol=crlf`), one with a link to an absolute path the
+   build reads through, and one with a submodule where the build looks,
+   since cosmic.git opens no submodule that git made. An ignored file the build
    does not read (`*.log`, `.env`) does not count, nor does a program an
    earlier build wrote under the `--out` directory, nor a change outside
    the project root that no link leads the build to.
