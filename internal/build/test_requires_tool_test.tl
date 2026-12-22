@@ -6,7 +6,7 @@
 --- verdict; one whose requirements are present runs under a key that holds
 --- what the host reported. Each run here is unsandboxed
 --- (COSMIC_TEST_SANDBOX=0), so it means the same on every host, and a
---- held run (COSMIC_SANDBOX=must, COSMIC_CI_REQUIRE_SANDBOX=1) fails only
+--- held run (COSMIC_CI_REQUIRE_SANDBOX=1) fails only
 --- for an absence its leg promised (COSMIC_TEST_PROMISES).
 
 local Fs = require("cosmic.fs")
@@ -45,7 +45,7 @@ end
 --- with `extra` set in its environment.
 local function run(root: string, extra?: {string:string}): string, integer
   local ran = nested.run({}, { cwd = root, set = extra, timeout_ns = Clock.seconds(90),
-    unset = { "COSMIC_SANDBOX", "COSMIC_CI_REQUIRE_SANDBOX", "COSMIC_TEST_PROMISES", "COSMIC_TEST_LEG" } })
+    unset = { "COSMIC_CI_REQUIRE_SANDBOX", "COSMIC_TEST_PROMISES", "COSMIC_TEST_LEG" } })
   local code = ran.result.code
   assert(code ~= nil, "a signal ended the run: " .. tostring(ran.result.signal))
   return ran.text, code
@@ -78,7 +78,7 @@ end
 local function test_an_absent_path_skips_the_module_and_keeps_no_verdict(tmp: string)
   local root = project(tmp)
   module(root, "prog", outside(tmp) .. "/absent", 'error("a module with an absent requirement must not load")\n')
-  for _, extra in ipairs({ {}, {}, { COSMIC_SANDBOX = "must" }, { COSMIC_CI_REQUIRE_SANDBOX = "1" } }) do -- checked: literal_needs_type*2
+  for _, extra in ipairs({ {}, {}, { COSMIC_CI_REQUIRE_SANDBOX = "1" } }) do -- checked: literal_needs_type*2
     local out, code = run(root, extra)
     assert(code == 0, out)
     assert(out:find("test: SKIP  prog_test: 2 tests, requires path:" .. outside(tmp) .. "/absent: ", 1, true), out)
@@ -103,7 +103,7 @@ error("a module that is not applicable must not load")
   assert(Fs.write(root .. "/plain_test.tl", [[
 local function test_c() assert(true) end
 ]]))
-  for i, extra in ipairs({ {}, {}, { COSMIC_SANDBOX = "must" }, { COSMIC_CI_REQUIRE_SANDBOX = "1" } }) do -- checked: literal_needs_type*2
+  for i, extra in ipairs({ {}, {}, { COSMIC_CI_REQUIRE_SANDBOX = "1" } }) do -- checked: literal_needs_type*2
     extra["COSMIC_TEST_PLATFORM"] = "other"
     local out, code = run(root, extra)
     assert(code == 0, out)
@@ -189,7 +189,7 @@ local function test_an_unknown_requirement_fails_the_build_and_a_linux_one_does_
   assert(out:find("test: N/A  typo_test: 1 test, requires nest: ", 1, true), out)
 end
 
---- A held run (COSMIC_SANDBOX=must, COSMIC_CI_REQUIRE_SANDBOX=1,
+--- A held run (COSMIC_CI_REQUIRE_SANDBOX=1,
 --- COSMIC_TEST_SANDBOX=1) fails a module for an absence of a requirement
 --- its leg promises (COSMIC_TEST_PROMISES), naming the requirement and the
 --- leg (COSMIC_TEST_LEG); one it does not promise it passes. The run of a named
@@ -206,7 +206,7 @@ local function test_b() assert(true) end
 error("a module with an absent requirement must not load")
 ]]))
   assert(Fs.write(root .. "/plain_test.tl", "local function test_c() assert(true) end\n"))
-  local modes: {{string:string}} = { { COSMIC_SANDBOX = "must" }, { COSMIC_CI_REQUIRE_SANDBOX = "1" } }
+  local modes: {{string:string}} = { { COSMIC_CI_REQUIRE_SANDBOX = "1" } }
   for _, held in ipairs(modes) do
     local extra: mut {string:string} = { COSMIC_TEST_PLATFORM = "other", COSMIC_TEST_LEG = "linux-test",
       COSMIC_TEST_PROMISES = "sandbox,nest" }
@@ -248,13 +248,13 @@ local function test_names_nest() Test.skip("no nest here", "nest") end
 local function test_names_proc() Test.skip("no proc here", "proc") end
 local function test_names_nothing() Test.skip("no reason to run") end
 ]]))
-  local out, code = run(root, { COSMIC_SANDBOX = "must", COSMIC_TEST_LEG = "linux-test", COSMIC_TEST_PROMISES = "nest" })
+  local out, code = run(root, { COSMIC_CI_REQUIRE_SANDBOX = "1", COSMIC_TEST_LEG = "linux-test", COSMIC_TEST_PROMISES = "nest" })
   assert(code ~= 0, out)
   assert(out:find("FAIL  skips_test test_names_nest: skipped for nest, which the leg linux-test promises", 1, true) ~= nil, out)
   assert(not out:find("FAIL  skips_test test_names_proc", 1, true) and not out:find("FAIL  skips_test test_names_nothing", 1, true), out)
   assert(out:find("SKIP  skips_test test_names_proc: no proc here", 1, true) ~= nil, out)
   -- Not promised: all three stay skips.
-  out, code = run(root, { COSMIC_SANDBOX = "must", COSMIC_TEST_PROMISES = "userns" })
+  out, code = run(root, { COSMIC_CI_REQUIRE_SANDBOX = "1", COSMIC_TEST_PROMISES = "userns" })
   assert(code == 0 and out:find("3 skipped", 1, true) ~= nil, out)
   -- A run that is not held ignores the promises.
   out, code = run(root, { COSMIC_TEST_PROMISES = "nest" })
@@ -272,9 +272,9 @@ end
 local function test_a_promise_the_table_refuses_fails_a_held_run(tmp: string)
   local root = project(tmp)
   assert(Fs.write(root .. "/plain_test.tl", "local function test_c() assert(true) end\n"))
-  local out, code = run(root, { COSMIC_TEST_PROMISES = "nest,landlock:0", COSMIC_SANDBOX = "must" })
+  local out, code = run(root, { COSMIC_TEST_PROMISES = "nest,landlock:0", COSMIC_CI_REQUIRE_SANDBOX = "1" })
   assert(code ~= 0 and out:find("COSMIC_TEST_PROMISES: \"landlock:0\"", 1, true) ~= nil, out)
-  out, code = run(root, { COSMIC_TEST_PROMISES = "nest,newer_name", COSMIC_SANDBOX = "must" })
+  out, code = run(root, { COSMIC_TEST_PROMISES = "nest,newer_name", COSMIC_CI_REQUIRE_SANDBOX = "1" })
   assert(code == 0 and out:find("COSMIC_TEST_PROMISES: left out newer_name, which this cosmic does not know", 1, true) ~= nil, out)
   out, code = run(root, { COSMIC_TEST_PROMISES = "nest,landlock:0" })
   assert(code == 0, out)

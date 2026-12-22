@@ -107,7 +107,6 @@ local function environment(tmp: string): mut {string:string}, string
   local path = tmp .. "/cache/cache.db"
   env["COSMIC_BUILD_CACHE"] = path
   env["COSMIC_TEST_ALL"] = nil
-  env["COSMIC_SANDBOX"] = nil
   -- It runs no test, so it sandboxes none: the same on every host.
   env["COSMIC_TEST_SANDBOX"] = "0"
   return env, path

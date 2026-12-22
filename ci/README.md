@@ -173,7 +173,7 @@ end.
 
 `ci/run-local build self-rebuild` runs only the self-rebuild regression
 ([`fixtures/self_rebuild_test.tl`]: a rename or unlink under a running tool,
-refusals, a rebuild by concurrent runs) on the tool the `build` phase booted.
+refusals, a rebuild that fails and boots or does not, a rebuild by concurrent runs) on the tool the `build` phase booted.
 The `self-rebuild` phase makes what that fixture reads, the product, the hook
 cores and the fixture runtime, and leaves out the format check, the launcher,
 the checked suite and the other fixtures, which `assemble` and `fixtures`
@@ -344,6 +344,7 @@ The other workflows, by job, run:
 - fuzz.yml `fuzz`: `fuzz` and `fuzz-cancelled`, [`ci/fuzz.tl`]
 - ci-images.yml: `image-build` and `image-publish`, [`ci/images.tl`]
 - zig-mirrors.yml `check`: `zig-mirrors`, [`ci/zig_mirrors.tl`]
+- agent-eval.yml `eval`: `identity-run`, [`ci/identity.tl`]
 
 A person runs `report` ([`ci/report.tl`]) and `train-by-hand`
 ([`ci/train.tl`]); `bin/cosmic check .` runs `check-islands`
@@ -665,6 +666,7 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/fuzz.tl`]: fuzz.tl
 [`ci/github.tl`]: github.tl
 [`ci/host_id.tl`]: host_id.tl
+[`ci/identity.tl`]: identity.tl
 [`ci/images.tl`]: images.tl
 [`ci/islands.tl`]: islands.tl
 [`ci/jobs.tl`]: jobs.tl

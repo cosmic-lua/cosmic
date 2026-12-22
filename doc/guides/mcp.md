@@ -234,7 +234,7 @@ returns its result, or nil and a [`Failure`]. A refusal from the server
 carries its JSON-RPC code in `code`. `timeout_ns` bounds the server's whole
 run from its start, not one request: here the server ends 30 s after it
 starts. Pass [`Child.FOREVER`] for a long session. For a server you did not
-write, pass `sandbox` too, so that it runs under a policy.
+write, pass `policy` too, so that it runs under a policy.
 
 ```teal
 local Clock = require("cosmic.clock")
