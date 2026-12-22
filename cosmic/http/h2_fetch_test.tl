@@ -182,7 +182,7 @@ local function test_a_redirect_to_another_origin_drops_credentials_and_refuses_a
     assert(Http.get(base .. "/away", { timeout_ns = TIMEOUT, version = "2", headers = headers }))
     local got, why = Http.request("PUT", base .. "/keep", { timeout_ns = TIMEOUT, version = "2", body = "secret" })
     assert(got == nil)
-    assert(why.message:find("would send the body again", 1, true) ~= nil, why.message)
+    assert(why.message:find("another origin would send the request's body there", 1, true) ~= nil, why.message)
   end)
   assert(#said == 0, table.concat(said, "\n"))
   local host = (assert(seen["/same"])[1]!:match("^(%S+)"))!

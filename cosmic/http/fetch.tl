@@ -24,6 +24,7 @@ local Ip = require("internal.cosmic.ip")
 local type Message = require("cosmic.http.message")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
+local Scripts = require("cosmic.http.script")
 local Stream = require("cosmic.stream")
 local Tls = require("cosmic.tls")
 local Url = require("cosmic.url")
@@ -40,6 +41,10 @@ local record Fetch
     --- Opens each connection, over which the request goes as HTTP/1.1;
     --- nil for HTTP/2 over the network.
     dial?: function(host: string, port: integer): (Net.Conn) | (nil, Failure)
+    --- The unix socket each connection goes to, as HTTP/1.1 too.
+    via?: Net.Address
+    --- What each connection reads, in place of a network, as HTTP/1.1.
+    script?: Scripts.Script
     --- The request headers [`cosmic.http`] sends: the caller's, with
     --- the Accept-Encoding that `decompress` adds.
     headers?: {string:string}
@@ -425,7 +430,9 @@ end
 --- What a kept connection is for: a request takes one only where all of
 --- it is its own.
 local record Use
-  dial: Dial
+  --- Who opened it: the caller's `dial`, or the path of a unix socket.
+  dial?: Dial
+  socket?: string
   origin: string
   roots: string
   ca: string
@@ -439,8 +446,9 @@ local record Idle
   conn: Net.Conn
   use: Use
   since: integer
-  --- The run that dialed it ([`Waits.run`]).
-  run: integer
+  --- The run that dialed it ([`Waits.run`]); nil for a socket of the
+  --- system's, which serves any.
+  run?: integer
 end
 
 --- The kept connections, the longest idle first.
@@ -454,14 +462,16 @@ local function flat(value: (string | {string})?): string
 end
 
 --- The use of the connections of `hop`.
-local function use_of(hop: Hop, opts: Fetch.Options, dial: Dial): Use
+local function use_of(hop: Hop, opts: Fetch.Options): Use
   local origin = origin_of(hop.parts)
+  local dial, via = opts.dial, opts.via
+  local socket = via and via.path
   if hop.parts.scheme ~= "https" then
-    return { dial = dial, origin = origin, roots = "", ca = "", pin = "", classical = false, identity = nil }
+    return { dial = dial, socket = socket, origin = origin, roots = "", ca = "", pin = "", classical = false, identity = nil }
   end
   local shown_pair = if hop.first then opts.identity else nil end
   return {
-    dial = dial, origin = origin, roots = flat(opts.roots), ca = opts.ca or "",
+    dial = dial, socket = socket, origin = origin, roots = flat(opts.roots), ca = opts.ca or "",
     pin = if hop.first then flat(opts.pin) else "" end, classical = opts.classical == true,
     -- A copy, which the caller's writes to its table do not reach.
     identity = if shown_pair ~= nil then { cert = shown_pair.cert, key = shown_pair.key } else nil end,
@@ -476,7 +486,7 @@ local function same_use(a: Use, b: Use): boolean
   elseif x.cert ~= y.cert or x.key ~= y.key then
     return false
   end
-  return a.dial == b.dial and a.origin == b.origin and a.roots == b.roots and a.ca == b.ca and a.pin == b.pin and
+  return a.dial == b.dial and a.socket == b.socket and a.origin == b.origin and a.roots == b.roots and a.ca == b.ca and a.pin == b.pin and
     a.classical == b.classical
 end
 
@@ -492,7 +502,8 @@ end
 --- of an earlier run is not good: what carried it, a stack or a relay,
 --- may have ended with that run, and looks quiet.
 local function quiet(entry: Idle): boolean
-  if entry.run ~= this_run() then return false end
+  local run = entry.run
+  if run ~= nil and run ~= this_run() then return false end
   local conn = entry.conn
   local still = false
   local _, _ = pcall(function()
@@ -518,9 +529,9 @@ local function discard(conn: Net.Conn)
 end
 
 --- Keeps `conn`, idle from now, for a request of the same `use` in the
---- run of `run`, the one that dialed it: another run may read the end of
---- its response.
-local function keep(conn: Net.Conn, use: Use, run: integer)
+--- run of `run`, the one that dialed it (nil for any): another run may
+--- read the end of its response.
+local function keep(conn: Net.Conn, use: Use, run: integer?)
   local entry: Idle = { conn = conn, use = use, since = Clock.monotonic_ns(), run = run }
   idle[#idle + 1] = entry
   if #idle > MOST_IDLE then discard(table.remove(idle, 1)!.conn) end
@@ -572,20 +583,9 @@ local class Dialing
   end
 end
 
---- A connection of `dial`'s to `hop`, over TLS for https, its handshake
---- done.
-local function dialed(hop: Hop, opts: Fetch.Options, dial: Dial): (Net.Conn) | (nil, Failure)
-  local parts = hop.parts
-  local host = parts.host
-  local port = parts.port or (if parts.scheme == "https" then 443 else 80 end)
-  local client: Tls.Client? = nil
-  if parts.scheme == "https" then
-    local made, unmade = tls_client(opts, hop.first, "http/1.1")
-    if made == nil then return nil, unmade end
-    client = made
-  end
-  local deadline = connect_deadline(opts, hop.deadline)
-  local call <close>: Dialing = { task = nil, conn = nil, why = nil, over = false }
+--- Has `call` hold a connection of `dial`'s to `host`, or why it has
+--- none, by `deadline`.
+local function dialed(call: Dialing, dial: Dial, host: string, port: integer, deadline: integer?)
   local task = Poll.spawn(function()
     local ran, raised = pcall(function()
       local conn, why = dial(host, port)
@@ -601,10 +601,41 @@ local function dialed(hop: Hop, opts: Fetch.Options, dial: Dial): (Net.Conn) | (
   end)
   call.task = task
   local joined, cut = task:join(Clock.left(deadline))
+  if call.conn == nil and call.why == nil then
+    call.why = if joined then Failure.new("the dial returned no connection") else cut end
+  end
+end
+
+--- A connection to `hop` over `opts.dial`, `opts.via` or `opts.script`,
+--- and TLS for https, its handshake done.
+local function reached(hop: Hop, opts: Fetch.Options): (Net.Conn) | (nil, Failure)
+  local parts = hop.parts
+  local host = parts.host
+  local port = parts.port or (if parts.scheme == "https" then 443 else 80 end)
+  local client: Tls.Client? = nil
+  if parts.scheme == "https" then
+    local made, unmade = tls_client(opts, hop.first, "http/1.1")
+    if made == nil then return nil, unmade end
+    client = made
+  end
+  local deadline = connect_deadline(opts, hop.deadline)
+  local call <close>: Dialing = { task = nil, conn = nil, why = nil, over = false }
+  local dial, via, script = opts.dial, opts.via, opts.script
+  if script ~= nil then
+    call.conn, call.why = Scripts.connect(script)
+  elseif via ~= nil then
+    call.conn, call.why = Net.connect(via, { timeout_ns = Clock.left(deadline) })
+  elseif dial ~= nil then
+    dialed(call, dial, host, port, deadline)
+  end
   local conn = call.conn
   if conn == nil then
-    local why = call.why or (if joined then Failure.new("the dial returned no connection") else cut end)
-    return nil, Failure.within(why!, ("http: cannot dial %s port %d"):format(host, port))
+    local why = call.why or Failure.new("no connection")
+    -- Its failure names the path.
+    if via ~= nil then
+      return nil, Failure.within(why, "http: cannot connect to unix socket")
+    end
+    return nil, Failure.within(why, ("http: cannot dial %s port %d"):format(host, port))
   end
   if client ~= nil then
     if conn:tls() ~= nil then
@@ -652,33 +683,42 @@ local function lines_of(hop: Hop, names: {string:string}): {Message.Field}
   return lines
 end
 
---- Sends `hop` over HTTP/1.1, on a kept connection or one `dial` opens.
-local function over_dial(hop: Hop, opts: Fetch.Options, dial: Dial, names: {string:string}): (Heard) | (nil, Failure)
-  local use = use_of(hop, opts, dial)
+--- Sends `hop` over HTTP/1.1, on a kept connection or a new one.
+local function over_h1(hop: Hop, opts: Fetch.Options, names: {string:string}): (Heard) | (nil, Failure)
+  local use = use_of(hop, opts)
+  local scripted = opts.script ~= nil
   local parts, sent = hop.parts, hop.sent
   local port = parts.port or (if parts.scheme == "https" then 443 else 80 end)
   local body = sent.body
   local streamed = body ~= nil and not (body is string)
   -- Of the run that dialed the connection of the request.
-  local run = this_run()
+  local dials = opts.dial ~= nil
+  local run: integer? = nil
   local request: H1.Request = {
     method = hop.method, target = path_of(parts), fields = lines_of(hop, names),
     body = body, length = sent.length, peer = ("%s port %d"):format(parts.host, port),
     limits = { deadline = hop.deadline, low_speed_bytes = opts.low_speed_bytes or 1,
       low_speed_ns = opts.low_speed_ns or STALL_NS },
-    give_back = function(conn: Net.Conn) keep(conn, use, run) end,
+    body_first = scripted,
+    give_back = function(conn: Net.Conn)
+      if scripted then
+        local _, _ = conn:close()
+      else
+        keep(conn, use, run)
+      end
+    end,
   }
   while true do
     -- A streamed body, read once, could not go again where a kept
     -- connection fails.
-    local kept = if streamed then nil else take(use) end
+    local kept = if streamed or scripted then nil else take(use) end
     local conn: Net.Conn
     if kept ~= nil then
       conn, run = kept.conn, kept.run
     else
-      local made, why = dialed(hop, opts, dial)
+      local made, why = reached(hop, opts)
       if made == nil then return nil, why end
-      conn, run = made, this_run()
+      conn, run = made, if dials then this_run() else nil end
     end
     local answer, why, unanswered = H1.send(conn, request)
     if answer ~= nil then
@@ -713,14 +753,18 @@ local function skip(body: Stream.Reader, size: integer?)
 end
 
 --- Sends `method` to `url` (already escaped) and waits for the final
---- response's headers, following redirects as `opts` allows. Runs in a
---- task of [`Poll.run`].
+--- response's headers, following redirects as `opts` allows. Over
+--- HTTP/2 or `opts.dial` it runs in a task of [`Poll.run`].
 function Fetch.open(url: string, method: string, sent: Fetch.Sent, opts: Fetch.Options): (Fetch.Opened) | (nil, Failure)
-  if not Poll.in_task() then
+  local h1 = opts.dial ~= nil or opts.via ~= nil or opts.script ~= nil
+  if not h1 and not Poll.in_task() then
     return nil, Failure.new("http: opts.version \"2\" opens a response in a task of Poll.run; " ..
         "Http.get, Http.request and Http.download start one where they are called outside one")
   end
-  local dial = opts.dial
+  -- A URL that names no scheme is http's, and one to three slashes
+  -- follow one that is named, as curl reads them.
+  local named, slashes, rest = url:match("^(%a[%w+.-]*):(/+)(.*)$")
+  url = if named ~= nil and slashes ~= nil and rest ~= nil then (if #slashes <= 3 then named .. "://" .. rest else url end) else "http://" .. url end
   -- Resolved against itself for its dot segments, as curl sends it and as
   -- a redirect's is.
   local parts, bad = Url.parse(if url:find("/.", 1, true) ~= nil then Url.resolve(url, url) else url end)
@@ -728,7 +772,7 @@ function Fetch.open(url: string, method: string, sent: Fetch.Sent, opts: Fetch.O
   if parts.scheme ~= "http" and parts.scheme ~= "https" then
     return nil, Failure.new(("http: the URL's scheme is %q, neither http nor https"):format(parts.scheme))
   end
-  if dial == nil and parts.userinfo ~= nil then
+  if not h1 and parts.userinfo ~= nil then
     return nil, Failure.new("http: opts.version \"2\" sends no user info from the URL yet; send an Authorization header")
   end
   local follow = opts.follow ~= false
@@ -745,8 +789,8 @@ function Fetch.open(url: string, method: string, sent: Fetch.Sent, opts: Fetch.O
   for name in pairs(opts.headers or {}) do
     names[name:lower()] = name
   end
-  if dial ~= nil and (names["content-length"] ~= nil or names["transfer-encoding"] ~= nil) then
-    return nil, Failure.new("http: a request with opts.dial writes Content-Length and Transfer-Encoding itself; " ..
+  if h1 and (names["content-length"] ~= nil or names["transfer-encoding"] ~= nil) then
+    return nil, Failure.new("http: the request writes Content-Length and Transfer-Encoding itself; " ..
         "opts.body_length says how long a Stream.Reader opts.body is")
   end
   sign(parts, fields, names)
@@ -756,7 +800,7 @@ function Fetch.open(url: string, method: string, sent: Fetch.Sent, opts: Fetch.O
     deadline = deadline_of(opts.timeout_ns, Clock.monotonic_ns()) }
   while true do
     -- Each hop: a redirect from this machine may lead off it.
-    if dial == nil and not Url.loopback(hop.parts.host, true) then
+    if not h1 and not Url.loopback(hop.parts.host, true) then
       local variable = Fetch.proxied(hop.parts.scheme)
       if variable ~= nil then
         return nil, Failure.new(("http: opts.version \"2\" sends through no proxy, and %s is set; " ..
@@ -765,8 +809,8 @@ function Fetch.open(url: string, method: string, sent: Fetch.Sent, opts: Fetch.O
     end
     local got: Heard? = nil
     local failed: Failure? = nil
-    if dial ~= nil then
-      got, failed = over_dial(hop, opts, dial, names)
+    if h1 then
+      got, failed = over_h1(hop, opts, names)
     else
       got, failed = over_h2(hop, opts)
     end
@@ -809,14 +853,16 @@ function Fetch.open(url: string, method: string, sent: Fetch.Sent, opts: Fetch.O
         return nil, Failure.new("http: a redirect would send the request's body again, which a streamed opts.body cannot be")
       end
       if crossed then
-        return nil, Failure.new(("http: a %d to another origin, %s, would send the body again; " ..
-          "follow = false and follow Location yourself"):format(status, origin_of(next_parts)))
+        return nil, Failure.new(("http: a redirect to another origin would send the request's body there, to %s; " ..
+          "follow = false and follow Location yourself"):format(origin_of(next_parts)))
       end
     end
     if crossed then
       for name in pairs(fields) do
         if CROSS_ORIGIN_KEPT[name] ~= true and name:sub(1, 3) ~= "if-" then fields[name] = nil end
       end
+      -- The caller's own is gone, and no longer bars the Location's.
+      names["authorization"] = nil
     end
     sign(next_parts, fields, names)
   end

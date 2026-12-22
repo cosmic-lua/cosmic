@@ -64,6 +64,7 @@ local type raw_http = require("internal.cosmic.http")
 local type raw_socket = require("internal.cosmic.socket")
 
 local http = require("internal.cosmic.http")
+local Client = require("internal.cosmic.http_client")
 local Trust = require("internal.cosmic.trust")
 
 local Stream = require("cosmic.stream")
@@ -72,6 +73,7 @@ local String = require("cosmic.string")
 -- socket needs it, so a program that only fetches over the network does
 -- not load it.
 local type Net = require("cosmic.net")
+local type Scripts = require("cosmic.http.script")
 local type Tls = require("cosmic.tls")
 
 --- The longest one wait through a run for the shared transfers lasts
@@ -216,6 +218,11 @@ local class Response is Stream.Reader
   --- curl did not carry, of HTTP/2 or `opts.dial`. No caller reads or
   --- writes it.
   handle?: raw_http.Handle
+  --- Internal: the script the response came from. No caller reads or
+  --- writes it.
+  script?: Scripts.Script
+  --- Internal: whether `close` was called. No caller reads or writes it.
+  mut closed: boolean
   --- Internal: present only on a response whose body is decoded (see `opts.decompress`).
   --- No caller reads or writes it.
   mut skip?: function(Response, n: integer): (true) | (nil, Failure) -- declared: interface_disagrees
@@ -229,6 +236,7 @@ local class Response is Stream.Reader
   --- Releases the body, each decoder freeing its codec and closing the
   --- reader beneath it, down to the handle.
   function close(self): (true) | (nil, Failure)
+    self.closed = true
     return self.body:close()
   end
 
@@ -236,12 +244,16 @@ local class Response is Stream.Reader
     local _, _ = self:close()
   end
 
-  --- What curl wrote to the connection; for tests with a `script`.
-  --- Raises after `close`.
+  --- What the request wrote to its connections; for tests with a
+  --- `script`. Raises after `close`.
   function sent(self): string
-    local handle = self.handle
+    local handle, script = self.handle, self.script
+    if script ~= nil then
+      if self.closed then error("http: the response is closed", 2) end
+      return script:sent()
+    end
     if handle == nil then
-      error("http: only a response over curl keeps a copy of what was sent", 2)
+      error("http: only a response of opts.script keeps a copy of what was sent", 2)
     end
     return handle:sent()
   end
@@ -255,6 +267,8 @@ local function respond(handle: raw_http.Handle): Response
     headers = handle:headers(),
     url = handle:url(),
     handle = handle,
+    script = nil,
+    closed = false,
     body = body,
     skip = nil,
   }
@@ -339,9 +353,9 @@ local record Http
   --- `low_speed_bytes` (default 1) per second for `low_speed_ns`
   --- (default 60 seconds) straight; 0 turns either check off.
   --- `timeout_ns` bounds the whole request, and every request states
-  --- it ([`Http.FOREVER`] for no bound): one without it raises. curl
-  --- counts them in milliseconds, and `low_speed_ns` in whole
-  --- seconds, each rounded up, so no span but 0 is read as none.
+  --- it ([`Http.FOREVER`] for no bound): one without it raises. Over
+  --- the network curl counts them in milliseconds, and `low_speed_ns` in
+  --- whole seconds, each rounded up, so no span but 0 is read as none.
   --- `digests` is read only by [`Http.download`].
   ---
   --- `via`, a unix address ([`Net.unix`]), sends the request over the
@@ -356,7 +370,13 @@ local record Http
   --- the socket permitted, as [`Net.connect`] to a unix address does.
   --- With `via`, `follow` defaults to false, since a `Location` names a
   --- host the socket may not serve; `follow = true` follows redirects, each
-  --- one through the same socket, wherever its URL points.
+  --- one through the same socket, wherever its URL points. A request over
+  --- the socket is HTTP/1.1 as one with `dial` is: its connection is kept
+  --- for a later request to the same path and URL origin, a kept one the
+  --- server closes is made again under the same rules, and the headers
+  --- are held to the same grammar. A response whose request `body` is
+  --- still going out holds a [`Poll.run`] it was opened in until the body
+  --- has gone, the request's time is up, or the response is closed.
   ---
   --- `dial` opens each of the request's connections in place of the
   --- network: it is called with the URL's host (lowercased, an IPv6
@@ -398,8 +418,7 @@ local record Http
   --- a line that ends in a bare LF, or is folded, fails the request. So
   --- does a Content-Length or Transfer-Encoding in `headers`, which the
   --- request writes itself, a header named there twice in two cases, and
-  --- a URL [`Url.parse`] refuses: one with no scheme, or an IPv6 address
-  --- with a zone. A 304 is never followed, whatever its Location. The
+  --- a URL whose host is an IPv6 address with a zone. A 304 is never followed, whatever its Location. The
   --- low-speed check counts what is sent once the connection has taken
   --- 16 KiB of it, or all of a body up to 64 KiB.
   ---
@@ -1119,6 +1138,10 @@ local function raw_options(given: Http.Options, sent?: Sent,
     end
     -- A redirect's Location names a host the socket may not serve.
     if follow == nil then follow = false end
+    if via.path == "" then return nil, "invalid unix_socket: empty" end
+    if via.path!:find("\0", 1, true) ~= nil then
+      return nil, "invalid unix_socket: contains a NUL byte"
+    end
   end
   local body: string? = nil
   local streamed = false
@@ -1209,6 +1232,15 @@ local function raw_options(given: Http.Options, sent?: Sent,
     headers = copy
   end
   local script = opts.script
+  if script ~= nil then
+    local listed = type(script) == "table"
+    if listed then
+      for _, entry in ipairs(script) do
+        listed = listed and type(entry) == "string"
+      end
+    end
+    if not listed then error("http: opts.script must be a list of strings", CALLER - 1) end
+  end
   if first ~= nil and script ~= nil then script = { table.unpack(script, first) } end
   -- FOREVER is no limit. Counted here: an `if` expression in the literal
   -- would add a call level, and a refusal would not be raised at `CALLER`.
@@ -1289,26 +1321,6 @@ local function sendable(url: string): string?, string
   end)
   local escaped = percents:gsub('[\0-\32\127-\255"<>\\^`{|}]', escape_unsafe)
   return url:sub(1, rest - 1) .. escaped, ""
-end
-
---- `trouble`, a failure of opening a request sent over `via`, as the
---- socket's own: where curl could not connect (`code`, the raw module's
---- name for the failure), its message names the URL's `host:port` (the
---- origin, never connected to) and not why, so the path is connected to
---- once more, as [`Net.connect`] does, for its reason. Any other failure,
---- and a path that connects this time, keep `trouble`.
-local function socket_trouble(via: Net.Address, trouble: string, code: string?): string
-  if code ~= "couldnt_connect" then
-    return trouble
-  end
-  local Sockets = require("cosmic.net")
-  local conn, why = Sockets.connect(via)
-  if conn ~= nil then
-    local _, _ = conn:close()
-    return trouble
-  end
-  -- Its failure reads "path: reason" already.
-  return "cannot connect to unix socket " .. tostring(why)
 end
 
 --- How long a `Retry-After` header value asks to wait, in nanoseconds, or
@@ -1413,42 +1425,45 @@ local function stated(opts: Http.Options)
     error(("http: opts.version is \"1.1\" or \"2\", not %s"):format(tostring(version)), 3)
   end
   local low_bytes, low_ns = opts.low_speed_bytes, opts.low_speed_ns
-  if version ~= "2" and opts.dial == nil then return end
+  if version ~= "2" and opts.dial == nil and opts.via == nil and (opts.script == nil or not Client.teal) then
+    return
+  end
   if opts.classical ~= nil and type(opts.classical) ~= "boolean" then
-    error(("http: opts.classical is true or false, not %s"):format(tostring(opts.classical)), 3)
+    error("http: opts.classical must be a boolean", 3)
   end
   if low_bytes ~= nil and (math.type(low_bytes) ~= "integer" or low_bytes < 0) then
-    error(("http: opts.low_speed_bytes is a whole number, 0 or more, not %s"):format(tostring(low_bytes)), 3)
+    error("http: opts.low_speed_bytes must be an integer, 0 or more", 3)
   end
   if low_ns ~= nil and math.type(low_ns) ~= "integer" then
-    error(("http: opts.low_speed_ns is a whole number of nanoseconds, not %s"):format(tostring(low_ns)), 3)
+    error("http: opts.low_speed_ns must be an integer", 3)
   end
   if follow ~= nil and type(follow) ~= "boolean" then
-    error(("http: opts.follow is a boolean, not a %s"):format(type(follow)), 3)
+    error("http: opts.follow must be a boolean", 3)
   end
   -- core/http.c's MAX_REDIRECTS.
   if most ~= nil and (math.type(most) ~= "integer" or most < 0 or most > 0x7fff) then
-    error(("http: opts.max_redirects is a whole number from 0 to 32767, not %s"):format(tostring(most)), 3)
+    error("http: opts.max_redirects must be between 0 and 32767", 3)
   end
   if headers ~= nil then
     if type(headers) ~= "table" then
-      error(("http: opts.headers is a table of names to values, not a %s"):format(type(headers)), 3)
+      error("http: opts.headers must be a table", 3)
     end
     for name, value in pairs(headers) do
       if type(name) ~= "string" or type(value) ~= "string" then
-        error(("http: opts.headers maps names to values, both strings, not %s to %s"):format(type(name), type(value)), 3)
+        error("http: opts.headers must be a table mapping strings to strings", 3)
       end
     end
   end
   local protocols = opts.redirect_protocols
   if protocols ~= nil then
-    if #protocols == 0 then
-      error("http: opts.redirect_protocols is empty; follow = false takes no redirect", 3)
-    end
-    for _, scheme in ipairs(protocols) do
-      if scheme ~= "http" and scheme ~= "https" then
-        error(("http: opts.redirect_protocols takes \"http\" and \"https\", not %q"):format(scheme), 3)
+    local listed = type(protocols) == "table" and #protocols > 0
+    if listed then
+      for _, scheme in ipairs(protocols) do
+        if scheme ~= "http" and scheme ~= "https" then listed = false end
       end
+    end
+    if not listed then
+      error("http: opts.redirect_protocols must be a list of one or more of \"http\" and \"https\"", 3)
     end
   end
 end
@@ -1479,10 +1494,11 @@ local function method_of(sent: Sent?): string
   return sent.method or (if sent.body ~= nil then "POST" else "GET" end)
 end
 
---- One request sent with no curl, over HTTP/2 or `opts.dial`: `url`
+--- One request sent with no curl, over HTTP/2, `opts.dial`, `opts.via` or `script`: `url`
 --- escaped, `opts` checked, and `headers` what [`raw_options`] makes of
 --- them.
-local function fetched(url: string, opts: Http.Options, sent: Sent?, headers: {string:string}?): (Response) | (nil, Failure)
+local function fetched(url: string, opts: Http.Options, sent: Sent?, headers: {string:string}?,
+                       script: Scripts.Script?): (Response) | (nil, Failure)
   if opts.version == "2" then
     if sent ~= nil and reader_of(sent.body) ~= nil then
       return nil, Failure.new("http: opts.version \"2\" does not take opts.body as a Stream.Reader yet")
@@ -1510,11 +1526,13 @@ local function fetched(url: string, opts: Http.Options, sent: Sent?, headers: {s
   -- POST always says how long its is.
   if method == "HEAD" then
     body = nil
-  elseif method == "POST" and body == nil and opts.dial ~= nil then
+  elseif method == "POST" and body == nil and opts.version ~= "2" then
     body = ""
   end
+  -- A redirect's Location names a host the socket may not serve.
+  local follow = if opts.follow == nil and opts.via ~= nil then false else opts.follow end
   local got, why = require("cosmic.http.fetch").open(url, method, { body = body, length = sent and sent.length }, {
-    dial = opts.dial, headers = headers, follow = opts.follow, max_redirects = opts.max_redirects,
+    dial = opts.dial, via = opts.via, script = script, headers = headers, follow = follow, max_redirects = opts.max_redirects,
     redirect_protocols = opts.redirect_protocols, connect_timeout_ns = opts.connect_timeout_ns,
     timeout_ns = opts.timeout_ns, low_speed_bytes = opts.low_speed_bytes, low_speed_ns = opts.low_speed_ns,
     classical = opts.classical, roots = opts.roots, ca = opts.ca, pin = opts.pin, identity = opts.identity,
@@ -1522,13 +1540,13 @@ local function fetched(url: string, opts: Http.Options, sent: Sent?, headers: {s
   })
   if got == nil then return nil, why end
   local response: Response = {
-    status = got.status, headers = got.headers, url = got.url, handle = nil, body = got.body, skip = nil,
+    status = got.status, headers = got.headers, url = got.url, handle = nil, script = script, closed = false, body = got.body, skip = nil,
   }
   return response
 end
 
 --- One request sent through curl, as `raw` says it.
-local function curled(url: string, raw: raw_http.Options, opts: Http.Options, sent: Sent?): (Response) | (nil, Failure)
+local function curled(url: string, raw: raw_http.Options, sent: Sent?): (Response) | (nil, Failure)
   local handle, trouble, code = http.open(url, raw)
   local fed: Feeding? = nil
   local reader = sent and reader_of(sent.body)
@@ -1560,9 +1578,6 @@ local function curled(url: string, raw: raw_http.Options, opts: Http.Options, se
     -- The body's words, not curl's, which saw only it end short.
     local failed = fed and fed.trouble
     if failed ~= nil then return nil, failed end
-    if opts.via ~= nil then
-      return nil, transfer_failure(socket_trouble(opts.via, trouble, code), code)
-    end
     return nil, transfer_failure(trouble, code)
   end
   return respond(handle)
@@ -1576,7 +1591,8 @@ local function opened(url: string, opts: Http.Options, sent: Sent?): (Response) 
     return nil, Failure.of_words(refused)
   end
   url = escaped
-  local over_curl = opts.version ~= "2" and opts.dial == nil
+  local over_curl = opts.version ~= "2" and opts.dial == nil and
+    (if opts.script ~= nil then not Client.teal else opts.via == nil end)
   local raw, unmade = raw_options(opts, sent, over_curl)
   if raw == nil then
     return nil, Failure.of_words(unmade)
@@ -1597,9 +1613,11 @@ local function opened(url: string, opts: Http.Options, sent: Sent?): (Response) 
     local response: Response? = nil
     local trouble: Failure? = nil
     if over_curl then
-      response, trouble = curled(url, raw, opts, sent)
+      response, trouble = curled(url, raw, sent)
     else
-      response, trouble = fetched(url, opts, sent, raw.headers)
+      local replies = opts.script
+      local script = if replies ~= nil and opts.version ~= "2" then require("cosmic.http.script").new(replies, first) else nil end
+      response, trouble = fetched(url, opts, sent, raw.headers, script)
     end
     if response == nil then
       return nil, trouble or Failure.new("http: the request ended with no response")
@@ -1610,6 +1628,8 @@ local function opened(url: string, opts: Http.Options, sent: Sent?): (Response) 
       if wait <= policy.max_wait_ns then
         local handle = response.handle
         if handle ~= nil then first = first + handle:connections() end
+        local script = response.script
+        if script ~= nil then first = first + script.opened end
         local _, _ = response:close()
         if wait > 0 then
           local waited, why = pause(wait)

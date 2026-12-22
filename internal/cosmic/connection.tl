@@ -240,6 +240,37 @@ local class SocketConn is Duplex
     return self.carrier
   end
 
+  --- Internal: writes what the connection takes at once of the bytes
+  --- `from` to `to` of `data`, and says how many: 0 where none, until
+  --- [`stirred`]. For a caller that is no task, and so writes and reads
+  --- in turns, over a socket alone. A failure is every write's after.
+  function offer(self, data: string, from: integer, to: integer): (integer) | (nil, Failure)
+    if not self.open then return nil, Failure.of_words("net: the connection is closed") end
+    if self.write_failure ~= "" then return nil, Failure.of_words(self.write_failure) end
+    local trouble: string
+    local session = self.session
+    if session ~= nil then
+      local took, why, stop = session:write(data, from, to - from + 1)
+      if took ~= nil then return took end
+      if stop ~= tls.FAILED and stop ~= tls.ENDED then return 0 end
+      if stop == tls.FAILED then self:alert() end
+      trouble = if stop == tls.ENDED then "tls: the peer ended the session" else why end
+    else
+      local sent, why, errno = raw.send(self.fd, data, from, to)
+      if sent ~= nil then return sent end
+      if errno == raw.EAGAIN then return 0 end
+      trouble = why
+    end
+    self.write_failure = trouble
+    return nil, Failure.of_words(trouble)
+  end
+
+  --- Internal: waits, at most `timeout_ns`, for the socket to have room
+  --- to write or, with `reading`, bytes to read.
+  function stirred(self, reading: boolean, timeout_ns: integer?): (true) | (nil, Failure)
+    return Poll.wait(self.fd, if reading then sys.POLLIN | sys.POLLOUT else sys.POLLOUT end, timeout_ns)
+  end
+
   --- Internal: whether the connection is open with nothing to read,
   --- asked without a wait or, over a socket, a turn of the run. One that
   --- is not is of no more use: a byte may be taken from it.

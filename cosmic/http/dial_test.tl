@@ -791,7 +791,7 @@ local function test_a_redirect_keeps_the_connection_and_leaves_credentials_at_th
     assert(seen[2]!:find("X-Api-Key: k", 1, true) ~= nil and seen[2]!:find("Authorization: Basic", 1, true) ~= nil, seen[2])
     local none, why = Http.request("POST", base .. "/away",
       { timeout_ns = Clock.seconds(10), body = "secret", headers = headers, dial = dial })
-    assert(none == nil and tostring(why):find("would send the body again", 1, true) ~= nil, tostring(why))
+    assert(none == nil and tostring(why):find("another origin would send the request's body there", 1, true) ~= nil, tostring(why))
     local gone: string = ""
     scripted(function(conn: Net.Conn, _: integer)
       gone = asked_of(conn)
