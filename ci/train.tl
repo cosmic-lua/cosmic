@@ -866,10 +866,10 @@ local record Going
   stands: Standing
 end
 
---- The most trains of the action that go at once. Each takes some ten runners.
+--- The most trains of the action that go at once, some ten runners each. Main alone, which one may wait for, is not counted.
 local AT_ONCE <const> = 2
 
---- Builds and pushes the next trains from `pulls`, beside those that are `going`, and says what it did.
+--- Builds and pushes the next trains from `pulls`, beside those that are `going`, and says what it did, "" for nothing.
 local function built(c: Train.Context, pulls: {PullItem}, going: {Going}): string
   local aboard: mut {integer:boolean} = {}
   local below: Going? = nil
@@ -890,7 +890,16 @@ local function built(c: Train.Context, pulls: {PullItem}, going: {Going}): strin
         local why: string? = nil
         local stands: Standing = { state = "", more = "", from = "" }
         -- One the API fails for keeps no other off.
-        local called, trouble = pcall(function() why, stands = waits(c, pull) end)
+        local called, trouble = pcall(function()
+          -- A train of others goes already, so only suspects can board: a step runs whenever any run of ci ends, and
+          -- GitHub's API answers a job's token some 1000 times an hour.
+          if below ~= nil and not pull.draft and pull.locked ~= true and
+              standing(c, pull.number, pull.head.sha).state ~= "suspect" then
+            why = "another train goes"
+          else
+            why, stands = waits(c, pull)
+          end
+        end)
         if not called then
           why = "its state could not be read: " .. tostring(trouble):gsub("[\r\n].*", "")
         end
@@ -971,7 +980,7 @@ local function built(c: Train.Context, pulls: {PullItem}, going: {Going}): strin
   train_of(suspects, if whole then c.most else (#suspects + 1) // 2 end, again, base, under)
   -- With no other train to test, the other half goes at once.
   if under == nil then train_of(suspects, c.most, again, MAIN) end
-  if made == 0 then said[#said + 1] = "no pull request can board: no train" end
+  if made == 0 and #going == 0 then said[#said + 1] = "no pull request can board: no train" end
   return table.concat(said, "\n")
 end
 
@@ -1215,16 +1224,18 @@ local function as_main_fails(c: Train.Context, name: string, base: string, new: 
     return { waiting = "", held = false, note = "\n\nMain alone could not be tested whole, so main may fail this too: " .. run_url(c, mains) }
   end
   local lines = lines_of(said_by_main)
+  local moved_since = base ~= git(c, { "rev-parse", MAIN })
   local text = "Off " .. linked(c, name) .. ", which failed as main does without this change: " .. run_url(c, mains) ..
     (if #lines == 0 then "" else quoted(table.concat(lines, "\n")) end) ..
-    "\n\nThis head waits until main moves, or for three hours. A pull request that repairs main boards before it."
+    (if moved_since then "\n\nMain moved since, so this head boards the next train."
+      else "\n\nThis head waits until main moves, or for three hours. A pull request that repairs main boards before it." end)
   local since = if shared then landed_since(c, share) else "" end
   local first = true
   for _, member in ipairs(members) do
     for _, pull in ipairs(pulls) do
       if pull.number == member.number and pull.head.sha == member.head and pull.locked ~= true then
         -- GitHub tells the owner of the first alone, and once: one is enough to look.
-        local anew = first and standing(c, pull.number, pull.head.sha).state ~= "held"
+        local anew = first and not moved_since and standing(c, pull.number, pull.head.sha).state ~= "held"
         tell(c, pull.number, text .. since, anew, mark_line("held", pull.head.sha, alone.sha))
         first = false
       end
@@ -1318,7 +1329,8 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
   end
   local past = not c.git({ "merge-base", "--is-ancestor", MAIN, sha }).ok
   -- It cannot land, so nothing waits for its run, or runs it again, but to find who is at fault.
-  if past and held_as(c, members).state ~= "suspect" then
+  -- One off or held was taken apart by a step that stopped before the branch went.
+  if past and held_as(c, members).state == "" then
     local open: mut {integer} = {}
     for _, pull in ipairs(pulls) do
       for _, member in ipairs(members) do
@@ -1388,9 +1400,16 @@ local function built_by_hand(c: Train.Context, numbers: {integer}): string
       end
     end
     -- One that main moved past, or that failed, never lands, nor would one that stands on it. Nor may one of suspects.
-    if not failed and c.git({ "merge-base", "--is-ancestor", MAIN, train.sha }).ok and
-        held_as(c, members_of(c, train.sha) or {}).state ~= "suspect" then
+    local members = members_of(c, train.sha) or {}
+    if not failed and c.git({ "merge-base", "--is-ancestor", MAIN, train.sha }).ok and held_as(c, members).state ~= "suspect" then
       base, stands_on = train.sha, train.name
+    elseif not failed then
+      -- It may yet land, or say that they are at fault.
+      for _, member in ipairs(members) do
+        for _, number in ipairs(numbers) do
+          assert(number ~= member.number, "#" .. tostring(number) .. " is on " .. train.name .. ": wait until that one is over")
+        end
+      end
     end
   end
   git(c, { "checkout", "--quiet", "--detach", "--force", base })
@@ -1505,7 +1524,7 @@ local function deleted(c: Train.Context, train: Branch)
     "the branch was not deleted: " .. train.name)
 end
 
---- Acts on the trains and builds the next ones where one is over, or none is there, and
+--- Acts on the trains and builds the next ones where fewer than [`AT_ONCE`] go, and
 --- says what it did, for the log. A `train/` branch of any other name is
 --- its owner's.
 function Train.step(c: Train.Context): string
@@ -1555,17 +1574,16 @@ function Train.step(c: Train.Context): string
       end
     end
   end
-  -- Where none ended, the step that built these found no other to build. To ask again costs GitHub's API some
-  -- requests for each open pull request, and a step runs whenever any run of ci ends.
-  if #going > 0 and next(over) == nil then return table.concat(said, "\n") end
+  if #going >= AT_ONCE then return table.concat(said, "\n") end
   -- Read again: a train takes a while to take apart.
   local left = close_landed(c, open_pulls(c))
   main_alone(c, going)
   local first = by_hand_first(c)
   if first ~= "" then
     said[#said + 1] = first .. " goes first: no train"
-  elseif #going < AT_ONCE then
-    said[#said + 1] = built(c, left, going)
+  else
+    local did = built(c, left, going)
+    if did ~= "" then said[#said + 1] = did end
   end
   return table.concat(said, "\n")
 end

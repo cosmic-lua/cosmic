@@ -272,7 +272,7 @@ push to main; `GH_TOKEN` holds a token (`export GH_TOKEN=$(gh auth token)`):
     bin/cosmic ci/driver.tl train-by-hand train/hand-123-124-1797912345
 
 the first builds a train of the ready, green pull requests it names, on the
-running train if no test of it has failed, pushes it, which starts its tests, and prints
+running train if no test of it has failed and it holds no suspects of a failed one, pushes it, which starts its tests, and prints
 its name. the second, once they passed, moves main to it: only where `ci`
 passed on that very commit, main did not move to anything else, and no pull request in it
 changed since, and never by force. where it refuses, it says why; build the train
