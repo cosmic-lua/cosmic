@@ -241,6 +241,32 @@ function alias_members.resolved<T is alias_members.Declared>(source: alias_membe
   end
 end
 
+--- Whether `row` is a field that is called: its type a function, a generic or an optional one too (`into: function<T>(...)`,
+--- `f?: function()`), or a name, of its module or another's, for one (`f: Fn` of `type Fn = function()`). Nil and why
+--- when `source` cannot be read.
+function alias_members.is_call<T is alias_members.Declared>(source: alias_members.Source<T>, row: T): boolean?, string
+  if row.kind ~= "field" then return false, "" end
+  local signature = row.signature:gsub("^mut ", "")
+  if signature:match("^[%w_]+%??: function[<(]") ~= nil then return true, "" end
+  local from = row
+  local reference = signature:match("^[%w_]+%??: ([%w_%.]+)%??$")
+  for _ = 1, DEPTH do
+    if reference == nil then return false, "" end
+    local named, trouble = scoped(source, from.module, from.source_symbol, reference)
+    if named == nil then return nil, trouble end
+    local found = named.found
+    if found == nil and named.holder == nil then
+      local other, other_trouble = bound_type(source, from.module, reference)
+      if other == nil and other_trouble ~= "" then return nil, other_trouble end
+      found = other
+    end
+    if found == nil or concrete(found) then return false, "" end
+    if found.signature:match("^type [%w_]+ = function[<(]") ~= nil then return true, "" end
+    from, reference = found, alias_members.references(found)[1]
+  end
+  return false, ""
+end
+
 --- The types whose members `reference`, written in the declaration `from`, hands to it: the one it names
 --- ([`alias_members.resolved`]) and, after each, its bases. A member of an earlier one stands for one of the same
 --- name in a later. Empty when it names none; nil and why when `source` cannot be read.
