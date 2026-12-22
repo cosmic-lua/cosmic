@@ -303,6 +303,9 @@ while you work on it, run only the tests you need there:
 its log's last lines for how many tests ran: one that needs what macOS lacks does
 not run, and the run is green.
 
+to time a change on Linux or macOS runners, start `bench.yml` by hand: see
+[Performance](performance.md).
+
 a train tests each change with the others in it, so it can fail where each
 change passed alone. every job runs, and a suite runs every
 test, so one run names most failures. but where the compiler refuses a
