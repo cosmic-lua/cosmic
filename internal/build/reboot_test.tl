@@ -309,15 +309,10 @@ local function test_compiler_moved_compares_identities()
   assert(not reboot.compiler_moved(nil, nil))
 end
 
--- TODO: `into`'s second result, its nil fallback for the tree's compiler
--- identity and `guard`'s passing it to `rebuild_failed` are untested here
--- (forcing `moved` to false would pass): add a ci/fixtures/self_rebuild_test.tl
--- case that stages a tree whose compiler module changed and whose rebuild
--- fails with the stale tool, asserting a boot is attempted, and exit 3 with
--- COSMIC_AUTO_BOOT=0.
-
 --- A rebuild whose compile failed because the compiler moved boots, as a
---- core change does, and re-enters the tool the boot wrote.
+--- core change does, and re-enters the tool the boot wrote. (That a
+--- rebuild tells such a failure from the tree's own is held by
+--- ci/fixtures/self_rebuild_test.tl, on a stale tool.)
 local function test_rebuild_failed_boots_when_the_compiler_moved(tmp: string)
   local root = tree_with_zig(tmp, 1)
   local code = reboot.rebuild_failed(root, { "test" },

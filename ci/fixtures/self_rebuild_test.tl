@@ -447,6 +447,104 @@ local function test_self_rebuild_refusals(tmp: string)
   end
 end
 
+--- One way a rebuild by the stale tool fails, and what it then does.
+local record FailedRebuild
+  name: string
+  --- The file the case adds or edits, and what its refusal says of it.
+  path: string
+  said: string
+  --- The line the file ends with, before which `line` is put; none for a file the case adds, holding `line` alone.
+  last?: string
+  line: string
+  auto_boot: string
+  boots: boolean
+end
+
+-- A rebuild the stale tool cannot finish boots only where the compiler
+-- moved, since its own compiler may then be what refuses the tree. A
+-- stand-in for the pinned release says whether bin/zig ran, and with
+-- what, and builds nothing.
+local function run_failed_rebuild_case(tmp: string, case: FailedRebuild)
+  local fixture_dir = Fixture.required("COSMIC_FIXTURE_RUNTIME")
+  local case_root = tmp .. "/case-failed-" .. case.name
+  local tree = case_root .. "/tree"
+  local diagnostics = case_root .. "/logs"
+  Fixture.mkdir(diagnostics)
+  archive_tree(tree)
+  local program = place_runtime(fixture_dir, tree)
+  local before = Fixture.hash(program)
+  local file = tree .. "/" .. case.path
+  local last = case.last
+  if last == nil then
+    Fixture.mkdir((file:gsub("/[^/]*$", "")))
+    Fixture.write(file, case.line .. "\n")
+  else
+    local text = Fixture.read(file)
+    local ending = "\n" .. last .. "\n"
+    assert(text:sub(-#ending) == ending, case.path .. " no longer ends with `" .. last .. "`: the case edits nothing")
+    Fixture.write(file, text:sub(1, -#ending) .. case.line .. ending)
+  end
+
+  local ran = case_root .. "/ran"
+  local stand_in = case_root .. "/stand-in"
+  Fixture.write(stand_in, "#!/bin/sh\necho \"$*\" >> '" .. ran .. "'\nexit 1\n")
+  assert(sys.chmod(stand_in, 0x1ed))
+  local seed = seeded_compiles(case_root)
+  local outcome = Fixture.call_with_environment("failed-rebuild-" .. case.name,
+    { program, "docs", "cosmic.child" }, tree, diagnostics, Fixture.environment({
+      COSMIC_PORTABLE_CACHE = case_root .. "/cache",
+      COSMIC_BUILD_CACHE = seed.path,
+      COSMIC_AUTO_BOOT = case.auto_boot,
+      COSMIC_BOOTSTRAP = stand_in,
+      COSMIC_BOOTSTRAP_VERIFY = "",
+    }), rebuild_timeout_ns)
+  local err = Fixture.read(outcome.err)
+  assert(outcome.result.code == 3, case.name .. ": exit status was " .. tostring(outcome.result.code) ..
+      ", want 3; it said:\n" .. err)
+  Fixture.contains(outcome.err, "the tool is stale; rebuilding it from the tree")
+  Fixture.contains(outcome.err, case.said)
+  local booted = if assert(Fs.status(ran)).exists then Fixture.read(ran) else "" end
+  if case.boots then
+    Fixture.contains(outcome.err, "its compiler or checker has moved; booting it instead of rebuilding")
+    assert(booted:find("internal/build/zig.tl build boot", 1, true) ~= nil,
+      case.name .. ": no boot was started; bin/zig ran: " .. booted .. "; it said:\n" .. err)
+  else
+    assert(booted == "", case.name .. ": a boot was started: " .. booted)
+    assert((err:find("run bin/zig build boot", 1, true) ~= nil) == (case.auto_boot == "0"),
+      case.name .. ": whether it says to boot is wrong; it said:\n" .. err)
+  end
+  assert(Fixture.hash(program) == before, case.name .. ": a failed rebuild touched the artifact")
+end
+
+-- A line the tool's checker refuses.
+local refused_line <const> = "local refusal_fixture: integer = \"no\""
+
+-- internal/build/plans.tl is in the compiler's identity and not in the
+-- checker's (internal/build/code_identity.tl), whose move would answer
+-- for it.
+local function test_a_rebuild_that_fails_once_the_compiler_moved_boots(tmp: string)
+  for _, auto_boot in ipairs({ "1", "0" }) do
+    run_failed_rebuild_case(tmp, { name = "compiler-" .. auto_boot, path = "internal/build/plans.tl",
+      said = "internal/build/plans.tl:", last = "return plans", line = refused_line,
+      auto_boot = auto_boot, boots = auto_boot == "1" })
+  end
+end
+
+-- The same refusal in a module the compiler does not run is the tree's
+-- own error, and starts no boot.
+local function test_a_rebuild_that_fails_on_the_trees_own_error_does_not_boot(tmp: string)
+  run_failed_rebuild_case(tmp, { name = "own-error", path = "cmd/cosmic/docs.tl", said = "cmd/cosmic/docs.tl:",
+    last = "return docs_verb", line = refused_line, auto_boot = "1", boots = false })
+end
+
+-- Two files of one import path stop the build before it records the
+-- tree's identities, or parses a file: the compiler's is then taken from
+-- what is staged, whose walk is cut short, so it differs and boots.
+local function test_a_rebuild_that_fails_before_it_names_the_compiler_boots(tmp: string)
+  run_failed_rebuild_case(tmp, { name = "unnamed", path = "internal/build/plans/init.tl", said = "internal/build/plans/init.tl",
+    line = "return {}", auto_boot = "1", boots = true })
+end
+
 -- `cosmic docs` never compiles the tree itself, unlike `test`, so it relies
 -- entirely on `internal.build.reboot.stale_exit` to notice a stale embedded copy of
 -- `internal.build.docs` and rebuild before running. That is the case AGENTS.md's
