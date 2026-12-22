@@ -385,9 +385,14 @@ scripts that fetch the pinned driver and verify it against the pin. The
 candidate product it downloads is data only, never executed.
 `prerelease-stage` reads `PRODUCTS` (the downloaded
 `portable-product-<lane>` directories, all four), `RELEASE`,
-`SOURCE_COMMIT` and `SOURCE_RUN_URL`, checks that every lane executed the
-same bytes, and writes the release under `RELEASE`: `cosmic`,
-`SHA256SUMS`, `source.json` and `notes.md`. `prerelease-publish` reads
+`RELEASE_NAME`, `SOURCE_COMMIT` and `SOURCE_RUN_URL`, checks that every
+lane executed the same bytes, and writes the release under `RELEASE`:
+`cosmic`, `SHA256SUMS`, `source.json` and `notes.md`. `RELEASE_NAME` is
+the `<YYYYMMDD>-<commit>` that `gate` wrote, since this step holds no
+token to read it with. The staged `cosmic` carries it in its database
+(the `release` row of `meta`), where `cosmic --version` reads it, and
+`prerelease-publish` refuses a `cosmic` that carries another name than the
+tag. `prerelease-publish` reads
 `GH_TOKEN` (else `GITHUB_TOKEN`), `REPOSITORY`, `RELEASE`, `SOURCE_COMMIT`,
 `SOURCE_RUN_PREFIX` and `RUNNER_TEMP` (and `GITHUB_API_URL`, if set), and makes the staged release the
 immutable `<YYYYMMDD>-<commit>` prerelease, or verifies the one already there
@@ -456,7 +461,8 @@ to a green schedule or workflow_dispatch run of this repository whose
 head is `HEAD_SHA`, then reads the branch main (`GET .../branches/main`,
 which no tag answers) and holds `HEAD_SHA` to its history: main's commit
 itself, or one main is `ahead` of in `GET .../compare/<sha>...<main>`.
-Only then does it write `run_id` and `head_sha` to `$GITHUB_OUTPUT`,
+Only then does it write `run_id`, `head_sha` and `release` (the
+`<YYYYMMDD>-<commit>` the commit is released as) to `$GITHUB_OUTPUT`,
 which `publish` reads alone; otherwise it fails and nothing is
 published. It reads `REPOSITORY`, `RUN_ID`, `HEAD_SHA`, `GITHUB_OUTPUT`
 and `GH_TOKEN`; [`ci/prerelease_gate_test.tl`] drives it against a fake

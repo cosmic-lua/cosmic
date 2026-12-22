@@ -137,8 +137,8 @@ local function test_release_text_is_the_shell_scripts()
       "Prerelease of commit `" .. commit .. "` from [CI run](" .. run_url .. ").\n\n" ..
       "The same Cosmic bytes were tested by all four native workers: Linux x86_64, " ..
       "Linux aarch64, macOS aarch64, and Alpine x86_64, but for the row that names the checkout each built them " ..
-      "in. The release (SHA-256 `" .. digest .. "`) is those bytes minus that row, normalised by a vacuum and " ..
-      "three header counters of the database. " ..
+      "in. The release (SHA-256 `" .. digest .. "`) is those bytes minus that row and plus one that names the " ..
+      "release, normalised by a vacuum and three header counters of the database. " ..
       "Each worker uploaded its executed-byte attestation of them, and the provenance join " ..
       "verified all four hashes before publication.\n")
 end
@@ -267,9 +267,9 @@ local function product_of(tmp: string): string
   return Fixture.synthetic(tmp .. "/product.db", runner_checkout)
 end
 
-local function stage_context(tmp: string): Prerelease.Stage
+local function stage_context(tmp: string, name?: string): Prerelease.Stage
   return { products = products(tmp .. "/products", product_of(tmp)),
-    release = tmp .. "/release", commit = commit, run_url = run_prefix .. "7", smoke = function(_: string)
+    release = tmp .. "/release", name = name or tag, commit = commit, run_url = run_prefix .. "7", smoke = function(_: string)
     end }
 end
 
@@ -285,7 +285,7 @@ local function test_stage_writes_the_release(tmp: string)
 end
 
 --- A release is built from no checkout: a project in a checkout of the path CI built in, a runner's, must not be
---- taken for cosmic's own tree by it. What the lanes ran is the release but for that row.
+--- taken for cosmic's own tree by it. What the lanes ran is the release but for that row and the one that names it.
 local function test_stage_releases_a_tool_built_from_no_checkout(tmp: string)
   local s = stage_context(tmp)
   local ran: mut {string} = {}
@@ -301,9 +301,19 @@ local function test_stage_releases_a_tool_built_from_no_checkout(tmp: string)
   Prerelease.stage(s)
   local meta = Fixture.meta(s.release .. "/cosmic", tmp .. "/release.db")
   assert(meta["built_from"] == nil and meta["boot_hash"] == "kept", "the release records a checkout")
-  assert(read(s.release .. "/cosmic") == Fixture.stripped(linux, tmp .. "/again.db"))
-  assert(read(s.release .. "/cosmic") == Fixture.stripped(macos, tmp .. "/again.db"))
+  assert(meta["release"] == tag, "the release does not name itself")
+  for _, lane in ipairs({ linux, macos }) do
+    assert(read(s.release .. "/cosmic") == ArtifactRow.with(read(lane), tmp .. "/again.db", nil, tag))
+  end
   assert(#ran == 1 and ran[1] == read(s.release .. "/cosmic"), "the released tool was not run once, as released")
+end
+
+local function test_stage_refuses_a_name_of_another_commit(tmp: string)
+  for i, name in ipairs({ commit, "20261018-" .. string.rep("d", 40), "2026-10-18-" .. commit, tag .. "x" }) do
+    local s = stage_context(tmp .. "/case-" .. tostring(i), name)
+    refused("RELEASE_NAME is not", function() Prerelease.stage(s) end)
+    assert(not exists(s.release), name .. ": staged anyway")
+  end
 end
 
 local function test_stage_refuses_what_the_lanes_disagree_on(tmp: string)
@@ -651,8 +661,8 @@ end
 --- A staged release and a fake repository for it. The client is the live
 --- one with its transport replaced, so its upload origin is the real
 --- derivation's.
-local function repo(tmp: string, bytes?: string): Repo
-  local s = stage_context(tmp)
+local function repo(tmp: string, bytes?: string, name?: string): Repo
+  local s = stage_context(tmp, name)
   s.products = products(tmp .. "/staged-products", bytes or product_of(tmp))
   Prerelease.stage(s)
   local client = assert(GithubApi.live({ GH_TOKEN = "fake-token", GITHUB_API_URL = "https://api.test" }))
@@ -738,9 +748,9 @@ local function test_commit_day_is_the_utc_date_of_the_committer_date()
 end
 
 local function test_publish_tags_the_commit_by_its_committer_date(tmp: string)
-  local r = repo(tmp)
-  r.committed = "2026-10-19T00:00:00Z"
   local made = "20261019-" .. commit
+  local r = repo(tmp, nil, made)
+  r.committed = "2026-10-19T00:00:00Z"
   assert(publish(r) == "prerelease published and verified: " .. made)
   assert(r.tags[made] == commit and r.tags[tag] == nil)
   for _, rel in ipairs(r.releases) do
@@ -820,6 +830,14 @@ local function test_publish_finds_a_draft_past_a_page_of_drafts(tmp: string)
   assert(#r.releases == 101, "no second release was made")
   assert(not assert(r.releases[101]).draft)
   assert(count(r, "GET repos/owner/repo/releases?per_page=100&page=2") == 1, logged(r))
+end
+
+--- The staged tool says which release it is, so one staged under another name is not published.
+local function test_publish_refuses_a_tool_that_names_another_release(tmp: string)
+  local r = repo(tmp)
+  r.committed = "2026-10-19T00:00:00Z"
+  refused("names its release " .. tag .. ", not 20261019-", function() publish(r) end)
+  assert(#r.releases == 0 and count(r, "POST") == 0, logged(r))
 end
 
 --- Ten pages of nothing but drafts are all the list serves: the publish
@@ -1105,6 +1123,7 @@ local function test_driver_stages_and_refuses_to_publish_without_a_token(tmp: st
   local env = Maps.with(Maps.without(Env.all(), { "GH_TOKEN", "GITHUB_TOKEN" }), {
     PRODUCTS = tmp .. "/staged-products",
     RELEASE = tmp .. "/driver-release",
+    RELEASE_NAME = tag,
     SOURCE_COMMIT = commit,
     SOURCE_RUN_URL = run_prefix .. "7",
     SOURCE_RUN_PREFIX = run_prefix,

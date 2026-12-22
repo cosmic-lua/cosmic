@@ -1,5 +1,6 @@
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
+local Git = require("cosmic.git")
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
 local type Log = require("cosmic.log")
@@ -911,6 +912,25 @@ local function test_a_run_held_to_no_tree_says_where_the_tool_is_older_than_its_
   assert(assert(Fs.read(layout.working)) == before, "the note's check wrote the checkout's database")
   local copy: reboot.Seen = { tool = tmp .. "/elsewhere/cosmic", environment = {}, meta = own.meta }
   assert(FreshTool.stale_note(copy) == nil, "a copy of the tool was called stale")
+end
+
+--- The own tool of a checkout names the commit it is at; one of a checkout with no repository, and a copy, name none.
+local function test_the_tool_of_a_checkout_names_its_commit(tmp: string)
+  local own = fresh_tool(tmp, "these rows")
+  assert(FreshTool.commit(own) == nil, "a checkout with no .git named a commit")
+  local root = tmp .. "/checkout"
+  assert(Fs.mkdirs(root .. "/.git/objects"))
+  assert(Fs.mkdirs(root .. "/.git/refs/heads"))
+  assert(Fs.write(root .. "/.git/HEAD", "ref: refs/heads/main\n"))
+  assert(Fs.write(root .. "/.git/config", "[core]\n\trepositoryformatversion = 0\n\tbare = false\n"))
+  local who: Git.Person = { name = "Test", email = "test@example.com", time = 1767225900, tz = "+0000" }
+  assert(Fs.write(root .. "/note.txt", "one\n"))
+  local repo = assert(Git.open(root, true))
+  assert(repo:add({ "note.txt" }))
+  local oid = assert(repo:commit({ message = "one", author = who, committer = who }))
+  assert(FreshTool.commit(own) == "20260101-" .. oid .. "+checkout", tostring(FreshTool.commit(own)))
+  local copy: reboot.Seen = { tool = tmp .. "/elsewhere/cosmic", environment = {}, meta = own.meta }
+  assert(FreshTool.commit(copy) == nil, "a copy of the tool named a commit")
 end
 
 --- A tool a stale tool wrote without stamps, the tree having moved the

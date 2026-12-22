@@ -82,6 +82,18 @@ function fresh_tool.checkout(seen?: fresh_tool.Seen): string?
   return built
 end
 
+--- The commit the checkout the running tool holds itself to is at now, `YYYYMMDD-<commit>+checkout`: the checkout's
+--- files may hold changes no commit does. Nil where there is no such checkout ([`fresh_tool.checkout`]) or git cannot
+--- say. cosmic.git is loaded only where the checkout has a `.git`: a test's child, which sees none, loads nothing for it.
+function fresh_tool.commit(seen?: fresh_tool.Seen): string?
+  local home = fresh_tool.checkout(seen)
+  if home == nil then return nil end
+  local found, _ = require("cosmic.fs").status(home .. "/.git")
+  if found == nil or not found.exists then return nil end
+  local head = require("internal.build.commit_stamp").head(home)
+  return if head ~= nil then head .. "+checkout" else nil end
+end
+
 --- Whether the working database of `home`, the checkout the tool was built from, records the tool as it stands:
 --- its inputs unmoved and its boot hash the tool's own, read without writing ([`work.tool_read_unwritten`]).
 function fresh_tool.reads_fresh(home: string, seen?: fresh_tool.Seen): boolean
