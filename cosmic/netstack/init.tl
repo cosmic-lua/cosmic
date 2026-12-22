@@ -176,8 +176,10 @@ local record Options
   keepalive_ns?: integer
   --- Whether TCP offers and takes selective acknowledgments (RFC 2018),
   --- which recover several segments lost from a window in one round
-  --- trip: true by default; false for a stack whose peers see none, as
-  --- one without them.
+  --- trip, and with which a lost segment is found by when it went and
+  --- not by the retransmission timer (RACK-TLP, RFC 8985): true by
+  --- default; false for a stack whose peers see none, as one without
+  --- them.
   sack?: boolean
 end
 
