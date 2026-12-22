@@ -7,12 +7,14 @@
 --- trusts `d.pem` itself.
 
 local Acme = require("cosmic.acme")
+local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Key = require("cosmic.key")
 local Http = require("cosmic.http")
 local Net = require("cosmic.net")
+local Poll = require("cosmic.poll")
 local Signal = require("cosmic.signal")
 local Stream = require("cosmic.stream")
 local Tls = require("cosmic.tls")
@@ -406,8 +408,9 @@ local function test_a_kept_certificate_with_another_key_is_issued_again(tmp: str
 end
 
 --- A SIGTERM while the first load waits stops the server cleanly: true,
---- `on_stop` called and `on_ready` not, as for a stop at any other time.
-local function test_a_signal_during_the_first_load_is_a_clean_stop()
+--- `on_stop` called and `on_ready` not, as for a stop at any other time,
+--- with a `clear` listener or none.
+local function a_signal_during_the_first_load_is_a_clean_stop(clear: {Net.Address})
   local stopped = false
   local ready = false
   local certs = Tls.certs(function(_min?: integer): {Tls.Pair}?, string
@@ -418,7 +421,7 @@ local function test_a_signal_during_the_first_load_is_a_clean_stop()
   -- Released below: the server's guard does not deliver it again.
   local outer <close> = assert(Signal.guard())
   local ok, why = Net.serve{
-    listeners = { Net.tcp("127.0.0.1", 0) }, clear = { Net.tcp("127.0.0.1", 0) }, tls = certs,
+    listeners = { Net.tcp("127.0.0.1", 0) }, clear = clear, tls = certs,
     serve = function(_conn: Net.Conn) end,
     on_ready = function(_a: {Net.Address}, _s: Net.Server) ready = true end,
     on_stop = function(_s: Net.Server) stopped = true end,
@@ -429,6 +432,85 @@ local function test_a_signal_during_the_first_load_is_a_clean_stop()
     local got, _ = outer:release()
     assert(got == sys.SIGTERM)
   end
+end
+
+local function test_a_signal_during_the_first_load_is_a_clean_stop()
+  a_signal_during_the_first_load_is_a_clean_stop({ Net.tcp("127.0.0.1", 0) })
+end
+
+local function test_a_signal_during_the_first_load_with_no_clear_listener_is_a_clean_stop()
+  a_signal_during_the_first_load_is_a_clean_stop({})
+end
+
+--- Closed as its task ends: whether it has.
+local class Ended
+  mut ended: boolean
+  function __close(self) self.ended = true end
+end
+
+--- A source that holds a signal guard of its own, as one that runs a
+--- child does, and closes it a while after the stop. The signal that
+--- stopped the server is not delivered again, which would end this
+--- process. With `hurried`, a second signal ends the wait for the source.
+local function a_signal_during_a_load_that_guards_signals(hurried: boolean)
+  local closed: Ended = { ended = false }
+  local certs = Tls.certs(function(_min?: integer): {Tls.Pair}?, string
+    local _held <close> = closed
+    local _inner <close> = assert(Signal.guard())
+    assert(sys.kill(sys.getpid(), sys.SIGTERM))
+    local _, _ = Clock.sleep(Clock.seconds(30))
+    Poll.shielded(function()
+      assert(Clock.sleep(Clock.ms(20)))
+      if hurried then
+        assert(sys.kill(sys.getpid(), sys.SIGTERM))
+        assert(Clock.sleep(Clock.seconds(30)))
+      end
+    end)
+    return nil, "the source gave up"
+  end)
+  assert(Net.serve{ listeners = { Net.tcp("127.0.0.1", 0) }, tls = certs, serve = function(_conn: Net.Conn)
+  end })
+  assert(closed.ended)
+end
+
+local function test_a_signal_during_a_load_that_guards_signals_is_not_delivered_again()
+  a_signal_during_a_load_that_guards_signals(false)
+end
+
+local function test_a_second_signal_ends_a_load_that_guards_signals()
+  a_signal_during_a_load_that_guards_signals(true)
+end
+
+--- A source that takes no notice of a stop does not hold back the grace,
+--- which ends the connection open and the source.
+local function test_a_stop_during_a_load_that_goes_on_still_ends_connections_at_the_grace()
+  local serving: Ended = { ended = false }
+  local loading: Ended = { ended = false }
+  local begun, waited_for = false, false
+  local certs = Tls.certs(function(_min?: integer): {Tls.Pair}?, string
+    local _held <close> = loading
+    Poll.shielded(function() assert(Clock.sleep(Clock.seconds(5))) end)
+    waited_for = true
+    return nil, "the source gave up"
+  end)
+  assert(Net.serve{
+    listeners = { Net.tcp("127.0.0.1", 0) }, clear = { Net.tcp("127.0.0.1", 0) }, tls = certs,
+    grace_ns = Clock.ms(1),
+    serve = function(conn: Net.Conn)
+      local _held <close> = serving
+      begun = true
+      local _, _ = conn:read()
+    end,
+    on_listen = function(addresses: {Net.Address}, server: Net.Server)
+      Poll.spawn(function()
+        local _client <close> = assert(Net.connect(Array.at(addresses, 2), { timeout_ns = Clock.seconds(5) }))
+        while not begun do assert(Clock.sleep(Clock.ms(1))) end
+        server:stop()
+        while not serving.ended do assert(Clock.sleep(Clock.ms(1))) end
+      end)
+    end,
+  })
+  assert(serving.ended and loading.ended and not waited_for)
 end
 
 --- An Ed25519 account key there is refused as no account: Let's Encrypt

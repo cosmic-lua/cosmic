@@ -10,19 +10,12 @@ local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
 local artifact = require("internal.build.artifact")
 local build_paths = require("internal.build.paths")
+local CheckedRunFixture = require("internal.build.checked_run_fixture")
 
 --- The program itself, which this test starts.
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
 
---- Whether a module of the database file at `path` holds `needle` in its bytecode, which the database stores
---- deflated: the file's own bytes show none of it.
-local function carries(path: string, needle: string): boolean
-  local db = assert(Sqlite.open(path))
-  local rows = assert(db:rows(
-    "SELECT count(*) FROM modules WHERE instr(chunk(bytecode), CAST(?1 AS BLOB)) > 0", { { text = needle } }))
-  assert(db:close())
-  return assert(rows[1]):integer(1) ~= 0
-end
+local carries = CheckedRunFixture.carries
 
 --- The module under test: `hello` takes nil out of `name` with an `assert`, and the checker takes the `assert` for what it
 --- is, so the read of `name` after it is wrapped in a call of `__fact` in a checked run.
@@ -100,14 +93,7 @@ local function invoke(root: string, tmp: string, words: {string}, extra?: {strin
   return assert(result, trouble), (assert(Fs.read(output)))
 end
 
---- The rows of `type_violations` the project's last checked run kept.
-local function violations(root: string): Sqlite.Rows
-  local db = assert(Sqlite.open(assert(build_paths.directory(root)) .. "/build.db"))
-  local rows = assert(db:rows(
-    "SELECT kind, site, target, declared, actual, count FROM type_violations ORDER BY site"))
-  assert(db:close())
-  return rows
-end
+local violations = CheckedRunFixture.violations
 
 --- A checked run reports the parameter that is false, at its caller, and passes the tests it passes without it; a run
 --- without the flag says nothing of types.

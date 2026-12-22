@@ -49,7 +49,7 @@ local suite = table.concat({
 --- in this test's own may be refused where the host nests only two deep),
 --- and returns what it said.
 local function invoke(root: string, tmp: string, words: {string}): Child.Result, string
-  local ran = nested_test_fixture.run(words, { cwd = root, set = { TMPDIR = tmp } })
+  local ran = nested_test_fixture.run_in(root, tmp, words)
   return ran.result, ran.text
 end
 

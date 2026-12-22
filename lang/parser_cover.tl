@@ -22,6 +22,9 @@ local record Cover
   --- Whether `parsed`, the parse of `source`, is well formed, or `false` and
   --- the first way it is not.
   check: function(source: string, parsed: Parser.Parsed): boolean, string
+
+  --- The parse of `source`, of the dialect `tl` by default, which must be well formed.
+  parsed: function(source: string, dialect?: Ast.Dialect): Parser.Parsed
 end
 
 local TERMINATORS <const>: {string: boolean} = { ["end"] = true, ["else"] = true, ["elseif"] = true, ["until"] = true, ["|"] = true, [""] = true }
@@ -113,6 +116,13 @@ function Cover.check(source: string, parsed: Parser.Parsed): boolean, string
     at = e.offset
   end
   return true, ""
+end
+
+function Cover.parsed(source: string, dialect?: Ast.Dialect): Parser.Parsed
+  local parsed = Parser.parse(Lexer.lex(source, "t.tl"), "t.tl", dialect or "tl")
+  local ok, why = Cover.check(source, parsed)
+  assert(ok, why .. " in " .. source)
+  return parsed
 end
 
 return Cover

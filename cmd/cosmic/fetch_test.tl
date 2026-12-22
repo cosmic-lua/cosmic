@@ -21,6 +21,7 @@ local fetch = require("cmd.cosmic.fetch")
 local sys = require("cosmic.sys")
 local type Server = require("cosmic.http.server")
 local HttpsFixture = require("internal.build.https_fixture")
+local HttpReplyFixture = require("internal.build.http_reply_fixture")
 
 Test.policy{ loopback = { "127.0.0.1" }, grants = { { path = "testdata/tls", letters = "r" } } }
 
@@ -34,11 +35,7 @@ local record Head
 end
 local HEAD <const> = Shape.record_of("Head")
 
-local function reply(status: string, head: string, body?: string): string
-  body = body or ""
-  return "HTTP/1.1 " .. status .. "\r\n" .. head ..
-    "Content-Length: " .. tostring(#body) .. "\r\nConnection: close\r\n\r\n" .. body
-end
+local reply = HttpReplyFixture.whole
 
 --- Runs `fetch` with `words` after the verb, over `script`; `fail_out`
 --- makes every write to standard output fail.
@@ -98,6 +95,15 @@ local function test_a_matching_digest_delivers_the_body(tmp: string)
   local filed = run({ url, "-o", path, "--sha256", digest }, { reply("200 OK", "", "hello") })
   assert(filed.code == 0, filed.err)
   assert(assert(Fs.read(path)) == "hello")
+end
+
+--- A private file that a fetch writes again stays private.
+local function test_a_file_written_over_keeps_its_permissions(tmp: string)
+  local path = tmp .. "/private.txt"
+  assert(Fs.write(path, "old", 0x180)) -- 0600
+  local filed = run({ url, "-o", path }, { reply("200 OK", "", "hello") })
+  assert(filed.code == 0 and assert(Fs.read(path)) == "hello", filed.err)
+  assert(assert(Fs.stat(path)).mode & 0x1ff == 0x180)
 end
 
 local function test_a_digest_mismatch_names_both_and_sends_nothing(tmp: string)

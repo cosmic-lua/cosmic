@@ -1,8 +1,9 @@
 --- The speed of the new checker's parser ([`lang.parser`]), held to ratios
 --- and never to a clock: a slow machine slows every side of a ratio alike. The
---- parser costs a small multiple of the lexer's time, and four times the input
---- costs about four times the time, for each form that could cost more than its
+--- parser costs a small multiple of a walk of the tree it makes, and four times the
+--- input costs about four times the time, for each form that could cost more than its
 --- length (a long chain, a long list, a run of errors, constructs left open).
+local Ast = require("lang.ast")
 local Lexer = require("lang.lexer")
 local Parser = require("lang.parser")
 local Speed = require("lang.speed")
@@ -29,15 +30,15 @@ match fetch(noun) do
 end
 ]]
 
-local function test_parsing_costs_a_small_multiple_of_lexing()
-  local source = SAMPLE:rep(100)
-  local lexed = Lexer.lex(source, "t.tl")
-  assert(#Parser.parse(lexed, "t.tl", "tl").errors == 0, "the sample parses clean")
+local function test_parsing_costs_a_small_multiple_of_walking_its_tree()
+  local lexed = Lexer.lex(SAMPLE:rep(100), "t.tl")
+  local parsed = Parser.parse(lexed, "t.tl", "tl")
+  assert(#parsed.errors == 0, "the sample parses clean")
   local ok, why = Speed.within(function()
-    local _ = Lexer.lex(source, "t.tl")
+    Ast.walk(parsed.chunk, function(_: Ast.Node): boolean return true end)
   end, function()
     local _ = Parser.parse(lexed, "t.tl", "tl")
-  end, 12)
+  end, 10)
   assert(ok, "parsing " .. why)
 end
 

@@ -64,10 +64,7 @@ local function evaluate(tmp: string, chunk: string, args?: {string}): Child.Resu
   return result
 end
 
---- Whether the child's stderr holds `text`.
-local function says(r: Child.Result, text: string): boolean
-  return (r.stderr or ""):find(text, 1, true) ~= nil
-end
+local says = tool_fixture.says
 
 --- The one-liner of the command-line guide takes the library as a file does, by a literal `require`.
 local function test_e_runs_a_chunk_that_requires_the_library(tmp: string)

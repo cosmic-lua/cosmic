@@ -1,21 +1,16 @@
 --- `cosmic fix --rename Old=new` in a project ([`internal.build.fix.rename`]): it renames a member or a field where it is
 --- declared, at each place `cosmic uses` finds and at each key or write the checker then refuses, and the run builds
 --- the tree after. Run in this process ([`cmd.cosmic.invoke`]), as cmd/cosmic/docs_project_test.tl runs its lookups.
-local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
-local invoke = require("cmd.cosmic.invoke")
+local ProjectFixture = require("cmd.cosmic.project_fixture")
 
 Test.policy{
   grants = { { path = "core", letters = "r" }, { path = "o/cosmic.db", letters = "r" } },
   env = { "COSMIC_TREE" },
 }
 
---- `cosmic <args>` in `dir`, built without the shared cache, which lives outside the test's own directory.
-local function cosmic(dir: string, args: {string}): invoke.Result
-  return invoke.run(args, { cwd = dir,
-    env = { COSMIC_BUILD_CACHE = "0", COSMIC_BUILD_HOME = assert(Env.get("COSMIC_BUILD_HOME")) } })
-end
+local cosmic = ProjectFixture.cosmic
 
 local function read(path: string): string
   return assert(Fs.read(path))

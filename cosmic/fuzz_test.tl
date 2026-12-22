@@ -5,13 +5,9 @@ local Fs = require("cosmic.fs")
 local Fuzz = require("cosmic.fuzz")
 local Test = require("cosmic.test")
 local shrink = require("internal.cosmic.fuzz_shrink")
+local FuzzFixture = require("internal.build.fuzz_fixture")
 
---- The report [`Fuzz.run`] raises for `p`, which must fail.
-local function report(p: Fuzz.Property): string
-  local ok, err = pcall(Fuzz.run, p)
-  assert(not ok, "the property held")
-  return tostring(err)
-end
+local report = FuzzFixture.report
 
 local function any_bytes(src: Fuzz.Source): string
   return Fuzz.bytes(src, 64)

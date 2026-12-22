@@ -5,6 +5,7 @@
     .paths = .{
         "build.zig",
         "internal/build/aws_lc.zig",
+        "internal/build/vendor_libs.zig",
         "build.zig.zon",
         "core",
         "vendor",

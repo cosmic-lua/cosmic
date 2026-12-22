@@ -220,20 +220,19 @@ tasks["undocumented"] = function(dir?: string)
 end
 
 tasks["fan-in"] = function()
-  local files = sources("cosmic", true)
-  local texts: mut {string: string} = {}
-  for _, path in ipairs(files) do
-    texts[path] = text_of(path)
+  -- How many files require each module, but its own.
+  local n: mut {string: integer} = {}
+  for _, path in ipairs(sources("cosmic", true)) do
+    for _, module in ipairs(distinct(required(text_of(path)))) do
+      if path ~= "cosmic/" .. module:sub(#"cosmic." + 1) .. ".tl" then
+        n[module] = (n[module] or 0) + 1
+      end
+    end
   end
   local rows: mut {Row} = {}
   for _, own in ipairs(only(sources("cosmic", false), plain)) do
-    local module = own:match("([^/]*)%.tl$") or ""
-    local needle = 'require("cosmic.' .. module .. '")'
-    local n = 0
-    for _, path in ipairs(files) do
-      if path ~= own and (texts[path] or ""):find(needle, 1, true) ~= nil then n = n + 1 end
-    end
-    rows[#rows + 1] = { n = n, name = "cosmic." .. module }
+    local module = "cosmic." .. (own:match("([^/]*)%.tl$") or "")
+    rows[#rows + 1] = { n = n[module] or 0, name = module }
   end
   show(ranked(rows, 10))
 end
@@ -294,7 +293,7 @@ end
 
 tasks["rename"] = function()
   local body = text_of("cosmic/agent/tools.tl")
-  if body:find("MAX_LINES", 1, true) ~= nil then hashed((body:gsub("MAX_LINES", "MOST_LINES"))) end
+  if word(body, "MAX_REPLY") then hashed(replaced(body, "MAX_REPLY", "MOST_REPLY")) end
 end
 
 tasks["imports"] = function(dir?: string)

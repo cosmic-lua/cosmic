@@ -1022,7 +1022,7 @@ function McpClient.spawn(argv: {string}, opts: Child.Options, client_opts?: McpC
     capture_limit = opts.capture_limit, process_group = opts.process_group, timeout_ns = opts.timeout_ns,
     grace_ns = opts.grace_ns, ends_with_parent = opts.ends_with_parent, credentials = opts.credentials,
     policy = opts.policy, layers = opts.layers, own_database = opts.own_database, relay_log = opts.relay_log,
-    tailscale = opts.tailscale, tailnet = opts.tailnet, routes = opts.routes,
+    tailscale = opts.tailscale, tailnet = opts.tailnet, tailnet_suffix = opts.tailnet_suffix, routes = opts.routes,
   }
   local handle, why = Child.start(argv, given)
   if handle == nil then

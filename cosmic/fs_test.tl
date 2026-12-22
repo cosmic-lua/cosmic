@@ -1149,6 +1149,37 @@ local function test_output_writes_a_fifo_in_place(tmp: string)
   assert(made == nil and tostring(made_trouble):find("own descriptors", 1, true) ~= nil, tostring(made_trouble))
 end
 
+--- An output written again keeps the permissions of the file it replaces, unless the caller names a mode.
+local function test_output_keeps_the_mode_of_the_file_it_replaces(tmp: string)
+  local function mode_of(path: string): integer
+    return assert(Fs.stat(path)).mode & 0x1ff
+  end
+  local private = tmp .. "/private"
+  assert(Fs.write(private, "old", 0x180)) -- 0600
+  assert(Fs.write_output(private, "new"))
+  assert(assert(Fs.read(private)) == "new")
+  assert(mode_of(private) == 0x180, ("%o"):format(mode_of(private)))
+  -- A link is replaced by a file as private as the one it names.
+  assert(sys.symlink(private, tmp .. "/link"))
+  assert(Fs.write_output(tmp .. "/link", "by link"))
+  assert(assert(sys.lstat(tmp .. "/link")).kind == "file" and mode_of(tmp .. "/link") == 0x180)
+  assert(assert(Fs.read(private)) == "new")
+  -- A link whose file cannot be looked at is replaced by a file only its writer reads.
+  assert(sys.symlink("loop", tmp .. "/loop"))
+  assert(Fs.write_output(tmp .. "/loop", "x"))
+  assert(assert(sys.lstat(tmp .. "/loop")).kind == "file" and mode_of(tmp .. "/loop") == 0x180)
+  -- An executable stays one.
+  assert(Fs.write(tmp .. "/program", "old", 0x1c0)) -- 0700
+  assert(Fs.write_output(tmp .. "/program", "new"))
+  assert(mode_of(tmp .. "/program") == 0x1c0)
+  -- A mode given is the file's, and a new file gets the default, as `write` gives it.
+  assert(Fs.write_output(tmp .. "/program", "newer", 0x180))
+  assert(mode_of(tmp .. "/program") == 0x180)
+  assert(Fs.write(tmp .. "/plain", "x"))
+  assert(Fs.write_output(tmp .. "/made", "x"))
+  assert(mode_of(tmp .. "/made") == mode_of(tmp .. "/plain"))
+end
+
 --- Benches. A whole-file read and write of 1 MiB, and a directory of 1000 files listed, walked and stat'd, all in
 --- the bench's own directory.
 local MIB <const> = 1024 * 1024

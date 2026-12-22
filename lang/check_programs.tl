@@ -110,6 +110,12 @@ local record Programs
   --- The codes of checking `source`, which has no error of the parser, the scopes or the lowering.
   codes_of: function(source: string): string
 
+  --- Checks that `source` has no error.
+  accepted: function(source: string)
+
+  --- Checks that the type of the variable `name` of `source` is shown as `display`.
+  typed: function(source: string, name: string, display: string)
+
   --- Checks that `source` is taken, runs, and prints `want` (joined by commas).
   stands: function(source: string, want: string)
 
@@ -731,6 +737,18 @@ function Programs.codes_of(source: string): string
   local r = Programs.run(source)
   assert(#r.before == 0, table.concat(r.before, " ") .. " in\n" .. source)
   return Programs.codes(r)
+end
+
+function Programs.accepted(source: string)
+  local r = Programs.run(source)
+  local first = r.errors[1]
+  assert(#r.before == 0 and first == nil, table.concat(r.before, " ") .. (if first ~= nil then first.msg else "" end) ..
+      " in\n" .. source)
+end
+
+function Programs.typed(source: string, name: string, display: string)
+  local got = Programs.type_of(source, name)
+  assert(got == display, name .. " is " .. got .. ", wanted " .. display)
 end
 
 function Programs.stands(source: string, want: string)

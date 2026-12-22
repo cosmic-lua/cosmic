@@ -35,6 +35,8 @@ local record Find
   record Found
     --- The names of the points at fault, in their order.
     culprits: {string}
+    --- The tests they break, as [`Find.Asked`] names them.
+    tests: {string}
     --- Whether main fails one of the tests itself.
     main: boolean
   end
@@ -66,18 +68,42 @@ local function named_in(said: {string}, most: integer): {string}
   return found
 end
 
---- What to ask of a run that `failed`, at `points`; nil where no native
---- suite named a test that failed.
-function Find.asked(failed: PrereleaseSweep.Failed, points: {Find.Point}): Find.Asked?
-  for _, leg in ipairs(LEGS) do
-    for _, job in ipairs(failed.jobs) do
-      local tests = named_in(job.said, MOST)
-      if job.name == leg and #tests > 0 then
-        return { leg = leg, tests = tests, points = points }
+--- The tests that two jobs or more of a run that `failed` name. The gate, which joins the others, is none.
+local function shared(failed: PrereleaseSweep.Failed): {string:boolean}
+  local seen, twice: mut {string:boolean}, mut {string:boolean} = {}, {}
+  for _, job in ipairs(failed.jobs) do
+    if job.name ~= "ci" then
+      for _, test in ipairs(named_in(job.said, MOST)) do
+        if seen[test] == true then twice[test] = true end
+        seen[test] = true
       end
     end
   end
-  return nil
+  return twice
+end
+
+--- What to ask of a run that `failed`, at `points`; nil where no native
+--- suite named a test that failed. A leg that names one another job failed too
+--- is asked before the others. Where `agreed`, only such tests are asked about.
+function Find.asked(failed: PrereleaseSweep.Failed, points: {Find.Point}, agreed: boolean): Find.Asked?
+  local twice = shared(failed)
+  local other: Find.Asked? = nil
+  for _, leg in ipairs(LEGS) do
+    for _, job in ipairs(failed.jobs) do
+      if job.name == leg then
+        local all = named_in(job.said, MOST)
+        local both: mut {string} = {}
+        for _, test in ipairs(all) do
+          if twice[test] == true then both[#both + 1] = test end
+        end
+        if #both > 0 then
+          return { leg = leg, tests = if agreed then both else all end, points = points }
+        end
+        if other == nil and #all > 0 then other = { leg = leg, tests = all, points = points } end
+      end
+    end
+  end
+  return if agreed then nil else other end
 end
 
 --- The message of the commit that asks for `asked` of the train `name`.
@@ -140,6 +166,7 @@ function Find.read(asked: Find.Asked, failed: PrereleaseSweep.Failed): Find.Foun
   end
   local main = false
   local guilty: mut {integer:boolean} = {}
+  local broken: mut {string} = {}
   for _, test in ipairs(asked.tests) do
     local first: integer? = nil
     local flakes = false
@@ -153,6 +180,7 @@ function Find.read(asked: Find.Asked, failed: PrereleaseSweep.Failed): Find.Foun
         main = true
       elseif at(first - 1, test) == "passes" then
         guilty[first] = true
+        broken[#broken + 1] = test
       end
     end
   end
@@ -160,7 +188,7 @@ function Find.read(asked: Find.Asked, failed: PrereleaseSweep.Failed): Find.Foun
   for index, point in ipairs(asked.points) do
     if guilty[index - 1] == true then culprits[#culprits + 1] = point.name end
   end
-  return { culprits = culprits, main = main }
+  return { culprits = culprits, tests = broken, main = main }
 end
 
 --- The matrix of find.yml's `at` job, as JSON.

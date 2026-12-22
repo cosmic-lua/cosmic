@@ -18,23 +18,12 @@ Test.policy{ cpu_features = true }
 local storages: {Vector.Storage} = { "f32", "f16", "int8" }
 local metrics: {Vector.Metric} = { "inner_product", "cosine", "l2" }
 
-local record Seed
-  mut state: integer
-end
-
 --- A vector of `dims` numbers drawn from `next_number`, packed.
 local function pack_random_vector(next_number: function(): number, dims: integer): string
   return Vector.pack(VectorFixture.random_vector(next_number, dims))
 end
 
--- A deterministic stream of numbers in [-1, 1), so a failure replays.
-local function stream(seed: integer): function(): number
-  local held: Seed = { state = seed }
-  return function(): number
-    held.state = (held.state * 6364136223846793005 + 1442695040888963407)
-    return ((held.state >> 11) % 2000001) / 1000000 - 1
-  end
-end
+local stream = VectorFixture.stream
 
 local function refused(db: Sqlite.Handle, sql: string, words: string, values?: {Sqlite.Value})
   local why = VectorFixture.refusal(db, sql, values)

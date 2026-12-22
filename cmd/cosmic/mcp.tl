@@ -44,8 +44,6 @@ local record verb
   end
 end
 
-local spec = assert(Verb.spec)
-
 --- How many words each action takes after its name: the least and the most.
 local ACTIONS <const>: {string: {integer}} = {
   discover = { 0, 0 }, tools = { 0, 0 }, resources = { 0, 0 }, templates = { 0, 0 }, prompts = { 0, 0 },
@@ -67,35 +65,13 @@ end
 --- The slot of the server's program in `argv` (the verb at slot 1): the word after the first `--`, nil when there
 --- is none. The words from it on are the program's own.
 function verb.program_slot(argv: {string}): integer?
-  local slot = 2
-  while argv[slot] ~= nil do
-    if argv[slot] == "--" then
-      if argv[slot + 1] ~= nil then return slot + 1 end
-      return nil
-    end
-    slot = slot + 1
-  end
-  return nil
+  return assert(assert(assert(Verb.subcommands)["tools"]).rest)(argv, 2)
 end
 
---- What `argv` asks for, or nil and why it is refused.
-local function arguments(argv: {string}): Request?, string
-  local at = verb.program_slot(argv)
-  local mine: mut {string} = {}
-  for slot = 2, #argv do
-    if argv[slot] == "--" then break end
-    mine[#mine + 1] = argv[slot]
-  end
-  local parsed, trouble = Flags.parse(mine, 1, spec)
-  if parsed == nil then return nil, trouble end
-  local action = parsed.words[1]
-  if action == nil then return nil, "name an action" end
-  local counts = ACTIONS[action]
-  if counts == nil then return nil, action .. " is no action" end
-  local words: mut {string} = {}
-  for slot, word in ipairs(parsed.words) do
-    if slot > 1 then words[#words + 1] = word end
-  end
+--- What `action` with its line `parsed` asks for, or nil and why it is refused.
+local function arguments(action: string, parsed: Flags.Parsed): Request?, string
+  local words = parsed.words
+  local counts = assert(ACTIONS[action], "each action says how many words it takes")
   local least, most = assert(counts[1]), assert(counts[2])
   if #words < least or #words > most then
     local wanted = if least == most then String.counted(least, "word") else
@@ -112,13 +88,8 @@ local function arguments(argv: {string}): Request?, string
     end
     request.timeout_ns = Clock.seconds(seconds)
   end
-  if at ~= nil then
-    local program: mut {string} = {}
-    for slot, word in ipairs(argv) do
-      if slot >= at then program[#program + 1] = word end
-    end
-    request.program = program
-  end
+  local program = parsed.rest or {}
+  if #program > 0 then request.program = program end
   local url = request.url
   if url ~= nil and url:match("^%a[%w+.-]*://[^/?#]*@") ~= nil then
     return nil, "--url holds credentials, which a complaint would print: give the token by --token-env"
@@ -251,19 +222,16 @@ end
 
 local standard: verb.Io = { out = bare.out, err = bare.err, env = Env.get }
 
---- `cosmic mcp <action> ...`: asks the server and prints its response, and returns the exit code: 0 ok, 1 a
---- server that failed or refused or a tool's error, 2 a command line it refuses, 5 a write that failed.
---- @param argv the command line, `mcp` at slot 1
---- @param io where text is written and the environment read; the process's own when nil
-function verb.run(argv: {string}, io?: verb.Io): integer
-  local to = io or standard
+--- Runs the action Flags.dispatch read (`read`): asks the server and prints its response, and returns the exit
+--- code: 0 ok, 1 a server that failed or refused or a tool's error, 2 a command line it refuses, 5 a write that
+--- failed.
+local function run_read(read: verb_spec.Read, to: verb.Io): integer
   local complain = bare.complainer("mcp", to.err)
-  local refuse = Flags.refuser(Verb, "cosmic mcp", complain)
-  local found, trouble = arguments(argv)
-  if found == nil then
-    return refuse(trouble)
+  local action = assert(read.path[1], "mcp runs an action alone")
+  local request, trouble = arguments(action, read.line)
+  if request == nil then
+    return Flags.refuser(Verb, "cosmic mcp", complain)(trouble, action)
   end
-  local request: Request = found
   local session, failed = session_of(to, request)
   if session == nil then
     complain((tostring(failed):gsub("^mcp: ", "")))
@@ -296,12 +264,24 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   return if tool_error then bare.failed else bare.ok end
 end
 
+--- `cosmic mcp <action> ...`: returns the exit code, as [`run_read`] says.
+--- @param argv the command line, `mcp` at slot 1
+--- @param io where text is written and the environment read; the process's own when nil
+function verb.run(argv: {string}, io?: verb.Io): integer
+  local to = io or standard
+  return verb_spec.run("mcp", Verb, argv, function(read: verb_spec.Read): integer
+    return run_read(read, to)
+  end,
+    function(text: string) local _, _ = to.out(text) end, to.err)
+end
+
 --- The `mcp` verb as [`cmd/cosmic/verb_list.tl`] lists it. It reads no tree, so it is never stale-checked.
 verb.spec = {
   name = "mcp",
   guide = "more quick tools",
   tests = { "cmd.cosmic.mcp_test", "cmd.cosmic.mcp_tool_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
+  parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
   program_slot = verb.program_slot,
   takes = "an action and its words, then the server",

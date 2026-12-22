@@ -29,7 +29,7 @@ local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
   about = "check format, links and types; write nothing",
-  usage = "[path...]",
+  usage = "[options] [path...]",
   examples = {
     { line = "", about = "check the tree" },
     { line = "tally.tl", about = "check one file, in its tree where it has one" },

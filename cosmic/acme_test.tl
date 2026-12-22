@@ -15,14 +15,9 @@ local Test = require("cosmic.test")
 local Json = require("cosmic.json")
 local acme_fixture = require("internal.build.acme_fixture")
 local rsa_fixture = require("internal.build.rsa_fixture")
+local FailureFixture = require("internal.build.failure_fixture")
 
---- What a client call answered, as a value a test compares: a failure
---- fails the test.
-local function text_of(call: function(): (string) | (nil, Failure)): string
-  local value, why = call()
-  assert(value ~= nil, tostring(why))
-  return value
-end
+local text_of = FailureFixture.text_of
 
 local function order_of(call: function(): (Acme.Order) | (nil, Failure)): Acme.Order
   local value, why = call()

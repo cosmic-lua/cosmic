@@ -6,7 +6,7 @@ local Code = require("internal.build.todo_code")
 local Env = require("cosmic.env")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
-local Items = require("internal.build.todo_items_cli")
+local Items = require("internal.build.todo_items_cli").run
 local Verb = require("cmd.cosmic.help.todos")
 local clock = require("internal.build.clock")
 local logger = require("internal.build.logger")
@@ -159,7 +159,7 @@ local function overlay_of(argv: {string}): string?, {string}
   return folder, kept
 end
 
---- `cosmic todos [--oldest] [path...]`: stages the tree as a build
+--- `cosmic todos [list] [--oldest] [path...]`: stages the tree as a build
 --- does, which indexes its TODOs, blames the ones not yet blamed, and
 --- lists them one per line, in file order or, with `--oldest`, oldest
 --- commit first, then its summary on stderr. Where another run holds
@@ -179,14 +179,15 @@ function verb.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
   end
   local root: string = found_root
   local overlay, rest = overlay_of(argv)
+  local list_first = 3
   local command = rest[2]
   local refuse = Flags.refuser(Verb, "cosmic todos", function(line: string)
     log:complain("todos: " .. line)
   end)
-  if command == nil then
-    return refuse("give a command (list, items, code, add, search, show, ...)")
+  if command == nil or command:sub(1, 1) == "-" then
+    -- A line that names no command is `list`'s, with its options alone: a word there may be a mistyped command.
+    command, list_first = "list", 2
   end
-  if command:sub(1, 1) == "-" then return refuse("no such option: " .. command) end
   if command ~= "list" then
     local given: mut {string} = { command }
     if overlay ~= nil and command ~= "areas" and command ~= "help" and command ~= "docs" then -- "" turns the overlay off, even against $TODO_DIR
@@ -214,12 +215,14 @@ function verb.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
     return code
   end
   local listing: mut {string} = { rest[1] or "todos" }
-  for index = 3, #rest do
-    listing[#listing + 1] = rest[index]
+  for index = list_first, #rest do
+    listing[#listing + 1] = rest[index]!
   end
-  local list_spec: {string: boolean | Flags.Option} = { ["--oldest"] = { about = "list the oldest first, even when searching" } }
-  local parsed, parse_trouble = Flags.parse(listing, 2, list_spec)
-  if parsed == nil then return refuse(parse_trouble) end
+  local parsed, parse_trouble = Flags.parse(listing, 2, assert(assert(Verb.subcommands)["list"]).spec or {})
+  if parsed == nil then return refuse(parse_trouble, "list") end
+  if list_first == 2 and parsed.words[1] ~= nil then
+    return refuse("name the command first, as in `cosmic todos list <path>`, not " .. parsed.words[1])
+  end
   local oldest = parsed.set["--oldest"] == true
   local arguments = todos.arguments(root, parsed.words)
   local paths, words = arguments.paths, arguments.words
@@ -320,8 +323,8 @@ end
 
 --- The slot of the command word in `argv` (`cosmic todos [--overlay DIR] <command> ...`): from it on, the
 --- words are the command's own, so `cosmic todos promote --help` is `promote`'s help, which
---- [`internal.build.todo_items_cli`] prints, rather than the verb's. nil for `list`, which the verb's help
---- describes, and for a line that names no command.
+--- [`internal.build.todo_items_cli`] prints, rather than the verb's. nil for `list`, which this
+--- verb runs, and for a line that names no command.
 --- @param argv the command line, the verb first
 local function command_slot(argv: {string}): integer?
   local slot = 2
@@ -351,7 +354,7 @@ verb.spec = {
   reads = true,
   recheck_on_refusal = false,
   own_line = true,
-  takes = "the files or directories to act on",
+  takes = "a command with its options and words, or `list`'s options alone, which list every TODO",
 }
 
 return verb
