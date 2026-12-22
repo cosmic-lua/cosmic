@@ -1,4 +1,4 @@
---- `cosmic tailnet proxy` (cmd/cosmic/tailnet.tl)'s command line, with
+--- `cosmic tailscale proxy` (cmd/cosmic/tailnet.tl)'s command line, with
 --- the node and server stood in for: what a line asks for, and what it
 --- refuses before a node starts.
 
@@ -9,7 +9,9 @@ local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
 local Proxy = require("cosmic.tailnet.proxy")
+local Help = require("cmd.cosmic.help.tailscale")
 local tailnet = require("cmd.cosmic.tailnet")
+local verb_spec = require("cmd.cosmic.verb_spec")
 local bare = require("internal.build.bare")
 local Test = require("cosmic.test")
 
@@ -30,7 +32,7 @@ local function run(argv: {string}, files?: {string: string}, host?: Host): integ
   local h: Host = host or {}
   local said: mut {string} = {}
   local served: tailnet.Plan? = nil
-  local code = tailnet.run(argv, {
+  local io: tailnet.Io = {
     err = function(line: string) said[#said + 1] = line end,
     read = function(path: string): string?, string
       local text = (files or {})[path]
@@ -58,12 +60,16 @@ local function run(argv: {string}, files?: {string: string}, host?: Host): integ
       if h.forced ~= nil and h.forced:find(domain, 1, true) ~= nil then return h.forced end
       return nil
     end,
-  })
+  }
+  local code = verb_spec.run("tailscale", Help, argv, function(line: verb_spec.Read): integer
+    return tailnet.run(line, io)
+  end,
+    function(_: string) end, io.err)
   return code, served, table.concat(said, "\n")
 end
 
 local function test_defaults()
-  local code, plan, said = run({ "tailnet", "proxy" })
+  local code, plan, said = run({ "tailscale", "proxy" })
   assert(code == 0 and plan ~= nil, said)
   assert(plan.shown == "127.0.0.1:1080" and plan.listen.host == "127.0.0.1" and plan.listen.port == 1080)
   assert(plan.hostname == "cosmic-proxy" and plan.password == nil and not plan.ephemeral)
@@ -71,7 +77,7 @@ local function test_defaults()
 end
 
 local function test_options()
-  local code, plan, said = run({ "tailnet", "proxy", "--listen", "[::1]:8080", "--hostname", "work-laptop",
+  local code, plan, said = run({ "tailscale", "proxy", "--listen", "[::1]:8080", "--hostname", "work-laptop",
     "--ephemeral", "--control-url", "https://hs.example" })
   assert(code == 0 and plan ~= nil, said)
   assert(plan.shown == "[::1]:8080" and plan.hostname == "work-laptop" and plan.ephemeral and plan.state == nil)
@@ -79,33 +85,33 @@ local function test_options()
 end
 
 local function test_off_loopback_needs_a_password()
-  local code, plan, said = run({ "tailnet", "proxy", "--listen", "0.0.0.0:1080" })
+  local code, plan, said = run({ "tailscale", "proxy", "--listen", "0.0.0.0:1080" })
   assert(code == bare.refused and plan == nil and said:find("give --password-file", 1, true) ~= nil, said)
-  local code2, plan2, said2 = run({ "tailnet", "proxy", "--listen", "0.0.0.0:1080", "--password-file", "pw" },
+  local code2, plan2, said2 = run({ "tailscale", "proxy", "--listen", "0.0.0.0:1080", "--password-file", "pw" },
     { pw = "sesame\n" })
   assert(code2 == 0 and plan2 ~= nil and plan2.password == "sesame", said2)
-  local code3, _, said3 = run({ "tailnet", "proxy", "--password-file", "pw" }, { pw = "\n" })
+  local code3, _, said3 = run({ "tailscale", "proxy", "--password-file", "pw" }, { pw = "\n" })
   assert(code3 == bare.refused and said3:find("1 to 255 bytes", 1, true) ~= nil, said3)
-  local code4, _, said4 = run({ "tailnet", "proxy", "--password-file", "missing" })
+  local code4, _, said4 = run({ "tailscale", "proxy", "--password-file", "missing" })
   assert(code4 == bare.undone and said4:find("missing", 1, true) ~= nil, said4)
 end
 
 local function test_refusals()
   for _, line in ipairs({
-      { "tailnet" }, { "tailnet", "serve" }, { "tailnet", "proxy", "extra" },
-      { "tailnet", "proxy", "--listen", "localhost:1080" }, { "tailnet", "proxy", "--listen", "127.0.0.1:0" },
-      { "tailnet", "proxy", "--hostname", "a.b" }, { "tailnet", "proxy", "--ephemeral", "--state", "/s" },
-      { "tailnet", "proxy", "--bogus" },
+      { "tailscale", "proxy", "extra" },
+      { "tailscale", "proxy", "--listen", "localhost:1080" }, { "tailscale", "proxy", "--listen", "127.0.0.1:0" },
+      { "tailscale", "proxy", "--hostname", "a.b" }, { "tailscale", "proxy", "--ephemeral", "--state", "/s" },
+      { "tailscale", "proxy", "--bogus" },
   }) do
     local code, plan, said = run(line)
-    assert(code == bare.refused and plan == nil and said:find("usage: cosmic tailnet proxy", 1, true) ~= nil,
+    assert(code == bare.refused and plan == nil and said:find("usage: cosmic tailscale proxy", 1, true) ~= nil,
       table.concat(line, " ") .. ": " .. said)
   end
 end
 
 local function test_browse_on_macos()
   local secrets: mut {string: string} = {}
-  local code, plan, said = run({ "tailnet", "browse" }, nil, { darwin = true, secrets = secrets })
+  local code, plan, said = run({ "tailscale", "browse" }, nil, { darwin = true, secrets = secrets })
   assert(code == 0 and plan ~= nil, said)
   local state = "/home/u/.local/share/cosmic/tailnet/cosmic-proxy"
   assert(plan.password == "made-at-random" and secrets[state .. "/proxy-password"] ~= nil, said)
@@ -113,32 +119,32 @@ local function test_browse_on_macos()
   assert(said:find(state .. "/proxy-password", 1, true) ~= nil, said)
   assert(table.concat(plan.browser!, " ") == "/usr/bin/open -na Google Chrome --args", table.concat(plan.browser!, " "))
   assert(plan.profile == state .. "/browser", plan.profile)
-  local _, brave = run({ "tailnet", "browse", "--browser", "Brave Browser", "--password-file", "pw" },
+  local _, brave = run({ "tailscale", "browse", "--browser", "Brave Browser", "--password-file", "pw" },
     { pw = "sesame\n" }, { darwin = true, forced = "/Library/Managed Preferences/com.google.Chrome.plist" })
   assert(brave ~= nil and brave.password == "sesame" and brave.browser![3] == "Brave Browser")
 end
 
 local function test_browse_refusals()
-  local code, plan, said = run({ "tailnet", "browse" }, nil,
+  local code, plan, said = run({ "tailscale", "browse" }, nil,
     { darwin = true, forced = "/Library/Managed Preferences/com.google.Chrome.plist" })
   assert(code == bare.undone and plan == nil and said:find("sets the browser's proxy", 1, true) ~= nil, said)
-  local code2, _, said2 = run({ "tailnet", "browse" }, nil, { programs = {} })
+  local code2, _, said2 = run({ "tailscale", "browse" }, nil, { programs = {} })
   assert(code2 == bare.undone and said2:find("no browser found", 1, true) ~= nil, said2)
-  local code3, plan3, said3 = run({ "tailnet", "browse" }, nil, { programs = { "/usr/bin/chromium" } })
+  local code3, plan3, said3 = run({ "tailscale", "browse" }, nil, { programs = { "/usr/bin/chromium" } })
   assert(code3 == 0 and plan3 ~= nil and plan3.browser![1] == "/usr/bin/chromium", said3)
-  local code4, _, said4 = run({ "tailnet", "browse", "--browser", "" }, nil, { darwin = true })
+  local code4, _, said4 = run({ "tailscale", "browse", "--browser", "" }, nil, { darwin = true })
   assert(code4 == bare.refused and said4:find("--browser takes", 1, true) ~= nil and
-      said4:find("usage: cosmic tailnet browse", 1, true) ~= nil, said4)
-  local code5, _, said5 = run({ "tailnet", "browse", "--browser", "Brave Browser" }, nil,
+      said4:find("usage: cosmic tailscale browse", 1, true) ~= nil, said4)
+  local code5, _, said5 = run({ "tailscale", "browse", "--browser", "Brave Browser" }, nil,
     { darwin = true, forced = "/Library/Managed Preferences/com.brave.Browser.plist" })
   assert(code5 == bare.undone and said5:find("com.brave.Browser", 1, true) ~= nil, said5)
-  local _, app = run({ "tailnet", "browse", "--browser", "/Applications/Chromium.app" }, nil, { darwin = true })
+  local _, app = run({ "tailscale", "browse", "--browser", "/Applications/Chromium.app" }, nil, { darwin = true })
   assert(app ~= nil and app.browser![1] == "/usr/bin/open" and app.browser![3] == "/Applications/Chromium.app")
-  local code6, _, said6 = run({ "tailnet", "browse" }, nil, { darwin = true, secrets = { [
+  local code6, _, said6 = run({ "tailscale", "browse" }, nil, { darwin = true, secrets = { [
     "/home/u/.local/share/cosmic/tailnet/cosmic-proxy/proxy-password"] = "\n" } })
   assert(code6 == bare.undone and said6:find("1 to 255 bytes", 1, true) ~= nil, said6)
   local secrets: mut {string: string} = {}
-  local code7, _, said7 = run({ "tailnet", "browse", "--browser", "/nowhere/chrome" }, nil,
+  local code7, _, said7 = run({ "tailscale", "browse", "--browser", "/nowhere/chrome" }, nil,
     { darwin = true, secrets = secrets })
   assert(code7 == bare.undone and said7:find("no browser found", 1, true) ~= nil, said7)
   assert(next(secrets) == nil, "a refused line makes no password")
@@ -149,14 +155,14 @@ end
 local function test_each_browser_has_its_own_policy()
   local chrome <const> = "/Library/Managed Preferences/com.google.Chrome.plist"
   for _, name in ipairs({ "google chrome", "/Applications/Google Chrome.app/" }) do
-    local code = run({ "tailnet", "browse", "--browser", name }, nil, { darwin = true, forced = chrome })
+    local code = run({ "tailscale", "browse", "--browser", name }, nil, { darwin = true, forced = chrome })
     assert(code == bare.undone, name)
   end
   for _, name in ipairs({ "Chromium", "Vivaldi", "Arc", "/Users/edge/Chromium.app" }) do
-    local code, _, said = run({ "tailnet", "browse", "--browser", name }, nil, { darwin = true, forced = chrome })
+    local code, _, said = run({ "tailscale", "browse", "--browser", name }, nil, { darwin = true, forced = chrome })
     assert(code == 0, name .. ": " .. said)
   end
-  local code = run({ "tailnet", "browse", "--browser", "microsoft edge" }, nil,
+  local code = run({ "tailscale", "browse", "--browser", "microsoft edge" }, nil,
     { darwin = true, forced = "/Library/Managed Preferences/com.microsoft.Edge.plist" })
   assert(code == bare.undone)
 end

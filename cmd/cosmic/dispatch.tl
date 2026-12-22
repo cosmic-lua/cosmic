@@ -821,7 +821,8 @@ function Dispatch.main(argv: {string}): integer
   local gone = require("cmd.cosmic.verb_list").removed[verb]
   if gone ~= nil then
     local there, _ = Fs.status(verb)
-    if there == nil or not there.exists then
+    -- A directory of that name is no file to run.
+    if there == nil or not there.exists or there.is_dir then
       log:complain("cosmic " .. verb .. " was removed: " .. gone)
       return 2
     end

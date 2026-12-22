@@ -64,7 +64,7 @@ verb_list.tree_paths = {
 verb_list.groups = {
   { "Running code", "run", "standalone", "eval", "version", "sandbox", "agent" },
   { "Project", "test", "check", "fix", "build", "lsp" },
-  { "Quick tools", "sql", "json", "hash", "codec", "archive", "fetch", "time", "rand", "qr", "profile", "acme", "tailscale", "tailnet", "mcp", "compile" },
+  { "Quick tools", "sql", "json", "hash", "codec", "archive", "fetch", "time", "rand", "qr", "profile", "acme", "tailscale", "mcp", "compile" },
   { "Lookup", "docs", "uses", "todos", "help" },
   { "This binary", "pack", "bom", "release", "cache" },
 }
@@ -74,6 +74,7 @@ verb_list.removed = {
     "--refresh cacert,tzdata chooses datasets, and --cacert, --onecrl and --tzdata read one from a file",
   db = "`cosmic cache` names the databases and their sizes, `cosmic sql --build` lists the tables of build.db, and " ..
     "`cosmic sql --build 'SELECT name, sum(pgsize) FROM dbstat GROUP BY name'` says what each costs in bytes",
+  tailnet = "`cosmic tailscale proxy` and `cosmic tailscale browse` do the same, with the same options",
 }
 
 local FIX <const> = "`cosmic fix` formats files, and `cosmic check` says which are not"
@@ -204,10 +205,6 @@ verb_list.verbs = {
   tailscale = {
     command = function(): Flags.Command return require("cmd.cosmic.help.tailscale") end,
     spec = function(): verb_spec.Spec return require("cmd.cosmic.tailscale").spec end,
-  },
-  tailnet = {
-    command = function(): Flags.Command return require("cmd.cosmic.help.tailnet") end,
-    spec = function(): verb_spec.Spec return require("cmd.cosmic.tailnet").spec end,
   },
   mcp = {
     command = function(): Flags.Command return require("cmd.cosmic.help.mcp") end,

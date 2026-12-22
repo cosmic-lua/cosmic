@@ -462,7 +462,7 @@ end
 --- the help of a removed verb names what does its work.
 local function test_help_lists_no_removed_verb_and_no_worker(tmp: string)
   local index = verbs_fixture.expect(tmp, "help", { "help" }, 0).stdout
-  for _, gone in ipairs({ "db", "refresh" }) do
+  for _, gone in ipairs({ "db", "refresh", "tailnet" }) do
     assert(index:find("\n +cosmic " .. gone .. "[ \n]") == nil, index)
     local refused = verbs_fixture.expect(tmp, "help", { "help", gone }, 2).stderr
     assert(refused:find("cosmic " .. gone .. " was removed: ", 1, true) ~= nil, refused)
