@@ -129,7 +129,8 @@ local function chunk(name: string, source: string): string
   return head .. "local record Example end " .. rest .. "\nExample." .. name .. "()\n"
 end
 
---- The name a finding in `text` says is not declared (or is used before it is), or nil.
+--- The name in `text` that a finding says it cannot resolve (`unknown_variable`, `unknown_type`), whatever its words, or nil
+--- for any other finding and for one about more than a name.
 local function unknown_name(text: string, line: Driver.Told): string?
   local problem = line.problem
   if problem == nil or problem.code ~= "unknown_variable" and problem.code ~= "unknown_type" then

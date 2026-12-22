@@ -73,6 +73,10 @@ local record Driver
 
   --- A line that refuses a module, and what it tells: an error or a warning, how many errors a line has
   --- ([`Ceilings.Count`]), or neither, where another part of the build words it.
+  --
+  -- TODO: give the breaches of [`SyntaxContracts.check`] and the refusals of [`ProjectRefusals.check`] a problem here, once
+  -- the two return their places beside their words: the editor, a guide's lines and the names a lone file implies read the
+  -- place of such a line out of its text (`file:line:column:`).
   record Told
     --- The line as a build prints it.
     text: string
