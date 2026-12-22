@@ -1482,7 +1482,7 @@ local class Socket
           local m, why = client:receive()
           if m == nil then
             if why.kind == "cancelled" then
-              if c.client == client then c.client = nil end
+              self:lost(c, client)
               self:forget_routes(c)
               local _, _ = client:close()
               return
@@ -1492,7 +1492,7 @@ local class Socket
           backoff = 0
           self:on_derp(c, m)
         end
-        if c.client == client then c.client = nil end
+        self:lost(c, client)
         self:forget_routes(c)
         local _, _ = client:close()
       end
@@ -1528,12 +1528,20 @@ local class Socket
     c.queue = queue
   end
 
+  --- Internal: forgets `client` of `c`, and the ping out to its server:
+  --- what `keep` dials next is not judged by it.
+  function lost(self, c: Conn, client: Derp.Client)
+    local _ = self
+    if c.client ~= client then return end
+    c.client, c.check = nil, nil
+  end
+
   --- Internal: closes `client` of `c` after a write failed, which ends
   --- the reader's wait and has `keep` connect again; the writer waits
   --- for that, so that what is queued goes to the next client and is not
   --- spent on this one.
   function drop_client(self, c: Conn, client: Derp.Client)
-    if c.client == client then c.client = nil end
+    self:lost(c, client)
     self:forget_routes(c)
     local _, _ = client:close()
   end
@@ -1963,7 +1971,8 @@ local class Socket
   --- magicsock does on a major link change (`Rebind` and `ReSTUN`): binds
   --- the UDP sockets anew, at the port they had where it is free; closes
   --- each DERP connection whose local address no interface that is up has
-  --- now (every one, where the system does not say), and pings the
+  --- now (every one, where the system does not say; Go closes those of
+  --- another interface than the default route's too), and pings the
   --- others, closing one with no pong in 3 seconds; connects again to
   --- the home region where its connection closed; starts a STUN round, which finds the new endpoints and calls
   --- [`on_endpoints`]; and drops the trust in each peer's best path, so

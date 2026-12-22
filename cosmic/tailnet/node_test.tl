@@ -961,6 +961,7 @@ local function test_a_node_serves_https_at_its_ts_net_name(tmp: string)
   local app = Web.app{
     routes = { Web.get("/", function(req: Web.Request): Web.Response
       local who = Web.who(req).tailnet
+      assert(Web.tailnet_funnel(req) == (who == nil))
       return Web.text("over tls to " .. (if who ~= nil then who.login_name else req.client!.host end))
     end) },
     middleware = { Web.tailnet({ node = wiki, required = false }) },
@@ -1560,7 +1561,9 @@ local function test_a_funnel_listener_takes_the_internets_connections()
       assert(conn:read() == "from the site")
     end
     assert(taken:join(WAIT))
-    assert(ask(other, "203.0.113.7:4242", good) == "403")
+    -- A peer that is no ingress server does not get so far as to ask.
+    local stranger, why1 = other:dial("site", port, { timeout_ns = Clock.ms(300) })
+    assert(stranger == nil and why1.kind == "timeout", tostring(why1))
     assert(ask(server, "203.0.113.7:4242", "site.example.ts.net:8443") == "403")
     assert(ask(server, "203.0.113.7:4242", "other.example.ts.net:443") == "403")
     assert(ask(server, "203.0.113.7:4242", good, "evil.example") == "403")
@@ -2313,7 +2316,6 @@ local function test_a_session_made_before_the_restart_is_known_is_kept()
     world.withheld[b_key] = nil
     changed(world)
     eventually(function(): boolean return b.discos[a_key] ~= before end, "a's new disco key in b's map")
-    assert(not assert(assert(b.device):peer(a_key)).established, "b doubts the session until a sends under it")
     ask(conn)
     assert(assert(assert(b.device):peer(a_key)).established)
     assert(#world.initiations == handshakes, "the session is kept")

@@ -175,8 +175,8 @@ local record Status
   sent_bytes: integer
   --- Whether it has a session to send under now.
   established: boolean
-  --- Whether the handshake of its current session was hybrid; false
-  --- where it has no session.
+  --- Whether the handshake of its last session was hybrid, whether or not
+  --- that one is still sent under; false where it has none.
   hybrid: boolean
 end
 
@@ -1290,9 +1290,11 @@ local class Device
   --- Tells the device that the peer `public` may have restarted, and so
   --- forgotten its sessions: the next packet to it begins a handshake at
   --- once, where one sent under a dead session waits 15 s for WireGuard's
-  --- timers. What the peer sends under a session still opens, and shows
-  --- that it holds that one, which is then sent under again: a session
-  --- the restarted peer made before this call is kept. Packets that
+  --- timers. What the peer sends under a session still opens, and is
+  --- taken to show that it holds that one, which is then sent under again:
+  --- a session the restarted peer made before this call is kept. (A packet
+  --- of the process before, still on its way, shows the same: WireGuard's
+  --- timers then find the session dead.) Packets that
   --- wait for a handshake have it begun anew here. Nothing where there is
   --- no such peer; raises as [`send`] does.
   function restarted(self, public: string)

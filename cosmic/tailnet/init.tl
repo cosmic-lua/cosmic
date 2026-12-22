@@ -689,9 +689,12 @@ local class Node is WebTailnet.Node
   --- means the peer restarted.
   discos: mut {string: string}
   --- Internal: the listeners of [`listen_funnel`], by port.
-  funnels: mut {integer: Ingress.Listener}
+  by_port: mut {integer: Ingress.Listener}
+  --- Internal: the address of each listener of [`listen_funnel`], while a
+  --- connection names it.
+  funnel_addresses: mut {Net.Address: boolean}
   --- Internal: what listens for Tailscale's ingress servers, while one of
-  --- `funnels` may take connections.
+  --- `by_port` may take connections.
   mut peerapi?: Netstack.Listener
   --- Internal: how many requests to it are being read.
   mut peerapi_reads: integer
@@ -1315,15 +1318,24 @@ local class Node is WebTailnet.Node
     if stack ~= nil then stack:input(packet, header) end
   end
 
-  --- Internal: whether `header` is of a packet to the node's peerapi, which
-  --- any peer may reach, as in Go: the requests are judged there.
+  --- Internal: whether `header` is of a packet of an ingress server to the
+  --- node's peerapi, which the filter's rules do not name. Go lets in any
+  --- peer, to refuse its request; here one that is no ingress server
+  --- cannot fill the listener's backlog.
   function for_peerapi(self, header: Packet.Header): boolean
     local peerapi = self.peerapi
     if peerapi == nil or header.protocol ~= Packet.TCP or header.last - header.first < 3 then
       return false
     end
     return string.unpack(">I2", header.packet, header.first + 2) == peerapi.port and
-      self:own_address(#header.destination) == header.destination
+      self:own_address(#header.destination) == header.destination and self:is_ingress(header.source)
+  end
+
+  --- Internal: whether the policy makes the peer at `source`, an
+  --- address's bytes, an ingress server for this node.
+  function is_ingress(self, source: string): boolean
+    local here = self:own_address(#source)
+    return here ~= nil and NodeFilter.caps(self.filter, source, here)[Ingress.CAPABILITY] ~= nil
   end
 
   --- Internal: a TSMP message a peer sent: a ping is answered, and a
@@ -1402,7 +1414,7 @@ local class Node is WebTailnet.Node
     local map, stack = self.map, self.stack
     if map == nil or stack == nil then return end
     local wanted = false
-    for port, listener in pairs(self.funnels) do
+    for port, listener in pairs(self.by_port) do
       local ok, why = Ingress.access(map.self.cap_map, port)
       if ok ~= nil and self:cert_domains()[1] == nil then
         why = Failure.new("tailnet: Funnel needs a ts.net name for the node, and control gives it none")
@@ -1457,12 +1469,11 @@ local class Node is WebTailnet.Node
   function on_peerapi(self, conn: Net.Conn)
     local peer, _ = conn:peer()
     local from = if peer ~= nil and peer.host ~= nil then Packet.address(peer.host) else nil end
-    local here = if from ~= nil then self:own_address(#from) else nil end
     local why = Ingress.serve(conn, {
-      granted = from ~= nil and here ~= nil and NodeFilter.caps(self.filter, from, here)[Ingress.CAPABILITY] ~= nil,
+      granted = from ~= nil and self:is_ingress(from),
       owns = function(bytes: string): boolean return self:own_address(#bytes) == bytes end,
       tailnet = tailscale_address, domain = self:cert_domains()[1],
-      listener = function(port: integer): Ingress.Listener? return self.funnels[port] end,
+      listener = function(port: integer): Ingress.Listener? return self.by_port[port] end,
     })
     if why ~= "" then self.log("Funnel: a connection from " .. peer!.host! .. ": " .. why) end
   end
@@ -2328,7 +2339,7 @@ local class Node is WebTailnet.Node
   --- The peer of a connection is the client's own address on the
   --- internet, as Tailscale's ingress server names it. It is no node, so
   --- [`Web.tailnet`] gives its requests no identity, and refuses them
-  --- but with `required = false`.
+  --- but with `required = false`; [`Web.tailnet_funnel`] tells them apart.
   ---
   --- The tailnet must have HTTPS certificates on, and its policy give the
   --- node the `funnel` attribute with the port. Nil and a [`Failure`]
@@ -2346,14 +2357,15 @@ local class Node is WebTailnet.Node
     end
     Poll.checked_ns(o.timeout_ns, "tailnet", "opts.timeout_ns", 2)
     if self.closed then return nil, Failure.new("tailnet: the node is closed") end
-    if self.funnels[port] ~= nil then
+    if self.by_port[port] ~= nil then
       return nil, Failure.new(("tailnet: port %d has a Funnel listener already: close that one first"):format(port))
     end
     local listener = Ingress.listener(port, o.timeout_ns, o.backlog, function()
-      self.funnels[port] = nil
+      self.by_port[port] = nil
       if not self.closed then self:check_funnels() end
     end)
-    self.funnels[port] = listener
+    self.by_port[port] = listener
+    self.funnel_addresses[listener.address] = true
     self:check_funnels()
     local failure = listener.failure
     if failure ~= nil then
@@ -2533,6 +2545,13 @@ local class Node is WebTailnet.Node
     return self.owned[address] == true
   end
 
+  --- Whether `address`, a connection's listener as [`owns`] takes it, is a
+  --- listener of [`listen_funnel`]: what [`Web.tailnet_funnel`] says of a
+  --- request.
+  function funnels(self, address: Net.Address): boolean
+    return self.funnel_addresses[address] == true
+  end
+
   --- Leaves the tailnet: ends the node's tasks, closes its listeners and
   --- connections and the connection to control. Safe to call more than
   --- once. An ephemeral node is removed by control once it sees it gone.
@@ -2547,7 +2566,7 @@ local class Node is WebTailnet.Node
       local _, _ = listener:close()
     end
     local funnels: mut {Ingress.Listener} = {}
-    for _, listener in pairs(self.funnels) do
+    for _, listener in pairs(self.by_port) do
       funnels[#funnels + 1] = listener
     end
     for _, listener in ipairs(funnels) do
@@ -2629,7 +2648,7 @@ function Tailnet.new(opts: Options): Node
     options = opts, store = store, hostname = opts.hostname or "cosmic", control_url = url, auth_key = auth_key,
     log = function(line: string) log(shown(line)) end, connect = opts.control or Control.connect, make_sock = opts.sock or new_magicsock,
     machine = nil, node_key = nil, disco = nil, enrolled = false, client = nil, map = nil, stack = nil,
-    device = nil, sock = nil, filter = NodeFilter.new({}), configured = {}, lapsed = {}, discos = {}, funnels = {}, peerapi = nil, peerapi_reads = 0, tsmp_asked = {}, by_address = {}, derp_text = "", derp_codes = {}, auth_url = "",
+    device = nil, sock = nil, filter = NodeFilter.new({}), configured = {}, lapsed = {}, discos = {}, by_port = {}, funnel_addresses = setmetatable({}, { __mode = "k" }), peerapi = nil, peerapi_reads = 0, tsmp_asked = {}, by_address = {}, derp_text = "", derp_codes = {}, auth_url = "",
     endpoints = {}, home_derp = 0, reported_home = 0, renew_from = nil, plane_key = "", expiry_text = "", skew_ns = 0, wall_ahead_ns = Clock.now_ns() - Clock.monotonic_ns(),
     expiry_task = nil, expiry_armed = 0, peer_expiry = nil, peer_ticker = Tickers.new(), stack_error_at = nil, version = Control.CAPABILITY_VERSION, report_owed = false, report_notifier = nil, listeners = {}, services = {},
     tagged = false,

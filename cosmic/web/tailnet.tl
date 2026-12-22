@@ -110,7 +110,8 @@
 --- `node`, `whois`, `client`, `socket`, `service` and `cache_ns` decide
 --- elsewhere, so those options do nothing for such a connection;
 --- `required` and `hosts` still do.
---- `via = "funnel"` opens the site to the internet as well. A request
+--- `via = "funnel"`, or a node's Funnel listener, opens the site to the
+--- internet as well. A request
 --- through Funnel has no identity; [`Web.tailnet_funnel`] tells it
 --- apart, so a public app can set `required = false` and still know who
 --- on the tailnet asks.
@@ -169,6 +170,9 @@ local record Tailnet
     --- node's own listeners: the table itself, not the address it names,
     --- which a socket of the system's may share.
     owns: function(Node, address: Net.Address): boolean
+    --- Whether `address`, likewise, is a listener of the node's that
+    --- takes what Tailscale Funnel brings from the internet.
+    funnels: function(Node, address: Net.Address): boolean
   end
 
   --- What [`Web.tailnet`] takes; every field is optional.
@@ -568,6 +572,7 @@ function Tailnet.middleware(opts?: Tailnet.Options): Types.Middleware
         local nameable = opened ~= "stack"
         if node ~= nil then
           nameable = at ~= nil and node:owns(at)
+          funneled = at ~= nil and node:funnels(at)
           if at ~= nil then reached = at.host end
         end
         if nameable then
@@ -595,8 +600,10 @@ function Tailnet.middleware(opts?: Tailnet.Options): Types.Middleware
 end
 
 --- Whether [`Web.tailnet`] found that Funnel brought `req` from the
---- internet, as the daemon's `Tailscale-Funnel-Request` header says
---- at a socket its Serve passes requests to. Such a request has no identity.
+--- internet: as the daemon's `Tailscale-Funnel-Request` header says at a
+--- socket its Serve passes requests to, or because it came in at a
+--- [`cosmic.tailnet.Node.listen_funnel`] of the middleware's `node`. Such
+--- a request has no identity.
 function Tailnet.funnel(req: Types.Request): boolean
   return req:get(FUNNEL) == true
 end
