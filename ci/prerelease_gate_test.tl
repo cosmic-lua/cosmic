@@ -205,6 +205,54 @@ local function test_a_commit_older_than_the_newest_release_is_refused(tmp: strin
   assert(#calls == 5, table.concat(calls, "|"))
 end
 
+--- A release of a newest day whose commit the repository no longer holds
+--- blocks nothing: it is passed over and named, and the other releases
+--- still count. A compare that fails for a commit GitHub does hold, or
+--- for any other reason, still fails the gate.
+local function test_a_release_whose_commit_is_gone_is_passed_over(tmp: string)
+  local output = tmp .. "/output"
+  local lost = string.rep("e", 40)
+  -- Two days of lost releases do not hide the days below them.
+  local releases = '[{"tag_name":"20261220-' .. lost .. '","draft":false,"published_at":"2026-12-20T09:00:00Z"},' ..
+    '{"tag_name":"20261219-' .. string.rep("d", 40) .. '","draft":false,"published_at":"2026-12-19T09:00:00Z"},' ..
+    '{"tag_name":"20261101-' .. older .. '","draft":false,"published_at":"2026-11-01T10:00:00Z"}]'
+  local function answers(status: string): mut {string:string}
+    return {
+      ["/actions/runs/7"] = run_of(head, "workflow_dispatch", "success"),
+      ["/branches/main"] = branch_at(head),
+      [releases_path] = releases,
+      ["/commits/" .. head] = committed,
+      ["/compare/" .. older .. "..." .. head .. "?per_page=1"] = '{"status":"' .. status .. '"}',
+    }
+  end
+  local said = PrereleaseGate.gate(context(fake(answers("behind")), output))
+  assert(said:find("older than a newest release's, " .. older, 1, true), said)
+  assert(not assert(Fs.status(output)).exists, "an output was written")
+  -- A commit GitHub holds, but does not compare.
+  local held = answers("ahead")
+  held["/commits/" .. lost] = committed
+  local ok, why = pcall(PrereleaseGate.gate, context(fake(held), output))
+  assert(not ok and tostring(why):find("/compare/" .. lost, 1, true) ~= nil and
+      tostring(why):find("404", 1, true) ~= nil, tostring(why))
+  -- A compare, or the look at the commit, that a server error answers.
+  for _, failing in ipairs({ "/compare/" .. lost, "/commits/" .. lost }) do
+    local client = fake(answers("ahead"))
+    local send = client.send
+    client.send = function(request: GithubApi.Request): GithubApi.Reply?, string
+      if request.url:find(failing, 1, true) ~= nil then
+        return { status = 502, headers = {}, body = "" }, ""
+      end
+      return send(request)
+    end
+    ok, why = pcall(PrereleaseGate.gate, context(client, output))
+    assert(not ok and tostring(why):find("502", 1, true) ~= nil, failing .. ": " .. tostring(why))
+  end
+  assert(not assert(Fs.status(output)).exists, "an output was written")
+  said = PrereleaseGate.gate(context(fake(answers("ahead")), output))
+  assert(said:find("\n::warning::passed over", 1, true) ~= nil and said:find("the releases of " .. lost, 1, true) ~= nil and said:find("publish follows", 1, true) ~= nil, said)
+  assert(assert(Fs.read(output)):find("head_sha=" .. head, 1, true) ~= nil)
+end
+
 --- `main-history` holds HEAD_SHA to main's history, as the gate does,
 --- and fails where it is off main.
 local function test_main_history_holds_the_head_to_mains_history()
