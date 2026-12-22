@@ -228,7 +228,7 @@ local function test_provenance_failures_are_durable(tmp: string)
   assert(assert(Fs.read(empty.err)):find("no product to compare", 1, true) ~= nil)
 
   -- A run that names more legs than uploaded a product, or fewer, fails:
-  -- the merge queue's one and main's four.
+  -- a train's one and main's four.
   for _, count in ipairs({ "1", "3" }) do
     local counted_runner_temp = seeded_runner_temp("counted-" .. count)
     local counted = Fixture.call("counted-provenance-" .. count, append(base, { "provenance" }), project,
@@ -500,28 +500,27 @@ local function test_the_sandbox_phase_fails_where_confinement_is_unavailable(tmp
   end
 end
 
---- A suite stands on declared-key verdicts in a push's run, a pull
---- request's and the merge queue's, and nowhere else: on a Linux leg, its workers
+--- A suite stands on declared-key verdicts in a push's run and a pull
+--- request's, and nowhere else: on a Linux leg, its workers
 --- sandboxed, and required to be, and on the macOS leg, keyed by what
 --- they declare with no sandbox (COSMIC_CI_DECLARED_KEYS); a leg that
 --- is neither, and the events ci.yml keeps for the weekly run and a
 --- manual run with `every_test`, run every test.
-local function test_a_suite_stands_on_verdicts_in_a_push_a_pull_request_or_the_merge_queue()
+local function test_a_suite_stands_on_verdicts_in_a_push_or_a_pull_request()
   local Orchestration = require("ci.orchestration")
   local function words(env: {string:string}): string
     return table.concat(Orchestration.test_words(env), " ")
   end
-  for _, event in ipairs({ "push", "pull_request", "merge_group" }) do
+  for _, event in ipairs({ "push", "pull_request" }) do
     local linux = { COSMIC_CI_REQUIRE_SANDBOX = "1", COSMIC_CI_DECLARED_KEYS = "0",
       COSMIC_CI_EVENT = event }
-    local plain = if event == "merge_group" then "test --bail" else "test" end
-    assert(Orchestration.stands(linux) and words(linux) == plain, event)
+    assert(Orchestration.stands(linux) and words(linux) == "test", event)
     local mac = { COSMIC_CI_REQUIRE_SANDBOX = "0", COSMIC_CI_DECLARED_KEYS = "1",
       COSMIC_CI_EVENT = event }
-    assert(Orchestration.stands(mac) and words(mac) == plain, "macOS " .. event)
+    assert(Orchestration.stands(mac) and words(mac) == "test", "macOS " .. event)
     local neither = { COSMIC_CI_REQUIRE_SANDBOX = "0", COSMIC_CI_DECLARED_KEYS = "0",
       COSMIC_CI_EVENT = event }
-    assert(not Orchestration.stands(neither) and words(neither) == (plain:gsub("test", "test --all", 1)),
+    assert(not Orchestration.stands(neither) and words(neither) == "test --all",
       "a leg that neither sandboxes nor keys by declarations, " .. event)
   end
   for _, event in ipairs({ "workflow_dispatch", "schedule", "" }) do
@@ -534,23 +533,21 @@ local function test_a_suite_stands_on_verdicts_in_a_push_a_pull_request_or_the_m
   end
   assert(not Orchestration.stands({}), "run-local, and any run that names no event")
   -- Standing, it may stand on what another run reached; else not.
-  local queued: {string:string} = { COSMIC_CI_REQUIRE_SANDBOX = "1", COSMIC_CI_EVENT = "merge_group" }
-  queued = Orchestration.shares(queued)
-  assert(queued["COSMIC_TEST_NO_SHARED"] == nil, "the merge queue")
+  local pushed: {string:string} = { COSMIC_CI_REQUIRE_SANDBOX = "1", COSMIC_CI_EVENT = "push" }
+  pushed = Orchestration.shares(pushed)
+  assert(pushed["COSMIC_TEST_NO_SHARED"] == nil, "a train")
   local scheduled: {string:string} = { COSMIC_CI_REQUIRE_SANDBOX = "1", COSMIC_CI_EVENT = "schedule" }
   scheduled = Orchestration.shares(scheduled)
   assert(scheduled["COSMIC_TEST_NO_SHARED"] == "1", "main's scheduled run")
   -- A change to the harness is no reason to stand on nothing: its keys move (internal/build/declared_key.tl).
-  assert(Orchestration.stands({ COSMIC_CI_REQUIRE_SANDBOX = "1", COSMIC_CI_EVENT = "merge_group",
+  assert(Orchestration.stands({ COSMIC_CI_REQUIRE_SANDBOX = "1", COSMIC_CI_EVENT = "push",
     COSMIC_CI_BASE_SHA = string.rep("a", 40) }),
-    "a merge queue run with a base and a harness change")
+    "a train with a base and a harness change")
 end
 
 --- ci.yml holds the markers of the tree to the merge base with main in the job that runs the format check (the platform leg
---- that runs it, the merge queue's among them): a step finds it (driver.tl ceilings-base, with the queue's base_ref) and another names it
---- COSMIC_CEILINGS_BASE. No job names the queue's own base for the markers: merge_group.base_sha is the entry ahead, whose markers
---- the commit already holds, so a marker one entry adds would pass the entries behind it.
-local function test_the_format_check_holds_the_markers_to_the_merge_base_with_main_not_the_queues_base()
+--- that runs it, a train's among them): a step finds it (driver.tl ceilings-base) and another names it COSMIC_CEILINGS_BASE.
+local function test_the_format_check_holds_the_markers_to_the_merge_base_with_main()
   local text = assert(Fs.read(".github/workflows/ci.yml"))
   local workflow = CiWorkflow.parse(text)
   for _, name in ipairs({ "platform" }) do
@@ -562,8 +559,8 @@ local function test_the_format_check_holds_the_markers_to_the_merge_base_with_ma
       if step.id == "ceilings-base" then
         found = true
         assert(step.run == "cosmic-ci ceilings-base", name .. ": " .. tostring(step.run))
-        assert(env["BASE_REF"] == "${{ github.event.merge_group.base_ref }}" and env["QUEUE_BASE"] == nil,
-          name .. ": the step does not ask for the merge base with the queue's branch, or takes the queue's base")
+        assert(env["SHA"] == "${{ github.sha }}" and env["REF"] == "${{ github.ref }}",
+          name .. ": the step is not told the commit and the ref it is of")
         assert(env["PR_BASE_REF"] == "${{ github.base_ref }}", name .. ": the step is not told the branch a pull request is for")
       end
       if step.run ~= nil and step.run:find("COSMIC_CEILINGS_BASE", 1, true) ~= nil then
@@ -1287,8 +1284,8 @@ local function test_the_native_suite_writes_its_row_and_a_lost_row_fails_nothing
 end
 
 --- ci.yml's platform legs on a full run, by name: the entries of the
---- `include` list every run but the merge queue's takes, the last of the
---- two the expression chooses between (internal/build/workflows_test.tl reads both).
+--- `include` list the scheduled run takes, one of
+--- those the expression chooses between (internal/build/workflows_test.tl reads both).
 local function full_run_legs(platform: CiWorkflow.Job): {string: {string: string}}
   local matrix = assert(assert(platform.strategy).matrix)
   local include = matrix.include
@@ -1328,7 +1325,7 @@ local function test_the_checked_suite_runs_in_jobs_of_its_own_and_the_format_che
     if run:find("cosmic-ci platform format", 1, true) ~= nil then
       formats = formats + 1
       -- linux-x86_64's, on every run but the daily one, whose commit the
-      -- merge queue checked.
+      -- train checked.
       assert(step["if"] == "matrix.leg == 'linux-x86_64' && (matrix.part == 'all' || matrix.part == 'check') && " ..
           "github.event.schedule != '41 3 * * 1-6'" and assert(step.env)["COSMIC_CI_FORMAT"] == "run",
         "the format check runs on another leg, or is skipped: " .. tostring(step["if"]))
@@ -1412,7 +1409,7 @@ local function test_a_leg_that_skips_the_portable_suite_still_attests(tmp: strin
     local outcome = Fixture.call("portable-skip-" .. phase,
       append(base, { "platform", phase, "success" }), project, tmp .. "/logs",
       context(fake, runner_temp, {
-        TARGET = "x86_64-linux-musl", SEEN = seen, COSMIC_CI_EVENT = "merge_group",
+        TARGET = "x86_64-linux-musl", SEEN = seen, COSMIC_CI_EVENT = "push",
         COSMIC_CI_PORTABLE_SUITE = "skip",
         COSMIC_VERDICT_CACHE = runner_temp .. "/verdicts/verdicts.db",
         XDG_CACHE_HOME = tmp .. "/cache",
@@ -1505,13 +1502,13 @@ chmod 755 o/bin/cosmic
 end
 
 --- The portable suite stands on verdicts where the other suites do --
---- a Linux leg's push or merge queue run -- on the local suite's file
+--- a Linux leg's push or pull request run -- on the local suite's file
 --- ([`ci.orchestration.suite_verdicts`]); where
 --- they do not (main's scheduled run), it runs every test.
 local function test_the_portable_suite_stands_on_the_local_suites_verdicts(tmp: string)
   local base, project = command(tmp)
   local cases: {PortableCase} = {
-    { event = "merge_group", words = "test --census --bail\n", shared = false },
+    { event = "pull_request", words = "test --census\n", shared = false },
     { event = "push", words = "test --census\n", shared = false },
     { event = "schedule", words = "test --census --all\n", shared = true },
   }
@@ -1569,9 +1566,9 @@ exit 0
   end
 end
 
---- The self-driven fixture's boot of the tree by the product runs unless ci.yml says skip (the merge queue), and a
+--- The self-driven fixture's boot of the tree by the product runs unless ci.yml says skip (a pull request, a train), and a
 --- value it does not know fails the phase rather than run or skip it unasked.
-local function test_the_self_boot_runs_unless_the_queue_skips_it()
+local function test_the_self_boot_runs_unless_ci_skips_it()
   local Orchestration = require("ci.orchestration")
   assert(Orchestration.self_boot({}) == "run" and Orchestration.self_boot({ COSMIC_CI_SELF_BOOT = "" }) == "run")
   assert(Orchestration.self_boot({ COSMIC_CI_SELF_BOOT = "skip" }) == "skip")
@@ -1579,15 +1576,15 @@ local function test_the_self_boot_runs_unless_the_queue_skips_it()
   Test.raises(function() Orchestration.self_boot({ COSMIC_CI_SELF_BOOT = "Skip" }) end, "must be run or skip")
 end
 
---- The merge queue's checked jobs each run a share of the checked suite (COSMIC_CI_CHECKED_SHARD, ci.yml's
+--- A train's checked jobs each run a share of the checked suite (COSMIC_CI_CHECKED_SHARD, ci.yml's
 --- `checked`), and every other run the whole suite, whose run alone checks the C functions.
 local function test_a_share_of_the_checked_suite_runs_only_its_share()
   local Orchestration = require("ci.orchestration")
-  local words = { "cosmic", "test", "--census", "--bail" }
-  assert(table.concat(Orchestration.with_share(words, "2/2"), " ") == "cosmic test --census --bail --shard 2/2")
+  local words = { "cosmic", "test", "--census" }
+  assert(table.concat(Orchestration.with_share(words, "2/2"), " ") == "cosmic test --census --shard 2/2")
   assert(Orchestration.with_share(words, nil) == words and Orchestration.with_share(words, "") == words,
     "a whole run is given a share")
-  assert(#words == 4, "the share was added to the caller's words")
+  assert(#words == 3, "the share was added to the caller's words")
 end
 
 --- A share of the checked suite writes the C functions its tests did not enter under the runner's temporary
@@ -1623,17 +1620,17 @@ local function test_a_suite_run_forgets_the_run_after_deciding_its_words()
       all_env["COSMIC_TEST_NO_SHARED"] == "1", "main's scheduled run")
 end
 
---- The macOS leg's suites stand on shared verdicts in pushes and the
---- merge queue, keyed by each test's declarations. Scheduled runs and
+--- The macOS leg's suites stand on shared verdicts in pushes and
+--- pull requests, keyed by each test's declarations. Scheduled runs and
 --- unsandboxed fixtures stand on none.
 local function test_the_macos_leg_stands_on_verdicts_keyed_by_declarations(tmp: string)
   local Orchestration = require("ci.orchestration")
-  for _, event in ipairs({ "push", "merge_group" }) do
+  for _, event in ipairs({ "push", "pull_request" }) do
     local words, env = suite_run({
       COSMIC_CI_EVENT = event, COSMIC_CI_REQUIRE_SANDBOX = "0",
       -- As the macOS leg's environment, whatever the run of this test holds.
       COSMIC_CI_DECLARED_KEYS = "1", COSMIC_TEST_SANDBOX = "", COSMIC_SANDBOX = "" })
-    assert(table.concat(words, " ") == (if event == "merge_group" then "test --bail" else "test" end),
+    assert(table.concat(words, " ") == "test",
       event .. ": the macOS leg ran --all")
     assert(env["COSMIC_TEST_NO_SHARED"] == nil, event .. ": the macOS leg stands on no shared verdict")
     assert(env["COSMIC_CI_DECLARED_KEYS"] == nil, event .. ": the suite was given the driver's switch")
@@ -1669,9 +1666,6 @@ local function test_the_darwin_list_runs_where_the_native_suite_stands()
   assert(words ~= nil and table.concat(words, " ") ==
       "test --all --census core/a_test.tl internal/build/b_test.tl", tostring(words and
           table.concat(words, " ")))
-  local queued = Orchestration.darwin_words({ "test", "--bail" }, modules)
-  assert(queued ~= nil and table.concat(queued, " ") ==
-      "test --all --census --bail core/a_test.tl internal/build/b_test.tl", "the darwin suite of a run that stops at a failure")
   assert(Orchestration.darwin_words({ "test", "--all" }, modules) == nil,
     "a run of every test ran the darwin list again")
   assert(Orchestration.darwin_words({ "test" }, {}) == nil)
@@ -1859,20 +1853,19 @@ end
 
 --- The phase stands on `narrowing.db`, beside the file COSMIC_VERDICT_CACHE
 --- names, where the job may stand on verdicts (it requires the sandbox):
---- a push and a merge-queue run both, the queue's also stopping at the
---- first failure.
+--- a push and a pull request both.
 local function test_the_checked_narrowing_phase_stands_on_a_verdict_file_of_its_own(tmp: string)
   local promised = narrowing_promised
   local cases: {ChecksCase} = {
     -- A job that restores verdicts (ci.yml's names the file and requires the sandbox) stands on them in
-    -- `narrowing.db`, beside the file it names; the merge queue's run also stops at its first failure.
+    -- `narrowing.db`, beside the file it names.
     { name = "linux-standing", target = "x86_64-linux-musl", report = true, status = 0, ok = true,
       env = { COSMIC_CI_REQUIRE_SANDBOX = "1", COSMIC_CI_EVENT = "push", COSMIC_VERDICT_CACHE = "@/verdicts/verdicts.db" },
       ran = "test --check-types --census 120 " .. promised .. " " .. tmp .. "/verdicts/narrowing.db\n" },
-    { name = "linux-queue", target = "x86_64-linux-musl", report = true, status = 0, ok = true,
-      env = { COSMIC_CI_REQUIRE_SANDBOX = "1", COSMIC_CI_EVENT = "merge_group",
+    { name = "linux-pull-request", target = "x86_64-linux-musl", report = true, status = 0, ok = true,
+      env = { COSMIC_CI_REQUIRE_SANDBOX = "1", COSMIC_CI_EVENT = "pull_request",
         COSMIC_VERDICT_CACHE = "@/verdicts/verdicts.db" },
-      ran = "test --check-types --census --bail 120 " .. promised .. " " .. tmp .. "/verdicts/narrowing.db\n" },
+      ran = "test --check-types --census 120 " .. promised .. " " .. tmp .. "/verdicts/narrowing.db\n" },
   }
   run_narrowing_cases(tmp, cases)
 end

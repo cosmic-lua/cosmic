@@ -473,6 +473,14 @@ local function sign_in(opts: McpOAuth.Options, endpoint: string, resource: strin
   return tokens_of(got, scopes, server, if resource ~= endpoint then resource else nil end)
 end
 
+--- A sign-in or refresh under way: `ended` runs however it ends, its task killed included.
+local class UnderWay
+  ended: function()
+  function __close(self)
+    self.ended()
+  end
+end
+
 --- The sign-in state of the endpoint `resource` (its URL, as the client uses it), signing in as `opts` says.
 function McpOAuth.new(resource: string, opts: McpOAuth.Options): McpOAuth.Auth
   if opts.client_id == "" then error("mcp: oauth: opts.client_id is empty", 2) end
@@ -490,9 +498,11 @@ function McpOAuth.new(resource: string, opts: McpOAuth.Options): McpOAuth.Auth
   if stored ~= nil and stored.resource ~= nil and not holds(stored.resource!, resource, true) then
     tokens = nil
   end
-  -- A sign-in under way, and what the requests that came during it wait on (nil outside a task).
+  -- A sign-in or refresh under way, and what the requests that came during it wait on (nil outside a task).
   local busy = false
   local finished: Poll.Notifier? = nil
+  -- Whether it is a refresh alone, which signs no one in where it fails.
+  local renewing = false
   -- How the last sign-in or refresh went, for the requests that waited on it.
   local last: McpOAuth.Remedy? = nil
 
@@ -512,14 +522,22 @@ function McpOAuth.new(resource: string, opts: McpOAuth.Options): McpOAuth.Auth
     if at == nil then return false end
     local server: Issuer = { issuer = held.issuer, token_endpoint = held.token_endpoint, authorization_endpoint = "",
       iss_required = false }
-    local got, _ = token_request(server, {
-      { name = "grant_type", value = "refresh_token" },
-      { name = "refresh_token", value = refresh },
-      { name = "resource", value = held.resource or resource },
-    }, opts.client_id, timeout_ns)
+    local got: Http.Body? = nil
+    local function ask()
+      local body, _ = token_request(server, {
+        { name = "grant_type", value = "refresh_token" },
+        { name = "refresh_token", value = refresh },
+        { name = "resource", value = held.resource or resource },
+      }, opts.client_id, timeout_ns)
+      got = body
+    end
+    -- A request cancelled while it refreshes still takes the answer: the server may have spent the refresh token
+    -- already, and the session's other requests need the new one. `timeout_ns` bounds the wait.
+    if Poll.in_task() then Poll.shielded(ask) else ask() end
     local fresh: McpOAuth.Tokens? = nil
-    if got ~= nil then
-      local made, _ = tokens_of(got, held.scopes, server, held.resource, refresh)
+    local given = got
+    if given ~= nil then
+      local made, _ = tokens_of(given, held.scopes, server, held.resource, refresh)
       fresh = made
     end
     if fresh == nil then
@@ -530,17 +548,6 @@ function McpOAuth.new(resource: string, opts: McpOAuth.Options): McpOAuth.Auth
     end
     keep(fresh)
     return true
-  end
-
-  local function authorization(): string?
-    local held = tokens
-    if held == nil then return nil end
-    local expires = held.expires
-    if expires ~= nil and Clock.now_ns() // 1000000000 >= expires - 30 then
-      if not refreshed() then return nil end
-      held = assert(tokens)
-    end
-    return "Bearer " .. held.access_token
   end
 
   local function answer(status: integer, header: string?, may_refresh: boolean): (McpOAuth.Remedy) | (nil, Failure)
@@ -569,33 +576,74 @@ function McpOAuth.new(resource: string, opts: McpOAuth.Options): McpOAuth.Auth
     return "signed_in"
   end
 
-  local function challenged(status: integer, header?: string, may_refresh?: boolean): (McpOAuth.Remedy) | (nil, Failure)
-    if busy then
-      -- Another request of the session signs in now: wait for it, and send again with what it got.
-      local wait = finished
-      while busy and wait ~= nil do
-        local ok, why = wait:wait()
-        if not ok then return nil, why end
-      end
-      -- What the other did: a refresh lets this request, too, sign in if the token it gave is refused.
-      return last or "signed_in"
-    end
-    busy = true
-    finished = if Poll.in_task() then Poll.notifier() else nil end
-    local remedy: McpOAuth.Remedy? = nil
-    local why = Failure.new("mcp: oauth: the sign-in failed")
-    -- Whatever `open` or the store raises, the requests waiting are woken.
-    local ran, raised = pcall(function()
-      local got, failure = answer(status, header, may_refresh ~= false)
-      if got ~= nil then remedy = got else why = failure end
-    end)
-    last = remedy
-    busy = false
+  --- Waits once for the sign-in or refresh another request of the session is in. Another may be under way by the time
+  --- it returns: the caller looks at `busy` again.
+  local function idle(): (true) | (nil, Failure)
     local wait = finished
-    finished = nil
-    if wait ~= nil then wait:notify_all() end
-    if not ran then error(raised, 0) end
-    local got = remedy
+    if wait == nil then return nil, Failure.new("mcp: oauth: a sign-in is under way") end
+    local ok, why = wait:wait()
+    if not ok then return nil, why end
+    return true
+  end
+
+  --- Runs `go` as the one sign-in or refresh under way, and keeps what it returns in `last`. Where it raises (`open`
+  --- or the store), or its task is killed, `last` is nil and the requests waiting are still woken.
+  local function alone(go: function(): McpOAuth.Remedy?)
+    busy, last = true, nil
+    finished = if Poll.in_task() then Poll.notifier() else nil end
+    local _under_way <close>: UnderWay = { ended = function()
+      busy, renewing = false, false
+      local wait = finished
+      finished = nil
+      if wait ~= nil then wait:notify_all() end
+    end }
+    last = go()
+  end
+
+  local function authorization(): string?
+    while true do
+      local held = tokens
+      if held == nil then return nil end
+      local expires = held.expires
+      if expires == nil or Clock.now_ns() // 1000000000 < expires - 30 then
+        return "Bearer " .. held.access_token
+      end
+      -- One request alone spends the refresh token: a server that rotates it may revoke every token at its second use.
+      -- Only where that request's task is killed, its answer lost, does the next one spend it again.
+      local waited = busy
+      if waited then
+        local ok, _ = idle()
+        if not ok then return nil end
+      else
+        renewing = true
+        alone(function(): McpOAuth.Remedy?
+          return if refreshed() then "refreshed" else nil end
+        end)
+      end
+      -- A token that was just given is sent however soon it expires.
+      if last ~= nil then return "Bearer " .. assert(tokens).access_token end
+      -- Where the other's sign-in or refresh failed, this one tries what is left of the tokens itself.
+      if not waited then return nil end
+    end
+  end
+
+  local function challenged(status: integer, header?: string, may_refresh?: boolean): (McpOAuth.Remedy) | (nil, Failure)
+    while busy do
+      -- Another request of the session signs in or refreshes now: wait for it, and send again with what it got.
+      local refresh = renewing and finished ~= nil
+      local ok, idle_why = idle()
+      if not ok then return nil, idle_why end
+      -- What the other did: a refresh lets this request, too, sign in if the token it gave is refused. One that
+      -- failed leaves the sign-in to this request, or to the first of those that waited.
+      if last ~= nil or not refresh then return last or "signed_in" end
+    end
+    local why = Failure.new("mcp: oauth: the sign-in failed")
+    alone(function(): McpOAuth.Remedy?
+      local got, failure = answer(status, header, may_refresh ~= false)
+      if got == nil then why = failure end
+      return got
+    end)
+    local got = last
     if got == nil then return nil, why end
     return got
   end

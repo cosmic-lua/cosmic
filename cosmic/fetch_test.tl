@@ -40,3 +40,11 @@ local function test_what_no_request_is_made_for()
   local _, slow = Fetch.request("http://example.com/", { timeout = 1000, script = { OK } })
   assert(tostring(slow):find("give 1 to 120", 1, true) ~= nil, tostring(slow))
 end
+
+--- A failure goes to a log, which must not hold the URL's password.
+local function test_a_failure_shows_no_user_info()
+  for _, url in ipairs({ "http://bob:hunter2@127.0.0.1:1/x", "ftp://bob:hunter2@example.com/", "bob:hunter2@example.com" }) do
+    local none, why = Fetch.request(url)
+    assert(none == nil and tostring(why):find("hunter2", 1, true) == nil, tostring(why))
+  end
+end

@@ -549,6 +549,8 @@ local function test_api_reads_an_object_with_a_capped_reply()
     assert(tostring(why):find("a path under the API's root", 1, true) ~= nil, tostring(why))
   end
   assert(#sent == 4, "a refused path sends nothing")
+  local _, blank = Github.api("GET", "/user", "t", fake({ { status = 200, body = "" } }, {}))
+  assert(tostring(blank):find("the reply is not JSON", 1, true) ~= nil, tostring(blank))
   local host: mut {Sent} = {}
   local enterprise = assert(Github.repository("https://git.example.com/o/n", { "git.example.com" }))
   local far = fake({ { status = 200, body = '{"id": 1, "title": "t"}' } }, host)

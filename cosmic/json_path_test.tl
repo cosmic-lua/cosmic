@@ -466,6 +466,27 @@ local function test_select_answers_the_rfc_examples()
   assert(Array.at(found, 1).steps[3] == 1, "a match's steps count from 1")
 end
 
+--- The walks of the descendant segments after the first are counted: over 60 nested arrays each of them multiplies the
+--- matches by about 15.
+local function test_a_chain_of_descendant_segments_is_bounded()
+  local doc = Json.decode_array(("["):rep(60) .. ("]"):rep(60))!
+  local function chain(count: integer): Json.Query
+    return (assert(Json.query("$" .. ("..*"):rep(count))))
+  end
+  -- 59 matches, over which the second walks 59 + 58 + ... + 1 values.
+  assert(#assert(Json.select(doc, chain(2), { max_walked = 1770 })) == 1711)
+  local none, why = Json.select(doc, chain(2), { max_walked = 1769 })
+  assert(none == nil and tostring(why):find("walk more than 1769 values (max_walked)", 1, true) ~= nil, tostring(why))
+  local many, trouble = Json.select(doc, chain(5))
+  assert(many == nil and tostring(trouble):find("more than 100000 values", 1, true) ~= nil, tostring(trouble))
+  -- Matches that hold none of each other multiply nothing, however many the document has.
+  local wide = Json.decode_object('{"users":[' .. ('{"id":1,"name":"x"},'):rep(39999) .. '{"id":1,"name":"x"}]}')!
+  assert(#assert(Json.select(wide, assert(Json.query("$..users..name")))) == 40000)
+  -- One descendant segment walks each value once, and is not counted.
+  assert(#assert(Json.select(doc, chain(1), { max_walked = 1 })) == 59)
+  Test.raises(function() local _, _ = Json.select(doc, chain(1), { max_walked = 0 }) end)
+end
+
 local function test_select_refuses_what_is_not_json()
   local loop: {string: any} = {}
   loop.self = loop -- checked: map_field

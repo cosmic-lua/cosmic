@@ -1588,6 +1588,90 @@ local function test_a_bodiless_response_is_not_refused_for_its_content_length()
   end
 end
 
+--- An empty Location before the real one: curl passes over it, and so
+--- must the checks of a redirect.
+local function test_an_empty_location_before_another_does_not_hide_the_redirect()
+  local both = "Location:\r\nLocation: http://other.test/next\r\n"
+  local response, _, sent = fetch({ reply("302 Found", both), reply("200 OK", "", "done") },
+    { timeout_ns = Clock.seconds(60), headers = CREDENTIALS })
+  assert(response.status == 200, tostring(response.status))
+  local later = hop(sent, "GET /next HTTP/1.1")
+  assert(stripped(later), later)
+  local got, why = Http.request("POST", url, { timeout_ns = Clock.seconds(60), body = "secret-body",
+    script = { reply("307 Temporary Redirect", both), reply("200 OK", "", "done") } })
+  assert(got == nil and tostring(why):find("another origin would send the request's body", 1, true) ~= nil, tostring(why))
+  -- curl does not read a first line led by a blank as a header, though
+  -- its header API lists it, so it follows the second.
+  local led = "HTTP/1.1 %s\r\n Location: /x\r\nLocation: http://other.test/next\r\nContent-Length: 0\r\n\r\n"
+  local _, _, blank = fetch({ led:format("302 Found"), reply("200 OK", "", "done") },
+    { timeout_ns = Clock.seconds(60), headers = CREDENTIALS })
+  local after = hop(blank, "GET /next HTTP/1.1")
+  assert(stripped(after), after)
+  local none, refused = Http.request("POST", url, { timeout_ns = Clock.seconds(60), body = "secret-body",
+    script = { led:format("307 Temporary Redirect"), reply("200 OK", "", "done") } })
+  assert(none == nil and tostring(refused):find("another origin would send the request's body", 1, true) ~= nil, tostring(refused))
+  local unpinned, unpinned_why = Http.get(url, { timeout_ns = Clock.seconds(60), pin = "sha256//" .. string.rep("A", 43) .. "=",
+    script = { led:format("302 Found"), reply("200 OK", "", "done") } })
+  assert(unpinned == nil and tostring(unpinned_why):find("opts.pin does not pin", 1, true) ~= nil, tostring(unpinned_why))
+  -- With no other, it is no redirect.
+  local only = assert(Http.get(url, { timeout_ns = Clock.seconds(60), script = { reply("302 Found", "Location:\r\n") } }))
+  assert(only.status == 302, tostring(only.status))
+end
+
+--- One link-local address on two links is two hosts; on one, it is one.
+local function test_a_redirect_to_another_ipv6_zone_leaves_the_origin()
+  for target, kept in pairs({ ["http://[fe80::1%25eth0]/next"] = false, ["http://[fe80::1]/next"] = false,
+      ["http://[fe80::1%25lo]/next"] = true }) do
+    local response <close> = assert(Http.open("http://[fe80::1%25lo]/", { timeout_ns = Clock.seconds(60), headers = CREDENTIALS,
+      script = { reply("302 Found", "Location: " .. target .. "\r\n"), reply("200 OK", "", "done") } }))
+    local later = hop(response:sent(), "GET /next HTTP/1.1")
+    assert(if kept then count(later, "secret-") == 6 else stripped(later) end, target .. ": " .. later)
+  end
+end
+
+--- `opts.pin` names the key of the URL's origin, so a redirect to
+--- another, which curl would hold to no pin, fails.
+local function test_a_redirect_to_another_origin_fails_with_a_pin()
+  local pin = "sha256//" .. string.rep("A", 43) .. "="
+  local got, why = Http.get(url, { timeout_ns = Clock.seconds(60), pin = pin,
+    script = { reply("302 Found", "Location: http://other.test/next\r\n"), reply("200 OK", "", "done") } })
+  assert(got == nil and tostring(why):find("whose key opts.pin does not pin", 1, true) ~= nil, tostring(why))
+  local within = assert(Http.get(url, { timeout_ns = Clock.seconds(60), pin = pin,
+    script = { reply("302 Found", "Location: /next\r\n"), reply("200 OK", "", "done") } }))
+  assert(within.body == "done")
+end
+
+--- Each coding is a decoder with a window of its own, so a response
+--- names no more of them than curl takes.
+local function test_a_body_of_more_than_five_codings_is_refused()
+  local function answer(codings: integer): (Http.Body) | (nil, Failure)
+    local named = string.rep("gzip, ", codings - 1) .. "gzip"
+    return Http.get(url, { timeout_ns = Clock.seconds(60), decompress = true,
+      script = { reply("200 OK", "Content-Encoding: " .. named .. "\r\n") } })
+  end
+  local refused, why = answer(6)
+  assert(refused == nil and tostring(why):find("more codings than the most, 5", 1, true) ~= nil, tostring(why))
+  local _, empty = answer(5)
+  assert(tostring(empty):find("more codings", 1, true) == nil, tostring(empty))
+end
+
+--- A failure goes to a log: it holds no password, and nothing of the
+--- body that a terminal would act on.
+local function test_a_failure_shows_no_user_info_and_no_raw_byte_of_the_body(tmp: string)
+  local refusal = reply("404 Not Found", "", "no\xc2\x9bA\27[2J")
+  for given, seen in pairs({
+      ["http://bob:hunter2@cosmic.test/a@b"] = "http://cosmic.test/a@b",
+      ["bob:hunter2@cosmic.test/x"] = "cosmic.test/x",
+      ["http:/bob:hunter2@cosmic.test/x"] = "http:/cosmic.test/x",
+  }) do
+    local none, why = Http.get(given, { timeout_ns = Clock.seconds(60), fail_status = true, script = { refusal } })
+    assert(none == nil and tostring(why) == "GET " .. seen .. ": status 404: no\\xc2\\x9bA\\x1b[2J", tostring(why))
+    local path = tmp .. "/got"
+    local kept, unkept = Http.download(given, path, { timeout_ns = Clock.seconds(60), script = { refusal } })
+    assert(kept == nil and tostring(unkept) == seen .. ": HTTP 404", tostring(unkept))
+  end
+end
+
 --- `fail_status` makes a status of 400 or more a failure that names the method, URL, status and the start of the
 --- body, with the status as its code; without it every status is returned.
 local function test_fail_status_fails_a_status_of_400_or_more_and_otherwise_returns_it()

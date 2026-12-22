@@ -1,5 +1,6 @@
 local Bench = require("cosmic.bench")
 local Diff = require("cosmic.diff")
+local Fuzz = require("cosmic.fuzz")
 
 --- How many random texts each property draws.
 local CASES <const> = 300
@@ -450,6 +451,32 @@ local function test_apply_uses_fuzz_only_when_allowed()
   assert(assert(loose.placed[1]).fuzz == 1)
   assert(Diff.apply("A\nB\nc\nD\nE\n", hunks, { fuzz = 1 }).text == nil)
   assert(Diff.apply("A\nB\nc\nD\nE\n", hunks, { fuzz = 2 }).text == "A\nB\nC\nD\nE\n")
+end
+
+--- Hunks that fit nowhere stop being looked for far away once the search has done its work, so more of them cost no
+--- more than their near tries. One that sits near its header is still placed after them.
+local function test_a_patch_of_hunks_that_fit_nowhere_is_bounded()
+  local count = 3000
+  local old = ("a\n"):rep(count) .. "z\n"
+  local patch = "--- a/f\n+++ b/f\n" .. ("@@ -1,2 +1,2 @@\n a\n-b\n+c\n"):rep(count) ..
+    ("@@ -%d,1 +%d,1 @@\n-z\n+y\n"):format(count - 40, count - 40)
+  local hunks = assert(assert(Diff.parse(patch))[1]).hunks
+  local ok, why = Fuzz.replay({
+    name = "hunks that fit nowhere",
+    -- Every hunk tried at every line is over 300,000,000.
+    budget = 150000000,
+    gen = function(_src: Fuzz.Source): string return "" end,
+    check = function(text: string): boolean, string
+      local result = Diff.apply(text, hunks)
+      if assert(result.rejects[1]).message:find("cut short", 1, true) ~= nil or
+          assert(result.rejects[count]).message:find("cut short", 1, true) == nil then
+        return false, "the last reject alone says that its search was cut short"
+      end
+      return #result.rejects == count and #result.placed == 1 and assert(result.placed[1]).offset == 41,
+        ("%d rejected, %d placed"):format(#result.rejects, #result.placed)
+    end,
+  }, old)
+  assert(ok, why)
 end
 
 local function test_a_file_changes_whole_or_not_at_all()

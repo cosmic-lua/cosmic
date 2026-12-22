@@ -337,22 +337,20 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
     elseif kind ~= "class" then
       -- A module is a record used as a value, and the places that hold one (a field `Seatbelt: Seatbelt`, an array
       -- `{Child}`, `local raw: hash = require(...)`) are typed with the record, whose values are not the module.
-      -- The fix is the statement that requires it where it is used, unless the declaration is this module's own or
-      -- declared in a block of it.
       local fix = "call a function on the module (" .. quoted(name .. ".f(...)") .. ") or pass the function itself, not the module"
-      if decl ~= nil and decl.module ~= ctx.input.module and not decl.module:find("@", 1, true) then
-        fix = "require the module where you use it (`local " .. decl.name .. " = require(\"" .. decl.module .. "\")`), " ..
-          "instead of passing it" .. where
+      local required = if decl ~= nil then Naming.require_fix(ctx, decl) else nil end
+      if required ~= nil then
+        fix = required .. ", instead of passing it" .. where
       end
       report(ctx, "declaration_value", node, s .. " is " .. quoted(gm) .. ", the table of the functions of " .. quoted(namem) ..
           ", where " .. quoted(wm) .. " is wanted" .. where, fix, shown)
     elseif (from.tag == "named") and from.value then
       local fix = "make a value with a table literal typed as the type (`local v: " .. name .. " = { ... }`), or call a " ..
         "function of " .. quoted(name) .. " that makes one (`" .. name .. ".new(...)`)"
-      if decl ~= nil and decl.module ~= ctx.input.module and not decl.module:find("@", 1, true) then
+      local required = if decl ~= nil then Naming.require_fix(ctx, decl) else nil end
+      if required ~= nil then
         -- A class of another module, stored where its values belong: the module is required where it is used.
-        fix = "require the module where you use it (`local " .. decl.name .. " = require(\"" .. decl.module .. "\")`), " ..
-          "instead of passing it" .. where .. "; to make a value, call a function of " .. quoted(name) ..
+        fix = required .. ", instead of passing it" .. where .. "; to make a value, call a function of " .. quoted(name) ..
           " that makes one (`" .. name .. ".new(...)`)"
       end
       report(ctx, "declaration_value", node, s .. " is " .. quoted(gm) .. ", the table of the functions of " .. quoted(namem) ..

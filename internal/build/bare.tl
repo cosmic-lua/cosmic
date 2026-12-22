@@ -91,12 +91,14 @@ function bare.err(line: string)
 end
 
 --- The function a run of the verb `name` complains through: `line` goes
---- to `err` as `cosmic: <name>: <line>`.
+--- to `err` as `cosmic: <name>: <line>`, what a terminal would act on in it
+--- escaped ([`bare.escape`]): a line often names a path, or repeats what a
+--- file or a server said.
 --- @param name the verb's name
 --- @param err where a complaint line goes, without its newline
 function bare.complainer(name: string, err: function(line: string)): function(line: string)
   return function(line: string)
-    err("cosmic: " .. name .. ": " .. line)
+    err("cosmic: " .. name .. ": " .. bare.escape(line, { keep_tab_newline = true, strict_utf8 = true }))
   end
 end
 
@@ -185,11 +187,11 @@ end
 --- reorders or hides the text around it: a zero-width space, joiner or
 --- mark (U+200B to U+200F), a line or paragraph separator or a bidi
 --- embedding or override (U+2028 to U+202E), a bidi isolate (U+2066 to
---- U+2069) or the byte order mark, U+FEFF. A peer could otherwise show
+--- U+2069), the Arabic letter mark, U+061C, or the byte order mark, U+FEFF. A peer could otherwise show
 --- a name that reads as another's.
 function bare.spoofing(c: integer): boolean
   return (c >= 0x80 and c <= 0x9F) or (c >= 0x200B and c <= 0x200F) or (c >= 0x2028 and c <= 0x202E) or
-    (c >= 0x2066 and c <= 0x2069) or c == 0xFEFF
+    (c >= 0x2066 and c <= 0x2069) or c == 0x061C or c == 0xFEFF
 end
 
 --- `text` with each byte from 0x80 on as `\xHH`, unless it starts a

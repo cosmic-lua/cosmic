@@ -84,7 +84,7 @@
 --- the calls after it are skipped. /later <prompt> waits for the turn
 --- to end, as a prompt of its own.
 
-local type AgentGithub = require("cosmic.agent.github")
+local AgentGithub = require("cosmic.agent.github")
 local AgentMcp = require("cosmic.agent.mcp")
 local Anthropic = require("cosmic.agent.anthropic")
 local Auth = require("cosmic.agent.auth")
@@ -184,7 +184,8 @@ local record Agent
     --- The MCP servers a snippet may call (cosmic.agent.mcp); nil for none.
     mcp?: AgentMcp.Set
     --- What pushes to the origin on GitHub and opens pull requests, for [`Host.git_push`] and [`Host.github_pr`]
-    --- (cosmic.agent.github); nil for no GitHub credential.
+    --- (cosmic.agent.github), held to the origin `cwd` has as the session is made ([`AgentGithub.fixed`]); nil for no
+    --- GitHub credential.
     github?: AgentGithub.Forge
     --- The build of cosmic, kept with each request.
     build?: string
@@ -1588,6 +1589,8 @@ function Agent.new(options: Agent.Options): Agent.Session
     tools[#tools + 1] = t
   end
   local model = options.model or Agent.MODELS.opus
+  local github = options.github
+  if github ~= nil and github.origin == nil then github = AgentGithub.fixed(github, options.cwd) end
   local agent: AgentSession = {
     model = model, effort = options.effort or Agent.effort(model), sign = options.sign, base_url = options.base_url,
     provider = options.provider or Anthropic.provider,
@@ -1596,7 +1599,7 @@ function Agent.new(options: Agent.Options): Agent.Session
       { tools = tools, commands = options.commands == true, loads = options.modules }),
     where = options.where or Prompt.where(options.cwd, servers_of(options.mcp)), cwd = options.cwd,
     send = options.send, sandbox = options.sandbox, commands = options.commands == true, modules = options.modules,
-    worker = options.worker, mcp = options.mcp, github = options.github,
+    worker = options.worker, mcp = options.mcp, github = github,
     build = options.build, messages = held, db = options.db, id = options.id,
     restarts = options.restarts or 0, ended = options.ended == true, stopped = false, spent = false,
     on = nil, before = nil, after = nil, on_failed = nil, steering = nil, stopping = nil, last_reply = nil,
