@@ -2041,6 +2041,16 @@ local function test_a_public_alias_carries_the_rows_of_the_private_type_it_names
     "    --- Its point.",
     "    point: integer",
     "  end",
+    "  --- A knife, a tool and no more.",
+    "  interface Knife is deep.Tool end",
+    "  --- A rack, which no alias names.",
+    "  record Rack",
+    "    --- A rack's own lid.",
+    "    record Lid",
+    "      --- How long the rack's lid is.",
+    "      length: integer",
+    "    end",
+    "  end",
     "  --- A shelf, which no alias names.",
     "  record Shelf",
     "    --- Its width.",
@@ -2083,6 +2093,11 @@ local function test_a_public_alias_carries_the_rows_of_the_private_type_it_names
     "    number: integer",
     "    --- Fits it, by hand.",
     "    fit: function(deep.Part): boolean",
+    "  end",
+    "  --- What cuts.",
+    "  interface Tool",
+    "    --- Its edge.",
+    "    edge: string",
     "  end",
     "  --- A bolt.",
     "  record Bolt",
@@ -2128,6 +2143,8 @@ local function test_a_public_alias_carries_the_rows_of_the_private_type_it_names
     "  type Ticket = items.Ticket",
     "  --- The nail the shop sells.",
     "  type Nail = items.Nail",
+    "  --- The knife the shop sells.",
+    "  type Knife = items.Knife",
     "  --- A jar the shop sells.",
     "  type Jar = items.Jar",
     "  --- A bolt the shop sells.",
@@ -2153,14 +2170,15 @@ local function test_a_public_alias_carries_the_rows_of_the_private_type_it_names
   end
   local rows = table.concat(out, ", ")
   assert(rows == "shop.deep Weight, shop.deep Weight.grams, " ..
-      "shop.deep Part, shop.deep Part.number, shop.deep Part.fit, " ..
+      "shop.deep Part, shop.deep Part.number, shop.deep Part.fit, shop.deep Tool, shop.deep Tool.edge, " ..
       "shop.deep Bolt, shop.deep Bolt.Thread, shop.deep Bolt.Thread.pitch, shop.deep Bolt.Size, shop.deep Bolt.girth, " ..
       "shop.items Pot, shop.items Pot.name, shop.items Pot.__tostring, shop.items Pot:open, " ..
       "shop.items Jug, shop.items Jug.volume, shop.items Jug:pour, " ..
       "shop.items Pot, shop.items Jar, shop.items Bolt, " ..
       "shop.items Item, shop.items Item.label, shop.items Item.Tag, shop.items Item.Tag.name, " ..
       "shop.items Item.Tag.Ink, shop.items Item.Tag.Ink.red, shop.items Crate.Lid, shop.items Crate.Lid.height, " ..
-      "shop.items Crate.Top, shop.items Ticket, shop.items Nail, shop.items Nail.point",
+      "shop.items Crate.Top, shop.items Ticket, shop.items Nail, shop.items Nail.point, " ..
+      "shop.items Knife",
     "the aliased types and what is declared under them alone: " .. rows)
   -- Built or run from its source, the alias's page lists the member, and nothing finds those rows on their own.
   local function answer(words: {string}, sourced: boolean): integer, string, string
@@ -2186,7 +2204,8 @@ local function test_a_public_alias_carries_the_rows_of_the_private_type_it_names
         ["shop.Bolt.Thread.pitch"] = "How far apart", ["shop.Bolt.Size"] = "in grams",
         ["shop.Bolt.Size.grams"] = "in grams", ["shop.Top"] = "stands off the crate",
         ["shop.Top.height"] = "stands off the crate", ["shop.Ticket"] = "as the shelf shows it",
-        ["shop.Nail"] = "fit: function(deep.Part): boolean -- Fits it", ["shop.Nail.number"] = "number of the part" }) do
+        ["shop.Nail"] = "fit: function(deep.Part): boolean -- Fits it", ["shop.Nail.number"] = "number of the part",
+        ["shop.Knife"] = "edge: string -- Its edge", ["shop.Knife.edge"] = "Its edge" }) do
       local found_code, found, found_err = answer({ "docs", query }, sourced)
       assert(found_code == 0 and found:find("No exact", 1, true) == nil and found:find(says, 1, true) ~= nil,
         query .. ": " .. found .. found_err)

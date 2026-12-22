@@ -2736,8 +2736,9 @@ local function test_a_public_type_lists_what_it_takes_from_another(dir: string)
 end
 
 --- The page of an alias lists the types nested in the one it stands for, each with a page of its own under the
---- alias, through an alias of that alias too, the members of its bases, and a generic method of a class among its methods. A method is found by
---- its class and name with a `.`, as a link writes it.
+--- alias, through an alias of that alias too. It lists the members of that type's bases, each name once, and a
+--- generic method of a class among its methods. A method is found by its class and name with a `.`, as a link
+--- writes it.
 local function test_an_alias_page_lists_nested_types_and_generic_methods(dir: string)
   local db = built(dir, {
     ["cosmic/base.tl"] = source(
@@ -2779,6 +2780,8 @@ local function test_an_alias_page_lists_nested_types_and_generic_methods(dir: st
       "    --- Says it, as what writes does.",
       "    say: function(Base.Writer): string",
       "  end",
+      "  --- What does both, with a base of its base named again.",
+      "  interface Both is Base.Writer, Base.Closing end",
       "  --- One entry.",
       "  record Entry",
       "    --- Its path.",
@@ -2841,8 +2844,16 @@ local function test_an_alias_page_lists_nested_types_and_generic_methods(dir: st
   assert(out:find("  fields:\n    write: function(Base.Writer, text: string): boolean -- Writes to it.\n" ..
       "    say: function(Base.Writer): string -- Says it, as what writes does.\n" ..
       "    close: function(Base.Closing): boolean -- Closes it.", 1, true), out)
+  assert(not out:find("as what closes does", 1, true), out)
   assert(page("User.Out.close"):find("Closes it.", 1, true), page("User.Out.close"))
   assert(page("User.Out.say"):find("as what writes does", 1, true), page("User.Out.say"))
+  -- Of several bases that hand one name, the first does, to the page and to the member's own.
+  local both = page("Base.Both")
+  local _, closes = both:gsub("Closes it%.", "")
+  assert(closes == 1 and not both:find("as what closes does", 1, true), both)
+  assert(both:find("as what writes does", 1, true), both)
+  assert(page("Base.Both.close"):find("Closes it.", 1, true), page("Base.Both.close"))
+  assert(page("Base.Both.say"):find("as what writes does", 1, true), page("Base.Both.say"))
   local box = page("Base.Box")
   assert(box:find("  methods:\n    map<T>(by: function(integer): T): T -- Each thing, mapped.\n    shut(): boolean -- Shuts it.",
     1, true), box)

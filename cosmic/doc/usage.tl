@@ -93,9 +93,9 @@ end
 --- match a query that is a file's path from the root, alone or with
 --- `#` and a heading's anchor (`doc/writing.md#every-example-runs`). A
 --- path alone finds the links to its headings too, and a bare lowercase
---- name the links to each module it is the last name of, as
---- [`Doc.exact`] reads one (`fs` for [`cosmic.fs`]). A public source
---- has no link to a file of its own tree.
+--- name the links to each module it is the last name of (`fs` for
+--- [`cosmic.fs`]). A public source has no link to a file of its own
+--- tree.
 function Usage.uses_of(db: Sqlite.Handle, public: boolean, query: string): {Use}?, string
   local rows, trouble = db:rows(
     "SELECT module, symbol, from_module, from_file, line FROM uses u WHERE " ..
@@ -135,7 +135,7 @@ function Usage.uses_of(db: Sqlite.Handle, public: boolean, query: string): {Use}
       " ORDER BY module, symbol, path, anchor, from_file, line, column",
     { text(query), text(path), text(anchor or ""),
       { integer = if public then 1 else 0 end },
-      { integer = if query:match("^%l[%w_%-]*$") ~= nil then 1 else 0 end } })
+      { integer = if query:match("^%l[%w_]*$") ~= nil then 1 else 0 end } })
   if link_rows == nil then
     return nil, tostring(link_trouble)
   end

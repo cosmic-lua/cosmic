@@ -252,7 +252,7 @@ local function inherited_lines(view: View, entry: Entry): {string}?, string
           end
         end
       end
-      -- A nearer type's member stands for one of its name in a type it takes members from.
+      -- An earlier type's member stands for one of its name in a later, as in [`alias_members.named`].
       for _, name in ipairs(taken) do
         own[name] = true
       end

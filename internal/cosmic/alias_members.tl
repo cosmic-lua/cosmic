@@ -62,7 +62,8 @@ function alias_members.references(declared: alias_members.Declared): {string}
     declared.signature:match("^[%a ]*interface [%w_]+ is ([%w_%.,%s]+)$")
   if bases ~= nil then
     for base in bases:gmatch("[%w_%.]+") do
-      out[#out + 1] = base
+      -- `interface One is Base end`, with no member of its own.
+      if base ~= "end" then out[#out + 1] = base end
     end
   end
   return out
@@ -270,19 +271,23 @@ function alias_members.handed<T is alias_members.Declared>(source: alias_members
   return out, ""
 end
 
---- The members named `name` of the types `owners` stand for, each as
---- the owner's own member (`Handle.close` of [`cosmic.sqlite`] for the
---- `close` of the record its `Handle` aliases).
+--- The members named `name` of the types `owners` stand for, or of their
+--- bases, each as the owner's own member (`Handle.close` of
+--- [`cosmic.sqlite`] for the `close` of the record its `Handle`
+--- aliases). Where several types hand an owner that name, the first of
+--- them does: each base in the order written, with its own bases before
+--- the next.
 function alias_members.named<T is alias_members.Declared>(source: alias_members.Source<T>,
                                                           owners: {T}, name: string): {T}?, string
   local out: mut {T} = {}
   for _, owner in ipairs(owners) do
+    local found = false
     for _, reference in ipairs(alias_members.references(owner)) do
+      if found then break end
       local handed, trouble = alias_members.handed(source, owner, reference)
       if handed == nil then
         return nil, trouble
       end
-      local found = false
       for _, from in ipairs(handed) do
         if found then break end
         for _, member in ipairs(from.members) do
