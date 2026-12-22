@@ -164,6 +164,18 @@ local function test_a_session_with_an_unsandboxed_server_runs_unheld(tmp: string
   assert(ran.err:find("the session runs unheld: the MCP server mine runs unsandboxed", 1, true), ran.err)
 end
 
+--- A policy or an MCP config that cannot be read refuses the session before it starts, rather than let it go on
+--- unheld to read them anew: a session that went on would say first that there is no credential.
+local function test_a_session_whose_policy_cannot_be_read_is_refused(tmp: string)
+  local config = assert(Fs.absolute(searchable.open(tmp))) .. "/mcp.json"
+  assert(Fs.write(config, "{"))
+  for flag, value in pairs({ ["--grant"] = "/nowhere:q", ["--mcp"] = config }) do
+    local ran = agent(tmp, { "ask", flag, value, "hi" })
+    assert(ran.code == 2 and ran.err:find("ask: " .. flag, 1, true) ~= nil, tostring(ran.code) .. ": " .. ran.err)
+    assert(ran.err:find("no credential", 1, true) == nil, ran.err)
+  end
+end
+
 --- A standard stream that is a file open for writing alone, which a
 --- child that nests may not hold, reaches the file through a pump.
 local function test_a_held_session_writes_to_a_file_open_for_writing_alone(tmp: string)

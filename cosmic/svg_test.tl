@@ -38,13 +38,13 @@ end
 local function test_text_and_values_are_escaped()
   local said = Svg.text(0, 0, '<script>&"', { ["data-note"] = '"><script>' })
   local out = Svg.render(said)
-  assert(out == '<text data-note="&quot;&gt;&lt;script&gt;" x="0" y="0">&lt;script&gt;&amp;&quot;</text>', out)
+  assert(out == '<text data-note="&quot;&gt;&lt;script&gt;" x="0" y="0">&lt;script&gt;&amp;"</text>', out)
   assert(Html.raw(Svg.html(said)) == out)
-  local odd = Svg.text(0, 0, "a\0b\1c\xffd\re'", { title = "a\nb\tc'" })
+  local odd = Svg.text(0, 0, "a\0b\1c\xffd\re'\u{FFFE}\u{FFFF}", { title = "a\nb\tc'" })
   local written = Svg.render(odd)
-  assert(written == '<text title="a&#10;b&#9;c\'" x="0" y="0">a\u{FFFD}b\u{FFFD}c\u{FFFD}d&#13;e\'</text>', written)
+  assert(written == '<text title="a&#10;b&#9;c\'" x="0" y="0">a\u{FFFD}b\u{FFFD}c\u{FFFD}d&#13;e\'\u{FFFD}\u{FFFD}</text>', written)
   local tree = assert(Xml.tree(written))
-  assert(tree.attributes["title"] == "a\nb\tc'" and Xml.text(tree) == "a\u{FFFD}b\u{FFFD}c\u{FFFD}d\re'")
+  assert(tree.attributes["title"] == "a\nb\tc'" and Xml.text(tree) == "a\u{FFFD}b\u{FFFD}c\u{FFFD}d\re'\u{FFFD}\u{FFFD}")
 end
 
 local function test_a_name_that_is_no_xml_name_raises()
@@ -73,6 +73,19 @@ local function test_a_picture_is_a_document_an_xml_parser_reads_back()
   assert(Xml.text(said) == "a & b")
   local own = Svg.svg(10, 10, { viewBox = "0 0 1 1" })
   assert(Svg.render(own):find('viewBox="0 0 1 1"', 1, true) ~= nil)
+end
+
+--- Bench: a chart of 1000 dots, written.
+local function bench_render_1000_circles(b: Bench.B)
+  local dots: mut {Svg.Node} = {}
+  for i = 1, 1000 do
+    dots[i] = Svg.circle(i / 7, i % 50, 1.5, { fill = "#369", class = "dot" })
+  end
+  local picture = Svg.svg(1000, 100, {}, Svg.all(dots))
+  b.reset()
+  for _ = 1, b.n do
+    local _ = Svg.render(picture)
+  end
 end
 
 --- Bench: a chart of 500 bars, built.

@@ -40,6 +40,7 @@
 --- byte segment at the same level, without raising the level, and with
 --- the same mask or none named.
 
+local raw_xml = require("internal.cosmic.xml")
 local Failure = require("cosmic.failure")
 local String = require("cosmic.string")
 
@@ -447,74 +448,78 @@ end
 
 --- Flips the data modules `mask` selects; a second call undoes the first.
 local function apply_mask(g: Grid, mask: integer)
+  local dark, fixed = g.dark, g.fixed
+  local i = 0
   for y = 0, g.size - 1 do
     for x = 0, g.size - 1 do
-      if not is_fixed(g, x, y) and masked(mask, x, y) then
-        g.dark[y * g.size + x] = not is_dark(g, x, y)
+      if fixed[i] ~= true and masked(mask, x, y) then
+        dark[i] = dark[i] ~= true
       end
+      i = i + 1
     end
   end
+end
+
+--- How many finder-like patterns end at a light run of `a` modules, 0 to
+--- 2, given the six runs before it, the nearest first.
+local function finders(a: integer, b: integer, c: integer, d: integer, e: integer, f: integer, g: integer): integer
+  if b == 0 or c ~= b or d ~= b * 3 or e ~= b or f ~= b then return 0 end
+  return (if a >= b * 4 and g >= b then 1 else 0 end) + (if g >= b * 4 and a >= b then 1 else 0 end)
 end
 
 --- The penalty of the code as it stands, by the standard's four rules:
 --- runs of five or more, two by two blocks, the 1:1:3:1:1 finder-like
 --- pattern with four light modules on a side (the quiet zone counting as
---- light), and the balance of dark and light.
+--- light), and the balance of dark and light. It is found for each of the
+--- eight masks, so it reads the modules in place.
 local function penalty(g: Grid): integer
   local n = g.size
+  local modules = g.dark
   local score = 0
-  -- The lengths of the last seven runs in a line, the newest first.
-  local history: mut {integer: integer} = {}
-  local function h(i: integer): integer return history[i] or 0 end
-  local function push(length: integer)
-    if h(1) == 0 then length = length + n end -- the quiet zone before the line
-    for i = 7, 2, -1 do
-      history[i] = h(i - 1)
-    end
-    history[1] = length
-  end
-  -- How many finder-like patterns end at the light run just pushed: 0 to 2.
-  local function finders(): integer
-    local w = h(2)
-    local core = w > 0 and h(3) == w and h(5) == w and h(6) == w and h(4) == w * 3
-    if not core then return 0 end
-    return (if h(1) >= w * 4 and h(7) >= w then 1 else 0 end) + (if h(7) >= w * 4 and h(1) >= w then 1 else 0 end)
-  end
   for pass = 1, 2 do
+    local step = if pass == 1 then 1 else n end
     for a = 0, n - 1 do
-      for i = 1, 7 do
-        history[i] = 0
-      end
-      local colour, run = false, 0
-      for b = 0, n - 1 do
-        local here = if pass == 1 then is_dark(g, b, a) else is_dark(g, a, b) end
+      local i = if pass == 1 then a * n else a end
+      -- The last six runs of the line, the newest first. The first run of
+      -- a line is light, of no modules where it begins dark, and has the
+      -- quiet zone before it.
+      local h1, h2, h3, h4, h5, h6 = 0, 0, 0, 0, 0, 0
+      local colour, run, quiet = false, 0, n
+      for _ = 1, n do
+        local here = modules[i] == true
+        i = i + step
         if here == colour then
           run = run + 1
           if run == 5 then score = score + 3 elseif run > 5 then score = score + 1 end
         else
-          push(run)
-          if not colour then score = score + finders() * 40 end
+          run = run + quiet
+          quiet = 0
+          if not colour then score = score + finders(run, h1, h2, h3, h4, h5, h6) * 40 end
+          h1, h2, h3, h4, h5, h6 = run, h1, h2, h3, h4, h5
           colour, run = here, 1
         end
       end
       -- The quiet zone after the line ends it with a light run.
       if colour then
-        push(run)
+        h1, h2, h3, h4, h5, h6 = run, h1, h2, h3, h4, h5
         run = 0
       end
-      push(run + n)
-      score = score + finders() * 40
+      score = score + finders(run + quiet + n, h1, h2, h3, h4, h5, h6) * 40
     end
   end
   local dark = 0
+  local i = 0
   for y = 0, n - 1 do
-    for x = 0, n - 1 do
-      local c = is_dark(g, x, y)
-      if c then dark = dark + 1 end
-      if x < n - 1 and y < n - 1 and is_dark(g, x + 1, y) == c and is_dark(g, x, y + 1) == c and
-          is_dark(g, x + 1, y + 1) == c then
-        score = score + 3
-      end
+    -- The module to the left, and the one below it: they differ before the
+    -- first column, so no block ends there.
+    local left, corner = false, true
+    for _ = 1, n do
+      local here = modules[i] == true
+      if here then dark = dark + 1 end
+      local below = if y < n - 1 then modules[i + n] == true else not here end
+      if here == below and left == here and corner == here then score = score + 3 end
+      left, corner = here, below
+      i = i + 1
     end
   end
   -- The smallest k for which dark/total is within (50 ± 5(k + 1))%.
@@ -714,12 +719,6 @@ function Qr.text(code: Qr.Code, options?: Qr.TextOptions): string
   return table.concat(lines)
 end
 
-local ESCAPES <const>: {string: string} = { ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;" }
-
-local function attribute(value: string): string
-  return (value:gsub('[&<>"]', ESCAPES))
-end
-
 --- `code` as an SVG image with its quiet zone, `width` and `height` in
 --- pixels and a `viewBox` of a unit a module, so it shows at a size a
 --- reader can take and scales without blurring. The dark modules are one
@@ -751,14 +750,14 @@ function Qr.svg(code: Qr.Code, options?: Qr.SvgOptions): string
       'shape-rendering="crispEdges"'):format(side * scale, side * scale, side, side),
   }
   if title ~= nil then
-    parts[#parts + 1] = (' role="img" aria-label="%s"><title>%s</title>'):format(attribute(title), attribute(title))
+    parts[#parts + 1] = (' role="img" aria-label="%s"><title>%s</title>'):format(raw_xml.escape_attribute(title), raw_xml.escape_text(title))
   else
     parts[#parts + 1] = ">"
   end
   if light ~= "none" then
-    parts[#parts + 1] = ('<rect width="100%%" height="100%%" fill="%s"/>'):format(attribute(light))
+    parts[#parts + 1] = ('<rect width="100%%" height="100%%" fill="%s"/>'):format(raw_xml.escape_attribute(light))
   end
-  parts[#parts + 1] = ('<path d="%s" fill="%s"/>'):format(table.concat(path), attribute(dark))
+  parts[#parts + 1] = ('<path d="%s" fill="%s"/>'):format(table.concat(path), raw_xml.escape_attribute(dark))
   parts[#parts + 1] = "</svg>"
   return table.concat(parts)
 end
