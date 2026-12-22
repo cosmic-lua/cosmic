@@ -38,6 +38,8 @@ local results = require("internal.build.results")
 local tree = require("internal.build.tree")
 local sys = require("cosmic.sys")
 local LibraryNames = require("internal.cosmic.library_names")
+local Lexer = require("lang.lexer")
+local TestNames = require("internal.build.test_names")
 local log = logger.log
 
 local record test_against
@@ -110,8 +112,17 @@ local record Copy
   selectors: mut {string}
 end
 
+--- Whether the test file `text` has a bench: a `local function bench_*` that begins a line, and is no line of a string.
 local function has_bench(text: string): boolean
-  return text:find("\nlocal function bench_", 1, true) ~= nil or text:sub(1, 21) == "local function bench_"
+  if text:find("local function bench_", 1, true) == nil then return false end
+  local tokens = Lexer.lex(text, "").tokens
+  for i = 1, Lexer.count(tokens) - 2 do
+    if Lexer.text(tokens, i) == "local" and Lexer.x(tokens, i) == 1 and Lexer.text(tokens, i + 1) == "function" and
+        TestNames.is_bench(Lexer.text(tokens, i + 2)) then
+      return true
+    end
+  end
+  return false
 end
 
 --- Where a file of the checkout goes in the copy: cosmic/ is cosmic's own, so its files go to stdlib/.
@@ -347,7 +358,7 @@ local function timed_in(output: string): {string: boolean}
   return names
 end
 
---- Raises where a side timed no bench, as where each lacks what its test file requires, or lacks one that the first
+--- Raises where a side timed no bench, as where each lacks what its test file requires, or lacks one that another
 --- of `sides` timed, or where it timed none of a file with benches, or not a bench, that `ask` selects by name: `timed` holds each side's.
 local function refuse_untimed(ask: test_against.Ask, copy: Copy, sides: {Side}, timed: {{string: boolean}})
   for i, s in ipairs(sides) do
@@ -360,8 +371,10 @@ local function refuse_untimed(ask: test_against.Ask, copy: Copy, sides: {Side}, 
           "; `cosmic test --bench`" .. where .. " says why", 0)
     end
     local missing: mut {string} = {}
-    for name in pairs(assert(timed[1])) do
-      if here[name] == nil then missing[#missing + 1] = shown(copy, name) end
+    for _, there in ipairs(timed) do
+      for name in pairs(there) do
+        if here[name] == nil then missing[#missing + 1] = shown(copy, name) end
+      end
     end
     for _, selector in ipairs(ask.selectors) do
       local found = selector:find("%.tl:bench_[%w_]*$") == nil

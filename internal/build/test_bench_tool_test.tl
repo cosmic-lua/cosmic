@@ -269,10 +269,19 @@ local function test_against_refuses_what_one_side_did_not_time(tmp: string)
   out, code = run(root, args)
   assert(code == 1 and out:find("the new cosmic [^\n]* did not time other/skipped_test%.tl; ") ~= nil, out)
   table.remove(args)
+  -- A bench in the text of a string is none of the file's.
+  assert(Fs.write(root .. "/plain_test.tl", "local text = [[\nlocal function bench_held() end\n]]\n\n" ..
+      "local function test_plain()\n  assert(#text > 0)\nend\n"))
   args[#args + 1] = "plain_test.tl"
   args[#args + 1] = "other"
   out, code = run(root, args)
   assert(code == 0 and out:find("bench_none", 1, true) == nil, out)
+  -- A bench only the old side has is not dropped in silence.
+  local renamed, count = text:gsub("bench_sum", "bench_total")
+  assert(count > 0)
+  assert(Fs.write(root .. "/tally_test.tl", renamed))
+  out, code = run(root, args)
+  assert(code == 1 and out:find("the new cosmic [^\n]* did not time tally_test%.tl:bench_sum; ") ~= nil, out)
 end
 
 --- A checkout of cosmic at `tmp`/old whose bin/cosmic is the old cosmic of [`old_cosmic`].
