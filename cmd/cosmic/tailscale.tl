@@ -644,16 +644,16 @@ local function file_targets(to: verb.Io, complain: function(line: string), ts: T
     return bare.undone
   end
   if parsed.set["--json"] == true then
-    local list: mut {Json.Value} = {}
+    local list: mut {string} = {}
     for _, target in ipairs(targets) do
       local node = target.node
       local value: {string: Json.Value} = {
         stable_id = node.stable_id, name = node.name, host_name = node.host_name, os = node.os,
         addresses = strings(node.addresses), peerapi_url = target.peerapi_url,
       }
-      list[#list + 1] = value
+      list[#list + 1] = json_line(value)
     end
-    return bare.written(complain, to.out(json_line(Json.array(list))))
+    return bare.written(complain, to.out(table.concat(list)))
   end
   local lines: mut {{string}} = {}
   for _, target in ipairs(targets) do
@@ -731,12 +731,12 @@ local function file_list(to: verb.Io, complain: function(line: string), ts: Tail
     return bare.undone
   end
   if parsed.set["--json"] == true then
-    local list: mut {Json.Value} = {}
+    local list: mut {string} = {}
     for _, file in ipairs(files) do
       local value: {string: Json.Value} = { name = file.name, size = file.size }
-      list[#list + 1] = value
+      list[#list + 1] = json_line(value)
     end
-    return bare.written(complain, to.out(json_line(Json.array(list))))
+    return bare.written(complain, to.out(table.concat(list)))
   end
   local lines: mut {{string}} = {}
   for _, file in ipairs(files) do

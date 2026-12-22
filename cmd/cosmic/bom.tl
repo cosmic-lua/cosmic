@@ -10,6 +10,7 @@ local Json = require("cosmic.json")
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
 local artifact = require("internal.build.artifact")
+local bare = require("internal.build.bare")
 local bom = require("internal.build.bom")
 local build_schema = require("internal.build.schema")
 local clock = require("internal.build.clock")
@@ -40,6 +41,10 @@ local function report(binary: build_schema.Build, command: string, ask: Ask, ver
   local function passed(detail: string): integer
     local _, _ = logger.summary("bom", detail .. ", " .. clock.took(started))
     return 0
+  end
+  local function lost(why: string): integer
+    log:complain("bom: " .. bare.lost(why))
+    return bare.undone
   end
   local rows, trouble = bom.rows(binary)
   if rows == nil then
@@ -80,7 +85,8 @@ local function report(binary: build_schema.Build, command: string, ask: Ask, ver
       return 5
     end
     for _, object in ipairs(objects) do
-      log:say(Json.encode(object)!)
+      local said, why = log:say(Json.encode(object)!)
+      if not said then return lost(why) end
     end
     return passed(plural.count(#rows, "component"))
   end
@@ -90,7 +96,8 @@ local function report(binary: build_schema.Build, command: string, ask: Ask, ver
     return 5
   end
   for _, line in ipairs(lines) do
-    log:say(line)
+    local said, why = log:say(line)
+    if not said then return lost(why) end
   end
   return passed(plural.count(#rows, "component"))
 end

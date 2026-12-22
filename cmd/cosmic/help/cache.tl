@@ -1,6 +1,7 @@
 --- `cosmic cache`: lists what cosmic keeps outside your project and can
 --- make or fetch again, one line for each place: its size, its name and its
---- path. With `--json` the line is a JSON object, with the size in bytes. `cosmic cache clean [name...]` removes it.
+--- path. With `--json` the line is a JSON object, with the size in bytes.
+--- `cosmic cache clean [name...]` removes it.
 ---
 --- - `tree` is this project's build directory: its databases, which are
 ---   listed after it (`tree/build.db`), its tool and its programs. The next

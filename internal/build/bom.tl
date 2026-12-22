@@ -412,13 +412,15 @@ function bom.objects(rows: {bom.Row}): {{string: Json.Value}}?, string
     local function paths_of(written: {string}): Json.Value
       local found: mut {Json.Value} = {}
       for _, entry in ipairs(written) do
-        found[#found + 1] = entry:match("^(%S+)") or entry
+        local path = assert(entry:match("^(%S+)"), "patches_in refused a line naming no path")
+        found[#found + 1] = String.as_utf8(path)
       end
       return Json.array(found)
     end
-    objects[#objects + 1] = { name = row.name, kind = row.kind, version = row.version, license = row.license,
-      url = row.url, sha256 = row.sha256, sha3_256 = row.sha3_256, patched = paths_of(listed.patched),
-      modified = paths_of(listed.modified) }
+    objects[#objects + 1] = { name = String.as_utf8(row.name), kind = String.as_utf8(row.kind),
+      version = String.as_utf8(row.version), license = String.as_utf8(row.license), url = String.as_utf8(row.url),
+      sha256 = String.as_utf8(row.sha256), sha3_256 = String.as_utf8(row.sha3_256),
+      patched = paths_of(listed.patched), modified = paths_of(listed.modified) }
   end
   return objects, ""
 end

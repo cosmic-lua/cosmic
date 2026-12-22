@@ -116,6 +116,9 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
     local known = if command == "list" then { "clean" } else cache_places.names() end
     for _, word in ipairs(words) do
       if command == "list" then
+        if word == "clean" then
+          return refuser("name the command first, as in `cosmic cache clean`")
+        end
         return refuser("no such command: " .. word .. Flags.meant(word, known))
       end
       if word == "agent" then
@@ -134,7 +137,8 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
       complain(trouble)
       return bare.refused
     end
-    return if command == "list" then list(root, read.line.set["--json"] == true, to, complain) else clean(root, words, to, complain) end
+    if command == "list" then return list(root, read.line.set["--json"] == true, to, complain) end
+    return clean(root, words, to, complain)
   end
   local family = read.path[2]
   -- Flags.dispatch runs only `trim compiles` and `trim verdicts`.

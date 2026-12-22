@@ -170,6 +170,8 @@ local function test_the_caches_are_listed_and_removed(tmp: string)
   local json = ran({ "cache", "--json" })
   assert(json.code == 0 and (json.stdout or ""):find('{"bytes":2048,"name":"tree/build.db","path":' ..
       Json.quote(own .. "/build.db") .. "}\n", 1, true) ~= nil, json.stdout)
+  local late = ran({ "cache", "--json", "clean" })
+  assert(late.code == 2 and (late.stderr or ""):find("name the command first", 1, true) ~= nil, late.stderr)
   local wrong = ran({ "cache", "clean", "notes" })
   assert(wrong.code == 2 and (wrong.stderr or ""):find("no such cache: notes", 1, true) ~= nil, wrong.stderr)
   local near = ran({ "cache", "clean", "vendr" })

@@ -1,4 +1,4 @@
---- `cosmic todos [--overlay DIR] [--oldest | <command> ...]`: the TODOs of the tree, and
+--- `cosmic todos [--overlay DIR] [--oldest] [--json] [<command> ...]`: the TODOs of the tree, and
 --- optionally a folder of JSON items beside them. `list [path | words...]`
 --- shows every `TODO:` comment in the tree, as file:line, with the date and commit git blames its
 --- first line on -- in a git repository only: elsewhere git is not
@@ -16,9 +16,9 @@
 --- parse as that: `^perf` finds those whose text opens with `perf`, the tag
 --- of a `TODO: perf: ...`, and `data:` searches for a word that also names
 --- a path. Listing nothing is no failure, but a search that matches
---- nothing exits 1, unless an overlay is read too; `list --oldest` puts the oldest first. With an overlay
+--- nothing exits 1, unless an overlay is shown too; `list --oldest` puts the oldest first. With an overlay
 --- (`--overlay DIR`, or `$TODO_DIR`; an empty value turns it off) `list`
---- also shows the items there, one JSON file each for an idea, a
+--- also shows the items there (not with `--json`), one JSON file each for an idea, a
 --- friction or a flaky test, and the other commands read and write them
 --- (`add`, `search`, `show`, `done`, `promote` for a TODO ... : `cosmic
 --- todos <command> --help`). `cosmic todos` alone is `cosmic todos list`,

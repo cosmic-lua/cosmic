@@ -1259,8 +1259,14 @@ local function sessions(r: Run, got: Flags.Parsed): integer
   end
   if got.set["--json"] == true then
     for _, e in ipairs(list) do
-      emit(r, { id = e.id, started = e.started, model = e.model, messages = e.messages, context = e.context,
-        cost = e.cost, first = String.as_utf8(e.first) })
+      local line, line_why = Json.encode({ id = e.id, started = e.started, model = String.as_utf8(e.model),
+        messages = e.messages, context = e.context, cost = e.cost, first = String.as_utf8(e.first) })
+      if line == nil then
+        r.complain("sessions: session " .. tostring(e.id) .. ": " .. tostring(line_why))
+        return bare.undone
+      end
+      local out, out_why = r.io.out(line .. "\n")
+      if not bare.delivered(r.complain, out, out_why) then return bare.undone end
     end
     return bare.ok
   end

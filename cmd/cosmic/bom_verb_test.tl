@@ -52,6 +52,9 @@ local function test_the_verb_prints_the_binary_s_own_rows(tmp: string)
   for line in json.stdout:gmatch("[^\n]+") do
     local component, line_why = COMPONENT:decode_into(line)
     assert(component ~= nil and names[component.name] == true, tostring(line_why) .. ": " .. line)
+    if component.name == "lua" then
+      assert(line:find('"license":"MIT","modified":[],"name":"lua","patched":["patch/lua/', 1, true) ~= nil, line)
+    end
   end
   local notices = invoke.run({ "bom", "licenses" }, { cwd = tmp })
   assert(notices.code == 0, notices.stderr)
