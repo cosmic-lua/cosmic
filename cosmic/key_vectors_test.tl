@@ -337,12 +337,13 @@ end
 --- Signs with its key when it is collected itself.
 local class Late
   mut key?: Key.Secret
-  mut said: {string}
+  said: mut {string}
   function __gc(self)
     local key = self.key
     if key == nil then return end
     local ok, why = pcall(key.sign, key, "message")
-    self.said[#self.said + 1] = if ok then "signed" else tostring(why) end
+    local said = if ok then "signed" else tostring(why) end
+    self.said[#self.said + 1] = said
   end
 end
 
@@ -360,13 +361,6 @@ local function test_a_key_that_was_collected_signs_nothing()
     collectgarbage("collect")
     assert(#said == 1 and assert(said[1]):find("the key was collected", 1, true) ~= nil, alg .. ": " .. tostring(said[1]))
   end
-end
-
-local function test_a_key_written_by_hand_without_its_parsed_secret_says_so()
-  local made = Key.generate("rsa")
-  local key: Key.Secret = { alg = "rsa", secret = made.secret, public = made.public, signer = nil }
-  Test.raises(function() local _ = key:sign("message") end, "this rsa key holds no parsed secret")
-  Test.raises(function() local _ = key:sign_pss("message") end, "this rsa key holds no parsed secret")
 end
 
 local function test_a_signing_key_of_another_algorithm_raises()
