@@ -223,7 +223,9 @@ local record Test
     --- host, and another name fails the build. Only for
     --- a cache whose contents never change a result -- content-addressed,
     --- there to save time: what a test reads or writes there enters no
-    --- verdict's key. A sandboxed
+    --- verdict's key. Only the tests of the tree the running cosmic was
+    --- built from are given one: later runs execute what a cache holds, so
+    --- a sandboxed test of any other project that declares one fails. A sandboxed
     --- worker has each writable at its own path, with the variables that
     --- locate it. A cache the code under test keeps for itself (a directory
     --- under `out/`, say) is none of these: a sandboxed worker reads only

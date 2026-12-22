@@ -22,6 +22,7 @@ local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Hash = require("cosmic.hash")
 local Sqlite = require("cosmic.sqlite")
+local artifact = require("internal.build.artifact")
 local sys = require("cosmic.sys")
 
 local record results
@@ -208,8 +209,16 @@ local function binary_sha(db: results.Store, path: string): string?, string
   local rows, _ = db:rows("SELECT sha256 FROM binaries WHERE path = ?1 AND dev = ?2 AND ino = ?3 AND size = ?4 " ..
       "AND mtime_ns = ?5", args)
   if rows ~= nil and #rows == 1 then return rows[1]!:text(1), "" end
-  local sha, why = Hash.hex_file("sha256", path)
-  if sha == nil then return nil, path .. ": " .. tostring(why) end
+  -- Read only to name the binary, so a test that started this run is not told it read every module ([`artifact.copied`]).
+  local hashed: string? = nil
+  local why = ""
+  local _ = artifact.copied(function(): boolean
+    local digest, trouble = Hash.hex_file("sha256", path)
+    hashed, why = digest, tostring(trouble)
+    return digest ~= nil
+  end)
+  local sha = hashed
+  if sha == nil then return nil, path .. ": " .. why end
   local _, _ = db:run("INSERT OR REPLACE INTO binaries (path, dev, ino, size, mtime_ns, sha256) " ..
       "VALUES (?1, ?2, ?3, ?4, ?5, ?6)", { { text = path }, { integer = st.dev }, { integer = st.ino },
         { integer = st.size }, { integer = mtime_ns }, { text = sha } })

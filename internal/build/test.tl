@@ -3782,7 +3782,8 @@ local function cancel_records(ctx: Run)
   if not ok then rec.errors[#rec.errors + 1] = "cancelled verdicts: " .. trouble end
   local shared = rec.shared
   if shared ~= nil then
-    local invalidations: shared_verdicts.Owed = { kept = {}, used = {}, failed = rec.owed.failed }
+    local invalidations: shared_verdicts.Owed = { kept = {}, used = {}, failed = rec.owed.failed,
+      unread = rec.owed.unread }
     local settled, settle_trouble = shared_verdicts.settle(shared, rec.origin,
       invalidations, Clock.now_ns())
     shared_verdicts.close(shared)

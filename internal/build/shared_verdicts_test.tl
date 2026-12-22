@@ -139,8 +139,12 @@ local function test_a_verdict_is_kept_by_its_key_alone(tmp: string)
   cache = assert(shared_verdicts.open(path))
   local tables = assert(cache.db:rows(
     "SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name"))
-  assert(#tables == 3 and tables[1]:text(1) == "declared_v1" and Array.at(tables, 2):text(1) == "stores_v1" and
-      Array.at(tables, 3):text(1) == "verdicts_v4", "an earlier format's table was dropped: " .. tostring(#tables))
+  local names: mut {string} = {}
+  for _, row in ipairs(tables) do
+    names[#names + 1] = row:text(1)
+  end
+  assert(table.concat(names, " ") == "declared_v1 observed_v1 stores_v1 verdicts_v4",
+    "an earlier format's table was dropped: " .. table.concat(names, " "))
   assert(shared_verdicts.declared(cache, "declared") == nil)
   assert(shared_verdicts.settle(cache, "first", { kept = { {
     key = "declared", test = "suite/t_test.tl test_t", hits = "suite/t_test.tl\t1,2,5\n",
@@ -162,6 +166,37 @@ local function test_a_verdict_is_kept_by_its_key_alone(tmp: string)
   assert(shared_verdicts.settle(cache, "second", { kept = {}, used = {},
     failed = { "declared" } }, Clock.now_ns()))
   assert(shared_verdicts.declared(cache, "declared") == nil, "a failure kept it")
+  shared_verdicts.close(cache)
+end
+
+--- What a test read of the program's modules is kept by its `rest_key`, with the verdict it passed under: stamped
+--- whenever that verdict is relied on, so the two go together, replaced by a later pass, and gone once a run says its
+--- reads are not known. A file with no observed_v1, as an earlier binary made it, gains it.
+local function test_what_a_test_read_is_kept_with_its_verdict(tmp: string)
+  local path = tmp .. "/cache/verdicts.db"
+  local cache = assert(shared_verdicts.open(path))
+  shared_verdicts.close(cache)
+  local db = assert(Sqlite.open(path, { writable = true }))
+  assert(db:exec("DROP TABLE observed_v1"))
+  assert(db:close())
+  cache = assert(shared_verdicts.open(path))
+  assert(shared_verdicts.read_of(cache, "rest") == nil)
+  local now, day = Clock.now_ns(), 24 * 3600 * 1000000000
+  assert(shared_verdicts.settle(cache, "first", {
+    kept = { { key = "whole", test = "a_test.tl test_a", hits = "", elapsed_ns = 1 } }, used = {}, failed = {},
+    reads = { { rest_key = "rest", names = "cosmic.a\ncosmic.b", digest = "d1", verdict = "whole" } } }, now))
+  local read = assert(shared_verdicts.read_of(cache, "rest"))
+  assert(read.names == "cosmic.a\ncosmic.b" and read.digest == "d1" and read.verdict == "whole" and
+      read.rest_key == "rest")
+  assert(shared_verdicts.settle(cache, "second", { kept = {}, used = { "whole" }, failed = {} }, now + 29 * day))
+  assert(shared_verdicts.settle(cache, "third", { kept = {}, used = {}, failed = {} }, now + 58 * day))
+  assert(shared_verdicts.read_of(cache, "rest") ~= nil, "what a verdict relied on was reached with went")
+  assert(shared_verdicts.settle(cache, "fourth", { kept = {}, used = {}, failed = {},
+    reads = { { rest_key = "rest", names = "", digest = "d2", verdict = "later" } } }, now + 58 * day))
+  assert(assert(shared_verdicts.read_of(cache, "rest")).digest == "d2", "a later pass did not replace it")
+  assert(shared_verdicts.settle(cache, "fifth", { kept = {}, used = {}, failed = {}, unread = { "rest" } },
+    now + 58 * day))
+  assert(shared_verdicts.read_of(cache, "rest") == nil, "reads that are not known were kept")
   shared_verdicts.close(cache)
 end
 

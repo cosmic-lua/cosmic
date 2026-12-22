@@ -1,7 +1,8 @@
 --- End to end: a test that runs the program stands, where its key misses, on the pass it reached when the program's
 --- modules it read were as they are now ([`internal.build.test_key`]'s `observed_lookup`), and its verdict is kept
---- under its key. COSMIC_TEST_OBSERVED=0 runs it, as CI, a failure under its key, a module it read that moved, and
---- a read of the program's own file (every module) do.
+--- under its key; and so does one of a checkout with no record of its own, as each of CI's is, on the pass and the
+--- reads the shared verdicts hold. COSMIC_TEST_OBSERVED=0 runs it, as a failure under its key, a module it read that
+--- moved, and a read of the program's own file (every module) do.
 
 local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
@@ -12,12 +13,17 @@ local support = require("internal.build.test_support_fixture")
 --- The program itself, which its tests start.
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
 
+--- Runs `sql` on the database at `path`.
+local function edit(path: string, sql: string)
+  local db = assert(Sqlite.open(path, { writable = true }))
+  assert(db:exec(sql))
+  assert(db:close())
+end
+
 --- Runs `sql` on the run records of the project at `root`, and drops the verdicts shared across checkouts kept at
 --- `cache`, so that no verdict under a test's key is left but those `sql` leaves.
 local function change(root: string, cache: string, sql: string)
-  local db = assert(Sqlite.open(support.build_dir(root) .. "/build.db", { writable = true }))
-  assert(db:exec(sql))
-  assert(db:close())
+  edit(support.build_dir(root) .. "/build.db", sql)
   for _, suffix in ipairs({ "", "-wal", "-shm" }) do
     local _, _ = Fs.remove(cache .. suffix)
   end
@@ -82,14 +88,26 @@ end
   assert(off:find("2 ran, 0 stood", 1, true), off)
   assert(off:find("observed reads: 1 of 2 tests of the program would have stood", 1, true), off)
   env["COSMIC_TEST_OBSERVED"] = nil
-  change(root, cache, "DELETE FROM verdicts")
-  env["GITHUB_ACTIONS"] = "true"
-  local ci = run("ci")
-  assert(ci:find("2 ran, 0 stood", 1, true), ci)
-  assert(ci:find("observed reads: 1 of 2 tests of the program would have stood", 1, true), ci)
-  env["GITHUB_ACTIONS"] = nil
   -- A module it read that moved: the digest of those it read is not what it was.
   change(root, cache, "DELETE FROM verdicts; UPDATE observed_verdicts SET digest = 'moved'")
   local moved = run("moved")
   assert(moved:find("2 ran, 0 stood", 1, true), moved)
+  -- A checkout with no record of its own, and a program that is another but for the modules the test read: the shared
+  -- verdicts hold its pass under another key alone, and what it read then.
+  local forgotten = "DELETE FROM verdicts; DELETE FROM observed_verdicts"
+  local other_key = "UPDATE declared_v1 SET key = 'was ' || key; UPDATE observed_v1 SET verdict = 'was ' || verdict"
+  edit(support.build_dir(root) .. "/build.db", forgotten)
+  edit(cache, other_key)
+  local shared = run("shared")
+  assert(shared:find("1 ran, 1 stood", 1, true), shared)
+  assert(shared:find("observed reads: 1 of 2 tests of the program stood", 1, true), shared)
+  -- And hold it under this key from there on, so the next such checkout looks no reads up.
+  edit(support.build_dir(root) .. "/build.db", forgotten)
+  local again = run("again")
+  assert(again:find("0 ran, 2 stood", 1, true) and not again:find("observed reads:", 1, true), again)
+  -- Not where a module it read moved, which that run then keeps.
+  edit(support.build_dir(root) .. "/build.db", forgotten)
+  edit(cache, other_key .. "; UPDATE observed_v1 SET digest = 'moved'")
+  local other = run("other")
+  assert(other:find("2 ran, 0 stood", 1, true), other)
 end
