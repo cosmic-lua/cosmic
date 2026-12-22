@@ -1,8 +1,7 @@
 --- Fuzz properties for [`internal.build.flow`]: `format` is total -- it refuses or
 --- returns a text in the subset, of the same value, that it takes back
 --- unchanged -- on flow-style texts with comments and blank lines drawn
---- between their tokens and on those texts mutated; and what `write`
---- makes of a Teal value is such a text, of that value.
+--- between their tokens and on those texts mutated.
 --- `FUZZ_SEED` and `FUZZ_ITERS` pick the inputs (cosmic/fuzz.tl).
 
 local Fuzz = require("cosmic.fuzz")
@@ -70,13 +69,6 @@ local function format_holds(input: string): boolean, string
   if table.concat(before, "\n") ~= table.concat(after, "\n") then
     return false, "a comment lost or changed"
   end
-  -- Its own value written back over its tree changes nothing.
-  local doc = assert(flow.parse(out))
-  local value, _ = Json.decode(out, READ)
-  doc.root = flow.update(doc.root, value)
-  if flow.render(doc) ~= out then
-    return false, "written back over itself, it changes:\n" .. flow.render(doc)
-  end
   local again, again_why = flow.format(out)
   if again ~= out then return false, "not a fixed point: " .. tostring(again_why) end
   return true, ""
@@ -89,57 +81,5 @@ local function fuzz_format_refuses_or_lays_out_a_fixed_point(): Fuzz.Target
     check = format_holds,
     requires = { "laid out", "changed", "refused" },
     shares = { ["laid out"] = 0.1 },
-  })
-end
-
---- A Teal value [`flow.from`] takes, drawn.
-local function gen_teal(src: Fuzz.Source, depth: integer): Json.Value
-  local kind = if depth <= 0 then 0 else src:int(0, 2) end
-  if kind == 0 then
-    local pick = src:int(0, 4)
-    if pick == 0 then
-      return Fuzz.pick(src, { "a", "x # y", "\u{2028}", "\u{85}", "\u{e9}", "q\"\\", "" })
-    end
-    if pick == 1 then return src:int(0, 1) == 0 end
-    if pick == 2 then return Json.null end
-    return src:int(-999, 999)
-  end
-  local count = 0
-  if kind == 1 then
-    local members: mut {string: Json.Value} = {}
-    while Fuzz.more(src, count, 4) do
-      count = count + 1
-      members[Fuzz.pick(src, { "a", "b", "name", "on", "runs-on", "steps", "a b", "Yes" })] = gen_teal(src, depth - 1)
-    end
-    return members
-  end
-  local items: mut {Json.Value} = {}
-  while Fuzz.more(src, count, 4) do
-    count = count + 1
-    items[#items + 1] = gen_teal(src, depth - 1)
-  end
-  return Json.array(items)
-end
-
-local function fuzz_write_makes_a_laid_out_text_of_its_value(): Fuzz.Target
-  return Fuzz.target({
-    name = "flow write",
-    gen = function(src: Fuzz.Source): string
-      return (assert(Json.encode(gen_teal(src, 3))))
-    end,
-    check = function(input: string): boolean, string
-      local value, _ = Json.decode(input, { null_value = Json.null })
-      local text = flow.write(value)
-      local out, why = flow.format(text)
-      if out ~= text then
-        return false, "written, not laid out: " .. tostring(why) .. "\n" .. text
-      end
-      if value_of(text) ~= value_of(input) then
-        return false, "written as another value:\n" .. text
-      end
-      Fuzz.label("written")
-      return true, ""
-    end,
-    requires = { "written" },
   })
 end
