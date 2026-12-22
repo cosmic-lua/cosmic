@@ -101,9 +101,10 @@ local function test_a_kept_compile_unused_for_thirty_days_is_removed(tmp: string
   assert(assert(Fs.status(stale)).exists, "a second sweep ran within the day")
 end
 
---- A clean compile of a `-e` chunk is kept, so a second run of it loads no checker; a file of the same text is still
+--- A clean compile of a file or of a `-e` chunk is kept, so a second run of it loads no checker, about a hundred modules
+--- that cost a cached run more than the rest of it; a chunk's is kept apart from a file's: a file of the same text is still
 --- checked as a file, and refused for the tool's own module a chunk may take.
-local function test_a_chunks_compile_is_kept_apart_from_a_files(tmp: string)
+local function test_a_compile_is_kept_and_a_chunks_apart_from_a_files(tmp: string)
   assert(not Store.booting(), "the projection records no boot hash")
   local chunk = 'local exit_status = require("internal.build.exit_status") print(exit_status.uncompiled) return 0'
   assert(Fs.write(tmp .. "/same.tl", chunk))
@@ -120,13 +121,19 @@ local function test_a_chunks_compile_is_kept_apart_from_a_files(tmp: string)
     local r = run({ "--standalone", "same.tl" })
     assert(r.code == 4 and r.stdout == "", tostring(r.code) .. tostring(r.stdout) .. tostring(r.stderr))
   end
-  refused_as_a_file()
-  for round = 1, 2 do
-    local dir = tmp .. "/prof-" .. tostring(round)
-    local r = run({ "-e", chunk }, dir)
-    assert(r.ok and r.stdout == "4\n", tostring(round) .. tostring(r.stdout) .. tostring(r.stderr))
-    local checked = tool_fixture.loaded(dir)["internal.build.pipeline"] == true
-    assert(checked == (round == 1), ("run %d of the chunk loaded the checker: %s"):format(round, tostring(checked)))
+  -- Runs `words` twice, each printing `out`: the first loads the checker, and the second takes its compile and does not.
+  local function kept(what: string, words: {string}, out: string)
+    for round = 1, 2 do
+      local dir = ("%s/prof-%s-%d"):format(tmp, what, round)
+      local r = run(words, dir)
+      assert(r.ok and r.stdout == out, what .. tostring(round) .. tostring(r.stdout) .. tostring(r.stderr))
+      local checked = tool_fixture.loaded(dir)["internal.build.pipeline"] == true
+      assert(checked == (round == 1), ("run %d of the %s loaded the checker: %s"):format(round, what, tostring(checked)))
+    end
   end
+  refused_as_a_file()
+  kept("chunk", { "-e", chunk }, "4\n")
+  assert(Fs.write(tmp .. "/clean.tl", 'print("clean")\n'))
+  kept("file", { "--standalone", "clean.tl" }, "clean\n")
   refused_as_a_file()
 end
