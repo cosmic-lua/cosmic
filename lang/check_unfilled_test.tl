@@ -129,6 +129,45 @@ local function test_a_table_let_out_by_the_statement_that_first_stores_in_it_is_
   accepted("local timers = {}\ntimers[\"a\"] = function(): integer\n  timers[\"a\"] = nil\n  return 1\nend\n")
 end
 
+--- The value of a first store is checked against the type it gives the table, for the code of it that runs once the value
+--- is stored.
+local function test_the_value_of_a_first_store_reads_the_table_as_the_store_leaves_it()
+  refused("local a = {}\na.x = function(): string? return a[\"x\"] end\n", "not_assignable")
+  refused("local a = {}\nfor _ = 1, 2 do\n  a.x = #(a.x or \"s\")\nend\n", "or_mix")
+  refused("local kept: mut {{string: string}} = {}\nlocal function keep(t: {string: string}): integer\n" ..
+      "  kept[#kept + 1] = t\n  return 1\nend\nlocal a = {}\na.x = keep(a)\n", "not_assignable")
+  accepted("local a = {}\na.x = function(): integer return if a.x ~= nil then 1 else 2 end end\n")
+  accepted("local groups = {}\nfor _, k in ipairs({ \"a\" }) do\n  groups[k] = groups[k] or { n = 1 }\nend\n")
+  -- What its value gets wrong is said once.
+  refused("local a = {}\na.n = (a.n or 0) + \"s\"\n", "operand_type")
+  refused("local a = {}\na.n = a.n + 1\n", "nil_not_allowed")
+end
+
+--- A value that reads its table and has a part with no type is refused for that part.
+local function test_a_value_that_reads_its_table_is_refused_for_what_has_no_type()
+  refused("local a = {}\na.x = function(v): integer\n  return if a.x ~= nil then 1 else 2 end\nend\n", "param_untyped")
+  refused("local a = {}\na.x = { f = a.x ~= nil, g = function(v) end }\n", "param_untyped")
+  refused("local a = {}\na[1] = { { l = {}, n = #a } }\n", "literal_needs_type")
+  refused("local function mk<T>(): {T}\n  return {}\nend\nlocal a = {}\na.x = { l = mk(), n = a.x == nil }\n", "cannot_infer")
+end
+
+--- A loop that starts from a fact is walked quietly until its head settles, and one that starts from none is not. Both are
+--- refused alike.
+local function test_a_loop_is_refused_alike_with_and_without_a_fact_before_it()
+  for _, head in ipairs({ "", "local n = tonumber(\"1\")\nif n == nil then return end\nprint(n)\n" }) do
+    local function loop(body: string, codes: string)
+      refused(head .. "local a = {}\nfor _ = 1, 2 do\n  " .. body .. "\nend\n", codes)
+    end
+    loop("print(#a)", "literal_needs_type")
+    loop("print(#a)\n  a[#a + 1] = 1", "literal_needs_type")
+    loop("a[1] = nil", "literal_needs_type")
+    loop("a[#a + 1] = a", "literal_needs_type")
+    loop("a.x = function(v): integer return 1 end", "param_untyped")
+    loop("a.x = { { l = {} } }", "literal_needs_type")
+    accepted(head .. "local a = {}\nfor i = 1, 2 do\n  a[#a + 1] = i\n  print(#a)\nend\nprint(#a)\n")
+  end
+end
+
 local function test_a_passed_table_takes_the_type_the_parameter_wants()
   accepted("local function fill(t: mut {string})\n  t[#t + 1] = \"a\"\nend\nlocal out = {}\nfill(out)\n")
 end

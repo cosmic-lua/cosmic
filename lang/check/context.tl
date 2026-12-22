@@ -357,6 +357,8 @@ local record Ctx
   --- The locals the assignment being checked assigns, whose function literals name them while they are unset.
   mut assigning: {integer: boolean}
   mut quiet: integer
+  --- How many reports the quiet walks dropped.
+  mut muted: integer
   --- How many quiet walks that test a proof of keys ([`Writes.keeps_length`] with calls pending) the walk is inside: a
   --- loop or a range test within one takes its proof on trust, and the walk after tests it, so the cost of nested proofs
   --- stays linear in their depth.
@@ -427,7 +429,7 @@ local record Ctx
   consts: mut {integer: string}
   --- The schemas whose handles' SQL the rest of the module no longer reads: a handle of one was sent SQL that may
   --- make a table or attach a database, or was migrated ([`Calls.sql_arguments`]).
-  unread_schemas: mut {Decl: boolean}
+  mut unread_schemas: mut {Decl: boolean}
   --- The locals made from an empty literal with no type, by id, until the first store in each gives it one ([`lang.check.unfilled`]).
   unfilled: mut {integer: Ast.Table}
   --- The literals of the locals in `unfilled`, by id: they take no type of their own.

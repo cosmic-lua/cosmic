@@ -153,21 +153,36 @@ function Unfilled.stores(ctx: Ctx, s: Ast.Assign): {Unfilled.Store}
   return out
 end
 
---- Whether the statement `s` gives a target other than that of `store` a value that names its table. [`Unfilled.hold`] types
---- the table as holding nothing. That is false once the statement has run, so the value of another target is not checked with
---- it.
-function Unfilled.named_elsewhere(s: Ast.Assign, store: Unfilled.Store): boolean
-  local function named(n: Ast.Node): boolean
-    return n.kind == "Name" and n.binding == store.id
+--- Whether a value of the statement `s` names the local `id`: any value, or one that gives a target other than `beside`.
+function Unfilled.named(s: Ast.Assign, id: integer, beside: integer?): boolean
+  local function names(n: Ast.Node): boolean
+    return n.kind == "Name" and n.binding == id
   end
   for i, value in ipairs(s.values) do
     -- The last value may be a call that gives the targets past it theirs.
-    local others = i ~= store.at or (i == #s.values and #s.targets > i)
-    if others and Ast.any(value, named) then
+    local others = i ~= beside or (i == #s.values and #s.targets > i)
+    if others and Ast.any(value, names) then
       return true
     end
   end
   return false
+end
+
+--- Walks quietly (`ctx.quiet`), and leaves each local that was unfilled before as it was: what is stored in it is for the
+--- walk that reports to say, which reaches a read before the store first.
+function Unfilled.quietly(ctx: Ctx, walk: function())
+  local before: mut {integer: Ast.Table} = {}
+  if ctx.unfilled_n > 0 then
+    for id, lit in pairs(ctx.unfilled) do
+      before[id] = lit
+    end
+  end
+  ctx.quiet = ctx.quiet + 1
+  walk()
+  ctx.quiet = ctx.quiet - 1
+  for id, lit in pairs(before) do
+    Unfilled.declare(ctx, id, lit)
+  end
 end
 
 --- Holds the unfilled local `id` at the type `t` while the values of its first store are checked; [`Unfilled.release`]
