@@ -261,6 +261,17 @@ local function test_assert_passes_the_list_that_is_no_failure()
     "`assert` tells none of them apart")
   -- In `assert(x, f())`, `x` is what `assert` tests: the call is no value there.
   refused("print(assert(true, parse(\"x\")))\n", "alternatives_as_value")
-  -- Elsewhere a call that may fail is still no value.
-  refused("print(parse(\"4\"))\n", "alternatives_as_value")
+end
+
+local function test_a_call_that_may_fail_is_passed_whole_where_every_value_is_any()
+  -- `print` takes whichever list the call returns, the failure included, so none is dropped.
+  stands("print(parse(\"4\"))\n", "4")
+  stands("print(parse(\"x\"))\n", "nil\tnot a number: x")
+  stands("print(select(2, parse(\"x\")))\n", "not a number: x")
+  stands("local function show(...: any)\n  print(...)\nend\nshow(1, parse(\"4\"))\nshow(2, parse(\"x\"))\n",
+    "1\t4,2\tnil\tnot a number: x")
+  -- Where it is not the last argument, the first value alone is kept, as an optional.
+  stands("print(parse(\"4\"), 1)\n", "4\t1")
+  -- Where the lists differ in length and the parameters are counted, one of them does not fit.
+  refused("print(tostring(parse(\"4\")))\n", "alternatives_as_value")
 end

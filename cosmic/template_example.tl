@@ -12,9 +12,9 @@ function Example.compile()
   local source = assert(Template.compile(
     "{{type Page from site.page}}{{mode text}}\nHello, {{.name}}!\n", "greeting.tmpl"))
   print(source)
-  -- local page = require("site.page") local function _text(v: string | number): string if v is number then return tostring(v) end return v end local function render(d: page.Page): string local parts: mut {string} = {} parts[#parts + 1] = "\n"
-  -- parts[#parts + 1] = "Hello, " do local v: string | number = d.name parts[#parts + 1] = _text(v) end parts[#parts + 1] = "!\n"
-  -- return table.concat(parts) end local record _Module render: function(d: page.Page): string end local _module: _Module = {render = render} return _module
+  -- local type page = require("site.page") local function _text(v: string | number): string if v is number then return tostring(v) end return v end local function render(d: page.Page): string 
+  -- local s1: string do local v: string | number = d.name s1 = _text(v) end
+  -- return "\nHello, " .. s1 .. "!\n" end local record _Module render: function(d: page.Page): string end local _module: _Module = {render = render} return _module
   assert(source:find("render(d: page.Page): string", 1, true))
 end
 
@@ -117,7 +117,7 @@ end
 function Example.literal()
   local source = assert(Template.compile(
     '{{type Page from site.page}}{{mode text}}\nWrite {{"{{.name}}"}} for the name.\n', "help.tmpl"))
-  assert(source:find('parts[#parts + 1] = "{{.name}}"', 1, true))
+  assert(source:find('"\\nWrite {{.name}} for the name.\\n"', 1, true))
   assert(not source:find("d.name", 1, true))
 end
 

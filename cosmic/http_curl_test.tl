@@ -5,20 +5,15 @@
 
 local Clock = require("cosmic.clock")
 local Client = require("internal.cosmic.http_client")
-local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
 local Net = require("cosmic.net")
 local Server = require("cosmic.http.server")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local Tls = require("cosmic.tls")
+local TlsFixture = require("internal.build.tls_fixture")
 
 Test.policy{ loopback = { "127.0.0.1" }, grants = { { path = "testdata/tls", letters = "r" } } }
-
---- The fixture `name` of testdata/tls.
-local function fixture(name: string): string
-  return (assert(Fs.read("testdata/tls/" .. name)))
-end
 
 --- Runs `call` through curl, with the URL of a server that answers with
 --- the body it is sent, over TLS where `tls`, and the URI of the
@@ -26,8 +21,8 @@ end
 local function through_curl(tls: boolean, call: function(base: string))
   local certs: Tls.Certs? = nil
   if tls then
-    certs = Tls.certs(Tls.static({ { cert = fixture("b.pem"), key = fixture("b.key") } }),
-      { clients = { ca = fixture("client-ca.pem"), required = false } })
+    certs = Tls.certs(Tls.static({ TlsFixture.pair("b") }),
+      { clients = { ca = TlsFixture.read("client-ca.pem"), required = false } })
   end
   assert(Server.serving({
     tls = certs,
@@ -57,8 +52,8 @@ end
 
 local function test_an_identity_is_shown_and_no_carried_root_trusts_the_server()
   through_curl(true, function(base: string)
-    local got = assert(Http.get(base, { timeout_ns = Clock.seconds(20), roots = "none", ca = fixture("ca.pem"),
-      identity = { cert = fixture("client.pem"), key = fixture("client.key") } }))
+    local got = assert(Http.get(base, { timeout_ns = Clock.seconds(20), roots = "none", ca = TlsFixture.read("ca.pem"),
+      identity = TlsFixture.pair("client") }))
     assert(got.body == "spiffe://cosmic.test/client", got.body)
     local refused, why = Http.get(base, { timeout_ns = Clock.seconds(20), roots = "mozilla" })
     assert(refused == nil and tostring(why):find("CA roots this binary carries", 1, true) ~= nil, tostring(why))

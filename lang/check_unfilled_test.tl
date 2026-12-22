@@ -100,6 +100,35 @@ local function test_one_of_several_locals_may_be_unfilled()
   refused("local a, b = {}, 2\nprint(#a, b)\n", "literal_needs_type", "`a` is read before anything is stored in it")
 end
 
+local function test_a_store_of_several_targets_gives_each_table_its_type()
+  typed("local c = {}\nc.x, c.y = 1, 2\n", "c", "mut {string: integer}")
+  typed("local a, b = {}, {}\na.x, b.y = 1, \"s\"\n", "b", "mut {string: string}")
+  typed("local t = {}\nlocal n = 0\nn, t[\"a\"] = 3, true\nprint(n)\n", "t", "mut {string: boolean}")
+  refused("local c = {}\nc.x, c.y = 1, \"s\"\n", "not_assignable")
+  -- A table that is a target itself is another value after the statement.
+  refused("local a = {}\na.x, a = 1, 5\n", "literal_needs_type")
+  refused("local a = {}\na, a.x = \"s\", 1\n", "literal_needs_type")
+  refused("local a = {}\nlocal b: mut {string} = {}\na[1], a = 1, b\n", "literal_needs_type")
+end
+
+--- What another target keeps of the table, itself or a function that reads it, is not typed by what the table holds before
+--- its first value is stored.
+local function test_a_table_let_out_by_the_statement_that_first_stores_in_it_is_refused()
+  refused("local a = {}\nlocal f: function(): string? = function(): string? return nil end\n" ..
+      "a.x, f = 1, function(): string? return a[\"x\"] end\n", "literal_needs_type")
+  refused("local a = {}\nlocal b: {string: string} = {}\na.x, b = 1, a\n", "literal_needs_type")
+  refused("local a = {}\nlocal b: {{string: string}} = {}\na.x, b = 1, { a }\n", "literal_needs_type")
+  -- In a loop the table holds a value from the second pass on.
+  refused("local a = {}\nlocal s = \"\"\nfor _ = 1, 2 do\n  a.x, s = 1, a.x or \"none\"\nend\nprint(s)\n", "literal_needs_type")
+  refused("local a = {}\nlocal n = 0\nlocal function two(m: {string: integer}): (integer, integer)\n  return 1, #\"x\"\nend\n" ..
+      "a.x, n = two(a)\nprint(n)\n", "literal_needs_type")
+  -- The value that is stored may read it, as in a statement of one target.
+  typed("local a = {}\nlocal n = 0\na.x, n = (a.x or 0) + 1, 2\nprint(n)\n", "a", "mut {string: integer}")
+  typed("local a = {}\nlocal n = 0\na[#a + 1], n = \"s\", 1\nprint(n)\n", "a", "mut {string}")
+  -- A function stored alone may remove itself.
+  accepted("local timers = {}\ntimers[\"a\"] = function(): integer\n  timers[\"a\"] = nil\n  return 1\nend\n")
+end
+
 local function test_a_passed_table_takes_the_type_the_parameter_wants()
   accepted("local function fill(t: mut {string})\n  t[#t + 1] = \"a\"\nend\nlocal out = {}\nfill(out)\n")
 end

@@ -157,7 +157,7 @@ do
     input: function(file?: FILE | string): FILE
     flush: function()
 
-    lines: function(filename?: string): (function(): (string))
+    lines: function(filename?: string): (function(): (string?))
     lines: function(filename?: string, ...: FileNumberMode): (function(): (number...))
     lines: function(filename?: string, ...: (integer | FileStringMode)): (function(): (string...))
     lines: function(filename?: string, ...: (integer | FileMode)): (function(): ((string | number)...))
@@ -195,7 +195,7 @@ do
     close: function(file: FILE): boolean?, string?, integer?
     flush: function(file: FILE): boolean?, string?, integer?
 
-    lines: function(file: FILE): (function(): (string))
+    lines: function(file: FILE): (function(): (string?))
     lines: function(file: FILE, ...: FileNumberMode): (function(): (number...))
     lines: function(file: FILE, ...: (integer | FileStringMode)): (function(): (string...))
     lines: function(file: FILE, ...: (integer | FileMode)): (function(): ((string | number)...))
@@ -456,7 +456,8 @@ do
 
     error: function(message?: any, level?: integer): never
     getmetatable: function<T>(object: T): metatable<T>?
-    ipairs: function<A>(t: {A}): (function({A}, integer): (integer, A), {A}, integer)
+    -- An iterator called directly gives nil at the end, which `for` reads as the end and never as a value.
+    ipairs: function<A>(t: {A}): ((function({A}, integer): (integer, A) | (nil)), {A}, integer)
 
     -- A chunk given no environment is loaded as text and reads a table of its own: the base functions that reach nothing
     -- else and share no state with the host (not `collectgarbage` or `warn`), and copies of `coroutine`, `math`, `string`,
@@ -486,7 +487,7 @@ do
     next: function<K is Key, V>(t: {K:V}, index?: K): (K?, V?)
     next: function<A>(t: {A}, index?: integer): (integer?, A?)
 
-    pairs: function<K is Key, V>(t: {K:V}): (function(t: {K:V}, index?: K):(K, V), {K:V}, K)
+    pairs: function<K is Key, V>(t: {K:V}): ((function(t: {K:V}, index?: K): (K, V) | (nil)), {K:V}, K)
     -- One overload for each number of values passed on (0 to 6 for `pcall`, 0 to 3 for `xpcall`) and returned (0 to 3,
     -- or any number of one type, `R...`): the result is `(true, R...) | (false, any)`, and for `xpcall`
     -- `(false, H | string)`, what the message handler returns or the string Lua gives when the handler itself raises.

@@ -25,6 +25,7 @@ local rebuild = require("internal.build.rebuild")
 local identity = require("internal.build.identity")
 local todos = require("internal.build.todos")
 local support = require("internal.build.test_support_fixture")
+local await = require("internal.build.await_fixture").await
 
 --- The program itself, whose runs of a verb or a file hold the lock
 --- against this process.
@@ -65,17 +66,6 @@ local function tree_run_environment(): {string:string}
   local env = Test.environment()
   env["COSMIC_STANDALONE"] = "0"
   return env
-end
-
---- Waits up to 20 s for `holds` to return true, checking every 20 ms,
---- and returns true once it has.
-local function await(what: string, holds: function(): boolean): boolean
-  local deadline = Clock.monotonic_ns() + Clock.seconds(20)
-  while not holds() do
-    assert(Clock.monotonic_ns() < deadline, "gave up waiting for " .. what)
-    assert(sys.nanosleep(Clock.ms(20)))
-  end
-  return true
 end
 
 --- A holder named by its pid is said to have held the lock as long as
@@ -121,7 +111,7 @@ local function test_a_second_run_waits_for_the_first_then_passes(tmp: string)
     local got, _ = Fs.read(output)
     local text = got or ""
     return text:find("waiting for it", 1, true) ~= nil
-  end)
+  end, Clock.seconds(20))
   local running, _ = h:try_wait()
   rebuild_lock.release()
   local result = assert(h:wait(Clock.seconds(20)))
@@ -174,13 +164,13 @@ local function test_runs_started_at_once_hold_the_lock_one_at_a_time(tmp: string
     end
     await("the three runs to start", function(): boolean
       return #(Fs.read(ready) or "") >= 3
-    end)
+    end, Clock.seconds(20))
     await("the three runs to say they wait", function(): boolean
       for _, file in ipairs(errors) do
         if not (Fs.read(file) or ""):find("waiting for it", 1, true) then return false end
       end
       return true
-    end)
+    end, Clock.seconds(20))
     rebuild_lock.release()
     for _, child in ipairs(children) do
       local result = assert(child:wait(Clock.seconds(30)))
@@ -209,11 +199,11 @@ local function test_a_run_lets_the_lock_go_on_failure_and_interrupt(tmp: string)
   local root = tmp .. "/project"
   project(root, Clock.seconds(60))
   local h = start_test(root, tmp .. "/interrupted.out")
-  local _ = await("the run to take the lock", function(): boolean
+  await("the run to take the lock", function(): boolean
     local got, _ = Fs.read(support.build_dir(root) .. "/rebuild.lock.pid")
     return got ~= nil and
       rebuild_lock.take(root, 0, "write") == "busy"
-  end)
+  end, Clock.seconds(20))
   assert(h:stop(sys.SIGINT))
   local interrupted = assert(h:wait(Clock.seconds(20)))
   assert(not interrupted.ok, "an interrupted run passed")
@@ -255,7 +245,7 @@ local function test_a_write_of_the_projection_waits_for_the_lock(tmp: string)
     local got, _ = Fs.read(output)
     local text = got or ""
     return text:find("waiting for it", 1, true) ~= nil
-  end)
+  end, Clock.seconds(20))
   local running, _ = h:try_wait()
   local projection, _ = sys.stat(support.build_dir(root) .. "/cosmic.db")
   local unwritten = projection == nil
@@ -313,7 +303,7 @@ local function test_a_build_commits_its_row_before_it_waits_to_publish(tmp: stri
     local got, _ = Fs.read(output)
     local text = got or ""
     return text:find("waiting for it", 1, true) ~= nil
-  end)
+  end, Clock.seconds(20))
   local during = build_verdicts(working)
   rebuild_lock.release()
   local result = assert(h:wait(Clock.seconds(20)))
@@ -350,10 +340,10 @@ local function test_a_waiting_projection_keeps_its_compiled_snapshot(tmp: string
     local a = assert(Child.start(started.argv, started.options))
     assert(Fs.close(fd))
     local ok, failure = pcall(function()
-      assert(await("the compiled result to wait for publication", function(): boolean
+      await("the compiled result to wait for publication", function(): boolean
         local got, _ = Fs.read(output)
         return (got or ""):find("waiting for it", 1, true) ~= nil
-      end))
+      end, Clock.seconds(20))
       local staged = assert(work.open(root))
       -- A project: the signature is of the rows the run left, and no stage of this handle's adds to them.
       staged.standing = { own = false }

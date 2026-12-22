@@ -4377,7 +4377,7 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
   if pty ~= nil and pty.streams[0] == true then
     terminal = if pty.name ~= nil then pty.name else true end
   end
-  local called, pid, trouble, errno = pcall(raw.spawn, { path = path, argv = run_argv, environment = env, cwd = cwd, -- checked: overload_none -- untyped: call
+  local called, pid, trouble, errno = pcall(raw.spawn, { path = path!, argv = run_argv, environment = env, cwd = cwd,
     stdin = slots[0], stdout = slots[1], stderr = slots[2], process_group = grouped, fds = extra, sandbox = sandbox, credentials = credentials, terminal = terminal, ends_with_parent = opts.ends_with_parent == true or (early ~= nil and held ~= nil and held.seatbelt == true) })
   if not called then
     unwire(wiring, false)
@@ -4400,9 +4400,10 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
     end
     -- The errno stays the cause a caller tests; the words say the step
     -- and why it may have come.
-    local said = "child: start: " .. trouble .. spawn_hint(trouble, errno, held, argv, opts, path, slots)
-    if errno == nil or errno == 0 then return nil, Failure.new(said) end
-    return nil, Failure.system(errno, nil, said)
+    local reason, code = trouble!, errno or 0
+    local said = "child: start: " .. reason .. spawn_hint(reason, code, held, argv, opts, path, slots)
+    if code == 0 then return nil, Failure.new(said) end
+    return nil, Failure.system(code, nil, said)
   end
   local deadline: integer?
   local timeout = opts.timeout_ns
