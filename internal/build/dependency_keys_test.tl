@@ -258,6 +258,32 @@ local function test_the_keys_kept_for_one_compiler_are_not_served_for_another()
   assert(key_of("tool-one") == one, "the keys of a compiler came back other than they were")
 end
 
+--- Whether a module is private to its directory, which the `init.tl` there decides, is in its compile's key and in no other.
+local function test_an_entry_of_a_directory_moves_the_compile_key_of_its_modules()
+  local root = assert(Fs.mkdtemp("cosmic-dependency-keys-entry-"))
+  for _, file in ipairs({ "foo/init.tl", "foo/bar.tl", "foo/deep/bar.tl", "bar.tl", "other/bar.tl" }) do
+    assert(Fs.mkdirs(Fs.dirname(root .. "/" .. file)))
+    assert(Fs.write(root .. "/" .. file, "return {}\n"))
+  end
+  local function keys_now(): {string: plans.Keys}
+    local handle = assert(work.open(root))
+    assert(work.stage(handle, { own = false }))
+    assert(importer.derive(handle))
+    local keys = assert(plans.dependency_keys(handle.db, assert(plans.collect(handle.db)), "entry-test"))
+    work.close(handle)
+    return keys
+  end
+  local before = keys_now()
+  assert(Fs.remove(root .. "/foo/init.tl"))
+  local after = keys_now()
+  assert(differing(root, "entry-test") == "", "the kept keys are not the keys made of everything")
+  assert(assert(after["foo.bar"]).key ~= assert(before["foo.bar"]).key, "the key of a module beside it did not move")
+  assert(assert(after["foo.bar"]).graph == assert(before["foo.bar"]).graph, "a graph key moved")
+  for _, name in ipairs({ "foo.deep.bar", "bar", "other.bar" }) do
+    assert(assert(after[name]).key == assert(before[name]).key, "the key of " .. name .. " moved")
+  end
+end
+
 --- A compile's key holds of a module it requires what it names ([`internal.build.compile_reads`]): an edit inside a body of `m1` leaves
 --- the key of `m2`, which requires it, where it was, and moves its graph key, which a test's verdict is keyed by; an
 --- edit to a signature moves both; the key of `m1` itself moves with any edit.
