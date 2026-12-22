@@ -35,7 +35,11 @@
 --- client give that password (any user name), so other programs on the
 --- machine cannot use it: Chrome asks for it once a session, over HTTP
 --- (it sends none to a SOCKS5 proxy). `--listen` at another address
---- needs one. The PAC file is served without it, as it holds no secret.
+--- needs one, which crosses that network unencrypted on every connection,
+--- as does what the proxy carries that is not itself encrypted: use such
+--- an address on a network you trust. The PAC file is served without a
+--- password, to a request by a number or `localhost` and not to another
+--- site's page: it names the tailnet.
 ---
 --- `http://127.0.0.1:1080/status` shows how the tailnet is reached: the
 --- node, its home DERP region and health, the tunnels open and the bytes

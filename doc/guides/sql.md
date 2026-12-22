@@ -4,7 +4,7 @@ Every SQLite handle cosmic opens, through [`cosmic.sqlite`] or [`cosmic.store`],
 has the SQL functions, table-valued functions, virtual tables and
 collations listed here, with no extension to load, and no others.
 
-To try one from the shell, `cosmic sql --db <file> '<statement>'` runs a
+To try one from the shell, `cosmic sql '<statement>' <file>` runs a
 read-only statement against a database file; no `sqlite3` binary or
 other language is needed.
 
@@ -374,7 +374,7 @@ within another.
   the line its record begins on. The header is its first row, so the rows
   of data are `WHERE rowid > (SELECT rowid FROM temp.t LIMIT 1)`.
   [`cosmic.csv`]'s `load` copies a CSV into a table through it, naming
-  and typing the columns, and `cosmic sql --from` a csv or tsv file.
+  and typing the columns, and `cosmic sql` a csv or tsv file.
 
   It reads what [`cosmic.csv`]'s `table` reads, with the same scanner: a
   record of another width than the header's, a stray quote and a quote

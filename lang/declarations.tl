@@ -511,9 +511,9 @@ Declarations.catalog = {
     fix = "bound a type parameter by it (`<T is Ordered>`) and declare the value `T`",
   },
   {
-    code = "lists_overlap", rule = "multiple returns are a matched call",
-    why = "a call that answers one of several lists of values is taken apart by `match` or by a test of its first value, " ..
-      "which tell the lists apart by a position that is `true` in one and `false` in the other, or `nil` in one and " ..
+    code = "lists_overlap", rule = "multiple returns are bound and tested",
+    why = "a call that answers one of several lists of values is told apart by " ..
+      "a position that is `true` in one and `false` in the other, or `nil` in one and " ..
       "never nil in the other; lists that no position tells apart would be told apart by nothing",
     fix = "make a position `true` in one list and `false` in the other, as `(true, R) | (false, E)` does, or `nil` in " ..
       "one and never nil in the other, as `(R) | (nil, E)` does",
@@ -1483,7 +1483,7 @@ local function lower_rets(ctx: Ctx, rets: Ast.Rets, positions: {string: integer}
             " are told apart by no position that is `true` in one and `false` in the other, or `nil` in one and " ..
             "never nil in the other",
           "make one position `true` in one list and `false` in the other (`(true, R) | (false, E)`), or `nil` in one and " ..
-            "a value that is never nil in the other (`(R) | (nil, E)`), so that a `match` or a test can tell which list a " ..
+            "a value that is never nil in the other (`(R) | (nil, E)`), so that a test can tell which list a " ..
             "call answered" .. (if open ~= nil then "; a type parameter may be nil: bound it by `Some` where it is " ..
                 "declared (`<" .. show(ctx, open) .. " is Some>`) to say it never is" else "" end), { one, other })
         break

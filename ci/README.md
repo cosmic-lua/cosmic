@@ -497,9 +497,10 @@ add or drop; [`ci/zig_mirrors_test.tl`] drives it against a fake fetch.
 at 15:17 UTC (07:17 in Los Angeles in winter, 08:17 in summer) and on a
 manual run of main. Of the first page of 100 releases, it takes those
 `publish` made and finished: a `<YYYYMMDD>-<commit>` tag, published, and
-the assets `publish` uploads (`cosmic`, the three host programs,
-`SHA256SUMS` and `source.json`), each uploaded (a draft is one still
-being uploaded). A release from before the host programs is passed over.
+`cosmic`, `SHA256SUMS` and `source.json` once each, every asset
+uploaded (a draft is one still being uploaded). Other assets, such as the
+host programs, need not be there (any that are must be uploaded), so a
+release from before them counts.
 The newest, by the tag's day and then by when it was published, is made
 no prerelease and the latest release (`PATCH .../releases/<id>` with
 `prerelease: false` and `make_latest: "true"`), and `releases/latest` is

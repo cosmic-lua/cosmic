@@ -22,8 +22,8 @@
 --- Where the grammar is loose the parser settles it as below. It
 --- stops at 200 levels of nesting, the size of Lua's own limit (Lua counts its
 --- C levels and this parser its blocks, expressions and types), and reports nothing more of
---- that construct. A `|` and a `(` that begin a line in a `match` arm begin the
---- next arm and continue no expression or type.
+--- that construct. A `|` that begins a line in a `match` arm begins the next arm
+--- and continues no expression or type.
 ---
 --- A tree is as deep as a chain of `a + a + ...` is long, so the recursive
 --- walkers of [`lang.parser_cover`] and [`lang.ast_dump`] can overflow the
@@ -134,10 +134,6 @@ local record State
   --- How many table constructors of the function being parsed it is inside.
   mut tables: integer
   mut arm_from: integer
-  --- Whether the innermost `match` tests types, so that any `|` that begins a line begins its next arm.
-  mut typed_arm: boolean
-  --- The token of a second arm on a line, which ends the expression before it.
-  mut arm_same: integer
   mut scan_at: integer
   mut scan_depth: integer
   --- How many blocks the current one is inside, from 1 in the chunk.
@@ -161,7 +157,7 @@ local NO_TOKENS <const>: Lexer.Tokens = Lexer.lex("", "").tokens
 local S: State = {
   tokens = NO_TOKENS, kinds = NO_TOKENS.kind, texts = NO_TOKENS.text, ys = NO_TOKENS.y,
   yends = NO_TOKENS.yend, last = 1, pos = 1, text = "", kind = "$EOF$", errors = {}, name = "",
-  decl = false, half = 0, reported = {}, beside = nil, beside_work = 0, lent_if = 0, lent_end = 0, muted = false, nesting = 0, arms = 0, tables = 0, arm_from = 1, typed_arm = false, arm_same = 0, scan_at = 1, scan_depth = 0, depth = 0, loops = {}, loop_base = 0, requires = {}, -- checked: nil_not_allowed
+  decl = false, half = 0, reported = {}, beside = nil, beside_work = 0, lent_if = 0, lent_end = 0, muted = false, nesting = 0, arms = 0, tables = 0, arm_from = 1, scan_at = 1, scan_depth = 0, depth = 0, loops = {}, loop_base = 0, requires = {}, -- checked: nil_not_allowed
   require_nodes = {}, require_names = {}, consts = {},
 }
 
@@ -308,18 +304,13 @@ local function report(code: Parser.Code, index: integer, msg: string, fix?: stri
 end
 
 --- Whether the current token is a `|` that begins the next `match` arm: it
---- is followed by `(`, no bracket opened in the arm is still open, and it
---- begins a line. An arm on the line of another is an error, and is read as an arm
---- all the same where an expression goes on; in a type it is a union of value lists,
---- which looks the same. Any other `|` is a bitwise or or a union.
-local function arm_bar(in_expression: boolean): boolean
-  if S.text ~= "|" or S.arms == 0 or (peek_text(1) ~= "(" and not S.typed_arm) then
+--- begins a line, and no bracket opened in the arm is still open. Any other `|`
+--- is a bitwise or or a union.
+local function arm_bar(): boolean
+  if S.text ~= "|" or S.arms == 0 then
     return false
   end
   local pos = S.pos
-  if S.arm_same == pos then
-    return true
-  end
   local depth = S.scan_depth
   for i = S.scan_at, pos - 1 do
     local t = S.texts[i]
@@ -331,18 +322,7 @@ local function arm_bar(in_expression: boolean): boolean
   end
   S.scan_at = pos
   S.scan_depth = depth
-  if depth > 0 then
-    return false
-  elseif begins_line(pos) then
-    return true
-  end
-  local first, after = peek_text(2), peek_text(3)
-  if in_expression and (first == "true" or first == "false") and (after == "," or after == ")") then
-    report("arm_on_same_line", pos, "a `match` arm begins on the line of the arm before it")
-    S.arm_same = pos
-    return true
-  end
-  return false
+  return depth <= 0 and begins_line(pos)
 end
 
 --- The last token of the production just parsed, which is the current one
@@ -732,11 +712,11 @@ local function finish_optional(first: integer, base: Ast.Type): Ast.Type
 end
 
 local function finish_union(first: integer, head: Ast.Type): Ast.Type -- checked: not_assigned
-  if S.text ~= "|" or arm_bar(false) then
+  if S.text ~= "|" or arm_bar() then
     return head
   end
   local members: mut {Ast.Type} = { head }
-  while S.text == "|" and not arm_bar(false) do
+  while S.text == "|" and not arm_bar() do
     advance()
     local f = S.pos
     members[#members + 1] = finish_optional(f, parse_base())
@@ -1086,9 +1066,9 @@ parse_rets = function(): Ast.Rets
     end
     close(")", open, "return list")
     local head = items[1]
-    if S.text == "|" and peek_text(1) == "(" and not arm_bar(false) then
+    if S.text == "|" and peek_text(1) == "(" and not arm_bar() then
       lists[1], variadics[1] = items, variadic
-      while S.text == "|" and not arm_bar(false) do
+      while S.text == "|" and not arm_bar() do
         advance()
         local o = S.pos
         local more: {Ast.RType} = {}
@@ -1102,7 +1082,7 @@ parse_rets = function(): Ast.Rets
         lists[#lists + 1] = more
         variadics[#variadics + 1] = more_variadic
       end
-    elseif #items == 1 and not variadic and (S.text == "?" or (S.text == "|" and not arm_bar(false))) and not ((head.kind == "Narrows")) then -- checked: nil_not_allowed
+    elseif #items == 1 and not variadic and (S.text == "?" or (S.text == "|" and not arm_bar())) and not ((head.kind == "Narrows")) then -- checked: nil_not_allowed
       lists[1], variadics[1] = { continue_type(open, head) }, false
     else
       lists[1], variadics[1] = items, variadic
@@ -1628,7 +1608,7 @@ local function subexpression(limit: integer, seed: Ast.Exp?): Ast.Exp
   end
   while true do
     local entry = BINARY[S.text]
-    if entry == nil or entry.left <= limit or (S.arms > 0 and arm_bar(true)) then
+    if entry == nil or entry.left <= limit or arm_bar() then
       S.nesting = depth
       return left
     end
@@ -2454,8 +2434,11 @@ local function binds(fn: Ast.Fn): {string: boolean}
       for _, b in ipairs(node.vars) do
         names[b.name] = true
       end
-    elseif (node.kind == "PatBind") then
-      names[node.name.name] = true
+    elseif (node.kind == "PatType") then
+      local name = node.name
+      if name ~= nil then
+        names[name.name] = true
+      end
     end
     return node.kind ~= "Fn"
   end)
@@ -2583,21 +2566,35 @@ local function parse_for(): Ast.Stat
   return { kind = "ForIn", id = 0, first = first, last = S.pos - 1, vars = vars, iterators = iterators, body = body }
 end
 
---- Whether the `|` here opens an arm of a list: `(`, then `true`, `false`, names and commas, then `)` and `then`. A
---- type in parentheses, `| (A | B) x then`, is not one.
-local function list_arm(): boolean
-  if peek_text(1) ~= "(" then
-    return false
+--- The token of the `)` that closes the list of values the current `(` opens, `(true, v)`, or 0 where it opens none. The
+--- comma tells it from a type in parentheses, `(A | B)`.
+local function value_list(): integer
+  if S.text ~= "(" then
+    return 0
   end
-  local n = 2
+  local n = 1
+  local listed = peek_text(1) == ")"
   while peek_text(n) ~= ")" do
     local t, k = peek_text(n), peek_kind(n)
     if not (t == "," or t == "true" or t == "false" or t == "nil" or k == "identifier") then
-      return false
+      return 0
     end
+    listed = listed or t == ","
     n = n + 1
   end
-  return peek_text(n + 1) == "then"
+  return if listed then S.pos + n else 0 end
+end
+
+--- The fix of an arm that is a list of values, whose `(` is the current token, of a `match` of `call`: the locals to
+--- bind and the test, by what the list begins with. Nil where it begins with a name, for the fix of the catalog.
+local function value_list_fix(call: string): string?
+  local head = peek_text(1)
+  if head == "true" or head == "false" then
+    return "bind the values and test the first: `local ok, v = " .. call .. "`, then `if ok then ... else ... end`"
+  elseif head == "nil" then
+    return "bind the values and test the first: `local v, why = " .. call .. "`, then `if v == nil then ... else ... end`"
+  end
+  return nil
 end
 
 local function parse_match(): Ast.Stat
@@ -2605,95 +2602,55 @@ local function parse_match(): Ast.Stat
   advance()
   local scrutinee = parse_expression()
   local scrutinee_last = S.pos - 1
-  expect("do", "after the value of a `match`", "write `match v do | Circle c then ... end`, or `match f() do | (true, v) then ... end`")
-  -- An arm that tests positions is a list of `true`, `false`, `nil` and names, then `then`; one that tests a type names
-  -- it (`| nil then`, with no parentheses, for the type `nil`).
-  local typed = not (S.text == "|" and list_arm())
-  local call: Ast.Exp = scrutinee
-  if not typed and not ((scrutinee.kind == "Call")) and not ((scrutinee.kind == "MethodCall")) then
-    if not ((scrutinee.kind == "Error")) then
-      report("match_needs_call", first + 1, "a `match` of value lists takes a call, found `" .. quoted_text(first + 1,
-        scrutinee_last) .. "`")
-    end
-    call = { kind = "Error", id = 0, first = first + 1, last = scrutinee_last }
-  end
+  expect("do", "after the value of a `match`", "write `match v do | Circle c then ... end`")
   local arms: mut {Ast.MatchArm} = {}
-  -- Whether an arm so far matches every value: no arm after it can run.
+  -- Whether the arm before is `| _`: no arm after it can run.
   local caught = false
+  -- Whether an arm so far is a list of values, which is reported once for a `match`.
+  local listed = false
   if S.text ~= "|" then
     report("expected_token", S.pos, "expected the first arm `|` of the `match`, found " .. shown(S.pos),
-      "write each arm as `| (true, name) then ...`, `true` and `false` selecting the member and a name binding the value")
+      "write each arm as `| T name then ...`, `T` a type the value may have and `name` the value of that type")
   end
   while S.text == "|" do
     advance()
     local afirst = S.pos
-    local open = S.pos
     if caught then
-      report("unreachable_arm", afirst, "this `match` arm can never run: the arm before it matches every value",
-        "delete the arm, or move the arm that matches every value (`| (a, b) then`, with no `true`, `false` or `nil`) to the end")
+      report("unreachable_arm", afirst, "this `match` arm can never run: the arm before it matches every value")
       caught = false
     end
-    local pats: mut {Ast.PatItem} = {}
-    if typed then
-      -- `| T name then`, `| T then`, or `| _ then` for every value the arms before it leave.
-      if S.text == "_" and peek_text(1) == "then" then
+    local pat: Ast.PatType? = nil
+    local list_end = value_list()
+    if list_end > 0 then
+      if not listed then
+        report("match_value_list", afirst, "an arm of a `match` tests a type, and `" .. quoted_text(afirst, list_end) ..
+            "` is a list of values", value_list_fix(quoted_text(first + 1, scrutinee_last)))
+        listed = true
+      end
+      while S.pos <= list_end do
         advance()
-      else
-        local pfirst = S.pos
-        local tested = parse_annotation()
-        local name: Ast.Binding? = nil
-        if S.kind == "identifier" then
-          name = binding("the value of the type")
-        end
-        pats[1] = { kind = "PatType", id = 0, first = pfirst, last = S.pos - 1, type = tested, name = name }
       end
-    elseif expect("(", "after `|` in a `match` arm", "write the arm as `| (true, name) then`") then
-      while S.text ~= ")" and S.kind ~= "$EOF$" do
-        local pfirst = S.pos
-        if S.text == "true" or S.text == "false" then
-          pats[#pats + 1] = { kind = "PatBool", id = 0, first = pfirst, last = pfirst, value = S.text == "true" }
-          advance()
-        elseif S.text == "nil" then
-          pats[#pats + 1] = { kind = "PatNil", id = 0, first = pfirst, last = pfirst }
-          advance()
-        else
-          local b = binding("a bound value")
-          pats[#pats + 1] = { kind = "PatBind", id = 0, first = pfirst, last = S.pos - 1, name = b }
-        end
-        if S.text == "," then
-          advance()
-          after_comma(")", "patterns")
-        else
-          break
-        end
+    elseif S.text == "_" and peek_text(1) == "then" then
+      advance()
+      caught = true
+    else
+      local tested = parse_annotation()
+      local name: Ast.Binding? = nil
+      if S.kind == "identifier" then
+        name = binding("the value of the type")
       end
-      close(")", open, "pattern")
+      pat = { kind = "PatType", id = 0, first = afirst, last = S.pos - 1, type = tested, name = name }
     end
-    local bools = 0
-    local bound: mut {string: boolean} = {}
-    for _, pat in ipairs(pats) do
-      if (pat.kind == "PatBool") or (pat.kind == "PatNil") then
-        bools = bools + 1
-      elseif (pat.kind == "PatBind") then
-        local bound_name = pat.name.name
-        if bound[bound_name] == true and bound_name:sub(1, 1) ~= "_" then
-          report("duplicate_binding", pat.first, "`" .. bound_name .. "` is bound twice in this arm")
-        end
-        bound[bound_name] = true
-      end
-    end
-    caught = bools == 0 and (not typed or #pats == 0)
-    expect("then", "after the pattern of a `match` arm",
-      "write `| (true, v) then ...`; an expression that goes on to the next line keeps its operator at the end of " ..
+    expect("then", "after the type of a `match` arm",
+      "write `| T name then ...`; an expression that goes on to the next line keeps its operator at the end of " ..
         "the line before, since a `|` that begins a line starts an arm")
-    local saved = { S.arm_from, S.scan_at, S.scan_depth }
-    local outer_typed = S.typed_arm
+    local arm_from, scan_at, scan_depth = S.arm_from, S.scan_at, S.scan_depth
     S.arms = S.arms + 1
-    S.arm_from, S.scan_at, S.scan_depth, S.typed_arm = S.pos, S.pos, 0, typed
+    S.arm_from, S.scan_at, S.scan_depth = S.pos, S.pos, 0
     local body = parse_block(0)
-    S.arms, S.typed_arm = S.arms - 1, outer_typed
-    S.arm_from, S.scan_at, S.scan_depth = saved[1], saved[2], saved[3] -- checked: index_may_be_nil*3
-    arms[#arms + 1] = { kind = "MatchArm", id = 0, first = afirst, last = body.last, pats = pats, body = body }
+    S.arms = S.arms - 1
+    S.arm_from, S.scan_at, S.scan_depth = arm_from, scan_at, scan_depth
+    arms[#arms + 1] = { kind = "MatchArm", id = 0, first = afirst, last = body.last, pat = pat, body = body }
   end
   local last_arm = arms[#arms]
   if last_arm ~= nil then
@@ -2702,7 +2659,7 @@ local function parse_match(): Ast.Stat
   else
     close("end", first, "`match`")
   end
-  return { kind = "Match", id = 0, first = first, last = S.pos - 1, scrutinee = call, typed = typed, arms = arms }
+  return { kind = "Match", id = 0, first = first, last = S.pos - 1, scrutinee = scrutinee, arms = arms }
 end
 
 local function parse_return(): Ast.Stat
@@ -2900,6 +2857,8 @@ end
 local function unexpected_fix(text: string): string
   if text == "end" or text == "else" or text == "elseif" or text == "until" then
     return "delete the `" .. text .. "`, or add what it ends: an `if`, `while`, `for`, `repeat`, `function` or `do`"
+  elseif text == "|" and S.arms > 0 then
+    return "begin each arm of a `match` on a line of its own"
   elseif text == "|" then
     return "an arm `|` belongs in a `match ... do` ... `end`; delete it otherwise"
   end
@@ -2979,7 +2938,7 @@ parse_block = function(mode: integer): Ast.Block
     local t = S.text
     if mode == 2 then
       if S.kind == "$EOF$" then break end
-    elseif TERMINATOR[t] == true or (S.arms > 0 and arm_bar(true)) then
+    elseif TERMINATOR[t] == true or arm_bar() then
       break
     end
     local before = S.pos
@@ -3022,8 +2981,6 @@ function Parser.parse(lexed: Lexer.Lexed, name: string, dialect: Ast.Dialect): P
   S.arms = 0
   S.tables = 0
   S.arm_from = 1
-  S.typed_arm = false
-  S.arm_same = 0
   S.scan_at = 1
   S.scan_depth = 0
   S.depth = 0

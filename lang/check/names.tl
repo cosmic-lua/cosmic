@@ -184,7 +184,7 @@ function Names.name_value(ctx: Ctx, node: Ast.Name): Type
   elseif v.kind == "import" then
     made = module_value(ctx, node, v.module)
   end
-  -- A type used as a value was reported by the scope builder; a pattern of a `match` by the `match`.
+  -- A type used as a value was reported by the scope builder.
   ctx.vars[id] = made
   return made
 end

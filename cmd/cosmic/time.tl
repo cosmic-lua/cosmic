@@ -44,7 +44,11 @@
 --- the local time of day, then days along the calendar, then the exact
 --- hours, minutes and seconds. A month with no such day (January 31 plus
 --- 1mo) is refused, [`cosmic.time`]'s rule; `--clamp` takes the month's last
---- day instead (February 28 or 29).
+--- day instead (February 28 or 29). A date plus years, months and days
+--- alone prints as a date unless `--format` or `--json` is given; hours, minutes or
+--- seconds make it a time.
+---
+--- `now` is the clock in whole seconds wherever a time is read.
 
 local Verb = require("cmd.cosmic.help.time")
 local Failure = require("cosmic.failure")
@@ -120,9 +124,12 @@ local function epoch_text(ns: integer): string
   return (if negative then "-" else "" end) .. text
 end
 
---- What the text [`verb.parse_input`] reads may spell.
+--- A date with no time of day.
+local DATE <const> = "^%d%d%d%d%-%d%d%-%d%d$"
+
+--- What the text of a time may spell.
 local INPUT_FORMS <const> = "expected RFC 3339 (2026-09-25T04:09:21Z), a date (2026-09-25), " ..
-  "a local time (2026-09-25T04:09[:21]) or @<epoch seconds>"
+  "a local time (2026-09-25T04:09[:21]), @<epoch seconds> or now"
 
 --- A failure of [`cosmic.time`] less its leading "time: ": the verb's
 --- complaint opens `cosmic: time: ` already.
@@ -149,7 +156,7 @@ local function read_input(text: string, zone: Time.Zone?,
     if ns == nil then return nil, plain(tostring(why)) end
     return { ns = ns }, ""
   end
-  if text:match("^%d%d%d%d%-%d%d%-%d%d$") then
+  if text:match(DATE) then
     local ns, why = Time.parse_date(text, zone)
     if ns == nil then return nil, plain(tostring(why)) end
     return { ns = ns }, ""
@@ -215,7 +222,8 @@ end
 --- fraction, `@1700000000`, `@-1.5`. Seconds are optional in the clock
 --- of RFC 3339 text as in local text (`2026-09-25T04:09Z`), and a failure
 --- names the forms, then the fault. The zone returned is nil for the
---- last three, which name none. Any text gives a moment or a failure.
+--- last three, which name none. `now`, which the forms name too, is the
+--- verb's to read: it needs a clock. Any text gives a moment or a failure.
 --- Raises for a `zone` no function of [`cosmic.time`] made.
 function verb.parse_input(text: string, zone?: Time.Zone, how?: Time.Disambiguation): verb.Moment?, string
   local zoned, why = read_input(text, zone, how or "compatible")
@@ -313,8 +321,20 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
     end
     return written(shown(seen, format, digits) .. "\n")
   end
+  -- The clock in whole seconds, read once, so that two `now` on a line are one moment.
+  local clock: mut {integer} = {}
+  local function now_ns(): integer
+    local read_at = clock[1]
+    if read_at == nil then
+      local ns = to.now()
+      read_at = ns - ns % NS
+      clock[1] = read_at
+    end
+    return read_at
+  end
   --- What a time argument names: nil after a complaint.
   local function read_time(text: string, zone: Time.Zone): verb.Moment?
+    if text == "now" then return { ns = now_ns() } end
     local zoned, why = verb.parse_input(text, zone, disambiguation)
     if zoned == nil then
       complain(("%q: %s"):format(text, why))
@@ -326,8 +346,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   if sub == "now" then
     local zone = zone_of("--zone")
     if zone == nil then return bare.refused end
-    local now = to.now()
-    return print_seen({ ns = now - now % NS, zone = zone }, 0)
+    return print_seen({ ns = now_ns(), zone = zone }, 0)
   end
 
   if sub == "convert" then
@@ -357,14 +376,26 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
       complain(("%q: %s"):format(second_word, plain(tostring(why))))
       return bare.refused
     end
-    local moved, moved_why = Time.add_calendar(first.ns, duration, calendar, {
+    -- A date plus years, months and days is a date, whatever a zone's clocks skip on the way: counted in UTC, which
+    -- skips nothing. A line that asks for more than the date gets the moment.
+    local start, along = first.ns, calendar
+    if not as_json and (parsed.values["--format"] or "date") == "date" and first_word:match(DATE) ~= nil and
+        second_word:gsub("mo", ""):find("[hms]") == nil then
+      local date, date_why = Time.parse_date(first_word, Time.UTC)
+      if date == nil then
+        complain(("%q: %s"):format(first_word, plain(tostring(date_why))))
+        return bare.refused
+      end
+      start, along, format = date, Time.UTC, "date"
+    end
+    local moved, moved_why = Time.add_calendar(start, duration, along, {
       overflow = if parsed.set["--clamp"] == true then "clamp" else "reject" end, disambiguation = disambiguation,
     })
     if moved == nil then
       complain((plain(tostring(moved_why)):gsub('overflow "clamp" takes its last', "--clamp takes its last")))
       return bare.failed
     end
-    return print_seen({ ns = moved, zone = calendar })
+    return print_seen({ ns = moved, zone = along })
   end
 
   local second = read_time(second_word, calendar)

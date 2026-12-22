@@ -50,7 +50,7 @@ end
 
 local function test_the_exit_status_is_the_verdict(tmp: string)
   local done = cosmic(tmp, { "time", "add", "2026-01-31", "1mo", "--clamp", "--zone", "UTC" })
-  assert(done.code == 0 and done.out == "2026-02-28T00:00:00+00:00\n" and done.err == "", done.out .. done.err)
+  assert(done.code == 0 and done.out == "2026-02-28\n" and done.err == "", done.out .. done.err)
   local none = cosmic(tmp, { "time", "add", "2026-01-31", "1mo", "--zone", "UTC" })
   assert(none.code == 1 and none.out == "", none.out)
   assert(none.err:find("cosmic: time: 2026-02 has no day 31", 1, true), none.err)

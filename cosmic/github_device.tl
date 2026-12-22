@@ -36,6 +36,10 @@ local record GithubDevice
     api?: string
     --- Sends a request: [`Http.request`] when nil. A test hands its own.
     request?: Github.Request
+    --- Whether each request, to github.com and to the API, takes a classical key exchange too
+    --- ([`Http.Options.classical`]): true when nil. The codes and tokens then rest on one where the host offers no
+    --- hybrid ML-KEM exchange. False fails at such a host, as api.github.com is.
+    classical?: boolean
     --- [`GithubDevice.reach`]: add the repository to the App's installation on its owner where it is missing,
     --- which changes the person's installation. False by default: reach only reports.
     add?: boolean
@@ -95,13 +99,16 @@ local WEB <const> = "https://github.com"
 
 local refuse <const> = Failure.refuser("github")
 
+-- TODO: take strict post-quantum TLS here by default once github.com and api.github.com offer a hybrid ML-KEM key
+-- exchange.
 --- POSTs `body` as JSON to `path` of github.com (or `opts.web`, for a test): the reply, whatever its status.
 local function send_json(path: string, body: {string: Json.Value}, opts: GithubDevice.Options): (Http.Body) | (nil, Failure)
   local send: Github.Request = opts.request or Http.request
   local text, etrouble = Json.encode(body)
   if text == nil then return nil, etrouble end
-  local how: Http.RequestOptions = { timeout_ns = opts.timeout_ns, body = text, follow = false, max_bytes = 64 * 1024, headers = {
-    Accept = "application/json", ["Content-Type"] = "application/json", ["User-Agent"] = "cosmic" } }
+  local how: Http.RequestOptions = { timeout_ns = opts.timeout_ns, body = text, follow = false, classical = opts.classical ~= false,
+    max_bytes = 64 * 1024, headers = {
+      Accept = "application/json", ["Content-Type"] = "application/json", ["User-Agent"] = "cosmic" } }
   local root = ((opts.web or WEB):gsub("/+$", ""))
   local response, trouble = send("POST", root .. path, how)
   if response == nil then
@@ -197,7 +204,7 @@ end
 
 --- `opts` as [`Github.api`] takes them.
 local function on_api(opts: GithubDevice.Options): Github.Options
-  return { timeout_ns = opts.timeout_ns, api = opts.api, request = opts.request }
+  return { timeout_ns = opts.timeout_ns, api = opts.api, request = opts.request, classical = opts.classical }
 end
 
 --- The login of the person `token` acts for: `octocat`.

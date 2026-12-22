@@ -60,7 +60,7 @@ local record embed
   record Report
     --- One line per program the build did not make, saying why, with the first line of each diagnostic that holds it out.
     unbuilt: mut {string}
-    --- One line per executable removed because its program was not made, in the build directory or `--out`.
+    --- One line per executable removed because its program was not made, in the build directory or `-o`.
     removed: mut {string}
     --- The messages of the modules the checker refused, "" for a tree that compiled whole.
     mut refusal: string
@@ -889,7 +889,7 @@ local function staged_programs(handle: work.Handle, paths: {string}): {Program}?
   return programs, ""
 end
 
---- What `--out` directories hold of this build's own, so that a program not made removes the copy cosmic wrote and
+--- What `-o` directories hold of this build's own, so that a program not made removes the copy cosmic wrote and
 --- never a file that is the user's: one line per copy, `<directory>\t<name>\t<sha256 of its bytes>`, in a file beside
 --- the project's projection. A copy whose bytes have changed since is no longer cosmic's to remove.
 local function manifest_path(root: string): string
@@ -1167,7 +1167,7 @@ local function build_tree(root: string, host?: boolean, under?: {string},
     if out ~= nil then
       local made_out, out_trouble = Fs.mkdirs(out)
       if not made_out then
-        return failed(name, "--out " .. out .. " cannot be created: " .. tostring(out_trouble))
+        return failed(name, "-o " .. out .. " cannot be created: " .. tostring(out_trouble))
       end
       local copied, copy_trouble = Fs.write(out .. "/" .. name, program, 0x1ed)
       if not copied then
@@ -1220,7 +1220,7 @@ end
 function embed.tree(root: string, host?: boolean, under?: {string},
                     roots?: string, carried?: string, outcome?: importer.Outcome, out?: string,
                     report?: embed.Report, arch?: string, stamp?: string): {string}?, string
-  -- One build of a tree at a time: two would share `cosmic.db.partial` and the `--out` manifest, and one could
+  -- One build of a tree at a time: two would share `cosmic.db.partial` and the `-o` manifest, and one could
   -- remove what the other reads. A holder that has the lock already (`cosmic test`, a rebuild) goes on under it.
   local took, lock_trouble = rebuild_lock.hold(root, "write", "build")
   if took == nil then return nil, lock_trouble end
@@ -1247,7 +1247,7 @@ function embed.tree_tool(root: string, out?: string): string?, string
     if program == nil then return nil, tostring(read_trouble) end
     local made, made_trouble = Fs.mkdirs(out)
     if not made then
-      return nil, "--out " .. out .. " cannot be created: " .. tostring(made_trouble)
+      return nil, "-o " .. out .. " cannot be created: " .. tostring(made_trouble)
     end
     local copied, copy_trouble = Fs.write(out .. "/cosmic", program, 0x1ed)
     if not copied then return nil, tostring(copy_trouble) end
