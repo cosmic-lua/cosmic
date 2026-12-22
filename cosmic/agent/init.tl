@@ -1433,7 +1433,7 @@ local BROKEN_MOST <const> = 3
 --- Asks the model to sum up `s`'s conversation, by a request of its own, where the provider's server compacts none
 --- ([`Provider.compact_at`]) and the next request would read past that many tokens: the summary waits in `s.summed` for
 --- the next request. The request is kept, and spent from the budget (but is no turn). False where the summary failed
---- (or was cut off), and the conversation goes on whole.
+--- (or was cut off): the conversation goes on whole, where the budget allows.
 local function sum_up(s: Agent.Session, spent: Spent): boolean
   local asked = request_of(s)
   -- It lands on the reply to come.
