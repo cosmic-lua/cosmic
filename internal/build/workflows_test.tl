@@ -19,7 +19,7 @@ local String = require("cosmic.string")
 Test.policy{
   grants = {
     { path = ".github/", letters = "r" },
-    { path = "bin/cosmic-bootstrap", letters = "r" },
+    { path = "bin/cosmic", letters = "r" }, { path = "bin/cosmic-bootstrap", letters = "r" },
     { path = "ci/cosmic-driver.pin", letters = "r" },
     { path = "ci", letters = "r" },
     { path = "ci/images", letters = "r" },
@@ -3032,6 +3032,37 @@ local function test_only_the_train_holds_the_apps_key()
   for name, level in pairs(with) do
     assert(name:find("^permission%-") == nil or name == "permission-contents",
       "the App's token holds " .. name .. ": " .. tostring(level))
+  end
+end
+
+--- review-rehearsal.yml starts the review's agent as review.yml does, on
+--- a pull request that changes what starts it, so a start that fails is
+--- met there and not a week later: the same runner, environment and steps,
+--- `review-rehearse` in the review's place, under the name the train reads.
+local function test_a_rehearsal_starts_the_review_as_the_review_does()
+  local workflow = assert(decoded_workflows()[DIR .. "/review-rehearsal.yml"])
+  local rehearse = job_of(workflow.jobs, "rehearse")
+  local review = job_of(assert(decoded_workflows()[DIR .. "/review.yml"]).jobs, "review")
+  assert(rehearse.name == "review-rehearsal", "ci/train.tl reads the rehearsal by another name")
+  assert(assert(Fs.read("ci/train.tl")):find('"review-rehearsal"', 1, true) ~= nil, "the train reads no rehearsal")
+  assert(rehearse["runs-on"] == review["runs-on"], "the rehearsal runs on another image than the review")
+  assert(Json.encode_any(rehearse.env) == Json.encode_any(review.env), "the rehearsal's environment is not the review's")
+  -- The review's first five steps; its last hands the fixes on.
+  assert(#rehearse.steps == 5 and #review.steps == 6, "the rehearsal's steps are not the review's")
+  for i, step in ipairs(rehearse.steps) do
+    local real = assert(review.steps[i])
+    if step.run == "cosmic-ci review-rehearse" then
+      assert(real.run == "cosmic-ci review" and step["working-directory"] == real["working-directory"],
+        "the rehearsal runs elsewhere than the review")
+    else
+      assert(Json.encode_any(step) == Json.encode_any(real), "the rehearsal's step " .. tostring(i) .. " is not the review's")
+    end
+  end
+  local paths = assert(assert(filters_of(workflow["on"])["pull_request"]).paths)
+  local named = table.concat(paths, "\n") .. "\n"
+  for _, path in ipairs({ ".github/workflows/review.yml", ".github/scripts/review-user.sh", "ci/review.tl",
+      "ci/review_open.tl", "ci/cosmic-driver.pin" }) do
+    assert(named:find(path .. "\n", 1, true) ~= nil, "a change to " .. path .. " starts no rehearsal")
   end
 end
 

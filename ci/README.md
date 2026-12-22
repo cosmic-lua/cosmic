@@ -583,6 +583,8 @@ in that user's copy of the tree (`REVIEW_HOME/cosmic`), both made by
 `ACTIONS_ID_TOKEN_REQUEST_URL`, `ACTIONS_ID_TOKEN_REQUEST_TOKEN`,
 `RUNNER_TEMP`, `REVIEW_USER`, `REVIEW_HOME` and `REVIEW_IDENTITY` (the
 directory the token is written to, which that user's group reads).
+That user's home is closed to the runner's (0700), so the agent's shell
+enters the tree once it is that user.
 Before the agent starts, it lets unprivileged user namespaces be made.
 Once the agent ends, it kills every process of that user, and reads what
 the agent left as that user.
@@ -599,6 +601,17 @@ tool calls. The header of review.yml says when it runs and what the
 agent may do; [`ci/review.tl`] says why the token is refreshed
 and the tool calls are kept out of the log. [`ci/review_test.tl`]
 drives it against a fake host.
+
+`review-rehearse` is review-rehearsal.yml's, on a pull request that
+changes what starts the review: that workflow, `review-user.sh`,
+[`ci/review.tl`], the driver or its pin. After the same
+`review-user.sh start`, it makes one fix as `REVIEW_USER` and runs
+`review` with no Claude credential and a stand-in for GitHub's token. It
+passes where the agent, started with the review's own options, stopped for
+want of a credential, its user could read the token, and the fix was
+packed. It makes no Claude call, so the trade for a Claude token and
+what follows it are not rehearsed. The train takes no pull request whose
+`review-rehearsal` check failed.
 
 `review-open` is review.yml's `open` job, on a runner of its own, which
 runs no byte the agent wrote: a checkout of the commit of main the review

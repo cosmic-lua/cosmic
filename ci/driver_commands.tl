@@ -192,6 +192,8 @@ local commands: {string:Command} = {
     usage = "", handler = ZigMirrors.command },
   review = { about = "run the weekly review's agent, for review.yml",
     usage = "", handler = Review.command },
+  ["review-rehearse"] = { about = "start the weekly review's agent with no credential, and pack a fix: what review-rehearsal.yml checks",
+    usage = "", handler = Review.rehearse_command },
   ["review-open"] = { about = "push and open as draft pull requests the fixes the weekly review packed, each held to what it may open",
     usage = "", handler = ReviewOpen.command },
   report = { about = "print CI's recent runs' times and suites, from GitHub's API",
