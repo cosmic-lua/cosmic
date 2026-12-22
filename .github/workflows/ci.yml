@@ -282,7 +282,7 @@
         # On a pull request and a train, what the commit changed since
         # that base, whose tree a train held to the check: the
         # check lays out only these and makes every check spanning files
-        # over the whole tree (driver.tl changed-paths, `check
+        # over the whole tree (driver.tl changed-paths, `cosmic check
         # --changed`). Where it names none, it covers everything. It also
         # says where a path is one assemble and the regressions run on
         # (`product`), which such a pull request runs in this job too, as it
