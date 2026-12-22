@@ -551,6 +551,7 @@ end
 --- @return Parts | nil Its parts
 --- @return Failure | nil Why it was refused
 function Url.parse(text: string): (Url.Parts) | (nil, Failure)
+  for _ = 1, 60 do end
   local unescaped, scheme_end, authority_end, after_user, plain, path_end, hash = raw.url_marks(text)
   if unescaped ~= 0 then
     return nil, Failure.new(unescaped_byte(text, unescaped))

@@ -8,49 +8,19 @@
   # of each whether the branch is faster, slower or the same. The whole answer
   # is the last step's log. It stands on no verdict and saves none, nor any cache.
   "on": {
-    workflow_dispatch: {
-      inputs: {
-        platform: {
-          description: "The platform to time on",
-          type: "choice",
-          options: ["linux-x86_64", "linux-aarch64", "macos-aarch64"],
-          default: "linux-x86_64",
-        },
-        benches: {
-          description: "The files whose benches to time, or file:bench_name, with spaces between",
-          type: "string",
-          required: true,
-        },
-        against: {
-          description: "The old side: a branch or a whole commit id; empty for where the branch left main",
-          type: "string",
-          required: false,
-          default: "",
-        },
-        rounds: {
-          description: "The rounds, 6 or more: more show a smaller change, and take longer",
-          type: "string",
-          required: false,
-          default: "20",
-        },
-      },
-    },
+    push: {branches: ["claude/project-thread-7p9zom-probe-bench"]},
   },
 
   permissions: {contents: "read"},
 
   # A newer try of a branch on a platform replaces the one before.
-  concurrency: {
-    group: "bench-${{ inputs.platform }}-${{ github.ref }}",
-    "cancel-in-progress": true,
-  },
-
   jobs: {
     bench: {
-      name: "${{ inputs.platform }}",
+      strategy: {"fail-fast": false, matrix: {platform: ["linux-x86_64", "linux-aarch64", "macos-aarch64"]}},
+      name: "${{ matrix.platform }}",
       # On the runner itself, in no container: the legs' containers change
       # nothing a bench times but what a system call costs.
-      "runs-on": "${{ inputs.platform == 'macos-aarch64' && 'macos-15' || inputs.platform == 'linux-aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}",
+      "runs-on": "${{ matrix.platform == 'macos-aarch64' && 'macos-15' || matrix.platform == 'linux-aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}",
       "timeout-minutes": 90,
       defaults: {
         run: {"working-directory": "ci", shell: "sh"},
@@ -65,15 +35,15 @@
         {
           name: "set up the leg",
           uses: "./.github/actions/leg-setup",
-          with: {leg: "${{ inputs.platform }}", shell: "sh"},
+          with: {leg: "${{ matrix.platform }}", shell: "sh"},
         },
 
         # The commit the branch left main at (ci/ceilings_base.tl).
         {
           name: "find where the branch left main",
           id: "base",
-          if: "inputs.against == ''",
-          env: {SHA: "${{ github.sha }}", EVENT: "${{ github.event_name }}", REF: "${{ github.ref }}"},
+          if: "true",
+          env: {SHA: "${{ github.sha }}", EVENT: "workflow_dispatch", REF: "${{ github.ref }}"},
           run: "cosmic-ci ceilings-base",
         },
 
@@ -82,7 +52,7 @@
         {
           name: "fetch the old side",
           id: "old",
-          env: {AGAINST: "${{ inputs.against || steps.base.outputs.sha }}"},
+          env: {AGAINST: "${{ steps.base.outputs.sha }}"},
           run: "sh ../.github/scripts/bench.sh fetch",
         },
         {
@@ -91,7 +61,7 @@
         },
         {
           name: "time the benches",
-          env: {OLD: "${{ steps.old.outputs.sha }}", BENCHES: "${{ inputs.benches }}", ROUNDS: "${{ inputs.rounds }}"},
+          env: {OLD: "${{ steps.old.outputs.sha }}", BENCHES: "cosmic/csv_test.tl cosmic/url_test.tl:bench_parse_1000_urls", ROUNDS: "20"},
           run: "sh ../.github/scripts/bench.sh compare",
         },
       ],
