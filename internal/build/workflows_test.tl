@@ -435,7 +435,7 @@ end
 --- where a top-level `||` could widen it; quoted text is skipped. GitHub
 --- compares strings ignoring case, so MAIN_ONLY holds a branch named
 --- Main too; `github.ref_protected`, true where a ruleset holds the ref,
---- holds it to main alone (the repository's one branch ruleset takes
+--- holds it to main alone (the repository's branch rulesets take
 --- ~DEFAULT_BRANCH, and no ruleset takes a tag).
 local MAIN_ONLY <const> = "github.ref == 'refs/heads/main'"
 local PROTECTED <const> = "github.ref_protected"
@@ -1463,7 +1463,7 @@ end
 --- The condition on which a push to main and the scheduled run, and
 --- no other, save a cache: ci.yml's COSMIC_CI_SAVES, which each save's
 --- condition reads.
-local MAIN_SAVES <const> = "${{ github.ref == 'refs/heads/main' && " ..
+local MAIN_SAVES <const> = "${{ " .. MAIN_GUARD .. " && " ..
   "(github.event_name == 'push' || github.event_name == 'schedule') }}"
 local SAVES <const> = "env.COSMIC_CI_SAVES == 'true'"
 
@@ -2384,8 +2384,9 @@ local function conjuncts(condition: string): {string}
   return terms
 end
 
---- Only main's push and the weekly run save a cache (COSMIC_CI_SAVES):
---- every save ANDs it at the top of its own condition. No step downloads
+--- Only main's push and the scheduled runs save a cache (COSMIC_CI_SAVES):
+--- every save of ci.yml ANDs it at the top of its own condition, and the
+--- driver's action spells it out. No step downloads
 --- another run's artifacts: main's caches are all one run takes from
 --- another. Only the jobs that list a train's ref's caches read
 --- `actions`, and none writes it.
@@ -2408,6 +2409,16 @@ local function test_only_main_saves_and_no_run_takes_anothers_artifacts()
         name .. "'s " .. tostring(step.name) .. " takes another run's artifact")
     end
   end
+  -- Other workflows run the driver's action too, with no COSMIC_CI_SAVES.
+  local saves = 0
+  for _, step in ipairs(local_action(DRIVER).runs.steps) do
+    if (step.uses or ""):find("actions/cache/save@", 1, true) ~= nil then
+      saves = saves + 1
+      assert("${{ " .. (step["if"] or "") .. " }}" == MAIN_SAVES:gsub("^%${{ ", "${{ steps.restore.outputs.cache-hit != 'true' && "),
+        "the driver's action saves off main: " .. tostring(step["if"]))
+    end
+  end
+  assert(saves == 1, "the driver's action saves " .. tostring(saves) .. " caches")
 end
 
 --- A train whose own ref holds a cache runs no job that
