@@ -132,5 +132,5 @@ local function test_a_hold_in_a_run_and_a_sleep_past_the_clocks_end_raise()
     Test.raises(function() local _ = Testing.hold() end, "before Poll.run")
   end)
   local _time <close> = Testing.hold()
-  Test.raises(function() local _ = Clock.sleep(math.maxinteger) end, "would never end")
+  Test.raises(function() assert(Clock.sleep(math.maxinteger)) end, "would never end")
 end
