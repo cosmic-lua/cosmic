@@ -515,7 +515,7 @@ local function test_a_key_holds_a_closure_store_by_its_bytes(tmp: string)
     local key, why = declared_key.compute(digests, {
       id = "greet_test test_hello", group = "greet_test", module_key = "module",
       runtime = "runtime", compiler = "", host = "host", epoch = "1-00000000",
-      timeout_ns = Clock.seconds(30), declaration = "", environment = {},
+      timeout_ns = Clock.seconds(30), library = "", declaration = "", environment = {},
       effective = { files = {}, reads = {}, host = {}, env = {}, network = {}, tool = false,
         store = false, caches = {}, cache_paths = {} },
       closure_store = declared_key.store_digest(digests, out),
@@ -714,7 +714,7 @@ local function test_a_code_edit_in_a_seed_file_moves_the_key_of_a_reader_alone(t
     local key, why = declared_key.compute(digests, {
       id = group .. " test", group = group, module_key = "module",
       runtime = "runtime", compiler = "", host = "host", epoch = "1-00000000",
-      timeout_ns = Clock.seconds(30), declaration = "", environment = {},
+      timeout_ns = Clock.seconds(30), library = "", declaration = "", environment = {},
       effective = { files = {}, reads = {}, host = {}, env = {}, network = {}, tool = false,
         store = false, caches = {}, cache_paths = {} },
       closure_store = declared_key.store_digest(digests, out),
