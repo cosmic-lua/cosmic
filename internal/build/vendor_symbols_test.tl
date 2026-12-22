@@ -1,6 +1,7 @@
 --- The names core/vendor_symbols.zig keeps when the vendored libraries are
---- optimized together. A name missing from it fails the core's link, but
---- for one of mimalloc's stand-ins, for which libc's own would be linked.
+--- optimized together. A name the core uses that is missing from it fails the
+--- core's link, but for one of mimalloc's stand-ins, for which libc's own
+--- would be linked. Lua's API is listed whole, used or not.
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
 
@@ -38,7 +39,8 @@ local function test_each_array_is_sorted_and_no_name_is_in_two()
   end
 end
 
---- Lua's headers declare its API as `LUA_API int (lua_gettop) (...)`.
+--- Lua's headers, as fetched, declare its API as `LUA_API int
+--- (lua_gettop) (...)`. What cosmic's patches add is not looked for.
 local function test_luas_api_is_whole()
   --- Declared, but in files of Lua's that cosmic does not compile.
   local left_out <const>: {string:boolean} = { luaL_openselectedlibs = true, luaopen_debug = true, luaopen_io = true,
@@ -47,14 +49,14 @@ local function test_luas_api_is_whole()
   for _, name in ipairs(names_of("lua")) do
     kept[name] = true
   end
-  local count = 0
   for _, header in ipairs{ "lua.h", "lauxlib.h", "lualib.h" } do
+    local count = 0
     for name in assert(Fs.read("vendor/lua/src/" .. header)):gmatch("LUA%u*_API[^;]-%((lua[%w_]*)%)") do
       count = count + 1
       assert(kept[name] == true or left_out[name] == true, "core/vendor_symbols.zig: `lua` lacks " .. name)
     end
+    assert(count > 10, header .. ": " .. tostring(count))
   end
-  assert(count > 100, tostring(count))
 end
 
 --- mimalloc's overrides are what alloc-override.c defines past its C++

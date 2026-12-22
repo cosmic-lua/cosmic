@@ -4,14 +4,15 @@
 //! every other.
 //!
 //! When the core's own C starts to use another name of a vendored library,
-//! its link fails with `undefined symbol: <name>`: add the name to `used`,
-//! in order. The libraries are then linked again, which takes about a
-//! minute. A name the core no longer uses costs next to nothing: the
-//! core's link drops the function, as it does any that nothing reaches.
+//! its link fails with `undefined symbol: <name>`: add the name, in order, to
+//! `lua` where it is Lua's and to `used` elsewhere. The libraries are then
+//! linked again, which takes about a minute. A name the core no longer uses
+//! costs tens of bytes: the optimizer cannot make its function local, but
+//! the core's link drops it, as it does any that nothing reaches.
 
-/// Lua's C API, whole, as a change to the core's C often calls another
-/// function of it, and the names of cosmic's patches and Lua's own
-/// internals that the core uses.
+/// Every function of Lua's C API that cosmic compiles, as a change to the
+/// core's C often calls another of them, and the names of cosmic's patches
+/// and Lua's own internals that the core uses.
 pub const lua = [_][]const u8{
     "luaD_running",
     "luaG_instructionline",
@@ -66,7 +67,6 @@ pub const lua = [_][]const u8{
     "lua_arith",
     "lua_atpanic",
     "lua_callk",
-    "lua_chargegc",
     "lua_checkstack",
     "lua_close",
     "lua_closeslot",
