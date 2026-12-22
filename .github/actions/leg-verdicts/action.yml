@@ -79,10 +79,8 @@
       # A merge-queue entry takes in the rows its base's queue run left,
       # or the nearest entry's before it that left some, of a commit the
       # entry holds (ci/queue_verdicts.tl's `find_base`): it starts as the
-      # base merges or before, ahead of the relay's save as main's, and
-      # macOS has no relay. Only a job that names the base's artifact:
-      # a release leg's suite, product and portable jobs read a passed
-      # try's (`passed`), and each checked and narrowing share reads the
+      # base merges or before, ahead of the relay's save as main's. Only a job that names the base's artifact:
+      # a release leg's suite job reads a passed try's (`passed`), and each checked and narrowing share reads the
       # same share of the base's run (`base`), which holds the same tests
       # since a test's share turns on its name alone (test.tl's `dealt`).
       # None of the three fails the job.

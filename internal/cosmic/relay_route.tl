@@ -9,7 +9,10 @@
 --- The two share a channel, a unix stream socket each holds one end of.
 --- For each connection the relay makes a pair of connected sockets
 --- ([`raw.pair`]), sends one end over the channel (`sendfds`), keeps the
---- other, and writes one line on it:
+--- other, and writes one line on it. It holds the end it sent until the
+--- answer comes (macOS shuts a socket in flight that no process holds), so
+--- a starter that closes an end unanswered is waited on until the ask's
+--- deadline:
 ---
 ---     <host> <port> <timeout_ns>\n
 ---
@@ -196,8 +199,8 @@ function Route.ask(channel: integer, host: string, port: integer, timeout_ns: in
     if not ready or left <= 0 then break end
     sent, why, errno = raw.sendfds(channel, { other:fd() })
   end
-  local _, _ = other:close()
   if not sent then
+    local _, _ = other:close()
     local _, _ = mine:close()
     return nil, "route: the starter's channel: " .. tostring(why)
   end
@@ -207,10 +210,16 @@ function Route.ask(channel: integer, host: string, port: integer, timeout_ns: in
   local dial_ns = math.max(1, deadline - Clock.monotonic_ns() - Clock.ms(100))
   local wrote, write_failure = conn:write(("%s %d %d\n"):format(host, port, dial_ns))
   if wrote == nil then
+    local _, _ = other:close()
     local _, _ = conn:close()
     return nil, "route: the request: " .. tostring(write_failure)
   end
+  -- The end sent stays held until the starter answers on it: macOS shuts
+  -- a socket in flight that no process holds once its sweep of such
+  -- sockets runs, which any closed unix socket starts. A starter that
+  -- closes it unanswered is then waited on until the deadline.
   local answer, answer_why = line_of(conn, deadline)
+  local _, _ = other:close()
   if answer == nil then
     local _, _ = conn:close()
     return nil, "route: the starter's answer: " .. answer_why
@@ -308,6 +317,11 @@ function Route.serve(channel: integer, dial: Route.Dial)
       local made, far = pcall(answered, conn, dial)
       busy = busy - 1
       if not made or far == nil then
+        -- A raising dial is answered too: the relay holds the end it sent
+        -- until an answer, so an unanswered close costs it its whole wait.
+        if not made then
+          local _, _ = conn:write("no route: the dial failed\n")
+        end
         local _, _ = conn:close()
         live[conn] = nil
         return
