@@ -798,6 +798,18 @@ function Json.as_number(v: any): Json.Number?
   return raw.as_number(v)
 end
 
+--- -1, 0 or 1 as `a` is below, equal to or above `b`, for numbers of which one may be a [`Json.Number`], which Lua's `<`
+--- does not order and whose `==` compares the text (`1e3` is not `1000` to it); nil where one is NaN. Exact for integers
+--- and Json.Numbers. A float is the double nearest the number its text spelled, so it is compared with anything as
+--- doubles are.
+---
+---     local id = assert(Json.number("18446744073709551617"))
+---     assert(Json.compare_numbers(id, assert(Json.number("18446744073709551616"))) == 1)
+---     assert(Json.compare_numbers(1000, assert(Json.number("1e3"))) == 0)
+function Json.compare_numbers(a: number | Json.Number, b: number | Json.Number): integer?
+  return raw.compare_numbers(a, b)
+end
+
 --- Marks `items` itself, not a copy, as an array, and returns it. When
 --- `items` has a hole, a position below its highest key that it holds
 --- nothing at, the array may have holes: [`Json.encode`] and
@@ -1285,15 +1297,6 @@ local function diff_shape(v: any): string, Json.Members?
   return if m.layout == "object" then "object" else "array" end, m
 end
 
---- `v` as the double [`Json.diff`] compares, when it is a number or a
---- [`Json.Number`]; nil for any other value.
-local function diff_double(v: any): number?
-  if v is number then return v + 0.0 end
-  local big = raw.as_number(v)
-  if big == nil then return nil end
-  return tonumber(tostring(big))
-end
-
 --- Raises for a table at `level` (the tables from the root down to it,
 --- itself included) past [`Json.depth_limit`], as `decode` and [`to_value`]
 --- count nesting, or one that contains itself.
@@ -1356,7 +1359,6 @@ end
 --- them only for a difference or a failure, not at each place walked.
 local function diff_walk(want: any, got: any, steps: mut {string | integer}, level: integer, out: mut {Json.Difference})
   if want == nil and got == nil then return end
-  local same: boolean
   local want_kind, mine: string, Json.Members? = "", nil
   if want ~= nil then want_kind, mine = diff_shape(want) end
   local got_kind, theirs: string, Json.Members? = "", nil
@@ -1413,16 +1415,7 @@ local function diff_walk(want: any, got: any, steps: mut {string | integer}, lev
     end
     return
   end
-  local x, y = diff_double(want), diff_double(got)
-  if x ~= nil and y ~= nil then
-    -- RFC 8785 reads every number as a double, so 1 and 1.0 are one value,
-    -- and so are two integers past 2^53 that share a double. NaN equals
-    -- NaN, so a value never differs from itself.
-    same = x == y or (x ~= x and y ~= y)
-  else
-    same = rawequal(want, got)
-  end
-  if not same then differ(want, got, steps, level, out) end
+  if raw.same(want, got) ~= true then differ(want, got, steps, level, out) end
 end
 
 --- Where the JSON value `got` differs from `want`, as a list of
@@ -1432,10 +1425,10 @@ end
 --- difference with that side's `want` or `got` nil; values of different kinds
 --- (an object and an array, a string and a number) are one difference at their
 --- place, without a walk into them. An object is its members whatever their
---- order. Numbers are compared as the doubles [`Json.canonical`] reads them
---- as: `1`, `1.0` and `1e0` are one number, and an integer past 2^53, or a
---- [`Json.Number`], is the double nearest it. NaN equals NaN and each infinity equals itself, so a
---- value never differs from itself. A table is an object or an array as
+--- order. Numbers are compared as [`Json.compare_numbers`] orders them: `1`, `1.0`
+--- and `1e0` are one number, and two integers or [`Json.Number`]s are one only when they are the same to the last digit,
+--- also past 2^53, where [`Json.canonical`] reads both as one double. NaN equals NaN and each infinity equals itself, so
+--- a value never differs from itself. A table is an object or an array as
 --- [`Json.layout`] says, so an empty table is an object unless
 --- [`Json.array`] marks it.
 ---

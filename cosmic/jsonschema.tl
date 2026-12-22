@@ -121,10 +121,10 @@ local record Node
   mut pattern?: Regex.Pattern
   mut pattern_text?: string
   mut pattern_properties?: {PatternProperty}
-  mut minimum?: number
-  mut maximum?: number
-  mut exclusive_minimum?: number
-  mut exclusive_maximum?: number
+  mut minimum?: number | Json.Number
+  mut maximum?: number | Json.Number
+  mut exclusive_minimum?: number | Json.Number
+  mut exclusive_maximum?: number | Json.Number
   mut multiple_of?: number
   mut all_of?: {Node}
   mut any_of?: {Node}
@@ -185,13 +185,16 @@ local function names_an_integer(text: string): boolean
   return shift - #fraction + (#digits - #trimmed) >= 0
 end
 
---- `v` as a Lua number when it is a number: a [`Json.Number`] as the
---- double nearest it; else nil.
-local function numeric(v: Json.Value): number?
+--- `v` when it is a number, a [`Json.Number`] or not; else nil.
+local function numeric(v: Json.Value): (number | Json.Number)?
   if v is number then return v end
-  local big = Json.as_number(v)
-  if big ~= nil then return tonumber(tostring(big)) end
-  return nil
+  return Json.as_number(v)
+end
+
+--- Whether `a` is below `b`. Two Lua numbers are compared as Lua does, which is exact.
+local function below(a: number | Json.Number, b: number | Json.Number): boolean
+  if a is number and b is number then return a < b end
+  return Json.compare_numbers(a, b) == -1
 end
 
 --- The kind of JSON value `v` is: "null", "boolean", "number" (or "integer" for a whole one), "string", "array" or
@@ -260,10 +263,9 @@ function S.equal(build: Build, a: Json.Value, b: Json.Value, depth: integer): bo
   if depth > MAX_DEPTH then return false end
   local ka, a_items, a_members = read(a)
   local kb, b_items, b_members = read(b)
-  -- Numbers compare as doubles, a [`Json.Number`] as the one nearest
-  -- it, as [`Json.diff`] compares them.
   if (ka == "integer" or ka == "number") and (kb == "integer" or kb == "number") then
-    return numeric(a) == numeric(b)
+    if a is number and b is number then return a == b end
+    return Json.compare_numbers(numeric(a)!, numeric(b)!) == 0
   end
   if ka ~= kb then return false end
   if ka == "array" then
@@ -295,11 +297,6 @@ local function count_of(value: Json.Value, name: string, at: string): (integer) 
     if n ~= nil and n >= 0 then return n end
   end
   return nil, fail(at, name .. " must be a whole number of at least 0")
-end
-
-local function number_of(value: Json.Value, name: string, at: string): (number) | (nil, Failure)
-  if value is number then return value end
-  return nil, fail(at, name .. " must be a number")
 end
 
 --- The schemas of a list, for the keyword `name`.
@@ -596,21 +593,23 @@ function S.keyword(build: Build, node: Node, o: {string: Json.Value}, key: strin
     else
       node.max_length = n
     end
-  elseif key == "minimum" or key == "maximum" or key == "exclusiveMinimum" or key == "exclusiveMaximum" or
-      key == "multipleOf" then
-    local n, why = number_of(value, key, here)
-    if n == nil then return why end
+  elseif key == "multipleOf" then
+    if not value is number then
+      return fail(here, "multipleOf must be a number of no more than 64 bits")
+    end
+    if value <= 0 then return fail(here, "multipleOf must be above 0") end
+    node.multiple_of = value
+  elseif key == "minimum" or key == "maximum" or key == "exclusiveMinimum" or key == "exclusiveMaximum" then
+    local n = numeric(value)
+    if n == nil then return fail(here, key .. " must be a number") end
     if key == "minimum" then
       node.minimum = n
     elseif key == "maximum" then
       node.maximum = n
     elseif key == "exclusiveMinimum" then
       node.exclusive_minimum = n
-    elseif key == "exclusiveMaximum" then
-      node.exclusive_maximum = n
     else
-      if n <= 0 then return fail(here, "multipleOf must be above 0") end
-      node.multiple_of = n
+      node.exclusive_maximum = n
     end
   elseif key == "pattern" then
     if not value is string then return fail(here, "pattern must be a string") end
@@ -711,16 +710,56 @@ local function resolved(build: Build, name: string): Node
   return node
 end
 
---- Whether `v` is a multiple of `m`: exact for whole numbers, and for the rest within the rounding of the
+--- Whether the whole number `text` spells, with an exponent or a point or neither, is a multiple of `m`, above 0.
+local function whole_multiple(text: string, m: integer): boolean
+  local whole, fraction, exponent = text:match("^%-?(%d+)%.?(%d*)[eE]?([+-]?%d*)$")
+  local digits = assert(whole) .. assert(fraction)
+  -- The number is `digits` times ten to `zeros`; one below 0 drops digits, which are zeros as the number is whole.
+  local zeros = (tonumber(exponent) or 0) - #assert(fraction)
+  if zeros < 0 then
+    digits = digits:sub(1, math.tointeger(math.max(#digits + zeros, 0)))
+  end
+  -- Ten to `zeros` cancels that many twos and fives of `m`; what is left must divide the digits.
+  for _, prime in ipairs({ 2, 5 }) do
+    local left = zeros
+    while left > 0 and m % prime == 0 do
+      m = m // prime
+      left = left - 1
+    end
+  end
+  -- Long division, with every sum held below `m`, which may be near 2^63, by unsigned comparison.
+  local rest = 0
+  local function plus(a: integer, b: integer): integer
+    local sum = a + b
+    return if math.ult(sum, m) then sum else sum - m end
+  end
+  for i = 1, #digits do
+    local twice = plus(rest, rest)
+    local five = plus(plus(twice, twice), rest)
+    rest = plus(plus(five, five), (String.byte_at(digits, i) - 48) % m)
+  end
+  return rest == 0
+end
+
+--- Whether `v` is a multiple of `m`: exact where `m` is whole, and for the rest within the rounding of the
 --- quotient, so 0.3 is a multiple of 0.1 while 1e-10 is not one of 1; a quotient past 2^53 has no exact whole part
 --- to test, and is not one.
-local function multiple(v: number, m: number): boolean
-  local vi, mi = math.tointeger(v), math.tointeger(m)
-  if vi ~= nil and mi ~= nil then return vi % mi == 0 end
-  local q = v / m
+local function multiple(v: number | Json.Number, m: number): boolean
+  local mi = math.tointeger(m)
+  local n: number
+  if v is number then
+    local vi = math.tointeger(v)
+    if vi ~= nil and mi ~= nil then return vi % mi == 0 end
+    n = v
+  else
+    local text = tostring(v)
+    if mi ~= nil then return names_an_integer(text) and whole_multiple(text, mi) end
+    n = assert(tonumber(text), "a JSON number is one to Lua")
+  end
+  local q = n / m
   if q ~= q or math.abs(q) >= 2 ^ 53 then return false end
   local whole = math.floor(q + 0.5)
-  return math.abs(q - whole) <= math.max(math.abs(q), 1) * 1e-12 and (whole ~= 0 or v == 0)
+  return math.abs(q - whole) <= math.max(math.abs(q), 1) * 1e-12 and (whole ~= 0 or n == 0)
 end
 
 --- The failure of a check past [`MAX_STEPS`].
@@ -758,11 +797,87 @@ local function shallow(build: Build, v: Json.Value, depth: integer): boolean
   return true
 end
 
---- `v` as the schema prints it in a message.
+--- The most bytes of a value a message holds.
+local MOST_SHOWN <const> = 40
+
+--- The most members of an object a message looks at: they are put in order to be shown.
+local MOST_MEMBERS <const> = 16
+
+--- `text` cut at the end of a character to `most` bytes or up to three fewer.
+local function cut(text: string, most: integer): string
+  local last = most
+  while last > 0 and (text:byte(last + 1) or 0) & 0xC0 == 0x80 do last = last - 1 end
+  return text:sub(1, last)
+end
+
+--- Appends the JSON of `v` to `parts`, which hold `length` bytes, and returns what they hold then; past
+--- [`MOST_SHOWN`] it leaves off, so its cost does not grow with the value. Nil where a string is not UTF-8.
+local function spell(parts: mut {string}, length: integer, v: Json.Value): integer?
+  local function put(text: string)
+    parts[#parts + 1] = text
+    length = length + #text
+  end
+  if v is string then
+    -- Longer than is shown even where the cut drops the most.
+    local text, _ = Json.encode(cut(v, MOST_SHOWN + 3))
+    if text == nil then return nil end
+    put(text)
+    return length
+  end
+  local _, items, members = read(v)
+  if items ~= nil then
+    put("[")
+    for i, each in ipairs(items) do
+      if length > MOST_SHOWN then return length end
+      if i > 1 then put(",") end
+      local now = spell(parts, length, each)
+      if now == nil then return nil end
+      length = now
+    end
+    put("]")
+  elseif members ~= nil then
+    local names: mut {string} = {}
+    for name in pairs(members) do
+      names[#names + 1] = name
+      if #names > MOST_MEMBERS then
+        put("{...}")
+        return length
+      end
+    end
+    table.sort(names)
+    put("{")
+    for i, name in ipairs(names) do
+      if length > MOST_SHOWN then return length end
+      if i > 1 then put(",") end
+      local now = spell(parts, length, name)
+      if now == nil then return nil end
+      length = now
+      put(":")
+      now = spell(parts, length, members[name]!)
+      if now == nil then return nil end
+      length = now
+    end
+    put("}")
+  else
+    local big = Json.as_number(v)
+    if big ~= nil then
+      put(tostring(big):sub(1, MOST_SHOWN + 1))
+    else
+      local text, _ = Json.encode(v)
+      if text == nil then return nil end
+      put(text)
+    end
+  end
+  return length
+end
+
+--- `v` as the schema prints it in a message: its JSON, cut where it is long, an object of many members as `{...}`.
 local function shown(v: Json.Value): string
-  local text, _ = Json.encode(v)
-  if text == nil then return "the value" end
-  if #text > 40 then return text:sub(1, 37) .. "..." end
+  local parts: mut {string} = {}
+  local length = spell(parts, 0, v)
+  if length == nil then return "the value" end
+  local text = table.concat(parts)
+  if length > MOST_SHOWN then return cut(text, MOST_SHOWN - 3) .. "..." end
   return text
 end
 
@@ -824,16 +939,16 @@ function S.check(build: Build, node: Node, v: Json.Value, at: integer, depth: in
     local n = numeric(v)!
     local lo, hi, xlo, xhi, m = node.minimum, node.maximum, node.exclusive_minimum, node.exclusive_maximum,
       node.multiple_of
-    if lo ~= nil and n < lo then
+    if lo ~= nil and below(n, lo) then
       return refuse(build, at, shown(v) .. " is less than the minimum, " .. shown(lo))
     end
-    if hi ~= nil and n > hi then
+    if hi ~= nil and below(hi, n) then
       return refuse(build, at, shown(v) .. " is more than the maximum, " .. shown(hi))
     end
-    if xlo ~= nil and n <= xlo then
+    if xlo ~= nil and not below(xlo, n) then
       return refuse(build, at, shown(v) .. " is not above " .. shown(xlo) .. " (exclusiveMinimum)")
     end
-    if xhi ~= nil and n >= xhi then
+    if xhi ~= nil and not below(n, xhi) then
       return refuse(build, at, shown(v) .. " is not below " .. shown(xhi) .. " (exclusiveMaximum)")
     end
     if m ~= nil and not multiple(n, m) then

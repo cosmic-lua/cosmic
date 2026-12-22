@@ -3274,9 +3274,75 @@ static enum same_kind same_kind_of (lua_State *L, int idx, lua_Integer *count,
   return marked || numbers > 0 ? SAME_ARRAY : SAME_OBJECT;
 }
 
-/* The value of the number at `idx`, a Lua number or a big number, as a
- * double: Json.diff compares numbers so, as tonumber reads a big one. */
-static lua_Number same_number (lua_State *L, int idx) {
+/* A JSON number's text taken apart: 0.d1d2d3... times ten to `point`,
+ * where d1, at `at`, is its first digit that is not 0. Zero has no such
+ * digit: `at` is `end`. A point may stand between two digits. */
+struct decimal {
+  const char *at, *end;
+  int64_t point;
+  bool negative;
+};
+
+/* The farthest an exponent is read. No text is long enough for its digits
+ * to bring one past it back, so two numbers of one sign past it, such as
+ * 1e2000000000000000000 and 1e3000000000000000000, are told apart by
+ * their digits alone. */
+#define MOST_EXPONENT ((int64_t)1 << 60)
+
+/* The number `s[0..n)`, which is_json_number accepts, taken apart. */
+static struct decimal decimal_of (const char *s, size_t n) {
+  struct decimal d = { .at = s, .end = s + n, .point = 0, .negative = false };
+  if (n > 0 && *s == '-') {
+    d.negative = true;
+    d.at++;
+  }
+  const char *mark = d.at;
+  while (mark < d.end && *mark != 'e' && *mark != 'E') mark++;
+  int64_t exponent = 0;
+  if (mark < d.end) {
+    const char *c = mark + 1;
+    bool below = *c == '-';
+    if (*c == '-' || *c == '+') c++;
+    for (; c < d.end && exponent < MOST_EXPONENT / 10; c++) exponent = exponent * 10 + (*c - '0');
+    if (c < d.end) exponent = MOST_EXPONENT;
+    if (below) exponent = -exponent;
+  }
+  d.end = mark;
+  bool fraction = false;
+  for (; d.at < d.end && (*d.at == '0' || *d.at == '.'); d.at++) {
+    if (*d.at == '.') {
+      fraction = true;
+    } else if (fraction) {
+      d.point--;
+    }
+  }
+  for (const char *c = d.at; !fraction && c < d.end && *c != '.'; c++) d.point++;
+  d.point += exponent;
+  return d;
+}
+
+/* How the numbers `a` and `b` compare, exactly: -1, 0 or 1. */
+static int compare_decimals (struct decimal a, struct decimal b) {
+  bool a_zero = a.at == a.end, b_zero = b.at == b.end;
+  if (a_zero && b_zero) return 0;
+  if (a_zero) return b.negative ? 1 : -1;
+  if (b_zero) return a.negative ? -1 : 1;
+  if (a.negative != b.negative) return a.negative ? -1 : 1;
+  int above = a.negative ? -1 : 1;
+  if (a.point != b.point) return a.point > b.point ? above : -above;
+  while (a.at < a.end || b.at < b.end) {
+    if (a.at < a.end && *a.at == '.') a.at++;
+    if (b.at < b.end && *b.at == '.') b.at++;
+    char x = a.at < a.end ? *a.at++ : '0';
+    char y = b.at < b.end ? *b.at++ : '0';
+    if (x != y) return x > y ? above : -above;
+  }
+  return 0;
+}
+
+/* The number at `idx`, a Lua number or a big number, as a double: a big
+ * one as tonumber reads its text. */
+static lua_Number nearest_double (lua_State *L, int idx) {
   if (lua_type(L, idx) == LUA_TNUMBER) return lua_tonumber(L, idx);
   lua_Number x = 0;
   if (lua_getiuservalue(L, idx, 1) == LUA_TSTRING && lua_stringtonumber(L, lua_tostring(L, -1)) != 0) {
@@ -3285,6 +3351,45 @@ static lua_Number same_number (lua_State *L, int idx) {
   }
   lua_pop(L, 1);
   return x;
+}
+
+/* The integer or big number at `idx` taken apart: the text of an integer
+ * is written to `buffer`. Pushes one value, which holds a big one's text. */
+static struct decimal push_decimal (lua_State *L, int idx, char buffer[32]) {
+  size_t n;
+  const char *s = buffer;
+  if (lua_isinteger(L, idx)) {
+    n = (size_t)snprintf(buffer, 32, LUA_INTEGER_FMT, (LUAI_UACINT)lua_tointeger(L, idx));
+    lua_pushnil(L);
+  } else {
+    lua_getiuservalue(L, idx, 1);
+    s = lua_tolstring(L, -1, &n);
+  }
+  return decimal_of(s, n);
+}
+
+/* How the numbers at `a` and `b`, each a Lua number or a big number,
+ * compare: -1, 0 or 1, or 2 where one is NaN. Exactly, but where one is a
+ * float: a float is the double nearest what a text said, so both are
+ * compared as doubles. */
+static int compare_numbers (lua_State *L, int a, int b) {
+  bool floats = (lua_type(L, a) == LUA_TNUMBER && !lua_isinteger(L, a)) ||
+                (lua_type(L, b) == LUA_TNUMBER && !lua_isinteger(L, b));
+  if (floats) {
+    lua_Number x = nearest_double(L, a), y = nearest_double(L, b);
+    if (x != x || y != y) return 2;
+    return x < y ? -1 : x > y;
+  }
+  if (lua_isinteger(L, a) && lua_isinteger(L, b)) {
+    lua_Integer x = lua_tointeger(L, a), y = lua_tointeger(L, b);
+    return x < y ? -1 : x > y;
+  }
+  char a_buffer[32], b_buffer[32];
+  struct decimal x = push_decimal(L, a, a_buffer);
+  struct decimal y = push_decimal(L, b, b_buffer);
+  int found = compare_decimals(x, y);
+  lua_pop(L, 2);
+  return found;
 }
 
 /* Whether the values at `a` and `b`, `level` tables deep, are one JSON
@@ -3301,8 +3406,11 @@ static int same_values (lua_State *L, int a, int b, int level) {
   if (ka == SAME_OTHER || kb == SAME_OTHER) return -1;
   if (ka != kb) return 0;
   if (ka == SAME_NUMBER) {
-    lua_Number x = same_number(L, a), y = same_number(L, b);
-    return x == y || (x != x && y != y);
+    int found = compare_numbers(L, a, b);
+    if (found != 2) return found == 0;
+    /* NaN is itself, so that no value differs from itself. */
+    lua_Number x = nearest_double(L, a), y = nearest_double(L, b);
+    return x != x && y != y;
   }
   if (ka == SAME_SCALAR) return lua_rawequal(L, a, b);
   if (level + 1 > MAX_DEPTH) return -1;
@@ -3391,6 +3499,25 @@ static int json_as_number (lua_State *L) {
   return 1;
 }
 
+/* compare_numbers(a, b): -1, 0 or 1 as `a` is below, equal to or above
+ * `b`, each a Lua number or a big number; nil where one is anything else,
+ * or NaN. */
+static int json_compare_numbers (lua_State *L) {
+  for (int i = 1; i <= 2; i++) {
+    if (lua_type(L, i) != LUA_TNUMBER && luaL_testudata(L, i, NUMBER_TYPE) == NULL) {
+      lua_pushnil(L);
+      return 1;
+    }
+  }
+  int found = compare_numbers(L, 1, 2);
+  if (found == 2) {
+    lua_pushnil(L);
+  } else {
+    lua_pushinteger(L, found);
+  }
+  return 1;
+}
+
 /* The text of the big number at `idx`, on the stack. */
 static int number_tostring (lua_State *L) {
   luaL_checkudata(L, 1, NUMBER_TYPE);
@@ -3425,6 +3552,7 @@ static const luaL_Reg module[] = {
   {"with_holes", json_with_holes}, {"classify", json_classify},
   {"same", json_same},
   {"number", json_number},     {"as_number", json_as_number},
+  {"compare_numbers", json_compare_numbers},
   {NULL, NULL},
 };
 
