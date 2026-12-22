@@ -128,6 +128,9 @@ local function test_a_failure_points_at_the_value()
       '"b":{"items":{"type":"integer"}}}}')
   local _, union_failed = unions:check(decoded('{"a":["x",[2],[3,2],[]],"b":[1,"y"]}'))
   assert(assert(union_failed).path == "/b/1", tostring(assert(union_failed).path))
+  local items = schema_of('{"items":{"anyOf":[{"type":"string"},{"minimum":2}]}}')
+  local _, item_failed = items:check(decoded("[3,1]"))
+  assert(assert(item_failed).path == "/1", tostring(assert(item_failed).path))
   local closed = schema_of('{"properties":{"a":{}},"additionalProperties":false}')
   local _, extra_failed = closed:check(decoded('{"a":1,"zz":2}'))
   local extra = assert(extra_failed)
@@ -368,7 +371,7 @@ local function bench_check_1000_records(b: Bench.B)
   end
 end
 
---- A union under a member of a long name: each item fails a branch, which must not spell the name again.
+--- A union under a member of a long name: each item fails two branches, which must not escape the name again.
 local function bench_check_2000_unions_under_a_long_name(b: Bench.B)
   local schema = schema_of('{"additionalProperties":{"items":{"anyOf":[{"type":"string"},{"type":"null"},{"type":"integer"}]}}}')
   local items: mut {Json.Value} = {}

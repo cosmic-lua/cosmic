@@ -156,10 +156,10 @@ local record Build
   mut nodes: integer
   --- The steps that lead from the value being checked to the ones inside it now read: a member's name, or an item's
   --- index from 1. A check at depth `at` of them reads the first `at`; those past it are an earlier check's.
-  place: mut {integer: string | integer}
+  mut place: mut {integer: string | integer}
   --- The JSON Pointer of the first `i` steps of `place`, by `i`, for each `i` to `spelled`: spelled once for a place,
   --- since each failing branch of an `anyOf` names it, and a name may be long.
-  pointers: mut {integer: string}
+  mut pointers: mut {integer: string}
   mut spelled: integer
   --- The steps the check now running has taken.
   mut steps: integer
@@ -244,7 +244,7 @@ local function refuse(build: Build, at: integer, message: string): Failure
   return fail(build.pointers[at] or "", message)
 end
 
---- Makes `step` the one after the first `at` of `build.place`.
+--- Makes `step` the one after the first `at` of `build.place`, and forgets the pointers spelled past those.
 local function enter(build: Build, at: integer, step: string | integer)
   build.place[at + 1] = step
   if build.spelled > at then build.spelled = at end
@@ -1034,9 +1034,10 @@ local class Compiled is JsonSchema.Schema
       return nil, fail("", "the value is nested past 64 levels")
     end
     self.build.steps = 0
-    self.build.spelled = 0
     self.build.too_deep = nil
     local why = S.check(self.build, assert(self.build.root), value, 0, 0)
+    -- Names from the value may be long, and the schema may outlive it by far.
+    self.build.place, self.build.pointers, self.build.spelled = {}, {}, 0
     if why ~= nil then return nil, why end
     return true
   end
