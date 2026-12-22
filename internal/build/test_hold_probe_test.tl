@@ -11,6 +11,7 @@
 local Array = require("cosmic.array")
 local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
+local Proc = require("cosmic.proc")
 local Store = require("cosmic.store")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
@@ -65,6 +66,15 @@ local function test_a_held_worker_runs_its_core_by_no_name()
   end
   -- A test that lays out a program reads the core's bytes.
   assert(readable > 0, "no name of the core reads: " .. table.concat(names, " "))
+end
+
+--- The program's own name for itself reads, though it runs for no one: a
+--- program that hashes its own file is tested as it is run. A root
+--- runner's worker runs a copy of the core, which its hold does not name.
+local function test_a_held_worker_reads_its_program_by_its_own_name()
+  local own = assert(Proc.executable())
+  local bytes = assert(Fs.read(own))
+  assert(#bytes == assert(sys.stat("/proc/self/exe")).size, own .. " is not the running core")
 end
 
 --- The store a held worker attaches is read through the descriptor its
