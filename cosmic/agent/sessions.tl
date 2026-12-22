@@ -54,10 +54,14 @@
 ---     systems       each system prompt sent, once (requests.system)
 ---     shapes        each body sent less messages and system, once
 ---                   (requests.shape): a request's whole body is its
----                   shape, its system prompt, messages 1 to seq-1 (from
----                   the last summary on, where cosmic asked for one) and
+---                   shape, its system prompt, messages 1 to seq-1 and
 ---                   diagnostics naming the id of the reply before
----                   (null for none)
+---                   (null for none). Where cosmic asked the model
+---                   for a summary, the reply after it holds it as a
+---                   compaction block, and `carried`: from then on a
+---                   request sends the summary, the `carried` messages
+---                   before that reply, and what follows, and the
+---                   request for a summary all but the newest step
 ---
 --- A database of an older version is brought up to date as it opens. There is no
 --- way back: an older cosmic refuses a newer one's database.
@@ -684,7 +688,8 @@ function Sessions.read(db: Sqlite.Handle, id: integer): Sessions.History?, strin
     end
     local who = "?"
     if role == "user" then who = "user" elseif role == "assistant" then who = "assistant" end
-    table.insert(messages, { seq = seq, role = who, parts = parts, usage = by_seq[seq] })
+    table.insert(messages, { seq = seq, role = who, parts = parts,
+      usage = if role == "assistant" then by_seq[seq] else nil end })
   end
   return { id = id, cwd = row:text(1), started = row:text(2), model = row:text(3), cost = row:number(4),
     messages = messages }, ""

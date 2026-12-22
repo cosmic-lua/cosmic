@@ -847,7 +847,9 @@ end
 local function after_summary(s: Agent.Session, summary: Json.Value, from: integer, upto: integer): {Json.Value}
   local block: Json.Value = { type = "compaction", content = summary }
   local out: mut {Json.Value} = {}
-  local first = Json.object_of(s.messages[from])
+  local given = Json.object_of(s.messages[from])
+  -- One headed by an older summary is headed by this one instead.
+  local first = if given ~= nil and begins_anew(given) then Json.object_of(without_summary(given)) else given end
   local start = from
   if from <= upto and first ~= nil and first["role"] == "assistant" then
     local headed: mut {string: Json.Value} = {}
@@ -874,21 +876,21 @@ end
 --- how many messages before it the summary leaves out: they go after the summary, and what it covers is not sent.
 local function sent_of(s: Agent.Session, upto: integer): {Json.Value}
   local at = s.compacted_at
-  local message = if at ~= nil and at <= upto then Json.object_of(s.messages[at]) else nil end
+  local message = if at ~= nil then Json.object_of(s.messages[at]) else nil end
   local carried = Json.integer_of(message and message["carried"])
   local out: mut {Json.Value} = {}
   local from = 1
-  if at ~= nil and message ~= nil and carried ~= nil then
+  if at ~= nil and message ~= nil and carried ~= nil and upto >= at - carried then
     for _, item in ipairs(Json.array_of(message["content"]) or {}) do
       local block = Json.object_of(item)
       if block ~= nil and block["type"] == "compaction" and block["content"] is string then
-        for _, m in ipairs(after_summary(s, block["content"]!, at - carried, at - 1)) do
+        for _, m in ipairs(after_summary(s, block["content"]!, at - carried, math.min(at - 1, upto))) do
           out[#out + 1] = m
         end
         break
       end
     end
-    local rest = without_summary(message)
+    local rest = if at <= upto then without_summary(message) else nil end
     if rest ~= nil then out[#out + 1] = rest end
     from = at + 1
   end
@@ -922,12 +924,16 @@ local function to_read(s: Agent.Session): integer
   return total
 end
 
---- The most tokens a reply of `s` may be, of `most`: a quarter of what the model takes, where that is less, since a
---- request whose input and `max_tokens` pass the model's context is refused.
-local function reply_tokens(s: Agent.Session, most: integer): integer
+--- The least a reply may be: with less room, the provider says that the request does not fit.
+local LEAST_TOKENS <const> = 1000
+
+--- The most tokens a reply of `s` may be, of `most`, to a request that reads `reads`: a quarter of what the model takes
+--- or what is left of it, where those are less, since a request whose input and `max_tokens` pass the model's context
+--- is refused.
+local function reply_tokens(s: Agent.Session, most: integer, reads: integer): integer
   local context = s.context
   if context == nil then return most end
-  return math.max(math.min(most, context // 4), 1)
+  return math.min(most, context // 4, math.max(context - reads, LEAST_TOKENS))
 end
 
 --- Where the newest step of `s` begins, which a summary leaves out so the model still reads it as it is: the user's
@@ -941,6 +947,23 @@ local function newest_of(s: Agent.Session): integer
   end
   return last
 end
+
+--- About how many tokens the newest step of `s` is.
+local function newest_tokens(s: Agent.Session): integer
+  local total = 0
+  for i = newest_of(s), #s.messages do
+    local message = Json.object_of(s.messages[i])
+    -- An older summary at its head is no part of the step.
+    if message ~= nil and begins_anew(message) then
+      message = Json.object_of(without_summary(message))
+    end
+    total = total + tokens_in(message and message["content"])
+  end
+  return total
+end
+
+--- About how many tokens the ask for a summary is.
+local ASK_TOKENS <const> = 300
 
 --- The key that names `s`, kept somewhere, to a provider: a hash of its directory and id, which says neither, and
 --- differs between the sessions of two directories (and so mostly of two machines) that have the same id.
@@ -956,7 +979,17 @@ local function input_of(s: Agent.Session, upto?: integer, summing?: boolean): Pr
   local summed = s.summed
   local sent = if upto ~= nil then sent_of(s, upto) elseif summing == true then sent_of(s, newest_of(s) - 1)
     elseif summed ~= nil then after_summary(s, summed, newest_of(s), last) else sent_of(s, last) end
-  local most = if upto ~= nil then 0 else reply_tokens(s, if summing == true then SUMMARY_TOKENS else MAX_TOKENS end) end
+  local most = MAX_TOKENS
+  if upto ~= nil then
+    most = 0
+  elseif s.context ~= nil then
+    -- Read only where the model's context is known: each message counted is read whole.
+    most = if summing == true then reply_tokens(s, SUMMARY_TOKENS, to_read(s) - newest_tokens(s) + ASK_TOKENS)
+      elseif summed ~= nil then reply_tokens(s, MAX_TOKENS, standing(s) + tokens_of(#summed) + newest_tokens(s))
+      else reply_tokens(s, MAX_TOKENS, to_read(s)) end
+  elseif summing == true then
+    most = SUMMARY_TOKENS
+  end
   return { model = s.model, effort = s.effort, system = s.system, where = s.where,
     tools = Tools.definitions(s.tools, s.commands), messages = sent,
     max_tokens = most,
@@ -1428,18 +1461,21 @@ local function crowded(s: Agent.Session): boolean
   end
   local most, reads, context = compact_at(s.context), to_read(s), s.context
   local newest, at = newest_of(s), s.compacted_at
-  -- Nothing came since the last summary but the newest step, which a summary leaves out.
-  if reads < most or newest <= (at or 1) then return false end
-  local before = reads - standing(s)
-  for i = newest, #s.messages do
-    local message = Json.object_of(s.messages[i])
-    before = before - tokens_in(message and message["content"])
+  if reads < most or newest <= 1 then return false end
+  if at ~= nil and newest <= at then
+    -- The newest step begins with the reply to the last summary: what is left to sum up is that summary and the step
+    -- it left out, where it left one out.
+    local message = Json.object_of(s.messages[at])
+    if newest < at or (Json.integer_of(message and message["carried"]) or 0) == 0 then
+      return false
+    end
   end
+  local before = reads - standing(s) - newest_tokens(s)
   -- Where what a summary would cover is little of it (the system prompt and the tools, or the newest step, are the
   -- most), it would save little, and be asked for at each step: only a request that would not fit is worth one then.
   if before >= most // 2 then return true end
-  return context ~= nil and reads + reply_tokens(s, MAX_TOKENS) > context and
-    before > reply_tokens(s, SUMMARY_TOKENS)
+  return context ~= nil and reads + reply_tokens(s, MAX_TOKENS, 0) > context and
+    before > reply_tokens(s, SUMMARY_TOKENS, 0)
 end
 
 --- Has `s`, gone on with, know what its last request read, from where it is kept.
@@ -1447,7 +1483,10 @@ local function learn_read(s: Agent.Session)
   local db, id = s.db, s.id
   if s.read ~= nil or s.provider.compact_at == nil or db == nil or id == nil then return end
   local last = Sessions.last_read(db, id)
-  if last ~= nil and last.seq <= #s.messages then s.read, s.read_to = last.tokens, last.seq end
+  -- One from before the last summary read what is no more sent.
+  if last ~= nil and last.seq <= #s.messages and last.seq >= (s.compacted_at or 0) then
+    s.read, s.read_to = last.tokens, last.seq
+  end
 end
 
 local function loop(s: Agent.Session): boolean, string
@@ -1473,6 +1512,12 @@ local function loop(s: Agent.Session): boolean, string
       if stopped(s) then
         s.summed = nil
         return stop(s)
+      end
+      -- The summary may have spent what was left.
+      local over_now = spent_why(s, spent)
+      if over_now ~= nil then
+        s.summed, s.spent = nil, true
+        return finish(s, false, over_now)
       end
     end
     local request = request_of(s)
@@ -1517,6 +1562,8 @@ local function loop(s: Agent.Session): boolean, string
       request.seq = #s.messages
     end
     local input_tokens = request.input_tokens
+    -- A count from before a summary is no more what the next request reads.
+    if summed ~= nil then s.read, s.read_to = nil, nil end
     -- A reply that says nothing of its usage counts as nothing, not as an empty conversation.
     if input_tokens ~= nil and input_tokens + (request.cache_read or 0) + (request.cache_write_5m or 0) +
         (request.cache_write_1h or 0) > 0 then

@@ -394,6 +394,56 @@ local function test_a_tool_result_that_passes_the_limit_is_sent_whole_after_a_su
   assert(has(later, after:sub(1, -2)) and has(later, "done") and has(later, "third question"), later)
 end
 
+local function test_two_large_steps_in_a_row_are_each_summed_up()
+  -- The step the first summary left out is what the second covers, with that summary.
+  local one, two = string.rep("x", 30000), string.rep("y", 30000)
+  local s, sent = session_on({ streamed_text("first answer", 16000), streamed_call("x", 17000),
+    streamed_text("summary one", 900), streamed_call("y", 13000), streamed_text("summary two", 900),
+    streamed_text("done", 12000), streamed_text("more", 12100) }, 32000, { agent_fixture.SAY })
+  assert(s:prompt("first question"))
+  s.tools = { { ...agent_fixture.SAY, run = function(input: Tools.Object, _: Tools.Context): Tools.Result
+    local text = input["text"]
+    return { text = if text is string then text:rep(30000) else "" end, is_error = false }
+  end } }
+  local ok, why = s:prompt("second question")
+  assert(ok, why)
+  assert(#sent == 6, tostring(#sent))
+  local asked = messages_sent(sent, 5)
+  assert(has(asked, "summary one") and has(asked, one) and not has(asked, two) and
+      not has(asked, "first question") and has(asked, "replaced by your summary"), asked:sub(1, 400))
+  local after = messages_sent(sent, 6)
+  assert(has(after, "summary two") and not has(after, "summary one") and has(after, two) and
+      not has(after, one), after:sub(1, 400))
+  assert(s:prompt("third question"))
+  local later = messages_sent(sent, 7)
+  assert(has(later, after:sub(1, -2)) and has(later, "third question"), later:sub(1, 400))
+end
+
+local function test_a_summary_takes_what_room_the_context_leaves()
+  local s, sent = session_on({ streamed_text("first answer", 29000), streamed_text("the summary", 900),
+    streamed_text("second answer", 400) }, 32000)
+  assert(s:prompt("first question"))
+  assert(s:prompt("second question"))
+  local most = Json.integer_of(sent[2]!["max_tokens"])!
+  assert(#sent == 3 and most > 2000 and most + 29000 < 32000, tostring(most))
+end
+
+local function test_a_summary_with_no_usage_after_it_is_not_asked_for_twice()
+  local bare = chunk('{"choices":[{"delta":{"content":"hm"},"finish_reason":"stop"}]}') .. "data: [DONE]\n\n"
+  local s, sent = session_on({ streamed_text("first answer", 38400), streamed_text("the summary", 900), bare,
+    streamed_text("third answer", 500) }, 64000)
+  assert(s:prompt("first question") and s:prompt("second question") and s:prompt("third question"))
+  assert(#sent == 4, tostring(#sent))
+end
+
+local function test_a_summary_that_spends_the_budget_ends_the_turn()
+  local s, sent = session_on({ streamed_text("first answer", 38400), streamed_text("the summary", 900) }, 64000)
+  assert(s:prompt("first question"))
+  s.budget = { cost = 0.005 }
+  local ok, why = s:prompt("second question")
+  assert(not ok and s.spent and has(why, Agent.BUDGET_SPENT) and #sent == 2 and s.summed == nil, why)
+end
+
 local function test_a_session_gone_on_with_is_summed_up_by_its_size()
   local s, sent = session_on({ streamed_text("the summary", 900), streamed_text("answer", 400) }, 64000, nil,
     agent_fixture.history(10, 12000))
