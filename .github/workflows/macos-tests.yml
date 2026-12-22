@@ -1,0 +1,76 @@
+# Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
+# JSON5 read alike; a longer script lives under .github/scripts/.
+{
+  name: "macos-tests",
+
+  # The tests a branch names, on macOS alone, for a change only macOS can
+  # show right (doc/contributing.md): boot and those tests, where ci.yml's
+  # run with `macos` takes the whole daily run's time for each try. It
+  # stands on no verdict and saves none, nor any cache.
+  "on": {
+    workflow_dispatch: {
+      inputs: {
+        tests: {
+          description: "The test files, or what else `cosmic test` takes, with spaces between",
+          type: "string",
+          required: true,
+        },
+      },
+    },
+  },
+
+  permissions: {contents: "read"},
+
+  # A newer try on a branch replaces the one before: macOS runners are few.
+  concurrency: {
+    group: "macos-tests-${{ github.ref }}",
+    "cancel-in-progress": true,
+  },
+
+  jobs: {
+    tests: {
+      "runs-on": "macos-15",
+      "timeout-minutes": 40,
+      defaults: {
+        run: {"working-directory": "ci", shell: "sh"},
+      },
+      steps: [
+        {
+          uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
+        },
+
+        # The pinned zig, the macOS leg's zig build outputs and the CI
+        # driver (.github/actions/leg-setup).
+        {
+          name: "set up the leg",
+          uses: "./.github/actions/leg-setup",
+          with: {leg: "macos-aarch64", shell: "sh"},
+        },
+
+        # As fuzz.yml's build: zig reads a restored file as a changed one
+        # (ci/zig_restat.tl). With every platform's core, as the leg promises.
+        {
+          name: "build and boot",
+          run: "cosmic-ci zig-restat && cd .. && COSMIC_ZIG_CACHE=\"$COSMIC_ZIG_CACHE_SEED/zig-cache\" bin/zig build boot -Dboot-cores=all",
+        },
+
+        # $TESTS unquoted, for a word each; read from the environment, so
+        # that no input is part of the script. The rest is as on ci.yml's
+        # macOS leg: what it promises (ci/capabilities.json), how much longer
+        # a test may take (ci/orchestration.tl's `slowdowns`), and no fuzzing.
+        {
+          name: "run the tests",
+          "working-directory": ".",
+          env: {
+            TESTS: "${{ inputs.tests }}",
+            COSMIC_TEST_LEG: "macos-aarch64",
+            COSMIC_TEST_PROMISES: "all_cores,relaunch,processors,path:/bin/sh,unix_socket,loopback,path:/usr/bin/env,path:/etc/passwd",
+            COSMIC_TEST_SLOWDOWN: "3",
+            FUZZ_ITERS: "0",
+          },
+          run: "bin/cosmic test ${TESTS:?names no test}",
+        },
+      ],
+    },
+  },
+}
