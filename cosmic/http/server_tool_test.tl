@@ -48,8 +48,7 @@ end
 ]]))
   local items: mut {string:string} = {}
   local result: Child.Result? = nil
-  assert(Server.serve{
-    listeners = { Net.tcp("127.0.0.1", 0) },
+  local troubles = assert(Server.serving({
     handle = function(req: Server.Request): Server.Reply
       local key = req.path:match("^/items/(.+)$")
       if key == nil then return { status = 404 } end
@@ -64,15 +63,13 @@ end
       if value == nil then return { status = 404, body = "no " .. key } end
       return { status = 200, headers = { ["Content-Type"] = "text/plain" }, body = value }
     end,
-    on_ready = function(addresses: {Net.Address}, server: Net.Server)
-      local listening = assert(addresses[1], "the server listens")
-      local base = "http://127.0.0.1:" .. tostring(assert(listening.port))
-      local started = Test.cosmic({ "--standalone", script, base },
-        { stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60) })
-      result = assert(Child.run(started.argv, started.options))
-      server:stop()
-    end,
-  })
+  }, function(address: Net.Address)
+    local base = "http://127.0.0.1:" .. tostring(assert(address.port))
+    local started = Test.cosmic({ "--standalone", script, base },
+      { stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60) })
+    result = assert(Child.run(started.argv, started.options))
+  end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
   local result_value = result
   assert(result_value ~= nil, "the server never became ready")
   assert(result_value.code == 0, tostring(result_value.code) .. " " .. tostring(result_value.stderr))
@@ -109,8 +106,7 @@ end
 ]]))
   local targets: mut {string} = {}
   local result: Child.Result? = nil
-  assert(Server.serve{
-    listeners = { Net.tcp("127.0.0.1", 0) },
+  local troubles = assert(Server.serving({
     handle = function(req: Server.Request): Server.Reply
       targets[#targets + 1] = req.target
       local names = assert(Url.segments(req.path))
@@ -118,15 +114,13 @@ end
       if body == nil then return { status = 404 } end
       return { status = 200, body = body }
     end,
-    on_ready = function(addresses: {Net.Address}, server: Net.Server)
-      local listening = assert(addresses[1], "the server listens")
-      local base = "http://127.0.0.1:" .. tostring(assert(listening.port))
-      local started = Test.cosmic({ "--standalone", script, base },
-        { stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60) })
-      result = assert(Child.run(started.argv, started.options))
-      server:stop()
-    end,
-  })
+  }, function(address: Net.Address)
+    local base = "http://127.0.0.1:" .. tostring(assert(address.port))
+    local started = Test.cosmic({ "--standalone", script, base },
+      { stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60) })
+    result = assert(Child.run(started.argv, started.options))
+  end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
   local result_value = result
   assert(result_value ~= nil, "the server never became ready")
   assert(result_value.code == 0, tostring(result_value.code) .. " " .. tostring(result_value.stderr))
