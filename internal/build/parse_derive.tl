@@ -20,6 +20,7 @@ local Rewrite = require("lang.rewrite")
 local SourceParse = require("internal.build.source_parse")
 local Sqlite = require("cosmic.sqlite")
 local SyntaxDerivation = require("internal.build.syntax_derivation")
+local Doctest = require("internal.build.doctest")
 local type Derivation = require("internal.build.derivation")
 
 local record ParseDerive
@@ -126,6 +127,31 @@ function ParseDerive.line(file: string, problem: SourceParse.Problem): string
     problem.fix
 end
 
+--- `words` of the parser over `source`, the source of a guide's module, with each line they name (` on line 7`, ` before line
+--- 9`) said as the guide's own.
+local function in_the_guide(source: string, words: string): string
+  return (words:gsub("( line )(%d+)", function(before: string, digits: string): string
+    local at = assert(math.tointeger(tonumber(digits)), "digits name an integer")
+    local line = Doctest.relocate(source, at)
+    if line == nil then return " generated line " .. digits end
+    return before .. tostring(line)
+  end))
+end
+
+--- [`ParseDerive.line`] for `problem` of the text `source`, which the parser read for `file`. Where that is the module written
+--- from a guide ([`internal.build.doctest`]), the line names the guide's own lines, and says so where the place is in what is
+--- written around the examples.
+local function told(file: string, problem: SourceParse.Problem, source: string): string
+  if not Doctest.made(source) then return ParseDerive.line(file, problem) end
+  local said = in_the_guide(source, problem.msg) .. " (" .. problem.code .. "): " .. in_the_guide(source, problem.fix)
+  local place = Doctest.syntax_place(source, problem.y, problem.x)
+  if place == nil then
+    return file .. ": the helpers internal/build/doctest/generate.tl adds to every guide, generated line " ..
+      tostring(problem.y) .. ":" .. tostring(problem.x) .. ": " .. said
+  end
+  return file .. ":" .. tostring(place.line) .. ":" .. tostring(place.column) .. ": " .. said
+end
+
 --- Puts the collector back in the mode `previous` names: what the switch to the generational one returned.
 local function restore_collector(previous: string)
   if previous == "incremental" then
@@ -198,12 +224,12 @@ function ParseDerive.derive(db: Sqlite.Handle, own: boolean, fresh: {Derivation.
       -- readers that take the first line of this message for the whole of it take several (`left_out` in
       -- internal/build/importer.tl, and the line `cosmic fix` says once for a file its own parse refused): a file with two syntax
       -- errors takes two runs.
-      local message = ParseDerive.line(one.file, first)
+      local message = told(one.file, first, read.text)
       local repaired = repaired_of(source, read)
       if repaired ~= nil then
         local lines: mut {string} = {}
         for _, p in ipairs(read.syntax) do
-          lines[#lines + 1] = ParseDerive.line(one.file, p)
+          lines[#lines + 1] = told(one.file, p, read.text)
         end
         message = table.concat(lines, "\n")
       end
