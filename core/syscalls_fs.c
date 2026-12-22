@@ -88,12 +88,6 @@ static const char *mode_kind (mode_t mode) {
   return "other";
 }
 
-/* Whether a directory entry is "." or "..", which no listing includes. */
-static bool is_dot_entry (const char *name) {
-  return name[0] == '.' &&
-         (name[1] == '\0' || (name[1] == '.' && name[2] == '\0'));
-}
-
 static void push_field (lua_State *L, const char *name, lua_Integer value) {
   lua_pushinteger(L, value);
   lua_setfield(L, -2, name);
@@ -485,7 +479,7 @@ static int open_resolved_once (lua_State *L, const char *path, int flags, int mo
   /* Its bytes are every module's: a test that started this process is
    * told so (core/store.c's `observed`), before the walk, so an open
    * then refused is told too, which only reruns a test more. */
-  cosmic_store_observe_all("it opened the program's file");
+  cosmic_store_observe_file();
   int held;
   int refused = walk_judged(path, follow, artifact, &held);
   if (refused != 0) return cosmic_fail(L, refused == ENOENT || refused == ENOTDIR ? EACCES : refused);
@@ -543,7 +537,7 @@ COSMIC_SYSCALL(open, 3) {
     struct stat st;
     refused = fstat(fd, &st) != 0 ? errno : artifact_through_descriptor(path, follow, artifact, &st);
     if (refused == 0 && (uint64_t)st.st_dev == artifact->device && (uint64_t)st.st_ino == artifact->inode)
-      cosmic_store_observe_all("it opened the program's file");
+      cosmic_store_observe_file();
 #if defined(__linux__)
     if (refused == 0 && truncating) refused = truncate_opened(fd, flags);
 #endif
@@ -1313,7 +1307,7 @@ COSMIC_SYSCALL(chown, 3) {
  * deleted with, not followed. A name already gone is not a failure.
  * Entries are removed in passes over a rewound directory, so one a pass
  * misses to a concurrent change is found by the next. */
-int cosmic_remove_entry (int parent, const char *name, int depth) {
+static int remove_entry (int parent, const char *name, int depth) {
   if (depth > REMOVE_DEPTH_MAX) return ENAMETOOLONG;
   int fd = openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
   if (fd < 0) {
@@ -1344,14 +1338,14 @@ int cosmic_remove_entry (int parent, const char *name, int depth) {
         }
         break;
       }
-      if (is_dot_entry(entry->d_name)) continue;
+      if (cosmic_dot_entry(entry->d_name)) continue;
       found = true;
       int here = dirfd(dir);
       if (here < 0) {
         closedir(dir);
         return EBADF;
       }
-      int number = cosmic_remove_entry(here, entry->d_name, depth + 1);
+      int number = remove_entry(here, entry->d_name, depth + 1);
       if (number != 0) {
         closedir(dir);
         return number;
@@ -1380,7 +1374,7 @@ COSMIC_SYSCALL(remove_tree, 1) {
   memcpy(room, path, length + 1);
   while (length > 1 && room[length - 1] == '/') room[--length] = '\0';
   if (strcmp(room, "/") == 0) return cosmic_fail_effect(L, EINVAL);
-  int number = cosmic_remove_entry(AT_FDCWD, room, 0);
+  int number = remove_entry(AT_FDCWD, room, 0);
   /* A part of the path that is no directory leaves nothing there to
    * remove, as a name that is not there. */
   if (number == ENOTDIR) number = 0;
@@ -1420,7 +1414,7 @@ COSMIC_SYSCALL(readdir, 1) {
       }
       break;
     }
-    if (is_dot_entry(entry->d_name)) {
+    if (cosmic_dot_entry(entry->d_name)) {
       continue;
     }
     /* The entry says what it is for free on every filesystem that

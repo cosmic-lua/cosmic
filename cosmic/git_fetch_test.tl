@@ -137,9 +137,10 @@ local function test_index_pack_keeps_a_pack_that_reads_back(tmp: string)
   assert(none == nil and tostring(trouble):find("checksum", 1, true) ~= nil, tostring(trouble))
 end
 
---- Deltas on an entry of the pack, by offset and by name, and on an
---- object of the store alone, are resolved; a base found nowhere is
---- refused.
+--- Deltas on an entry of the pack, by offset and by name, are resolved.
+--- A thin pack, whose delta stands on an object the pack does not hold,
+--- is refused and nothing of it kept, whether the store holds the base
+--- or not.
 local function test_index_pack_resolves_deltas(tmp: string)
   local root = tmp .. "/r"
   empty(root)
@@ -172,15 +173,15 @@ local function test_index_pack_resolves_deltas(tmp: string)
   for _, text in ipairs({ base, base .. "three\n", base .. "four\n" }) do
     assert(assert(other:read(blob_oid(text))).data == text, text)
   end
-  -- A thin pack: the base is in the store, not the pack.
   local d3 = delta(base, "five\n")
-  n, why = repo:index_pack(seal({ entry_header(7, #d3) .. Codec.unhex(base_oid)! .. zip(d3) }, 1))
-  assert(n == 1, tostring(why))
-  assert(assert(repo:read(blob_oid(base .. "five\n"))).data == base .. "five\n")
-  local nowhere = Codec.unhex(blob_oid("absent"))!
-  local none, trouble = repo:index_pack(seal({ entry_header(7, #d3) .. nowhere .. zip(d3) }, 1))
-  assert(none == nil and tostring(trouble):find("neither in the pack nor in the store", 1, true) ~= nil,
-    tostring(trouble))
+  assert(repo:has(base_oid))
+  for _, on in ipairs({ base_oid, blob_oid("absent") }) do
+    local none, trouble = repo:index_pack(seal({ entry_header(7, #d3) .. Codec.unhex(on)! .. zip(d3) }, 1))
+    assert(none == nil and tostring(trouble):find("a delta's base is not in the pack", 1, true) ~= nil,
+      tostring(trouble))
+  end
+  assert(not repo:has(blob_oid(base .. "five\n")))
+  assert(#assert(Fs.list(root .. "/.git/objects/pack")) == 2, "a refused pack was kept")
 end
 
 --- A fetch keeps the pack where it starts in the reply, after the lines
@@ -390,7 +391,8 @@ local function test_fetch_passes_classical_to_http(tmp: string)
   assert(tostring(strict):find("classical = true", 1, true) ~= nil, tostring(strict))
   local _, classical = repo:fetch(target, {}, { timeout_ns = Clock.seconds(30), script = { "" }, classical = true })
   local plain = tostring(classical)
-  assert(plain:find("ended or reset the connection", 1, true) ~= nil and plain:find("classical", 1, true) == nil, plain)
+  assert((plain:find("ended or reset the connection", 1, true) ~= nil or plain:find("left during the handshake", 1, true) ~= nil) and
+      plain:find("classical", 1, true) == nil, plain)
 end
 
 --- What a fetch has sends as haves: the store's HEAD, and what the
@@ -700,8 +702,9 @@ local function reversed_chain(depth: integer): string
   return seal(parts, depth + 1)
 end
 
---- A long chain of deltas, its last first, is resolved; one deeper than
---- 4095 is refused, and nothing is kept.
+--- A long chain of deltas, its last first, is resolved. One of 4095 is
+--- kept and reads back in a store opened again (no cached bases); one
+--- deeper is refused, and nothing is kept.
 local function test_index_pack_resolves_a_reversed_chain(tmp: string)
   local root = tmp .. "/r"
   empty(root)
@@ -709,6 +712,12 @@ local function test_index_pack_resolves_a_reversed_chain(tmp: string)
   local n, why = repo:index_pack(reversed_chain(3000), { kept = 1000 })
   assert(n == 3001, tostring(why))
   assert(assert(repo:read(blob_oid("x" .. string.rep("y", 3000)))).data == "x" .. string.rep("y", 3000))
+  local longest = tmp .. "/longest"
+  empty(longest)
+  n, why = assert(Git.open(longest)):index_pack(reversed_chain(4095))
+  assert(n == 4096, tostring(why))
+  local tip = "x" .. string.rep("y", 4095)
+  assert(assert(assert(Git.open(longest)):read(blob_oid(tip))).data == tip)
   local deep = tmp .. "/deep"
   empty(deep)
   local other = assert(Git.open(deep))
@@ -717,35 +726,9 @@ local function test_index_pack_resolves_a_reversed_chain(tmp: string)
   assert(not other:has(blob_oid("x")))
 end
 
---- A thin delta counts its stored base's own chain: one that keeps the
---- whole chain within 4095 is kept and reads back in a store opened
---- again (no cached bases), and one that passes it is refused.
-local function test_index_pack_counts_a_thin_base_chain(tmp: string)
-  local root = tmp .. "/r"
-  empty(root)
-  local repo = assert(Git.open(root))
-  local n, why = repo:index_pack(reversed_chain(4094))
-  assert(n == 4095, tostring(why))
-  local zip = function(s: string): string return assert(Compress.encode("zlib", s)) end
-  local function thin(base: string): string
-    local d = long_delta(base, "y")
-    return seal({ entry_header(7, #d) .. Codec.unhex(blob_oid(base))! .. zip(d) }, 1)
-  end
-  local top = "x" .. string.rep("y", 4094)
-  n, why = repo:index_pack(thin(top))
-  assert(n == 1, tostring(why))
-  local fresh = assert(Git.open(root))
-  local got = assert(fresh:read(blob_oid(top .. "y")))
-  assert(got.data == top .. "y")
-  local none, trouble = fresh:index_pack(thin(top .. "y"))
-  assert(none == nil and tostring(trouble):find("delta chain too deep", 1, true) ~= nil, tostring(trouble))
-  assert(not fresh:has(blob_oid(top .. "yy")))
-end
-
 --- A stored pack whose entry is a delta on itself, which only a damaged
---- or hostile store holds, ends the walk of a thin base's chain with a
---- refusal, not a loop.
-local function test_index_pack_refuses_a_stored_delta_cycle(tmp: string)
+--- or hostile store holds, ends a read with a refusal, not a loop.
+local function test_a_read_refuses_a_stored_delta_cycle(tmp: string)
   local PackIndex = require("internal.cosmic.git_pack_index")
   local root = tmp .. "/r"
   empty(root)
@@ -760,7 +743,7 @@ local function test_index_pack_refuses_a_stored_delta_cycle(tmp: string)
     planted:sub(-20))))
   local repo = assert(Git.open(root))
   assert(repo:has(self_oid))
-  local none, trouble = repo:index_pack(seal({ entry_header(7, #d) .. Codec.unhex(self_oid)! .. zip(d) }, 1))
+  local none, trouble = repo:read(self_oid)
   assert(none == nil and tostring(trouble):find("delta chain too deep", 1, true) ~= nil, tostring(trouble))
 end
 
@@ -938,7 +921,7 @@ local function test_index_pack_refuses_damaged_packs(tmp: string)
   local a, b = blob_oid("a"), blob_oid("b")
   local d = delta("a", "b")
   refused(seal({ entry_header(7, #d) .. Codec.unhex(b)! .. zip(d), entry_header(7, #d) .. Codec.unhex(a)! .. zip(d) }, 2),
-    "neither in the pack nor in the store")
+    "a delta's base is not in the pack")
   local body = "PACK" .. string.pack(">I4I4", 2, 1000) .. one
   refused(body .. Hash.digest("unsafe-sha1", body), "more than")
   assert(not repo:has(blob_oid("one")))
@@ -1139,9 +1122,9 @@ end
 --- A pack the store keeps that was changed after it was kept is read
 --- with the same care as one being kept: an entry whose header says
 --- more bytes than any object holds, and an offset delta whose base
---- lies before the pack's start, are refused, whether the entry is read
---- or walked for the depth of a thin delta's base. A pack whose header
---- names more entries than it holds is refused as it is kept.
+--- lies before the pack's start, are refused as they are read. A pack
+--- whose header names more entries than it holds is refused as it is
+--- kept.
 local function test_a_damaged_kept_pack_is_refused(tmp: string)
   local zip = function(s: string): string return assert(Compress.encode("zlib", s)) end
   local base = string.rep("a", 100)
@@ -1151,40 +1134,32 @@ local function test_a_damaged_kept_pack_is_refused(tmp: string)
   local tip = blob_oid(base .. "b")
   --- A store at `name` that keeps `pack`, its bytes from `from` on then
   --- replaced with `with`.
-  local function damaged(name: string, from: integer, with: string): (Git.Repo, string)
+  local function damaged(name: string, from: integer, with: string): Git.Repo
     local root = tmp .. "/" .. name
     empty(root)
     assert(assert(Git.open(root)):index_pack(pack))
     local file = root .. "/.git/objects/pack/pack-" .. Codec.hex(pack:sub(-20)) .. ".pack"
     local bytes = assert(Fs.read(file))
     assert(Fs.write(file, bytes:sub(1, from - 1) .. with .. bytes:sub(from + #with)))
-    return assert(Git.open(root)), root
+    return assert(Git.open(root))
   end
   -- The whole entry's header, at byte 12, says a size past 2^60.
   local huge = damaged("huge", 13, "\xbf" .. string.rep("\xff", 8) .. "\x7f")
   local none, why = huge:read(blob_oid(base))
   assert(none == nil and tostring(why):find("pack entry too large", 1, true) ~= nil, tostring(why))
   -- A header of bytes that add no size, past the 10 a 64-bit size
-  -- needs: refused on its length alone, whether read or walked as a
-  -- thin delta's base. Its type is a ref delta's, whose 20 bytes of base
-  -- the walk would read past the entry's end were the length let by.
+  -- needs: refused on its length alone. Its type is a ref delta's, whose
+  -- 20 bytes of base would be read past the entry's end were it let by.
   assert(#whole >= 13)
   local long = damaged("long", 13, "\xff" .. string.rep("\x80", 11) .. "\x00")
   none, why = long:read(blob_oid(base))
   assert(none == nil and tostring(why):find("pack entry too large", 1, true) ~= nil, tostring(why))
-  local on_long, lwhy = long:index_pack(seal({ entry_header(7, #delta(base .. "b", "c")) .. Codec.unhex(tip)! ..
-      zip(delta(base .. "b", "c")) }, 1))
-  assert(on_long == nil and tostring(lwhy):find("pack entry too large", 1, true) ~= nil, tostring(lwhy))
   -- The delta's base offset, one byte after its header, points 127 bytes
   -- back: before the pack's first byte.
   local back = 12 + #whole + #entry_header(6, #d)
-  local before, root = damaged("before", back + 1, "\x7f")
+  local before = damaged("before", back + 1, "\x7f")
   none, why = before:read(tip)
   assert(none == nil and tostring(why):find("delta base outside the pack", 1, true) ~= nil, tostring(why))
-  local thin = delta(base .. "b", "c")
-  local kept, kwhy = before:index_pack(seal({ entry_header(7, #thin) .. Codec.unhex(tip)! .. zip(thin) }, 1))
-  assert(kept == nil and tostring(kwhy):find("delta base outside the pack", 1, true) ~= nil, tostring(kwhy))
-  assert(#assert(Fs.list(root .. "/.git/objects/pack")) == 2)
   -- A header that names two entries where the pack holds one.
   local short = tmp .. "/short"
   empty(short)

@@ -134,6 +134,25 @@ function artifact.trusted_file(bytes: boolean, digest?: boolean): raw_store.Arti
   return trusted_store.trusted_file(bytes, digest == true)
 end
 
+--- Whether `read` succeeded, as it answers, where it opens this program's own file only to name it by a digest, or to
+--- copy it for processes that tell what they read of the copy themselves. A test that runs this program is told it read
+--- no module for it, where an open of the file is otherwise a read of every one: so nothing else of what `read` found
+--- may decide what this process does or says.
+function artifact.copied(read: function(): boolean): boolean
+  return artifact.read_as({}, read)
+end
+
+--- Whether `read` succeeded, as it answers, where its queries of this program's own database read only what `names`
+--- name: a module's rows by its name, or a row of meta ("meta KEY"). A test that runs this program is told a read of
+--- those, where a query of `meta`, of what modules require, or of a module's contents is otherwise told as a read of
+--- the whole.
+function artifact.read_as(names: {string}, read: function(): boolean): boolean
+  local held = trusted_store
+  -- A core from before it (ci/cosmic-driver.pin's) tells every open of the file as a read of every module.
+  if held == nil or rawget(held, "observed_as") == nil then return read() end
+  return held.observed_as(names, read)
+end
+
 -- What every placeholder core begins with, which [`artifact.host_only`]
 -- looks for: the shebang and a comment no core of C holds.
 local placeholder_head = "#!/bin/sh\n# cosmic-host-only-placeholder-v1\n"

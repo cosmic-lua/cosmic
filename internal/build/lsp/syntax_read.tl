@@ -19,6 +19,7 @@ local plan = require("internal.build.lsp.plan")
 local type build_module = require("internal.build.module")
 local type Derivation = require("internal.build.syntax_derivation")
 local type Driver = require("internal.build.driver")
+local type SourceParse = require("internal.build.source_parse")
 local LibraryNames = require("internal.cosmic.library_names")
 
 local record syntax_read
@@ -115,11 +116,12 @@ end
 --- [`Test.policy`] it does not take), a policy outside a test, a test that returns a value or an example that returns none.
 --- With `own_tree`, the plan of a standard-library module carries its stub, which cosmic's own build holds it to. A `generated`
 --- text is a template's Teal, whose warnings a build discounts as it does a generated module's. A text the new checker does
---- not parse has no plan, and is refused with the parser's error, which stops the build there.
+--- not parse has no plan, and is refused with the parser's error, which stops the build there. A `reading` of the same text
+--- is taken as its parse.
 function syntax_read.plan_of(name: string, text: string, path: string, kind: string, own_tree: boolean,
-                             generated: boolean): Planned
+                             generated: boolean, reading?: SourceParse.Reading): Planned
   local refusals: mut {Refusal} = {}
-  local parsed = Node.parsed(text, name)
+  local parsed = if reading ~= nil and reading.text == text then reading.parsed else Node.parsed(text, name) end
   local first = parsed.errors[1]
   local chunk = parsed.chunk
   if first ~= nil then

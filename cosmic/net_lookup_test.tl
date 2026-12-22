@@ -40,6 +40,23 @@ local zone: {string: Answer} = {
     { ...record_of("example.test", Dns.CAA), caa = { flags = 0, tag = "issue", value = "letsencrypt.org" } },
     { ...record_of("example.test", Dns.CAA), caa = { flags = 128, tag = "iodef", value = "mailto:ca@example.test" } },
   } },
+  ["example.test 65"] = { rcode = 0, answers = {
+    { ...record_of("example.test", Dns.HTTPS), svcb = { priority = 1, target = ".", alpn = { "h2", "h3" }, port = 8443,
+      ech = "\x00\x02ab", others = { [65280] = "" } } },
+  } },
+  -- A port of one byte: c-ares does not read a param's value, and cosmic.dns refuses it.
+  ["misshapen.example.test 65"] = { rcode = 0, answers = {
+    { ...record_of("misshapen.example.test", Dns.HTTPS), rdata = "\x00\x01\x00\x00\x03\x00\x01\x50" },
+  } },
+  -- A port given twice: c-ares alone sees both (patch/cares/).
+  ["repeated.example.test 65"] = { rcode = 0, answers = {
+    { ...record_of("repeated.example.test", Dns.HTTPS),
+      rdata = "\x00\x01\x00\x00\x03\x00\x02\x00\x50\x00\x03\x00\x02\x01\xbb" },
+  } },
+  ["repeated.example.test 64"] = { rcode = 0, answers = {
+    { ...record_of("repeated.example.test", Dns.SVCB),
+      rdata = "\x00\x01\x00\x00\x03\x00\x02\x00\x50\x00\x03\x00\x02\x01\xbb" },
+  } },
   -- An alias: the answer leads through a CNAME to the records asked for.
   ["alias.example.test 16"] = { rcode = 0, answers = {
     { ...record_of("alias.example.test", Dns.CNAME), target = "example.test" },
@@ -110,6 +127,16 @@ local function test_srv_txt_mx_and_caa_records_come_back_decoded()
   end)
 end
 
+local function test_an_https_record_comes_back_with_its_params()
+  with_server(function(port: integer)
+    local found = assert(Net.lookup("example.test", Dns.HTTPS, at(port)))
+    assert(#found == 1)
+    local svcb = assert(found[1].svcb)
+    assert(svcb.priority == 1 and svcb.target == "." and svcb.port == 8443 and svcb.ech == "\x00\x02ab")
+    assert(table.concat(assert(svcb.alpn), " ") == "h2 h3" and assert(svcb.others)[65280] == "")
+  end)
+end
+
 local function test_an_alias_leads_to_the_records_of_the_name_it_names()
   with_server(function(port: integer)
     local txt = assert(Net.lookup("alias.example.test", Dns.TXT, at(port)))
@@ -128,6 +155,24 @@ local function test_failures_say_whether_the_name_or_its_records_are_missing()
     assert(none == nil and why!.message == "name has no record of that type", tostring(why))
     none, why = Net.lookup("broken.example.test", Dns.TXT, at(port))
     assert(none == nil and why!.message == "name server failed", tostring(why))
+  end)
+end
+
+--- c-ares takes the response, so its status is success: the refusal is [`Dns.decode`]'s, and no "no record of that
+--- type".
+local function test_a_response_only_dns_decode_refuses_fails()
+  with_server(function(port: integer)
+    local none, why = Net.lookup("misshapen.example.test", Dns.HTTPS, at(port))
+    assert(none == nil and why.message == "name server failed", tostring(why))
+  end)
+end
+
+local function test_a_param_given_twice_fails()
+  with_server(function(port: integer)
+    for _, rtype in ipairs({ Dns.HTTPS, Dns.SVCB }) do
+      local none, why = Net.lookup("repeated.example.test", rtype, at(port))
+      assert(none == nil and why.message == "name server failed", tostring(why))
+    end
   end)
 end
 

@@ -7,6 +7,8 @@
 -- of the day, in place of the Dockerfile's pins, under a tag of its own.
 -- Each reads its context from the environment the job sets, and runs
 -- `docker`, found on PATH, from the checkout's root (GITHUB_WORKSPACE).
+-- The login takes TOKEN on its stdin, and in no argument, message or docker
+-- environment.
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
@@ -262,15 +264,14 @@ function Images.build(env: {string:string}, pace?: Images.Pace): Images.Outcome
   return { code = 0, trouble = "" }
 end
 
---- Joins one image's architectures under `name:SOURCE_COMMIT`, the
---- commit of the ci-images run that pushed them (not GITHUB_SHA, which
---- in ci-images-publish.yml's workflow_run is main's head), writes its
+--- Joins one image's architectures, which the run's `publish` jobs pushed,
+--- under the tag they share ([`Images.tag`] of GITHUB_SHA), writes its
 --- `name@digest` to `out`, and appends it to the step summary: 0, or a
 --- failing status and why.
 function Images.publish(env: {string:string}, out: integer): Images.Outcome
   local image = required(env, "IMAGE")
   local name = Images.name(required(env, "GITHUB_REPOSITORY"), image)
-  local sha = Images.tag(env, required(env, "SOURCE_COMMIT"))
+  local sha = Images.tag(env, required(env, "GITHUB_SHA"))
   -- Checked before the push starts, not when the summary is written.
   local _ = required(env, "GITHUB_STEP_SUMMARY")
   local token = required(env, "TOKEN")

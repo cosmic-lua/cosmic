@@ -1,11 +1,32 @@
 file: src/lstrlib.c
-note: a search whose pattern opens with a repeat tries no start in a run it has failed over (48 to 53). Upstream tries each start, so `%s+$` over n blanks that end in another byte reads n * n / 2 of them, in one C call that nothing interrupts. MatchState holds the item that opens the pattern. What stays n * n: a repeat that is not the first item (`%s%s*$`, `a?a*$`), two repeats in a row in one try (`a*.*c`), and a pattern whose try reaches a back reference.
+note: a repeat in a pattern ('*', '+' or '-') is not tried again at a place it has failed at (48 to 51). Upstream tries it from each place the pattern reaches it, so `%s+$` over n blanks that end in another byte reads n * n / 2 of them, and `a*.*c` over n of `a` does too, in one C call that nothing interrupts. MatchState holds, for each repeat of the pattern, the last run of the text it failed over. What still tries each place again, n * n steps for one such item and more for several in a row: `%b`, and a repeat whose tries reach a back reference, as a failure at one place says nothing of the next; and, in a pattern of more than MAXFAILED repeats, those after the first MAXFAILED.
 --- find
+typedef struct MatchState {
+  const char *src_init;  /* init of source string */
+  const char *src_end;  /* end ('\0') of source string */
   const char *p_end;  /* end ('\0') of pattern */
 --- replace
+/* repeats of a pattern whose failed runs are kept */
+#define MAXFAILED	16
+
+
+/*
+** A repeat that matched from no place in 'from' .. 'to': its item matches
+** each byte between them, and the rest of the pattern matches at none of
+** these places.
+*/
+typedef struct FailedRun {
+  const char *p;  /* the item the repeat is of, in the pattern */
+  const char *from;
+  const char *to;
+} FailedRun;
+
+
+typedef struct MatchState {
+  const char *src_init;  /* init of source string */
+  const char *src_end;  /* end ('\0') of source string */
   const char *p_end;  /* end ('\0') of pattern */
-  const char *lead;  /* the item a repeat opens the pattern with, or NULL */
-  const char *lead_end;  /* its end, where the '*', '+' or '-' is */
-  int lead_known;  /* whether 'lead' has been looked for */
-  int backref;  /* whether a try has reached a back reference */
+  int backref;  /* whether the tries of a repeat reached a back reference */
+  int nfailed;  /* repeats in 'failed' */
+  FailedRun failed[MAXFAILED];
 --- end

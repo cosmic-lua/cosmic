@@ -156,7 +156,7 @@ local function program_modules(): Sqlite.Handle
   assert(db:run("CREATE TABLE imports (path TEXT, requires TEXT)"))
   for _, module in ipairs({ "internal.build.syntax_node", "internal.build.syntax_links", "internal.build.syntax_analyzer",
       "internal.build.flow", "internal.build.c", "internal.build.fix.near", "internal.build.fix.laid", "internal.build.logger", "internal.build.tree", "cosmic.flags",
-      "cmd.cosmic.help.fix", "cosmic.template",
+      "cmd.cosmic.help.fix", "cmd.cosmic.help.check", "internal.build.fix_voice", "cosmic.template",
       "cosmic.string", "cosmic.child", "cosmic.net", "internal.cosmic.connection", "cosmic.sandbox", "cosmic.fs",
       "internal.build.c_rules" }) do
     assert(db:run("INSERT INTO modules VALUES (?1, ?2)",
@@ -667,7 +667,7 @@ local function test_markdown_and_zig_are_never_rewritten(tmp: string)
   end
 end
 
---- `--check` names each plain span that would link and writes
+--- A check names each plain span that would link and writes
 --- nothing; a fix links them, writes the file, and checks it as
 --- written, and a second fix finds nothing more.
 local function test_a_plain_span_would_link_and_a_fix_links_it(tmp: string)
@@ -1035,7 +1035,6 @@ local function test_a_whole_run_parses_again_only_what_the_read_memo_does_not_ho
   end
   local first = read(picked(files))
   assert(first.parsed == 3 and #first.failures == 1 and #first.unlaid == 0, tostring(first.parsed))
-  assert(first.plurals ~= nil, "a whole run reads plurals")
   local candidates = assert(first.ready[support.nth(files, 1)], "a's functions are compared")
 
   local second = read(picked(files))

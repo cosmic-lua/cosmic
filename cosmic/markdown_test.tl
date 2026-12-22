@@ -1,5 +1,6 @@
 --- [`cosmic.markdown`]: the blocks and inline forms it reads, and that
 --- hostile text never becomes script, an attribute or a loaded resource.
+local type Bench = require("cosmic.bench")
 local Clock = require("cosmic.clock")
 local Html = require("cosmic.html")
 local Markdown = require("cosmic.markdown")
@@ -241,6 +242,26 @@ local function test_commonmark_gaps()
   has(render("[" .. deep .. "](v)"), "![x](u)")
 end
 
+local function test_line_breaks_and_a_nul_are_read_alike_wherever_they_stand()
+  local want = "<p>a <em>b</em>\nc</p>\n<p>d</p>\n"
+  for _, ending in ipairs({ "\n", "\r\n", "\r" }) do
+    assert(render((("a *b*\nc\n\nd"):gsub("\n", ending))) == want)
+  end
+  assert(render("a\0b") == "<p>a\u{FFFD}b</p>\n")
+  assert(Html.raw(Markdown.inline("a\r\nb\0")) == "a\nb\u{FFFD}")
+end
+
 local function test_list_from_zero()
   assert(render("0. a\n1. b") == '<ol start="0">\n<li>a</li>\n<li>b</li>\n</ol>\n')
+end
+
+--- A page of prose as the guides are written: short runs of text between code spans, links and emphasis.
+local BENCH_PAGE <const> = string.rep("## A heading\n\nA line of prose with `code`, a [link](/a?b=c&d) and *some* " ..
+    "emphasis, that\ngoes on to a second line, isn't **long**, and ends.\n\n- an item\n- another, with `more`\n\n", 100)
+
+local function bench_html_prose_17_kb(b: Bench.B)
+  b.bytes = #BENCH_PAGE
+  for _ = 1, b.n do
+    local _ = Markdown.html(BENCH_PAGE)
+  end
 end

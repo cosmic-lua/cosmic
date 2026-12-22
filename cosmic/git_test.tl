@@ -9,6 +9,7 @@ local Codec = require("cosmic.codec")
 local Hash = require("cosmic.hash")
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
+local Proc = require("cosmic.proc")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local Child = require("cosmic.child")
@@ -16,7 +17,7 @@ local fixture = require("internal.build.child_lua_fixture")
 local Bench = require("cosmic.bench")
 local GitFixture = require("internal.build.git_fixture")
 
-Test.policy{ profiles = { "cosmic" }, grants = { { path = "testdata/git", letters = "r" } } }
+Test.policy{ profiles = { "cosmic" }, grants = { { path = "testdata/git", letters = "r" }, { path = "/etc/passwd", letters = "r" } } }
 
 --- HEAD, HEAD~1 and HEAD~2 of the scratch repository, its tag `v1`
 --- (an annotated tag, so its own object) and HEAD~2's a.txt.
@@ -1603,13 +1604,18 @@ local function test_config_paths_names_includes_and_hooks(tmp: string)
   assert(table.concat(paths.files, "\n") == table.concat(want, "\n"), table.concat(paths.files, "\n"))
   assert(table.concat(paths.hooks, " ") == ".githooks /srv/hooks", table.concat(paths.hooks, " "))
   assert(#paths.worktrees == 1 and paths.worktrees[1] == "../..")
-  local refusals: {string: string} = { ["[include]\npath = ~nobody/x\n"] = "another user",
-    ["[core]\nhooksPath = ~nobody/x\n"] = "another user", [("#"):rep(1024 * 1024 + 1)] = "larger than 1 MiB" }
+  local refusals: {string: string} = { ["[include]\npath = ~cosmic-test-absent/x\n"] = "not found",
+    ["[core]\nhooksPath = ~cosmic-test-absent/x\n"] = "not found", [("#"):rep(1024 * 1024 + 1)] = "larger than 1 MiB" }
   for text, want_why in pairs(refusals) do
     write("bad", text)
     local got, why = Git.config_paths({ tmp .. "/bad" })
     assert(got == nil and tostring(why):find(want_why, 1, true) ~= nil, text:sub(1, 40) .. ": " .. tostring(why))
   end
+  -- `~name/` is the home the account service gives the account, whatever HOME says; the rest is as written.
+  local kept = assert(assert(Proc.user("root")).home)
+  write("home", "[include]\npath = ~root/x\n[core]\nhooksPath = ~root\n")
+  local homed = assert(Git.config_paths({ tmp .. "/home" }))
+  assert(homed.files[2] == kept .. "/x" and homed.hooks[1] == kept, tostring(homed.files[2]))
   -- A subsection may hold a bracket, a quote or a backslash, and a line several headers.
   write("odd", '[branch "a]b"] remote = x\n[branch "a\\"[\\\\"]\n\tremote = y\n[x] [core] hooksPath = odd\n')
   assert(assert(Git.config_paths({ tmp .. "/odd" })).hooks[1] == "odd")

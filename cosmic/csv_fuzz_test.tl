@@ -1,12 +1,12 @@
 local Array = require("cosmic.array")
 --- Fuzz properties for [`cosmic.csv`], which reads untrusted bytes: what
---- [`Csv.encode`] writes `parse` reads back, in any of the delimiters;
---- `parse` and `table` are total on any bytes, and what they read is a fixed point
+--- [`Csv.encode`] writes `decode` reads back, in any of the delimiters;
+--- `decode` and `table` are total on any bytes, and what they read is a fixed point
 --- of writing and reading again; and a defect put into well-formed text is
 --- refused naming the line and column it was put at; and `table` reports
---- the line each row was written to begin on; `records` refuses what `parse`
+--- the line each row was written to begin on; `records` refuses what `decode`
 --- refuses, reads its records, and puts each at the line `table` gives its row;
---- and `load`, reading through SQLite's CSV table, copies what `table` reads.
+--- and `load`, reading through a virtual table, copies what `table` reads.
 --- `FUZZ_SEED` and `FUZZ_ITERS` pick the inputs (cosmic/fuzz.tl).
 
 local Csv = require("cosmic.csv")
@@ -92,8 +92,8 @@ local function same(a: {{string}}, b: {{string}}): boolean
   return true
 end
 
--- Whatever the fields hold, parse(encode(records)) is the records.
-local function fuzz_what_is_written_parse_reads_back(): Fuzz.Target
+-- Whatever the fields hold, decode(encode(records)) is the records.
+local function fuzz_what_is_written_decode_reads_back(): Fuzz.Target
   return Fuzz.target({
     name = "csv round trip",
     gen = gen_records,
@@ -102,8 +102,8 @@ local function fuzz_what_is_written_parse_reads_back(): Fuzz.Target
     check = function(input: string): boolean, string
       local delimiter, records = records_from(input)
       local text = encode(records, delimiter)
-      local back, trouble = Csv.parse(text, { delimiter = delimiter })
-      if back == nil then return false, "parse refused its own text: " .. tostring(trouble) end
+      local back, trouble = Csv.decode(text, { delimiter = delimiter })
+      if back == nil then return false, "decode refused its own text: " .. tostring(trouble) end
       if not same(back, records) then return false, "read back differently from " .. text end
       if #records == 0 then Fuzz.label("no records") end
       if text:find('"', 1, true) then Fuzz.label("quoted") else Fuzz.label("plain") end
@@ -143,8 +143,8 @@ local function gen_text(src: Fuzz.Source): string
 end
 
 -- Any bytes are records or a message that names a place, never a raise;
--- what is read writes and reads back the same; `table` agrees with `parse`.
-local function fuzz_parse_and_table_are_total_on_any_bytes(): Fuzz.Target
+-- what is read writes and reads back the same; `table` agrees with `decode`.
+local function fuzz_decode_and_table_are_total_on_any_bytes(): Fuzz.Target
   return Fuzz.target({
     name = "csv total",
     gen = gen_text,
@@ -153,8 +153,8 @@ local function fuzz_parse_and_table_are_total_on_any_bytes(): Fuzz.Target
     check = function(input: string): boolean, string
       local fields = Fuzz.unpack(input)
       local options: Csv.Options = { delimiter = fields[1] }
-      local ok, records, why = pcall(Csv.parse, fields[2], options) -- checked: overload_none
-      if not ok then return false, "parse raised: " .. tostring(records) end
+      local ok, records, why = pcall(Csv.decode, fields[2], options) -- checked: overload_none
+      if not ok then return false, "decode raised: " .. tostring(records) end
       local rows_ok, rows, rows_why = pcall(rows_of, fields[2], options) -- checked: overload_none
       if not rows_ok then return false, "table raised: " .. tostring(rows) end
       if records == nil then
@@ -162,7 +162,7 @@ local function fuzz_parse_and_table_are_total_on_any_bytes(): Fuzz.Target
         if why.line == nil or why.column == nil then
           return false, "no place in: " .. tostring(why)
         end
-        if rows ~= nil then return false, "table read what parse refused" end
+        if rows ~= nil then return false, "table read what decode refused" end
         local none_ok, none, none_why = pcall(Csv.records, fields[2], options) -- checked: overload_none
         if not none_ok then return false, "records raised: " .. tostring(none) end
         if none ~= nil or tostring(none_why) ~= tostring(why) then
@@ -174,11 +174,11 @@ local function fuzz_parse_and_table_are_total_on_any_bytes(): Fuzz.Target
       local located, _ = Csv.records(Array.at(fields, 2), options)
       local made, _ = Csv.table(Array.at(fields, 2), options)
       if located == nil or #located ~= #records then
-        return false, "records disagrees with parse"
+        return false, "records disagrees with decode"
       end
       for index, row in ipairs(located) do
         if not same({ row.fields }, { Array.at(records, index) }) or (index > 1 and row.line <= Array.at(located, index - 1).line) then
-          return false, "records differs from parse at record " .. tostring(index)
+          return false, "records differs from decode at record " .. tostring(index)
         end
       end
       -- Where table reads a header of two or more columns, its row i is
@@ -194,7 +194,7 @@ local function fuzz_parse_and_table_are_total_on_any_bytes(): Fuzz.Target
         end
       end
       local text = encode(records, Array.at(fields, 1))
-      local again, _ = Csv.parse(text, options)
+      local again, _ = Csv.decode(text, options)
       if again == nil or not same(again, records) then
         return false, "not a fixed point: " .. text
       end
@@ -259,9 +259,9 @@ local function fuzz_a_defect_is_refused_at_the_place_it_was_put(): Fuzz.Target
         if rows ~= nil or why ~= expected then
           return false, "rows said " .. tostring(why) .. ", not " .. expected
         end
-        local records, _ = Csv.parse("h1,h2\n" .. text)
+        local records, _ = Csv.decode("h1,h2\n" .. text)
         if records == nil or #records ~= lines + 1 then
-          return false, "parse refused a ragged table"
+          return false, "decode refused a ragged table"
         end
         return true, ""
       end
@@ -274,9 +274,9 @@ local function fuzz_a_defect_is_refused_at_the_place_it_was_put(): Fuzz.Target
         Fuzz.label("unclosed")
         expected = "csv: unclosed quote opened at line " .. tostring(where) .. ", column " .. tostring((#("k" .. tostring(where)) + 2))
       end
-      local records, why = Csv.parse(text)
+      local records, why = Csv.decode(text)
       if records ~= nil or tostring(why) ~= expected then
-        return false, "parse said " .. tostring(why) .. ", not " .. expected
+        return false, "decode said " .. tostring(why) .. ", not " .. expected
       end
       return true, ""
     end,
@@ -469,22 +469,21 @@ end
 
 --- Text for [`Csv.load`], read as text or from a file, with one of the
 --- delimiters: some padded so
---- what follows lands where SQLite's CSV table refills its 1024-byte
---- buffer from a file.
+--- what follows lands where a file is read past the core's window of
+--- 64 KiB (core/csv.c).
 local function gen_load(src: Fuzz.Source): string
   local fields = Fuzz.unpack(gen_text(src))
   -- [`gen_text`] packs a delimiter, then the text.
   local text = Array.at(fields, 2)
   if src:int(0, 3) == 0 then
-    text = "a\n" .. string.rep("b", src:int(1018, 1030)) .. "\n" .. text
+    text = "a\n" .. string.rep("b", src:int(65520, 65534)) .. "\n" .. text
   end
   return Fuzz.pack({ if src:int(0, 1) == 0 then "text" else "path" end, text, Array.at(fields, 1) })
 end
 
 --- What [`Csv.load`] copies with `raw` is what [`Csv.table`] reads, row for
---- row and cell for cell, and it refuses what `table` refuses: one reading
---- of CSV, whichever reader reads it. Text holding a NUL, which SQLite's
---- CSV table cannot read, it refuses.
+--- row and cell for cell, and it refuses what `table` refuses, for the same
+--- reason. Text holding a NUL, which SQL text cannot, it refuses.
 local function fuzz_load_reads_what_table_reads(tmp: string): Fuzz.Target
   local Sqlite = require("cosmic.sqlite")
   local Fs = require("cosmic.fs")
@@ -516,7 +515,7 @@ local function fuzz_load_reads_what_table_reads(tmp: string): Fuzz.Target
       end
       local _, _ = db:exec("DROP TABLE IF EXISTS loaded")
       local temps = assert(db:rows("SELECT count(*) FROM sqlite_temp_schema"))
-      if Array.at(temps, 1):integer(1) ~= 0 then return false, "load left its CSV table behind" end
+      if Array.at(temps, 1):integer(1) ~= 0 then return false, "load left its csv table behind" end
       if text:find("\0", 1, true) ~= nil then
         Fuzz.label("a NUL")
         if copied ~= nil then
@@ -528,6 +527,9 @@ local function fuzz_load_reads_what_table_reads(tmp: string): Fuzz.Target
         Fuzz.label("refused")
         if copied ~= nil then
           return false, string.format("load read %q, which table refuses: %s", text, refused)
+        end
+        if made == nil and tostring(why):gsub("^.*csv: ", "") ~= tostring(refused):gsub("^csv: ", "") then
+          return false, string.format("load refused %q for %s, table for %s", text, why, refused)
         end
         return true, ""
       end

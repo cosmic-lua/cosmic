@@ -625,38 +625,53 @@ local REPLY_NAMES <const> = { "Content-Type", "X-A", "x-a", "Set-Cookie", "Vary"
 local REPLY_VALUES <const> = { "text/plain", "1", "", " spaced ", "x\ty", "a\r\nX-Evil: 1", "a\127",
   "\xc3\xa9", "007", "99999999999999999999", "-1" }
 
+--- The most names, or values of one list, drawn at once: past the 32
+--- names C holds without allocating.
+local MANY <const> = 200
+
+--- Fields as [`fuzz_reply_header_lines_in_c_are_the_checked_lines`]
+--- packs them: none, a Content-Length that is sent, and what each rule
+--- of [`header_refusal`] but "unsendable" refuses.
+local BESIDE_MANY <const>: {{string}} = {
+  {}, { "sdate\0" .. "x" }, { "scontent-LENGTH\0" .. "007" }, { "sContent-Length\0" .. "-1" }, { "sContent-Length\0" .. ("9"):rep(19) },
+  { "lContent-Length\0" .. "1" }, { "sContent-Length\0" .. "1", "scontent-length\0" .. "1" },
+}
+
 --- Why a reply may not send `headers`, "" where it may, worked out line
 --- by line from [`wire.lines`]: the first line, in name
 --- order, that is no token or holds a control byte; then the first header the
 --- server writes itself; then a Content-Length given twice, as a list, as
---- no digits or past 18 of them.
-local function header_refusal(headers: {string: string | {string}}): string
+--- no digits or past 18 of them. Beside it, which kind it is: "unsendable",
+--- "owned", "twice", "list", "digits" or "large".
+local function header_refusal(headers: {string: string | {string}}): string, string
   local lines = wire.lines(headers)
   local fine, why = wire.lines_trouble(lines)
-  if not fine then return tostring(why) end
+  if not fine then return tostring(why), "unsendable" end
   local owned: {string:boolean} = { date = true, ["transfer-encoding"] = true, connection = true }
   local lengths: mut {string} = {}
   for _, line in ipairs(lines) do
     local lower = line.name:lower()
     if owned[lower] == true then
-      return ("header %s: the server writes it itself"):format(line.name)
+      return ("header %s: the server writes it itself"):format(line.name), "owned"
     end
     if lower == "content-length" then lengths[#lengths + 1] = line.name end
   end
   if #lengths > 1 then
-    return ("headers %s: Content-Length is given twice"):format(table.concat(lengths, " and "))
+    return ("headers %s: Content-Length is given twice"):format(table.concat(lengths, " and ")), "twice"
   end
-  if #lengths == 0 then return "" end
+  if #lengths == 0 then return "", "" end
   local name = lengths[1]!
   local value = headers[name]
   if not value is string then
-    return ("header %s: Content-Length is one value, not a list"):format(name)
+    return ("header %s: Content-Length is one value, not a list"):format(name), "list"
   end
-  if not value:find("^%d+$") then return ("header %s: %q is not digits"):format(name, value) end
+  if not value:find("^%d+$") then
+    return ("header %s: %q is not digits"):format(name, value), "digits"
+  end
   if #(value:gsub("^0+", "")) > 18 then
-    return ("header %s: %s is too large"):format(name, value)
+    return ("header %s: %s is too large"):format(name, value), "large"
   end
-  return ""
+  return "", ""
 end
 
 -- The header lines a reply's head holds are written in C, which checks
@@ -668,11 +683,21 @@ local function fuzz_reply_header_lines_in_c_are_the_checked_lines(): Fuzz.Target
     name = "http wire reply header lines",
     gen = function(src: Fuzz.Source): string
       local fields: mut {string} = {}
+      if src:int(0, 3) > 0 then
+        -- One count draws many names, and what is beside them is refused
+        -- for one reason at most.
+        table.insert(fields, "n" .. tostring(src:int(1, MANY)))
+        table.insert(fields, "v" .. tostring(src:int(1, MANY)))
+        for _, f in ipairs(Fuzz.pick(src, BESIDE_MANY)) do
+          fields[#fields + 1] = f
+        end
+        return Fuzz.pack(fields)
+      end
       local count = 0
       while Fuzz.more(src, count, 6) do
         count = count + 1
         local value = if src:int(0, 4) == 0 then Fuzz.bytes(src, 6) else Fuzz.pick(src, REPLY_VALUES) end
-        fields[#fields + 1] = Fuzz.pick(src, { "s", "s", "s", "l", "e" }) .. Fuzz.pick(src, REPLY_NAMES) .. "\0" .. value
+        table.insert(fields, Fuzz.pick(src, { "s", "s", "s", "l", "e" }) .. Fuzz.pick(src, REPLY_NAMES) .. "\0" .. value)
       end
       return Fuzz.pack(fields)
     end,
@@ -681,9 +706,22 @@ local function fuzz_reply_header_lines_in_c_are_the_checked_lines(): Fuzz.Target
       local lists: mut {string: mut {string}} = {}
       for _, f in ipairs(Fuzz.unpack(input)) do
         local kind, rest = f:sub(1, 1), f:sub(2)
+        local many = if kind == "n" or kind == "v" then math.min(math.tointeger(tonumber(rest)) or 0, MANY) else 0 end
+        local values: mut {string} = {}
+        for i = 1, many do
+          -- Not in name order as they are added: 7 and MANY share no factor.
+          if kind == "n" then
+            headers["X-N" .. tostring(i * 7 % MANY)] = tostring(i)
+          else
+            values[#values + 1] = tostring(i)
+          end
+        end
+        if kind == "v" then headers["X-List"] = values end
         local zero = rest:find("\0", 1, true) or #rest + 1
         local name, value = rest:sub(1, zero - 1), rest:sub(zero + 1)
-        if kind == "e" then
+        if kind == "n" or kind == "v" then
+          -- Added above.
+        elseif kind == "e" then
           local empty: mut {string} = {}
           lists[name], headers[name] = empty, empty
         elseif kind == "l" then
@@ -694,17 +732,23 @@ local function fuzz_reply_header_lines_in_c_are_the_checked_lines(): Fuzz.Target
           lists[name], headers[name] = nil, value
         end
       end
+      local names = 0
+      for _, v in pairs(headers) do
+        names = names + 1
+        if not v is string and #v > 64 then Fuzz.label("a long list") end
+      end
+      if names > 64 then Fuzz.label("many names") end
       local reply: wire.Reply = { status = 200, headers = headers, date = "" }
       local checked = trouble_of(reply)
-      local refusal = header_refusal(headers)
+      local refusal, refused_as = header_refusal(headers)
       if refusal ~= "" then
         if checked ~= refusal then
           return false, ("checked %q, refused %q"):format(checked, refusal)
         end
-        Fuzz.label("refused")
+        Fuzz.label(refused_as)
         return true, ""
       end
-      local text, length = text_raw.http_field_lines(headers)
+      local text, length, length_name = text_raw.http_field_lines(headers)
       if text == nil then
         return false, "C refused headers the checks pass: " .. tostring(length)
       end
@@ -713,16 +757,21 @@ local function fuzz_reply_header_lines_in_c_are_the_checked_lines(): Fuzz.Target
       local want = table.concat(lines, "\r\n") .. (if #lines > 0 then "\r\n" else "" end)
       if text ~= want then return false, ("C lines %q, Lua lines %q"):format(text, want) end
       local named: string | false = false
+      local named_as = ""
       for name, v in pairs(headers) do
-        if name:lower() == "content-length" and v is string then named = v end
+        if name:lower() == "content-length" and v is string then named, named_as = v, name end
       end
       if length ~= named then
         return false, ("C Content-Length %s, Lua %s"):format(tostring(length), tostring(named))
+      end
+      if length_name ~= named_as then
+        return false, ("C Content-Length named %q, Lua %q"):format(length_name, named_as)
       end
       Fuzz.label("written in c")
       if length ~= false then Fuzz.label("content-length") end
       return true, ""
     end,
-    requires = { "refused", "written in c", "content-length" },
+    requires = { "unsendable", "owned", "twice", "list", "digits", "large", "written in c", "content-length",
+      "many names", "a long list" },
   })
 end

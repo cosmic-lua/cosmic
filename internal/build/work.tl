@@ -470,6 +470,16 @@ local function identity_of(path: string): string
   return tostring(st.dev) .. ":" .. tostring(st.ino)
 end
 
+--- How much of the working database is read through a map of the file, in bytes: more than one grows to.
+local map_bytes <const> = 1 << 30
+
+--- Has `db`, a working database, read its file through a map of it rather than a `pread` of each page: a run reads
+--- tens of thousands of pages. The write-ahead log is read, and every write made, as before. Where the system maps
+--- none, SQLite reads as before too, so a failure is not told.
+local function mapped(db: Sqlite.Handle)
+  local _, _ = db:rows("PRAGMA mmap_size = " .. tostring(map_bytes))
+end
+
 --- The schema `db` records in `meta`, or nil where it records none: a
 --- fresh file, or one whose run never stamped it.
 local function schema_of(db: Sqlite.Handle): string?, string
@@ -559,6 +569,7 @@ local function opened(root: string, dir: string?, wait: boolean,
   if db == nil then
     return nil, path .. ": " .. tostring(open_trouble)
   end
+  mapped(db)
   -- Before the schema is made: a run meeting a fresh file another is
   -- making its tables in waits for that run's lock here. One that waits
   -- for no run waits a moment at most for a read, which in write-ahead
@@ -1009,19 +1020,33 @@ end
 --- Whether the tool's recorded files or discovery directories moved. The
 --- same walk that stages inputs records its directories, so a new input
 --- invalidates the fast path without listing an unchanged tree again.
+---
+--- Every start of the tool in a tree asks this ([`internal.build.fresh_tool`]), so each row is compared as it is
+--- read, and none is kept in a table of its own as [`known_in`] keeps them. A time not kept reads as -1, and
+--- counts as moved.
 local function tool_moved_in(db: Sqlite.Handle, root: string): boolean?, string
-  for _, table_name in ipairs({ "tool", "tool_discovery" }) do
-    local known, trouble = known_in(db, table_name)
-    if known == nil then return nil, trouble end
-    if table_name == "tool_discovery" and known[""] == nil then return true, "" end
-    for path in pairs(known) do
-      local st, _ = Fs.stat(root .. "/" .. path)
-      if st == nil then return true, "" end
-      local mtime_ns = Clock.seconds(st.mtime) + st.mtime_ns
-      if moved(known, path, st, mtime_ns) then return true, "" end -- checked: view_as_mut
+  local rows, trouble = db:query("SELECT path, ifnull(size, 0), ifnull(mtime_ns, -1), ifnull(ctime_ns, -1), " ..
+      "ifnull(ino, 0), ifnull(dev, 0) FROM (SELECT path, size, mtime_ns, ctime_ns, ino, dev FROM tool_discovery " ..
+      "UNION ALL SELECT path, size, mtime_ns, ctime_ns, ino, dev FROM tool)")
+  if rows == nil then return nil, tostring(trouble) end
+  local discovered = false
+  local under_root = root .. "/"
+  for row in rows:each() do
+    local path = row:bytes(1)
+    -- The root itself, whose row every walk that stages the tool records: with none, no walk has.
+    if path == "" then discovered = true end
+    local st, _ = Fs.stat(under_root .. path)
+    local mtime_ns, ctime_ns = row:integer(3), row:integer(4)
+    if st == nil or mtime_ns == -1 or ctime_ns == -1 or st.size ~= row:integer(2) or
+        Clock.seconds(st.mtime) + st.mtime_ns ~= mtime_ns or Clock.seconds(st.ctime) + st.ctime_ns ~= ctime_ns or
+        st.ino ~= row:integer(5) or st.dev ~= row:integer(6) then
+      local _, _ = rows:close()
+      return true, ""
     end
   end
-  return false, ""
+  local failure = rows:failure()
+  if failure ~= nil then return nil, tostring(failure) end
+  return not discovered, ""
 end
 
 function work.tool_moved(handle: work.Handle): boolean?, string
@@ -1100,6 +1125,7 @@ function work.tool_read_unwritten(root: string, boot_hash: string): work.Unwritt
   local logged = logged_status ~= nil and logged_status.exists
   local db, _ = Sqlite.open(path, { immutable = logged ~= true })
   if db == nil then return "unknown" end
+  mapped(db)
   local schema, _ = schema_of(db)
   local answer: work.Unwritten = "unknown"
   if schema == version then
@@ -1314,10 +1340,8 @@ local function dry_rest(db: Database, known: {string:{string:Known}}): work.Stag
       "(SELECT value FROM meta WHERE key = 'links_by') IS NOT NULL AND " ..
       "NOT EXISTS (SELECT 1 FROM linked l WHERE NOT EXISTS (SELECT 1 FROM linked_texts t " ..
       "WHERE t.sha256 = l.sha256 AND t.kind = l.kind)) AND " ..
-      "NOT EXISTS (SELECT 1 FROM linked_found f WHERE NOT EXISTS (SELECT 1 FROM linked l " ..
-      "WHERE l.sha256 = f.sha256 AND l.kind = f.kind)) AND " ..
-      "NOT EXISTS (SELECT 1 FROM linked_texts f WHERE NOT EXISTS (SELECT 1 FROM linked l " ..
-      "WHERE l.sha256 = f.sha256 AND l.kind = f.kind)) AND " ..
+      "NOT EXISTS (SELECT 1 FROM linked_found WHERE (sha256, kind) NOT IN (SELECT sha256, kind FROM linked)) AND " ..
+      "NOT EXISTS (SELECT 1 FROM linked_texts WHERE (sha256, kind) NOT IN (SELECT sha256, kind FROM linked)) AND " ..
       "NOT EXISTS (SELECT 1 FROM todos WHERE sha256 NOT IN " ..
       "(SELECT sha256 FROM files UNION SELECT sha256 FROM tool UNION SELECT sha256 FROM scanned)) AND " ..
       "NOT EXISTS (SELECT 1 FROM todo_misses WHERE sha256 NOT IN " ..
@@ -1665,6 +1689,7 @@ function work.settled_read(root: string, standing: tree.Standing): Database?, st
   local logged = logged_status ~= nil and logged_status.exists
   local db, open_trouble = Sqlite.open(path, { immutable = not logged })
   if db == nil then return nil, tostring(open_trouble) end
+  mapped(db)
   local schema, _ = schema_of(db)
   if schema ~= version then
     local _, _ = db:close()
@@ -1877,9 +1902,8 @@ find_links = function(handle: work.Handle, texts: {string:string}): boolean, str
     end
   end
   for _, name in ipairs({ "linked_found", "linked_texts" }) do
-    local ok, trouble = db:exec("DELETE FROM " .. name .. " WHERE NOT EXISTS " ..
-        "(SELECT 1 FROM linked l WHERE l.sha256 = " .. name .. ".sha256 AND l.kind = " ..
-        name .. ".kind)")
+    -- IN, which reads `linked` into an index once: it has none by its hash.
+    local ok, trouble = db:exec("DELETE FROM " .. name .. " WHERE (sha256, kind) NOT IN (SELECT sha256, kind FROM linked)")
     if not ok then
       return false, tostring(trouble)
     end

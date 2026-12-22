@@ -230,7 +230,7 @@ local class Exchange is Stream.Reader
       return nil
     end
     sending.at = sending.at + took
-    sending.whole = sending.at > #text
+    sending.whole = sending.at > #text and not self.conn:unsent()
     sending.ended = sending.whole
     self.meter.moved = self.meter.moved + took
     return took
@@ -250,7 +250,7 @@ local class Exchange is Stream.Reader
       local text, task = sending.text, sending.task
       local waited, why: (true)?, Failure? = true, nil
       if text ~= nil then
-        if self:offer(sending, text) == 0 then
+        if self:offer(sending, text) == 0 and not sending.ended then
           waited, why = self.conn:stirred(false, meter:patience(now))
         end
       elseif task ~= nil and Poll.in_task() then
@@ -560,7 +560,7 @@ local function left_of(e: Exchange, response: wire.Parsed): integer?
   local status = e.status
   if e.request.method == "HEAD" or status == 204 or status == 304 then return 0 end
   if response.headers["transfer-encoding"] ~= nil then return math.maxinteger end
-  return math.tointeger(tonumber(response.headers["content-length"] or ""))
+  return Fields.length(response.headers["content-length"] or "")
 end
 
 --- Reads `e` to its final response's head, past each interim one, and

@@ -4,7 +4,23 @@
 -- that release the immutable <YYYYMMDD>-<commit> prerelease, or verifies the
 -- one already there. The candidate product is data here, but for one
 -- sandboxed run of the staged tool ([`Prerelease.smoke`]). `publish` drives the GitHub API through
--- [`GithubApi`], whose token comes from GH_TOKEN or GITHUB_TOKEN.
+-- [`GithubApi`], whose token comes from GH_TOKEN or GITHUB_TOKEN, and which
+-- sends it to the API and to the origin that takes release uploads alone.
+--
+-- A release holds `cosmic`, the host programs `cosmic-<system>`, SHA256SUMS,
+-- source.json and notes.md. A host program is the attested tool with its
+-- launcher taken out (`cosmic pack --without launcher --arch <system>`): each
+-- lane writes and runs its own system's, and names it in
+-- `executed-host.sha256`; `stage` holds each to its lane's digest, and the two
+-- x86_64 Linux lanes to the same bytes. `stage` then writes the release's name
+-- into the database of each (the `released_as` row of `meta`), and `publish`
+-- refuses an executable that carries another name than the tag.
+--
+-- The tag's day is the UTC day of the commit's committer date, so a rerun of
+-- one commit gives the same tag. `publish` resumes an interrupted draft only
+-- by accepting assets identical to the staged ones. Nothing here marks a
+-- release as the latest (ci/release_promote.tl does), and nothing prunes old
+-- ones.
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
@@ -97,6 +113,19 @@ local record Prerelease
   record Drafts
     ids: {integer}
     ends: boolean
+  end
+  --- A published release a commit is not ahead of: its commit, and how
+  --- the commit compares with it (`behind`, `diverged`).
+  record Behind
+    commit: string
+    status: string
+  end
+  --- What a commit is held against ([`Prerelease.behind`]): the newest
+  --- release it is behind, nil where none, and the commits of the
+  --- releases passed over, since the repository holds them no more.
+  record Newest
+    behind?: Prerelease.Behind
+    gone: {string}
   end
 end
 
@@ -879,6 +908,115 @@ local function flag(value: any, name: string): boolean
   return value
 end
 
+--- What `behind` reads of a comparison of two commits.
+local record CompareStatus
+  status: string
+end
+local BEHIND_COMPARE <const> = Shape.record_of("CompareStatus")
+
+--- What `behind` reads of a release in the releases list.
+local record ReleaseItem
+  tag_name: string
+  draft: boolean
+  published_at?: string
+end
+local RELEASES <const> = Shape.list(Shape.record_of("ReleaseItem").spec)
+
+--- A dated release: its commit, its tag's day and when it was published.
+local record Dated
+  commit: string
+  day: string
+  at: string
+end
+
+--- The dated releases published on the first page of the releases list
+--- (which lists the newest first), newest first by day and then by the
+--- time each was published. Only a tag
+--- `<YYYYMMDD>-<commit>` names a release `publish` made (not
+--- vendor-libs-*).
+local function published_newest_first(c: GithubApi.Client, repo: string): {Dated}
+  local releases = assert(Shape.decode_into(assert(GithubApi.get(c, repo .. "/releases?per_page=100")), RELEASES))
+  local dated: mut {Dated} = {}
+  for _, release in ipairs(releases) do
+    local day, commit = release.tag_name:match("^(%d%d%d%d%d%d%d%d)%-(%x+)$")
+    local at = release.published_at
+    if day ~= nil and commit ~= nil and #commit == 40 and commit:find("[A-F]") == nil and
+        not release.draft and at ~= nil then
+      dated[#dated + 1] = { commit = commit, day = day, at = at }
+    end
+  end
+  table.sort(dated, function(a: Dated, b: Dated): boolean
+    if a.day ~= b.day then return a.day > b.day end
+    return a.at > b.at
+  end)
+  return dated
+end
+
+--- Whether `repo` holds the commit `sha`, as `commits/<sha>` answers: 404
+--- or 422 ("No commit found for SHA") where it does not. Raises on any
+--- other failure.
+local function holds_commit(client: GithubApi.Client, repo: string, sha: string): boolean
+  local path = repo .. "/commits/" .. sha
+  local reply = assert(GithubApi.request(client, "GET", path))
+  if reply.status == 404 or reply.status == 422 then return false end
+  assert(reply.status >= 200 and reply.status <= 299, GithubApi.refused("GET", path, reply))
+  return true
+end
+
+--- Holds `head`, a commit the repository is known to hold, to the
+--- releases of the two newest tag days on the first page of
+--- `repository`'s releases list: `behind` is the newest that `head` is
+--- neither the commit of nor ahead of, nil where `head` is no older than
+--- each, since a build of an older commit is not to be published past a
+--- newer one. A tag's day is its commit's committer date, which need not
+--- grow along history (a clock off near midnight, a commit made one day
+--- and landed the next), so the newest by day is not surely the newest by
+--- history: each of the two days' counts. A release whose commit the
+--- repository no longer holds is passed over and named in `gone`, and a
+--- day of such alone is not one of the two: the ruleset of main refuses a
+--- force-push, so main drops no commit, and that one is no build of
+--- main's history. Raises where GitHub does not answer.
+function Prerelease.behind(client: GithubApi.Client, repository: string, head: string): Prerelease.Newest
+  local repo = "repos/" .. repository
+  local lost: mut {string:boolean} = {}
+  local gone: mut {string} = {}
+  local compared: mut {string:boolean} = {}
+  local days: mut {string:boolean} = {}
+  local count = 0
+  for _, release in ipairs(published_newest_first(client, repo)) do
+    if days[release.day] == nil and count == 2 then break end
+    local commit = release.commit
+    if commit ~= head and compared[commit] == nil and lost[commit] == nil then
+      local path = repo .. "/compare/" .. commit .. "..." .. head .. "?per_page=1"
+      local reply = assert(GithubApi.request(client, "GET", path))
+      if reply.status == 404 and not holds_commit(client, repo, commit) then
+        lost[commit] = true
+        gone[#gone + 1] = commit
+      else
+        assert(reply.status >= 200 and reply.status <= 299, GithubApi.refused("GET", path, reply))
+        compared[commit] = true
+        local answer = assert(BEHIND_COMPARE:decode_into(reply.body))
+        if answer.status ~= "ahead" then
+          return { behind = { commit = commit, status = answer.status }, gone = gone }
+        end
+      end
+    end
+    if lost[commit] == nil and days[release.day] == nil then
+      days[release.day] = true
+      count = count + 1
+    end
+  end
+  return { gone = gone }
+end
+
+--- The warning a job's log adds, on a line of its own, for the releases
+--- [`Prerelease.behind`] passed over, "" for none.
+function Prerelease.passed_over(gone: {string}): string
+  if #gone == 0 then return "" end
+  return "\n::warning::passed over, their commits no longer in the repository: the releases of " ..
+    table.concat(gone, ", ")
+end
+
 --- Publishes the release staged under `p.release` as <YYYYMMDD>-<commit>, or
 --- verifies the one already there. A draft left by an interrupted run is
 --- resumed only by accepting the assets it holds that are identical to
@@ -952,13 +1090,24 @@ function Prerelease.publish(p: Prerelease.Publish): string
     end
   end
   verify_assets(p, release, digest, "completed")
+  -- The gate held the commit to no older than the newest releases, but
+  -- minutes ago: another run's gate may have passed a newer commit, which
+  -- published first. Checked again just before the un-draft, so such a
+  -- build stays a draft; two runs that both check before either
+  -- un-drafts still both publish.
+  local newest = Prerelease.behind(p.client, p.repository, p.commit)
+  local behind = newest.behind
+  if behind ~= nil then
+    return "::warning::prerelease skipped: " .. tag .. " is left a draft: its commit is older than a newest " ..
+      "release's, " .. behind.commit .. " (it is " .. behind.status .. " of it)"
+  end
   local edited, trouble = GithubApi.object(p.client, "PATCH",
     "repos/" .. p.repository .. "/releases/" .. tostring(release), { draft = false, prerelease = true })
   assert(edited ~= nil, trouble)
   verify_tag(p)
   verify_assets(p, release, digest, "published")
   assert(not flag(view(p, release).draft, "draft"), tag .. " is still a draft")
-  return "prerelease published and verified: " .. tag
+  return "prerelease published and verified: " .. tag .. Prerelease.passed_over(newest.gone)
 end
 
 --- The pin of the vendor library bundles a full run packed
@@ -1136,9 +1285,17 @@ function Prerelease.vendor_libs_command(argv: {string}, context?: Prerelease.Pub
   end)
 end
 
+--- `driver.tl prerelease-publish`. Where the release was published or
+--- verified, not skipped, it writes `published=true` to $GITHUB_OUTPUT,
+--- which the steps after it (the SHA256SUMS attest signs, the vendor
+--- library bundles) wait on.
 function Prerelease.publish_command(argv: {string}, context?: Prerelease.Publish): integer
   return StepEnv.run_command("prerelease-publish", argv, function(): string
-    return Prerelease.publish(context or Prerelease.publish_context(Env.all()))
+    local line = Prerelease.publish(context or Prerelease.publish_context(Env.all()))
+    if line:find("^::warning::") == nil then
+      assert(StepEnv.output(Env.all(), "published=true\n"))
+    end
+    return line
   end)
 end
 

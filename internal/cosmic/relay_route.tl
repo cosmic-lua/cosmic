@@ -8,7 +8,7 @@
 ---
 --- The two share a channel, a unix stream socket each holds one end of.
 --- For each connection the relay makes a pair of connected sockets
---- ([`raw.pair`]), sends one end over the channel (`sendfds`), keeps the
+--- and sends one end over the channel ([`Handoff.pass`]), keeps the
 --- other, and writes one line on it. It holds the end it sent until the
 --- answer comes (macOS shuts a socket in flight that no process holds), so
 --- a starter that closes an end unanswered is waited on until the ask's
@@ -41,7 +41,9 @@ local Poll = require("cosmic.poll")
 local type Stream = require("cosmic.stream")
 local String = require("cosmic.string")
 
+local Handoff = require("internal.cosmic.handoff")
 local raw = require("internal.cosmic.socket")
+local Splice = require("internal.cosmic.splice")
 
 local record Route
   --- Makes the connection a relay asked the starter for: to `host` (a
@@ -57,10 +59,10 @@ local MOST_LINE <const> = 512
 --- lets a dial last, whatever the relay asked.
 local MOST_WAIT_NS <const> = Clock.seconds(30)
 
---- How many bytes a splice moves at a time.
+--- How many bytes a read takes at most.
 local CHUNK <const> = 65536
 
---- How long a spliced connection may pass no byte one way before the
+--- How long a spliced connection may pass no byte either way before the
 --- starter ends it: the relay's own idle wait, so the starter's run is
 --- not held by a peer that went quiet after the relay ended.
 local IDLE_NS <const> = Clock.seconds(300)
@@ -188,38 +190,25 @@ function Route.ask(channel: integer, host: string, port: integer, timeout_ns: in
     return nil, "route: the host is longer than a request line holds"
   end
   local deadline = Clock.monotonic_ns() + timeout_ns
-  local pair, pair_why = raw.pair()
-  if pair == nil then return nil, "route: a socket pair: " .. pair_why end
-  local mine, other = assert(pair[1]), assert(pair[2])
   -- The channel is nonblocking: a full one is waited on, within the ask's time.
-  local sent, why, errno = raw.sendfds(channel, { other:fd() })
-  while not sent and errno == raw.EAGAIN do
-    local left = deadline - Clock.monotonic_ns()
-    local ready, _ = Poll.writable(channel, math.max(1, left))
-    if not ready or left <= 0 then break end
-    sent, why, errno = raw.sendfds(channel, { other:fd() })
-  end
-  if not sent then
-    local _, _ = other:close()
-    local _, _ = mine:close()
-    return nil, "route: the starter's channel: " .. tostring(why)
-  end
+  local passed, pass_why = Handoff.pass(channel, deadline)
+  if passed == nil then return nil, "route: the starter's channel: " .. pass_why end
+  local mine, sent = passed.mine, passed.sent
   local conn = ends_of(mine, math.max(1, deadline - Clock.monotonic_ns()))
   -- The dial gets what is left of the ask's time, less a margin for the
   -- answer, so that a slow dial's own failure is what the relay reads.
   local dial_ns = math.max(1, deadline - Clock.monotonic_ns() - Clock.ms(100))
   local wrote, write_failure = conn:write(("%s %d %d\n"):format(host, port, dial_ns))
   if wrote == nil then
-    local _, _ = other:close()
+    sent:release()
     local _, _ = conn:close()
     return nil, "route: the request: " .. tostring(write_failure)
   end
-  -- The end sent stays held until the starter answers on it: macOS shuts
-  -- a socket in flight that no process holds once its sweep of such
-  -- sockets runs, which any closed unix socket starts. A starter that
-  -- closes it unanswered is then waited on until the deadline.
+  -- The end sent stays held until the starter answers on it
+  -- ([`Handoff`]): a starter that closes it unanswered is then waited on
+  -- until the deadline.
   local answer, answer_why = line_of(conn, deadline)
-  local _, _ = other:close()
+  sent:release()
   if answer == nil then
     local _, _ = conn:close()
     return nil, "route: the starter's answer: " .. answer_why
@@ -232,23 +221,16 @@ function Route.ask(channel: integer, host: string, port: integer, timeout_ns: in
   return mine, ""
 end
 
---- Moves bytes from `from` to `to` until `from` ends, then ends what `to`
---- is sent.
-local function carry(from: Stream.Duplex, to: Stream.Duplex)
-  while true do
-    local data, _ = from:read(CHUNK)
-    if data == nil or data == false then break end
-    local wrote, _ = to:write(data)
-    if wrote == nil then break end
-  end
-  local _, _ = to:shutdown("write")
-end
-
 --- Carries bytes both ways between `a` and `b` until both directions have
---- ended, then closes both.
-local function splice(a: Stream.Duplex, b: Stream.Duplex)
-  local back = Poll.spawn(function() carry(b, a) end)
-  carry(a, b)
+--- ended, or neither has moved a byte for `idle_ns`, then closes both.
+local function splice(a: Stream.Duplex, b: Stream.Duplex, idle_ns: integer)
+  -- The dial's timeout held the connecting; from here each side waits
+  -- only as long as a tunnel may idle.
+  a:set_timeout(idle_ns)
+  b:set_timeout(idle_ns)
+  local moved = Splice.moved(idle_ns)
+  local back = Poll.spawn(function() Splice.carry(b, a, moved) end)
+  Splice.carry(a, b, moved)
   local _, _ = back:join()
   local _, _ = a:close()
   local _, _ = b:close()
@@ -296,12 +278,13 @@ end
 --- or fails (a descriptor this process refuses to take, such as one of
 --- its own program's file), or this task is cancelled; every connection
 --- it carries is closed then, and each before that once it has passed no
---- byte one way for five minutes. At most 64 requests are answered (read
+--- byte either way for `idle_ns`. At most 64 requests are answered (read
 --- and dialled) at once; the connections made are not counted. In a task
 --- of [`Poll.run`].
 --- @param channel integer The starter's end of the channel
 --- @param dial Route.Dial What makes each connection
-function Route.serve(channel: integer, dial: Route.Dial)
+--- @param idle_ns integer|nil How long a connection may pass no byte either way; nil for five minutes
+function Route.serve(channel: integer, dial: Route.Dial, idle_ns?: integer)
   local busy = 0
   local live: mut {Stream.Duplex: boolean} = {}
   local function take(socket: raw.Socket)
@@ -327,11 +310,7 @@ function Route.serve(channel: integer, dial: Route.Dial)
         return
       end
       live[far] = true
-      -- The dial's timeout held the connecting; from here each side
-      -- waits only as long as a tunnel may idle.
-      conn:set_timeout(IDLE_NS)
-      far:set_timeout(IDLE_NS)
-      local _, _ = pcall(splice, conn, far)
+      local _, _ = pcall(splice, conn, far, idle_ns or IDLE_NS)
       local _, _ = conn:close()
       local _, _ = far:close()
       live[conn], live[far] = nil, nil

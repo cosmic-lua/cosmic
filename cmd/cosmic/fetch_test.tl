@@ -6,6 +6,7 @@
 --- fixtures), so it is keyed and runs offline. The program run as a process is cmd/cosmic/fetch_tool_test.tl's.
 
 local bare_fixture = require("internal.build.bare_fixture")
+local Client = require("internal.cosmic.http_client")
 local Array = require("cosmic.array")
 local Signal = require("cosmic.signal")
 local Codec = require("cosmic.codec")
@@ -252,6 +253,12 @@ end
 
 local function test_head_escapes_control_bytes_in_header_values()
   local ran = run({ "head", url }, { reply("200 OK", "X-Evil: a\027[31mb\1c\127d\te\r\n") })
+  if Client.teal then
+    -- The client in Teal refuses such a header.
+    assert(ran.code == 5, ran.out)
+    assert(ran.err:find("header X-Evil holds a control byte", 1, true) ~= nil and not ran.err:find("\027", 1, true), ran.err)
+    return
+  end
   assert(ran.code == 0, ran.err)
   assert(not ran.out:find("\027", 1, true), "an escape byte reached the terminal")
   assert(ran.out:find("x-evil: a\\x1B[31mb\\x01c\\x7Fd\te\n", 1, true), ran.out)
@@ -370,6 +377,7 @@ local function test_a_refused_downgrade_is_named_plainly()
   local said = fetch.refusal(curl, { "https" })
   assert(said:find("refused a redirect from https to http", 1, true) ~= nil, said)
   assert(said:find("--allow-downgrade", 1, true) ~= nil, said)
+  assert(fetch.refusal("http: a redirect to http, a scheme opts.redirect_protocols does not allow", { "https" }) == said)
   assert(fetch.refusal(curl, nil) == curl, "a fetch not limited to https says what curl said")
   assert(fetch.refusal("Could not resolve host", { "https" }) == "Could not resolve host")
 end

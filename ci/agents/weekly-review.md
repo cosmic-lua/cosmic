@@ -42,7 +42,7 @@ the checkout is the working directory, on main. use cosmic for the work:
 - check a change as `AGENTS.md` and `doc/contributing.md`, at the
   checkout's root, say:
   `bin/cosmic fix <paths>`, `bin/cosmic test <paths>`,
-  `bin/cosmic fix --check .`, and in `ci/`, `../bin/cosmic fix --check .`.
+  `bin/cosmic check .`, and in `ci/`, `../bin/cosmic check .`.
 - first, run `bin/cosmic test cosmic/sandbox_test.tl`. if the sandbox
   cannot hold a test here, say so in each pull request and rely on the tests
   that run.

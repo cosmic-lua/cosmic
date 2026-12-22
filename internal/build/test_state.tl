@@ -135,7 +135,7 @@ local record test_state
   record Observed
     --- What each test passing earlier read, by its key with the program's modules left out.
     known: {string:ObservedPass}
-    --- Whether a test stands on what it read: not on CI, nor under COSMIC_TEST_OBSERVED=0.
+    --- Whether a test stands on what it read: not under COSMIC_TEST_OBSERVED=0.
     stands: boolean
     --- How many tests that run the program were to run, and of those how many read modules that are as they were.
     mut ran: integer
@@ -247,8 +247,8 @@ local record test_state
     cases_skipped: mut {string}
     --- Whether the run is held ([`Run.held`]).
     held: boolean
-    --- The requirements the run's leg promises and the leg's name ([`Run.promises`], [`Run.leg`]), which a
-    --- held run fails a test for skipping with ([`Test.skip`]'s `need`).
+    --- The requirements the run's leg promises and the leg's name ([`Run.promises`], [`Run.leg`]), which the
+    --- run fails a test for skipping with ([`Test.skip`]'s `need`).
     promises: {string}
     leg: string
     --- Each not applicable test's id and why, in the same shape.

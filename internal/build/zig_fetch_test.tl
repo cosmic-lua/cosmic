@@ -19,6 +19,23 @@ local function test_a_failed_install_leaves_no_scratch_directory(tmp: string)
   assert(table.concat(assert(Fs.list(cache)), " ") == ".scratch-gate", "a scratch wrapper was left behind")
 end
 
+--- An install another cosmic cache holds is copied, with no download, less the patched libraries beside it. A
+--- download would find no network here, and fail.
+local function test_an_install_a_seed_holds_is_copied(tmp: string)
+  local cache, name = tmp .. "/cache", "0.1.0-x86_64-linux-abc"
+  local from = tmp .. "/seed/zig/" .. name
+  assert(Fs.mkdirs(from .. "/lib/std"))
+  assert(Fs.mkdirs(from .. "/lib-12ab"))
+  assert(Fs.mkdirs(from .. "/.scratch-1"))
+  assert(Fs.write(from .. "/zig", "zig", 0x1ed))
+  assert(Fs.write(from .. "/lib/std/std.zig", "std"))
+  local zig, trouble = ZigFetch.install(cache, cache .. "/" .. name, "0.1.0", "x86_64-linux", "abc", tmp .. "/seed")
+  assert(zig == cache .. "/" .. name .. "/zig", trouble)
+  assert(Fs.stat(cache .. "/" .. name .. "/zig")!.mode & 0x49 == 0x49, "the copy runs")
+  assert(table.concat(assert(Fs.list(cache .. "/" .. name)), " ") == "lib zig")
+  assert(Fs.read(cache .. "/" .. name .. "/lib/std/std.zig") == "std")
+end
+
 --- A raise during the download must leave no scratch directory and no descriptor: the scratch is held open while
 --- the install runs.
 local function test_a_raise_during_install_leaves_no_scratch_directory(tmp: string)
@@ -202,7 +219,7 @@ local function test_fetch_bounds_mirrors_by_the_budget_and_the_fallback_by_its_o
     assert(support.nth(seen, i).timeout_ns == Http.FOREVER, "a slow link still installs: the fallback has no ceiling")
     assert(support.nth(seen, i).low_speed_bytes == 1024 and support.nth(seen, i).low_speed_ns == Clock.seconds(60))
   end
-  assert(trouble:find("mirrors out of time; every source failed after 5 attempts", 1, true) ~= nil,
+  assert(trouble:find("mirrors out of time; every source failed (attempts: 5)", 1, true) ~= nil,
     trouble)
   assert(trouble:find("http://mirror: timed out (after 300 s)", 1, true) ~= nil, trouble)
 end

@@ -410,18 +410,15 @@ local BAD_LOGIN_URL <const> = "tailnet: control's login URL is neither https nor
   "check the server's own URL setting: "
 
 --- Whether a login's register failed in a way worth asking again:
---- anything but a cancel or control's refusal. A refusal is a status
---- of 400 to 499 other than 408, 410 and 429 (kind "library", the
---- status its code), or control refusing the registration in its
---- answer, or giving a login URL no person should visit.
+--- anything but a cancel or control's refusal, a code of 400 to 499
+--- other than 408, 410 and 429 ([`Control.REFUSED`] is one).
 local function lapsed(why: Failure): boolean
   if why.kind == "cancelled" then return false end
   local code = why.code
   if why.kind == "library" and code ~= nil and code >= 400 and code < 500 then
     return code == 408 or code == 410 or code == 429
   end
-  return why.message:find("control refused the registration", 1, true) == nil and
-    why.message:find(BAD_LOGIN_URL, 1, true) == nil
+  return true
 end
 
 --- The numeric host of `address`: `ip`, `ip:port` or `[ip]:port`, an
@@ -539,13 +536,13 @@ local class Listener is Net.Acceptor
     local deadline: integer? = nil
     if limit ~= nil then deadline = Clock.monotonic_ns() + limit end
     while true do
-      if not self.open then return nil, Failure.new("tailnet: the listener is closed") end
+      if not self.open then return nil, Failure.closed("tailnet: the listener is closed") end
       local inner = self.inner
       if inner ~= nil then
         local conn, why = inner:accept(Clock.left(deadline))
         if conn ~= nil then return conn end
         -- A service's listener moved to new addresses: the wait goes on there.
-        if not self.open then return nil, Failure.new("tailnet: the listener is closed") end
+        if not self.open then return nil, Failure.closed("tailnet: the listener is closed") end
         if self.inner == inner then return nil, why end
       else
         local failure = self.failure
@@ -670,19 +667,13 @@ local class Node is WebTailnet.Node
   --- Internal: the home DERP region of the last report control took, 0
   --- for none.
   mut reported_home: integer
-  --- Internal: whether a report to control is running.
-  mut reporting: boolean
   --- Internal: whether control has yet to take a report of what the
   --- node now is.
   mut report_owed: boolean
-  --- Internal: what wakes a report that waits to try again.
+  --- Internal: what wakes [`reporter`], once it runs.
   mut report_notifier?: Poll.Notifier
   --- Internal: whether the last map says the node is tagged.
   mut tagged: boolean
-  --- Internal: whether the services changed since control was told.
-  mut services_changed: boolean
-  --- Internal: what wakes the task that tells control the services changed.
-  mut services_notifier?: Poll.Notifier
   --- Internal: listeners made by [`listen`] and [`listen_service`], and open.
   listeners: mut {Listener: boolean}
   --- Internal: the services it hosts: by name, the ports a listener is open at.
@@ -736,24 +727,6 @@ local class Node is WebTailnet.Node
   function advertised(self): {string: {integer: boolean}}
     if not self.tagged then return {} end
     return self.services
-  end
-
-  --- Internal: tells control each time the services change, in a task
-  --- of the node's, so a listener opened or closed anywhere (outside a
-  --- task, or in the `<close>` of a task being killed, which cannot
-  --- spawn) is told.
-  function telling_services(self)
-    local notifier = Poll.notifier()
-    self.services_notifier = notifier
-    while not self.closed do
-      if self.services_changed then
-        self.services_changed = false
-        self:report()
-      else
-        local ok, _ = notifier:wait()
-        if ok == nil then return end
-      end
-    end
   end
 
   --- Internal: answers control's request to the node (c2n), as Go
@@ -829,157 +802,148 @@ local class Node is WebTailnet.Node
   --- `deadline` (nil for none). Where a person must visit a login URL,
   --- the login waits on them until `person_deadline`, asking control
   --- again with backoff, on a new connection, while its answers lapse.
+  ---
+  --- Before a URL, a failure ends the login. After one, only a refusal,
+  --- a cancel, a close or `person_deadline` does: Tailscale's control can
+  --- end a followup's wait with an error as the person approves (410
+  --- "auth path not found"), or answer it with the same login URL. A
+  --- plain register with the same key then has control answer the node
+  --- registered, or a login URL to wait on.
   function login(self, deadline?: integer, person_deadline?: integer): (true) | (nil, Failure)
-    local client, why = self.connect(self:control_options(Clock.left(deadline)))
-    if client == nil then return nil, why end
-    local conn: Control.Client = client
-    -- A rate-limited answer is asked again once its wait is out, as Go
-    -- does, while the wait ends before the call's own limit.
-    local function register(followup?: string, limit_ns?: integer): (Control.Registration) | (nil, Failure)
-      local until_ns: integer? = nil
-      local limit = limit_ns or (if followup ~= nil then Clock.left(person_deadline) else Clock.left(deadline) end)
-      if limit ~= nil then until_ns = Clock.monotonic_ns() + limit end
-      while true do
-        local reg, refused = conn:register({
+    local conn: Control.Client? = nil
+    -- The login URL last told, "" before one, and the one the next
+    -- register waits on, nil for a plain register.
+    local told = ""
+    local followup: string? = nil
+    local renewed = false
+    local wait = RETRY_FIRST_NS
+    -- When the register under way must end, and whether the next goes on
+    -- with it, a rate-limited answer's wait being over.
+    local until_ns: integer? = nil
+    local resumed = false
+    local function bounded(ns: integer): integer
+      return math.min(ns, Clock.left(person_deadline) or ns)
+    end
+    local function ended(why: Failure): (nil, Failure)
+      self.auth_url = ""
+      local open = conn
+      if open ~= nil then
+        local _, _ = open:close()
+      end
+      return nil, why
+    end
+    while true do
+      local reg: Control.Registration? = nil
+      local why: Failure? = nil
+      if conn == nil then
+        local limit = if told == "" then Clock.left(deadline) else bounded(LOGIN_WAIT_NS) end
+        conn, why = self.connect(self:control_options(limit))
+      end
+      if conn ~= nil then
+        if not resumed then
+          -- A followup has its own limit: control's answer comes on a
+          -- connection silent until then, which may have died. So has a
+          -- plain register after a URL, as `deadline` may have passed
+          -- while the person took their time.
+          local limit = if followup ~= nil then bounded(self.options.followup_ns or FOLLOWUP_WAIT_NS)
+            elseif told ~= "" then bounded(LOGIN_WAIT_NS) else Clock.left(deadline) end
+          until_ns = if limit ~= nil then Clock.monotonic_ns() + limit else nil end
+        end
+        resumed = false
+        reg, why = conn:register({
           node = self.node_key!, old_node = self.renew_from, hostname = self.hostname, hostinfo = self:hostinfo(),
           followup = followup, ephemeral = self.options.ephemeral,
           auth_key = if self.enrolled then nil else self.auth_key end,
           timeout_ns = if until_ns ~= nil then math.max(until_ns - Clock.monotonic_ns(), 1) else nil end,
         })
-        if reg ~= nil then
-          if reg.auth_url ~= "" and not visitable(reg.auth_url, self.control_url) then
-            return nil, Failure.new(BAD_LOGIN_URL .. shown(reg.auth_url))
-          end
-          return reg
-        end
-        -- A wait past the limit goes back with the failure, for the
-        -- caller to wait out.
-        local wait = Control.retry_after(refused)
-        if wait == 0 or self.closed or (until_ns ~= nil and Clock.monotonic_ns() + wait >= until_ns) then
-          return nil, refused
-        end
-        self.log(refused.message)
-        if not self:pause(wait) then return nil, Failure.cancelled("tailnet: the node closed") end
       end
-    end
-    local reg, why2 = register()
-    if reg ~= nil and reg.node_key_expired then
-      -- As Go does, a key control expired is replaced by a new one, which
-      -- names the first expired key until control registers one; a
-      -- running node's device and socket take it then.
-      if self.renew_from == nil then self.renew_from = self.node_key!.public end
-      self.node_key = TailKey.generate()
-      self.enrolled = false
-      self:drop_peers()
-      reg, why2 = register()
-    end
-    -- Tailscale's control can end a followup's wait with an error as
-    -- the person approves (410 "auth path not found"), or answer it
-    -- with the same login URL. While its answers lapse so, the login
-    -- asks again with a plain register and the same key, on a new
-    -- connection, backing off as the map poll does: control answers the
-    -- node registered once the person has approved, or with a login URL
-    -- to wait on. A refusal, a cancel, a close or `person_deadline`
-    -- ends it; with no `person_deadline` (the map poll's login), only
-    -- the others do.
-    local told = ""
-    local wait = RETRY_FIRST_NS
-    while reg ~= nil and reg.auth_url ~= "" do
-      local url = reg.auth_url
-      if url ~= told then
-        told = url
-        self.auth_url = url
-        wait = RETRY_FIRST_NS
-        self:drop_peers()
-        local tell = self.options.on_login_url
-        if tell ~= nil then
-          tell(url)
-        else
-          self.log("to add this node to the tailnet, visit " .. url)
-        end
-      end
-      -- Each wait has its own limit: control's answer to a followup
-      -- comes on a connection silent until then, which may have died.
-      local each = self.options.followup_ns or FOLLOWUP_WAIT_NS
-      local left_now = Clock.left(person_deadline)
-      if left_now ~= nil and left_now < each then each = left_now end
-      local followed, why3 = register(url, each)
-      local renewed = false
-      if followed == nil and why3.kind == "timeout" and (left_now == nil or left_now > each) then
-        -- The wait's own limit, no failure: the same followup again at
-        -- once, on a new connection, the person perhaps mid-approval.
-        local fresh, _ = self.connect(self:control_options(LOGIN_WAIT_NS))
-        if fresh ~= nil then
-          local _, _ = conn:close()
-          conn = fresh
+      if reg ~= nil then
+        local url = reg.auth_url
+        if url ~= "" and not visitable(url, self.control_url) then
+          return ended(Failure.new(BAD_LOGIN_URL .. shown(url)))
+        elseif reg.node_key_expired and told == "" and not renewed then
+          -- As Go does, a key control expired is replaced by a new one, which
+          -- names the first expired key until control registers one; a
+          -- running node's device and socket take it then.
           renewed = true
+          if self.renew_from == nil then self.renew_from = self.node_key!.public end
+          self.node_key = TailKey.generate()
+          self.enrolled = false
+          self:drop_peers()
+        elseif url == "" then
+          if reg.node_key_expired then
+            return ended(Failure.new("tailnet: control says the node key has expired"))
+          end
+          break
+        elseif url == followup then
+          why = Failure.new("tailnet: control answered the login's wait with its login URL")
+        else
+          followup = url
+          if url ~= told then
+            told = url
+            self.auth_url = url
+            wait = RETRY_FIRST_NS
+            self:drop_peers()
+            local tell = self.options.on_login_url
+            if tell ~= nil then
+              tell(url)
+            else
+              self.log("to add this node to the tailnet, visit " .. url)
+            end
+          end
         end
       end
-      if renewed then
-        -- `reg` still names `url`: the loop follows it up again.
-      elseif followed ~= nil and followed.auth_url ~= url then
-        reg = followed
-      else
-        reg, why2 = nil, why3 or Failure.new("tailnet: control answered the login's wait with its login URL")
-        while reg == nil and lapsed(why2!) and not self.closed do
-          local person_left = Clock.left(person_deadline)
-          local pause = math.max(wait, Control.retry_after(why2!))
+      if why ~= nil then
+        local limited = Control.retry_after(why)
+        local person_left = Clock.left(person_deadline)
+        if conn ~= nil and limited > 0 and not self.closed and
+            (until_ns == nil or Clock.monotonic_ns() + limited < until_ns) then
+          -- A rate-limited answer is asked again once its wait is out, as
+          -- Go does, while the wait ends before the register's own limit.
+          self.log(why.message)
+          if not self:pause(limited) then
+            return ended(Failure.cancelled("tailnet: the node closed"))
+          end
+          resumed = true
+        elseif told == "" or self.closed or not lapsed(why) then
+          return ended(why)
+        elseif conn ~= nil and followup ~= nil and why.kind == "timeout" and person_left ~= 0 then
+          -- The followup's own limit, no failure: the same one again at
+          -- once, on a new connection, the person perhaps mid-approval.
+          local _, _ = conn:close()
+          conn = nil
+        else
+          local pause = math.max(wait, limited)
           if person_left ~= nil and person_left <= pause then
-            why2 = Failure.timeout("tailnet: the login's wait for a person ran out (" .. tostring(why2) .. ")")
-            break
+            return ended(Failure.timeout("tailnet: the login's wait for a person ran out (" .. tostring(why) .. ")"))
           end
           -- A 410 is how Tailscale's control ends the wait as the person
           -- approves (above): no news.
-          if why2!.code ~= 410 then
-            self.log("the login's wait ended (" .. tostring(why2) .. "); asking control again")
+          if why.code ~= 410 then
+            self.log("the login's wait ended (" .. tostring(why) .. "); asking control again")
           end
           if not self:pause(pause) then
-            why2 = Failure.cancelled("tailnet: the node closed")
-            break
+            return ended(Failure.cancelled("tailnet: the node closed"))
           end
           if pause == wait then wait = math.min(wait * 2, RETRY_MOST_NS) end
-          -- Its own limit: `deadline` may have passed while the person
-          -- took their time.
-          local limit = LOGIN_WAIT_NS
-          person_left = Clock.left(person_deadline)
-          if person_left ~= nil and person_left < limit then limit = person_left end
-          local fresh, why5 = self.connect(self:control_options(limit))
-          if fresh == nil then
-            why2 = why5
-          else
+          if conn ~= nil then
             local _, _ = conn:close()
-            conn = fresh
-            local asked, why6 = register(nil, limit)
-            if asked ~= nil then reg, why2 = asked, nil else why2 = why6 end
           end
+          conn, followup = nil, nil
         end
       end
     end
     self.auth_url = ""
-    if reg == nil then
-      local _, _ = conn:close()
-      return nil, why2!
-    end
-    if reg.node_key_expired then
-      local _, _ = conn:close()
-      return nil, Failure.new("tailnet: control says the node key has expired")
-    end
     if not self.enrolled and self.options.ephemeral ~= true then
       local ok, why3 = self.store:write(NODE, TailKey.private_text(self.node_key!))
       if ok ~= nil then ok, why3 = self.store:write(CONTROL_URL, self.control_url) end
-      if ok == nil then
-        local _, _ = conn:close()
-        return nil, why3!
-      end
+      if ok == nil then return ended(why3!) end
     end
     self.enrolled = true
     self.renew_from = nil
     if self.stack ~= nil and self.plane_key ~= self.node_key!.public.bytes then
       local ok, why3 = self:rekey()
-      if ok == nil then
-        local _, _ = conn:close()
-        return nil, why3
-      end
+      if ok == nil then return ended(why3) end
     end
     self.client = conn
     return true
@@ -1170,7 +1134,7 @@ local class Node is WebTailnet.Node
         client = self.client
       end
       if client ~= nil then
-        if self.report_owed then self:report() end
+        self:wake_reporter()
         local opts = self:map_options(nil, function(map: ControlMap.NetMap)
           if not map.self.expired and not self:expiry_passed(map) then wait = RETRY_FIRST_NS end
           self:apply(map)
@@ -1195,27 +1159,37 @@ local class Node is WebTailnet.Node
     end
   end
 
-  --- Internal: tells control the endpoints, home region and services,
-  --- one update at a time, again where they change meanwhile. One that
-  --- fails is tried again with backoff. With no connection to control,
-  --- the report stays owed, and [`polling`] sends it once it has
-  --- connected. Control reads none of these from the poll itself.
+  --- Internal: owes control a report of the endpoints, home region and
+  --- services, which [`reporter`] sends. It needs no task, so a listener
+  --- closed anywhere (outside a task, or in the `<close>` of one being
+  --- killed) is told.
   function report(self)
     self.report_owed = true
-    if self.reporting then
-      local notifier = self.report_notifier
-      if notifier ~= nil then notifier:notify_all() end
-      return
-    end
-    if self.client == nil then return end
-    self.reporting = true
-    self:spawn(function()
-      local notifier = Poll.notifier()
-      self.report_notifier = notifier
-      local wait = RETRY_FIRST_NS
-      while self.report_owed and not self.closed do
-        local client = self.client
-        if client == nil then break end
+    self:wake_reporter()
+  end
+
+  --- Internal: has [`reporter`], once it runs, look again.
+  function wake_reporter(self)
+    local notifier = self.report_notifier
+    if notifier ~= nil then notifier:notify_all() end
+  end
+
+  --- Internal: the task that sends control each report owed, one update
+  --- at a time. One that fails is tried again with backoff, or at once
+  --- where what it reports changes. With no connection to control, the
+  --- report stays owed until [`polling`] has connected. Control reads
+  --- none of these from the poll itself.
+  function reporter(self)
+    local notifier = Poll.notifier()
+    self.report_notifier = notifier
+    local wait = RETRY_FIRST_NS
+    while not self.closed do
+      local client = self.client
+      if client == nil or not self.report_owed then
+        wait = RETRY_FIRST_NS
+        local ok, _ = notifier:wait()
+        if ok == nil then return end
+      else
         self.report_owed = false
         local home = self.home_derp
         local ok, why = client:update(self:map_options(Clock.seconds(30)))
@@ -1228,34 +1202,30 @@ local class Node is WebTailnet.Node
           end
         else
           self.report_owed = true
-          if why.kind == "cancelled" then break end
+          if why.kind == "cancelled" then return end
           self.log("telling control the endpoints: " .. why.message)
           -- A rate-limited answer's wait holds against a change, as Go's.
           local limited = Control.retry_after(why)
           if limited > 0 then
-            if not self:pause(limited) then break end
+            if not self:pause(limited) then return end
           else
             local slept, why2 = notifier:wait(wait)
-            if slept == nil and why2.kind == "cancelled" then break end
+            if slept == nil and why2.kind == "cancelled" then return end
             wait = math.min(wait * 2, RETRY_MOST_NS)
           end
         end
       end
-      self.report_notifier = nil
-      self.reporting = false
-    end)
+    end
   end
 
   --- Internal: a packet the stack sends, in two parts: its head, and the
-  --- rest WireGuard seals after it with no join (a TCP segment's data,
-  --- else ""). Only UDP flows are noted, and those come whole.
-  function outbound(self, packet: string, rest: string)
-    if rest == "" then
-      local header = Packet.parse(packet)
-      if header ~= nil then NodeFilter.note_out(self.filter, header) end
-    end
+  --- bytes `first` to `last` of `rest`, which WireGuard seals after it
+  --- with no join (a TCP segment's data). Only UDP flows are noted, and
+  --- those come whole.
+  function outbound(self, head: string, rest: string, first: integer, last: integer)
+    if last < first then NodeFilter.note_out(self.filter, head) end
     local device = self.device
-    if device ~= nil then device:send(packet, rest) end
+    if device ~= nil then device:send(head, rest, first, last) end
   end
 
   --- Internal: how many more packets to `destination` the socket takes
@@ -1274,7 +1244,7 @@ local class Node is WebTailnet.Node
     local header = Packet.parse(packet)
     if header == nil or not NodeFilter.allows_in(self.filter, header) then return end
     local stack = self.stack
-    if stack ~= nil then stack:input(packet) end
+    if stack ~= nil then stack:input(packet, header) end
   end
 
   --- Internal: has `listener` listen on `stack`, and notes the addresses
@@ -1331,22 +1301,21 @@ local class Node is WebTailnet.Node
   end
 
   --- Internal: notes that a listener of `name` at `port` opened (or,
-  --- with `open` false, closed), for control to be told, once the
-  --- node is up, by [`telling_services`].
+  --- with `open` false, closed), for control to be told.
   function advertise(self, name: string, port: integer, open: boolean)
     local ports: mut {integer: boolean} = self.services[name] or {}
     if open then ports[port] = true else ports[port] = nil end
     if next(ports) ~= nil then self.services[name] = ports else self.services[name] = nil end
-    self.services_changed = true
-    local notifier = self.services_notifier
-    if notifier ~= nil then notifier:notify_all() end
+    self:report()
   end
 
   --- Internal: makes the stack, the device and the socket, and runs them.
   function build(self, addresses: {string}): (true) | (nil, Failure)
     local stack, why = Netstack.new({
       addresses = addresses, keepalive_ns = self.options.keepalive_ns,
-      output_parts = function(head: string, rest: string) self:outbound(head, rest) end,
+      output_parts = function(head: string, rest: string, first: integer, last: integer)
+        self:outbound(head, rest, first, last)
+      end,
       room = function(destination: string): integer return self:room(destination) end,
       on_error = function(message: string) self:stack_error(message) end,
     })
@@ -1358,7 +1327,7 @@ local class Node is WebTailnet.Node
     end
     self.stack = stack
     self:spawn(function() stack:run() end)
-    self:spawn(function() self:telling_services() end)
+    self:spawn(function() self:reporter() end)
     self:spawn(function()
       -- The key expiries are wall-clock times, which a sleep of the
       -- machine or a step of its clock brings nearer: looked at again
@@ -1469,11 +1438,7 @@ local class Node is WebTailnet.Node
     local tagged = #map.self.tags > 0
     if tagged ~= self.tagged then
       self.tagged = tagged
-      if next(self.services) ~= nil then
-        self.services_changed = true
-        local notifier = self.services_notifier
-        if notifier ~= nil then notifier:notify_all() end
-      end
+      if next(self.services) ~= nil then self:report() end
     end
     for listener in pairs(self.listeners) do
       self:bind(listener, assert(self.stack))
@@ -2358,8 +2323,8 @@ function Tailnet.new(opts: Options): Node
     machine = nil, node_key = nil, disco = nil, enrolled = false, client = nil, map = nil, stack = nil,
     device = nil, sock = nil, filter = NodeFilter.new({}), configured = {}, lapsed = {}, discos = {}, by_address = {}, derp_text = "", derp_codes = {}, auth_url = "",
     endpoints = {}, home_derp = 0, reported_home = 0, renew_from = nil, plane_key = "", expiry_text = "", skew_ns = 0, wall_ahead_ns = Clock.now_ns() - Clock.monotonic_ns(),
-    expiry_task = nil, expiry_armed = 0, peer_expiry = nil, peer_ticker = Tickers.new(), stack_error_at = nil, version = Control.CAPABILITY_VERSION, reporting = false, report_owed = false, report_notifier = nil, listeners = {}, services = {},
-    services_changed = false, services_notifier = nil, tagged = false,
+    expiry_task = nil, expiry_armed = 0, peer_expiry = nil, peer_ticker = Tickers.new(), stack_error_at = nil, version = Control.CAPABILITY_VERSION, report_owed = false, report_notifier = nil, listeners = {}, services = {},
+    tagged = false,
     owned = setmetatable({}, { __mode = "k" }), tasks = {},
     ready = Poll.waiters("tailnet: a wait on a node runs only in a task of Poll.run"), failure = nil, closed = false, started = false,
   }

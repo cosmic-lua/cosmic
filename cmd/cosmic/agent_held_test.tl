@@ -8,6 +8,12 @@
 
 local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
+local Json = require("cosmic.json")
+local Net = require("cosmic.net")
+local Policy = require("cosmic.agent.policy")
+local Server = require("cosmic.http.server")
+local Stream = require("cosmic.stream")
+local agent_fixture = require("internal.build.agent_fixture")
 local Test = require("cosmic.test")
 local searchable = require("internal.build.searchable")
 local Sqlite = require("cosmic.sqlite")
@@ -61,7 +67,7 @@ end
 --- A held session says what the run says: here, that there is no
 --- credential, which it finds in its child.
 local function test_a_held_session_says_why_it_cannot_go_on(tmp: string)
-  local ran = agent(tmp, { "ask", "--new", "hi" })
+  local ran = agent(tmp, { "ask", "hi" })
   if ran.err:find("the session's sandbox", 1, true) ~= nil and ChildPolicy.unsandboxable(ran.err) then
     Test.skip(ran.err)
   end
@@ -81,7 +87,7 @@ local function test_a_held_session_reads_only_instructions(tmp: string)
   assert(Fs.write(base .. "/key", "SECRET-MARK"))
   assert(Fs.symlink("docs/rules.md", base .. "/AGENTS.md"))
   assert(Fs.symlink("../key", base .. "/work/AGENTS.md"))
-  local ran = agent(tmp, { "ask", "--new", "hi" }, { ANTHROPIC_API_KEY = "k", ANTHROPIC_BASE_URL = "http://127.0.0.1:9" })
+  local ran = agent(tmp, { "ask", "hi" }, { ANTHROPIC_API_KEY = "k", ANTHROPIC_BASE_URL = "http://127.0.0.1:9" })
   if ran.err:find("the session's sandbox", 1, true) ~= nil and ChildPolicy.unsandboxable(ran.err) then
     Test.skip(ran.err)
   end
@@ -95,6 +101,44 @@ local function test_a_held_session_reads_only_instructions(tmp: string)
   local _, _ = db:close()
 end
 
+--- A repository a snippet makes is taken aside before the model's next request, which says so, and so does the run; one
+--- in the directory --uncap names stays.
+local function test_a_repository_a_command_makes_is_taken_aside_before_the_next_request(tmp: string)
+  local bodies: mut {string} = {}
+  local seen: mut {boolean} = {}
+  local work = assert(Fs.absolute(searchable.open(tmp))) .. "/work"
+  local replies: {Json.Value} = {
+    { content = { { type = "tool_use", id = "t1", name = "run",
+      input = { code = "local Fs = require(\"cosmic.fs\")\nassert(Fs.mkdirs(\"new/.git/hooks\"))\n" ..
+          "assert(Fs.mkdirs(\"build/x/.git/hooks\"))\nprint(\"made\")\n" } } }, stop_reason = "tool_use" },
+    agent_fixture.text_reply("done") }
+  local ran: Ran? = nil
+  local _served = assert(Server.serving({ handle = function(req: Server.Request): Server.Reply
+    local body = assert(Stream.read_all(req.body))
+    bodies[#bodies + 1] = body
+    local planted = assert(Fs.status(work .. "/new/.git")).exists
+    seen[#seen + 1] = planted
+    local reply = replies[#bodies]
+    if reply == nil then return { status = 500, body = "no more replies" } end
+    return { status = 200, headers = { ["Content-Type"] = "text/event-stream" },
+      body = agent_fixture.streamed(assert(Json.encode(reply))) }
+  end }, function(address: Net.Address)
+    ran = agent(tmp, { "ask", "--uncap", "build", "hi" }, { ANTHROPIC_API_KEY = "k",
+      ANTHROPIC_BASE_URL = "http://127.0.0.1:" .. tostring(address.port) })
+  end))
+  local result = assert(ran)
+  if result.err:find("the session's sandbox", 1, true) ~= nil and ChildPolicy.unsandboxable(result.err) then
+    Test.skip(result.err)
+  end
+  assert(result.code == 0 and #bodies == 2, tostring(result.code) .. ": " .. result.err)
+  assert(seen[2] == false, "the repository is there still as the model is asked again")
+  assert(bodies[2]!:find("build/x/.git.refused", 1, true) == nil, bodies[2])
+  assert(bodies[2]!:find("made", 1, true) ~= nil and bodies[2]!:find("new/.git.refused", 1, true) ~= nil, bodies[2])
+  local _, said = result.err:gsub("new/%.git%.refused", "")
+  assert(said >= 1, result.err)
+  assert(assert(Fs.status(work .. "/new/.git.refused")).is_dir and assert(Fs.status(work .. "/build/x/.git")).is_dir)
+end
+
 --- `cosmic agent policy` shows the cap on the empty .git a run would hold, and leaves none behind.
 local function test_policy_leaves_no_empty_dot_git(tmp: string)
   local ran = agent(tmp, { "policy" })
@@ -102,6 +146,12 @@ local function test_policy_leaves_no_empty_dot_git(tmp: string)
   local real = assert(Fs.absolute(ran.work))
   assert(ran.out:find("r     " .. real .. "/.git", 1, true) ~= nil, ran.out)
   assert(not assert(Fs.status(ran.work .. "/.git")).exists, "policy leaves no .git")
+  -- It runs no command, so its --uncap opens nothing to a run live there.
+  local held = assert(Policy.hold_git(ran.work, assert(Fs.absolute(searchable.open(tmp))) ..
+      "/home/.local/share/cosmic/agent"))
+  assert(agent(tmp, { "policy", "--uncap", "build" }).code == 0)
+  assert(Fs.mkdirs(ran.work .. "/build/x/.git/hooks"))
+  assert(#Policy.release_git(held) == 1)
 end
 
 --- One with an MCP server that runs unsandboxed, with the agent's rights,
@@ -109,7 +159,7 @@ end
 local function test_a_session_with_an_unsandboxed_server_runs_unheld(tmp: string)
   local config = assert(Fs.absolute(searchable.open(tmp))) .. "/mcp.json"
   assert(Fs.write(config, '{"servers": {"mine": {"command": ["/bin/true"], "sandbox": "off"}}}'))
-  local ran = agent(tmp, { "ask", "--new", "--mcp", config, "hi" })
+  local ran = agent(tmp, { "ask", "--mcp", config, "hi" })
   assert(ran.code == 2 and ran.err:find("no credential", 1, true) ~= nil, tostring(ran.code) .. ": " .. ran.err)
   assert(ran.err:find("the session runs unheld: the MCP server mine runs unsandboxed", 1, true), ran.err)
 end
@@ -129,7 +179,7 @@ local function test_a_held_session_writes_to_a_file_open_for_writing_alone(tmp: 
   for name, value in pairs(Test.environment()) do
     if name ~= "HOME" and name ~= "XDG_CACHE_HOME" then env[name] = value end
   end
-  local started = Test.cosmic({ "agent", "ask", "--new", "hi" }, { env = env, cwd = work,
+  local started = Test.cosmic({ "agent", "ask", "hi" }, { env = env, cwd = work,
     timeout_ns = Child.FOREVER, stdin = "null", stdout = "null", stderr = fd })
   local result = assert(Child.run(started.argv, started.options))
   local _, _ = sys.close(fd)
@@ -138,4 +188,25 @@ local function test_a_held_session_writes_to_a_file_open_for_writing_alone(tmp: 
     Test.skip(said)
   end
   assert(result.code == 2 and said:find("no credential", 1, true) ~= nil, tostring(result.code) .. ": " .. said)
+end
+
+--- A held session reads the file `--run-text` names outside its working directory.
+local function test_a_held_session_reads_its_run_text(tmp: string)
+  local base = assert(Fs.absolute(searchable.open(tmp)))
+  assert(Fs.write(base .. "/run.txt", "RUN-TEXT-MARK"))
+  local body = ""
+  local ran: Ran? = nil
+  local _served = assert(Server.serving({ handle = function(req: Server.Request): Server.Reply
+    body = assert(Stream.read_all(req.body))
+    return { status = 200, headers = { ["Content-Type"] = "text/event-stream" },
+      body = agent_fixture.streamed(assert(Json.encode(agent_fixture.text_reply("done")))) }
+  end }, function(address: Net.Address)
+    ran = agent(tmp, { "ask", "--run-text", "../run.txt", "hi" }, { ANTHROPIC_API_KEY = "k",
+      ANTHROPIC_BASE_URL = "http://127.0.0.1:" .. tostring(address.port) })
+  end))
+  local result = assert(ran)
+  if result.err:find("the session's sandbox", 1, true) ~= nil and ChildPolicy.unsandboxable(result.err) then
+    Test.skip(result.err)
+  end
+  assert(result.code == 0 and body:find("RUN-TEXT-MARK", 1, true) ~= nil, tostring(result.code) .. ": " .. result.err)
 end

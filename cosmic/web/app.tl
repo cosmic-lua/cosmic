@@ -137,7 +137,7 @@ local function raised_by(fn: function()): string?
   return tostring(err)
 end
 
---- An acceptor of [`ServeOptions.listening`] that notes, in `seen`, the
+--- An acceptor of [`ServeOptions.listening`] that notes, in `opened`, the
 --- listener each connection it takes names: a stack's listener may wrap
 --- another (a [`cosmic.tailnet`] node's names its stack's), so its own
 --- `address` is not what a request's `raw.listener` holds.
@@ -147,13 +147,13 @@ local class Noted is Net.Acceptor
   --- The acceptor it wraps.
   inner: Net.Acceptor
   --- The listener of each connection taken, weak keys.
-  seen: mut {Net.Address: boolean}
+  opened: mut {Net.Address: Types.Opened}
 
   function accept(self, wait_ns?: integer): (Net.Conn) | (nil, Failure)
     local conn, why = self.inner:accept(wait_ns)
     if conn == nil then return nil, why end
     if conn.listener == nil then conn.listener = self.address end
-    self.seen[conn.listener!] = true
+    self.opened[conn.listener!] = "stack"
     return conn
   end
 
@@ -241,9 +241,8 @@ function App.new(spec: Types.AppSpec): Types.App
   end
   local router = Router.build(routes, Errors.terminal, kept.trailing_slash, kept.builtin)
   local app: Built = { spec = kept, state = {}, router = router, handle = unbuilt, stopped = false, stoppers = {},
-    streams = {}, stream_count = 0, stream_limit = kept.max_streams or DEFAULT_STREAM_LIMIT, serve_socket = nil,
-    client_streams = {}, client_stream_limit = 0, serve_caps = nil, proxies = proxies,
-    stack_listeners = setmetatable({}, { __mode = "k" }) }
+    streams = {}, stream_count = 0, stream_limit = kept.max_streams or DEFAULT_STREAM_LIMIT,
+    client_streams = {}, client_stream_limit = 0, proxies = proxies, opened = setmetatable({}, { __mode = "k" }) }
   app.client_stream_limit = per_client_limit(app)
   local function dispatch(req: Types.Request): Types.Response
     local given = req.outcome
@@ -326,12 +325,36 @@ function App.new(spec: Types.AppSpec): Types.App
   return app
 end
 
+--- What a refusal of a development-mode app says to do: the variable may be
+--- left over in the environment of a deployment, where nobody set `enabled`.
+local DEV_OFF <const> = "unset COSMIC_WEB_DEV (1 turns development mode on), " ..
+  "or drop `enabled = true` from Dev.app's options, to serve as in production"
+
 --- Runs `app` over [`Server.serve`]: its lifespan first, in a task of
 --- the server's run before it listens, then the server until it stops,
---- then the lifespan's cleanup: true when the server
---- stopped cleanly, or nil and a [`Failure`]. See [`Web.serve`].
+--- then the lifespan's cleanup. [`Web.serve`] is this function.
+---
+--- It returns once the server stops: SIGHUP, SIGINT or SIGTERM stops it, as
+--- `server:stop()` does. It returns nil and a [`Failure`] when:
+---
+--- - the lifespan returns nil and why;
+--- - an address cannot be listened at, or the first load of the
+---   certificate fails for good;
+--- - the app is in development mode ([`Dev.app`]) and a listener is beyond
+---   the loopback, a socket file or a stack's, or the app has a
+---   `trusted_proxy`;
+--- - `tailnet` is given and the machine's tailscaled cannot be asked or
+---   refuses, or its node cannot serve: it is not running, or has no
+---   address or certificate name to serve at.
+---
+--- It raises for more than one of `acme`, `tls` and `tailnet`, for an
+--- option of the wrong shape, and when called in a task of a [`Poll.run`], as
+--- [`Server.serve`] does. What the lifespan, `on_ready` or `on_listen` raises,
+--- it raises, once the server has closed.
 --- @param app Types.App The app
 --- @param opts Types.ServeOptions Where and how
+--- @return boolean True once the server has stopped cleanly
+--- @return Failure Why it did not serve, or did not stop cleanly
 function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Failure)
   local sink = assert(app.spec.sink)
   local listeners: mut {Net.Address} = {}
@@ -357,7 +380,6 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
   local put_up: (function(): Tailscale.Serving?, string)? = nil
   local unplace: function()? = nil
   local socket: string? = nil
-  local forwarded: {string}? = nil
   -- Refuses to serve, removing what Serve's socket left first.
   local function declined(why: Failure): (nil, Failure)
     local undo = unplace
@@ -375,7 +397,8 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
       listeners[#listeners + 1] = address
     end
     tls = reached.certs
-    put_up, unplace, socket, forwarded = reached.put_up, reached.cleanup, reached.socket, reached.caps
+    put_up, unplace = reached.put_up, reached.cleanup
+    socket = reached.socket
   end
   -- Every address served, `clear`'s too, for the loopback checks below.
   -- A socket file counts as beyond the loopback here: it is how a proxy
@@ -394,7 +417,7 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
   -- knows nothing of a stack's addresses. Kept across serves of the app.
   local listening: mut {Net.Acceptor} = {}
   for _, acceptor in ipairs(opts.listening or {}) do
-    local noted: Noted = { address = acceptor.address, inner = acceptor, seen = app.stack_listeners }
+    local noted: Noted = { address = acceptor.address, inner = acceptor, opened = app.opened }
     listening[#listening + 1] = noted
   end
   local beyond = #(opts.listening or {}) > 0
@@ -403,12 +426,12 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
   end
   if app.spec.dev == true then
     if app.proxies ~= nil then
-      return declined(Failure.new("web: an app in development mode (Dev.app) cannot also have a trusted_proxy"))
+      return declined(Failure.new("web: an app in development mode (Dev.app) cannot also have a trusted_proxy; " .. DEV_OFF))
     end
     sink:line("development mode: stacks are shown and pages reload; serving on the loopback only")
     if beyond then
       return declined(Failure.new("web: an app in development mode (Dev.app) serves only on the loopback, " ..
-          "never a socket file or a stack's listener"))
+          "never a socket file or a stack's listener; " .. DEV_OFF))
     end
   end
   if app.spec.debug == true and beyond then
@@ -456,12 +479,11 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
       -- The daemon may pass a request on as soon as it has the
       -- configuration, before its reply to put_up arrives here: the
       -- socket is the daemon's from the moment it is filed.
-      app.serve_socket = socket
-      app.serve_caps = forwarded
+      for _, address in ipairs(addresses) do
+        if address.kind == "unix" and address.path == socket then app.opened[address] = "serve" end
+      end
       local made, refused = put_up()
       if made == nil then
-        app.serve_socket = nil
-        app.serve_caps = nil
         refusal = refused
         server:stop()
         return
@@ -521,8 +543,6 @@ function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Fai
   end)
   local made = filed
   if made ~= nil then local _, _ = made:close() end
-  app.serve_socket = nil
-  app.serve_caps = nil
   local undo = unplace
   if undo ~= nil then undo() end
   local shutdown = served.shutdown

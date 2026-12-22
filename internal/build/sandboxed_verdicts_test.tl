@@ -22,6 +22,7 @@ local Sqlite = require("cosmic.sqlite")
 local Clock = require("cosmic.clock")
 local sys = require("cosmic.sys")
 local artifact = require("internal.build.artifact")
+local build_paths = require("internal.build.paths")
 local confine = require("internal.build.confine")
 local harness_epoch = require("internal.build.harness_epoch")
 local Test = require("cosmic.test")
@@ -190,6 +191,33 @@ local function test_a_run_reaches_the_same_keys_from_the_tools_stamps_as_without
   assert(without:find("(0 compiled, ", 1, true) ~= nil and without:find(" parsed", 1, true) == nil, without)
 end
 
+--- A run that runs no test writes a closure store again, to hold it to its digest, where the row that says what the last
+--- sample was of names another projection or other digests; and writes none after a sample of the same.
+local function test_a_standing_run_samples_a_store_only_where_one_may_have_moved(tmp: string)
+  local _, said, root = seeded(tmp)
+  local records = support.build_dir(root) .. "/build.db"
+  local stores = build_paths.resolve(root).stores
+  local function sampled(): string
+    local _ = said("0 ran, 3 stood")
+    local db = assert(Sqlite.open(records))
+    local row = assert(db:one("SELECT value FROM meta WHERE key = 'store_sample'"), "no sample was recorded")
+    assert(db:close())
+    return row:text(1)
+  end
+  -- The first run wrote its stores, which is sample enough of them: the one after it takes the first.
+  local first = sampled()
+  -- A sample is written into the stores' directory and removed, which moves its times.
+  local before = assert(sys.stat(stores))
+  assert(sampled() == first)
+  local same = assert(sys.stat(stores))
+  assert(same.mtime == before.mtime and same.mtime_ns == before.mtime_ns, "a sample was taken where nothing moved")
+  -- A module no test loads moves the projection and no key.
+  assert(Fs.write(root .. "/suite/apart.tl", "local record apart\nend\nreturn apart\n"))
+  assert(sampled() ~= first, "no sample was taken of another projection")
+  local after = assert(sys.stat(stores))
+  assert(after.mtime ~= before.mtime or after.mtime_ns ~= before.mtime_ns, "the row moved with no sample taken")
+end
+
 --- Forced, by `--all` or COSMIC_TEST_ALL, every test runs.
 local function test_a_forced_run_runs_every_sandboxed_test(tmp: string)
   local env, said, _ = seeded(tmp)
@@ -243,10 +271,7 @@ end
 end
 
 --- A checkout whose tests run this program: one that declares `tool`,
---- and two that do not, which must find it refused: one of them
---- declares the `bootstrap` cache, where a portable cosmic extracts its
---- cores, and is given cores of its own rather than the ones this
---- program's core is among.
+--- and one that does not, which must find it refused.
 local function tool_checkout(root: string)
   assert(Fs.mkdirs(root .. "/suite"))
   assert(Fs.mkdirs(support.build_dir(root) .. "/bin"))
@@ -303,31 +328,25 @@ local function test_is_refused_the_tool()
 end
 ]]
   assert(Fs.write(root .. "/suite/undeclared_test.tl", started .. refused))
-  assert(Fs.write(root .. "/suite/bootstrap_test.tl", started .. [[
-Test.policy { grants = { { path = "/cache/bootstrap", letters = "rwxc" } } }
-]] .. refused))
 end
 
 --- Sandboxed, a test that runs this program undeclared is refused it,
---- whether or not it declares the `bootstrap` cache, and one that
---- declares `tool` runs again when the tool changes -- the tool's own
---- modules, which it runs, are none of its closure's -- where the others
---- stand, keyed by nothing of it.
+--- and one that declares `tool` runs again when the tool changes -- the
+--- tool's own modules, which it runs, are none of its closure's -- where
+--- the other stands, keyed by nothing of it.
 local function test_a_sandboxed_test_runs_the_tool_only_declared(tmp: string)
   local root = tmp .. "/root"
   tool_checkout(root)
   local env = environment(tmp .. "/cache/verdicts.db")
-  -- The `bootstrap` cache, made where the runner can make it.
-  env["XDG_CACHE_HOME"] = tmp .. "/cache"
   local first = run(root, tmp .. "/first.out", env, nil, true)
   skip_if_unsandboxed(first)
-  assert(first:find("test: %d+ tests? passed in ") and first:find("3 ran, 0 stood", 1, true), first)
+  assert(first:find("test: %d+ tests? passed in ") and first:find("2 ran, 0 stood", 1, true), first)
   local again = run(root, tmp .. "/again.out", env)
-  assert(again:find("0 ran, 3 stood", 1, true), again)
+  assert(again:find("0 ran, 2 stood", 1, true), again)
   -- The tool rebuilt: what declares it runs again.
   assert(Fs.write(support.build_dir(root) .. "/bin/stand-in", "two\n"))
   local rebuilt = run(root, tmp .. "/rebuilt.out", env)
-  assert(rebuilt:find("1 ran, 2 stood", 1, true), rebuilt)
+  assert(rebuilt:find("1 ran, 1 stood", 1, true), rebuilt)
 end
 
 --- This program, rebuilt at `path` with `statements` run on the

@@ -9,8 +9,8 @@ local Test = require("cosmic.test")
 --- The program itself, which its test starts.
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
 
-local function fix(root: string, args: {string}): string
-  local words: mut {string} = { "fix" }
+local function fix(root: string, args: {string}, verb?: string): string
+  local words: mut {string} = { verb or "fix" }
   for _, a in ipairs(args) do
     words[#words + 1] = a
   end
@@ -76,14 +76,14 @@ local function test_rounds_of_rewrites_around_a_spliced_call_each_land(tmp: stri
       "print(pick(true, \"a\", \"b\"), ITEM)\n", out .. "\n" .. text)
 end
 
---- The run tells each rewrite and writes it; a finding a marker holds is left. `--check` writes nothing.
+--- The run tells each rewrite and writes it; a finding a marker holds is left. `cosmic check` writes nothing.
 local function test_a_refused_file_gets_the_checkers_rewrites(tmp: string)
   local root = tmp .. "/project"
   assert(Fs.mkdirs(root))
   assert(Fs.write(root .. "/other.tl", OTHER))
   assert(Fs.write(root .. "/user.tl", USER))
-  local checked = fix(root, { "--check", "user.tl" })
-  assert(checked:find("fix: would rewrite user.tl:4:15: concat_type: `n` -> `tostring(n)`", 1, true), checked)
+  local checked = fix(root, { "user.tl" }, "check")
+  assert(checked:find("check: would rewrite user.tl:4:15: concat_type: `n` -> `tostring(n)`", 1, true), checked)
   local unchanged, _ = Fs.read(root .. "/user.tl")
   assert(unchanged == USER, "a check writes nothing")
   local out = fix(root, { "user.tl" })
@@ -102,6 +102,6 @@ local function test_a_file_put_right_by_its_rewrites_builds(tmp: string)
   local out = fix(root, { "user.tl" })
   assert(out:find("fix: rewrote user.tl:4:15", 1, true) ~= nil, out)
   assert(out:find("refused", 1, true) == nil and out:find("FAIL", 1, true) == nil, out)
-  local again = fix(root, { "--check", "user.tl" })
+  local again = fix(root, { "user.tl" }, "check")
   assert(again:find("rewrite", 1, true) == nil and again:find("FAIL", 1, true) == nil, again)
 end

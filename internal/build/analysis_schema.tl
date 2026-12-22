@@ -185,10 +185,11 @@ local MEMBERS <const> = [[CREATE TABLE IF NOT EXISTS members (source_hash TEXT N
                                         PRIMARY KEY (source_hash, ordinal)) WITHOUT ROWID]]
 local EXECUTABLE <const> = [[CREATE TABLE IF NOT EXISTS executable (source_hash TEXT PRIMARY KEY,
                                            lines TEXT NOT NULL) WITHOUT ROWID]]
---- The digest of each source by what the modules that require it read of it ([`internal.build.shape_key`]), which
---- [`internal.build.plans`] keys the compile of a module that requires it by in place of its text.
+--- The digest of each source by what the modules that require it read of it ([`internal.build.shape_key`]), and what it
+--- reads of the modules it requires, with its parts ([`ShapeKey.reads`]), which [`internal.build.plans`] keys a compile by.
 local SHAPES <const> = [[CREATE TABLE IF NOT EXISTS shapes (source_hash TEXT PRIMARY KEY,
-                                       digest TEXT NOT NULL) WITHOUT ROWID]]
+                                       digest TEXT NOT NULL,
+                                       reads TEXT NOT NULL) WITHOUT ROWID]]
 
 --- The tables and the view of a parse, as one schema: [`internal.build.work`]'s `Database` joins it, and a handle of that
 --- reads every table here. Alone it holds no `files`, which the `inputs` view reads.
@@ -354,9 +355,17 @@ end
 --- doc, the code) says nothing. [`FILE_BLOCK`] is the same cut in SQL.
 local function leading_block(text: string): string
   local out: mut {string} = {}
-  for line in (text:gsub("\r\n", "\n") .. "\n"):gmatch("([^\n]*)\n") do
-    if line:sub(1, 2) ~= "--" then break end
-    out[#out + 1] = line
+  local at = 1
+  -- Read a line at a time, since a build asks this of every module it holds and most of a file is past its block.
+  while text:sub(at, at + 1) == "--" do
+    local stop = text:find("\n", at, true)
+    if stop == nil then
+      out[#out + 1] = text:sub(at)
+      break
+    end
+    local last = if text:sub(stop - 1, stop - 1) == "\r" then stop - 2 else stop - 1 end
+    out[#out + 1] = text:sub(at, last)
+    at = stop + 1
   end
   return table.concat(out, "\n") .. "\n"
 end

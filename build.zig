@@ -431,6 +431,7 @@ const core_sources = [_][]const u8{
     "coverage.c",
     "compress.c",
     "crypto.c",
+    "csv.c",
     "environment.c",
     "errnos.c",
     "executable.c",
@@ -710,7 +711,6 @@ pub fn build(b: *std.Build) void {
     const sqlite = patched(b, trees, "sqlite");
     const sqlite_ext = patched(b, trees, "sqlite-ext");
     const miniz = patched(b, trees, "miniz");
-    const monocypher = patched(b, trees, "monocypher");
     const nanopb = patched(b, trees, "nanopb");
     const bzip2 = patched(b, trees, "bzip2");
     const xz = patched(b, trees, "xz");
@@ -732,10 +732,9 @@ pub fn build(b: *std.Build) void {
         .{ "xz", xz },                 .{ "cares", cares },
         .{ "curl", curl },             .{ "yyjson", yyjson },
         .{ "sqlite-ext", sqlite_ext }, .{ "zstd", zstd },
-        .{ "expat", expat },           .{ "monocypher", monocypher },
-        .{ "nanopb", nanopb },         .{ "simdutf", simdutf },
-        .{ "sha1dc", sha1dc },         .{ "mimalloc", mimalloc },
-        .{ "aws-lc", aws_lc },
+        .{ "expat", expat },           .{ "nanopb", nanopb },
+        .{ "simdutf", simdutf },       .{ "sha1dc", sha1dc },
+        .{ "mimalloc", mimalloc },     .{ "aws-lc", aws_lc },
     }) |pair| {
         const install = b.addInstallDirectory(.{
             .source_dir = pair[1],
@@ -914,7 +913,7 @@ pub fn build(b: *std.Build) void {
             .optimize = .debug,
         }),
     });
-    const sources: Sources = .{ .own = own, .lua = lua, .sqlite = sqlite, .sqlite_ext = sqlite_ext, .miniz = miniz, .monocypher = monocypher, .nanopb = nanopb, .bzip2 = bzip2, .xz = xz, .zstd = zstd, .cares = cares, .curl = curl, .yyjson = yyjson, .simdutf = simdutf, .expat = expat, .sha1dc = sha1dc, .mimalloc = mimalloc, .aws_lc = aws_lc, .config = config };
+    const sources: Sources = .{ .own = own, .lua = lua, .sqlite = sqlite, .sqlite_ext = sqlite_ext, .miniz = miniz, .nanopb = nanopb, .bzip2 = bzip2, .xz = xz, .zstd = zstd, .cares = cares, .curl = curl, .yyjson = yyjson, .simdutf = simdutf, .expat = expat, .sha1dc = sha1dc, .mimalloc = mimalloc, .aws_lc = aws_lc, .config = config };
 
     const host_name = hostName(b);
     // Every target's release vendor libraries, as a prerelease publishes them
@@ -1561,7 +1560,6 @@ const Sources = struct {
     /// SQLite's own extensions, from its source tree's ext/misc/.
     sqlite_ext: std.Build.LazyPath,
     miniz: std.Build.LazyPath,
-    monocypher: std.Build.LazyPath,
     nanopb: std.Build.LazyPath,
     bzip2: std.Build.LazyPath,
     xz: std.Build.LazyPath,
@@ -1678,7 +1676,6 @@ fn vendorLibraries(
     const sqlite = sources.sqlite;
     const sqlite_ext = sources.sqlite_ext;
     const miniz = sources.miniz;
-    const monocypher = sources.monocypher;
     const nanopb = sources.nanopb;
     const bzip2 = sources.bzip2;
     const xz = sources.xz;
@@ -1773,17 +1770,14 @@ fn vendorLibraries(
     // SQLite (SQLITE_CORE), so it calls SQLite directly rather than
     // through a loader's table, under SQLite's own configuration.
     // basexx.c holds base64.c and base85.c, which it includes, and
-    // compress.c calls miniz (patch/sqlite-ext/). csv.c reads CSV text or
-    // a file as a table, which cosmic.csv's `load` copies into a real one;
-    // patch/sqlite-ext/ holds it to the temp schema, so no database file
-    // names a file for it to read. They cost about 63 KB per raw core.
+    // compress.c calls miniz (patch/sqlite-ext/). They cost about 60 KB per
+    // raw core.
     const sqlite_ext_misc = sqlite_ext.path(b, "ext/misc");
     vendorPart(b, &libraries, configuration, target, "sqlite-ext", &.{ sqlite, sqlite_ext.path(b, "src"), miniz }).addCSourceFiles(.{
         .root = sqlite_ext_misc,
         .files = &.{
-            "basexx.c", "compress.c", "csv.c",      "decimal.c", "ieee754.c",
-            "series.c", "sha1.c",     "shathree.c", "totype.c",  "uint.c",
-            "uuid.c",
+            "basexx.c", "compress.c", "decimal.c", "ieee754.c", "series.c",
+            "sha1.c",   "shathree.c", "totype.c",  "uint.c",    "uuid.c",
         },
         .flags = &(sqlite_flags ++ [_][]const u8{
             "-DSQLITE_CORE=1",
@@ -1952,23 +1946,12 @@ fn vendorLibraries(
         .flags = &.{ "-std=c11", debug_dir, "-DSHA1DC_FORCE_ALIGNED_ACCESS" },
     });
 
-    // Monocypher signs and checks Ed25519 for cosmic.sign:
-    // monocypher.c is the curve, and the optional file beside
-    // it RFC 8032's SHA-512 over it.
     // nanopb reads the Protocol Buffers wire format for cosmic.protobuf:
     // its stream functions, without the generated structures it is
     // usually given, which pb_common.c walks for pb_decode.c.
     vendorPart(b, &libraries, configuration, target, "nanopb", &.{nanopb}).addCSourceFiles(.{
         .root = nanopb,
         .files = &.{ "pb_common.c", "pb_decode.c" },
-        .flags = &.{ "-std=c11", debug_dir },
-    });
-
-    const monocypher_src = monocypher.path(b, "src");
-    const monocypher_optional = monocypher.path(b, "src/optional");
-    vendorPart(b, &libraries, configuration, target, "monocypher", &.{ monocypher_src, monocypher_optional }).addCSourceFiles(.{
-        .root = monocypher_src,
-        .files = &.{ "monocypher.c", "optional/monocypher-ed25519.c" },
         .flags = &.{ "-std=c11", debug_dir },
     });
 
@@ -2302,9 +2285,9 @@ fn vendorLibraries(
 /// in the build directory's `vendor-libs/<target>/` and in a bundle a
 /// prerelease publishes (internal/build/vendor_libs.tl).
 const vendor_library_names = [_][]const u8{
-    "sqlite",        "sqlite-ext", "yyjson", "simdutf", "expat", "lua",   "miniz", "sha1dc",
-    "nanopb",        "monocypher", "bzip2",  "xz",      "zstd",  "cares", "curl",  "aws-lc-ssl",
-    "aws-lc-crypto", "mimalloc",
+    "sqlite",   "sqlite-ext", "yyjson", "simdutf", "expat", "lua",  "miniz",      "sha1dc",
+    "nanopb",   "bzip2",      "xz",     "zstd",    "cares", "curl", "aws-lc-ssl", "aws-lc-crypto",
+    "mimalloc",
 };
 
 /// The archive of each library of `compiles`, in order.
@@ -2391,14 +2374,12 @@ fn prebuiltVendor(b: *std.Build, dir: []const u8) []const std.Build.LazyPath {
 /// The include directories of the vendored libraries' public headers, which
 /// the core's own C reads to call into them, in the order a name is looked
 /// up.
-fn libraryIncludes(b: *std.Build, sources: Sources) [17]std.Build.LazyPath {
+fn libraryIncludes(b: *std.Build, sources: Sources) [15]std.Build.LazyPath {
     return [_]std.Build.LazyPath{
         sources.lua.path(b, "src"),
         sources.sqlite,
         sources.miniz,
-        sources.monocypher.path(b, "src"),
         sources.nanopb,
-        sources.monocypher.path(b, "src/optional"),
         sources.yyjson.path(b, "src"),
         sources.expat.path(b, "lib"),
         sources.bzip2,

@@ -1135,10 +1135,11 @@ local function child_hits(directory: string, into: Coverage.Tally): worker.Child
     for _, name in ipairs(names) do
       local file = directory .. "/" .. name
       local text, _ = Fs.read(file)
-      if text ~= nil and name:find(".loads.", 1, true) ~= nil then
+      if name:find(".loads.", 1, true) ~= nil then
         local told = loads or { processes = 0, modules = {}, all = "" }
         loads = told
-        child_loads(text, told, seen)
+        -- One that cannot be read holds no `end` either: a read of every module.
+        child_loads(text or "", told, seen)
       elseif text ~= nil then
         for path, line in text:gmatch("([^\t\n]+)\t(%d+)\n") do
           local here = into[path] or {}
@@ -1668,6 +1669,8 @@ function worker.invocation(given: worker.Invocation): worker.Command
     env[name] = value
   end
   env.COSMIC_COVERAGE_STARTUP = "1" -- checked: map_field
+  -- A worker's report says what it read, which its runner takes into its own ([`test_key.judge`]).
+  env["COSMIC_COVERAGE_CHILDREN"] = ""
   env.COSMIC_TEST_TYPES = if given.checks == true then "1" else nil end -- checked: map_field
   -- A profiled run's workers write their profiles where it says, with the run's clock and rate; a variable
   -- the runner was given already the core passes on as it starts the worker, so this is for `--profile`. A
@@ -2550,6 +2553,8 @@ local function fork_tests(names: {string}, tested: function(string): (worker.Rep
       local _, _ = sys.dup2(output.writer, 1)
       local _, _ = sys.dup2(output.writer, 2)
       local _, _ = sys.close(output.writer)
+      -- What the copy read is in its own report, as its worker's would be: it tells it nowhere else.
+      if children ~= nil then Coverage.children(children) end
       if preface ~= nil and preface ~= "" then local _, _ = put(1, preface) end
       local wrote, write_trouble = put(relay, worker.encode(tested(name)))
       if not wrote then
@@ -2635,7 +2640,7 @@ end
 --- The purge delay a worker sets ([`sys.purge_delay`]), in milliseconds. The core starts every process at 0, so the
 --- copies a build forks share no freed page they would copy; a worker's tests free and take pages again at once, and
 --- at 0 each is faulted in and zeroed again: with every process at 10, a full run on 12 processors spent 369 s in the
---- kernel where it spent 437 s at 0, and 100 did no better, but a cold `fix --check .` peaked 0.4 GB higher. So only
+--- kernel where it spent 437 s at 0, and 100 did no better, but a cold `cosmic check .` peaked 0.4 GB higher. So only
 --- a worker and the copies it forks wait: a build or `cosmic test` a test starts is a program of its own, and starts
 --- at 0 again (or at what MIMALLOC_PURGE_DELAY names, which a worker sets over).
 local purge_delay_ms <const> = 10

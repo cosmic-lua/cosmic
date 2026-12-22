@@ -18,8 +18,7 @@ local Sqlite = require("cosmic.sqlite")
 local build_paths = require("internal.build.paths")
 local String = require("cosmic.string")
 local clock = require("internal.build.clock")
-local logger = require("internal.build.logger")
-local log = logger.log
+local voice = require("internal.build.fix_voice")
 
 local record Rename
   type Splice = Rewrite.Splice
@@ -249,8 +248,8 @@ local function refused_splices(root: string, own: boolean, record: string, old: 
 end
 
 --- Renames `old` (as `cosmic uses` takes it) to `new` in the tree at `root` (its standing `own`), from the last build's
---- uses; where `checking`, writes nothing and tells what it would change.
-function Rename.run(root: string, own: boolean, old: string, new: string, checking: boolean): (Rename.Done) | (nil, string)
+--- uses.
+function Rename.run(root: string, own: boolean, old: string, new: string): (Rename.Done) | (nil, string)
   local started = Clock.monotonic_ns()
   local docs = require("internal.build.docs")
   -- A build of its own, as `cosmic uses` makes, though no build has been made here yet: the uses are its rows.
@@ -365,22 +364,18 @@ function Rename.run(root: string, own: boolean, old: string, new: string, checki
     end
     if #splices > 0 then
       count = count + #splices
-      if checking then
-        log:say("fix: --rename would change " .. String.counted(#splices, "place") .. " in " .. file)
-      else
-        local ok, write_trouble = Fs.write(path, spliced(source, splices))
-        if not ok then return nil, tostring(write_trouble) end
-      end
+      local ok, write_trouble = Fs.write(path, spliced(source, splices))
+      if not ok then return nil, tostring(write_trouble) end
       written[#written + 1] = file
     end
   end
   -- A key of a table literal or a write is no use, but once the declaration is renamed the checker refuses each one
   -- by the old name: those are renamed too.
   local record_name = entry.source_symbol:match("^(.+)%.[%a_][%w_]*$")
-  if not checking and record_name ~= nil and #written > 0 then
+  if record_name ~= nil and #written > 0 then
     local more, more_trouble = refused_splices(root, own, record_name, last, new)
     if more == nil then
-      log:say("fix: --rename: no keys nor writes looked for: " .. more_trouble)
+      voice.say("--rename: no keys nor writes looked for: " .. more_trouble)
     else
       local more_files: mut {string} = {}
       for file in pairs(more) do
@@ -403,9 +398,9 @@ function Rename.run(root: string, own: boolean, old: string, new: string, checki
     end
   end
   for _, why in ipairs(left) do
-    log:say("fix: --rename left " .. why)
+    voice.say("--rename left " .. why)
   end
-  log:say("fix: --rename " .. entry.module .. " " .. entry.symbol .. " to " .. new .. ": " ..
+  voice.say("--rename " .. entry.module .. " " .. entry.symbol .. " to " .. new .. ": " ..
       String.counted(count, "place") .. " in " .. String.counted(#written, "file") ..
       (if #left > 0 then ", " .. String.counted(#left, "line") .. " left" else "" end) ..
       "; the build below names any place left, " .. clock.took(started))

@@ -234,8 +234,9 @@ local function json(value: any): string return (assert(Json.encode_any(value))) 
 local function array_of(items: {string}): string return "[" .. table.concat(items, ",") .. "]" end
 
 --- A release of the list as JSON.
-local function release(id: integer, name: string, draft: boolean): string
-  return '{"id":' .. tostring(id) .. ',"tag_name":' .. json(name) .. ',"draft":' .. tostring(draft) .. "}"
+local function release(id: integer, name: string, draft: boolean, published_at?: string): string
+  local at = if published_at ~= nil then ',"published_at":' .. json(published_at) else "" end
+  return '{"id":' .. tostring(id) .. ',"tag_name":' .. json(name) .. ',"draft":' .. tostring(draft) .. at .. "}"
 end
 
 local function test_draft_ids_reads_a_page_and_says_where_the_drafts_end()
@@ -459,6 +460,8 @@ local record Release
   --- The commit publishing the release makes its tag at, where the tag
   --- is missing.
   mut target?: string
+  --- When it was published, which the releases list says where set.
+  published_at?: string
 end
 
 --- A repository standing in for GitHub's, whose tables a client's `send`
@@ -479,6 +482,9 @@ local record Repo
   releases: mut {Release}
   mut assets: integer
   mut compare: {string}
+  --- How the commit compares with each other commit named here
+  --- (`compare/<other>...<commit>`): "ahead", "behind" or "diverged".
+  statuses: mut {string:string}
   --- The committer date the API sends for the commit.
   mut committed: string
   fail: mut {string:string}
@@ -595,7 +601,7 @@ local function serve_page(r: Repo, rest: string): GithubApi.Reply
   if last > #ordered then last = #ordered end
   for i = (page - 1) * 100 + 1, last do
     local rel = assert(ordered[math.tointeger(i) or 0])
-    list[#list + 1] = release(rel.id, rel.tag, rel.draft)
+    list[#list + 1] = release(rel.id, rel.tag, rel.draft, rel.published_at)
   end
   return reply(200, array_of(list))
 end
@@ -627,6 +633,9 @@ local function serve(r: Repo, request: GithubApi.Request): GithubApi.Reply?, str
     if r.fail["commit"] then return reply(500, said("Server Error")), "" end
     return reply(200, '{"sha":' .. json(commit) .. ',"commit":{"committer":{"date":' .. json(r.committed) ..
         "}}}"), ""
+  end
+  if (rest:match("^commits/%x+$") and method == "GET") == true then
+    return reply(422, said("No commit found for SHA: " .. rest:sub(#"commits/" + 1))), ""
   end
   local by_tag = rest:match("^releases/tags/(.+)$")
   if by_tag ~= nil and method == "GET" then
@@ -667,6 +676,12 @@ local function serve(r: Repo, request: GithubApi.Request): GithubApi.Reply?, str
     if tagged == nil then return not_found(), "" end
     local object: GitObjectJson = { sha = tagged, type = "commit" }
     return reply(200, '{"sha":' .. json(tag_object) .. ',"object":' .. json(object) .. "}"), ""
+  end
+  local other = rest:match("^compare/(%x+)%.%.%." .. commit .. "%?per_page=1$")
+  if other ~= nil and method == "GET" then
+    local status = r.statuses[other]
+    if status == nil then return not_found(), "" end
+    return reply(200, json({ status = status })), ""
   end
   if (rest:match("^compare/%x+%.%.%.refs/heads/main$") and method == "GET") == true then
     local files: mut {string} = {}
@@ -753,7 +768,7 @@ local function repo(tmp: string, bytes?: string, name?: string): Repo
   local client = assert(GithubApi.live({ GH_TOKEN = "fake-token", GITHUB_API_URL = "https://api.test" }))
   local r: Repo = { client = client, release = s.release, temp = tmp .. "/runner",
     tags = {}, annotated = {}, tag_objects = {}, branches = {}, releases = {}, assets = 100,
-    compare = {}, committed = day_committed, fail = {}, log = {}, uploaded = {} }
+    compare = {}, statuses = {}, committed = day_committed, fail = {}, log = {}, uploaded = {} }
   client.send = function(request: GithubApi.Request): GithubApi.Reply?, string
     return serve(r, request)
   end
@@ -1050,6 +1065,66 @@ local function test_publish_skips_a_commit_the_default_branchs_workflows_moved_p
   assert(next(r.tags) == nil and #r.releases == 0)
   assert(count(r, "GET repos/owner/repo/compare/" .. commit .. "...refs/heads/main") == 1, logged(r))
   assert(count(r, "POST repos/owner/repo/releases") == 0, logged(r))
+end
+
+--- Another run, of a newer commit, may publish between this run's gate
+--- and its publish: the publish checks again, last, and leaves its draft
+--- unpublished where a release of the two newest days is newer; a newer
+--- commit of its own still publishes.
+local function test_publish_leaves_a_draft_a_newer_release_overtook(tmp: string)
+  local newer = string.rep("d", 40)
+  for _, status in ipairs({ "behind", "diverged", "ahead" }) do
+    local r = repo(tmp .. "/" .. status)
+    table.insert(r.releases, { id = 1, tag = "20991231-" .. newer, draft = false, prerelease = true,
+      assets = {}, title = "", notes = "", published_at = "2099-12-31T00:00:00Z" })
+    r.statuses[newer] = status
+    local line = publish(r)
+    assert(count(r, "GET repos/owner/repo/compare/" .. newer .. "..." .. commit .. "?per_page=1") == 1, logged(r))
+    local made = assert(r.releases[2])
+    if status == "ahead" then
+      assert(line == "prerelease published and verified: " .. tag, line)
+      assert(not made.draft, "the release is still a draft")
+    else
+      assert(line == "::warning::prerelease skipped: " .. tag .. " is left a draft: its commit is older than " ..
+          "a newest release's, " .. newer .. " (it is " .. status .. " of it)", line)
+      assert(made.draft and #made.assets == #Prerelease.assets(), "the release was published or left empty")
+      assert(count(r, "PATCH ") == 0, logged(r))
+    end
+  end
+end
+
+--- A newest release whose commit the repository no longer holds does not
+--- keep the publish from its un-draft, and is named.
+local function test_publish_passes_over_a_release_whose_commit_is_gone(tmp: string)
+  local lost = string.rep("d", 40)
+  local r = repo(tmp)
+  table.insert(r.releases, { id = 1, tag = "20991231-" .. lost, draft = false, prerelease = true,
+    assets = {}, title = "", notes = "", published_at = "2099-12-31T00:00:00Z" })
+  local line = publish(r)
+  assert(line == "prerelease published and verified: " .. tag .. Prerelease.passed_over({ lost }), line)
+  assert(line:find(lost, 1, true) ~= nil, line)
+  assert(not assert(r.releases[2]).draft, "the release is still a draft")
+end
+
+--- The publish says `published` in its step's outputs only where it
+--- published or verified the release: a skip hands attest nothing to sign.
+local function test_publish_says_published_only_where_it_was(tmp: string)
+  local newer = string.rep("d", 40)
+  for _, status in ipairs({ "ahead", "behind" }) do
+    local r = repo(tmp .. "/" .. status)
+    table.insert(r.releases, { id = 1, tag = "20991231-" .. newer, draft = false, prerelease = true,
+      assets = {}, title = "", notes = "", published_at = "2099-12-31T00:00:00Z" })
+    r.statuses[newer] = status
+    local out = tmp .. "/" .. status .. "/output"
+    write(out, "")
+    local code = -1
+    assert(Env.with("GITHUB_OUTPUT", out, function()
+      code = Prerelease.publish_command({}, publisher(r))
+    end))
+    assert(code == 0, status)
+    local outputs = read(out)
+    assert(outputs == (if status == "ahead" then "published=true\n" else "" end), status .. ": " .. outputs)
+  end
 end
 
 --- A refusal the default branch's workflows do not explain -- the

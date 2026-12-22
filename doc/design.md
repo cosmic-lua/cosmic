@@ -51,7 +51,7 @@ these argues with the principle, not with the reviewer.
    is a value.
    a [`cosmic.failure`] keeps the words, the path where there is one,
    the errno where a system call failed, and a `kind` (`other`,
-   `system`, `parse`, `library`, `timeout`, `cancelled`, `mismatch`), so a caller
+   `system`, `parse`, `library`, `timeout`, `cancelled`, `mismatch`, `closed`), so a caller
    acts on the cause and never matches the words. a call that asks
    whether something is there returns that as a value ([`Fs.status`]'s
    `exists`, [`Store.holds`]), not as a failure. the stdlib moves to this
@@ -163,8 +163,7 @@ kernel                               Linux; macOS
     sqlite3, its ext/misc functions  vendored, patched (patch/)
     miniz, curl, yyjson              vendored, patched (patch/)
     bzip2, xz, zstd, c-ares, expat,  vendored pristine
-    monocypher, nanopb, sha1dc,
-    aws-lc
+    nanopb, sha1dc, aws-lc
     regex                            the core's own C, a Pike VM
     argon2                           intended
     syscall table                    C, one function per syscall
@@ -228,9 +227,11 @@ boot would carry: the host's alone, or every one under
 `-Dboot-cores=all`, which CI passes. the scheduled
 runs, a manual run and main's push build that checked artifact on every platform
 leg, and verify its embedded core bytes. a train does both on
-linux-x86_64 alone. on all these runs, the `checked` job on linux-x86_64's host runs the
+linux-x86_64 alone. the `checked` job on linux-x86_64's host runs the
 test suite on the checked core under a 2100-second limit, with full
-undefined-behavior checking and coverage collection enabled. main's
+undefined-behavior checking and coverage collection enabled: whole on the
+scheduled runs and a manual one, one share of four on a train that leaves the
+core's build alone ([`ci/train_suites.tl`]), and not on main's push. main's
 weekly run and a manual one with `every_test` run
 every test. the others run only the tests whose sandboxed verdict does
 not stand from an earlier run ([`ci/orchestration.tl`]'s
@@ -259,11 +260,10 @@ native, per target:
 
 - the Lua VM and SQLite.
 - AWS-LC, which serves TLS and also hashing, HMAC, authenticated
-  encryption, X25519, P-256 ECDSA, RSA PKCS #1 v1.5 signatures and
-  big-integer arithmetic.
-- Monocypher for Ed25519 signatures, nanopb for the Protocol
-  Buffers wire format, and sha1dc for SHA-1 with collision detection,
-  as git names objects.
+  encryption, X25519, ML-KEM, big-integer arithmetic, and Ed25519,
+  P-256 ECDSA, RSA and ML-DSA signatures.
+- nanopb for the Protocol Buffers wire format, and sha1dc for SHA-1
+  with collision detection, as git names objects.
 - miniz for deflate, yyjson for JSON, and expat for XML.
 - mimalloc as the Linux cores' malloc: zig's libc malloc keeps every
   page it has used, and mimalloc returns freed pages to the kernel.
@@ -1265,7 +1265,7 @@ the build by name.
 
 vendored: Lua 5.5, the SQLite amalgamation and twelve of its ext/misc
 extensions, miniz, bzip2, xz's liblzma (decoder and LZMA2
-encoder), zstd, c-ares, curl, yyjson, expat, Monocypher, nanopb, sha1dc,
+encoder), zstd, c-ares, curl, yyjson, expat, nanopb, sha1dc,
 mimalloc, AWS-LC, Mozilla's CA bundle, the IANA time zone database's compiled
 `zoneinfo`, and tl. intended: argon2's reference implementation, built
 without threads. a library that needs a
@@ -1525,8 +1525,8 @@ modules, tests, examples, guide examples and `.d.tl` files. the forms
 are `global x`, `global function`, `global record`, `global
 interface`, `global enum`, `global type`, and a `function f()` with no
 local `f` in scope, which writes a global. a module's compile key
-holds its kind, its source, the keys of the modules it requires, and
-the compiler's identity. a global reaches other modules by none of
+holds its kind, its source, what it names of the modules it requires
+([`internal.build.compile_reads`]), and the compiler's identity. a global reaches other modules by none of
 those. so a cached compile could stand after the module that declares
 the global changed. everything a module sees comes through a
 `require`, which the key covers. a Lua runtime trick the checker
@@ -1695,11 +1695,12 @@ too, verifies against that chain. `SSL_CERT_FILE` adds certificates
 for the corporate-proxy case, without making per-machine trust the
 default.
 
-Ed25519 signatures come from Monocypher 4, vendored as its two portable C files: the curve, and RFC
-8032's SHA-512 over it. [`cosmic.key`] is the Teal face of it, and the
-raw [`internal.cosmic.sign`] table holds the bindings. Only Ed25519 is
-bound. Monocypher's own `crypto_eddsa_*` signs with BLAKE2b, which no
-Ed25519 implementation verifies.
+signatures come from AWS-LC. [`cosmic.key`] is the Teal face of them, and
+the raw [`internal.cosmic.sign`] table holds the bindings. an Ed25519 or RSA
+key is read once, into an opaque value that signs from then on. for
+Ed25519 that value holds the seed and its public key together, and no
+binding takes a public key to sign with: two signatures of one message
+under one seed and two public keys give the secret away.
 
 [`cosmic.bigint`] is arithmetic on integers of thousands of bits. it
 is over AWS-LC's BIGNUM, the one its RSA and ECC use, and the raw
@@ -1962,6 +1963,11 @@ target. a name marked intended is no module yet.
   the sandbox core needs, `shm`, `instrument`, `html`, `css`, `js`.
   of these, `html` is built ([`cosmic.html`]).
 
+a module for a file format names a function that reads it by what the
+function takes. `read` takes a path ([`Csv.read`]). `decode` takes the
+text or bytes themselves ([`Csv.decode`], [`X509.decode`]). `parse` is for
+a syntax rather than a file's format: a URL, a date, a diff.
+
 the open questions are the records of [decisions/](decisions/README.md)
 with the status `proposed`.
 
@@ -2022,6 +2028,7 @@ with the status `proposed`.
 [`ci/cosmic-driver.pin`]: ../ci/cosmic-driver.pin
 [`ci/host_id.tl`]: ../ci/host_id.tl
 [`ci/orchestration.tl`]: ../ci/orchestration.tl
+[`ci/train_suites.tl`]: ../ci/train_suites.tl
 [`ci/place_tree.tl`]: ../ci/place_tree.tl
 [`core/bigint.c`]: ../core/bigint.c
 [`core/bridge.lua`]: ../core/bridge.lua
@@ -2125,9 +2132,12 @@ with the status `proposed`.
 [`cosmic.web.sse`]: ../cosmic/web/sse.tl
 [`cosmic.web.static`]: ../cosmic/web/static.tl
 [`cosmic.zip`]: ../cosmic/zip.tl
+[`Csv.decode`]: ../cosmic/csv.tl
+[`Csv.read`]: ../cosmic/csv.tl
 [`doc/guides/project.md`]: guides/project.md
 [`doc/performance/aws-lc.md`]: performance/aws-lc.md
 [`Fs.status`]: ../cosmic/fs.tl
+[`internal.build.compile_reads`]: ../internal/build/compile_reads.tl
 [`internal.build.identity.apart_from_tool`]: ../internal/build/identity.tl
 [`internal.build.pipeline`]: ../internal/build/pipeline.tl
 [`internal.build.refusals.uncarried_only`]: ../internal/build/refusals.tl
@@ -2145,3 +2155,4 @@ with the status `proposed`.
 [`Store.holds`]: ../cosmic/store.tl
 [`Store.host_program`]: ../cosmic/store.tl
 [`Store.own_database`]: ../cosmic/store.tl
+[`X509.decode`]: ../cosmic/x509.tl

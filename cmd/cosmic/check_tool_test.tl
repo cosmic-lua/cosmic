@@ -1,0 +1,81 @@
+--- `cosmic check` run as this program: files outside a tree, checked alone; the tree, and a file that needs it; and
+--- `--standalone`. What a tree's check finds is held by [`internal/build/fix/grammar_tool_test.tl`] and its neighbours.
+
+local Fs = require("cosmic.fs")
+local Test = require("cosmic.test")
+local build_paths = require("internal.build.paths")
+local tool_fixture = require("internal.build.tool_fixture")
+
+--- The program itself, which its tests start.
+Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
+
+--- Whether a build was made of the project at `root`.
+local function built(root: string): boolean
+  return assert(Fs.status(build_paths.required(root))).exists
+end
+
+--- A file that needs only the standard library is checked alone, types and layout, beside one that does not compile,
+--- and nothing is built or written.
+local function test_a_file_outside_a_tree_is_checked_alone(tmp: string)
+  local root = tmp .. "/loose"
+  assert(Fs.mkdirs(root))
+  assert(Fs.write(root .. "/good.tl", 'local n = 1\nprint(n)\n'))
+  assert(Fs.write(root .. "/unlaid.tl", 'local n   =  1\nprint(n)\n'))
+  assert(Fs.write(root .. "/wrong.tl", 'local n: integer = "text"\nreturn n\n'))
+  local good = tool_fixture.cosmic(root, { "check", "good.tl" })
+  assert(good.code == 0 and good.err:find("check: 1 Teal file checked alone (types and layout, no links), 0 to fix, ", 1, true) ~= nil, good.out .. good.err)
+  local unlaid = tool_fixture.cosmic(root, { "check", "good.tl", "unlaid.tl" })
+  assert(unlaid.code == 1 and unlaid.out:find("check: FAIL  not laid out  unlaid.tl\n", 1, true) ~= nil, unlaid.out .. unlaid.err)
+  assert(assert(Fs.read(root .. "/unlaid.tl")) == 'local n   =  1\nprint(n)\n', "check wrote the file")
+  local wrong = tool_fixture.cosmic(root, { "check", "wrong.tl" })
+  assert(wrong.code == 1 and wrong.out:find("check: FAIL  wrong.tl:1:", 1, true) ~= nil and
+      wrong.out:find("not_assignable", 1, true) ~= nil, wrong.out .. wrong.err)
+  assert(not built(root), "a check of a file alone built its directory")
+end
+
+--- A file that requires a module beside it is checked in its tree, and so is every file once the tree was built.
+local function test_a_file_of_a_project_is_checked_in_its_tree(tmp: string)
+  local root = tmp .. "/project"
+  assert(Fs.mkdirs(root))
+  assert(Fs.write(root .. "/other.tl", "local record other\n  hi: string\nend\nreturn other\n"))
+  assert(Fs.write(root .. "/user.tl", 'local n = require("other")\nprint(n.hi)\n'))
+  assert(Fs.write(root .. "/alone.tl", "print(1)\n"))
+  local user = tool_fixture.cosmic(root, { "check", "user.tl" })
+  assert(user.code == 0 and user.err:find("check: 1 Teal file, 0 to fix, ", 1, true) ~= nil, user.out .. user.err)
+  assert(built(root), "the tree was not built")
+  local alone = tool_fixture.cosmic(root, { "check", "alone.tl" })
+  assert(alone.code == 0 and alone.err:find("checked alone", 1, true) == nil, alone.out .. alone.err)
+  local forced = tool_fixture.cosmic(root, { "check", "--standalone", "alone.tl", "user.tl" })
+  assert(forced.code == 1 and forced.out:find("user.tl belongs to a project", 1, true) ~= nil and
+      forced.err:find("check: 1 of 2 files refused", 1, true) ~= nil, forced.out .. forced.err)
+end
+
+--- `--standalone` checks types alone: a layout is not its to refuse. It needs a file, and has no `--changed`.
+local function test_standalone_checks_types_only(tmp: string)
+  assert(Fs.write(tmp .. "/unlaid.tl", 'local n   =  1\nprint(n)\n'))
+  local ran = tool_fixture.cosmic(tmp, { "check", "--standalone", "unlaid.tl" })
+  assert(ran.code == 0, ran.out .. ran.err)
+  for _, words in ipairs({ { "check", "--standalone" }, { "check", "--standalone", "--changed", "unlaid.tl" } }) do
+    local refused = tool_fixture.cosmic(tmp, words)
+    assert(refused.code == 2 and refused.err:find("--standalone takes the files to check", 1, true) ~= nil, refused.err)
+  end
+end
+
+--- `--standalone` types a file as a run does and never runs it: a clean file whose body would write a marker and raise
+--- passes and leaves no marker, and a broken one is refused in a run's words. An unused name, which a run lets pass, is
+--- refused.
+local function test_standalone_reads_a_file_and_never_runs_it(tmp: string)
+  local marker = tmp .. "/marker"
+  assert(Fs.write(tmp .. "/clean.tl", 'local Fs = require("cosmic.fs")\nassert(Fs.write("' .. marker ..
+      '", "ran"))\nerror("it ran")\n'))
+  assert(Fs.write(tmp .. "/broken.tl", 'local n: integer = "text"\nprint(n)\n'))
+  assert(Fs.write(tmp .. "/unused.tl", 'local unused = 1\nprint("ran")\n'))
+  local clean = tool_fixture.cosmic(tmp, { "check", "--standalone", "clean.tl" })
+  assert(clean.code == 0, clean.out .. clean.err)
+  assert(not assert(Fs.status(marker)).exists, "check ran the file")
+  local broken = tool_fixture.cosmic(tmp, { "check", "--standalone", "broken.tl" })
+  local ran = tool_fixture.cosmic(tmp, { "--standalone", "broken.tl" })
+  assert(broken.code == 1 and ran.code == 4 and broken.out == "check: FAIL  " .. ran.err, broken.out .. ran.err)
+  local unused = tool_fixture.cosmic(tmp, { "check", "--standalone", "unused.tl" })
+  assert(unused.code == 1 and unused.out:find("unused_variable", 1, true) ~= nil, unused.out .. unused.err)
+end

@@ -69,19 +69,23 @@ local function test_a_run_of_a_commit_in_mains_history_is_written_out(tmp: strin
     ["/branches/main"] = branch_at(tip),
     ["/compare/" .. head .. "..." .. tip .. "?per_page=1"] = '{"status":"ahead"}',
     [releases_path] = releases_of(head),
+    ["/compare/" .. older .. "..." .. head .. "?per_page=1"] = '{"status":"ahead"}',
     ["/commits/" .. head] = committed,
   })
   local said = PrereleaseGate.gate(context(client, output))
   assert(said:find("publish follows", 1, true), said)
   assert(assert(Fs.read(output)) == "run_id=7\nhead_sha=" .. head .. "\nrelease=20261219-" .. head .. "\n")
   assert(table.concat(calls, "|") == "GET /actions/runs/7|GET /branches/main|GET /compare/" ..
-      head .. "..." .. tip .. "?per_page=1|GET " .. releases_path .. "|GET /commits/" .. head, table.concat(calls, "|"))
-  -- The tip itself, already the newest release's, needs no comparison.
+      head .. "..." .. tip .. "?per_page=1|GET " .. releases_path .. "|GET /compare/" .. older .. "..." ..
+      head .. "?per_page=1|GET /commits/" .. head, table.concat(calls, "|"))
+  -- The tip itself, already a newest release's, needs no comparison with
+  -- that release, nor with main.
   local at_tip = tmp .. "/tip"
   client, calls = fake({ ["/actions/runs/7"] = run_of(tip, "schedule", "success"), ["/branches/main"] = branch_at(tip),
-    [releases_path] = releases_of(tip), ["/commits/" .. tip] = committed })
+    [releases_path] = releases_of(tip), ["/compare/" .. older .. "..." .. tip .. "?per_page=1"] = '{"status":"ahead"}',
+    ["/commits/" .. tip] = committed })
   PrereleaseGate.gate(context(client, at_tip, tip))
-  assert(#calls == 4, table.concat(calls, "|"))
+  assert(#calls == 5 and not table.concat(calls, "|"):find(tip .. "..." .. tip, 1, true), table.concat(calls, "|"))
   assert(assert(Fs.read(at_tip)) == "run_id=7\nhead_sha=" .. tip .. "\nrelease=20261219-" .. tip .. "\n")
 end
 
@@ -157,7 +161,7 @@ local function test_a_commit_older_than_the_newest_release_is_refused(tmp: strin
     local client = fake(answers(status, releases_of()))
     local said = PrereleaseGate.gate(context(client, output))
     assert(said:find("^::warning::prerelease skipped: ") ~= nil, said)
-    assert(said:find("older than the newest release's, " .. older, 1, true), said)
+    assert(said:find("older than a newest release's, " .. older, 1, true), said)
     assert(PrereleaseGate.command({}, context(client, output)) == 0)
   end
   assert(not assert(Fs.status(output)).exists, "an output was written")
@@ -178,11 +182,18 @@ local function test_a_commit_older_than_the_newest_release_is_refused(tmp: strin
     assert(tostring(why) ~= "", tostring(why))
   end
   assert(not assert(Fs.status(output)).exists, "an output was written")
-  -- The newest release is by day: the release of `older`, published
-  -- later on an older day, is not it, so `head` (the 12-19 one) is.
-  local client, calls = fake(answers("behind", releases_of(head)))
-  PrereleaseGate.gate(context(client, output))
-  assert(not table.concat(calls, "|"):find(older, 1, true), table.concat(calls, "|"))
+  -- A tag's day need not grow along history: each release of the two
+  -- newest days counts, so `older`, of a day before `head`'s release's
+  -- but newer by history, refuses `head`. A third day's is not asked.
+  local third = string.rep("e", 40)
+  local days = '[{"tag_name":"20261219-' .. head .. '","draft":false,"published_at":"2026-12-19T09:00:00Z"},' ..
+    '{"tag_name":"20261218-' .. older .. '","draft":false,"published_at":"2026-12-19T10:00:00Z"},' ..
+    '{"tag_name":"20261101-' .. third .. '","draft":false,"published_at":"2026-11-01T10:00:00Z"}]'
+  local client, calls = fake(answers("behind", days))
+  said = PrereleaseGate.gate(context(client, output))
+  assert(said:find("^::warning::prerelease skipped: ") ~= nil and said:find(older, 1, true) ~= nil, said)
+  assert(not table.concat(calls, "|"):find(third, 1, true), table.concat(calls, "|"))
+  assert(not assert(Fs.status(output)).exists, "an output was written")
   -- A commit newer than the newest release's passes.
   client = fake(answers("ahead", releases_of()))
   PrereleaseGate.gate(context(client, tmp .. "/ahead"))
@@ -191,4 +202,52 @@ local function test_a_commit_older_than_the_newest_release_is_refused(tmp: strin
   client, calls = fake(answers("behind", "[]"))
   PrereleaseGate.gate(context(client, tmp .. "/none"))
   assert(#calls == 5, table.concat(calls, "|"))
+end
+
+--- A release of a newest day whose commit the repository no longer holds
+--- blocks nothing: it is passed over and named, and the other releases
+--- still count. A compare that fails for a commit GitHub does hold, or
+--- for any other reason, still fails the gate.
+local function test_a_release_whose_commit_is_gone_is_passed_over(tmp: string)
+  local output = tmp .. "/output"
+  local lost = string.rep("e", 40)
+  -- Two days of lost releases do not hide the days below them.
+  local releases = '[{"tag_name":"20261220-' .. lost .. '","draft":false,"published_at":"2026-12-20T09:00:00Z"},' ..
+    '{"tag_name":"20261219-' .. string.rep("d", 40) .. '","draft":false,"published_at":"2026-12-19T09:00:00Z"},' ..
+    '{"tag_name":"20261101-' .. older .. '","draft":false,"published_at":"2026-11-01T10:00:00Z"}]'
+  local function answers(status: string): mut {string:string}
+    return {
+      ["/actions/runs/7"] = run_of(head, "workflow_dispatch", "success"),
+      ["/branches/main"] = branch_at(head),
+      [releases_path] = releases,
+      ["/commits/" .. head] = committed,
+      ["/compare/" .. older .. "..." .. head .. "?per_page=1"] = '{"status":"' .. status .. '"}',
+    }
+  end
+  local said = PrereleaseGate.gate(context(fake(answers("behind")), output))
+  assert(said:find("older than a newest release's, " .. older, 1, true), said)
+  assert(not assert(Fs.status(output)).exists, "an output was written")
+  -- A commit GitHub holds, but does not compare.
+  local held = answers("ahead")
+  held["/commits/" .. lost] = committed
+  local ok, why = pcall(PrereleaseGate.gate, context(fake(held), output))
+  assert(not ok and tostring(why):find("/compare/" .. lost, 1, true) ~= nil and
+      tostring(why):find("404", 1, true) ~= nil, tostring(why))
+  -- A compare, or the look at the commit, that a server error answers.
+  for _, failing in ipairs({ "/compare/" .. lost, "/commits/" .. lost }) do
+    local client = fake(answers("ahead"))
+    local send = client.send
+    client.send = function(request: GithubApi.Request): GithubApi.Reply?, string
+      if request.url:find(failing, 1, true) ~= nil then
+        return { status = 502, headers = {}, body = "" }, ""
+      end
+      return send(request)
+    end
+    ok, why = pcall(PrereleaseGate.gate, context(client, output))
+    assert(not ok and tostring(why):find("502", 1, true) ~= nil, failing .. ": " .. tostring(why))
+  end
+  assert(not assert(Fs.status(output)).exists, "an output was written")
+  said = PrereleaseGate.gate(context(fake(answers("ahead")), output))
+  assert(said:find("\n::warning::passed over", 1, true) ~= nil and said:find("the releases of " .. lost, 1, true) ~= nil and said:find("publish follows", 1, true) ~= nil, said)
+  assert(assert(Fs.read(output)):find("head_sha=" .. head, 1, true) ~= nil)
 end

@@ -10,12 +10,13 @@
 --- `cosmic agent ask [prompt...]` runs one prompt to the end: the words
 --- given, else all of standard input. `chat` takes a prompt a line, in
 --- one conversation, until `/exit` or the end of standard input. `resume`
---- finishes the turn a run left unfinished. ask and chat go on with the
---- newest session here unless `--new`; `--fork` goes on in a copy of
---- one. `rpc` runs one session for
---- another program. `sessions` lists the newest sessions in the working
---- directory, `prompt` prints the system prompt the model reads (then the
---- working directory, which follows it past its cache mark), and
+--- finishes the turn a run left unfinished. `rpc` runs one session for
+--- another program, and `serve` shows one as a web page. ask, chat, rpc
+--- and serve start a session: `--continue` goes on with the newest one
+--- here instead, `--session` with any, and `--fork` in a copy of one. `sessions` lists the newest sessions in the working
+--- directory, `prompt` prints what the model reads before a prompt (the
+--- system prompt, then the working directory and the MCP servers, which
+--- follow it past its cache mark, then the run tool's description), and
 --- `policy` the sandbox the tools would run under (`policy clear-home`
 --- empties the commands' kept home).
 ---
@@ -58,7 +59,10 @@
 ---     {"type":"tool","name":"run","input":{...}}   a tool call starts
 ---     {"type":"result","name":"run","is_error":false}   it ended
 ---     {"type":"request","request":{...}}   a request ended: its model,
----                                          status, ms, tokens and cost
+---                                          status, ms, tokens and cost;
+---                                          "warm":true kept the cache,
+---                                          "summary":true summed up the
+---                                          conversation: neither a turn
 ---     {"type":"end","ok":true}             the turn ended; when ok is
 ---                                          false, "error" says why
 ---     {"type":"error","error":"..."}       a command was refused
@@ -116,6 +120,7 @@ local Sessions = require("cosmic.agent.sessions")
 local Show = require("cosmic.agent.show")
 local Signal = require("cosmic.signal")
 local Sqlite = require("cosmic.sqlite")
+local Tools = require("cosmic.agent.tools")
 local Url = require("cosmic.url")
 local HeldRun = require("cosmic.sandbox.held_run")
 local bare = require("internal.build.bare")
@@ -285,6 +290,13 @@ local record Run
   complain: function(line: string)
   --- The variables Fs.data_dir and Fs.cache_dir read.
   environment: {string: string}
+  --- On macOS: what finds the processes the run's commands and sandboxed
+  --- MCP servers started, granted in each policy ([`Sandbox.mark`]), so the
+  --- run's end ends them, before it lets a .git it holds go.
+  mut mark?: Sandbox.Mark
+  --- The descriptor that holds `mark`'s `held` file locked while the run
+  --- lives, so another run tells a live run's mark from one left behind.
+  mut mark_lock?: integer
 end
 
 --- The working directory.
@@ -335,6 +347,12 @@ local function sandbox_home(r: Run): string?
   return dir .. "/home"
 end
 
+--- The user's own cosmic cache directory, there or not; nil where there is none.
+local function cosmic_cache(r: Run): string?
+  local cache, _ = Fs.cache_dir("agent", { environment = r.environment, make = false })
+  return if cache ~= nil then Fs.dirname(cache) else nil end
+end
+
 --- The MCP config read by default: `$XDG_CONFIG_HOME/cosmic/mcp.json`, else `$HOME/.config/cosmic/mcp.json`.
 local function mcp_config(r: Run): string
   local base = r.io.env("XDG_CONFIG_HOME") or ""
@@ -364,8 +382,8 @@ local function kept_out(r: Run, named?: string): {string}
   local out: mut {string} = {}
   local data, _ = Fs.data_dir("cosmic", { environment = r.environment, make = false })
   if data ~= nil then out[#out + 1] = data end
-  local cache, _ = Fs.cache_dir("agent", { environment = r.environment, make = false })
-  if cache ~= nil then out[#out + 1] = Fs.dirname(cache) end
+  local cache = cosmic_cache(r)
+  if cache ~= nil then out[#out + 1] = cache end
   -- The MCP config, the default and the one --mcp names, where each lies and where its links lead: a tool that wrote
   -- it would choose what the next session starts, and with what rights.
   local configs: mut {string} = { mcp_config(r) }
@@ -405,10 +423,11 @@ local function policy_of(r: Run, got: Flags.Parsed, here: string): Sandbox.Polic
     return nil, "--network, --connect and --grant hold a sandbox, which --sandbox off has none of"
   end
   local executable, _ = Proc.executable()
-  return Policy.of(here, { mode = got.values["--sandbox"] or "write", home = sandbox_home(r),
+  return Policy.of(here, { mode = got.values["--sandbox"] or "write", home = sandbox_home(r), seed = cosmic_cache(r),
     path = r.io.env("PATH"), user_home = r.io.env("HOME"), kept_out = kept_out(r, got.values["--mcp"]),
     network = got.set["--network"] == true, connect = connect, grants = grants,
-    cert_file = r.io.env("SSL_CERT_FILE"), executable = executable })
+    uncapped = got.all["--uncap"],
+    cert_file = r.io.env("SSL_CERT_FILE"), executable = executable, mark = r.mark })
 end
 
 -- What each unit of --budget's time is, in seconds.
@@ -533,13 +552,42 @@ local function backend(r: Run, got: Flags.Parsed, kept?: string): Backend?, stri
   return { provider = Anthropic.provider, model = assert(model), sign = sign, base = base }, ""
 end
 
+--- Has `s` take aside, after each tool call, the repositories its commands made ([`Policy.sweeper`]), and tell the
+--- person and the model of each.
+local function sweep_after(r: Run, got: Flags.Parsed, s: Agent.Session)
+  if (got.values["--sandbox"] or "write") ~= "write" then return end
+  local data, _ = Fs.data_dir("cosmic", { environment = r.environment, make = false })
+  if data == nil then return end
+  local sweep = Policy.sweeper(s.cwd, data .. "/agent")
+  s.after = function(call: Agent.Call, result: Tools.Result): Tools.Result?
+    -- What a snippet calls is part of the tool call the model made.
+    if call.caller ~= "model" then return nil end
+    local lines = sweep()
+    if #lines == 0 then return nil end
+    for _, line in ipairs(lines) do
+      r.complain(line)
+    end
+    return { ...result, text = result.text .. "\n\n" .. table.concat(lines, "\n") }
+  end
+end
+
+--- The tools a run offers the model: the stock ones, run's text from the file `--run-text` names where `got` gives
+--- it. Nil and why where the file cannot be read or is empty.
+local function tools_of(got: Flags.Parsed): {Tools.Tool}?, string
+  local path = got.values["--run-text"]
+  if path == nil then return Tools.all(), "" end
+  local text, why = Fs.read(path)
+  if text == nil then return nil, "--run-text " .. path .. ": " .. tostring(why) end
+  if text:match("^%s*$") then return nil, "--run-text " .. path .. ": it is empty" end
+  return Tools.with_run_text(text), ""
+end
+
 --- The session the options of `got` name, kept in `db`, or nil and why.
---- Where `newest`, no session named is the newest in the directory; where `by_default`, the newest is gone on with
---- unless --new, and a fresh one starts where there is none, or another run holds it. `items` are what the prompt
---- carries beside its words: sound on a provider that takes none, or more than the session may keep, is refused before
---- any session row.
+--- With no --session, it is the newest in the directory under --continue or --fork, or where `newest`, and else a
+--- fresh one. `items` are what the prompt carries beside its words: sound on a provider that takes none, or more than
+--- the session may keep, is refused before any session row.
 local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boolean,
-                       by_default: boolean, items: {Attachment.Item}): Opened?, string
+                       items: {Attachment.Item}): Opened?, string
   local budget: Agent.Budget? = nil
   local limits = got.values["--budget"]
   if limits ~= nil then
@@ -551,35 +599,27 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
   if forge == nil then return nil, tostring(forge_why) end
   local github = if forge ~= false then forge else nil end
   local here = cwd(r)
-  local fresh, fork = got.set["--new"] == true, got.set["--fork"] == true
-  if fresh and (newest or fork or got.set["--continue"] == true or got.values["--session"] ~= nil) then
-    return nil, "--new starts a session, so it takes no --continue, --session or --fork, and resume none"
-  end
-  -- Only the default goes past a session another run holds; a session asked for by name or flag is refused.
-  local asked = got.values["--session"] ~= nil or got.set["--continue"] == true or newest or fork
+  local fork = got.set["--fork"] == true
   local id: integer? = nil
   local given = got.values["--session"]
   if given ~= nil then
     local n, _ = Number.integer(given)
     if n == nil then return nil, "--session takes a session's id" end
     id = n
-  elseif got.set["--continue"] == true or newest or fork or (by_default and not fresh) then
+  elseif got.set["--continue"] == true or newest or fork then
     local latest, why = Sessions.latest(db, here)
-    if latest == nil and why ~= "" then return nil, why end
-    -- Going on is the default, so a directory with no session yet starts one.
-    if latest == nil and asked then return nil, "no session in " .. here .. " to go on with" end
+    if latest == nil then
+      return nil, if why ~= "" then why else "no session in " .. here .. " to go on with" end
+    end
     id = latest
   end
   local lock: integer? = nil
-  local passed: integer? = nil
   -- A fork holds the other session while it copies it, so it never copies a turn another run is in.
   if id ~= nil then
     local fd, hold_why = hold_session(r, id)
-    if fd == nil and hold_why ~= "" then return nil, hold_why end
-    if fd == nil and asked then
-      return nil, "session " .. tostring(id) .. " is in use by another run"
+    if fd == nil then
+      return nil, if hold_why ~= "" then hold_why else "session " .. tostring(id) .. " is in use by another run" end
     end
-    if fd == nil then passed, id = id, nil end
     lock = fd
   end
   local function refused(why: string): (nil, string)
@@ -626,9 +666,18 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
   if policy == nil and policy_why ~= "" then return refused(policy_why) end
   local servers, servers_why = mcp_servers(r, got)
   if servers == nil then return refused(servers_why) end
+  local mark = r.mark
+  if mark ~= nil then
+    for _, name in ipairs(AgentMcp.unmarked(servers, mark)) do
+      r.complain("the MCP server " .. name .. " runs unsandboxed or reads the agent's data, so a process it leaves " ..
+          "behind is not ended with the run")
+    end
+  end
   local commands = got.set["--commands"] == true
   local modules, modules_why = modules_of(got)
   if modules == nil and modules_why ~= "" then return refused(modules_why) end
+  local tools, tools_why = tools_of(got)
+  if tools == nil then return refused(tools_why) end
   local now = Clock.now_ns() // Clock.seconds(1)
   if id == nil then
     -- A fork copies all the other session kept; this run goes on in the copy, and the other is left as it was.
@@ -654,14 +703,11 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
     lock = fd
     if forked ~= nil then
       r.io.err("cosmic: agent: session " .. tostring(started) .. ", forked from session " .. tostring(forked))
-    elseif passed ~= nil then
-      r.io.err("cosmic: agent: session " .. tostring(passed) .. " is in use by another run; started session " ..
-          tostring(started))
     end
   elseif #held > 0 then
     local unfinished = if not ended then ", and first finishes the turn it left unfinished" else "" end
     r.io.err("cosmic: agent: going on with session " .. tostring(id) .. " (" .. String.counted(#held, "message") ..
-        ", " .. model .. unfinished .. "); --new starts a fresh one")
+        ", " .. model .. unfinished .. ")")
   end
   local forge_of_session: AgentGithub.Forge? = nil
   if github ~= nil then
@@ -674,16 +720,17 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
   -- A held session's starter said which instructions files it left out ([`session_policy`]).
   local skipped = if r.io.env("COSMIC_AGENT_HELD") == "1" then nil else r.complain end
   local s = Agent.new({ model = model, effort = got.values["--effort"], sign = sign, base_url = base,
-    provider = chosen.provider, cwd = here,
+    provider = chosen.provider, cwd = here, tools = tools,
     send = r.io.send, system = Prompt.build(here, Prompt.contexts(here, skipped),
       { commands = commands, loads = modules, github = if github ~= nil then github.prefix else nil end }),
     sandbox = if policy == nil then nil else { policy } end, commands = commands, modules = modules,
     worker = if r.io.worker ~= nil then r.io.worker() else Worker.new() end,
-    mcp = AgentMcp.new(servers, here), github = forge_of_session, build = build(), messages = held, db = db, id = id, restarts = restarts, ended = ended, budget = budget })
+    mcp = AgentMcp.new(servers, here, r.mark), github = forge_of_session, build = build(), messages = held, db = db, id = id, restarts = restarts, ended = ended, budget = budget })
   if budget ~= nil and budget.cost ~= nil and not chosen.provider.reports_cost and Agent.cost(model, {}) == nil then
     s:close()
     return refused("--budget cost: no price is known for " .. model .. ", so its cost cannot be counted")
   end
+  sweep_after(r, got, s)
   local settled, settle_why = s:settle()
   if not settled then
     s:close()
@@ -757,8 +804,7 @@ local function with_session(r: Run, name: string, got: Flags.Parsed, go: functio
     r.complain(name .. ": " .. why)
     return bare.failed
   end
-  -- ask and chat go on with the newest session here unless told not to.
-  local opened, session_why = session(r, got, db, newest == true, name == "ask" or name == "chat", items or {})
+  local opened, session_why = session(r, got, db, newest == true, items or {})
   local code = bare.refused
   if opened == nil then
     r.complain(name .. ": " .. session_why)
@@ -1194,10 +1240,29 @@ local function prompt(r: Run, got: Flags.Parsed): integer
     r.complain("prompt: " .. loads_why)
     return bare.refused
   end
-  -- The system prompt, then the working directory that follows it.
-  say(r.io, Prompt.build(here, Prompt.contexts(here, r.complain), { commands = got.set["--commands"] == true,
-    loads = loads }) .. "\n\n" ..
-      Prompt.where(here))
+  local forge, forge_why = AgentGithub.from(r.io.env)
+  if forge == nil then
+    r.complain("prompt: " .. tostring(forge_why))
+    return bare.refused
+  end
+  local servers, servers_why = mcp_servers(r, got)
+  if servers == nil then
+    r.complain("prompt: " .. servers_why)
+    return bare.refused
+  end
+  local tools, tools_why = tools_of(got)
+  if tools == nil then
+    r.complain("prompt: " .. tools_why)
+    return bare.refused
+  end
+  local commands = got.set["--commands"] == true
+  -- The system prompt, then the working directory and the MCP servers that follow it, then the tools.
+  local parts: mut {string} = { Prompt.build(here, Prompt.contexts(here, r.complain), { commands = commands,
+    loads = loads, github = if forge ~= false then forge.prefix else nil end }), Prompt.where(here, servers) }
+  for _, t in ipairs(tools) do
+    parts[#parts + 1] = "<tool name=\"" .. t.name .. "\">\n" .. Tools.described(t, commands) .. "\n</tool>"
+  end
+  say(r.io, table.concat(parts, "\n\n"))
   return bare.ok
 end
 
@@ -1243,12 +1308,9 @@ local function policy(r: Run, got: Flags.Parsed): integer
   -- The grants below hold Host.bash; without --commands the worker runs no program, however much x they give.
   if got.set["--commands"] == true then
     say(r.io, "programs: Host.bash runs those the grants below let it run (x)")
-  elseif not Sandbox.on_macos() then
+  else
     say(r.io, "programs: none run without --commands: the sandbox lets no file but cosmic's own run, " ..
         "whatever x the grants below give")
-  else
-    say(r.io, "programs: none run by Host.bash without --commands, but on macOS a snippet may still run those the " ..
-        "grants below let it run (x)")
   end
   for _, line in ipairs(Policy.describe(merged, sandbox_home(r))) do
     say(r.io, line)
@@ -1348,7 +1410,7 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string): Holding
   -- projected one is a link into a directory swapped whole) is still read
   -- anew at each exchange.
   local named: mut {string} = { got.values["--mcp"] or mcp_config(r), r.io.env("SSL_CERT_FILE") or "",
-    r.io.env("GITHUB_APP_KEY_FILE") or "" }
+    r.io.env("GITHUB_APP_KEY_FILE") or "", got.values["--run-text"] or "" }
   local token = r.io.env("ANTHROPIC_IDENTITY_TOKEN_FILE") or ""
   if token ~= "" then
     named[#named + 1] = Fs.dirname(if token:sub(1, 1) == "/" then token else here .. "/" .. token end)
@@ -1467,6 +1529,120 @@ local function real_of(path: string): string
   end
 end
 
+--- Ends what the marks in `locks` that no live run holds find: the mark
+--- of a run that was killed, or whose end failed, is left there with its
+--- processes. Each live run holds its mark's `held` file locked, put in
+--- place already locked, so one not there yet is a mark being made. Lines
+--- saying what was ended; nil and why where a mark's processes could not
+--- be ended, or the marks' lock not had.
+local function end_left_marks(locks: string): {string}?, string
+  -- One run at a time ends what is left: a mark another run is ending is
+  -- locked as a live run's is, and must not be passed over as one.
+  local guard_path = locks .. "/marks.lock"
+  local guard, guard_why = sys.open(guard_path, sys.O_RDWR | sys.O_CREAT, 0x180)
+  if guard == nil then return nil, guard_path .. ": " .. tostring(guard_why) end
+  local waited, wait_why = sys.flock(guard, "exclusive", 30000)
+  if not waited then
+    local _, _ = sys.close(guard)
+    return nil, guard_path .. ": " .. tostring(wait_why)
+  end
+  local said: mut {string} = {}
+  local names, _ = Fs.list(locks)
+  for _, name in ipairs(names or {}) do
+    local dir = locks .. "/" .. name
+    local fd: integer? = nil
+    if name:match("^mark%-") ~= nil then
+      local opened, _ = sys.open(dir .. "/held", sys.O_RDWR)
+      fd = opened
+    end
+    if fd ~= nil then
+      local alone, _ = sys.flock(fd, "exclusive", 0)
+      if alone then
+        local mark: Sandbox.Mark = { dir = dir, marked = dir .. "/marked", unmarked = dir .. "/unmarked",
+          grant = { path = dir .. "/marked", letters = "r" } }
+        local ended, why = Sandbox.end_marked(mark)
+        if ended == nil then
+          local _, _ = sys.close(fd)
+          local _, _ = sys.close(guard)
+          return nil, "the processes an earlier run left could not all be ended: " .. tostring(why) ..
+            "; restart the machine, or end the processes started under the sandbox"
+        end
+        if ended > 0 then
+          said[#said + 1] = "ended " .. String.counted(ended, "process", "processes") ..
+            " an earlier run left running"
+        end
+        Sandbox.unmark(mark)
+      end
+      local _, _ = sys.close(fd)
+    end
+  end
+  local _, _ = sys.close(guard)
+  return said, ""
+end
+
+--- A run's mark, and the descriptor that holds its `held` file locked.
+local record Marked
+  mark: Sandbox.Mark
+  lock: integer
+end
+
+--- A new mark in `locks` for this run, its `held` file locked, put in
+--- place only once locked; nil and why where none can be made.
+local function new_mark(locks: string): Marked?, string
+  local mark, why = Sandbox.mark(locks)
+  if mark == nil then return nil, tostring(why) end
+  local making = mark.dir .. "/held.new"
+  local fd, open_why = sys.open(making, sys.O_RDWR | sys.O_CREAT | sys.O_EXCL, 0x180)
+  if fd == nil then
+    Sandbox.unmark(mark)
+    return nil, making .. ": " .. tostring(open_why)
+  end
+  local locked, lock_why = sys.flock(fd, "exclusive", 0)
+  local why_not = tostring(lock_why)
+  if locked then
+    local moved, move_why = Fs.rename(making, mark.dir .. "/held")
+    if moved then return { mark = mark, lock = fd }, "" end
+    why_not = tostring(move_why)
+  end
+  local _, _ = sys.close(fd)
+  Sandbox.unmark(mark)
+  return nil, mark.dir .. "/held: " .. why_not
+end
+
+--- Marks a run on macOS that holds no .git: under --sandbox read its
+--- commands may leave processes too, and under read or off its MCP servers
+--- may. What a command under off leaves stays, as does what a server the
+--- mark does not find ([`AgentMcp.unmarked`]) leaves. Nothing is taken
+--- aside at its end that one could outlive, so where the mark cannot be had
+--- the run says so and goes on.
+local function mark_run(r: Run)
+  if not Sandbox.on_macos() then return end
+  local why = ""
+  local data, data_why = Fs.data_dir("cosmic", { environment = r.environment })
+  if data == nil then
+    why = "no data directory: " .. tostring(data_why)
+  else
+    local locks = data .. "/agent"
+    local made, made_why = Fs.mkdirs(locks, 0x1c0)
+    if not made then
+      why = locks .. ": " .. tostring(made_why)
+    else
+      local said, left_why = end_left_marks(locks)
+      for _, line in ipairs(said or {}) do
+        r.complain(line)
+      end
+      if said == nil then r.complain(left_why) end
+      local marked, mark_why = new_mark(locks)
+      if marked ~= nil then
+        r.mark, r.mark_lock = marked.mark, marked.lock
+        return
+      end
+      why = mark_why
+    end
+  end
+  r.complain("a process that the sandbox held and that is left behind is not ended with the run: " .. why)
+end
+
 --- The empty .git a run of `sub` holds in its working directory under
 --- --sandbox write ([`Policy.hold_git`]), for the whole run, so its end
 --- can take it away: held by the outermost process alone (not the held
@@ -1479,7 +1655,9 @@ end
 --- end that its commands made (security estimate D101).
 local function hold_git(r: Run, sub: string, got: Flags.Parsed): Policy.Held?, string
   if SESSIONS[sub] ~= true and (sub ~= "policy" or #got.words > 0) then return nil, "" end
-  if r.io.env("COSMIC_AGENT_HELD") == "1" or (got.values["--sandbox"] or "write") ~= "write" then
+  if r.io.env("COSMIC_AGENT_HELD") == "1" then return nil, "" end
+  if (got.values["--sandbox"] or "write") ~= "write" then
+    if sub ~= "policy" then mark_run(r) end
     return nil, ""
   end
   -- `policy` runs no command: where there is nothing to lock in, it shows
@@ -1498,6 +1676,21 @@ local function hold_git(r: Run, sub: string, got: Flags.Parsed): Policy.Held?, s
   local locks = data .. "/agent"
   local made, made_why = Fs.mkdirs(locks, 0x1c0)
   if not made then return none(locks .. ": " .. tostring(made_why)) end
+  -- A command that leaves its group and session outlives the run on
+  -- macOS, where no namespace ends it, and could make a repository after
+  -- release_git looked: the run's end finds and ends it by a mark. What a
+  -- killed run, or one whose end failed, left is ended first, so that
+  -- hold_git then takes aside what it made. `policy` runs no command.
+  -- TODO: remove a mark-* directory with no `held` file once it is old: a
+  -- run killed between making its mark and locking it leaves one.
+  local marking = Sandbox.on_macos() and sub ~= "policy"
+  if marking then
+    local said, left_why = end_left_marks(locks)
+    if said == nil then return nil, left_why end
+    for _, line in ipairs(said) do
+      r.complain(line)
+    end
+  end
   local opened: mut {string} = {}
   for _, given in ipairs(got.all["--grant"] or {}) do
     local grant = Sandbox.split_grant(given)
@@ -1505,7 +1698,20 @@ local function hold_git(r: Run, sub: string, got: Flags.Parsed): Policy.Held?, s
     local real, _ = Fs.absolute(if grant.path:sub(1, 1) == "/" then grant.path else cwd(r) .. "/" .. grant.path end)
     if real ~= nil and grant.letters:find("[wc]") ~= nil then opened[#opened + 1] = real end
   end
-  return Policy.hold_git(cwd(r), locks, opened)
+  -- `policy` runs no command, so it opens nothing to the runs live here.
+  local kept, kept_why = Policy.hold_git(cwd(r), locks, opened, got.all["--uncap"], sub == "policy")
+  if kept == nil then return nil, kept_why end
+  if marking then
+    local marked, mark_why = new_mark(locks)
+    if marked == nil then
+      for _, line in ipairs(Policy.release_git(kept)) do
+        r.complain(line)
+      end
+      return nil, "the mark that finds the run's processes: " .. mark_why
+    end
+    r.mark, r.mark_lock = marked.mark, marked.lock
+  end
+  return kept, ""
 end
 
 local SUBCOMMANDS <const>: {string: function(Run, Flags.Parsed): integer} = {
@@ -1564,7 +1770,44 @@ function verb.run(argv: {string}, io?: verb.Io): integer
     end
     return assert(SUBCOMMANDS[sub])(r, parsed)
   end)
-  if git ~= nil then
+  local mark = r.mark
+  local ended_all = true
+  if mark ~= nil then
+    local ended, end_why = Sandbox.end_marked(mark)
+    if ended == nil then
+      -- What lives on could still make a repository once the name is let
+      -- go: nothing is let go, so the next run ends what the mark, left in
+      -- place, finds, and the next one here under --sandbox write takes
+      -- aside what this run's commands made, as for a run that ended
+      -- without letting go.
+      ended_all = false
+      complain("the processes the run left could not all be ended: " .. tostring(end_why) ..
+          "; the next run ends them first" ..
+          (if git ~= nil then ", and the next run here under --sandbox write takes aside what they made" else "" end))
+    else
+      if ended > 0 then
+        complain("ended " .. String.counted(ended, "process", "processes") .. " the run left running")
+      end
+      Sandbox.unmark(mark)
+    end
+    local lock = r.mark_lock
+    if lock ~= nil then local _, _ = sys.close(lock) end
+    -- What a run killed meanwhile left is ended before the name is let
+    -- go: no later run would compare what it made with what was here.
+    if ended_all then
+      local said, left_why = end_left_marks(Fs.dirname(mark.dir))
+      if said == nil then
+        ended_all = false
+        complain(left_why)
+      else
+        for _, line in ipairs(said) do
+          complain(line)
+        end
+      end
+    end
+  end
+  if git ~= nil and not ended_all then local _, _ = sys.close(git.lock) end
+  if git ~= nil and ended_all then
     for _, line in ipairs(Policy.release_git(git)) do
       complain(line)
     end
@@ -1578,7 +1821,7 @@ end
 verb.spec = {
   name = "agent",
   guide = "more quick tools",
-  tests = { "cmd.cosmic.agent_test", "cmd.cosmic.agent_held_test", "cmd.cosmic.agent_serve_test" },
+  tests = { "cmd.cosmic.agent_test", "cmd.cosmic.agent_held_test", "cmd.cosmic.agent_mark_test", "cmd.cosmic.agent_serve_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
   bare = true,
   takes = "ask, chat, resume, rpc, serve, sessions, show, prompt, policy or worker, and its options",

@@ -10,6 +10,7 @@ local Array = require("cosmic.array")
 
 local Fuzz = require("cosmic.fuzz")
 local Html = require("cosmic.html")
+local Slots = require("cosmic.template.slots")
 local Json = require("cosmic.json")
 local String = require("cosmic.string")
 local Template = require("cosmic.template")
@@ -723,17 +724,48 @@ local STAND_IN <const>: Fake = {
   end,
 }
 
+--- `value` as generated code's `require` answers it, which has no one type.
+local function untyped(value: any): any
+  return value
+end
+
+--- The escaper of each slot as the core's composes them (cosmic.template.slots), over the marked values.
+local record FakeSlots
+  text: function(v: any): string
+  plain: function(v: any): string
+  attr: function(v: any): string
+  url: function(v: any): string
+  url_part: function(v: any): string
+  resource_url: function(v: any): string
+  filled: function(v: any): boolean
+  sure: function(v: any): any
+end
+
+local STAND_IN_SLOTS <const>: FakeSlots = {
+  text = function(v: any): string return STAND_IN.raw(STAND_IN.escape(v)) end,
+  plain = function(v: any): string return STAND_IN.raw(STAND_IN.escape(v)) end,
+  attr = function(v: any): string return STAND_IN.raw_attr(STAND_IN.escape_attr(v)) end,
+  url = function(v: any): string
+    return STAND_IN.raw_attr(STAND_IN.escape_attr(STAND_IN.raw_url(STAND_IN.href(v))))
+  end,
+  url_part = function(v: any): string
+    return STAND_IN.raw(STAND_IN.escape(STAND_IN.raw_url_part(STAND_IN.url_part(v))))
+  end,
+  resource_url = function(v: any): string
+    return STAND_IN.raw_attr(STAND_IN.escape_attr(STAND_IN.raw_resource_url(v)))
+  end,
+  filled = STAND_IN.filled,
+  sure = function(v: any): any return v end,
+}
+
 --- The generated source with Teal's types struck out, in the shapes the
 --- generator writes, to run as Lua. Those templates have no stage, so
---- `_one` is never there; `_sure`, which a block that reads its tested
---- value uses, is the identity it is once the test has passed.
+--- `_one` is never there.
 local function lua_of(source: string): string
   local lua = source:gsub("local type [%w_]+ = require%b() ", "")
-  lua = lua:gsub("local function _sure<T>%(v: T%?%): T return %(must%(v%)%) end", "local function _sure(v) return v end")
   lua = lua:gsub("%(([%a_][%w_]*): [^()]-%)", "(%1)")
   lua = lua:gsub("%): [%w%.]+ ", ") ")
   lua = lua:gsub("local v: [^=]+= ", "local v = ")
-  lua = lua:gsub("local p: [%w%.]+ ", "local p ")
   lua = lua:gsub("local parts: mut {string} = {}", "local parts = {}")
   lua = lua:gsub("local record _Module .- end local _module: _Module =", "local _module =")
   lua = lua:gsub("if v is (%a+) then", 'if type(v) == "%1" then')
@@ -840,7 +872,9 @@ local function fuzz_a_value_cannot_get_out_of_where_a_slot_puts_it(): Fuzz.Targe
       local env: mut {string: any} = {
         require = function(name: string): any -- checked: any_use
           if name == "cosmic.html" then
-            return STAND_IN -- checked: any_use
+            return untyped(STAND_IN)
+          elseif name == "cosmic.template.slots" then
+            return untyped(STAND_IN_SLOTS)
           end
           return {} -- checked: literal_needs_type
         end,
@@ -1542,9 +1576,10 @@ local SELECTOR_ATTRS <const>: {string} = {
 
 --- What may stand before a selector slot, and after it. The text before
 --- ends in a `#` or `.` or in an identifier after one, which may hold a
---- whole CSS escape, and neither holds the quote of the attribute.
+--- whole CSS escape, or in a CSS string, whose quote, written \1 here, is
+--- the one the attribute's is not; and neither holds the quote of the attribute.
 local SELECTOR_LEADS <const>: {string} = { "#", ".", "#row-", ".tab-", "closest #card-", "body, #", "#a b > .c-", "p:not(#",
-  "#a\\2c ", ".x\\.", "#\\31 0-", "#a\\2c\tb" }
+  "#a\\2c ", ".x\\.", "#\\31 0-", "#a\\2c\tb", "[a=\1", "#b, closest [href=\1/x y/", "[a=\1x\1], [b=\1\\3a " }
 local SELECTOR_TRAILS <const>: {string} = { "", " p", ", #x", ":abort", ")", " > .y", "\\", "-more" }
 
 --- Values a selector may be given.
@@ -1595,13 +1630,14 @@ local function fuzz_a_selector_slot_never_leaves_the_identifier_it_stands_in(): 
       local fields = Fuzz.unpack(input)
       local payload, attr, lead, trail, quote = fields[1] or "", fields[2] or "", fields[3] or "", fields[4] or "",
         fields[5] or '"'
+      lead = lead:gsub("\1", if quote == '"' then "'" else '"' end)
       local body = "<a " .. attr .. "=" .. quote .. lead .. "{{.a}}" .. trail .. quote .. ">"
       local source, why = Template.compile("{{type T from m.t}}{{use htmx}}" .. body, "t.tmpl")
       if source == nil then
         return false, "refused " .. body .. ": " .. tostring(why)
       end
       local env: mut {string: any} = { require = function(name: string): any -- checked: any_use
-        return if name == "cosmic.html" then Html else {} end -- checked: literal_needs_type
+        return if name == "cosmic.html" then Html elseif name == "cosmic.template.slots" then Slots else {} end -- checked: literal_needs_type
       end, table = table, tostring = tostring, type = type } -- checked: any_use*3
       local chunk, trouble = load(lua_of(source), "=module", "t", env)
       if chunk == nil then
@@ -1637,6 +1673,122 @@ local function fuzz_a_selector_slot_never_leaves_the_identifier_it_stands_in(): 
   })
 end
 
+--- What the text before a selector slot is made of, to stand together in any order.
+local SELECTOR_PIECES <const>: {string} = {
+  "#", ".", "a", "row-", "[a=\1", "\1", "\1]", " ", ",", ":", "?", "/", "/*", "*/", "\\", "\\2c ", "\\2c", "\n", "(", "&#39;",
+  "&quot;", "&#44;", "&amp;", "&#39",
+}
+
+--- What each reference of those stands for.
+local REFERENCES <const>: {string: string} = { ["&#39;"] = "'", ["&quot;"] = '"', ["&#44;"] = ",", ["&amp;"] = "&", ["&#39"] = "'" }
+
+--- Where a CSS reader stands at the end of `text`: "string", "comment", "identifier" (after a `#` or `.`), "escape" (one that
+--- more text could go on) or "outside".
+local function css_ends_in(text: string): string
+  local at, named = 1, false
+  local open = ""
+  while at <= #text do
+    local c = text:sub(at, at)
+    if c == "\\" then
+      local hex = text:match("^%x+", at + 1)
+      if hex ~= nil then
+        at = at + 1 + math.min(#hex, 6)
+        if at > #text then return "escape" end
+        if text:find("^%s", at) then at = at + 1 end
+      elseif at == #text then
+        return "escape"
+      else
+        if text:sub(at + 1, at + 1) == "\n" then named = false end
+        at = at + 2
+      end
+    elseif open ~= "" then
+      if c == open or c == "\n" then open = "" end
+      at = at + 1
+    elseif text:sub(at, at + 1) == "/*" then
+      local _, stop = text:find("*/", at + 2, true)
+      if stop == nil then return "comment" end
+      named = false
+      at = stop + 1
+    else
+      if c == "'" or c == '"' then open = c end
+      if not c:find("[%w_%-]") then named = c == "#" or c == "." end
+      at = at + 1
+    end
+  end
+  return if open ~= "" then "string" elseif named then "identifier" else "outside" end
+end
+
+--- A slot the compiler takes in a selector stands in a string, a comment or an identifier after a `#` or `.`, read as
+--- CSS reads the text before it: the whole of it, and what is left of it from after each `,` and each `:`, where htmx may
+--- cut it. The text may hold an `{{if}}`, and is read with each arm. A slot that is the whole value has only white space before
+--- it.
+local function fuzz_a_selector_slot_is_taken_only_where_it_begins_nothing(): Fuzz.Target
+  return Fuzz.target({
+    name = "selector lead",
+    gen = function(src: Fuzz.Source): string
+      local function run(most: integer): string
+        local out: mut {string} = {}
+        for i = 1, src:int(0, most) do
+          out[i] = Fuzz.pick(src, SELECTOR_PIECES)
+        end
+        return table.concat(out)
+      end
+      -- Half the leads begin in a string, which is where most of the pieces matter.
+      local start = if src:int(0, 1) == 0 then "[a=\1" else "" end
+      local before = start .. run(4)
+      local yes, no = "", ""
+      if src:int(0, 2) == 0 then
+        yes, no = run(2), run(2)
+      end
+      return Fuzz.pack({ before, yes, no, run(3), Fuzz.pick(src, SELECTOR_ATTRS), Fuzz.pick(src, { '"', "'" }) })
+    end,
+    requires = { "string", "identifier", "refused" },
+    check = function(input: string): boolean, string
+      local fields = Fuzz.unpack(input)
+      local attr, quote = fields[5] or "", fields[6] or '"'
+      local inner = if quote == '"' then "'" else '"' end
+      local parts: mut {string} = {}
+      for i = 1, 4 do
+        parts[i] = ((fields[i] or ""):gsub("\1", inner))
+      end
+      local before, yes, no, after = parts[1] or "", parts[2] or "", parts[3] or "", parts[4] or ""
+      local arms = if yes == "" and no == "" then "" else "{{if .c}}" .. yes .. "{{else}}" .. no .. "{{end}}" end
+      local source = Template.compile("{{type T from m.t}}{{use htmx}}<a " .. attr .. "=" .. quote .. before .. arms .. after ..
+          "{{.a}}" .. quote .. ">", "t.tmpl")
+      if source == nil then
+        Fuzz.label("refused")
+        return true, ""
+      end
+      if source:find("_wsel(", 1, true) ~= nil then
+        Fuzz.label("whole")
+        local all = before .. arms .. after
+        return (before .. yes .. no .. after):find("%S") == nil, "a slot is the whole value after " .. string.format("%q", all)
+      end
+      for _, arm in ipairs({ yes, no }) do
+        local lead = before .. arm .. after
+        if lead:find("&#39$") then
+          return false, "a slot is taken in the reference that ends " .. string.format("%q", lead)
+        end
+        local whole = ""
+        local read = lead:gsub("&#%d+;?", REFERENCES):gsub("&%a+;", REFERENCES)
+        local from: integer? = 1
+        while from ~= nil do
+          local ends = css_ends_in(read:sub(from))
+          if whole == "" then whole = ends end
+          if ends == "outside" or ends == "escape" then
+            return false, "a slot is taken after " .. string.format("%q", lead) .. ", which ends " .. ends .. " read from byte " ..
+              tostring(from)
+          end
+          local cut = read:find("[,:]", from)
+          from = if cut ~= nil then cut + 1 else nil end
+        end
+        Fuzz.label(whole)
+      end
+      return true, ""
+    end,
+  })
+end
+
 local function gen_json(src: Fuzz.Source): string
   local payload = if src:int(0, 2) == 0 then Fuzz.bytes(src, 6) else Fuzz.pick(src, HOSTILE) end
   return Fuzz.pack({ payload, Fuzz.pick(src, { "hx-vals", "hx-headers", "hx-request", "data-hx-vals", "HX-HEADERS" }),
@@ -1664,7 +1816,7 @@ local function fuzz_a_json_slot_is_the_attribute_value_it_was_given(): Fuzz.Targ
         return false, "refused " .. body .. ": " .. tostring(why)
       end
       local env: mut {string: any} = { require = function(name: string): any -- checked: any_use
-        return if name == "cosmic.html" then Html else {} end -- checked: literal_needs_type
+        return if name == "cosmic.html" then Html elseif name == "cosmic.template.slots" then Slots else {} end -- checked: literal_needs_type
       end, table = table, tostring = tostring, type = type } -- checked: any_use*3
       local chunk, trouble = load(lua_of(source), "=module", "t", env)
       if chunk == nil then
@@ -1699,7 +1851,7 @@ end
 --- Names of attributes a slot in is script, as the page may spell them.
 local SCRIPT_ATTRS <const>: {string} = {
   "hx-on", "hx-on:click", "hx-on::after-request", "hx-on--after-request", "hx-on-click", "hx-onx", "hx-vars",
-  "hx-trigger", "onclick", "onx", "hx-ws",
+  "onclick", "onx", "hx-ws",
 }
 
 --- `name` with each letter in either case and, for an attribute of htmx

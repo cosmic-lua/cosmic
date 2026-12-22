@@ -981,7 +981,7 @@ local function test_a_passage_hands_the_child_what_the_starter_admits(tmp: strin
     if child == nil then
       assert(ChildPolicy.unsandboxable(tostring(why)), "the start was refused: " .. tostring(why))
       refusal = tostring(why)
-      local _, _ = gate:close()
+      gate:close()
       assert(listener:close())
       return
     end
@@ -1011,7 +1011,7 @@ local function test_a_passage_hands_the_child_what_the_starter_admits(tmp: strin
     local result = assert(child:wait())
     -- The child ended, so its end of the passage did: serving ends.
     assert(passing:join(Clock.seconds(10)))
-    local _, _ = gate:close()
+    gate:close()
     assert(listener:close())
     assert(result.ok, "exit " .. tostring(result.code) .. ": " .. tostring(result.stderr))
     said = fixture.fields(assert(result.stdout))
@@ -1044,7 +1044,7 @@ local function test_one_child_reaches_another_through_a_route(tmp: string)
     if b == nil then
       assert(ChildPolicy.unsandboxable(tostring(b_why)), "the start was refused: " .. tostring(b_why))
       refusal = tostring(b_why)
-      local _, _ = gate:close()
+      gate:close()
       return
     end
     local stray, stray_why = Child.run({ assert(Proc.executable()), "targets", "b:8080" }, {
@@ -1077,7 +1077,7 @@ local function test_one_child_reaches_another_through_a_route(tmp: string)
       stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60),
     })
     local result_b = assert(b:wait())
-    local _, _ = gate:close()
+    gate:close()
     local ran_a = assert(a, a_why)
     assert(ran_a.ok, "a: exit " .. tostring(ran_a.code) .. ": " .. tostring(ran_a.stderr))
     assert(result_b.ok, "b: exit " .. tostring(result_b.code) .. ": " .. tostring(result_b.stderr))

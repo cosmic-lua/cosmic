@@ -9,6 +9,7 @@
 local Key = require("cosmic.key")
 local Noise = require("cosmic.tailnet.wireguard.noise")
 local Packet = require("cosmic.netstack.packet")
+local Rand = require("cosmic.rand")
 local Wireguard = require("cosmic.tailnet.wireguard")
 
 local SECOND <const> = 1000000000
@@ -312,6 +313,37 @@ local function test_a_persistent_keepalive_starts_and_holds_a_session()
   assert(from_a >= 1)
 end
 
+--- A raise in the keepalive sent, as it is turned on or later, leaves
+--- the next one due.
+local function test_a_raise_in_a_persistent_keepalive_leaves_the_next_due()
+  local a_key, b_key = Key.generate("x25519"), Key.generate("x25519")
+  local now = 1000 * SECOND
+  local raise = true
+  local sent: mut {string} = {}
+  local a = Wireguard.new({
+    secret = a_key, clock = function(): integer return now end,
+    wall_clock = function(): integer
+      if raise then error("clock", 0) end
+      return 1700000000 * SECOND + now
+    end,
+    send = function(d: string) sent[#sent + 1] = d end, deliver = function(_p: string) end,
+  })
+  local public = b_key.public.bytes
+  local ok, err = pcall(function()
+    assert(a:set_peer(public, { allowed_ips = { "100.64.0.2/32" }, keepalive = 25 }))
+  end)
+  assert(not ok and tostring(err):find("^clock\n") ~= nil and #sent == 0)
+  assert(a:deadline() == now + 25 * SECOND)
+  now = now + 25 * SECOND
+  local ticked, why = pcall(a.tick, a)
+  assert(not ticked and tostring(why):find("^clock\n") ~= nil and #sent == 0)
+  assert(a:deadline() == now + 25 * SECOND)
+  raise = false
+  now = now + 25 * SECOND
+  a:tick()
+  assert(#sent == 1 and Noise.kind(sent[1]!) == Noise.INITIATION)
+end
+
 local function test_a_configured_endpoint_takes_the_first_datagram()
   local w = wire()
   assert(w.a:send(Packet.ip(A4, B4, UDP, "1")))
@@ -574,15 +606,17 @@ local function test_a_cookie_is_not_used_past_cookie_refresh_time()
   assert(last ~= nil and last:sub(-16) == zero)
 end
 
+--- A callback's raise reaches the caller with the stack it came from.
 local function test_a_raising_callback_leaves_none_owed()
   local a_key, b_key = Key.generate("x25519"), Key.generate("x25519")
   local from_a: mut {string} = {}
   local from_b: mut {string} = {}
+  local function goes_wrong() error("boom", 0) end
   local a = Wireguard.new({
     secret = a_key, deliver = function(_p: string) end,
     send = function(d: string)
       from_a[#from_a + 1] = d
-      if #from_a == 2 then error("boom", 0) end
+      if #from_a == 2 then goes_wrong() end
     end,
   })
   local b = Wireguard.new({
@@ -599,7 +633,10 @@ local function test_a_raising_callback_leaves_none_owed()
   -- The response sends the three packets held, in one call: the first
   -- send raises, the other two are made all the same, then it raises.
   local ok, err = pcall(a.receive, a, from_b[1]!, "b")
-  assert(not ok and err == "boom")
+  local raised = tostring(err)
+  assert(not ok and raised:find("^boom\n") ~= nil and raised:find("goes_wrong", 1, true) ~= nil, raised)
+  local _, stacks = raised:gsub("stack traceback:", "")
+  assert(stacks == 1, raised)
   assert(#from_a == 4)
 end
 
@@ -621,8 +658,181 @@ local function test_a_raise_inside_a_call_does_not_stop_later_callbacks()
   })
   assert(a:set_peer(b_key.public.bytes, { allowed_ips = { "100.64.0.2/32" } }))
   local ok, err = pcall(a.send, a, Packet.ip(A4, B4, UDP, "1"))
-  assert(not ok and err == "clock" and #sent == 0)
+  assert(not ok and tostring(err):find("^clock\n") ~= nil and #sent == 0)
   now = now + 6 * SECOND
   assert(a:send(Packet.ip(A4, B4, UDP, "2")))
   assert(#sent == 1 and Noise.kind(sent[1]!) == Noise.INITIATION)
+end
+
+--- When the first timer of any peer of `d` is due, from a look at all.
+local function first_timer(d: Wireguard.Device): integer?
+  local best: integer? = nil
+  for _, peer in pairs(d.peers) do
+    for _, at in pairs(peer.timers) do
+      if best == nil or at < best then best = at end
+    end
+  end
+  return best
+end
+
+--- A device of 100 peers that never answer, on the clock `now` answers.
+--- `sent` counts its datagrams by the peer they go to, and `raises`,
+--- while true, makes the next initiation raise.
+local function many_peers(now: function(): integer, sent: mut {string: integer},
+                          raises: mut {boolean}): Wireguard.Device, {string}
+  local d = Wireguard.new({
+    secret = Key.generate("x25519"), clock = now, seed = 5, deliver = function(_p: string) end,
+    wall_clock = function(): integer
+      if raises[1] == true then
+        raises[1] = false
+        error("clock", 0)
+      end
+      return 1700000000 * SECOND + now()
+    end,
+    send = function(_d: string, public: string?) sent[public!] = (sent[public!] or 0) + 1 end,
+  })
+  local keys: mut {string} = {}
+  for i = 1, 100 do
+    local key = Key.generate("x25519").public.bytes
+    keys[i] = key
+    assert(d:set_peer(key, { allowed_ips = { "100.64.1." .. tostring(i) .. "/32" } }))
+  end
+  return d, keys
+end
+
+--- Whatever peers are sent to, removed and timed out, the deadline is
+--- the first timer of any of them, and every one due runs.
+local function test_the_deadline_is_the_first_timer_of_any_peer()
+  local now = 1000 * SECOND
+  local d, keys = many_peers(function(): integer return now end, {}, {})
+  local draw = Rand.new(3)
+  assert(d:deadline() == nil)
+  for step = 1, 600 do
+    local i = draw:int(1, #keys)
+    if step % 7 == 0 then
+      d:remove_peer(keys[i]!)
+    else
+      local _ = d:send(Packet.ip(A4, string.char(100, 64, 1, i), UDP, "x"))
+    end
+    assert(d:deadline() == first_timer(d), "step " .. tostring(step))
+    now = now + draw:int(0, SECOND)
+    d:tick()
+    local at = d:deadline()
+    assert(at == first_timer(d) and (at == nil or at > now), "after the tick of step " .. tostring(step))
+  end
+end
+
+--- Two peers' timers come due at once and the first to run raises: the
+--- other stays due, and runs at the next tick.
+local function test_a_raise_in_one_peers_timer_leaves_the_others_due()
+  local now = 1000 * SECOND
+  local sent: mut {string: integer} = {}
+  local raises: mut {boolean} = {}
+  local d, keys = many_peers(function(): integer return now end, sent, raises)
+  for i = 1, 3 do
+    assert(d:send(Packet.ip(A4, string.char(100, 64, 1, i), UDP, "x")))
+  end
+  now = now + 10 * SECOND
+  raises[1] = true
+  local ok, err = pcall(d.tick, d)
+  assert(not ok and tostring(err):find("^clock") ~= nil, tostring(err))
+  local at = d:deadline()
+  assert(at ~= nil and at <= now, "what did not run is due still")
+  d:tick()
+  local again = 0
+  for i = 1, 3 do
+    if sent[keys[i]!] == 2 then again = again + 1 end
+  end
+  assert(again == 2, tostring(again) .. " of the other two ran")
+end
+
+--- A timer cleared and set a little sooner each time leaves an entry in
+--- the heap; they do not pile up.
+local function test_stale_heap_entries_are_dropped()
+  local now = 1000 * SECOND
+  local d, keys = many_peers(function(): integer return now end, {}, {})
+  local peer = d.peers[keys[1]!]!
+  for i = 1, 5000 do
+    d:arm(peer, "zero_key_material", now + 1000 * SECOND - i)
+  end
+  assert(d.wakes_size <= 64, tostring(d.wakes_size))
+  assert(d:deadline() == now + 1000 * SECOND - 5000)
+end
+
+--- Callbacks owed while others are made, so that some always wait, leave
+--- nothing behind once made.
+local function test_callbacks_that_call_back_leave_no_entries()
+  local a_key, b_key = Key.generate("x25519"), Key.generate("x25519")
+  local devices: mut {string: Wireguard.Device} = {}
+  local packet = Packet.ip(A4, B4, UDP, "again")
+  local left, most = 0, 0
+  local a = Wireguard.new({
+    secret = a_key, deliver = function(_p: string) end,
+    send = function(d: string)
+      local device = devices["a"]!
+      if left > 0 then
+        left = left - 1
+        assert(device:send(packet))
+      end
+      local held = 0
+      for _ in pairs(device.out) do
+        held = held + 1
+      end
+      if held > most then most = held end
+      devices["b"]!:receive(d, "a")
+    end,
+  })
+  local b = Wireguard.new({
+    secret = b_key, send = function(d: string) devices["a"]!:receive(d, "b") end, deliver = function(_p: string)
+    end,
+  })
+  devices["a"], devices["b"] = a, b
+  assert(a:set_peer(b_key.public.bytes, { allowed_ips = { "100.64.0.2/32" } }))
+  assert(b:set_peer(a_key.public.bytes, { allowed_ips = { "100.64.0.1/32" } }))
+  assert(a:send(packet))
+  left = 2000
+  a:enter()
+  assert(a:send(packet) and a:send(packet))
+  a:leave()
+  assert(left == 0 and most <= 4, tostring(most) .. " entries held at once")
+  assert(next(a.out) == nil)
+  a:enter()
+  for _ = 1, 200 do
+    assert(a:send(packet))
+  end
+  a:leave()
+  assert(#a.spare == 64, tostring(#a.spare) .. " spare")
+  for _, o in ipairs(a.spare) do
+    assert(o.data == "", "a spare entry keeps no packet")
+  end
+end
+
+--- What waits for a session does not keep a long write of which it is a
+--- small part, and a session that ends with some of it unsent leaves the
+--- rest for the next.
+local function test_what_is_staged_is_cut_out_and_outlives_a_session()
+  local w = wire()
+  local whole = Packet.ip(A4, B4, UDP, string.rep("d", 1000))
+  local write = string.rep("w", 100000) .. whole:sub(41) .. string.rep("w", 100000)
+  assert(w.a:send(whole:sub(1, 40), write, 100001, 100000 + #whole - 40))
+  local peer = w.a.peers[w.b_key.public.bytes]!
+  assert(#peer.staged == 1 and peer.staged[1]!.rest == whole:sub(41))
+  pump(w)
+  assert(#w.at_b == 1 and w.at_b[1]!.packet == whole)
+  advance(w, 6 * SECOND)
+  -- The session has one message left.
+  peer.current!.send_nonce = -(1 << 13) - 2
+  for i = 1, 3 do
+    local p = Packet.ip(A4, B4, UDP, tostring(i))
+    w.a:stage(peer, p, "", 1, 0)
+  end
+  w.a:enter()
+  w.a:send_staged(peer)
+  w.a:leave()
+  assert(#peer.staged == 2, "the two past the session's last message wait")
+  pump(w)
+  assert(#w.at_b == 4 and #peer.staged == 0)
+  for i = 1, 3 do
+    assert(w.at_b[i + 1]!.packet == Packet.ip(A4, B4, UDP, tostring(i)))
+  end
 end

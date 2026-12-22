@@ -146,7 +146,7 @@ local class SocketListener
   --- the system's words).
   function accept(self, wait_ns?: integer): (Connection.Conn) | (nil, Failure)
     Poll.checked_ns(wait_ns, "net", "timeout_ns", 2)
-    if not self.open then return nil, Failure.of_words("net: the listener is closed") end
+    if not self.open then return nil, Failure.closed("net: the listener is closed") end
     wait_ns = wait_ns or self.limit
     local fd = self.fd
     while true do
@@ -155,7 +155,7 @@ local class SocketListener
       if errno ~= raw.EAGAIN then return nil, Failure.of_words(why) end
       local ready, waiting = waited(fd, false, wait_ns)
       if not ready then return nil, Failure.of_words(waiting) end
-      if not self.open then return nil, Failure.of_words("net: the listener is closed") end
+      if not self.open then return nil, Failure.closed("net: the listener is closed") end
     end
   end
 
@@ -504,7 +504,8 @@ local record Net
     address: Address
     --- The next connection, waiting as long as `wait_ns` (nil for the
     --- acceptor's own limit); nil and a [`Failure`] where none comes, of
-    --- kind "cancelled" in a cancelled task.
+    --- kind "cancelled" in a cancelled task, and of kind "closed" where
+    --- none will come again ([`Failure.closed`]).
     accept: function(Acceptor, wait_ns?: integer): (Conn) | (nil, Failure)
     --- Stops listening; a wait in `accept` ends. Safe to call more than once.
     close: function(Acceptor): (true) | (nil, Failure)
@@ -974,8 +975,8 @@ end
 --- [`Net.resolve`] looks up its addresses: through the system's resolver
 --- configuration, or `servers`, in one query of the internet class.
 --- Returns the records of the answer that are of that type, decoded by
---- [`cosmic.dns`]: each has the field of its type, as `srv`, `txt`, `mx`
---- or `caa`, or its `rdata` alone for a type [`cosmic.dns`] does not read.
+--- [`cosmic.dns`]: each has the field of its type, as `srv`, `txt`, `mx`,
+--- `caa` or `svcb`, or its `rdata` alone for a type [`cosmic.dns`] does not read.
 --- [`Dns.ANY`] returns every record of the answer. Each record's `name`
 --- is the one that holds it, so where `name` is an alias it is the name
 --- the alias leads to. The records are in the order of the answer: an SRV
@@ -1745,6 +1746,9 @@ local record Accepting
   --- The errno the last accept failed with, reported once until another
   --- accept returns; 0 after one that did not fail.
   mut failing: integer
+  --- Set once an accept failed as closed for good ([`Failure.closed`]):
+  --- it is not accepted at again.
+  mut shut?: string
 end
 
 --- A server's state for the length of its run. Closing it closes every
@@ -1780,6 +1784,8 @@ local class Serving
   mut loading: boolean
   --- Why the first load of `spec.tls` failed, which stopped the server.
   mut unloaded?: string
+  --- Why every listener is closed for good, which stopped the server.
+  mut shut?: string
   --- Set once a signal `guard` caught has stopped the server: only
   --- then has the server acted on what the guard holds.
   mut signalled: boolean
@@ -1903,6 +1909,21 @@ local function accepting(s: Serving, a: Accepting)
   end
 end
 
+--- Stops `s`, as [`Server.stop`] does.
+local function stop(s: Serving)
+  if s.stopping then return end
+  s.stopping = true
+  for _, a in ipairs(s.accepts) do
+    local closed, why = a.listener:close()
+    if not closed then report(s, why.message) end
+    local task = a.task
+    if task ~= nil then task:cancel() end
+  end
+  local renewer = s.renewer
+  if renewer ~= nil then renewer:cancel() end
+  assert(s.waiter):cancel()
+end
+
 --- Accepts at `a`, one of [`Net.ServeSpec.listening`], with its own
 --- `accept`, while the server is under its limit and not stopping.
 local function accepting_from(s: Serving, a: Accepting)
@@ -1937,6 +1958,21 @@ local function accepting_from(s: Serving, a: Accepting)
       end
     else
       if s.stopping or why.kind == "cancelled" then return end
+      if why.kind == "closed" then
+        report(s, "accepting at " .. named(a.listener.address) .. ": " .. why.message)
+        a.shut = why.message
+        local open = false
+        for _, other in ipairs(s.accepts) do
+          if other.shut == nil then open = true end
+        end
+        if not open then
+          s.shut = "net: every listener is closed for good: " .. why.message
+          -- This task ends by returning: `stop` is not to cancel it.
+          a.task = nil
+          stop(s)
+        end
+        return
+      end
       -- A timeout is the listener's own limit on an idle accept
       -- (ListenOptions.timeout_ns): nothing failed, so accept again.
       if why.kind ~= "timeout" then
@@ -1978,7 +2014,7 @@ end
 resume_accepting = function(s: Serving)
   if s.stopping or s.open >= s.most then return end
   for _, a in ipairs(s.accepts) do
-    if a.task == nil and (a.clear or not s.loading) then
+    if a.task == nil and a.shut == nil and (a.clear or not s.loading) then
       a.task = Poll.spawn(function() accept_loop(s, a) end)
     end
   end
@@ -2026,21 +2062,6 @@ local function drain(s: Serving)
   end
 end
 
---- Stops `s`, as [`Server.stop`] does.
-local function stop(s: Serving)
-  if s.stopping then return end
-  s.stopping = true
-  for _, a in ipairs(s.accepts) do
-    local closed, why = a.listener:close()
-    if not closed then report(s, why.message) end
-    local task = a.task
-    if task ~= nil then task:cancel() end
-  end
-  local renewer = s.renewer
-  if renewer ~= nil then renewer:cancel() end
-  assert(s.waiter):cancel()
-end
-
 --- Stops `s` at the first signal its guard takes, and ends its grace at
 --- the next, until the task is cancelled.
 local function watch(s: Serving)
@@ -2071,7 +2092,7 @@ local function serving(spec: Net.ServeSpec): (true) | (nil, Failure)
   local s <close>: Serving = {
     spec = spec, most = limits and limits.connections or math.maxinteger,
     open = 0, stopping = false, accepts = {}, conns = {}, hurried = false,
-    signalled = false, loading = false, waiter = nil, guard = nil, watcher = nil, stopper = nil,
+    signalled = false, loading = false, shut = nil, waiter = nil, guard = nil, watcher = nil, stopper = nil,
     grace = nil, renewer = nil, unloaded = nil,
   }
   local guard, guard_trouble = Signal.guard()
@@ -2180,6 +2201,8 @@ local function serving(spec: Net.ServeSpec): (true) | (nil, Failure)
   end
   local unloaded = s.unloaded
   if unloaded ~= nil then return nil, Failure.new(unloaded) end
+  local shut = s.shut
+  if shut ~= nil then return nil, Failure.closed(shut) end
   return true
 end
 
@@ -2200,8 +2223,11 @@ end
 --- one, or a listener cannot listen (with the Failure [`Net.listen`]
 --- gives, its errno kept) or its signal guard cannot be opened, or
 --- where the first load of `spec.tls` fails for good (`clear` having
---- served meanwhile), or, having served, where the guard cannot
---- restore the dispositions it found. What
+--- served meanwhile), or, having served, where every listener is closed
+--- for good (an accept fails [`Failure.closed`], as a
+--- [`cosmic.net.passage`] listener's does once its starter closed it:
+--- each is reported once, and the server stops as `stop` stops it), or
+--- where the guard cannot restore the dispositions it found. What
 --- [`Net.ServeSpec.on_ready`] or [`Net.ServeSpec.on_error`] raises, it raises,
 --- having closed every listener and connection.
 ---

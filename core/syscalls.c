@@ -190,14 +190,17 @@ COSMIC_SYSCALL(user, 1) {
     lua_pushinteger(L, 0);
     return 3;
   }
-  uid_t uid = found->pw_uid;
-  gid_t gid = found->pw_gid;
-  cosmic_guard_release(guard);
-  lua_createtable(L, 0, 2);
-  lua_pushinteger(L, (lua_Integer)uid);
+  lua_createtable(L, 0, 3);
+  lua_pushinteger(L, (lua_Integer)found->pw_uid);
   lua_setfield(L, -2, "uid");
-  lua_pushinteger(L, (lua_Integer)gid);
+  lua_pushinteger(L, (lua_Integer)found->pw_gid);
   lua_setfield(L, -2, "gid");
+  if (found->pw_dir != NULL && *found->pw_dir != '\0') {
+    /* Lies in the guard's buffer, so it is copied before the release. */
+    lua_pushstring(L, found->pw_dir);
+    lua_setfield(L, -2, "home");
+  }
+  cosmic_guard_release(guard);
   return 1;
 }
 
@@ -371,6 +374,9 @@ COSMIC_SYSCALL(environ, 0) {
 
 COSMIC_SYSCALL(exit, 1) {
   int status = cosmic_optint(L, 1, 0);
+#if defined(__linux__)
+  cosmic_end_sandboxes();
+#endif
   cosmic_coverage_report(); /* _exit runs no atexit handler */
   cosmic_profile_report();
   _exit(status); /* exits: the process boundary has no caller to return to */
@@ -918,7 +924,15 @@ COSMIC_SYSCALL(execve, 3) {
 
   /* The program this process becomes starts with SIGPIPE at its
    * default, as a spawned child does; ignored again if the exec fails. */
+  /* Told before the report. A path not there starts nothing. */
+  if (access(path, F_OK) == 0 && !cosmic_coverage_vouched(envp)) cosmic_observe_started(L, path);
   char **given = cosmic_coverage_environment(envp);
+  char told_in[COSMIC_LOADS_PATH];
+  cosmic_coverage_told_in(envp, given, told_in);
+#if defined(__linux__)
+  /* The program this process becomes knows of none. */
+  cosmic_remove_left_roots();
+#endif
   /* Lowered before the report, which credits what lowers it; a report
    * whose file finds no room under the lowered limit is left unwritten. */
   struct rlimit raised;
@@ -930,6 +944,8 @@ COSMIC_SYSCALL(execve, 3) {
   int number = errno;
   if (lowered) setrlimit(RLIMIT_NOFILE, &raised);
   if (sigpipe_ignored_here) signal(SIGPIPE, SIG_IGN);
+  if (told_in[0] != '\0') (void)unlink(told_in);
+  cosmic_coverage_went_on();
   if (given != envp) free(given);
   return cosmic_fail_effect(L, number);
 }

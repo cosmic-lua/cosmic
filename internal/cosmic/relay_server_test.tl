@@ -1417,6 +1417,36 @@ local function test_an_upstream_proxy_is_reached_at_the_next_of_its_addresses(tm
   end)
 end
 
+--- A proxy's name that resolves to a metadata or an unspecified address is
+--- not connected there, IPv4-mapped or not; one https_proxy gives as that
+--- address is.
+local function test_an_upstream_whose_name_resolves_to_a_metadata_address_is_refused(tmp: string)
+  for number, case in ipairs({ { "proxy.test", "169.254.169.254" }, { "proxy.test", "0.0.0.0" },
+      { "proxy.test", "::ffff:169.254.169.254" }, { "169.254.169.254", "169.254.169.254" } }) do
+    local host, address = case[1]!, case[2]!
+    local dir = tmp .. "/" .. tostring(number)
+    assert(Fs.mkdirs(dir))
+    Poll.run(function()
+      local asked: mut {string} = {}
+      local up: Relay.Upstream = { host = host, port = 3128, no_proxy = {}, addresses = { address } }
+      local rig = start(dir, { grants = { "api.test:443" }, upstream = up,
+        connect = function(to: string, _port: integer, _timeout_ns: integer): Net.Conn?, string
+          asked[#asked + 1] = to
+          return nil, "Connection refused"
+        end })
+      local conn, head = connect_to(rig, "api.test:443")
+      local line = status_line(head)
+      if host == address then
+        assert(line:find("^HTTP/1.1 502 ") and #asked == 1, line)
+      else
+        assert(line:find("^HTTP/1.1 403 ") and #asked == 0, address .. ": " .. line)
+      end
+      local _, _ = conn:close()
+      finish(rig)
+    end)
+  end
+end
+
 local function test_an_upstream_proxy_none_of_whose_addresses_answer_is_refused_once(tmp: string)
   Poll.run(function()
     local up: Relay.Upstream = { host = "proxy.test", port = 3128, no_proxy = {}, addresses = { "192.0.2.1", "192.0.2.2" } }
@@ -1471,6 +1501,27 @@ local function test_an_upstream_that_does_not_answer_in_time_is_told_so(tmp: str
     assert(line:find("^HTTP/1%.1 502 ") and line:find("the upstream proxy did not answer in time", 1, true), line)
     local _, _ = conn:close()
     finish(rig, through.server)
+  end)
+end
+
+--- An upstream proxy whose connection takes no more bytes is told to the
+--- program as one that closed before the CONNECT was written, not as one
+--- that was asked and did not answer.
+local function test_an_upstream_that_cannot_be_asked_is_told_so(tmp: string)
+  Poll.run(function()
+    local through = origin(drain)
+    local up: Relay.Upstream = { host = "127.0.0.1", port = through.port, no_proxy = {}, addresses = { "127.0.0.1" } }
+    local rig = start(tmp, { grants = { "api.test:443" }, upstream = up,
+      connect = function(address: string, port: integer, timeout_ns: integer): Net.Conn?, string
+        local conn = assert(Net.connect(Net.tcp(address, port), { timeout_ns = timeout_ns }))
+        assert(conn:shutdown("write"))
+        return conn, ""
+      end })
+    local conn, head = connect_to(rig, "api.test:443")
+    local line = status_line(head)
+    assert(line:find("^HTTP/1%.1 502 ") and line:find("the upstream proxy closed before it was asked", 1, true), line)
+    local _, _ = conn:close()
+    finish(rig, through)
   end)
 end
 

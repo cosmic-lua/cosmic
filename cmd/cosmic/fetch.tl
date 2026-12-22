@@ -110,8 +110,8 @@ local record verb
   --- or both where `allow_downgrade` is given; nil (both) for any other.
   redirect_protocols: function(url: string, allow_downgrade: boolean): {string}?
   --- What to print for `why`, an `Http` failure, when the fetch was
-  --- limited to https redirects: a plain sentence where curl's is
-  --- `Protocol "http" is disabled (in redirect)`; `why` as given
+  --- limited to https redirects: a plain sentence where it says that a
+  --- redirect to http is not allowed; `why` as given
   --- otherwise, or when `protocols` is nil.
   refusal: function(why: string, protocols: {string}?): string
 end
@@ -144,7 +144,8 @@ function verb.redirect_protocols(url: string, allow_downgrade: boolean): {string
 end
 
 function verb.refusal(why: string, protocols: {string}?): string
-  if protocols ~= nil and why:find('Protocol "http" is disabled (in redirect)', 1, true) ~= nil then
+  if protocols ~= nil and (why:find('Protocol "http" is disabled (in redirect)', 1, true) ~= nil or
+      why:find("a redirect to http, a scheme opts.redirect_protocols does not allow", 1, true) ~= nil) then
     return "refused a redirect from https to http (--allow-downgrade follows it)"
   end
   return why

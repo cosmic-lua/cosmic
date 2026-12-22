@@ -138,6 +138,13 @@ local function run(words: {string}, script: {string}, env?: {string:string}, api
   return { code = got.code, out = got.out, err = got.err, asked = asked }
 end
 
+--- Whether `err` refuses a root presented as the server's certificate
+--- only as no server's, which is asked of a trusted chain alone.
+local function trusted(err: string): boolean
+  return err:find("unsupported certificate purpose", 1, true) ~= nil or
+    err:find("extendedKeyUsage does not allow this use", 1, true) ~= nil
+end
+
 --- Asserts `ran` failed with exit 1 saying `says`, and printed nothing.
 local function failed(ran: Ran, says: string)
   assert(ran.code == 1, tostring(ran.code) .. " " .. ran.err)
@@ -578,6 +585,10 @@ local function test_a_command_line_it_cannot_use_is_refused()
       { "--until", "yesterday" },
       { "get", "-o", "a", "--cache" },
       { "get" },
+      { "get", "--system", "", "-o", "a" },
+      { "get", "--system", "../cosmic", "-o", "a" },
+      { "get", "--system", "Linux", "-o", "a" },
+      { "list", "--system", "linux-x86_64" },
       { "get", "--json" },
       { "list", "-o", "a" },
       { "list", "word" },
@@ -641,6 +652,53 @@ local function test_sums_digest_reads_the_cosmic_line()
   assert(release.sums_digest(twice .. twice) == nil)
 end
 
+--- `--system` takes a host program: the asset asked for, the digest it is
+--- held to, the URL printed and pinned, and the cache's name are its own,
+--- and source.json, which names the portable binary's digest, is held to
+--- that one's line.
+local function test_system_takes_a_host_program_by_its_own_digest(tmp: string)
+  local host <const> = "a host program's bytes"
+  local host_digest = Hash.hex_sha256(host)
+  local both = ok(digest .. "  cosmic\n" .. string.rep("1", 64) .. "  cosmic-linux-aarch64\n" ..
+      host_digest .. "  cosmic-linux-x86_64\n")
+  local want = newest .. "\nhttps://github.com/cosmic-lua/cosmic/releases/download/" .. tag_for(newest) ..
+    "/cosmic-linux-x86_64\n" .. host_digest .. "\n"
+  local words: {string} = { "--system", "linux-x86_64" }
+  local shown = run(words, newest_then(both, source(newest)))
+  assert(shown.code == 0 and shown.out == want, shown.err .. shown.out)
+  local json = run({ "--json", "--system", "linux-x86_64" }, newest_then(both, source(newest)))
+  assert(json.code == 0 and json.out:find('/cosmic-linux-x86_64"', 1, true) ~= nil and
+      json.out:find(host_digest, 1, true) ~= nil, json.err .. json.out)
+  local path = tmp .. "/host"
+  local got = run({ "get", "-o", path, "--system", "linux-x86_64" }, newest_then(both, source(newest), ok(host)))
+  assert(got.code == 0, got.err)
+  assert(assert(Fs.read(path)) == host)
+  -- The portable binary served in its place is refused, and so is a
+  -- URL other than the host program's: a miss names what was asked for.
+  local swapped = run({ "get", "-o", tmp .. "/no", "--system", "linux-x86_64" },
+    newest_then(both, source(newest), ok(binary)))
+  failed(swapped, "sha256 mismatch")
+  local missing = run({ "get", "-o", tmp .. "/no", "--system", "linux-x86_64" },
+    newest_then(both, source(newest), reply("404 Not Found", "")))
+  assert(missing.code == 5 and missing.err:find("/cosmic-linux-x86_64: HTTP 404", 1, true) ~= nil, missing.err)
+  assert(not assert(Fs.status(tmp .. "/no")).exists)
+  local cached = run({ "get", "--cache", "--system", "linux-x86_64" }, newest_then(both, source(newest), ok(host)),
+    { XDG_CACHE_HOME = tmp .. "/cache" })
+  assert(cached.code == 0 and cached.out == tmp .. "/cache/cosmic/bootstrap/cosmic-" .. host_digest .. "\n",
+    cached.err .. cached.out)
+  local launched = run({ "launcher", "--system", "linux-x86_64", tmp .. "/run" },
+    newest_then(both, source(newest), ok(host)))
+  assert(launched.code == 0, launched.err)
+  assert(assert(Fs.read(tmp .. "/run.pin")) == want)
+  -- source.json disagrees with the portable binary's line.
+  failed(run(words, newest_then(both, source(newest, host_digest))), "source.json names digest " .. host_digest)
+  -- A release with no such host program is refused, saying which it has.
+  failed(run({ "--system", "linux-riscv64" }, newest_then(both, source(newest))),
+    "no digest for cosmic-linux-riscv64: the release's host programs are for linux-aarch64, linux-x86_64")
+  failed(run(words, newest_then(sums(), source(newest))),
+    "no digest for cosmic-linux-x86_64: the release holds no host programs")
+end
+
 --- A TLS 1.2 server's first flight presenting the root the binary
 --- carries under `label`: as far as a script can take a handshake, and
 --- far enough to see the root trusted or not (cosmic/http_store_test.tl
@@ -674,7 +732,7 @@ local function test_the_api_is_trusted_by_the_minimal_roots_alone()
   end))
   failed(assert(outside), "opts.roots")
   local inside = run({}, { presenting("ISRG Root X1") }, {}, api, true)
-  failed(inside, "unsupported certificate purpose")
+  assert(inside.code == 1 and trusted(inside.err) and inside.out == "", inside.err)
 end
 
 --- A run against GitHub's own hosts hands each request the classical
@@ -690,7 +748,7 @@ local function test_a_run_against_github_takes_a_classical_key_exchange()
     return ran.err
   end
   local taken = against(nil)
-  assert(taken:find("unsupported certificate purpose", 1, true) ~= nil, taken)
+  assert(trusted(taken), taken)
   local strict = against(false)
-  assert(strict:find("unsupported certificate purpose", 1, true) == nil, strict)
+  assert(not trusted(strict), strict)
 end

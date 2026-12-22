@@ -11,8 +11,7 @@
 ---     cosmic agent ask 'what does this repository do?'
 ---     cosmic agent chat                      a conversation, a prompt a line
 ---     cosmic agent sessions                  what was kept, newest first
----     cosmic agent ask 'and now?'            go on with the newest session here
----     cosmic agent ask --new 'start over'    a fresh session
+---     cosmic agent ask --continue 'and now?' go on with the newest session here
 ---
 --- Commands:
 ---
@@ -46,8 +45,12 @@
 ---   session is. Close the page and the session goes on; reopen it and the
 ---   page shows what happened.
 --- - `sessions` lists the newest sessions in this directory.
+--- - `show` prints a kept session as Markdown: the newest in this
+---   directory, or `--session`'s. `--full` prints every line of it.
 --- - `prompt` and `policy` show a run before it starts. `prompt` prints
----   the system prompt that the model reads. `policy` prints, path by
+---   what the model reads before your prompt: the system prompt, with
+---   the GitHub rule where a credential is set, the MCP servers and the
+---   text of the run tool. `policy` prints, path by
 ---   path, the sandbox that the tools would run under here, and
 ---   `policy clear-home` empties the commands' kept home.
 ---
@@ -66,11 +69,11 @@
 ---   turn may spend, any of the four; turns counts requests. The model
 ---   reads the limits with the prompt. The first limit reached ends the
 ---   turn for good, and the agent says which.
---- - `ask` and `chat` go on with the newest session in the directory,
----   and say so on standard error. `--new` starts a fresh one,
----   `--session <id>` goes on with any session, and `--fork` copies the
----   newest (or `--session`'s) and goes on in the copy. `rpc` goes on
----   with one only when told (`--continue`).
+--- - `ask`, `chat`, `rpc` and `serve` start a fresh session.
+---   `--continue` goes on with the newest one in the directory,
+---   `--session <id>` with any session, and `--fork` copies the newest
+---   (or `--session`'s) and goes on in the copy. Each says so on
+---   standard error. `resume` takes the newest, or `--session`'s.
 --- - The model's one tool is run. Its snippets run no program unless
 ---   `--commands` lets them (Host.bash).
 ---
@@ -105,9 +108,9 @@
 --- - Snippets can read and change the working directory. Their programs
 ---   have a home of their own, which outlives each command. They reach
 ---   nothing else, not even the network.
---- - Without `--commands`, no program runs: on Linux the sandbox refuses
----   every file but cosmic's own the right to run. On macOS, or with
----   `--sandbox off`, a snippet may still run one.
+--- - Without `--commands`, no program runs: the sandbox refuses every
+---   file but cosmic's own the right to run. With `--sandbox off`, a
+---   snippet may still run one.
 --- - `--modules` says what snippets load code from: `cosmic`, the
 ---   standard library, and a directory, whose tree's modules they require
 ---   as a file at its root does (`.`, the working directory, by default;
@@ -128,6 +131,12 @@
 ---   Behind an `https_proxy`, an address `no_proxy` does not name is
 ---   asked of the proxy, which reaches its own host's loopback.
 --- - `--grant path[:rwxc]` adds a path.
+--- - Every repository below the working directory is read alone, and one a
+---   command makes (`git clone`, `cargo new`) is renamed aside once the
+---   command ends. `--uncap dir` leaves those in `dir` and below it to
+---   the commands, those of other agents live in the same tree too: git
+---   run there obeys the hooks and config they write. A link they make
+---   to it from elsewhere is renamed aside.
 ---
 --- GitHub (`cosmic docs cosmic.agent.github`): set `GITHUB_TOKEN` (a
 --- fine-grained token with Contents and Pull requests to write), or
@@ -165,9 +174,8 @@ local provider: Flags.Option = { value = "name", about = "where the conversation
   choices = { "anthropic", "openrouter" } }
 local effort: Flags.Option = { value = "level", about = "how hard it thinks (default low for haiku, medium for the rest, as cosmic.agent sets it)",
   choices = { "low", "medium", "high", "xhigh", "max" } }
-local continue_: Flags.Option = { about = "go on with the newest session in this directory " ..
-    "(ask and chat do unless --new)" }
-local new: Flags.Option = { about = "start a fresh session, not the newest one here" }
+local continue_: Flags.Option = { about = "go on with the newest session in this directory, not a fresh one" }
+local new: Flags.Option = { moved = "a run starts a fresh session by itself, and --continue goes on with the newest one here" }
 local fork: Flags.Option = { about = "copy the newest session here, or --session's, " ..
     "and go on in the copy" }
 local session: Flags.Option = { value = "id", about = "go on with the session of this id" }
@@ -178,6 +186,9 @@ local connect: Flags.Option = { value = "host:port", about = "let the tools reac
     "written out may be loopback or private (127.0.0.1:8123); a port of * opens every port" }
 local grant: Flags.Option = { value = "path[:rwxc]",
   about = "let the tools reach this path too, read alone unless letters say more" }
+local uncap: Flags.Option = { value = "dir",
+  about = "let commands make and change the git repositories in this directory below the working one; " ..
+    "git run there obeys them" }
 local commands: Flags.Option = { about = "let snippets run programs (Host.bash), as the grants below let them; " ..
     "by default none runs" }
 local modules: Flags.Option = { value = "list",
@@ -188,14 +199,25 @@ local budget: Flags.Option = { value = "limits",
 local mcp: Flags.Option = { value = "file",
   about = "the MCP servers snippets may call (default ~/.config/cosmic/mcp.json; see cosmic.agent.mcp)" }
 
+local run_text: Flags.Option = { value = "file",
+  about = "what the model reads of the run tool, in place of the text `cosmic agent prompt` shows" }
+
 --- The options of a command that runs a session.
 local function session_spec(): mut {string: Flags.Option}
   return {
     ["--model"] = model, ["--provider"] = provider, ["--effort"] = effort, ["--continue"] = continue_, ["--session"] = session,
     ["--new"] = new, ["--fork"] = fork,
     ["--sandbox"] = sandbox, ["--network"] = network, ["--connect"] = connect, ["--grant"] = grant, ["--mcp"] = mcp,
+    ["--uncap"] = uncap,
     ["--commands"] = commands, ["--modules"] = modules, ["--budget"] = budget,
   }
+end
+
+--- The options of resume, which starts no session.
+local function resume_spec(): {string: Flags.Option}
+  local spec = session_spec()
+  spec["--new"] = { moved = "resume goes on with a session; `cosmic agent ask` starts a fresh one" }
+  return spec
 end
 
 --- The options of a session that waits for its next prompt: chat's and rpc's.
@@ -221,6 +243,7 @@ ask_spec["--image"] = { value = "path", dash = "input", about = "send this image
     "may be repeated, up to 20" }
 ask_spec["--audio"] = { value = "path", dash = "input", about = "send this sound (WAV or MP3, up to 10 MiB) with the prompt, to a model that hears; " ..
     "needs --provider openrouter; may be repeated, up to 5" }
+ask_spec["--run-text"] = run_text
 ask_spec["--json"] = { about = "print each event as a line of JSON, not the model's words" }
 
 local command: Flags.Command = {
@@ -236,18 +259,18 @@ local command: Flags.Command = {
     ask = { about = "run one prompt to the end: the words, where `-` is standard input, or with none, standard input",
       usage = "[options] [prompt...]", spec = ask_spec },
     chat = { about = "a conversation, a prompt a line, until /exit", spec = waiting_spec() },
-    resume = { about = "finish the turn a run left unfinished", spec = session_spec() },
+    resume = { about = "finish the turn a run left unfinished", spec = resume_spec() },
     rpc = { about = "one session for another program, as JSON lines", spec = waiting_spec() },
     serve = { about = "one session as a web page on this machine", spec = serve_spec() },
     sessions = { about = "the newest sessions in this directory" },
     show = { about = "a kept session as Markdown: the newest in this directory, or --session's",
-      spec = { ["--session"] = session, ["--full"] = { about = "show every line of each tool result and call input" } } },
-    prompt = { about = "the system prompt the model reads",
-      spec = { ["--commands"] = commands, ["--modules"] = modules } },
+      spec = { ["--session"] = { value = "id", about = "show the session of this id" }, ["--full"] = { about = "show every line of each tool result and call input" } } },
+    prompt = { about = "what the model reads before a prompt: the system prompt, the MCP servers and the run tool's text",
+      spec = { ["--commands"] = commands, ["--modules"] = modules, ["--mcp"] = mcp, ["--run-text"] = run_text } },
     policy = { about = "the sandbox the tools would run under here; clear-home empties their kept home",
       usage = "[options] [clear-home]",
       spec = { ["--sandbox"] = sandbox, ["--network"] = network, ["--connect"] = connect, ["--grant"] = grant,
-        ["--commands"] = commands } },
+        ["--uncap"] = uncap, ["--commands"] = commands } },
     worker = { about = "the process that runs the snippets; the agent starts it", hidden = true,
       spec = { ["--modules"] = modules } },
   },

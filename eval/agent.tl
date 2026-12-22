@@ -26,9 +26,9 @@
 --- A task with `choices` is a template: each run draws its target (the directory it reads, say) from them by `--seed`
 --- (0 where not given), the task and the rep, so its reps meet different targets and a prompt cannot fit one
 --- answer's shape. Two rounds of one seed draw the same targets; a round goes on only with its seed.
---- `--drop NAME=Host.sed,Json.read` runs the tool NAME with those bullets left out of the run text
---- (COSMIC_RUN_TEXT_DROP, which cosmic/agent/tools.tl reads): a bullet starts with the text, and the round tells
---- of a prefix that started none. `--effort NAME=low` runs the agent of the tool NAME
+--- `--drop NAME=Host.check,Host.edit` runs the tool NAME with those bullets left out of the run text
+--- (`agent ask --run-text`, given the tool's own text less them): a bullet starts with the text, and a prefix that
+--- starts none is refused before the first run. `--effort NAME=low` runs the agent of the tool NAME
 --- with `--effort low`, and `--effort low` every tool not named so: one binary under two names compares two efforts.
 --- Where none is given, the agent takes its own default.
 --- The fixture is a tree the tasks read, such as this repository at a commit
@@ -47,6 +47,7 @@
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
+local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
@@ -68,8 +69,7 @@ local record Agent
     name: string
     --- The prompt, which says what to leave and in what form.
     prompt: string
-    --- A second prompt, asked once the first's turn ended, in the same session (ask goes on with the newest
-    --- session in the directory): for a task about what the first turn saw.
+    --- A second prompt, asked once the first's turn ended, in the same session (ask --continue): for a task about what the first turn saw.
     follow_up?: string
     --- A bash command run in an untouched copy of the fixture (after `setup`): its output is what a right answer
     --- leaves. `$tool` is the path of the first tool, and `$files` that of eval/testdata/files/<task name>, which
@@ -106,6 +106,10 @@ local record Agent
     --- ([`Agent.bound`]), so one task is many surfaces for the same skill and its answer's shape is not learned. Nil
     --- for a task with one target.
     choices?: {{string: string}}
+    --- True for a task that changes the fixture's own sources: its runs get `--grant .:rwxc`, as the agent otherwise
+    --- holds what the tool rebuilds itself from read-only to snippets in a checkout of cosmic
+    --- (cosmic/agent/policy.tl), and no answer could pass.
+    edits_sources?: boolean
   end
 
   --- A web API of a task: a program started for each run, which serves its data at 127.0.0.1 on a port the
@@ -134,8 +138,10 @@ local record Agent
   record Tool
     name: string
     path: string
-    --- The run text bullets left out of its run tool (`--drop`), as COSMIC_RUN_TEXT_DROP takes them; nil for none.
+    --- The run text bullets left out of its run tool (`--drop`), as the comma-apart starts of each; nil for none.
     drop?: string
+    --- The file of the run text its runs give the agent ([`Agent.ablate`]); nil for the tool's own text.
+    run_text?: string
     --- How hard its agent thinks (`--effort`); nil for the agent's default.
     effort?: string
     --- True to let its agent's snippets run programs (`--commands`), in the agent's sandbox, with the tool itself
@@ -215,6 +221,13 @@ local record Agent
     serve: function(argv: {string}, cwd: string, ready: string, seconds: integer): (string, function()) | (nil, string)
     --- Writes the tool `from` at `to`, executable, as one built from the tree at `root` (its real path).
     retarget: function(from: string, to: string, root: string)
+  end
+
+  --- What [`Agent.main`] runs in: the system, the environment, and the pause between two tries to commit a run.
+  record World
+    system: System
+    env: {string: string}
+    pause: function()
   end
 
   --- What a round keeps of its runs, where it keeps them: the result a run already has, which a round that goes on
@@ -566,7 +579,7 @@ end
 --- program prints; for a check that the tree builds, its tests pass and what it does is kept.
 local SHOP_TL <const> = "find . -name '*.tl' | LC_ALL=C sort | while read -r f; do echo \"$f\"; cat \"$f\"; done | " ..
   "sha256sum | cut -c1-64"
-local SHOP_BUILDS <const> = "if $tool fix --check . > /dev/null 2>&1; then echo checks; else echo refused; fi; " ..
+local SHOP_BUILDS <const> = "if $tool check . > /dev/null 2>&1; then echo checks; else echo refused; fi; " ..
   "if $tool test > /dev/null 2>&1; then echo tests; else echo failed; fi"
 local SHOP_RECEIPT <const> = "$tool cmd/receipt/main.tl 2>&1 | sha256sum | cut -c1-64"
 local SHOP_RECEIPT_WAS <const> = "sha256sum < \"$files/../receipt.txt\" | cut -c1-64"
@@ -666,6 +679,7 @@ Agent.tasks = {
   },
   {
     name = "rename-many",
+    edits_sources = true,
     prompt = "Rename the constant MAX_BYTES to BYTES_MOST in every .tl file under cosmic/ that has it, " ..
       "everywhere it appears as a whole word, and change nothing else.",
     truth = "\"$tool\" - rename-many < \"$shared/truth.tl\"",
@@ -690,6 +704,7 @@ Agent.tasks = {
   },
   {
     name = "rename",
+    edits_sources = true,
     prompt = "In cosmic/agent/tools.tl, rename the constant MAX_LINES to MOST_LINES everywhere it appears, " ..
       "and change nothing else.",
     truth = "\"$tool\" - rename < \"$shared/truth.tl\"",
@@ -705,6 +720,7 @@ Agent.tasks = {
   },
   {
     name = "header",
+    edits_sources = true,
     prompt = "cosmic/agent/tools.tl starts with a block of lines that each start `---`. Replace that whole block, " ..
       "its first line too, with the one line `--- The tools of cosmic agent.` and change nothing else.",
     truth = "\"$tool\" - header < \"$shared/truth.tl\"",
@@ -773,6 +789,7 @@ Agent.tasks = {
   },
   {
     name = "docedit",
+    edits_sources = true,
     prompt = "In cosmic/compress.tl, before each line that starts `local function <name>(`, such as " ..
       "`local function helper(`, where the line just before it does not start with `---`, insert the line `--- TODO: say what this does.`, and change " ..
       "nothing else.",
@@ -798,6 +815,7 @@ Agent.tasks = {
   },
   {
     name = "append-many",
+    edits_sources = true,
     held = true,
     prompt = "Add the line `-- end` at the end of each non-test .tl file directly in {dir}/, and change nothing else.",
     truth = "\"$tool\" - append-many {dir} < \"$shared/truth.tl\"",
@@ -835,6 +853,7 @@ Agent.tasks = {
   },
   {
     name = "rename-shared",
+    edits_sources = true,
     held = true,
     own = true,
     prompt = "In cosmic/, rename the function format of cosmic/web/cookies.tl (`Cookies.format`) to render, " ..
@@ -847,18 +866,18 @@ Agent.tasks = {
     name = "write-wordfreq",
     prompt = "Write top.tl in this directory: a cosmic program (Teal, checked) that takes the path of a text file as " ..
       "its first argument and prints the five most frequent words, a word being a run of the letters a to z once " ..
-      "lowercased, as `count word`, such as `12 the`, most first, ties by word. It must pass `cosmic --standalone --check top.tl`.",
+      "lowercased, as `count word`, such as `12 the`, most first, ties by word. It must pass `cosmic check --standalone top.tl`.",
     truth = "\"$tool\" - write-wordfreq < \"$shared/truth.tl\"",
-    check = "cat doc/guides/*.md > all.txt; $tool --standalone --check top.tl > /dev/null 2>&1 && $tool --standalone top.tl all.txt",
+    check = "cat doc/guides/*.md > all.txt; $tool check --standalone top.tl > /dev/null 2>&1 && $tool --standalone top.tl all.txt",
   },
   {
     name = "write-dirs",
     prompt = "Write dirs.tl in this directory: a cosmic program (Teal, checked) that takes a directory as its first " ..
       "argument and prints, for each directory directly inside it, how many .tl files lie under that directory (at any " ..
       "depth), as `count path` with the path as the argument and the name joined by `/` (`cosmic/web`), such as " ..
-      "`40 cosmic/web`, most first, ties by path. It must pass `cosmic --standalone --check dirs.tl`.",
+      "`40 cosmic/web`, most first, ties by path. It must pass `cosmic check --standalone dirs.tl`.",
     truth = "\"$tool\" - write-dirs < \"$shared/truth.tl\"",
-    check = "$tool --standalone --check dirs.tl > /dev/null 2>&1 && $tool --standalone dirs.tl cosmic",
+    check = "$tool check --standalone dirs.tl > /dev/null 2>&1 && $tool --standalone dirs.tl cosmic",
   },
   {
     name = "write-json",
@@ -867,9 +886,9 @@ Agent.tasks = {
       "of path, each with `name` (the path as the argument and the name joined by `/`, such as `cosmic/web`) and " ..
       "`files` (how many .tl files lie under that directory, at any depth, as a number). Compact: no spaces, the keys " ..
       "of an object sorted (`files` first). Such as `[{\"files\":40,\"name\":\"cosmic/web\"}]`. It must pass " ..
-      "`cosmic --standalone --check dirsjson.tl`.",
+      "`cosmic check --standalone dirsjson.tl`.",
     truth = [==[printf '['; sep=''; for d in $(find cosmic -mindepth 1 -maxdepth 1 -type d | sort); do printf '%s{"files":%s,"name":"%s"}' "$sep" "$(find $d -name '*.tl' | wc -l)" "$d"; sep=','; done; printf ']\n']==],
-    check = "$tool --standalone --check dirsjson.tl > /dev/null 2>&1 && $tool --standalone dirsjson.tl cosmic",
+    check = "$tool check --standalone dirsjson.tl > /dev/null 2>&1 && $tool --standalone dirsjson.tl cosmic",
   },
   {
     name = "write-csv",
@@ -878,9 +897,9 @@ Agent.tasks = {
       "of path. `file` is the path as the argument and the name joined by `/`, `lines` is the number of lines of the " ..
       "file, and `title` is its first line without the leading `# `. A title that holds a comma or a double quote is " ..
       "written in double quotes with each double quote in it doubled (RFC 4180); any other title is written as it is. " ..
-      "It must pass `cosmic --standalone --check guides.tl`.",
+      "It must pass `cosmic check --standalone guides.tl`.",
     truth = [==[echo 'file,lines,title'; for f in $(ls doc/guides/*.md | sort); do t=$(head -1 "$f" | sed 's/^# *//'); case "$t" in *[,\"]*) t="\"$(printf '%s' "$t" | sed 's/"/""/g')\"";; esac; echo "$f,$(wc -l < "$f" | tr -d ' '),$t"; done]==],
-    check = "$tool --standalone --check guides.tl > /dev/null 2>&1 && $tool --standalone guides.tl doc/guides",
+    check = "$tool check --standalone guides.tl > /dev/null 2>&1 && $tool --standalone guides.tl doc/guides",
   },
   {
     name = "fix-bug",
@@ -1082,12 +1101,31 @@ local USAGE <const> = "usage: eval/agent --tool NAME=PATH [--tool NAME=PATH ...]
   "[--round ID] [--db FILE] [--arm NAME ...] [--jobs N] [--seed N] [--no-agents-md] [--against RUNS.db " ..
   "[--against-round ID] [--against-as NEW=OLD ...]] [--control NAME ...] [--commands NAME ...] [--testdata DIR]"
 
-local EFFORTS <const>: {string: boolean} = { low = true, medium = true, high = true, xhigh = true, max = true }
+local SPEC <const>: {string: Flags.Option} = {
+  ["--tool"] = { value = "NAME=PATH", required = true },
+  ["--fixture"] = { value = "DIR", required = true },
+  ["--out"] = { value = "DIR", required = true },
+  ["--effort"] = { value = "[NAME=]LEVEL" },
+  ["--drop"] = { value = "[NAME=]BULLET,..." },
+  ["--tasks"] = { value = "T,...|all", default = "all" },
+  ["--reps"] = { value = "N", integer = { min = 1 }, default = "2" },
+  ["--model"] = { value = "M", default = "sonnet" },
+  ["--timeout"] = { value = "S", integer = { min = 1 }, default = "1200" },
+  ["--round"] = { value = "ID" },
+  ["--db"] = { value = "FILE" },
+  ["--arm"] = { value = "NAME" },
+  ["--jobs"] = { value = "N", integer = { min = 1 } },
+  ["--seed"] = { value = "N", integer = { min = 0 } },
+  ["--no-agents-md"] = {},
+  ["--against"] = { value = "RUNS.db" },
+  ["--against-round"] = { value = "ID" },
+  ["--against-as"] = { value = "NEW=OLD" },
+  ["--control"] = { value = "NAME" },
+  ["--commands"] = { value = "NAME" },
+  ["--testdata"] = { value = "DIR" },
+}
 
-local function positive(text: string): integer?
-  if not text:match("^[1-9]%d*$") then return nil end
-  return math.tointeger(tonumber(text))
-end
+local EFFORTS <const>: {string: boolean} = { low = true, medium = true, high = true, xhigh = true, max = true }
 
 Agent.MAX_JOBS = 8
 
@@ -1097,201 +1135,126 @@ function Agent.default_jobs(arms: integer): integer
   return math.max(1, math.min(arms, Agent.MAX_JOBS))
 end
 
---- Reads the command line. `--reps` is 2, `--model` sonnet, `--timeout` 1200 and `--tasks` all unless given.
+--- The tasks `list` names, by commas; `all` is every one. Nil and why for a name no task has.
+local function tasks_of(list: string): ({Agent.Task}) | (nil, string)
+  local picked: mut {Agent.Task} = {}
+  for name in list:gmatch("[^,]+") do
+    local before = #picked
+    for _, t in ipairs(Agent.tasks) do
+      if name == "all" or t.name == name then picked[#picked + 1] = t end
+    end
+    if #picked == before then return nil, "no task " .. name end
+  end
+  if #picked == 0 then return nil, "--tasks names no task" end
+  return picked
+end
+
+--- Reads the command line: the options of `SPEC`, and nothing else.
 function Agent.parse(argv: {string}): Agent.Options?, string
-  local tools: mut {Agent.Tool} = {}
-  local drops: mut {string: string} = {}
-  local drop: string? = nil
-  local efforts: mut {string: string} = {}
-  local effort: string? = nil
-  local fixture, out, model = "", "", "sonnet"
-  local reps, timeout = 2, 1200
-  local without_agents_md = false
-  local seed: integer? = nil
-  local against: string? = nil
-  local against_round: string? = nil
-  local against_as: mut {string: string} = {}
-  local round: string? = nil
-  local db: string? = nil
-  local arms: mut {string} = {}
-  local jobs: integer? = nil
-  local controls: mut {string} = {}
-  local commands: mut {string: boolean} = {}
-  local testdata: string? = nil
-  local tasks: mut {Agent.Task} = {}
-  for _, t in ipairs(Agent.tasks) do
-    tasks[#tasks + 1] = t
+  local got, trouble = Flags.parse(argv, 1, SPEC)
+  if got == nil then return nil, trouble .. "; " .. USAGE end
+  if #got.words > 0 then
+    return nil, "it takes options alone, not " .. got.words[1]! .. "; " .. USAGE
   end
-  local i = 1
-  while argv[i] ~= nil do
-    local word, value = argv[i], argv[i + 1]
-    if word == "--no-agents-md" then
-      without_agents_md = true
-      i = i + 1
-      continue
+  local paths: mut {string: string} = {}
+  local names: mut {string} = {}
+  for _, value in ipairs(got.all["--tool"] or {}) do
+    local name, path = value:match("^([%w_-]+)=(.+)$")
+    if name == nil or path == nil then return nil, "--tool takes NAME=PATH: " .. value end
+    -- A run starts the tool from its work copy: a path is absolute, or a bare name found on PATH.
+    if path:find("/", 1, true) ~= nil and path:sub(1, 1) ~= "/" then
+      return nil, "--tool " .. name .. ": give an absolute path or a name on PATH, not " .. path
     end
-    if value == nil then return nil, word .. " needs a value; " .. USAGE end
-    if word == "--tool" then
-      local name, path = value:match("^([%w_-]+)=(.+)$")
-      if name == nil or path == nil then return nil, "--tool takes NAME=PATH: " .. value end
-      -- A run starts the tool from its work copy: a path is absolute, or a bare name found on PATH.
-      if path:find("/", 1, true) ~= nil and path:sub(1, 1) ~= "/" then
-        return nil, "--tool " .. name .. ": give an absolute path or a name on PATH, not " .. path
-      end
-      for _, t in ipairs(tools) do
-        if t.name == name then return nil, "two tools named " .. name end
-      end
-      tools[#tools + 1] = { name = name, path = path }
-    elseif word == "--drop" then
-      local name, list = value:match("^([%w_-]+)=(.+)$")
-      local wanted = list or value
-      if wanted == "" then
-        return nil, "--drop takes BULLET,BULLET,... or NAME=BULLET,...: " .. value
-      end
-      if name == nil then
-        drop = wanted
-      else
-        local found = false
-        for _, t in ipairs(tools) do
-          if t.name == name then found = true end
-        end
-        if not found then return nil, "--drop " .. name .. ": name a --tool given before it" end
-        drops[name] = wanted
-      end
-    elseif word == "--arm" then
-      local found = false
-      for _, t in ipairs(tools) do
-        if t.name == value then found = true end
-      end
-      if not found then return nil, "--arm " .. value .. ": name a --tool given before it" end
-      arms[#arms + 1] = value
-    elseif word == "--round" then
-      if not value:match("^[%w_.-]+$") then
-        return nil, "--round takes letters, digits and _.-: " .. value
-      end
-      round = value
-    elseif word == "--db" then
-      if value:sub(1, 1) ~= "/" then return nil, "--db takes an absolute path: " .. value end
-      db = value
-    elseif word == "--jobs" then
-      local n = positive(value)
-      if n == nil then return nil, "--jobs takes a positive integer: " .. value end
-      jobs = n
-    elseif word == "--against-round" then
-      against_round = value
-    elseif word == "--against-as" then
-      local now, then_ = value:match("^([%w_-]+)=([%w_-]+)$")
-      if now == nil or then_ == nil then
-        return nil, "--against-as takes NEW=OLD, a tool's name here and in the earlier round: " .. value
-      end
-      against_as[now] = then_
-    elseif word == "--effort" then
-      local name, level = value:match("^([%w_-]+)=(.+)$")
-      local wanted = level or value
-      if EFFORTS[wanted] ~= true then
-        return nil, "--effort takes low, medium, high, xhigh or max, or NAME=LEVEL: " .. value
-      end
-      if name == nil then
-        effort = wanted
-      else
-        local found = false
-        for _, t in ipairs(tools) do
-          if t.name == name then found = true end
-        end
-        if not found then return nil, "--effort " .. name .. ": name a --tool given before it" end
-        efforts[name] = wanted
-      end
-    elseif word == "--control" then
-      local found = false
-      for _, t in ipairs(tools) do
-        if t.name == value then found = true end
-      end
-      if not found then return nil, "--control " .. value .. ": name a --tool given before it" end
-      controls[#controls + 1] = value
-    elseif word == "--commands" then
-      local found = false
-      for _, t in ipairs(tools) do
-        if t.name == value then found = true end
-      end
-      if not found then return nil, "--commands " .. value .. ": name a --tool given before it" end
-      commands[value] = true
-    elseif word == "--testdata" then
-      if value:sub(1, 1) ~= "/" then return nil, "--testdata takes an absolute path: " .. value end
-      testdata = value
-    elseif word == "--against" then
-      if value:sub(1, 1) ~= "/" then return nil, "--against takes an absolute path: " .. value end
-      against = value
-    elseif word == "--fixture" then
-      fixture = value
-    elseif word == "--out" then
-      out = value
-    elseif word == "--model" then
-      model = value
-    elseif word == "--tasks" then
-      local picked: mut {Agent.Task} = {}
-      for name in value:gmatch("[^,]+") do
-        local found: Agent.Task? = nil
-        for _, t in ipairs(Agent.tasks) do
-          if t.name == name or name == "all" then
-            if name ~= "all" then found = t end
-          end
-        end
-        if name == "all" then
-          for _, t in ipairs(Agent.tasks) do
-            picked[#picked + 1] = t
-          end
-        elseif found == nil then
-          return nil, "no task " .. name
-        else
-          picked[#picked + 1] = found
-        end
-      end
-      tasks = picked
-    elseif word == "--seed" then
-      local n = math.tointeger(tonumber(value))
-      if n == nil or n < 0 then return nil, "--seed takes an integer 0 or more: " .. value end
-      seed = n
-    elseif word == "--reps" or word == "--timeout" then
-      local n = positive(value)
-      if n == nil then return nil, word .. " takes a positive integer: " .. value end
-      if word == "--reps" then reps = n else timeout = n end
-    else
-      return nil, "unknown option " .. word .. "; " .. USAGE
-    end
-    i = i + 2
+    if paths[name] ~= nil then return nil, "two tools named " .. name end
+    paths[name] = path
+    names[#names + 1] = name
   end
-  if #tools == 0 then return nil, "--tool is required; " .. USAGE end
-  if fixture == "" or out == "" then return nil, "--fixture and --out are required; " .. USAGE end
   -- The runs read and write them from other directories, and eval/agent runs from eval/.
-  if fixture:sub(1, 1) ~= "/" or out:sub(1, 1) ~= "/" then
-    return nil, "--fixture and --out take absolute paths: " .. (if fixture:sub(1, 1) ~= "/" then fixture else out end)
+  for _, option in ipairs({ "--fixture", "--out", "--db", "--testdata", "--against" }) do
+    local path = got.values[option]
+    if path ~= nil and path:sub(1, 1) ~= "/" then
+      return nil, option .. " takes an absolute path: " .. path
+    end
   end
-  if #tasks == 0 then return nil, "--tasks names no task" end
+  -- Each of these names tools.
+  for _, option in ipairs({ "--arm", "--control", "--commands" }) do
+    for _, name in ipairs(got.all[option] or {}) do
+      if paths[name] == nil then return nil, option .. " " .. name .. ": name a --tool" end
+    end
+  end
+  -- What `option` gives each tool: the value of NAME=VALUE for the tool it names, a bare VALUE for every other.
+  -- `takes` says whether a VALUE is one the option takes, and `wanted` what those are.
+  local function by_tool(option: string, takes: function(string): boolean, wanted: string): ({string: string}) | (nil, string)
+    local every: string? = nil
+    local own: mut {string: string} = {}
+    for _, value in ipairs(got.all[option] or {}) do
+      local name, rest = value:match("^([%w_-]+)=(.+)$")
+      if not takes(rest or value) then
+        return nil, option .. " takes " .. wanted .. ": " .. value
+      end
+      if name == nil or rest == nil then
+        every = value
+      elseif paths[name] == nil then
+        return nil, option .. " " .. name .. ": name a --tool"
+      else
+        own[name] = rest
+      end
+    end
+    if every ~= nil then
+      for _, name in ipairs(names) do
+        own[name] = own[name] or every
+      end
+    end
+    return own
+  end
+  local efforts, effort_why = by_tool("--effort", function(level: string): boolean
+    return EFFORTS[level] == true
+  end, "low, medium, high, xhigh or max, or NAME=LEVEL")
+  if efforts == nil then return nil, effort_why end
+  local drops, drop_why = by_tool("--drop", function(bullets: string): boolean
+    return bullets:find("[^,]") ~= nil
+  end, "BULLET,BULLET,... or NAME=BULLET,...")
+  if drops == nil then return nil, drop_why end
+  local commands: mut {string: boolean} = {}
+  for _, name in ipairs(got.all["--commands"] or {}) do
+    commands[name] = true
+  end
+  local tools: mut {Agent.Tool} = {}
+  for _, name in ipairs(names) do
+    tools[#tools + 1] = { name = name, path = paths[name]!, drop = drops[name], effort = efforts[name],
+      commands = if commands[name] == true then true else nil end }
+  end
+  local round = got.values["--round"]
+  if round ~= nil and not round:match("^[%w_.-]+$") then
+    return nil, "--round takes letters, digits and _.-: " .. round
+  end
+  local testdata = got.values["--testdata"]
+  local tasks, tasks_why = tasks_of(got.values["--tasks"]!)
+  if tasks == nil then return nil, tasks_why end
   for _, t in ipairs(tasks) do
     if t.fixture ~= nil and testdata == nil then
       return nil, "task " .. t.name .. " works in eval/testdata/" .. t.fixture .. ": give --testdata (eval/agent does)"
     end
   end
-  for name, _ in pairs(against_as) do
-    local found = false
-    for _, t in ipairs(tools) do
-      if t.name == name then found = true end
+  local against, against_round = got.values["--against"], got.values["--against-round"]
+  local against_as: mut {string: string} = {}
+  for _, value in ipairs(got.all["--against-as"] or {}) do
+    local now, then_ = value:match("^([%w_-]+)=([%w_-]+)$")
+    if now == nil or then_ == nil then
+      return nil, "--against-as takes NEW=OLD, a tool's name here and in the earlier round: " .. value
     end
-    if not found then return nil, "--against-as " .. name .. ": name a --tool" end
+    if paths[now] == nil then return nil, "--against-as " .. now .. ": name a --tool" end
+    against_as[now] = then_
   end
   if (against_round ~= nil or next(against_as) ~= nil) and against == nil then
     return nil, "--against-round and --against-as need --against"
   end
-  local offering: mut {Agent.Tool} = {}
-  for _, t in ipairs(tools) do
-    offering[#offering + 1] = { name = t.name, path = t.path, drop = drops[t.name] or drop, effort = efforts[t.name] or effort,
-      commands = if commands[t.name] == true then true else nil end }
-  end
-  return { tools = offering, fixture = fixture, out = out, tasks = tasks, reps = reps, model = model,
-    timeout = timeout, without_agents_md = if without_agents_md then true else nil end, against = against,
-    controls = if #controls > 0 then controls else nil end, testdata = testdata, against_round = against_round,
-    against_as = if next(against_as) ~= nil then against_as else nil end, round = round, db = db,
-    arms = if #arms > 0 then arms else nil end, jobs = jobs, seed = seed }, ""
+  return { tools = tools, fixture = got.values["--fixture"]!, out = got.values["--out"]!, tasks = tasks,
+    reps = got.integers["--reps"]!, model = got.values["--model"]!, timeout = got.integers["--timeout"]!,
+    without_agents_md = got.set["--no-agents-md"], against = against, controls = got.all["--control"],
+    testdata = testdata, against_round = against_round,
+    against_as = if next(against_as) ~= nil then against_as else nil end, round = round, db = got.values["--db"],
+    arms = got.all["--arm"], jobs = got.integers["--jobs"], seed = got.integers["--seed"] }, ""
 end
 
 --- `task` as the run of rep `rep` with the seed `seed` gives it: for a template, its prompt, truth, check and setup with
@@ -1310,7 +1273,7 @@ function Agent.bound(task: Agent.Task, seed: integer, rep: integer): Agent.Task
   local setup = task.setup
   return { name = task.name, prompt = fill(task.prompt), follow_up = task.follow_up, truth = fill(task.truth),
     check = fill(task.check), fixture = task.fixture, setup = if setup ~= nil then fill(setup) else nil end,
-    servers = task.servers, site = task.site, held = task.held, own = task.own }
+    servers = task.servers, site = task.site, held = task.held, own = task.own, edits_sources = task.edits_sources }
 end
 
 --- `text`'s lines, each without its trailing blanks, and with no blank lines at its end: what grading compares.
@@ -1344,6 +1307,64 @@ local function env_of(base: {string: string}, key: string, data: string, home: s
     e[name] = if listed ~= nil and listed ~= "" then listed .. ",127.0.0.1" else "127.0.0.1" end
   end
   return e
+end
+
+--- `text`, a run tool's text, without each bullet line (`- `) that starts with one of the comma-apart prefixes of
+--- `spec`, such as `Host.check,Host.edit`. Nil and why where a prefix starts none: a mistyped one would pay for a round
+--- that measures nothing.
+function Agent.without_bullets(text: string, spec: string): (string) | (nil, string)
+  local kept = text
+  for prefix in spec:gmatch("[^,]+") do
+    local lines: mut {string} = {}
+    local found = false
+    -- Each prefix is sought in the whole text, as one may start with another.
+    for line in (text .. "\n"):gmatch("(.-)\n") do
+      if line:sub(1, 2 + #prefix) == "- " .. prefix then found = true end
+    end
+    if not found then return nil, "no bullet of the run text starts with " .. prefix end
+    for line in (kept .. "\n"):gmatch("(.-)\n") do
+      if line:sub(1, 2 + #prefix) ~= "- " .. prefix then lines[#lines + 1] = line end
+    end
+    kept = table.concat(lines, "\n")
+  end
+  return kept
+end
+
+--- `tool` with its `run_text`: a file beneath `out` that holds the tool's run text less the bullets its `drop` names.
+--- `tool` itself where it has no `drop`. The text is what the tool's own `agent prompt` prints. The file is named by the
+--- text's sha256, so a call that is refused later changes no text a running arm reads. Nil and why where a prefix starts
+--- no bullet of the text, or where the tool does not take the text it is given (a release with no `--run-text`). Called
+--- before the first run, so neither costs a round.
+function Agent.ablate(tool: Agent.Tool, out: string, system: Agent.System, base: {string: string}): (Agent.Tool) | (nil, string)
+  local spec = tool.drop
+  if spec == nil then return tool end
+  local env = env_of(base, "", out .. "/" .. tool.name .. "/data", out .. "/" .. tool.name .. "/home", nil)
+  --- The run tool's text, the last part of what `agent prompt` prints with `more` added.
+  local function shown(more: {string}): (string) | (nil, string)
+    local argv: mut {string} = { tool.path, "agent", "prompt", table.unpack(more) }
+    if tool.commands == true then argv[#argv + 1] = "--commands" end
+    -- At the root, which has no AGENTS.md for the prompt to hold.
+    -- A tool that is a checkout's bin/cosmic may boot first, for minutes, as its home here is a new one.
+    local said = system.run(argv, "/", env, 900)
+    if said.code ~= 0 then
+      return nil, Agent.first_line(said.stderr) or ("exit " .. tostring(said.code))
+    end
+    local text = said.stdout:match('.*<tool name="run">\n(.*)\n</tool>\n*$')
+    if text == nil then return nil, "`agent prompt` prints no run tool" end
+    return text
+  end
+  local whole, whole_why = shown({})
+  if whole == nil then return nil, "--drop: tool " .. tool.name .. ": " .. whole_why end
+  local kept, kept_why = Agent.without_bullets(whole, spec)
+  if kept == nil then return nil, "--drop: tool " .. tool.name .. ": " .. kept_why end
+  local path = out .. "/" .. tool.name .. "/run_text-" .. Hash.hex_sha256(kept):sub(1, 16) .. ".txt"
+  system.put(path, kept)
+  local taken, taken_why = shown({ "--run-text", path })
+  if taken == nil then return nil, "--drop: tool " .. tool.name .. ": " .. taken_why end
+  if taken ~= kept then
+    return nil, "--drop: tool " .. tool.name .. " does not show the text it was given"
+  end
+  return { ...tool, run_text = path }
 end
 
 --- `text` quoted for bash.
@@ -1525,12 +1546,14 @@ function Agent.execute(options: Agent.Options, system: Agent.System, key: string
             argv[#argv + 1] = effort
           end
           if tool.commands == true then argv[#argv + 1] = "--commands" end
-          local dropped = tool.drop
-          -- Only what the arm asks for: a variable of the caller's shell must not leak into a control.
-          if dropped ~= nil then
-            run_env["COSMIC_RUN_TEXT_DROP"] = dropped
-          else
-            run_env["COSMIC_RUN_TEXT_DROP"] = nil
+          if task.edits_sources == true then
+            argv[#argv + 1] = "--grant"
+            argv[#argv + 1] = ".:rwxc"
+          end
+          local given = tool.run_text
+          if given ~= nil then
+            argv[#argv + 1] = "--run-text"
+            argv[#argv + 1] = given
           end
           local servers = task.servers
           if servers ~= nil then
@@ -1569,6 +1592,7 @@ function Agent.execute(options: Agent.Options, system: Agent.System, key: string
             if unserved ~= nil then return end
             asked = own.run(argv, work, run_env, options.timeout)
             if follow_up == nil or asked.code ~= 0 then return end
+            again[#again + 1] = "--continue"
             again[#again + 1] = follow_up
             local next_asked = own.run(again, work, run_env, options.timeout)
             asked = { code = next_asked.code, stdout = asked.stdout .. "\n--- follow-up\n" .. next_asked.stdout,
@@ -2243,6 +2267,12 @@ function Agent.arm_ended(code: integer?): boolean
   return code == 0
 end
 
+--- The command line of the process that runs the arm `name` of the round `argv` asks for. `argv` comes last, as a `--` in
+--- it ends the options.
+function Agent.arm_words(name: string, argv: {string}): {string}
+  return { "--arm", name, table.unpack(argv) }
+end
+
 --- Runs the arms `names` of the round, each in a process of its own, at most `jobs` at a time: this program again, given
 --- `argv` and `--arm`. Each shares the database. Nil and why where one cannot start, or where one ended other than as
 --- an arm does ([`Agent.arm_ended`]): the others run to their end first, and the round writes no report.
@@ -2280,11 +2310,9 @@ local function in_processes(argv: {string}, names: {string}, jobs: integer, log:
       end
       local script = again.script
       if script ~= nil then words[#words + 1] = script end
-      for _, w in ipairs(argv) do
+      for _, w in ipairs(Agent.arm_words(name, argv)) do
         words[#words + 1] = w
       end
-      words[#words + 1] = "--arm"
-      words[#words + 1] = name
       local handle, why = Child.start(words, { cwd = again.cwd, env = env, fds = again.fds, stdin = "null",
         stdout = "inherit", stderr = "inherit", timeout_ns = Child.FOREVER })
       if handle == nil then
@@ -2317,8 +2345,26 @@ local function in_processes(argv: {string}, names: {string}, jobs: integer, log:
   return true
 end
 
---- Runs the evals `argv` asks for: 0 when every graded run passed, 1 when one did not, 2 for a bad command line.
-function Agent.main(argv: {string}): integer
+--- How often a run's row is put before the round gives up, and the pause between two tries. The database waits a minute
+--- for a lock in each try, so a lock held for less than five minutes loses no run.
+local PUT_TRIES <const> = 5
+local PUT_PAUSE <const> = Clock.seconds(5)
+
+--- Commits a run by `put`, tried again where it fails, as the run is paid for: a round that goes on without its row
+--- would pay again. `failed` is told why after each try but the last, and waits. Nil and why where no try did it.
+function Agent.keep(put: function(): (true) | (nil, string), failed: function(string)): (true) | (nil, string)
+  for try = 1, PUT_TRIES do
+    local ok, why = put()
+    if ok ~= nil then return true end
+    if try == PUT_TRIES then return nil, why end
+    failed(why)
+  end
+  return nil, "not tried"
+end
+
+--- Runs the evals `argv` asks for: 0 when every graded run passed, 1 when one did not, 2 for a bad command line. A test
+--- gives `given`, the world to run them in.
+function Agent.main(argv: {string}, given?: Agent.World): integer
   local options, why = Agent.parse(argv)
   if options == nil then
     local _, _ = Fs.put(Fs.stderr, "eval/agent: " .. why .. "\n")
@@ -2328,10 +2374,14 @@ function Agent.main(argv: {string}): integer
     local _, _ = Fs.put(Fs.stderr, "eval/agent: " .. text .. "\n")
     return 2
   end
-  local key = Env.get("ANTHROPIC_API_KEY") or Env.get("HARNESS_ANTHROPIC_API_KEY") or ""
-  if key == "" then return complain("set ANTHROPIC_API_KEY or HARNESS_ANTHROPIC_API_KEY") end
   local out = options.out
+  local world: Agent.World = given or { system = real(out), env = Env.all(), pause = function()
+    local _, _ = Clock.sleep(PUT_PAUSE)
+  end }
+  local key = world.env["ANTHROPIC_API_KEY"] or world.env["HARNESS_ANTHROPIC_API_KEY"] or ""
+  if key == "" then return complain("set ANTHROPIC_API_KEY or HARNESS_ANTHROPIC_API_KEY") end
   assert(Fs.mkdirs(out))
+  local system = world.system
   local round = options.round or out:match("([^/]+)/*$") or "round"
   -- A line for each step, from each process: what a round that ended without a word was doing.
   local function log(line: string)
@@ -2362,7 +2412,9 @@ function Agent.main(argv: {string}): integer
       if not said then return complain(noted) end
       local frozen, freeze_why = Agent.freeze(tool, out, noted)
       if frozen == nil then return complain(freeze_why) end
-      running[#running + 1] = frozen.tool
+      local ablated, ablate_why = Agent.ablate(frozen.tool, out, system, world.env)
+      if ablated == nil then return complain(ablate_why) end
+      running[#running + 1] = ablated
       arms[#arms + 1] = frozen.arm
       by_name[tool.name] = frozen.arm
       selected[#selected + 1] = tool.name
@@ -2415,14 +2467,20 @@ function Agent.main(argv: {string}): integer
       record = function(tool: Agent.Tool, result: Agent.Result)
         local arm = by_name[tool.name]
         assert(arm ~= nil, "no arm " .. tool.name)
-        assert(Runs.put(db, round, arm, options.model, result))
+        local kept, kept_why = Agent.keep(function(): (true) | (nil, string)
+          return Runs.put(db, round, arm, options.model, result)
+        end, function(refused: string)
+          log("not committed: " .. tool.name .. " " .. result.task .. " " .. tostring(result.rep) .. ": " .. refused)
+          world.pause()
+        end)
+        assert(kept, "a graded run is in its .txt file alone: " .. tostring(kept_why))
       end,
     }
     local run_options: Agent.Options = { tools = running, fixture = options.fixture, out = out, tasks = options.tasks,
       reps = options.reps, model = options.model, timeout = options.timeout,
       without_agents_md = options.without_agents_md, against = options.against, controls = options.controls,
       testdata = options.testdata, arms = options.arms, seed = options.seed }
-    local results = Agent.execute(run_options, real(out), key, Env.all(), function(path: string, text: string)
+    local results = Agent.execute(run_options, system, key, world.env, function(path: string, text: string)
       assert(Fs.write(path, text))
       local grade = text:match("^grade: (%S+)") or "?"
       -- A line as each run ends, so a long round shows it moves.

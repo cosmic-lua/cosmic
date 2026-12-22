@@ -1,7 +1,7 @@
 --- What `cosmic fix` reads off a Teal file it lays out ([`internal.build.fix.read`]), kept by the file's path and text, so
 --- that a run over a tree whose files have not changed parses none of them again: what the file's links read
---- ([`SyntaxLinks.Settled`]), the functions the notes compare (`candidates`, for a file they compare) and the plurals the
---- tree checks look for. A row holds all three as [`internal.build.check_memo`] encodes rows; one that does not decode is a miss.
+--- ([`SyntaxLinks.Settled`]), the functions the notes compare (`candidates`, for a file they compare) and what the
+--- tree checks read of it. A row holds all three as [`internal.build.check_memo`] encodes rows; one that does not decode is a miss.
 ---
 --- What each comment line sees declared is held once for each distinct set of names, since many lines share one, and
 --- each set holds only its own names: the names every comment sees (`everywhere`) are held once, and each set inherits
@@ -11,7 +11,6 @@ local SyntaxLinkText = require("internal.build.syntax_link_text")
 local SyntaxLinks = require("internal.build.syntax_links")
 local check_memo = require("internal.build.check_memo")
 local type near = require("internal.build.fix.near")
-local type PluralSites = require("internal.build.plural_sites")
 
 local record ReadMemo
   --- What one file's read made.
@@ -19,8 +18,6 @@ local record ReadMemo
     settled: SyntaxLinks.Settled
     --- Nil for a file the notes do not compare.
     candidates?: {near.Candidate}
-    --- Nil for a file with no plural sites.
-    mut plurals?: PluralSites.Plurals
     --- What the file requires and, for a test file, its early returns, which the checks of the tree read
     --- ([`internal.build.tree_checks.common`]'s `knows`); nil where a read kept none.
     mut requires?: {string}
@@ -30,10 +27,10 @@ local record ReadMemo
   --- The rows `read` is kept as.
   encode: function(read: Read): string
 
-  --- The read `text` holds, for the file whose text is `source`; nil where it does not decode. With `light`, what the
+  --- The read `text` holds; nil where it does not decode. With `light`, what the
   --- links read is left out (its `settled` is empty), and only the rows before it are decoded: a run reads every file's
-  --- candidates, plurals, requires and returns, but the links ask for a file's own read only when they check its links.
-  decode: function(text: string, source: string, light?: boolean): Read?
+  --- candidates, requires and returns, but the links ask for a file's own read only when they check its links.
+  decode: function(text: string, light?: boolean): Read?
 
   --- The salt of a read in the tree at `root`: the sources of the code that reads a file and of this memo.
   salt: function(root: string): string
@@ -41,7 +38,7 @@ end
 
 function ReadMemo.salt(root: string): string
   -- The code a read runs is the closure of internal.build.fix.read, which loads this memo too.
-  return check_memo.salt(root, { "internal/build/fix/read.tl" }, "read 5")
+  return check_memo.salt(root, { "internal/build/fix/read.tl" }, "read 6")
 end
 
 local function bit(value: boolean): string
@@ -55,17 +52,6 @@ function ReadMemo.encode(read: ReadMemo.Read): string
     rows[#rows + 1] = { "compared" }
     for _, c in ipairs(candidates) do
       rows[#rows + 1] = { "candidate", c.source_symbol, c.text, tostring(c.line), bit(c.method == true) }
-    end
-  end
-  local plurals = read.plurals
-  if plurals ~= nil then
-    rows[#rows + 1] = { "plurals" }
-    for _, site in ipairs(plurals.sites) do
-      local row: mut {string} = { "site" }
-      for _, part in ipairs(site) do
-        row[#row + 1] = part
-      end
-      rows[#rows + 1] = row
     end
   end
   local requires = read.requires
@@ -137,7 +123,7 @@ function ReadMemo.encode(read: ReadMemo.Read): string
   return check_memo.encode(rows)
 end
 
-function ReadMemo.decode(text: string, source: string, light?: boolean): ReadMemo.Read?
+function ReadMemo.decode(text: string, light?: boolean): ReadMemo.Read?
   if light == true then
     local stop = text:find("\nsettled\n", 1, true) or text:find("\nsettled$")
     if stop == nil then return nil end
@@ -152,7 +138,6 @@ function ReadMemo.decode(text: string, source: string, light?: boolean): ReadMem
   local sets: mut {integer: LinkText.Declared} = {}
   local lines: mut {integer: LinkText.Declared} = {}
   local candidates: mut {near.Candidate}? = nil
-  local sites: mut {{string}}? = nil
   local requires: mut {string}? = nil
   local returns: mut {{string}}? = nil
   for i = 2, #rows do
@@ -200,15 +185,6 @@ function ReadMemo.decode(text: string, source: string, light?: boolean): ReadMem
       if candidates == nil or line == nil then return nil end
       candidates[#candidates + 1] = { source_symbol = row[2] or "", text = row[3] or "", line = line,
         method = if row[5] == "1" then true else nil end }
-    elseif kind == "plurals" then
-      sites = {}
-    elseif kind == "site" then
-      if sites == nil then return nil end
-      local site: mut {string} = {}
-      for j = 2, #row do
-        site[#site + 1] = row[j]
-      end
-      sites[#sites + 1] = site
     elseif kind == "requires" then
       local names: mut {string} = {}
       for j = 2, #row do
@@ -230,11 +206,9 @@ function ReadMemo.decode(text: string, source: string, light?: boolean): ReadMem
       return nil
     end
   end
-  local plurals: PluralSites.Plurals? = nil
-  if sites ~= nil then plurals = { source = source, sites = sites } end
   return {
     settled = { blocks = blocks, lines = lines, module_level = module_level, everywhere = everywhere },
-    candidates = candidates, plurals = plurals, requires = requires, returns = returns,
+    candidates = candidates, requires = requires, returns = returns,
   }
 end
 

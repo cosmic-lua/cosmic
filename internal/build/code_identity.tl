@@ -5,6 +5,7 @@
 
 local CodeHash = require("internal.build.code_hash")
 local CodeWalk = require("internal.build.code_walk")
+local Env = require("cosmic.env")
 local Hash = require("cosmic.hash")
 local Sqlite = require("cosmic.sqlite")
 local Stamp = require("internal.build.stamp")
@@ -24,6 +25,11 @@ local record code_identity
   --- ([`internal.build.identity`]) holds none of it, so a default run is not read again for it. A parse is keyed by the part of it
   --- a parse runs, and no more ([`internal.build.parse_derive`], [`internal.build.importer`]'s `analyzer_identity`).
   coded: function(tool: string): string
+
+  --- [`code_identity.coded`] from the stamp as the build that wrote the binary's database left it, its bond to the rows
+  --- not checked ([`Stamp.written`]): what tells a settled tool from one to write again
+  --- ([`internal.build.fresh_tool`]'s `unsettled`), at a tenth of the cost. No compile is keyed by it.
+  coded_as_written: function(tool: string): string
 
   --- [`code_identity.coded`] over the code the working database `db` stages, parsed, in place of the code the running
   --- binary carries: the identity of a boot, which runs the tree's own code under a bootstrap release that carries
@@ -64,6 +70,13 @@ function code_identity.coded(tool: string): string
     end
     carried_identity.code = code
   end
+  return Hash.hex_sha256(tool .. "\0" .. code)
+end
+
+function code_identity.coded_as_written(tool: string): string
+  local code = if carried_identity.code == nil and Env.read("COSMIC_STAMPS") ~= "0" then Stamp.written("stamp_coded")
+    else nil end
+  if code == nil then return code_identity.coded(tool) end
   return Hash.hex_sha256(tool .. "\0" .. code)
 end
 

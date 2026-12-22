@@ -4,7 +4,7 @@
 --- Tailscale of its own (no root, no TUN device, no change to its routes
 --- or DNS) reaches the tailnet through it: a browser by a proxy setting
 --- or the PAC file the proxy serves, a command line by `curl -x`,
---- `ssh -o ProxyCommand` or `ALL_PROXY`. `cosmic tailnet proxy` runs one.
+--- `ssh -o ProxyCommand` or `ALL_PROXY`. `cosmic tailscale proxy` runs one.
 ---
 ---     Poll.run(function()
 ---       local node = assert(Tailnet.start{ hostname = "laptop-proxy", state = dir })
@@ -179,11 +179,19 @@ end
 --- Dials through `node` the targets of its tailnet alone: a name its map
 --- holds ([`Tailnet.Node.lookup`]) or a numeric address in Tailscale's
 --- ranges (100.64.0.0/10, fd7a:115c:a1e0::/48, but 4via6). Any other is refused
---- with a [`Failure`] saying so, before a packet is sent.
-function Proxy.tailnet(node: Proxy.Node): Proxy.Dial
+--- with a [`Failure`] saying so ([`Proxy.is_outside`]), before a packet
+--- is sent. A name under `suffix` ([`Proxy.suffix`]) that the map lacks
+--- is no such refusal: the tailnet's to name, it is reached no other way.
+function Proxy.tailnet(node: Proxy.Node, suffix?: function(): string): Proxy.Dial
   return function(host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
     local address = node:lookup(host)
     if address == nil then
+      -- The tailnet's own to name, so never looked for elsewhere.
+      local tail = if suffix ~= nil then suffix() else "" end
+      local name = host:lower():gsub("%.+$", "")
+      if tail ~= "" and (name == tail or name:sub(-#tail - 1) == "." .. tail) then
+        return nil, Failure.new("no node or service of the tailnet is named " .. host)
+      end
       return nil, Failure.new(host .. " is no name of the tailnet (" .. OUTSIDE .. ")")
     end
     if not on_tailnet(address) then
@@ -529,13 +537,19 @@ local function close_refused(conn: Net.Conn)
   end
 end
 
+--- Whether `why` is [`Proxy.tailnet`]'s refusal of a host that is not
+--- the tailnet's.
+function Proxy.is_outside(why: Failure): boolean
+  return why.message:find(OUTSIDE, 1, true) ~= nil
+end
+
 --- The status of a CONNECT reply, and the SOCKS5 reply, for a dial that
 --- failed with `why`.
 local function failed(why: Failure): integer, Wire.SocksReply
   local words = Wire.lower(tostring(why))
   -- First: Proxy.tailnet's words name the host the client asked for,
   -- which may hold any of the words below.
-  if words:find(OUTSIDE, 1, true) ~= nil then return 403, "not_allowed" end
+  if Proxy.is_outside(why) then return 403, "not_allowed" end
   if why.message == Poll.TIMEOUT or words:find("timed out", 1, true) ~= nil then
     return 504, "ttl_expired"
   end
@@ -552,12 +566,12 @@ end
 
 --- The reply refusing a request with no (or a wrong) credential.
 local AUTH_REPLY <const> = "HTTP/1.1 407 Proxy Authentication Required\r\n" ..
-  "Proxy-Authenticate: Basic realm=\"cosmic tailnet proxy\"\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+  "Proxy-Authenticate: Basic realm=\"cosmic tailscale proxy\"\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
 
 --- The reply asking a browser for the password before the status page,
 --- which it asks of the proxy as of a server, not through it.
 local STATUS_AUTH_REPLY <const> = "HTTP/1.1 401 Unauthorized\r\n" ..
-  "WWW-Authenticate: Basic realm=\"cosmic tailnet proxy\"\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+  "WWW-Authenticate: Basic realm=\"cosmic tailscale proxy\"\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
 
 --- The whole head of a request whose first bytes, `seen`, are read: read
 --- on until its empty line, at most CHUNK bytes, before `deadline`; nil
@@ -816,18 +830,77 @@ local function serve_socks(run: Run, conn: Net.Conn, first: string)
   local _, _ = far:close()
 end
 
---- Serves one client connection, as the module's header says, until its
---- tunnel ends; the caller closes `conn` ([`Net.serve`] does). Raises
---- where `opts.password` is empty or longer than 255 bytes.
-function Proxy.serve(conn: Net.Conn, opts: Proxy.Options)
+--- How long the head of another proxy's answer may be.
+local ANSWER_MOST <const> = 4096
+
+--- Dials through another process's proxy at `address`, by HTTP CONNECT:
+--- the unix socket one listens at with no password, say. It asks for
+--- none, and reports a host outside the tailnet as [`Proxy.tailnet`] does.
+function Proxy.through(address: Net.Address): Proxy.Dial
+  return function(host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
+    local deadline = Clock.monotonic_ns() + timeout_ns
+    local conn, gone = Net.connect(address, { timeout_ns = timeout_ns })
+    if conn == nil then return nil, Failure.within(gone, "the tailnet proxy") end
+    local function fail(why: string): (Net.Conn) | (nil, Failure)
+      local _, _ = conn:close()
+      return nil, Failure.new(why)
+    end
+    local named = target(host, port)
+    if named:find("[%c ]") ~= nil then
+      return fail("no host name: it holds a space or a control character")
+    end
+    if not send(conn, ("CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n"):format(named, named), timeout_ns) then
+      return fail("the tailnet proxy closed the connection")
+    end
+    -- A byte at a time: what follows the head is the target's, for the caller to read.
+    local head = ""
+    while head:sub(-4) ~= "\r\n\r\n" do
+      local left = deadline - Clock.monotonic_ns()
+      if left <= 0 then return fail(Poll.TIMEOUT) end
+      conn:set_timeout(left)
+      local byte, why = conn:read(1)
+      if byte == nil then return fail(why.message) end
+      if byte == false or #head > ANSWER_MOST then
+        return fail("the tailnet proxy gave no answer")
+      end
+      head = head .. byte
+    end
+    local status, reason = head:match("^HTTP/1%.%d (%d%d%d) ?([^\r]*)")
+    if status == nil then return fail("the tailnet proxy gave no answer") end
+    if status == "403" and reason!:find(OUTSIDE, 1, true) == nil then
+      return fail(host .. ": " .. OUTSIDE)
+    end
+    if status ~= "200" then return fail(reason!) end
+    conn:set_timeout(nil)
+    return conn
+  end
+end
+
+--- `dial`, and for a host it says is outside the tailnet, the machine's
+--- own network: for a program that sends its every connection to one
+--- proxy. `direct` stands in for [`Net.dial`] in a test.
+function Proxy.or_direct(dial: Proxy.Dial, direct?: Proxy.Dial): Proxy.Dial
+  local beside = direct or function(host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
+    return Net.dial(host, port, { timeout_ns = timeout_ns })
+  end
+  return function(host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
+    local conn, why = dial(host, port, timeout_ns)
+    if conn ~= nil then return conn end
+    if not Proxy.is_outside(why) then return nil, why end
+    return beside(host, port, timeout_ns)
+  end
+end
+
+--- The settings `opts` asks for, each chosen.
+local function chosen(opts: Proxy.Options): Run
   local password = opts.password
   if password ~= nil and (#password == 0 or #password > 255) then
-    error("tailnet proxy: a password is 1 to 255 bytes", 2)
+    error("tailnet proxy: a password is 1 to 255 bytes", 3)
   end
   local t = opts.timeouts or {}
   local stats: Proxy.Stats = opts.stats or { open = 0, served = 0, refused = 0, up = 0, down = 0 }
   local log = opts.log
-  local run: Run = {
+  return {
     dial = opts.dial, pac = opts.pac, status = opts.status, home = opts.home, own = opts.own, stats = stats,
     -- Every line the proxy logs is of a refusal or a failure.
     log = function(line: string)
@@ -837,6 +910,28 @@ function Proxy.serve(conn: Net.Conn, opts: Proxy.Options)
     digest = if password ~= nil then Hash.sha256(password) else nil end,
     head = t.head or HEAD_NS, connect = t.connect or CONNECT_NS, idle = t.idle or IDLE_NS,
   }
+end
+
+--- Joins `conn`, a client that speaks its own protocol and no proxy's, to
+--- `port` of `host` by `opts.dial` until both have ended what they send;
+--- the caller closes `conn`. Of `opts` it reads `dial`, `log`, `stats`
+--- and `timeouts`: it asks for no password.
+function Proxy.forward(conn: Net.Conn, host: string, port: integer, opts: Proxy.Options)
+  local run = chosen(opts)
+  local far, why = run.dial(host, port, run.connect)
+  if far == nil then
+    run.log(("%s: %s"):format(target(host, port), tostring(why)))
+    return
+  end
+  carry(run, conn, far, "")
+  local _, _ = far:close()
+end
+
+--- Serves one client connection, as the module's header says, until its
+--- tunnel ends; the caller closes `conn` ([`Net.serve`] does). Raises
+--- where `opts.password` is empty or longer than 255 bytes.
+function Proxy.serve(conn: Net.Conn, opts: Proxy.Options)
+  local run = chosen(opts)
   local first, _ = read_before(conn, Clock.monotonic_ns() + run.head)
   if first == nil then return end
   if first:byte(1) == 5 then

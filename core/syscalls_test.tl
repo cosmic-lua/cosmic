@@ -1532,7 +1532,7 @@ local function test_the_process_calls_are_off_the_public_table()
   local public: {string: any} = sys as {string: any} -- cast: to look a member up by name -- checked: cast_refused
   local raw: {string: any} = process as {string: any} -- cast: to look a member up by name -- checked: cast_refused
   for _, name in ipairs({ "spawn", "waitpid", "subreaper", "sandbox_inits", "children", "maps_id",
-      "may_map_ids", "own_proc", "sandbox_platform", "relaunch",
+      "may_map_ids", "own_proc", "sandbox_platform", "relaunch", "seatbelt_end_marked",
       "ignore_sigpipe", "landlock_abi", "mdwe", "exit_watch",
       "fork",
       "guard_child_signals", "unguard_child_signals", "child_signal_read", "child_signal_fd",

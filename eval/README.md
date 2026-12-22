@@ -19,7 +19,7 @@ the checks:
 
 ```sh
 bin/cosmic test eval
-bin/cosmic fix --check .
+bin/cosmic check .
 ```
 
 ## what an eval is
@@ -305,7 +305,7 @@ build, hold it to the same bar, and grade every part of it for real:
    `cosmic test` also runs and `cosmic docs` shows under the symbols
    they demonstrate; name this requirement explicitly rather than
    leaving it implied, the same as any other.
-3. **A green build, fast.** `cosmic test` and `cosmic fix --check`
+3. **A green build, fast.** `cosmic test` and `cosmic check`
    both pass, and pass in seconds -- the grader runs them for real,
    the way a project's own CI would, not just checks that the files
    exist. A task too big to build and test quickly is too big for
@@ -350,7 +350,7 @@ something the agent was never told. Beyond that bar, what has worked:
   rather than checked, fails it.
 - **Write it as `cosmic fix` leaves it, whatever the project
   declares.** The task is the solver's TASK.md, inside the project
-  whose `cosmic fix --check` the grader runs. Name the API as a list
+  whose `cosmic check` the grader runs. Name the API as a list
   item's head before a `:` (`` - `jobs.Plan`: a record ``), and write
   no other code span spelling a name in the module (a file named
   `notes.db`, under notes, spells its `db`): `fix` would link it once
@@ -372,7 +372,7 @@ modules only. For each task it
    `bin/cosmic test` (workers unsandboxed, as for step 4), and requires
    a passing test and a passing example (or doctest) among the runs
    that test recorded;
-3. runs `cosmic fix --check` with `JOURNAL.md` set aside;
+3. runs `cosmic check` with `JOURNAL.md` set aside;
 4. for a task that names a library API, copies the project, but for
    its `o/`, into a temporary directory, adds the task's hidden test,
    [`eval/check/testdata/<task>_api_test.tl`](check/testdata), and runs
@@ -472,7 +472,8 @@ Each task ([`Agent.tasks`] in [`eval/agent.tl`]) asks the agent to leave a resul
 `answer.txt`. A task has two commands: `truth`, run in an untouched copy of the fixture, and `check`, run in the
 run's copy once the agent ends. The run passes when their outputs match, line by line, with trailing blanks dropped.
 So grading never reads the agent's words, and a task stays right on any fixture, because its truth is computed from
-that fixture. A task whose truth comes out empty, such as a rename of a name the fixture no longer has, is marked
+that fixture. A task that changes the fixture's sources is run with `--grant .:rwxc`, as the agent holds a checkout's
+sources read-only to its snippets. A task whose truth comes out empty, such as a rename of a name the fixture no longer has, is marked
 unfit, not graded.
 
 Each tool has its own `HOME` and `XDG_DATA_HOME`, so each keeps its own sessions.db. The report reads from it, for
@@ -503,14 +504,17 @@ run the database holds, and runs again each run that was "broken". Each arm's bi
 `<out>/<arm>/tool/cosmic` when the round begins, so a rebuild of the tree under the round does not change an arm, and
 a round refuses an arm whose binary is not the one it began with (a new round id in the same `--out` copies each
 binary again). A round also goes on only with the model, reps, `--fixture` and `--no-agents-md` it began with, and a
-database that cannot say whether a run was made (it is locked, say) ends the round rather than pay for the run again.
+database that cannot say whether a run was made (it is locked, say) ends the round rather than pay for the run again. A graded run
+the database refuses is put again, five tries in all, before the round gives up.
 `<out>/round.log` says what each step did.
 
 `--jobs N` runs N arms at once, each in a process of its own (`--arm NAME` runs one arm alone and writes only the
 database, for a round spread over calls; it exits 0 when it stops early, as the database notes the stop, so any other
 exit is a crash, and the round that started it writes no report). `--drop BULLETS` (or `--drop NAME=BULLETS`) leaves bullets out of the run
-text of an arm, by their first words, such as `--drop Host.sed,Host.sort` (COSMIC_RUN_TEXT_DROP): the ablation of a
-bullet is a round that differs from another in this flag alone. `--against RUNS.db` sets the report against an earlier
+text of an arm, by their first words, such as `--drop Host.check,Host.edit`: the ablation of a
+bullet is a round that differs from another in this flag alone. The round gives the arm its own text less them (`cosmic
+agent ask --run-text`), and refuses, before the first run, words that start no bullet, and a binary with no
+`--run-text`. `--against RUNS.db` sets the report against an earlier
 round of that database (the newest other round in it, or `--against-round ID`); `--against-as NEW=OLD`
 names the arm of that round an arm here is set against, and the report says when no arm matches. An
 arm renamed since is matched by the sha256 of its binary with no `--against-as`.

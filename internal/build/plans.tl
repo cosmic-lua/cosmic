@@ -9,7 +9,9 @@ local Store = require("cosmic.store")
 local type PolicyRules = require("internal.build.policy_rules")
 local type SyntaxReceivers = require("internal.build.syntax_receivers")
 local AnalysisSchema = require("internal.build.analysis_schema")
+local artifact = require("internal.build.artifact")
 local bind = require("internal.build.bind")
+local CompileReads = require("internal.build.compile_reads")
 local ShapeKey = require("internal.build.shape_key")
 local standard_text = require("internal.build.standard_text")
 local type Markers = require("internal.build.markers")
@@ -144,9 +146,9 @@ local record Dependency
   kind: string
   source_hash: string
   requires: {string}
-  --- What a module that requires it reads of it ([`internal.build.shape_key`]), where it is a Teal source of the tree; else
-  --- nil, and it is read by its `source_hash`.
-  shape?: string
+  --- What it reads of the modules it requires, and its parts ([`ShapeKey.reads`]), where it is a Teal source of the tree;
+  --- else nil, and a module that requires it reads the whole of it.
+  reads?: string
 end
 
 --- The names the standard-library module `name` requires, from the
@@ -160,11 +162,16 @@ local function embedded_edges(name: string): mut {string}?, string
   if own == nil then
     return nil, "this binary carries no database"
   end
-  local rows, trouble = own:rows(
-    "SELECT requires FROM decl_imports WHERE path = ?1 ORDER BY requires",
-    { text(name) })
+  local held: {Sqlite.Row}? = nil
+  local trouble = ""
+  local _ = artifact.read_as({ name }, function(): boolean
+    local read, why = own:rows("SELECT requires FROM decl_imports WHERE path = ?1 ORDER BY requires", { text(name) })
+    held, trouble = read, tostring(why)
+    return read ~= nil
+  end)
+  local rows = held
   if rows == nil then
-    return nil, "decl_imports: " .. tostring(trouble)
+    return nil, "decl_imports: " .. trouble
   end
   if #rows == 0 then
     return nil, name .. ": the program's database records no edges of it (decl_imports)"
@@ -184,42 +191,29 @@ local function source_line(slot: string, dependency: Dependency): string
   return slot .. "\n" .. dependency.kind .. "\n" .. dependency.source_hash
 end
 
---- One line of the graph a compile's key is a hash of, for the node `dependency` of `slot`: a module's own slot by its
---- source ([`source_line`]), and a module it requires by what its compile reads of it, its shape. A compile reads of a
---- module it requires only what lowering that module declared, which no function body adds to; so an edit to a body
---- compiles that module again, and not every module above it. A test's verdict runs the bodies, so the graph key
---- ([`identify_in`]'s `graph`) stays by the sources.
-local function shape_line(slot: string, dependency: Dependency): string
-  local shape = dependency.shape
-  if slot:sub(1, 1) == "\0" or shape == nil then return source_line(slot, dependency) end
-  return slot .. "\n" .. dependency.kind .. "\nshape\n" .. shape
-end
-
---- The shape of each Teal source of `db` that is not a declaration, by its hash: from `shapes`, where it is kept, or
---- made from its text and kept there. Nil where the database will not say; a compile is then keyed by the sources.
-local function shapes_of(db: Database): {string: string}?
-  local kept, _ = db:rows("SELECT source_hash, digest FROM shapes")
+--- What each Teal source of `db` that is not a declaration reads of the modules it requires, by its hash: from `shapes`,
+--- where it is kept, or made from its text and kept there. Nil where the database will not say; each module is then read
+--- whole.
+local function reads_of(db: Database): {string: string}?
+  local kept, _ = db:rows("SELECT source_hash, reads FROM shapes")
   local rows, _ = db:rows("SELECT DISTINCT source_hash, kind, file FROM inputs WHERE kind <> 'vendor'")
   if kept == nil or rows == nil then return nil end
   local out: mut {string: string} = {}
   for _, row in ipairs(kept) do
     out[row:text(1)] = row:text(2)
   end
-  local missing: mut {{string}} = {}
   for _, row in ipairs(rows) do
-    local hash = row:text(1)
-    if out[hash] == nil and not AnalysisSchema.is_declaration(row:text(2)) and row:text(3):sub(-3) == ".tl" then
-      missing[#missing + 1] = { hash, row:text(3) }
-    end
-  end
-  for _, one in ipairs(missing) do
-    local hash, file = assert(one[1]), assert(one[2])
-    local texts, _ = db:rows("SELECT source FROM inputs WHERE source_hash = ?1 LIMIT 1", { text(hash) })
-    local first = if texts ~= nil then texts[1] else nil end
-    if first ~= nil and out[hash] == nil then
-      local digest = ShapeKey.digest(first:text(1), file)
-      out[hash] = digest
-      local _, _ = db:run("INSERT OR REPLACE INTO shapes (source_hash, digest) VALUES (?1, ?2)", { text(hash), text(digest) })
+    local hash, file = row:text(1), row:text(3)
+    if out[hash] == nil and not AnalysisSchema.is_declaration(row:text(2)) and file:sub(-3) == ".tl" then
+      local texts, _ = db:rows("SELECT source FROM inputs WHERE source_hash = ?1 LIMIT 1", { text(hash) })
+      local first = if texts ~= nil then texts[1] else nil end
+      if first ~= nil then
+        local source = first:text(1)
+        local reads = ShapeKey.reads_of(source, file)
+        out[hash] = reads
+        local _, _ = db:run("INSERT OR REPLACE INTO shapes (source_hash, digest, reads) VALUES (?1, ?2, ?3)",
+          { text(hash), text(ShapeKey.digest(source, file)), text(reads) })
+      end
     end
   end
   return out
@@ -238,7 +232,7 @@ local function dependency_graph(db: Database, modules: {Module}): Graph?, string
   if requires == nil then
     return nil, requires_trouble
   end
-  local shapes = shapes_of(db) or {}
+  local reads = reads_of(db) or {}
   local dependencies: mut {string:Dependency} = {}
   local rows, rows_trouble = db:rows(
     "SELECT path, kind, source_hash FROM inputs WHERE kind <> 'vendor' " ..
@@ -251,7 +245,7 @@ local function dependency_graph(db: Database, modules: {Module}): Graph?, string
       dependencies[row:text(1)] = {
         kind = row:text(2), source_hash = row:text(3),
         requires = requires[row:text(3)] or {},
-        shape = if AnalysisSchema.is_declaration(row:text(2)) then nil else shapes[row:text(3)] end,
+        reads = if AnalysisSchema.is_declaration(row:text(2)) then nil else reads[row:text(3)] end,
       }
     end
   end
@@ -262,7 +256,7 @@ local function dependency_graph(db: Database, modules: {Module}): Graph?, string
   -- the slot's name is part of every graph key, so removing it moves them all, as that bump does.
   for _, m in ipairs(modules) do
     dependencies["\0" .. m.path] = {
-      kind = m.kind, source_hash = m.source_hash, requires = m.requires,
+      kind = m.kind, source_hash = m.source_hash, requires = m.requires, reads = reads[m.source_hash],
     }
   end
   --- The node `slot` names, `name` as the source wrote it: in the tree, or
@@ -303,22 +297,13 @@ local function dependency_graph(db: Database, modules: {Module}): Graph?, string
   return { dependencies = dependencies, resolve = resolve }, ""
 end
 
---- The key of `name` (`file` its file) over the nodes it reaches, each as
---- `line_of` says, and `tool`; and the graph digest less the file and tool.
+--- The graph key of `name`: a digest of the nodes it reaches, each as [`source_line`] says, and their edges.
 --- Hash the reachable graph as a sorted set rather than recursively
 --- hashing one node into another. Declarations can legally refer to each
 --- other, and a set closes over those cycles without making traversal
 --- order part of the key.
---- A module's own compile is keyed by its file as well as its import
---- path (`file` below): `x.tl` and `x/init.tl` are both `x`, and
---- internal.build.syntax_contracts names its exemptions by file, so a module moved
---- from one to the other is compiled again under its new file's rules.
---- Only the key holds it: the graph key ([`internal.build.positions`]'
---- `graph_key`) is the import graph's by name and content, and a
---- dependency's file decides nothing of this compile.
-local function identify_in(known: Graph, name: string, file: string,
-                           tool: string, line_of: function(string, Dependency): string):
-    Keys?, string
+--- The key ([`internal.build.positions`]' `graph_key`) is the import graph's by name and content, and names no file.
+local function graph_of(known: Graph, name: string): string?, string
   local dependencies, resolve = known.dependencies, known.resolve
   local seen: mut {string:boolean} = {}
   local graph: mut {string} = {}
@@ -332,7 +317,7 @@ local function identify_in(known: Graph, name: string, file: string,
       return true, ""
     end
     seen[slot] = true
-    table.insert(graph, line_of(slot, dependency))
+    table.insert(graph, source_line(slot, dependency))
     for _, required in ipairs(dependency.requires) do
       local child, child_trouble = resolve(required, required)
       if child == nil and child_trouble ~= "" then
@@ -360,9 +345,28 @@ local function identify_in(known: Graph, name: string, file: string,
     return nil, trouble
   end
   table.sort(graph)
-  local sources = table.concat(graph, "\n\0\n")
-  return { key = Hash.hex_sha256(sources .. "\n\0\nfile\n" .. file .. "\n" .. tool),
-    graph = Hash.hex_sha256(sources) }, ""
+  return Hash.hex_sha256(table.concat(graph, "\n\0\n")), ""
+end
+
+--- What makes the compile's key of each module of `known`: a digest of its own source, of what it reads of each module it
+--- requires ([`internal.build.compile_reads`]), of its file and of the compiler `tool`. A compile reads of a module it
+--- requires only what the names it writes lead to, so an edit to another of its functions, or to a body, compiles that
+--- module again and not every module above it. A test's verdict runs the bodies, so the graph key stays by the sources.
+---
+--- A module's own compile is keyed by its file as well as its import path: `x.tl` and `x/init.tl` are both `x`, and
+--- internal.build.syntax_contracts names its exemptions by file, so a module moved from one to the other is compiled again
+--- under its new file's rules. Only this key holds the file: a dependency's decides nothing of this compile.
+local function compile_keys(known: Graph, tool: string): function(name: string, file: string): string?, string
+  local digest_of = CompileReads.over(function(slot: string, name: string): CompileReads.Source?, string
+    local dependency, trouble = known.resolve(slot, name)
+    if dependency == nil then return nil, trouble end
+    return { line = source_line(slot, dependency), requires = dependency.requires, reads = dependency.reads or "" }, ""
+  end)
+  return function(name: string, file: string): string?, string
+    local digest, trouble = digest_of("\0" .. name, name)
+    if digest == nil then return nil, trouble end
+    return Hash.hex_sha256(digest .. "\n\0\nfile\n" .. file .. "\n" .. tool), ""
+  end
 end
 
 --- The identity of every source the checker can load from this tree.
@@ -376,17 +380,18 @@ local function compute_keys(db: Database, modules: {Module},
   if graph == nil then
     return nil, trouble
   end
+  local key_of = compile_keys(graph, tool)
   local out: mut {string:Keys} = {}
   for _, m in ipairs(modules) do
-    local keys, identify_trouble = identify_in(graph, m.path, m.file, tool, source_line)
-    if keys == nil then
-      return nil, identify_trouble
+    local digest, digest_trouble = graph_of(graph, m.path)
+    if digest == nil then
+      return nil, digest_trouble
     end
-    local shaped, shaped_trouble = identify_in(graph, m.path, m.file, tool, shape_line)
-    if shaped == nil then
-      return nil, shaped_trouble
+    local key, key_trouble = key_of(m.path, m.file)
+    if key == nil then
+      return nil, key_trouble
     end
-    out[m.path] = { key = shaped.key, graph = keys.graph }
+    out[m.path] = { key = key, graph = digest }
   end
   return out, ""
 end
@@ -395,11 +400,9 @@ end
 --- it: its own lines -- its kind and source, and an edge to each node it
 --- requires that there is one of (`requires`, and `loads` where a
 --- declaration's implementation is loaded beside it) -- sorted and joined as
---- [`identify_in`] joins them, with their digest, and the nodes it leads to.
+--- [`graph_of`] joins them, with their digest, and the nodes it leads to.
 local record Fragment
   text: string
-  --- Its lines as a compile's key reads them ([`shape_line`]).
-  shaped: string
   digest: string
   children: {string}
 end
@@ -419,8 +422,7 @@ local function sorted(list: {string}): {string}
   return out
 end
 
---- The [`Fragment`] of each slot of `known`, as [`identify_in`] walks them
---- (each node spelled by [`source_line`], and by [`shape_line`] for a compile's key), made when first asked for and
+--- The [`Fragment`] of each slot of `known`, as [`graph_of`] walks them, made when first asked for and
 --- kept. Nil and why where a name cannot be resolved, "" for no node.
 local function fragments_in(known: Graph):
     function(string): Fragment?, string
@@ -434,27 +436,21 @@ local function fragments_in(known: Graph):
     local dependency, resolve_trouble = known.resolve(slot, display)
     if dependency == nil then return nil, resolve_trouble end
     local lines: mut {string} = { source_line(slot, dependency) }
-    local shaped: mut {string} = { shape_line(slot, dependency) }
     local children: mut {string} = {}
     for _, required in ipairs(dependency.requires) do
       local child, child_trouble = known.resolve(required, required)
       if child == nil and child_trouble ~= "" then return nil, child_trouble end
       if child ~= nil then
         lines[#lines + 1] = slot .. "\nrequires\n" .. required
-        shaped[#shaped + 1] = slot .. "\nrequires\n" .. required
         children[#children + 1] = required
         if AnalysisSchema.is_declaration(child.kind) and known.dependencies["\0" .. required] ~= nil then
           lines[#lines + 1] = slot .. "\nloads\n" .. required
-          shaped[#shaped + 1] = slot .. "\nloads\n" .. required
           children[#children + 1] = "\0" .. required
         end
       end
     end
     local text_of = table.concat(sorted(lines), "\n\0\n")
-    local shaped_text = table.concat(sorted(shaped), "\n\0\n")
-    -- Its digest is of both: a change to either keys again the modules that reach it.
-    local fragment: Fragment = { text = text_of, shaped = shaped_text,
-      digest = Hash.hex_sha256(text_of .. "\n\0\0\n" .. shaped_text), children = children }
+    local fragment: Fragment = { text = text_of, digest = Hash.hex_sha256(text_of), children = children }
     made[slot] = fragment
     return fragment, ""
   end
@@ -596,6 +592,7 @@ local function fast_keys(db: Database, modules: {Module}, tool: string): {string
     end
   end
 
+  local key_of = compile_keys(graph, tool)
   local out: mut {string:Keys} = {}
   local made_any = kept == nil
   for _, m in ipairs(modules) do
@@ -623,18 +620,15 @@ local function fast_keys(db: Database, modules: {Module}, tool: string): {string
         end
       end
       local texts: mut {string} = {}
-      local shaped: mut {string} = {}
       for _, slot in ipairs(ordered) do
         local fragment = made[slot]
         if seen[slot] == true and fragment ~= nil then
           texts[#texts + 1] = fragment.text
-          shaped[#shaped + 1] = fragment.shaped
         end
       end
-      local sources = table.concat(texts, "\n\0\n")
-      local shapes = table.concat(shaped, "\n\0\n")
-      out[m.path] = { key = Hash.hex_sha256(shapes .. "\n\0\nfile\n" .. m.file .. "\n" .. tool),
-        graph = Hash.hex_sha256(sources) }
+      local key, _ = key_of(m.path, m.file)
+      if key == nil then return nil end
+      out[m.path] = { key = key, graph = Hash.hex_sha256(table.concat(texts, "\n\0\n")) }
     end
   end
   if made_any or digests == nil then keep_graph(db, tool, modules, out, made) end
@@ -893,8 +887,8 @@ function plans.global_refusal(at: string): string
 end
 
 --- Why the build may not go on: the globals declared by any source the tree holds but tl's own, one refusal each at
---- the declaration, in file order. A module's compile key holds its kind, its source, the keys of what it requires
---- and the compiler, and a global reaches other modules by none of those: a cached compile could stand after the
+--- the declaration, in file order. A module's compile key holds its kind, its source, what it names of what it
+--- requires and the compiler, and a global reaches other modules by none of those: a cached compile could stand after the
 --- global's type changed, and what a build accepts would depend on the order modules are checked in. The
 --- declarations are the rows a parse kept (internal.build.globals) for every source, a `.d.tl` and a compile that stands in a
 --- cache included, so the refusal is made before any module is compiled, and does not depend on that order. A

@@ -1,8 +1,8 @@
 --- [`internal.build.tree_checks.readers`]' `meta_readers` on a fixture tree: which lines
 --- read the compiler's identity or `image_hash` through [`Store.meta`],
 --- and which modules the lists miss or name in vain. The tree's own
---- readers are held to [`internal.build.key_parts`]' `meta_readers` by `cosmic fix
---- --check .`, not here.
+--- readers are held to [`internal.build.key_parts`]' `meta_readers` by `cosmic
+--- check .`, not here.
 
 local fixture = require("internal.build.docs_fixture")
 local tree_readers = require("internal.build.tree_checks.readers")

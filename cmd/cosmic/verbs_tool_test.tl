@@ -129,10 +129,45 @@ local function test_a_file_run_of_an_init_is_its_directory(tmp: string)
   assert(result.code == 3, result.stderr)
 end
 
---- A removed verb is refused with the form that does its work now, unless a file has its name.
+--- A removed verb is refused with the form that does its work now, unless a file has its name; a
+--- directory of its name is not one.
 local function test_a_removed_verb_names_the_new_form(tmp: string)
   local refresh = verbs_fixture.expect(tmp, "refresh", { "refresh", "cacert", "-o", "copy" }, 2).stderr
   assert(refresh:find("cosmic refresh was removed: `cosmic pack [<file>] -o <copy> --refresh all`", 1, true) ~= nil, refresh)
   local db = verbs_fixture.expect(tmp, "db", { "db" }, 2).stderr
   assert(db:find("cosmic db was removed: ", 1, true) ~= nil and db:find("`cosmic cache`", 1, true) ~= nil, db)
+  assert(Fs.mkdirs(tmp .. "/tailnet"))
+  local tailnet = verbs_fixture.expect(tmp, "tailnet", { "tailnet", "proxy" }, 2).stderr
+  assert(tailnet:find("cosmic tailnet was removed: `cosmic tailscale proxy`", 1, true) ~= nil, tailnet)
+  -- And that form reaches the proxy, which refuses the word before it joins anything.
+  local proxy = verbs_fixture.expect(tmp, "tailscale", { "tailscale", "proxy", "extra" }, 2).stderr
+  assert(proxy:find("proxy takes no words", 1, true) ~= nil and
+      proxy:find("usage: cosmic tailscale proxy", 1, true) ~= nil, proxy)
+end
+
+--- A word another tool names a job by is refused with the verb that does it, where a directory has the name too, and
+--- `help` of it says the same; a file of the name is run as a file is.
+local function test_a_word_of_another_tool_names_the_verb(tmp: string)
+  local wanted <const>: {string: string} = { fmt = "`cosmic fix`", bench = "`cosmic test --bench`", uuid = "`cosmic rand uuid`",
+    lint = "`cosmic check`", ["-v"] = "`cosmic --version`", ["--check"] = "`cosmic check`" }
+  for word, verb in pairs(wanted) do
+    local said = verbs_fixture.expect(tmp, word, { word }, 2).stderr
+    assert(said:find("cosmic: no such [%l]+: " .. word:gsub("%-", "%%-") .. "; ") ~= nil and said:find(verb, 1, true) ~= nil, said)
+  end
+  local helped = verbs_fixture.expect(tmp, "help", { "help", "fmt" }, 2).stderr
+  assert(helped:find("`cosmic fix`", 1, true) ~= nil, helped)
+  assert(Fs.mkdirs(tmp .. "/bench"))
+  local named = verbs_fixture.expect(tmp, "bench", { "bench" }, 2).stderr
+  assert(named:find("`cosmic test --bench`", 1, true) ~= nil, named)
+  assert(Fs.write(tmp .. "/lint", ""))
+  assert(verbs_fixture.run(tmp, { "lint" }).stderr:find("`cosmic check`", 1, true) == nil, "a file named lint is the file")
+end
+
+--- `fix --check` and `--standalone --check` are refused with the verb that took their place.
+local function test_the_old_forms_of_check_name_it(tmp: string)
+  for _, words in ipairs({ { "fix", "--check", "." }, { "--standalone", "--check", "x.tl" } }) do
+    local said = verbs_fixture.expect(tmp, words[1]!, words, 2).stderr
+    assert(said:find("`cosmic check", 1, true) ~= nil, said)
+    assert(said:find("check --standalone was removed", 1, true) == nil, said)
+  end
 end

@@ -45,7 +45,7 @@ of the tree did not compile, since that file may hold a test of that name.
 
 To check one file in a project, run `cosmic fix <file>`. It builds the
 tree and reports that file's errors, with every project `require` known.
-`cosmic --standalone --check <file>` checks a file alone, outside the
+`cosmic check --standalone <file>` checks a file alone, outside the
 project. Its project requires are unknown by design, so a file that
 needs them is refused there.
 
@@ -214,7 +214,7 @@ stands on another checkout's pass.
   refusal, which is named all the same.
 
   The Teal a template compiles to is written in the new grammar
-  ([`cosmic.template`]'s `Options`). The examples `fix --check` compiles
+  ([`cosmic.template`]'s `Options`). The examples `cosmic check` compiles
   as shown are compiled as files alone ([`internal.build.example_checks`]).
   `cosmic sandbox --closure` takes a script's requires from its syntax
   tree. The coverage of a project counts the lines of the text it read.
@@ -604,7 +604,7 @@ places declares `store_text`. A test that starts the program (`lua`,
 
 What makes the store sound is that a read of text it withholds fails: a
 source is withheld ([`Store.withheld`]) and a table is absent.
-`cosmic fix --check .` also runs a lint, `text_readers`
+`cosmic check .` also runs a lint, `text_readers`
 ([`internal.build.tree_checks`]). It finds most modules that read text and asks
 them to declare it, so the failure is met early. A reader it misses (a
 table named at run time) is met by the first test that reaches it. That
@@ -803,12 +803,14 @@ Every other core finds it not applicable. The checked leg promises it.
 
 Each CI leg promises a list of requirements in
 [`ci/capabilities.json`]. Add a name to a leg's list in the same
-change where a module first requires it. `bin/cosmic fix --check .`
+change where a module first requires it. `bin/cosmic check .`
 fails a requirement no leg promises, because a module that is n/a or
 skipped on every leg runs nowhere.
 
-A run that is not held ignores the promises. A held run (below) fails a
-module for an n/a or a skip of a requirement its leg promises. A promised
+A leg's run (`COSMIC_TEST_LEG` names the leg) fails a module for an n/a or
+a skip of a requirement the leg promises. This is so on macOS too, where
+no sandbox holds the run. A held run (below) does the same with no leg
+named. Any other run ignores the promises. A promised
 name whose base this cosmic does not know is left out, with a note: some
 legs start an older cosmic (the release, a rebuild's first stage), which
 no module needing the new name can run under. A name of a known base that
@@ -835,8 +837,8 @@ passes having checked nothing.
   it naming what it waits on.
 
 `Test.skip(reason, need)` names the requirement the skip stands for:
-one of the `requires` names, such as `"nest"`. In a held run
-(`COSMIC_SANDBOX=must`, `COSMIC_CI_REQUIRE_SANDBOX=1` or
+one of the `requires` names, such as `"nest"`. In a leg's run or a held
+run (`COSMIC_SANDBOX=must`, `COSMIC_CI_REQUIRE_SANDBOX=1` or
 `COSMIC_TEST_SANDBOX=1`), the test fails when the leg promises that
 name in ci/capabilities.json. A skip for a promised host
 fact cannot hide lost coverage. A skip with no `need`, or for a name
@@ -848,7 +850,7 @@ does), skip. A module whose tests start this program's core bare, or
 start it again, requires `relaunch`: a native start, a core run with no
 artifact, has nothing to start again, and its tests are n/a there.
 
-`bin/cosmic fix --check .` fails a test that returns early from its own
+`bin/cosmic check .` fails a test that returns early from its own
 body ([`internal.build.test_returns`]). That is an `if <condition> then return end`
 or a bare `return` standing directly in a top-level
 `local function test_*`. A `return` that follows a `Test.skip(...)` call
@@ -889,8 +891,8 @@ message. Compare a typed record field by field.
   `assert(decoded ~= nil)` says a value which may be false is there,
   and `must(x)` takes an optional of a type parameter.
 
-[`Test.passed_unchecked`] is for the fuzz runner alone. `bin/cosmic fix
---check .` fails any other use.
+[`Test.passed_unchecked`] is for the fuzz runner alone. `bin/cosmic
+check .` fails any other use.
 
 ## coverage floor
 
@@ -1095,9 +1097,10 @@ one).
 
 CI runs the whole suite so in the `checked` job's `narrowing` phase
 (`cosmic-ci platform checked-narrowing`): whole
-on the scheduled run and a manual run of main, and in three shares at once
+on the scheduled run and a manual run of main, in three shares at once
 (`--check-types --shard I/3`, jobs `linux-x86_64-checked-narrowing-1` to
-`-3`) on a train and a manual run of a branch. It stands on the
+`-3`) on a manual run of a branch, and one share of four on a train
+(`linux-x86_64-checked-narrowing-2of4`), the next train the next. It stands on the
 checked verdicts of earlier runs, as the legs' suites stand on theirs
 (ci/README.md's "what runs where"). `bin/cosmic test --check-types` runs
 it anywhere.
@@ -1208,7 +1211,9 @@ code under test may keep a cache outside them, such as a directory under
 finds it missing, cannot keep what it would write there, and never hits
 it. This is by design. A cache that could change a result would make a verdict turn on what its key does
 not name. `caches` in [`Test.policy`] admits only `"zig"` and `"bootstrap"`,
-whose contents are addressed by what they hold and never change a result.
+whose contents are addressed by what they hold and never change a result, and
+only for the tests of cosmic's own tree: later runs execute what those caches
+hold, so a sandboxed test of any other project that asks for one fails.
 
 Give the code a seam instead. Take the cache's path as a parameter or an
 option, and have the test pass a directory under its `tmp`. Then the test
@@ -1422,9 +1427,10 @@ so it has no row either.
 
 ### coverage
 
-Every run records the lines the tests reached in the `coverage` table of
-the build directory's `build.db`. Each line has a row of `ran_at_ns` (when
-the run started), `path` (the module's name), `line` and `hit`. Query
+A run records the lines the tests reached in the `coverage` table of
+the build directory's `build.db`. A run after which nothing changed records none:
+the newest rows are its own. Each line has a row of `ran_at_ns` (when
+the run that recorded it started), `path` (the module's name), `line` and `hit`. Query
 the latest run with `cosmic sql --build`:
 
 ```text
@@ -1583,7 +1589,7 @@ Other rules:
   starts the process unconfined. `must_confine` fails the spawn
   instead.
 - [`internal.build.confine`]'s `sandbox_platform` is for the probe of the host
-  alone. `bin/cosmic fix --check .` fails a use elsewhere.
+  alone. `bin/cosmic check .` fails a use elsewhere.
 - A root confines only two deep, so a root runner runs each sandboxed
   worker as a user of its own. Where the kernel refuses a sandbox that
   deep, those tests call [`Test.skip`].

@@ -103,6 +103,7 @@ local record SeededBoot
   --- fetched again; one that cannot be read is left as it is.
   cached: function(cache: string, digest: string): string?, string
   mut vendored: {string}
+  mut c_inputs: {string}
   mut refused: integer
   failed_status: function(mode: string, code?: integer): integer
   mut records: string
@@ -112,13 +113,13 @@ end
 --- own sources (but its Teal, which `listed` leaves out), the build script
 --- and the zig it names, the vendored trees, and the patch records and
 --- what applies them.
-local c_inputs <const>: {string} = { "core", "build.zig", "internal/build/aws_lc.zig", "build.zig.zon", "bin/zig.pin", "internal/build/patch.tl", "patch",
+SeededBoot.c_inputs = { "core", "build.zig", "internal/build/aws_lc.zig", "build.zig.zon", "bin/zig.pin", "internal/build/patch.tl", "patch",
   "vendor" }
 
 --- The patched trees build.zig installs under the build directory's
 --- `vendor/` (its `vendored` step), which the tree's own checks read.
 SeededBoot.vendored = { "lua", "sqlite", "miniz", "bzip2", "xz", "cares", "curl", "yyjson", "simdutf",
-  "sqlite-ext", "zstd", "expat", "monocypher", "nanopb", "sha1dc", "mimalloc", "aws-lc" }
+  "sqlite-ext", "zstd", "expat", "nanopb", "sha1dc", "mimalloc", "aws-lc" }
 
 --- The release targets as build.zig's `targetRecord` writes them, which
 --- the bridge reads ([`internal/build/boot.tl`]). internal/build/seeded_boot_test.tl holds
@@ -190,7 +191,7 @@ local function over_c(words: {string}): {string}
     out[#out + 1] = word
   end
   out[#out + 1] = "--"
-  for _, path in ipairs(c_inputs) do
+  for _, path in ipairs(SeededBoot.c_inputs) do
     out[#out + 1] = path
   end
   return out

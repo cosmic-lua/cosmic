@@ -35,8 +35,25 @@ local function gen_name(src: Fuzz.Source): string
   return name
 end
 
+--- The data of an SVCB record, each param there or not.
+local function gen_svcb(src: Fuzz.Source): Dns.Svcb
+  local function has(): boolean return src:int(0, 1) == 1 end
+  return {
+    priority = src:int(0, 65535),
+    target = gen_name(src),
+    mandatory = if has() then { src:int(1, 6), src:int(7, 65535) } else nil end,
+    alpn = if has() then { gen_label(src, 12), "h2" } else nil end,
+    no_default_alpn = has(),
+    port = if has() then src:int(0, 65535) else nil end,
+    ipv4hint = if has() then { "192.0.2.1", "0.0.0.0" } else nil end,
+    ech = if has() then "\x00" .. Fuzz.bytes(src, 12) else nil end,
+    ipv6hint = if has() then { "2001:db8::1" } else nil end,
+    others = if has() then { [src:int(7, 1000)] = Fuzz.bytes(src, 12), [65280] = "" } else nil end,
+  }
+end
+
 local function gen_record(src: Fuzz.Source): Dns.Record
-  local kind = src:int(0, 10)
+  local kind = src:int(0, 12)
   local base: Dns.Record = { name = gen_name(src), type = 65280 + kind, class = Dns.IN, cache_flush = src:int(0, 1) == 1,
     ttl = src:int(0, 4294967295) }
   if kind == 1 then
@@ -78,6 +95,10 @@ local function gen_record(src: Fuzz.Source): Dns.Record
   elseif kind == 8 then
     -- A class other than the internet's, whose data is read as no type's.
     return { ...base, type = Dns.A, class = src:int(2, 32767), rdata = Fuzz.bytes(src, 12) }
+  elseif kind == 9 then
+    return { ...base, type = Fuzz.pick(src, { Dns.SVCB, Dns.HTTPS }), svcb = gen_svcb(src) }
+  elseif kind == 10 then
+    return { ...base, type = Dns.CAA, caa = { flags = src:int(0, 255), tag = gen_label(src, 8), value = Fuzz.bytes(src, 12) } }
   end
   return { ...base, rdata = Fuzz.bytes(src, 12) }
 end

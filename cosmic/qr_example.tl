@@ -67,14 +67,14 @@ end
 --- Read back a code a terminal or a page shows: text [`Qr.text`] drew,
 --- either way round, with or without its quiet zone, or an SVG [`Qr.svg`]
 --- drew. A photo is no drawing: read it with a camera's own reader.
-function Example.read()
+function Example.decode_text()
   local code = assert(Qr.encode("https://example.com/"))
-  local read = assert(Qr.read(Qr.text(code, { invert = true, quiet = 1 })))
+  local read = assert(Qr.decode_text(Qr.text(code, { invert = true, quiet = 1 })))
   print(read.text, read.code.version, read.code.level)
   assert(read.text == "https://example.com/" and read.corrected == 0)
-  assert(assert(Qr.read(Qr.svg(code))).text == "https://example.com/")
+  assert(assert(Qr.decode_text(Qr.svg(code))).text == "https://example.com/")
 
-  local none, why = Qr.read("not a code\n")
+  local none, why = Qr.decode_text("not a code\n")
   print(none, why)
   assert(none == nil and why.message ~= "")
 end

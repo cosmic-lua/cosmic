@@ -136,17 +136,17 @@ local function test_the_messages_api_takes_no_audio_and_keeps_nothing()
   assert(not ok and has(why, "takes no audio") and has(why, "--provider openrouter"), why)
   assert(#k.session.messages == 0 and #k.api.sent == 0)
   -- A session that already holds audio is refused before a request, not by the API each turn.
-  local held = agent_fixture.kept({ agent_fixture.text_reply("never") })
   local audio = Attachment.block((assert(Attachment.new(WAV))))
-  held.session.messages[1] = { role = "user", content = Json.array({ { type = "text", text = "listen" }, audio }) }
-  assert(Attachment.holds_audio(held.session.messages))
+  local held = agent_fixture.kept({ agent_fixture.text_reply("never") }, {
+    { role = "user", content = Json.array({ { type = "text", text = "listen" }, audio }) } })
+  assert(held.session.holds_audio)
   local again, again_why = held.session:prompt("and now?")
   assert(not again and has(again_why, "holds audio") and has(again_why, "--provider openrouter"), again_why)
   assert(#held.api.sent == 0)
   -- An image is no audio, on any provider.
   local plain = agent_fixture.kept({ agent_fixture.text_reply("ok") })
   assert(plain.session:prompt("hi", { (assert(Attachment.new(PNG))) }))
-  assert(not Attachment.holds_audio(plain.session.messages))
+  assert(not plain.session.holds_audio)
 end
 
 local function test_a_session_past_its_total_refuses_more_and_keeps_nothing()
@@ -158,7 +158,7 @@ local function test_a_session_past_its_total_refuses_more_and_keeps_nothing()
   table.insert(k.session.messages, { role = "assistant", content = Json.array({ { type = "text", text = "seen" } }) })
   assert(Attachment.carried(k.session.messages) == #big)
   local ok, why = k.session:prompt("and this?", { (assert(Attachment.new(PNG))) })
-  assert(not ok and has(why, "already carries") and has(why, "--new") and has(why, "32 MB"), why)
+  assert(not ok and has(why, "already carries") and has(why, "without --continue") and has(why, "32 MB"), why)
   assert(#k.session.messages == 2 and #k.api.sent == 0)
   -- Words alone add nothing, so they go on.
   local words, words_why = k.session:prompt("and now?")
@@ -176,7 +176,7 @@ local function test_one_prompt_past_the_total_is_told_to_send_less()
   assert(Attachment.fits_session(held, { image }))
   local fresh, fresh_why = Attachment.fits_session({}, { { kind = "image", media_type = "image/png",
     data = string.rep("x", Attachment.SESSION_MAX) } })
-  assert(not fresh and has(fresh_why, "send fewer") and not has(fresh_why, "--new"), fresh_why)
+  assert(not fresh and has(fresh_why, "send fewer") and not has(fresh_why, "--continue"), fresh_why)
 end
 
 local function test_an_image_in_a_tool_result_counts_toward_the_total()
@@ -196,7 +196,7 @@ local function test_an_image_in_a_tool_result_counts_toward_the_total()
   assert(Attachment.carried(beside) == #data and not Attachment.holds_audio(beside))
 end
 
--- Each request on a provider with no audio input asks this of the whole conversation, so it reads it and copies none
+-- A session gone on with asks this of its whole conversation, so it reads it and copies none
 -- of it: a copy of each message made the agent loop quadratic (22 ms a request at 1000 messages).
 local function bench_holds_audio_of_1000_messages(b: Bench.B)
   local history = agent_fixture.history(500, 100)

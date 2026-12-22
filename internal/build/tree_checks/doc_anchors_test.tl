@@ -1,6 +1,6 @@
 --- [`internal.build.tree_checks.docs`]' `anchors` on fixture trees: which records are
 --- doc anchors, and when two of them share a name. The tree's own are
---- held to it by `cosmic fix --check .`, not here.
+--- held to it by `cosmic check .`, not here.
 
 local fixture = require("internal.build.docs_fixture")
 local tree_docs = require("internal.build.tree_checks.docs")

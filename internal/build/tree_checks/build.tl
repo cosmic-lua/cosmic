@@ -127,6 +127,8 @@ launcher_allowed["internal.build.caches_test"] = "names COSMIC_PORTABLE_CACHE as
   "environment it hands a pure function of the cache variables"
 launcher_allowed["internal.build.c.rules_test"] = "names COSMIC_PORTABLE_CACHE in the environment it hands " ..
   "c.own_caches, a pure function, and reads none from its own process"
+launcher_allowed["internal.build.confine_tool_test"] = "names COSMIC_PORTABLE_CACHE in the environment of a " ..
+  "fake program it confines, which only makes and lists that directory, and reads none from its own process"
 launcher_allowed["internal.build.declared_key_test"] = "names COSMIC_PORTABLE_CACHE as a variable of the " ..
   "environment a spec it keys holds, and reads none from its own process"
 launcher_allowed["internal.build.launcher_test"] = "renders the launcher's text with internal.build.launcher and runs " ..
@@ -176,7 +178,10 @@ function tree_build.sealed_launch(db: Build, unsealed: {string:boolean},
   local seen: mut {string: boolean} = {}
   for _, row in ipairs(rows) do
     local named = false
-    for line in String.lines(row:text(2)) do
+    local source = row:text(2)
+    -- The lines are read only of a source that holds either name.
+    local holds = source:find("COSMIC_PORTABLE_", 1, true) ~= nil or source:find('"--artifact', 1, true) ~= nil
+    for line in String.lines(if holds then source else "" end) do
       if line:find("^%s*%-%-") == nil and
           (line:find("COSMIC_PORTABLE_", 1, true) ~= nil or line:find('"--artifact', 1, true) ~= nil) then
         named = true

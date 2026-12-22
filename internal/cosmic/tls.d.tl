@@ -142,7 +142,7 @@ local record tls
   -- PEM certificates of roots, or verifies nothing where roots is
   -- false; offers the ALPN protocols of alpn, as `config` does; and
   -- presents identity to a server that asks for a certificate. Nil and
-  -- why where roots holds no certificate it reads, or identity cannot
+  -- why where a block of roots is no certificate it reads, or identity cannot
   -- be read or its key is not its certificate's.
   client: function(roots: string | boolean, alpn?: {string}, identity?: Pair, classical?: boolean): Config?, string
   -- A session of config over the socket fd: a client's asks for

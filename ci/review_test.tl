@@ -10,7 +10,6 @@ local record Seen
   gets: mut {string}
   runs: mut {string}
   started: mut {{string}}
-  mut cwd: string
   mut env: {string:string}
   mut closed: integer
   mut waited: integer
@@ -63,9 +62,8 @@ local function fake(seen: Seen): Review.Host
       end
       return result(0), ""
     end,
-    start = function(argv: {string}, env: {string:string}, cwd: string, log: string): Review.Started?, string
+    start = function(argv: {string}, env: {string:string}, log: string): Review.Started?, string
       seen.started[#seen.started + 1] = argv
-      seen.cwd = cwd
       seen.env = env
       seen.log = log
       if seen.stderr ~= "" then assert(Fs.write(log, seen.stderr)) end
@@ -120,7 +118,7 @@ local function new_seen(tokens: {string}, timeouts: integer): Seen
   for i, token in ipairs(tokens) do
     copy[i] = token
   end
-  return { gets = {}, runs = {}, started = {}, cwd = "", env = {}, closed = 0, waited = 0,
+  return { gets = {}, runs = {}, started = {}, env = {}, closed = 0, waited = 0,
     said = {}, warned = {}, tokens = copy, timeouts = timeouts, status = 3, signal_after = 0,
     userns = false, failing = "", clock = 0, stderr = "", log = "", reads = {}, lingering = false }
 end
@@ -163,12 +161,12 @@ local function test_review_refreshes_the_token_every_four_minutes(tmp: string)
   assert(seen.runs[1] == "/usr/bin/sudo /usr/sbin/sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0" and
       seen.runs[2] == KILL_ALL and seen.runs[3] == KILL and seen.runs[4] == LEFT and #seen.runs == 4,
     table.concat(seen.runs, "|"))
-  -- The pinned driver, as the agent's own user, in that user's copy of the tree (D027).
+  -- The pinned driver, as the agent's own user, in that user's copy of the tree (D027), which the shell enters
+  -- once it is that user: the runner's may not (the review of 2026-12-20 never started).
   local argv = table.concat(assert(seen.started[1]), " ")
-  assert(argv:find("/usr/bin/sudo -n --preserve-env -u cosmic-review /bin/sh -c umask 022 && exec \"$@\" sh " ..
-      "/usr/local/bin/cosmic-review-driver agent ask ", 1, true) == 1,
+  assert(argv:find("/usr/bin/sudo -n --preserve-env -u cosmic-review /bin/sh -c umask 022 && cd \"$1\" && " ..
+      "shift && exec \"$@\" sh " .. tmp .. "/home/cosmic /usr/local/bin/cosmic-review-driver agent ask ", 1, true) == 1,
     argv)
-  assert(seen.cwd == tmp .. "/home/cosmic")
   assert(seen.log == tmp .. "/review-agent.log")
   assert(seen.env["ANTHROPIC_IDENTITY_TOKEN_FILE"] == file)
   assert(seen.env["REVIEW_FIXES"] == tmp .. "/home/fixes")
@@ -235,6 +233,43 @@ local function test_a_failed_agent_says_only_its_complaints(tmp: string)
   seen.stderr = "bash git log --since=1.week\ncosmic: agent: federation: HTTP 401: denied\n"
   assert(Review.review(env(tmp), fake(seen)) == 3)
   assert(#seen.warned == 1 and seen.warned[1] == "cosmic: agent: federation: HTTP 401: denied", seen.warned[1])
+  -- Why it never began, where sudo or the shell refused.
+  local refused = new_seen({ "one" }, 0)
+  refused.stderr = "sudo: a password is required\nsh: what a program the agent ran said\n"
+  assert(Review.review(env(tmp), fake(refused)) == 3)
+  assert(table.concat(refused.warned, "|") == "sudo: a password is required", table.concat(refused.warned, "|"))
+end
+
+--- A rehearsal passes only where the agent reached its credential and
+--- the fix made for it was packed, and hands the agent no Claude variable.
+local function test_a_rehearsal_holds_the_start_and_the_pack(tmp: string)
+  local fix = "/home/fixes/2000-01-01-rehearsal"
+  local function made(root: string): mut {string:string}
+    local step = env(root)
+    assert(Fs.mkdirs(root .. fix))
+    assert(Fs.write(root .. fix .. "/title", "rehearsal\n"))
+    assert(Fs.write(root .. fix .. "/body.md", "rehearsal\n"))
+    return step
+  end
+  local seen = new_seen({ "one" }, 0)
+  seen.status = 2
+  seen.stderr = "cosmic: agent: ask: no credential: set ANTHROPIC_API_KEY\n"
+  assert(Review.rehearse(made(tmp .. "/a"), fake(seen)) == 0, table.concat(seen.warned, "|"))
+  assert(assert(seen.runs[1]):find("/usr/bin/sudo -n -H -u cosmic-review -- /bin/sh -c ", 1, true) == 1, seen.runs[1])
+  assert(seen.env["ANTHROPIC_ORGANIZATION_ID"] == nil and seen.env["ANTHROPIC_FEDERATION_RULE_ID"] == nil)
+  -- One that never began: the shell's own status 2 is no pass.
+  local stopped = new_seen({ "one" }, 0)
+  stopped.status = 2
+  stopped.stderr = "sh: 1: cd: can't cd to /home/cosmic-review/cosmic\n"
+  assert(Review.rehearse(made(tmp .. "/b"), fake(stopped)) == 1)
+  assert(assert(stopped.warned[#stopped.warned]):find("did not reach its credential", 1, true) ~= nil)
+  -- A fix that is not packed.
+  local unpacked = new_seen({ "one" }, 0)
+  unpacked.status = 2
+  unpacked.stderr = seen.stderr
+  unpacked.failing = " bundle create "
+  assert(Review.rehearse(made(tmp .. "/c"), fake(unpacked)) == 1)
+  assert(unpacked.warned[#unpacked.warned] == "review-rehearse: the agent's fix was not packed")
 end
 
 local function test_an_agent_that_succeeds_says_nothing_of_its_tools(tmp: string)

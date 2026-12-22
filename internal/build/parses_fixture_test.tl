@@ -44,7 +44,7 @@ end
 local function test_a_dump_reads_back_as_its_rows(tmp: string)
   local rows = { { "a\tb", 'say "hi"' }, { "x\r\ny", "z" }, { "", "w" } }
   local text = dumped(tmp, "hostile", { "a", "b" }, rows)
-  local back = assert(Csv.parse(text, { delimiter = "\t" }))
+  local back = assert(Csv.decode(text, { delimiter = "\t" }))
   assert(#back == 3)
   for i, row in ipairs(rows) do
     assert(table.concat(assert(back[i]), "|") == table.concat(row, "|"), text)

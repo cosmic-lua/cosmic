@@ -15,6 +15,7 @@ local type importer = require("internal.build.importer")
 local logger = require("internal.build.logger")
 local log = logger.log
 local narrow = require("internal.build.narrow")
+local plural = require("internal.build.plural")
 local tree = require("internal.build.tree")
 local verb_spec = require("cmd.cosmic.verb_spec")
 
@@ -184,7 +185,7 @@ local function run(argv: {string}, at?: string, carried?: string): integer
   if refused then
     -- A failed run has no `build: ` summary ([`cmd/cosmic/verb_spec.tl`]'s `Spec`'s `summarizes_failure`); it says what it wrote.
     log:complain("build: not every file compiled: wrote " .. (if #outputs > 0 then table.concat(outputs, ", ") else "no executable" end) ..
-        (if #report.unbuilt > 0 then ", and held out " .. tostring(#report.unbuilt) .. " program(s)" else "" end) ..
+        (if #report.unbuilt > 0 then ", and held out " .. plural.count(#report.unbuilt, "program") else "" end) ..
         ", " .. clock.took(started))
     return exit_status.uncompiled
   end

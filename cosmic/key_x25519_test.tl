@@ -124,7 +124,7 @@ end
 
 local function test_an_x25519_key_reads_back_from_its_own_pem_and_has_an_rfc_8410_spki()
   local key = Key.generate("x25519")
-  local read = assert(Key.read(key:pem()))
+  local read = assert(Key.decode(key:pem()))
   assert(read.alg == "x25519" and read.public.bytes == key.public.bytes)
   assert(key.public:spki() == "\x30\x2a\x30\x05\x06\x03\x2b\x65\x6e\x03\x21\x00" .. key.public.bytes)
   assert(key.public:jwk()["crv"] == "X25519")
@@ -133,7 +133,7 @@ end
 local function test_an_x25519_pkcs_8_key_whose_secret_is_no_octet_string_is_refused()
   -- PrivateKeyInfo { 0, { 1.3.101.110 }, OCTET STRING { INTEGER 5 } }.
   local der = "\x30\x0f\x02\x01\x00\x30\x05\x06\x03\x2b\x65\x6e\x04\x03\x02\x01\x05"
-  local key, why = Key.read("-----BEGIN PRIVATE KEY-----\n" .. Codec.base64(der) .. "\n-----END PRIVATE KEY-----\n")
+  local key, why = Key.decode("-----BEGIN PRIVATE KEY-----\n" .. Codec.base64(der) .. "\n-----END PRIVATE KEY-----\n")
   assert(key == nil, "refused")
   assert(why.message:find("an x25519 private key is an OCTET STRING of its secret", 1, true) ~= nil, why.message)
 end

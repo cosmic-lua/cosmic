@@ -245,13 +245,13 @@ local function test_a_project_with_an_empty_journal_fails(dir: string)
   assert(assert(Fs.read(dir .. "/project/JOURNAL.md")) == "\n  \n")
 end
 
---- A journal passes its check, is set aside for `fix --check`, and is
+--- A journal passes its check, is set aside for `cosmic check`, and is
 --- put back after it.
 local function test_a_project_with_a_journal_passes_that_check(dir: string)
   local status, said = graded_with_journal(dir, "**Log**\n\n1. tried it\n")
   assert(status == 1, said) -- the fake builds no kv
   assert(said:find("check: ok   JOURNAL.md kept, as TASK.md's journal contract asks\n", 1, true), said)
-  assert(said:find("check: ok   " .. dir .. "/bin/cosmic fix --check\n", 1, true), said)
+  assert(said:find("check: ok   " .. dir .. "/bin/cosmic check\n", 1, true), said)
   assert(assert(Fs.read(dir .. "/project/JOURNAL.md")) == "**Log**\n\n1. tried it\n")
   assert(not assert(Fs.status(dir .. "/JOURNAL.md.aside")).exists)
 end
@@ -274,9 +274,9 @@ local function test_a_journal_beside_an_earlier_aside_is_the_one_checked(dir: st
   assert(status == 1, said)
   assert(said:find("is an earlier grading's, beside a new JOURNAL.md", 1, true), said)
   assert(said:find(dir .. "/project/JOURNAL.md is empty\n", 1, true), said)
-  -- The new journal stayed in place through `fix --check`, which the
+  -- The new journal stayed in place through `cosmic check`, which the
   -- fake fails on finding it.
-  assert(said:find("check: FAIL " .. dir .. "/bin/cosmic fix --check\n", 1, true), said)
+  assert(said:find("check: FAIL " .. dir .. "/bin/cosmic check\n", 1, true), said)
   assert(assert(Fs.read(dir .. "/JOURNAL.md.aside")) == "kept\n")
   assert(assert(Fs.read(dir .. "/project/JOURNAL.md")) == " \n")
 end

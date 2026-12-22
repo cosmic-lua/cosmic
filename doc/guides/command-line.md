@@ -2,7 +2,7 @@
 
 <!-- policy: profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } -->
 
-`cosmic` takes a verb, such as `test`, `fix`, `build` or `docs`, or a
+`cosmic` takes a verb, such as `test`, `check`, `fix`, `build` or `docs`, or a
 path to a file to run. The examples here run `cosmic` and show what it
 prints. The Teal ones start it through [`cosmic.child`], the way
 `cosmic test` starts its workers: [`Proc.relaunch`] names the core it runs
@@ -172,7 +172,7 @@ hi: true, bye: false
 hi
 ```
 
-`test`, `fix` and `todos list` take paths the same way. `uses` takes paths
+`test`, `check`, `fix` and `todos list` take paths the same way. `uses` takes paths
 after its symbol. `docs` takes
 words to search for, `sql` one statement, `bom` and `pack` a file,
 `cache clean` the names of caches, and `help` a verb.

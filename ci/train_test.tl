@@ -31,10 +31,16 @@ end
 
 --- The commands that change the checkout or a ref, and say nothing read.
 local SILENT <const>: {string} = { "fetch --no-tags origin ", "checkout --quiet --detach --force " .. "refs/remotes/origin/main",
-  "merge --squash ", "reset --quiet --hard HEAD", "commit --no-verify --quiet --cleanup=verbatim --author=", "push --no-verify " }
+  "merge --squash ", "reset --quiet --hard HEAD", "commit --no-verify --quiet --cleanup=verbatim --author=",
+  "commit --no-verify --quiet --allow-empty --message=", "push --no-verify " }
+
+--- The search of main for the newest share a train landed with.
+local NEWEST_SHARE <const> = "log --max-count=50 --format=%H%n%B%x00 --grep=^Checked-share:  "
 
 local function world(): World
-  return { now = 1000, get = {}, git = {}, api = {}, ran = {}, unknown = {}, status = {}, pushes = {} }
+  return { now = 1000, get = {}, git = { [NEWEST_SHARE .. MAIN] =
+      -- The newest only quotes one, in a pull request's own text.
+      "ab\nQuote\n\nChecked-share: 1/4\n\nWhy.\n\nLanded-from: #8 at 88\n\0\ncd\nFix 9 (#9)\n\nChecked-share: 3/4\nLanded-from: #9 at 99\n\0\n" }, api = {}, ran = {}, unknown = {}, status = {}, pushes = {} }
 end
 
 local function context(w: World): Train.Context
@@ -53,6 +59,7 @@ local function context(w: World): Train.Context
           if path == "collaborators/bob/permission" then body = '{"permission":"read"}' end
           -- No train was made by hand unless the test makes one.
           if body == nil and path == "git/matching-refs/heads/train/hand-" then body = "[]" end
+          if body == nil and path == "git/matching-refs/heads/train/main-" then body = "[]" end
           if path == "collaborators/gone/permission" then
             return { status = 404, headers = {}, body = "{}" }, ""
           end
@@ -70,7 +77,7 @@ local function context(w: World): Train.Context
       end,
       fetch = function(_url: string, _to: string): boolean, string return false, "no fetch" end,
     },
-    repository = "owner/repo", name = "run-77-1", most = 3, push_token = "app-token", now = w.now, writers = {},
+    repository = "owner/repo", name = "run-77-1", most = 3, push_token = "app-token", now = w.now, writers = {}, broken = {},
     git = function(argv: {string}, env?: {string:string}): Train.Ran
       local line = table.concat(argv, " ")
       w.ran[#w.ran + 1] = line
@@ -115,15 +122,22 @@ local function landed_line(number: integer): string
   return ("log --format=%%H --fixed-strings --grep=Landed-from: #%d at aa%d "):format(number, number) .. MAIN
 end
 
+local EPOCH_FILE <const> = "internal/build/harness_epoch.tl"
+
+--- The search of a branch's own commits for a bump of the harness's epoch.
+local function bumps_of(head: string): string
+  return "log --full-history --cc --format=%x00%H --unified=0 base.." .. head .. " -- " .. EPOCH_FILE
+end
+
 --- The trains' own comment `id`, as JSON, saying `text`.
 local function own(id: integer, text: string): string
   return ('{"id":%d,"user":{"login":"github-actions[bot]"},"body":"<!-- cosmic-train -->\\n%s"}'):format(id, text)
 end
 
---- Makes the trains' comment on pull request `number` name its head as `state`.
-local function stands(w: World, number: integer, state: string)
+--- Makes the trains' comment on pull request `number` name its head as `state`, with `more` after it.
+local function stands(w: World, number: integer, state: string, more?: string)
   w.get["issues/" .. tostring(number) .. "/comments?per_page=100"] =
-    "[" .. own(8, "<!-- " .. state .. " aa" .. tostring(number) .. " -->\\nx") .. "]"
+    "[" .. own(8, "<!-- " .. state .. " aa" .. tostring(number) .. (if more ~= nil then " " .. more else "" end) .. " -->\\nx") .. "]"
 end
 
 --- Makes `numbers` open pull requests labelled `labels`,
@@ -133,6 +147,7 @@ local function open(w: World, numbers: {integer}, ...: string)
   for _, number in ipairs(numbers) do
     items[#items + 1] = pull(number, ...)
     local head = "aa" .. tostring(number)
+    w.get["commits/" .. head .. "/check-runs?check_name=review-rehearsal&filter=latest&per_page=100"] = '{"check_runs":[]}'
     w.get["commits/" .. head .. "/check-runs?check_name=gate&filter=latest&per_page=100"] =
       CHECK:format("success", "github-actions")
     w.get["pulls/" .. tostring(number)] = pull(number)
@@ -142,6 +157,7 @@ local function open(w: World, numbers: {integer}, ...: string)
     w.git["log --reverse --no-merges --format=%b base.." .. head] = "Why.\n\nLanded-from: #9 at 99\n"
     w.git["log --reverse --no-merges --format=%an <%ae> base.." .. head] = "A <a@b>\n"
     w.git["diff --name-only --no-renames -z base " .. head] = "a.tl\0"
+    w.git[bumps_of(head)] = ""
     w.git["merge-tree --write-tree --no-messages " .. MAIN .. " " .. head] = "tree" .. head .. "\n"
     w.git[landed_line(number)] = ""
   end
@@ -165,6 +181,9 @@ local function train(w: World, numbers: {integer}, status: string, conclusion: s
     w.git["log -1 --format=%B " .. commit] = ("Fix (#%d)\n\nLanded-from: #9 at 99\n\nLanded-from: #%d at aa%d\n\n"):format(
       number, number, number)
   end
+  -- The jobs of a failed run say nothing unless the test has them say it.
+  w.get["actions/runs/3/jobs?filter=latest&per_page=100"] = '{"jobs":[]}'
+  w.git["log -1 --format=%B " .. TRAIN_SHA] = "Fix (#1)\n\nChecked-share: 2/4\nLanded-from: #1 at aa1\n"
   w.git["merge-base --is-ancestor " .. TRAIN_SHA .. " " .. MAIN] = "!"
   w.git["merge-base --is-ancestor " .. MAIN .. " " .. TRAIN_SHA] = ""
   w.git["rev-list --reverse " .. MAIN .. ".." .. TRAIN_SHA] = table.concat(commits, "\n") .. "\n"
@@ -199,11 +218,13 @@ local function test_a_train_is_built_of_the_ready_pull_requests()
   assert(said == "not ready, it is a draft: #3\ntrain/run-77-1 holds 2: #2, #1", said)
   local first = assert(at(w.ran, "commit --no-verify --quiet --cleanup=verbatim --author=A <a@b> --message=Fix 2 (#2)\n\nWhy."))
   local message = assert(w.ran[first])
-  assert(message:sub(-#"\n\nLanded-from: #2 at aa2\n") == "\n\nLanded-from: #2 at aa2\n", message)
+  -- The share follows the one main landed last.
+  local ends <const> = "\n\nLanded-from: #9 at 99\n\nChecked-share: 4/4\nLanded-from: #2 at aa2\n"
+  assert(message:sub(-#ends) == ends, message)
   assert(w.ran[#w.ran] == NEW_TRAIN, w.ran[#w.ran])
   assert(#w.pushes == 1 and assert(w.pushes[1])["GIT_CONFIG_VALUE_0"] == "AUTHORIZATION: basic eC1hY2Nlc3MtdG9rZW46YXBwLXRva2Vu")
   local on = "<!-- cosmic-train -->\\nOn [`train/run-77-1`](https://github.com/owner/repo/actions/workflows/ci.yml" ..
-    "?query=branch%3Atrain%2Frun-77-1), which holds #2, #1. It lands when the train's full tests pass."
+    "?query=branch%3Atrain%2Frun-77-1), which holds #2, #1. It lands when the train's tests pass."
   assert(#w.api == 2 and at(w.api, "POST issues/2/comments") == 1 and at(w.api, "POST issues/1/comments") == 2)
   assert(assert(w.api[1]):gsub("\\/", "/"):find(on, 1, true) ~= nil, w.api[1])
 end
@@ -328,7 +349,7 @@ local function moving(w: World): Train.Context
   local c = context(w)
   local git = c.git
   return {
-    client = c.client, repository = c.repository, name = c.name, most = c.most, push_token = c.push_token, now = c.now, writers = {},
+    client = c.client, repository = c.repository, name = c.name, most = c.most, push_token = c.push_token, now = c.now, writers = {}, broken = {},
     git = function(argv: {string}, env?: {string:string}): Train.Ran
       if table.concat(argv, " ") == TO_MAIN then
         w.git["merge-base --is-ancestor " .. TRAIN_SHA .. " " .. MAIN] = ""
@@ -463,6 +484,19 @@ local function test_the_newest_gate_decides()
   end
 end
 
+--- A rehearsal of the weekly review that failed holds its pull request
+--- back; one that passed does not, and most pull requests have none.
+local function test_a_failed_rehearsal_stays_out()
+  for _, conclusion in ipairs({ "failure", "success" }) do
+    local w = world()
+    w.get["git/matching-refs/heads/train/run-"] = "[]"
+    open(w, { 1 })
+    w.get["commits/aa1/check-runs?check_name=review-rehearsal&filter=latest&per_page=100"] =
+      CHECK:format(conclusion, "github-actions")
+    assert((step(w):find("holds 1: #1", 1, true) ~= nil) == (conclusion == "success"), conclusion)
+  end
+end
+
 --- Where no suspect can board, the others do.
 local function test_a_suspect_that_cannot_board_starves_no_other()
   local w = world()
@@ -528,8 +562,8 @@ local function test_a_second_failure_halves_the_train()
     -- What is said is read after it.
     for number = 1, 4 do
       local body = request.body or ""
-      if request.method ~= "GET" and body:find("<!-- suspect aa" .. tostring(number) .. " -->", 1, true) ~= nil then
-        stands(w, number, "suspect")
+      if request.method ~= "GET" and body:find("<!-- suspect aa" .. tostring(number) .. " 2 -->", 1, true) ~= nil then
+        stands(w, number, "suspect", "2")
       elseif request.method == "PATCH" and number == 4 and request.url:find("comments/8", 1, true) ~= nil and
           body:find("Waits for", 1, true) ~= nil then
         w.get["issues/4/comments?per_page=100"] = "[" .. own(8, "Waits") .. "]"
@@ -542,13 +576,16 @@ local function test_a_second_failure_halves_the_train()
   for number = 1, 3 do
     local told = assert(w.api[number])
     assert(told:find("POST issues/" .. tostring(number) .. "/comments", 1, true) == 1 and
-        told:find("<!-- suspect aa" .. tostring(number) .. " -->\\nOff [", 1, true) ~= nil and
+        told:find("<!-- suspect aa" .. tostring(number) .. " 2 -->\\nOff [", 1, true) ~= nil and
         told:find("which failed. Smaller trains", 1, true) ~= nil, told)
   end
   assert(w.api[4] == 'PATCH issues/comments/8 {"body":"<!-- cosmic-train -->\\nWaits for the next train."}', w.api[4])
   -- One on the next train is a suspect still, for a train that is built anew.
-  assert(assert(w.api[5]):find("<!-- suspect aa1 -->\\nOn [", 1, true) ~= nil and #w.api == 6, w.api[5])
+  assert(assert(w.api[5]):find("<!-- suspect aa1 2 -->\\nOn [", 1, true) ~= nil and #w.api == 6, w.api[5])
   assert(said:find("train/run-77-1 holds 2: #1, #2", 1, true) ~= nil, said)
+  -- It runs the share the failed one ran, not main's next, so the tests that failed run again.
+  local first = assert(at(w.ran, "commit --no-verify --quiet --cleanup=verbatim --author=A <a@b> --message=Fix 1 (#1)"))
+  assert(assert(w.ran[first]):find("\n\nChecked-share: 2/4\nLanded-from: #1 at aa1\n", 1, true) ~= nil, w.ran[first])
 end
 
 --- One locked since, which takes no comment, stops nothing: it waits.
@@ -572,9 +609,410 @@ local function test_one_pushed_to_since_is_no_suspect()
   train(w, { 1, 2 }, "completed", "failure", 2)
   w.git["log -1 --format=%B c1"] = "Fix (#1)\n\nLanded-from: #1 at 0de\n"
   step(w)
-  assert(assert(w.api[1]):find("POST issues/2/comments", 1, true) == 1 and assert(w.api[1]):find("<!-- suspect aa2 -->", 1, true) ~= nil)
+  assert(assert(w.api[1]):find("POST issues/2/comments", 1, true) == 1 and assert(w.api[1]):find("<!-- suspect aa2 2 -->", 1, true) ~= nil)
   assert(assert(w.api[2]):find("POST issues/1/comments", 1, true) == 1 and
       assert(w.api[2]):find("failed with an older push", 1, true) ~= nil and w.api[2]!:find("suspect", 1, true) == nil, w.api[2])
+end
+
+--- A failed job `id` named `name` of run `run`, whose annotations are `messages`.
+local function failed_job(w: World, run: integer, id: integer, name: string, messages: {string})
+  -- The gate fails with any other.
+  w.get["actions/runs/" .. tostring(run) .. "/jobs?filter=latest&per_page=100"] = '{"jobs":[' ..
+    (if name == "ci" then "" else '{"id":99,"name":"ci","conclusion":"failure"},' end) ..
+    ('{"id":%d,"name":"%s","conclusion":"failure"},{"id":98,"name":"product","conclusion":"success"}]}'):format(id, name)
+  w.get["check-runs/99/annotations?per_page=100"] = "[]"
+  local notes: mut {string} = {}
+  for _, message in ipairs(messages) do
+    notes[#notes + 1] = '{"annotation_level":"failure","message":"' .. message .. '"}'
+  end
+  w.get["check-runs/" .. tostring(id) .. "/annotations?per_page=100"] = "[" .. table.concat(notes, ",") .. "]"
+end
+
+local ALONE <const> = "a10e"
+local MADE <const> = "log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ " .. ALONE
+local ALONE_RUN <const> = "actions/workflows/ci.yml/runs?event=push&branch=train/main-6-1&head_sha=" .. ALONE .. "&per_page=1"
+--- The jobs of the run of main alone.
+local MAINS_JOBS <const> = "actions/runs/4/jobs?filter=latest&per_page=100"
+local MAIN_ALONE <const> = PUSH .. "--force-with-lease=refs/heads/train/main-77-1: " .. TO .. "HEAD:refs/heads/train/main-77-1"
+
+--- Makes `train/main-6-1`, main alone with the share line `share`, whose run 4 of ci is `status`, `conclusion`, `attempt`.
+local function main_alone(w: World, share: string, status: string, conclusion: string, attempt: integer)
+  w.get["git/matching-refs/heads/train/main-"] = '[{"ref":"refs/heads/train/main-6-1","object":{"sha":"' .. ALONE .. '"}}]'
+  w.git["rev-parse " .. ALONE .. "^"] = "mainsha\n"
+  w.git["rev-parse " .. MAIN] = "mainsha\n"
+  w.git[MADE] = "1970-01-01T00:10:00Z\n"
+  w.git["log -1 --format=%B " .. ALONE] = "Test main alone\n\nChecked-share: " .. share .. "\n"
+  w.get[ALONE_RUN] = ('{"workflow_runs":[{"id":4,"status":"%s","conclusion":%s,"updated_at":"1970-01-01T00:15:00Z","run_attempt":%d}]}'):format(
+    status, if conclusion == "" then "null" else '"' .. conclusion .. '"' end, attempt)
+end
+
+--- One that fails alone, and several that fail in the checked suites alone,
+--- wait for a run of main alone, of the same share; several that fail
+--- elsewhere are halved with none.
+local function test_main_is_tested_alone_before_one_is_blamed()
+  local cases: {{members: {integer}, job: string, alone: boolean}} = {
+    { members = { 1 }, job = "linux-x86_64", alone = true },
+    { members = { 1, 2 }, job = "linux-x86_64-checked-2of4", alone = true },
+    { members = { 1, 2 }, job = "linux-x86_64-checked-narrowing-2of4", alone = true },
+    { members = { 1, 2 }, job = "linux-x86_64", alone = false },
+  }
+  for i, case in ipairs(cases) do
+    local w = world()
+    open(w, case.members)
+    train(w, case.members, "completed", "failure", 2)
+    failed_job(w, 3, 8, case.job, { "test: FAIL  a.b_test test_c: a.b_test:1: no" })
+    local said = step(w)
+    local where = "case " .. tostring(i) .. ": " .. said
+    if case.alone then
+      assert(said == "train/run-5-1 failed: train/main-77-1 runs main alone first", where)
+      assert(at(w.ran, "commit --no-verify --quiet --allow-empty --message=Test main alone, which train/run-5-1 failed on\n\nChecked-share: 2/4") ~= nil, where)
+      assert(at(w.ran, "checkout --quiet --detach --force " .. MAIN) == #w.ran - 2, where)
+      assert(w.ran[#w.ran] == MAIN_ALONE and #w.api == 0 and #w.pushes == 1, where)
+    else
+      assert(said:find("suspects (2)", 1, true) ~= nil and at(w.ran, MAIN_ALONE) == nil, where)
+    end
+  end
+end
+
+--- While main alone is in its run the train waits; a run of another share,
+--- of a main that moved since, or an old one says nothing.
+local function test_a_failed_train_waits_for_the_run_of_main_alone()
+  local function after(prepare: function(w: World)): string
+    local w = world()
+    open(w, { 1 })
+    train(w, { 1 }, "completed", "failure", 2)
+    failed_job(w, 3, 8, "linux-x86_64", { "test: FAIL  a.b_test test_c: no" })
+    main_alone(w, "2/4", "in_progress", "", 1)
+    prepare(w)
+    local said = step(w)
+    assert(#w.api == 0, table.concat(w.api, "|"))
+    return said
+  end
+  local waits = after(function(_w: World) end)
+  assert(waits == "train/run-5-1 failed: main alone is in its run 4: in_progress", waits)
+  local old = after(function(w: World)
+    w.git[MADE] = "1969-12-31T20:00:00Z\n"
+    w.get[ALONE_RUN] = assert(w.get[ALONE_RUN]):gsub("1970%-01%-01T00:15", "1969-12-31T20:00")
+  end)
+  assert(old == waits, old)
+  local begins = after(function(w: World) w.get[ALONE_RUN] = '{"workflow_runs":[]}' end)
+  assert(begins == "train/run-5-1 failed: train/main-6-1 has no run of ci yet", begins)
+  local others: {function(w: World)} = {
+    function(w: World) main_alone(w, "1/4", "in_progress", "", 1) end,
+    function(w: World) w.git["rev-parse " .. MAIN] = "moved\n" end,
+    -- One that is old is waited for while it runs.
+    function(w: World)
+      main_alone(w, "2/4", "completed", "failure", 1)
+      w.get[ALONE_RUN] = assert(w.get[ALONE_RUN]):gsub("1970%-01%-01T00:15", "1969-12-31T20:00")
+    end,
+    -- One that ran less than the train did.
+    function(w: World)
+      failed_job(w, 3, 8, "macos-aarch64", { "test: FAIL  a.b_test test_c: no" })
+    end,
+  }
+  for _, prepare in ipairs(others) do
+    local said = after(prepare)
+    assert(said:find("train/main-77-1 runs main alone first", 1, true) ~= nil, said)
+  end
+end
+
+--- Where main alone fails all that the train failed, whatever else each
+--- message holds, its pull requests are held and nobody is blamed; the
+--- owner of the first alone is told anew, with what landed since main last
+--- passed. The rest board without them.
+local function test_a_broken_main_puts_nobody_off()
+  local w = world()
+  open(w, { 1, 2, 3 })
+  w.get["issues/2/comments?per_page=100"] = "[" .. own(8, "x") .. "]"
+  train(w, { 1, 2 }, "completed", "failure", 2)
+  failed_job(w, 3, 8, "linux-x86_64-checked-2of4", { "test: FAIL  a.b_test test_c: took 3 s" })
+  main_alone(w, "2/4", "completed", "failure", 1)
+  failed_job(w, 4, 9, "linux-x86_64-checked-2of4", { "test: FAIL  a.b_test test_c: took 4 s", "test: FAIL  a.b_test test_d: no" })
+  w.git["log --max-count=50 --format=%H%n%B%x00 --grep=^Checked-share: 2/4 " .. MAIN] =
+    "ff\nQuote\n\nChecked-share: 2/4\n\nWhy.\n\nLanded-from: #6 at 66\n\0\n01d\nFix 5 (#5)\n\nChecked-share: 2/4 wide\nLanded-from: #5 at 55\n\0\n"
+  w.git["log --max-count=50 --format=%s 01d.." .. MAIN] = "Break it (#7)\n"
+  local c = context(w)
+  local send = c.client.send
+  c.client.send = function(request: GithubApi.Request): GithubApi.Reply?, string
+    -- What is said is read after it.
+    for number = 1, 2 do
+      if (request.body or ""):find("<!-- held aa" .. tostring(number) .. " " .. ALONE .. " -->", 1, true) ~= nil then
+        stands(w, number, "held", ALONE)
+      end
+    end
+    return send(request)
+  end
+  local said = Train.step(c)
+  assert(#w.unknown == 0, table.concat(w.unknown, "\n"))
+  local first, second = (assert(w.api[1]):gsub("\\/", "/")), assert(w.api[2])
+  assert(first:find("POST issues/1/comments", 1, true) == 1 and second:find("PATCH issues/comments/8", 1, true) == 1,
+    first .. second)
+  assert(first:find("failed as main does without this change: https://github.com/owner/repo/actions/runs/4", 1, true) ~= nil and
+      first:find("test_d", 1, true) ~= nil and first:find("Break it (#7)", 1, true) ~= nil and first:find("at 01d", 1, true) ~= nil, first)
+  assert(said:find("main fails the same tests alone", 1, true) ~= nil and
+      said:find("not ready, main fails the same tests: #1", 1, true) ~= nil and
+      said:find("train/run-77-1 holds 1: #3", 1, true) ~= nil, said)
+  assert(at(w.ran, PUSH .. "--force-with-lease=refs/heads/train/main-6-1:") == nil, "main alone goes while it speaks for main")
+end
+
+--- Where the train fails a test main alone does not, or main alone passed,
+--- the change is at fault.
+local function test_a_failure_main_does_not_have_is_the_changes()
+  for _, main_too in ipairs({ true, false }) do
+    local w = world()
+    open(w, { 1 })
+    train(w, { 1 }, "completed", "failure", 2)
+    failed_job(w, 3, 8, "linux-x86_64", { "test: FAIL  a.b_test test_c: no", "test: FAIL  a.b_test test_new: no" })
+    main_alone(w, "2/4", "completed", if main_too then "failure" else "success" end, 1)
+    if main_too then failed_job(w, 4, 9, "linux-x86_64", { "test: FAIL  a.b_test test_c: no" }) end
+    assert(step(w):find("put off, since it fails alone: #1", 1, true) ~= nil)
+    assert(assert(w.api[1]):find("<!-- off aa1 -->", 1, true) ~= nil, w.api[1])
+  end
+end
+
+--- Where a run's list may be longer than GitHub shows, a failure that main
+--- alone shares holds the train; with none in common nobody can tell.
+local function test_a_list_that_is_cut_short_blames_nobody_for_the_rest()
+  for _, shared in ipairs({ true, false }) do
+    local w = world()
+    open(w, { 1 })
+    train(w, { 1 }, "completed", "failure", 2)
+    failed_job(w, 3, 8, "linux-x86_64", { "test: FAIL  a.b_test test_1: no", "test: FAIL  a.b_test test_z: no" })
+    main_alone(w, "2/4", "completed", "failure", 2)
+    local ten: mut {string} = {}
+    for i = 1, 10 do
+      ten[i] = "test: FAIL  a.b_test test_" .. (if shared then "" else "x" end) .. tostring(i) .. ": no"
+    end
+    failed_job(w, 4, 9, "linux-x86_64", ten)
+    local said = step(w)
+    assert(assert(w.api[1]):find(if shared then "<!-- held aa1 " .. ALONE else "<!-- off aa1 -->" end, 1, true) ~= nil, said)
+    assert((assert(w.api[1]):find("could not be tested whole", 1, true) ~= nil) == not shared, w.api[1])
+  end
+end
+
+--- A run of main alone that gave no whole answer for the job the train
+--- failed in has its failed jobs run again once; then, as where its push
+--- started none, the change is put off and the comment says that main
+--- could not be compared. Two that say nothing twice are the same failure.
+local function test_main_alone_that_gives_no_answer_runs_again_once()
+  local c <const> = '"test: FAIL  a.b_test test_c: no"'
+  local record Case
+    --- What the train's failed job says, and main alone's jobs, as [name, conclusion, message].
+    says: string
+    --- What its runner says besides.
+    also?: string
+    --- That job, linux-x86_64 where not given.
+    job?: string
+    jobs: {{string}}
+    --- The mark the first and the second attempt give, "" for the jobs run again.
+    marks: {string}
+    note: boolean
+  end
+  local cases: {Case} = {
+    -- The runner was lost, or the job never ran.
+    { says = c, jobs = { { "linux-x86_64", "cancelled", "" } }, marks = { "", "off" }, note = true },
+    { says = c, jobs = { { "linux-x86_64", "failure", "" } }, marks = { "", "off" }, note = true },
+    { says = c, jobs = { { "linux-x86_64", "failure", '"The process /usr/bin/git failed"' } }, marks = { "", "off" }, note = true },
+    { says = c, jobs = { { "train ref", "failure", '"error: no"' } }, marks = { "", "off" }, note = true },
+    { says = c, jobs = { { "linux-x86_64", "skipped", "" }, { "train ref", "failure", '"error: no"' } }, marks = { "", "off" }, note = true },
+    -- Another job of main alone failed; this one answered.
+    { says = c, jobs = { { "linux-x86_64", "success", "" }, { "check", "failure", '"error: no"' } }, marks = { "off", "off" }, note = false },
+    { says = c, jobs = { { "linux-x86_64", "failure", (c:gsub("test_c", "test_d")) } }, marks = { "off", "off" }, note = false },
+    { says = c, also = "The hosted runner lost communication with the server.", jobs = { { "linux-x86_64", "failure", c } }, marks = { "held", "held" }, note = false },
+    { says = c, jobs = { { "linux-x86_64", "failure", c }, { "check", "cancelled", "" } }, marks = { "", "held" }, note = false },
+    -- The gate alone failed, for a C function no share entered.
+    { says = '"core/x.c:f: a C function no test enters"', job = "ci", jobs = { { "linux-x86_64", "failure", c }, { "ci", "failure", c } },
+      marks = { "off", "off" }, note = false },
+    -- Said by nobody, main's own gate fails with its other job, or by itself.
+    { says = "", job = "ci", jobs = { { "macos-aarch64", "failure", c }, { "ci", "failure", "" } }, marks = { "", "off" }, note = true },
+    { says = "", job = "ci", jobs = { { "ci", "failure", "" } }, marks = { "held", "held" }, note = false },
+    -- The train's job was ended by the clock.
+    { says = "", jobs = { { "linux-x86_64", "cancelled", "" } }, marks = { "", "held" }, note = false },
+    { says = "", jobs = { { "train ref", "failure", '"error: no"' } }, marks = { "", "off" }, note = true },
+    { says = "", jobs = { { "linux-x86_64", "failure", c } }, marks = { "held", "held" }, note = false },
+    { says = "", jobs = { { "linux-x86_64", "success", "" }, { "check", "cancelled", "" } }, marks = { "off", "off" }, note = false },
+  }
+  for i, case in ipairs(cases) do
+    for attempt, mark in ipairs(case.marks) do
+      local w = world()
+      open(w, { 1 })
+      train(w, { 1 }, "completed", "failure", 2)
+      failed_job(w, 3, 8, case.job or "linux-x86_64", if case.says == "" then {} else { (case.says:gsub('"', "")), case.also or "Process completed with exit code 1." } end)
+      main_alone(w, "2/4", "completed", "failure", attempt)
+      -- Only a wide train is held to what the gate joins.
+      if case.job ~= nil then main_alone(w, "2/4 wide", "completed", "failure", attempt) end
+      local jobs: mut {string} = {}
+      for id, job in ipairs(case.jobs) do
+        jobs[id] = ('{"id":%d,"name":"%s","conclusion":"%s"}'):format(40 + id, assert(job[1]), assert(job[2]))
+        w.get["check-runs/" .. tostring(40 + id) .. "/annotations?per_page=100"] =
+          if job[3] == "" then "[]" else '[{"annotation_level":"failure","message":' .. assert(job[3]) .. "}]" end
+      end
+      w.get[MAINS_JOBS] = '{"jobs":[' .. table.concat(jobs, ",") .. "]}"
+      local said = step(w)
+      local where = "case " .. tostring(i) .. " attempt " .. tostring(attempt) .. ": " .. said .. table.concat(w.api, "|")
+      if mark == "" then
+        assert(#w.api == 1 and at(w.api, "POST actions/runs/4/rerun-failed-jobs") == 1 and #w.pushes == 0, where)
+        assert(said:find("its failed jobs run again", 1, true) ~= nil, where)
+      else
+        local told = assert(w.api[1], where)
+        assert(told:find("<!-- " .. mark .. " aa1 ", 1, true) ~= nil, where)
+        assert((told:find("Main alone could not be tested whole", 1, true) ~= nil) == case.note, where)
+      end
+    end
+  end
+  local w = world()
+  open(w, { 1 })
+  train(w, { 1 }, "completed", "failure", 2)
+  failed_job(w, 3, 8, "linux-x86_64", { "test: FAIL  a.b_test test_c: no" })
+  main_alone(w, "2/4", "completed", "failure", 1)
+  w.get[ALONE_RUN] = '{"workflow_runs":[]}'
+  w.git[MADE] = "1969-12-31T23:40:00Z\n"
+  step(w)
+  local told = assert(w.api[1])
+  assert(told:find("<!-- off aa1 -->", 1, true) ~= nil and told:find("its push started no run of ci", 1, true) ~= nil, told)
+end
+
+--- A compiler's line is the same failure in another checkout.
+local function test_a_path_of_the_checkout_tells_no_failure_apart()
+  local w = world()
+  open(w, { 1 })
+  train(w, { 1 }, "completed", "failure", 2)
+  failed_job(w, 3, 8, "linux-x86_64", { "/home/runner/work/cosmic/f13bdf/core/read.c:42:34: error: no" })
+  main_alone(w, "2/4", "completed", "failure", 1)
+  failed_job(w, 4, 9, "linux-x86_64", { "/home/runner/work/cosmic/742/core/read.c:40:34: error: no" })
+  step(w)
+  assert(assert(w.api[1]):find("<!-- held aa1 ", 1, true) ~= nil, w.api[1])
+end
+
+--- A held mark goes on the very head that failed, and on none that takes no comment.
+local function test_only_the_head_that_failed_is_held()
+  local w = world()
+  open(w, { 1, 2, 3 })
+  local listed <const> = "pulls?state=open&base=main&sort=created&direction=asc&per_page=100"
+  w.get[listed] = assert(w.get[listed]):gsub('"number":2,', '"number":2,"locked":true,')
+  train(w, { 1, 2, 3 }, "completed", "failure", 2)
+  w.git["log -1 --format=%B c1"] = "Fix (#1)\n\nLanded-from: #1 at 0de\n"
+  failed_job(w, 3, 8, "linux-x86_64-checked-2of4", { "test: FAIL  a.b_test test_c: no" })
+  main_alone(w, "2/4", "completed", "failure", 1)
+  failed_job(w, 4, 9, "linux-x86_64-checked-2of4", { "test: FAIL  a.b_test test_c: no" })
+  w.git["log --max-count=50 --format=%H%n%B%x00 --grep=^Checked-share: 2/4 " .. MAIN] = ""
+  step(w)
+  local held: mut {string} = {}
+  for _, call in ipairs(w.api) do
+    if call:find("<!-- held ", 1, true) ~= nil then
+      held[#held + 1] = call:match("issues/%d+") or call
+    end
+  end
+  assert(table.concat(held, " ") == "issues/3", table.concat(w.api, "|"))
+end
+
+--- One pushed to since its lone train failed costs no run of main alone.
+local function test_a_stale_head_asks_nothing_of_main()
+  local w = world()
+  open(w, { 1 })
+  train(w, { 1 }, "completed", "failure", 2)
+  w.git["log -1 --format=%B c1"] = "Fix (#1)\n\nLanded-from: #1 at 0de\n"
+  failed_job(w, 3, 8, "linux-x86_64", { "test: FAIL  a.b_test test_c: no" })
+  local said = step(w)
+  assert(said:find("changed since: #1", 1, true) ~= nil and at(w.ran, MAIN_ALONE) == nil, said)
+end
+
+--- A train that names no share is halved as before; a wide one that fails
+--- elsewhere stays wide.
+local function test_a_train_keeps_what_its_share_says()
+  for message, mark in pairs({ ["Fix\n\nLanded-from: #1 at aa1\n"] = "0wide", ["Fix\n\nChecked-share: 2/4 wide\nLanded-from: #1 at aa1\n"] = "2wide" }) do
+    local w = world()
+    open(w, { 1, 2 })
+    train(w, { 1, 2 }, "completed", "failure", 2)
+    w.git["log -1 --format=%B " .. TRAIN_SHA] = message
+    failed_job(w, 3, 8, if mark == "0wide" then "linux-x86_64-checked-2" else "linux-x86_64" end, { "test: FAIL  a.b_test test_c: no" })
+    step(w)
+    assert(assert(w.api[1]):find("<!-- suspect aa1 " .. mark .. " -->", 1, true) ~= nil, w.api[1])
+  end
+  local w = world()
+  w.get["git/matching-refs/heads/train/run-"] = "[]"
+  open(w, { 1 })
+  stands(w, 1, "suspect", "0wide")
+  step(w)
+  local made = assert(w.ran[assert(at(w.ran, "commit --no-verify"))])
+  assert(made:find("\nChecked-share: 4/4 wide\n", 1, true) ~= nil, made)
+end
+
+--- Where a job failed that only a wide train is sure to run, main alone
+--- and the smaller trains are wide, whatever they change.
+local function test_what_failed_wide_is_looked_for_wide()
+  local cases: {string:boolean} = { ["macos-aarch64"] = true, ["linux-x86_64-checked-1"] = true,
+    ["linux-x86_64-checked-2"] = true, ["linux-x86_64-checked-3"] = true, ["ci"] = true,
+    ["linux-x86_64-checked-2of4"] = false, ["linux-x86_64"] = false }
+  for job, wide in pairs(cases) do
+    local line = "Checked-share: 2/4" .. (if wide then " wide" else "" end)
+    local w = world()
+    open(w, { 1 })
+    train(w, { 1 }, "completed", "failure", 2)
+    failed_job(w, 3, 8, job, { "test: FAIL  a.b_test test_c: no" })
+    step(w)
+    local made = assert(w.ran[assert(at(w.ran, "commit --no-verify --quiet --allow-empty"))])
+    assert(made:sub(-#line) == line, job .. ": " .. made)
+    -- Main alone does not fail so.
+    w = world()
+    open(w, { 1, 2 })
+    train(w, { 1, 2 }, "completed", "failure", 2)
+    failed_job(w, 3, 8, job, { "test: FAIL  a.b_test test_c: no" })
+    main_alone(w, (line:gsub("^Checked%-share: ", "")), "completed", "success", 1)
+    step(w)
+    assert(assert(w.api[1]):find("<!-- suspect aa1 2" .. (if wide then "wide" else "" end) .. " -->", 1, true) ~= nil, w.api[1])
+    -- The next train of them says so too.
+    w = world()
+    w.get["git/matching-refs/heads/train/run-"] = "[]"
+    open(w, { 1, 2 })
+    stands(w, 1, "suspect", "2" .. (if wide then "wide" else "" end))
+    step(w)
+    local first = assert(w.ran[assert(at(w.ran, "commit --no-verify --quiet --cleanup=verbatim"))])
+    assert(first:find("\n" .. line .. "\nLanded-from: #1 at aa1\n", 1, true) ~= nil, first)
+  end
+end
+
+--- One held already is told in the comment it has, and a failure outside the
+--- shares names no commits.
+local function test_one_held_again_is_not_told_anew()
+  local w = world()
+  open(w, { 1 })
+  stands(w, 1, "held", "0ld")
+  train(w, { 1 }, "completed", "failure", 2)
+  failed_job(w, 3, 8, "linux-x86_64", { "test: FAIL  a.b_test test_c: no" })
+  main_alone(w, "2/4", "completed", "failure", 1)
+  failed_job(w, 4, 9, "linux-x86_64", { "test: FAIL  a.b_test test_c: no" })
+  step(w)
+  local told = assert(w.api[1])
+  assert(told:find("PATCH issues/comments/8", 1, true) == 1 and told:find("<!-- held aa1 " .. ALONE .. " -->", 1, true) ~= nil and
+      told:find("What landed since", 1, true) == nil, told)
+end
+
+--- Once main moved, or the run of main alone is three hours old, its branch
+--- goes and what it held boards.
+local function test_what_a_broken_main_held_boards_again()
+  local cases: {{key: string, answer: string}} = {
+    { key = "rev-parse " .. MAIN, answer = "moved\n" }, { key = ALONE_RUN, answer = "" },
+    { key = "", answer = "" }, { key = "success", answer = "" },
+  }
+  for _, case in ipairs(cases) do
+    local w = world()
+    w.get["git/matching-refs/heads/train/run-"] = "[]"
+    open(w, { 1 })
+    stands(w, 1, "held", ALONE)
+    main_alone(w, "2/4", "completed", "failure", 1)
+    if case.key == ALONE_RUN then
+      w.get[ALONE_RUN] = assert(w.get[ALONE_RUN]):gsub("1970%-01%-01T00:15", "1969-12-31T20:00")
+    elseif case.key == "success" then
+      -- It passed when it ran again: it holds nothing, and still speaks.
+      main_alone(w, "2/4", "completed", "success", 2)
+    elseif case.key ~= "" then
+      w.git[case.key] = case.answer
+    end
+    local said = step(w)
+    local gone = at(w.ran, PUSH .. "--force-with-lease=refs/heads/train/main-6-1:" .. ALONE .. " " .. TO .. ":refs/heads/train/main-6-1") ~= nil
+    assert(gone == (case.key ~= "" and case.key ~= "success") and (said:find("holds 1: #1", 1, true) ~= nil) == (case.key ~= ""), case.key .. ": " .. said)
+  end
 end
 
 --- One that fails alone is put off, and is told what failed: long
@@ -583,6 +1021,7 @@ local function test_one_that_fails_alone_is_put_off()
   local w = world()
   open(w, { 1 })
   train(w, { 1 }, "completed", "failure", 2)
+  main_alone(w, "2/4", "completed", "success", 1)
   w.get["actions/runs/3/jobs?filter=latest&per_page=100"] = '{"jobs":[{"id":8,"conclusion":"failure"}]}'
   w.get["check-runs/8/annotations?per_page=100"] = '[{"annotation_level":"failure","message":"x_test test_y: no' ..
     ("é"):rep(3000) .. '"}]'
@@ -607,7 +1046,7 @@ end
 local function hand(w: World, ...: string): string
   local c = context(w)
   return Train.by_hand({
-    client = c.client, repository = c.repository, name = "", most = 0, push_token = "", now = c.now, writers = {},
+    client = c.client, repository = c.repository, name = "", most = 0, push_token = "", now = c.now, writers = {}, broken = {},
     git = function(argv: {string}, env?: {string:string}): Train.Ran
       if table.concat(argv, " ") == HAND_TO_MAIN then
         w.git["merge-base --is-ancestor " .. TRAIN_SHA .. " " .. MAIN] = ""
@@ -625,11 +1064,14 @@ local function test_a_train_is_built_by_hand()
   stands(w, 1, "off")
   train(w, { 3 }, "in_progress", "", 1)
   w.git["checkout --quiet --detach --force " .. TRAIN_SHA] = ""
+  -- Its share follows that of the train it stands on, or main's.
+  w.git[NEWEST_SHARE .. TRAIN_SHA] = "ab\nFix 3 (#3)\n\nChecked-share: 1/4\nLanded-from: #3 at aa3\n\0\n"
   w.git["diff --name-only --no-renames -z base aa1"] = ".github/workflows/ci.yml\0"
   local said = hand(w, "1", "#2")
   assert(#w.unknown == 0, table.concat(w.unknown, "\n"))
   assert(said:find("train/hand-1-2-1000 is pushed, on train/run-5-1. ", 1, true) == 1, said)
   assert(w.ran[#w.ran] == PUSH .. "origin HEAD:refs/heads/train/hand-1-2-1000" and #w.pushes == 0 and #w.api == 0, w.ran[#w.ran])
+  assert(assert(w.ran[assert(at(w.ran, "commit "))]):find("\nChecked-share: 2/4\nLanded-from: #1 at aa1\n", 1, true) ~= nil)
   -- It stands on none that main moved past.
   w.git["merge-base --is-ancestor " .. MAIN .. " " .. TRAIN_SHA] = "!"
   assert(hand(w, "1", "2"):find("train/hand-1-2-1000 is pushed. ", 1, true) == 1)
@@ -767,6 +1209,43 @@ local function test_a_conflict_is_put_off_only_where_it_is_with_main()
   assert(#w.api == 2 and at(w.api, "POST issues/3/comments") == 2 and at(w.ran, "reset --quiet --hard HEAD") ~= nil)
 end
 
+--- A branch that bumped the harness's epoch before it held main's bump boards only with a token of neither.
+local function test_a_bump_that_met_mains_keeps_neither_value()
+  local function epoch_file(token: string, ...: string): string
+    return 'harness_epoch.epoch = "' .. tostring(select("#", ...) + 1) .. "-" .. token .. '" -- on a conflict\n' ..
+      'harness_epoch.retired = {\n  "' .. table.concat({ ... }, '",\n  "') .. '",\n}\n'
+  end
+  -- Whether a branch that set the token `bumped`, on top of main's bump where `after`, and ends on `merged`, boards.
+  local function boards(bumped: string, merged: string, after?: boolean): boolean
+    local w = world()
+    w.get["git/matching-refs/heads/train/run-"] = "[]"
+    open(w, { 1 })
+    w.git[bumps_of("aa1")] = "\0c0de\n\n@@ -1 +1 @@\n-harness_epoch.epoch = \"1-00000000\"\n+harness_epoch.epoch = \"2-" ..
+      bumped .. '" -- on\n'
+    w.git["show " .. MAIN .. ":" .. EPOCH_FILE] = epoch_file("aaaaaaaa", "00000000", "11111111")
+    w.git["show treeaa1:" .. EPOCH_FILE] = merged
+    w.git['log --max-count=1 --format=%H -S-aaaaaaaa" ' .. MAIN .. " -- " .. EPOCH_FILE] = "ab1e\n"
+    w.git["merge-base --is-ancestor ab1e c0de"] = if after == true then "" else "!" end
+    local said = step(w)
+    if said:find("holds 1: #1", 1, true) ~= nil then return true end
+    assert(said:find("put off: #1", 1, true) == 1, said)
+    assert(assert(w.api[1]):find("harness_epoch_test.tl", 1, true) ~= nil, w.api[1])
+    return false
+  end
+  assert(not boards("bbbbbbbb", epoch_file("bbbbbbbb", "00000000", "11111111")), "it kept its own")
+  assert(not boards("bbbbbbbb", epoch_file("bbbbbbbb", "00000000", "11111111", "aaaaaaaa")), "it kept its own, over main's")
+  assert(not boards("bbbbbbbb", epoch_file("aaaaaaaa", "00000000", "11111111")), "it kept main's")
+  -- What harness_epoch_test.tl has a conflict resolved to: main's token need not be retired.
+  assert(boards("bbbbbbbb", epoch_file("cccccccc", "00000000", "11111111")), "it drew a fresh one")
+  -- On top of main's bump: one kept, and one taken back.
+  assert(boards("bbbbbbbb", epoch_file("bbbbbbbb", "00000000", "11111111", "aaaaaaaa"), true))
+  assert(boards("bbbbbbbb", epoch_file("aaaaaaaa", "00000000", "11111111"), true))
+  -- A bump that landed with another change, whose commits this branch holds, is not this one's.
+  assert(boards("aaaaaaaa", epoch_file("aaaaaaaa", "00000000")) and boards("11111111", epoch_file("aaaaaaaa", "00000000")))
+  -- Unless the branch ends on it, over main's newer one.
+  assert(not boards("11111111", epoch_file("11111111", "00000000")), "it put back a token main retired")
+end
+
 --- One that main holds already is put off; one that git fails for waits,
 --- with a warning, and keeps no other off.
 local function test_one_that_cannot_board_keeps_no_other_off()
@@ -801,7 +1280,7 @@ local function test_a_message_cannot_skip_the_run()
   local said = step(w)
   assert(said:find("holds 3: #1, #2, #3", 1, true) ~= nil, said)
   local message = assert(w.ran[assert(at(w.ran, "commit "))])
-  assert(message:find("Why (Skip CI) (ci skip) [x].\n\nskip-checks = true\n\nLanded-from: #1 at aa1\n", 1, true) ~= nil, message)
+  assert(message:find("Why (Skip CI) (ci skip) [x].\n\nskip-checks = true\n\nChecked-share: 4/4\nLanded-from: #1 at aa1\n", 1, true) ~= nil, message)
 end
 
 --- A branch pushed by hand is left to its owner.

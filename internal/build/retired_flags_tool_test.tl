@@ -24,7 +24,7 @@ local function test_a_retired_top_level_flag_is_refused_with_its_replacement(tmp
     ["--make"] = { "cosmic build", "cosmic test" },
     ["--docs"] = { "cosmic docs" },
     ["--check-types"] = { "cosmic test --check-types" },
-    ["--check-format"] = { "cosmic fix --check" },
+    ["--check-format"] = { "cosmic check" },
   }
   for flag, instead in pairs(replacements) do
     local r = started_with(tmp, { flag, "x.tl" })

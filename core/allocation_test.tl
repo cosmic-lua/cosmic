@@ -36,10 +36,14 @@ local Cipher = require("cosmic.cipher")
 local raw_cipher = require("internal.cosmic.cipher")
 local Codec = require("cosmic.codec")
 local Compress = require("cosmic.compress")
+local Csv = require("cosmic.csv")
+local Dns = require("cosmic.dns")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Html = require("cosmic.html")
+local Slots = require("cosmic.template.slots")
+local raw_html = require("internal.cosmic.html")
 local Http = require("cosmic.http")
 -- The raw trust store, whose loading the roots walk refuses.
 local raw_http = require("internal.cosmic.http")
@@ -251,19 +255,20 @@ end
 
 --- A lookup from a hosts file, which opens no socket, under every
 --- refusal: each raises or returns, no descriptor is left open, and the
---- next lookup returns the same. What it cannot see is c-ares's own heap,
---- which core/memory.h's counters do not cover: the channel is held in a
---- guard (core/guard.h) so that a raise releases it, and the checked
---- core's sanitizers are what would report one left.
+--- next lookup returns the same. c-ares allocates on the counted heap in
+--- this core (core/testing_checked.c), so its allocations are refused too,
+--- and a channel left shows as its blocks.
 local function test_resolve_leaves_no_descriptor_whenever_an_allocation_fails(tmp: string)
   local hosts = tmp .. "/hosts"
   assert(Fs.write(hosts, "192.0.2.1 a.example.test\n2001:db8::1 a.example.test\n"))
   local before = AllocationFixture.next_descriptor(tmp)
+  local bytes, blocks = testing.c_heap()
   local ended = AllocationFixture.under_every_failure(function()
     local found = assert(Net.resolve("a.example.test", { hosts_file = hosts, timeout_ns = Clock.seconds(5) }))
     assert(#found == 2)
   end)
   assert(ended > 0, "answering allocates")
+  AllocationFixture.assert_c_heap(bytes, blocks, "resolving under refusal")
   assert(AllocationFixture.next_descriptor(tmp) == before, "a refused allocation left descriptor " .. tostring(before) .. " open")
 end
 
@@ -274,13 +279,121 @@ local function test_lookup_leaves_no_descriptor_whenever_an_allocation_fails(tmp
   local hosts = tmp .. "/hosts"
   assert(Fs.write(hosts, "192.0.2.1 a.example.test\n"))
   local before = AllocationFixture.next_descriptor(tmp)
+  local bytes, blocks = testing.c_heap()
   local ended = AllocationFixture.under_every_failure(function()
     local answered <close> = assert(socket.lookup("a.example.test", 5000, nil, hosts))
     assert(answered:step(nil, nil))
     assert(#assert(answered:result()) == 1)
   end)
   assert(ended > 0, "starting a lookup allocates")
+  AllocationFixture.assert_c_heap(bytes, blocks, "a lookup under refusal")
   assert(AllocationFixture.next_descriptor(tmp) == before, "a refused allocation left descriptor " .. tostring(before) .. " open")
+end
+
+--- A lookup of records, answered over loopback: the question c-ares makes
+--- and writes, the search, the response it reads and the copy kept for
+--- `answer`. A refusal of any allocation of these, c-ares's own among
+--- them, leaves no descriptor and no block.
+local function test_a_record_lookup_leaves_nothing_whenever_an_allocation_fails(tmp: string)
+  local server <close> = assert(Udp.bind("127.0.0.1", 0))
+  local servers = "127.0.0.1:" .. tostring(server.address.port)
+  local text: Dns.Record = { name = "a.example.test", type = Dns.TXT, class = Dns.IN, cache_flush = false, ttl = 60,
+    txt = { "found" } }
+  local before = AllocationFixture.next_descriptor(tmp)
+  local bytes, blocks = testing.c_heap()
+  local ended = AllocationFixture.under_every_failure(function()
+    local lookup <close> = assert(socket.lookup("a.example.test", 5000, servers, nil, false, Dns.TXT))
+    assert(not lookup:step(nil, nil))
+    local asked = assert(Udp.receive(server, 0))
+    local query = assert(Dns.decode(asked.data))
+    assert(Udp.send(server, assert(Dns.encode({ ...Dns.reply(query), answers = { text } })), asked.address))
+    assert(lookup:wait(5000))
+    local response = assert(lookup:answer())
+    local found = assert(Dns.decode(response))
+    assert(assert(found.answers[1]).name == "a.example.test")
+  end, function()
+    -- A query a refused run left unread is not the next run's.
+    local stale = Udp.receive(server, 0)
+    while stale ~= nil do stale = Udp.receive(server, 0) end
+  end)
+  assert(ended > 0, "a lookup of records allocates")
+  AllocationFixture.assert_c_heap(bytes, blocks, "a record lookup under refusal")
+  assert(AllocationFixture.next_descriptor(tmp) == before, "a refused allocation left descriptor " .. tostring(before) .. " open")
+end
+
+--- With one allocation refused and the rest granted, a lookup of records
+--- still ends, answered or failed: no query is left with no timer to end
+--- it. The server answers each query with the response code `rcode`: 0
+--- ends the query, and 2, a server's failure, has c-ares send it again.
+--- Some run is sent it `sends` times or more before its refusal, which may
+--- have it sent again whatever the code: not each run, as a slow one may
+--- spend a try on c-ares's timer.
+local function ends_whichever_allocation_fails(rcode: integer, sends: integer)
+  local server <close> = assert(Udp.bind("127.0.0.1", 0))
+  local servers = "127.0.0.1:" .. tostring(server.address.port)
+  local bytes, blocks = testing.c_heap()
+  local lookup: raw_socket.Lookup? = nil
+  local ended = false
+  local function begin()
+    lookup = socket.lookup("a.example.test", 200, servers, nil, false, Dns.TXT)
+    ended = lookup == nil
+  end
+  local function advance()
+    local running = lookup
+    if running == nil then return end
+    local _, _ = running:wait(200)
+    ended = running:step(nil, nil)
+  end
+  local walked, most = 0, 0
+  for after = 0, 10000 do
+    local received = 0
+    -- What is granted before the refusal, less what c-ares's part of the run has used of it. The server's own
+    -- allocations, between the parts, are not of the walk.
+    local left = after
+    local spent = false
+    local function part(work: function()): boolean
+      if not spent then testing.fail_allocations(left, true) end
+      local ok, _ = pcall(work)
+      local refused, used = testing.allow_allocations()
+      if refused > 0 then spent = true elseif not spent then left = left - used end
+      return ok
+    end
+    lookup, ended = nil, false
+    ended = not part(begin) or ended
+    local deadline = Clock.monotonic_ns() + Clock.seconds(5)
+    while not ended do
+      local asked = Udp.receive(server, 0)
+      if asked ~= nil then
+        if not spent then received = received + 1 end
+        local query = assert(Dns.decode(asked.data))
+        assert(Udp.send(server, assert(Dns.encode({ ...Dns.reply(query), rcode = rcode })), asked.address))
+      end
+      local _ = part(advance)
+      assert(ended or Clock.monotonic_ns() < deadline, ("the lookup does not end with allocation %d refused"):format(after))
+    end
+    local finished = lookup
+    if finished ~= nil then finished:close() end
+    lookup = nil
+    -- A lookup that did not begin is the collector's to release, and not in a later run's refusal.
+    collectgarbage("collect")
+    -- A query the run ended without reading is not the next run's.
+    local stale = Udp.receive(server, 0)
+    while stale ~= nil do stale = Udp.receive(server, 0) end
+    most = math.max(most, received)
+    if not spent then break end
+    walked = walked + 1
+  end
+  assert(walked > 0, "a lookup of records allocates")
+  assert(most >= sends, ("the query was sent %d times"):format(most))
+  AllocationFixture.assert_c_heap(bytes, blocks, "a record lookup with one refusal")
+end
+
+local function test_a_record_lookup_answered_ends_whichever_allocation_fails()
+  ends_whichever_allocation_fails(0, 1)
+end
+
+local function test_a_record_lookup_sent_again_ends_whichever_allocation_fails()
+  ends_whichever_allocation_fails(2, 2)
 end
 
 --- A unix listener owns its socket file too: a refusal anywhere leaves
@@ -614,6 +727,25 @@ local function test_vector_functions_leave_nothing_whenever_an_allocation_fails(
   assert_c_heap(bytes, blocks, "the vector functions under refusal")
 end
 
+--- The `csv` virtual table holds its arguments, a window on its file and a row's cells in SQLite's allocator; a refusal
+--- of any leaves no block on the C heap, and the readers and the writer of [`cosmic.csv`] read in full when none is.
+local function test_csv_leaves_nothing_whenever_an_allocation_fails(tmp: string)
+  local path = tmp .. "/rows.csv"
+  local text = 'a,b\n1,"x ""y"""\n' .. ("z"):rep(70000) .. ",2\n"
+  assert(Fs.write(path, text))
+  collectgarbage("collect")
+  local bytes, blocks = testing.c_heap()
+  local ended = AllocationFixture.under_every_failure(function()
+    local db = assert(Sqlite.memory())
+    assert(assert(Csv.load(db, "t", { path = path, raw = true })).count == 2)
+    assert(assert(db:one("SELECT b FROM t")):text(1) == 'x "y"')
+    assert(db:close())
+    assert(Csv.encode(assert(Csv.decode(text))) == text and #assert(Csv.table(text)).rows == 2)
+  end)
+  assert(ended > 0, "a load allocates")
+  assert_c_heap(bytes, blocks, "a CSV load under refusal")
+end
+
 --- A vector of four small numbers that differ by `i`, so a corpus of
 --- them has distinct rows, some of them zero-free.
 local function corpus_vector(i: integer): string
@@ -845,7 +977,7 @@ local function test_protobuf_leaves_nothing_whenever_an_allocation_fails()
     assert(#assert(message:repeated_double(3)) == 2 and #assert(message:repeated_int(4)) == 2)
     assert(#message:repeated_bytes(2) == 2 and #message:fields() == 6)
     assert(#assert(message:unfit({})) == 6 and message:unfit({}, true) == nil)
-    assert(assert(Protobuf.read_varint("\x05")).value == 5)
+    assert(assert(Protobuf.decode_varint("\x05")).value == 5)
   end)
   assert(ended > 0, "a message, each string and each list is an allocation")
   assert_c_heap(held, blocks, "reading a message under refusal")
@@ -871,16 +1003,17 @@ local function test_a_protobuf_writer_leaves_nothing_whenever_an_allocation_fail
   assert_c_heap(held, blocks, "writing a message under refusal")
 end
 
---- Monocypher allocates nothing: a key pair and a signature are worked out
---- on the C stack, and the one allocation of each binding is the string it
+--- Ed25519 allocates nothing in the library: the key pair is in the signing
+--- key, a userdata, and the other allocation of each binding is the string it
 --- returns, whose refusal raises and leaves no C memory.
 local function test_sign_leaves_nothing_whenever_an_allocation_fails()
   local seed = string.rep("s", 32)
   collectgarbage("collect")
   local bytes, blocks = testing.c_heap()
   local ended = AllocationFixture.under_every_failure(function()
-    local public = Sign.ed25519_public(seed)
-    local signature = Sign.ed25519(seed, hello)
+    local key = Sign.ed25519_key(seed)
+    local public = Sign.ed25519_public(key)
+    local signature = Sign.ed25519(key, hello)
     assert(#public == 32 and #signature == 64)
     assert(Sign.ed25519_verify(public, hello, signature))
   end)
@@ -907,20 +1040,24 @@ local function test_p256_signing_leaves_nothing_whenever_an_allocation_fails()
   assert_c_heap(bytes, blocks, "P-256 signing under refusal")
 end
 
---- So with the RSA bindings, from a fixed key: drawing one is too slow
---- to repeat once for every allocation the walk refuses, and it makes no
---- allocation of the core's own before the string it returns.
+--- So with the RSA bindings, whose signing key the collector frees, from a
+--- fixed key: drawing one is too slow to repeat once for every allocation
+--- the walk refuses, and it makes no allocation of the core's own before
+--- the string it returns.
 local function test_rsa_signing_leaves_nothing_whenever_an_allocation_fails()
   local secret = rsa_fixture.FIRST
   collectgarbage("collect")
   local bytes, blocks = testing.c_heap()
   local ended = AllocationFixture.under_every_failure(function()
-    local public = Sign.rsa_public(secret)
-    local signature = Sign.rsa(secret, hello)
-    assert(#signature == 256)
+    local key = Sign.rsa_key(secret)
+    local public = Sign.rsa_public(key)
+    -- The second signature takes what the first left in the key.
+    local signature = Sign.rsa(key, hello)
+    assert(#signature == 256 and Sign.rsa(key, hello) == signature)
     assert(Sign.rsa_verify(public, hello, signature))
   end)
   assert(ended > 0, "a key and a signature are each a string")
+  collectgarbage("collect")
   assert_c_heap(bytes, blocks, "RSA signing under refusal")
 end
 
@@ -1014,6 +1151,13 @@ local function test_html_leaves_nothing_whenever_an_allocation_fails()
     assert(Html.raw_attr(Html.escape_css_attr("1, x\0")) == "\\31 \\2c \\20 x\xef\xbf\xbd")
     assert(Html.raw_attr(Html.escape_css_attr("a\u{a0}\u{feff}")) == "a\\a0 \\feff ")
     assert(Html.raw_json((assert(Html.json({ 1 })))) == "[1]")
+    assert(Slots.text("a < b") == "a &lt; b" and Slots.attr("`\0") == "&#96;&#0;")
+    assert(Slots.url("/a?b&c") == "/a?b&amp;c" and Slots.url_part("a b") == "a%20b" and Slots.css("a b") == "a\\20 b")
+    assert(Slots.plain("a < b") == "a &lt; b" and Slots.local_url("/a?b&c") == "/a?b&amp;c")
+    assert(Slots.json((assert(Html.json({ "&" })))) == "[&quot;&amp;&quot;]")
+    assert(Slots.resource_url(raw_html.trust_resource_url("/a&b")) == "/a&amp;b")
+    assert(Slots.selector(raw_html.trust_selector("#a > b")) == "#a &gt; b")
+    assert(Slots.trigger(raw_html.trust_trigger("click from:#a > b")) == "click from:#a &gt; b")
   end)
   assert(ended > 0, "a safe value is an allocation")
   assert_c_heap(bytes, blocks, "escaping under refusal")

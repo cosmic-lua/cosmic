@@ -496,6 +496,65 @@ local function test_a_caa_record_is_its_flags_tag_and_value()
   assert(assert(back.answers[1]).rdata == data)
 end
 
+--- Every param of RFC 9460, one it does not name, and the order they are written in.
+local function test_an_https_record_is_its_priority_target_and_params()
+  local data = "\x00\x01\x03svc\x07example\x00" ..
+    "\x00\x00\x00\x04\x00\x01\x00\x03" ..
+    "\x00\x01\x00\x06\x02h2\x02h3" ..
+    "\x00\x02\x00\x00" ..
+    "\x00\x03\x00\x02\x20\xfb" ..
+    "\x00\x04\x00\x08\xc0\x00\x02\x01\xc6\x33\x64\x07" ..
+    "\x00\x05\x00\x03\x00\x01\xff" ..
+    "\x00\x06\x00\x10\x20\x01\x0d\xb8" .. ("\x00"):rep(11) .. "\x01" ..
+    "\x00\x07\x00\x02/q" ..
+    "\xff\x00\x00\x00"
+  for _, rtype in ipairs({ Dns.HTTPS, Dns.SVCB }) do
+    local svcb = assert(answer_of(answering(rtype, data)).svcb)
+    assert(svcb.priority == 1 and svcb.target == "svc.example" and svcb.no_default_alpn == true and svcb.port == 8443)
+    assert(table.concat(assert(svcb.mandatory), " ") == "1 3" and table.concat(assert(svcb.alpn), " ") == "h2 h3")
+    assert(table.concat(assert(svcb.ipv4hint), " ") == "192.0.2.1 198.51.100.7" and svcb.ech == "\x00\x01\xff")
+    assert(table.concat(assert(svcb.ipv6hint), " ") == "2001:db8::1")
+    local others = assert(svcb.others)
+    assert(others[7] == "/q" and others[65280] == "" and others[1] == nil)
+    local record: Dns.Record = { name = "a", type = rtype, class = Dns.IN, cache_flush = false, ttl = 0, svcb = svcb }
+    assert(answer_of(written({ ...empty(), answers = { record } })).rdata == data)
+  end
+  -- An alias has no params, and each is nil.
+  local alias = assert(answer_of(answering(Dns.HTTPS, "\x00\x00\x01a\x00")).svcb)
+  assert(alias.priority == 0 and alias.target == "a" and alias.no_default_alpn == false)
+  assert(alias.mandatory == nil and alias.alpn == nil and alias.port == nil and alias.ipv4hint == nil)
+  assert(alias.ech == nil and alias.ipv6hint == nil and alias.others == nil)
+end
+
+--- RFC 9460 section 2.2 has a client refuse a param cut short, params out of order and a value not of its shape.
+local function test_an_https_record_of_malformed_params_is_refused()
+  assert(answer_of(answering(Dns.HTTPS, "\x00\x01\x00")).svcb)
+  for _, params in ipairs({
+      -- Cut inside a key, a length and a value.
+      "\x00", "\x00\x03\x00", "\x00\x03\x00\x02\x00",
+      -- A key twice, and one under the key before it.
+      "\x00\x03\x00\x02\x00\x50\x00\x03\x00\x02\x00\x50", "\x00\x03\x00\x02\x00\x50\x00\x02\x00\x00",
+      -- `mandatory`: empty, half a key, itself, a key twice.
+      "\x00\x00\x00\x00", "\x00\x00\x00\x01\x01", "\x00\x00\x00\x02\x00\x00", "\x00\x00\x00\x04\x00\x01\x00\x01",
+      -- `alpn`: empty, an empty name, a name past the value.
+      "\x00\x01\x00\x00", "\x00\x01\x00\x01\x00", "\x00\x01\x00\x02\x02h", "\x00\x01\x00\x04\x02h2\x00",
+      -- `no-default-alpn` with a value, and `port` of one byte and of three.
+      "\x00\x02\x00\x01\x00", "\x00\x03\x00\x01\x50", "\x00\x03\x00\x03\x00\x00\x50",
+      -- `ech` of no bytes.
+      "\x00\x05\x00\x00",
+      -- The hints: empty, and not whole addresses.
+      "\x00\x04\x00\x00", "\x00\x04\x00\x05\xc0\x00\x02\x01\x00", "\x00\x06\x00\x00", "\x00\x06\x00\x04\x20\x01\x0d\xb8",
+  }) do
+    refused(answering(Dns.HTTPS, "\x00\x01\x00" .. params))
+  end
+  refused(answering(Dns.SVCB, ""))
+  refused(answering(Dns.SVCB, "\x00\x01"))
+  -- A target that the data ends inside, and that reads on into what follows the record.
+  refused(answering(Dns.SVCB, "\x00\x01\x01"))
+  refused(header(0, 2) .. "\x00\x00\x41\x00\x01\x00\x00\x00\x00\x00\x03\x00\x01\x01" ..
+      "\x00\x00\x63\x00\x01\x00\x00\x00\x00\x00\x00")
+end
+
 local function test_encode_refuses_what_does_not_fit()
   local function record(fields: Dns.Record): Dns.Message
     return { ...empty(), additionals = { fields } }
@@ -527,6 +586,23 @@ local function test_encode_refuses_what_does_not_fit()
       { ...base, type = Dns.CAA, caa = { flags = 256, tag = "issue", value = "" } },
       { ...base, type = Dns.CAA, caa = { flags = 0, tag = "", value = "" } },
       { ...base, type = Dns.CAA, caa = { flags = 0, tag = ("t"):rep(256), value = "" } },
+      { ...base, type = Dns.SVCB, svcb = { priority = 65536, target = "a" } },
+      { ...base, type = Dns.SVCB, svcb = { priority = 1, target = "a..b" } },
+      { ...base, type = Dns.SVCB, svcb = { priority = 1, target = "a", mandatory = {} } },
+      { ...base, type = Dns.SVCB, svcb = { priority = 1, target = "a", mandatory = { 0 } } },
+      { ...base, type = Dns.SVCB, svcb = { priority = 1, target = "a", mandatory = { 3, 1 } } },
+      { ...base, type = Dns.SVCB, svcb = { priority = 1, target = "a", mandatory = { 65536 } } },
+      { ...base, type = Dns.SVCB, svcb = { priority = 1, target = "a", alpn = {} } },
+      { ...base, type = Dns.SVCB, svcb = { priority = 1, target = "a", alpn = { "" } } },
+      { ...base, type = Dns.SVCB, svcb = { priority = 1, target = "a", alpn = { ("h"):rep(256) } } },
+      { ...base, type = Dns.SVCB, svcb = { priority = 1, target = "a", port = 65536 } },
+      { ...base, type = Dns.SVCB, svcb = { priority = 1, target = "a", ech = "" } },
+      { ...base, type = Dns.SVCB, svcb = { priority = 1, target = "a", ipv4hint = {} } },
+      { ...base, type = Dns.SVCB, svcb = { priority = 1, target = "a", ipv4hint = { "::1" } } },
+      { ...base, type = Dns.SVCB, svcb = { priority = 1, target = "a", ipv6hint = { "::1", "192.0.2.1" } } },
+      -- A key that has a field, and one no param can have.
+      { ...base, type = Dns.SVCB, svcb = { priority = 1, target = "a", others = { [3] = "\x00\x50" } } },
+      { ...base, type = Dns.SVCB, svcb = { priority = 1, target = "a", others = { [65536] = "" } } },
   }) do
     unwritable(record(fields))
   end

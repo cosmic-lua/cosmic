@@ -22,6 +22,11 @@ local build_paths = require("internal.build.paths")
 local narrow = require("internal.build.narrow")
 
 local record project_root
+  --- Whether a build wrote the projection of the project rooted at `dir`.
+  --- A directory with no build directory to have one in -- one the base
+  --- lies within, as an ancestor of COSMIC_BUILD_HOME does -- or whose
+  --- build directory cannot be named is no tree.
+  established: function(dir: string): boolean
   --- What `of` finds.
   record Found
     --- The tree's root where it is not the directory asked about, absolute; else nil.
@@ -33,11 +38,7 @@ local record project_root
   end
 end
 
---- Whether a build wrote the projection of the project rooted at `dir`.
---- A directory with no build directory to have one in -- one the base
---- lies within, as an ancestor of COSMIC_BUILD_HOME does -- or whose
---- build directory cannot be named is no tree.
-local function established(dir: string): boolean
+function project_root.established(dir: string): boolean
   local directory, _ = build_paths.optional(dir)
   if directory == nil then return false end
   local found, _ = Fs.status(build_paths.under(directory).projection)
@@ -74,12 +75,12 @@ end
 --- @param dir an absolute directory
 --- @param home the home directory, resolved, or nil for none
 local function above(dir: string, home: string?): string?, string
-  if established(dir) then return nil, "" end
+  if project_root.established(dir) then return nil, "" end
   local here = dir
   while true do
     local parent = Fs.dirname(here)
     if parent == here or parent == "/" or parent == home then return nil, "" end
-    if established(parent) then
+    if project_root.established(parent) then
       local rest, _ = Fs.relative(dir, parent)
       if rest == nil then return nil, "" end
       local found, trouble = staged(parent, rest)

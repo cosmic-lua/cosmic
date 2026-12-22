@@ -13,10 +13,14 @@
 ---   (COSMIC_ZIG_GLOBAL_CACHE, COSMIC_ZIG_CACHE, and ZIG_GLOBAL_CACHE_DIR
 ---   and ZIG_LOCAL_CACHE_DIR for a command other than `build`) included.
 --- - `bootstrap`: the bootstrap cosmic [`bin/cosmic-bootstrap`] fetches,
----   cached by digest, the cores a portable cosmic's launcher
----   extracts (internal/build/launcher.tl), COSMIC_PORTABLE_CACHE included, and
----   the compiles its standalone runs keep ([`internal.build.standalone`]), each
----   named by the binary and the file's bytes.
+---   cached by digest, and the cores a portable cosmic's launcher
+---   extracts (internal/build/launcher.tl), COSMIC_PORTABLE_CACHE included. Not
+---   the compiles its standalone runs keep ([`internal.build.standalone`]),
+---   which a run executes with no check of their bytes.
+---
+--- What is found here is executed later, so only the tests of the tree this
+--- program was built from are given one ([`internal.build.test_sandbox`]'s
+--- `foreign_caches`).
 
 local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
@@ -62,8 +66,6 @@ local function paths(name: string, root: string, environment: {string:string}): 
     local bootstrap, _ = Fs.cache_dir("bootstrap", { environment = environment, make = false })
     add(bootstrap)
     add(caches.cores(environment))
-    local compiles, _ = Fs.cache_dir("standalone", { environment = environment, make = false })
-    add(compiles)
   end
   return out
 end

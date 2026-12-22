@@ -145,7 +145,7 @@ local function test_help_of_a_verb_is_that_verb_alone(tmp: string)
 end
 
 --- A chunk or file the checker refuses exits [`exit_status.uncompiled`], as
---- [`internal/build/standalone_tool_test.tl`] holds it to; the help of `--standalone --check` and `-e` says so.
+--- [`internal/build/standalone_tool_test.tl`] holds it to; the help of `--standalone` and `-e` says so.
 local function test_help_gives_the_exit_code_of_a_refused_chunk(tmp: string)
   local said = "and exits " .. tostring(exit_status.uncompiled) .. ","
   local refused = "it exits " .. tostring(exit_status.uncompiled) .. ","
@@ -231,7 +231,7 @@ local function test_help_is_a_short_index_of_every_verb(tmp: string)
   -- A usage follows the word that names its verb, or what is typed
   -- where a verb has no word of its own.
   for _, line in ipairs({ "\n  cosmic test [selector...]  ", "\n  cosmic <file.tl|-> [args]  ",
-      "\n  cosmic --standalone [--check] <file.tl> [args]\n", "\n  cosmic -e '<chunk>' [args]  ",
+      "\n  cosmic --standalone <file.tl> [args]\n", "\n  cosmic -e '<chunk>' [args]  ",
       "\n  cosmic --version  ", "\n  cosmic bom [list | licenses | cyclonedx] [file|-]\n" }) do
     assert(all:find(line, 1, true), line .. ":\n" .. all)
   end
@@ -462,7 +462,7 @@ end
 --- the help of a removed verb names what does its work.
 local function test_help_lists_no_removed_verb_and_no_worker(tmp: string)
   local index = verbs_fixture.expect(tmp, "help", { "help" }, 0).stdout
-  for _, gone in ipairs({ "db", "refresh" }) do
+  for _, gone in ipairs({ "db", "refresh", "tailnet" }) do
     assert(index:find("\n +cosmic " .. gone .. "[ \n]") == nil, index)
     local refused = verbs_fixture.expect(tmp, "help", { "help", gone }, 2).stderr
     assert(refused:find("cosmic " .. gone .. " was removed: ", 1, true) ~= nil, refused)
@@ -536,7 +536,9 @@ local function test_one_verbs_help_loads_no_other_verb(tmp: string)
     assert(r.ok and (r.stdout or ""):find("cosmic hash", 1, true) ~= nil, tostring(r.stdout) .. tostring(r.stderr))
     local loaded = tool_fixture.loaded(dir)
     assert(loaded["cmd.cosmic.hash"] == true, "the profile names no load of cmd.cosmic.hash")
-    local absent: mut {string} = { "internal.build.test", "internal.build.fix", "internal.build.lsp", "cmd.cosmic.sql", "cmd.cosmic.archive" }
+    -- Nor is another verb's overview, or the view of every module's docs: the page is this verb's one row.
+    local absent: mut {string} = { "internal.build.test", "internal.build.fix", "internal.build.lsp", "cmd.cosmic.sql", "cmd.cosmic.archive",
+      "cmd.cosmic.cli", "cmd.cosmic.help.sql", "cosmic.doc", "internal.build.docs" }
     if not own then
       for _, name in ipairs({ "internal.build.reboot", "internal.build.rebuild", "internal.build.work", "internal.build.writer" }) do
         absent[#absent + 1] = name

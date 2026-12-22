@@ -25,11 +25,16 @@ local JSON <const>: types.Rule = { class = "json", why = "" }
 
 --- A CSS selector, or htmx's extension of one (`closest`, `find`, `next`,
 --- `previous`, `this`, `global`, a comma list: querySelectorAllExt). No code
---- runs, but a selector chosen by data retargets where a response lands.
--- TODO: a slot in an attribute selector (`[data-id='{{.id}}']`) or a whole
--- selector from trusted code is refused; once cosmic.html has a CSS string
--- escaper, the class takes the first, and a typed selector value the second.
+--- runs, but a selector chosen by data retargets where a response lands: a
+--- slot is an identifier after `#` or `.`, or part of a quoted string
+--- (`[data-id='{{.id}}']`), or the whole value as a `SafeSelector`, which
+--- the program vouches for.
 local SELECTOR <const>: types.Rule = { class = "selector", why = "" }
+
+--- A trigger's `[filter]` is a JavaScript expression
+--- (maybeGenerateConditional). A `SafeTrigger` is written by [`Htmx.trigger`]
+--- from event names and modifiers, which hold no `[`.
+local TRIGGER <const>: types.Rule = { class = "trigger", why = "" }
 
 local def: types.Def = {
   name = "htmx",
@@ -89,9 +94,7 @@ local def: types.Def = {
     -- `true`, a swap style, or `style:selector` (oobSwap).
     ["hx-swap-oob"] = SELECTOR,
 
-    -- `hx-trigger` stays refused, as the always-on dialect has it: a
-    -- trigger's `[filter]` is a JavaScript expression (maybeGenerateConditional),
-    -- and `from:` takes a selector.
+    ["hx-trigger"] = TRIGGER,
 
     -- `hx-ws`, the legacy WebSocket form, is refused by the always-on
     -- dialect (dialect/html.tl).

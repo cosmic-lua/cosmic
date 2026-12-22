@@ -9,6 +9,8 @@ local type Doc = require("cosmic.doc")
 local type flags = require("cosmic.flags")
 local type help_source = require("internal.build.help_source")
 local type verb_spec = require("cmd.cosmic.verb_spec")
+-- Declares what text this module reads ([`internal.build.code_walk`]'s `markers`): the overviews of `docs`.
+local _ = require("internal.build.reads.all")
 local log = logger.log
 
 local record help
@@ -53,6 +55,30 @@ local page_width <const> = 80
 --- each verb's own text, laid out again ([`cmd.cosmic.reflow`]).
 local help_width <const> = 70
 
+--- The verb `verb`'s command, loaded from its own module of cmd/cosmic/help/ alone ([`cmd.cosmic.cli`] loads every
+--- verb's), or nil for a word that names none.
+local function command_of(verb: string): flags.Command?
+  local entry = require("cmd.cosmic.verb_list").verbs[verb]
+  return if entry ~= nil then entry.command() else nil end
+end
+
+--- The overview of `module` in the program's own databases, or nil where none documents it. The program's own is
+--- the tree's, as [`help.page`] holds the tool to the tree first; it is read by the one row it is, as resolving every
+--- module's owner ([`cosmic.doc`]'s view) costs more than the rest of the page.
+local function overview_of(module: string): (string | false) | (nil, string)
+  for _, db in ipairs(require("cosmic.store").databases()) do
+    local holds, why = db:rows("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'docs'")
+    if holds == nil then return nil, tostring(why) end
+    if #holds > 0 then
+      local rows, trouble = db:rows("SELECT text FROM docs WHERE module = ?1 AND symbol = ''", { { text = module } })
+      if rows == nil then return nil, tostring(trouble) end
+      local row = rows[1]
+      if row ~= nil then return row:text(1) end
+    end
+  end
+  return false
+end
+
 --- The full text of each verb's `cosmic help <verb>`, generated from
 --- the overview of the verb's own module ([`cmd.cosmic.help.run`],
 --- [`cmd.cosmic.help.test`], ...) so this wording is never a second,
@@ -63,58 +89,25 @@ local help_width <const> = 70
 --- is ever missing.
 --- @param verbs the verbs to print
 --- @return each verb's text, by verb
-local function verb_help(verbs: {string}, binary_only?: boolean): {string: string}
-  local Cli = require("cmd.cosmic.cli")
-  local docs = require("internal.build.docs")
+local function verb_help(verbs: {string}): {string: string}
   local link_text = require("internal.cosmic.link_text")
-  local sources: docs.Sources
-  if binary_only == true then
-    local handles = require("cosmic.store").databases()
-    local public: mut {boolean} = {}
-    for i = 1, #handles do
-      public[i] = true
-    end
-    sources = { handles = handles, public = public, opened = {} }
-  else
-    sources = docs.databases()
-  end
-  local view, view_trouble = docs.view(sources.handles, sources.public)
   local out: mut {string: string} = {}
-  if view == nil then
-    for _, verb in ipairs(verbs) do
-      out[verb] = "(cmd.cosmic.help." .. verb .. ": " .. view_trouble .. ")\n"
-    end
-    return out
-  end
-  local names: mut {string} = {}
-  for _, verb in ipairs(verbs) do
-    names[#names + 1] = "cmd.cosmic.help." .. verb
-  end
-  local found, trouble = require("cosmic.doc").named_all(view, names)
   for _, verb in ipairs(verbs) do
     local module = "cmd.cosmic.help." .. verb
-    local text: string? = nil
-    if found ~= nil then
-      for _, entry in ipairs(found) do
-        if entry.module == module and entry.symbol == "" then
-          -- Each verb's text is laid out at help_width, whatever its source's breaks.
-          text = reflow.text(link_text.unlinked(entry.text), help_width)
-          break
-        end
-      end
-    end
+    local text, trouble = overview_of(module)
     local lines: mut {string} = {}
-    if found == nil then
-      lines[#lines + 1] = "(" .. module .. ": " .. tostring(trouble) .. ")"
-    elseif text == nil then
+    if text == nil then
+      lines[#lines + 1] = "(" .. module .. ": " .. trouble .. ")"
+    elseif text == false then
       lines[#lines + 1] = "(" .. module .. ": not found)"
     else
-      local command = Cli.verbs[verb]
+      local command = command_of(verb)
       if command ~= nil then
         lines[#lines + 1] = require("cosmic.flags").help(command, typed_name(verb), page_width)
         lines[#lines + 1] = ""
       end
-      lines[#lines + 1] = text
+      -- Each verb's text is laid out at help_width, whatever its source's breaks.
+      lines[#lines + 1] = reflow.text(link_text.unlinked(text), help_width)
     end
     lines[#lines + 1] = ""
     out[verb] = table.concat(lines, "\n")
@@ -331,18 +324,17 @@ local help_usage <const> = "; usage: cosmic help [verb | exit | <verb> <subcomma
 ---   read the words after `help` itself
 --- @param asked_subs the words of the verb's subcommand `cosmic <verb> <sub>... --help` asked about, if any
 function help.page(argv: {string}, asked: string?, asked_subs?: {string}): integer
-  local Cli = require("cmd.cosmic.cli")
   local verb_list = require("cmd.cosmic.verb_list")
   -- Cache maintenance must remain usable when this directory's candidate
   -- cannot build. Its help comes from this binary too, without opening a
   -- candidate database or passing through the stale-tool guard.
   if (asked == "cache" and #(asked_subs or {}) == 0) or (asked == nil and argv[2] == "cache" and argv[3] == nil) then
     local spec = assert(verb_list.find("cache"))
-    log:say(verb_text("cache", spec, verb_help({ "cache" }, true).cache) .. "\n") -- checked: map_field
+    log:say(verb_text("cache", spec, verb_help({ "cache" }).cache) .. "\n") -- checked: map_field
     return 0
   end
   -- The staleness guard `test` applies: a fingerprint compare when the
-  -- tool is fresh. A verb's help reads internal.build.docs, so an edit to it must
+  -- tool is fresh. A verb's help is this binary's own ([`verb_help`]), so an edit to it must
   -- rebuild. A cache subcommand's help is this binary's alone, as above.
   local cache_asked = asked == "cache" or (asked == nil and argv[2] == "cache")
   local code = if cache_asked then nil else require("cmd.cosmic.stale").exit(argv, true) end
@@ -377,7 +369,7 @@ function help.page(argv: {string}, asked: string?, asked_subs?: {string}): integ
     words = parsed.words
   end
   local requested = words[1]
-  local asked_verb = if requested ~= nil then Cli.verbs[requested] else nil end
+  local asked_verb = if requested ~= nil then command_of(requested) else nil end
   local subcommands = if asked_verb ~= nil then asked_verb.subcommands else nil end
   if #words >= 2 and requested ~= nil and subcommands ~= nil then
     -- `cosmic help time add`, `cosmic help tailscale file get`: the subcommand's own help, as cosmic.flags
@@ -415,7 +407,7 @@ function help.page(argv: {string}, asked: string?, asked_subs?: {string}): integ
   end
   if #words == 1 and requested ~= nil then
     local known = requested == "exit"
-    for _, verb in ipairs(Cli.order) do
+    for _, verb in ipairs(verb_list.order) do
       if verb == requested then
         known = true
         break
@@ -428,10 +420,12 @@ function help.page(argv: {string}, asked: string?, asked_subs?: {string}): integ
     end
     if not known then
       local topics: mut {string} = { "exit" }
-      for _, verb in ipairs(Cli.order) do
+      for _, verb in ipairs(verb_list.order) do
         topics[#topics + 1] = verb
       end
-      log:complain("help: no such verb: " .. requested .. meant(requested, topics) .. help_usage)
+      local hint = verb_list.hints[requested]
+      log:complain("help: no such verb: " .. requested ..
+          (if hint ~= nil then "; " .. hint else meant(requested, topics) end) .. help_usage)
       return 2
     end
     if requested == "exit" then

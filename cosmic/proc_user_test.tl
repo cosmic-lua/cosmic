@@ -15,10 +15,10 @@ local function test_user_resolves_root_and_copies_numeric_ids()
   assert(first.uid == 0 and assert(Proc.user("root")).uid == 0)
   local fields = 0
   for key in pairs(first as {string:any}) do -- checked: cast_refused
-    assert(key == "uid" or key == "gid", key)
+    assert(key == "uid" or key == "gid" or key == "home", key)
     fields = fields + 1
   end
-  assert(fields == 2)
+  assert(fields == 3 and assert(first.home):sub(1, 1) == "/", first.home)
 end
 
 --- A host may refuse its directory service when a name is not in its

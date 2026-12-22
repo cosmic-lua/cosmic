@@ -1,0 +1,10 @@
+file: src/lstrlib.c
+note: a try that reaches a back reference says so, and the repeats that led to it keep no failed run.
+--- find
+  size_t len;
+  l = check_capture(ms, l);
+--- replace
+  size_t len;
+  ms->backref = 1;
+  l = check_capture(ms, l);
+--- end

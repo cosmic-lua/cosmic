@@ -219,6 +219,40 @@ local function test_whois_answers_the_node_its_user_and_its_capabilities(tmp: st
     seen[1])
 end
 
+--- A whois written as one line of JSON reads back the same, its `own`
+--- false; text that is no whois reads as none.
+local function test_a_whois_written_out_reads_back_the_same()
+  local who: Tailscale.WhoIs = {
+    node = { id = 7, stable_id = "nA", name = "laptop.tail1234.ts.net", host_name = "laptop", os = "macOS",
+      user_id = 42, addresses = { "100.64.0.2", "fd7a:115c:a1e0::2" }, tags = { "tag:x" } },
+    user = { id = 42, login_name = "will@example.com", display_name = "Will Me", picture_url = "https://p/w.png" },
+    tagged = true,
+    caps = { ["example.com/cap/admin"] = { { level = "all" } }, ["example.com/cap/read"] = {} },
+    own = true,
+  }
+  local text = Tailscale.whois_encode(who)
+  assert(text:find("\n", 1, true) == nil, text)
+  local back = assert(Tailscale.whois_decode(text))
+  local node = back.node
+  assert(node.id == 7 and node.stable_id == "nA" and node.name == "laptop.tail1234.ts.net" and
+      node.host_name == "laptop" and node.os == "macOS" and node.user_id == 42, text)
+  assert(table.concat(node.addresses, ",") == "100.64.0.2,fd7a:115c:a1e0::2" and node.tags[1] == "tag:x" and
+      #node.tags == 1, text)
+  assert(back.user.id == 42 and back.user.login_name == "will@example.com" and back.user.display_name == "Will Me" and
+      back.user.picture_url == "https://p/w.png", text)
+  assert(back.tagged and not back.own, text)
+  local admin = assert(back.caps["example.com/cap/admin"])
+  local first = admin[1]
+  assert(#admin == 1 and type(first) == "table", text)
+  assert(#assert(back.caps["example.com/cap/read"]) == 0, text)
+  assert(Tailscale.whois_encode(back) == text)
+  local bare = assert(Tailscale.whois_decode(Tailscale.whois_encode({ ...who, node = { ...who.node, tags = {} },
+    user = { ...who.user, picture_url = nil }, caps = {} })))
+  assert(#bare.node.tags == 0 and not bare.tagged and bare.user.picture_url == nil and next(bare.caps) == nil)
+  local none, why = Tailscale.whois_decode("{}")
+  assert(none == nil and tostring(why):find("tailscale: whois", 1, true) ~= nil, tostring(why))
+end
+
 --- An address the daemon knows no node at is false, told apart from a
 --- daemon that refuses or cannot be reached, which is nil and a Failure.
 local function test_whois_tells_a_stranger_from_a_daemon_that_is_not_there(tmp: string)
@@ -536,5 +570,30 @@ local function test_watch_in_a_task_reads_a_chunked_stream_as_it_comes(tmp: stri
   })
   local got = table.concat(said, "|")
   assert(got == "Starting nil false|nil https://login.example/a false|Running nil true|end nil|" ..
-      "tailscale: watch-ipn-bus: watch access denied (status 403)", got)
+      "tailscale: /localapi/v0/watch-ipn-bus: watch access denied", got)
+end
+
+--- A watch has no limit on how long the daemon says nothing: the
+--- client's `timeout_ns` holds for connecting and sending alone.
+local function test_a_watch_outlasts_a_silence_longer_than_the_timeout(tmp: string)
+  local said = ""
+  assert(Net.serve{
+    listeners = { Net.unix(tmp .. "/ts.sock") },
+    on_stop = function(_: Net.Server) end,
+    serve = function(conn: Net.Conn)
+      local _, _ = conn:read()
+      assert(conn:write("HTTP/1.1 200 OK\r\n\r\n"))
+      assert(Clock.sleep(Clock.ms(800)))
+      assert(conn:write(EVENTS))
+      assert(conn:close())
+    end,
+    on_ready = function(addresses: {Net.Address}, server: Net.Server)
+      local ts = assert(Tailscale.connect({ socket = assert(Array.at(addresses, 1).path), timeout_ns = Clock.ms(500) }))
+      local events <close> = assert(ts:watch())
+      local event, why = events:read()
+      said = if event == nil then tostring(why) elseif event == false then "end" else tostring(event.state) end
+      server:stop()
+    end,
+  })
+  assert(said == "Starting", said)
 end

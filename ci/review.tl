@@ -3,7 +3,8 @@
 --- told to follow ci/agents/weekly-review.md. Its text reply is the log;
 --- the transcript is not, as the repository and its logs are public: the
 --- agent's standard error, which names each tool call, goes to a file
---- of the runner's user, and only its complaints (`cosmic: ...`) reach the
+--- of the runner's user, and only its complaints (`cosmic: ...`), or the
+--- first line where sudo or the shell said why it never began, reach the
 --- log, where it fails. Its tools run with no sandbox (`--sandbox=off`):
 --- it runs the tests, which make sandboxes of their own. So it holds no
 --- GitHub write token: its job's token reads alone. And it runs as a
@@ -35,6 +36,14 @@
 --- Ubuntu 24.04 refuses and spawn's sandbox needs: without them the
 --- tests that need the sandbox are skipped (leg-container.sh does the
 --- same for the CI legs).
+---
+--- `driver.tl review-rehearse` is the same review up to the model, for
+--- review-rehearsal.yml on a pull request that changes what starts it. It
+--- makes one fix as REVIEW_USER and runs the review with no Claude credential
+--- and a stand-in for GitHub's token, and passes where the agent, started with
+--- the review's own options, stopped for want of a credential, its user could
+--- read the token and the fix was packed. The trade for a Claude token, and
+--- what follows it, are not rehearsed.
 ---
 --- A SIGHUP, SIGINT or SIGTERM (the job cancelled) ends the agent, and this exits as a
 --- shell does for a command the signal ended.
@@ -69,10 +78,10 @@ local record Review
     get: function(url: string, headers: {string:string}): Http.Body?, string
     --- Runs `argv` to its end, with this process's environment.
     run: function(argv: {string}): Child.Result?, string
-    --- Starts the agent as `argv` in `cwd`, with `env` as its whole
+    --- Starts the agent as `argv` in `/`, with `env` as its whole
     --- environment and its standard error written to `log`, or nil and
-    --- why.
-    start: function(argv: {string}, env: {string:string}, cwd: string, log: string): Started?, string
+    --- why. Not in the agent's tree: this process may not enter it.
+    start: function(argv: {string}, env: {string:string}, log: string): Started?, string
     --- Whether `path` names something.
     exists: function(path: string): boolean
     --- The bytes of the file at `path` as `user` reads it (a link is
@@ -110,8 +119,15 @@ local record Review
   --- The review: the agent's exit status, 128 and the signal's number where a
   --- signal ended it, or 1 where it could not start.
   review: function(env: {string:string}, host: Host): integer
+  --- The review with no credential and one fix made beforehand, on a
+  --- runner review-user.sh prepared: the agent starts as the review
+  --- starts it, stops where it would ask for a Claude token, and the fix
+  --- is packed. 0 where all of that held, else 1, saying what did not.
+  rehearse: function(env: {string:string}, host: Host): integer
   --- `driver.tl review`, in the process's environment.
   command: function(argv: {string}): integer
+  --- `driver.tl review-rehearse`, in the process's environment.
+  rehearse_command: function(argv: {string}): integer
 end
 
 --- How often a fresh identity token is written: under a GitHub token's
@@ -132,6 +148,10 @@ local RETRY_NS <const> = Clock.seconds(5)
 --- How long the agent may run: under the job's 150 minutes, less the steps
 --- before it, so the job ends here and says why.
 local AGENT_NS <const> = Clock.minutes(130)
+
+--- How long a rehearsal's may: well under its job's 30 minutes, so an
+--- agent that hangs fails the check, where the job's limit would cancel it.
+local REHEARSAL_NS <const> = Clock.minutes(5)
 
 local AUDIENCE <const> = "https://api.anthropic.com"
 
@@ -213,9 +233,12 @@ local GIT_ENV <const> = "/usr/bin/env"
 --- What the agent is run as: the pinned driver's own `cosmic agent`, as
 --- `user`, with the environment it is started with (`--preserve-env`;
 --- sudo sets PATH itself), and umask 022: a runner's steps run with 0,
---- which bin/cosmic refuses for its build directory.
-local function agent(user: string): {string}
-  return { SUDO, "-n", "--preserve-env", "-u", user, "/bin/sh", "-c", 'umask 022 && exec "$@"', "sh", DRIVER,
+--- which bin/cosmic refuses for its build directory. The shell enters
+--- `tree` once it is `user`: its home is closed to every other (0700),
+--- the runner's user too, so no process of that user can start there.
+local function agent(user: string, tree: string): {string}
+  return { SUDO, "-n", "--preserve-env", "-u", user, "/bin/sh", "-c", 'umask 022 && cd "$1" && shift && exec "$@"',
+    "sh", tree, DRIVER,
     "agent", "ask", "--model", "opus", "--effort", "high", "--sandbox=off", PROMPT }
 end
 
@@ -402,7 +425,7 @@ function Review.review(env: {string:string}, host: Review.Host): integer
   agent_env["XDG_STATE_HOME"] = home .. "/.local/state"
   -- The runner's, which the agent's user cannot read.
   local log = assert(env["RUNNER_TEMP"]) .. "/review-agent.log"
-  local started, failed = host.start(agent(user), agent_env, home .. "/cosmic", log)
+  local started, failed = host.start(agent(user, home .. "/cosmic"), agent_env, log)
   if started == nil then
     host.warn("review: could not start the agent: " .. failed)
     return 1
@@ -418,11 +441,65 @@ function Review.review(env: {string:string}, host: Review.Host): integer
   end
   if status ~= 0 then
     local text, _ = Fs.read(log)
+    local first = true
     for line in (text or ""):gmatch("[^\n]+") do
-      if line:sub(1, 7) == "cosmic:" then host.warn(line) end
+      -- sudo's or the shell's says why the agent never began, so it is the first.
+      if line:find("^cosmic:") ~= nil or first and (line:find("^sudo: ") ~= nil or line:find("^sh: ") ~= nil) then
+        host.warn(line)
+      end
+      first = false
     end
   end
   return status
+end
+
+--- The fix a rehearsal makes, as the agent would, in its user's home
+--- (`$1`): a commit on a branch named `weekly-review/$2`, and its title and body.
+local REHEARSED <const> = "2000-01-01-rehearsal"
+local MAKE_FIX <const> = 'umask 022 && cd "$1/cosmic" && git checkout -q -b "weekly-review/$2" && ' ..
+  "git -c user.name=rehearsal -c user.email=rehearsal@localhost commit -q --allow-empty -m rehearsal && " ..
+  'mkdir "$1/fixes/$2" && echo rehearsal >"$1/fixes/$2/title" && echo rehearsal >"$1/fixes/$2/body.md"'
+
+--- Where a rehearsal mints its token: nowhere. Its host answers for it.
+local NO_MINT <const> = "https://rehearsal.invalid/?"
+
+--- What the agent says, past its options and before any request, where
+--- it was given no credential.
+local NO_CREDENTIAL <const> = "cosmic: agent: ask: no credential"
+
+function Review.rehearse(env: {string:string}, host: Review.Host): integer
+  local without: mut {string:string} = {}
+  for name, value in pairs(env) do
+    if name:sub(1, 10) ~= "ANTHROPIC_" then without[name] = value end
+  end
+  -- The job may mint no token; `host` answers in GitHub's place.
+  without["ACTIONS_ID_TOKEN_REQUEST_URL"] = NO_MINT
+  without["ACTIONS_ID_TOKEN_REQUEST_TOKEN"] = "rehearsal"
+  local user, home = env["REVIEW_USER"] or "", env["REVIEW_HOME"] or ""
+  if not ran(host, as_user(user, { "/bin/sh", "-c", MAKE_FIX, "sh", home, REHEARSED })) then
+    return 1
+  end
+  local status = Review.review(without, host)
+  local temp = env["RUNNER_TEMP"] or ""
+  local log, _ = Fs.read(temp .. "/review-agent.log")
+  local ok = true
+  if (log or ""):find(NO_CREDENTIAL, 1, true) == nil then
+    host.warn("review-rehearse: the agent did not reach its credential (status " .. tostring(status) ..
+        "): the weekly review would not start")
+    ok = false
+  end
+  local token, unread = host.read_as(user, (env["REVIEW_IDENTITY"] or "") .. "/token")
+  if (token or "") == "" then
+    host.warn("review-rehearse: the agent's user cannot read its identity token: " .. unread)
+    ok = false
+  end
+  local fixes, _ = Fs.read(temp .. "/review-out/fixes.json")
+  if (fixes or ""):find("weekly-review/" .. REHEARSED, 1, true) == nil then
+    host.warn("review-rehearse: the agent's fix was not packed")
+    ok = false
+  end
+  if ok then host.say("review-rehearse: the agent starts, and what it leaves is packed") end
+  return if ok then 0 else 1 end
 end
 
 --- `argv` with its program found on PATH, as a shell finds it: Child
@@ -437,15 +514,20 @@ local function found(argv: {string}): {string}?, string
   return whole, ""
 end
 
---- The live host, which `guard` tells of a signal.
-local function live(guard: Signal.Guard): Review.Host
+--- One GET over the network.
+local function fetched(url: string, headers: {string:string}): Http.Body?, string
+  -- `classical`: api.github.com offered no hybrid ML-KEM key exchange (2026-12-08).
+  local got, why = Http.get(url, { headers = headers, timeout_ns = Clock.seconds(30), classical = true })
+  if got == nil then return nil, tostring(why) end
+  return got, ""
+end
+
+--- The live host: `guard` tells it of a signal,
+--- `get` answers for GitHub and the agent may run `agent_ns`.
+local function live(guard: Signal.Guard, agent_ns: integer,
+                    get: function(string, {string:string}): (Http.Body?, string)): Review.Host
   return {
-    get = function(url: string, headers: {string:string}): Http.Body?, string
-      -- `classical`: api.github.com offered no hybrid ML-KEM key exchange (2026-12-08).
-      local got, why = Http.get(url, { headers = headers, timeout_ns = Clock.seconds(30), classical = true })
-      if got == nil then return nil, tostring(why) end
-      return got, ""
-    end,
+    get = get,
     run = function(argv: {string}): Child.Result?, string
       local whole, trouble = found(argv)
       if whole == nil then return nil, trouble end
@@ -453,12 +535,12 @@ local function live(guard: Signal.Guard): Review.Host
       if result == nil then return nil, tostring(why) end
       return result, ""
     end,
-    start = function(argv: {string}, env: {string:string}, cwd: string, log: string): Started?, string
+    start = function(argv: {string}, env: {string:string}, log: string): Started?, string
       local whole, missing = found(argv)
       if whole == nil then return nil, missing end
       local fd, unopened = Descriptor.open_write(log, 0x180)
       if fd == nil then return nil, tostring(unopened) end
-      local handle, trouble = Child.start(whole, { env = env, cwd = cwd, timeout_ns = AGENT_NS, stderr = fd })
+      local handle, trouble = Child.start(whole, { env = env, cwd = "/", timeout_ns = agent_ns, stderr = fd })
       local _, _ = Fs.close(fd)
       if handle == nil then return nil, tostring(trouble) end
       return {
@@ -518,12 +600,27 @@ local function live(guard: Signal.Guard): Review.Host
   }
 end
 
-function Review.command(_argv: {string}): integer
+--- Runs `body` on the live host, told of a signal.
+local function guarded(body: function({string:string}, Review.Host): integer, agent_ns: integer,
+                       get: function(string, {string:string}): (Http.Body?, string)): integer
   local guard <close> = assert(Signal.guard())
-  local status = Review.review(Env.all(), live(guard))
+  local status = body(Env.all(), live(guard, agent_ns, get))
   -- Released, not closed: the signal, if one came, is in the status.
   local _, _ = guard:release()
   return status
+end
+
+function Review.command(_argv: {string}): integer
+  return guarded(Review.review, AGENT_NS, fetched)
+end
+
+function Review.rehearse_command(_argv: {string}): integer
+  return guarded(Review.rehearse, REHEARSAL_NS, function(url: string, _headers: {string:string}): Http.Body?, string
+    if url:sub(1, #NO_MINT) ~= NO_MINT then
+      return nil, "a rehearsal reaches no network: " .. url
+    end
+    return { status = 200, body = '{"value":"no-token-a-rehearsal"}', headers = {} }, ""
+  end)
 end
 
 return Review

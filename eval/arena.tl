@@ -27,7 +27,7 @@ end
 --- The TASK.md an arena for `task` holds: eval/task/<task>.md with
 --- eval/journal.md after it, `eval` being eval/; nil and why when
 --- either cannot be read. It sits in the solver's project, whose
---- `cosmic fix --check` the grader runs, so it is written for `fix` to
+--- `cosmic check` the grader runs, so it is written for `fix` to
 --- link no span naming a module or a file under a directory, whatever
 --- the solver's project declares or holds: a path or file-like name is
 --- quoted as a value (`"sub/b.bin"`), and an API is named only as a

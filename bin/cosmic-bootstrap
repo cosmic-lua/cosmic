@@ -12,7 +12,7 @@
 # What this runs is written in the new checker's grammar, which the release
 # reads by default. `--standalone` on a file of this
 # checkout is refused unless ci/bootstrap-files.txt lists it (below);
-# `bin/cosmic fix --check` type-checks the listed files on the pinned
+# `bin/cosmic check` type-checks the listed files on the pinned
 # release (`check-islands`, internal/build/fix/pinned_ci.tl), which checks a
 # staged copy of ci/ there too, as CI's `cosmic-ci` runs it.
 #
@@ -53,14 +53,20 @@
 # again from an empty .part file, with a growing pause between tries, up
 # to COSMIC_BOOTSTRAP_ATTEMPTS times (default 5).
 #
+# COSMIC_CACHE_SEED, when it is an absolute path, names another cosmic cache
+# directory, read alone, whose copy of the pin's release (bootstrap/cosmic-<sha256>
+# there) is copied before anything is downloaded, and checked against the
+# pin as a download is: `cosmic agent` names the person's own cache so, whose
+# commands have a home, and so a cache, of their own (cosmic.agent.policy).
+#
 # COSMIC_BOOTSTRAP_VERIFY asks for the pin's digest-checked cosmic and
 # so refuses COSMIC_BOOTSTRAP; the cached one is checked with or without
 # it, but under it by a hash every time, never by a stamp: CI sets it, and
 # its caches are restored from elsewhere.
 #
-# A warm run starts no program but the release, `stat` and, through
-# bin/cosmic, the one subshell that names the checkout: each fork costs
-# about a millisecond, and every in-tree call pays them.
+# A warm run starts no program but the release, `stat` and a few subshells:
+# each fork costs about a millisecond. (bin/cosmic keeps the answer it asks
+# for here, so its warm calls run none of this.)
 set -eu
 
 # dir_of PATH: sets dir to PATH's directory, as dirname(1) prints it for a
@@ -248,7 +254,7 @@ check_target() {
         fi
       done < "$root/ci/bootstrap-files.txt"
       if [ -z "$found" ]; then
-        die "$relative is not in ci/bootstrap-files.txt, so it is not type-checked on the pinned release: list it there, then run \`bin/cosmic fix --check .\`, which checks it on the pinned release"
+        die "$relative is not in ci/bootstrap-files.txt, so it is not type-checked on the pinned release: list it there, then run \`bin/cosmic check .\`, which checks it on the pinned release"
       fi
       ;;
   esac
@@ -257,6 +263,22 @@ check_target() {
 case "${1-}" in
   sandbox)
     die "the sandbox verb runs any program, a file standalone among them, which this script cannot hold to ci/bootstrap-files.txt, so it is refused here"
+    ;;
+  check)
+    # `check --standalone <file>...` type-checks files as `--standalone
+    # --check` does below, on a release that has the verb.
+    # TODO: drop `--standalone --check` once ci/cosmic-driver.pin names a
+    # release that has `cosmic check`, which refuses it.
+    case " $* " in
+      *" --standalone "*)
+        for word in "$@"; do
+          case $word in
+            check | -*) ;;
+            *) check_listed "$word" ;;
+          esac
+        done
+        ;;
+    esac
     ;;
   --standalone)
     # `--standalone --check <file>` type-checks the file without running
@@ -428,7 +450,22 @@ if [ ! -x "$cached" ]; then
   partial=$cache/.cosmic-$digest.$$.part
   trap 'rm -f "$partial"' EXIT
   trap 'rm -f "$partial"; exit 1' HUP INT TERM
-  if command -v curl >/dev/null 2>&1; then
+  seeded=
+  case ${COSMIC_CACHE_SEED:-} in
+    /*)
+      seed=$COSMIC_CACHE_SEED/bootstrap/cosmic-$digest
+      if [ -f "$seed" ]; then
+        if cp -- "$seed" "$partial" && [ "$(sha256_file "$partial")" = "$digest" ]; then
+          seeded=1
+        else
+          printf 'bin/cosmic-bootstrap: no whole copy of the pin'\''s release from %s; downloading it\n' "$seed" >&2
+        fi
+      fi
+      ;;
+  esac
+  if [ -n "$seeded" ]; then
+    :
+  elif command -v curl >/dev/null 2>&1; then
     # One attempt gives up on no connection in 30 s, or on a stalled
     # stream, under 1 KiB/s for 60 s straight. The release is the one
     # source, and a slow link slows it and nothing else, so there is no
@@ -456,7 +493,7 @@ if [ ! -x "$cached" ]; then
   # file, and a download whose digest is wrong is tried again too, since
   # a truncated transfer can end without an error.
   attempt=1
-  while :; do
+  while [ -z "$seeded" ]; do
     rm -f "$partial"
     started=$(date +%s)
     if fetch; then

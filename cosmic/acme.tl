@@ -40,7 +40,7 @@
 --- key, so none is taken here. Keep the account key's secret: the
 --- account is that key, and a lost one means a new account. Use another
 --- key for the certificate. A key's `pem` is its secret as a web server
---- reads one, and [`Key.read`] reads it back, or a key OpenSSL wrote.
+--- reads one, and [`Key.decode`] reads it back, or a key OpenSSL wrote.
 ---
 --- Every fallible function returns a value or `nil` and a `Failure`,
 --- whose text opens `acme: `. A problem document the server sends (RFC 8555
@@ -253,7 +253,7 @@ local record Acme
     --- The directory URL: [`Acme.LETS_ENCRYPT`] when nil.
     directory?: string
     --- The certificate's key, the same at every renewal: one that
-    --- [`Key.read`] or [`Key.generate`] made. A new P-256 key for each
+    --- [`Key.decode`] or [`Key.generate`] made. A new P-256 key for each
     --- certificate when nil.
     key?: Key.Secret
     --- Hooks that complete dns-01 in place of http-01.
@@ -1182,7 +1182,7 @@ local function account_key(path: string): (Key.Secret) | (nil, Failure)
   if wrote == nil and refused.errno == sys.EEXIST then
     local text, unread = Fs.read(path)
     if text == nil then return nil, Failure.new("acme: " .. tostring(unread)) end
-    local kept, bad = Key.read(text)
+    local kept, bad = Key.decode(text)
     if kept == nil then return nil, Failure.within(bad, "acme: " .. path) end
     if JWS_ALGS[kept.alg] == nil then
       return nil, Failure.new(("acme: %s: an account key is P-256 or RSA, not %s"):format(path, kept.alg))

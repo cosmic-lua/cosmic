@@ -1213,6 +1213,50 @@ local function test_a_listing_names_a_function_and_none_for_modules_alone(dir: s
   assert(db:close())
 end
 
+--- The compact page of the module `query` names in `db`, in `most` bytes.
+local function compact(db: Sqlite.Handle, query: string, most: integer): string
+  local page, why = Doc.compact(view({ db }), query, most)
+  if page == nil then error(tostring(why)) end
+  if page == false then error("no compact page of " .. query) end
+  return page
+end
+
+--- A compact page is the first paragraph, a line a call and the types' names, in the bytes asked: the notes are cut and
+--- then dropped, and past that the signatures. What is no module, or offers no call, has none.
+local function test_a_compact_page_fits_the_bytes_asked(dir: string)
+  local db = built(dir, fs_tree({
+    ["lib/bare.tl"] = source("--- Holds nothing.", "", "return {}"),
+    ["lib/kinds.tl"] = source("--- Kinds of thing.", "---", "--- More of them.", "", "local record Kinds", "  record One",
+      "    x: integer", "  end", "end", "", "--- Makes one.", "function Kinds.make(x: integer): Kinds.One",
+      "  return { x = x }", "end", "", "return Kinds"),
+    ["lib/top.tl"] = source("--- Typed.", "", "local record Held", "  y: integer", "end", "", "local record Top",
+      "  type Held = Held", "  record Spec<T>", "    make: function(): T", "  end",
+      "  --- Takes one.", "  into: function<T>(x: T): T", "  --- Names one.", "  name: function(): string", "end", "",
+      "local function into<T>(x: T): T", "  return x", "end", "",
+      "local exported: Top = { into = into, name = function(): string return \"n\" end }", "return exported"),
+  }))
+  local whole = compact(db, "cosmic.fs", 4000)
+  assert(whole:find("cosmic.fs (cosmic/fs.tl)\nFiles and directories.\n", 1, true) == 1, whole)
+  assert(whole:find("\nFs.read(path: string): string?, string -- The whole of a file.\n", 1, true) ~= nil, whole)
+  assert(whole:sub(-#'shows one whole)') == "shows one whole)", whole)
+  local bare = compact(db, "cosmic.fs", #whole - 1)
+  assert(#bare < #whole and bare:find("Fs.read(path: string)", 1, true) ~= nil, bare)
+  local names = compact(db, "cosmic.fs", 1)
+  assert(names:find("Fs.read, ", 1, true) ~= nil, names)
+  local kinds = compact(db, "lib.kinds", 4000)
+  assert(kinds:find("\ntypes: Kinds.One\n", 1, true) ~= nil and
+      kinds:find("More of them", 1, true) == nil, kinds)
+  -- A module that returns a value of its record gives the record's calls, a generic one too, and every type.
+  local top = compact(db, "lib.top", 4000)
+  assert(top:find("\nTop.into<T>(x: T): T -- Takes one.\nTop.name(): string -- Names one.\n", 1, true) ~= nil, top)
+  assert(top:find("Spec.make", 1, true) == nil and top:find("\ntypes: ", 1, true) ~= nil and
+      top:find("Top.Spec", 1, true) ~= nil and top:find("Top.Held", 1, true) ~= nil, top)
+  for _, query in ipairs({ "Fs.read", "lib.bare", "unheardword" }) do
+    assert(Doc.compact(view({ db }), query, 4000) == false, query)
+  end
+  assert(db:close())
+end
+
 --- Doc.text answers a page for one function and says why where it has nothing to show.
 local function test_text_answers_a_page_or_says_why(dir: string)
   local db = built(dir, fs_tree())
@@ -2825,6 +2869,25 @@ local function test_a_project_s_public_module_is_not_the_library_s(dir: string)
   local text = table.concat(library.lines, "\n")
   assert(library.said == "1 module", library.said)
   assert(text:find("cosmic.fs", 1, true) ~= nil and text:find("The project's queries", 1, true) == nil, text)
+end
+
+--- A guide that opens with front matter is a file for another program, so its page is the text as written, alone, to be
+--- kept in a file. The list of modules shows its description.
+local function test_a_guide_with_front_matter_is_printed_as_written(_: string)
+  local page = "---\nname: cosmic\ndescription: Writes programs. Use it for Teal.\n---\n\n# cosmic\n\nRead `Fs`.\n\n    code"
+  local db = database({
+    { "doc.guides.skill", "", "module", "", page, "doc/guides/skill.md", "1" },
+    { "doc.guides.other", "", "module", "", "A guide.", "doc/guides/other.md", "1" },
+  }, {}, {})
+  local public = assert(docs.view({ db }, { true }))
+  local shown = assert(Doc.answer(public, { "skill" }))
+  assert(shown.found and table.concat(shown.lines, "\n") == page .. "\n", table.concat(shown.lines, "\n"))
+  local other = assert(Doc.answer(public, { "other" }))
+  assert(assert(other.lines[1]) == "doc.guides.other (doc/guides/other.md)", other.lines[1])
+  for _, summary in ipairs(assert(Doc.index(public))) do
+    assert(summary.text == (if summary.module == "doc.guides.skill" then "Writes programs." else "A guide." end),
+      summary.text)
+  end
 end
 
 --- A binary carries a user guide as its own doc row, with no module

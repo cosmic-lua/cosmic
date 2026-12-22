@@ -19,7 +19,7 @@ local HTMX <const>: {string: string} = {
   ["hx-swap"] = "refused", ["hx-ext"] = "refused", ["hx-disable"] = "refused", ["hx-boost"] = "refused",
   ["hx-params"] = "refused",
   ["hx-target-422"] = "selector", ["hx-target-error"] = "selector", ["hx-target-*"] = "selector",
-  ["hx-trigger"] = "refused", ["hx-vars"] = "refused", ["hx-ws"] = "refused",
+  ["hx-trigger"] = "trigger", ["hx-vars"] = "refused", ["hx-ws"] = "refused",
   ["hx-on"] = "refused", ["hx-on:click"] = "refused", ["hx-on::after-request"] = "refused",
   ["hx-on--after-request"] = "refused", ["hx-on-click"] = "refused",
   ["hx-confirm"] = "plain", ["hx-prompt"] = "plain",
@@ -78,16 +78,17 @@ local function test_without_use_only_the_always_on_refusals_are_there()
     assert(class_of(bare, attr) == "refused", attr)
   end
   for attr, want in pairs(HTMX) do
-    if want ~= "refused" and attr ~= "hx-vals" and attr ~= "hx-headers" and attr ~= "hx-request" then
+    if want ~= "refused" and attr ~= "hx-vals" and attr ~= "hx-headers" and attr ~= "hx-request" and
+        attr ~= "hx-trigger" then
       assert(class_of(bare, attr) == "plain", attr)
     end
   end
   local rule = assert(bare:classify("hx-vals"))
   assert(rule.why:find("{{use htmx}}", 1, true), rule.why)
   assert(assert(bare:classify("hx-trigger")).why:find("trigger", 1, true))
-  -- `use htmx` takes the JSON attributes out of the refusals and no other.
+  -- `use htmx` takes the JSON attributes and the trigger out of the refusals and no other.
   local used = htmx_table()
-  assert(class_of(used, "hx-vals") == "json" and class_of(used, "hx-trigger") == "refused" and
+  assert(class_of(used, "hx-vals") == "json" and class_of(used, "hx-trigger") == "trigger" and
       class_of(used, "hx-vars") == "refused" and class_of(used, "hx-on:x") == "refused")
 end
 
@@ -149,6 +150,17 @@ local function test_no_dialect_takes_off_a_refusal_that_is_always_on()
     { { prefix = "hx-", rule = { class = "url", why = "" } } }) }))
   assert(class_of(ok, "hx-on:click") == "refused" and class_of(ok, "hx-trigger") == "refused" and
       class_of(ok, "hx-vars") == "refused")
+end
+
+local function test_a_dialect_may_give_the_trigger_the_trigger_class_and_no_script_attribute_it()
+  local ok = assert(dialect.resolve({ "mine" }, { mine = lock_def({ ["hx-trigger"] = { class = "trigger", why = "" } }, {}) }))
+  assert(class_of(ok, "hx-trigger") == "trigger" and class_of(ok, "data-hx-trigger") == "trigger")
+  local wrong: {string: types.Class} = { ["hx-trigger"] = "json", ["hx-vals"] = "trigger", ["hx-vars"] = "trigger",
+    ["hx-on:click"] = "trigger" }
+  for attr, class in pairs(wrong) do
+    local table_, why = dialect.resolve({ "mine" }, { mine = lock_def({ [attr] = { class = class, why = "" } }, {}) })
+    assert(table_ == nil and tostring(why):find("no dialect may change", 1, true) ~= nil, attr .. ": " .. tostring(why))
+  end
 end
 
 local function test_a_dialect_may_give_the_json_attributes_the_json_class_and_no_other()

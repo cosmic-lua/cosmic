@@ -12,7 +12,8 @@ local function test_who_answers_what_each_middleware_kept()
     return function(req: Web.Request): Web.Response
       if req.path == "/known" then
         req:set(Identity.TAILNET, { login_name = "will@example.com", display_name = "Will", tagged = false,
-          caps = {}, source = "whois" })
+          caps = {}, node = { id = 1, stable_id = "n1", name = "laptop.tail1234.ts.net",
+            host_name = "", os = "", user_id = 1, addresses = {}, tags = {} } })
         req:set(Identity.PASSKEY, { user_handle = "u1", credential_id = "c1", user_verified = true, logged_in_at = 1 })
       elseif req.path == "/login" then
         req:set(Identity.OIDC, { issuer = "https://id.example.com", subject = "s1", email_verified = false,

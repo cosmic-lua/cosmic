@@ -165,7 +165,14 @@ function test_sandbox_probe.available(argv: {string}, env: {string:string}, fds:
   if unmet ~= "" then return { ok = false, why = unmet, broken = false } end
   -- A command line leads with the executable ([`Proc.Relaunch`]'s `argv`, which the runner passes).
   local program = Array.at(argv, 1)
-  local policy = least_policy(program, scratch, env)
+  local environment: mut {string:string} = {}
+  for name, value in pairs(env) do
+    environment[name] = value
+  end
+  -- The probe can write no report of what it read of the program where a test gathers one (core/coverage.c), and
+  -- needs none: this process, started through the same main, has loaded each module the probe does.
+  environment["COSMIC_COVERAGE_CHILDREN"] = ""
+  local policy = least_policy(program, scratch, environment)
   local hold, hold_trouble = test_hold.of(policy)
   if hold == nil then return { ok = false, why = hold_trouble, broken = true } end
   local text, text_trouble = test_hold.encode(hold)

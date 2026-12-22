@@ -46,10 +46,11 @@ local MINIMAL_ROOTS <const>: {string} = {
 --- What `roots` and `ca` choose to trust, for [`Trust.pem`] to give
 --- the TLS stack.
 local record Chosen
-  --- The roots' name ("minimal", "none", "mozilla"), and a NUL and `ca`
-  --- when one is given: what names the blob every request with these
-  --- makes. Nil for a list of digests, whose blob is the request's own.
-  key: string?
+  --- What names the blob every request with these makes: the roots'
+  --- name ("minimal", "none", "mozilla"), or for a list of digests
+  --- "list", a NUL and the list as the caller wrote it; then, when one is
+  --- given, a NUL and `ca`.
+  key: string
   --- Every carried root, rather than only those `wanted` names.
   all: boolean
   --- Carried roots by the SHA-256 of their DER.
@@ -67,8 +68,15 @@ local record Kept
   mut recorded?: string
   --- The roots of "minimal" as [`Chosen`]'s `wanted`; no caller writes to it.
   mut minimal?: {string:boolean}
+  --- Each list of digests read, as [`Chosen`]'s `wanted`, by its text
+  --- ([`listed`]), until `LISTS_MOST` of them drop them all; no caller
+  --- writes to one.
+  mut lists: mut {string:{string:boolean}}
+  --- How many `lists` holds.
+  mut counted: integer
 end
-local kept: Kept = { recorded = nil, minimal = nil }
+local LISTS_MOST <const> = 32
+local kept: Kept = { recorded = nil, minimal = nil, lists = {}, counted = 0 }
 
 --- What `cosmic build --roots` recorded in this executable, or "".
 local function recorded_roots(): string
@@ -112,6 +120,36 @@ local function default_roots(who: string): string?, string
   return chosen, ""
 end
 
+--- The digests of the list `roots`: its text, how many it holds and each
+--- on a line, which no other list has; and the set they name as
+--- [`Chosen`]'s `wanted`, decoded the first time. Raises at `level` for
+--- one that is no SHA-256, naming it as `who`'s `opts.roots`.
+local function listed(roots: {string}, who: string, level: integer): string, {string:boolean}
+  local count = 0
+  for i, hex in ipairs(roots) do
+    count = i
+    if type(hex) ~= "string" then
+      error(("%s: opts.roots[%d] must be a root's SHA-256, as 64 hex digits"):format(who, i), level)
+    end
+  end
+  local text = ("%d\n"):format(count) .. table.concat(roots, "\n", 1, count)
+  local held = kept.lists[text]
+  if held ~= nil then return text, held end
+  local wanted: mut {string:boolean} = {}
+  for i, hex in ipairs(roots) do
+    local digest = hex:gsub(":", "")
+    local bytes, _ = Codec.unhex(digest)
+    if #digest ~= 64 or bytes == nil then
+      error(("%s: opts.roots[%d] must be a root's SHA-256, as 64 hex digits"):format(who, i), level)
+    end
+    wanted[bytes] = true
+  end
+  if kept.counted >= LISTS_MOST then kept.lists, kept.counted = {}, 0 end
+  kept.lists[text] = wanted
+  kept.counted = kept.counted + 1
+  return text, wanted
+end
+
 --- `roots` and `ca` as a [`Chosen`], or nil when they leave the trust
 --- store core/trust.c holds (every carried root) as it is; and "", or
 --- why the roots a caller naming none trusts cannot be told
@@ -140,19 +178,10 @@ local function chosen_of(roots: (string | {string})?, ca: string?, who: string, 
     if ca ~= nil then key = "none\0" .. ca end
     return { key = key, all = false, wanted = {}, extra = false, ca = ca }, ""
   elseif type(roots) == "table" then
-    local wanted: mut {string:boolean} = {}
-    for i, hex in ipairs(roots) do
-      local digest = ""
-      if type(hex) == "string" then
-        digest = (hex:gsub(":", ""))
-      end
-      local bytes, _ = Codec.unhex(digest)
-      if #digest ~= 64 or bytes == nil then
-        error(("%s: opts.roots[%d] must be a root's SHA-256, as 64 hex digits"):format(who, i), level)
-      end
-      wanted[bytes] = true
-    end
-    return { key = nil, all = false, wanted = wanted, extra = true, ca = ca }, ""
+    local text, wanted = listed(roots, who, level + 1)
+    local key = "list\0" .. text
+    if ca ~= nil then key = key .. "\0" .. ca end
+    return { key = key, all = false, wanted = wanted, extra = true, ca = ca }, ""
   end
   error(who .. ': opts.roots must be "minimal", "mozilla", "none" or a list of SHA-256 digests', level)
 end
@@ -214,7 +243,7 @@ end
 local record Held
   mut carried: {Carried}?
   mut extra: {string}
-  --- The blob of each [`Chosen`] with a `key`, by it, made once, until
+  --- The blob of each [`Chosen`], by its `key`, made once, until
   --- `BLOBS_MOST` of them drop them all.
   mut blobs: mut {string:string}
   --- How many `blobs` holds, at most `BLOBS_MOST`: a program that trusts
@@ -248,12 +277,9 @@ end
 --- for `who`: when the trust store cannot be made, `trust.ca` holds
 --- what the TLS stack cannot read, or nothing is left to trust.
 local function trusted(trust: Chosen, who: string): string?, string
-  local key = trust.key
-  if key ~= nil then
-    local made = store.blobs[key]
-    if made ~= nil then
-      return made, ""
-    end
+  local made = store.blobs[trust.key]
+  if made ~= nil then
+    return made, ""
   end
   local pems: mut {string} = {}
   -- A trust of `ca` alone reads nothing of the store, so a binary that
@@ -288,11 +314,9 @@ local function trusted(trust: Chosen, who: string): string?, string
     return nil, who .. ": no CA roots to trust: opts.roots names none this binary carries, and opts.ca none"
   end
   local blob = table.concat(pems)
-  if key ~= nil then
-    if store.counted >= BLOBS_MOST then store.blobs, store.counted = {}, 0 end
-    store.blobs[key] = blob
-    store.counted = store.counted + 1
-  end
+  if store.counted >= BLOBS_MOST then store.blobs, store.counted = {}, 0 end
+  store.blobs[trust.key] = blob
+  store.counted = store.counted + 1
   return blob, ""
 end
 

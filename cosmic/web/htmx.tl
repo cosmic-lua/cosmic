@@ -26,6 +26,7 @@
 ---   refusing a redirect to another origin; [`Htmx.redirect_to`] returns
 ---   a redirect an htmx request can follow; [`Htmx.stop_polling`] ends an
 ---   `every 2s` poll.
+--- - [`Htmx.trigger`] makes an `hx-trigger` from event names and modifiers.
 --- - [`Htmx.head`] writes the `htmx-config` meta tag and the script tags,
 ---   with `integrity` values the binary computed from the bytes it serves
 ---   under `/_web/` ([`Web.app`]).
@@ -39,6 +40,7 @@ local type MarkupData = require("cosmic.web.markup_data")
 local Response = require("cosmic.web.response")
 local Store = require("cosmic.store")
 local Types = require("cosmic.web.types")
+local raw_html = require("internal.cosmic.html")
 
 local record Htmx
   --- What an htmx request says of itself, from its `HX-*` headers. A
@@ -149,6 +151,39 @@ local record Htmx
   enum Asset
     "htmx"
     "sse"
+  end
+
+  --- Which of the requests that arrive while one is in flight htmx keeps.
+  enum Queue
+    "first"
+    "last"
+    "all"
+    "none"
+  end
+
+  --- One event of an `hx-trigger`, for [`Htmx.trigger`]: `event` with its
+  --- modifiers, or `every_ms` alone.
+  record Trigger
+    --- The event: a letter or `_`, then letters, digits, `_`, `-`, `.` and
+    --- `:` (`click`, `htmx:afterSwap`, `sse:reset`).
+    event?: string
+    --- Poll each time this many milliseconds pass, in place of an event.
+    every_ms?: integer
+    --- Only when the element's value has changed.
+    changed?: boolean
+    --- Only the first time.
+    once?: boolean
+    --- Keep the event from the elements above that listen for it too.
+    consume?: boolean
+    --- Wait this long, starting over with each new event.
+    delay_ms?: integer
+    --- Send at once, then drop the events of this long.
+    throttle_ms?: integer
+    --- Where to listen in place of the element: `body`, `document`,
+    --- `window`, or `#` and an id of letters, digits, `_` and `-`.
+    from?: string
+    --- What becomes of events that arrive while a request is in flight.
+    queue?: Queue
   end
   --- The version of htmx the binary serves.
   version: string
@@ -418,6 +453,94 @@ function Htmx.apply(res: Types.Response, reply: Htmx.Reply): (Types.Response) | 
     Response.set_header(res, line.name, line.value)
   end
   return res
+end
+
+--- The longest wait a browser's `setTimeout` keeps: a longer one fires at once.
+local MAX_WAIT_MS <const> = 2147483647
+
+--- `ms` as a trigger's interval, or why it is none.
+local function interval(what: string, ms: integer, least: integer): (string) | (nil, Failure)
+  if math.type(ms) ~= "integer" or ms < least or ms > MAX_WAIT_MS then
+    return nil, Failure.new(string.format("htmx: trigger: %s is a whole number of milliseconds from %d to %d", what,
+      least, MAX_WAIT_MS))
+  end
+  return string.format("%dms", ms)
+end
+
+--- One event of a trigger as htmx reads it (parseAndCacheTrigger).
+local function trigger_text(one: Htmx.Trigger): (string) | (nil, Failure)
+  local every = one.every_ms
+  if every ~= nil then
+    if one.event ~= nil or one.changed == true or one.once == true or one.consume == true or
+        one.delay_ms ~= nil or one.throttle_ms ~= nil or one.from ~= nil or one.queue ~= nil then
+      return nil, Failure.new("htmx: trigger: every_ms stands alone, as htmx reads no event or modifier beside it")
+    end
+    local wait, why = interval("every_ms", every, 1)
+    if wait == nil then return nil, why end
+    return "every " .. wait
+  end
+  local event = one.event
+  -- What is refused could begin a filter (`[`), a string or another event, or, as `every`, read the modifiers
+  -- after it as an interval.
+  if not event is string or event:find("^[%a_][%w_.:-]*$") == nil or event == "every" then
+    return nil, Failure.new("htmx: trigger: an event is a letter or '_', then letters, digits, '_', '-', '.' and ':', " ..
+        "and is not 'every' (every_ms polls)")
+  end
+  local words: mut {string} = { event }
+  if one.changed == true then words[#words + 1] = "changed" end
+  if one.once == true then words[#words + 1] = "once" end
+  if one.consume == true then words[#words + 1] = "consume" end
+  local delay = one.delay_ms
+  if delay ~= nil then
+    local wait, why = interval("delay_ms", delay, 0)
+    if wait == nil then return nil, why end
+    words[#words + 1] = "delay:" .. wait
+  end
+  local throttle = one.throttle_ms
+  if throttle ~= nil then
+    local wait, why = interval("throttle_ms", throttle, 0)
+    if wait == nil then return nil, why end
+    words[#words + 1] = "throttle:" .. wait
+  end
+  local from = one.from
+  if from ~= nil then
+    if not from is string or not (from == "body" or from == "document" or from == "window" or
+        from:find("^#[%a_][%w_-]*$") ~= nil) then
+      return nil, Failure.new("htmx: trigger: from is body, document, window, or '#' and an id of letters, digits, " ..
+          "'_' and '-' that begins with a letter or '_'")
+    end
+    words[#words + 1] = "from:" .. from
+  end
+  local queue = one.queue
+  if queue ~= nil then
+    if not (queue == "first" or queue == "last" or queue == "all" or queue == "none") then
+      return nil, Failure.new("htmx: trigger: queue is first, last, all or none")
+    end
+    words[#words + 1] = "queue:" .. queue
+  end
+  return table.concat(words, " ")
+end
+
+--- The value of an `hx-trigger`, for a slot that is the whole of one in a
+--- template that says `{{use htmx}}`: any of `events` sends the request.
+--- An event may come from data, since it is taken only as a name and the
+--- modifiers [`Htmx.Trigger`] has. A `[filter]`, which htmx runs as script,
+--- cannot be written here: write a trigger that has one, or `target:`,
+--- `root:` or `threshold:`, as the template's literal text. Returns nil and
+--- a [`Failure`] for an event or a modifier htmx would read as another.
+---
+---     local poll = assert(Htmx.trigger({ { event = "load" }, { every_ms = 2000 } }))
+---     Html.raw_trigger(poll) -- "load, every 2000ms"
+--- @param events {Htmx.Trigger} The events, at least one
+function Htmx.trigger(events: {Htmx.Trigger}): (Html.SafeTrigger) | (nil, Failure)
+  if #events == 0 then return nil, Failure.new("htmx: trigger: names no event") end
+  local parts: mut {string} = {}
+  for _, one in ipairs(events) do
+    local text, why = trigger_text(one)
+    if text == nil then return nil, why end
+    parts[#parts + 1] = text
+  end
+  return raw_html.trust_trigger(table.concat(parts, ", "))
 end
 
 --- A redirect to `url` that the client follows: for an htmx request that

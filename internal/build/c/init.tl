@@ -115,8 +115,8 @@ local function include_dirs(root: string, cwd: string): {string}
   for _, dir in ipairs({
       "core", "vendor/lua/src", "vendor/sqlite", "vendor/miniz",
       "vendor/aws-lc/include", "vendor/aws-lc", "vendor/bzip2", "vendor/xz/src/liblzma/api", "vendor/cares/include", "vendor/curl/include",
-      "vendor/yyjson/src", "vendor/zstd/lib", "vendor/expat/lib", "vendor/monocypher/src",
-      "vendor/monocypher/src/optional", "vendor/nanopb", "vendor/sha1dc", "vendor/mimalloc/include",
+      "vendor/yyjson/src", "vendor/zstd/lib", "vendor/expat/lib",
+      "vendor/nanopb", "vendor/sha1dc", "vendor/mimalloc/include",
   }) do
     out[#out + 1] = prefix .. dir
   end
@@ -176,7 +176,7 @@ c.own_warnings = {
 --- The files under `core/` that build.zig's `analyze` runs clang's static analyzer over (its `core_sources` and the
 --- extras it names), written out here as the variants are; internal/build/c/variants_test.tl holds them to build.zig.
 c.analyzed = {
-  "assertions.c", "bigint.c", "boot.c", "cache_owner.c", "cipher.c", "coverage.c", "compress.c", "crypto.c",
+  "assertions.c", "bigint.c", "boot.c", "cache_owner.c", "cipher.c", "coverage.c", "compress.c", "crypto.c", "csv.c",
   "environment.c", "errnos.c", "executable.c", "hash.c", "html.c", "http.c", "json.c", "xml.c", "namespace_calls.c",
   "sign.c", "protobuf.c", "regex.c", "socket.c", "sqlite.c", "store.c", "strnlen.c", "surface.c", "sandbox_root.c", "sandbox_rules.c", "spawn.c", "syscalls.c", "syscalls_fs.c", "text.c",
   "tls.c", "trust.c", "vector.c", "vfs.c", "main.c", "portable.c", "profile.c", "hook.c", "promises.c", "rand.c", "read.c", "startup.c",
@@ -741,8 +741,12 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
   if store ~= nil and stored then
     local salt = check_memo.salt(root, { "internal/build/c/init.tl", "internal/build/c/rules.tl", "internal/build/c/tree.tl", "internal/build/c/inputs.tl",
       "internal/build/check_memo.tl", "internal/build/gen_syscalls.tl", "internal/build/plural.tl" }, "c 2")
-    local context = root .. "\0" .. cwd .. "\0" .. tostring(limit or dump_limit) .. "\0" .. declared_text(declared)
+    -- Run from the root, the compiler is given only names under it, so what it makes of a file is the same in a checkout
+    -- at any path, and the checkouts of a host share it.
+    local place = if cwd == root then "." else root .. "\0" .. cwd end
+    local context = place .. "\0" .. tostring(limit or dump_limit) .. "\0" .. declared_text(declared)
     local readers: mut {integer: inputs.Reader} = {}
+    local first_reader: inputs.Reader? = nil
     for j, job in ipairs(jobs) do
       local file = assert(files[job.file])
       local words = command(root, zig, file, cwd, assert(c.variants[job.variant]), job.analyze, nil, warned)
@@ -750,7 +754,8 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
       local which_reader = if job.analyze == true then 0 else job.variant end
       local reader = readers[which_reader]
       if reader == nil then
-        reader = inputs.reader(dirs, words)
+        reader = inputs.reader(root, dirs, words, first_reader)
+        if first_reader == nil then first_reader = reader end
         readers[which_reader] = reader
       end
       local read = inputs.key(reader, absolute(file), words, assert(install))

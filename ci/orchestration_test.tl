@@ -674,7 +674,7 @@ local function test_an_unsandboxed_fixture_neither_reads_nor_writes_shared_verdi
 end
 
 --- A fixture keeps its leg's promises and is promised each COSMIC_FIXTURE_* variable its environment sets (`env:`),
---- which a fixture requires of each it reads: a held run fails one the driver did not set.
+--- which a fixture requires of each it reads: the leg's run fails one the driver did not set.
 local function test_a_fixture_is_promised_its_variables(tmp: string)
   local Orchestration = require("ci.orchestration")
   local env: {string:string} = { COSMIC_CI_REQUIRE_SANDBOX = "1",
@@ -992,13 +992,13 @@ local function test_the_format_check_runs_unless_the_leg_skips_it(tmp: string)
         tostring(outcome.result.ok))
     local ran, _ = Fs.read(fake .. "/o/bin/cosmic.ran")
     assert((ran ~= nil) == case.ran, case.name .. ": the check ran: " .. tostring(ran))
-    if case.ran then assert(ran == "fix --check .", ran) end
+    if case.ran then assert(ran == "check .", ran) end
     local got, _ = Fs.read(fake .. "/o/bin/cosmic.ci")
     assert(got == nil, case.name .. ": ci/ was checked apart from the tree's check")
   end
 end
 
---- `ci/` is not checked apart: it is a part of the tree, which the tree's `fix --check` checks, so a passing tree check
+--- `ci/` is not checked apart: it is a part of the tree, which the tree's `cosmic check` checks, so a passing tree check
 --- passes the phase with no run of the tool in `ci/`.
 local function test_the_format_check_leaves_ci_to_the_trees_check(tmp: string)
   local base, project = command(tmp)
@@ -1012,7 +1012,7 @@ local function test_the_format_check_leaves_ci_to_the_trees_check(tmp: string)
   local outcome = Fixture.call("format-ci", append(base, { "platform", "format" }), project, tmp .. "/logs",
     context(fake, runner_temp, { TARGET = "x86_64-linux-musl", COSMIC_CI_FORMAT = "run" }))
   assert(outcome.result.ok, "the format phase failed though the tree's check passed")
-  assert(assert(Fs.read(fake .. "/o/bin/cosmic.ran")) == "fix --check .")
+  assert(assert(Fs.read(fake .. "/o/bin/cosmic.ran")) == "check .")
   local got, _ = Fs.read(fake .. "/o/bin/cosmic.ci")
   assert(got == nil, "ci/ was checked apart: " .. tostring(got))
 end
@@ -1937,7 +1937,7 @@ local function test_noexec_launcher_declares_its_grant_and_keeps_keyed_verdicts(
 end
 
 --- A suite on a leg is given the requirements the leg promises
---- (ci/capabilities.json) and its name, so a held `cosmic test`
+--- (ci/capabilities.json) and its name, so its `cosmic test`
 --- fails a module for lacking one; a worker that is no leg's is given
 --- none, and a list the caller set is left alone.
 local function test_a_leg_is_given_the_requirements_it_promises()
@@ -1950,7 +1950,8 @@ local function test_a_leg_is_given_the_requirements_it_promises()
   mac = Orchestration.promise(mac)
   assert(mac["COSMIC_TEST_LEG"] == "macos-aarch64")
   local given = "," .. assert(mac["COSMIC_TEST_PROMISES"]) .. ","
-  assert(given:find(",path:/bin/sh,", 1, true) and given:find(",path:/usr/bin/env,", 1, true),
+  assert(given:find(",path:/bin/sh,", 1, true) and given:find(",path:/usr/bin/env,", 1, true) and
+      given:find(",loopback,", 1, true),
     mac["COSMIC_TEST_PROMISES"])
   assert(not given:find(",sandbox,", 1, true) and not given:find(",nest,", 1, true),
     mac["COSMIC_TEST_PROMISES"])
@@ -1965,7 +1966,7 @@ local function test_a_leg_is_given_the_requirements_it_promises()
 end
 
 --- The portable suite is promised `portable` beside its leg's names, once,
---- so a held run fails a module that requires it and finds it n/a; a suite
+--- so the leg's run fails a module that requires it and finds it n/a; a suite
 --- that is promised nothing is left so.
 local function test_the_portable_suite_is_promised_portable()
   local Orchestration = require("ci.orchestration")
@@ -2358,10 +2359,10 @@ local function test_the_format_check_lays_out_only_the_paths_changed(tmp: string
   local empty = tmp .. "/changed-none"
   assert(Fs.write(empty, ""))
   for _, case in ipairs({
-      { name = "listed", changed = listed, ran = "fix --check --changed -- cosmic/fs.tl ci/driver.tl eval/report.tmpl eval/agent doc/a b.md" },
-      { name = "none", changed = empty, ran = "fix --check --changed --" },
-      { name = "unread", changed = tmp .. "/no-such-list", ran = "fix --check ." },
-      { name = "unset", changed = "", ran = "fix --check ." },
+      { name = "listed", changed = listed, ran = "check --changed -- cosmic/fs.tl ci/driver.tl eval/report.tmpl eval/agent doc/a b.md" },
+      { name = "none", changed = empty, ran = "check --changed --" },
+      { name = "unread", changed = tmp .. "/no-such-list", ran = "check ." },
+      { name = "unset", changed = "", ran = "check ." },
   }) do
     local fake = tmp .. "/format-changed-" .. assert(case["name"])
     local runner_temp = fake .. "-runner-temp"

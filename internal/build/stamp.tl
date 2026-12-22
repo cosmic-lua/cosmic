@@ -30,6 +30,7 @@ local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
 local StampRows = require("internal.cosmic.stamp_rows")
 local Warm = require("internal.build.warm")
+local artifact = require("internal.build.artifact")
 
 local record stamp
   --- The row that binds a database's stamps to its rows (`content`).
@@ -59,10 +60,14 @@ local record stamp
   read_all: function(keys: {string}, db: Sqlite.Handle): {string:string}
 
   --- Whether the running binary's database carries stamps of its own
-  --- rows, whatever COSMIC_STAMPS says: what tells a tool the code it
-  --- carries stamped from one a stale tool wrote without
-  --- ([`internal.build.reboot`]).
+  --- rows, whatever COSMIC_STAMPS says: what a read of one rests on.
   carried: function(): boolean
+
+  --- The `meta` row `key` of the running binary's database as its build wrote it, whatever COSMIC_STAMPS says, and
+  --- without the check that the stamps are of its rows, which digests every module: nil for none, or an empty one.
+  --- Only for telling whether the tool is to be written again ([`internal.build.fresh_tool`]), where a stamp of other
+  --- rows costs that answer alone; what keys a result reads [`stamp.read`].
+  written: function(key: string): string?
 end
 
 stamp.of = StampRows.of
@@ -118,6 +123,14 @@ function stamp.carried(): boolean
   return is_bound
 end
 
+function stamp.written(key: string): string?
+  local databases = Store.databases()
+  local binary = databases[#databases]
+  if binary == nil then return nil end
+  local value = meta_of(binary, key)
+  return if value ~= "" then value else nil end
+end
+
 -- Whether the stamps are of the rows digests every module of the database: a forking test worker works it out once,
 -- for each of its copies.
 Warm.add(function() local _ = stamp.carried() end)
@@ -143,14 +156,16 @@ function stamp.read(key: string, db?: Sqlite.Handle): string?
   if stamp.carried() then
     local databases = Store.databases()
     local binary = databases[#databases]
-    if binary ~= nil then value = meta_of(binary, key) end
-    -- `stamp_of` stands for every module's rows, and a key of the rest of the program leaves it out
-    -- (internal/build/declared_key.tl's `not_stamps`); `stamp_extras`, left out too, holds a row of each module, and
-    -- its reader tells those it keeps ([`internal.build.test_key`]'s `extras_digest`); the others are held in that
-    -- rest.
-    if value ~= nil and key == stamp.of then
-      Store.reads({}, "it read the program's " .. key)
+    if binary ~= nil then
+      -- `stamp_extras` holds a row of each module, which its reader only names a run's keys by
+      -- ([`internal.build.test_key`]'s `extras_digest`), so it is told as no read.
+      local _ = artifact.read_as(if key == "stamp_extras" then {} else { "meta " .. key } end, function(): boolean
+        value = meta_of(binary, key)
+        return value ~= nil
+      end)
     end
+    -- `stamp_of` stands for every module's rows.
+    if value ~= nil and key == stamp.of then Store.reads({}, "it read the program's " .. key) end
   end
   if value == "" then value = nil end
   own.read[key] = value or ""

@@ -25,6 +25,7 @@ Test.policy{
     { path = "o/fixtures/launcher/payloads/socket-x86_64-linux-musl", letters = "r" },
     { path = "o/fixtures/launcher/payloads/socket-aarch64-linux-musl", letters = "r" },
     { path = "o/fixtures/launcher/payloads/socket-aarch64-macos", letters = "r" },
+    { calls = "setid" },
   },
   env = { "COSMIC_FIXTURE_TARGET" },
   profiles = { "system" },
@@ -178,21 +179,6 @@ local function test_launcher_cold_warm_and_default_paths(tmp: string)
   assert(Fixture.hash(ctx.artifact) == artifact_hash, "launcher artifact changed")
 end
 
---- Whether `path` took `mode`, which has a setuid or setgid bit. A worker under a
---- policy is held by a seccomp filter whose `fattr` never lets one be set
---- (EPERM): the running test is skipped then, and the caller leaves out
---- what needs the bit.
--- TODO: declare `{ calls = "setid" }` in the policy above and delete this
--- skip once the pinned release knows the promise: ci/ is checked by the
--- pinned cosmic (`check-islands`), whose Test.policy refuses a call it has no name for.
-local function special_bits_set(path: string, mode: integer): boolean
-  local set, why, errno = sys.chmod(path, mode)
-  if set then return true end
-  assert(errno == sys.EPERM, tostring(why))
-  Test.skip("the worker's filter refuses a mode with a setgid bit: `fattr` never allows one")
-  return false
-end
-
 local function test_launcher_cache_policy_and_integrity(tmp: string)
   local ctx = setup(tmp)
   local target = ctx.work .. "/leaf-target"
@@ -224,29 +210,26 @@ local function test_launcher_cache_policy_and_integrity(tmp: string)
   outcome_ok(run(ctx, "group-read-only", group_read_plain), "read-only leaf readable by its group")
   Process.chmod(group_read_plain, 0x1ed)
   outcome_ok(run(ctx, "world-read", group_read_plain), "leaf readable by everyone")
-  -- A leaf made under a setgid parent inherits the bit where the system
-  -- carries it down (Linux does), and is still private.
+  -- A leaf made under a setgid parent is private, whether it inherits the
+  -- bit (Linux carries it down, and GNU mkdir keeps it) or not (BusyBox
+  -- mkdir's own chmod clears it). The two leaves after it hold the bit on
+  -- every system.
   local setgid_parent = ctx.work .. "/setgid-parent"
   Fixture.mkdir(setgid_parent)
-  if special_bits_set(setgid_parent, 0x5ed) then
-    local inherited = setgid_parent .. "/cores"
-    outcome_ok(run(ctx, "setgid-leaf", inherited), "leaf made under a setgid parent")
-    local leaf_mode = assert(Fs.stat(inherited)).mode
-    assert(leaf_mode & 0x1ff == 0x1c0, "setgid leaf is not private")
-    if ctx.target:find("linux", 1, true) ~= nil then
-      assert(leaf_mode & 0x400 ~= 0, "the leaf did not inherit setgid; this case checks nothing")
-    end
-    -- Setgid is set aside, and nothing else: a group that can read is
-    -- accepted, and one that can write is refused.
-    local group_read = ctx.work .. "/setgid-group-read"
-    Fixture.mkdir(group_read)
-    Process.chmod(group_read, 0x5e8)
-    outcome_ok(run(ctx, "setgid-group-read", group_read), "setgid leaf readable by its group")
-    local group_write = ctx.work .. "/setgid-group-write"
-    Fixture.mkdir(group_write)
-    Process.chmod(group_write, 0x5f8)
-    expect_failure(ctx, "setgid-group-write", "writable by group or others", group_write)
-  end
+  Process.chmod(setgid_parent, 0x5ed)
+  local inherited = setgid_parent .. "/cores"
+  outcome_ok(run(ctx, "setgid-leaf", inherited), "leaf made under a setgid parent")
+  assert(assert(Fs.stat(inherited)).mode & 0x1ff == 0x1c0, "setgid leaf is not private")
+  -- Setgid is set aside, and nothing else: a group that can read is
+  -- accepted, and one that can write is refused.
+  local group_read = ctx.work .. "/setgid-group-read"
+  Fixture.mkdir(group_read)
+  Process.chmod(group_read, 0x5e8)
+  outcome_ok(run(ctx, "setgid-group-read", group_read), "setgid leaf readable by its group")
+  local group_write = ctx.work .. "/setgid-group-write"
+  Fixture.mkdir(group_write)
+  Process.chmod(group_write, 0x5f8)
+  expect_failure(ctx, "setgid-group-write", "writable by group or others", group_write)
   local read_only = ctx.work .. "/cold-read-only"
   Fixture.mkdir(read_only)
   Process.chmod(read_only, 0x140)

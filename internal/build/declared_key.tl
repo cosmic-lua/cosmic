@@ -235,10 +235,12 @@ local record declared_key
 
   --- What [`program_parts`] answers.
   record ProgramParts
-    --- The program's identity as [`program`] makes it, but for the rows of
-    --- `by_name_tables` and the stamp rows of meta that follow from them.
+    --- The program's identity as [`program`] makes it, but for what `rows` holds: what every run of it reads, or could
+    --- with nothing told of it (its cores, its database's schema, the rest of its meta).
     rest: string
-    --- Each name's digest of its rows of `by_name_tables`, by name.
+    --- The digest of each part a process tells of by name (core/store.c's `watch_binary`): a module's rows of
+    --- `by_name_tables` by its name; the list of a table of modules ("list modules"); a table whole ("table docs");
+    --- and each meta row that moves with the tool's own code ("meta compiled_by", [`meta_keys.moving`]).
     rows: {string:string}
   end
 
@@ -249,7 +251,7 @@ local record declared_key
     --- their module's path.
     group: string
     --- The module's `graph_key` ([`internal.build.positions`]): the sources of every
-    --- module it reaches, which its compile key holds by their shapes alone. For a test given the pure store, "pure": the store's bytes
+    --- module it reaches, of which its compile key holds only what the module names. For a test given the pure store, "pure": the store's bytes
     --- are in `closure_store`, and the graph's key moves with a comment.
     module_key: string
     runtime: string
@@ -480,6 +482,91 @@ end
 --- why no reader turns a verdict on it.
 local held_meta <const> = meta_keys.held()
 
+--- The tables of a program's carried database whose rows are each one
+--- module's, stub's or declaration's, by its `path` ([`program_parts`]):
+--- true for one whose list of them (`path`, `kind`, `file`) a process
+--- tells a read of apart, false for one it tells a query of whole.
+local by_name_tables <const>: {string:boolean} = {
+  modules = true, stubs = true, decls = true, imports = false, decl_imports = false,
+}
+
+--- The digest of the rows of the table `quoted` (its name, quoted for
+--- `"..."`) that `where` keeps, each spelled by the expressions `parts`,
+--- in order of what they spell. Nil and why where a query fails.
+local function digest_of(db: Sqlite.Handle, parts: {string}, quoted: string, where: string): string?, string
+  local digest, trouble = db:rows(
+    "SELECT lower(hex(sha256(coalesce(group_concat(r, char(10) ORDER BY r), '')))) " ..
+      "FROM (SELECT " .. table.concat(parts, " || ',' || ") .. ' AS r FROM "' .. quoted .. '"' .. where .. ")")
+  if digest == nil then return nil, tostring(trouble) end
+  local row = assert(digest[1], "a query of aggregates alone answers one row")
+  return row:text(1), ""
+end
+
+--- The digest of the virtual table `name`, of those its shadow tables
+--- (among `names`) have in `apart`: they hold its rows, and it reads them
+--- in part past any query a process could tell of (fts5, by blob handles).
+local function shadows_digest(name: string, names: {string}, apart: {string:string}): string
+  local held: mut {string} = {}
+  local prefix = name .. "_"
+  for _, shadow in ipairs(names) do
+    if shadow:sub(1, #prefix) == prefix then
+      held[#held + 1] = shadow .. " " .. (apart["table " .. shadow:lower()] or "none")
+    end
+  end
+  return hex_sha256(table.concat(held, "\n"))
+end
+
+--- Puts into `apart` the digests of the rows of `name`, a table of a
+--- program's database whose columns `parts` spell, by the names a process
+--- tells a read of them by ([`carried_digest`]). Returns the digest of
+--- what stays with the rest of the program, "" for nothing; nil and why
+--- where a query fails. `kept` is the condition of the rows of `meta` a
+--- key holds.
+local function split_table(db: Sqlite.Handle, name: string, with_rowid: boolean, parts: {string}, kept: string,
+                           apart: mut {string:string}): string?, string
+  local quoted = name:gsub('"', '""')
+  local whole, whole_trouble = digest_of(db, parts, quoted, if name == "meta" then (" WHERE " .. kept) else "" end)
+  if whole == nil then return nil, whole_trouble end
+  apart["table " .. name:lower()] = whole
+  if name == "meta" then
+    local moving, trouble = db:rows("SELECT key, lower(hex(sha256(value))) FROM meta WHERE " .. meta_keys.moving())
+    if moving == nil then return nil, tostring(trouble) end
+    for _, row in ipairs(moving) do
+      apart["meta " .. row:text(1)] = row:text(2)
+    end
+    -- Which of those rows it has stays in the rest: a program without its stamps works them out, and a process that
+    -- finds one absent, or asks only whether it is stamped ([`Store.stamped`]), tells no read of one.
+    local present, present_trouble = digest_of(db, { "quote(key)", "value = ''" }, quoted,
+      " WHERE " .. meta_keys.moving())
+    if present == nil then return nil, present_trouble end
+    local held, held_trouble = digest_of(db, parts, quoted, " WHERE " .. kept .. " AND NOT (" .. meta_keys.moving() .. ")")
+    if held == nil then return nil, held_trouble end
+    return held .. " " .. present, ""
+  end
+  local listed = by_name_tables[name]
+  if listed == nil then return "", "" end
+  local each, trouble = db:rows("SELECT path, lower(hex(sha256(group_concat(r, char(10) ORDER BY r)))) FROM (SELECT path, " ..
+      table.concat(parts, " || ',' || ") .. ' AS r FROM "' .. quoted .. '") GROUP BY path')
+  if each == nil then return nil, tostring(trouble) end
+  for _, row in ipairs(each) do
+    local module = row:text(1)
+    apart[module] = (apart[module] or "") .. name .. " " .. row:text(2) .. "\n"
+  end
+  if not listed then return "", "" end
+  local columns, columns_trouble = db:rows(
+    "SELECT name FROM pragma_table_info(?1) WHERE name IN ('path', 'kind', 'file') ORDER BY cid", { { text = name } })
+  if columns == nil then return nil, tostring(columns_trouble) end
+  local spelled: mut {string} = if with_rowid then { "quote(rowid)" } else {} end
+  for _, column in ipairs(columns) do
+    local column_name = column:text(1)
+    spelled[#spelled + 1] = 'quote("' .. column_name .. '")'
+  end
+  local list, list_trouble = digest_of(db, spelled, quoted, "")
+  if list == nil then return nil, list_trouble end
+  apart["list " .. name] = list
+  return "", ""
+end
+
 --- The digest of every row the SQLite database `database` holds, and
 --- its schema, but for the `meta` rows the condition `kept` (over `key`
 --- and `value`) is false of: each table's rows in order of
@@ -487,11 +574,11 @@ local held_meta <const> = meta_keys.held()
 --- the pages they were written to. A virtual table is left to the shadow
 --- tables that hold its rows. Nil and why where it cannot be read.
 ---
---- Where `by_name` is given, the rows of each table it names are left out
---- of the digest (its schema line stays) and each row's digest is put in
---- `by_name[table][path]` instead, by the row's `path`.
-local function carried_digest(database: string, kept: string,
-                              by_name?: mut {string:mut {string:string}}): string?, string
+--- Where `apart` is given, the rows of each table are left out of the
+--- digest (its schema line stays), and theirs is put in `apart` instead,
+--- by the name a process tells a read of them by ([`ProgramParts.rows`]):
+--- all but the rows of `meta` no list names, which stay.
+local function carried_digest(database: string, kept: string, apart?: mut {string:string}): string?, string
   -- TODO: read the database in place, through a VFS over a range of a
   -- file other than the running artifact's, once cosmic.sqlite opens
   -- one (core/vfs.c opens the running artifact's alone): today it is
@@ -529,55 +616,47 @@ local function carried_digest(database: string, kept: string,
           local parts: mut {string} = {}
           -- And a rowid table's rowids, which a read in no other order
           -- (ca_roots', zoneinfo's) turns on.
-          if not row:text(3):upper():find("WITHOUT%s+ROWID") then parts[1] = "quote(rowid)" end
+          -- Apart, a row named by its path is read by it, and a module added moves the rowid of each after it: the list
+          -- of them holds those ([`split_table`]).
+          local with_rowid = row:text(3):upper():find("WITHOUT%s+ROWID") == nil
+          local by_path = apart ~= nil and by_name_tables[row:text(2)] ~= nil
+          if with_rowid and not by_path then parts[1] = "quote(rowid)" end
           for _, column in ipairs(columns) do
+            -- A module's compile key moves with the compiler, whatever its bytecode, and a process reads it only in a
+            -- query told as a read of every module, which stands on no parts.
+            local unread = apart ~= nil and row:text(2) == "modules" and column:text(1) == "key"
             local named = '"' .. column:text(1):gsub('"', '""') .. '"'
-            parts[#parts + 1] = "typeof(" .. named .. ") || ':' || quote(CASE WHEN typeof(" ..
-              named .. ") = 'text' THEN CAST(" .. named .. " AS BLOB) ELSE " .. named .. " END)"
+            if not unread then
+              parts[#parts + 1] = "typeof(" .. named .. ") || ':' || quote(CASE WHEN typeof(" ..
+                named .. ") = 'text' THEN CAST(" .. named .. " AS BLOB) ELSE " .. named .. " END)"
+            end
           end
           local where = if row:text(2) == "meta" then (" WHERE " .. kept) else "" end
-          local each_row: mut {string:string}? = nil
-          if by_name ~= nil then each_row = by_name[row:text(2)] end
-          if each_row ~= nil then
-            local each, each_trouble = db:rows("SELECT path, lower(hex(sha256(" ..
-                table.concat(parts, " || ',' || ") .. '))) FROM "' .. quoted .. '"')
-            if each == nil then
-              trouble = tostring(each_trouble)
-              break
-            end
-            for _, one in ipairs(each) do
-              each_row[one:text(1)] = one:text(2)
-            end
-            -- The list of them stays in the rest: their names, kinds and files, which a read of no one module's
-            -- contents tells (core/store.c's `watch_binary`).
-            local listed: mut {string} = {}
-            for _, column in ipairs(columns) do
-              local name = column:text(1)
-              if name == "path" or name == "kind" or name == "file" then
-                listed[#listed + 1] = "quote(\"" .. name .. "\")"
-              end
-            end
-            local list, list_trouble = db:rows(
-              "SELECT lower(hex(sha256(coalesce(group_concat(r, char(10) ORDER BY r), '')))) FROM (SELECT " ..
-                table.concat(listed, " || ',' || ") .. ' AS r FROM "' .. quoted .. '")')
-            if list == nil then
-              trouble = tostring(list_trouble)
-              break
-            end
-            local listed_rows = assert(list[1], "an aggregate query answers one row")
-            lines[#lines + 1] = "list " .. row:text(2) .. " " .. listed_rows:text(1)
-          else
-            local digest, digest_trouble = db:rows(
-              "SELECT lower(hex(sha256(coalesce(group_concat(r, char(10) ORDER BY r), '')))) " ..
-                "FROM (SELECT " .. table.concat(parts, " || ',' || ") .. ' AS r FROM "' ..
-                quoted .. '"' .. where .. ")")
+          if apart == nil then
+            local digest, digest_trouble = digest_of(db, parts, quoted, where)
             if digest == nil then
-              trouble = tostring(digest_trouble)
+              trouble = digest_trouble
               break
             end
-            -- A query of aggregates alone gives one row.
-            local hashed_rows = assert(digest[1], "an aggregate query answers one row")
-            lines[#lines + 1] = "rows " .. row:text(2) .. " " .. hashed_rows:text(1)
+            lines[#lines + 1] = "rows " .. row:text(2) .. " " .. digest
+          else
+            local rest, rest_trouble = split_table(db, row:text(2), with_rowid, parts, kept, apart)
+            if rest == nil then
+              trouble = rest_trouble
+              break
+            end
+            if rest ~= "" then lines[#lines + 1] = "rows " .. row:text(2) .. " " .. rest end
+          end
+        end
+      end
+      if apart ~= nil and schema ~= nil then
+        local names: mut {string} = {}
+        for _, row in ipairs(schema) do
+          if row:text(1) == "table" then names[#names + 1] = row:text(2) end
+        end
+        for _, row in ipairs(schema) do
+          if row:text(3):upper():sub(1, 20) == "CREATE VIRTUAL TABLE" then
+            apart["table " .. row:text(2):lower()] = shadows_digest(row:text(2), names, apart)
           end
         end
       end
@@ -603,7 +682,15 @@ local function remembered(digests: declared_key.Digests, name: string, st: sys.S
     if was:sub(1, #said + 1) == said .. "\0" then return was:sub(#said + 2) end
   end
   local file = assert(name:match("^[^\0]*\0(.*)$"), "a remembered name holds a NUL before its file's path")
-  local data, _ = Fs.read(file)
+  -- Read to be named by a digest alone, so a test that started this run is not told it read every module of the
+  -- program where `file` is the program's ([`artifact.copied`]): a digest only names it in this run's keys.
+  local held: string? = nil
+  local _ = artifact.copied(function(): boolean
+    local read, _ = Fs.read(file)
+    held = read
+    return read ~= nil
+  end)
+  local data = held
   digests.read = digests.read + 1
   if data == nil then return "unreadable" end
   local hash = compute(data)
@@ -680,35 +767,18 @@ local function program(digests: declared_key.Digests, path: string, st: sys.Stat
   end)
 end
 
---- The tables of a program's carried database whose rows are each one
---- module's, stub's or declaration's, by its `path` ([`program_parts`]).
-local by_name_tables <const>: {string} = { "modules", "stubs", "decls" }
-
---- The rows of meta [`program_parts`] leaves to the names: the stamps,
---- each a digest of the modules' code.
-local not_stamps <const> = "key NOT IN ('stamp_of', 'stamp_extras')"
-
---- The program at `path` in two parts: all it carries but its modules'
---- own rows, and each module's rows by its name, so a key of a test could
---- hold the rest and the rows of only the modules its run read. Nil and
---- why where it is no artifact, or its database cannot be read.
+--- The program at `path` in two parts: what every run of it reads, and
+--- the rest of what it carries by the names a process tells a read of it
+--- by ([`ProgramParts`]), so a key of a test could hold the first and
+--- only what its run read of the second. Nil and why where it is no
+--- artifact, or its database cannot be read.
 local function parts_of_data(data: string): declared_key.ProgramParts?, string
   local split, _ = artifact.split(data)
   if split == nil then return nil, "no artifact" end
-  local tables: mut {string:mut {string:string}} = {}
-  for _, name in ipairs(by_name_tables) do
-    tables[name] = {}
-  end
-  local carried, trouble = carried_digest(split.database,
-    held_meta .. " AND " .. not_stamps, tables)
-  if carried == nil then return nil, trouble end
   local rows: mut {string:string} = {}
-  for _, name in ipairs(by_name_tables) do
-    for module, digest in pairs(tables[name] or {}) do
-      rows[module] = (rows[module] or "") .. name .. " " .. digest .. "\n"
-    end
-  end
-  return { rest = hex_sha256("parts\n" .. tostring(split.host) .. "\n" ..
+  local carried, trouble = carried_digest(split.database, held_meta, rows)
+  if carried == nil then return nil, trouble end
+  return { rest = hex_sha256("parts-v2\n" .. tostring(split.host) .. "\n" ..
       hex_sha256(artifact.keyed_head(split.head)) .. "\n" .. carried), rows = rows }, ""
 end
 
@@ -719,7 +789,7 @@ end
 --- as [`program`] keys it. Remembered as `program` is.
 local function program_rest(digests: declared_key.Digests, path: string, st: sys.Stat): string
   local whole = program(digests, path, st)
-  return remembered(digests, "program-rest-v1\0" .. path, st, function(data: string): string
+  return remembered(digests, "program-rest-v2\0" .. path, st, function(data: string): string
     local parts, _ = parts_of_data(data)
     return if parts ~= nil then parts.rest else whole end
   end)
@@ -1680,11 +1750,31 @@ end
 --- out: it is there or not by whether a run has verified the core yet,
 --- not by what runs.
 function declared_key.program_parts(path: string): declared_key.ProgramParts?, string
-  local data, read_trouble = Fs.read(path)
-  if data == nil then return nil, path .. ": " .. tostring(read_trouble) end
+  local held: string? = nil
+  local read_trouble = ""
+  -- Each part only names in keys and digests what the program holds, as `remembered` does the whole of it.
+  local _ = artifact.copied(function(): boolean
+    local read, trouble = Fs.read(path)
+    held, read_trouble = read, tostring(trouble)
+    return read ~= nil
+  end)
+  local data = held
+  if data == nil then return nil, path .. ": " .. read_trouble end
   local parts, trouble = parts_of_data(data)
   if parts == nil then return nil, path .. ": " .. trouble end
   return parts, ""
+end
+
+--- The first of `names` that is a table no part of `parts` holds, nil for none: what a process read of it is not known,
+--- so its test stands on nothing. The schema's own is held whole by the rest.
+function declared_key.unheld(parts: declared_key.ProgramParts, names: {string}): string?
+  for _, name in ipairs(names) do
+    if name:match("^table ") ~= nil and parts.rows[name] == nil and name ~= "table sqlite_master" and
+        name ~= "table sqlite_schema" then
+      return name
+    end
+  end
+  return nil
 end
 
 --- The digest of what `parts` holds of the modules `names`: each one's

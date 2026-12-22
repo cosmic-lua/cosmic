@@ -23,13 +23,13 @@ local function rows_of(text: string, opts?: Csv.Options): {{string:string}}?, st
 end
 
 local function parsed(text: string, opts?: Csv.Options): string
-  local records, why = Csv.parse(text, opts)
+  local records, why = Csv.decode(text, opts)
   assert(records ~= nil, why)
   return show(records)
 end
 
 local function refused(text: string, opts?: Csv.Options): string
-  local records, why = Csv.parse(text, opts)
+  local records, why = Csv.decode(text, opts)
   assert(records == nil, "parsed as " .. show(records or {}))
   return tostring(why)
 end
@@ -40,11 +40,11 @@ local function test_plain_records_with_lf_crlf_and_no_final_newline()
   assert(parsed("a,b\n1,2") == "a|b;1|2")
   assert(parsed("a,b\r\n1,2") == "a|b;1|2")
   assert(parsed("a\r\n\r\nb") == "a;b", "a blank line is no record")
-  assert(#assert(Csv.parse("")) == 0 and #assert(Csv.parse("\n\r\n\n")) == 0)
+  assert(#assert(Csv.decode("")) == 0 and #assert(Csv.decode("\n\r\n\n")) == 0)
 end
 
 local function test_quotes_escape_and_hold_commas_and_line_breaks()
-  local records = assert(Csv.parse('"a,b","say ""hi""","line\none\r\ntwo",plain\n"",x\n'))
+  local records = assert(Csv.decode('"a,b","say ""hi""","line\none\r\ntwo",plain\n"",x\n'))
   assert(Array.at(Array.at(records, 1), 1) == "a,b" and Array.at(Array.at(records, 1), 2) == 'say "hi"' and Array.at(Array.at(records, 1), 3) == "line\none\r\ntwo")
   assert(Array.at(Array.at(records, 1), 4) == "plain" and Array.at(Array.at(records, 2), 1) == "" and Array.at(Array.at(records, 2), 2) == "x")
   assert(parsed('"""",""""""\n') == '"|""')
@@ -56,7 +56,7 @@ local function test_empty_fields_and_a_trailing_delimiter()
   assert(parsed("a,b,\n") == "a|b|")
   assert(parsed("a,b,") == "a|b|")
   assert(parsed(",\n") == "|")
-  assert(#Array.at(assert(Csv.parse("a,b,\n")), 1) == 3)
+  assert(#Array.at(assert(Csv.decode("a,b,\n")), 1) == 3)
   assert(parsed('a,""\n') == "a|")
 end
 
@@ -70,13 +70,13 @@ local function test_delimiters_tab_and_semicolon()
   assert(parsed("a\tb,c\n1\t2\n", { delimiter = "\t" }) == "a|b,c;1|2")
   assert(parsed('a;"b;c";d\n', { delimiter = ";" }) == "a|b;c|d")
   assert(parsed("a,b\n", { delimiter = ";" }) == "a,b")
-  assert(parsed("a|b\n", { delimiter = "|" }) == "a|b" and #Array.at(assert(Csv.parse("a|b\n", { delimiter = "|" })), 1) == 2)
+  assert(parsed("a|b\n", { delimiter = "|" }) == "a|b" and #Array.at(assert(Csv.decode("a|b\n", { delimiter = "|" })), 1) == 2)
   assert(parsed("a.b\n", { delimiter = "." }) == "a|b")
   assert(parsed("a1b\n", { delimiter = "1" }) == "a|b")
   -- Not a tail call, which would leave no frame here to name.
   local readers: {function(text: string, opts: Csv.Options): any} = {
     function(text: string, opts: Csv.Options): any
-      local records, _ = Csv.parse(text, opts)
+      local records, _ = Csv.decode(text, opts)
       return records -- checked: any_use
     end,
     function(text: string, opts: Csv.Options): any
@@ -133,7 +133,7 @@ local function test_a_ragged_record_is_refused_strictly_naming_its_line()
   none, why = rows_of("a,b\n1,2,\n")
   assert(none == nil, "a trailing delimiter makes a third field")
   assert(rows_of("a,b,\n1,2,\n") ~= nil)
-  -- Parse alone keeps them.
+  -- `decode` alone keeps them.
   assert(parsed("a,b\n1\n") == "a|b;1")
   local bad_quote, quote_why = rows_of('a\n"x\n')
   assert(bad_quote == nil and quote_why:find("unclosed quote", 1, true) ~= nil, quote_why)
@@ -195,10 +195,10 @@ local function test_records_answer_each_record_with_its_line()
   assert(records_text("a\tb\n1\t\"\n\"\n", { delimiter = "\t" }) == "1:a|b;2:1|\n")
 end
 
-local function test_records_agree_with_parse_and_table_and_refuse_as_parse_does()
+local function test_records_agree_with_decode_and_table_and_refuse_as_decode_does()
   local text = 'h,g\n1,"x\ny"\n\n3,4\n'
   local rows = assert(Csv.records(text))
-  local records = assert(Csv.parse(text))
+  local records = assert(Csv.decode(text))
   local made = assert(Csv.table(text))
   assert(#rows == #records)
   for index, row in ipairs(rows) do
@@ -260,7 +260,7 @@ local function test_a_large_file_reads_in_full()
   local none, why = rows_of(text .. "9,x")
   assert(none == nil and why == "csv: the record has 2 fields, the header 3 at line 120002, column 1", why)
   local big = '"' .. string.rep("line\n", 200000) .. '"x'
-  local _, big_why = Csv.parse(big)
+  local _, big_why = Csv.decode(big)
   assert(tostring(big_why) == "csv: after a closing quote, expected the delimiter or the end of the line at line 200001, column 2",
     big_why)
 end
@@ -276,7 +276,7 @@ local function test_a_one_column_file_reads_an_interior_blank_line_as_an_empty_f
   -- Blank lines before the header are skipped.
   local lead = assert(rows_of("\n\na\n1\n"))
   assert(#lead == 1 and lead[1].a == "1") -- checked: map_field
-  -- parse alone never yields a record of no fields.
+  -- decode alone never yields a record of no fields.
   assert(parsed("a\n1\n\n3\n") == "a;1;3")
 end
 
@@ -343,17 +343,17 @@ local function test_encode_uses_the_delimiter_it_is_given()
   assert(Csv.encode({ { "a.b", "c%d" } }, { delimiter = "." }) == '"a.b".c%d\n')
 end
 
---- A field `parse` would read otherwise: an empty only field would be a
+--- A field `decode` would read otherwise: an empty only field would be a
 --- blank line, a leading byte order mark would be dropped, and a CR
 --- before the line end would go with it.
-local function test_encode_quotes_what_parse_would_otherwise_misread()
+local function test_encode_quotes_what_decode_would_otherwise_misread()
   assert(Csv.encode({ { "h" }, { "" }, { "x" } }) == 'h\n""\nx\n')
   assert(Csv.encode({ { "\xEF\xBB\xBFid", "b" } }) == '"\xEF\xBB\xBFid",b\n')
   assert(Csv.encode({ { "a\r" } }) == '"a\r"\n')
   local records = { { "\xEF\xBB\xBFid", "" }, { "" }, { "a\r", '"', "\r\n" } }
   local ends: {Csv.LineEnd} = { "\n", "\r\n" }
   for _, line_end in ipairs(ends) do
-    local back = assert(Csv.parse(Csv.encode(records, { line_end = line_end })))
+    local back = assert(Csv.decode(Csv.encode(records, { line_end = line_end })))
     assert(show(back) == show(records), show(back))
     assert(#back == 3 and #back[2] == 1)
   end
@@ -361,7 +361,14 @@ end
 
 local function test_encode_raises_for_what_text_cannot_hold()
   local ok, why = pcall(Csv.encode, { { "a" }, {} })
-  assert(not ok and tostring(why):find("record 2 has no fields", 1, true) ~= nil, tostring(why))
+  assert(not ok and tostring(why):find("csv: record 2 has no fields, which CSV cannot hold", 1, true) ~= nil, tostring(why))
+  -- Lua, as Teal takes no number for a field.
+  local attempt = assert(load('local encode = ...\nreturn pcall(encode, { { "a" }, { "b", 1 } })'))
+  local mixed, mixed_why = attempt(Csv.encode)
+  assert(mixed == false and tostring(mixed_why):find("csv: record 2, field 2 is a number, not a string", 1, true) ~= nil, tostring(mixed_why))
+  local flat = assert(load('local encode = ...\nreturn pcall(encode, { "a" })'))
+  mixed, mixed_why = flat(Csv.encode)
+  assert(mixed == false and tostring(mixed_why):find("csv: record 1 is a string, not a list of fields", 1, true) ~= nil, tostring(mixed_why))
   ok, why = pcall(Csv.encode, { { "a" } }, { delimiter = '"' })
   assert(not ok and tostring(why):find("cannot be a quote", 1, true) ~= nil, tostring(why))
 end
@@ -403,8 +410,65 @@ local function test_encode_field_quotes_the_empty_field_only_when_asked()
   assert(Csv.encode_field("a", { quote_empty = true }) == "a", "only the empty field is affected")
 end
 
+--- The fault nearest the start of the text is the one named, whichever kind it is.
+local function test_table_names_the_first_fault()
+  local _, ragged = rows_of('a,b\n1\n2,"x')
+  assert(ragged == "csv: the record has 1 field, the header 2 at line 2, column 1", ragged)
+  local _, stray = rows_of('a,b\n1,2"\n3\n')
+  assert(stray == "csv: a quote inside an unquoted field at line 2, column 4", stray)
+end
+
+--- Records past the fields the core holds before it makes their table (64), and either side of it.
+local function test_wide_records_read_in_full()
+  for _, width in ipairs({ 1, 63, 64, 65, 129, 3000 }) do
+    local fields: mut {string} = {}
+    for index = 1, width do
+      fields[index] = if index % 3 == 0 then 'say ""' .. tostring(index) .. '"' else tostring(index) end
+    end
+    local text = Csv.encode({ fields, { "x" }, fields })
+    local records = assert(Csv.decode(text))
+    assert(show(records) == show({ fields, { "x" }, fields }), "at width " .. tostring(width))
+    local made = assert(Csv.table(Csv.encode({ fields, fields })))
+    for index, name in ipairs(made.columns) do
+      assert(Array.at(made.rows, 1)[name] == fields[index])
+    end
+    local none, why = Csv.decode(text .. (","):rep(width) .. 'x"')
+    assert(none == nil and tostring(why):find("column " .. tostring(width + 2), 1, true) ~= nil, tostring(why))
+  end
+end
+
+--- A special byte at each place of the 32 the core reads at a step, and near the end of the text.
+local function test_a_special_byte_is_found_at_any_place()
+  for size = 0, 70 do
+    local field = ("\xa2"):rep(size)
+    for _, rest in ipairs({ "", "y", ("y"):rep(40) }) do
+      assert(parsed(field .. "," .. rest .. "\nz") == field .. "|" .. rest .. ";z")
+      assert(parsed(field .. "x\r\n" .. rest .. "z") == field .. "x;" .. rest .. "z")
+      assert(refused("x" .. field .. '"' .. rest) == "csv: a quote inside an unquoted field at line 1, column " ..
+          tostring(size + 2))
+      local text = Csv.encode({ { field .. '"' .. rest, "" } })
+      assert(text == '"' .. field .. '""' .. rest .. '",\n', text)
+      assert(parsed(text) == field .. '"' .. rest .. "|")
+    end
+  end
+end
+
+--- Bench: 1000 rows of three fields, two of them quoted, one with doubled quotes and one with a line break.
+local function bench_table_1000_quoted_rows(b: Bench.B)
+  local rows: mut {{string}} = { { "id", "note", "address" } }
+  for i = 1, 1000 do
+    rows[#rows + 1] = { tostring(i), 'a "quoted" note, ' .. tostring(i), "line\nbreak " .. tostring(i) }
+  end
+  local text = Csv.encode(rows)
+  b.bytes = #text
+  b.reset()
+  for _ = 1, b.n do
+    assert(#assert(Csv.table(text)).rows == 1000)
+  end
+end
+
 --- Bench: 1000 rows of five fields, one of them quoted.
-local function bench_parse_1000_rows(b: Bench.B)
+local function bench_decode_1000_rows(b: Bench.B)
   local rows: mut {string} = { "id,name,email,score,note" }
   for i = 1, 1000 do
     rows[#rows + 1] = tostring(i) .. ",user" .. tostring(i) .. ",u@example.com," .. tostring(i / 7) .. ',"a, b"'
@@ -413,7 +477,7 @@ local function bench_parse_1000_rows(b: Bench.B)
   b.bytes = #text
   b.reset()
   for _ = 1, b.n do
-    assert(#assert(Csv.parse(text)) == 1001)
+    assert(#assert(Csv.decode(text)) == 1001)
   end
 end
 

@@ -12,6 +12,8 @@
 --- of a main of the tree's: both read the store's modules, which the grant
 --- of o/cosmic.db and the program's own database give.
 
+local Child = require("cosmic.child")
+local Defer = require("cosmic.defer")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local Store = require("cosmic.store")
@@ -111,6 +113,68 @@ print("sys", type(sys.getpid), type(Fs.read), (outside()))
   assert(ran.code == 0 and ran.out == "sys\tfunction\tfunction\tfalse\n", tostring(ran.code) .. ran.out .. ran.err)
 end
 
+--- A run under a umask that shuts every other user out seals a program its child still runs: a root caller's child,
+--- another user, reads it as its group ([`cmd.cosmic.sandbox_nest_tool_test`] has the runs in a root of its own). The child starts
+--- itself again on it, held to a policy of its own.
+local function test_closure_runs_whatever_the_umask(tmp: string)
+  assert(Fs.write(tmp .. "/run.tl", [[
+local Child = require("cosmic.child")
+local Proc = require("cosmic.proc")
+return function(args: {string}): integer
+  if args[1] == "inner" then print("inner ran") return 0 end
+  local result = assert(Child.run({ assert(Proc.executable()), "inner" }, { timeout_ns = Child.FOREVER,
+    stdout = "capture", stderr = "capture", policy = {} }))
+  print(result.code, result.stdout, result.stderr)
+  return 0
+end
+]]))
+  searchable.share(tmp .. "/run.tl")
+  local program = (assert(Proc.executable()))
+  -- The core the child starts again is granted to run: a root caller's child has a copy of its own, which a run makes.
+  local cores = "/run/cosmic-sandbox-cores"
+  if sys.geteuid() ~= 0 then
+    cores = Fs.dirname((assert(Child.core(), "a portable program has a core")))
+  end
+  assert(cosmic(tmp, { "sandbox", "--closure", "--", program, "run.tl", "inner" }).out == "inner ran\n")
+  local before = sys.umask(63)
+  local _ <close> = Defer.new(function()
+    local _ = sys.umask(before)
+  end)
+  local ran = cosmic(tmp, { "sandbox", "--promise=fork", "--grant", cores .. ":rx", "--closure", "--", program, "run.tl" })
+  local shown = cosmic(tmp, { "sandbox", "--explain", "--closure", "--", program, "run.tl" })
+  assert(shown.code == 0, tostring(shown.code) .. shown.err)
+  assert(ran.code == 0 and ran.out == "0\tinner ran\n\t\n", tostring(ran.code) .. ran.out .. ran.err)
+end
+
+--- A root caller's program cannot change the program it runs, even under a grant to write all of a TMPDIR every user
+--- may search: neither write the file, change its mode, nor move its directory out of the run's cleanup.
+local function test_a_root_callers_program_cannot_change_its_own(tmp: string)
+  if sys.geteuid() ~= 0 then Test.skip("only a root caller's program runs as another user") end
+  assert(Fs.write(tmp .. "/run.tl", [[
+local Fs = require("cosmic.fs")
+local Proc = require("cosmic.proc")
+local sys = require("cosmic.sys")
+local own = assert(Proc.relaunch()).argv[3]!
+local opened, _ = sys.open(own, sys.O_WRONLY)
+local loosened, _ = sys.chmod(own, 511)
+local moved, _ = sys.rename(Fs.dirname(own), Fs.dirname(own) .. "-moved")
+local made, _ = sys.open(Fs.dirname(Fs.dirname(own)) .. "/made", sys.O_WRONLY | sys.O_CREAT, 384)
+print(opened == nil, loosened == true, moved == true, made ~= nil)
+]]))
+  searchable.share(tmp .. "/run.tl")
+  local given = assert(Test.environment()["TMPDIR"])
+  searchable.open(given)
+  -- Sticky and open to all, as /tmp is.
+  assert(sys.chmod(given, 1023))
+  for _, more in ipairs({ "--isolate=proc", "--isolate=file" }) do
+    local ran = cosmic(tmp, { "sandbox", more, "--promise=fattr", "--cwd", tmp, "--grant", tmp .. ":r", "--grant",
+      given .. ":rwc", "--closure", "--", (assert(Proc.executable())), "run.tl" })
+    assert(ran.code == 0 and ran.out == "true\tfalse\tfalse\ttrue\n", more .. ": " .. tostring(ran.code) .. ran.out .. ran.err)
+    assert(#left_over() == 0, table.concat(left_over(), " "))
+    assert(Fs.remove(given .. "/made"))
+  end
+end
+
 --- A database that [`Store.seal`] wrote runs as it names, with no command
 --- (this program) or with it, and a relative path is the one `--cwd` names.
 local function test_database_runs_a_sealed_file(tmp: string)
@@ -128,9 +192,13 @@ local function test_database_runs_a_sealed_file(tmp: string)
   -- Only this program runs on a database.
   local other = cosmic(tmp, { "sandbox", "--system", "--database", "p.db", "--", "true" })
   assert(other.code == 125 and other.err:find("is not this program", 1, true) ~= nil, tostring(other.code) .. other.err)
-  -- A path no one can search is refused, naming it.
+end
+
+--- A database whose way the caller cannot search is refused, naming it.
+local function test_a_database_the_caller_cannot_reach_is_refused(tmp: string)
+  if sys.geteuid() == 0 then Test.skip("root searches every directory") end
   assert(Fs.mkdirs(tmp .. "/shut"))
-  assert(Fs.write(tmp .. "/shut/p.db", (assert(Fs.read(tmp .. "/p.db")))))
+  assert(Fs.write(tmp .. "/shut/p.db", "never read\n"))
   assert(sys.chmod(tmp .. "/shut", 0))
   local shut = cosmic(tmp, { "sandbox", "--database", tmp .. "/shut/p.db" })
   assert(sys.chmod(tmp .. "/shut", 448))

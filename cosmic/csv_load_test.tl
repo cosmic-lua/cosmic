@@ -1,6 +1,8 @@
 --- What [`Csv.load`] copies: CSV, from text or a file, into a table through
---- SQLite's CSV table.
+--- the `csv` virtual table (core/csv.c), and what that table reads.
 
+local Array = require("cosmic.array")
+local Clock = require("cosmic.clock")
 local Csv = require("cosmic.csv")
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
@@ -36,14 +38,115 @@ local function test_load_keeps_text_as_written_when_raw()
   assert(db:close())
 end
 
---- SQLite's CSV table reads a short record's missing cells as NULL, not
---- the '' an empty cell is, so `load` can tell them apart
---- (patch/sqlite-ext/16-csv-reports-what-the-reader-refuses.txt).
-local function test_csv_table_reads_a_short_records_missing_cells_as_null()
+--- A `csv` table's first row is the header, its rowids are lines, and a blank line is a row only under one column.
+local function test_a_csv_tables_rowids_are_the_texts_lines()
   local db = assert(Sqlite.memory())
-  assert(db:exec("CREATE VIRTUAL TABLE temp.c USING csv(data='a,b,c\n1\n2,,\n', header=1)"))
-  local got = quoted(db, "SELECT quote(a), quote(b), quote(c) FROM temp.c ORDER BY rowid")
-  assert(got == "'1'|NULL|NULL;'2'|''|''", got)
+  assert(db:exec("CREATE VIRTUAL TABLE temp.c USING csv(data='\n\na,b\n1,\"x\ny\"\n\n2,\n\n')"))
+  local got = quoted(db, "SELECT rowid, quote(c0), quote(c1) FROM temp.c")
+  assert(got == "3|'a'|'b';4|'1'|'x\ny';7|'2'|''", got)
+  assert(db:exec("CREATE VIRTUAL TABLE temp.d USING csv(data='a\n1\n\n\r\n2\n\n')"))
+  got = quoted(db, "SELECT rowid, quote(c0) FROM temp.d")
+  assert(got == "1|'a';2|'1';3|'';4|'';5|'2'", got)
+  assert(db:close())
+end
+
+--- What `load` refuses it refuses as `table` does, in the same words, from text and from a file.
+local function test_load_refuses_in_tables_words(tmp: string)
+  local db = assert(Sqlite.memory())
+  local path = tmp .. "/bad.csv"
+  for _, text in ipairs({ "a,b\n1\n", "a,b\n1,2\n3,4,5\n", 'a\n"x', 'a,b\n1,"x"y\n', 'a,b\n\n1,x"y\n', 'a"\n' }) do
+    local _, expected = Csv.table(text)
+    local _, from_text = Csv.load(db, "t", { text = text })
+    assert(tostring(from_text) == tostring(expected), tostring(from_text))
+    assert(Fs.write(path, text))
+    local _, from_path = Csv.load(db, "t", { path = path })
+    assert(tostring(from_path):find(tostring(expected), 1, true), tostring(from_path))
+  end
+  assert(db:close())
+end
+
+--- A file is read through a window of 64 KiB, which a record longer than it grows. A record, a quote and a line end
+--- that straddle its end read as they do elsewhere.
+local function test_load_reads_records_across_its_window(tmp: string)
+  local db = assert(Sqlite.memory())
+  local path = tmp .. "/long.csv"
+  for _, size in ipairs({ 65525, 65526, 65527, 65528, 65529, 65530, 65531, 65532, 65533, 300000 }) do
+    local text = "\xEF\xBB\xBFh\n" .. ("b"):rep(size) .. '\r\n\r\n"x""y\n"\r\n' .. ("z"):rep(70000) .. "\n\n"
+    assert(Fs.write(path, text))
+    local made = assert(Csv.table(text))
+    assert(assert(Csv.load(db, "t", { path = path, raw = true })).count == #made.rows and #made.rows == 4)
+    local rows = assert(db:rows("SELECT h FROM t ORDER BY rowid"))
+    for index, row in ipairs(rows) do
+      assert(row:text(1) == Array.at(made.rows, index)["h"], "row " .. tostring(index) .. " at size " .. tostring(size))
+    end
+    assert(db:exec("DROP TABLE t"))
+  end
+  assert(db:close())
+end
+
+--- Two cursors on one table read apart.
+local function test_a_csv_table_joins_itself()
+  local db = assert(Sqlite.memory())
+  assert(db:exec("CREATE VIRTUAL TABLE temp.c USING csv(data='a\n1\n2\n')"))
+  assert(quoted(db, "SELECT count(*), group_concat(x.c0 || y.c0, ' ') FROM temp.c x, temp.c y") ==
+      "9|aa a1 a2 1a 11 12 2a 21 22")
+  assert(db:close())
+end
+
+local function test_a_csv_table_refuses_what_it_is_not_given(tmp: string)
+  local db = assert(Sqlite.memory())
+  local cases: {{string}} = {
+    { "", "give filename= or data=" },
+    { "data='a', filename='b'", "give filename= or data=" },
+    { "data='a', data='b'", "given twice" },
+    { "data='a', header=yes", "'header=yes' is not filename=, data= or delimiter=" },
+    { "data='a', delimiter='ab'", "the delimiter is one byte" },
+    { "data='a', delimiter=''", "the delimiter is one byte" },
+    { "data='a', delimiter='\"'", "the delimiter is one byte" },
+    { "data='a' b", "data= takes one quoted value" },
+    { "data=''", "holds no header" },
+    { "filename='" .. tmp .. "'", "cannot read the file" },
+    { "data='" .. (","):rep(2000) .. "'", "the header has 2001 fields, and a table at most 2000 columns" },
+  }
+  for _, case in ipairs(cases) do
+    local ok, why = db:exec("CREATE VIRTUAL TABLE temp.x USING csv(" .. Array.at(case, 1) .. ")")
+    assert(not ok and tostring(why):find(Array.at(case, 2), 1, true) ~= nil, tostring(why))
+  end
+  assert(db:exec("CREATE VIRTUAL TABLE temp.w USING csv(\n  data\t=\n'a'\n,\n  delimiter\n=\n|\n)"))
+  assert(quoted(db, "SELECT c0 FROM temp.w") == "a")
+  assert(db:exec("CREATE VIRTUAL TABLE temp.x USING csv( data = \"\"\"a'\"\"|c\" , delimiter = |)"), "spaces, and quotes of either kind")
+  assert(quoted(db, "SELECT c0, c1 FROM temp.x") == "a'|c")
+  assert(db:close())
+end
+
+--- Blank lines, a long field and a record of many fields are read within one step of a statement, which still stops at
+--- the handle's time limit, from a file and from text, and where the step is the table's making.
+local function test_a_long_step_stops_at_the_time_limit(tmp: string)
+  local db = assert(Sqlite.memory())
+  local path = tmp .. "/long.csv"
+  for _, rest in ipairs({ ("\n"):rep(20000000), '"' .. ("x"):rep(60000000) }) do
+    assert(Fs.write(path, "a,b\n" .. rest))
+    db:time_limit(nil)
+    assert(db:exec("CREATE VIRTUAL TABLE temp.x USING csv(filename='" .. path .. "')"))
+    db:time_limit(Clock.ms(1))
+    local rows, why = db:rows("SELECT count(*) FROM temp.x WHERE c0 IS NULL")
+    assert(rows == nil and tostring(why):find("ran past its time limit", 1, true) ~= nil, tostring(why))
+    db:time_limit(nil)
+    assert(db:exec("DROP TABLE temp.x"))
+  end
+  db:time_limit(Clock.ms(1))
+  local ok, why = db:exec("CREATE VIRTUAL TABLE temp.x USING csv(data='" .. (","):rep(10000000) .. "')")
+  assert(not ok and tostring(why):find("ran past its time limit", 1, true) ~= nil, tostring(why))
+  db:time_limit(nil)
+  assert(quoted(db, "SELECT count(*) FROM sqlite_temp_schema") == "0")
+  assert(db:close())
+end
+
+--- A header as wide as SQLite's tables may be is loaded.
+local function test_load_takes_the_widest_header()
+  local db = assert(Sqlite.memory())
+  local line = ("1,"):rep(1999) .. "1\n"
+  assert(assert(Csv.load(db, "t", { text = line .. line })).count == 1)
   assert(db:close())
 end
 
@@ -64,7 +167,7 @@ local function test_load_reads_a_file(tmp: string)
   assert(db:close())
 end
 
---- A failed load returns why and leaves neither the table nor SQLite's CSV
+--- A failed load returns why and leaves neither the table nor the `csv`
 --- table behind.
 local function test_load_failures_leave_nothing(tmp: string)
   local db = assert(Sqlite.memory())
@@ -90,7 +193,7 @@ local function test_load_failures_leave_nothing(tmp: string)
   assert(db:close())
 end
 
---- SQLite's CSV table may not be made in a database file's schema, where
+--- A `csv` table may not be made in a database file's schema, where
 --- the file would choose what it reads.
 local function test_a_csv_table_is_only_made_in_temp()
   local db = assert(Sqlite.memory())
@@ -100,15 +203,15 @@ local function test_a_csv_table_is_only_made_in_temp()
   assert(db:close())
 end
 
---- SQLite's CSV table fails a query on what the reader refuses, rather
---- than reading the rest of the text into other fields.
+--- A `csv` table fails a query on what the reader refuses, rather than
+--- reading the rest of the text into other fields.
 local function test_a_csv_table_refuses_a_malformed_record()
   local db = assert(Sqlite.memory())
   assert(db:exec([[CREATE VIRTUAL TABLE temp.x USING csv(data='a,b
 "q"z,1
 ')]]))
   local rows, why = db:rows("SELECT * FROM temp.x")
-  assert(rows == nil and tostring(why):find("line 2: unescaped \" character", 1, true) ~= nil, why)
+  assert(rows == nil and tostring(why):find("at line 2, column 4", 1, true) ~= nil, why)
   assert(db:close())
 end
 
@@ -127,7 +230,7 @@ end
 local function test_a_quote_fault_mid_record_is_named()
   local db = assert(Sqlite.memory())
   local copied, why = Csv.load(db, "t", { text = 'a,b,c\n1,"x"y,2\n' })
-  assert(copied == nil and tostring(why):find("unescaped \" character", 1, true) ~= nil, why)
+  assert(copied == nil and tostring(why):find("after a closing quote, expected the delimiter or the end of the line at line 2, column 6", 1, true) ~= nil, why)
   assert(db:close())
 end
 
@@ -158,20 +261,15 @@ local function test_load_takes_a_delimiter_and_reserved_names()
 end
 
 --- A delimiter of 0x80 or above, which C may hold as a negative char, is
---- read as `table` reads it; a byte of the byte order mark is refused.
+--- read as `table` reads it, a byte of the byte order mark too.
 local function test_load_reads_a_high_byte_delimiter()
   local db = assert(Sqlite.memory())
-  for index, delimiter in ipairs({ "\xa7", "\xff", "\x80" }) do
+  for index, delimiter in ipairs({ "\xa7", "\xff", "\x80", "\xEF", "\xBB", "\xBF" }) do
     local text = "x" .. delimiter .. "y\n1" .. delimiter .. '"2' .. delimiter .. '3"\n'
     local made = assert(Csv.table(text, { delimiter = delimiter }))
     local loaded = assert(Csv.load(db, "t" .. tostring(index), { text = text, delimiter = delimiter, raw = true }))
     assert(table.concat(loaded.columns, ",") == table.concat(made.columns, ","), table.concat(loaded.columns, ","))
     assert(quoted(db, "SELECT x, y FROM t" .. tostring(index)) == "1|2" .. delimiter .. "3")
-  end
-  for _, delimiter in ipairs({ "\xEF", "\xBB", "\xBF" }) do
-    Test.raises(function()
-      local _, _ = Csv.load(db, "z", { text = "a\n", delimiter = delimiter })
-    end, "byte order mark")
   end
   assert(db:close())
 end

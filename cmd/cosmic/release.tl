@@ -46,7 +46,12 @@
 --- its SHA256SUMS names one digest for `cosmic`, and its source.json
 --- names the tag's commit and that digest. A binary written anywhere is
 --- downloaded beside its target and renamed into place only once its
---- sha256 is that digest, so a failed check leaves nothing. A device, a
+--- sha256 is that digest, so a failed check leaves nothing. With
+--- `--system <system>` the binary is the host program `cosmic-<system>`,
+--- held to its own line of SHA256SUMS; source.json, which names the
+--- portable binary's digest alone, is held to that one's line still. A
+--- release with no such line, as those before the host programs, is
+--- refused, never passed over for an older or a newer one. A device, a
 --- FIFO or `/dev/stdout` at `-o`, or at `pin`'s file, is written in place
 --- instead ([`Fs.output`]), once the whole binary is in memory (256 MiB
 --- at most) and verified, with no execute bit; a link to one is
@@ -151,10 +156,10 @@ local record verb
     --- The binary's download URL, as ci/cosmic-driver.pin names it.
     url: string
   end
-  --- The digest SHA256SUMS names for `cosmic`, or nil and why.
-  sums_digest: function(text: string): string?, string
-  --- The three lines of ci/cosmic-driver.pin for a release.
-  pin_text: function(tag: string, commit: string, digest: string): string
+  --- The digest SHA256SUMS names for `asset` (`cosmic` where nil), or nil and why.
+  sums_digest: function(text: string, asset?: string): string?, string
+  --- The three lines of ci/cosmic-driver.pin for a release's `asset` (`cosmic` where nil).
+  pin_text: function(tag: string, commit: string, digest: string, asset?: string): string
   --- Whether the requests take a classical key exchange too: what
   --- `asked` says when it is given, else true for GitHub's own API and
   --- asset hosts (no stand-in for either) and false for a test's.
@@ -211,10 +216,13 @@ local SOURCE <const>: Shape.Typed<Source> = Shape.record_of("Source")
 --- which it passes over, so a cosmic keeps finding the releases made after it.
 local required_assets <const> = { "cosmic", "SHA256SUMS", "source.json" }
 
---- The release's binary URL, as bin/cosmic-bootstrap requires the pin to
---- name it.
-local function binary_url(tag: string): string
-  return downloads .. tag .. "/cosmic"
+--- The asset that runs on every system, through its launcher.
+local portable <const> = "cosmic"
+
+--- The URL of a release's `asset`: `cosmic`'s is the one
+--- bin/cosmic-bootstrap requires a pin to name.
+local function binary_url(tag: string, asset: string): string
+  return downloads .. tag .. "/" .. asset
 end
 
 --- The commit a release tag names, or nil for a tag that is not one:
@@ -225,19 +233,28 @@ local function tag_commit(tag: string): string?
   return commit
 end
 
-function verb.sums_digest(text: string): string?, string
+function verb.sums_digest(text: string, asset?: string): string?, string
+  local wanted = asset or portable
   local found: string? = nil
+  local systems: mut {string} = {}
   for line in text:gmatch("[^\n]+") do
     -- `*` marks a digest of a file read in binary mode, as sha256sum -b writes it.
     local digest, name = line:match("^(%x+) [ *](.+)$")
-    if digest ~= nil and name == "cosmic" then
-      if found ~= nil then return nil, "SHA256SUMS names cosmic twice" end
-      if #digest ~= 64 then return nil, "SHA256SUMS's digest for cosmic is not a sha256" end
+    if digest ~= nil and name == wanted then
+      if found ~= nil then return nil, "SHA256SUMS names " .. wanted .. " twice" end
+      if #digest ~= 64 then
+        return nil, "SHA256SUMS's digest for " .. wanted .. " is not a sha256"
+      end
       found = digest:lower()
     end
+    local system = if name ~= nil then name:match("^cosmic%-([a-z0-9_-]+)$") else nil end
+    if system ~= nil then systems[#systems + 1] = system end
   end
-  if found == nil then return nil, "SHA256SUMS names no digest for cosmic" end
-  return found, ""
+  if found ~= nil then return found, "" end
+  local why = "SHA256SUMS names no digest for " .. wanted
+  if wanted == portable then return nil, why end
+  if #systems == 0 then return nil, why .. ": the release holds no host programs" end
+  return nil, why .. ": the release's host programs are for " .. table.concat(systems, ", ")
 end
 
 -- GitHub offered no hybrid ML-KEM key exchange (api.github.com,
@@ -252,8 +269,8 @@ function verb.classical_for(api_stand_in?: string, downloads_stand_in?: string, 
   return api_stand_in == nil and downloads_stand_in == nil
 end
 
-function verb.pin_text(tag: string, commit: string, digest: string): string
-  return commit .. "\n" .. binary_url(tag) .. "\n" .. digest .. "\n"
+function verb.pin_text(tag: string, commit: string, digest: string, asset?: string): string
+  return commit .. "\n" .. binary_url(tag, asset or portable) .. "\n" .. digest .. "\n"
 end
 
 --- The release `r` names, or nil when it is not a published release
@@ -274,7 +291,7 @@ local function usable(r: Github.Release): verb.Release?
   for _, name in ipairs(required_assets) do
     if counts[name] ~= 1 then return nil end
   end
-  return { tag = r.tag, commit = commit, published_at = published, url = binary_url(r.tag) }
+  return { tag = r.tag, commit = commit, published_at = published, url = binary_url(r.tag, portable) }
 end
 
 --- How many requests a run has made, which picks each one's script.
@@ -340,6 +357,16 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
       return refuse("--commit wants 7 to 40 hex digits, not " .. prefix)
     end
     prefix = prefix:lower()
+  end
+  -- The asset taken: the portable binary, or a system's host program.
+  local asset: string = portable
+  local system = parsed.values["--system"]
+  if system ~= nil then
+    if system:find("^[a-z0-9][a-z0-9_-]*$") == nil then
+      return refuse("--system wants a system as `cosmic pack --arch` names it, linux-x86_64 say, not " ..
+          (if system == "" then "an empty one" else system end))
+    end
+    asset = portable .. "-" .. system
   end
   -- The last moment a release may have been published at.
   local until_ns: integer? = nil
@@ -646,7 +673,6 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   end
   local summed, digest_trouble = verb.sums_digest(sums)
   if summed == nil then return fail(release.tag .. ": " .. digest_trouble) end
-  local digest: string = summed
   local source_text, source_miss = small("source.json")
   if source_text == nil then
     complain(source_miss.why)
@@ -659,20 +685,24 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   if source.commit ~= release.commit then
     return fail(release.tag .. ": source.json names commit " .. source.commit)
   end
-  if source.digest ~= digest then
-    return fail(release.tag .. ": source.json names digest " .. source.digest .. ", SHA256SUMS " .. digest)
+  if source.digest ~= summed then
+    return fail(release.tag .. ": source.json names digest " .. source.digest .. ", SHA256SUMS " .. summed)
   end
+  local asset_digest, asset_trouble = verb.sums_digest(sums, asset)
+  if asset_digest == nil then return fail(release.tag .. ": " .. asset_trouble) end
+  local digest: string = asset_digest
+  local pin_lines = verb.pin_text(release.tag, release.commit, digest, asset)
 
   if target == nil and not to_cache and pin == nil then
     if as_json then
       local encoded = assert(Json.encode({ tag = release.tag, commit = release.commit,
-        published_at = release.published_at, url = release.url, sha256 = digest }, { layout = "expanded" }))
+        published_at = release.published_at, url = binary_url(release.tag, asset), sha256 = digest }, { layout = "expanded" }))
       return written(to.out(encoded .. "\n"))
     end
-    return written(to.out(verb.pin_text(release.tag, release.commit, digest)))
+    return written(to.out(pin_lines))
   end
 
-  local binary = assets_url .. release.tag .. "/cosmic"
+  local binary = assets_url .. release.tag .. "/" .. asset
   local function download_into(path: string): Miss?
     local done, failed = Http.download(binary, path, downloading(digest))
     if done then
@@ -778,10 +808,10 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   end
 
   if pin == "-" then
-    local status = written(to.out(verb.pin_text(release.tag, release.commit, digest)))
+    local status = written(to.out(pin_lines))
     if status ~= bare.ok then return status end
   elseif pin ~= nil then
-    local ok, write_trouble = Fs.write_output(pin, verb.pin_text(release.tag, release.commit, digest))
+    local ok, write_trouble = Fs.write_output(pin, pin_lines)
     if not ok then return undone(tostring(write_trouble)) end
   end
   if launcher ~= nil and launcher_text ~= nil then

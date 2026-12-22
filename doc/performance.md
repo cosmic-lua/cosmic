@@ -10,7 +10,7 @@ The benches of the tool itself, each a run of cosmic as a child:
 
 - [`cosmic/proc_tool_test.tl`]: the start of the tool past its launcher, for
   an empty program and for ones that load a module.
-- [`internal/build/tool_cost_tool_test.tl`]: `fix --check`, `docs`, `uses`,
+- [`internal/build/tool_cost_tool_test.tl`]: `cosmic check`, `docs`, `uses`,
   `sql`, `build --host` and `test` in a small project, `test` after an edit
   among them, and the start of a program `build --host` wrote.
 - [`internal/build/portable_cost_tool_test.tl`]: the build and the start of a

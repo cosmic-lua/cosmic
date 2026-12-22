@@ -45,7 +45,7 @@ Tools a snippet of run calls with Host.use(name, input), which answers the tool'
 {{- with .modules}}
 
 <cosmic_modules>
-The cosmic.* modules a snippet of run may require, a line each (not io or os); print(Host.docs("cosmic.csv")) shows one, and Host.docs("words") searches them all:
+The cosmic.* modules a snippet of run may require, a line each (not io or os); print(Host.docs("cosmic.csv")) shows one, and print(Host.docs("walk")) finds a function by name in all of them:
 {{.}}
 </cosmic_modules>
 {{- end}}

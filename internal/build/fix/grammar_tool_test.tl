@@ -9,16 +9,16 @@ local Test = require("cosmic.test")
 --- The program itself, which its test starts.
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
 
---- `cosmic fix`, with `--check` where `check`, in `root`, and what it said.
+--- `cosmic fix`, or `cosmic check` where `check`, in `root`, and what it said.
 local function fix_new(root: string, check: boolean): Child.Result, string
-  local words = if check then { "fix", "--check" } else { "fix" } end
+  local words = if check then { "check" } else { "fix" } end
   local started = Test.cosmic(words, { cwd = root, env = Test.environment(),
     stdout = "capture", stderr = "stdout", timeout_ns = Clock.seconds(120) })
   local result = assert(Child.run(started.argv, started.options))
   return result, result.stdout or ""
 end
 
---- A project the new checker refuses fails the run, `--check` or not, in the checker's words (a code and its fix); fixed,
+--- A project the new checker refuses fails a check and a fix in the checker's words (a code and its fix); fixed,
 --- it passes.
 local function test_a_tree_the_new_checker_refuses_fails_in_its_words(tmp: string)
   local root = tmp .. "/project"
@@ -29,12 +29,12 @@ local function test_a_tree_the_new_checker_refuses_fails_in_its_words(tmp: strin
     assert(not failed.ok, out)
     assert(out:find("a.tl:1:", 1, true) ~= nil and out:find("): ", 1, true) ~= nil, out)
     assert(out:find('  1 | local x: integer = "no"\n    |                    ^', 1, true) ~= nil, out)
-    assert(out:find("fix: the tree not building (a.tl refused; why above), ", 1, true) ~= nil, out)
+    assert(out:find((if check then "check" else "fix" end) .. ": the tree not building (a.tl refused; why above), ", 1, true) ~= nil, out)
   end
   -- A file at the root of a project that is not cosmic's own is of its program, not apart from it: a run that names
   -- another file still fails for it.
   assert(Fs.write(root .. "/b.tl", "local y: integer = 1\n\nreturn y\n"))
-  local named = Test.cosmic({ "fix", "--check", "b.tl" }, { cwd = root, env = Test.environment(),
+  local named = Test.cosmic({ "fix", "b.tl" }, { cwd = root, env = Test.environment(),
     stdout = "capture", stderr = "stdout", timeout_ns = Clock.seconds(120) })
   local other = assert(Child.run(named.argv, named.options))
   assert(not other.ok and (other.stdout or ""):find("the tree not building (a.tl refused", 1, true) ~= nil, other.stdout)
@@ -93,8 +93,8 @@ local function test_a_check_fails_on_a_file_that_is_not_laid_out_and_a_fix_write
   local checked, said = fix_new(root, true)
   assert(not checked.ok, said)
   assert(said:find("2 Teal files are not laid out (`cosmic fix <paths>` lays them out)", 1, true) ~= nil, said)
-  assert(said:find("fix: FAIL  not laid out  laid.tl", 1, true) ~= nil, said)
-  assert(said:find("fix: FAIL  not laid out  new.tl", 1, true) ~= nil, said)
+  assert(said:find("check: FAIL  not laid out  laid.tl", 1, true) ~= nil, said)
+  assert(said:find("check: FAIL  not laid out  new.tl", 1, true) ~= nil, said)
   assert(said:find("not laid out  other.tl", 1, true) == nil, said)
   assert(said:find("--- laid.tl\n+++ laid.tl\n@@", 1, true) ~= nil, said)
   assert(said:find("\n-    return #(word or \"\")\n+  return #(word or \"\")\n", 1, true) ~= nil, said)
@@ -109,7 +109,7 @@ local function test_a_check_fails_on_a_file_that_is_not_laid_out_and_a_fix_write
   for _, check in ipairs({ true, false }) do
     local again, repeated = fix_new(root, check)
     assert(again.ok and repeated:find("not laid out", 1, true) == nil and repeated:find("fixed  ", 1, true) == nil, repeated)
-    assert(repeated:find(if check then "fix: 3 Teal files, 0 to fix" else "fix: 3 Teal files, 0 fixed" end, 1, true) ~= nil,
+    assert(repeated:find(if check then "check: 3 Teal files, 0 to fix" else "fix: 3 Teal files, 0 fixed" end, 1, true) ~= nil,
       repeated)
   end
 end
@@ -190,7 +190,7 @@ local function test_a_check_fails_on_a_refused_file_and_passes_on_a_tree_laid_ou
   assert(Fs.write(root .. "/bad.tl", "local x = \n"))
   local failed, refused = fix_new(root, true)
   assert(not failed.ok, refused)
-  assert(refused:find("fix: FAIL  bad.tl:", 1, true) ~= nil and refused:find("1 of 2 files refused", 1, true) ~= nil, refused)
+  assert(refused:find("check: FAIL  bad.tl:", 1, true) ~= nil and refused:find("1 of 2 files refused", 1, true) ~= nil, refused)
   assert(refused:find("not laid out  ok.tl", 1, true) == nil, refused)
 end
 
@@ -204,7 +204,7 @@ local function test_a_file_neither_parser_reads_fails_in_the_new_parsers_words(t
   for _, check in ipairs({ true, false }) do
     local failed, said = fix_new(root, check)
     assert(not failed.ok, said)
-    assert(said:find("fix: FAIL  bad.tl:1:10: expected a type, found `=` (expected_type): write a type", 1, true) ~= nil, said)
+    assert(said:find((if check then "check" else "fix" end) .. ": FAIL  bad.tl:1:10: expected a type, found `=` (expected_type): write a type", 1, true) ~= nil, said)
     assert(said:find("1 of 2 files refused", 1, true) ~= nil, said)
     local _, times = said:gsub("bad.tl:1:10: expected a type", "")
     assert(times == 1, "the error is said " .. tostring(times) .. " times: " .. said)
@@ -223,8 +223,8 @@ local function test_the_layout_failure_is_on_a_failing_summary(tmp: string)
   local failed, said = fix_new(root, true)
   assert(not failed.ok, said)
   assert(said:find("lays them out), the tree not building (typed.tl refused; why above), ", 1, true) ~= nil, said)
-  assert(said:find("fix: 1 Teal file is not laid out (`cosmic fix <paths>` lays them out)", 1, true) ~= nil, said)
-  assert(said:find("fix: FAIL  not laid out  new.tl", 1, true) ~= nil, said)
+  assert(said:find("check: 1 Teal file is not laid out (`cosmic fix <paths>` lays them out)", 1, true) ~= nil, said)
+  assert(said:find("check: FAIL  not laid out  new.tl", 1, true) ~= nil, said)
   local fixed, wrote = fix_new(root, false)
   assert(not fixed.ok and wrote:find("fixed  new.tl", 1, true) ~= nil, wrote)
 end

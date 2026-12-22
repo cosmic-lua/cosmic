@@ -1,9 +1,10 @@
---- Joins the checked core's shares' C coverage, for a train
+--- Joins the checked core's shares' C coverage, where a run holds every
+--- share: a train that changes the core, or a manual run of a branch
 --- (`driver.tl unentered-join DIR`).
 ---
 --- Every C function of the core must be one some test enters, which only
 --- a whole run settles (internal/build/test.tl, internal/build/c_functions.tl). A train
---- runs the checked suite in shares, each a job of its own (ci.yml's
+--- like that runs the checked suite in shares, each a job of its own (ci.yml's
 --- `checked`), so no share could tell; the first whole run after a change
 --- landed was the first to: on 2026-11-27 three push runs of main failed on
 --- `core/text.c:cosmic_open_text: a C function no test enters` after the
@@ -14,6 +15,7 @@
 ---
 --- DIR holds each share's file, one each of 1 to N; a missing or second
 --- one fails the join, since it cannot tell then.
+local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local String = require("cosmic.string")
 
@@ -87,6 +89,13 @@ local function complain(text: string)
   local _, _ = Fs.put(Fs.stderr, "unentered-join: " .. text .. "\n")
 end
 
+--- What says that no test in `count` shares enters `key`: in a job of GitHub
+--- `actions` an annotation too, which ci/train.tl compares and quotes.
+function Unentered.finding(key: string, count: integer, actions: boolean): string
+  return (if actions then "::error::" else "" end) .. "test: FAIL  " .. key ..
+    ": a C function no test enters (in none of the checked suite's " .. String.counted(count, "share") .. ")"
+end
+
 --- `driver.tl unentered-join DIR`: 0 where some share entered every
 --- function, 1 where none entered one or the files cannot tell.
 function Unentered.command(argv: {string}): integer
@@ -126,8 +135,7 @@ function Unentered.command(argv: {string}): integer
     return 0
   end
   for _, key in ipairs(keys) do
-    say("test: FAIL  " .. key .. ": a C function no test enters (in none of the checked suite's " ..
-        String.counted(count, "share") .. ")")
+    say(Unentered.finding(key, count, Env.get("GITHUB_ACTIONS") == "true"))
   end
   return 1
 end

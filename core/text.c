@@ -1056,6 +1056,66 @@ static int text_mask (lua_State *L) {
   return 1;
 }
 
+/* The integer at `i` of the table at `arg`, raising for another value. */
+static lua_Integer slice_edge (lua_State *L, int arg, lua_Integer i) {
+  int whole = 0;
+  lua_rawgeti(L, arg, i);
+  lua_Integer edge = lua_tointegerx(L, -1, &whole);
+  lua_pop(L, 1);
+  if (!whole) luaL_error(L, "slices: no integer at index %I", i);
+  return edge;
+}
+
+/* Pushes the string at `i` of the table at 1 and returns the slice of it
+ * the tables at 2 and 3 name, raising for one outside it. The pointer
+ * holds while the string is on the stack. */
+static const char *slice_at (lua_State *L, lua_Integer i, size_t *n) {
+  lua_Integer first = slice_edge(L, 2, i);
+  lua_Integer last = slice_edge(L, 3, i);
+  if (lua_rawgeti(L, 1, i) != LUA_TSTRING) luaL_error(L, "slices: no string at index %I", i);
+  size_t len = 0;
+  const char *text = lua_tolstring(L, -1, &len);
+  if (first < 1 || last < 0 || (lua_Unsigned)last > len || first > last + 1) {
+    luaL_error(L, "slices: the range at index %I is outside its string", i);
+  }
+  *n = (size_t)(last - first + 1);
+  return text + (first - 1);
+}
+
+/* `slices(strings, firsts, lasts, from, to)`: the bytes `firsts[i]` to
+ * `lasts[i]` of `strings[i]` for each `i` from `from` to `to`, joined.
+ * The tables are read raw. */
+static int text_slices (lua_State *L) {
+  luaL_checktype(L, 1, LUA_TTABLE);
+  luaL_checktype(L, 2, LUA_TTABLE);
+  luaL_checktype(L, 3, LUA_TTABLE);
+  lua_Integer from = luaL_checkinteger(L, 4);
+  lua_Integer to = luaL_checkinteger(L, 5);
+  luaL_argcheck(L, to < LUA_MAXINTEGER, 5, "too large");
+  size_t total = 0;
+  for (lua_Integer i = from; i <= to; i++) {
+    size_t n = 0;
+    slice_at(L, i, &n);
+    lua_pop(L, 1);
+    if (n > (size_t)LUA_MAXINTEGER - total) return luaL_error(L, "slices: the result is too long");
+    total += n;
+  }
+  luaL_Buffer b;
+  char *out = luaL_buffinitsize(L, &b, total);
+  size_t at = 0;
+  for (lua_Integer i = from; i <= to; i++) {
+    size_t n = 0;
+    const char *piece = slice_at(L, i, &n);
+    /* The same tables were read above, and no Lua ran since. */
+    if (n > total - at) return luaL_error(L, "slices: the pieces changed");
+    memcpy(out + at, piece, n);
+    lua_pop(L, 1);
+    at += n;
+  }
+  luaL_pushresultsize(&b, at);
+  return 1;
+}
+
 static const luaL_Reg module[] = {
   {"base64", text_base64},
   {"hex", text_hex},
@@ -1069,6 +1129,7 @@ static const luaL_Reg module[] = {
   {"newlines", text_newlines},
   {"packed", text_packed},
   {"runs", text_runs},
+  {"slices", text_slices},
   {"sort", text_sort},
   {"unbase64", text_unbase64},
   {"unhex", text_unhex},

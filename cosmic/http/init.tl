@@ -602,9 +602,8 @@ local record Http
     --- knowledge) for http. Version 2 opens one connection per request
     --- and closes it at the body's end or at `close`: an [`Http.open`]
     --- response not read to its end holds its run's tasks until it is
-    --- closed. It sends through no proxy: where the proxy variable curl
-    --- would read for the URL's scheme is set (`no_proxy` is not read), a
-    --- request to a host off this machine fails, a loopback relay's too.
+    --- closed. It goes through the proxy that the environment names, by
+    --- CONNECT or SOCKS5, for http too.
     --- It refuses `via`, `dial`, `script`, `retry`, `pace`,
     --- `low_speed_bytes`, `low_speed_ns`, any option it does not know,
     --- user info in the URL and a Host header (the URL names the host).
@@ -1426,7 +1425,7 @@ local function stated(opts: Http.Options)
     error(("http: opts.version is \"1.1\" or \"2\", not %s"):format(tostring(version)), 3)
   end
   local low_bytes, low_ns = opts.low_speed_bytes, opts.low_speed_ns
-  if version ~= "2" and opts.dial == nil and opts.via == nil and (opts.script == nil or not Client.teal) then
+  if version ~= "2" and opts.dial == nil and opts.via == nil and not Client.teal then
     return
   end
   if opts.classical ~= nil and type(opts.classical) ~= "boolean" then
@@ -1533,7 +1532,7 @@ local function fetched(url: string, opts: Http.Options, sent: Sent?, headers: {s
   -- A redirect's Location names a host the socket may not serve.
   local follow = if opts.follow == nil and opts.via ~= nil then false else opts.follow end
   local got, why = require("cosmic.http.fetch").open(url, method, { body = body, length = sent and sent.length }, {
-    dial = opts.dial, via = opts.via, script = script, headers = headers, follow = follow, max_redirects = opts.max_redirects,
+    version = opts.version, dial = opts.dial, via = opts.via, script = script, headers = headers, follow = follow, max_redirects = opts.max_redirects,
     redirect_protocols = opts.redirect_protocols, connect_timeout_ns = opts.connect_timeout_ns,
     timeout_ns = opts.timeout_ns, low_speed_bytes = opts.low_speed_bytes, low_speed_ns = opts.low_speed_ns,
     classical = opts.classical, roots = opts.roots, ca = opts.ca, pin = opts.pin, identity = opts.identity,
@@ -1592,8 +1591,7 @@ local function opened(url: string, opts: Http.Options, sent: Sent?): (Response) 
     return nil, Failure.of_words(refused)
   end
   url = escaped
-  local over_curl = opts.version ~= "2" and opts.dial == nil and
-    (if opts.script ~= nil then not Client.teal else opts.via == nil end)
+  local over_curl = not Client.teal and opts.version ~= "2" and opts.dial == nil and opts.via == nil
   local raw, unmade = raw_options(opts, sent, over_curl)
   if raw == nil then
     return nil, Failure.of_words(unmade)
@@ -1689,7 +1687,7 @@ local function whole(response: Response, limit: integer, encoded: boolean, metho
   local held <close>: Response = response
   local status = held.status
   local bodiless = method == "HEAD" or status // 100 == 1 or status == 204 or status == 304
-  local length = math.tointeger(tonumber(response.headers["content-length"] or ""))
+  local length = Fields.length_or_most(response.headers["content-length"] or "")
   if not encoded and not bodiless and length ~= nil and length > limit then
     local _, _ = response:close()
     return nil, Failure.new(over(limit))

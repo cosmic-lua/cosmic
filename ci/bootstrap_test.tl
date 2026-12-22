@@ -253,6 +253,33 @@ local function test_bootstrap_retries_a_failed_download(tmp: string)
   assert(#names == 1, "a partial download was left: " .. table.concat(names, " "))
 end
 
+--- A release that COSMIC_CACHE_SEED's cache holds is copied, and nothing downloaded; one there that is not the pin's is
+--- left, and the pin's downloaded.
+local function test_bootstrap_copies_the_release_a_seed_holds(tmp: string)
+  local program = assert(Proc.executable())
+  local bytes = assert(Fs.read(program))
+  local digest = Hash.hex_sha256(bytes)
+  local root, cache = bootstrap_root(tmp, string.rep("d", 40), digest)
+  local seed = tmp .. "/seed"
+  local held = seed .. "/bootstrap/cosmic-" .. digest
+  assert(Fs.mkdirs(seed .. "/bootstrap"))
+  local env = { PATH = fake_curl(tmp), DOWNLOAD_SOURCE = program, CALLS = tmp .. "/calls", COSMIC_CACHE_SEED = seed,
+    COSMIC_BOOTSTRAP_ATTEMPTS = "1" }
+  for _, case in ipairs({ { bytes = bytes, calls = "" }, { bytes = "not the pinned bytes", calls = "call\n" } }) do
+    assert(Fs.write(held, case.bytes))
+    assert(Fs.write(tmp .. "/calls", ""))
+    local result = bootstrap(tmp, root, tmp .. "/seed.out", env)
+    local out = assert(Fs.read(tmp .. "/seed.out"))
+    local path = cache .. "/cosmic-" .. digest .. "\n"
+    assert(result.ok and out:sub(-#path) == path, out)
+    assert((out:find("no whole copy", 1, true) ~= nil) == (case.calls ~= ""), out)
+    assert(assert(Fs.read(tmp .. "/calls")) == case.calls, case.bytes:sub(1, 20))
+    assert(Hash.hex_sha256((assert(Fs.read(cache .. "/cosmic-" .. digest)))) == digest)
+    assert(#assert(Fs.list(cache)) == 1, "a partial copy was left")
+    assert(Fs.remove(cache .. "/cosmic-" .. digest))
+  end
+end
+
 --- A download with the wrong digest is tried again, not kept.
 local function test_bootstrap_retries_a_download_with_the_wrong_digest(tmp: string)
   local program = assert(Proc.executable())
@@ -447,6 +474,50 @@ local function test_a_settled_cache_is_stamped_and_not_hashed_again(tmp: string)
   out = assert(Fs.read(tmp .. "/ran.out"))
   assert(ran.ok and out == "ran\n", out)
   assert(not assert(Fs.status(tmp .. "/hashes")).exists, "a stamped release was hashed again by its entry point")
+end
+
+--- Gives the file at `path` to the user `uid`; false where this one may not.
+local function gave(path: string, uid: integer): boolean
+  local _, _, refused = sys.lchown(path, uid, sys.getegid())
+  return refused == nil
+end
+
+--- A stamp answers for a release only where this user owns the release, the stamp and the directory of both: in a
+--- cache another user may write, they could plant a release and a stamp that names it. Each is given to another user in
+--- turn, over a release that is not the pin's, and the release is fetched again; with all three this user's own, the
+--- planted stamp is taken, so it is the owner that decides. Only root may give a file away, and no sandboxed worker is
+--- root: .github/scripts/root-tests.sh runs it.
+local function test_a_stamp_another_user_owns_is_not_taken(tmp: string)
+  local script, planted = "#!/bin/sh\necho ran\n", "#!/bin/sh\necho bad\n"
+  local digest = Hash.hex_sha256(script)
+  local root, cache = bootstrap_root(tmp, string.rep("2", 40), digest)
+  local cached = cache .. "/cosmic-" .. digest
+  local stamp = cache .. "/.verified-cosmic-" .. digest
+  assert(Fs.write(tmp .. "/good", script, 0x1ed))
+  assert(Fs.write(tmp .. "/away", ""))
+  local other = sys.geteuid() + 1
+  if not gave(tmp .. "/away", other) then Test.skip("this user cannot give a file to another") end
+  local env = { XDG_CACHE_HOME = tmp .. "/xdg", PATH = fake_curl(tmp), DOWNLOAD_SOURCE = tmp .. "/good",
+    CALLS = tmp .. "/calls" }
+  for _, given in ipairs({ "none", stamp, cached, cache }) do
+    assert(Fs.write(cached, planted, 0x1ed))
+    if given == cached then assert(gave(cached, other)) end
+    assert(Fs.write(stamp, stamp_line(cached, digest)))
+    if given == stamp or given == cache then
+      assert(gave(given, other))
+    end
+    assert(Fs.write(tmp .. "/calls", ""))
+    local result = call({ "/bin/sh", root .. "/bin/cosmic-bootstrap", "--raw-path" }, tmp, tmp .. "/owner.out", env)
+    local out = assert(Fs.read(tmp .. "/owner.out"))
+    assert(result.ok and out:find(cached .. "\n", 1, true) ~= nil, given .. ": " .. out)
+    if given == "none" then
+      assert(held(cached) == planted and held(tmp .. "/calls") == "", "this user's own stamp was not taken")
+    else
+      assert(held(cached) == script and held(tmp .. "/calls") == "call\n",
+        "a stamp was taken though another user owns " .. given)
+    end
+    assert(gave(cache, sys.geteuid()))
+  end
 end
 
 --- Writes `text` over the start of the file at `path` through the same
@@ -653,7 +724,7 @@ end
 local list_text = "# why\n  internal/build/listed.tl  # trailing\r\ninternal/build/crlf.tl\r\n  internal/build/space.tl \n# internal/build/commented.tl\ninternal/build/paths.tl\n"
 
 local refusal = "bin/cosmic-bootstrap: internal/build/unlisted.tl is not in ci/bootstrap-files.txt, so it is not type-checked " ..
-  "on the pinned release: list it there, then run `bin/cosmic fix --check .`, which checks it on the pinned release\n"
+  "on the pinned release: list it there, then run `bin/cosmic check .`, which checks it on the pinned release\n"
 
 --- A checkout at `tmp/root` whose list is `list_text` and whose files are all there, with files outside it.
 local function listed_checkout(tmp: string): string
@@ -770,6 +841,11 @@ local function test_standalone_runs_only_the_files_the_list_names(tmp: string)
   assert(ok and out == "ran\n" .. physical(root) .. "\n--standalone\n--check\n" .. root .. "/internal/build/listed.tl\n", out)
   out, ok = ran(root, wrapper, cosmic, { "--standalone", "--check", root .. "/internal/build/unlisted.tl" })
   assert(not ok and out == refusal, out)
+  -- So is each file of `check --standalone`, the spelling of a later release.
+  out, ok = ran(root, wrapper, cosmic, { "check", "--standalone", root .. "/internal/build/listed.tl" })
+  assert(ok and out:find("\ncheck\n--standalone\n", 1, true) ~= nil, out)
+  out, ok = ran(root, wrapper, cosmic, { "check", "--standalone", root .. "/internal/build/listed.tl", root .. "/internal/build/unlisted.tl" })
+  assert(not ok and out:find("unlisted.tl is not in ci/bootstrap-files.txt", 1, true) ~= nil, out)
   out, ok = ran(tmp, wrapper, cosmic, { "--standalone", "--check" })
   assert(not ok and out == "bin/cosmic-bootstrap: --standalone --check names no file\n", out)
   -- With no list at all, the checkout's files are refused rather than let by.

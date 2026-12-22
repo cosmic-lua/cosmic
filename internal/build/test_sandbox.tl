@@ -407,6 +407,20 @@ function test_sandbox.cache_writes(effective: test_inputs.Effective,
   return out
 end
 
+--- Why a worker that declares the host caches `names` is given none of them, or "" where it is, or declares none.
+--- What a cache holds is run later, outside any sandbox (the pinned zig, the bootstrap cosmic), and is checked when
+--- it is fetched or by a stamp beside it, which whoever writes the cache writes too. So a sandboxed worker (`sandboxed`)
+--- is given one only in the tree this program was built from (`own_tree`, [`internal.build.tree`]'s `standing`),
+--- whose code the host runs unsandboxed already; the tests of any other tree could change what a later run executes.
+--- A run with no sandbox holds no worker from the caches, so it refuses none.
+function test_sandbox.foreign_caches(names: {string}, sandboxed: boolean, own_tree: boolean): string
+  local name = names[1]
+  if name == nil or not sandboxed or own_tree then return "" end
+  return string.format("Test.policy grant of /cache/%s: a sandboxed test is given a host cache only in the tree " ..
+      "this cosmic was built from, since later runs execute what the cache holds\n  to fix: drop the grant, and give " ..
+      "what the test starts a cache directory in the test's own `tmp`", name)
+end
+
 --- What of `path` lies beneath `dir` -- "" for `dir` itself, else the
 --- rest from its "/" on -- or nil for a path not beneath it.
 local function beneath(path: string, dir: string): string?

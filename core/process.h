@@ -88,6 +88,11 @@ extern _Atomic pid_t cosmic_own_pid;
 /* Opens the table as the raw [`internal.cosmic.process`] module. */
 int cosmic_open_process (lua_State *L);
 
+/* Tells a test that started this process, where the program at `path`,
+ * started now or about to replace this one, is not this program, that what
+ * it reads is not known (core/store.h's `cosmic_store_observe_all`). */
+void cosmic_observe_started (lua_State *L, const char *path);
+
 /* Records the working directory the runtime was entered in, for
  * `relaunch`'s `cwd`. */
 void cosmic_process_entered (void);
@@ -140,6 +145,16 @@ int cosmic_paused (int64_t deadline, int64_t *pause);
  * `exec -a` can, is not taken for one. `main` asks before anything of a
  * start. */
 bool cosmic_sandbox_init_asked (int argc, char **argv);
+
+#if defined(__linux__)
+/* Removes the directories the roots of unmapped children that have ended
+ * were built on, all that is left of them that a bounded time allows. */
+void cosmic_remove_left_roots (void);
+
+/* Ends each unmapped child still running and removes every such
+ * directory, before this process ends. */
+void cosmic_end_sandboxes (void);
+#endif
 
 /* Pid 1 of an unveiled child's pid namespace (core/sandbox_root.c). */
 _Noreturn void cosmic_sandbox_init (void);
@@ -201,16 +216,17 @@ int cosmic_boot_seatbelt_apply (const char *fd, char *message, size_t room);
 #endif
 
 /*
- * --- The numeric identity of a named account.
+ * --- The numeric identity and the home of a named account.
  * ---@class User
  * ---@field uid integer the user identifier
  * ---@field gid integer the primary group identifier
+ * ---@field home string|nil the home directory the account service names, whatever HOME says; nil where it names none
  */
 
 /*
- * --- Looks up a nonempty name without NUL bytes through getpwnam_r in this process. Only uid and gid are copied. The caller buffer grows up to 1 MiB; this bounds neither libc's own allocation nor directory-service latency. Missing is nil with an empty reason and errno 0; malformed names raise.
+ * --- Looks up a nonempty name without NUL bytes through getpwnam_r in this process. Only uid, gid and the home are copied. The caller buffer grows up to 1 MiB; this bounds neither libc's own allocation nor directory-service latency. Missing is nil with an empty reason and errno 0; malformed names raise.
  * ---@param name string the account name
- * ---@return User|nil user the numeric identity, or nil when missing or lookup failed
+ * ---@return User|nil user the identity and home, or nil when missing or lookup failed
  * ---@return string error what went wrong, empty when missing
  * ---@return integer errno the error number, 0 when missing
  */
@@ -267,7 +283,7 @@ COSMIC_SYSCALL(stream_pair, 0);
  * ---@field grants {Grant}|nil the paths the child may reach and how, or nil for no such hold; given only with `promises` (it raises without them: Landlock holds no bind or listen at an abstract unix name, so a child no filter held could serve one a host client reaches): a Landlock ruleset built in this process, from each path opened once with O_PATH, that handles every filesystem right the kernel's ABI knows, up to ABI 9's (a newer kernel's rights are left allowed), so anything no grant gives is refused with EACCES (or EXDEV, for a rename or link REFER does not allow) -- the child's own program too, which needs `rx` -- and device files' ioctls are never given. Where the kernel has them it holds the child further: ABI 6 scopes it, so it reaches no abstract unix socket and signals no process outside its own domain, and ABI 4 refuses it TCP, bind and connect alike, there being no way to grant either. A kernel below an ABI loses that part and the start goes on, except for a `u` grant. `grants = {}` grants nothing, which is a start that fails unless the program itself is granted: a child needs `rx` on its program and on the loader or interpreter it names (EACCES, the message says so). It holds last before the promises filter, and has Landlock's limits: stat and the like are not held, a descriptor handed in is as open as it was. With `unveil` it reaches what the child's root is built of -- its own /tmp, the directories above an unveiled path, / itself and its own /proc -- only where the start is `strict`, which gives the ruleset rules for its own /proc and /tmp; otherwise a child it holds cannot write its own /tmp, list / or read its own /proc. Linux; ENOSYS elsewhere, and, where there is no Landlock (not built in, turned off, or refused by a filter) the start fails with the reason and what to enable
  * ---@field resolved {string:string}|nil with `grants`, a table this call fills once the start has succeeded: each grant whose target differs from its path as given -- a link, `..` or a doubled slash on the way -- by that path, the path the grant's descriptor opened, which its Landlock rule is on (one resolution makes the rule and the report); a target that cannot be read is left out. Set raw, past any metatable
  * ---@field rlimits {string:integer}|nil limits the child is held to, soft and hard together so it cannot raise one: by resource, `nofile` (RLIMIT_NOFILE, descriptors it may hold open), `fsize` (RLIMIT_FSIZE, the most bytes of a file it may write), `cpu` (RLIMIT_CPU, CPU seconds before SIGKILL: soft and hard are the same, so no SIGXCPU comes first), `core` (RLIMIT_CORE, 0 for no core dump) or `nproc` (RLIMIT_NPROC: with a user namespace of the child's own, whose user is its alone -- `unveil`, `proc` -- the kernel counts every process and thread of the whole sandbox, Linux 5.17 on, against it; without one, every process of this process's user); math.maxinteger for none, and a negative one raises. Set in the child after its descriptors are placed, so a `nofile` below the descriptors it is handed leaves those open and refuses more; a limit above the parent's hard one fails the start with EPERM. Linux and macOS, where a process of this program sets them just before the profile and the exec; ENOSYS elsewhere
- * ---@field unveil Unveil|nil what alone the child has of the filesystem, or nil for all of it: a root of its own, in namespaces of its own -- a pid namespace among them, of which it is pid 2, beneath an init of its own at pid 1 that ends when it does, ending whatever it left running there, and ends when this process does, so it sees and signals only the processes it starts, while its pid, status and signals here are any child's; and a session of its own, and so a process group of its own whatever `process_group` says, with no controlling terminal -- and System V IPC of its own, holding those paths at the names they resolve to, or each at the name `at` gives it, and, for each given through a link, that link there too -- and, with /proc among them and no /dev given whole, /dev/fd and /dev/stdin, /dev/stdout and /dev/stderr as links into it, and, unless /tmp or / is among them, a /tmp of its own that its own children share, empty but for the paths given beneath the host's -- and nothing else, so a path outside them is not there to stat any more than to open. A ruleset from `grants` with it reaches the unveiled paths alone: a rule on a directory above one does not reach into it, since each is a mount of its own, so name the unveiled paths themselves. /proc given is a procfs of its pid namespace, holding that namespace's processes and nothing of the host's (no /proc/sys and the like; a path beneath /proc given besides it is not there), and writable, so the child can map its own child's ids and confine one of its own in turn: what it can write there is its own processes' and its own session's. Where the kernel refuses one -- a container's runtime masking parts of its /proc, as Docker's does without --security-opt systempaths=unconfined, where a user namespace may not mount a procfs -- the start fails (stage "proc"), unless `host_proc` asks for the host's instead: then it is the host's, read-only like any path given to read, so the child cannot confine one of its own (EROFS); it shows the host's processes and state, and its pids are the host's, not the ones the child is in: /proc/self and /proc/thread-self are the child's own, /proc/<its getpid()> another process's. A child confined from inside another sandbox -- one whose root user has given up the CAP_SETFCAP that mapping root into a user namespace takes -- runs as root unmapped: the kernel's overflow id (65534) inside, owning what root owns but with no capability to override a file's permissions, on a root and a /tmp built in a directory of its TMPDIR, which is left there; unmapped, it cannot confine one of its own again. Linux, where unprivileged user namespaces are allowed; ENOSYS elsewhere, and EPERM or the like where they are not
+ * ---@field unveil Unveil|nil what alone the child has of the filesystem, or nil for all of it: a root of its own, in namespaces of its own -- a pid namespace among them, of which it is pid 2, beneath an init of its own at pid 1 that ends when it does, ending whatever it left running there, and ends when this process does, so it sees and signals only the processes it starts, while its pid, status and signals here are any child's; and a session of its own, and so a process group of its own whatever `process_group` says, with no controlling terminal -- and System V IPC of its own, holding those paths at the names they resolve to, or each at the name `at` gives it, and, for each given through a link, that link there too -- and, with /proc among them and no /dev given whole, /dev/fd and /dev/stdin, /dev/stdout and /dev/stderr as links into it, and, unless /tmp or / is among them, a /tmp of its own that its own children share, empty but for the paths given beneath the host's -- and nothing else, so a path outside them is not there to stat any more than to open. A ruleset from `grants` with it reaches the unveiled paths alone: a rule on a directory above one does not reach into it, since each is a mount of its own, so name the unveiled paths themselves. /proc given is a procfs of its pid namespace, holding that namespace's processes and nothing of the host's (no /proc/sys and the like; a path beneath /proc given besides it is not there), and writable, so the child can map its own child's ids and confine one of its own in turn: what it can write there is its own processes' and its own session's. Where the kernel refuses one -- a container's runtime masking parts of its /proc, as Docker's does without --security-opt systempaths=unconfined, where a user namespace may not mount a procfs -- the start fails (stage "proc"), unless `host_proc` asks for the host's instead: then it is the host's, read-only like any path given to read, so the child cannot confine one of its own (EROFS); it shows the host's processes and state, and its pids are the host's, not the ones the child is in: /proc/self and /proc/thread-self are the child's own, /proc/<its getpid()> another process's. A child confined from inside another sandbox -- one whose root user has given up the CAP_SETFCAP that mapping root into a user namespace takes -- runs as root unmapped: the kernel's overflow id (65534) inside, owning what root owns but with no capability to override a file's permissions, on a root and a /tmp built in a directory of its TMPDIR, removed once the child is waited for, by that wait or, where the child left much there, the next unveiled start or this process's exit; unmapped, it cannot confine one of its own again. Linux, where unprivileged user namespaces are allowed; ENOSYS elsewhere, and EPERM or the like where they are not
  * ---@field noexec_scratch boolean|nil with `unveil`, a fresh writable tmpfs at /noexec whose files cannot execute. No unveiled path or alias may occupy /, /noexec or beneath /noexec. This option does not change ordinary /tmp policy. Reading, interpreting or copying its bytes elsewhere is allowed. Linux only; creation failure is reported without a host-directory fallback
  * ---@field strict boolean|nil a policy's sandbox, in which a start met whole or failing: with `unveil`, no /tmp but `unveil`'s `tmp`; a root's own tmpfs (so the user must be mapped: EPERM for a root inside another sandbox, which has none); a procfs of its own or no start, with no fallback to the host's /proc; and `grants` given Landlock's rules for its own /proc and /tmp. A start that fails in making its namespaces, its procfs or its root fails with a message naming the remedy -- unprivileged user namespaces (user.max_user_namespaces, kernel.unprivileged_userns_clone, kernel.apparmor_restrict_unprivileged_userns), or the container option a procfs needs (--security-opt systempaths=unconfined) -- and its errno
  * ---@field proc boolean|nil a pid namespace and a procfs of its own over the host's /proc, in a mount namespace of its own, the host's filesystem otherwise and not a root of its own: the child is pid 2 beneath an init, as with `unveil`, whose other namespaces and session it shares; no fallback to the host's /proc, a refusal fails the start. Not with `unveil`
@@ -313,7 +329,7 @@ COSMIC_SYSCALL(stream_pair, 0);
  * ---@field sandbox Sandbox|nil what the child, and every process it starts, is held to from its exec on
  * ---@field credentials Credentials|nil clear supplementary groups and effective, permitted, inheritable and ambient capabilities, set all IDs, and set no_new_privs before cwd and exec. Excludes sandbox unveil, offline, user and group. Inherited cwd and descriptors remain grants. The capability bounding set is unchanged. ENOSYS off Linux. Child setup failure prevents exec; parent dumpability restoration failure can follow exec and ends the owned child before returning failure
  * ---@field terminal (boolean|string)? make fd 0 the controlling terminal of a new session before confinement and exec. It must be a terminal slave; failure prevents exec. Internal relay starts only; cosmic.child continues to refuse terminal stdio with a policy except for the pty it opens itself. On macOS the slave's path is given instead of `true`, which the child's trampoline opens as the session's leader to acquire the terminal, before any `seatbelt` profile applies, and a start with a terminal goes through the trampoline whatever the profile
- * ---@field ends_with_parent boolean|nil end the child, by SIGKILL, when this process ends, killed or not (PR_SET_PDEATHSIG, set after its credentials, so only a program that gains privilege at exec clears it). A parent already gone when it is set fails the start. Linux; off Linux the child outlives this process, as without it
+ * ---@field ends_with_parent boolean|nil end the child, by SIGKILL, when this process ends, killed or not (PR_SET_PDEATHSIG, set after its credentials, so only a program that gains privilege at exec clears it). A parent already gone when it is set fails the start. Linux; on Darwin a watcher process the start leaves ends it (SIGKILL), with its group where the start leads a session, once this process ends, unless it gained privilege at exec, and not where a Seatbelt profile holds this process
  */
 
 /*
@@ -334,6 +350,16 @@ COSMIC_SYSCALL(spawn, 1);
  * ---@return integer errno the error number, when abi is nil: ENOSYS where there is none at all
  */
 COSMIC_SYSCALL(landlock_abi, 0);
+
+/*
+ * --- Ends every process of this user, but this one, that a Seatbelt profile holds and lets read `marked` and not `unmarked`: the processes one run's profiles hold where each grants `marked` (cosmic.sandbox's `Mark`), those that left the run's process group and session among them, which nothing else on macOS finds. Each round stops all it finds (SIGSTOP), then kills (SIGKILL) each one still marked, and lets one no longer marked (a pid taken by another process meanwhile) go on (SIGCONT); rounds go on until one finds none, and at most 64. The count is of the kills sent: one not yet gone at the next round is counted again. A process another user owns, or not held by a profile (whose every read is allowed), is never one of them. macOS only: ENOSYS elsewhere and where the system has no `sandbox_check`; EAGAIN where processes are still found after 64 rounds, and the error of a stop refused (EPERM) where one is.
+ * ---@param marked string the path the run's profiles let their processes read
+ * ---@param unmarked string a path beside it that they do not
+ * ---@return integer|nil ended how many processes were killed, or nil on failure
+ * ---@return string error what went wrong, when ended is nil
+ * ---@return integer errno the error number, when ended is nil
+ */
+COSMIC_SYSCALL(seatbelt_end_marked, 2);
 
 /*
  * --- The memory-deny-write-execute setting this process is held to (PR_GET_MDWE): 0 for none, or its bits, 1 (PR_MDWE_REFUSE_EXEC_GAIN) among them, as `spawn` sets for a child with `promises` and no `jit`. Once set it is kept across fork and exec and never cleared.

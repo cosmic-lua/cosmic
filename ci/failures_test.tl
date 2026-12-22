@@ -8,7 +8,8 @@ local function test_pick_keeps_the_lines_that_say_what_failed_in_order_each_once
     "test: FAIL  cosmic.x_test test_one: cosmic.x_test:2: one is not two",
     "  rerun: cosmic test cosmic/x_test.tl:test_one",
     "test: PASS  cosmic.x_test test_two",
-    "fix: FAIL  ci/x.tl: the plurals check: \"2 minutes\" is a literal count",
+    "check: FAIL  ci/x.tl: doc anchors: `a` names two docs",
+    "fix: FAIL  ci/z.tl:1:1: a syntax error",
     "core/profile.c:154:7: error: use of undeclared identifier 'O_NOFOLLOW'",
     "cosmic/y.tl:2:19: `x` is `integer`, where `string` is wanted (not_assignable): pass a string",
     "test: FAIL  cosmic.x_test test_one: cosmic.x_test:2: one is not two",
@@ -19,14 +20,15 @@ local function test_pick_keeps_the_lines_that_say_what_failed_in_order_each_once
     "test: 1 of 2 tests failed, 0 infrastructure errors, 14758 ms",
   }, "\n")
   local picked = Failures.pick(text)
-  assert(#picked == 8, table.concat(picked, "\n"))
+  assert(#picked == 9, table.concat(picked, "\n"))
   assert(picked[1] == "test: FAIL  cosmic.x_test test_one: cosmic.x_test:2: one is not two")
-  assert(assert(picked[2]):find("^fix: FAIL  ci/x.tl") ~= nil)
-  assert(assert(picked[3]):find("O_NOFOLLOW", 1, true) ~= nil)
-  assert(assert(picked[4]):find("(not_assignable)", 1, true) ~= nil)
-  assert(picked[5] == "core/startup.c:entry_refusal: a C function no test enters")
-  assert(picked[6] == "core/x.c:1:10: fatal error: 'y.h' file not found")
-  assert(picked[7] == "ld.lld: error: undefined symbol: z" and picked[8] == "fatal: not a git repository")
+  assert(assert(picked[2]):find("^check: FAIL  ci/x.tl") ~= nil)
+  assert(picked[3] == "fix: FAIL  ci/z.tl:1:1: a syntax error")
+  assert(assert(picked[4]):find("O_NOFOLLOW", 1, true) ~= nil)
+  assert(assert(picked[5]):find("(not_assignable)", 1, true) ~= nil)
+  assert(picked[6] == "core/startup.c:entry_refusal: a C function no test enters")
+  assert(picked[7] == "core/x.c:1:10: fatal error: 'y.h' file not found")
+  assert(picked[8] == "ld.lld: error: undefined symbol: z" and picked[9] == "fatal: not a git repository")
 end
 
 local function test_pick_keeps_the_first_lines_and_cuts_a_long_one()

@@ -74,6 +74,17 @@ local function test_a_delta_is_a_json_line_and_not_shown_at_a_terminal()
   assert(#outs == 0 and #errs == 0)
 end
 
+local function test_a_json_request_says_whether_it_asked_for_a_summary()
+  local lines: mut {string} = {}
+  local json = Show.json(function(line: string) lines[#lines + 1] = line end)
+  for _, summary in ipairs({ true, false }) do
+    json({ kind = "request", request = { started = 0, ms = 1, model = "m", effort = "low", max_tokens = 9, betas = "",
+      system = "", status = 200, headers = "{}", shape = "{}", summary = summary } })
+  end
+  assert(lines[1] == '{"request":{"model":"m","ms":1,"status":200,"summary":true},"type":"request"}', lines[1])
+  assert(lines[2] == '{"request":{"model":"m","ms":1,"status":200},"type":"request"}', lines[2])
+end
+
 local function test_text_sends_words_on_the_way_to_err()
   local outs, errs = shown({ { kind = "text", text = "looking", calls = true }, { kind = "text", text = "done" } })
   assert(#outs == 1 and outs[1] == "done", outs[1])

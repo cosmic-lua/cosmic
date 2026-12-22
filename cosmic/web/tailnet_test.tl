@@ -4,7 +4,10 @@
 local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
+local H2 = require("cosmic.http.h2")
+local type Json = require("cosmic.json")
 local Net = require("cosmic.net")
+local Passage = require("cosmic.net.passage")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local Server = require("cosmic.http.server")
@@ -68,9 +71,8 @@ local function app_of(seen: Seen, opts: Web.TailnetOptions): Web.App
       Web.get("/", function(req: Web.Request): Web.Response
         local who = Web.who(req).tailnet
         if who == nil then return Web.text("nobody") end
-        local node = who.node
-        return Web.text(who.login_name .. " " .. who.display_name .. " " .. who.source .. " " ..
-            (if node ~= nil then node.name else "-" end) .. " tagged=" .. tostring(who.tagged))
+        return Web.text(who.login_name .. " " .. who.display_name .. " " .. who.node.name .. " tagged=" ..
+            tostring(who.tagged))
       end),
       Web.post("/act", function(_: Web.Request): Web.Response
         return Web.text("done")
@@ -93,13 +95,13 @@ local function test_a_peer_is_its_user_and_a_capability_opens_what_needs_it()
   local client = Web.test_client(app_of(seen, { whois = stand_in(seen) }))
   local will = Net.tcp("100.64.0.2", 50123)
   local home = client:get("/", { peer = will })
-  assert(home.status == 200 and home.body == "will@example.com Will whois laptop.tail1234.ts.net tagged=false",
+  assert(home.status == 200 and home.body == "will@example.com Will laptop.tail1234.ts.net tagged=false",
     home.body)
   local admin = client:get("/admin", { peer = will })
   assert(admin.status == 200 and admin.body == "the switches", admin.body)
   local db = Net.tcp("100.64.0.3", 40000)
   local tagged = client:get("/", { peer = db })
-  assert(tagged.body == "tagged-devices Tagged Devices whois db.tail1234.ts.net tagged=true", tagged.body)
+  assert(tagged.body == "tagged-devices Tagged Devices db.tail1234.ts.net tagged=true", tagged.body)
   local refused = client:get("/admin", { peer = db })
   assert(refused.status == 403, tostring(refused.status))
   assert(refused.body:find("example.com/cap/admin", 1, true) ~= nil, refused.body)
@@ -251,75 +253,63 @@ local function test_an_answer_is_kept_per_address()
   assert(not ok and tostring(why):find("cache_ns", 1, true) ~= nil, tostring(why))
 end
 
---- Behind `tailscale serve` the loopback peer's headers name who asked,
---- an encoded name decoded, but grant no capabilities, which a client
---- could have sent itself; without them a loopback request is nobody's,
---- as one through Funnel is.
-local function test_serve_headers_name_who_asked_from_the_loopback_alone()
+--- At the socket Web.serve opened for the daemon's Serve, who asked is
+--- the whois of the last X-Forwarded-For entry, a tagged node too, with
+--- the capabilities the policy grants it at the node, whoever the kernel
+--- says connected, and whatever the identity headers say. No header, this
+--- node's own address, or Funnel names nobody, and a daemon that cannot
+--- be asked is 503. A socket of the same path that Web.serve did not
+--- open for Serve names nobody, and nobody is asked.
+local function test_whois_names_who_asked_at_the_apps_own_socket()
   local seen = new_seen()
-  local client = Web.test_client(app_of(seen, { whois = stand_in(seen), serve = true }))
-  local headers = {
-    ["Tailscale-User-Login"] = "rene@example.com",
-    ["Tailscale-User-Name"] = "=?utf-8?q?Ren=C3=A9_Doe?=",
-    ["Tailscale-App-Capabilities"] = '{"example.com/cap/admin":[{}]}',
-  }
-  local loopback = Net.tcp("127.0.0.1", 50000)
-  local home = client:get("/", { peer = loopback, headers = headers })
-  assert(home.body == "rene@example.com René Doe serve - tagged=false", home.body)
-  assert(client:get("/admin", { peer = loopback, headers = headers }).status == 403)
-  assert(client:get("/", { peer = Net.tcp("::1", 50000), headers = headers }).status == 200)
-  local funnel = client:get("/", { peer = loopback })
-  assert(funnel.status == 403, tostring(funnel.status))
-  -- From another address the headers are anyone's to send: whois decides.
-  local forged = client:get("/", { peer = Net.tcp("192.0.2.7", 1), headers = headers })
-  assert(forged.status == 403, tostring(forged.status))
-  assert(table.concat(seen.asked, ",") == "192.0.2.7", table.concat(seen.asked, ","))
+  local own, side = Net.unix("/run/app/s"), Net.unix("")
+  local app = app_of(seen, { whois = stand_in(seen) })
+  app.opened[own] = "serve"
+  local client = Web.test_client(app)
+  local function get(path: string, forwarded?: string, listener?: Net.Address): Web.TestResponse
+    local headers: mut {string:string} = { ["Tailscale-User-Login"] = "rene@example.com",
+      ["Tailscale-App-Capabilities"] = '{"example.com/cap/admin":[{}]}' }
+    if forwarded ~= nil then headers["X-Forwarded-For"] = forwarded end
+    return client:get(path, { peer = side, peer_user = 65534, listener = listener or own, headers = headers })
+  end
+  local home = get("/", "100.64.0.2")
+  assert(home.body == "will@example.com Will laptop.tail1234.ts.net tagged=false", home.body)
+  assert(get("/admin", "100.64.0.2").status == 200)
+  local tagged = get("/", "192.0.2.7, 100.64.0.3")
+  assert(tagged.body == "tagged-devices Tagged Devices db.tail1234.ts.net tagged=true", tagged.body)
+  assert(get("/admin", "100.64.0.3").status == 403)
+  assert(get("/").status == 403, "the identity headers alone")
+  assert(get("/", "100.64.0.1").status == 403, "this node's own request")
+  assert(get("/", "100.64.0.2, ::ffff:100.64.0.1").status == 403, "the last entry is the daemon's")
+  assert(#seen.lines == 0, table.concat(seen.lines, "|"))
+  assert(get("/", "100.64.0.99").status == 503, "a daemon that cannot be asked")
+  assert(#seen.lines == 1 and assert(seen.lines[1]):find("refused", 1, true) ~= nil, table.concat(seen.lines, "|"))
+  assert(get("/", "100.64.0.2", Net.unix("/run/app/s")).status == 403)
+  assert(table.concat(seen.asked, ",") == "100.64.0.2,100.64.0.3,100.64.0.1,100.64.0.99",
+    table.concat(seen.asked, ","))
 end
 
---- At the socket Web.serve opened for Serve, the daemon's headers name
---- who asked, with or without `serve`; one that Funnel brought has
---- none, and is marked so. At any other unix socket they name nobody,
---- and nobody is asked.
-local function test_serve_headers_name_who_asked_at_the_apps_own_socket()
+--- A request Funnel brought is marked so at the app's own socket, and
+--- has no identity; the header marks none on another connection.
+local function test_funnel_is_told_at_the_apps_own_socket_alone()
   local seen = new_seen()
-  local own = Net.unix("/run/app/s")
-  local client_side = Net.unix("")
-  local who = { ["Tailscale-User-Login"] = "rene@example.com", ["Tailscale-User-Name"] = "Rene" }
-  local app = app_of(seen, { whois = stand_in(seen) })
-  app.serve_socket = "/run/app/s"
-  local client = Web.test_client(app)
-  local home = client:get("/", { peer = client_side, listener = own, headers = who })
-  assert(home.body == "rene@example.com Rene serve - tagged=false", home.body)
-  -- A capability counts only where the daemon was told to forward it.
-  local granted = { ["Tailscale-User-Login"] = "rene@example.com",
-    ["Tailscale-App-Capabilities"] = '{"example.com/cap/admin":[{}]}' }
-  assert(client:get("/admin", { peer = client_side, listener = own, headers = granted }).status == 403)
-  app.serve_caps = { "example.com/cap/admin" }
-  assert(client:get("/admin", { peer = client_side, listener = own, headers = granted }).status == 200)
-  app.serve_caps = nil
-  local other = client:get("/", { peer = client_side, listener = Net.unix("/run/app/admin"), headers = who })
-  assert(other.status == 403, tostring(other.status))
-  -- Without a socket of its own the app trusts no unix socket, `serve` or not.
-  local plain = Web.test_client(app_of(seen, { whois = stand_in(seen), serve = true }))
-  assert(plain:get("/", { peer = client_side, listener = own, headers = who }).status == 403)
+  local own, side = Net.unix("/run/app/s"), Net.unix("")
   local open = Web.app{
-    middleware = { Web.tailnet({ whois = stand_in(seen), serve = true, required = false }) },
+    middleware = { Web.tailnet({ whois = stand_in(seen), required = false }) },
     routes = {
       Web.get("/", function(req: Web.Request): Web.Response
         return Web.text(tostring(Web.tailnet_funnel(req)) .. " " .. tostring(Web.who(req).tailnet ~= nil))
       end),
     },
   }
-  open.serve_socket = "/run/app/s"
+  open.opened[own] = "serve"
   local public = Web.test_client(open)
-  local funneled = public:get("/", { peer = client_side, listener = own,
-    headers = { ["Tailscale-Funnel-Request"] = "?1", ["Tailscale-User-Login"] = "forged@example.com" } })
-  assert(funneled.body == "true false", funneled.body)
-  assert(public:get("/", { peer = client_side, listener = own, headers = who }).body == "false true")
-  -- Funnel is told on the loopback too, where `serve` trusts it.
-  assert(public:get("/", { peer = Net.tcp("127.0.0.1", 50000),
-    headers = { ["Tailscale-Funnel-Request"] = "?1" } }).body == "true false")
-  assert(#seen.asked == 0, table.concat(seen.asked, ","))
+  local headers = { ["Tailscale-Funnel-Request"] = "?1", ["X-Forwarded-For"] = "100.64.0.2" }
+  assert(public:get("/", { peer = side, listener = own, headers = headers }).body == "true false")
+  assert(public:get("/", { peer = side, listener = own,
+    headers = { ["X-Forwarded-For"] = "100.64.0.2" } }).body == "false true")
+  assert(public:get("/", { peer = Net.tcp("127.0.0.1", 50000), headers = headers }).body == "false false")
+  assert(table.concat(seen.asked, ",") == "100.64.0.2,127.0.0.1", table.concat(seen.asked, ","))
 end
 
 --- At the socket `socket` names, which a Serve configuration filed
@@ -331,10 +321,7 @@ end
 local function test_whois_names_who_asked_at_the_socket_named()
   local seen = new_seen()
   local named, side = Net.unix("/run/user/999/app.sock"), Net.unix("")
-  local app = app_of(seen, { whois = stand_in(seen), socket = named.path })
-  -- Capabilities the app's own socket forwards count only there.
-  app.serve_socket, app.serve_caps = "/run/app/s", { "example.com/cap/admin" }
-  local client = Web.test_client(app)
+  local client = Web.test_client(app_of(seen, { whois = stand_in(seen), socket = named.path }))
   local function get(path: string, headers: {string:string}, listener?: Net.Address): Web.TestResponse
     return client:get(path, { peer = side, peer_user = 0, listener = listener or named, headers = headers })
   end
@@ -347,12 +334,12 @@ local function test_whois_names_who_asked_at_the_socket_named()
   end
   local will = forged("100.64.0.2")
   local home = get("/", will)
-  assert(home.body == "will@example.com Will whois laptop.tail1234.ts.net tagged=false", home.body)
+  assert(home.body == "will@example.com Will laptop.tail1234.ts.net tagged=false", home.body)
   assert(get("/admin", will).status == 200)
   -- A tagged node, which the headers cannot name, is its node; DB has no grant.
   local db = { ["X-Forwarded-For"] = "100.64.0.3" }
   local tagged = get("/", db)
-  assert(tagged.body == "tagged-devices Tagged Devices whois db.tail1234.ts.net tagged=true", tagged.body)
+  assert(tagged.body == "tagged-devices Tagged Devices db.tail1234.ts.net tagged=true", tagged.body)
   assert(get("/admin", db).status == 403)
   -- The daemon appends the true peer: only the last entry counts, unmapped.
   assert(get("/", { ["X-Forwarded-For"] = "100.64.0.2, 100.64.0.3" }).body:find("^tagged%-devices") ~= nil)
@@ -369,7 +356,7 @@ local function test_whois_names_who_asked_at_the_socket_named()
   assert(#seen.lines == 0, table.concat(seen.lines, "|"))
   assert(get("/", { ["X-Forwarded-For"] = "100.64.0.99" }).status == 503)
   assert(#seen.lines == 1 and assert(seen.lines[1]):find("refused", 1, true) ~= nil, table.concat(seen.lines, "|"))
-  -- Another socket, and the loopback without `serve`, name nobody.
+  -- Another socket, and the loopback, name nobody.
   assert(get("/", will, Net.unix("/run/user/999/other.sock")).status == 403)
   assert(client:get("/", { peer = Net.tcp("127.0.0.1", 50000), headers = forged() }).status == 403)
   -- Kept per address: the second ask of each was not made.
@@ -430,39 +417,13 @@ local function test_a_client_given_is_the_daemon_asked(tmp: string)
   assert(#seen.lines == 1 and assert(seen.lines[1]):find("none.sock", 1, true) ~= nil, table.concat(seen.lines, "|"))
 end
 
---- The daemon names this node's owner in its headers for a request from
---- this node's own address, which any process here can make: where its
---- X-Forwarded-For is that address the request has no identity, and
---- where the daemon cannot be asked about it the response is 503, at the
---- app's socket and on the loopback alike.
-local function test_serve_headers_name_nobody_for_a_request_from_this_node()
-  local seen = new_seen()
-  local app = app_of(seen, { whois = stand_in(seen), serve = true })
-  app.serve_socket = "/run/app/s"
-  local client = Web.test_client(app)
-  local function from(forwarded: string, peer: Net.Address, listener?: Net.Address): integer
-    return client:get("/", { peer = peer, listener = listener, headers = {
-      ["Tailscale-User-Login"] = "will@example.com", ["X-Forwarded-For"] = forwarded } }).status
-  end
-  local socket, side, loopback = Net.unix("/run/app/s"), Net.unix(""), Net.tcp("127.0.0.1", 50000)
-  assert(from("100.64.0.2", side, socket) == 200, "a peer's request")
-  assert(from("100.64.0.1", side, socket) == 403, "this node's own request")
-  assert(from("100.64.0.99", side, socket) == 503, "a daemon that cannot be asked")
-  assert(#seen.lines == 1 and assert(seen.lines[1]):find("refused", 1, true) ~= nil, table.concat(seen.lines, "|"))
-  assert(from("100.64.0.2", loopback) == 200)
-  assert(from("100.64.0.1", loopback) == 403)
-  assert(from("192.0.2.7, 100.64.0.1", side, socket) == 403, "the last entry is the daemon's")
-  assert(from("::ffff:100.64.0.1", side, socket) == 403, "a mapped address")
-  assert(table.concat(seen.asked, ",") == "100.64.0.2,100.64.0.1,100.64.0.99", table.concat(seen.asked, ","))
-end
-
---- Without `serve` the headers are never read: a loopback peer is asked
---- about as any other.
-local function test_serve_headers_are_ignored_unless_asked_for()
+--- The daemon's identity headers are never read: a loopback peer, as any
+--- local process is, that sends them is asked about as any other.
+local function test_identity_headers_are_never_read()
   local seen = new_seen()
   local client = Web.test_client(app_of(seen, { whois = stand_in(seen) }))
   local reply = client:get("/", { peer = Net.tcp("127.0.0.1", 50000),
-    headers = { ["Tailscale-User-Login"] = "rene@example.com" } })
+    headers = { ["Tailscale-User-Login"] = "rene@example.com", ["X-Forwarded-For"] = "100.64.0.2" } })
   assert(reply.status == 403, tostring(reply.status))
   assert(table.concat(seen.asked, ",") == "127.0.0.1", table.concat(seen.asked, ","))
 end
@@ -472,7 +433,6 @@ end
 local function test_serving_through_serve_refuses_options_out_of_range()
   Test.raises(function() local _, _ = Tailnet.serving({ via = "serve", port = 0 }) end, "from 1 to 65535")
   Test.raises(function() local _, _ = Tailnet.serving({ via = "funnel", port = 8080 }) end, "443, 8443 and 10000")
-  Test.raises(function() local _, _ = Tailnet.serving({ caps = { "example.com/cap/admin" } }) end, "needs via serve")
 end
 
 --- A capability of an empty name is a caller's bug.
@@ -530,7 +490,7 @@ local function test_the_middleware_asks_a_daemon_in_the_requests_own_run(tmp: st
     end,
   })
   local got = table.concat(said, "|")
-  assert(got == "will@example.com Will whois laptop.tail1234.ts.net tagged=false|200|403|403", got)
+  assert(got == "will@example.com Will laptop.tail1234.ts.net tagged=false|200|403|403", got)
 end
 
 --- `serving` listens at each of the node's addresses the host can listen
@@ -584,12 +544,9 @@ end
 --- without `trusted_proxy`.
 local function test_a_mapped_peer_is_its_ipv4_address_and_headers_move_nothing()
   local seen = new_seen()
-  local client = Web.test_client(app_of(seen, { whois = stand_in(seen), serve = true }))
+  local client = Web.test_client(app_of(seen, { whois = stand_in(seen) }))
   local mapped = client:get("/", { peer = Net.tcp("::ffff:100.64.0.2", 1) })
   assert(mapped.status == 200 and mapped.body:match("^will@example.com ") ~= nil, mapped.body)
-  local served = client:get("/", { peer = Net.tcp("::ffff:127.0.0.1", 1),
-    headers = { ["Tailscale-User-Login"] = "rene@example.com" } })
-  assert(served.body == "rene@example.com rene@example.com serve - tagged=false", served.body)
   local proxied = Web.test_client(Web.app{
     sink = { line = function(_self: Web.Sink, _text: string) end },
     trusted_proxy = { "192.0.2.9" },
@@ -619,28 +576,6 @@ local function test_strangers_do_not_push_a_peer_out_of_the_cache()
     if address == "100.64.0.2" then peer_asks = peer_asks + 1 end
   end
   assert(peer_asks == 1, tostring(peer_asks))
-end
-
---- A name Go splits into several encoded words joins whole, and a
---- capability whose value is no array is not granted.
-local function test_an_encoded_name_of_several_words_joins_and_a_bad_grant_grants_nothing()
-  local seen = new_seen()
-  local app = app_of(seen, { whois = stand_in(seen) })
-  app.serve_socket = "/run/app/s"
-  app.serve_caps = { "example.com/cap/admin" }
-  local client = Web.test_client(app)
-  local peer, listener = Net.unix(""), Net.unix("/run/app/s")
-  local reply = client:get("/admin", { peer = peer, listener = listener, headers = {
-    ["Tailscale-User-Login"] = "rene@example.com",
-    ["Tailscale-User-Name"] = "=?utf-8?q?Ren=C3=A9?= =?utf-8?q?_Doe?=",
-    ["Tailscale-App-Capabilities"] = '{"example.com/cap/admin": 5}',
-  } })
-  assert(reply.status == 403, tostring(reply.status))
-  local home = client:get("/", { peer = peer, listener = listener, headers = {
-    ["Tailscale-User-Login"] = "rene@example.com",
-    ["Tailscale-User-Name"] = "=?utf-8?q?Ren=C3=A9?= =?utf-8?q?_Doe?=",
-  } })
-  assert(home.body == "rene@example.com René Doe serve - tagged=false", home.body)
 end
 
 --- Served on a cosmic.tailnet node, a request that came in at one of
@@ -678,7 +613,7 @@ local function test_a_node_names_who_came_in_at_its_own_listeners()
   local client = Web.test_client(app_of(seen, { node = node }))
   local will = Net.tcp("100.64.0.2", 50123)
   local home = client:get("/", { peer = will, listener = own })
-  assert(home.status == 200 and home.body == "will@example.com Will whois laptop.tail1234.ts.net tagged=false",
+  assert(home.status == 200 and home.body == "will@example.com Will laptop.tail1234.ts.net tagged=false",
     home.body)
   local elsewhere = client:get("/", { peer = will, listener = Net.tcp("0.0.0.0", 80) })
   assert(elsewhere.status == 403, tostring(elsewhere.status))
@@ -703,7 +638,8 @@ local function test_a_node_and_a_socket_each_name_their_own()
   local node: StandInNode = { seen = by_node, listener = own }
   local app = app_of(new_seen(), { node = node, whois = stand_in(by_daemon), socket = named.path,
     service = "svc:hub", cache_ns = Clock.seconds(60) })
-  app.serve_socket = "/run/app/s"
+  local filed = Net.unix("/run/app/s")
+  app.opened[filed] = "serve"
   local client = Web.test_client(app)
   local function at_socket(listener: Net.Address, headers: {string:string}): Web.TestResponse
     return client:get("/", { peer = Net.unix(""), peer_user = 0, listener = listener, headers = headers })
@@ -715,9 +651,8 @@ local function test_a_node_and_a_socket_each_name_their_own()
   assert(client:get("/", { peer = db, listener = own }).status == 403)
   assert(client:get("/", { peer = will, listener = own }).status == 200)
   assert(client:get("/", { peer = will, listener = Net.tcp("0.0.0.0", 80) }).status == 403)
-  local served = at_socket(Net.unix("/run/app/s"), { ["X-Forwarded-For"] = "100.64.0.3",
-    ["Tailscale-User-Login"] = "rene@example.com" })
-  assert(served.body:find("^rene@example.com") ~= nil, served.body)
+  local served = at_socket(filed, { ["X-Forwarded-For"] = "100.64.0.3" })
+  assert(served.body:find("^tagged%-devices") ~= nil, served.body)
   local asked = table.concat(by_node.asked, ",") .. "|" .. table.concat(by_daemon.asked, ",")
   assert(asked == "100.64.0.3@100.64.0.1,100.64.0.2@100.64.0.1|100.64.0.3,100.64.0.3", asked)
 end
@@ -856,4 +791,153 @@ local function test_a_reply_asked_for_before_a_switch_is_not_kept(tmp: string)
     local after = who("100.64.0.2")
     assert(after == "rene", after)
   end)
+end
+
+--- A request over a connection the starter handed over with a whois
+--- (cosmic.net.passage) is who that whois says, and no daemon is asked:
+--- `null` is nobody, and text that is no whois cannot be told (503).
+local function test_a_passed_connection_is_who_its_starter_said()
+  local seen = new_seen()
+  local app = app_of(seen, { whois = stand_in(seen) })
+  local function got(whois: string, path: string): Web.Response
+    local raw: Server.Request = { gone = function(): boolean return false end,
+      wait_gone = function(_?: integer): boolean return false end, method = "GET", target = path, path = path,
+      query = "", version = "HTTP/1.1", headers = { host = "laptop" }, body = Stream.from_string(""), length = 0,
+      peer = Net.tcp("100.64.0.9", 50123), whois = whois }
+    return app.handle(raw)
+  end
+  local told = Tailscale.whois_encode(WILL)
+  local home = got(told, "/")
+  assert(home.status == 200 and home.body == "will@example.com Will laptop.tail1234.ts.net tagged=false",
+    tostring(home.body))
+  assert(got(told, "/admin").status == 200)
+  assert(got(Tailscale.whois_encode(DB), "/admin").status == 403)
+  assert(got("null", "/").status == 403)
+  local bad = got("{", "/")
+  assert(bad.status == 503, tostring(bad.status))
+  assert(#seen.asked == 0, table.concat(seen.asked, ","))
+  assert(#seen.lines == 1 and Array.at(seen.lines, 1):find("tailscale: whois", 1, true) ~= nil, table.concat(seen.lines, "|"))
+end
+
+--- The whois a starter passed is decoded once for all the requests of its
+--- connection, whose peer is one table: each gets the same capabilities
+--- table, for as long as the peer is held and no longer. Another
+--- connection's is its own, and so is another whois under the same peer.
+local function test_a_passed_whois_is_decoded_once_for_its_connection()
+  local seen: mut {Web.TailnetIdentity} = {}
+  local app = Web.app{
+    middleware = { Web.tailnet() },
+    routes = { Web.get("/", function(req: Web.Request): Web.Response
+      local who = assert(Web.who(req).tailnet)
+      seen[#seen + 1] = who
+      return Web.text("ok")
+    end) },
+  }
+  local function asked(whois: string, peer?: Net.Address): Web.TailnetIdentity
+    local raw: Server.Request = { gone = function(): boolean return false end,
+      wait_gone = function(_?: integer): boolean return false end, method = "GET", target = "/", path = "/",
+      query = "", version = "HTTP/1.1", headers = { host = "laptop" }, body = Stream.from_string(""), length = 0,
+      peer = peer, whois = whois }
+    assert(app.handle(raw).status == 200)
+    return seen[#seen]!
+  end
+  local will, db = Tailscale.whois_encode(WILL), Tailscale.whois_encode(DB)
+  local one, two = Net.tcp("100.64.0.9", 50123), Net.tcp("100.64.0.9", 50123)
+  local first = asked(will, one)
+  assert(rawequal(asked(will, one).caps, first.caps), "decoded again")
+  local other = asked(db, two)
+  assert(other.login_name == "tagged-devices" and rawequal(asked(db, two).caps, other.caps))
+  assert(rawequal(asked(will, one).caps, first.caps), "another connection's whois put it out")
+  assert(asked(db, one).login_name == "tagged-devices", "a whois names the peer of another")
+  assert(asked(will).login_name == "will@example.com", "a connection with no peer")
+  -- A weak value would drop the whois of a connection still open.
+  local kept = asked(will, one).caps
+  collectgarbage()
+  assert(rawequal(asked(will, one).caps, kept), "decoded again after a collection")
+  -- A strong key would keep every closed connection's for the app's life.
+  local held: mut {integer: {string: {Json.Value}}} = setmetatable({}, { __mode = "v" })
+  do
+    held[1] = asked(will, Net.tcp("100.64.0.9", 50124)).caps
+  end
+  while #seen > 0 do seen[#seen] = nil end
+  collectgarbage()
+  collectgarbage()
+  assert(held[1] == nil, "the whois outlives its peer table")
+end
+
+--- Serves an app behind [`Web.tailnet`] at a passage's listener while
+--- `fn` runs with the address the starter accepts at, which passes the
+--- connections in turn as those of `whos`. Returns each request's identity,
+--- in order; the app answers `<version> <login name>`.
+local function over_passage(whos: {Tailscale.WhoIs}, fn: function(address: Net.Address)): {Web.TailnetIdentity}
+  local seen: mut {Web.TailnetIdentity} = {}
+  local app = Web.app{
+    middleware = { Web.tailnet() },
+    routes = { Web.get("/", function(req: Web.Request): Web.Response
+      local who = assert(Web.who(req).tailnet)
+      seen[#seen + 1] = who
+      return Web.text(req.raw.version .. " " .. who.login_name)
+    end) },
+  }
+  local gate <close> = assert(Passage.open())
+  local listener = assert(Passage.listen(assert(sys.dup(gate.child_fd))))
+  gate:started()
+  local passed = 0
+  local served, why = Server.serve{
+    listening = { listener },
+    handle = app.handle,
+    on_start = function(): (true) | (nil, Failure)
+      local tcp = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+      local _ = Poll.spawn(function()
+        gate:serve(tcp, { whois = function(_: Net.Conn): (Tailscale.WhoIs | false) | (nil, Failure)
+          passed = passed + 1
+          return whos[passed]!
+        end })
+      end)
+      local _ = Poll.spawn(function()
+        fn(tcp.address)
+        assert(listener:close() and tcp:close())
+      end)
+      return true
+    end,
+  }
+  assert(served == nil and why.kind == "closed", tostring(why))
+  return seen
+end
+
+--- Two requests over one passed connection, through the server, share one
+--- decoded whois.
+local function test_the_server_gives_a_passed_connections_requests_one_whois()
+  local seen = over_passage({ WILL }, function(address: Net.Address)
+    local conn = assert(Net.connect(address, { timeout_ns = Clock.seconds(5) }))
+    assert(conn:write("GET / HTTP/1.1\r\nHost: laptop\r\n\r\nGET / HTTP/1.1\r\nHost: laptop\r\nConnection: close\r\n\r\n"))
+    while conn:read(4096) is string do end
+    assert(conn:close())
+  end)
+  assert(#seen == 2 and rawequal(seen[1]!.caps, seen[2]!.caps), "decoded once for each request")
+end
+
+--- Two passed connections speaking HTTP/2 at once, two requests on each in
+--- turn: every request is who its own connection's starter said, and the
+--- two of a connection share one decoded whois.
+local function test_http2_requests_on_passed_connections_are_who_each_was_passed_as()
+  local seen = over_passage({ WILL, DB }, function(address: Net.Address)
+    local function dialed(): H2.Client
+      local conn = assert(Net.connect(address, { timeout_ns = Clock.seconds(5) }))
+      return H2.client(conn, conn)
+    end
+    local function asked(client: H2.Client): string
+      local response <close> = assert(client:request({ method = "GET", path = "/", authority = "laptop" }))
+      return (assert(Stream.read_all(response)))
+    end
+    local will <close> = dialed()
+    assert(asked(will) == "HTTP/2 will@example.com")
+    local db <close> = dialed()
+    assert(asked(db) == "HTTP/2 tagged-devices")
+    assert(asked(will) == "HTTP/2 will@example.com")
+    assert(asked(db) == "HTTP/2 tagged-devices")
+  end)
+  assert(#seen == 4)
+  assert(rawequal(seen[1]!.caps, seen[3]!.caps) and rawequal(seen[2]!.caps, seen[4]!.caps),
+    "decoded once for each request")
 end
