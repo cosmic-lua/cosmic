@@ -157,9 +157,9 @@ end
 --- address, and a browser is told to run or lend it to none.
 local function test_pac_is_kept_from_other_sites()
   with_proxy({}, function(port: integer)
-    local function asked(headers: string): string
+    local function asked(headers: string, page?: string): string
       local conn <close> = client(port)
-      assert(conn:write("GET /proxy.pac HTTP/1.1\r\n" .. headers .. "\r\n"))
+      assert(conn:write("GET " .. (page or "/proxy.pac") .. " HTTP/1.1\r\n" .. headers .. "\r\n"))
       return (read_to_end(conn))
     end
     for _, case in ipairs({
@@ -170,7 +170,12 @@ local function test_pac_is_kept_from_other_sites()
       local got = asked(case[1]!)
       assert(got:find("^HTTP/1.1 " .. case[2]! .. " ") ~= nil and not got:find("example.ts.net", 1, true), got)
     end
-    for _, headers in ipairs({ "Host: 127.0.0.1:1080\r\n", "Host: [::1]:1080\r\nSec-Fetch-Site: none\r\n" }) do
+    local status = asked("Host: 127.0.0.1\r\nSec-Fetch-Site: cross-site\r\n", "/status")
+    assert(status:find("^HTTP/1.1 403 ") ~= nil and not status:find("the status page", 1, true), status)
+    local link = asked("Host: 127.0.0.1\r\nSec-Fetch-Site: cross-site\r\nSec-Fetch-Mode: navigate\r\n" ..
+        "Sec-Fetch-Dest: document\r\n", "/status")
+    assert(link:find("^HTTP/1.1 200 ") ~= nil and link:find("the status page", 1, true) ~= nil, link)
+    for _, headers in ipairs({ "Host: 192.0.2.7:1080\r\n", "Host: 127.0.0.1:1080\r\n", "Host: [::1]:1080\r\nSec-Fetch-Site: none\r\n" }) do
       local got = asked(headers)
       assert(got:find("^HTTP/1.1 200 ") ~= nil and got:find("X-Content-Type-Options: nosniff", 1, true) ~= nil and
           got:find("Cross-Origin-Resource-Policy: same-origin", 1, true) ~= nil, got)

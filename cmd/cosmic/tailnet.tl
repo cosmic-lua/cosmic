@@ -85,7 +85,9 @@ local function serve(plan: verb.Plan, err: function(line: string)): integer
     return Proxy.pac(plan.shown, Proxy.suffix(node))
   end
   local stats: Proxy.Stats = { open = 0, served = 0, refused = 0, up = 0, down = 0 }
-  local status = function(): string return Proxy.report(node, stats) end
+  local status = function(): string
+    return bare.escape(Proxy.report(node, stats), { strict_utf8 = true, keep_tab_newline = true })
+  end
   -- Listened at before the node is up, so a port in use is found before a sign-in.
   local listener, refused = Net.listen(plan.listen)
   if listener == nil then
@@ -116,7 +118,10 @@ local function serve(plan: verb.Plan, err: function(line: string)): integer
       })
     end,
     grace_ns = 0,
-    on_error = say,
+    -- A failure's stack is many lines.
+    on_error = function(trouble: string)
+      err("cosmic: tailnet: " .. bare.escape(trouble, { strict_utf8 = true, keep_tab_newline = true }))
+    end,
   }
   if ok == nil then
     say(tostring(why))

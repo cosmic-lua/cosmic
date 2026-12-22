@@ -37,8 +37,13 @@
 --- `Proxy-Authorization` (any user name), and SOCKS5 by RFC 1929's
 --- username and password (any user name), the only method then offered.
 --- The PAC file is served all the same: a browser fetches it with no
---- credential, and it holds none, only the tailnet's suffix. Without one, whoever reaches the port acts as the node's
---- user on the tailnet: listen on the loopback alone.
+--- credential, and it holds none, only the tailnet's suffix. Without one,
+--- whoever reaches the port acts as the node's user on the tailnet:
+--- listen on the loopback alone.
+---
+--- Both pages are served to a request whose `Host` is a numeric address
+--- or `localhost`, and not to another site's page: a request by any other
+--- name gets a 421, and another site's script or fetch a 403.
 ---
 --- The target's own protocol runs end to end through the tunnel: TLS to
 --- a service's ts.net name is between the client and the service, and
@@ -96,7 +101,8 @@ local record Proxy
     --- is the most RFC 1929 carries); nil to ask for none.
     password?: string
     --- The PAC file served at `GET /proxy.pac` ([`Proxy.pac`]), with no
-    --- password asked; nil for none.
+    --- password asked, to a client that names this proxy by a numeric
+    --- address or `localhost`; nil for none.
     pac?: function(): string
     --- Where a line goes for each connection refused or failed, never
     --- holding a credential; nil for none.
@@ -535,12 +541,14 @@ local function serve_http(run: Run, conn: Net.Conn, first: string)
       -- names the tailnet.
       if not local_host(header_of(head, "host")) then
         run.log("refused a page of the proxy asked for by another host's name")
-        local _ = send(conn, Wire.connect_refusal(421, "this page is served at 127.0.0.1 alone"), Clock.seconds(1))
+        local _ = send(conn, Wire.connect_refusal(421, "ask for this page by an address or localhost"), Clock.seconds(1))
         close_refused(conn)
         return
       end
+      -- A link followed to it is read by the person alone.
       local site = header_of(head, "sec-fetch-site")
-      if site == "cross-site" or site == "same-site" then
+      local followed = header_of(head, "sec-fetch-mode") == "navigate" and header_of(head, "sec-fetch-dest") == "document"
+      if (site == "cross-site" or site == "same-site") and not followed then
         run.log("refused a page of the proxy to another site's page")
         local _ = send(conn, Wire.connect_refusal(403, "this page is not for another site's"), Clock.seconds(1))
         close_refused(conn)
