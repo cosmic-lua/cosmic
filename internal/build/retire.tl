@@ -45,6 +45,17 @@ local record retire
     dev?: integer
     ino?: integer
   end
+
+  --- A question of what live processes hold, asked of the system once, when a pass first has something to remove
+  --- ([`retire.held`]).
+  record Asker
+    --- The `/proc` to ask in, where it is not this system's own.
+    procs?: string
+    --- How long the asking took, in nanoseconds.
+    mut took_ns: integer
+    mut asked: boolean
+    mut holders?: {Holder}
+  end
 end
 
 retire.KEPT_S = 30 * 24 * 3600
@@ -166,43 +177,105 @@ local function add_held(process: string, pid: integer, into: mut {retire.Holder}
   end
 end
 
---- What the live processes but this one run, stand in and have open, asked once for a whole pass: a tool left running for
---- weeks reads its modules from its build directory, and starts its children from its core. Nil where that cannot be
---- told. Linux tells by `procs` (default `/proc`), which shows neither a process of another pid namespace, nor what
---- one of another user, or one that may not be traced, has; macOS by lsof(8), of this user's processes.
-function retire.holders(procs?: string): {retire.Holder}?
-  local own = sys.getpid()
+--- A name as lsof(8) prints it, back as it is: a byte it takes for unprintable is `\x` and two hex digits, or a letter
+--- after a backslash, which is itself two.
+local function unescaped(name: string): string
+  local letters: {string:string} = { b = "\b", f = "\f", n = "\n", r = "\r", t = "\t" }
+  local out: mut {string} = {}
+  local at = 1
+  while at <= #name do
+    local plain = name:match("^[^\\]+", at)
+    local hex = name:match("^\\x(%x%x)", at)
+    if plain ~= nil then
+      out[#out + 1] = plain
+      at = at + #plain
+    elseif hex ~= nil then
+      out[#out + 1] = string.char(math.tointeger(tonumber(hex, 16)) or 0)
+      at = at + 4
+    else
+      local letter = name:sub(at + 1, at + 1)
+      out[#out + 1] = letters[letter] or letter
+      at = at + 2
+    end
+  end
+  return table.concat(out)
+end
+
+--- What `text`, printed by `lsof -F pnDi`, says processes but `own` hold: a line for each field, its letter first, the
+--- process's `p`, then for each file `f`, `D`, `i` and `n`. Nil where it names no file at all.
+function retire.of_lsof(text: string, own: integer): {retire.Holder}?
   local out: mut {retire.Holder} = {}
   local seen = false
-  local host, _ = sys.uname()
-  if procs == nil and host ~= nil and host.sysname == "Darwin" then
-    -- `-F pn` prints a process's id as a line `p<pid>`, then a line `n<name>` for each file. Its exit status is 1 for
-    -- any one file it could not tell of, so what it printed is what counts.
-    local asked, _ = Child.run({ "/usr/sbin/lsof", "-w", "-n", "-P", "-u", tostring(sys.getuid()), "-F", "pn" },
-      { stdout = "capture", stderr = "null", timeout_ns = Clock.seconds(5), capture_limit = 64 * 1024 * 1024 })
-    if asked == nil or asked.signal ~= nil then return nil end
-    local pid = 0
-    for kind, value in (asked.stdout or ""):gmatch("([pn])([^\n]*)") do
-      if kind == "p" then
-        pid = math.tointeger(tonumber(value)) or 0
-      elseif value:sub(1, 1) == "/" then
-        seen = true
-        if pid ~= own then out[#out + 1] = { pid = pid, path = value } end
-      end
+  local pid = 0
+  local dev: integer? = nil
+  local ino: integer? = nil
+  for line in text:gmatch("[^\n]+") do
+    local kind, value = line:sub(1, 1), line:sub(2)
+    if kind == "p" then
+      pid = math.tointeger(tonumber(value)) or 0
     end
-  else
-    local base = procs or "/proc"
-    local names, _ = Fs.list(base)
-    for _, name in ipairs(names or {}) do
-      local pid = if name:find("^%d+$") ~= nil then math.tointeger(tonumber(name)) else nil end
-      if pid ~= nil then
-        seen = true
-        if pid ~= own then add_held(base .. "/" .. name, pid, out) end
+    if kind == "p" or kind == "f" then
+      dev, ino = nil, nil
+    elseif kind == "D" then
+      dev = math.tointeger(tonumber(value))
+    elseif kind == "i" then
+      ino = math.tointeger(tonumber(value))
+    elseif kind == "n" and value:sub(1, 1) == "/" then
+      seen = true
+      if pid ~= own then
+        out[#out + 1] = { pid = pid, path = unescaped(value), dev = dev, ino = ino }
       end
     end
   end
   if not seen then return nil end
   return out
+end
+
+--- What the live processes but this one run, stand in and have open: a tool left running for weeks reads its modules
+--- from its build directory, and starts its children from its core. Nil where that cannot be told. Linux tells by
+--- `procs` (default `/proc`), which shows neither a process of another pid namespace, nor what one of another user, or
+--- one that may not be traced, has; macOS by lsof(8), of this user's processes.
+function retire.holders(procs?: string): {retire.Holder}?
+  local own = sys.getpid()
+  local host, _ = sys.uname()
+  if procs == nil and host ~= nil and host.sysname == "Darwin" then
+    -- It exits 1 where it could not tell of any one file, so its status says nothing. Started in `/`, so that it is
+    -- itself no holder of the directory this process stands in.
+    local asked, _ = Child.run({ "/usr/sbin/lsof", "-w", "-n", "-P", "-u", tostring(sys.getuid()), "-F", "pnDi" },
+      { cwd = "/", stdin = "null", stdout = "capture", stderr = "null", timeout_ns = Clock.seconds(10),
+        capture_limit = 64 * 1024 * 1024 })
+    if asked == nil or asked.signal ~= nil or asked.timed_out or asked.truncated then return nil end
+    return retire.of_lsof(asked.stdout or "", own)
+  end
+  local out: mut {retire.Holder} = {}
+  local seen = false
+  local base = procs or "/proc"
+  local names, _ = Fs.list(base)
+  for _, name in ipairs(names or {}) do
+    local pid = if name:find("^%d+$") ~= nil then math.tointeger(tonumber(name)) else nil end
+    if pid ~= nil then
+      seen = true
+      if pid ~= own then add_held(base .. "/" .. name, pid, out) end
+    end
+  end
+  if not seen then return nil end
+  return out
+end
+
+--- One pass's question of what processes hold, not asked yet.
+function retire.asker(procs?: string): retire.Asker
+  return { procs = procs, took_ns = 0, asked = false }
+end
+
+--- The answer to `asker` ([`retire.holders`]), asked for the first time or as it was then.
+function retire.held(asker: retire.Asker): {retire.Holder}?
+  if not asker.asked then
+    local started = Clock.monotonic_ns()
+    asker.asked = true
+    asker.holders = retire.holders(asker.procs)
+    asker.took_ns = Clock.monotonic_ns() - started
+  end
+  return asker.holders
 end
 
 --- The process of `holders` that runs the file at `path`, by any name, or has it, or a file under it, for its program,
@@ -309,8 +382,12 @@ function retire.cores(leaf: string, keep: string, now: integer, procs?: string):
     return removed
   end
   if not retire.begin(leaf .. "/" .. PASS, now) then return removed end
-  local holders = retire.holders(procs)
-  if holders == nil then return removed end
+  local asker = retire.asker(procs)
+  --- Whether no live process holds `path`, as far as can be told.
+  local function free(path: string): boolean
+    local holders = retire.held(asker)
+    return holders ~= nil and retire.holder_of(path, holders) == nil
+  end
   local names, _ = Fs.list(leaf)
   for _, name in ipairs(names or {}) do
     local path = leaf .. "/" .. name
@@ -318,17 +395,18 @@ function retire.cores(leaf: string, keep: string, now: integer, procs?: string):
     local age = age_of(path, now)
     local old = age ~= nil and age > KEPT_S
     if aside ~= nil then
-      if aside.name:find(CORE) ~= nil and abandoned(path, aside.pid, now) and retire.holder_of(path, holders) == nil then
+      if aside.name:find(CORE) ~= nil and abandoned(path, aside.pid, now) and free(path) then
         local _, _ = Fs.remove(path)
       end
     elseif old and name ~= keep and name:find(CORE) ~= nil then
       local stamp = leaf .. "/.verified-" .. name
-      -- Asked again once the core is aside, for a start since: that one dated the stamp.
+      -- Asked again once the core is aside: a start since dated the stamp, and one by a release that dates none goes on
+      -- without its file.
       local function unused(_at: string): boolean
         local stamped = age_of(stamp, now)
         return stamped == nil or stamped > KEPT_S
       end
-      if retire.holder_of(path, holders) == nil and went(path, unused) then
+      if unused(path) and free(path) and went(path, unused) then
         local _, _ = Fs.remove(stamp)
         removed[#removed + 1] = name
       end

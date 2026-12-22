@@ -57,7 +57,8 @@
 --- goes as such. This removal is not held to the pass's five seconds; it
 --- comes at most once a day.
 ---
---- A pass stops starting removals after five seconds and runs again at
+--- A pass stops starting removals after five seconds, beside the time it
+--- takes to ask what processes hold, and runs again at
 --- the next `cosmic test`, so one run is not held up by a base of many
 --- large directories; it spares its base for a day only once it has
 --- walked all of it.
@@ -199,7 +200,7 @@ local function remove(path: string, name: string, base: string, now: integer,
 end
 
 --- One entry of the base, a candidate by its name.
-local function consider(base: string, name: string, now: integer, holders: {retire.Holder}?,
+local function consider(base: string, name: string, now: integer, asker: retire.Asker,
                         report: cache_lifetime.Report)
   local path = base .. "/" .. name
   local st = look(path)
@@ -224,6 +225,7 @@ local function consider(base: string, name: string, now: integer, holders: {reti
     return
   end
   local _held <close> = lock
+  local holders = retire.held(asker)
   if holders == nil or retire.holder_of(path, holders) ~= nil then
     report.busy[#report.busy + 1] = path
     return
@@ -329,17 +331,17 @@ function cache_lifetime.prune(own: string, now?: integer, budget?: integer, view
   report.ran = true
   prune_against(own, now, report)
   local own_name = Fs.basename(own)
-  local holders = retire.holders(procs)
+  local asker = retire.asker(procs)
   local started_ns = Clock.monotonic_ns()
   local finished = true
   for _, name in ipairs(names) do
     local aside = retire.aside_of(name)
-    if Clock.monotonic_ns() - started_ns >= (budget or budget_ns) then
+    if Clock.monotonic_ns() - started_ns - asker.took_ns >= (budget or budget_ns) then
       finished = false
       break
     end
     if named(name) and name ~= own_name then
-      consider(base, name, now, holders, report)
+      consider(base, name, now, asker, report)
     elseif aside ~= nil and named(aside.name) then
       sweep(base, name, now, report)
     end

@@ -452,7 +452,7 @@ end
 
 --- Renames the build directory at `path` aside under its rebuild lock, as [`set_aside`] does. One that a live process
 --- is seen to run from or have open stays; the caller asked for the removal, so one of which that cannot be told goes.
-local function set_tree_aside(path: string, into: Removal): boolean
+local function set_tree_aside(path: string, asker: retire.Asker, into: Removal): boolean
   -- Only what an earlier removal left has no lock to take, nor a directory that stays.
   if not there(path) or unsafe_parent(Fs.dirname(path)) ~= "" or unsafe(path) ~= "" then
     return set_aside(path, into)
@@ -466,7 +466,7 @@ local function set_tree_aside(path: string, into: Removal): boolean
     return not there(path)
   end
   local _held <close> = lock
-  local holders = retire.holders()
+  local holders = retire.held(asker)
   local pid = if holders ~= nil then retire.holder_of(path, holders) else nil end
   if pid ~= nil then
     local why = path .. ": the running process " .. tostring(pid) .. " uses it, so it stays"
@@ -481,6 +481,7 @@ function cache_places.clean(places: {Place}, root: string, environment?: {string
   local variables = environment or Env.all()
   local into: Removal = { removed = {}, troubles = {} }
   local aside: mut {string} = {}
+  local asker = retire.asker()
   for _, place in ipairs(places) do
     if place.rule == "kept" then
       into.troubles[#into.troubles + 1] = place.path .. ": " .. place.why
@@ -490,11 +491,11 @@ function cache_places.clean(places: {Place}, root: string, environment?: {string
         local why = claimed(path, root, variables, "")
         if why ~= "" then
           into.troubles[#into.troubles + 1] = path .. ": " .. why
-        elseif set_tree_aside(path, into) then
+        elseif set_tree_aside(path, asker, into) then
           aside[#aside + 1] = path
         end
       end
-    elseif if place.name == "tree" then set_tree_aside(place.path, into) else set_aside(place.path, into) end then
+    elseif if place.name == "tree" then set_tree_aside(place.path, asker, into) else set_aside(place.path, into) end then
       aside[#aside + 1] = place.path
     end
   end
