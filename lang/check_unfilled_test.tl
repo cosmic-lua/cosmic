@@ -118,9 +118,13 @@ local function test_a_table_let_out_by_the_statement_that_first_stores_in_it_is_
       "a.x, f = 1, function(): string? return a[\"x\"] end\n", "literal_needs_type")
   refused("local a = {}\nlocal b: {string: string} = {}\na.x, b = 1, a\n", "literal_needs_type")
   refused("local a = {}\nlocal b: {{string: string}} = {}\na.x, b = 1, { a }\n", "literal_needs_type")
-  -- A read by key, or of the length, keeps none of it.
+  -- In a loop the table holds a value from the second pass on.
+  refused("local a = {}\nlocal s = \"\"\nfor _ = 1, 2 do\n  a.x, s = 1, a.x or \"none\"\nend\nprint(s)\n", "literal_needs_type")
+  refused("local a = {}\nlocal n = 0\nlocal function two(m: {string: integer}): (integer, integer)\n  return 1, #\"x\"\nend\n" ..
+      "a.x, n = two(a)\nprint(n)\n", "literal_needs_type")
+  -- The value that is stored may read it, as in a statement of one target.
   typed("local a = {}\nlocal n = 0\na.x, n = (a.x or 0) + 1, 2\nprint(n)\n", "a", "mut {string: integer}")
-  typed("local a = {}\nlocal n = 0\na[#a + 1], n = \"s\", #a\nprint(n)\n", "a", "mut {string}")
+  typed("local a = {}\nlocal n = 0\na[#a + 1], n = \"s\", 1\nprint(n)\n", "a", "mut {string}")
   -- A function stored alone may remove itself.
   accepted("local timers = {}\ntimers[\"a\"] = function(): integer\n  timers[\"a\"] = nil\n  return 1\nend\n")
 end

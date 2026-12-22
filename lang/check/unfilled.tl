@@ -153,31 +153,21 @@ function Unfilled.stores(ctx: Ctx, s: Ast.Assign): {Unfilled.Store}
   return out
 end
 
---- Whether `values` let the local `id` out, read any other way than by a key or for its length, or in a function. The table
---- holds a value once the statement has run, so what [`Unfilled.hold`] says it holds, which is nothing, is no type for
---- another target to keep.
-function Unfilled.let_out(values: {Ast.Exp}, id: integer): boolean
-  local read: mut {integer: boolean} = {}
-  local out = false
+--- Whether the statement `s` gives another target than that of `store` a value that names its table. The table holds a value
+--- once the statement has run, and in a loop before it runs again, so what [`Unfilled.hold`] says it holds, which is
+--- nothing, is no type for another target to keep.
+function Unfilled.let_out(s: Ast.Assign, store: Unfilled.Store): boolean
   local function named(n: Ast.Node): boolean
-    return n.kind == "Name" and n.binding == id
+    return n.kind == "Name" and n.binding == store.id
   end
-  for _, value in ipairs(values) do
-    Ast.walk(value, function(n: Ast.Node): boolean
-      if n.kind == "Index" or n.kind == "Field" then
-        read[peel(n.object).id] = true
-      elseif n.kind == "Unary" and n.op == "#" then
-        read[peel(n.operand).id] = true
-      elseif n.kind == "FunctionLit" then
-        out = out or Ast.any(n, named)
-        return false
-      elseif named(n) and read[n.id] ~= true then
-        out = true
-      end
+  for i, value in ipairs(s.values) do
+    -- The last value may be a call that gives the targets past it theirs.
+    local others = i ~= store.at or (i == #s.values and #s.targets > i)
+    if others and Ast.any(value, named) then
       return true
-    end)
+    end
   end
-  return out
+  return false
 end
 
 --- Holds the unfilled local `id` at the type `t` while the values of its first store are checked; [`Unfilled.release`]
