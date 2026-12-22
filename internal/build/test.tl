@@ -721,18 +721,23 @@ function test.prune_history(handle: Sqlite.Handle, run: integer): boolean, strin
   end
   -- By range, not `NOT IN`: the key leads with `ran_at_ns`, so this reads
   -- the rows it drops, where `NOT IN` read every kept snapshot's as well,
-  -- some two million rows a run.
-  local pruned_snapshots, snapshots_trouble = handle:exec(
-    "DELETE FROM coverage WHERE ran_at_ns < " ..
-      "(SELECT min(ran_at_ns) FROM (SELECT ran_at_ns FROM test_runs ORDER BY ran_at_ns DESC LIMIT " ..
-      tostring(kept_snapshots) .. "))")
+  -- some two million rows a run. The oldest run kept is asked for on its
+  -- own: with a subquery in its WHERE, SQLite gathers the key of every row
+  -- it will drop in a temporary file before it drops one, some 35 MB.
+  local oldest, oldest_trouble = handle:one(
+    "SELECT coalesce(min(ran_at_ns), 0) FROM (SELECT ran_at_ns FROM test_runs ORDER BY ran_at_ns DESC LIMIT " ..
+      tostring(kept_snapshots) .. ")")
+  if oldest == nil then return false, tostring(oldest_trouble) end
+  local pruned_snapshots, snapshots_trouble = handle:run(
+    "DELETE FROM coverage WHERE ran_at_ns < ?1", { { integer = oldest:integer(1) } })
   if not pruned_snapshots then
     return false, tostring(snapshots_trouble)
   end
+  -- Each table's key leads with `ran_at_ns`, so each run is one look in it.
   local pruned_runs, runs_trouble = handle:exec(
-    "DELETE FROM test_runs WHERE ran_at_ns NOT IN (SELECT ran_at_ns FROM coverage) " ..
-      "AND ran_at_ns NOT IN (SELECT ran_at_ns FROM hits_by_test) " ..
-      "AND ran_at_ns NOT IN (SELECT ran_at_ns FROM coverage_by_test)")
+    "DELETE FROM test_runs WHERE NOT EXISTS (SELECT 1 FROM coverage c WHERE c.ran_at_ns = test_runs.ran_at_ns) " ..
+      "AND NOT EXISTS (SELECT 1 FROM hits_by_test h WHERE h.ran_at_ns = test_runs.ran_at_ns) " ..
+      "AND NOT EXISTS (SELECT 1 FROM coverage_by_test b WHERE b.ran_at_ns = test_runs.ran_at_ns)")
   if not pruned_runs then return false, tostring(runs_trouble) end
   local pruned_failures, failures_trouble = handle:exec(
     "DELETE FROM failures WHERE (path, test, ran_at_ns) IN (SELECT path, test, ran_at_ns FROM " ..
@@ -1066,11 +1071,12 @@ local credit_memo <const> = "credit_union"
 --- [`test.decode_hits`] reads them, under a first line that is its key, then each module it names `stale` and why,
 --- then an empty line. A run that finds no union of its key makes it, folding what it credits into an empty table
 --- first, and keeps it for the next; one that cannot keep it has lost the next run some time, and nothing else.
+--- Returns why it could not, or "", and the key, "" where nothing is credited.
 local function credit_hits(handle: Sqlite.Handle, credited: test.Credited,
                            hits: Coverage.Tally, identities: {string:string},
                            stale: mut {string:string}, lines_of: function(string): {integer}?, string,
-                           codes: {string:string}): string
-  if next(credited) == nil then return "" end
+                           codes: {string:string}): string, string
+  if next(credited) == nil then return "", "" end
   local key = credit_key(credited, identities, codes)
   local kept, _ = handle:rows("SELECT value FROM meta WHERE key = ?1", { text(credit_memo) })
   local memo = if kept ~= nil and kept[1] ~= nil then kept[1]:text(1) else "" end
@@ -1079,7 +1085,7 @@ local function credit_hits(handle: Sqlite.Handle, credited: test.Credited,
     local fresh: Coverage.Tally = {}
     local left: mut {string:string} = {}
     local trouble = fold_credits(handle, credited, fresh, identities, left, lines_of, codes)
-    if trouble ~= "" then return trouble end
+    if trouble ~= "" then return trouble, "" end
     local paths: mut {string} = {}
     for path in pairs(fresh) do
       paths[#paths + 1] = path
@@ -1110,7 +1116,7 @@ local function credit_hits(handle: Sqlite.Handle, credited: test.Credited,
     stale[path] = why
   end
   local _ = test.decode_hits(memo:sub(separator + 2), hits, identities, stale, nil, nil, codes)
-  return ""
+  return "", key
 end
 
 --- The keys of `set`, ascending.
@@ -1336,6 +1342,36 @@ local function write_coverage(handle: Sqlite.Handle, modules: {Module},
     return 0, 0, trouble
   end
   return totals.hit, totals.lines, ""
+end
+
+--- A snapshot of `coverage`: the run that wrote it, and how many of its lines that run hit, of how many.
+local record Snapshot
+  ran_at_ns: integer
+  hit: integer
+  lines: integer
+end
+
+--- The meta row that says what the newest snapshot holds: its [`Snapshot`], then the key its rows follow from.
+local snapshot_memo <const> = "coverage_snapshot"
+
+--- The newest snapshot of `coverage`, where it is the one [`keep_snapshot`] recorded under `key`: what a run of that
+--- key would write again, some two hundred thousand rows. Nil where it is another's, a run that recorded none or an
+--- older tool's among them.
+local function standing_snapshot(handle: Sqlite.Handle, key: string): Snapshot?
+  local row, _ = handle:one("SELECT value, (SELECT max(ran_at_ns) FROM coverage) FROM meta WHERE key = ?1",
+    { text(snapshot_memo) })
+  if row == nil then return nil end
+  local ran_at_ns, hit, lines, kept = row:text(1):match("^(%d+) (%d+) (%d+) (%x+)$")
+  if ran_at_ns == nil or kept ~= key or row:as_text(2) ~= ran_at_ns then return nil end
+  return { ran_at_ns = assert(math.tointeger(tonumber(ran_at_ns))), hit = assert(math.tointeger(tonumber(hit))),
+    lines = assert(math.tointeger(tonumber(lines))) }
+end
+
+--- Records that `snapshot` follows from `key`, for [`standing_snapshot`]. One that cannot be has the next run write
+--- its rows again, and costs nothing else.
+local function keep_snapshot(handle: Sqlite.Handle, snapshot: Snapshot, key: string)
+  local _, _ = handle:run("INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)", { text(snapshot_memo),
+    text(string.format("%d %d %d %s", snapshot.ran_at_ns, snapshot.hit, snapshot.lines, key)) })
 end
 
 --- What names this checkout among the shared rows: an id made the
@@ -1636,6 +1672,18 @@ function test.placed_positions(said: string, files: {string:string},
     end
     return "<" .. named .. ":" .. digits .. ">"
   end))
+end
+
+--- `said`, a worker's output, without the lines a fuzz property printed for the runner under a case
+--- ([`test_report.case_prefix`]), which are no words of the test's.
+local function without_cases(said: string): string
+  local prefix = test_report.case_prefix()
+  if said:find(prefix, 1, true) == nil then return said end
+  local out: mut {string} = {}
+  for line in said:gmatch("[^\n]*\n?") do
+    if line:sub(1, #prefix) ~= prefix then out[#out + 1] = line end
+  end
+  return table.concat(out)
 end
 
 --- [`test.placed_positions`] of this run's modules and text.
@@ -2037,7 +2085,8 @@ local function finish(rec: Recording, job: Job, result: Child.Result?,
     rec.reruns[id] = job.m.file .. ":" .. job.name
     local stdout = result and result.stdout
     if result ~= nil and stdout ~= nil and stdout ~= "" then
-      rec.outputs[id] = placed_positions(rec, stdout)
+      local shown = without_cases(stdout)
+      if shown ~= "" then rec.outputs[id] = placed_positions(rec, shown) end
     end
   end
   return elapsed
@@ -3716,7 +3765,7 @@ local function look_up_verdicts(ctx: Run)
       if held ~= nil then log:say(shared_verdicts.census_line(held)) end
     end
   end
-  test_key.close_keying(rec)
+  test_key.close_keying(rec, assert(ctx.records), #jobs > 0)
   local tests = 0
   for _, m in ipairs(selected_modules) do
     if rec.unmet[m.path] == nil then tests = tests + #chosen_tests(selected_tests, m) end
@@ -3938,7 +3987,7 @@ local function say_violations(rec: Recording)
   end
 end
 
---- The executable lines of each file this run wrote to `coverage`, and how
+--- The executable lines of each file the snapshot of `coverage` that `run_at_ns` wrote holds, and how
 --- many were hit: the figures a per-file floor holds the run to. A standing
 --- verdict's lines are among them ([`credit_hits`]), so a run that stood
 --- entirely on verdicts has the same figures as the runs that earned them,
@@ -3980,7 +4029,7 @@ local function settle(ctx: Run)
   end
   ctx.total = tally.ran + tally.cached + tally.na
 
-  local credit_trouble = credit_hits(records, assert(ctx.credited), hits, rec.identities, rec.stale,
+  local credit_trouble, credit = credit_hits(records, assert(ctx.credited), hits, rec.identities, rec.stale,
     function(path: string): {integer}?, string return instruction_lines_of(rec, path) end, codes_of(rec))
   if credit_trouble ~= "" then
     errors[#errors + 1] = "coverage credit: " .. credit_trouble
@@ -4075,18 +4124,33 @@ local function settle(ctx: Run)
       assert(ctx.shard).index, assert(ctx.shard).count)
   end
 
-  local cov_hit, cov_total, cov_trouble =
-    write_coverage(records, result.modules, assert(ctx.native_lines), hits,
-      assert(ctx.by_test), ctx.run_at_ns)
-  if cov_trouble ~= "" then
-    errors[#errors + 1] = "coverage: " .. cov_trouble
+  -- Where every test stood here, the lines hit are those credited, so the snapshot follows from the credit's key, which
+  -- holds each module's text, from the core, whose C lines are among them, and from the tool that says which lines are
+  -- executable: the newest, where it is of the same, stands for this run's.
+  local by_test = assert(ctx.by_test)
+  local snapshot_key = if credit ~= "" and tally.ran == 0 and next(by_test) == nil then
+    hex_sha256("snapshot-v2\n" .. credit .. "\n" .. assert(ctx.runtime) .. "\n" .. (rec.compiler or "")) else "" end
+  local snapshot = if snapshot_key ~= "" then standing_snapshot(records, snapshot_key) else nil end
+  local cov_trouble = ""
+  if snapshot == nil then
+    local wrote_hit, wrote_lines, write_trouble = write_coverage(records, result.modules, assert(ctx.native_lines), hits,
+      by_test, ctx.run_at_ns)
+    cov_trouble = write_trouble
+    local wrote: Snapshot = { ran_at_ns = ctx.run_at_ns, hit = wrote_hit, lines = wrote_lines }
+    if cov_trouble ~= "" then
+      errors[#errors + 1] = "coverage: " .. cov_trouble
+    elseif snapshot_key ~= "" then
+      keep_snapshot(records, wrote, snapshot_key)
+    end
+    snapshot = wrote
   end
+  local cov_hit, cov_total = snapshot.hit, snapshot.lines
   -- Before the working database closes: the per-file figures are its rows.
   local floors = ctx.floors
   if floors ~= nil and cov_trouble == "" then
     local files: {test_report.FileLines} = {}
     if floors.min_file ~= nil then
-      local found, files_trouble = file_lines(records, ctx.run_at_ns)
+      local found, files_trouble = file_lines(records, snapshot.ran_at_ns)
       if found == nil then
         errors[#errors + 1] = "coverage: " .. files_trouble
       else
@@ -4169,9 +4233,18 @@ local function floor_clause(ctx: Run): string
   return "; " .. shortfall.clause
 end
 
---- The sha256 of each source file the modules of the benches `names` load, by its path from the root: each bench's
---- module's import closure ([`State.Recording`]'s `closures`). A file that cannot be read now is left out.
-local function bench_files(ctx: Run, names: {string}): {string: string}
+--- The source files the modules of a round's benches load.
+local record BenchFiles
+  --- The sha256 of each, by its path from the root.
+  files: {string: string}
+  --- Those each test file loads, sorted.
+  loads: {string: {string}}
+end
+
+--- The source files the modules of the benches `names` load: each bench's module's import closure
+--- ([`State.Recording`]'s `closures`), a module made of another file (a guide's example, a template) by the file it is
+--- made of. A file that cannot be read now is left out.
+local function bench_files(ctx: Run, names: {string}): BenchFiles
   local by_path: mut {string: Module} = {}
   local by_file: mut {string: Module} = {}
   for _, m in ipairs(assert(ctx.result).modules) do
@@ -4180,20 +4253,28 @@ local function bench_files(ctx: Run, names: {string}): {string: string}
   end
   local root, closures = assert(ctx.root), assert(ctx.rec).closures
   local files: mut {string: string} = {}
+  local loads: mut {string: {string}} = {}
   for _, name in ipairs(names) do
-    local m = by_file[name:match("^(.+):[%w_]+$") or name]
-    if m ~= nil then
+    local file = name:match("^(.+):[%w_]+$") or name
+    local m = by_file[file]
+    if m ~= nil and loads[file] == nil then
+      local paths: mut {string} = {}
       for _, loaded in ipairs(closures[m.path] or { m.path }) do
         local other = by_path[loaded]
-        if other ~= nil and files[other.file] == nil and other.generated ~= true then
-          local whole = if other.file:sub(1, 1) == "/" then other.file else root .. "/" .. other.file end
-          local sha, _ = Hash.hex_file("sha256", whole)
-          if sha ~= nil then files[other.file] = sha end
+        if other ~= nil then
+          if files[other.file] == nil then
+            local whole = if other.file:sub(1, 1) == "/" then other.file else root .. "/" .. other.file end
+            local sha, _ = Hash.hex_file("sha256", whole)
+            if sha ~= nil then files[other.file] = sha end
+          end
+          if files[other.file] ~= nil then paths[#paths + 1] = other.file end
         end
       end
+      table.sort(paths)
+      loads[file] = paths
     end
   end
-  return files
+  return { files = files, loads = loads }
 end
 
 --- A bench run's result, on stdout, in the order of the benches' names: a line of each bench's fastest and median
@@ -4232,9 +4313,10 @@ local function say_timings(ctx: Run): string
   if #kept == 0 or handle == nil or Env.read("COSMIC_TEST_BENCH_KEEP") == "0" then return "" end
   local binary, binary_trouble = Proc.executable()
   if binary == nil then return "results: this cosmic's path: " .. tostring(binary_trouble) end
+  local loaded = bench_files(ctx, names)
   local id, path = results.keep_in(handle.dir, results.keep_bench, { started_ns = ctx.run_at_ns,
     timing = { target_ms = ask.target_ns // 1000000, best_of = 0 },
-    arms = { { name = "this", path = binary, samples = kept } }, files = bench_files(ctx, names) })
+    arms = { { name = "this", path = binary, samples = kept } }, files = loaded.files, loads = loaded.loads })
   if id == nil then return path end
   log:say("test: bench: kept round " .. id .. " in " .. path)
   return ""

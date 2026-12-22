@@ -699,6 +699,17 @@ local function changed_files(root: string, files: {string: string}): {string}
   return changed
 end
 
+--- The sha256 of each source file the benches `names` of the round `id` load, as the store at `path` keeps them
+--- ([`results.bench_files`]). Raises where it cannot be read.
+local function stored_files(path: string, id: string, names: {string}): {string: string}
+  local db, open_trouble = results.open(path)
+  if db == nil then error("test: --against " .. id .. ": " .. open_trouble, 0) end
+  local files, why = results.bench_files(db, id, names)
+  local _, _ = db:close()
+  if files == nil then error("test: --against " .. id .. ": " .. why, 0) end
+  return files
+end
+
 --- Compares the benches of the round `id` of the checkout's results store (its arm `arm`, or "this", else "new",
 --- where none is named) with this cosmic, which runs as the round timed ([`results.Timing`]): where each sample
 --- was a batch of one child, this side runs one child of as many batches; where each was the fastest of a child's
@@ -766,10 +777,9 @@ local function against_stored(ask: test_against.Ask, id: string, named_arm: stri
     return 2
   end
   local samples, samples_why = results.bench_samples(db, id, arm)
-  local files, files_why = results.bench_files(db, id)
   local _, _ = db:close()
-  if samples == nil or files == nil then
-    log:complain("test: --against " .. id .. ": " .. tostring(samples_why or files_why))
+  if samples == nil then
+    log:complain("test: --against " .. id .. ": " .. tostring(samples_why))
     return 1
   end
   -- The old side is shown as the round and arm it is, not as a binary that ran.
@@ -922,20 +932,25 @@ local function against_stored(ask: test_against.Ask, id: string, named_arm: stri
         "), which ran no more: the band holds no change between the two runs" ..
         (if timing.best_of == 0 then ", and each side is one child, so it is a band of that child's batches"
           else "" end))
+    local compared: mut {string} = {}
+    for name in pairs(new.samples) do
+      compared[#compared + 1] = name
+    end
+    local files = stored_files(path, id, compared)
     local changed = changed_files(ask.root, files)
     if next(files) == nil then
       log:say("test: --against " .. id .. ": the round names none of its source files, so what changed since " ..
           "is not known")
     elseif #changed == 0 then
-      log:say("test: --against " .. id .. ": none of the round's " .. plural.count(count_of(files), "source file") ..
-          " changed since" .. (if same then ", and the binary is the same: an A/A of the benches' modules" else "" end))
+      log:say("test: --against " .. id .. ": none of the " .. plural.count(count_of(files), "source file") ..
+          " its benches load changed since" .. (if same then ", and the binary is the same: an A/A of the benches' modules" else "" end))
     else
       local named_changed: mut {string} = {}
       for i = 1, math.min(#changed, CHANGED_SHOWN) do
         named_changed[i] = assert(changed[i])
       end
-      log:say("test: --against " .. id .. ": " .. plural.count(#changed, "source file") .. " of the round's " ..
-          tostring(count_of(files)) .. " changed since: " .. table.concat(named_changed, ", ") ..
+      log:say("test: --against " .. id .. ": " .. plural.count(#changed, "source file") .. " of the " ..
+          tostring(count_of(files)) .. " its benches load changed since: " .. table.concat(named_changed, ", ") ..
           (if #changed > CHANGED_SHOWN then ", and " .. tostring(#changed - CHANGED_SHOWN) .. " more" else "" end))
     end
     report(ask, copy, old, new, fewest)

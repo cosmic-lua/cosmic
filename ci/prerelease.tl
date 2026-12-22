@@ -4,7 +4,23 @@
 -- that release the immutable <YYYYMMDD>-<commit> prerelease, or verifies the
 -- one already there. The candidate product is data here, but for one
 -- sandboxed run of the staged tool ([`Prerelease.smoke`]). `publish` drives the GitHub API through
--- [`GithubApi`], whose token comes from GH_TOKEN or GITHUB_TOKEN.
+-- [`GithubApi`], whose token comes from GH_TOKEN or GITHUB_TOKEN, and which
+-- sends it to the API and to the origin that takes release uploads alone.
+--
+-- A release holds `cosmic`, the host programs `cosmic-<system>`, SHA256SUMS,
+-- source.json and notes.md. A host program is the attested tool with its
+-- launcher taken out (`cosmic pack --without launcher --arch <system>`): each
+-- lane writes and runs its own system's, and names it in
+-- `executed-host.sha256`; `stage` holds each to its lane's digest, and the two
+-- x86_64 Linux lanes to the same bytes. `stage` then writes the release's name
+-- into the database of each (the `released_as` row of `meta`), and `publish`
+-- refuses an executable that carries another name than the tag.
+--
+-- The tag's day is the UTC day of the commit's committer date, so a rerun of
+-- one commit gives the same tag. `publish` resumes an interrupted draft only
+-- by accepting assets identical to the staged ones. Nothing here marks a
+-- release as the latest (ci/release_promote.tl does), and nothing prunes old
+-- ones.
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
