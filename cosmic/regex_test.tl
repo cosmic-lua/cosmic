@@ -74,6 +74,15 @@ local function test_the_leftmost_match_is_the_one_perl_finds()
   assert(first("(|a)+", "aa") == "")
   assert(first("(a|)*", "aa") == "aa")
   assert(first("(|a)*?b", "aab") == "aab")
+  -- So does an empty turn of a repeat within a turn of another, which then
+  -- goes on past the outer one, before the inner one is tried again.
+  assert(first("((.?)*?)*b", "abb") == "ab")
+  assert(first("(?:(?:.?)*?)+b", "abb") == "ab")
+  -- And of a counted one, from the turn that reaches its least count.
+  assert(first("(?:(?:.?)*?){2,4}b", "abb") == "ab")
+  assert(first("(?:(?:.?)*?){0,3}b", "abb") == "ab")
+  assert(first("(?:|a){2,}b", "aab") == "aab")
+  assert(first("(?:|a){0,3}", "aa") == "")
 end
 
 local function test_repeats_count_as_written()
@@ -117,6 +126,52 @@ local function test_classes_match_what_they_list()
   assert(first("\\w", "\u{e9}") == nil)
 end
 
+local function test_u_makes_the_word_classes_unicodes()
+  assert(first("\\w+", "(caf\u{e9}s)", "u") == "caf\u{e9}s")
+  assert(first("\\w+", "(caf\u{e9}s)") == "caf")
+  assert(first("\\w+", "\u{3bb}\u{3cc}\u{3b3}\u{3bf}\u{3c2}!", "u") == "\u{3bb}\u{3cc}\u{3b3}\u{3bf}\u{3c2}")
+  -- A mark, a connector, a letter number, a circled letter and a joiner
+  -- are in a word; a symbol and a number that is no digit are not.
+  assert(first("\\w+", "e\u{301}\u{203f}\u{2160}\u{24d0}\u{200d}", "u") == "e\u{301}\u{203f}\u{2160}\u{24d0}\u{200d}")
+  assert(first("\\w", "\u{20ac}\u{b2}", "u") == nil)
+  assert(first("\\W+", "\u{e9}, \u{e9}", "u") == ", ")
+  assert(first("\\d+", "x\u{663}4", "u") == "\u{663}4" and first("\\D", "\u{663}", "u") == nil)
+  assert(first("\\s+", "a\u{a0}\u{2003}\u{85} b", "u") == "\u{a0}\u{2003}\u{85} ")
+  assert(first("\\S+", "\u{a0}b", "u") == "b" and first("\\s", "\u{a0}") == nil)
+  assert(first("[\\w-]+", " \u{e9}-\u{e9} ", "u") == "\u{e9}-\u{e9}")
+  -- \b reads the whole character before and after it; a byte that is
+  -- no character is in no word.
+  assert(first("\\bcaf\\b", "caf\u{e9}") == "caf" and first("\\bcaf\\b", "caf\u{e9}", "u") == nil)
+  assert(re("\\b\u{e9}t\u{e9}\\b", "u"):find("\u{1f600}\u{e9}t\u{e9}.")!.start == 5)
+  assert(first("\\B.", "\u{e9}t", "u") == "t" and re("\\bv", "u"):find("\x82v")!.start == 2)
+  assert(first("\\b", "\u{20ac}\xff", "u") == nil and first("\\b$", "\u{4e2d}", "u") == "")
+  -- The POSIX names stay ASCII; the flag may be set for a part; under i
+  -- a class lacks each case of what it lists.
+  assert(first("[[:alpha:]]+", "\u{e9}a", "u") == "a")
+  assert(first("(?u:\\w)\\w", "\u{e9}\u{e9}a") == "\u{e9}a" and first("(?-u)\\w", "\u{e9}", "u") == nil)
+  assert(first("\\W", "\u{17f}", "iu") == nil)
+end
+
+local function test_a_pattern_of_one_way_finds_what_threads_would()
+  -- In these the next character says which way to go, so one thread runs
+  -- them; the alternative that never matches makes the same search take
+  -- the list of threads.
+  local text = "ab-12 cd-\u{e9}3, x=7\n--aab 2026-12-22 zz9"
+  for _, source in ipairs({
+      "\\w+", "(\\d+)-(\\d+)", "[a-z]+-\\d+", "(a+)(b)?-", "a*b", "(?:ab|cd)-(\\d|\u{e9})", ".*", "(.+?)-",
+      "\\b\\w+\\b", "\\w+$", "(?m)^\\S+", "[^-]*-?", "(\\d{4})-(\\d\\d)-(\\d\\d)", "\u{e9}\\d", "z{1,2}(9)", "\\w+?\\b",
+  }) do
+    local one, many: mut {string}, mut {string} = {}, {}
+    for m in re(source):find_all(text) do
+      one[#one + 1] = tostring(m.start) .. "-" .. tostring(m.stop) .. ":" .. table.concat(m.groups or {}, ",")
+    end
+    for m in re("(?:" .. source .. ")|\\z\\n|\\z\\n"):find_all(text) do
+      many[#many + 1] = tostring(m.start) .. "-" .. tostring(m.stop) .. ":" .. table.concat(m.groups or {}, ",")
+    end
+    assert(#one > 0 and table.concat(one, " ") == table.concat(many, " "), source .. ": " .. table.concat(one, " "))
+  end
+end
+
 local function test_anchors_mean_the_text_ends_unless_m()
   assert(first("^a", "ba") == nil)
   assert(first("a$", "a\n") == nil)
@@ -148,7 +203,7 @@ local function test_flags_change_case_newlines_and_spacing()
   assert(first("a\\ b[ ]c", "a b c", "x") == "a b c")
   assert(first("a#b", "a#b") == "a#b")
   assert(re("a", "imsx").flags == "imsx")
-  Test.raises(function() local _ = Regex.compile("a", "q") end, "the flags are i, m, s and x")
+  Test.raises(function() local _ = Regex.compile("a", "q") end, "the flags are i, m, s, u and x")
 end
 
 local function test_case_folding_reaches_past_ascii()
@@ -281,10 +336,17 @@ local function test_a_pattern_too_large_to_run_is_refused()
   -- instruction, so many groups lower the instructions a pattern may hold.
   assert(refusal(string.rep("(a)", 99) .. string.rep("b", 700)):find("too large", 1, true))
   re(string.rep("(a)", 9) .. string.rep("b", 700))
+  -- A match marks each instruction at each depth of the repeats of what
+  -- can match empty.
+  local function nested(depth: integer, length: integer): string
+    return string.rep("(?:", depth) .. "a?" .. string.rep(")*", depth) .. string.rep("b", length)
+  end
+  assert(refusal(nested(100, 2000)):find("too large", 1, true))
+  assert(re(nested(100, 200)):test("aa" .. string.rep("b", 200)))
 end
 
 local function test_a_pattern_of_many_properties_is_refused_at_once()
-  -- Each `\pL` adds some 1,900 ranges, and 1,400 more under i: thousands
+  -- Each `\pL` adds some 1,900 ranges, twice over: thousands
   -- of them would take seconds and a gigabyte to build.
   local many = string.rep("\\pL", 13000)
   for _, flags in ipairs({ "", "i" }) do
@@ -417,14 +479,14 @@ local function test_escape_makes_a_pattern_of_a_text()
   assert(Regex.escape("abc") == "abc")
 end
 
-local function test_a_group_in_a_repeat_keeps_its_last_turn_that_matched_text()
-  -- The match is Perl's, but a group keeps its last turn that matched
-  -- text, where Perl's takes the empty turn after it ("").
+local function test_a_group_in_a_repeat_keeps_its_last_turn()
+  -- The last turn is the empty one that ends the repeat, as in Perl.
   local m = re("(a|)+"):find("aa")!
-  assert(m.text == "aa" and m:group(1) == "a")
+  assert(m.text == "aa" and m:group(1) == "")
   m = re("(a|)*b"):find("aab")!
+  assert(m.text == "aab" and m:group(1) == "")
+  m = re("(a)*b"):find("aab")!
   assert(m.text == "aab" and m:group(1) == "a")
-  -- With no turn that matched text, the empty turn is the group.
   m = re("(|a)*"):find("a")!
   assert(m.text == "" and m:group(1) == "")
 end
@@ -582,6 +644,10 @@ local function test_patterns_that_backtrack_badly_run_in_linear_time()
   -- text's length: at 20,000 bytes it would never finish.
   local a = string.rep("a", 20000)
   assert(not re("(a*)*b"):test(a))
+  assert(not re("(((a*)*)*)*b"):test(a))
+  -- One way through, but each start reads the rest of the text again.
+  assert(not re("a*b"):test(a))
+  assert(not re("(a+)-"):test(a))
   assert(not re("(a|aa)+b"):test(a))
   assert(not re("(a|a)*b"):test(a))
   assert(not re("(x+x+)+y"):test(string.rep("x", 20000)))

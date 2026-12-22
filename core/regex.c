@@ -19,7 +19,10 @@
  * every thread of the program that is alive at one place, in the order of
  * their priority, and so finds the match Perl would (the leftmost, and of
  * its alternatives the first), never backing up, and takes a time of
- * O(subject * program) however the pattern nests its repeats.
+ * O(subject * program) however the pattern nests its repeats: times the
+ * depth of those nested repeats whose body can match empty (OP_TURN). A
+ * program that never has two threads to keep runs without the lists
+ * (struct edge).
  *
  * The limits below bound the compile (a pattern of a million `a{1000}`
  * would otherwise build a program no one can run) and the memory a match
@@ -47,12 +50,21 @@
 /* The most runs of start bytes a search tests a vector at a time. */
 #define RANGES_MAX 4
 /* The most ranges of characters a compile adds to its sets. A Unicode
- * property adds hundreds or thousands (`\pL` about 1,900, and under `i`
- * about 1,400 more), and its time and memory go with them, so a pattern
- * that names thousands is refused here rather than taking seconds and a
- * gigabyte to build. A compile within it takes a few hundred
- * milliseconds at most. */
+ * property adds hundreds or thousands (`\pL` about 1,900, twice over), and
+ * its time and memory go with them, so a pattern that names thousands is
+ * refused here rather than taking seconds and a gigabyte to build. A compile
+ * within it takes a few hundred milliseconds at most. */
 #define RANGES_ADDED_MAX (1u << 20)
+/* The most instructions of a program that is tried for a table of its one
+ * way (see struct edge), the most edges a state of one has, and the most
+ * SAVEs and ASSERTs on an edge. */
+#define ONE_WAY_MAX 256
+#define EDGES_MAX 8
+#define WAY_MAX 16
+/* What a search by the one way may read again: this many bytes, and
+ * RETRY_RATE times the bytes it has passed. */
+#define RETRY_SLACK 256
+#define RETRY_RATE 8
 #define INFINITY_COUNT UINT32_MAX
 #define NO_CHAR UINT32_MAX
 #define REPLACEMENT_CHAR 0xFFFDu
@@ -88,6 +100,7 @@ enum {
   OP_JUMP,
   OP_SAVE,
   OP_ASSERT,
+  OP_TURN,
   OP_MATCH,
 };
 
@@ -98,6 +111,8 @@ enum {
   ASSERT_END_LINE,
   ASSERT_WORD,
   ASSERT_NOT_WORD,
+  ASSERT_WORD_UNICODE,
+  ASSERT_NOT_WORD_UNICODE,
 };
 
 enum {
@@ -105,11 +120,21 @@ enum {
   FLAG_M = 2,
   FLAG_S = 4,
   FLAG_X = 8,
+  FLAG_U = 16,
 };
 
 /* A SPLIT tries `x` before `y`; a JUMP goes to `x`; a SAVE writes the
  * offset into slot `x`; a CHAR holds its character in `x`, a CLASS its
- * class's index. */
+ * class's index. An ASSERT holds its kind in `x`, and the index of the
+ * class of word characters in `y` where the kind is of Unicode's.
+ *
+ * A TURN ends one turn of a repeat whose body can match empty. In Perl a
+ * turn that matched empty ends its repeat: the match goes on past it, and
+ * takes no further turn. So `y` is the repeat's level, how many such
+ * repeats' turns the body is within, its own included; a turn that matched
+ * empty goes to `x`, past the repeat, and one that matched text to the
+ * next instruction. `y` of an instruction that reads a character is its
+ * level too. */
 struct inst {
   u32 op;
   u32 x;
@@ -189,6 +214,37 @@ struct start {
 
 enum { SCAN_NONE, SCAN_BYTE, SCAN_PREFIX, SCAN_TABLE, SCAN_EMPTY };
 
+/* Many programs have one way at most to read any text: after each
+ * character they read, no two of the instructions the program leads to read
+ * the same next one (`\d+-\d+`, not `\w+\d`). One thread then runs them,
+ * with no list of threads kept: a state for each instruction that reads a
+ * character, and an edge from it for each such instruction, or MATCH, it
+ * leads to, in the order of their priority. State 0 is the program's start.
+ *
+ * An edge is that instruction (`op` and `x`), the ASCII characters it reads
+ * in `ascii`, and the SAVEs and ASSERTs on the way to it, `count` of the
+ * path table from `first`. */
+struct edge {
+  u32 op;
+  u32 x;
+  u32 ascii[4];
+  u32 state;
+  u32 first;
+  u32 count;
+  /* An ASSERT is on the way. */
+  bool asserts;
+  /* It leads from a state to the same with nothing on the way, and where
+   * the state may match it may at every offset: a run of the characters it
+   * reads is passed over at once. */
+  bool loops;
+};
+
+/* The edges of a state: `count` of the edge table from `first`. */
+struct state {
+  u32 first;
+  u32 count;
+};
+
 /* The userdata of a compiled pattern. The arrays are in the same block,
  * after the header. User value 1 is the match's scratch memory, made at the
  * first match. */
@@ -197,10 +253,17 @@ struct program {
   u32 ncls;
   u32 nrange;
   u32 ngroups;
+  /* The deepest level of a TURN: 0 where there is none. */
+  u32 levels;
   struct start start;
   struct inst *inst;
   struct cls *cls;
   struct range *range;
+  /* The one way of the program: no state where it has more than one. */
+  u32 nstate;
+  struct state *state;
+  struct edge *edge;
+  struct inst *path;
   /* The scratch memory of a match, made at the first: user value 1 keeps
    * it alive as long as the program. */
   struct scratch *scratch;
@@ -234,6 +297,8 @@ struct node {
   u32 size;
   u32 depth;
   bool greedy;
+  /* It can match without reading a character. */
+  bool nullable;
 };
 
 struct name {
@@ -266,6 +331,19 @@ struct compiler {
   struct rset spare;
   struct inst *code;
   size_t ncode;
+  /* The level (see TURN) of the instructions being emitted, and the
+   * deepest so far. */
+  u32 level, levels;
+  /* The index plus one of the class of Unicode's word characters, which
+   * every `\\b` under `u` shares; 0 until the first. */
+  u32 word_class;
+  /* The one way of the program, for struct program. */
+  struct state *states;
+  size_t nstates, state_capacity;
+  struct edge *edges;
+  size_t nedges, edge_capacity;
+  struct inst *path;
+  size_t npath, path_capacity;
   /* The ranges added to sets so far, which RANGES_ADDED_MAX bounds. */
   size_t ranges_added;
   struct start start;
@@ -320,6 +398,9 @@ static void release_compiler (void *resource) {
   cosmic_free(c->work.range);
   cosmic_free(c->spare.range);
   cosmic_free(c->code);
+  cosmic_free(c->states);
+  cosmic_free(c->edges);
+  cosmic_free(c->path);
   cosmic_free(c);
 }
 
@@ -412,16 +493,33 @@ static u32 orbit_next (u32 cp) {
   return at < ORBIT_COUNT && unicode_orbits[at][0] == cp ? unicode_orbits[at][1] : cp;
 }
 
+/* Whether `cp` is in the first `count` ranges of the set, which are in
+ * order. */
+static bool rset_has (const struct rset *set, size_t count, u32 cp) {
+  size_t lo = 0, hi = count;
+  while (lo < hi) {
+    size_t mid = lo + (hi - lo) / 2;
+    if (set->range[mid].hi < cp) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo < count && set->range[lo].lo <= cp;
+}
+
 /* Adds to the set every character that a simple case folding joins to
- * one in it: each of Unicode's case orbits that meets it, whole. */
+ * one in it: each of Unicode's case orbits that meets it, whole. Most sets
+ * of letters hold nearly all of them already, so each is looked for first. */
 static bool rset_fold (struct compiler *c, struct rset *set) {
+  rset_normalize(set);
   size_t count = set->count;
   for (size_t i = 0; i < count; i++) {
     u32 lo = set->range[i].lo, hi = set->range[i].hi;
     for (size_t k = orbit_at(lo); k < ORBIT_COUNT && unicode_orbits[k][0] <= hi; k++) {
       u32 cp = unicode_orbits[k][0];
       for (u32 other = unicode_orbits[k][1]; other != cp; other = orbit_next(other)) {
-        if ((other < lo || other > hi) && !rset_add(c, set, other, other)) return false;
+        if (!rset_has(set, count, other) && !rset_add(c, set, other, other)) return false;
       }
     }
   }
@@ -471,6 +569,43 @@ static const struct {
   POSIX_ENTRY("word", range_word),     POSIX_ENTRY("xdigit", range_xdigit),
 };
 
+/* Unicode's letters, marks, decimal digits, connectors and the rest of its
+ * Alphabetic characters, as \w is under `u` (UTS #18, annex C): the general
+ * categories, and the letters in circles and squares and the two joiners,
+ * which no category here tells apart. */
+static const char *const categories_word[] = {"L", "M", "Nd", "Nl", "Pc", NULL};
+static const struct range range_word_more[] = {
+  {0x200C, 0x200D}, {0x24B6, 0x24E9}, {0x1F130, 0x1F149}, {0x1F150, 0x1F169},
+  {0x1F170, 0x1F189}};
+static const char *const categories_digit[] = {"Nd", NULL};
+/* Unicode's White_Space: the separators, the ASCII ones and NEXT LINE. */
+static const char *const categories_space[] = {"Z", NULL};
+static const struct range range_space_more[] = {{9, 13}, {0x85, 0x85}};
+
+static bool add_property (struct compiler *c, struct rset *set, const unsigned char *name,
+                          size_t length, bool *found);
+
+/* Adds the characters `\d`, `\w` or `\s` (the lower-case `letter`) matches
+ * under `u`. */
+static bool add_unicode_shorthand (struct compiler *c, struct rset *set,
+                                   unsigned char letter) {
+  const char *const *category = letter == 'd' ? categories_digit
+                              : letter == 'w' ? categories_word : categories_space;
+  for (; *category != NULL; category++) {
+    bool found;
+    if (!add_property(c, set, (const unsigned char *)*category, strlen(*category), &found)) {
+      return false;
+    }
+  }
+  if (letter == 'w') {
+    return rset_add_all(c, set, range_word_more, sizeof range_word_more / sizeof *range_word_more);
+  }
+  if (letter == 's') {
+    return rset_add_all(c, set, range_space_more, sizeof range_space_more / sizeof *range_space_more);
+  }
+  return true;
+}
+
 /* Adds the set a letter after a backslash names (`d`, `w`, `s` and, in
  * capitals, what they lack) to `set`; false in `*named` when it names none. */
 static bool add_shorthand (struct compiler *c, struct rset *set, unsigned char letter,
@@ -484,13 +619,18 @@ static bool add_shorthand (struct compiler *c, struct rset *set, unsigned char l
     case 's': case 'S': ranges = range_space; count = 2; break;
     default: *named = false; return true;
   }
-  if (letter >= 'a') return rset_add_all(c, set, ranges, count);
+  bool unicode = (c->flags & FLAG_U) != 0;
+  unsigned char lower = letter | 0x20;
+  if (letter >= 'a') {
+    return unicode ? add_unicode_shorthand(c, set, lower) : rset_add_all(c, set, ranges, count);
+  }
   /* The complement is built apart and joined to the set, folded before
    * it is taken where the case is ignored: the complement of a set that
    * holds each case of its letters holds each case too, while `\W`
    * folded after would take in `k` with U+212A KELVIN SIGN. */
   struct rset piece = {NULL, 0, 0};
-  bool ok = rset_add_all(c, &piece, ranges, count);
+  bool ok = unicode ? add_unicode_shorthand(c, &piece, lower)
+                    : rset_add_all(c, &piece, ranges, count);
   if (ok && (c->flags & FLAG_I) != 0) ok = rset_fold(c, &piece);
   if (ok) ok = rset_negate(c, &piece);
   if (ok) ok = rset_add_all(c, set, piece.range, piece.count);
@@ -529,14 +669,14 @@ static bool leaf (struct compiler *c, u32 type, u32 value, size_t at, u32 *out) 
   u32 index = new_node(c, type);
   if (index == 0) return false;
   c->nodes[index].value = value;
+  c->nodes[index].nullable = type == NODE_EMPTY || type == NODE_ASSERT;
   *out = index;
   return measure(c, index, type == NODE_EMPTY ? 0 : 1, at);
 }
 
-/* A class node of the work set, which must be whole: folded where the
- * pattern says, and negated. Normalizes it and adds the class to the
- * program's table. */
-static bool class_of_work (struct compiler *c, size_t at, u32 *out) {
+/* Normalizes the work set and adds it to the program's table of classes,
+ * at `*index`. */
+static bool add_class (struct compiler *c, u32 *index) {
   rset_normalize(&c->work);
   struct cls k;
   memset(&k, 0, sizeof k);
@@ -553,9 +693,16 @@ static bool class_of_work (struct compiler *c, size_t at, u32 *out) {
     }
   }
   if (!ENSURE(c, cls, cls_capacity, c->ncls + 1)) return false;
-  u32 index = (u32)c->ncls;
+  *index = (u32)c->ncls;
   c->cls[c->ncls++] = k;
-  return leaf(c, NODE_CLASS, index, at, out);
+  return true;
+}
+
+/* A class node of the work set, which must be whole: folded where the
+ * pattern says, and negated. */
+static bool class_of_work (struct compiler *c, size_t at, u32 *out) {
+  u32 index;
+  return add_class(c, &index) && leaf(c, NODE_CLASS, index, at, out);
 }
 
 static bool char_node (struct compiler *c, u32 cp, size_t at, u32 *out) {
@@ -703,6 +850,10 @@ static bool parse_escape (struct compiler *c, bool in_class, struct rset *set,
       default: break;
     }
     if (assertion >= 0) {
+      if ((c->flags & FLAG_U) != 0) {
+        if (assertion == ASSERT_WORD) assertion = ASSERT_WORD_UNICODE;
+        if (assertion == ASSERT_NOT_WORD) assertion = ASSERT_NOT_WORD_UNICODE;
+      }
       c->pos++;
       *kind = ESCAPE_ASSERT;
       *value = (u32)assertion;
@@ -934,12 +1085,15 @@ static bool parse_quantifier (struct compiler *c, u32 *min, u32 *max, bool *gree
   return true;
 }
 
-/* How many instructions `count` copies of a body of `size` take for the
- * repeat `{min,max}` (see emit_repeat). */
-static uint64_t repeat_size (u32 min, u32 max, uint64_t size) {
+/* How many instructions the repeat `{min,max}` of a body of `size` takes,
+ * whose body can match empty where `nullable` (see emit_repeat). */
+static uint64_t repeat_size (u32 min, u32 max, uint64_t size, bool nullable) {
   if (max == 0) return 0;
-  if (max == INFINITY_COUNT) return min == 0 ? size + 2 : (uint64_t)min * size + 1;
-  return (uint64_t)min * size + (uint64_t)(max - min) * (size + 1);
+  u32 turn = nullable ? 1 : 0;
+  if (max == INFINITY_COUNT) return (min == 0 ? size + 2 : (uint64_t)min * size + 1) + turn;
+  uint64_t all = (uint64_t)min * size + (uint64_t)(max - min) * (size + 1);
+  if (max == min) return all;
+  return all + (uint64_t)turn * (max - min - (min == 0 ? 1 : 0));
 }
 
 static bool add_name (struct compiler *c, size_t at, size_t length, u32 index) {
@@ -974,6 +1128,7 @@ static u32 flag_of (unsigned char ch) {
     case 'm': return FLAG_M;
     case 's': return FLAG_S;
     case 'x': return FLAG_X;
+    case 'u': return FLAG_U;
     default: return 0;
   }
 }
@@ -1034,7 +1189,7 @@ static bool parse_group (struct compiler *c, u32 parens, size_t at, u32 *out) {
         } else if (f == ':' || f == ')') {
           break;
         } else {
-          return refuse(c, c->pos, "unknown flag in (?...); the flags are i, m, s and x");
+          return refuse(c, c->pos, "unknown flag in (?...); the flags are i, m, s, u and x");
         }
       }
       if (peek(c) == ')') {
@@ -1062,6 +1217,7 @@ static bool parse_group (struct compiler *c, u32 parens, size_t at, u32 *out) {
   if (group == 0) return false;
   c->nodes[group].value = capture;
   c->nodes[group].first = body;
+  c->nodes[group].nullable = c->nodes[body].nullable;
   *out = group;
   return measure(c, group, (uint64_t)c->nodes[body].size + 2, at);
 }
@@ -1103,7 +1259,15 @@ static bool parse_atom (struct compiler *c, u32 parens, u32 *out) {
       u32 value = 0;
       c->work.count = 0;
       if (!parse_escape(c, false, &c->work, &kind, &value)) return false;
-      if (kind == ESCAPE_ASSERT) return leaf(c, NODE_ASSERT, value, at, out);
+      if (kind == ESCAPE_ASSERT) {
+        if ((value == ASSERT_WORD_UNICODE || value == ASSERT_NOT_WORD_UNICODE) &&
+            c->word_class == 0) {
+          u32 index;
+          if (!add_unicode_shorthand(c, &c->work, 'w') || !add_class(c, &index)) return false;
+          c->word_class = index + 1;
+        }
+        return leaf(c, NODE_ASSERT, value, at, out);
+      }
       if (kind == ESCAPE_SET) {
         if ((c->flags & FLAG_I) != 0 && !rset_fold(c, &c->work)) return false;
         return class_of_work(c, at, out);
@@ -1149,14 +1313,17 @@ static bool parse_repeat (struct compiler *c, u32 parens, u32 *out) {
   c->nodes[node].min = min;
   c->nodes[node].max = max;
   c->nodes[node].greedy = greedy;
+  bool nullable = c->nodes[atom].nullable;
+  c->nodes[node].nullable = min == 0 || nullable;
   *out = node;
-  return measure(c, node, repeat_size(min, max, c->nodes[atom].size), at);
+  return measure(c, node, repeat_size(min, max, c->nodes[atom].size, nullable), at);
 }
 
 /* A concatenation, up to a `|` or `)`. */
 static bool parse_cat (struct compiler *c, u32 parens, u32 *out) {
   u32 first = 0, last = 0, count = 0;
   uint64_t size = 0;
+  bool nullable = true;
   size_t at = c->pos;
   for (;;) {
     skip_blanks(c);
@@ -1174,6 +1341,7 @@ static bool parse_cat (struct compiler *c, u32 parens, u32 *out) {
     }
     last = item;
     size += c->nodes[item].size;
+    nullable = nullable && c->nodes[item].nullable;
     count++;
   }
   if (count == 0) return leaf(c, NODE_EMPTY, 0, at, out);
@@ -1184,6 +1352,7 @@ static bool parse_cat (struct compiler *c, u32 parens, u32 *out) {
   u32 node = new_node(c, NODE_CAT);
   if (node == 0) return false;
   c->nodes[node].first = first;
+  c->nodes[node].nullable = nullable;
   *out = node;
   return measure(c, node, size, at);
 }
@@ -1192,6 +1361,7 @@ static bool parse_alt (struct compiler *c, u32 parens, u32 *out) {
   if (parens > PAREN_MAX) return refuse(c, c->pos, "the groups are nested more than 200 deep");
   u32 first = 0, last = 0, count = 0;
   uint64_t size = 0;
+  bool nullable = false;
   size_t at = c->pos;
   for (;;) {
     u32 branch = 0;
@@ -1203,6 +1373,7 @@ static bool parse_alt (struct compiler *c, u32 parens, u32 *out) {
     }
     last = branch;
     size += c->nodes[branch].size;
+    nullable = nullable || c->nodes[branch].nullable;
     count++;
     if (!at_end(c) && peek(c) == '|') {
       c->pos++;
@@ -1217,6 +1388,7 @@ static bool parse_alt (struct compiler *c, u32 parens, u32 *out) {
   u32 node = new_node(c, NODE_ALT);
   if (node == 0) return false;
   c->nodes[node].first = first;
+  c->nodes[node].nullable = nullable;
   *out = node;
   return measure(c, node, size + 2 * (uint64_t)(count - 1), at);
 }
@@ -1233,55 +1405,77 @@ static u32 put (struct compiler *c, u32 op, u32 x, u32 y) {
 
 static void emit (struct compiler *c, u32 index);
 
+/* Emits the body of a repeat as a turn whose emptiness counts: where the
+ * body can match empty, a TURN after it leaves the repeat if it did. The
+ * place past the repeat is not known yet, so the TURNs are a chain through
+ * their `x` fields, from `*turns`, until it is. */
+static void emit_turn (struct compiler *c, u32 body, u32 *turns) {
+  if (!c->nodes[body].nullable) {
+    emit(c, body);
+    return;
+  }
+  c->level++;
+  if (c->level > c->levels) c->levels = c->level;
+  emit(c, body);
+  *turns = put(c, OP_TURN, *turns, c->level) + 1;
+  c->level--;
+}
+
 /* The program of `body` repeated as `{min,max}`. A split puts the way
  * into the body first where the repeat is greedy, and the way past it first
  * where it is lazy. A bounded repeat is `min` copies and then `max - min`
  * optional ones, each of which skips the rest; the skips are a chain through
- * their `y` fields until the end is known. */
+ * their `y` fields until the end is known. A turn that may end the repeat by
+ * matching empty is one from the `min`th on that another could follow. */
 static void emit_repeat (struct compiler *c, const struct node *n) {
   u32 min = n->min, max = n->max;
   if (max == 0) return;
   bool infinite = max == INFINITY_COUNT;
-  u32 copies = infinite && min > 0 ? min - 1 : min;
-  for (u32 i = 0; i < copies; i++) emit(c, n->first);
+  u32 turns = 0;
+  u32 plain = min > 0 && max > min ? min - 1 : min;
+  for (u32 i = 0; i < plain; i++) emit(c, n->first);
   if (infinite) {
+    /* `x*` is `(x+)?`: the first turn is split off, so that a loop has one
+     * way back, after its body. */
+    u32 split = min == 0 ? put(c, OP_SPLIT, 0, 0) : 0;
+    u32 start = (u32)c->ncode;
+    emit_turn(c, n->first, &turns);
+    u32 past = (u32)c->ncode + 1;
+    u32 x = n->greedy ? start : past, y = n->greedy ? past : start;
+    put(c, OP_SPLIT, x, y);
     if (min == 0) {
-      /* `x*` is `(x+)?`, not a split that loops to itself: where `x` can
-       * match empty, a turn that does ends the repeat in Perl, so `(|a)*`
-       * finds "" in "a", as `(|a)+` does. A loop back to the first split
-       * would let the second turn take `a` instead (Go's issue 46123). */
-      u32 split = put(c, OP_SPLIT, 0, 0);
-      u32 start = (u32)c->ncode;
-      emit(c, n->first);
-      u32 past = (u32)c->ncode + 1;
-      put(c, OP_SPLIT, n->greedy ? start : past, n->greedy ? past : start);
-      c->code[split].x = n->greedy ? start : past;
-      c->code[split].y = n->greedy ? past : start;
-    } else {
-      u32 start = (u32)c->ncode;
-      emit(c, n->first);
-      u32 past = (u32)c->ncode + 1;
-      put(c, OP_SPLIT, n->greedy ? start : past, n->greedy ? past : start);
+      c->code[split].x = x;
+      c->code[split].y = y;
     }
-    return;
-  }
-  u32 chain = 0;
-  for (u32 i = min; i < max; i++) {
-    u32 split = put(c, OP_SPLIT, 0, chain);
-    chain = split + 1;
-    c->code[split].x = split + 1;
-    emit(c, n->first);
-  }
-  u32 past = (u32)c->ncode;
-  while (chain != 0) {
-    u32 split = chain - 1;
-    chain = c->code[split].y;
-    if (n->greedy) {
-      c->code[split].y = past;
-    } else {
-      c->code[split].y = split + 1;
-      c->code[split].x = past;
+  } else {
+    if (plain < min) emit_turn(c, n->first, &turns);
+    u32 chain = 0;
+    for (u32 i = min; i < max; i++) {
+      u32 split = put(c, OP_SPLIT, 0, chain);
+      chain = split + 1;
+      c->code[split].x = split + 1;
+      if (i + 1 < max) {
+        emit_turn(c, n->first, &turns);
+      } else {
+        emit(c, n->first);
+      }
     }
+    u32 past = (u32)c->ncode;
+    while (chain != 0) {
+      u32 split = chain - 1;
+      chain = c->code[split].y;
+      if (n->greedy) {
+        c->code[split].y = past;
+      } else {
+        c->code[split].y = split + 1;
+        c->code[split].x = past;
+      }
+    }
+  }
+  while (turns != 0) {
+    u32 turn = turns - 1;
+    turns = c->code[turn].x;
+    c->code[turn].x = (u32)c->ncode;
   }
 }
 
@@ -1289,11 +1483,11 @@ static void emit (struct compiler *c, u32 index) {
   const struct node *n = &c->nodes[index];
   switch (n->type) {
     case NODE_EMPTY: break;
-    case NODE_CHAR: put(c, OP_CHAR, n->value, 0); break;
-    case NODE_ANY: put(c, OP_ANY, 0, 0); break;
-    case NODE_ANY_NEWLINE: put(c, OP_ANY_NEWLINE, 0, 0); break;
-    case NODE_CLASS: put(c, OP_CLASS, n->value, 0); break;
-    case NODE_ASSERT: put(c, OP_ASSERT, n->value, 0); break;
+    case NODE_CHAR: put(c, OP_CHAR, n->value, c->level); break;
+    case NODE_ANY: put(c, OP_ANY, 0, c->level); break;
+    case NODE_ANY_NEWLINE: put(c, OP_ANY_NEWLINE, 0, c->level); break;
+    case NODE_CLASS: put(c, OP_CLASS, n->value, c->level); break;
+    case NODE_ASSERT: put(c, OP_ASSERT, n->value, c->word_class > 0 ? c->word_class - 1 : 0); break;
     case NODE_CAT:
     for (u32 child = n->first; child != 0; child = c->nodes[child].next) emit(c, child);
     break;
@@ -1331,6 +1525,7 @@ static void emit (struct compiler *c, u32 index) {
 
 struct frame {
   u32 pc;
+  u32 level;
   int32_t slot;
   int32_t old;
 };
@@ -1345,6 +1540,9 @@ struct thread_list {
  * a match is never within another. */
 struct scratch {
   u32 nslots;
+  /* The stamp of the last list made. It goes on from one match to the
+   * next, so the marks are cleared only where it wraps round. */
+  u32 stamp;
   u32 *mark;
   struct frame *stack;
   int32_t *current;
@@ -1375,16 +1573,36 @@ static bool is_word_byte (unsigned char ch) {
          (ch >= 'a' && ch <= 'z') || ch == '_';
 }
 
-static bool assertion_holds (u32 kind, const unsigned char *s, size_t n, size_t pos) {
-  switch (kind) {
+/* Whether the character of `s` that ends at offset `pos` is in the class
+ * `index`; a byte that is no character's is not. */
+static bool class_has_before (const struct program *p, u32 index, const unsigned char *s,
+                              size_t pos) {
+  if (pos > 0 && s[pos - 1] < 0x80) return class_has(p, index, s[pos - 1]);
+  for (size_t width = 2; width <= 4 && width <= pos; width++) {
+    u32 cp;
+    if (cosmic_utf8_decode(s + pos - width, width, &cp) == width) return class_has(p, index, cp);
+  }
+  return false;
+}
+
+static bool assertion_holds (const struct program *p, const struct inst *in,
+                             const unsigned char *s, size_t n, size_t pos) {
+  switch (in->x) {
     case ASSERT_BEGIN_TEXT: return pos == 0;
     case ASSERT_END_TEXT: return pos == n;
     case ASSERT_BEGIN_LINE: return pos == 0 || s[pos - 1] == '\n';
     case ASSERT_END_LINE: return pos == n || s[pos] == '\n';
+    case ASSERT_WORD_UNICODE:
+    case ASSERT_NOT_WORD_UNICODE: {
+      u32 cp = REPLACEMENT_CHAR;
+      if (pos < n) (void)subject_char(s + pos, n - pos, &cp);
+      bool edge = class_has_before(p, in->y, s, pos) != class_has(p, in->y, cp);
+      return edge == (in->x == ASSERT_WORD_UNICODE);
+    }
     default: {
       bool before = pos > 0 && is_word_byte(s[pos - 1]);
       bool after = pos < n && is_word_byte(s[pos]);
-      return (before != after) == (kind == ASSERT_WORD);
+      return (before != after) == (in->x == ASSERT_WORD);
     }
   }
 }
@@ -1402,61 +1620,80 @@ static inline void copy_slots (int32_t *to, const int32_t *from, u32 nslots) {
 }
 
 /* Adds the threads that the instruction `pc` leads to, in the priority
- * order of the program, to the list, as at offset `pos`. Each instruction
- * is entered once per list (`stamp`), by the highest-priority way to it.
+ * order of the program, to the list, as at offset `pos`. `level` is how
+ * many of the turns (see TURN) that `pc` is within have read a character: a
+ * turn within another has read none unless the outer one has too, so one
+ * number says which have. What a way through the program leads to depends on
+ * the instruction and the level, and each instruction that reads a character
+ * ends the way, so each pair of them is entered once per list (`stamp`), and
+ * such an instruction once, by the highest-priority way to it.
  * `sc->current` holds the capture offsets of the thread being added; a SAVE
  * changes one and a frame of `sc->stack` restores it. */
 static void add_thread (const struct program *p, struct scratch *sc,
-                        struct thread_list *list, u32 stamp, u32 pc,
+                        struct thread_list *list, u32 stamp, u32 pc, u32 level,
                         const unsigned char *s, size_t n, size_t pos, u32 nslots) {
   size_t sp = 0;
-  sc->stack[sp].pc = pc;
-  sc->stack[sp].slot = -1;
-  sp++;
-  while (sp > 0) {
-    struct frame f = sc->stack[--sp];
-    if (f.slot >= 0) {
-      sc->current[f.slot] = f.old;
-      continue;
-    }
-    u32 i = f.pc;
-    for (;;) {
-      if (sc->mark[i] == stamp) break;
-      sc->mark[i] = stamp;
-      const struct inst *in = &p->inst[i];
-      if (in->op == OP_JUMP) {
-        i = in->x;
-        continue;
-      }
-      if (in->op == OP_SPLIT) {
-        sc->stack[sp].pc = in->y;
-        sc->stack[sp].slot = -1;
-        sp++;
-        i = in->x;
-        continue;
-      }
-      if (in->op == OP_SAVE) {
-        if (in->x < nslots) {
-          sc->stack[sp].pc = 0;
-          sc->stack[sp].slot = (int32_t)in->x;
-          sc->stack[sp].old = sc->current[in->x];
-          sp++;
-          sc->current[in->x] = (int32_t)pos;
+  u32 i = pc;
+  for (;;) {
+    const struct inst *in = &p->inst[i];
+    if (in->op <= OP_CLASS || in->op == OP_MATCH) {
+      if (sc->mark[i] != stamp) {
+        sc->mark[i] = stamp;
+        list->pc[list->count] = i;
+        if (nslots > 0) {
+          copy_slots(list->caps + (size_t)list->count * nslots, sc->current, nslots);
         }
-        i++;
-        continue;
+        list->count++;
       }
-      if (in->op == OP_ASSERT) {
-        if (!assertion_holds(in->x, s, n, pos)) break;
-        i++;
-        continue;
+    } else {
+      u32 *mark = &sc->mark[(size_t)level * p->ninst + i];
+      if (*mark != stamp) {
+        *mark = stamp;
+        switch (in->op) {
+          case OP_JUMP: i = in->x; continue;
+          case OP_SPLIT:
+          sc->stack[sp].pc = in->y;
+          sc->stack[sp].level = level;
+          sc->stack[sp].slot = -1;
+          sp++;
+          i = in->x;
+          continue;
+          case OP_SAVE:
+          if (in->x < nslots) {
+            sc->stack[sp].slot = (int32_t)in->x;
+            sc->stack[sp].old = sc->current[in->x];
+            sp++;
+            sc->current[in->x] = (int32_t)pos;
+          }
+          i++;
+          continue;
+          case OP_TURN:
+          if (level < in->y) {
+            i = in->x;
+          } else {
+            level = in->y - 1;
+            i++;
+          }
+          continue;
+          default:
+          if (assertion_holds(p, in, s, n, pos)) {
+            i++;
+            continue;
+          }
+          break;
+        }
       }
-      list->pc[list->count] = i;
-      if (nslots > 0) {
-        copy_slots(list->caps + (size_t)list->count * nslots, sc->current, nslots);
+    }
+    /* This way has ended: the next is the last put off. */
+    for (;;) {
+      if (sp == 0) return;
+      const struct frame *f = &sc->stack[--sp];
+      if (f->slot < 0) {
+        i = f->pc;
+        level = f->level;
+        break;
       }
-      list->count++;
-      break;
+      sc->current[f->slot] = f->old;
     }
   }
 }
@@ -1559,13 +1796,130 @@ static size_t table_at (const struct start *st, const unsigned char *s, size_t n
   return pos;
 }
 
+/* How many marks a match of `p` keeps: one for each instruction at each
+ * level. */
+static size_t mark_count (const struct program *p) {
+  return ((size_t)p->levels + 1) * p->ninst;
+}
+
+/* A stamp no mark holds, for a new list. */
+static u32 next_stamp (const struct program *p, struct scratch *sc) {
+  if (++sc->stamp == 0) {
+    memset(sc->mark, 0, mark_count(p) * sizeof *sc->mark);
+    sc->stamp = 1;
+  }
+  return sc->stamp;
+}
+
+/* Moves `*pos` to the first offset at or after it where a match may start,
+ * or returns false where there is none. `*need_pos` is where `need` is next:
+ * the search finds it first, and this again once `*pos` is past it. */
+static bool next_start (const struct start *st, const unsigned char *s, size_t n,
+                        size_t *pos, size_t *need_pos) {
+  if (st->anchored && *pos > 0) return false;
+  /* Past the line `need` was last found on, a match starts on the
+   * next line that holds it, at the earliest. Each byte is read once
+   * by the scan and at most once going back to the line's start, which
+   * the machine then reads from: the work stays linear. */
+  if (st->line_local && *pos > *need_pos) {
+    *need_pos = needle_at(&st->need, s, n, *pos);
+    if (*need_pos >= n) return false;
+    *pos = line_start(s, *pos, *need_pos);
+  }
+  switch (st->scan) {
+    case SCAN_NONE: return true;
+    case SCAN_EMPTY: return false;
+    case SCAN_BYTE: {
+      const unsigned char *at = *pos < n ? (const unsigned char *)cosmic_find_byte(
+          (const char *)s + *pos, (int)st->byte, n - *pos) : NULL;
+      *pos = at == NULL ? n : (size_t)(at - s);
+      break;
+    }
+    case SCAN_PREFIX: *pos = needle_at(&st->prefix, s, n, *pos); break;
+    default: *pos = table_at(st, s, n, *pos); break;
+  }
+  return *pos < n;
+}
+
+/* Whether the instruction of `e` reads the character `cp`. */
+static inline bool edge_reads (const struct program *p, const struct edge *e, u32 cp) {
+  if (cp < 128) return ((e->ascii[cp >> 5] >> (cp & 31)) & 1u) != 0;
+  if (cp == NO_CHAR) return false;
+  switch (e->op) {
+    case OP_CHAR: return cp == e->x;
+    case OP_CLASS: return class_has(p, e->x, cp);
+    default: return true;
+  }
+}
+
+/* Whether each ASSERT on the way of `e` holds at offset `pos`. */
+static bool edge_holds (const struct program *p, const struct edge *e,
+                        const unsigned char *s, size_t n, size_t pos) {
+  if (!e->asserts) return true;
+  for (u32 k = e->first; k < e->first + e->count; k++) {
+    if (p->path[k].op == OP_ASSERT && !assertion_holds(p, &p->path[k], s, n, pos)) return false;
+  }
+  return true;
+}
+
+/* Writes `pos` into the slots below `nslots` that the way of `e` saves. */
+static inline void edge_saves (const struct program *p, const struct edge *e,
+                               int32_t *slots, size_t pos, u32 nslots) {
+  for (u32 k = e->first; k < e->first + e->count; k++) {
+    const struct inst *in = &p->path[k];
+    if (in->op == OP_SAVE && in->x < nslots) slots[in->x] = (int32_t)pos;
+  }
+}
+
+/* Whether a program of one way matches `s` at offset `pos`: as run says,
+ * of a match that starts there. `*read` is where it stopped reading. */
+static bool match_one_way (const struct program *p, struct scratch *sc,
+                           const unsigned char *s, size_t n, size_t pos, u32 nslots,
+                           size_t *read) {
+  bool matched = false;
+  u32 state = 0;
+  for (u32 k = 0; k < nslots; k++) sc->current[k] = -1;
+  for (;;) {
+    u32 cp = NO_CHAR;
+    size_t width = 0;
+    if (pos < n) width = subject_char(s + pos, n - pos, &cp);
+    const struct edge *e = p->edge + p->state[state].first;
+    const struct edge *end = e + p->state[state].count;
+    const struct edge *way = NULL;
+    for (; e < end; e++) {
+      if (e->op == OP_MATCH) {
+        if (!edge_holds(p, e, s, n, pos)) continue;
+        /* The edges after it have a lower priority than this match. */
+        matched = true;
+        if (nslots > 0) {
+          copy_slots(sc->best, sc->current, nslots);
+          edge_saves(p, e, sc->best, pos, nslots);
+        }
+        break;
+      }
+      if (way == NULL && edge_reads(p, e, cp) && edge_holds(p, e, s, n, pos)) way = e;
+    }
+    *read = pos;
+    if (way == NULL || (matched && nslots == 0)) return matched;
+    edge_saves(p, way, sc->current, pos, nslots);
+    state = way->state;
+    pos += width;
+    if (way->loops) {
+      while (pos < n) {
+        width = subject_char(s + pos, n - pos, &cp);
+        if (!edge_reads(p, way, cp)) break;
+        pos += width;
+      }
+    }
+  }
+}
+
 /* Searches `s` from offset `from` for the first match, of the earliest
  * start and of its alternatives the first the pattern lists. With `nslots`
  * zero it only says whether there is one; else it leaves the offsets of the
  * first `nslots` captures in `sc->best`. */
 static bool run (const struct program *p, struct scratch *sc,
                  const unsigned char *s, size_t n, size_t from, u32 nslots) {
-  memset(sc->mark, 0, p->ninst * sizeof *sc->mark);
   const struct start *st = &p->start;
   size_t pos = from;
   /* Where `need` is next, at or after `pos` while it is at most this. */
@@ -1575,7 +1929,21 @@ static bool run (const struct program *p, struct scratch *sc,
     if (need_pos >= n) return false;
     if (st->line_local) pos = line_start(s, from, need_pos);
   }
-  u32 stamp = 0;
+  if (p->nstate > 0) {
+    /* Each start that fails is read from again at the next, which could
+     * take the square of the text's length (`a*b` over a run of `a`s): past
+     * its bound the threads below, which read each byte once, go on. */
+    size_t again = 0;
+    do {
+      if (!next_start(st, s, n, &pos, &need_pos)) return false;
+      size_t read;
+      if (match_one_way(p, sc, s, n, pos, nslots, &read)) return true;
+      if (pos >= n) return false;
+      again += read - pos;
+      u32 skipped;
+      pos += subject_char(s + pos, n - pos, &skipped);
+    } while (again <= RETRY_SLACK + RETRY_RATE * (pos - from));
+  }
   struct thread_list *now = &sc->list[0], *next = &sc->list[1];
   now->count = 0;
   bool matched = false;
@@ -1583,38 +1951,15 @@ static bool run (const struct program *p, struct scratch *sc,
     if (now->count == 0) {
       /* No thread is alive: the next match starts at the next offset
        * that can start one, which the start set finds. */
-      if (matched) break;
-      if (st->anchored && pos > 0) break;
-      if (st->scan == SCAN_EMPTY) break;
-      /* Past the line `need` was last found on, a match starts on the
-       * next line that holds it, at the earliest. Each byte is read once
-       * by the scan and at most once going back to the line's start, which
-       * the machine then reads from: the work stays linear. */
-      if (st->line_local && pos > need_pos) {
-        need_pos = needle_at(&st->need, s, n, pos);
-        if (need_pos >= n) break;
-        pos = line_start(s, pos, need_pos);
-      }
-      if (st->scan == SCAN_BYTE) {
-        const unsigned char *at = pos < n ? (const unsigned char *)cosmic_find_byte(
-            (const char *)s + pos, (int)st->byte, n - pos) : NULL;
-        if (at == NULL) break;
-        pos = (size_t)(at - s);
-      } else if (st->scan == SCAN_PREFIX) {
-        pos = needle_at(&st->prefix, s, n, pos);
-        if (pos >= n) break;
-      } else if (st->scan == SCAN_TABLE) {
-        pos = table_at(st, s, n, pos);
-        if (pos >= n) break;
-      }
+      if (matched || !next_start(st, s, n, &pos, &need_pos)) break;
       for (u32 k = 0; k < nslots; k++) sc->current[k] = -1;
-      add_thread(p, sc, now, ++stamp, 0, s, n, pos, nslots);
+      add_thread(p, sc, now, next_stamp(p, sc), 0, 0, s, n, pos, nslots);
     }
     u32 cp = NO_CHAR;
     size_t width = 0;
     if (pos < n) width = subject_char(s + pos, n - pos, &cp);
     next->count = 0;
-    stamp++;
+    u32 stamp = next_stamp(p, sc);
     for (u32 i = 0; i < now->count; i++) {
       const struct inst *in = &p->inst[now->pc[i]];
       bool step = false;
@@ -1634,16 +1979,18 @@ static bool run (const struct program *p, struct scratch *sc,
         if (nslots > 0) {
           copy_slots(sc->current, now->caps + (size_t)i * nslots, nslots);
         }
-        add_thread(p, sc, next, stamp, now->pc[i] + 1, s, n, pos + width, nslots);
+        add_thread(p, sc, next, stamp, now->pc[i] + 1, in->y, s, n, pos + width, nslots);
       }
     }
     if (pos >= n) break;
     pos += width;
     /* A thread is alive, so the start at the next offset joins them, after
-     * them in priority; with none alive the top of the loop starts it. */
-    if (!matched && next->count > 0 && !(st->anchored && pos > 0)) {
+     * them in priority, where a match can start with its byte; with none
+     * alive the top of the loop starts it. */
+    if (!matched && next->count > 0 && !(st->anchored && pos > 0) &&
+        (st->scan == SCAN_NONE || (pos < n && st->stop[s[pos]]))) {
       for (u32 k = 0; k < nslots; k++) sc->current[k] = -1;
-      add_thread(p, sc, next, stamp, 0, s, n, pos, nslots);
+      add_thread(p, sc, next, stamp, 0, 0, s, n, pos, nslots);
     }
     struct thread_list *swap = now;
     now = next;
@@ -1695,6 +2042,7 @@ static bool find_start (struct compiler *c) {
       case OP_SPLIT: to[nto++] = in->x; to[nto++] = in->y; break;
       case OP_SAVE:
       case OP_ASSERT: to[nto++] = i + 1; break;
+      case OP_TURN: to[nto++] = i + 1; to[nto++] = in->x; break;
       case OP_MATCH:
       case OP_ANY:
       case OP_ANY_NEWLINE: every = true; break;
@@ -1967,6 +2315,154 @@ static void find_need (struct compiler *c, u32 root) {
   st->line_local = !reads_newline(c);
 }
 
+/* Whether the instructions of the edges `a` and `b` both read some
+ * character. */
+static bool edges_meet (const struct compiler *c, const struct edge *a, const struct edge *b) {
+  for (u32 w = 0; w < 4; w++) {
+    if ((a->ascii[w] & b->ascii[w]) != 0) return true;
+  }
+  if (a->op != OP_CLASS && b->op == OP_CLASS) {
+    const struct edge *swap = a;
+    a = b;
+    b = swap;
+  }
+  if (a->op == OP_CHAR && b->op == OP_CHAR) return a->x == b->x;
+  if (a->op != OP_CLASS) return a->op != OP_CHAR ? b->op != OP_CHAR || b->x >= 128 : a->x >= 128;
+  const struct cls *k = &c->cls[a->x];
+  const struct range *x = c->ranges + k->first, *x_end = x + k->count;
+  if (b->op == OP_CLASS) {
+    const struct range *y = c->ranges + c->cls[b->x].first, *y_end = y + c->cls[b->x].count;
+    while (x < x_end && y < y_end) {
+      if (x->hi < y->lo) {
+        x++;
+      } else if (y->hi < x->lo) {
+        y++;
+      } else {
+        return true;
+      }
+    }
+    return false;
+  }
+  if (b->op != OP_CHAR) return k->count > 0;
+  for (; x < x_end; x++) {
+    if (b->x >= x->lo && b->x <= x->hi) return true;
+  }
+  return false;
+}
+
+/* Fills `e` with the instruction at `at`, which reads a character or is
+ * MATCH, and the ASCII characters it reads. */
+static void edge_to (const struct compiler *c, struct edge *e, u32 at) {
+  const struct inst *in = &c->code[at];
+  memset(e, 0, sizeof *e);
+  e->op = in->op;
+  e->x = in->x;
+  switch (in->op) {
+    case OP_MATCH: break;
+    case OP_CHAR:
+    if (in->x < 128) e->ascii[in->x >> 5] = 1u << (in->x & 31);
+    break;
+    case OP_CLASS: memcpy(e->ascii, c->cls[in->x].ascii, sizeof e->ascii); break;
+    default:
+    memset(e->ascii, 0xFF, sizeof e->ascii);
+    if (in->op == OP_ANY) e->ascii[0] &= ~(1u << '\n');
+    break;
+  }
+}
+
+/* A way put off while the edges of a state are found: the instruction it
+ * goes on from, and how much of the path leads there. */
+struct fork {
+  u32 at;
+  u32 count;
+};
+
+/* Adds the state whose edges the instruction `at` leads to: false where two
+ * of them read the same character, or there are too many. `seen` has the
+ * number of the state that last reached each instruction, `number` this
+ * one's. An instruction two ways reach is the first way's, unless the
+ * program has an assertion, which that way may fail. */
+static bool add_state (struct compiler *c, u32 at, u32 number, const u32 *state_of, u32 *seen,
+                       bool asserts) {
+  struct inst path[WAY_MAX];
+  struct fork forks[ONE_WAY_MAX];
+  u32 count = 0, nforks = 0;
+  size_t first = c->nedges;
+  bool match_asserts = false;
+  for (;;) {
+    const struct inst *in = &c->code[at];
+    if (seen[at] == number) {
+      if (asserts) return false;
+    } else {
+      seen[at] = number;
+      if (in->op == OP_JUMP) {
+        at = in->x;
+        continue;
+      }
+      if (in->op == OP_SPLIT) {
+        forks[nforks].at = in->y;
+        forks[nforks++].count = count;
+        at = in->x;
+        continue;
+      }
+      if (in->op == OP_SAVE || in->op == OP_ASSERT) {
+        if (count == WAY_MAX) return false;
+        path[count++] = *in;
+        at++;
+        continue;
+      }
+      struct edge e;
+      edge_to(c, &e, at);
+      if (c->nedges - first == EDGES_MAX) return false;
+      for (size_t k = first; k < c->nedges; k++) {
+        if (edges_meet(c, &c->edges[k], &e)) return false;
+      }
+      if (!ENSURE(c, edges, edge_capacity, c->nedges + 1) ||
+          !ENSURE(c, path, path_capacity, c->npath + count + 1)) {
+        return false;
+      }
+      e.state = state_of[at];
+      e.first = (u32)c->npath;
+      e.count = count;
+      for (u32 k = 0; k < count; k++) {
+        if (path[k].op == OP_ASSERT) e.asserts = true;
+        c->path[c->npath++] = path[k];
+      }
+      if (e.op == OP_MATCH) match_asserts = e.asserts;
+      e.loops = count == 0 && e.op != OP_MATCH && e.state == c->nstates;
+      c->edges[c->nedges++] = e;
+    }
+    if (nforks == 0) break;
+    at = forks[--nforks].at;
+    count = forks[nforks].count;
+  }
+  if (!ENSURE(c, states, state_capacity, c->nstates + 1)) return false;
+  for (size_t k = first; k < c->nedges; k++) {
+    if (match_asserts) c->edges[k].loops = false;
+  }
+  c->states[c->nstates].first = (u32)first;
+  c->states[c->nstates++].count = (u32)(c->nedges - first);
+  return true;
+}
+
+/* Fills the one way of the program `c` emitted, or leaves it no state
+ * where it has more than one, or is long, or has a TURN. */
+static void find_one_way (struct compiler *c) {
+  if (c->ncode > ONE_WAY_MAX || c->levels > 0) return;
+  u32 state_of[ONE_WAY_MAX] = {0}, seen[ONE_WAY_MAX] = {0};
+  u32 states = 1;
+  bool asserts = false;
+  for (size_t i = 0; i < c->ncode; i++) {
+    state_of[i] = c->code[i].op <= OP_CLASS ? states++ : 0;
+    if (c->code[i].op == OP_ASSERT) asserts = true;
+  }
+  bool one = add_state(c, 0, 1, state_of, seen, asserts);
+  for (u32 i = 0; one && i < c->ncode; i++) {
+    if (c->code[i].op <= OP_CLASS) one = add_state(c, i + 1, state_of[i] + 1, state_of, seen, asserts);
+  }
+  if (!one) c->nstates = c->nedges = c->npath = 0;
+}
+
 /* Parses `pattern` and emits its program into `c->code`: false with
  * `c->error` set, or `c->out_of_memory`. */
 static bool compile_pattern (struct compiler *c, const char *pattern, size_t length,
@@ -1994,16 +2490,24 @@ static bool compile_pattern (struct compiler *c, const char *pattern, size_t len
   emit(c, root);
   put(c, OP_SAVE, 1, 0);
   put(c, OP_MATCH, 0, 0);
+  /* The marks and the stack of a match hold every instruction at every
+   * level: repeats nested in repeats of what can match empty multiply them. */
+  if (((uint64_t)c->levels + 1) * c->ncode > CELLS_MAX) {
+    return refuse(c, 0, "the pattern is too large");
+  }
   if (!find_start(c)) return false;
   if (c->start.scan == SCAN_PREFIX) needle_place(&c->start.prefix);
   find_need(c, root);
-  return true;
+  find_one_way(c);
+  return !c->out_of_memory;
 }
 
 /* The bytes of the program `c` built: the header, then its arrays. */
 static size_t program_bytes (const struct compiler *c) {
   return sizeof(struct program) + c->ncode * sizeof *c->code +
-         c->ncls * sizeof *c->cls + c->nranges * sizeof *c->ranges;
+         c->ncls * sizeof *c->cls + c->nranges * sizeof *c->ranges +
+         c->nstates * sizeof *c->states + c->nedges * sizeof *c->edges +
+         c->npath * sizeof *c->path;
 }
 
 /* Copies the program `c` built into the block `p` of program_bytes. */
@@ -2012,11 +2516,23 @@ static void place_program (struct program *p, const struct compiler *c) {
   p->ncls = (u32)c->ncls;
   p->nrange = (u32)c->nranges;
   p->ngroups = c->ngroups;
+  p->levels = c->levels;
   p->start = c->start;
   p->scratch = NULL;
   p->inst = (struct inst *)(p + 1);
   p->cls = (struct cls *)(p->inst + p->ninst);
   p->range = (struct range *)(p->cls + p->ncls);
+  p->nstate = (u32)c->nstates;
+
+
+  p->state = (struct state *)(p->range + p->nrange);
+  p->edge = (struct edge *)(p->state + p->nstate);
+  p->path = (struct inst *)(p->edge + c->nedges);
+  if (p->nstate > 0) {
+    memcpy(p->state, c->states, p->nstate * sizeof *p->state);
+    memcpy(p->edge, c->edges, c->nedges * sizeof *p->edge);
+    if (c->npath > 0) memcpy(p->path, c->path, c->npath * sizeof *p->path);
+  }
   memcpy(p->inst, c->code, p->ninst * sizeof *p->inst);
   if (c->ncls > 0) memcpy(p->cls, c->cls, c->ncls * sizeof *p->cls);
   if (c->nranges > 0) memcpy(p->range, c->ranges, c->nranges * sizeof *p->range);
@@ -2024,12 +2540,12 @@ static void place_program (struct program *p, const struct compiler *c) {
 
 /* The bytes of a match's scratch memory for `p`. A list holds each
  * instruction at most once, and the stack of add_thread a frame for each
- * instruction it enters, and the first. */
+ * instruction it enters at each level, and one more. */
 static size_t scratch_bytes (const struct program *p) {
   u32 slots = 2 * (p->ngroups + 1);
   size_t ninst = p->ninst;
-  return sizeof(struct scratch) + (ninst + 1) * sizeof(struct frame) +
-         ninst * sizeof(u32) + 2 * (size_t)slots * sizeof(int32_t) +
+  return sizeof(struct scratch) + (mark_count(p) + 1) * sizeof(struct frame) +
+         mark_count(p) * sizeof(u32) + 2 * (size_t)slots * sizeof(int32_t) +
          2 * (ninst * sizeof(u32) + ninst * slots * sizeof(int32_t));
 }
 
@@ -2041,9 +2557,10 @@ static void place_scratch (struct scratch *sc, const struct program *p) {
   sc->nslots = slots;
   unsigned char *at = (unsigned char *)(sc + 1);
   sc->stack = (struct frame *)at;
-  at += (ninst + 1) * sizeof(struct frame);
+  at += (mark_count(p) + 1) * sizeof(struct frame);
   sc->mark = (u32 *)at;
-  at += ninst * sizeof(u32);
+  memset(sc->mark, 0, mark_count(p) * sizeof(u32));
+  at += mark_count(p) * sizeof(u32);
   sc->current = (int32_t *)at;
   at += slots * sizeof(int32_t);
   sc->best = (int32_t *)at;
@@ -2081,7 +2598,7 @@ struct cosmic_regex *cosmic_regex_new (const char *pattern, size_t length,
   *error_at = 0;
   u32 bits = 0;
   if (!flags_of(flags, strlen(flags), &bits)) {
-    *error = "the flags are i, m, s and x";
+    *error = "the flags are i, m, s, u and x";
     return NULL;
   }
   struct compiler *c = cosmic_calloc(1, sizeof *c);
@@ -2136,7 +2653,7 @@ static int regex_compile (lua_State *L) {
   const char *pattern = luaL_checklstring(L, 1, &length);
   const char *flag_text = luaL_optlstring(L, 2, "", &flag_length);
   u32 flags = 0;
-  luaL_argcheck(L, flags_of(flag_text, flag_length, &flags), 2, "the flags are i, m, s and x");
+  luaL_argcheck(L, flags_of(flag_text, flag_length, &flags), 2, "the flags are i, m, s, u and x");
   struct cosmic_guard *guard = cosmic_guard_push(L, release_compiler);
   struct compiler *c = cosmic_calloc(1, sizeof *c);
   if (c == NULL) return luaL_error(L, "not enough memory");
