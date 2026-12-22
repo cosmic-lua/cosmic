@@ -28,6 +28,12 @@ local scratch = GitFixture.scratch
 
 local empty = GitFixture.empty
 
+--- Makes the repository at `root` one a group shares.
+local function share(root: string)
+  local config = assert(Fs.read(root .. "/.git/config"))
+  assert(Fs.write(root .. "/.git/config", config .. "[core]\n\tsharedRepository = group\n"))
+end
+
 local function pkt(line: string): string
   return ("%04x"):format(#line + 4) .. line
 end
@@ -481,6 +487,7 @@ local function test_fetch_cuts_and_deepens_the_history(tmp: string)
   local source = assert(Git.open(scratch(tmp)))
   local root = tmp .. "/r"
   empty(root)
+  share(root)
   local repo = assert(Git.open(root))
   local refs = { { "HEAD", THIRD }, { "refs/heads/main", THIRD } }
   local sent: mut {string} = {}
@@ -493,6 +500,8 @@ local function test_fetch_cuts_and_deepens_the_history(tmp: string)
   assert(body:find(pkt("want " .. THIRD .. " ofs-delta agent=git/cosmic shallow include-tag\n"), 1, true) == 1, body)
   assert(body:find(pkt("deepen 1\n") .. "0000", 1, true) ~= nil, body)
   assert(repo:is_shallow() and Fs.read(root .. "/.git/shallow") == THIRD .. "\n")
+  assert(assert(Fs.stat(root .. "/.git/shallow")).mode & 0x1B0 == 0x1B0, "shallow is not the group's")
+  assert(assert(Fs.stat(root .. "/.git/objects/pack")).mode & 0x1F8 == 0x1F8, "objects/pack is not the group's")
   assert(repo:rev("refs/remotes/origin/main") == THIRD and not repo:has(SECOND))
   assert(#assert(repo:log({ from = THIRD })) == 1)
   -- An uncut whose parents the pack lacks is refused, and the cut stays.
@@ -603,6 +612,7 @@ end
 --- whose branch is gone from the remote, with its reflog; the rest stay.
 local function test_fetch_prunes_gone_branches(tmp: string)
   local root = scratch(tmp)
+  share(root)
   local repo = assert(Git.open(root))
   local git = root .. "/.git"
   assert(Fs.mkdirs(git .. "/refs/remotes/origin"))
@@ -628,6 +638,7 @@ local function test_fetch_prunes_gone_branches(tmp: string)
   local packed_now = assert(Fs.read(git .. "/packed-refs"))
   assert(packed_now:find("packed-gone", 1, true) == nil and packed_now:find("^" .. SECOND, 1, true) == nil and
       packed_now:find(FIRST .. " refs/remotes/other/gone\n", 1, true) ~= nil, packed_now)
+  assert(assert(Fs.stat(git .. "/packed-refs")).mode & 0x1B0 == 0x1B0, "packed-refs is not the group's")
   assert(repo:rev("refs/remotes/origin/gone") == nil and repo:rev("refs/remotes/origin/packed-gone") == nil)
   assert(not assert(Fs.status(git .. "/logs/refs/remotes/origin/gone")).exists)
   assert(repo:rev("refs/remotes/other/gone") == FIRST)

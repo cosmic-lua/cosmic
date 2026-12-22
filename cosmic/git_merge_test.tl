@@ -265,3 +265,16 @@ local function test_rebase_keeps_empty_commits_and_writes_orig_head(tmp: string)
   assert(reflog:find("\trebase (finish): refs/heads/main onto " .. s.theirs[1]! .. "\n", 1, true) ~= nil, reflog)
   clean(s.repo)
 end
+
+--- In a repository a group shares, where the setgid bit is refused (this module has no `setid`, so a worker's filter
+--- on Linux does), a directory made for a merge takes the group's bits without it.
+local function test_merge_in_a_shared_repository_where_setgid_is_refused(tmp: string)
+  local s = scene(tmp, { { path = "a", text = "a\n" } }, { { { path = "b", text = "b\n" } } },
+    { { { path = "c", text = "c\n" } } })
+  local config = assert(Fs.read(s.root .. "/.git/config"))
+  assert(Fs.write(s.root .. "/.git/config", config .. "[core]\n\tsharedRepository = group\n"))
+  local repo = assert(Git.open(s.root))
+  local oid = assert(repo:merge(s.theirs[1]!, WHO))
+  local dir = assert(Fs.stat(s.root .. "/.git/objects/" .. oid:sub(1, 2)))
+  assert(dir.mode & 0x1F8 == 0x1F8, string.format("%o", dir.mode & 0xFFF))
+end
