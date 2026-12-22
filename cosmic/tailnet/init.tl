@@ -936,7 +936,11 @@ local class Node is WebTailnet.Node
             why2 = Failure.timeout("tailnet: the login's wait for a person ran out (" .. tostring(why2) .. ")")
             break
           end
-          self.log("the login's wait ended (" .. tostring(why2) .. "); asking control again")
+          -- A 410 is how Tailscale's control ends the wait as the person
+          -- approves (above): no news.
+          if why2!.code ~= 410 then
+            self.log("the login's wait ended (" .. tostring(why2) .. "); asking control again")
+          end
           if not self:pause(pause) then
             why2 = Failure.cancelled("tailnet: the node closed")
             break
@@ -1839,6 +1843,7 @@ local class Node is WebTailnet.Node
     local online = if own then self.client ~= nil else n.online == true end
     local relay, direct, active = "", "", false
     local handshake: string? = nil
+    local rx, tx: integer?, integer? = nil, nil
     if own then
       if sock ~= nil then relay = self:derp_code(sock:home_derp()) end
     else
@@ -1847,6 +1852,7 @@ local class Node is WebTailnet.Node
       local wg = if device ~= nil then device:peer(n.key) else nil end
       if wg ~= nil then
         active = wg.established
+        rx, tx = wg.received_bytes, wg.sent_bytes
         local at = wg.last_handshake_ns
         if at ~= nil then handshake = Time.format_rfc3339(at) end
       end
@@ -1858,6 +1864,7 @@ local class Node is WebTailnet.Node
       last_seen = if not online and n.last_seen ~= "" then n.last_seen else nil end,
       key_expiry = if n.key_expiry ~= "" and n.key_expiry:sub(1, 5) ~= "0001-" then n.key_expiry else nil end,
       last_handshake = handshake,
+      rx_bytes = rx, tx_bytes = tx,
     }
   end
 
