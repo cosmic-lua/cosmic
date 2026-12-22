@@ -141,12 +141,12 @@ local function test_sort()
 end
 
 --- Keys sort as unsigned bytes, a zero byte among them, and a map made
---- by hand with one key twice keeps both entries.
+--- by hand with one key twice keeps both entries, by value.
 local function test_sort_is_by_byte()
   local map = Cbor.map({
     { Cbor.text("\u{fc}"), Cbor.integer(1) }, { Cbor.text("a\0b"), Cbor.integer(2) },
-    { Cbor.text("a\0a"), Cbor.integer(3) }, { Cbor.text("zz"), Cbor.integer(4) },
-    { Cbor.text("zz"), Cbor.integer(5) },
+    { Cbor.text("a\0a"), Cbor.integer(3) }, { Cbor.text("zz"), Cbor.integer(5) },
+    { Cbor.text("zz"), Cbor.integer(4) },
   })
   assert(Codec.hex(Cbor.encode(map, { sort = true })) ==
       "a5" .. "627a7a04" .. "627a7a05" .. "62c3bc01" .. "6361006103" .. "6361006202")
