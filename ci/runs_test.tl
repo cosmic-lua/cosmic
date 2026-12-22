@@ -69,7 +69,7 @@ end
 
 --- `--jobs` asks once for each run that ended: the slowest leaves out the
 --- join, a skipped job and one kept from the attempt before, and the failed
---- hold every one.
+--- hold the join and the job kept.
 local function test_the_jobs_of_a_run_that_ended_are_named()
   local asked = runs({ "--jobs", "--event", "push", "--branch", "fix#1" }, {
     [TODAY .. "&event=push&branch=fix%231"] = list(2, { run_json(3, GOING), run_json(2, DONE) }),
@@ -87,6 +87,17 @@ local function test_the_jobs_of_a_run_that_ended_are_named()
   assert(out:find(",seconds,slowest,slowest_seconds,failed\n3,", 1, true) ~= nil and out:find(",,,,\n2,", 1, true) ~= nil and
       out:sub(-#",1205,product,420,check;macos-aarch64;ci;linux-aarch64\n") == ",1205,product,420,check;macos-aarch64;ci;linux-aarch64\n", out)
   assert(#asked.paths == 2, table.concat(asked.paths, " "))
+end
+
+--- An attempt that ran the join alone has no slowest job: not the one it
+--- skipped, which GitHub ends before it starts.
+local function test_an_attempt_that_ran_no_platform_job_names_none()
+  local asked = runs({ "--jobs" }, {
+    [TODAY] = list(1, { run_json(2, DONE) }),
+    ["runs/2/jobs?per_page=100"] =
+      '{"jobs":[{"name":"matrix.name","conclusion":"skipped","started_at":"2026-12-22T00:30:00Z","completed_at":"2026-12-22T00:10:00Z"}]}',
+  })
+  assert(asked.answer.out:find("\n2,.*,1205,,,\n$") ~= nil, asked.answer.out)
 end
 
 --- A list GitHub cuts short is refused: its count would be taken for the day's.

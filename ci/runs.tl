@@ -139,9 +139,8 @@ local function job_fields(o: Runs.Options, run: RunItem): {string}
   local failed: mut {string} = {}
   for _, job in ipairs(assert(JOBS:decode_into(text)).jobs) do
     local started, ended = Report.seconds_of(job.started_at), Report.seconds_of(job.completed_at)
-    -- A job from before the attempt is one it kept, and one it skipped can
-    -- end before it starts.
-    if started ~= nil and ended ~= nil and started >= from and ended >= started and Report.is_platform_job(job.name) and
+    -- A job from before the attempt is one it kept.
+    if started ~= nil and ended ~= nil and started >= from and job.conclusion ~= "skipped" and Report.is_platform_job(job.name) and
         (slowest_name == "" or ended - started > slowest_seconds) then
       slowest_name, slowest_seconds = job.name, ended - started
     end
