@@ -29,10 +29,10 @@ local function unreached(policy: Sandbox.Policy): string
 end
 
 --- In a user and mount namespace of its own, binds `args[1]` (a capped directory) at `args[2]`, `args[3]` (the
---- directory above it) at `args[4]`, the cap again at `args[5]` (deep in a directory) and `args[6]` (beneath the cap)
---- at `args[7]` (`args[8]` a sibling that holds none), then `args[9]` in `args[10]`, and says what [`Sandbox.caps_unreached`] makes of a grant of each: `name=<why>` lines, or
---- `skip=<why>` where the namespace cannot be made. CLONE_NEWUSER 0x10000000, CLONE_NEWNS 0x20000; MS_BIND 4096,
---- MS_REC 16384, MS_PRIVATE 262144.
+--- directory above it) at `args[4]`, the cap again at `args[5]` (deep in a directory) and `args[6]` (beneath the
+--- cap) at `args[7]` (`args[8]` a sibling that holds none), then `args[9]` in `args[10]`, and says what
+--- [`Sandbox.caps_unreached`] makes of a grant of each: `name=<why>` lines, or `skip=<why>` where the namespace
+--- cannot be made. CLONE_NEWUSER 0x10000000, CLONE_NEWNS 0x20000; MS_BIND 4096, MS_REC 16384, MS_PRIVATE 262144.
 test_child.register("aliases", function(args: {string}): integer
   local capped, alias, above, alias_above = args[1]!, args[2]!, args[3]!, args[4]!
   local deep, beneath, alias_beneath = args[5]!, args[6]!, args[7]!
@@ -222,6 +222,14 @@ test_child.register("overlay", function(args: {string}): integer
     return 0
   end
   said("upper", more .. "/upper", "rw")
+  -- The same directory as a lower one is not written.
+  local under, under_why = testing.mount("overlay", more .. "/under/at", "overlay", 0,
+    "lowerdir=" .. more .. "/links,upperdir=" .. more .. "/fresh,workdir=" .. more .. "/work2")
+  if not under then
+    print("skip=mount lower overlay: " .. tostring(under_why))
+    return 0
+  end
+  said("under", more .. "/under", "rw")
   return 0
 end)
 
@@ -236,7 +244,7 @@ local function test_a_grant_of_an_overlay_of_a_capped_dir_is_refused(tmp: string
       base .. "/hiding/inner", capped .. "/plus", capped .. "/a:b", capped .. "/linked", more .. "/plus",
       more .. "/escaped", more .. "/linked", more .. "/moving", more .. "/moved", capped .. "/c:d", capped .. "/e,f",
       capped .. "/bound", more .. "/colon", more .. "/comma", more .. "/bound", more .. "/alias",
-      more .. "/upper", more .. "/links", more .. "/work" }) do
+      more .. "/upper", more .. "/links", more .. "/work", more .. "/under/at", more .. "/fresh", more .. "/work2" }) do
     assert(Fs.mkdirs(dir))
   end
   assert(Fs.write(capped .. "/config", "kept"))
@@ -257,15 +265,17 @@ local function test_a_grant_of_an_overlay_of_a_capped_dir_is_refused(tmp: string
   for _, name in ipairs({ "overlay", "plus", "escaped", "linked", "colon", "comma", "bound", "moved" }) do
     assert((got[name] or ""):find("a mount that shows cap", 1, true) ~= nil, name .. ": " .. said)
   end
-  assert(got["sibling"] == "" and got["hidden"] == "", said)
+  assert(got["sibling"] == "" and got["hidden"] == "" and got["under"] == "", said)
   -- An overlay writes its upper directory's files, another name of a capped file among them.
   assert((got["upper"] or ""):find("more/links/config, another name of", 1, true) ~= nil, said)
 end
 
---- In a user and mount namespace of its own, mounts at `args[3]` a FUSE file system no program serves, whose source names
---- `args[2]` and `args[1]`/branch, beneath the cap `args[1]`, apart at a `:`, and at `args[4]` one of another host's directory of the cap's name. Says what [`Sandbox.caps_unreached`] makes
---- of a writable grant of the directory above it (`joined=<why>`) of `args[2]` (`sibling=<why>`) and of the one above the other host's (`remote=<why>`), or `skip=<why>`.
---- CLONE_NEWUSER 0x10000000, CLONE_NEWNS 0x20000; MS_REC 16384, MS_PRIVATE 262144.
+--- In a user and mount namespace of its own, mounts at `args[3]` a FUSE file system no program serves, whose source
+--- names `args[2]` and `args[1]`/branch, beneath the cap `args[1]`, apart at a `:`, and at `args[4]` one of another
+--- host's directory of the cap's name. Says what [`Sandbox.caps_unreached`] makes of a writable grant of the
+--- directory above it (`joined=<why>`), of `args[2]` (`sibling=<why>`) and of the one above the other host's
+--- (`remote=<why>`), or `skip=<why>`. CLONE_NEWUSER 0x10000000, CLONE_NEWNS 0x20000; MS_REC 16384, MS_PRIVATE
+--- 262144.
 test_child.register("fuse", function(args: {string}): integer
   local capped, other, point = args[1]!, args[2]!, args[3]!
   local uid, gid = sys.getuid(), sys.getgid()

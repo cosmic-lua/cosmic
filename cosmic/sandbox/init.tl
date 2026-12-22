@@ -292,11 +292,11 @@ end
 --- does not, may give no letter the cap leaves out -- the merge meets caps
 --- and grants by name, and a Landlock rule or bind holds the file. For the
 --- same reason a grant that writes may reach no other name of a file a cap
---- holds (a hard link), nor, on Linux, one that gives more than the cap
---- another mount that shows it. Every file beneath the caps is read by its stat, and, where
---- one has a name outside them, every file beneath those grants. A
---- relative path is named under `base`, or this process's working
---- directory.
+--- holds (a hard link). On Linux a grant that gives more than a cap may
+--- also reach no other mount that shows what the cap holds. Every file
+--- beneath the caps is read by its stat, and, where one has a name outside
+--- them, every file beneath the grants that write. A relative path is named
+--- under `base`, or this process's working directory.
 ---
 ---     local merged = assert(Sandbox.union({ grants = { { path = "/", letters = "r" }, { at_most = "/", letters = "r" } } }))
 ---     print(Sandbox.caps_unreached(merged)) -- nil

@@ -77,6 +77,16 @@ local function test_a_cap_beneath_a_grant_from_elsewhere_meets_the_names_there(t
   assert(sys.link(base .. "/source/sub/file", base .. "/source/other/file"))
   refused({ grants = { { path = base .. "/shown", from = base .. "/source", letters = "rwc" },
     { at_most = base .. "/shown/sub", letters = "r" } } }, base .. "/source/other/file", base .. "/source/sub/file")
+  if Sandbox.on_macos() then return end
+  -- The source granted by its own name writes what the cap holds; read alone, it is held.
+  local shown: Sandbox.Grant = { path = base .. "/shown", from = base .. "/source", letters = "r" }
+  local cap: Sandbox.Grant = { at_most = base .. "/shown/sub", letters = "r" }
+  for _, path in ipairs({ base .. "/source", base .. "/source/sub" }) do
+    local why = unreached({ grants = { shown, { path = path, letters = "rw" }, cap } })
+    assert(why:find("reaches " .. base .. "/source/sub, which grant", 1, true) ~= nil, path .. ": " .. why)
+    local reads = unreached({ grants = { shown, { path = path, letters = "r" }, cap } })
+    assert(reads == "", path .. ": " .. reads)
+  end
 end
 
 local function test_hard_links_within_a_cap_are_held(tmp: string)
