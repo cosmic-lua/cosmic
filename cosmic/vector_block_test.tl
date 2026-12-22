@@ -666,9 +666,10 @@ local function test_widest_vectors_pack()
 end
 
 --- A hand-made int8 block is scored by the row headers it holds: one whose
---- sum of squares is four times its codes' and whose inverse length is
---- below a normal float is at half the cosine, and as far as those sums
---- say.
+--- sum of squares is four times its codes', so that it claims twice its
+--- length, has half its true cosine and the distance that length gives.
+--- Its inverse length is below a normal float, so the cosine divides by
+--- the length the sum gives.
 local function test_an_int8_block_is_scored_by_its_row_headers()
   local db = assert(Sqlite.memory())
   local rows = assert(db:rows([[

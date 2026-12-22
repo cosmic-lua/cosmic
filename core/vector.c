@@ -453,8 +453,8 @@ static const char *dot_i8_name = "generic";
  * and differences of numbers near FLT_MAX, are infinity (or, with their
  * signs mixed, not a number) in float, but ordinary doubles. They are
  * tried only after the float sums fail, so a scan of ordinary vectors
- * pays nothing for them; cold, so that a corpus scan's loop keeps its
- * float kernels inline and these out of the way. */
+ * pays nothing for them; cold, so that they stay out of the way of a
+ * scan's loop. */
 __attribute__((cold, noinline)) static double dot_wide (const float *a, const float *b, size_t n) {
   double total = 0.0;
   for (size_t i = 0; i < n; i++) total += (double)a[i] * (double)b[i];
@@ -1448,8 +1448,8 @@ static double row_squares_wide (const struct corpus *c, size_t row, const float 
   return squared_l2_f16_wide((const _Float16 *)c->data + at, v, c->dims);
 }
 
-/* The dot product of an int8 row's codes and the query's: exact, where the
- * row's `sum` is its codes', as only a hand-made block's may not be. Never
+/* The dot product of an int8 row's codes and the query's. It is exact but
+ * for a hand-made block whose row lies about the sum of its codes. Never
  * inlined, so that a run reports entering it: a test that does turns on
  * the processor's features, whichever kernel is chosen
  * ([`internal.build.dispatch_sites`]). */

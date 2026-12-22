@@ -11,7 +11,9 @@
 --- `target` attribute) and the lines of the branch of a function that calls
 --- through a pointer the file assigns such a function to (the branch, since
 --- the core reports a line only where a basic block begins, and the call is
---- usually in the middle of one). The function that picks the code at start
+--- usually in the middle of one; for a call in no `switch`, the lines from
+--- the function's first to the call, so such a function is best a short one
+--- that does nothing before it). The function that picks the code at start
 --- is not, since it runs whenever the file is loaded and the code it picks
 --- is run by the callers. A core that compiles no such function
 --- (core/vector.c on aarch64, whose VNNI code is x86's) has nothing there.
