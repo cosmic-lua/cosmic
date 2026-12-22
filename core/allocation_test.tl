@@ -727,8 +727,9 @@ local function test_vector_functions_leave_nothing_whenever_an_allocation_fails(
   assert_c_heap(bytes, blocks, "the vector functions under refusal")
 end
 
---- The `csv` virtual table holds its arguments, a window on its file and a row's cells in SQLite's allocator; a refusal
---- of any leaves no block on the C heap, and the readers and the writer of [`cosmic.csv`] read in full when none is.
+--- The `csv` virtual table holds its arguments, a window on its file, a text and a row's cells in SQLite's allocator; a
+--- refusal of any leaves no block on the C heap, and the readers and the writer of [`cosmic.csv`] read in full when none
+--- is.
 local function test_csv_leaves_nothing_whenever_an_allocation_fails(tmp: string)
   local path = tmp .. "/rows.csv"
   local text = 'a,b\n1,"x ""y"""\n' .. ("z"):rep(70000) .. ",2\n"
@@ -739,11 +740,44 @@ local function test_csv_leaves_nothing_whenever_an_allocation_fails(tmp: string)
     local db = assert(Sqlite.memory())
     assert(assert(Csv.load(db, "t", { path = path, raw = true })).count == 2)
     assert(assert(db:one("SELECT b FROM t")):text(1) == 'x "y"')
+    assert(assert(Csv.load(db, "u", { text = text, raw = true })).count == 2)
     assert(db:close())
     assert(Csv.encode(assert(Csv.decode(text))) == text and #assert(Csv.table(text)).rows == 2)
   end)
   assert(ended > 0, "a load allocates")
   assert_c_heap(bytes, blocks, "a CSV load under refusal")
+end
+
+--- A load that raises holds no text and leaves no savepoint, so a transaction can start, whatever else is refused.
+local function test_a_load_that_raises_leaves_no_text_and_no_savepoint(tmp: string)
+  local path = tmp .. "/rows.csv"
+  local text = "a,b\n1,2\n"
+  assert(Fs.write(path, text))
+  local db = assert(Sqlite.memory())
+  local count = 0
+  local sources: {Csv.Source} = { { text = text }, { path = path } }
+  for _, source in ipairs(sources) do
+    -- Made here, since a refusal outside pcall would end the test.
+    local function loads() local _, _ = Csv.load(db, "t", source) end
+    for _, once in ipairs({ true, false }) do
+      local after, refused = 0, 0
+      repeat
+        testing.fail_allocations(after, once)
+        local _, _ = pcall(loads)
+        refused = testing.allow_allocations()
+        assert(db:exec("BEGIN; DROP TABLE IF EXISTS main.t; COMMIT"))
+        after = after + 1
+      until refused == 0
+      assert(after > 1, "a load allocates")
+      count = count + after
+    end
+  end
+  for n = 1, count do
+    local held = "cosmic_csv_load_" .. tostring(n)
+    local ok, why = db:exec("CREATE VIRTUAL TABLE temp.x USING csv(held=" .. held .. ")")
+    assert(not ok and tostring(why):find("no text is held as '" .. held .. "'", 1, true) ~= nil, tostring(why))
+  end
+  assert(db:close())
 end
 
 --- A vector of four small numbers that differ by `i`, so a corpus of
