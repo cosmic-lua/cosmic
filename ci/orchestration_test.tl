@@ -12,6 +12,7 @@ local DriverFixture = require("ci.driver_fixture")
 local Fixture = require("ci.fixture")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
+local Jobs = require("ci.jobs")
 local State = require("ci.state")
 local Test = require("cosmic.test")
 
@@ -1314,18 +1315,9 @@ local function test_the_native_suite_writes_its_row_and_a_lost_row_fails_nothing
   end
 end
 
---- ci.yml's platform legs on a full run, by name: the entries of the
---- `include` list the scheduled run takes, one of
---- those the expression chooses between (internal/build/workflows_test.tl reads both).
-local function full_run_legs(platform: CiWorkflow.Job): {string: {string: string}}
-  local matrix = assert(assert(platform.strategy).matrix)
-  local include = matrix.include
-  assert(include is string, "the platform job's include is no expression")
-  -- The scheduled run's list, which a manual run of main also runs; a manual run of a branch runs the last, which
-  -- leaves macOS out.
-  local full = assert(include:match("%(github%.event_name == 'schedule' || github%.ref == 'refs/heads/main'[^)]-%) && " ..
-      "'(%[[^']-%])' || '%[[^']-%]'%) }}$"), "the legs are no run's choice: " .. include)
-  local entries, why: {{string: string}}?, string = Shape.decode_into(full, Shape.list(Shape.map(Shape.string)))
+--- ci.yml's platform legs on a full run, by name.
+local function full_run_legs(): {string: {string: string}}
+  local entries, why: {{string: string}}?, string = Shape.decode_into(Jobs.platform("full"), Shape.list(Shape.map(Shape.string)))
   assert(entries ~= nil, why)
   local legs: mut {string: {string: string}} = {}
   for _, entry in ipairs(entries) do
@@ -1387,7 +1379,7 @@ end
 local function platform_legs_and_env(): {string: {string: string}}, {string: string}
   local text = assert(Fs.read(".github/workflows/ci.yml"))
   local platform = assert(CiWorkflow.parse(text).jobs["platform"])
-  return full_run_legs(platform), assert(platform.env)
+  return full_run_legs(), assert(platform.env)
 end
 
 --- The fixed-point regression, the slowest fixture on every leg, runs

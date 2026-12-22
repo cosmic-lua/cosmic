@@ -86,19 +86,21 @@
     # main's, extracting it over the checkout. Every job that restores a
     # cache waits on this one, which restores none and fails where the
     # ref holds a cache (ci/ref_caches.tl); the gate (`ci`) checks again
-    # once they have run. It also names, from the train's commits, the share
-    # of the checked suites the train runs (ci/train_suites.tl).
-    "train-ref": {
-      if: "github.event_name == 'push' && github.ref != 'refs/heads/main'",
-      name: "train ref",
+    # once they have run. It also chooses the run's jobs (ci/jobs.tl), so a
+    # pull request, whose two jobs `platform` spells, does not wait for it.
+    jobs: {
+      if: "github.event_name != 'pull_request'",
+      name: "jobs",
       defaults: {run: {"working-directory": "ci", shell: "sh"}},
       "runs-on": "ubuntu-24.04",
       permissions: {contents: "read", actions: "read"},
       "timeout-minutes": 10,
       outputs: {
-        checked: "${{ steps.suites.outputs.checked }}",
-        join: "${{ steps.suites.outputs.join }}",
-        alone: "${{ steps.suites.outputs.alone }}",
+        platform: "${{ steps.choose.outputs.platform }}",
+        checked: "${{ steps.choose.outputs.checked }}",
+        join: "${{ steps.choose.outputs.join }}",
+        alone: "${{ steps.choose.outputs.alone }}",
+        products: "${{ steps.choose.outputs.products }}",
       },
       steps: [
         {uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"}, # v7.0.1
@@ -107,20 +109,22 @@
         {name: "fetch the pinned CI driver", run: "sh ../.github/scripts/cosmic-driver.sh"},
         {
           name: "refuse a cache the train's ref saved",
+          if: "github.event_name == 'push' && github.ref != 'refs/heads/main'",
           env: {GH_TOKEN: "${{ github.token }}"},
           run: "cosmic-ci ref-caches",
         },
         {
           name: "find the train's base on main",
           id: "base",
+          if: "github.event_name == 'push' && github.ref != 'refs/heads/main'",
           env: {SHA: "${{ github.sha }}", EVENT: "${{ github.event_name }}", REF: "${{ github.ref }}"},
           run: "cosmic-ci ceilings-base",
         },
         {
-          name: "choose the slow suites this train runs",
-          id: "suites",
-          env: {BASE: "${{ steps.base.outputs.sha }}"},
-          run: "cosmic-ci train-suites",
+          name: "choose the run's jobs",
+          id: "choose",
+          env: {BASE: "${{ steps.base.outputs.sha }}", MACOS: "${{ inputs.macos }}"},
+          run: "cosmic-ci jobs",
         },
       ],
     },
@@ -143,27 +147,18 @@
     # shows is met there, after the change landed, and holds up the
     # prerelease.
     platform: {
-      needs: ["train-ref"],
-      if: "!cancelled() && (github.event_name != 'push' || github.ref == 'refs/heads/main' || needs.train-ref.result == 'success')",
+      needs: ["jobs"],
+      if: "!cancelled() && (github.event_name == 'pull_request' || needs.jobs.result == 'success')",
       name: "${{ matrix.name }}",
       defaults: {run: {"working-directory": "ci", shell: "${{ matrix.image && 'leg-shell {0}' || 'sh' }}"}},
       strategy: {
         # Every leg runs to its end and shows every failure.
         "fail-fast": false,
-        # The legs, listed whole for each kind of run: an `include` entry
-        # naming a leg no dimension holds would start it anyway. Each
-        # `image` is the container its Linux leg runs in (ci/images/,
-        # ci-images.yml), pinned by digest, its `run` steps run as an
-        # unprivileged `runner` through `leg-shell`
-        # (.github/scripts/leg-container.sh); macOS has none. `leg` is the
-        # host a job is (its caches, its verdicts, COSMIC_WORKER), `name`
-        # the job's own; `part` is what of the leg it runs: `all`, `suite`
-        # (the native suite, its boundary, the sandbox probe and the
-        # credential proofs), `check` (the format check and the root
-        # caller's tests) or `product` (assemble and the regressions). A
-        # push's `suite` assembles too.
+        # A pull request's two jobs, and every other run's from ci/jobs.tl,
+        # which says what each value is; the two lists are held alike by
+        # internal/build/workflows_test.tl. A push's `suite` assembles too.
         matrix: {
-          include: "${{ fromJSON(github.event_name == 'pull_request' && '[{\"name\": \"linux-x86_64\", \"leg\": \"linux-x86_64\", \"part\": \"suite\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"check\", \"leg\": \"linux-x86_64\", \"part\": \"check\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}]' || github.event_name == 'push' && github.ref != 'refs/heads/main' && '[{\"name\": \"linux-x86_64\", \"leg\": \"linux-x86_64\", \"part\": \"suite\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"check\", \"leg\": \"linux-x86_64\", \"part\": \"check\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"product\", \"leg\": \"linux-x86_64\", \"part\": \"product\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"linux-aarch64\", \"leg\": \"linux-aarch64\", \"part\": \"suite\", \"runner\": \"ubuntu-24.04-arm\", \"target\": \"aarch64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"alpine-x86_64\", \"leg\": \"alpine-x86_64\", \"part\": \"suite\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-alpine@sha256:bfb230da47e113566e34d8b6a2fa1a7f60ac8b40be4e6a3212f08fcb743e9f72\"}]' || github.event_name == 'push' && '[{\"name\": \"linux-x86_64\", \"leg\": \"linux-x86_64\", \"part\": \"suite\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"check\", \"leg\": \"linux-x86_64\", \"part\": \"check\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"linux-aarch64\", \"leg\": \"linux-aarch64\", \"part\": \"suite\", \"runner\": \"ubuntu-24.04-arm\", \"target\": \"aarch64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"alpine-x86_64\", \"leg\": \"alpine-x86_64\", \"part\": \"suite\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-alpine@sha256:bfb230da47e113566e34d8b6a2fa1a7f60ac8b40be4e6a3212f08fcb743e9f72\"}]' || (github.event_name == 'schedule' || github.ref == 'refs/heads/main' || inputs.macos) && '[{\"name\": \"linux-x86_64\", \"leg\": \"linux-x86_64\", \"part\": \"all\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"linux-aarch64\", \"leg\": \"linux-aarch64\", \"part\": \"all\", \"runner\": \"ubuntu-24.04-arm\", \"target\": \"aarch64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"macos-aarch64\", \"leg\": \"macos-aarch64\", \"part\": \"all\", \"runner\": \"macos-15\", \"target\": \"aarch64-macos\", \"image\": \"\"}, {\"name\": \"alpine-x86_64\", \"leg\": \"alpine-x86_64\", \"part\": \"all\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-alpine@sha256:bfb230da47e113566e34d8b6a2fa1a7f60ac8b40be4e6a3212f08fcb743e9f72\"}]' || '[{\"name\": \"linux-x86_64\", \"leg\": \"linux-x86_64\", \"part\": \"all\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"linux-aarch64\", \"leg\": \"linux-aarch64\", \"part\": \"all\", \"runner\": \"ubuntu-24.04-arm\", \"target\": \"aarch64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"alpine-x86_64\", \"leg\": \"alpine-x86_64\", \"part\": \"all\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-alpine@sha256:bfb230da47e113566e34d8b6a2fa1a7f60ac8b40be4e6a3212f08fcb743e9f72\"}]') }}",
+          include: "${{ fromJSON(github.event_name == 'pull_request' && '[{\"name\": \"linux-x86_64\", \"leg\": \"linux-x86_64\", \"part\": \"suite\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"check\", \"leg\": \"linux-x86_64\", \"part\": \"check\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}]' || needs.jobs.outputs.platform) }}",
         },
       },
       "runs-on": "${{ matrix.runner }}",
@@ -202,7 +197,7 @@
         # run with `every_test` run every test (orchestration.tl's
         # `stands`), as does main tested alone (ci/train.tl), whose saved
         # verdicts would hide what broke.
-        COSMIC_CI_EVENT: "${{ needs.train-ref.outputs.alone == 'run' && 'alone' || (github.event_name == 'schedule' && github.event.schedule != '41 3 * * 0' || github.event_name == 'workflow_dispatch' && !inputs.every_test) && 'push' || github.event_name }}",
+        COSMIC_CI_EVENT: "${{ needs.jobs.outputs.alone == 'run' && 'alone' || (github.event_name == 'schedule' && github.event.schedule != '41 3 * * 0' || github.event_name == 'workflow_dispatch' && !inputs.every_test) && 'push' || github.event_name }}",
       },
       steps: [
         {
@@ -640,13 +635,13 @@
     # nothing. Elsewhere each phase is one job, whose checked run checks
     # the C functions too, which a share cannot.
     checked: {
-      needs: ["train-ref"],
-      if: "!cancelled() && (github.event_name != 'push' || github.ref == 'refs/heads/main' || needs.train-ref.result == 'success') && github.event_name != 'pull_request' && (github.event_name != 'push' || github.ref != 'refs/heads/main')",
+      needs: ["jobs"],
+      if: "!cancelled() && (github.event_name == 'pull_request' || needs.jobs.result == 'success') && github.event_name != 'pull_request' && (github.event_name != 'push' || github.ref != 'refs/heads/main')",
       name: "${{ matrix.name }}",
       strategy: {
         "fail-fast": false,
         matrix: {
-          include: "${{ fromJSON(needs.train-ref.outputs.checked || (github.event_name == 'schedule' || github.ref == 'refs/heads/main') && '[{\"name\": \"linux-x86_64-checked\", \"phase\": \"checked\", \"worker\": \"linux-x86_64-checked\", \"shard\": \"\"}, {\"name\": \"linux-x86_64-checked-narrowing\", \"phase\": \"narrowing\", \"worker\": \"linux-x86_64-checked-narrowing\", \"shard\": \"\"}]' || '[{\"name\": \"linux-x86_64-checked-1\", \"phase\": \"checked\", \"worker\": \"linux-x86_64-checked\", \"shard\": \"1/3\"}, {\"name\": \"linux-x86_64-checked-2\", \"phase\": \"checked\", \"worker\": \"linux-x86_64-checked\", \"shard\": \"2/3\"}, {\"name\": \"linux-x86_64-checked-3\", \"phase\": \"checked\", \"worker\": \"linux-x86_64-checked\", \"shard\": \"3/3\"}, {\"name\": \"linux-x86_64-checked-narrowing-1\", \"phase\": \"narrowing\", \"worker\": \"linux-x86_64-checked-narrowing\", \"shard\": \"1/3\"}, {\"name\": \"linux-x86_64-checked-narrowing-2\", \"phase\": \"narrowing\", \"worker\": \"linux-x86_64-checked-narrowing\", \"shard\": \"2/3\"}, {\"name\": \"linux-x86_64-checked-narrowing-3\", \"phase\": \"narrowing\", \"worker\": \"linux-x86_64-checked-narrowing\", \"shard\": \"3/3\"}]') }}",
+          include: "${{ fromJSON(needs.jobs.outputs.checked) }}",
         },
       },
       defaults: {run: {"working-directory": "ci", shell: "leg-shell {0}"}},
@@ -662,7 +657,7 @@
         COSMIC_CI_NARROWING_SHARD: "${{ matrix.shard }}",
         COSMIC_CI_REQUIRE_SANDBOX: "1",
         COSMIC_CI_DECLARED_KEYS: "0",
-        COSMIC_CI_EVENT: "${{ needs.train-ref.outputs.alone == 'run' && 'alone' || (github.event_name == 'schedule' && github.event.schedule != '41 3 * * 0' || github.event_name == 'workflow_dispatch' && !inputs.every_test) && 'push' || github.event_name }}",
+        COSMIC_CI_EVENT: "${{ needs.jobs.outputs.alone == 'run' && 'alone' || (github.event_name == 'schedule' && github.event.schedule != '41 3 * * 0' || github.event_name == 'workflow_dispatch' && !inputs.every_test) && 'push' || github.event_name }}",
       },
       steps: [
         {
@@ -799,7 +794,7 @@
     # since a skipped required check passes.
     ci: {
       name: "${{ github.event_name == 'push' && 'ci' || 'gate' }}",
-      needs: ["train-ref", "platform", "checked"],
+      needs: ["jobs", "platform", "checked"],
       if: "always() && !(cancelled() && github.event_name == 'pull_request')",
       "runs-on": "ubuntu-24.04",
       # actions: to list the train's ref's caches again.
@@ -838,14 +833,14 @@
           env: {
             RESULT: "${{ needs.platform.result }}",
             CHECKED: "${{ (github.event_name == 'pull_request' || github.event_name == 'push' && github.ref == 'refs/heads/main') && 'success' || needs.checked.result }}",
-            TRAIN_REF: "${{ github.event_name == 'push' && github.ref != 'refs/heads/main' && needs.train-ref.result || 'success' }}",
+            JOBS: "${{ github.event_name == 'pull_request' && 'success' || needs.jobs.result }}",
             # A run on a tag fails: its head_branch is the tag's name, so one
             # on a tag named main would read as main's to prerelease.yml, and
             # it restores caches from the tag's scope, which a run of other
             # code on that tag may have saved.
             REF_TYPE: "${{ github.ref_type }}",
           },
-          run: "echo \"train ref: $TRAIN_REF; legs: $RESULT; checked suites: $CHECKED; ref type: $REF_TYPE\"; [ \"$REF_TYPE\" != tag ] && [ \"$TRAIN_REF\" = success ] && [ \"$RESULT\" = success ] && [ \"$CHECKED\" = success ]",
+          run: "echo \"jobs: $JOBS; legs: $RESULT; checked suites: $CHECKED; ref type: $REF_TYPE\"; [ \"$REF_TYPE\" != tag ] && [ \"$JOBS\" = success ] && [ \"$RESULT\" = success ] && [ \"$CHECKED\" = success ]",
         },
         {
           name: "bootstrap the pinned provenance driver",
@@ -861,7 +856,7 @@
         {
           name: "download the C functions each checked share did not enter",
           id: "unentered-download",
-          if: "needs.checked.result == 'success' && (github.event_name == 'push' && needs.train-ref.outputs.join == 'run' || github.event_name == 'workflow_dispatch') && github.ref != 'refs/heads/main'",
+          if: "needs.checked.result == 'success' && needs.jobs.outputs.join == 'run'",
           "continue-on-error": true,
           uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333", # v8.0.2
           with: {pattern: "checked-unentered-*", "merge-multiple": true, path: "${{ runner.temp }}/checked-unentered"},
@@ -909,7 +904,7 @@
           name: "compare the Cosmic bytes executed on every native host",
           if: "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'",
           "working-directory": "ci",
-          env: {COSMIC_CI_PRODUCTS: "${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || inputs.macos)) && '4' || '3' }}"},
+          env: {COSMIC_CI_PRODUCTS: "${{ needs.jobs.outputs.products }}"},
           run: "cosmic-ci provenance",
         },
         {
