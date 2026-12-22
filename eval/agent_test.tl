@@ -49,13 +49,21 @@ local function test_the_command_line_names_tools_a_fixture_and_tasks()
   assert(assert(options({ "--tool", "a=/c", "--fixture", "/f", "--out", "/o" }).tools[1]).effort == nil)
   assert(assert(options({ "--tool", "a=cosmic", "--fixture", "/f", "--out", "/o" }).tools[1]).path == "cosmic")
   assert(Agent.parse({ "--tool", "a=/c", "--effort", "a=hard", "--fixture", "/f", "--out", "/o" }) == nil)
-  assert(Agent.parse({ "--effort", "a=low", "--tool", "a=/c", "--fixture", "/f", "--out", "/o" }) == nil)
+  -- An option may name a tool given after it, but not one that is not given.
+  assert(assert(options({ "--effort", "a=low", "--tool", "a=/c", "--fixture", "/f", "--out", "/o" }).tools[1]).effort == "low")
+  for _, option in ipairs({ "--effort", "--drop", "--against-as" }) do
+    assert(Agent.parse({ "--tool", "a=/c", option, "z=low", "--against", "/x", "--fixture", "/f", "--out", "/o" }) == nil, option)
+  end
+  for _, option in ipairs({ "--arm", "--control", "--commands" }) do
+    assert(Agent.parse({ "--tool", "a=/c", option, "z", "--fixture", "/f", "--out", "/o" }) == nil, option)
+  end
   for _, bad in ipairs({ { "--fixture", "/f", "--out", "/o" }, { "--tool", "t=/c", "--out", "/o" },
       { "--tool", "t", "--fixture", "/f", "--out", "/o" }, { "--tool", "t=/c", "--tool", "t=/d", "--fixture", "/f",
           "--out", "/o" }, { "--tool", "t=/c", "--fixture", "/f", "--out", "/o", "--tasks", "nope" },
       { "--tool", "t=/c", "--fixture", "/f", "--out", "/o", "--reps", "0" }, { "--tool" },
       { "--tool", "t=bin/cosmic", "--fixture", "/f", "--out", "/o" }, { "--tool", "t=/c", "--fixture", "f", "--out", "/o" },
-      { "--tool", "t=/c", "--fixture", "/f", "--out", "evals/x" } }) do
+      { "--tool", "t=/c", "--fixture", "/f", "--out", "evals/x" }, { "--tool", "t=/c", "--fixture", "/f", "--out", "/o",
+          "word" }, { "--tool", "t=/c", "--fixture", "/f", "--out", "/o", "--drop", "," } }) do
     assert(Agent.parse(bad) == nil, table.concat(bad, " "))
   end
 end
@@ -222,7 +230,6 @@ end
 --- `--control` names a tool given before it; the report puts each other tool against the controls' spread, and
 --- shows the tuned tasks apart from the held-out ones.
 local function test_a_report_puts_a_tool_against_its_controls_and_the_held_out_tasks_apart()
-  assert(Agent.parse({ "--control", "a", "--tool", "a=/c", "--fixture", "/f", "--out", "/o" }) == nil)
   local controlled = assert(options({ "--tool", "a=/c", "--tool", "b=/c", "--control", "a", "--fixture", "/f", "--out", "/o" }).controls)
   assert(controlled[1] == "a")
   local tune: Agent.Task = { name = "tune", prompt = "p", truth = "t", check = "c" }
@@ -855,7 +862,6 @@ end
 local function test_a_task_of_a_testdata_project_copies_it_and_runs_its_setup()
   local base = { "--tool", "t=/c", "--fixture", "/f", "--out", "/o", "--tasks", "shop-make-build", "--reps", "1" }
   assert(Agent.parse(base) == nil)
-  assert(Agent.parse({ "--commands", "t", "--tool", "t=/c", "--fixture", "/f", "--out", "/o" }) == nil)
   assert(Agent.parse({ "--tool", "t=/c", "--testdata", "td", "--fixture", "/f", "--out", "/o" }) == nil)
   local o = options({ "--tool", "t=/c", "--tool", "u=/d", "--commands", "t", "--testdata", "/td", "--fixture", "/f",
     "--out", "/o", "--tasks", "shop-make-build", "--reps", "1" })
@@ -1132,7 +1138,7 @@ local function test_a_template_task_draws_its_target_by_the_seed_the_task_and_th
   assert(Agent.bound(plain, 7, 1) == plain)
   assert(options({ "--tool", "a=/a", "--fixture", "/f", "--out", "/o", "--seed", "3" }).seed == 3)
   local bad, why = Agent.parse({ "--tool", "a=/a", "--fixture", "/f", "--out", "/o", "--seed", "-1" })
-  assert(bad == nil and why:find("--seed takes an integer", 1, true) ~= nil, why)
+  assert(bad == nil and why:find("--seed takes a whole number, at least 0", 1, true) ~= nil, why)
 end
 
 local function test_at_least_eight_tasks_are_templates_and_every_target_fills_every_name()
@@ -1220,4 +1226,113 @@ local function test_the_seed_reaches_each_runs_target_and_each_target_has_its_tr
   end
   assert(#one_truths == n and n > 1, tostring(#one_truths))
   assert(#two_truths >= 1 and table.concat(one, ",") ~= table.concat(two, ","), table.concat(one, ","))
+end
+
+--- What the tool of the tests of `--drop` prints: a prompt whose AGENTS.md shows a tool too, then the run tool.
+local RUN_TEXT <const> = "Run a program.\n- Host.sed(x): a\n- Host.sort(y): b\n- `..` joins\nlast"
+
+--- [`Agent.ablate`] of a tool with `drop` through a fake whose `agent prompt` prints `RUN_TEXT`, or the text given it
+--- where `takes`: what it answered, the text it wrote, and the command lines it ran.
+local function ablated(drop: string?, takes: boolean): (boolean, string, string?, {string})
+  local wrote: string? = nil
+  local ran: mut {string} = {}
+  local system: Agent.System = {
+    retarget = function(_: string, _: string, _: string) end,
+    fresh = function(prefix: string): string return "/tmp/" .. prefix end,
+    discard = function(_: string) end,
+    run = function(argv: {string}, _: string, _: {string: string}?, _: integer): Agent.Output
+      local line = table.concat(argv, " ")
+      ran[#ran + 1] = line
+      local text = RUN_TEXT
+      if argv[4] == "--run-text" then
+        if not takes then
+          return { code = 2, stdout = "", stderr = "no such option: --run-text\n" }
+        end
+        text = assert(wrote)
+      end
+      return { code = 0, stdout = '<tool name="run">\nnot this\n</tool>\n\n<tool name="run">\n' .. text .. "\n</tool>\n",
+        stderr = "" }
+    end,
+    spent = function(_: string, _: string): Agent.Spent? return nil end,
+    put = function(path: string, text: string)
+      assert(path == "/o/a/run_text.txt", path)
+      wrote = text
+    end,
+    serve = function(_: {string}, _: string, _: string, _: integer): (string, function()) | (nil, string)
+      return nil, "none"
+    end,
+  }
+  local ok, why = Agent.ablate({ name = "a", path = "/c", drop = drop, commands = true }, "/o", system, {})
+  return ok ~= nil, tostring(why), wrote, ran
+end
+
+local function test_dropped_bullets_are_taken_out_of_the_tools_own_run_text()
+  local ok, why, wrote, ran = ablated("Host.sed,`..`", true)
+  assert(ok, why)
+  assert(wrote == "Run a program.\n- Host.sort(y): b\nlast", wrote)
+  assert(#ran == 2 and ran[1] == "/c agent prompt --commands" and
+      ran[2] == "/c agent prompt --run-text /o/a/run_text.txt --commands", table.concat(ran, "; "))
+  local none, _, nothing, idle = ablated(nil, true)
+  assert(none and nothing == nil and #idle == 0)
+  -- Two prefixes may start the same bullet.
+  assert(Agent.without_bullets(RUN_TEXT, "Host.s,Host.sed") == "Run a program.\n- `..` joins\nlast")
+end
+
+local function test_a_drop_that_starts_no_bullet_is_refused_before_any_run()
+  for _, typo in ipairs({ "Host.sed,Host.nope", "sed", "Run" }) do
+    local ok, why, wrote, ran = ablated(typo, true)
+    assert(not ok and wrote == nil and #ran == 1, typo)
+    assert(why:find("tool a: no bullet of the run text starts with " .. (typo:match("[^,]+$") or ""), 1, true) ~= nil, why)
+  end
+  -- So is a tool that takes no text.
+  local ok, why = ablated("Host.sed", false)
+  assert(not ok and why:find("no such option: --run-text", 1, true) ~= nil, why)
+end
+
+local function test_a_run_the_database_refuses_once_is_put_again()
+  local tries, told = 0, 0
+  local function put_after(failures: integer): function(): (true) | (nil, string)
+    tries, told = 0, 0
+    return function(): (true) | (nil, string)
+      tries = tries + 1
+      if tries <= failures then return nil, "database is locked" end
+      return true
+    end
+  end
+  local function failed(why: string)
+    assert(why == "database is locked")
+    told = told + 1
+  end
+  assert(Agent.keep(put_after(1), failed))
+  assert(tries == 2 and told == 1)
+  local ok, why = Agent.keep(put_after(100), failed)
+  assert(ok == nil and why == "database is locked" and tries == 5 and told == 4, tostring(tries))
+end
+
+--- What `agent ask` is given for a task of `name`, for a tool with a dropped bullet.
+local function asked_for(name: string): string
+  local o = options({ "--tool", "t=/c", "--drop", "Host.sed", "--fixture", "/f", "--out", "/o", "--tasks", name, "--reps", "1" })
+  local asked = ""
+  local system: Agent.System = {
+    retarget = function(_: string, _: string, _: string) end,
+    fresh = function(prefix: string): string return "/tmp/" .. prefix .. "1" end,
+    discard = function(_: string) end,
+    run = function(argv: {string}, _: string, _: {string: string}?, _: integer): Agent.Output
+      if argv[2] == "agent" then asked = table.concat(argv, " ") end
+      return { code = 0, stdout = "", stderr = "" }
+    end,
+    spent = function(_: string, _: string): Agent.Spent? return nil end,
+    put = function(_: string, _: string) end,
+    serve = function(_: {string}, _: string, _: string, _: integer): (string, function()) | (nil, string)
+      return nil, "none"
+    end,
+  }
+  local _ = Agent.execute(o, system, "k", {}, function(_: string, _: string) end)
+  return asked
+end
+
+local function test_a_task_that_changes_sources_is_granted_them_and_a_dropped_bullet_gives_a_text()
+  assert(asked_for("append-many"):find("--grant .:rwxc --run-text /o/t/run_text.txt Add the line", 1, true) ~= nil,
+    asked_for("append-many"))
+  assert(asked_for("todos"):find("--grant", 1, true) == nil)
 end
