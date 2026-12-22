@@ -6,11 +6,13 @@
 --- state's allocator, the box's included. Another core has no such mark,
 --- so this module requires `checked`.
 
+local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local testing = require("internal.cosmic.testing")
+local tls = require("internal.cosmic.tls")
 
-Test.policy{ requires = { "checked" } }
+Test.policy{ requires = { "checked" }, grants = { { path = "testdata/tls", letters = "r" } } }
 
 --- A read's peak: what the heap gained at most while `read` ran.
 local function peak_of(read: function(): string): integer, string
@@ -64,4 +66,35 @@ local function test_a_big_read_is_whole_and_a_small_one_after_it_its_own(tmp: st
   assert(sys.read(fd, 1 << 16) == big:sub(1, 1 << 16))
   assert(sys.read(fd, 3) == big:sub((1 << 16) + 1, (1 << 16) + 3))
   local _, _ = sys.close(fd)
+end
+
+--- The fixture `name` of testdata/tls.
+local function fixture(name: string): string
+  return (assert(Fs.read("testdata/tls/" .. name)))
+end
+
+--- A read of a TLS session allocates about what it returns too, whatever
+--- came behind the first record -- another small one, the peer's end --
+--- so that a request's memory hangs on no race between them.
+local function test_a_small_tls_read_allocates_what_it_returns()
+  local server <close> = assert(tls.session(assert(tls.config({ { cert = fixture("a.pem"), key = fixture("a.key") } })), false))
+  local client <close> = assert(tls.session(assert(tls.client(fixture("ca.pem"))), false, "localhost"))
+  for _ = 1, 10 do
+    local done, _, _ = client:handshake()
+    server:feed(client:drain())
+    local over, _, _ = server:handshake()
+    client:feed(server:drain())
+    if done and over then break end
+  end
+  -- What a session makes once is made by a read before.
+  assert(server:write("first", 1) == 5)
+  client:feed(server:drain())
+  assert(client:read(1 << 16) == "first")
+  assert(server:write("one", 1) == 3)
+  assert(server:write("two", 1) == 3)
+  assert(server:close_notify())
+  client:feed(server:drain())
+  local peak, got = peak_of(function(): string return assert(client:read(1 << 16)) end)
+  assert(got == "onetwo", got)
+  assert(peak < 4096, "a read of 6 bytes allocated " .. tostring(peak))
 end
