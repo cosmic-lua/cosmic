@@ -1554,9 +1554,13 @@ end
 --- With no `max_bytes`, a body over 16 MiB is refused: this one only says
 --- it is, and is refused before a byte of it is awaited.
 local function test_a_body_over_the_default_limit_is_refused_unread()
-  local head = "HTTP/1.1 200 OK\r\nContent-Length: " .. tostring((16 << 20) + 1) .. "\r\nConnection: close\r\n\r\n"
-  local got, why = Http.get(url, { timeout_ns = Clock.seconds(60), script = { head } })
-  assert(got == nil and tostring(why) == "http: the body is longer than opts.max_bytes, 16777216 bytes", why)
+  -- The others are of more digits than Fields.length takes, the last
+  -- more than an integer holds.
+  for _, length in ipairs({ tostring((16 << 20) + 1), "1000000000000000000", "99999999999999999999" }) do
+    local head = "HTTP/1.1 200 OK\r\nContent-Length: " .. length .. "\r\nConnection: close\r\n\r\n"
+    local got, why = Http.get(url, { timeout_ns = Clock.seconds(60), script = { head } })
+    assert(got == nil and tostring(why) == "http: the body is longer than opts.max_bytes, 16777216 bytes", why)
+  end
 end
 
 --- The decoded bytes count against `max_bytes`, not the compressed ones.

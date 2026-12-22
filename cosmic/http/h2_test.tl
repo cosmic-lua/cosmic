@@ -5,6 +5,7 @@ local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local H2 = require("cosmic.http.h2")
 local Hpack = require("cosmic.http.hpack")
+local h2_rules = require("cosmic.http.h2_rules")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
@@ -1163,4 +1164,22 @@ local function test_frames_up_to_256_kib_are_read_and_a_large_header_frame_is_re
     local second, why = client:request({ method = "GET", path = "/head", authority = "a" })
     assert(second == nil and why.message:find("past", 1, true) ~= nil, tostring(why))
   end, { max_header_list_bytes = 1024 })
+end
+
+--- [`h2_rules.error_name`] names each code of RFC 9113 section 7 as the
+--- constant of [`H2`] that holds it.
+local function test_each_error_code_is_named_as_its_constant()
+  local codes: {string: integer} = {
+    NO_ERROR = H2.NO_ERROR, PROTOCOL_ERROR = H2.PROTOCOL_ERROR, INTERNAL_ERROR = H2.INTERNAL_ERROR,
+    FLOW_CONTROL_ERROR = H2.FLOW_CONTROL_ERROR, SETTINGS_TIMEOUT = H2.SETTINGS_TIMEOUT,
+    STREAM_CLOSED = H2.STREAM_CLOSED, FRAME_SIZE_ERROR = H2.FRAME_SIZE_ERROR,
+    REFUSED_STREAM = H2.REFUSED_STREAM, CANCEL = H2.CANCEL, COMPRESSION_ERROR = H2.COMPRESSION_ERROR,
+    CONNECT_ERROR = H2.CONNECT_ERROR, ENHANCE_YOUR_CALM = H2.ENHANCE_YOUR_CALM,
+    INADEQUATE_SECURITY = H2.INADEQUATE_SECURITY, HTTP_1_1_REQUIRED = H2.HTTP_1_1_REQUIRED,
+  }
+  for code = 0, 0xd do
+    local name = h2_rules.error_name(code)
+    assert(codes[name] == code, ("0x%x is named %s"):format(code, name))
+  end
+  assert(h2_rules.error_name(0xe) == "error 0xe")
 end

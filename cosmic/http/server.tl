@@ -885,7 +885,7 @@ local function compressed(min_bytes: integer, accepts: string?, reply: Server.Re
   if body is string then
     size = #body
   else
-    size = math.tointeger(tonumber(joined(headers, "content-length"))) or reply.length
+    size = Fields.length(joined(headers, "content-length")) or reply.length
   end
   if size ~= nil and size < min_bytes then return reply end
   local coding = Server.encoding(accepts)
