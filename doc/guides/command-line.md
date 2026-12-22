@@ -22,10 +22,10 @@ which is checked with the chunk. Nothing is bound for it. The words after
 the chunk are its `...`, each a `string?`, and an integer it returns is
 the exit code. A table it returns is printed as JSON, and it exits 0.
 The last expression of the chunk is what it returns, as if `return` stood
-before it: `cosmic -e 'local x = 2 ; x + 1'` exits 3. A file
-does the same, but it is a module, so the value must be one with a declared
-type, such as a function or a record: `x + 1` there is refused
-(`export_not_declared`).
+before it: `cosmic -e 'local x = 2 ; x + 1'` exits 3. The
+last expression of a file is its value too, but a file is a module, so it
+must have a declaration: `x + 1` is refused there (`export_not_declared`,
+and `cosmic docs language` has the rule).
 A name the chunk never uses is let pass: a run is not a review, and
 `cosmic fix` still refuses it in a file.
 

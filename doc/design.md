@@ -290,8 +290,9 @@ are two headers in the same grammar:
   child. only cosmic's own tree may require it. in the standard library,
   [`cosmic.child`], [`cosmic.proc`], [`cosmic.poll`], [`cosmic.signal`],
   [`cosmic.sandbox`] and [`cosmic.http.h1`] do. in internal/build, what
-  starts, holds or runs a test's worker does, and so does
-  [`internal/build/compile_fanout.tl`].
+  starts, holds or runs a test's worker does, with
+  [`internal/build/compile_fanout.tl`] and
+  [`internal/build/sandbox_probe.tl`].
 
 the annotation grammar is LuaCATS: `---@param`, `---@return`,
 `---@class`, `---@field`. the cosmopolitan fork's `definitions.lua`
@@ -1705,7 +1706,7 @@ certificate. it is identical on every machine, and only a pinned bump
 moves it. the core parses it once. a TLS connection, a proxy's
 too, verifies against the roots of the authorities that issue for most of
 the web ([`Http.minimal_roots`]), or against the whole bundle where the
-program or `COSMIC_CA_ROOTS` says "mozilla". `SSL_CERT_FILE` adds certificates
+program, its build (`--roots`) or `COSMIC_CA_ROOTS` says "mozilla". `SSL_CERT_FILE` adds certificates
 for the corporate-proxy case, without making per-machine trust the
 default.
 
@@ -2061,7 +2062,6 @@ with the status `proposed`.
 [`cosmic.clock`]: ../cosmic/clock.tl
 [`cosmic.env`]: ../cosmic/env.tl
 [`cosmic.errors`]: ../cosmic/errors.tl
-[`cosmic.fs.walk`]: ../cosmic/fs.tl
 [`cosmic.fs`]: ../cosmic/fs.tl
 [`cosmic.bigint`]: ../cosmic/bigint.tl
 [`cosmic.hash`]: ../cosmic/hash.tl

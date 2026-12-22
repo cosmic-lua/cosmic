@@ -704,8 +704,8 @@ return main
 
 -- the test
 local Fake = require("cosmic.fake")
-local _ = require("build.git_fake")
-local program = assert(Fake.build(tmp .. "/fake", "build.git_fake"))
+local _ = require("internal.build.git_fake")
+local program = assert(Fake.build(tmp .. "/fake", "internal.build.git_fake"))
 assert(Fake.place(program, tmp .. "/bin/git", "abc1234"))
 ```
 
