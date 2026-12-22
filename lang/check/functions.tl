@@ -247,8 +247,12 @@ end
 function Functions.function_body(ctx: Ctx, params: {Ast.Param}, body: Ast.Block, ft: Type, names: {string}, whole: Ast.Node,
                                  declared: boolean, fn_id: integer, owner: string)
   read_at_creation(ctx, fn_id, whole)
-  if ctx.quiet > 0 then
-    -- A pass that is settling a loop reports nothing, and a function's body changes nothing of the code around it.
+  -- A quiet walk reports nothing, and the body of a function changes nothing of the code around it but a table that
+  -- has no type yet, which a store in the body gives one.
+  if ctx.quiet > 0 and (ctx.unfilled_n == 0 or not Ast.any(body, function(n: Ast.Node): boolean
+    local id = if n.kind == "Name" then n.binding else nil end
+    return id ~= nil and ctx.unfilled[id] ~= nil
+  end)) then
     return
   end
   local f: Fn? = (ft.tag == "fn") and ft or nil -- checked: and_ternary

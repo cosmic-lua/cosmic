@@ -65,14 +65,6 @@ local function fill(ctx: Ctx, id: integer, t: Type)
   if lit == nil then
     return
   end
-  local asked = ctx.asked_fills[id]
-  if asked ~= nil and asked ~= t and t.tag ~= "invalid" and ctx.quiet == 0 then
-    -- A quiet walk skips the bodies of functions, so it took a later store for the first, and the facts it settled on
-    -- (and the calls it found to run no code) go by that.
-    report(ctx, "literal_needs_type", lit, "a function stores the first value in this table, and the loop or the test of an " ..
-        "index around it uses the table too, so that value does not say its type", FIX)
-    t = ctx.invalid
-  end
   ctx.unfilled[id] = nil
   ctx.unfilled_literals[lit.id] = nil
   ctx.unfilled_n = ctx.unfilled_n - 1
@@ -176,9 +168,8 @@ function Unfilled.named(s: Ast.Assign, id: integer, beside: integer?): boolean
   return false
 end
 
---- Walks quietly (`ctx.quiet`), ahead of the walk that reports, and leaves each local that was unfilled before as it was,
---- and the schemas SQL may still be read against: the walk that reports then finds a read before a store first. What the
---- quiet walk made of a local is kept, for [`fill`] to hold the walk that reports to it.
+--- Walks quietly (`ctx.quiet`), ahead of the walk that reports, and leaves each local that was unfilled before as it was: the
+--- walk that reports then reaches a read before a store first, and gives the table the type the quiet walk gave it.
 function Unfilled.quietly(ctx: Ctx, walk: function())
   local before: mut {integer: Ast.Table} = {}
   if ctx.unfilled_n > 0 then
@@ -186,21 +177,10 @@ function Unfilled.quietly(ctx: Ctx, walk: function())
       before[id] = lit
     end
   end
-  local unread = ctx.unread_schemas
-  local own: mut {Types.Decl: boolean} = {}
-  for decl, on in pairs(unread) do
-    own[decl] = on
-  end
-  ctx.unread_schemas = own
   ctx.quiet = ctx.quiet + 1
   walk()
   ctx.quiet = ctx.quiet - 1
-  ctx.unread_schemas = unread
   for id, lit in pairs(before) do
-    local given = ctx.vars[id]
-    if ctx.unfilled[id] == nil and given ~= nil then
-      ctx.asked_fills[id] = given
-    end
     Unfilled.declare(ctx, id, lit)
   end
 end
