@@ -25,6 +25,7 @@ local PrereleaseGate = require("ci.prerelease_gate")
 local PrereleaseSweep = require("ci.prerelease_sweep")
 local ReleasePromote = require("ci.release_promote")
 local Runner = require("ci.runner")
+local Runs = require("ci.runs")
 local Report = require("ci.report")
 local State = require("ci.state")
 local Train = require("ci.train")
@@ -148,6 +149,8 @@ local commands: {string:Command} = {
     usage = "NAME IMAGE RUNNER STARTED", handler = HostId.command },
   ["changed-paths"] = { about = "name the paths this pull request changed since its merge base with main, for a format check of those alone",
     usage = "", handler = ChangedPaths.command },
+  runs = { about = "print CI's runs of the last days as CSV, a line each, from GitHub's API",
+    usage = "[options]", spec = Runs.spec(), options = Runs.command },
   jobs = { about = "choose the jobs this run of ci.yml has, from its event, its branch and a train's commits",
     usage = "", handler = Jobs.command },
   ["find-jobs"] = { about = "choose the commits of a failed train that this run of find.yml tests, from its branch's last commit",

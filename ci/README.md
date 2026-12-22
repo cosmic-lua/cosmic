@@ -632,6 +632,12 @@ a re-run of either job more than seven days later cannot download them.
 last week; a run whose artifacts expired it reports from its step times
 alone.
 
+For a question about many runs, `driver.tl runs` ([`ci/runs.tl`]) prints one CSV
+line for each run of the last days, which `cosmic sql` reads:
+
+    bin/cosmic ci/driver.tl runs --days 7 --event push > runs.csv
+    bin/cosmic sql "SELECT conclusion, count(*), avg(seconds) FROM runs GROUP BY 1" runs.csv
+
 A download that fails its job (the `ci` join's products and
 prerelease.yml's) is tried
 twice, because the artifact service fails a request now and then and a
@@ -691,6 +697,7 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/run-local`]: run-local
 [`ci/run_local.tl`]: run_local.tl
 [`ci/run_local_proof.tl`]: run_local_proof.tl
+[`ci/runs.tl`]: runs.tl
 [`ci/strict-files.txt`]: strict-files.txt
 [`ci/suite_output.tl`]: suite_output.tl
 [`ci/train.tl`]: train.tl
