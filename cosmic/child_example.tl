@@ -16,11 +16,6 @@ local Test = require("cosmic.test")
 --- shell.
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
 
--- TODO: confine the processes these examples start, once an example
--- may declare what its processes need, as a test does through
--- internal.build.confine's `confine`: examples are shown by `cosmic docs`, and may
--- not import internal.build.confine.
-
 local Example = {} -- checked: literal_needs_type
 
 --- Several children at once, and Ctrl-C ends them before it ends this

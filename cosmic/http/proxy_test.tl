@@ -187,9 +187,10 @@ local function served(call: function(clear: integer, secure: integer, asked: Ask
         local made: Asked = { origin = secure, clear = clear, refusal = nil, login = nil, code = nil, seen = {} }
         asked = made
         Poll.spawn(function()
+          local before = Client.teal
           Client.teal = teal
           local ok, why = pcall(call, clear, secure, made)
-          Client.teal = false
+          Client.teal = before
           server:stop()
           assert(ok, (if teal then "teal: " else "curl: " end) .. tostring(why) .. "\n" .. table.concat(said, "\n"))
         end)
@@ -323,7 +324,6 @@ local function test_a_kept_connection_serves_its_own_proxy_alone()
 end
 
 local function test_a_proxy_that_is_no_url_or_of_another_scheme_fails_and_names_its_variable()
-  Client.teal = true
   local cases: {string:string} = { ["socks4://hunter2.test:1"] = "socks4", ["http://a b:hunter2@x"] = "holds no URL of a proxy",
     ["http://bob:77#hunter2@x.test"] = "holds no URL of a proxy", ["http://bob:77/hunter2@x.test"] = "holds no URL of a proxy",
     ["http://u:hunter2%zz@x.test"] = "%25", ["http://u:hunter2@x.test:0"] = "port 0" }
@@ -335,7 +335,6 @@ local function test_a_proxy_that_is_no_url_or_of_another_scheme_fails_and_names_
       assert(tostring(why):find("hunter2", 1, true) == nil, tostring(why))
     end)
   end
-  Client.teal = false
 end
 
 --- [`Proxy.of`]'s choice for `url`'s scheme and `host`, as the variable
@@ -394,9 +393,10 @@ end
 
 --- What the client in Teal makes of `call`.
 local function teal(call: function())
+  local before = Client.teal
   Client.teal = true
   local ok, why = pcall(call)
-  Client.teal = false
+  Client.teal = before
   assert(ok, tostring(why))
 end
 
@@ -494,10 +494,8 @@ end
 --- The system reads such a number as an address, which no rule here
 --- would know for this machine's.
 local function test_a_host_that_is_a_number_but_no_address_is_refused()
-  Client.teal = true
   for _, host in ipairs({ "127.1", "2130706433", "0x7f000001", "0177.0.0.1", "127.0.0.0x1", "1.2.3.4.5" }) do
     local got, why = Http.get("http://" .. host .. "/", { timeout_ns = Clock.seconds(20) })
     assert(got == nil and tostring(why):find("no address in full", 1, true) ~= nil, host .. ": " .. tostring(why))
   end
-  Client.teal = false
 end

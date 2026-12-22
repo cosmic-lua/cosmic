@@ -352,7 +352,9 @@ exists.
 - HTTP/1.1 framing and DNS started in C on the second half of that
   rule. curl and c-ares are each fuzzed upstream (OSS-Fuzz).
   [`cosmic.http`] needed a TLS client, AWS-LC under curl, before a
-  Teal one could be written and fuzzed.
+  Teal one could be written and fuzzed. its client is Teal now, over
+  [`cosmic.net`]. curl stays in the tree until that client has served
+  one driver pin.
 - JSON starts in C on the same half. every program that talks to a
   service parses it. yyjson is fuzzed upstream (OSS-Fuzz) and keeps
   64-bit integers exact. it reads RFC 8259, unless a caller names
@@ -874,7 +876,9 @@ refused only files the tool carries none of
 ([`internal.build.refusals.uncarried_only`]): tests and test support
 (`*_test.tl`, `test/`), a script at the root, and an app under `cmd/`
 but `cmd/cosmic/` ([`internal.build.identity.apart_from_tool`]). it then says the
-refusals and writes the tool. a run of a refused file fails.
+refusals and writes the tool. a run of a refused file fails. a boot
+under `COSMIC_BOOT_WHOLE=1`, as each CI job's is, writes no tool from a
+tree with any refused file.
 
 semantic identities keep different kinds of reuse separate:
 
@@ -1638,7 +1642,7 @@ a connection takes TLS 1.3 and the hybrid ML-KEM groups only
 future quantum computer; a peer with neither is refused, and the error
 names `classical = true`. that option, on a [`cosmic.http`] request or
 a [`cosmic.tls`] configuration, also takes TLS 1.2 and the classical
-groups after the hybrid ones (`COSMIC_TLS_GROUPS`). curl keys its
+groups after the hybrid ones (`COSMIC_TLS_GROUPS`). the client keys its
 connection reuse on the groups and versions, so a classical request
 never shares a strict one's connection. only 256-bit ciphers are taken
 (`COSMIC_TLS13_CIPHERS`), and TLS 1.2 is held to ECDHE with AES-256-GCM
@@ -1665,9 +1669,7 @@ its EVP_AEAD API. [`cosmic.cipher`] is over the raw
 secrets over the same table.
 
 the TLS client under [`cosmic.http`] (TLS 1.3, and 1.2 with
-`classical`) is curl's OpenSSL
-backend over AWS-LC, with c-ares for DNS; a request with `dial` or
-`version = "2"` uses [`cosmic.net`]'s. [`cosmic.net`]'s TLS client
+`classical`) is [`cosmic.net`]'s, with c-ares for DNS. its client
 and server use libssl directly ([`core/tls.c`]), with session tickets
 and the session cache off, so no session resumes. this is chosen, not
 left over. measured with a P-256 certificate and X25519MLKEM768, a
@@ -1680,8 +1682,7 @@ a client that resumes, and, in TLS 1.2, read recorded sessions until
 the key rotates. a client certificate would not be checked again for
 up to 7 days, since each resumption renews the ticket. 0-RTT would add
 replayable requests. an RSA certificate, slow to sign, or an ML-DSA
-one, large to send, is the case to measure again. curl keeps its own
-TLS session cache, shared by the transfers of one handle.
+one, large to send, is the case to measure again.
 
 in the checked core, AWS-LC allocates on the counted heap
 ([`core/testing_checked.c`] defines the library's `OPENSSL_memory_*`

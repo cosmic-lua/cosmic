@@ -374,9 +374,6 @@ COSMIC_SYSCALL(environ, 0) {
 
 COSMIC_SYSCALL(exit, 1) {
   int status = cosmic_optint(L, 1, 0);
-#if defined(__linux__)
-  cosmic_end_sandboxes();
-#endif
   cosmic_coverage_report(); /* _exit runs no atexit handler */
   cosmic_profile_report();
   _exit(status); /* exits: the process boundary has no caller to return to */
@@ -929,10 +926,6 @@ COSMIC_SYSCALL(execve, 3) {
   char **given = cosmic_coverage_environment(envp);
   char told_in[COSMIC_LOADS_PATH];
   cosmic_coverage_told_in(envp, given, told_in);
-#if defined(__linux__)
-  /* The program this process becomes knows of none. */
-  cosmic_remove_left_roots();
-#endif
   /* Lowered before the report, which credits what lowers it; a report
    * whose file finds no room under the lowered limit is left unwritten. */
   struct rlimit raised;

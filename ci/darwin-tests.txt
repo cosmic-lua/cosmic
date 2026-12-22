@@ -1,6 +1,6 @@
 # The test modules whose code under test takes a path only macOS takes,
-# one a line from the checkout's root. On the macOS leg's gating runs,
-# which stand on verdicts keyed by what each test declares, these run
+# one a line from the checkout's root. On the macOS leg's runs
+# that stand on verdicts keyed by what each test declares, these run
 # every time all the same (ci/orchestration.tl's `darwin_words`): the
 # macOS leg's workers are unsandboxed (`stands` there says why that is a
 # gap), and a Linux leg's sandbox never takes their macOS branch, so a

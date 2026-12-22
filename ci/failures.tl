@@ -13,7 +13,12 @@ local Fs = require("cosmic.fs")
 local Seams = require("ci.seams")
 
 local record Failures
+  --- Ends the title of each annotation of a command that ended because
+  --- the tree holds a file the compiler refuses ([`Failures.keep`]).
+  UNBUILT: string
 end
+
+Failures.UNBUILT = ": the tree does not build"
 
 --- At most this many lines are kept of one command, the first ones.
 local limit <const> = 40
@@ -98,7 +103,15 @@ end
 --- Actions, and in [`Failures.path`]. Says nothing when no line
 --- matches. A line that cannot be said fails nothing: the command's own
 --- status decides the step.
-function Failures.keep(phase: string, text: string)
+---
+--- `unbuilt` where the command ended because the compiler refuses a file of
+--- the tree: the title then says so, which no line a test prints can, and
+--- there is always a line, first.
+function Failures.keep(phase: string, text: string, unbuilt?: boolean)
+  if unbuilt == true then
+    phase = phase .. Failures.UNBUILT
+    text = "error: the compiler refuses the tree, so this job ends before its tests\n" .. text
+  end
   local lines = Failures.pick(text)
   if #lines == 0 then return end
   local seams = Seams.calls()

@@ -14,6 +14,7 @@ local HostId = require("ci.host_id")
 local Github = require("ci.github")
 local Images = require("ci.images")
 local Islands = require("ci.islands")
+local Jobs = require("ci.jobs")
 local Orchestration = require("ci.orchestration")
 local PlaceTree = require("ci.place_tree")
 local Prerelease = require("ci.prerelease")
@@ -23,11 +24,8 @@ local PrereleaseSweep = require("ci.prerelease_sweep")
 local ReleasePromote = require("ci.release_promote")
 local Runner = require("ci.runner")
 local Report = require("ci.report")
-local Review = require("ci.review")
-local ReviewOpen = require("ci.review_open")
 local State = require("ci.state")
 local Train = require("ci.train")
-local TrainSuites = require("ci.train_suites")
 local Unentered = require("ci.unentered")
 local SuiteOutput = require("ci.suite_output")
 local RefCaches = require("ci.ref_caches")
@@ -148,8 +146,8 @@ local commands: {string:Command} = {
     usage = "NAME IMAGE RUNNER STARTED", handler = HostId.command },
   ["changed-paths"] = { about = "name the paths this pull request changed since its merge base with main, for a format check of those alone",
     usage = "", handler = ChangedPaths.command },
-  ["train-suites"] = { about = "choose the share of the checked suites a train runs, and whether it runs macOS, from its commits",
-    usage = "", handler = TrainSuites.command },
+  jobs = { about = "choose the jobs this run of ci.yml has, from its event, its branch and a train's commits",
+    usage = "", handler = Jobs.command },
   ["place-tree"] = { about = "move the checkout to the path this commit and leg choose, or back",
     usage = "[--name | --restore]", spec = PlaceTree.spec(), options = PlaceTree.command },
   ["check-islands"] = { about = "type-check the files ci/bootstrap-files.txt lists, on the running driver, in the new grammar, each alone",
@@ -188,12 +186,6 @@ local commands: {string:Command} = {
     usage = "", handler = Images.publish_command },
   ["zig-mirrors"] = { about = "fail where internal/build/zig_fetch.tl's mirrors differ from those zig publishes",
     usage = "", handler = ZigMirrors.command },
-  review = { about = "run the weekly review's agent, for review.yml",
-    usage = "", handler = Review.command },
-  ["review-rehearse"] = { about = "start the weekly review's agent with no credential, and pack a fix: what review-rehearsal.yml checks",
-    usage = "", handler = Review.rehearse_command },
-  ["review-open"] = { about = "push and open as draft pull requests the fixes the weekly review packed, each held to what it may open",
-    usage = "", handler = ReviewOpen.command },
   report = { about = "print CI's recent runs' times and suites, from GitHub's API",
     usage = "[options]", spec = Report.spec(), options = Report.command },
 }

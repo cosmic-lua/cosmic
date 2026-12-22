@@ -102,8 +102,8 @@ local function test_layers_that_grant_this_program_start_a_worker_of_no_commands
   Worker.close(w)
 end
 
---- A write the worker's sandbox refuses names what holds it and the --grant that reopens it, read from what the start of
---- the worker itself told it of its policy (COSMIC_SANDBOX_HELD).
+--- A write the worker's sandbox refuses names what holds it and the --grant that reopens it, read from what each
+--- request tells the worker of its policy.
 local function test_a_refused_write_names_the_cap_the_worker_was_started_under()
   local dir = assert(Fs.absolute(assert(Fs.mkdtemp("agent-worker-"))))
   assert(Fs.mkdirs(dir .. "/bin"))

@@ -69,6 +69,9 @@ local class Client
   public: string
   --- The server's 32-byte public key.
   server_key: string
+  --- The numeric address of this end of the connection, where
+  --- [`Derp.connect`] dialed it; nil over a stream given.
+  mut local_host?: string
   --- Internal: the stream to the server, read and written. No caller
   --- reads or writes this or any field below.
   reader: Stream.Reader
@@ -491,7 +494,7 @@ local function logged_in(reader: Stream.Reader, writer: Stream.Writer, closer: f
     if not sent then return nil, failed end
   end
   local c: Client = {
-    public = secret.public.bytes, server_key = server_key, reader = reader, writer = writer, closer = closer,
+    public = secret.public.bytes, server_key = server_key, local_host = nil, reader = reader, writer = writer, closer = closer,
     frames = frames, box_key = box_key, writing = false, turn = nil, written = nil, failed = nil, ping_held = nil,
     closed = false, rate = 0, burst = 0, tokens = 0.0, dropped = 0, filled_ns = 0,
   }
@@ -741,6 +744,8 @@ function Derp.connect(target: string | Derp.Node, secret: Key.Secret,
     return nil, refused
   end
   conn:set_timeout(Derp.DEAD_NS)
+  local here, _ = conn:address()
+  if here ~= nil then client.local_host = here.host end
   return client
 end
 

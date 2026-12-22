@@ -107,6 +107,8 @@ local record completion
     --- Nil for an enum's value.
     type: Types.Type?
     method: boolean
+    --- Whether a method call alone reaches it: a function of a record, which no field of the value holds ([`receiving`]).
+    called?: boolean
     --- Where the member is a row: its type as written, its documentation and its kind.
     row: source.MemberRow?
     --- The names of its parameters its declaration writes ([`Declarations.Program`]'s `params`), where it is a function
@@ -353,18 +355,55 @@ local function receiver_of(t: Types.Type?): Types.Decl?, boolean
   return nil, false
 end
 
+--- Whether `t` is a union of several types besides `nil`. The members of the first are offered of it, but a method call
+--- reaches no function of its record ([`receiving`]), which is no member that every type of the union has.
+local function united(t: Types.Type?): boolean
+  if t == nil or t.tag ~= "union" then return false end
+  local types = 0
+  for _, member in ipairs(t.members) do
+    if member.tag ~= "nil" then types = types + 1 end
+  end
+  return types > 1
+end
+
+--- Whether `t` is a function that takes a value of `decl` first.
+local function takes_first(t: Types.Type, decl: Types.Decl): boolean
+  if t.tag ~= "fn" then return false end
+  local first = t.params[1]
+  return first ~= nil and first.type.tag == "named" and first.type.decl == decl
+end
+
+--- The functions of the record `decl` that a method call of a value of it in the module of the request calls (`R.m(v)` for
+--- `v:m()`), by name; none for a `decl` of another kind. A value of a record has no metatable, so the call needs the
+--- record's table, and the function to take a value of the record first ([`lang.check.members`]'s `receiving`). A name the
+--- value has of itself or from an interface comes before one of these, which is for the caller to see to.
+local function receiving(request: Request, decl: Types.Decl): {string: Types.Field}
+  local out: mut {string: Types.Field} = {}
+  local program = request.program
+  if decl.kind ~= "record" or (decl.arity or 0) > 0 or
+      not Declarations.reaches_table(program, request.outcome.module, decl) then
+    return out
+  end
+  for name, field in pairs(program.statics[decl] or {}) do
+    if takes_first(field.type, decl) then out[name] = field end
+  end
+  return out
+end
+
 --- The members `decl` has, by name: of a value (the table of its functions) when `value`, else of an instance of it. The
 --- rules are the checker's own for what a member read finds ([`lang.check`]).
-local function members_of(program: Declarations.Program, decl: Types.Decl, value: boolean): {Member}
+local function members_of(request: Request, decl: Types.Decl, value: boolean): {Member}
+  local program = request.program
   local body = decl.body
   local out: mut {Member} = {}
   if body == nil then return out end
   local seen: mut {string: boolean} = {}
   local params = program.params[decl] or {}
-  local function add(name: string, t: Types.Type?, method: boolean, names?: {string})
+  local function add(name: string, t: Types.Type?, method: boolean, names?: {string}, called?: boolean)
     if seen[name] == true then return end
     seen[name] = true
-    out[#out + 1] = { name = name, type = t, method = method, row = nil, params = names or params[name] }
+    out[#out + 1] = { name = name, type = t, method = method, called = called == true, row = nil,
+      params = names or params[name] }
   end
   local absent = program.absent[decl] or {}
   for _, field in ipairs(body.fields) do
@@ -398,6 +437,9 @@ local function members_of(program: Declarations.Program, decl: Types.Decl, value
       for name, field in pairs(statics) do
         if field.type.tag == "fn" then add(name, field.type, true) end
       end
+    end
+    for name, field in pairs(receiving(request, decl)) do
+      add(name, field.type, true, field.params, true)
     end
   end
   table.sort(out, function(a: Member, b: Member): boolean return a.name < b.name end)
@@ -531,7 +573,7 @@ local function member_typed(request: Request, base: Typed, name: string): Typed?
   if t ~= nil and t.tag == "map" then return typed_of(t.value) end
   if base.decl == nil then return nil end
   local found: Types.Type? = nil
-  for _, member in ipairs(members_of(request.program, base.decl, base.value)) do
+  for _, member in ipairs(members_of(request, base.decl, base.value)) do
     if member.name == name then found = member.type end
   end
   if found == nil then return nil end
@@ -620,6 +662,7 @@ end
 
 --- The kind of item a member is.
 local function member_kind(member: Member): integer
+  if member.called == true then return METHOD end
   local row = member.row
   if row ~= nil then
     if row.kind == "value" then return ENUM_MEMBER end
@@ -705,14 +748,23 @@ local function rows_of(request: Request, decl: Types.Decl, value: boolean, depth
         end
       end
     end
+    local called = receiving(request, decl)
+    for _, row in ipairs(owner.members) do
+      local field = called[row.name]
+      if field ~= nil and row.kind == "function" and seen[row.name] ~= true then
+        seen[row.name] = true
+        out[#out + 1] = { name = row.name, type = field.type, method = true, called = true, row = row }
+      end
+    end
   end
   table.sort(out, function(a: Member, b: Member): boolean return a.name < b.name end)
   return out
 end
 
 --- The names of the parameters in `written`, a function type as written (`function(self: P, a: T, b?: U): R`), without the
---- first when it is `self` and the item is a call by `:`; nil where `written` is no function type.
-local function written_params(written: string, colon: boolean): {string}?
+--- first when the item is a call by `:` and it is `self`, or the item is `called`, a function that takes the value first by
+--- any name; nil where `written` is no function type.
+local function written_params(written: string, colon: boolean, called: boolean): {string}?
   local list = written:match("^function[^%(]*(%b())")
   if list == nil then return nil end
   local names: mut {string} = {}
@@ -734,7 +786,7 @@ local function written_params(written: string, colon: boolean): {string}?
     end
   end
   add(#list - 1)
-  if colon and names[1] == "self" then table.remove(names, 1) end
+  if colon and (called or names[1] == "self") then table.remove(names, 1) end
   return names
 end
 
@@ -824,9 +876,10 @@ local function typed_params(t: Types.Type?, drop: boolean, written?: {string}): 
   return names
 end
 
---- The members offered after a separator.
+--- The members offered after a separator. `text` says that `decl` holds the functions of `string`, and `several` that the
+--- receiver is a union of `decl` with other types ([`united`]).
 local function member_items(request: Request, d: hover.Docs, decl: Types.Decl, value: boolean, context: Context,
-                            out: mut {protocol.CompletionItem}, edit: protocol.Range, text?: boolean)
+                            out: mut {protocol.CompletionItem}, edit: protocol.Range, text?: boolean, several?: boolean)
   local tally = request.checker.source.tally
   local members = rows_of(request, decl, value)
   local from_rows = members ~= nil
@@ -835,7 +888,7 @@ local function member_items(request: Request, d: hover.Docs, decl: Types.Decl, v
   else
     -- The functions of `string` are the checker's, and no module's rows hold them.
     if text ~= true then tally.member_declarations = tally.member_declarations + 1 end
-    members = members_of(request.program, decl, value)
+    members = members_of(request, decl, value)
   end
   -- A function of `string` is a method of a string, which the checker reads as `s:upper()` ([`lang.check`]).
   if text == true then
@@ -849,8 +902,10 @@ local function member_items(request: Request, d: hover.Docs, decl: Types.Decl, v
   end
   local wanted: mut {Member} = {}
   for _, member in ipairs(members) do
-    -- A `:` reads a method.
-    if matches(member.name, context.prefix) and (not context.method or member.method) and
+    -- A `:` reads a method, and a `.` no function that a call by `:` alone reaches.
+    if matches(member.name, context.prefix) and
+        (if context.method then member.method else member.called ~= true end) and
+        not (member.called == true and several == true) and
         (request.options.only == nil or request.options.only == member.name) then
       wanted[#wanted + 1] = member
     end
@@ -886,9 +941,10 @@ local function member_items(request: Request, d: hover.Docs, decl: Types.Decl, v
     if request.call and ((kind == FUNCTION and not context.method) or (kind == METHOD and context.method)) then
       local params: {string}? = nil
       if row ~= nil then
-        params = written_params(row.type, context.method)
+        params = written_params(row.type, context.method, member.called == true)
       elseif entry ~= nil and entry.signature ~= "" then
-        params = written_params(entry.signature:gsub("^function%s+[%w_.:]*", "function"), context.method)
+        params = written_params(entry.signature:gsub("^function%s+[%w_.:]*", "function"), context.method,
+          member.called == true)
       end
       if params == nil then
         params = typed_params(t, context.method and member.method, member.params)
@@ -1357,7 +1413,7 @@ function completion.at(checker: check.Checker, d: hover.Docs, document: check.Do
         if context.types then
           nested_items(request, typed.decl, context, out, edit)
         else
-          member_items(request, d, typed.decl, typed.value, context, out, edit)
+          member_items(request, d, typed.decl, typed.value, context, out, edit, false, united(typed.type))
         end
       end
       -- A string, and a value of an enum (a string with a name), have the functions of `string` as methods.

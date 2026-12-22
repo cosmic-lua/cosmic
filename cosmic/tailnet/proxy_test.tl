@@ -3,6 +3,7 @@ local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
 local Net = require("cosmic.net")
 local type Netstack = require("cosmic.netstack")
+local Poll = require("cosmic.poll")
 local Proxy = require("cosmic.tailnet.proxy")
 local Test = require("cosmic.test")
 
@@ -383,5 +384,52 @@ local function test_a_dial_through_another_proxy()
     local _, why4 = either("gone.example.ts.net", 443, WAIT)
     assert(why3!.message == "stub" and #direct == 1 and direct[1] == "refused.example.com", tostring(why3))
     assert(why4!.message:find("is named gone", 1, true) ~= nil, tostring(why4))
+  end)
+end
+
+local function test_a_dial_through_a_proxy_with_a_password()
+  with_proxy({ password = "sesame" }, function(port: integer, _: {string})
+    local at = Net.tcp("127.0.0.1", port)
+    local conn <close> = assert(Proxy.through(at, "sesame")("hub", 443, WAIT))
+    assert(conn:write("hello"))
+    assert(read_until(conn, "re hello") == "re hello")
+    assert(Proxy.through(at, "wrong")("hub", 443, WAIT) == nil)
+    assert(Proxy.through(at)("hub", 443, WAIT) == nil)
+  end)
+end
+
+--- A tunnel's task that is killed ends both its connections: `cosmic
+--- tailscale run` kills those open as its program ends, and hung on one
+--- whose far side was still open.
+local function test_a_killed_tunnel_ends_both_sides()
+  local ended = false
+  Net.with_loopback(function(conn: Net.Conn)
+    local data, _ = conn:read(16)
+    ended = data == false or data == nil
+  end, function(far: integer)
+    local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+    local outer <close> = assert(Net.connect(listener.address, { timeout_ns = WAIT }))
+    local near <close> = assert(listener:accept())
+    local stats: Proxy.Stats = { open = 0, served = 0, refused = 0, up = 0, down = 0 }
+    local tunnel = Poll.spawn(function()
+      Proxy.forward(near, "hub", far, { stats = stats,
+        dial = function(_: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
+          return Net.connect(Net.tcp("127.0.0.1", port), { timeout_ns = timeout_ns })
+        end })
+    end)
+    local deadline = Clock.monotonic_ns() + Clock.seconds(5)
+    while stats.open == 0 do
+      assert(Clock.monotonic_ns() < deadline)
+      assert(Clock.sleep(Clock.ms(5)))
+    end
+    tunnel:kill()
+    while not ended do
+      assert(Clock.monotonic_ns() < deadline, "the far side is left open")
+      assert(Clock.sleep(Clock.ms(5)))
+    end
+    outer:set_timeout(WAIT)
+    local data, why = outer:read(16)
+    assert(data == false or (data == nil and why.kind ~= "timeout"), tostring(why))
+    assert(stats.open == 0)
   end)
 end

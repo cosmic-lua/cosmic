@@ -2,7 +2,7 @@
 # Ubuntu with the tools the actions and the build need already installed,
 # so a CI run installs nothing from a mirror. .github/workflows/ci-images.yml
 # builds it for linux/amd64 and linux/arm64 and publishes it to GHCR; ci.yml
-# names it by digest, and moving that digest is a deliberate edit.
+# and ci/jobs.tl name it by digest, and moving that digest is a deliberate edit.
 #
 # The packages come from a dated snapshot of the archive, which never
 # changes, so a rebuild at the same snapshot installs the same versions.

@@ -276,19 +276,17 @@ end
 
 --- `env` (the caller's) for a `cosmic test` step: its workers run
 --- unsandboxed, whatever `env` asks, as the solver's do.
---- The solver is uid 0 of a user namespace with no capabilities
---- (eval/solve.tl), where cosmic cannot sandbox a worker and runs it
+--- The solver is held by a Landlock ruleset (eval/solve.tl), where cosmic cannot sandbox a worker and runs it
 --- unsandboxed, so a test that reached for the network or a socket file
 --- without declaring it passed there and would fail sandboxed on the
---- host. COSMIC_SANDBOX and COSMIC_CI_REQUIRE_SANDBOX, which hold a run
---- to sandboxing, are dropped with it.
+--- host. COSMIC_CI_REQUIRE_SANDBOX, which holds a run to sandboxing, is
+--- dropped with it.
 function Grader.unsandboxed(env: {string:string}): mut {string:string}
   local pinned: mut {string:string} = {}
   for name, value in pairs(env) do
     pinned[name] = value
   end
   pinned["COSMIC_TEST_SANDBOX"] = "0"
-  pinned["COSMIC_SANDBOX"] = nil
   pinned["COSMIC_CI_REQUIRE_SANDBOX"] = nil
   return pinned
 end

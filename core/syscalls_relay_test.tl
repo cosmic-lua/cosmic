@@ -13,6 +13,7 @@ local Poll = require("cosmic.poll")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
 local Fake = require("cosmic.fake")
+local root_fixture = require("internal.build.root_fixture")
 local type raw_process = require("internal.cosmic.process")
 local type raw_socket = require("internal.cosmic.socket")
 -- Required, so the modules whose loaders are handed the raw tables are of
@@ -161,8 +162,8 @@ end
 
 local function test_an_unveiled_child_hands_out_listeners_too(tmp: string)
   local probe = assert(Fake.build(tmp .. "/fake", "internal.build.syscalls_relay_fake"))
-  relays(tmp, probe, { strict = true, offline = true, promises = {}, sockets = { "inet" },
-    unveil = { reads = { probe, "/proc", "/dev/null" } } }, { 3129, 1081 })
+  relays(tmp, probe, { offline = true, promises = {}, sockets = { "inet" },
+    unveil = root_fixture.of { reads = { probe, "/proc", "/dev/null" } } }, { 3129, 1081 })
 end
 
 --- A start that must fail before exec, naming the relay's listeners: the
@@ -187,8 +188,8 @@ local function test_a_channel_that_is_no_socket_fails_the_start_naming_the_relay
   local probe = assert(Fake.build(tmp .. "/fake", "internal.build.syscalls_relay_fake"))
   local file = assert(sys.open(tmp .. "/not-a-socket", sys.O_CREAT | sys.O_RDWR, 420))
   relay_refused(tmp, probe, { offline = true, promises = {}, relay = { fd = file } }, "Not a socket")
-  relay_refused(tmp, probe, { strict = true, offline = true, promises = {},
-    unveil = { reads = { probe, "/proc", "/dev/null" } }, relay = { fd = file } }, "Not a socket")
+  relay_refused(tmp, probe, { offline = true, promises = {},
+    unveil = root_fixture.of { reads = { probe, "/proc", "/dev/null" } }, relay = { fd = file } }, "Not a socket")
   assert(sys.close(file))
 end
 

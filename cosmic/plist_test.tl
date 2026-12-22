@@ -1292,6 +1292,20 @@ local function test_xml_integers_are_decimal_or_hexadecimal()
   end
 end
 
+--- A real is written with the fewest digits on both sides of the smallest normal one, below which it holds
+--- fewer than 15, and an integer is read whole on both sides of 18 digits.
+local function test_xml_numbers_keep_every_digit_where_their_reading_changes()
+  for _, text in ipairs({ "2.2250738585072014e-308", "2.225073858507201e-308", "1e-320", "5e-324", "1e-307", "3e-300",
+      "0.30000000000000004", "0.1", "123456789012345.6", "-0.0" }) do
+    local value = assert(tonumber(text))
+    local out = assert(Plist.encode(Plist.real(value), { form = "xml" }))
+    assert(out:find("<real>" .. text .. "</real>", 1, true) ~= nil, out)
+  end
+  for _, n in ipairs({ 99999999999999999, 999999999999999999, 1000000000000000000, 9000000000000000009 }) do
+    assert(read(xml("<integer>" .. tostring(n) .. "</integer>")).integer == n, tostring(n))
+  end
+end
+
 local function test_xml_reals_are_decimals_and_the_names_of_what_is_not()
   local function real(text: string): number
     local value = read(xml("<real>" .. text .. "</real>"))

@@ -354,24 +354,22 @@ local function test_a_hidden_test_runs_on_a_copy_and_reports_each_failure(dir: s
 end
 
 local function test_cosmic_test_steps_run_unsandboxed_whatever_the_caller_holds()
-  local held: {string:string} = { PATH = "/bin", COSMIC_TEST_SANDBOX = "1", COSMIC_SANDBOX = "must",
-    COSMIC_CI_REQUIRE_SANDBOX = "1" }
+  local held: {string:string} = { PATH = "/bin", COSMIC_TEST_SANDBOX = "1", COSMIC_CI_REQUIRE_SANDBOX = "1" }
   local env = Grader.unsandboxed(held)
   assert(env["COSMIC_TEST_SANDBOX"] == "0", tostring(env["COSMIC_TEST_SANDBOX"]))
-  assert(env["COSMIC_SANDBOX"] == nil and env["COSMIC_CI_REQUIRE_SANDBOX"] == nil, "a held run stayed")
+  assert(env["COSMIC_CI_REQUIRE_SANDBOX"] == nil, "a held run stayed")
   assert(env["PATH"] == "/bin", "the rest of the environment is kept")
-  assert(held["COSMIC_TEST_SANDBOX"] == "1" and held["COSMIC_SANDBOX"] == "must", "the input was changed")
+  assert(held["COSMIC_TEST_SANDBOX"] == "1" and held["COSMIC_CI_REQUIRE_SANDBOX"] == "1", "the input was changed")
   assert(Grader.unsandboxed({})["COSMIC_TEST_SANDBOX"] == "0")
 end
 
 --- A grader holding its tests to sandboxing still runs both `cosmic
 --- test` steps, the project's own and the hidden one, unsandboxed.
 local function test_both_cosmic_test_steps_get_the_unsandboxed_environment(dir: string)
-  local names = { "COSMIC_TEST_SANDBOX", "COSMIC_SANDBOX", "COSMIC_CI_REQUIRE_SANDBOX" }
-  local held: {string:string} = { COSMIC_TEST_SANDBOX = "1", COSMIC_SANDBOX = "must",
-    COSMIC_CI_REQUIRE_SANDBOX = "1" }
+  local names = { "COSMIC_TEST_SANDBOX", "COSMIC_CI_REQUIRE_SANDBOX" }
+  local held: {string:string} = { COSMIC_TEST_SANDBOX = "1", COSMIC_CI_REQUIRE_SANDBOX = "1" }
   graded_api(dir, {}, 0, held, names)
-  local expected = "COSMIC_TEST_SANDBOX=0\nCOSMIC_SANDBOX unset\nCOSMIC_CI_REQUIRE_SANDBOX unset\n"
+  local expected = "COSMIC_TEST_SANDBOX=0\nCOSMIC_CI_REQUIRE_SANDBOX unset\n"
   local seen = 0
   for n = 1, 8 do
     local out, _ = Fs.read(dir .. "/grades/1/check-" .. tostring(n) .. ".out")

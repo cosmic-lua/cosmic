@@ -261,6 +261,25 @@ local function test_a_body_kept_as_written_moves_with_its_declaration()
   lays('do\nlocal enum E\n   "a"   "b"\n  "cc"  "d"\nend\nend\n', 'do\n  local enum E\n     "a"   "b"\n    "cc"  "d"\n  end\nend\n')
 end
 
+--- A body left of its declaration cannot move as far left as it: its lines move together, as far as the leftmost can.
+local function test_a_kept_body_moved_past_the_margin_keeps_the_offsets_of_its_lines()
+  lays('        local enum E\n  "a"   "b"\n    "cc"  "d"\n        end\n', 'local enum E\n"a"   "b"\n  "cc"  "d"\nend\n')
+  -- Its comments are lines of it, the last one too.
+  lays("        local record R\n    a: integer\n  -- of b\n      b: integer\n     -- last\n        end\n",
+    "local record R\n  a: integer\n-- of b\n    b: integer\n   -- last\nend\n")
+  -- A comment that lines up with the `end` goes with it, and holds the body back no further.
+  lays("        local record R\n          a: integer\n-- last\nend\n", "local record R\n  a: integer\n-- last\nend\n")
+  -- The lines of a type that goes on over several move together too.
+  lays("        local f: function(\n  a: integer,\n    b: integer\n  ) = g\n",
+    "local f: function(\na: integer,\n  b: integer\n) = g\n")
+  -- A comment among them is one of them.
+  lays("        local f: function(\n  a: integer,\n    -- c\n  b: integer\n  ) = g\n",
+    "local f: function(\na: integer,\n  -- c\nb: integer\n) = g\n")
+  -- The token the type begins with is placed as code is, and holds back none of the lines after it.
+  lays("    local f:\nfunction(\n      a: integer,\n      b: integer\n    ) = g\n",
+    "local f:\n  function(\n  a: integer,\n  b: integer\n) = g\n")
+end
+
 local function test_a_comment_in_a_kept_body_and_a_nested_declaration_are_kept_too()
   local source = "local record R\n  -- the name\n  name:    string\n  enum  Mode\n    \"a\"   \"b\"\n  end\n  count:   integer\nend\n"
   lays(source, source)
