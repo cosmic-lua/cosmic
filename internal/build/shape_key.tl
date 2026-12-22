@@ -32,10 +32,12 @@ local record ShapeKey
   ---
   --- - `u`, then each read of the whole source, bodies too: `module member` for a member of a module read by its name, and
   ---   `module *` where the module is used in any other way;
+  --- - `o`, then the modules it requires, in order;
   --- - `r` where the source returns a record it declares at its top, whose members are parts read one by one, and `w`
   ---   where it returns anything else, which is read whole;
-  --- - a part: `p`, its names, its digest (its tokens, and for each name it writes the module it is bound to and which declarations of it come before the part), the names it writes that parts of this source have (`*` for the record
-  ---   returned, used as more than a prefix), and its reads as in `u`. The first part has no name and is read with any other.
+  --- - a part: `p`, its names, its digest (its tokens, and for each name it writes the module it is bound to, and where and in which
+  ---   scopes it is declared), the names it writes that parts of this source have (`*` for the record returned, used as more
+  ---   than a prefix), and its reads as in `u`. The first part has no name and is read with any other.
   ---
   --- "" where a module it requires has a name with a space or a control byte, which a line cannot hold.
   reads: function(chunk: Ast.Chunk): string
@@ -210,11 +212,53 @@ local record Part
   node?: Ast.Node
 end
 
---- A place a name is declared at the top of a source.
+--- A place a name is declared: a part, or a require that binds it, in a scope inside the top level too.
 local record Site
   first: integer
-  --- "part", or "bound" and what [`Bound`]'s `at` says.
+  --- "part", or "bound" and what [`Bound`]'s `at` says, each after the scopes that hold it ([`path_of`]): a use sees a name of
+  --- its own scope or of one that holds it, so two sites that change scopes change what it means.
   kind: string
+end
+
+--- A scope inside the top level of a source.
+local record Scope
+  first: integer
+  last: integer
+  name: string
+end
+
+--- The scopes of `chunk` inside its top level: each record, class, interface, function and block, in source order, those that hold
+--- another before it.
+local function scopes_of(chunk: Ast.Chunk): {Scope}
+  local out: mut {Scope} = {}
+  Ast.walk(chunk, function(node: Ast.Node): boolean
+    local called: string? = nil
+    if node.kind == "Record" or node.kind == "Class" or node.kind == "Interface" then
+      called = node.name.name
+    elseif node.kind == "Fn" or node.kind == "Block" and node ~= chunk.body then
+      called = node.kind
+    end
+    if called ~= nil then
+      local base = Ast.base(node)
+      out[#out + 1] = { first = base.first, last = base.last, name = called }
+    end
+    return true
+  end)
+  table.sort(out, function(a: Scope, b: Scope): boolean
+    if a.first ~= b.first then return a.first < b.first end
+    if a.last ~= b.last then return a.last > b.last end
+    return a.name < b.name
+  end)
+  return out
+end
+
+--- The names of the scopes of `scopes` that hold the token `at`, outermost first: "" at the top level.
+local function path_of(scopes: {Scope}, at: integer): string
+  local path = ""
+  for _, scope in ipairs(scopes) do
+    if scope.first <= at and at <= scope.last then path = path .. scope.name .. "/" end
+  end
+  return path
 end
 
 --- For each name `part` writes that the source declares at `sites`, which of them come before the part, are it and come
@@ -348,7 +392,12 @@ function ShapeKey.reads(chunk: Ast.Chunk): string
       uses.held[r.module .. " *"] = true
     end
   end
-  local lines: mut {string} = { "u\t" .. listed(uses, "\t"), if own ~= nil then "r" else "w" end }
+  local ordered: mut {string} = {}
+  for _, r in ipairs(chunk.requires) do
+    ordered[#ordered + 1] = r.module
+  end
+  local lines: mut {string} = { "u\t" .. listed(uses, "\t"), "o\t" .. table.concat(ordered, "\t"),
+    if own ~= nil then "r" else "w" end }
   local parts: {Part}
   if own ~= nil then
     parts = parts_of(chunk, own, bound)
@@ -372,8 +421,19 @@ function ShapeKey.reads(chunk: Ast.Chunk): string
   for i, module in pairs(bound.at) do
     site(Lexer.text(tokens, i), i, "bound " .. module)
   end
-  for _, list in pairs(sites) do
-    table.sort(list, function(a: Site, b: Site): boolean return a.first < b.first end)
+  -- A name declared once means that wherever it is seen; only one declared twice needs its scopes told.
+  local scopes: {Scope}? = nil
+  for name, list in pairs(sites) do
+    if #list > 1 then
+      local held = scopes or scopes_of(chunk)
+      scopes = held
+      local told: mut {Site} = {}
+      for i, one in ipairs(list) do
+        told[i] = { first = one.first, kind = path_of(held, one.first) .. one.kind }
+      end
+      table.sort(told, function(a: Site, b: Site): boolean return a.first < b.first end)
+      sites[name] = told
+    end
   end
   local bodies = in_bodies(chunk)
   local own_name = if own ~= nil then own.name.name else "" end

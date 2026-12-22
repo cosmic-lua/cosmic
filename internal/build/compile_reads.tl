@@ -16,6 +16,8 @@
 --- - The first part, the head of the record a module returns, its metamethods and the statements that declare no name, is
 ---   read with any other.
 ---
+--- The order in which a source requires modules is read only where declaration files require one another.
+---
 --- A declaration file, a module of the program's own standard library and a source that did not parse are read whole, with
 --- the whole of every module they require.
 local Hash = require("cosmic.hash")
@@ -157,6 +159,26 @@ function CompileReads.over(resolve: CompileReads.Resolve): function(slot: string
   end
   local reading: Reading = { held = function(_: string): Held?, string return nil, "" end }
 
+  --- Whether a walk of what the module `name` requires meets a circle, by its name; false while it is walked.
+  local circular: mut {string: boolean} = {}
+  local walking: mut {string: boolean} = {}
+  local function meets_circle(name: string): boolean
+    local known = circular[name]
+    if known ~= nil then return known end
+    if walking[name] == true then return true end
+    walking[name] = true
+    local source, _ = resolve(name, name)
+    local met = false
+    if source ~= nil then
+      for _, required in ipairs(source.requires) do
+        if meets_circle(required) then met = true end
+      end
+    end
+    walking[name] = nil
+    circular[name] = met
+    return met
+  end
+
   --- The nodes `reads` names, each `module member` or `module *`.
   local function outside(reads: {string}, from: integer, out: mut {Node}): boolean, string
     for i = from, #reads do
@@ -202,6 +224,12 @@ function CompileReads.over(resolve: CompileReads.Resolve): function(slot: string
     for names in ("\n" .. source.reads):gmatch("\np\t([^\t\n]*)") do
       ordered[#ordered + 1] = names
     end
+    -- Declaration files may require one another, and the order such a circle is lowered in decides what a type of it is.
+    -- The order of the requires that reach one is read with any part of the source.
+    local entered: mut {string} = {}
+    for one in (("\n" .. source.reads):match("\no\t([^\n]*)") or ""):gmatch("[^\t]+") do
+      if meets_circle(one) then entered[#entered + 1] = one end
+    end
     -- Its parts are what it leads to, a set, so their order is in its text.
     local whole = node_of("whole\n" .. name .. "\n" .. table.concat(ordered, "\n"))
     local named: mut {string: mut {Node}} = {}
@@ -214,7 +242,7 @@ function CompileReads.over(resolve: CompileReads.Resolve): function(slot: string
         by_member = true
       elseif kind == "p" then
         local names, inside = fields[2] or "", fields[4] or ""
-        local node = node_of("part\n" .. name .. "\n" .. line)
+        local node = node_of("part\n" .. name .. "\n" .. line .. (if first == nil then "\n" .. table.concat(entered, "\t") else "" end))
         parts[#parts + 1] = node
         for one in names:gmatch("%S+") do
           local list = named[one] or {}

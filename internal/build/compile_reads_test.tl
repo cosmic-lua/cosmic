@@ -226,6 +226,65 @@ local function test_two_requires_that_swap_their_modules_are_seen_in_one_part_th
   end
 end
 
+--- A name may be bound in a record or in a body as well as at the top, and a use at the top sees the last alone.
+local function test_a_require_bound_in_another_scope_is_no_other_binding_of_the_name()
+  local texts: {string: string} = {
+    m = "local record M\n  type T = integer\nend\nreturn M\n", n = "local record N\n  type T = string\nend\nreturn N\n", b = "",
+    user = "local B = require(\"b\")\nreturn B.f\n",
+  }
+  local rest = "local record B\nend\nfunction B.f(x: X.T): X.T return x end\nreturn B\n"
+  local function top(module: string): string
+    return "local type X = require(\"" .. module .. "\")\n"
+  end
+  local function inner(module: string): string
+    return "local record Q\n  type X = require(\"" .. module .. "\")\n  a: X.T\nend\n"
+  end
+  local before: mut {string: string} = { m = texts["m"]!, n = texts["n"]!, user = texts["user"]!, b = inner("n") .. top("m") .. rest }
+  assert(changes(before, "b", top("n") .. inner("m") .. rest), "a record before and after")
+  -- One record inside another, each with a name of its own.
+  local function nested(first: string, last: string): string
+    return "local record B\n" .. first .. last .. "  f: X.T\nend\nreturn B\n"
+  end
+  local function member(module: string): string
+    return "  type X = require(\"" .. module .. "\")\n"
+  end
+  local function held(module: string): string
+    return "  record Q\n    type X = require(\"" .. module .. "\")\n    a: X.T\n  end\n"
+  end
+  before["b"] = nested(held("n"), member("m"))
+  assert(changes(before, "b", nested(member("n"), held("m"))), "a record of the record")
+end
+
+--- A body may bind the name of a template module that the top binds in the other form, which decides whether a function takes a template.
+local function test_a_template_module_bound_in_a_body_and_at_the_top_tells_which_is_which()
+  for _, module in ipairs({ "cosmic.template", "cosmic.template.html" }) do
+    local function b(inner: string, top: string): string
+      return "local record B\nend\nlocal function g()\n  " .. inner .. " = require(\"" .. module .. "\")\nend\n" .. top ..
+        " = require(\"" .. module .. "\")\nfunction B.show(p: T.Source, data?: any) end\nreturn B\n"
+    end
+    local texts: {string: string} = { [module] = "local record T\n  type Source = string\nend\nreturn T\n",
+      b = b("local type T", "local T"), user = "local B = require(\"b\")\nB.show(\"x\")\nreturn 1\n" }
+    assert(changes(texts, "b", b("local T", "local type T")), module)
+  end
+end
+
+--- Declaration files may require one another, and which is lowered first follows the order of the requires that reach them.
+local function test_the_order_of_requires_is_held_where_they_reach_a_circle()
+  local function b(first: string, last: string): string
+    return "local type " .. first:upper() .. " = require(\"" .. first .. "\")\nlocal type " .. last:upper() .. " = require(\"" .. last ..
+      "\")\nlocal record B\n  a: A.T\n  c: C.T\nend\nreturn B\n"
+  end
+  local function texts(back: string): {string: string}
+    return {
+      a = "local type C = require(\"c\")\nlocal record A\n  type T = integer\n  c?: C.T\nend\nreturn A\n",
+      c = back .. "local record C\n  type T = string\nend\nreturn C\n", b = b("a", "c"),
+      user = "local B = require(\"b\")\nreturn B.a\n",
+    }
+  end
+  assert(changes(texts("local type A = require(\"a\")\n"), "b", b("c", "a")), "a circle")
+  assert(not changes(texts(""), "b", b("c", "a")), "no circle")
+end
+
 --- A name no use follows: the compile is refused where there is no such module.
 local function test_a_module_required_and_never_named_is_held_as_there()
   local texts: mut {string: string} = { user = "local _ = require(\"m\")\nreturn 1\n", other = "return 1\n" }
