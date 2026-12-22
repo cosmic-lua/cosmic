@@ -140,6 +140,31 @@ local function test_sort()
   assert(Codec.hex(Cbor.encode(map, { sort = true })) == "a40a022004616203626161" .. "01")
 end
 
+--- Keys sort as unsigned bytes, a zero byte among them, and a map made
+--- by hand with one key twice keeps both entries.
+local function test_sort_is_by_byte()
+  local map = Cbor.map({
+    { Cbor.text("\u{fc}"), Cbor.integer(1) }, { Cbor.text("a\0b"), Cbor.integer(2) },
+    { Cbor.text("a\0a"), Cbor.integer(3) }, { Cbor.text("zz"), Cbor.integer(4) },
+    { Cbor.text("zz"), Cbor.integer(5) },
+  })
+  assert(Codec.hex(Cbor.encode(map, { sort = true })) ==
+      "a5" .. "627a7a04" .. "627a7a05" .. "62c3bc01" .. "6361006103" .. "6361006202")
+end
+
+--- Keys of two kinds are two keys, however alike their values.
+local function test_keys_of_two_kinds_are_not_one_key()
+  for _, h in ipairs({
+      "a3613101010141" .. "3101", -- "1", 1 and the bytes "1"
+      "a20101f93c0001", -- 1 and 1.0
+      "a261010101" .. "02", -- "\1" and 1
+      "a2616101" .. "81616102", -- "a" and ["a"]
+      "a2426161016261" .. "6102", -- the bytes "aa" and "aa"
+  }) do
+    assert(Codec.hex(Cbor.encode(decoded(h))) == h, h)
+  end
+end
+
 local function test_decode_first()
   local first = assert(Cbor.decode_first(hex("a1010203ff"), 1))
   assert(first.item.kind == "map" and first.next == 4)
@@ -170,6 +195,12 @@ local function test_what_is_no_item_is_refused()
     { "a26161017f6161ff02", "twice" },
     { "a20101180102", "twice" },
     { "a24101015f4101ff02", "twice" },
+    { "bf01010102ff", "twice" },
+    { "a2816161018161" .. "6102", "twice" },
+    { "a2f93c0001fa3f80000002", "twice" },
+    { "a22001380002", "twice" },
+    { "a21bffffffffffffffff011bffffffffffffffff02", "twice" },
+    { "a2f97e0001f97e0102", "twice" },
     { "7f61c361bcff", "UTF-8" },
   }
   for _, case in ipairs(cases) do
@@ -197,6 +228,16 @@ end
 local function test_subnormal_floats()
   assert(decoded("f98001").number == -5.960464477539063e-8)
   assert(Codec.hex(Cbor.encode(Cbor.float(-5.960464477539063e-8))) == "f98001")
+  local cases: {{number | string}} = {
+    { 2.0 ^ -15, "f90200" }, { 2.0 ^ -20, "f90010" }, { 1023 * 2.0 ^ -24, "f903ff" }, { 3 * 2.0 ^ -24, "f90003" },
+    { 1.5 * 2.0 ^ -24, "fa33c00000" }, { 2.0 ^ -25, "fa33000000" }, { 1023.5 * 2.0 ^ -24, "fa387fe000" },
+  }
+  for _, case in ipairs(cases) do
+    local x, h = case[1], case[2]
+    assert(x is number and h is string)
+    assert(Codec.hex(Cbor.encode(Cbor.float(x))) == h, h .. " written " .. Codec.hex(Cbor.encode(Cbor.float(x))))
+    assert(decoded(h).number == x, h)
+  end
   assert(decoded("fa00000001").number == 1.401298464324817e-45)
   assert(Codec.hex(Cbor.encode(Cbor.float(1.401298464324817e-45))) == "fa00000001")
 end
@@ -204,6 +245,7 @@ end
 local function test_what_cannot_be_written_raises()
   Test.raises(function() Cbor.encode({ kind = "big", bytes = ("\1"):rep(9), negative = false }) end, "64 bits")
   Test.raises(function() Cbor.encode({ kind = "simple", simple = 24 }) end, "simple value")
+  Test.raises(function() Cbor.encode({ kind = "simple", simple = -1 }) end, "simple value")
   Test.raises(function() Cbor.encode({ kind = "tag", of = Cbor.integer(1) }) end, "no tag")
   Test.raises(function() Cbor.encode({ kind = "tag", tag = -1, of = Cbor.integer(1) }) end, "cannot be written")
   Test.raises(function() Cbor.encode({ kind = "float" }) end, "no number")
