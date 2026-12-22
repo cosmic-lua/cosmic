@@ -585,10 +585,19 @@ end
 function test_key.declaration_modules(db: Sqlite.Handle): {string:{string}}?, string
   local rows, trouble = db:rows("SELECT path, CAST(inflate(source) AS TEXT) FROM decls")
   if rows == nil then return nil, tostring(trouble) end
-  local requires: mut {string:{string}} = {}
+  local sources: mut {string:string} = {}
   for _, row in ipairs(rows) do
+    sources[row:text(1)] = row:text(2)
+  end
+  return test_key.modules_of_declarations(sources), ""
+end
+
+--- [`test_key.declaration_modules`], of the declarations whose text `sources` holds by import path.
+function test_key.modules_of_declarations(sources: {string:string}): {string:{string}}
+  local requires: mut {string:{string}} = {}
+  for name, source in pairs(sources) do
     -- A comment that spells a require names no module the declaration needs.
-    requires[row:text(1)] = closure_store.required_by((row:text(2):gsub("%-%-[^\n]*", "")))
+    requires[name] = closure_store.required_by((source:gsub("%-%-[^\n]*", "")))
   end
   local out: mut {string:{string}} = {}
   for name in pairs(requires) do
@@ -614,7 +623,7 @@ function test_key.declaration_modules(db: Sqlite.Handle): {string:{string}}?, st
       out[name] = modules
     end
   end
-  return out, ""
+  return out
 end
 
 --- What a closure follows of the projection beyond its modules' requires.
