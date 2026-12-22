@@ -63,7 +63,7 @@
     # The snapshot of the Ubuntu archive the ubuntu image installs from; see
     # ci/images/ubuntu/Dockerfile. Moving it is a deliberate edit.
     UBUNTU_SNAPSHOT: "20260924T120000Z",
-    PUBLISH: "${{ github.repository == 'cosmic-lua/cosmic' && github.ref == 'refs/heads/main' }}",
+    PUBLISH: "${{ github.repository == 'cosmic-lua/cosmic' && github.ref == 'refs/heads/main' && github.ref_protected }}",
     VARIANT: "${{ (github.event_name == 'schedule' || inputs.fresh) && format('fresh-{0}', github.run_id) || '' }}",
   },
 
@@ -74,7 +74,7 @@
   jobs: {
     build: {
       name: "build ${{ matrix.image }} ${{ matrix.arch }}",
-      if: "!(github.repository == 'cosmic-lua/cosmic' && github.ref == 'refs/heads/main')",
+      if: "!(github.repository == 'cosmic-lua/cosmic' && github.ref == 'refs/heads/main' && github.ref_protected)",
       "runs-on": "${{ matrix.runner }}",
       "timeout-minutes": 20,
       permissions: {contents: "read"},
@@ -121,7 +121,7 @@
 
     publish: {
       name: "publish ${{ matrix.image }} ${{ matrix.arch }}",
-      if: "github.repository == 'cosmic-lua/cosmic' && github.ref == 'refs/heads/main'",
+      if: "github.repository == 'cosmic-lua/cosmic' && github.ref == 'refs/heads/main' && github.ref_protected",
       "runs-on": "${{ matrix.runner }}",
       "timeout-minutes": 20,
       permissions: {
