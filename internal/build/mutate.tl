@@ -21,6 +21,7 @@
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Lexer = require("lang.lexer")
@@ -377,6 +378,16 @@ local function recover(root: string, record: string): boolean, string
   return true, ""
 end
 
+--- `env` without the marks a reboot entered this process with ([`internal.build.reboot`]'s `marker`): a child that
+--- inherits them takes itself for a rebuilt tool, and refuses as still stale to rebuild for its mutant.
+function mutate.child_environment(env: {string: string}): {string: string}
+  local out: mut {string: string} = {}
+  for name, value in pairs(env) do
+    if name ~= "COSMIC_REBOOTED" and name ~= "COSMIC_REBOOTED_TOOL" then out[name] = value end
+  end
+  return out
+end
+
 --- Runs `cosmic test --bail` on `tests`, as this program, for at most `seconds`.
 local function run_tests(options: mutate.Options, tests: {string}): mutate.Ran?, string
   local words: mut {string} = { "test", "--bail" }
@@ -390,7 +401,8 @@ local function run_tests(options: mutate.Options, tests: {string}): mutate.Ran?,
   -- written, and rebuilds it, as any verb of the tree's own tool does.
   local argv, env, fds = Proc.relaunch_command(words, nil, nil, false)
   if argv == nil then return nil, "cannot start this program again: " .. tostring(env) end
-  local result, trouble = Child.run(argv, { cwd = options.root, env = env, fds = fds, stdout = "capture",
+  local result, trouble = Child.run(argv, { cwd = options.root, env = mutate.child_environment(env or Env.all()),
+    fds = fds, stdout = "capture",
     stderr = "capture", timeout_ns = Clock.seconds(options.seconds) })
   if result == nil then return nil, tostring(trouble) end
   return { ok = result.ok, timed_out = result.timed_out == true, code = result.code,
