@@ -2036,6 +2036,9 @@ local library_relay <const> = "internal.cosmic.relay_main"
 --- sandboxed, may start this program again on that database, to run a chunk that requires any of them. A closure whose
 --- own modules require [`cosmic.store`] may read any of them, and the tables of data beside them, by name. Cosmic's own
 --- tree lacks none. And where the program's `imports` cannot be read, what the library requires is not known.
+---
+--- A test that has [`cosmic.fake.build`] seal a module it does not require, which that function's contract refuses,
+--- may find it, or part of its closure, missing.
 local function library_of(rec: Recording, sealing: Sealing, m: Module): {string}?
   local roots, effective = rec.required_elsewhere, rec.effective[m.path]
   if not rec.sandbox or roots == nil or effective == nil or effective.lua == true or effective.nests == true then

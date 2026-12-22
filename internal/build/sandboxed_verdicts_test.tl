@@ -1419,7 +1419,8 @@ end
 
 --- In a project's tree a sandboxed worker is given only the modules of the standard library that its closure requires,
 --- directly or not, and those the library reaches by name alone. One that may reach any of them is given them all: one
---- whose module declares `lua` or `nests` or requires [`cosmic.store`], or that is not sandboxed.
+--- whose module declares `lua` or `nests`, that is not sandboxed, or that requires a module of the project that
+--- requires [`cosmic.store`].
 local function test_a_projects_worker_is_given_the_library_its_closure_requires(tmp: string)
   local relaunched, _ = Proc.relaunch()
   if relaunched == nil or relaunched.argv[2] ~= "--artifact" then
@@ -1446,13 +1447,16 @@ local function test_a_client_has_the_roots()
   local _ = assert(Tls.client())
 end
 ]]))
+  assert(Fs.write(root .. "/suite/zones.tl",
+    "local Store = require(\"cosmic.store\")\nlocal record zones\nend\n" ..
+      "function zones.tokyo(): boolean\n  return Store.zoneinfo(\"Asia/Tokyo\") ~= nil\nend\nreturn zones\n"))
   local plain = "\nlocal function test_nothing()\n  assert(true)\nend\n"
   local policy = "local Test = require(\"cosmic.test\")\n\nTest.policy { %s }\n"
   local whole: {string:string} = {
     lua = policy:format("profiles = { \"cosmic\" }") .. plain,
     nests = policy:format("grants = { { calls = \"nest\" } }") .. plain,
-    store = "local Store = require(\"cosmic.store\")\n\nlocal function test_a_zone_is_read_by_name()\n" ..
-      "  assert(Store.zoneinfo(\"Asia/Tokyo\") ~= nil)\nend\n",
+    store = "local zones = require(\"suite.zones\")\n\nlocal function test_a_zone_is_read_by_name()\n" ..
+      "  assert(zones.tokyo())\nend\n",
   }
   for name, source in pairs(whole) do
     assert(Fs.write(root .. "/suite/" .. name .. "_test.tl", source))
