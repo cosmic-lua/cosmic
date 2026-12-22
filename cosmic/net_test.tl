@@ -372,6 +372,9 @@ local function test_each_end_names_the_user_that_owns_the_other(tmp: string)
   assert(early:shutdown("write"))
   local ended, ended_why = early:peer_user()
   assert(ended == me, tostring(ended_why))
+  assert(p.client:shutdown("write"))
+  local half, half_why = p.accepted:peer_user()
+  assert(half == me, "a peer that only ended what it sends: " .. tostring(half_why))
   assert(p.client:close())
   local gone, gone_why = p.client:peer_user()
   assert(gone == nil and tostring(gone_why) == "net: the connection is closed", tostring(gone_why))
@@ -382,8 +385,8 @@ local function test_each_end_names_the_user_that_owns_the_other(tmp: string)
   assert(client:peer_user() == me and accepted:peer_user() == me)
 end
 
---- A peer that has closed its end names no user: Linux lists what is
---- left of its socket as root's, which would let any user's client pass
+--- A peer that has closed its end names no user: Linux may list
+--- what is left of its socket as root's, which would let any user's client pass
 --- for root by closing once it has sent its request. macOS keeps the
 --- owner until the socket is gone, and may name it.
 local function test_a_peer_that_has_closed_is_no_users()
