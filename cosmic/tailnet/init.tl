@@ -71,6 +71,11 @@
 ---       end,
 ---     }
 ---     assert(Web.serve(app, { listening = { assert(node:listen_service("svc:wiki", 80)) } }))
+---
+--- One node hosts several: a listener for each goes in `listening`, one
+--- [`Node.certs`] with `domains` certifies each name, and
+--- [`Web.tailnet`] with the node gives a caller the capabilities granted
+--- at the service it reached.
 --- @public
 
 -- TODO: a self address that changes under a running node (control
@@ -80,10 +85,9 @@
 -- addresses in its AllowedIPs, as Go's RouteAll takes them); waits on a
 -- program that asks for them.
 -- TODO: renewing a node key control expires while the node runs is
--- tested only against a stand-in for control and with an auth key, not
--- where control answers with a login URL, nor where a map says the key
--- expired and the register does not (the poll then ends at each map, in
--- backoff); waits on the interop test (todo
+-- tested only against a stand-in for control, and not where a map says
+-- the key expired and the register does not (the poll then ends at each
+-- map, in backoff); waits on the interop test (todo
 -- http-tailnet-interop-headscale).
 -- TODO: TSMP, the messages Tailscale sends inside the tunnel (the pong
 -- of `tailscale ping --tsmp`, a reject telling a peer a connection was
@@ -228,6 +232,11 @@ local record Options
   --- `http` control URL to a host that is not loopback needs it (headscale
   --- run in the clear): a key fetched in the clear could be anyone's.
   control_key?: Key.Public
+  --- Whether control at an `https` URL with no port is tried in the
+  --- clear at port 80 where the upgrade at 443 fails
+  --- ([`Control.Options.cleartext_fallback`]), which drops the
+  --- post-quantum TLS around it: false where nil.
+  control_cleartext_fallback?: boolean
   --- Where the node keeps its keys: a directory ([`Store.dir`]) or a
   --- [`Store.State`]. Nil only for an ephemeral node, which then keeps
   --- them in memory; otherwise it raises.
@@ -237,9 +246,12 @@ local record Options
   ephemeral?: boolean
   --- Called with the URL a person must visit to add the node, where
   --- control returns one (no auth key); the line goes to `log` where nil.
+  --- It is an https URL of printable ASCII (http where the control
+  --- server's own is): a login with any other fails.
   on_login_url?: function(url: string)
   --- Where the node says what it does (a reconnect, a failure); to
-  --- standard error where nil.
+  --- standard error where nil. Control characters in a line, which may
+  --- quote what control sent, are written `\xHH`.
   log?: function(line: string)
   --- More fields of the Hostinfo sent to control (`OS`, `RequestTags`).
   hostinfo?: {string: Json.Value}
@@ -291,10 +303,15 @@ local record CertOptions
   --- Which of the node's ts.net names ([`Node.cert_domains`]) the
   --- certificate is for: the first where nil.
   domain?: string
+  --- Several of the node's names, each with a certificate of its own,
+  --- served by the name a client asks for: a node hosting more than one
+  --- Service. In place of `domain`; raises with both.
+  domains?: {string}
   --- Where the account key and the certificate are kept, so a restart
   --- asks the CA for nothing while it is valid: `certs/<domain>` in the
   --- node's `state` directory where nil, which a node whose state is
-  --- no directory needs.
+  --- no directory needs. With `domains`, each name's, an account of its
+  --- own among them, are kept in `<dir>/<domain>`.
   dir?: string
   --- True to reach a CA that offers no hybrid ML-KEM key exchange, as
   --- [`Acme.AutoOptions.classical`] says. Let's Encrypt, the CA of
@@ -415,18 +432,24 @@ local function routable(p: ControlMap.Node): {string}
   return out
 end
 
+--- What a login's failure says of a login URL that is not [`visitable`],
+--- before the URL.
+local BAD_LOGIN_URL <const> = "tailnet: control's login URL is neither https nor printable ASCII; " ..
+  "check the server's own URL setting: "
+
 --- Whether a login's register failed in a way worth asking again:
 --- anything but a cancel or control's refusal. A refusal is a status
 --- of 400 to 499 other than 408, 410 and 429 (kind "library", the
 --- status its code), or control refusing the registration in its
---- answer.
+--- answer, or giving a login URL no person should visit.
 local function lapsed(why: Failure): boolean
   if why.kind == "cancelled" then return false end
   local code = why.code
   if why.kind == "library" and code ~= nil and code >= 400 and code < 500 then
     return code == 408 or code == 410 or code == 429
   end
-  return why.message:find("control refused the registration", 1, true) == nil
+  return why.message:find("control refused the registration", 1, true) == nil and
+    why.message:find(BAD_LOGIN_URL, 1, true) == nil
 end
 
 --- The numeric host of `address`: `ip`, `ip:port` or `[ip]:port`, an
@@ -435,6 +458,28 @@ local function host_of(address: string): string?
   local bytes = Ip.address(address:match("^%[([^%]]+)%]$") or address) or Ip.endpoint(address)
   if bytes == nil then return nil end
   return Ip.text(bytes)
+end
+
+--- `text` with each control character (C0, DEL and C1, which a terminal
+--- may act on) as `\xHH`, a byte each; in text that is no UTF-8, each
+--- byte past ASCII too, as a lone C1 byte is one.
+local function shown(text: string): string
+  local function hex(bytes: string): string
+    return (bytes:gsub(".", function(c: string): string return ("\\x%02X"):format(c:byte()!) end))
+  end
+  if utf8.len(text) == nil then return (text:gsub("[%z\1-\31\127-\255]", hex)) end
+  return (text:gsub("[%z\1-\31\127]", hex):gsub("\194[\128-\159]", hex))
+end
+
+--- Whether `url`, which control sent, is one to have a person visit:
+--- https, or http where `control` is, with a host, and of printable
+--- ASCII, so that it can act on no terminal.
+local function visitable(url: string, control: string): boolean
+  if url:find("[^\33-\126]") ~= nil then return false end
+  local scheme = url:match("^(%a+)://[^/?#]")
+  if scheme == nil then return false end
+  scheme = scheme:lower()
+  return scheme == "https" or (scheme == "http" and control:sub(1, 7):lower() == "http://")
 end
 
 --- Writes `line` to standard error.
@@ -801,13 +846,19 @@ local class Node is WebTailnet.Node
     return true
   end
 
+  --- Internal: what [`Control.connect`] takes for this node, each
+  --- attempt limited to `timeout_ns` (nil for the default).
+  function control_options(self, timeout_ns?: integer): Control.Options
+    return { url = self.control_url, machine = self.machine!, control_key = self.options.control_key,
+      cleartext_fallback = self.options.control_cleartext_fallback, timeout_ns = timeout_ns }
+  end
+
   --- Internal: connects to control and registers the node key, by
   --- `deadline` (nil for none). Where a person must visit a login URL,
   --- the login waits on them until `person_deadline`, asking control
   --- again with backoff, on a new connection, while its answers lapse.
   function login(self, deadline?: integer, person_deadline?: integer): (true) | (nil, Failure)
-    local client, why = self.connect({ url = self.control_url, machine = self.machine!,
-      control_key = self.options.control_key, timeout_ns = Clock.left(deadline) })
+    local client, why = self.connect(self:control_options(Clock.left(deadline)))
     if client == nil then return nil, why end
     local conn: Control.Client = client
     -- A rate-limited answer is asked again once its wait is out, as Go
@@ -823,7 +874,12 @@ local class Node is WebTailnet.Node
           auth_key = if self.enrolled then nil else self.auth_key end,
           timeout_ns = if until_ns ~= nil then math.max(until_ns - Clock.monotonic_ns(), 1) else nil end,
         })
-        if reg ~= nil then return reg end
+        if reg ~= nil then
+          if reg.auth_url ~= "" and not visitable(reg.auth_url, self.control_url) then
+            return nil, Failure.new(BAD_LOGIN_URL .. shown(reg.auth_url))
+          end
+          return reg
+        end
         -- A wait past the limit goes back with the failure, for the
         -- caller to wait out.
         local wait = Control.retry_after(refused)
@@ -842,6 +898,7 @@ local class Node is WebTailnet.Node
       if self.renew_from == nil then self.renew_from = self.node_key!.public end
       self.node_key = TailKey.generate()
       self.enrolled = false
+      self:drop_peers()
       reg, why2 = register()
     end
     -- Tailscale's control can end a followup's wait with an error as
@@ -861,6 +918,7 @@ local class Node is WebTailnet.Node
         told = url
         self.auth_url = url
         wait = RETRY_FIRST_NS
+        self:drop_peers()
         local tell = self.options.on_login_url
         if tell ~= nil then
           tell(url)
@@ -878,8 +936,7 @@ local class Node is WebTailnet.Node
       if followed == nil and why3.kind == "timeout" and (left_now == nil or left_now > each) then
         -- The wait's own limit, no failure: the same followup again at
         -- once, on a new connection, the person perhaps mid-approval.
-        local fresh, _ = self.connect({ url = self.control_url, machine = self.machine!,
-          control_key = self.options.control_key, timeout_ns = LOGIN_WAIT_NS })
+        local fresh, _ = self.connect(self:control_options(LOGIN_WAIT_NS))
         if fresh ~= nil then
           local _, _ = conn:close()
           conn = fresh
@@ -899,7 +956,11 @@ local class Node is WebTailnet.Node
             why2 = Failure.timeout("tailnet: the login's wait for a person ran out (" .. tostring(why2) .. ")")
             break
           end
-          self.log("the login's wait ended (" .. tostring(why2) .. "); asking control again")
+          -- A 410 is how Tailscale's control ends the wait as the person
+          -- approves (above): no news.
+          if why2!.code ~= 410 then
+            self.log("the login's wait ended (" .. tostring(why2) .. "); asking control again")
+          end
           if not self:pause(pause) then
             why2 = Failure.cancelled("tailnet: the node closed")
             break
@@ -910,8 +971,7 @@ local class Node is WebTailnet.Node
           local limit = LOGIN_WAIT_NS
           person_left = Clock.left(person_deadline)
           if person_left ~= nil and person_left < limit then limit = person_left end
-          local fresh, why5 = self.connect({ url = self.control_url, machine = self.machine!,
-            control_key = self.options.control_key, timeout_ns = limit })
+          local fresh, why5 = self.connect(self:control_options(limit))
           if fresh == nil then
             why2 = why5
           else
@@ -1054,6 +1114,21 @@ local class Node is WebTailnet.Node
         local _, _ = client:close()
       end
     end)
+  end
+
+  --- Internal: drops every peer of a running node whose key control
+  --- expired, or whose login waits on a person, as Go does: no map comes
+  --- until control registers the node again, so none would say that it
+  --- has removed a peer, or cut it off. The next map puts the peers back.
+  function drop_peers(self)
+    local device, sock = self.device, self.sock
+    if device == nil or sock == nil then return end
+    for public in pairs(self.configured) do
+      device:remove_peer(public)
+      self.configured[public] = nil
+    end
+    sock:set_peers({})
+    self.peer_expiry = nil
   end
 
   --- Internal: drops the peers whose key expired since the last map.
@@ -1398,6 +1473,7 @@ local class Node is WebTailnet.Node
         self.log("control expired the node key")
         local _, _ = client:close()
       end
+      self:drop_peers()
       return
     end
     self:take_control_time(map)
@@ -1687,8 +1763,14 @@ local class Node is WebTailnet.Node
   --- record, the CA did not answer or its check failed
   --- ([`Acme.Auto.again`]), or `opts.domain` is not yet among the map's
   --- names, as a Service's is until control lists the node as its host.
-  --- One fails for good, saying what to do, where the node is not up,
-  --- the tailnet gives it no name to certify (HTTPS certificates off),
+  --- With `opts.domains`, a load gets each name's in turn (an issue
+  --- waits about a minute on control and the CA), and serves the names it
+  --- got: one that fails keeps the certificate last served for it until
+  --- that expires, and is reported and asked for again as
+  --- [`Tls.CertsOptions.lacking`] says, while the others are served and
+  --- renewed. A load that gets none fails.
+  --- A first load fails for good, saying what to do, where the node is
+  --- not up, the tailnet gives it no name to certify (HTTPS certificates off),
   --- or there is no directory to keep it in.
   -- TODO: a wildcard certificate (`*.<name>`), which tailscaled gets
   -- where the map grants the dns-subdomain-resolve capability; waits on
@@ -1696,6 +1778,18 @@ local class Node is WebTailnet.Node
   function certs(self, opts?: CertOptions): Tls.Certs
     local o: CertOptions = opts or {}
     Poll.checked_ns(o.settle_ns, "tailnet", "opts.settle_ns", 2)
+    local many = o.domains
+    if many ~= nil then
+      if o.domain ~= nil then
+        error("tailnet: certs takes opts.domain or opts.domains, not both", 2)
+      end
+      if #many == 0 then error("tailnet: opts.domains names no name", 2) end
+      local seen: mut {string: boolean} = {}
+      for _, name in ipairs(many) do
+        if seen[name] == true then error("tailnet: opts.domains names " .. name .. " twice", 2) end
+        seen[name] = true
+      end
+    end
     local lets_encrypt = o.directory == nil or o.directory == Acme.LETS_ENCRYPT or
       o.directory == Acme.LETS_ENCRYPT_STAGING
     if lets_encrypt and o.ca_classical ~= true then
@@ -1706,19 +1800,15 @@ local class Node is WebTailnet.Node
     -- One issuer per name: a renamed node (another CertDomains) gets
     -- another, kept in its own directory.
     local issuers: mut {string: Acme.Auto} = {}
-    -- The issuer the last load asked; nil where it got to none.
-    local asked: Acme.Auto? = nil
-    -- Whether the last load found `opts.domain` not yet among the map's
-    -- names: a Service's name joins them once control lists the node
-    -- as its host, which a map after the first may do.
-    local unlisted = false
-    local function again(): boolean
-      local auto = asked
-      return unlisted or (auto ~= nil and auto.again())
-    end
-    return Tls.certs(function(min_validity_ns?: integer): {Tls.Pair}?, string
-      asked = nil
-      unlisted = false
+    -- Whether a name the last load failed to get may come at a later one:
+    -- its issuer says so ([`Acme.Auto.again`]), or it is not yet among
+    -- the map's names, as a Service's is until control lists the node as
+    -- its host, which a map after the first may do.
+    local passing = false
+    local function again(): boolean return passing end
+    -- The pairs of `wanted` (the first of the node's names where nil),
+    -- kept in `kept` (the node's state's certs/<domain> where nil).
+    local function pairs_of(wanted: string?, kept: string?, min_validity_ns?: integer): {Tls.Pair}?, string
       if self.map == nil then
         return nil, "tailnet: the node is not up: certs reads its name from the map, so bring it up first " ..
           "(node:up() in the app's lifespan)"
@@ -1728,19 +1818,19 @@ local class Node is WebTailnet.Node
         return nil, "tailnet: control gives this node no name to certify: turn on MagicDNS and " ..
           "HTTPS Certificates in the tailnet's DNS settings"
       end
-      local domain = o.domain or domains[1]!
+      local domain = wanted or domains[1]!
       local listed = false
       for _, d in ipairs(domains) do
         if d == domain then listed = true end
       end
       if not listed then
-        unlisted = true
+        passing = true
         return nil, ("tailnet: %s is none of the node's names to certify: %s"):format(domain,
           table.concat(domains, ", "))
       end
       local auto = issuers[domain]
       if auto == nil then
-        local dir = o.dir
+        local dir = kept
         local state = self.options.state
         if dir == nil and state is string then dir = state .. "/certs/" .. domain end
         if dir == nil then
@@ -1764,9 +1854,52 @@ local class Node is WebTailnet.Node
         })
         issuers[domain] = auto
       end
-      asked = auto
-      return auto.source(min_validity_ns)
-    end, { again = again, alpn = o.alpn, classical = o.classical, clients = o.clients })
+      local got, why = auto.source(min_validity_ns)
+      if got ~= nil then return got, "" end
+      if auto.again() then passing = true end
+      return nil, why
+    end
+    -- The pairs each name of `many` was last given.
+    local last: mut {string: {Tls.Pair}} = {}
+    -- Why the last load lacks a new certificate for some of `many`.
+    local lacks: string? = nil
+    return Tls.certs(function(min_validity_ns?: integer): {Tls.Pair}?, string
+      passing = false
+      if many == nil then return pairs_of(o.domain, o.dir, min_validity_ns) end
+      -- One name after another, as tailscaled issues them.
+      local all: mut {Tls.Pair} = {}
+      local given: mut {string: {Tls.Pair}} = {}
+      local lacking: mut {string} = {}
+      for _, name in ipairs(many) do
+        local dir = o.dir
+        -- Loaded on its own first, so a name whose issuer raises or
+        -- whose pair is refused fails alone.
+        local ok, why = Tls.certs(function(least?: integer): {Tls.Pair}?, string
+          local pairs_got, trouble = pairs_of(name, if dir ~= nil then dir .. "/" .. name else nil end, least)
+          if pairs_got == nil then return nil, trouble end
+          given[name] = pairs_got
+          return pairs_got, ""
+        end):load(min_validity_ns)
+        local pairs_given = given[name]
+        if ok and pairs_given ~= nil then
+          last[name] = pairs_given
+        else
+          lacking[#lacking + 1] = name .. ": " .. why
+        end
+      end
+      for _, name in ipairs(many) do
+        local held = last[name]
+        -- One kept past its expiry would fail the load of the others.
+        if held ~= nil then
+          local usable, _ = Tls.certs(Tls.static(held)):load()
+          if usable then table.move(held, 1, #held, #all + 1, all) end
+        end
+      end
+      local why = table.concat(lacking, "; ")
+      if #all == 0 then return nil, why end
+      lacks = if #lacking > 0 then why else nil end
+      return all, ""
+    end, { again = again, lacking = function(): string? return lacks end, alpn = o.alpn, classical = o.classical, clients = o.clients })
   end
 
   --- Internal: the code of DERP region `id`; "" for 0.
@@ -1786,6 +1919,7 @@ local class Node is WebTailnet.Node
     local online = if own then self.client ~= nil else n.online == true end
     local relay, direct, active = "", "", false
     local handshake: string? = nil
+    local rx, tx: integer?, integer? = nil, nil
     if own then
       if sock ~= nil then relay = self:derp_code(sock:home_derp()) end
     else
@@ -1794,6 +1928,7 @@ local class Node is WebTailnet.Node
       local wg = if device ~= nil then device:peer(n.key) else nil end
       if wg ~= nil then
         active = wg.established
+        rx, tx = wg.received_bytes, wg.sent_bytes
         local at = wg.last_handshake_ns
         if at ~= nil then handshake = Time.format_rfc3339(at) end
       end
@@ -1805,6 +1940,7 @@ local class Node is WebTailnet.Node
       last_seen = if not online and n.last_seen ~= "" then n.last_seen else nil end,
       key_expiry = if n.key_expiry ~= "" and n.key_expiry:sub(1, 5) ~= "0001-" then n.key_expiry else nil end,
       last_handshake = handshake,
+      rx_bytes = rx, tx_bytes = tx,
     }
   end
 
@@ -2243,11 +2379,12 @@ function Tailnet.new(opts: Options): Node
   end
   local auth_key = opts.auth_key or Env.get("TS_AUTHKEY") or Env.get("TS_AUTH_KEY")
   if auth_key == "" then auth_key = nil end
+  local log = opts.log or to_stderr
   local url = opts.control_url or Env.get("TS_CONTROL_URL") or ""
   if url == "" then url = DEFAULT_CONTROL end
   return {
     options = opts, store = store, hostname = opts.hostname or "cosmic", control_url = url, auth_key = auth_key,
-    log = opts.log or to_stderr, connect = opts.control or Control.connect, make_sock = opts.sock or new_magicsock,
+    log = function(line: string) log(shown(line)) end, connect = opts.control or Control.connect, make_sock = opts.sock or new_magicsock,
     machine = nil, node_key = nil, disco = nil, enrolled = false, client = nil, map = nil, stack = nil,
     device = nil, sock = nil, filter = NodeFilter.new({}), configured = {}, lapsed = {}, discos = {}, by_address = {}, derp_text = "", derp_codes = {}, auth_url = "",
     endpoints = {}, home_derp = 0, reported_home = 0, renew_from = nil, plane_key = "", expiry_text = "", skew_ns = 0, wall_ahead_ns = Clock.now_ns() - Clock.monotonic_ns(),

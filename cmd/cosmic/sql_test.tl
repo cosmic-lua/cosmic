@@ -665,8 +665,7 @@ local function test_no_statement_prints_the_schema_of_a_csv()
     "  name   text",
     "  zip    integer|null|text",
     "  score  integer|null|real",
-    "  _json  text",
-    '  sample: {"id":1,"name":"Ann, Jr.","score":9.5,"zip":"02134"}',
+    '  sample: {"id":1,"name":"Ann, Jr.","zip":"02134","score":9.5}',
   }, "\n"), table.concat(written.out, "\n"))
   assert(Fs.remove_tree(dir))
 end
@@ -703,9 +702,9 @@ local function test_a_csv_keeps_its_header_order_and_a_one_column_blank_line()
   local dir = data()
   assert(Fs.write(dir .. "/wide.csv", "z,a,m\n1,2,3\n"))
   local code, written = run(dir, { "--from", dir .. "/wide.csv", "SELECT * FROM wide" })
-  assert(code == 0 and written.out[1] == "z\ta\tm\t_json", table.concat(written.err, "|") .. support.nth(written.out, 1))
+  assert(code == 0 and written.out[1] == "z\ta\tm", table.concat(written.err, "|") .. support.nth(written.out, 1))
   code, written = run(dir, { "--from", dir .. "/wide.csv" })
-  assert(written.out[2] == "  z      integer" and written.out[3] == "  a      integer", table.concat(written.out, "|"))
+  assert(written.out[2] == "  z  integer" and written.out[3] == "  a  integer", table.concat(written.out, "|"))
   assert(Fs.write(dir .. "/one.csv", "a\n1\n\n3\n\n"))
   code, written = run(dir, { "--from", dir .. "/one.csv", "SELECT count(*), count(a) FROM one" })
   assert(code == 0 and written.out[2] == "3\t2", table.concat(written.err, "|") .. table.concat(written.out, "|"))
@@ -724,6 +723,27 @@ local function test_to_csv_writes_data_alone_and_its_summary_on_stderr()
     table.concat(written.out, "\n"))
   assert(written.summary:find("^sql: 2 rows from standard input") ~= nil,
     written.summary)
+end
+
+--- A CSV or TSV written back out gains no column: its table holds its
+--- own columns alone, one named `_json` among them, where JSON's rows end
+--- in a `_json` of their own.
+local function test_a_csv_round_trip_adds_no_column()
+  local dir = delimited()
+  local text = 'id,note,_json\n1,"a, b",x\n2,,{}\n'
+  local code, written = run(dir, { "--from", "p=-", "--as", "csv", "--to", "csv", "SELECT * FROM p" }, text)
+  assert(code == 0 and table.concat(written.out, "\n") .. "\n" == text, table.concat(written.out, "\n"))
+  code, written = run(dir, { "--from", dir .. "/scores.tsv", "SELECT * FROM scores" })
+  assert(code == 0 and table.concat(written.out, "|") == "id\tpoints|1\t10|2\t20", table.concat(written.out, "|"))
+  code, written = run(dir, { "--from", "-", "--as", "csv", "--to", "ndjson", "SELECT * FROM stdin" },
+    '_json\nx\n"{""b"":1}"\n')
+  assert(code == 0 and table.concat(written.out, "|") == '{"_json":"x"}|{"_json":"{\\"b\\":1}"}',
+    table.concat(written.out, "|") .. table.concat(written.err, "|"))
+  code, written = run(dir, { "--from", "-", "--as", "csv" }, "_json\nx\n")
+  assert(code == 0 and written.out[3] == '  sample: {"_json":"x"}', table.concat(written.out, "|"))
+  code, written = run(dir, { "--from", "-", "--as", "csv", "SELECT _json FROM stdin" }, "a\n1\n")
+  assert(code == 1 and support.nth(written.err, 1):find("no such column: _json; columns: a$") ~= nil, written.err[1])
+  assert(Fs.remove_tree(dir))
 end
 
 --- An empty column name is a field like any other: `""` in the header, so

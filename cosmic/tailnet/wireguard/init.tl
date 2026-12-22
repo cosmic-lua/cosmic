@@ -11,10 +11,11 @@
 --- - `send`, a function of [`Wireguard.Options`], is called with each
 ---   datagram to go out, the public key of the peer it is for, and the
 ---   endpoint the device knows for that peer: the one an authenticated
----   datagram from it last came from, as WireGuard roams, or nil before
----   one has. A caller that routes by public key alone (as
----   Tailscale's magicsock does) may ignore it. A cookie reply goes to
----   the endpoint the handshake came from, with no peer.
+---   datagram from it last came from, else the one configured, as
+---   WireGuard roams; nil where there is neither. A caller that routes
+---   by public key alone (as Tailscale's magicsock does) may ignore it.
+---   A cookie reply goes to the endpoint the handshake came from, with
+---   no peer.
 --- - [`Device.send`] takes a plaintext IP packet and routes it, by its
 ---   destination, to the peer whose AllowedIPs hold it.
 --- - `deliver`, of [`Wireguard.Options`], is called with each decrypted
@@ -27,10 +28,10 @@
 ---
 ---     local device = Wireguard.new({
 ---       secret = key,
----       send = function(datagram, public, endpoint) relay_send(public, datagram) end,
+---       send = function(datagram, public, endpoint) udp_send(endpoint, datagram) end,
 ---       deliver = function(packet, public) stack:input(packet) end,
 ---     })
----     assert(device:set_peer(peer_public, { allowed_ips = { "100.64.0.2/32" } }))
+---     assert(device:set_peer(peer_public, { allowed_ips = { "100.64.0.2/32" }, endpoint = "192.0.2.7:41641" }))
 ---     Poll.run(function()
 ---       Poll.spawn(function() device:run() end) -- its timers
 ---       ...
@@ -42,9 +43,9 @@
 --- that moves its own and calls [`Device.tick`] runs rekeys, keepalives
 --- and retransmissions as it likes. A callback that raises does so out
 --- of the call that made it ([`Device.receive`], [`Device.send`],
---- [`Device.tick`], or [`Device.run`], which then ends), once the device
---- has made the rest of the callbacks it owed; where several raise, the
---- first is raised. Where the device's own work raises, that error is
+--- [`Device.set_peer`], [`Device.tick`], or [`Device.run`], which then
+--- ends), once the device has made the rest of the callbacks it owed;
+--- where several raise, the first is raised. Where the device's own work raises, that error is
 --- raised once the callbacks owed are made, and the device takes later
 --- calls as before.
 ---
@@ -140,6 +141,16 @@ local record PeerConfig
   --- address) whose packets go to this peer, and from which it may send:
   --- none by default.
   allowed_ips?: {string}
+  --- Where its datagrams go until an authenticated one comes from
+  --- elsewhere: none by default.
+  endpoint?: string
+  --- Seconds between keepalives sent while nothing else is, to hold a
+  --- NAT's mapping open; 0 (the default) for none. Turning it on sends a
+  --- keepalive at once, which starts a handshake.
+  keepalive?: integer
+  --- A 32-byte preshared key mixed into the handshake; zeros (none) by
+  --- default. Both sides must hold the same one.
+  psk?: string
   --- Whether to use the hybrid post-quantum handshake (ML-KEM-768), as
   --- Tailscale does with a peer whose capability version is 152 or past.
   --- Both sides must agree: false by default.
@@ -210,6 +221,7 @@ local enum Timer
   "send_keepalive"
   "new_handshake"
   "zero_key_material"
+  "persistent_keepalive"
 end
 
 --- A peer, by its public key.
@@ -219,6 +231,8 @@ local record Peer
   --- The secret this side's static key shares with its static key; nil
   --- where its key is of low order.
   static_static?: string
+  --- The preshared key, zeros for none.
+  mut psk: string
   --- Whether its handshakes are hybrid.
   mut hybrid: boolean
   --- The key of mac1 of handshake messages to it.
@@ -235,6 +249,8 @@ local record Peer
   mut prefixes: {AllowedIps.Prefix}
   --- Where its datagrams go.
   mut endpoint?: string
+  --- Seconds between persistent keepalives, 0 for none.
+  mut keepalive: integer
   --- The handshake under way.
   mut state: State
   --- The state of the handshake under way, if any.
@@ -520,6 +536,14 @@ local class Device
     self:arm(peer, "zero_key_material", self.clock() + REJECT_AFTER_TIME * 3)
   end
 
+  --- Internal: before an authenticated packet is sent, or after one is
+  --- received.
+  function traversal(self, peer: Peer)
+    if peer.keepalive > 0 then
+      self:arm(peer, "persistent_keepalive", self.clock() + peer.keepalive * SECOND)
+    end
+  end
+
   --- Internal: the cookie mac2 is computed with, while fresh.
   function fresh_cookie(self, peer: Peer): string?
     local set = peer.cookie_set
@@ -561,6 +585,7 @@ local class Device
     peer.state = "initiation_created"
     local sealed, mac1 = Noise.add_macs(message, peer.mac1_key, self:fresh_cookie(peer))
     peer.last_mac1 = mac1
+    self:traversal(peer)
     self:any_sent(peer)
     self:emit(peer, sealed)
     self:handshake_initiated(peer)
@@ -574,7 +599,7 @@ local class Device
     self:drop_handshake_index(peer)
     local index = self:new_index({ peer = peer })
     peer.local_index = index
-    local message = Noise.response(state, { ephemeral = Key.generate("x25519"), index = index, psk = ZERO_KEY })
+    local message = Noise.response(state, { ephemeral = Key.generate("x25519"), index = index, psk = peer.psk })
     if message == nil then
       self:drop_handshake_index(peer)
       return
@@ -584,6 +609,7 @@ local class Device
     peer.last_mac1 = mac1
     self:begin_session(peer)
     self:session_derived(peer)
+    self:traversal(peer)
     self:any_sent(peer)
     self:emit(peer, sealed)
   end
@@ -675,6 +701,7 @@ local class Device
       left_rest[#left_rest + 1] = staged_rest[i]!
     end
     peer.staged, peer.staged_rest = left, left_rest
+    self:traversal(peer)
     self:any_sent(peer)
     for _, message in ipairs(messages) do
       self:emit(peer, message)
@@ -764,6 +791,8 @@ local class Device
       self:send_initiation(peer, false)
     elseif timer == "zero_key_material" then
       self:zero(peer)
+    elseif peer.keepalive > 0 then
+      self:send_keepalive(peer)
     end
   end
 
@@ -833,6 +862,7 @@ local class Device
     peer.state = "initiation_consumed"
     peer.endpoint = endpoint
     peer.received = peer.received + #message
+    self:traversal(peer)
     self:any_received(peer)
     self:send_response(peer)
     return ""
@@ -855,11 +885,12 @@ local class Device
     if state == nil or peer.state ~= "initiation_created" or peer.local_index ~= index then
       return "a response to no handshake"
     end
-    local ok, why = Noise.read_response(state, self.secret, message, ZERO_KEY)
+    local ok, why = Noise.read_response(state, self.secret, message, peer.psk)
     if ok == nil then return why end
     peer.state = "response_consumed"
     peer.endpoint = endpoint
     peer.received = peer.received + #message
+    self:traversal(peer)
     self:any_received(peer)
     self:begin_session(peer)
     self:session_derived(peer)
@@ -948,6 +979,7 @@ local class Device
       end
     end
     self:keep_fresh_receiving(peer)
+    self:traversal(peer)
     self:any_received(peer)
     if data then self:data_received(peer) end
     return why
@@ -1024,7 +1056,9 @@ local class Device
 
   --- Adds the peer whose X25519 public key is `public` (32 bytes), or
   --- changes it, as `config` says. Nil and a [`Failure`] for a key not 32
-  --- bytes, or a prefix that is none.
+  --- bytes, a prefix that is none, a preshared key not 32 bytes, or a
+  --- keepalive out of range. Turning keepalive on sends one at once, so
+  --- it raises as [`send`] does.
   function set_peer(self, public: string, config: PeerConfig): (true) | (nil, Failure)
     local key, bad = Key.public("x25519", public)
     if key == nil then return nil, bad end
@@ -1041,12 +1075,20 @@ local class Device
       end
       prefixes = list
     end
+    local psk = config.psk
+    if psk ~= nil and #psk ~= 32 then
+      return nil, Failure.new("wireguard: a preshared key is 32 bytes")
+    end
+    local keepalive = config.keepalive
+    if keepalive ~= nil and (keepalive < 0 or keepalive > 65535) then
+      return nil, Failure.new("wireguard: keepalive is from 0 to 65535 seconds")
+    end
     local peer = self.peers[public]
     if peer == nil then
       peer = {
-        public = public, static_static = Noise.static_static(self.secret, public), hybrid = false,
+        public = public, static_static = Noise.static_static(self.secret, public), psk = ZERO_KEY, hybrid = false,
         mac1_key = Noise.mac1_key(public), cookie_key = Noise.cookie_key(public), prefixes = {},
-        state = "zeroed", last_timestamp = ZERO_TIMESTAMP, staged = {}, staged_rest = {}, timers = {}, attempts = 0,
+        keepalive = 0, state = "zeroed", last_timestamp = ZERO_TIMESTAMP, staged = {}, staged_rest = {}, timers = {}, attempts = 0,
         need_another_keepalive = false, sent_last_minute_handshake = false, received = 0, sent = 0,
       }
       self.peers[public] = peer
@@ -1062,7 +1104,18 @@ local class Device
       peer.prefixes = prefixes
       self.allowed:set(public, prefixes)
     end
+    if config.endpoint ~= nil then peer.endpoint = config.endpoint end
+    if psk ~= nil then peer.psk = psk end
     if config.hybrid ~= nil then peer.hybrid = config.hybrid! end
+    if keepalive ~= nil then
+      local was = peer.keepalive
+      peer.keepalive = keepalive
+      if was == 0 and keepalive > 0 then
+        self:enter()
+        local ok, err = pcall(self.send_keepalive, self, peer)
+        self:settle(ok, err)
+      end
+    end
     return true
   end
 

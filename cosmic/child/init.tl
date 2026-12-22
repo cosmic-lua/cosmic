@@ -293,6 +293,12 @@ local record Credentials
   group?: integer
 end
 
+--- What makes a connection a start's [`Options.routes`] routes: to
+--- `host` (a name, or a numeric address without brackets) at `port`,
+--- waiting at most `timeout_ns`. The connection, or nil and a
+--- [`Failure`] saying why.
+local type Dial = RelayRouteServe.Dial
+
 local record Options
   --- The child's whole environment, by name: it replaces this process's
   --- rather than adding to it. Nil inherits this process's.
@@ -713,6 +719,22 @@ local record Options
   --- task of [`Poll.run`], whose task serves the relay until the relay
   --- ends. Giving both `tailscale` and `tailnet` fails the start.
   tailnet?: TsStatus.Dialer
+  --- Targets of the policy's `connect` whose connections this process
+  --- makes, by the [`Dial`] each names, in place of the host's network:
+  --- keyed by a target of `connect` with one host and one port (`db:5432`,
+  --- `10.0.0.7:443`), compared as grants are (a name in any case, with a
+  --- final dot or not; `b:*` is one target, which no `b:8080` key
+  --- routes). Two keys for one target, a tailnet `tag:` or `user:`
+  --- target, or a start whose policy grants no `connect` fail it. The relay judges each
+  --- connection against the grants as ever, then asks this process for
+  --- it; a name is never looked up. A [`cosmic.net.passage`] gate's
+  --- `route` makes one child's target another child's listener: a network
+  --- of sandboxes the host's never sees. A key that is no target of the
+  --- policy fails the start, as does one naming no host or port. A
+  --- target also routed through `tailnet` goes by its route here. A start
+  --- that routes a target runs in a task of [`Poll.run`], whose task
+  --- serves the relay until the relay ends.
+  routes?: {string: Dial}
 end
 
 --- What [`Handle.try_wait`] returns.
@@ -819,6 +841,10 @@ end
 --- which of its fields does not fit the others ([`Hold.unmet`]):
 --- `sandbox: policy: why`, as a policy that does not resolve is refused,
 --- so a caller tells the policy's own fault from the host's.
+--- Why a start with routes and no relay fails: nothing would ask for them.
+local UNRELAYED_ROUTES <const> = "routes are given, but the policy grants no connect, so no relay asks for them: " ..
+  "grant each routed target"
+
 local function unfit(why: string): nil, Failure
   return nil, Failure.new("sandbox: policy: " .. why)
 end
@@ -2113,6 +2139,7 @@ end
 local record Child
   type Result = Result
   type Options = Options
+  type Dial = Dial
   type Credentials = Credentials
   type RelayLog = RelayLog
   type Sandbox = Sandbox
@@ -2187,6 +2214,12 @@ local function validate(argv: {string}, opts: Options)
   for i, value in ipairs(argv) do
     -- The name is spelled only for a word that holds a NUL: a runner starts thousands of children.
     if value:find("\0", 1, true) then without_nul(value, "argv[" .. tostring(i) .. "]") end
+  end
+  local routes = opts.routes
+  if routes ~= nil then
+    if next(routes) ~= nil and opts.policy == nil and opts.layers == nil then
+      error("child: routes need a policy whose connect grants each routed target", 3)
+    end
   end
   local cwd = opts.cwd
   if cwd == "" then
@@ -3152,6 +3185,9 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   local merged, unresolved = tailnet_merged(joined, opts)
   if merged == nil then return nil, unresolved end
   local relayed = #require("cosmic.sandbox").connects(merged) > 0
+  if not relayed and opts.routes ~= nil and next(opts.routes) ~= nil then
+    return unfit(UNRELAYED_ROUTES)
+  end
   local file = isolates(merged, "file")
   local proc = isolates(merged, "proc")
   local nest = nests(merged)
@@ -3404,6 +3440,9 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
   -- The profile holds the addresses the tailnet targets resolved to.
   policy = require("cosmic.sandbox.tailnet").applied(policy, merged)
   local relayed = #require("cosmic.sandbox").connects(merged) > 0
+  if not relayed and opts.routes ~= nil and next(opts.routes) ~= nil then
+    return unfit(UNRELAYED_ROUTES)
+  end
   -- The child leads a session of its own, so that it has no controlling
   -- terminal (the caller's would let it push input into the caller's
   -- session): a session is a group of its own too, so a start that wants
@@ -3578,7 +3617,8 @@ local record RelayPrep
   --- The port of the host's loopback such a relay listens at; nil for Linux's.
   port?: integer
   --- The channel the relay asks this process for routed connections
-  --- over, where the start has a tailnet node that routes a target.
+  --- over, where the start routes a target ([`Options.routes`], or a
+  --- tailnet node's).
   route?: RelayRoute
 end
 
@@ -3654,26 +3694,102 @@ local function relay_token(): string?, string
   end)), ""
 end
 
---- The route `connect` (the merged policy's targets) needs from the
---- tailnet node `opts.tailnet`, bound into `handover` (its descriptor at
---- [`ROUTE_FD`], its config's `routed` and `route_fd`, and its `close`,
---- which closes both ends where the route is not yet served): nil and ""
---- where there is no node or it routes no target, or nil and why.
+--- A target [`Options.routes`] routes, in canonical text, and its dial.
+local record OwnRoute
+  target: string
+  --- The key `routes` gave it by.
+  key: string
+  dial: Dial
+end
+
+--- The targets of `connect` (the merged policy's) that `opts.routes`
+--- names, in canonical text, each with its dial; nil and why where a key
+--- is no such target, or names no host and port.
+local function own_routes(connect: {string}, opts: Options): ({OwnRoute}) | (nil, string)
+  local routes = opts.routes
+  local out: mut {OwnRoute} = {}
+  if routes == nil then return out end
+  local Grant = require("cosmic.relay.grant")
+  local granted: mut {string: boolean} = {}
+  for _, text in ipairs(connect) do
+    local parsed, _ = Grant.parse(text)
+    if parsed ~= nil then granted[parsed.text] = true end
+  end
+  local keys: mut {string} = {}
+  for key in pairs(routes) do
+    keys[#keys + 1] = key
+  end
+  table.sort(keys)
+  for _, key in ipairs(keys) do
+    if key:find("^tag:") or key:find("^user:") then
+      return nil, "routes \"" .. key .. "\" names tailnet nodes, which the tailnet option routes: route a host and port"
+    end
+    local parsed, why = Grant.parse(key)
+    if parsed == nil then return nil, "routes \"" .. key .. "\": " .. tostring(why) end
+    if parsed.kind == "any" or parsed.port == 0 then
+      return nil, "routes \"" .. key .. "\" names no single host and port: route each target by its own"
+    end
+    if granted[parsed.text] == nil then
+      return nil, "routes \"" .. key .. "\" is no connect target of the policy: grant it, or drop the route"
+    end
+    for _, before in ipairs(out) do
+      if before.target == parsed.text then
+        return nil, "routes \"" .. before.key .. "\" and \"" .. key .. "\" name one target: give it one route"
+      end
+    end
+    out[#out + 1] = { target = parsed.text, key = key, dial = routes[key]! }
+  end
+  return out
+end
+
+--- The route the merged policy's `connect` needs: the targets
+--- `opts.routes` names, and those the tailnet node `opts.tailnet` routes,
+--- bound into `handover` (its descriptor at [`ROUTE_FD`], its config's
+--- `routed` and `route_fd`, and its `close`, which closes both ends where
+--- the route is not yet served): nil and "" where nothing is routed, or
+--- nil and why.
 local function relay_route(connect: {string}, opts: Options, handover: RelayConfig.Handover): RelayRoute?, string
-  local node = opts.tailnet
-  if node == nil then return nil, "" end
   local Tailnet = require("cosmic.sandbox.tailnet")
-  local status, status_trouble = node:status()
-  if status == nil then return nil, "the tailnet node's status: " .. tostring(status_trouble) end
-  local routed, stray = Tailnet.routed(connect, status), Tailnet.stray(connect, status)
-  if #stray > 0 then
-    return nil, "connect \"" .. stray[1]! .. "\" is an address of the tailnet that no peer of the node has now, " ..
-      "which the relay would otherwise send to the host's network: name the node by its tag or name, or drop the target"
+  local own_list, own_trouble = own_routes(connect, opts)
+  if own_list == nil then return nil, own_trouble end
+  local routed: mut {string} = {}
+  for _, own in ipairs(own_list) do
+    routed[#routed + 1] = own.target
+  end
+  local node = opts.tailnet
+  local through: {string} = {}
+  if node ~= nil then
+    local status, status_trouble = node:status()
+    if status == nil then return nil, "the tailnet node's status: " .. tostring(status_trouble) end
+    -- A target routed here is no tailnet node's, whatever its address.
+    local mine_listed: mut {string: boolean} = {}
+    for _, own in ipairs(own_list) do
+      mine_listed[own.target] = true
+    end
+    local others: mut {string} = {}
+    for _, text in ipairs(connect) do
+      local parsed, _ = require("cosmic.relay.grant").parse(text)
+      if parsed == nil or mine_listed[parsed.text] == nil then others[#others + 1] = text end
+    end
+    local stray = Tailnet.stray(others, status)
+    if #stray > 0 then
+      return nil, "connect \"" .. stray[1]! .. "\" is an address of the tailnet that no peer of the node has now, " ..
+        "which the relay would otherwise send to the host's network: name the node by its tag or name, or drop the target"
+    end
+    through = Tailnet.routed(others, status)
+    local listed: mut {string: boolean} = {}
+    for _, text in ipairs(routed) do
+      listed[text] = true
+    end
+    for _, text in ipairs(through) do
+      if listed[text] == nil then routed[#routed + 1] = text end
+    end
   end
   if #routed == 0 then return nil, "" end
   if not Poll.in_task() then
-    return nil, "connect \"" .. routed[1]! .. "\" goes through the tailnet node, which this process serves the " ..
-      "relay in a task of Poll.run: start the child in one"
+    local how = if #own_list == 0 then "goes through the tailnet node, which this process serves" else
+      "is routed by this process, which serves" end
+    return nil, "connect \"" .. routed[1]! .. "\" " .. how .. " the relay in a task of Poll.run: start the child in one"
   end
   local pair, pair_trouble = require("internal.cosmic.socket").pair()
   if pair == nil then return nil, "the relay's route: " .. pair_trouble end
@@ -3681,12 +3797,18 @@ local function relay_route(connect: {string}, opts: Options, handover: RelayConf
   local route: RelayRoute = {
     mine = mine, theirs = theirs, serving = false,
     dial = function(host: string, port: integer, timeout_ns: integer): (Stream.Duplex) | (nil, Failure)
-      -- The relay's word is not taken: the target must be routed, and is
-      -- dialled at the address the node's map gives a peer now, never at
-      -- what a name might resolve to otherwise.
-      if not Tailnet.routes(routed, host, port) then
-        return nil, Failure.new("not routed: " .. host .. " port " .. tostring(port) .. " is no tailnet target of the policy")
+      -- The relay's word is not taken: the target must be routed, by a
+      -- route of the start's first.
+      for _, own in ipairs(own_list) do
+        if Tailnet.routes({ own.target }, host, port) then
+          return own.dial(host, port, timeout_ns)
+        end
       end
+      if node == nil or not Tailnet.routes(through, host, port) then
+        return nil, Failure.new("not routed: " .. host .. " port " .. tostring(port) .. " is no routed target of the policy")
+      end
+      -- A tailnet target is dialled at the address the node's map gives a
+      -- peer now, never at what a name might resolve to otherwise.
       local current, current_trouble = node:status()
       if current == nil then
         return nil, Failure.within(current_trouble, "the tailnet node's status")

@@ -699,10 +699,7 @@ local function given_name(it: Ast.Item): string?
   if (it.kind == "Named") then
     return it.name
   elseif (it.kind == "Keyed") then
-    local key: Ast.Exp = it.key
-    while (key.kind == "Paren") do
-      key = key.inner
-    end
+    local key = Ast.peel(it.key)
     if (key.kind == "String") then
       return key.value
     end
@@ -867,8 +864,10 @@ local function type_test(declared: Ast.Type, value: Output, y: integer, operand?
     put(out, ") == \"table\"")
     if field ~= "" then
       local members: mut {string} = {}
-      for i = 2, #tag do
-        members[#members + 1] = string.format("%q", tag[i]):gsub("\\\n", "\\n")
+      for i, member in ipairs(tag) do
+        if i > 1 then
+          members[#members + 1] = Lexer.lua_string(member)
+        end
       end
       local read = if RESERVED_FIELDS[field] == true then "[\"" .. field .. "\"]" else "." .. field end
       -- The value is read again, as a name or as the parameter that holds it.
@@ -913,7 +912,7 @@ local function type_test(declared: Ast.Type, value: Output, y: integer, operand?
     -- A string that is the type's kind is no member of an enum: the test is for the values.
     local members: mut {string} = {}
     for i, v in ipairs(enum_values) do
-      members[i] = "[" .. string.format("%q", v):gsub("\\\n", "\\n") .. "] = true"
+      members[i] = "[" .. Lexer.lua_string(v) .. "] = true"
     end
     put(out, "({" .. table.concat(members, ", ") .. "})[")
     add_child(out, value, "", G.indent)
@@ -937,7 +936,7 @@ local function type_test(declared: Ast.Type, value: Output, y: integer, operand?
     put(out, if t.value then " == true" else " == false" end)
   elseif (t.kind == "TypeString") then
     add_child(out, value, "", G.indent)
-    put(out, " == " .. string.format("%q", t.value):gsub("\\\n", "\\n"))
+    put(out, " == " .. Lexer.lua_string(t.value))
   else
     put(out, "type(")
     add_child(out, value, "", G.indent)
@@ -1171,11 +1170,8 @@ end
 --- The `if` expression `value` where it is one that is not `c and a or b`, else nil: the one a statement can write as
 --- an `if` statement.
 local function hoistable(value: Ast.Exp): Ast.IfExp?
-  local cur = value
-  while cur.kind == "Paren" do
-    -- A parenthesis around an `if` expression only makes it one value, which it is.
-    cur = cur.inner
-  end
+  -- A parenthesis around an `if` expression only makes it one value, which it is.
+  local cur = Ast.peel(value)
   if cur.kind == "IfExp" and not all_truthy(cur) then
     return cur
   end

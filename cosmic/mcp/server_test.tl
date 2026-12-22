@@ -801,6 +801,12 @@ local function test_kept_state_is_sealed_to_its_request()
   local flipped = state:sub(1, -2) .. (if state:sub(-1) == "A" then "B" else "A" end)
   local bad = object(retry(flipped, "greet")["error"])
   assert(bad["code"] == Mcp.INVALID_PARAMS and tostring(bad["message"]):find("requestState", 1, true) ~= nil)
+  -- Text that is no base64url, or too short to hold a nonce, is refused before any opening.
+  for _, garbage in ipairs({ "!!", "AAAA" }) do
+    local short = object(retry(garbage, "greet")["error"])
+    assert(short["code"] == Mcp.INVALID_PARAMS and tostring(short["message"]):find("it is not this server's", 1, true) ~=
+        nil, tostring(short["message"]))
+  end
   local elsewhere = object(retry(state, "other")["error"])
   assert(elsewhere["code"] == Mcp.INVALID_PARAMS, "a state is for the tool it was kept by")
   local changed = object(retry(state, "greet", '{"to":"mallory"}')["error"])

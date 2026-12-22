@@ -66,6 +66,8 @@ local function test_a_reports_lines_come_back_as_a_row_spells_them()
   local load_runs = assert(back.load_runs, "the load's lines come with their text")
   assert(test_runs["internal.build.a"] == "2+2,9", test_runs["internal.build.a"])
   assert(load_runs["internal.build.a"] == "7", load_runs["internal.build.a"])
+  -- Each module's largest line comes back too, whichever way its text was written.
+  assert(assert(back.test_largest)["internal.build.a"] == 9 and assert(back.load_largest)["internal.build.a"] == 7)
   local hex = "696e7465726e616c2e6275696c642e62" -- "internal.build.b"
   for _, spelled in ipairs({ "9,3+1", "3,4", "3+0", "3+1,5", "3+1,6", "03+1", "3+01", "3,3+1" }) do
     local text = worker.encode(passing({})):gsub("\nend\n$", "\ntest-hit " .. hex .. " " .. spelled .. "\nend\n")
@@ -81,12 +83,15 @@ local function test_a_reports_lines_come_back_as_a_row_spells_them()
     assert(worker.decode(text) == nil, spelled)
   end
   local largest = worker.encode(passing({})):gsub("\nend\n$", "\ntest-hit " .. hex .. " 9223372036854775807,1\nend\n")
-  assert(assert(assert(worker.decode(largest)).test_runs)["internal.build.b"] == nil, "a descending text is a row's")
+  local descending = assert(worker.decode(largest))
+  assert(assert(descending.test_runs)["internal.build.b"] == nil, "a descending text is a row's")
+  assert(assert(descending.test_largest)["internal.build.b"] == math.maxinteger)
   -- A load that writes a module twice has the lines and text of its last line.
   local loaded = worker.encode(passing({})):gsub("\nend\n$", "\nload-hit " .. hex .. " 1+1\nload-hit " .. hex ..
       " 5,3\nend\n")
   local load_back = assert(worker.decode(loaded))
   assert(assert(load_back.load_hits["internal.build.b"])[1] == nil and assert(load_back.load_runs)["internal.build.b"] == nil)
+  assert(assert(load_back.load_largest)["internal.build.b"] == 5)
   -- A malformed item is no report.
   for _, spelled in ipairs({ "3-4", "3+", "+3", "3,,4", "3,", ",3", "3++1", "3+1+1", "" }) do
     local text = worker.encode(passing({})):gsub("\nend\n$", "\ntest-hit " .. hex .. " " .. spelled .. "\nend\n")
@@ -135,6 +140,8 @@ local function test_the_hits_of_a_load_reported_again_are_one_table()
   assert(assert(apart.load_hits["internal.build.c"])[2] == true and assert(apart.load_hits["internal.build.b"])[11] == true)
   assert(shared.load_hits["internal.build.c"] == nil, "a line of one report was added to the table others share")
   assert(apart.load_hits ~= shared.load_hits)
+  assert(assert(apart.load_largest)["internal.build.c"] == 2)
+  assert(assert(shared.load_largest)["internal.build.c"] == nil, "a largest line of one report was added to others'")
   -- A line of another kind among the load's is read where it stands, and the hits around it are the report's.
   local among = assert(worker.decode((text:gsub("(\nload%-hit [^\n]*)", "%1\nloaded 0", 1))))
   assert(among.loaded == false and assert(among.load_hits["internal.build.a"])[5] == true and

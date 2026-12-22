@@ -27,6 +27,14 @@ local record Rewrite
     now: string
   end
 
+  --- A piece of a text put in place of `length` bytes from the byte `offset` (from 1); a length of 0 puts it before that
+  --- byte.
+  record Splice
+    offset: integer
+    length: integer
+    text: string
+  end
+
   --- A text with edits made to it, and what each made, in the order of the text.
   record Applied
     text: string
@@ -52,6 +60,20 @@ function Rewrite.edit(code: string, y: integer, x: integer, offset: integer, len
   return { code = code, y = y, x = x, offset = offset, length = length, before = r.before, after = r.after, text = r.text }
 end
 
+--- `text` with each of `splices` made, which come in the order of the text and do not overlap; two at one offset are
+--- written in the order they come.
+function Rewrite.splice(text: string, splices: {Rewrite.Splice}): string
+  local parts: mut {string} = {}
+  local at = 1
+  for _, s in ipairs(splices) do
+    parts[#parts + 1] = text:sub(at, s.offset - 1)
+    parts[#parts + 1] = s.text
+    at = s.offset + s.length
+  end
+  parts[#parts + 1] = text:sub(at)
+  return table.concat(parts)
+end
+
 --- `text` with `edits` made to it. Of two edits whose places overlap,
 --- the first made is kept and the other left: the text it was about is gone. The same edit twice (two stages that tell
 --- one error) is made once.
@@ -74,18 +96,14 @@ function Rewrite.apply(text: string, edits: {Rewrite.Edit}): Rewrite.Applied
     end
   end
   local made: mut {Rewrite.Made} = {}
-  local parts: mut {string} = {}
-  local at = 1
+  local splices: mut {Rewrite.Splice} = {}
   for _, e in ipairs(kept) do
     local was = text:sub(e.offset, e.offset + e.length - 1)
     local now = e.before .. (e.text or was) .. e.after
-    parts[#parts + 1] = text:sub(at, e.offset - 1)
-    parts[#parts + 1] = now
-    at = e.offset + e.length
+    splices[#splices + 1] = { offset = e.offset, length = e.length, text = now }
     made[#made + 1] = { code = e.code, y = e.y, x = e.x, was = was, now = now }
   end
-  parts[#parts + 1] = text:sub(at)
-  return { text = table.concat(parts), made = made }
+  return { text = Rewrite.splice(text, splices), made = made }
 end
 
 --- `text` with the rewrites its checks find made, round after round, and what `check` made of the text that is left:

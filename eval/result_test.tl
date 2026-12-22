@@ -88,9 +88,9 @@ local function test_the_summary_decides_contamination()
   local none, missing = Json.get(clean, { "contamination" })
   assert(none ~= nil, tostring(missing))
   assert(#Json.diff(Json.array(), none) == 0, "a clean summary is no contamination, an empty list")
-  local dirty = Result.build(nil, { summary = "turns=1\nBREACH: /home/x\nsandbox-tmp: 2\n" }, {})
+  local dirty = Result.build(nil, { summary = "turns=1\nCONTAMINATION: a tool call named .claude\ninput-not-an-object: call 1\n" }, {})
   local first, _ = Json.get(dirty, { "contamination", 1 })
-  assert(first == "BREACH: /home/x")
+  assert(first == "CONTAMINATION: a tool call named .claude")
 end
 
 local function test_the_encoding_is_json_in_the_readmes_order()

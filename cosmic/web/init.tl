@@ -75,6 +75,8 @@ local type StaticFiles = require("cosmic.web.static")
 -- an app asks for them.
 local type Passkeys = require("cosmic.web.passkeys")
 local type Sqlite = require("cosmic.sqlite")
+-- Only the type: WebSockets load where an app accepts one.
+local type WebSocket = require("cosmic.http.websocket")
 
 local record Web
   --- What a handler returns: the server's own [`Server.Reply`].
@@ -178,6 +180,18 @@ local record Web
   --- Returns a response with a Reader body read as it is sent: see [`Response.stream`].
   stream: function(body: Stream.Reader, content_type: string,
       opts?: Types.ResponseOptions): Types.Response
+  --- Answers a request that asks for a WebSocket, which `serve` then holds:
+  --- [`WebSocket.accept`] for a web request. A page may open one from the
+  --- request's host or one of `opts.origins`; any other gets 403, and so does
+  --- an unlisted page over http:// where the request's scheme is https. Behind a proxy
+  --- that ends TLS, set `trusted_proxy`, or the app does not know the scheme.
+  --- The request sets `opts.host` and `opts.secure`, whatever was given.
+  ---
+  ---     Web.get("/ws", function(req: Web.Request): Web.Response
+  ---       return Web.websocket(req, function(ws: WebSocket.Socket) ... end)
+  ---     end)
+  websocket: function(req: Types.Request, serve: function(WebSocket.Socket),
+      opts?: WebSocket.AcceptOptions): Types.Response
   --- Returns a response with an RFC 9457 problem body: see [`Response.problem`].
   problem: function(status: integer, detail?: string, extra?: {string: Json.Value}): Types.Response
   --- Ends the request with an error status from anywhere, with a detail the
@@ -315,6 +329,12 @@ Web.empty = Response.empty
 Web.stream = Response.stream
 Web.file = function(req: Types.Request, path: string, opts?: StaticFiles.FileOptions): Types.Response
   return require("cosmic.web.static").file(req, path, opts)
+end
+Web.websocket = function(req: Types.Request, serve: function(WebSocket.Socket),
+                         opts?: WebSocket.AcceptOptions): Types.Response
+  return require("cosmic.http.websocket").accept(req.raw, serve, {
+    ...(opts or {}), host = req.host, secure = req.scheme == "https",
+  })
 end
 Web.problem = Response.problem
 Web.abort = Response.abort

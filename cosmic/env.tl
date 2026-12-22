@@ -28,10 +28,6 @@ local record Env
     "COSMIC_ZIG_CACHE_SEED"
     --- Where zig keeps its global cache.
     "COSMIC_ZIG_GLOBAL_CACHE"
-    --- The commit a perf run measures against.
-    "COSMIC_PERF_BASELINE_COMMIT"
-    --- The commit a perf run measures.
-    "COSMIC_PERF_CANDIDATE_COMMIT"
     --- The tree root, outright.
     "COSMIC_TREE"
     --- The count of boots.
@@ -90,6 +86,8 @@ local record Env
     "COSMIC_TEST_PROMISES"
     --- "0" runs workers unsandboxed, "1" requires a sandbox.
     "COSMIC_TEST_SANDBOX"
+    --- How the run that started this one digested its program's database, so this run need not hash it again.
+    "COSMIC_TEST_SEALING"
     --- For a test of the runner alone: "1" fails each copy that writes closure stores.
     "COSMIC_TEST_STORE_COPIES_FAIL"
     --- For a test of the runner alone: the core the store is keyed to.

@@ -53,6 +53,13 @@ local MAX_WINDOW <const> = 0xffff
 --- KiB window of 1240-byte segments is 212 of them. A peer sending tiny
 --- ones meets this before the window.
 local MAX_HELD <const> = 1024
+--- The most ranges of a peer's SACKs a Tcb keeps: each ACK walks them,
+--- and a peer that offers a tiny MSS could else report thousands.
+local MAX_SACKED <const> = 128
+--- A segment shorter than this joins the last chunk received, and a
+--- chunk takes such joins until it is this long.
+local SMALL_SEGMENT <const> = 256
+local JOINED_CHUNK <const> = 4096
 --- How long a connection held for want of room on the way out
 --- ([`Link.ready`]) waits before it looks again, where the stack has not
 --- woken it sooner.
@@ -718,10 +725,11 @@ local class Tcb
       if ends[j]! > right then right = ends[j]! end
       j = j + 1
     end
-    -- No more ranges than the send buffer has segments: a peer that
-    -- reports more scattered ones is lying, and what is past them is
-    -- dropped, for a later ACK or the timer.
-    if j == i and #at >= self.send_bytes // self.snd_mss + 1 then return end
+    -- No more ranges than the send buffer has segments, which an honest
+    -- peer never passes, nor than MAX_SACKED, which one may under heavy
+    -- loss of a send buffer past the default. One past them is dropped:
+    -- unless reported again, its segments go twice.
+    if j == i and #at >= math.min(self.send_bytes // self.snd_mss + 1, MAX_SACKED) then return end
     for _ = i, j - 1 do
       self.sacked_bytes = self.sacked_bytes - (ends[i]! - at[i]!)
       table.remove(at, i)
@@ -1058,14 +1066,21 @@ local class Tcb
     end
   end
 
-  --- Appends in-order `data` to what the reader has.
+  --- Appends in-order `data` to what the reader has. A small segment
+  --- joins the last chunk while that is short: the window counts bytes
+  --- alone, and a chunk costs more than a few of them.
   function accept_in_order(self, data: string)
     self.rcv_nxt = add(self.rcv_nxt, #data)
     self.rcv_at = self.rcv_at + #data
     if self.read_shut then return end
-    local last = self.recv_last + 1
-    self.recv[last] = data
-    self.recv_last = last
+    local last = self.recv_last
+    local tail = if last >= self.recv_first then self.recv[last] else nil end
+    if tail ~= nil and #data < SMALL_SEGMENT and #tail < JOINED_CHUNK then
+      self.recv[last] = tail .. data
+    else
+      self.recv[last + 1] = data
+      self.recv_last = last + 1
+    end
     self.recv_len = self.recv_len + #data
     self:wake()
   end

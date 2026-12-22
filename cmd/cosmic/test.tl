@@ -9,6 +9,7 @@ local Proc = require("cosmic.proc")
 local testing = require("internal.cosmic.testing")
 local Verb = require("cmd.cosmic.help.test")
 local logger = require("internal.build.logger")
+local mutate = require("internal.build.mutate")
 local log = logger.log
 local plural = require("internal.build.plural")
 local test = require("internal.build.test")
@@ -154,6 +155,57 @@ local function limits_of(parsed: Flags.Parsed, checked: boolean): State.Limits?,
   return limits, ""
 end
 
+--- How long one run of the tests of a mutant may take, in seconds: a hung run is told as timed out, not waited out.
+local mutant_seconds <const> = 1800
+
+--- `cosmic test --mutate <file>[:<line>,...]` ([`internal.build.mutate`]): the file relative to the tree's root, the
+--- lines it names, and the selectors and the options it passes on to each run of the tests.
+local function mutation_run(root: string, asked: string, parsed: Flags.Parsed): integer
+  local file, listed = asked:match("^(.-):([%d,]+)$")
+  if file == nil then file = asked end
+  local lines: {integer}? = nil
+  if listed ~= nil then
+    local read: mut {integer} = {}
+    for digits in listed:gmatch("%d+") do
+      read[#read + 1] = math.tointeger(tonumber(digits)) or 0
+    end
+    if #read == 0 then
+      log:complain("test: --mutate: " .. asked .. " names no line; name them as `file:12,40`")
+      return 2
+    end
+    lines = read
+  end
+  local absolute, absolute_trouble = Fs.absolute(file)
+  if absolute == nil then
+    log:complain("test: --mutate: " .. tostring(absolute_trouble))
+    return 2
+  end
+  if absolute:sub(1, #root + 1) ~= root .. "/" then
+    log:complain("test: --mutate: " .. file .. " is not in the tree at " .. root)
+    return 2
+  end
+  local relative = absolute:sub(#root + 2)
+  local status, _ = Fs.status(absolute)
+  if status == nil or not status.exists or relative:sub(-3) ~= ".tl" then
+    log:complain("test: --mutate: " .. file .. " is no Teal file of the tree; name one, as `--mutate cosmic/acme.tl`")
+    return 2
+  end
+  local selectors: mut {string} = {}
+  for _, word in ipairs(parsed.words) do
+    selectors[#selectors + 1] = test.selector(word, root)
+  end
+  local passed: mut {string} = {}
+  for _, flag in ipairs({ "--jobs", "--timeout" }) do
+    local value = parsed.values[flag]
+    if parsed.all[flag] ~= nil and value ~= nil then
+      passed[#passed + 1] = flag
+      passed[#passed + 1] = value
+    end
+  end
+  return mutate.run({ root = root, file = relative, lines = lines, selectors = selectors, passed = passed,
+    seconds = mutant_seconds })
+end
+
 --- What [`options_of`] read: the options to run, or the exit code to stop with and none.
 local record Read
   options?: test.Options
@@ -174,6 +226,8 @@ local function options_of(argv: {string}): Read
     log:complain("test: " .. parse_trouble)
     return { code = 2 }
   end
+  local mutated = parsed.values["--mutate"]
+  if mutated ~= nil then return { code = mutation_run(root, mutated, parsed) } end
   local fuzz_deep = false
   local floors: test_report.Floors? = nil
   local shard: test.Shard? = nil
@@ -243,6 +297,17 @@ local function options_of(argv: {string}): Read
     log:complain(test.unmatched(absent, root))
     return { code = 1 }
   end
+  local list = parsed.set["--list"] == true
+  if list then
+    for _, flag in ipairs({ "--against", "--binary", "--json", "--min", "--min-file", "--profile" }) do
+      if parsed.values[flag] ~= nil or parsed.set[flag] == true then
+        log:complain("test: " .. flag .. " is about a run, and --list runs no test: ask for one")
+        return { code = 2 }
+      end
+    end
+  end
+  -- The names or the JSON are for a program to read, so stdout holds nothing else.
+  if list or parsed.set["--json"] == true then logger.said_to = Fs.stderr end
   local forced = parsed.set["--all"] == true or Env.read("COSMIC_TEST_ALL") == "1"
   -- A run under a case reproduces one input, and must see a property check it: a verdict that stood would print
   -- nothing of the case, so every test it selects runs.
@@ -324,7 +389,7 @@ local function options_of(argv: {string}): Read
     argv = argv, root = root, limits = limits, sandbox_mode = sandbox_mode, selectors = selectors, forced = forced,
     consult = consult, accept_foreign = accept_foreign, census = census, checks = checks, bail = bail,
     show_output = show_output, shard = shard, floors = floors, profile = profile, bench = bench,
-    fuzz_deep = fuzz_deep, fuzz_case = fuzz_case,
+    fuzz_deep = fuzz_deep, fuzz_case = fuzz_case, list = list,
   } }
 end
 
@@ -343,7 +408,7 @@ verb.spec = {
   tests = { "internal.build.test_test", "internal.build.test_selection_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
   bare = false,
-  takes = "exact module names, source paths and directories",
+  takes = "exact module names, source paths, directories and names of tests",
 }
 
 return verb

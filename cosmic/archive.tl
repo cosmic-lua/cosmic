@@ -98,10 +98,15 @@ local record Archive
     --- as `max_bytes` is. 1 GiB by default; `math.maxinteger` lifts it.
     --- A negative or fractional limit raises.
     mut max_entry_bytes?: integer
-    --- A directory whose real directories a symlink's target may also
-    --- pass through, for entries unpacked apart from where they will
-    --- be put: a staging directory that is later moved into this one.
-    --- Only read for links, and only to look; nothing is written there.
+    --- The directory the entries will be put in, for entries unpacked
+    --- apart from it: a staging directory that is later moved into this
+    --- one. A symlink's target may also pass through its real
+    --- directories, and an entry is refused as an extraction into it
+    --- would refuse the entry: one whose path runs through a symlink
+    --- or a file it holds, a file or link where it holds a directory,
+    --- or a file where it holds a device, a FIFO, a socket or a link to
+    --- one.
+    --- Only looked at; nothing is written there.
     resolve_in?: string
   end
 end
@@ -537,6 +542,17 @@ local function extract_from(from: string | Archive.Reader, dest: string,
         local found, _, errno = sys.lstat(full)
         if found == nil then
           if errno ~= sys.ENOENT then return nil, Failure.system(errno, full) end
+          local resolve_in = opts.resolve_in
+          if resolve_in ~= nil then
+            -- What an extraction into `resolve_in` would meet here.
+            local held_path = resolve_in .. "/" .. rel
+            local held, _ = sys.lstat(held_path)
+            if held ~= nil and held.kind == "link" then
+              return nil, Failure.new("archive: refusing to write through a symlink: " .. entry_path)
+            elseif held ~= nil and held.kind ~= "dir" then
+              return nil, Failure.new("archive: " .. held_path .. " is not a directory")
+            end
+          end
           local made, _, merr = sys.mkdir(full, 0x1ed)
           if not made and merr ~= sys.EEXIST then return nil, Failure.system(merr, full) end
           local again, _, again_errno = sys.lstat(full)
@@ -556,7 +572,27 @@ local function extract_from(from: string | Archive.Reader, dest: string,
     return true
   end
 
-  local function extract_file(dest_path: string, entry: Archive.Entry): (true) | (nil, Failure)
+  --- The path in `opts.resolve_in` that a file or a link staged at `rel` will be put at, where what is held there
+  --- is what it meets: nil without `resolve_in`, or where the stage holds `rel` already.
+  local function held_at(rel: string): string?
+    local resolve_in = opts.resolve_in
+    if resolve_in == nil then return nil end
+    local staged, _ = sys.lstat(dest .. "/" .. rel)
+    if staged ~= nil then return nil end
+    return resolve_in .. "/" .. rel
+  end
+
+  --- The path in `opts.resolve_in` of a directory it holds at `rel`, which a file or a link there would meet
+  --- where nothing staged is: nil where there is none.
+  local function held_directory(rel: string): string?
+    local held_path = held_at(rel)
+    if held_path == nil then return nil end
+    local held, _ = sys.lstat(held_path)
+    if held ~= nil and held.kind == "dir" then return held_path end
+    return nil
+  end
+
+  local function extract_file(dest_path: string, entry: Archive.Entry, rel: string): (true) | (nil, Failure)
     -- A recorded size past a limit is refused before a byte is read, but
     -- a header's claim is the archive's to make: the bytes counted as
     -- they are read are what hold when a body outgrows it.
@@ -574,6 +610,12 @@ local function extract_from(from: string | Archive.Reader, dest: string,
     if body == nil then return nil, otrouble end
     local mode = safe_mode(entry.mode)
     if mode == 0 then mode = 0x1a4 end
+    -- Where `resolve_in` holds a device, a FIFO or a socket, the file is refused as Stream.create refuses it there.
+    local held_path = held_at(rel)
+    if held_path ~= nil then
+      local special = Fs.create_refusal(held_path)
+      if special ~= nil then return nil, special end
+    end
     local w, ctrouble = Stream.create(dest_path, mode)
     if w == nil then return nil, ctrouble end
     local size = 0
@@ -601,6 +643,12 @@ local function extract_from(from: string | Archive.Reader, dest: string,
         local _, _ = w:abort()
         return nil, wtrouble
       end
+    end
+    -- Where `resolve_in` holds a directory, the file is refused as its rename there would be, once its body is read.
+    local held_dir = held_directory(rel)
+    if held_dir ~= nil then
+      local _, _ = w:abort()
+      return nil, Failure.system(sys.EISDIR, held_dir)
     end
     local ok, wtrouble = w:close()
     if not ok then return nil, wtrouble end
@@ -657,6 +705,10 @@ local function extract_from(from: string | Archive.Reader, dest: string,
           link.rel)
     end
     local full = dest .. "/" .. link.rel
+    local held_dir = held_directory(link.rel)
+    if held_dir ~= nil then
+      return nil, Failure.new("archive: " .. held_dir .. " is a directory")
+    end
     local st, _ = sys.lstat(full)
     if st ~= nil then
       if st.kind == "dir" then
@@ -745,7 +797,7 @@ local function extract_from(from: string | Archive.Reader, dest: string,
               local ok, dtrouble = ensure_dirs(split, #split - 1, entry.path)
               if not ok then return bail(dtrouble) end
             end
-            local fok, ftrouble = extract_file(dest_path, entry)
+            local fok, ftrouble = extract_file(dest_path, entry, rel)
             if not fok then return bail(ftrouble) end
           end
           written[#written + 1] = rel

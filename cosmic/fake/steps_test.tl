@@ -1,6 +1,7 @@
 --- [`cosmic.fake.steps`], the steps a fake main is made of: what
 --- each says, and the status it ends with, run in a fake of
---- internal/build/fake_steps_fake.tl.
+--- internal/build/fake_steps_fake.tl. So is `status-field`, a step of
+--- the tree's own fakes alone ([`internal.build.steps_fixture`]).
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")

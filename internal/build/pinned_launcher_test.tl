@@ -54,7 +54,7 @@ local commit = string.rep("a", 40)
 
 --- The three pin lines for `commit`'s release, whose binary is `digest`.
 local function pin_text(digest: string): string
-  return commit .. "\nhttps://github.com/cosmic-lua/cosmic/releases/download/next-" .. commit ..
+  return commit .. "\nhttps://github.com/cosmic-lua/cosmic/releases/download/20261018-" .. commit ..
     "/cosmic\n" .. digest .. "\n"
 end
 
@@ -223,7 +223,7 @@ end
 local function test_a_pin_of_another_shape_is_refused(tmp: string)
   local p = project(tmp)
   local good = pin_text(p.digest)
-  local url = "https://github.com/cosmic-lua/cosmic/releases/download/next-" .. commit .. "/cosmic"
+  local url = "https://github.com/cosmic-lua/cosmic/releases/download/20261018-" .. commit .. "/cosmic"
   local refused: {string} = {
     "",
     good .. "\n",
@@ -232,13 +232,16 @@ local function test_a_pin_of_another_shape_is_refused(tmp: string)
     commit:upper() .. "\n" .. url .. "\n" .. p.digest .. "\n",
     commit .. "\n" .. url .. "\n" .. p.digest:sub(1, 63) .. "\n",
     commit .. "\n" .. url .. "\n" .. p.digest:sub(1, 63) .. "g\n",
-    commit .. "\nhttps://github.com/someone/cosmic/releases/download/next-" .. commit .. "/cosmic\n" ..
+    commit .. "\nhttps://github.com/someone/cosmic/releases/download/20261018-" .. commit .. "/cosmic\n" ..
       p.digest .. "\n",
-    commit .. "\nhttps://github.com/cosmic-lua/cosmic/releases/download/next-" .. string.rep("b", 40) ..
+    commit .. "\nhttps://github.com/cosmic-lua/cosmic/releases/download/20261018-" .. string.rep("b", 40) ..
       "/cosmic\n" .. p.digest .. "\n",
-    commit .. "\nhttp://github.com/cosmic-lua/cosmic/releases/download/next-" .. commit .. "/cosmic\n" ..
+    commit .. "\nhttp://github.com/cosmic-lua/cosmic/releases/download/20261018-" .. commit .. "/cosmic\n" ..
       p.digest .. "\n",
     commit .. "\n" .. url .. "/../other\n" .. p.digest .. "\n",
+    -- The tag of the earliest releases, which are gone.
+    commit .. "\nhttps://github.com/cosmic-lua/cosmic/releases/download/next-" .. commit .. "/cosmic\n" ..
+      p.digest .. "\n",
   }
   for at, text in ipairs(refused) do
     assert(Fs.write(p.launcher .. ".pin", text))
@@ -248,7 +251,7 @@ local function test_a_pin_of_another_shape_is_refused(tmp: string)
     assert(tostring(result.stderr):find(p.launcher .. ".pin", 1, true), tostring(result.stderr))
   end
   assert(downloads(p) == 0, "a refused pin reached a download")
-  assert(Fs.write(p.launcher .. ".pin", (good:gsub("next%-", "20261018-"))))
+  assert(Fs.write(p.launcher .. ".pin", (good:gsub("20261018%-", "19700101-"))))
   local dated = run(p, p.tmp, { "test" })
   assert(dated.code == 0, tostring(dated.stderr))
 end

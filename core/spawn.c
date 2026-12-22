@@ -569,6 +569,15 @@ static pid_t start_child (struct spawn_plan *plan, int *error) {
 struct sandbox_pair {
   pid_t init;
   pid_t program;
+  /* The directory an unmapped child's root is built on, which holds its
+   * root's mount points and what it wrote to its /tmp, or NULL, and the
+   * device and inode it had when made ([`remove_root`]). libc's, as the
+   * table is.
+   * TODO: remove the roots of children never waited for when the
+   * process exits, which waits on an exit hook of the core's. */
+  char *root;
+  dev_t root_dev;
+  ino_t root_ino;
 };
 
 /* Every such pair this process has not seen the end of, in `pairs`,
@@ -633,13 +642,49 @@ static bool reap_init (pid_t init) {
   return reaped;
 }
 
+/* Removes the directory `root`, an absolute path, an unveiled child's
+ * whose init is reaped, and all of it, where it is still the directory
+ * of device `dev` and inode `ino` that was made for it. Its path is
+ * resolved again here, and a child given a grant above it could have
+ * swapped a directory the path passes through for a link: so the walk
+ * starts from a descriptor of the parent, and only once the name in it
+ * is that same directory. The walk follows no link and stops at the
+ * first entry it cannot remove, leaving it and what it had not reached. */
+static void remove_root (const char *root, dev_t dev, ino_t ino) {
+  const char *slash = strrchr(root, '/');
+  if (slash == NULL || slash[1] == '\0') return;
+  char parent[PATH_MAX];
+  size_t length = slash == root ? 1 : (size_t)(slash - root);
+  if (length >= sizeof parent) return;
+  memcpy(parent, root, length);
+  parent[length] = '\0';
+  int fd = open(parent, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  if (fd < 0) return;
+  struct stat found;
+  if (fstatat(fd, slash + 1, &found, AT_SYMLINK_NOFOLLOW) == 0 && S_ISDIR(found.st_mode) &&
+      found.st_dev == dev && found.st_ino == ino)
+    (void)cosmic_remove_entry(fd, slash + 1, 0);
+  close(fd);
+}
+
+/* Forgets the pair at `at`, whose init is reaped, removing its root's
+ * directory ([`remove_root`]): no process of the child's namespaces is
+ * left then to write to it. */
+static void forget_pair (size_t at) {
+  if (pairs[at].root != NULL) {
+    remove_root(pairs[at].root, pairs[at].root_dev, pairs[at].root_ino);
+    free(pairs[at].root);
+  }
+  pairs[at] = pairs[--pair_count];
+}
+
 /* Reaps the init of the pair at `at`, whose program is gone
  * ([`reap_init`]). A pair whose init is reaped is forgotten; one whose
  * init outlasts the second is kept, for [`end_sandbox_inits`] to reap
  * later. */
 static void end_sandbox_init (size_t at) {
   pairs[at].program = -1;
-  if (reap_init(pairs[at].init)) pairs[at] = pairs[--pair_count];
+  if (reap_init(pairs[at].init)) forget_pair(at);
 }
 
 /* Reaps, without waiting, every init whose program is gone and that a
@@ -648,7 +693,7 @@ static void end_sandbox_inits (void) {
   for (size_t at = 0; at < pair_count;) {
     int ignored;
     if (pairs[at].program < 0 && waitpid(pairs[at].init, &ignored, WNOHANG) != 0) {
-      pairs[at] = pairs[--pair_count];
+      forget_pair(at);
     } else {
       at++;
     }
@@ -664,7 +709,7 @@ static void sandbox_reaped (pid_t pid) {
       return;
     }
     if (pairs[at].init == pid) {
-      pairs[at] = pairs[--pair_count];
+      forget_pair(at);
       return;
     }
   }
@@ -1450,6 +1495,10 @@ static void read_credentials (lua_State *L, struct spawn_options *o) {
  * until the child has started or failed to. */
 struct spawn_root {
   char root_dir[PATH_MAX];
+  /* The directory `root_dir` names as mkdtemp made it, before any
+   * child could move what its path passes through. */
+  dev_t root_dev;
+  ino_t root_ino;
   char *resolved;
   char **resolved_paths;
   struct sandbox_file_id *resolved_ids;
@@ -1955,6 +2004,15 @@ static int resolve_root (const char **path_given, const char **cwd_given, struct
     int length = snprintf(r->root_dir, sizeof r->root_dir, "%s/cosmic-root-XXXXXX", base);
     if (length < 0 || (size_t)length >= sizeof r->root_dir) prepare_error = ENAMETOOLONG;
     else if (mkdtemp(r->root_dir) == NULL) prepare_error = errno;
+    struct stat made;
+    if (!prepare_error && lstat(r->root_dir, &made) != 0) {
+      prepare_error = errno;
+      rmdir(r->root_dir);
+    }
+    if (!prepare_error) {
+      r->root_dev = made.st_dev;
+      r->root_ino = made.st_ino;
+    }
     if (prepare_error) r->root_dir[0] = '\0';
   }
   *path_given = path;
@@ -2559,17 +2617,25 @@ COSMIC_SYSCALL(spawn, 1) {
     bool room = init > 0 && !COSMIC_FAULT("spawn_pair_room") &&
                 (pair_count < pair_room || sandbox_room());
     if (room) {
-      pairs[pair_count++] = (struct sandbox_pair){ init, program };
+      /* A mapped child's root is a tmpfs of its own namespace, so the
+       * directory under it is empty here and goes now; an unmapped
+       * one's is the directory itself, kept until its init is reaped. A
+       * copy refused for lack of memory leaves it behind. */
+      char *kept = NULL;
+      if (root_dir[0] != '\0' && rmdir(root_dir) != 0 && (errno == ENOTEMPTY || errno == EEXIST))
+        kept = strdup(root_dir);
+      root_dir[0] = '\0';
+      pairs[pair_count++] = (struct sandbox_pair){ init, program, kept, root.root_dev, root.root_ino };
       if (program < 0) end_sandbox_init(pair_count - 1);
     } else if (init > 0) {
       kill(init, SIGKILL);
       if (program > 0) cosmic_reap(program);
-      (void)reap_init(init);
+      bool reaped = reap_init(init);
+      if (reaped && root_dir[0] != '\0') remove_root(root_dir, root.root_dev, root.root_ino);
       /* A program that never started has said why, which spawn_answer
        * reports. */
       if (program > 0) {
         close(status_read);
-        if (root_dir[0] != '\0') rmdir(root_dir);
         return cosmic_fail(L, ENOMEM);
       }
     }

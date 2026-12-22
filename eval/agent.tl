@@ -7,7 +7,7 @@
 ---     eval/agent --tool NAME=PATH [--tool NAME=PATH ...] --fixture DIR --out DIR
 ---         [--effort [NAME=]LEVEL] [--drop [NAME=]BULLET,...] [--tasks T,...|all] [--reps N] [--model M]
 ---         [--timeout S] [--round ID] [--db FILE] [--arm NAME] [--jobs N] [--seed N]
----         [--against FILE [--against-round ID] [--against-as NEW=OLD ...]]
+---         [--against RUNS.db [--against-round ID] [--against-as NEW=OLD ...]]
 ---
 --- Every run is committed, once graded, to a SQLite database (<out>/runs.db, or `--db`): the source of truth, from which
 --- the report and results.json are written, and which `--against` reads (see eval/runs.tl). A round is named by
@@ -156,8 +156,7 @@ local record Agent
     --- True to leave AGENTS.md and CLAUDE.md out of each copy of the fixture (the truth's too), so the agent has
     --- only what the binary tells it; the report says so.
     without_agents_md?: boolean
-    --- The earlier round whose refusal causes the report sets beside this round's: a runs database, or the
-    --- results.json of a round from before there was one; nil for none.
+    --- The runs database of the earlier round whose refusal causes the report sets beside this round's; nil for none.
     against?: string
     --- The round of the `against` database to read; nil for its newest.
     against_round?: string
@@ -1080,7 +1079,7 @@ if (cd mini && $tool test > /dev/null 2>&1); then echo pass; else echo fail; fi]
 
 local USAGE <const> = "usage: eval/agent --tool NAME=PATH [--tool NAME=PATH ...] --fixture DIR --out DIR " ..
   "[--effort [NAME=]LEVEL] [--drop [NAME=]BULLET,...] [--tasks T,...|all] [--reps N] [--model M] [--timeout S] " ..
-  "[--round ID] [--db FILE] [--arm NAME ...] [--jobs N] [--seed N] [--no-agents-md] [--against RUNS.db|RESULTS.json " ..
+  "[--round ID] [--db FILE] [--arm NAME ...] [--jobs N] [--seed N] [--no-agents-md] [--against RUNS.db " ..
   "[--against-round ID] [--against-as NEW=OLD ...]] [--control NAME ...] [--commands NAME ...] [--testdata DIR]"
 
 local EFFORTS <const>: {string: boolean} = { low = true, medium = true, high = true, xhigh = true, max = true }
@@ -1614,49 +1613,6 @@ function Agent.execute(options: Agent.Options, system: Agent.System, key: string
   local last = got[#got]
   if halted ~= nil and last ~= nil then last.stopped = halted end
   return got
-end
-
---- Reads the results.json `text` of an earlier round: for each tool, the runs, the refused snippets, and the causes
---- and layers of its runs. A tool none of whose runs kept causes (a round from before the report named them) is left
---- out, and a file with no such tool, or a count that is not an integer, is refused with why.
-function Agent.earlier(text: string): ({string: Agent.Earlier}) | (nil, string)
-  local rows, why = Json.decode_array(text)
-  if rows == nil then return nil, "not a results.json: " .. tostring(why) end
-  local found: mut {string: Agent.Earlier} = {}
-  for i, row in ipairs(rows) do
-    local fields = Json.object_of(row)
-    local named = fields and fields["tool"]
-    local causes = fields and Json.object_of(fields["causes"])
-    if fields == nil or not (named is string) then
-      return nil, "row " .. tostring(i) .. " has no tool"
-    end
-    if causes ~= nil then
-      local into = found[named] or { refused = 0, runs = 0, causes = {}, layers = {} }
-      local refused = fields["refused"]
-      if not (refused is integer) then
-        return nil, "row " .. tostring(i) .. ": refused is not an integer"
-      end
-      into.refused = into.refused + refused
-      into.runs = into.runs + 1
-      for cause, k in pairs(causes) do
-        if not (k is integer) then
-          return nil, "row " .. tostring(i) .. ": cause " .. cause .. " is not an integer"
-        end
-        into.causes[cause] = (into.causes[cause] or 0) + k
-      end
-      for tag, k in pairs(Json.object_of(fields["layers"]) or {}) do
-        if not (k is integer) then
-          return nil, "row " .. tostring(i) .. ": layer " .. tag .. " is not an integer"
-        end
-        into.layers[tag] = (into.layers[tag] or 0) + k
-      end
-      found[named] = into
-    end
-  end
-  if next(found) == nil then
-    return nil, "it has no refusal causes: run that round again with this eval/agent"
-  end
-  return found
 end
 
 --- `earlier` with each tool the names of `renames` (NEW=OLD, `--against-as`) says it had under the name it has now.
@@ -2385,24 +2341,9 @@ function Agent.main(argv: {string}): integer
   local before: {string: Agent.Earlier}? = nil
   local against = options.against
   if against ~= nil then
-    if against:sub(-3) == ".db" then
-      local adb, open_why = Sqlite.open(against)
-      if adb == nil then return complain("--against " .. against .. ": " .. tostring(open_why)) end
-      local which = options.against_round or Runs.latest(adb, round)
-      if which == nil then
-        return complain("--against " .. against .. ": it holds no other round")
-      end
-      local found, bad = Runs.earlier(adb, which)
-      local _, _ = adb:close()
-      if found == nil then return complain("--against " .. against .. ": " .. bad) end
-      before = found
-    else
-      local text, read_why = Fs.read(against)
-      if text == nil then return complain("--against " .. against .. ": " .. tostring(read_why)) end
-      local found, bad = Agent.earlier(text)
-      if found == nil then return complain("--against " .. against .. ": " .. bad) end
-      before = found
-    end
+    local found, bad = Runs.against(against, options.against_round, round)
+    if found == nil then return complain("--against " .. against .. ": " .. bad) end
+    before = found
   end
   local db, db_why = Runs.open(options.db or out .. "/runs.db")
   if db == nil then return complain(db_why) end

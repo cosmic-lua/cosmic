@@ -29,9 +29,12 @@ local type Store = Types.Store
 --- narrowed. The checker took the value to have none of the kinds of Lua value in `taken`, and the values of the enums,
 --- classes and tags the other fields name, which a run can check at the read.
 local record Narrowed
-  --- The id of the node of the read, and where the place is read: the offset of its first token, and its length in bytes.
+  --- The id of the node of the read, and where the place is read: the offset of its first token, its line and column
+  --- (from 1, the column in bytes), and its length in bytes.
   id: integer
   offset: integer
+  y: integer
+  x: integer
   length: integer
   --- The place as the program writes it.
   text: string
@@ -75,8 +78,9 @@ local record Boundary
   --- it is what the position wants of every list the function answers with that many values.
   type: Type
   optional: boolean
-  --- The offset of the first token of the function, the `return` or the assignment.
+  --- The offset and the line of the first token of the function, the `return` or the assignment.
   at: integer
+  y: integer
 end
 
 -- State ----------------------------------------------------------------------------------
@@ -571,14 +575,7 @@ function Context.subject(ctx: Ctx, node: Ast.Node): string
   return quoted(text_of(ctx, node))
 end
 
-function Context.peel(e: Ast.Node): Ast.Node
-  local at = e
-  while (at.kind == "Paren") do
-    at = at.inner
-  end
-  return at
-end
-local peel = Context.peel
+local peel = Ast.peel
 
 --- Whether `node` reads or writes a field of a local that a first store by field name made a map of string
 --- (`ctx.field_maps`): the field is the key of its name.

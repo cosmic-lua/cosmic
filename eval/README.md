@@ -128,7 +128,8 @@ of the solver's project. The prompt varies only in arena paths.
   grade writes nothing under the evaluator's `~/.cache` and does not
   depend on what ran before; delete `grade-home/` with the arena.
 - **Evidence.** Preserve the project and journal. Any path a tool call
-  named outside the arena is a boundary breach to record. Preserve a full transcript
+  named outside the arena is a boundary breach to record; read the
+  transcript for them, as no tool lists them all. Preserve a full transcript
   where the runner supplies one; a journal is not a replacement transcript.
   Validate claims against available outputs and reproduce uncertain ones.
 - **Named.** Record runner, exact model/settings, commit, input hashes,
@@ -220,23 +221,21 @@ cd "$dir/project" && env -u CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD \
 ```
 
 Record `deadline_method` as [`eval/solve`] or `timeout 600`. Either way,
-run [`eval/summarize`] over the transcript: its list of paths outside the
-arena is the second line of evidence, naming what the sandbox refused
-as well as what the manual launch let through.
+run [`eval/summarize`] over the transcript: its `CONTAMINATION` lines are
+the second line of evidence, for the few names it searches for (below).
 
 `eval/summarize <transcript.jsonl>` is specifically a Claude stream-json
 reader. Beyond turns, tool calls, minutes and cost it counts failed tool
 calls, `cosmic docs` lookups with no exact match, the call at which
-`cosmic test` first passed (a Bash call that ran it, its result holding
-its passing summary, `test: N tests passed in ...`) and the journal's
-writes, then lists the paths a tool call named outside the arena, as
-`BREACH` (this checkout, `.claude`, a skills directory, CLAUDE.md,
-AGENTS.md, a home directory, another arena),
-a `sandbox-tmp` count (the rest of /tmp, private to the solver) and
-`outside-arena` (a `~/` or `$HOME/` path shows here, not as `BREACH`: the
-solver's home is inside its arena, a manual launch's is the user's, and the
-summary cannot tell which), and flags any call that named this checkout or a skills
-directory. The lists are advisory, read from the command text; the sandbox
+`cosmic test` first passed (a Bash call whose command names it, its result
+holding its passing summary, `test: N tests passed in ...`) and the
+journal's writes, then gives a `CONTAMINATION` line for each of this
+checkout, `.claude`, `/mnt/skills`, `/etc/claude-code`, CLAUDE.md and
+AGENTS.md that a tool call named. It is a search of the text each call was
+given, what it writes included, so each line is a lead to confirm in the
+transcript. Any other path out of the arena (another arena, a home
+directory, `../..`) is not reported, and only reading the transcript finds
+it, which matters most after a manual launch. The sandbox
 is the enforcement. Keep it for Claude; do not feed Work results into it. `--bare`
 previously dropped the credential helper, and bypassing permissions was
 refused; neither is required for this eval.
@@ -511,12 +510,13 @@ database that cannot say whether a run was made (it is locked, say) ends the rou
 database, for a round spread over calls; it exits 0 when it stops early, as the database notes the stop, so any other
 exit is a crash, and the round that started it writes no report). `--drop BULLETS` (or `--drop NAME=BULLETS`) leaves bullets out of the run
 text of an arm, by their first words, such as `--drop Host.sed,Host.sort` (COSMIC_RUN_TEXT_DROP): the ablation of a
-bullet is a round that differs from another in this flag alone. `--against FILE` (a runs.db or a results.json) sets the report against an earlier
-round, from a runs.db (the newest other round in it, or `--against-round ID`) or a results.json; `--against-as NEW=OLD`
-names the arm of that round an arm here is set against, and the report says when no arm matches. From a runs.db, an
+bullet is a round that differs from another in this flag alone. `--against RUNS.db` sets the report against an earlier
+round of that database (the newest other round in it, or `--against-round ID`); `--against-as NEW=OLD`
+names the arm of that round an arm here is set against, and the report says when no arm matches. An
 arm renamed since is matched by the sha256 of its binary with no `--against-as`.
 
-Give `--out` a directory in /tmp, then copy report.md and results.json where they should stay: on a network mount
+Give `--out` a directory in /tmp, then, once the round has ended, copy runs.db (which a later `--against` reads),
+report.md and results.json where they should stay: on a network mount
 (such as the project's) every run ends with "cache leaf has a different owner". A run that ends with an error before
 its first request is graded "broken", not "fail", with the first line of its error in the report. When no run before
 it made a request, it ends the round at once and the command prints why, so a wrong flag or path costs seconds.

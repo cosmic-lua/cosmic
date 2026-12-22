@@ -1913,7 +1913,7 @@ end
 local function with_and_without_checks(source: string): string, string
   local checked = Programs.run(source)
   assert(Programs.codes(checked) == "", Programs.codes(checked))
-  local checks = BoundaryChecks.of(checked.result.boundaries, source, "t.tl").functions
+  local checks = BoundaryChecks.of(checked.result.boundaries, "t.tl").functions
   local with = Codegen.generate(checked.chunk, checked.scoped, nil, nil, nil, nil, nil, nil, checks)
   assert(#with.errors == 0)
   return with.text, Programs.lua(checked)
@@ -1999,7 +1999,7 @@ end
 local function with_return_checks(source: string): string, string
   local checked = Programs.run(source)
   assert(Programs.codes(checked) == "", Programs.codes(checked))
-  local made = BoundaryChecks.of(checked.result.boundaries, source, "t.tl")
+  local made = BoundaryChecks.of(checked.result.boundaries, "t.tl")
   local with = Codegen.generate(checked.chunk, checked.scoped, nil, nil, nil, nil, nil, nil, made.functions, nil, nil, nil,
     made.returns, made.fields)
   assert(#with.errors == 0)

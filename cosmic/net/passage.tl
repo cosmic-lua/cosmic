@@ -53,6 +53,7 @@ local Clock = require("cosmic.clock")
 local Connection = require("internal.cosmic.connection")
 local Failure = require("cosmic.failure")
 local type Net = require("cosmic.net")
+local type Stream = require("cosmic.stream")
 local Poll = require("cosmic.poll")
 local type Tailscale = require("cosmic.tailscale")
 local raw = require("internal.cosmic.socket")
@@ -577,6 +578,28 @@ local class Gate
     if conn == nil then return nil, failure end
     conn:set_timeout(nil)
     return conn
+  end
+
+  --- What makes another child's connections to this one, as that
+  --- child's start routes a target ([`Child.Options.routes`]): each is a
+  --- [`dial`], this child told it came from `peer` (nil names none), so
+  --- that sandboxes reach each other with no network of the host's
+  --- between them. The target's host and port are not passed on, and
+  --- its timeout is not: a dial waits as [`dial`] does.
+  ---
+  ---     local b = assert(Passage.open())
+  ---     -- child b listens at descriptor 3: Passage.listen(3)
+  ---     Child.start(serve_b, { policy = policy_b, fds = { [3] = b.child_fd } })
+  ---     b:started()
+  ---     Child.start(client_a, { policy = { grants = { { connect = "b:8080" } } },
+  ---       routes = { ["b:8080"] = b:route(Net.tcp("a", 0)) } })
+  function route(self, peer?: Net.Address): function(string, integer, integer): (Stream.Duplex) | (nil, Failure)
+    return function(_: string, _: integer, _: integer): (Stream.Duplex) | (nil, Failure)
+      local conn, failure = self:dial(peer)
+      if conn == nil then return nil, failure end
+      local duplex: Stream.Duplex = conn
+      return duplex
+    end
   end
 
   --- Closes both ends of the channel and ends every [`serve`]: what they

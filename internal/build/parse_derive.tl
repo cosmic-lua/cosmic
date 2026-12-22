@@ -16,6 +16,7 @@ local Ast = require("lang.ast")
 local Declarations = require("lang.declarations")
 local ShapeKey = require("internal.build.shape_key")
 local Node = require("internal.build.syntax_node")
+local Rewrite = require("lang.rewrite")
 local SourceParse = require("internal.build.source_parse")
 local Sqlite = require("cosmic.sqlite")
 local SyntaxDerivation = require("internal.build.syntax_derivation")
@@ -140,18 +141,16 @@ end
 -- parser says which construct it skipped ([`lang.parser`]'s `Error` nodes), and not which error left none.
 local function repaired_of(source: SourceParse.Source, read: SourceParse.Parsed): string?
   local text = read.text
-  local parts: mut {string} = {}
+  local splices: mut {Rewrite.Splice} = {}
   local from = 1
   for _, p in ipairs(read.syntax) do
     if p.code ~= "global_in_program" or text:sub(p.offset, p.offset + 5) ~= "global" or p.offset < from then
       return nil
     end
-    parts[#parts + 1] = text:sub(from, p.offset - 1)
-    parts[#parts + 1] = "local "
+    splices[#splices + 1] = { offset = p.offset, length = 6, text = "local " }
     from = p.offset + 6
   end
-  parts[#parts + 1] = text:sub(from)
-  local repaired = table.concat(parts)
+  local repaired = Rewrite.splice(text, splices)
   local again = SourceParse.source(source.module, source.filename, repaired, source.dialect)
   if #SourceParse.parse(again).syntax > 0 then
     return nil

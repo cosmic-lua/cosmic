@@ -155,6 +155,9 @@ local record World
   --- Whether a node's own map leaves out its KeyExpiry, so that it does
   --- not renew the key its peers see expire.
   mut own_expiry_hidden: boolean
+  --- Whether a renewal waits on a person, who signs in once this is
+  --- false again.
+  mut renewals_wait: boolean
   --- The DERP map each map carries, as JSON.
   mut derp_json: string
   --- The MagicDNS names hostnames are given, where not the default.
@@ -270,7 +273,7 @@ local function new_world(): World
   return {
     known = {}, pollers = {}, registers = {}, socks = {}, updates = 0, failed_updates = 0, expired = {}, refuse_renewals = 0, gone_followups = 0, lost_followups = 0, repeated_followups = 0, failed_asks = 0, refused_followups = 0, expired_links = 0, fresh_followups = 0, login_url = LOGIN_URL, links_handed = 0, register_keys = {}, failed_connects = 0, unnamed = 0, hang = false, silent_followups = 0,
     caps = {}, no_hybrid = {}, initiations = {}, rate_limited = 0, rate_wait_ns = 0, rate_limited_asks = 0,
-    limits = {}, silent = false, homes_reported = false, home_delay_ns = 0, own_home_hidden = false, own_expiry_hidden = false, names = {}, vip_answers = {}, certs = false, no_dns = false, txt = {},
+    limits = {}, silent = false, homes_reported = false, home_delay_ns = 0, own_home_hidden = false, own_expiry_hidden = false, renewals_wait = false, names = {}, vip_answers = {}, certs = false, no_dns = false, txt = {},
     derp_json = '{"Regions":{"1":{"RegionID":1,"RegionCode":"one","RegionName":"One","Nodes":[]}}}',
     filter = '[{"SrcIPs":["*"],"DstPorts":[{"IP":"*","Ports":{"First":0,"Last":65535}}]},' ..
       '{"SrcIPs":["100.64.0.0/10"],"CapGrant":[{"Dsts":["100.64.0.0/10"],' ..
@@ -368,7 +371,14 @@ local function map_of(world: World, key: string): string
   for _, n in ipairs(world.known) do
     if n.key == key then
       self_json = node_json(n, world.own_home_hidden, world.own_expiry_hidden)
-      if world.certs then cert_domains = '"' .. n.hostname .. '.example.ts.net"' end
+      if world.certs then
+        -- The names of the services it hosts join its own, as control's do.
+        local names: mut {string} = { '"' .. n.hostname .. '.example.ts.net"' }
+        for name, _ in pairs(n.vips) do
+          names[#names + 1] = '"' .. name:sub(5) .. '.example.ts.net"'
+        end
+        cert_domains = table.concat(names, ",")
+      end
     else
       peers[#peers + 1] = node_json(n)
     end
@@ -476,6 +486,17 @@ local class FakeClient is Control.Client
         display_name = "" }
     end
     local old = opts.old_node
+    if old ~= nil and world.renewals_wait then
+      if opts.followup == nil then
+        world.registers[#world.registers + 1] = "url"
+        return { auth_url = world.login_url, machine_authorized = false, node_key_expired = false, user_id = 0,
+          login_name = "", display_name = "" }
+      end
+      while world.renewals_wait do
+        local slept, why = Clock.sleep(Clock.ms(10))
+        if slept == nil then return nil, why end
+      end
+    end
     if old ~= nil and world.refuse_renewals > 0 then
       world.refuse_renewals = world.refuse_renewals - 1
       world.registers[#world.registers + 1] = "refused"
@@ -616,7 +637,14 @@ local class FakeClient is Control.Client
                    _timeout_ns?: integer): (true) | (nil, Failure)
     local world = self.world
     local known = known_by_key(world, node.bytes)
-    if known == nil or kind ~= "TXT" or name ~= "_acme-challenge." .. known.hostname .. ".example.ts.net" then
+    -- The node's own name, or a service's it hosts.
+    local own = known ~= nil and name == "_acme-challenge." .. known.hostname .. ".example.ts.net"
+    if known ~= nil and not own then
+      for service, _ in pairs(known.vips) do
+        if name == "_acme-challenge." .. service:sub(5) .. ".example.ts.net" then own = true end
+      end
+    end
+    if known == nil or kind ~= "TXT" or not own then
       return nil, Failure.new("tailnet.control: POST /machine/set-dns answered 403: not this node's name")
     end
     if world.no_dns then
@@ -652,6 +680,11 @@ local record Extra
   under_load?: integer
   followup_ns?: integer
   sock?: function(Tailnet.SockOptions): (Tailnet.Sock) | (nil, Failure)
+  control_key?: Key.Public
+  control_cleartext_fallback?: boolean
+  --- What the control stand-in was given, each connect.
+  connects?: mut {Control.Options}
+  log?: function(line: string)
 end
 
 local function options(world: World, hostname: string, user: integer, extra?: Extra): Tailnet.Options
@@ -661,9 +694,15 @@ local function options(world: World, hostname: string, user: integer, extra?: Ex
   return {
     hostname = hostname, auth_key = e.auth_key or GOOD_KEY, on_login_url = e.on_login_url,
     control_url = e.control_url or "https://control.test", state = state or Store.memory(), ephemeral = state == nil,
-    under_load = e.under_load, followup_ns = e.followup_ns,
-    log = function(line: string) lines[#lines + 1] = line end,
+    under_load = e.under_load, followup_ns = e.followup_ns, control_key = e.control_key,
+    control_cleartext_fallback = e.control_cleartext_fallback,
+    log = function(line: string)
+      lines[#lines + 1] = line
+      if e.log ~= nil then e.log(line) end
+    end,
     control = function(o: Control.Options): (Control.Client) | (nil, Failure)
+      local connects = e.connects
+      if connects ~= nil then connects[#connects + 1] = o end
       if #world.registers > 0 and world.failed_connects > 0 then
         world.failed_connects = world.failed_connects - 1
         return nil, Failure.new("tailnet.control: no attempt reached the server")
@@ -806,6 +845,8 @@ local function test_a_proxy_reaches_a_peer_as_its_node()
           got[#got + 1] = status
           local page = get(conn, "/", "wiki")
           got[#got + 1] = page
+          local report = Proxy.report(alice)
+          got[#got + 1] = report
           local out <close> = assert(Net.connect(Net.tcp("127.0.0.1", port), { timeout_ns = WAIT }))
           assert(out:write("CONNECT 192.0.2.1:80 HTTP/1.1\r\n\r\n"))
           local refused, why = out:read()
@@ -821,7 +862,11 @@ local function test_a_proxy_reaches_a_peer_as_its_node()
   }))
   assert(got[1] == "HTTP/1.1 200 Connection established", got[1])
   assert(got[2] == "alice@example.com alice-laptop.example.ts.net", got[2])
-  assert(got[3]!:find("^HTTP/1.1 403 ") ~= nil, got[3])
+  local report = got[3]!
+  assert(report:find("^alice%-laptop%.example%.ts%.net 100%.64%.0%.%d") ~= nil, report)
+  local line = report:match("\n(wiki%.example%.ts%.net [^\n]*)")
+  assert(line ~= nil and line:find(" derp one ", 1, true) ~= nil and line:find("%d ms ") ~= nil and line:find(" KB ", 1, true) ~= nil, line)
+  assert(got[4]!:find("^HTTP/1.1 403 ") ~= nil, got[4])
 end
 
 --- A node serves HTTPS at its ts.net name, as tsnet's ListenTLS: the
@@ -974,6 +1019,32 @@ local function test_a_name_not_yet_listed_is_tried_again(tmp: string)
   end)
 end
 
+--- The node hands control the key and the cleartext choice it was given.
+local function test_control_key_and_fallback_reach_control()
+  local world = new_world()
+  local given = TailKey.generate().public
+  local connects: mut {Control.Options} = {}
+  Poll.run(function()
+    local a = assert(Tailnet.start(options(world, "a", 1, { control_key = given, connects = connects }), WAIT))
+    local b = assert(Tailnet.start(options(world, "b", 2, { control_cleartext_fallback = true, connects = connects }),
+      WAIT))
+    local keyed, fallen = 0, 0
+    for _, o in ipairs(connects) do
+      if o.control_key ~= nil then
+        assert(o.control_key.bytes == given.bytes, "a's connect carries another key")
+        assert(o.cleartext_fallback == nil, "a's connect asks for the cleartext fallback")
+        keyed = keyed + 1
+      else
+        assert(o.cleartext_fallback == true, "b's connect lost the cleartext fallback")
+        fallen = fallen + 1
+      end
+    end
+    assert(keyed >= 1 and fallen >= 1, ("%d keyed, %d with the fallback"):format(keyed, fallen))
+    a:close()
+    b:close()
+  end)
+end
+
 --- whois names a node by an address with a port or without, a tagged
 --- node by `tagged-devices`, the node itself as its own, and an address
 --- of no node as false.
@@ -1114,15 +1185,18 @@ local function test_a_failed_followup_asks_again_with_the_same_key()
   local world = new_world()
   world.gone_followups = 1
   local urls: mut {string} = {}
+  local logged: mut {string} = {}
   Poll.run(function()
     local opts = options(world, "a", 1, {
       auth_key = "", on_login_url = function(url: string) urls[#urls + 1] = url end,
+      log = function(line: string) logged[#logged + 1] = line end,
     })
     local a = assert(Tailnet.start(opts, WAIT))
     assert(#a:addresses() == 2)
     a:close()
   end)
   assert(table.concat(urls, ",") == LOGIN_URL)
+  assert(not table.concat(logged, "\n"):find("410", 1, true), "the 410 of an approval is no news")
   assert(table.concat(world.registers, ",") == "none,followup,none", table.concat(world.registers, ","))
   assert(#world.known == 1)
 end
@@ -2233,6 +2307,108 @@ local function test_a_key_expired_while_running_is_renewed()
   renewed_while_running("flag", "auth,auth,expired,auth")
 end
 
+--- A node whose expired key waits on a person to sign in has no peers
+--- meanwhile, and has them back once they do: nothing tells it, until
+--- then, of a peer control removed.
+local function test_a_node_that_waits_on_a_sign_in_has_no_peers()
+  local world = new_world()
+  Poll.run(function()
+    local a = assert(Tailnet.start(options(world, "a", 1), WAIT))
+    local c = assert(Tailnet.start(options(world, "c", 2), WAIT))
+    local listener <close> = assert(c:listen(7))
+    local _ = listener
+    eventually(function(): boolean return a:lookup("c") ~= nil end, "c in a's map")
+    do
+      local conn <close> = assert(a:dial("c", 7, { timeout_ns = WAIT }))
+      local _ = conn
+    end
+    local old_key = assert(c:netmap()).node_key
+    local sock = assert(world.socks[old_key])
+    assert(#sock.peers == 1)
+    world.renewals_wait = true
+    world.expired[old_key] = true
+    assert(known_by_key(world, old_key)).expired = true
+    -- To c alone: a would drop it for the flag.
+    local text = map_of(world, old_key)
+    for _, p in ipairs(world.pollers) do
+      if p.key == old_key then
+        p.queue[#p.queue + 1] = text
+        p.notifier:notify_all()
+      end
+    end
+    eventually(function(): boolean return assert(c:status()).backend_state == "NeedsLogin" end, "c waits on a person")
+    assert(#sock.peers == 0 and next(c.configured) == nil)
+    local gone, why = a:dial("100.64.0.2", 7, { timeout_ns = Clock.ms(300) })
+    assert(gone == nil and why.kind == "timeout", tostring(why))
+    world.renewals_wait = false
+    eventually(function(): boolean
+      local conn = a:dial("c", 7, { timeout_ns = Clock.seconds(2) })
+      if conn == nil then return false end
+      local _, _ = conn:close()
+      return true
+    end, "a reaches c again")
+    a:close()
+    c:close()
+  end)
+end
+
+--- A node whose expired key control will not renew, with no sign-in to
+--- wait on, has no peers either, however long it asks.
+local function test_a_node_whose_renewal_is_refused_has_no_peers()
+  local world = new_world()
+  world.refuse_renewals = 1000
+  Poll.run(function()
+    local a = assert(Tailnet.start(options(world, "a", 1), WAIT))
+    local c = assert(Tailnet.start(options(world, "c", 2), WAIT))
+    eventually(function(): boolean return a:lookup("c") ~= nil end, "c in a's map")
+    local old_key = assert(c:netmap()).node_key
+    local sock = assert(world.socks[old_key])
+    assert(#sock.peers == 1)
+    world.expired[old_key] = true
+    assert(known_by_key(world, old_key)).expired = true
+    changed(world)
+    eventually(function(): boolean return world.refuse_renewals < 1000 end, "c asks for a new key")
+    assert(#sock.peers == 0 and next(c.configured) == nil)
+    a:close()
+    c:close()
+  end)
+end
+
+--- A line of the log shows what control sent escaped, valid UTF-8 or
+--- not, and leaves other text alone.
+local function test_the_log_escapes_control_bytes()
+  local lines: mut {string} = {}
+  local opts = options(new_world(), "a", 1)
+  local node = Tailnet.new({ hostname = "a", ephemeral = true, control_url = opts.control_url,
+    log = function(line: string) lines[#lines + 1] = line end })
+  node.log("caf\u{e9} \27[2J\u{9b}K\n")
+  node.log("\155K")
+  assert(lines[1] == "caf\u{e9} \\x1B[2J\\xC2\\x9BK\\x0A", lines[1])
+  assert(lines[2] == "\\x9BK", lines[2])
+end
+
+--- A login URL that is not https, or that a terminal would act on, is
+--- given to no one, and what the log quotes of it is escaped.
+local function test_a_login_url_a_person_should_not_visit_is_refused()
+  for _, url in ipairs({
+      "http://control.test/a/1", "javascript:alert(1)", "https://", "https://control.test/a\27]0;x\7",
+      "https://control.test/\194\155K",
+  }) do
+    local world = new_world()
+    world.login_url = url
+    Poll.run(function()
+      local told = false
+      local opts = options(world, "a", 1, { auth_key = "", on_login_url = function(_: string)
+        told = true
+      end })
+      local node, why = Tailnet.start(opts, WAIT)
+      assert(node == nil and why.message:find("login URL is neither https nor printable ASCII", 1, true) ~= nil, tostring(why))
+      assert(why.message:find("[%c\155]") == nil, "raw control bytes")
+      assert(not told)
+    end)
+  end
+end
+
 --- The map's KeyExpiry passing renews the key, as real control says it.
 local function test_a_key_expiry_passing_renews_the_key()
   renewed_while_running("time", "auth,auth,expired,auth")
@@ -2294,4 +2470,159 @@ local function test_a_node_reports_its_status_from_its_map()
     a:close()
     assert(assert(a:status()).backend_state == "Stopped")
   end)
+end
+
+--- A node that hosts two Services gets a certificate for each name,
+--- kept apart, and serves both from one load. One not listed is
+--- lacking: it keeps the certificate it had, or has none, and the other
+--- is served and renewed. Both `domain` and `domains`, or a name twice,
+--- raise.
+local function test_a_node_hosting_two_services_gets_a_certificate_for_each(tmp: string)
+  local world = new_world()
+  world.certs = true
+  local ca = acme_fixture.new_server()
+  ca.check = function(domain: string, _token: string): string
+    if world.txt["_acme-challenge." .. domain] == nil then return "invalid" end
+    return "valid"
+  end
+  local host = Tailnet.new(options(world, "media-node", 2, { tags = { "tag:media" } }))
+  local _miles <close> = assert(host:listen_service("svc:miles", 443))
+  local _tv <close> = assert(host:listen_service("svc:tv", 443))
+  local names = { "miles.example.ts.net", "tv.example.ts.net" }
+  local ok, why = pcall(host.certs, host, { domain = "miles.example.ts.net", domains = names, ca_classical = true })
+  assert(not ok and tostring(why):find("not both", 1, true) ~= nil, tostring(why))
+  local twice, twice_why = pcall(host.certs, host, { domains = { "tv.example.ts.net", "tv.example.ts.net" }, ca_classical = true })
+  assert(not twice and tostring(twice_why):find("twice", 1, true) ~= nil, tostring(twice_why))
+  -- True for the next request to the CA to raise.
+  local raises = false
+  local function made(dir?: string): Tls.Certs
+    return host:certs({
+      domains = names, dir = tmp .. "/" .. (dir or "certs"), directory = acme_fixture.BASE .. "/directory",
+      request = function(method: string, url: string, opts: Http.RequestOptions): Http.Body?, string
+        if raises then
+          raises = false
+          error("the CA's client broke")
+        end
+        return ca.request(method, url, opts)
+      end,
+      pause = acme_fixture.no_pause, settle_ns = 0, ca_classical = true,
+    })
+  end
+  local certs = made()
+  Poll.run(function()
+    -- Not up: a later load gets no further.
+    local early, early_why = certs:load()
+    assert(not early and early_why:find("not up", 1, true) ~= nil, early_why)
+    assert(not certs:tries_again())
+    assert(host:up(WAIT))
+    eventually(function(): boolean
+      local listed = table.concat(host:cert_domains(), ",")
+      return listed:find("miles.", 1, true) ~= nil and listed:find("tv.", 1, true) ~= nil
+    end, "both services' names to certify")
+    local loaded, loaded_why = certs:load()
+    assert(loaded and certs.lacks == nil, loaded_why)
+    local held: mut {string} = {}
+    for _, leaf in ipairs(certs:leaves()) do
+      held[#held + 1] = table.concat(leaf.names, ",")
+    end
+    assert(table.concat(held, " ") == "miles.example.ts.net tv.example.ts.net", table.concat(held, " "))
+    -- The renewal of one fails (control no longer lists the node as
+    -- svc:miles's host): it keeps its certificate, and tv gets a new one.
+    local tv_was = assert(Fs.read(tmp .. "/certs/tv.example.ts.net/certificate.pem"))
+    local miles_was = assert(Fs.read(tmp .. "/certs/miles.example.ts.net/certificate.pem"))
+    local entry = world.known[1]!
+    entry.vips = { ["svc:tv"] = assert(entry.vips["svc:tv"]) }
+    changed(world)
+    eventually(function(): boolean
+      return table.concat(host:cert_domains(), ","):find("miles.", 1, true) == nil
+    end, "miles no longer listed")
+    -- Longer than the stand-in CA's leaves last, so each is due.
+    local renewed, renewed_why = certs:load(Clock.hours(24 * 365 * 200))
+    assert(renewed, renewed_why)
+    assert(assert(certs.lacks):find("^miles%.example%.ts%.net: .*none of the node's names") ~= nil, certs.lacks)
+    assert(#certs:leaves() == 2 and certs:leaves()[1]!.names[1] == "miles.example.ts.net")
+    assert(Fs.read(tmp .. "/certs/tv.example.ts.net/certificate.pem") ~= tv_was, "tv was renewed")
+    assert(Fs.read(tmp .. "/certs/miles.example.ts.net/certificate.pem") == miles_was)
+    -- After a restart none was served for miles: tv is served alone.
+    local restarted = made()
+    local fresh, fresh_why = restarted:load()
+    assert(fresh, fresh_why)
+    assert(assert(restarted.lacks):find("^miles%.") ~= nil, restarted.lacks)
+    assert(#restarted:leaves() == 1 and restarted:leaves()[1]!.names[1] == "tv.example.ts.net")
+    -- What one name's issuer raises stops that name alone.
+    raises = true
+    entry.vips = { ["svc:miles"] = { "100.100.1.1" }, ["svc:tv"] = { "100.100.1.2" } }
+    changed(world)
+    eventually(function(): boolean
+      return table.concat(host:cert_domains(), ","):find("miles.", 1, true) ~= nil
+    end, "miles listed again")
+    local partly = made("raised")
+    local some, some_why = partly:load()
+    assert(some, some_why)
+    assert(assert(partly.lacks):find("^miles%..*the CA's client broke") ~= nil, partly.lacks)
+    assert(#partly:leaves() == 1 and partly:leaves()[1]!.names[1] == "tv.example.ts.net")
+    -- With neither listed there is nothing to serve, and a later load may.
+    entry.vips = {}
+    changed(world)
+    eventually(function(): boolean
+      return table.concat(host:cert_domains(), ","):find("tv.", 1, true) == nil
+    end, "tv no longer listed")
+    local bare = made()
+    local none, none_why = bare:load()
+    assert(not none and none_why:find("; tv.", 1, true) ~= nil, none_why)
+    assert(bare:tries_again())
+    host:close()
+  end)
+  for _, name in ipairs(names) do
+    assert(world.txt["_acme-challenge." .. name] ~= nil, name)
+    assert(Fs.read(tmp .. "/certs/" .. name .. "/certificate.pem") ~= nil, name)
+  end
+end
+
+--- One server on a node hosts two Services at the same port, and
+--- [`Web.tailnet`] gives a caller at each the capabilities granted at
+--- that Service alone, whatever name the request says it is for.
+local function test_one_server_hosts_two_services_with_caps_apart()
+  local world = new_world()
+  world.filter = '[{"SrcIPs":["*"],"DstPorts":[{"IP":"*","Ports":{"First":0,"Last":65535}}]},' ..
+    '{"SrcIPs":["100.64.0.0/10"],"CapGrant":[' ..
+    '{"Dsts":["100.100.1.1/32"],"CapMap":{"example.com/cap/miles":[{}]}},' ..
+    '{"Dsts":["100.100.1.2/32"],"CapMap":{"example.com/cap/tv":[{}]}}]}]'
+  local host = Tailnet.new(options(world, "media-node", 2, { tags = { "tag:media" } }))
+  local alice = Tailnet.new(options(world, "alice-laptop", 1))
+  local app = Web.app{
+    routes = { Web.get("/", function(req: Web.Request): Web.Response
+      local names: mut {string} = {}
+      for cap in pairs(assert(Web.who(req).tailnet).caps) do
+        names[#names + 1] = cap
+      end
+      return Web.text("caps=" .. table.concat(names, ","))
+    end) },
+    middleware = { Web.tailnet({ node = host }) },
+    lifespan = function(_: Web.App): (function()?, string)
+      assert(host:up(WAIT))
+      return function() host:close() end, ""
+    end,
+  }
+  local got: mut {string: string} = {}
+  assert(Web.serve(app, {
+    listening = { assert(host:listen_service("svc:miles", 80)), assert(host:listen_service("svc:tv", 80)) },
+    on_ready = function(_: {Net.Address}, server: Net.Server)
+      Poll.spawn(function()
+        assert(alice:up(WAIT))
+        eventually(function(): boolean
+          return alice:lookup("miles") == "100.100.1.1" and alice:lookup("tv") == "100.100.1.2"
+        end, "both services in alice's map")
+        for _, name in ipairs({ "miles", "tv" }) do
+          local conn <close> = assert(alice:dial(name, 80, { timeout_ns = WAIT }))
+          -- The Host is the other's: the address reached decides.
+          got[name] = get(conn, "/", (if name == "tv" then "miles" else "tv" end) .. ".example.ts.net")
+        end
+        alice:close()
+        server:stop()
+      end)
+    end,
+  }))
+  assert(got["miles"] == "caps=example.com/cap/miles", got["miles"])
+  assert(got["tv"] == "caps=example.com/cap/tv", got["tv"])
 end

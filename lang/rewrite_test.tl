@@ -6,6 +6,15 @@ local Test = require("cosmic.test")
 
 Test.policy{}
 
+local function test_splices_are_made_in_the_order_given()
+  assert(Rewrite.splice("abc", {}) == "abc")
+  local made = Rewrite.splice("abcdef", {
+    { offset = 2, length = 2, text = "X" }, { offset = 5, length = 0, text = "1" }, { offset = 5, length = 0, text = "2" },
+    { offset = 7, length = 0, text = "!" },
+  })
+  assert(made == "aXd12ef!", made)
+end
+
 --- The edits the checker's errors in `r` hold.
 local function edits_in(r: Programs.Run): {Rewrite.Edit}
   local out: mut {Rewrite.Edit} = {}

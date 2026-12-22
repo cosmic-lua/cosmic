@@ -4,11 +4,19 @@
 
 local Clock = require("cosmic.clock")
 local Response = require("cosmic.web.response")
+local type Session = require("cosmic.web.session")
 local Types = require("cosmic.web.types")
 local Url = require("cosmic.url")
 
 local record Login
+  --- The session key [`Web.oidc`] keeps who logged in under.
+  OIDC: string
+  --- The session key [`Web.passkeys`] keeps who logged in under.
+  PASSKEY: string
 end
+
+Login.OIDC = "_oidc"
+Login.PASSKEY = "_passkey"
 
 --- The longest `next` a login keeps, in bytes; a longer one goes to "/".
 --- A login keeps it in the signed session cookie, beside up to four
@@ -42,6 +50,15 @@ function Login.path(value: string?, default: string, what: string): string
     error(what .. " must be a local path with no query", 3)
   end
   return path
+end
+
+--- Forgets who `session` says logged in, by either way, for a login that
+--- takes their place: the two may be different people. The login
+--- regenerates the session too: a key this request never saw is not
+--- removed from a store that merges, but the new id leaves it behind.
+function Login.forget(session: Session.Handle)
+  session:delete(Login.OIDC)
+  session:delete(Login.PASSKEY)
 end
 
 --- The clock of a login, in seconds: `now`, a test's, or the system's.

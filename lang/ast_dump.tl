@@ -9,15 +9,14 @@
 --- a `false` in a list of flags is `_` (`[_ variadic]`), and the `_`s that
 --- end a node are left out.
 local Ast = require("lang.ast")
+local Lexer = require("lang.lexer")
 
 local record Dump
   --- `node` as one line.
   dump: function(node: Ast.Node): string
 end
 
-local function quoted(text: string): string
-  return (string.format("%q", text):gsub("\\\n", "\\n"))
-end
+local quoted = Lexer.lua_string
 
 local write: function(value: any, name: string, out: {string})
 

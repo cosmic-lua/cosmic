@@ -265,31 +265,23 @@ local function gen_delimited(src: Fuzz.Source): string
   return Fuzz.pack({ format, text, if src:int(0, 1) == 0 then "path" else "text" end, if src:int(0, 1) == 0 then "raw" else "" end })
 end
 
---- Each row of `t` on `db`: its cells as `quote` writes them, then its
---- `_json` object's members, each key, JSON type and value, and what a
---- JSON function takes `_json` for: text, not an object.
+--- Each row of `t` on `db`: its cells as `quote` writes them.
 local function cells_of(db: Sqlite.Handle, columns: {string}): string
   local quoted: mut {string} = {}
   for index, column in ipairs(columns) do
     quoted[index] = 'quote(' .. Sqlite.identifier(column) .. ')'
   end
-  -- A text with no records makes a table of `_json` alone.
-  if #quoted == 0 then
-    quoted[1] = "''"
-  end
-  local rows = assert(db:rows("SELECT " .. table.concat(quoted, " || '|' || ") ..
-      ", (SELECT group_concat(key || ':' || type || ':' || quote(atom), ',') FROM json_each(t._json))" ..
-      ", json_type(json_object('row', t._json), '$.row') FROM t ORDER BY rowid"))
+  local rows = assert(db:rows("SELECT " .. table.concat(quoted, " || '|' || ") .. " FROM t ORDER BY rowid"))
   local out: mut {string} = {}
   for index, row in ipairs(rows) do
-    out[index] = table.concat(row:as_texts(), " ; ")
+    out[index] = row:text(1)
   end
   return table.concat(out, "\n")
 end
 
 --- A csv or tsv that `load_text` copies through SQLite's CSV table is the
 --- table `read` and `load` make of it, cell for cell, with the same
---- columns, renamings and `_json` members; and what one refuses the other
+--- columns and renamings; and what one refuses the other
 --- refuses with the same words.
 local function fuzz_load_text_makes_the_table_read_and_load_make(tmp: string): Fuzz.Target
   local Fs = require("cosmic.fs")
@@ -340,8 +332,7 @@ local function fuzz_load_text_makes_the_table_read_and_load_make(tmp: string): F
             tostring(slow.renamed[column]), tostring(fast.renamed[column])))
         end
       end
-      local data_columns = table.move(fast.columns, 1, #fast.columns - 1, 1, {})
-      local got, want = cells_of(fast_db, data_columns), cells_of(slow_db, data_columns)
+      local got, want = cells_of(fast_db, fast.columns), cells_of(slow_db, fast.columns)
       if got ~= want then
         return closed(false, string.format("%q: load_text's rows\n%s\nread and load's\n%s", text, got, want))
       end

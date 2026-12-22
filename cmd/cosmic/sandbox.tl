@@ -16,8 +16,7 @@
 --- JSON a policy holds and read back by [`PolicyJson.decode`], so a flag is
 --- judged by the strict decoder, which names what it refuses by JSON
 --- Pointer. There are no policy files: a file is input from elsewhere, so
---- one waits on a form that can only narrow what the command line grants
---- (doc/roadmap.md).
+--- one waits on a form that can only narrow what the command line grants.
 ---
 --- A SEALED RUN: `--database`, `--modules` and `--closure` each name the
 --- database the program runs on ([`Sandbox.Policy`]'s `database`), the

@@ -81,12 +81,12 @@ local function test_each_fixed_point_case_s_module_sits_where_the_case_says()
       table.concat(wrong, "; "))
 end
 
---- The links' code identity ([`identity.linker_modules`]) is a part of the writer's: every module of it is in the writer's,
+--- The links' code identity (`linker` of [`identity.modules`]) is a part of the writer's: every module of it is in the writer's,
 --- and the rest of the writer is not in it, so an edit to internal.build.writer, internal.build.bom or the JSON codec the bill of materials
 --- reaches resolves no link again.
 local function test_the_link_code_is_a_part_of_the_writer_and_leaves_the_rest_out()
   local writer = set_of((assert(identity.writer_modules(Store.requires))))
-  local linker = assert(identity.linker_modules(Store.requires))
+  local linker = assert(identity.modules("linker", Store.requires))
   assert(#linker > 0, "the links' code holds no module")
   local found = set_of(linker)
   assert(found["internal.build.link_index"] == true, "internal.build.link_index is not in the links' code")
