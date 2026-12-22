@@ -1213,11 +1213,17 @@ local function not_in_process(merged: Sandbox.Policy): string
     end
     -- On macOS the profile holds a `u` grant as network-outbound to the
     -- socket's path, as a child's profile does, and refuses every other.
+    -- On Linux the filter must let the process make sockets to use one,
+    -- inet sockets too, which only a network namespace of its own holds
+    -- ([`network_isolated`]); Landlock holds which socket files it
+    -- connects to (ABI 9, which core/sandbox_rules.c's ruleset asks for).
     if grant.letters:find("u", 1, true) and not rules.on_macos() then
-      -- The filter refuses socket(), so a grant to connect to a unix
-      -- socket by path could not be used by the process that holds it.
-      return "grant \"" .. grant.path .. "\" has u, which needs the network isolated and " ..
-        "a socket the filter allows: start a child with Child.start and a policy instead"
+      local isolated = network_isolated({})
+      if isolated ~= "" then
+        return "grant \"" .. grant.path .. "\" has u, which needs a network namespace of its own, which " ..
+          "this process is not shown to be in (" .. isolated .. "): start a child with Child.start and a " ..
+          "policy instead"
+      end
     end
   end
   local first_env = env[1]
@@ -1494,10 +1500,15 @@ function Sandbox.restrict(policy: Sandbox.Policy, options?: Sandbox.RestrictOpti
   for _, promise in ipairs(rules.calls(merged)) do
     promises[#promises + 1] = promise
   end
-  -- A loopback grant, allowed only in a network namespace of the process's own ([`network_isolated`]), leaves
-  -- sockets to the start's hold: the filter lets the process make them, and the namespace is what holds them.
+  -- A loopback grant or a `u` grant, allowed only in a network namespace of the process's own
+  -- ([`network_isolated`]), leaves sockets to the start's hold: the filter lets the process make them, the
+  -- namespace holds inet ones and Landlock the socket files unix ones connect to.
+  local unix = false
+  for _, grant in ipairs(grants) do
+    if grant.access:find("u", 1, true) then unix = true end
+  end
   local done, held, failure = raw.restrict_self({ grants = grants, promises = promises,
-    rlimits = rules.rlimits(merged.limits), sockets = #rules.loopback(merged) > 0,
+    rlimits = rules.rlimits(merged.limits), sockets = #rules.loopback(merged) > 0 or unix,
     whole = if (merged.setup or {}).whole == true then true else nil end }, kept)
   if not done then
     if failure == sys.ENOSYS then
