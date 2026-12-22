@@ -484,14 +484,14 @@ local record Net
   --- up to 5 seconds, as a sleep does, for whoever has it. Without the
   --- lock two starters at once can take the name from each other, as a
   --- listener bound but not yet listening reads as stale, and one that
-  --- finds its file gone fails "Address in use". So it goes where the
-  --- directory cannot be read or locked, where its lock is kept past the
-  --- 5 seconds, and where the other starter does not replace. A process
-  --- that may
-  --- write the directory can put a socket file of its own at the name
-  --- between the last check and the remove, and so lose it; it could
-  --- remove the file any time. On macOS a connect to a server whose
-  --- backlog is full is refused as well, so such a server reads as
+  --- finds its file gone fails "Address in use". The lock is not held where
+  --- the directory cannot be read or locked, where another keeps it past
+  --- the 5 seconds, and by a starter that does not replace. A cancel or a
+  --- caught signal ends the wait, and the listen fails with it.
+  --- A process that may write the directory can put a socket file of its
+  --- own at the name between the last check and the remove, and so lose it;
+  --- it could remove the file any time. On macOS a connect to a server
+  --- whose backlog is full is refused as well, so such a server reads as
   --- stale.
   enum Stale
     "refuse"
@@ -1115,33 +1115,33 @@ local REPLACE_WAIT_NS <const> = Clock.seconds(5)
 
 --- A directory's lock ([`sys.flock`]), let go as it closes.
 local class DirectoryLock
-  --- -1 where the directory is not held.
-  fd: integer
+  --- -1 where no directory is held.
+  mut fd: integer
 
   function __close(self)
     if self.fd >= 0 then local _, _ = sys.close(self.fd) end
   end
-end
 
---- Holds the directory of the socket file at `path` against another
---- that would replace a file there, or not, where it cannot be locked or
---- another keeps its lock for [`REPLACE_WAIT_NS`]. Nil and why where the
---- wait for the lock is cancelled or interrupted.
-local function directory_lock(path: string): (DirectoryLock) | (nil, Failure)
-  -- With the "/.", what is no directory is refused, not opened.
-  local fd, _ = sys.open(Fs.dirname(path) .. "/.", sys.O_RDONLY)
-  if fd == nil then return { fd = -1 } end
-  local lock: DirectoryLock = { fd = fd }
-  local deadline = Clock.monotonic_ns() + REPLACE_WAIT_NS
-  while true do
-    -- Asked again and again, not waited for: the wait would hold up the
-    -- other tasks of a run.
-    local held, _, errno = sys.flock(fd, "exclusive", 0)
-    if held or errno ~= raw.ETIMEDOUT or Clock.monotonic_ns() >= deadline then return lock end
-    local slept, why = Clock.sleep(Clock.ms(5))
-    if not slept then
-      lock:__close()
-      return nil, why
+  --- Holds the directory of the socket file at `path` against another that
+  --- would replace a file there, or not, where it cannot be locked or
+  --- another keeps its lock for [`REPLACE_WAIT_NS`]. Nil and why where the
+  --- wait for the lock is cancelled, or a signal the innermost
+  --- [`Signal.guard`] caught ends it.
+  function hold(self, path: string): (true) | (nil, Failure)
+    -- With the "/.", what is no directory is refused, not opened.
+    local fd, _ = sys.open(Fs.dirname(path) .. "/.", sys.O_RDONLY)
+    if fd == nil then return true end
+    self.fd = fd
+    local deadline = Clock.monotonic_ns() + REPLACE_WAIT_NS
+    while true do
+      -- Asked again and again, not waited for: the wait would hold up the
+      -- other tasks of a run.
+      local held, _, errno = sys.flock(fd, "exclusive", 0)
+      if held then return true end
+      if errno == raw.EINTR then return nil, Failure.cancelled(Poll.INTERRUPTED) end
+      if errno ~= raw.ETIMEDOUT or Clock.monotonic_ns() >= deadline then return true end
+      local slept, why = Clock.sleep(Clock.ms(5))
+      if not slept then return nil, why end
     end
   end
 end
@@ -1160,14 +1160,12 @@ local function listening(address: Net.Address, opts: Net.ListenOptions,
   if field ~= "" then error("net: " .. field .. " must be " .. wanted, level + 1) end
   local keepalive = keepalive_seconds(opts.keepalive_ns, "keepalive_ns", level + 1)
   local replace = opts.stale == "replace"
+  local lock <close>: DirectoryLock = { fd = -1 }
   local path = address.path
-  local lock: DirectoryLock = { fd = -1 }
   if replace and path ~= nil then
-    local got, why = directory_lock(path)
-    if got == nil then return nil, Failure.within(why, path) end
-    lock = got
+    local held, why = lock:hold(path)
+    if not held then return nil, Failure.within(why, path) end
   end
-  local _held <close> = lock
   local socket, trouble, errno = raw.listen(address, backlog, opts.mode, replace)
   if socket == nil then
     local hint = if address.kind == "unix" then taken_hint(errno, replace) else "" end

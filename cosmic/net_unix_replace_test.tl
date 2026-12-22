@@ -8,6 +8,7 @@ local Clock = require("cosmic.clock")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local sys = require("cosmic.sys")
+local Signal = require("cosmic.signal")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 
@@ -84,4 +85,20 @@ local function test_a_cancel_ends_the_wait_for_another(tmp: string)
   end)
   assert(sys.close(fd))
   assert(assert(sys.lstat(path)).mode & 0x1ff == 0x1c0)
+end
+
+--- A caught signal ends the wait too, and no name is taken without the
+--- lock.
+local function test_a_signal_ends_the_wait_for_another(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  local path = tmp .. "/s.sock"
+  stale_at(tmp, path)
+  local fd = assert(sys.open(tmp, sys.O_RDONLY))
+  assert(sys.flock(fd, "exclusive"))
+  local guard <close> = assert(Signal.guard())
+  assert(sys.kill(sys.getpid(), sys.SIGTERM))
+  local none, why = Net.listen(Net.unix(path), { stale = "replace" })
+  assert(assert(guard:release()) == sys.SIGTERM)
+  assert(none == nil and why.kind == "cancelled" and why.message == path .. ": " .. Poll.INTERRUPTED, tostring(why))
+  assert(sys.close(fd))
 end
