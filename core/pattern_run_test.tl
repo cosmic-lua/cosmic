@@ -1,5 +1,6 @@
 --- A pattern search tries no repeat again at a place where it has failed (patch/lua/48-pattern-run-state.txt and those
---- after it): it finds what trying every start finds, and its work is in proportion to the text.
+--- after it): it finds what trying every start finds, and its work is in proportion to the text where the pattern has no
+--- `%b` and no repeat before a back reference.
 
 local Test = require("cosmic.test")
 
@@ -98,7 +99,8 @@ local function test_a_long_run_is_searched_once()
   local size = 1000000
   local run = ("a"):rep(size)
   for _, pattern in ipairs({ "a+$", "a*$", "a-$", "(a+)$", "()a+$", "[^b]*$", "%a*c", ".*c", ".-c",
-    "aa*$", "a?a*$", "(a)(a-)$", "a*.*c", "a-.-c", "a+a+a+$", "aaa*a?a*c" }) do
+    "aa*$", "a?a*$", "(a)(a-)$", "a*.*c", "a-.-c", "a+a+a+$", "aaa*a?a*c", "(b?)%1a*$",
+    "a+" .. ("b*c-"):rep(12) .. "d" }) do
     local text = run .. "b"
     local from = text:find(pattern)
     assert(from == nil or from > size, pattern)

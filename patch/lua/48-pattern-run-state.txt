@@ -1,5 +1,5 @@
 file: src/lstrlib.c
-note: a repeat in a pattern ('*', '+' or '-') is not tried again at a place it has failed at (48 to 51). Upstream tries it from each place the pattern reaches it, so `%s+$` over n blanks that end in another byte reads n * n / 2 of them, and `a*.*c` over n of `a` does too, in one C call that nothing interrupts. MatchState holds, for each repeat of the pattern, the last run of the text it failed over. What stays n * n: `%b` whose closing byte is missing, a repeat whose tries reach a back reference, and the repeats of a pattern past its first MAXFAILED that fail.
+note: a repeat in a pattern ('*', '+' or '-') is not tried again at a place it has failed at (48 to 51). Upstream tries it from each place the pattern reaches it, so `%s+$` over n blanks that end in another byte reads n * n / 2 of them, and `a*.*c` over n of `a` does too, in one C call that nothing interrupts. MatchState holds, for each repeat of the pattern, the last run of the text it failed over. What stays n * n: `%b`, and a repeat whose tries reach a back reference, as a failure at one place says nothing of the next; and, in a pattern of more than MAXFAILED repeats, those after the first MAXFAILED.
 --- find
 typedef struct MatchState {
   const char *src_init;  /* init of source string */
@@ -26,7 +26,7 @@ typedef struct MatchState {
   const char *src_init;  /* init of source string */
   const char *src_end;  /* end ('\0') of source string */
   const char *p_end;  /* end ('\0') of pattern */
-  int backref;  /* whether a try has reached a back reference */
+  int backref;  /* whether the tries of a repeat reached a back reference */
   int nfailed;  /* repeats in 'failed' */
   FailedRun failed[MAXFAILED];
 --- end
