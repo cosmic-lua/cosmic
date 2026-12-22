@@ -292,8 +292,9 @@ local record Conn
   mut writer?: Poll.Task
   --- Wakes the writer.
   mut notifier?: Poll.Notifier
-  --- The server's key, for a fast start next time.
-  mut server_key?: string
+  --- The key of each server of the region, by its node's name, for a
+  --- fast start next time.
+  server_keys: mut {string: string}
 end
 
 --- What a ping of [`Socket.ping`] found: the first pong.
@@ -716,7 +717,7 @@ local class Socket
   function conn(self, region: integer): Conn
     local c = self.derps[region]
     if c == nil then
-      c = { region = region, queue = {}, last_write = self.clock(), closed = false }
+      c = { region = region, queue = {}, last_write = self.clock(), closed = false, server_keys = {} }
       self.derps[region] = c
       self:poke()
     end
@@ -871,7 +872,10 @@ local class Socket
     if path == nil then return true end
     local now = self.clock()
     local latency = now - sp.at
-    self.by_addr[source] = peer
+    -- An answer from an address that is no path of the peer's ties none:
+    -- a peer could answer each ping from a new one, and nothing would
+    -- forget them.
+    if peer.paths[source] ~= nil then self.by_addr[source] = peer end
     path.latency = latency
     if better(sp.to, latency, peer.best, peer.best_latency) or now > peer.trust_until then
       peer.best = sp.to
@@ -1378,7 +1382,7 @@ local class Socket
     local last: Failure = Failure.new("magicsock: DERP region " .. tostring(c.region) .. " has no node")
     for _, node in ipairs(region.nodes) do
       if not node.stun_only then
-        local o: Derp.Options = { preferred = c.region == self.home, server_key = c.server_key }
+        local o: Derp.Options = { preferred = c.region == self.home, server_key = c.server_keys[node.name] }
         local client: Derp.Client?
         local why: Failure?
         if self.opts.derp_http == true then
@@ -1388,7 +1392,12 @@ local class Socket
         else
           client, why = Derp.connect(node, self.opts.node, o)
         end
-        if client ~= nil then return client end
+        if client ~= nil then
+          c.server_keys[node.name] = client.server_key
+          return client
+        end
+        -- The key may be what failed: the next dial asks for it.
+        c.server_keys[node.name] = nil
         last = why!
       end
     end
@@ -1402,7 +1411,6 @@ local class Socket
     while not c.closed and not self.closed do
       local client = self:dial(c)
       if client ~= nil then
-        c.server_key = client.server_key
         c.client = client
         local n = c.notifier
         if n ~= nil then n:notify_all() end

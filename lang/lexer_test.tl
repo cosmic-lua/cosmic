@@ -883,3 +883,13 @@ local function test_the_line_table_holds_where_each_line_begins_whatever_the_lin
   local tokens = lex("ab\n  cd").tokens
   assert(Lexer.x(tokens, 1) == 1 and Lexer.x(tokens, 2) == 3 and tokens.y[2] == 2)
 end
+
+local function test_a_place_spans_its_tokens_and_a_string_is_quoted_on_one_line()
+  local tokens = Lexer.lex("local x\n  = 10", "t.tl").tokens
+  local one = Lexer.place(tokens, 3)
+  assert(one.y == 2 and one.x == 3 and one.offset == 11 and one.length == 1)
+  local all = Lexer.span(tokens, 1, 4)
+  assert(all.y == 1 and all.x == 1 and all.offset == 1 and all.length == 14, tostring(all.length))
+  assert(Lexer.span(tokens, 2, 1).length == 1)
+  assert(Lexer.lua_string("a\"b\nc") == "\"a\\\"b\\nc\"", Lexer.lua_string("a\"b\nc"))
+end

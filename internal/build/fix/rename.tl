@@ -13,6 +13,7 @@ local Doc = require("cosmic.doc")
 local Fs = require("cosmic.fs")
 local Lexer = require("lang.lexer")
 local Pipeline = require("internal.build.pipeline")
+local Rewrite = require("lang.rewrite")
 local Sqlite = require("cosmic.sqlite")
 local build_paths = require("internal.build.paths")
 local String = require("cosmic.string")
@@ -21,12 +22,7 @@ local logger = require("internal.build.logger")
 local log = logger.log
 
 local record Rename
-  --- One edit: `length` bytes of a file at `offset` (from 1) become `text`.
-  record Splice
-    offset: integer
-    length: integer
-    text: string
-  end
+  type Splice = Rewrite.Splice
 
   --- What a rename did: each file written, each line left as it was and why (`a.tl:3: ...`), and how many places changed.
   record Done
@@ -180,15 +176,7 @@ local function spliced(source: string, splices: {Splice}): string
     end
   end
   table.sort(sorted, function(a: Splice, b: Splice): boolean return a.offset < b.offset end)
-  local parts: mut {string} = {}
-  local at = 1
-  for _, s in ipairs(sorted) do
-    parts[#parts + 1] = source:sub(at, s.offset - 1)
-    parts[#parts + 1] = s.text
-    at = s.offset + s.length
-  end
-  parts[#parts + 1] = source:sub(at)
-  return table.concat(parts)
+  return Rewrite.splice(source, sorted)
 end
 
 --- The places of one file to rename: its lines of code, of links, and the declaration's line (0 for none).

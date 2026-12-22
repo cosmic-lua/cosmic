@@ -104,7 +104,7 @@ local id_key = Context.id_key
 local members_of = Context.members_of
 local nilable = Context.nilable
 local path_key = Context.path_key
-local peel = Context.peel
+local peel = Ast.peel
 local quoted = Context.quoted
 local report = Naming.report
 local show = Context.show
@@ -588,9 +588,7 @@ local function read_name(ctx: Ctx, e: Ast.Name, expected: Type?): Type
     local name = quoted(e.text)
     report(ctx, "not_assigned", e, name .. " is read before every path assigns it: `local " .. e.text .. "` was given no value",
       assign_fix(ctx, e.text, t, false), { show(ctx, t) },
-      if v ~= nil then
-        { y = Lexer.y(tokens, v.declared), x = Lexer.x(tokens, v.declared), offset = Lexer.offset(tokens, v.declared),
-          length = Lexer.length(tokens, v.declared) } else nil end)
+      if v ~= nil then Lexer.place(tokens, v.declared) else nil end)
     ctx.flow = Flow.assigned(ctx.flow, id)
   end
   if Flow.has_facts(ctx.flow) then
@@ -1301,7 +1299,8 @@ local function place_of_target(ctx: Ctx, s: Ast.Assign, target: Ast.Exp, at: int
       local value = s.values[at]
       if ctx.quiet == 0 and want.tag ~= "any" and (value == nil or not literal_kind(value)) then
         ctx.boundaries[target.id] = { id = s.id, role = "field", name = Types.decl_name(base.decl) .. "." .. target.name,
-          param = at, owner = "", type = want, optional = false, at = Lexer.offset(ctx.tokens, s.first) }
+          param = at, owner = "", type = want, optional = false, at = Lexer.offset(ctx.tokens, s.first),
+          y = Lexer.y(ctx.tokens, s.first) }
       end
       return want, false
     end
@@ -1311,7 +1310,8 @@ local function place_of_target(ctx: Ctx, s: Ast.Assign, target: Ast.Exp, at: int
         local value = s.values[at]
         if ctx.quiet == 0 and want.tag ~= "any" and (value == nil or not literal_kind(value)) then
           ctx.boundaries[target.id] = { id = s.id, role = "field", name = "(" .. show(ctx, base) .. ")." .. target.name,
-            param = at, owner = "", type = want, optional = false, at = Lexer.offset(ctx.tokens, s.first) }
+            param = at, owner = "", type = want, optional = false, at = Lexer.offset(ctx.tokens, s.first),
+            y = Lexer.y(ctx.tokens, s.first) }
         end
         return want, false
       end
@@ -1609,9 +1609,7 @@ local function assign_statement(ctx: Ctx, s: Ast.Assign)
       local fact = Flow.fact(ctx.flow, id_key(ctx, id))
       local told = (fact ~= nil and not nilable(fact.type)) or ctx.flow.paths > 0 or next(ctx.flow.lens) ~= nil
       local tokens, at = ctx.tokens, base_of(target).first
-      ctx.flow = Flow.assign(ctx.flow, id, if told then
-        { y = Lexer.y(tokens, at), x = Lexer.x(tokens, at), offset = Lexer.offset(tokens, at),
-          length = Lexer.length(tokens, at) } else nil end)
+      ctx.flow = Flow.assign(ctx.flow, id, if told then Lexer.place(tokens, at) else nil end)
       local v = ctx.scoped.vars[id]
       local declared = ctx.vars[id]
       local t = vals ~= nil and value_at(ctx, vals, i) or nil -- checked: and_ternary
@@ -1664,12 +1662,12 @@ local function returned_boundaries(ctx: Ctx, s: Ast.Return, wants: {integer: Typ
   if last ~= nil and (last.kind == "Call" or last.kind == "MethodCall" or last.kind == "Vararg") then
     n = n - 1
   end
-  local at = Lexer.offset(ctx.tokens, s.first)
+  local at, y = Lexer.offset(ctx.tokens, s.first), Lexer.y(ctx.tokens, s.first)
   for i = 1, n do
     local e, want = s.values[i], wants[i]
     if e ~= nil and want ~= nil and want.tag ~= "any" and not literal_kind(e) then
       ctx.boundaries[e.id] = { id = s.id, role = "return", name = "", param = i, owner = owner, type = want,
-        optional = false, at = at }
+        optional = false, at = at, y = y }
     end
   end
 end

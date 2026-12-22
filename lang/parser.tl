@@ -62,12 +62,7 @@ local record Parser
   end
 
   --- A place of a token, as an error gives it.
-  record Place
-    y: integer
-    x: integer
-    offset: integer
-    length: integer
-  end
+  type Place = Lexer.Place
 
   --- What `parse` returns.
   record Parsed
@@ -280,8 +275,10 @@ end
 --- Reports an error at the token `index`, with the token `other` as the second
 --- place it involves. Nothing is added for a token the lexer has already
 --- reported, or twice for one token; a construct not closed may follow another
---- error there, and a statement after a `return` gives way to it.
-local function report(code: Parser.Code, index: integer, msg: string, fix: string, other?: integer)
+--- error there, and a statement after a `return` gives way to it. With no
+--- `fix`, the error takes the fix of its code's row ([`SyntaxCodes.fix`]),
+--- which raises where that fix has a placeholder: such a site passes its fix.
+local function report(code: Parser.Code, index: integer, msg: string, fix?: string, other?: integer)
   local lent, lent_end = S.lent_if, S.lent_end
   if lent > 0 and index == lent_end + 1 and (code == "unclosed" or code == "statement_after_return") then
     -- The block around an `if` expression is cut short at the token after an `end` that lines up with it: the `end` was the
@@ -305,7 +302,7 @@ local function report(code: Parser.Code, index: integer, msg: string, fix: strin
     place = { y = S.ys[other], x = Lexer.x(S.tokens, other), offset = S.tokens.offset[other], length = #S.texts[other] } -- checked: index_may_be_nil*2, nil_not_allowed
   end
   table.insert(S.errors, {
-    filename = S.name, code = code, msg = msg, fix = fix, y = S.ys[at], x = Lexer.x(S.tokens, at), offset = S.tokens.offset[at], -- checked: index_may_be_nil*2
+    filename = S.name, code = code, msg = msg, fix = fix or SyntaxCodes.fix(code), y = S.ys[at], x = Lexer.x(S.tokens, at), offset = S.tokens.offset[at], -- checked: index_may_be_nil*2
     length = #S.texts[at], other = place, -- checked: nil_not_allowed
   })
 end
@@ -341,8 +338,7 @@ local function arm_bar(in_expression: boolean): boolean
   end
   local first, after = peek_text(2), peek_text(3)
   if in_expression and (first == "true" or first == "false") and (after == "," or after == ")") then
-    report("arm_on_same_line", pos, "a `match` arm begins on the line of the arm before it",
-      "start each arm on its own line")
+    report("arm_on_same_line", pos, "a `match` arm begins on the line of the arm before it")
     S.arm_same = pos
     return true
   end
@@ -625,8 +621,7 @@ end
 
 --- Refuses a production nested past `MAX_NESTING` and skips one token.
 local function too_deep(first: integer): Ast.Error
-  report("too_deep", first, "more than " .. tostring(MAX_NESTING) .. " levels of nesting",
-    "split the code: name an inner expression with a `local`, or move an inner block into a function")
+  report("too_deep", first, "more than " .. tostring(MAX_NESTING) .. " levels of nesting")
   S.muted = true
   if S.kind ~= "$EOF$" then
     advance()
@@ -820,8 +815,7 @@ local function parse_function_type(): Ast.Type -- checked: not_assigned*2
   end
   local params: mut {Ast.PType} = {}
   if S.text ~= "(" then
-    report("bare_function_type", S.pos, "a bare `function` is not a type: found " .. shown(S.pos) .. " where its parameters begin",
-      "write the signature: `function(x: T): U`, and `function()` for a function with no parameters")
+    report("bare_function_type", S.pos, "a bare `function` is not a type: found " .. shown(S.pos) .. " where its parameters begin")
     return { kind = "TypeFunction", id = 0, first = first, last = end_of(), typeparams = typeparams, params = params }
   end
   local open = S.pos
@@ -977,8 +971,7 @@ local function parse_collection(): Ast.Type
     end
   else
     if S.text == "," then
-      report("tuple_type", S.pos, "a tuple type `{A, B}` is not in the grammar",
-        "write a record with a field for each position, or `{A | B}` for an array of either")
+      report("tuple_type", S.pos, "a tuple type `{A, B}` is not in the grammar")
       while S.text == "," do
         advance()
         parse_type()
@@ -1049,8 +1042,7 @@ parse_base_inner = function(first: integer, t: string, k: Lexer.Kind): Ast.Type
   elseif k == "$ERR$" then
     advance()
   else
-    report("expected_type", first, "expected a type, found " .. shown(S.pos),
-      "write a type: a name like `string` or `Reader`, `{T}`, `{K: V}`, `function(x: T): U`, `nil`, `true` or `false`")
+    report("expected_type", first, "expected a type, found " .. shown(S.pos))
   end
   return { kind = "TypeError", id = 0, first = first, last = S.pos - 1 }
 end
@@ -1123,8 +1115,7 @@ parse_rets = function(): Ast.Rets
   for i, list in ipairs(lists) do
     for _, item in ipairs(list) do
       if (item.kind == "Narrows") and (#lists > 1 or #list > 1 or variadics[i] == true) then
-        report("narrowing_return", item.first, "a narrowing return is the whole return list: `" .. quoted_text(item.first, item.last) .. "` stands with others",
-          "write the narrowing alone, `v is T` or `asserts v is T`, and return the other values by another function")
+        report("narrowing_return", item.first, "a narrowing return is the whole return list: `" .. quoted_text(item.first, item.last) .. "` stands with others")
       end
     end
   end
@@ -1265,8 +1256,7 @@ local function parse_table(): Ast.Exp
     if S.text == "," then
       advance()
     elseif S.kind == ";" then
-      report("semicolon", S.pos, "`;` separates the items of a table here",
-        "write `,`: the items of a table are separated by `,`, and a `;` only ends a statement")
+      report("semicolon", S.pos, "`;` separates the items of a table here")
       advance()
     elseif S.text ~= "}" and begins_line(S.pos) and starts_item() then
       report("expected_token", S.pos, "expected `,` or `}` after the item on line " .. (S.yends[S.pos - 1] or S.ys[S.pos - 1]) .. ", found " .. shown(S.pos), -- checked: nil_not_allowed
@@ -1399,8 +1389,7 @@ local function parse_primary(): Ast.Exp -- checked: not_assigned
     advance()
     return { kind = "Name", id = 0, first = first, last = first, text = t }
   else
-    report("expected_expression", first, "expected an expression, found " .. shown(S.pos),
-      "write a value: a name, a number, a string, `nil`, `true`, `false`, a table `{ ... }`, a call, or `function(...) ... end`")
+    report("expected_expression", first, "expected an expression, found " .. shown(S.pos))
   end
   return error_node(first)
 end
@@ -1589,15 +1578,13 @@ local function finish_postfix(first: integer, e: Ast.Exp): Ast.Exp
     local tfirst = S.pos
     local ty = parse_base()
     if S.text == "|" or S.text == "?" then
-      report("is_union", S.pos, "`is` takes one type, found " .. shown(S.pos) .. " after it",
-        "test each type apart: `x is A or x is B`; for a value that may be nil write `x ~= nil and x is A`")
+      report("is_union", S.pos, "`is` takes one type, found " .. shown(S.pos) .. " after it")
       ty = continue_type(tfirst, ty)
     end
     settle()
     local test: Ast.IsTest = { kind = "IsTest", id = 0, first = first, last = S.pos - 1, value = e, type = ty }
     if S.text == "is" then
-      report("chained_is", S.pos, "`is` does not chain: `a is B is C` tests a boolean",
-        "test each apart: `a is B and a is C`")
+      report("chained_is", S.pos, "`is` does not chain: `a is B is C` tests a boolean")
       advance()
       parse_base()
       settle()
@@ -1647,8 +1634,7 @@ local function subexpression(limit: integer, seed: Ast.Exp?): Ast.Exp
     end
     if entry.op == ">" and left.kind == "Binary" and left.op == "<" and peek_text(1) == "(" and same_line(S.pos + 1) then
       report("type_argument", S.pos, "a call takes no type arguments: `" .. quoted_text(first, S.pos) ..
-          " (...)` reads as two comparisons",
-        "call it with its arguments alone: they and the type the result is given say the type (`local v: T = f(x)`)")
+          " (...)` reads as two comparisons")
     end
     advance()
     local right = subexpression(entry.right, nil)
@@ -1939,8 +1925,7 @@ local function parse_member(owner: string, seen: {string: boolean}): Ast.Member 
   elseif t == "userdata" then
     advance()
     if not S.decl or owner ~= "record" then
-      report("userdata_in_program", first, "`userdata` marks a record of a declaration file",
-        "delete it; a program's types are tables, and a userdata type is declared in a `.d.tl` file")
+      report("userdata_in_program", first, "`userdata` marks a record of a declaration file")
     end
     return { kind = "Userdata", id = 0, first = first, last = first }
   elseif t == "function" then
@@ -2042,8 +2027,7 @@ local function parse_supers(owner: string): {Ast.TypeName}, Ast.Type?
   -- A `>>` the last of them used half of is reported here, not read as the first member.
   settle()
   if S.text == "," then
-    report("several_supers", S.pos, (if owner == "interface" then "an " else "a " end) .. owner .. " implements one interface",
-      "write one interface after `is`; a new interface that extends both can be implemented instead")
+    report("several_supers", S.pos, (if owner == "interface" then "an " else "a " end) .. owner .. " implements one interface")
     while S.text == "," do
       advance()
       parse_path()
@@ -2215,8 +2199,7 @@ local function parse_local_binding(what: string): Ast.Binding
     if attr == "const" or attr == "close" then
       b.attr = attr
     else
-      report("bad_attribute", S.pos + 1, "`<" .. attr .. ">` is not an attribute of a local",
-        "write `<const>` for a local that is not reassigned or `<close>` for one that is closed at the end of its block")
+      report("bad_attribute", S.pos + 1, "`<" .. attr .. ">` is not an attribute of a local")
     end
     advance()
     advance()
@@ -2279,9 +2262,7 @@ local function parse_schema(first: integer): Ast.Class
     -- An expression the parser refused is reported once, as what it is.
     if text == nil and #S.errors == errors then
       report("schema_not_constant", at, "the DDL of the schema `" .. name.name .. "` is no constant text, which the checker " ..
-          "reads where it is written",
-        "write string literals, `<const>` locals of the same block given them, and the `ddl` of another schema " ..
-          "(`Other.ddl`, `module.Other.ddl`), joined with `..`")
+          "reads where it is written")
     end
     ddl = text or ""
   else
@@ -2302,8 +2283,7 @@ local function parse_local(): Ast.Stat
   local scope: Ast.Scope = if S.text == "global" then "global" else "local" end
   advance()
   if scope == "global" and not S.decl then
-    report("global_in_program", first, "`global` declares a global, which only a declaration file does",
-      "write `local`; a program's globals are exactly the ones a declaration file (`.d.tl`) declares")
+    report("global_in_program", first, "`global` declares a global, which only a declaration file does")
   end
   if S.text == "function" and scope == "local" then
     local ffirst = S.pos
@@ -2342,8 +2322,7 @@ local function parse_local(): Ast.Stat
     local each = parse_local_binding("a local")
     if each.attr == "close" then
       if closing then
-        report("close_repeated", at, "`" .. each.name .. "` is a second `<close>` local of one declaration, which Lua 5.4 refuses",
-          "declare each `<close>` local in a statement of its own")
+        report("close_repeated", at, "`" .. each.name .. "` is a second `<close>` local of one declaration, which Lua 5.4 refuses")
       end
       closing = true
     end
@@ -2634,9 +2613,7 @@ local function parse_match(): Ast.Stat
   if not typed and not ((scrutinee.kind == "Call")) and not ((scrutinee.kind == "MethodCall")) then
     if not ((scrutinee.kind == "Error")) then
       report("match_needs_call", first + 1, "a `match` of value lists takes a call, found `" .. quoted_text(first + 1,
-        scrutinee_last) .. "`",
-        "call a function that returns a union of value lists: `match f(x) do | (true, v) then ... end`; to branch on the " ..
-          "type of a value write its arms as types: `match v do | string s then ... | integer n then ... end`")
+        scrutinee_last) .. "`")
     end
     call = { kind = "Error", id = 0, first = first + 1, last = scrutinee_last }
   end
@@ -2700,8 +2677,7 @@ local function parse_match(): Ast.Stat
       elseif (pat.kind == "PatBind") then
         local bound_name = pat.name.name
         if bound[bound_name] == true and bound_name:sub(1, 1) ~= "_" then
-          report("duplicate_binding", pat.first, "`" .. bound_name .. "` is bound twice in this arm",
-            "give each value of the pattern a name of its own, or `_` for one the arm does not use")
+          report("duplicate_binding", pat.first, "`" .. bound_name .. "` is bound twice in this arm")
         end
         bound[bound_name] = true
       end
@@ -2752,7 +2728,7 @@ local function parse_break(): Ast.Stat
   local first = S.pos
   advance()
   if #S.loops <= S.loop_base then
-    report("break_outside_loop", first, "`break` is outside a loop", "move it into the body of a `while`, `for` or `repeat`, or `return` to leave a function")
+    report("break_outside_loop", first, "`break` is outside a loop")
   end
   return { kind = "Break", id = 0, first = first, last = first }
 end
@@ -2762,8 +2738,7 @@ local function parse_continue(): Ast.Stat
   advance()
   local top = S.loops[#S.loops]
   if #S.loops <= S.loop_base or top == nil then
-    report("continue_outside_loop", first, "`continue` is outside a loop",
-      "move it into the body of a `while`, `for` or `repeat` of the same function; to leave a function write `return`")
+    report("continue_outside_loop", first, "`continue` is outside a loop")
   elseif top.repeat_loop and top.continue_at == 0 then
     top.continue_at = first -- checked: field_fixed
   end
@@ -2813,8 +2788,7 @@ local function parse_expression_statement(): Ast.Stat
     for _, target in ipairs(targets) do
       local b = base_of(target)
       if target.kind ~= "Name" and target.kind ~= "Field" and target.kind ~= "Index" and target.kind ~= "Error" then
-        report("bad_target", b.first, "`" .. quoted_text(b.first, b.last) .. "` cannot be assigned to",
-          "assign to a name, a field `t.k` or an index `t[k]`")
+        report("bad_target", b.first, "`" .. quoted_text(b.first, b.last) .. "` cannot be assigned to")
       end
     end
     expect("=", "in an assignment", "write `target = value`")
@@ -2957,8 +2931,7 @@ parse_statement = function(): Ast.Stat
   if S.decl then
     local problem = declaration_problem(stat, S.depth == 1)
     if problem ~= "" then
-      report("statement_in_declaration", first, problem,
-        "declare types and values: `local record R ... end`, `global f <const> = ...`, `local x = require(\"m\")`, and end with `return Name`")
+      report("statement_in_declaration", first, problem)
     end
   end
   return stat
@@ -2972,8 +2945,7 @@ parse_block = function(mode: integer): Ast.Block
   local first = S.pos
   local stats: mut {Ast.Stat} = {}
   if S.nesting >= MAX_NESTING then
-    report("too_deep", first, "more than " .. tostring(MAX_NESTING) .. " levels of nesting",
-      "split the code: name an inner expression with a `local`, or move an inner block into a function")
+    report("too_deep", first, "more than " .. tostring(MAX_NESTING) .. " levels of nesting")
     S.muted = true
     if TERMINATOR[S.text] ~= true then
       stats[1] = skip_to_terminator(first)
@@ -3013,7 +2985,7 @@ parse_block = function(mode: integer): Ast.Block
     local before = S.pos
     if returned > 0 then
       report("statement_after_return", before, "a statement follows the `return` on line " .. S.ys[returned] .. ": a `return` ends its block", -- checked: nil_not_allowed
-        "move the `return` to the end of the block, or write `do return end` to leave early", returned)
+        nil, returned)
       returned = 0
     end
     local stat = parse_statement()

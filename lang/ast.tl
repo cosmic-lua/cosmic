@@ -1044,6 +1044,9 @@ local record Ast
   --- `node` as a [`Base`], to read or write the fields every kind has.
   base: function(node: Node): Base
 
+  --- `e` without the parentheses around it: the expression inside them, or `e` itself.
+  peel: function(e: Node): Node
+
   --- Calls `visit` with `node` and each node under it, in pre-order and source order, and looks under a node only
   --- where `visit` returns true. It keeps its own stack, so a chain of any length is walked.
   walk: function(node: Node, visit: function(Node): boolean)
@@ -1583,6 +1586,14 @@ local children = Ast.children
 
 function Ast.base(node: Ast.Node): Ast.Base
   return node
+end
+
+function Ast.peel(e: Ast.Node): Ast.Node
+  local at = e
+  while (at.kind == "Paren") do
+    at = at.inner
+  end
+  return at
 end
 
 function Ast.walk(node: Ast.Node, visit: function(Ast.Node): boolean)

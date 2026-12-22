@@ -774,11 +774,9 @@ local lower_type: function(ctx: Ctx, t: Ast.Type): Type
 --- Reports an error placed on the tokens `first` to `last`.
 local function report(ctx: Ctx, code: Declarations.Code, first: integer, last: integer, msg: string, fix: string,
                       shown?: {string}, other?: Scopes.Place)
-  local tokens = ctx.tokens
-  local to = math.max(first, last)
+  local at = Lexer.span(ctx.tokens, first, last)
   table.insert(ctx.errors, {
-    filename = ctx.filename, code = code, msg = msg, fix = fix, y = Lexer.y(tokens, first), x = Lexer.x(tokens, first),
-    offset = Lexer.offset(tokens, first), length = math.max(0, Lexer.stop(tokens, to) - Lexer.offset(tokens, first)),
+    filename = ctx.filename, code = code, msg = msg, fix = fix, y = at.y, x = at.x, offset = at.offset, length = at.length,
     other = other, types = shown or {},
   })
 end
@@ -790,11 +788,7 @@ local function report_at(ctx: Ctx, code: Declarations.Code, node: Ast.Node, msg:
 end
 
 local function place_of(ctx: Ctx, node: Ast.Node): Scopes.Place
-  local tokens, first = ctx.tokens, base_of(node).first
-  return {
-    y = Lexer.y(tokens, first), x = Lexer.x(tokens, first), offset = Lexer.offset(tokens, first),
-    length = Lexer.length(tokens, first),
-  }
+  return Lexer.place(ctx.tokens, base_of(node).first)
 end
 
 -- Binders -------------------------------------------------------------------------------

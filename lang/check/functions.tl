@@ -234,8 +234,7 @@ local function read_at_creation(ctx: Ctx, fn_id: integer, whole: Ast.Node)
           "making a function reads what it names",
         t ~= nil and assign_fix(ctx, v.name, t, ctx.assigning[v.id] == true) or "assign " .. quoted(v.name) .. " before this function is made", -- checked: and_ternary
         { t ~= nil and show(ctx, t) or "" }, -- checked: and_ternary
-        { y = Lexer.y(tokens, v.declared), x = Lexer.x(tokens, v.declared), offset = Lexer.offset(tokens, v.declared),
-          length = Lexer.length(tokens, v.declared) })
+        Lexer.place(tokens, v.declared))
       ctx.flow = Flow.assigned(ctx.flow, v.id)
     end
   end
@@ -287,6 +286,7 @@ function Functions.function_body(ctx: Ctx, params: {Ast.Param}, body: Ast.Block,
           ctx.boundaries[binding.id] = {
             id = fn_id, role = "parameter", name = binding.name, param = j, owner = owner, type = given.type,
             optional = p.optional or given.omittable == true, at = Lexer.offset(ctx.tokens, whole.first),
+            y = Lexer.y(ctx.tokens, whole.first),
           }
         end
         if narrows ~= nil and narrows.param == j then
