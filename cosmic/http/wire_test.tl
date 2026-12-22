@@ -19,15 +19,20 @@ local function trouble_of(reply: wire.Reply): string
 end
 
 --- What reading `text` as one request's head gives.
-local function read(text: string, limits?: wire.Limits): wire.Read
+local function read(text: string, limits?: wire.Limits): (wire.Head) | (nil, wire.Refusal)
   return wire.read_head(wire.input(Stream.from_string(text)), limits or LIMITS)
+end
+
+--- What reading `text` is refused with, failing where it is not.
+local function refused(text: string, limits?: wire.Limits): wire.Refusal
+  local head, refusal = read(text, limits)
+  if head ~= nil then error("taken: " .. text) end
+  return refusal
 end
 
 --- The status reading `text` is refused with, failing where it is not.
 local function refusal(text: string, limits?: wire.Limits): integer
-  local got = read(text, limits)
-  assert(got.head == nil, "taken: " .. text)
-  return got.status
+  return refused(text, limits).status
 end
 
 --- One header-line writer: headers in name order, a skipped name left
@@ -48,15 +53,15 @@ local function test_header_lines_are_ordered_checked_and_written()
 end
 
 local function test_the_three_target_forms_are_read()
-  local origin = assert(read("GET /a/b%20c?x=1&y HTTP/1.1\r\nHost: h\r\n\r\n").head)
+  local origin = assert(read("GET /a/b%20c?x=1&y HTTP/1.1\r\nHost: h\r\n\r\n"))
   assert(origin.path == "/a/b%20c" and origin.query == "x=1&y", origin.path)
-  local absolute = assert(read("GET http://H.test:8080?q HTTP/1.1\r\nHost: h\r\n\r\n").head)
+  local absolute = assert(read("GET http://H.test:8080?q HTTP/1.1\r\nHost: h\r\n\r\n"))
   assert(absolute.path == "/" and absolute.query == "q", absolute.path)
   assert(absolute.headers["host"] == "h.test:8080", absolute.headers["host"])
-  local v6 = assert(read("GET http://[::1]/ HTTP/1.1\r\nHost: h\r\n\r\n").head)
+  local v6 = assert(read("GET http://[::1]/ HTTP/1.1\r\nHost: h\r\n\r\n"))
   assert(v6.headers["host"] == "[::1]", v6.headers["host"])
   assert(absolute.target == "http://H.test:8080?q")
-  local star = assert(read("OPTIONS * HTTP/1.1\r\nHost: h\r\n\r\n").head)
+  local star = assert(read("OPTIONS * HTTP/1.1\r\nHost: h\r\n\r\n"))
   assert(star.path == "*" and star.query == "")
   assert(refusal("GET * HTTP/1.1\r\nHost: h\r\n\r\n") == 400)
   assert(refusal("CONNECT h.test:443 HTTP/1.1\r\nHost: h\r\n\r\n") == 400)
@@ -71,10 +76,10 @@ end
 local function test_a_host_that_is_no_host_and_port_is_refused()
   for _, host in ipairs({ "h", "h.test:8080", "H.Test", "[::1]", "[::1]:8443", "10.0.0.1:80", "a-b_c~d", "h:",
       "h:65535", "[2001:db8::1]:443", "h:0000080", "h:0" }) do
-    local got = read("GET / HTTP/1.1\r\nHost: " .. host .. "\r\n\r\n").head
+    local got = read("GET / HTTP/1.1\r\nHost: " .. host .. "\r\n\r\n")
     assert(got ~= nil and got.headers["host"] == host, host)
   end
-  assert(assert(read("GET / HTTP/1.0\r\nHost:\r\n\r\n").head).headers["host"] == "")
+  assert(assert(read("GET / HTTP/1.0\r\nHost:\r\n\r\n")).headers["host"] == "")
   for _, host in ipairs({ "a, b", "a,b", "evil.test/x?y", "u@h", "h:80:80", "h:123456", "%31.2.3.4", "h h",
       "[::1", "[::1]x", ":80", "h:99999", "h:65536", "[:::]", "[.]", "[a]", "[1:2]", "caf\xc3\xa9.test",
       "a]b", "h]:80", "h:8a", "h:00065536", "h::", "::1" }) do
@@ -86,7 +91,7 @@ end
 --- Repeated Cookie headers are joined as RFC 6265 5.4 has pairs,
 --- every other repeated header with a comma.
 local function test_repeated_cookie_headers_are_joined_with_semicolons()
-  local got = assert(read("GET / HTTP/1.1\r\nHost: h\r\nCookie: a=1\r\nAccept: x\r\nCookie: b=2\r\nAccept: y\r\n\r\n").head)
+  local got = assert(read("GET / HTTP/1.1\r\nHost: h\r\nCookie: a=1\r\nAccept: x\r\nCookie: b=2\r\nAccept: y\r\n\r\n"))
   assert(got.headers["cookie"] == "a=1; b=2", got.headers["cookie"])
   assert(got.headers["accept"] == "x, y", got.headers["accept"])
 end
@@ -94,7 +99,7 @@ end
 --- Blank lines before the request line are passed over, and repeated
 --- headers are joined.
 local function test_blank_lines_are_passed_over_and_repeats_joined()
-  local got = assert(read("\r\n\r\nGET / HTTP/1.1\r\nHost: h\r\nAccept: a\r\naccept:  b \r\n\r\n").head)
+  local got = assert(read("\r\n\r\nGET / HTTP/1.1\r\nHost: h\r\nAccept: a\r\naccept:  b \r\n\r\n"))
   assert(got.headers["accept"] == "a, b", got.headers["accept"])
   assert(got.headers["host"] == "h")
   assert(got.length == 0 and not got.chunked and not got.close)
@@ -114,11 +119,10 @@ local function test_a_bare_lf_or_cr_in_a_head_is_400()
       "GET / HTTP/1.1\r\nHost: h\r\nA: b\rc\r\n\r\n",
       "GET / HTTP/1.1\r\r\nHost: h\r\n\r\n",
   }) do
-    local got = read(bare)
-    assert(got.head == nil and got.status == 400, bare)
+    assert(refusal(bare) == 400, bare)
   end
-  assert(read("GET / HTTP/1.1\nHost: h\r\n\r\n").why == "a line ends in a bare LF")
-  assert(read("GET / HTTP/1.1\r\nA: b\rc\r\n\r\n").why == "a line holds a bare CR")
+  assert(refused("GET / HTTP/1.1\nHost: h\r\n\r\n").why == "a line ends in a bare LF")
+  assert(refused("GET / HTTP/1.1\r\nA: b\rc\r\n\r\n").why == "a line holds a bare CR")
 end
 
 local function test_a_version_but_1_0_and_1_1_is_505_and_a_malformed_one_400()
@@ -127,7 +131,7 @@ local function test_a_version_but_1_0_and_1_1_is_505_and_a_malformed_one_400()
   assert(refusal("GET / http/1.1\r\nHost: h\r\n\r\n") == 400)
   assert(refusal("GET /\r\n\r\n") == 400)
   assert(refusal("GET  / HTTP/1.1\r\nHost: h\r\n\r\n") == 400)
-  local old = assert(read("GET / HTTP/1.0\r\n\r\n").head)
+  local old = assert(read("GET / HTTP/1.0\r\n\r\n"))
   assert(old.close)
 end
 
@@ -149,7 +153,7 @@ local function test_malformed_header_lines_are_400()
   }) do
     assert(refusal("GET / HTTP/1.1\r\n" .. bad .. "\r\n") == 400, bad)
   end
-  local tab = assert(read("GET / HTTP/1.1\r\nHost: h\r\nX:\ta\tb\t\r\n\r\n").head)
+  local tab = assert(read("GET / HTTP/1.1\r\nHost: h\r\nX:\ta\tb\t\r\n\r\n"))
   assert(tab.headers["x"] == "a\tb")
 end
 
@@ -157,7 +161,7 @@ end
 local function test_a_head_past_its_limit_is_431()
   local limits: wire.Limits = { head_bytes = 64, body_bytes = 100, line_bytes = 64, max_headers = 100 }
   local request = "GET / HTTP/1.1\r\nHost: h\r\n\r\n"
-  assert(read(request, limits).head ~= nil)
+  assert(read(request, limits) ~= nil)
   assert(refusal(string.rep("\r\n", 20) .. request, limits) == 431)
   assert(refusal("GET / HTTP/1.1\r\nHost: h\r\nX: " .. string.rep("a", 40) .. "\r\n\r\n", limits) == 431)
   assert(refusal("GET /" .. string.rep("a", 100), limits) == 431)
@@ -181,9 +185,9 @@ local function test_ambiguous_framing_is_refused()
   for _, listed in ipairs({ "chunked, ", "chunked,,", ", chunked", "gzip, , chunked" }) do
     assert(refusal(head .. "Transfer-Encoding: " .. listed .. "\r\n\r\n") == 400, listed)
   end
-  local agreed = assert(read(head .. "Content-Length: 3\r\nContent-Length: 003\r\n\r\n").head)
+  local agreed = assert(read(head .. "Content-Length: 3\r\nContent-Length: 003\r\n\r\n"))
   assert(agreed.length == 3)
-  local chunked = assert(read(head .. "Transfer-Encoding: Chunked\r\n\r\n").head)
+  local chunked = assert(read(head .. "Transfer-Encoding: Chunked\r\n\r\n"))
   assert(chunked.chunked and chunked.length == nil)
 end
 
@@ -192,8 +196,8 @@ end
 local function test_an_expectation_but_100_continue_is_417()
   assert(refusal("PUT / HTTP/1.1\r\nHost: h\r\nExpect: something\r\n\r\n") == 417)
   assert(refusal("PUT / HTTP/1.1\r\nHost: h\r\nExpect: 100-continue, x\r\n\r\n") == 417)
-  assert(assert(read("PUT / HTTP/1.1\r\nHost: h\r\nExpect: 100-Continue\r\n\r\n").head).continue)
-  local old = assert(read("PUT / HTTP/1.0\r\nExpect: 100-continue\r\n\r\n").head)
+  assert(assert(read("PUT / HTTP/1.1\r\nHost: h\r\nExpect: 100-Continue\r\n\r\n")).continue)
+  local old = assert(read("PUT / HTTP/1.0\r\nExpect: 100-continue\r\n\r\n"))
   assert(not old.continue)
 end
 
@@ -201,23 +205,23 @@ local function test_a_declared_body_past_its_limit_is_413()
   local head = "POST / HTTP/1.1\r\nHost: h\r\n"
   assert(refusal(head .. "Content-Length: 101\r\n\r\n") == 413)
   assert(refusal(head .. "Content-Length: 99999999999999999999999999\r\n\r\n") == 413)
-  assert(assert(read(head .. "Content-Length: 100\r\n\r\n").head).length == 100)
+  assert(assert(read(head .. "Content-Length: 100\r\n\r\n")).length == 100)
 end
 
 --- Where the input ends: before a byte, a clean end; within a head, a
 --- failure; neither is refused.
 local function test_an_end_is_no_refusal()
-  local clean = read("")
-  assert(clean.head == nil and clean.status == 0 and clean.why == "")
-  local cut = read("GET / HTTP/1.1\r\nHo")
-  assert(cut.head == nil and cut.status == 0 and cut.why ~= "")
+  local clean = refused("")
+  assert(clean.status == 0 and clean.why == "")
+  local cut = refused("GET / HTTP/1.1\r\nHo")
+  assert(cut.status == 0 and cut.why ~= "")
 end
 
 --- The body of `text`, a whole request, read whole: the bytes, and how
 --- the body stands after.
 local function body_of(text: string, limits?: wire.Limits): string, string
   local input = wire.input(Stream.from_string(text))
-  local head = assert(wire.read_head(input, limits or LIMITS).head)
+  local head = assert(wire.read_head(input, limits or LIMITS))
   local body = wire.body(input, head)
   local got, why = Stream.read_all(body)
   if got == nil and (body.state == "over" or body.state == "bad") then
@@ -385,7 +389,7 @@ local function test_a_given_content_length_is_held_to_the_body()
     reply: wire.Reply
     says: string
   end
-  local refused: {Refused} = {
+  local refusals: {Refused} = {
     { reply = { date = DATE, status = 200, headers = { ["Content-Length"] = "4" }, body = "hello" },
       says = "is 4, but the body is 5 bytes" },
     { reply = { date = DATE, status = 200, headers = { ["Content-Length"] = "4" }, body = "hello", method = "HEAD" },
@@ -411,7 +415,7 @@ local function test_a_given_content_length_is_held_to_the_body()
     { reply = { date = DATE, status = 200, headers = { ["Content-Length"] = string.rep("9", 19) }, method = "HEAD" },
       says = "too large" },
   }
-  for i, case in ipairs(refused) do
+  for i, case in ipairs(refusals) do
     local why = trouble_of(case.reply)
     assert(why:find(case.says, 1, true) ~= nil, tostring(i) .. ": " .. why)
   end
@@ -425,10 +429,10 @@ end
 local function test_a_head_of_spaces_or_repeats_is_read_in_linear_time()
   local limits: wire.Limits = { head_bytes = 1024 * 1024, body_bytes = 100, line_bytes = 1024 * 1024, max_headers = 100000 }
   local inside = "x" .. string.rep(" ", 1000000) .. "y"
-  local spaces = assert(read("GET / HTTP/1.1\r\nHost: h\r\nX:  " .. inside .. " \t\r\n\r\n", limits).head)
+  local spaces = assert(read("GET / HTTP/1.1\r\nHost: h\r\nX:  " .. inside .. " \t\r\n\r\n", limits))
   assert(spaces.headers["x"] == inside)
   local repeated = assert(read("GET / HTTP/1.1\r\nHost: h\r\n" .. string.rep("X: ab\r\n", 9000) ..
-      "\r\n", limits).head)
+      "\r\n", limits))
   local joined = assert(repeated.headers["x"], "expected a joined X header")
   assert(#joined == 9000 * 4 - 2)
 end
@@ -600,10 +604,10 @@ end
 --- as over its limit.
 local function test_a_line_or_a_count_of_headers_past_its_limit_is_431()
   local limits: wire.Limits = { head_bytes = 1024, body_bytes = 100, line_bytes = 32, max_headers = 3 }
-  assert(read("GET / HTTP/1.1\r\nHost: h\r\nX: " .. string.rep("a", 27) .. "\r\n\r\n", limits).head ~= nil)
+  assert(read("GET / HTTP/1.1\r\nHost: h\r\nX: " .. string.rep("a", 27) .. "\r\n\r\n", limits) ~= nil)
   assert(refusal("GET / HTTP/1.1\r\nHost: h\r\nX: " .. string.rep("a", 28) .. "\r\n\r\n", limits) == 431)
   assert(refusal("GET /" .. string.rep("a", 40) .. " HTTP/1.1\r\nHost: h\r\n\r\n", limits) == 431)
-  assert(read("GET / HTTP/1.1\r\nHost: h\r\nA: 1\r\nB: 2\r\n\r\n", limits).head ~= nil)
+  assert(read("GET / HTTP/1.1\r\nHost: h\r\nA: 1\r\nB: 2\r\n\r\n", limits) ~= nil)
   assert(refusal("GET / HTTP/1.1\r\nHost: h\r\nA: 1\r\nB: 2\r\nC: 3\r\n\r\n", limits) == 431)
   local chunked = "PUT / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n"
   local _, long_size = body_of(chunked .. "1;" .. string.rep("x", 40) .. "\r\na\r\n0\r\n\r\n", limits)
@@ -719,8 +723,8 @@ local function test_each_head_of_one_input_is_read_as_the_first_is()
   end
   local input = wire.input(Stream.from_string(table.concat(all)))
   for i, text in ipairs(heads) do
-    local head = assert(wire.read_head(input, LIMITS).head, "head " .. tostring(i))
-    local alone = assert(read(text).head)
+    local head = assert(wire.read_head(input, LIMITS), "head " .. tostring(i))
+    local alone = assert(read(text))
     assert(said(head) == said(alone), said(head) .. "\n" .. said(alone))
     local body = wire.body(input, head)
     local bodied = bodies[head.path] ~= nil
@@ -730,5 +734,6 @@ local function test_each_head_of_one_input_is_read_as_the_first_is()
     assert((input.spare ~= nil) == not bodied, head.path)
     assert(body:drain(), head.path)
   end
-  assert(wire.read_head(input, LIMITS).status == 0)
+  local over, ended = wire.read_head(input, LIMITS)
+  assert(over == nil and ended.status == 0)
 end
