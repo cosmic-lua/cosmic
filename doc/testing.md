@@ -205,7 +205,7 @@ stands on another checkout's pass.
   output says so. `-o` removes only a copy that a build of this tree
   wrote and that is unchanged since. A manifest beside `cosmic.db` names
   those copies. `-o` never removes a file of the user's. A build
-  without `--out` leaves an earlier `dist/<name>` alone.
+  without `-o` leaves an earlier `dist/<name>` alone.
 
   A failure of the environment (no portable core, a build directory that
   cannot be made) removes no executable of its own. But a program refused
