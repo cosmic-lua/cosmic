@@ -86,8 +86,8 @@ local record BoundaryChecks
     fields: {integer: string}
   end
 
-  --- The checks of `boundaries`, the boundaries of a module whose text is `source`, named `file`.
-  of: function(boundaries: {Check.Boundary}, source: string, file: string): Checks
+  --- The checks of `boundaries`, the boundaries of a module named `file`.
+  of: function(boundaries: {Check.Boundary}, file: string): Checks
 end
 
 --- `text` as a Lua string literal, on one line.
@@ -264,7 +264,7 @@ function BoundaryChecks.written(rows: {Check.Boundary}, file: string, line: inte
   return table.concat(statements, " ")
 end
 
-function BoundaryChecks.of(boundaries: {Check.Boundary}, source: string, file: string): BoundaryChecks.Checks
+function BoundaryChecks.of(boundaries: {Check.Boundary}, file: string): BoundaryChecks.Checks
   -- The rows of one function or `return` are together: the list is in the order of `at`, then of the node, then of the
   -- position.
   local groups: mut {mut {Check.Boundary}} = {}
@@ -282,22 +282,10 @@ function BoundaryChecks.of(boundaries: {Check.Boundary}, source: string, file: s
   local checks: mut {integer: string} = {}
   local returns: mut {integer: BoundaryChecks.Bound} = {}
   local fields: mut {integer: string} = {}
-  -- The functions and returns are in source order: the line is carried from one to the next.
-  local line, scanned, at = 1, 1, 1
   for _, group in ipairs(groups) do
     local first = group[1]
     if first ~= nil then
-      if first.at < at then
-        line, scanned = 1, 1
-      end
-      at = first.at
-      while true do
-        local newline = source:find("\n", scanned, true)
-        if newline == nil or newline >= at then
-          break
-        end
-        line, scanned = line + 1, newline + 1
-      end
+      local line = first.y
       if first.role == "field" then
         local written = BoundaryChecks.written(group, file, line)
         if written ~= nil then

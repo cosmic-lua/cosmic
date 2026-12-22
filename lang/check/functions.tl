@@ -287,6 +287,7 @@ function Functions.function_body(ctx: Ctx, params: {Ast.Param}, body: Ast.Block,
           ctx.boundaries[binding.id] = {
             id = fn_id, role = "parameter", name = binding.name, param = j, owner = owner, type = given.type,
             optional = p.optional or given.omittable == true, at = Lexer.offset(ctx.tokens, whole.first),
+            y = Lexer.y(ctx.tokens, whole.first),
           }
         end
         if narrows ~= nil and narrows.param == j then
