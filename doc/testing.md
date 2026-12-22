@@ -60,7 +60,9 @@ to the bytes one operation reads for a rate in GB/s.
   runs once as a test. Then, with coverage off, `b.n` doubles until one
   call takes `--target-ms` (50), and `--rounds` (6) calls of that size
   are timed. It prints the fastest and the median ns per operation of
-  each bench, or one JSON object per bench with `--json`.
+  each bench, or one JSON object per bench with `--json`. Then stdout
+  holds only the objects, and the run's other lines go to stderr:
+  `cosmic test --bench --json | cosmic json --lines '$.name'`.
 - `--rounds`, `--target-ms` and `--json` without `--bench` are refused,
   and so is a `--bench` whose selectors name no bench.
 - `cosmic test --bench --against <old> [file or directory...]` compares

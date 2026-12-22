@@ -401,6 +401,98 @@ end
   end
 end
 
+--- What a run of `cosmic test` with `words` in `root` exited with, and what it wrote to each stream.
+local function streams(root: string, words: {string}): integer?, string, string
+  local env = Test.environment()
+  env["COSMIC_TEST_SANDBOX"] = "0"
+  local argv: mut {string} = { "test" }
+  for _, word in ipairs(words) do
+    argv[#argv + 1] = word
+  end
+  local started = Test.cosmic(argv, { cwd = root, env = env, stdout = "capture", stderr = "capture",
+    process_group = true, timeout_ns = Clock.seconds(30) })
+  local result = assert(Child.run(started.argv, started.options))
+  return result.code, result.stdout or "", result.stderr or ""
+end
+
+local function test_a_word_that_names_no_module_runs_the_tests_of_that_name(tmp: string)
+  local root = project(tmp)
+  -- A module named as a test is: the word `selected_test` stays the module's.
+  assert(Fs.write(root .. "/suite/other_test.tl", [[
+local function test_selected()
+  assert(1 + 1 == 2)
+end
+local function test_other_test()
+  error("a module's name chose a test")
+end
+]]))
+  for _, word in ipairs({ "test_selected", "selected" }) do
+    local code, out, err = streams(root, { "--list", word })
+    assert(code == 0, out .. err)
+    assert(out == "suite/other_test.tl:test_selected\nsuite/selected_test.tl:test_selected\n", word .. ": " .. out)
+  end
+  local ran = invoke(root, tmp .. "/named.out", "test_selected")
+  local text = assert(Fs.read(tmp .. "/named.out"))
+  assert(ran.ok and text:find("2 tests passed in 2 modules", 1, true) ~= nil, text)
+  assert(Fs.write(root .. "/other_test.tl", "local function test_top()\n  assert(true)\nend\n"))
+  local code, out, err = streams(root, { "--list", "other_test" })
+  assert(code == 0 and out == "other_test.tl:test_top\n", out .. err)
+  -- So does a directory's, though it holds no test.
+  assert(Fs.mkdirs(root .. "/selected"))
+  code, out, err = streams(root, { "--list", "selected" })
+  assert(code == 1 and out == "" and err:find("no test module matches: selected", 1, true) ~= nil, out .. err)
+end
+
+local function test_a_test_is_named_by_its_words(tmp: string)
+  local root = project(tmp)
+  local code, out, err = streams(root, { "--list", "unrelated" })
+  assert(code == 0 and out == "suite/unrelated_test.tl:test_unrelated\n", out .. err)
+  assert(Fs.write(root .. "/suite/unrelated_test.tl", "local function test_adds_two_words()\n  assert(true)\nend\n"))
+  code, out, err = streams(root, { "--list", "adds two words" })
+  assert(code == 0 and out == "suite/unrelated_test.tl:test_adds_two_words\n", out .. err)
+end
+
+local function test_a_refused_word_is_shown_the_tests_whose_name_holds_it_and_the_forms(tmp: string)
+  local root = project(tmp)
+  for _, word in ipairs({ "test_sel", "suite.selected_test::test_selected" }) do
+    local code, out, err = streams(root, { word })
+    assert(code == 1, out .. err)
+    assert(err:find("no test module matches: " .. word ..
+        " (tests nearby: suite/selected_test.tl:test_selected); name a file, ", 1, true), err)
+  end
+  assert(Fs.write(root .. "/suite/unrelated_test.tl", 'local n: integer = "x"\nlocal function test_missing() assert(n) end\n'))
+  local code, _, err = streams(root, { "test_missing" })
+  assert(code == 1 and err:find("some files did not compile, so a test named in one of them is not found", 1, true) ~= nil, err)
+end
+
+local function test_list_prints_only_the_chosen_tests_and_runs_none(tmp: string)
+  local root = project(tmp)
+  assert(Fs.write(root .. "/suite/selected_test.tl", [[
+local Bench = require("cosmic.bench")
+local function test_selected()
+  assert(true)
+end
+local function bench_loop(b: Bench.B)
+  b.reset()
+end
+]]))
+  local code, out, err = streams(root, { "--list" })
+  assert(code == 0, out .. err)
+  assert(out == "suite/selected_test.tl:test_selected\nsuite/selected_test.tl:bench_loop\n" ..
+      "suite/unrelated_test.tl:test_unrelated\n", out)
+  assert(err:find("test: 3 tests in 2 modules, none run", 1, true), err)
+  code, out, err = streams(root, { "--list", "--bench" })
+  assert(code == 0 and out == "suite/selected_test.tl:bench_loop\n", out .. err)
+  -- A list of a tree that did not all compile is short, and its exit status says so.
+  assert(Fs.write(root .. "/suite/helper.tl", 'local n: integer = "x"\nreturn n\n'))
+  code, out, err = streams(root, { "--list" })
+  assert(code == 4 and out:find("test_selected", 1, true) ~= nil and err:find("suite/helper.tl:1:", 1, true) ~= nil, out .. err)
+  for _, words in ipairs({ { "--list", "--min", "80" }, { "--list", "--bench", "--json" } }) do
+    code, out, err = streams(root, words)
+    assert(code == 2 and out == "" and err:find("--list runs no test", 1, true) ~= nil, out .. err)
+  end
+end
+
 local function test_a_named_test_module_with_no_test_is_not_a_missing_module(tmp: string)
   local root = project(tmp)
   assert(Fs.write(root .. "/suite/empty_test.tl", "local record empty end\nreturn empty\n"))

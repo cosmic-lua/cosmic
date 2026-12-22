@@ -27,7 +27,10 @@
 --- run to the modules it names: a file, a module name (`tally_test`) or a
 --- directory. `<file or module>:<name>` narrows it to the one test of that
 --- name, a `test_*` or an example's, and a name that no test there has is
---- refused.
+--- refused. A selector that names no module or path is a test's name:
+--- `cosmic test test_words`, or `cosmic test words`, runs each test of
+--- that name in any module. `--list` prints the tests that the selectors
+--- choose, each as the selector that runs it, and runs none.
 ---
 --- Each test runs in a process of its own. It fails when it runs past its
 --- timeout (`--timeout`; a module's `Test.policy { timeout = n }` makes it
@@ -102,6 +105,8 @@ local command: Flags.Command = {
     { line = "", about = "run every test of the tree" },
     { line = "tally_test.tl", about = "run one file's tests" },
     { line = "tally_test.tl:test_words", about = "run one test" },
+    { line = "test_words", about = "run the tests of this name, whatever file they are in" },
+    { line = "--list", about = "print every test, and run none" },
     { line = "--bench tally_test.tl", about = "time one file's benches" },
     { line = "--fuzz-deep tally_test.tl", about = "check one file's fuzz properties at many inputs" },
     { line = "--bench --against ~/old/cosmic tally_test.tl", about = "compare one file's benches with an old cosmic" },
@@ -124,7 +129,10 @@ local command: Flags.Command = {
         "each bench (default 6, the fewest a stored round needs for --against)" },
     ["--target-ms"] = { value = "ms", integer = { min = 1, max = 60000 }, default = "50", about = "with --bench: " ..
         "the least length of one batch; its n doubles until a batch takes it" },
-    ["--json"] = { about = "with --bench: print one JSON object per bench, a line each, in place of the table" },
+    ["--json"] = { about = "with --bench: print one JSON object per bench, a line each, in place of the table; " ..
+        "stdout holds only these, and what else the run says goes to stderr" },
+    ["--list"] = { about = "print the tests it selects on stdout, one `<file>:<name>` a line, and run none; with " ..
+        "--bench only the benches, with --fuzz-deep only the fuzz properties" },
     ["--against"] = { value = "old", about = "with --bench: time each bench on an old side and on this one, " ..
         "alternating, and say of each whether the new is faster, slower or the same (20 rounds unless --rounds " ..
         "says, at least 6). The old side is a checkout of cosmic or a commit of this checkout's repository " ..

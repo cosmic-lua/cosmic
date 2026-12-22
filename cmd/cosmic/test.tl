@@ -243,6 +243,17 @@ local function options_of(argv: {string}): Read
     log:complain(test.unmatched(absent, root))
     return { code = 1 }
   end
+  local list = parsed.set["--list"] == true
+  if list then
+    for _, flag in ipairs({ "--against", "--binary", "--json", "--min", "--min-file", "--profile" }) do
+      if parsed.values[flag] ~= nil or parsed.set[flag] == true then
+        log:complain("test: " .. flag .. " is about a run, and --list runs no test: ask for one")
+        return { code = 2 }
+      end
+    end
+  end
+  -- The names or the JSON are for a program to read, so stdout holds nothing else.
+  if list or parsed.set["--json"] == true then logger.said_to = Fs.stderr end
   local forced = parsed.set["--all"] == true or Env.read("COSMIC_TEST_ALL") == "1"
   -- A run under a case reproduces one input, and must see a property check it: a verdict that stood would print
   -- nothing of the case, so every test it selects runs.
@@ -324,7 +335,7 @@ local function options_of(argv: {string}): Read
     argv = argv, root = root, limits = limits, sandbox_mode = sandbox_mode, selectors = selectors, forced = forced,
     consult = consult, accept_foreign = accept_foreign, census = census, checks = checks, bail = bail,
     show_output = show_output, shard = shard, floors = floors, profile = profile, bench = bench,
-    fuzz_deep = fuzz_deep, fuzz_case = fuzz_case,
+    fuzz_deep = fuzz_deep, fuzz_case = fuzz_case, list = list,
   } }
 end
 
