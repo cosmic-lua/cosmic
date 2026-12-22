@@ -665,6 +665,41 @@ local function test_widest_vectors_pack()
   local _, _ = db:close()
 end
 
+--- A hand-made int8 block is scored by the row headers it holds: one whose
+--- sum of squares is four times its codes', so that it claims twice its
+--- length, has half its true cosine and the distance that length gives.
+--- Its inverse length is below a normal float, so the cosine divides by
+--- the length the sum gives.
+local function test_an_int8_block_is_scored_by_its_row_headers()
+  local db = assert(Sqlite.memory())
+  local rows = assert(db:rows([[
+    SELECT vector_block(id, v, 'int8') FROM (
+      SELECT 1 AS id, vector('[1, 2]') AS v UNION ALL SELECT 2, vector('[3, 4]'))
+  ]]))
+  local good = assert(rows[1]):blob(1)
+  -- The inverse lengths follow the header and the two ids, and the row
+  -- headers follow those: a scale, the sum of the squares, the sum.
+  local inverse_at, squares_at = 32, 44
+  local squares = 64 * 64 + 127 * 127
+  assert(string.unpack("<I4", good, squares_at + 1) == squares)
+  local block = good:sub(1, inverse_at) .. string.pack("<f", 1e-39) ..
+    good:sub(inverse_at + 5, squares_at) .. string.pack("<I4", 4 * squares) .. good:sub(squares_at + 5)
+  assert(#block == #good)
+  local function found(metric: string): {Hit}
+    return hits_of(db, "SELECT id, distance FROM vector_block_search(?1, ?2, 2, ?3)",
+      { { blob = block }, { blob = Vector.pack({ 1, 2 }) }, { text = metric } })
+  end
+  local cosine = found("cosine")
+  assert(#cosine == 2 and cosine[1].id == 2 and cosine[2].id == 1)
+  assert(math.abs(cosine[2].distance - 0.5) < 1e-6, tostring(cosine[2].distance))
+  -- |a|^2 + |b|^2 - 2 a.b, of which the first is four times the others.
+  local l2 = found("l2")
+  local far = 2 / 127 * math.sqrt(3 * squares)
+  assert(#l2 == 2 and l2[1].id == 2 and l2[2].id == 1)
+  assert(math.abs(l2[2].distance - far) < 1e-5, tostring(l2[2].distance))
+  local _, _ = db:close()
+end
+
 --- A block whose numbers a corpus would refuse still searches (the search
 --- does not read the numbers again) but loads nowhere, and an int8 block
 --- whose sums are not its codes' loads into no int8 corpus, which scores
