@@ -1,11 +1,12 @@
 --- `driver.tl runs`: CI's runs created in the last days as CSV, newest
---- first, one line each: what a question about many runs (how long, how many, which
---- failed) is asked of with `cosmic sql`, where GitHub's own lists are
---- some 12 KB a run. The columns are [`Runs.COLUMNS`]; `seconds` is the last
---- attempt's, from its start to the run's last change, which for a completed run
---- is its end. With `--jobs`, at one request a run, a completed run also names its
---- slowest platform job and the jobs that failed, joined by ";". Of a run that
---- was run again only the last attempt is told, without the jobs it kept from the one before.
+--- first, one line each: what a question about many runs (how long, how
+--- many, which failed) is asked of with `cosmic sql`, where GitHub's own
+--- lists are some 12 KB a run. The columns are [`Runs.COLUMNS`]. Of a run
+--- that was run again only the last attempt is told: `seconds` is its time,
+--- from its start to the run's last change, which for a completed run is
+--- its end. With `--jobs`, at one request a run, a completed run also names
+--- the slowest platform job that attempt ran, and the jobs that failed,
+--- joined by ";", those it kept from the attempt before among them.
 ---
 --- For a person, with gh: `export GH_TOKEN=$(gh auth token)`. It reads
 --- GITHUB_REPOSITORY (else cosmic-lua/cosmic) and GITHUB_API_URL too.
@@ -138,8 +139,9 @@ local function job_fields(o: Runs.Options, run: RunItem): {string}
   local failed: mut {string} = {}
   for _, job in ipairs(assert(JOBS:decode_into(text)).jobs) do
     local started, ended = Report.seconds_of(job.started_at), Report.seconds_of(job.completed_at)
-    -- A job from before the attempt is one it kept.
-    if started ~= nil and ended ~= nil and started >= from and Report.is_platform_job(job.name) and
+    -- A job from before the attempt is one it kept, and one it skipped can
+    -- end before it starts.
+    if started ~= nil and ended ~= nil and started >= from and ended >= started and Report.is_platform_job(job.name) and
         (slowest_name == "" or ended - started > slowest_seconds) then
       slowest_name, slowest_seconds = job.name, ended - started
     end

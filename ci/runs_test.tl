@@ -68,21 +68,24 @@ local function test_each_run_of_the_days_is_one_line()
 end
 
 --- `--jobs` asks once for each run that ended: the slowest leaves out the
---- join and a job kept from the attempt before, and the failed keep the join.
+--- join, a skipped job and one kept from the attempt before, and the failed
+--- hold every one.
 local function test_the_jobs_of_a_run_that_ended_are_named()
   local asked = runs({ "--jobs", "--event", "push", "--branch", "fix#1" }, {
     [TODAY .. "&event=push&branch=fix%231"] = list(2, { run_json(3, GOING), run_json(2, DONE) }),
     ["runs/2/jobs?per_page=100"] = '{"jobs":[' .. table.concat({
+      '{"name":"matrix.name","conclusion":"skipped","started_at":"2026-12-22T00:30:00Z","completed_at":"2026-12-22T00:10:00Z"}',
       '{"name":"check","conclusion":"failure","started_at":"2026-12-22T00:20:00Z","completed_at":"2026-12-22T00:25:00Z"}',
       '{"name":"product","conclusion":"success","started_at":"2026-12-22T00:20:00Z","completed_at":"2026-12-22T00:27:00Z"}',
       '{"name":"linux-x86_64","conclusion":"success","started_at":"2026-12-22T00:10:00Z","completed_at":"2026-12-22T00:19:00Z"}',
+      '{"name":"macos-aarch64","conclusion":"failure","started_at":"2026-12-22T00:10:00Z","completed_at":"2026-12-22T00:19:00Z"}',
       '{"name":"ci","conclusion":"failure","started_at":"2026-12-22T00:00:00Z","completed_at":"2026-12-22T00:40:00Z"}',
       '{"name":"linux-aarch64","conclusion":"timed_out","started_at":null,"completed_at":null}' }, ",") .. "]}",
   })
   assert(asked.answer.code == 0, asked.answer.err)
   local out = asked.answer.out
   assert(out:find(",seconds,slowest,slowest_seconds,failed\n3,", 1, true) ~= nil and out:find(",,,,\n2,", 1, true) ~= nil and
-      out:sub(-#",1205,product,420,check;ci;linux-aarch64\n") == ",1205,product,420,check;ci;linux-aarch64\n", out)
+      out:sub(-#",1205,product,420,check;macos-aarch64;ci;linux-aarch64\n") == ",1205,product,420,check;macos-aarch64;ci;linux-aarch64\n", out)
   assert(#asked.paths == 2, table.concat(asked.paths, " "))
 end
 
