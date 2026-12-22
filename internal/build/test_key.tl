@@ -158,6 +158,8 @@ local record test_key
     --- Every module of the tree, and those the run selected.
     modules: {Module}
     selected: {Module}
+    --- Whether it selected every one that has tests: no selector, no shard.
+    whole: boolean
     --- The projection the closure stores are derived from, the tree's root
     --- and whether it is cosmic's own.
     database: string
@@ -1683,10 +1685,10 @@ local function base_name(address: string): string
 end
 
 --- The address of the closure store of each test and example module of
---- `modules` that does not declare `store`, by path, over the
---- projection `rec.projection` ([`closure_store.basis`]): every one the tree
---- has, selected or not, so a run that selects some leaves the others'
---- stores, and [`sweep_stores`] takes out only what no module names.
+--- `modules`, those the run selected, that does not declare `store`, by path,
+--- over the projection `rec.projection` ([`closure_store.basis`]). A run of one
+--- file addresses its store alone: the closure and the address of every
+--- module of cosmic's tree took 0.4 s.
 local function address_stores(rec: Recording, modules: {Module},
                               by_path: {string:Module},
                               declarations: {string:string}): boolean, string
@@ -1739,13 +1741,23 @@ local function kept_parts(entry: string): (string, string, string) | (nil)
   return name, key, digest
 end
 
+--- How long, in seconds, a store or a sealed database a run of some modules does not name is left for the others: a day.
+local stale_store_s <const> = 24 * 60 * 60
+
 --- Takes out of the stores directory every entry no module of this run
 --- names ([`address_stores`]): a closure edited since, or a module gone,
 --- leaves a store nothing will ask for again, and one cut short (a
---- `.building` file) is written again from the start. A failure to
+--- `.building` file) is written again from the start. A run that is not `whole`
+--- cannot tell those from the stores of the modules it did not select, so it
+--- takes out only what was written over a day ago (`stale_store_s`): a store
+--- still wanted is written again. A failure to
 --- take one out costs only room, and is said once.
-local function sweep_stores(rec: Recording)
+local function sweep_stores(rec: Recording, whole: boolean)
   local directory = stores_directory(rec.root)
+  local now = Clock.now_ns() // 1000000000
+  local function kept_for_others(st: sys.Stat?): boolean
+    return not whole and st ~= nil and now - st.mtime < stale_store_s
+  end
   local named: mut {string:boolean} = {}
   for _, address in pairs(rec.stores) do
     named[address .. ".db"] = true
@@ -1761,15 +1773,16 @@ local function sweep_stores(rec: Recording)
     local address = if of ~= nil then (of:gsub("%-compiler$", "")) else nil end
     local cut_short = entry:match("%.building$") ~= nil
     local st, _ = sys.lstat(kept .. "/" .. entry)
-    local fresh = cut_short and st ~= nil and Clock.now_ns() // 1000000000 - st.mtime < 3600
-    if not fresh and (address == nil or named[address .. ".db"] ~= true) then
+    local fresh = cut_short and st ~= nil and now - st.mtime < 3600
+    if not fresh and not kept_for_others(st) and (address == nil or named[address .. ".db"] ~= true) then
       local _, _ = Fs.remove(kept .. "/" .. entry)
     end
   end
   local listed, _ = Fs.list(directory)
   for _, entry in ipairs(listed or {}) do
     -- One kept aside for a report ([`mismatch_path`]) stays until removed.
-    if named[entry] ~= true and not entry:match("%.mismatch%.db$") then
+    local st, _ = sys.lstat(directory .. "/" .. entry)
+    if named[entry] ~= true and not entry:match("%.mismatch%.db$") and not kept_for_others(st) then
       local gone, trouble = Fs.remove(directory .. "/" .. entry)
       if not gone then
         log:complain("test: " .. tostring(trouble))
@@ -3283,11 +3296,11 @@ function test_key.gather(rec: Recording, from: Gather): string?
   -- The store of each test module's closure, by its address, salted with
   -- the core above, and none that no module names any longer.
   rec.projection = from.database
-  local addressed, address_trouble = address_stores(rec, from.modules, by_path, declarations)
+  local addressed, address_trouble = address_stores(rec, selected_modules, by_path, declarations)
   if not addressed then
     return "test: the stores of the test modules' closures: " .. address_trouble
   end
-  sweep_stores(rec)
+  sweep_stores(rec, from.whole)
   -- The compiler a checked run's modules were compiled by
   -- ([`importer.compile`]'s `checks`).
   local compiled_with = GrammarMode.tool(from.tool)

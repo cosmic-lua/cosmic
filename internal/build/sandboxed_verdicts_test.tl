@@ -176,6 +176,44 @@ local function test_a_run_reaches_the_same_keys_from_the_tools_stamps_as_without
   assert(without:find("(0 compiled, ", 1, true) ~= nil and without:find(" parsed", 1, true) == nil, without)
 end
 
+--- A run of a tree in which nothing a build reads has moved since the last one takes the build that one left, and
+--- looks at no compile; a run after a file is added builds again.
+local function test_a_run_nothing_moved_for_takes_the_last_build(tmp: string)
+  local _, said, root = seeded(tmp)
+  -- With no compile kept, here or in the cache every checkout shares, a build would compile every module again.
+  local db = assert(Sqlite.open(support.build_dir(root) .. "/build.db", { writable = true }))
+  assert(db:exec("DELETE FROM compiled"))
+  assert(db:close())
+  local again = said("0 ran, 3 stood")
+  assert(again:find("(0 compiled, ", 1, true) ~= nil and again:find("another checkout; ", 1, true) == nil, again)
+  local one = said("0 ran, 1 stood", { "suite/plain_test.tl" })
+  assert(one:find("(0 compiled, ", 1, true) ~= nil, one)
+  assert(Fs.write(root .. "/suite/more_test.tl", "local function test_more()\n  assert(#\"a\" == 1)\nend\n"))
+  local _ = said("1 ran, 3 stood")
+  local _ = said("0 ran, 4 stood")
+end
+
+--- A run of some modules leaves the closure stores of the others, but one a day old, which no run may ask for again;
+--- a run of the whole suite takes out every one no module names.
+local function test_a_run_of_one_file_leaves_the_stores_of_the_others(tmp: string)
+  local _, said, root = seeded(tmp)
+  local directory = support.build_dir(root) .. "/stores"
+  local function listed(): string return table.concat(assert(Fs.list(directory)), " ") end
+  local seeded_stores = listed()
+  local stray = directory .. "/" .. ("0"):rep(64) .. ".db"
+  assert(Fs.write(stray, ""))
+  local before = listed()
+  assert(before ~= seeded_stores)
+  local _ = said("0 ran, 1 stood", { "suite/plain_test.tl" })
+  assert(listed() == before, "a run of one file took out " .. before .. ", leaving " .. listed())
+  assert(Fs.set_mtime(stray, Clock.now_ns() // 1000000000 - 2 * 24 * 60 * 60))
+  local _ = said("0 ran, 1 stood", { "suite/plain_test.tl" })
+  assert(listed() == seeded_stores, "a run of one file left a store two days old: " .. listed())
+  assert(Fs.write(stray, ""))
+  local _ = said("0 ran, 3 stood")
+  assert(listed() == seeded_stores, "a whole run left " .. listed())
+end
+
 --- A run that runs no test writes a closure store again, to hold it to its digest, where the row that says what the last
 --- sample was of names another projection or other digests; and writes none after a sample of the same.
 local function test_a_standing_run_samples_a_store_only_where_one_may_have_moved(tmp: string)

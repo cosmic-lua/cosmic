@@ -2305,6 +2305,36 @@ function importer.compile_for(handle: work.Handle, tool: string, target: string,
   return consuming_compile(handle, require("internal.build.code_identity").coded(tool), false, shared, nil, false, target, outcome)
 end
 
+--- The build the working database `db` holds the plan of, as [`importer.compile`] would answer it with every module
+--- cached: for a caller that found nothing a build reads has moved since ([`internal.build.run_stamp`]'s `holds`),
+--- so nothing is derived, compiled or written. It is the unchecked build of the compiler `tool`, which refused nothing.
+--- Nil where the plan is not of the modules the database derives, under their keys: the caller builds.
+function importer.last_build(db: Database, tool: string): importer.Result?
+  tool = require("internal.build.code_identity").coded(tool)
+  local modules, _ = plans.collect(db)
+  if modules == nil then return nil end
+  local keys, _ = plans.dependency_keys(db, modules, tool)
+  local planned, _ = db:rows("SELECT path, key FROM plan ORDER BY ordinal")
+  if keys == nil or planned == nil or #planned ~= #modules then return nil end
+  local by_path: mut {string:Module} = {}
+  for _, m in ipairs(modules) do
+    by_path[m.path] = m
+  end
+  local main: string? = nil
+  local ordered: mut {Module} = {}
+  for _, row in ipairs(planned) do
+    local m, key = by_path[row:text(1)], keys[row:text(1)]
+    if m == nil or key == nil or key.key ~= row:text(2) then return nil end
+    m.key, m.graph_key = key.key, key.graph
+    if m.kind == "main" then main = m.path end
+    ordered[#ordered + 1] = m
+  end
+  return {
+    modules = ordered, tool = tool, main = main, refused = {}, left_out = {}, compiled = 0, cached = #ordered,
+    shared = 0, fact_wraps = 0, parameter_checks = 0, parses = { parsed = 0, shared = 0 },
+  }
+end
+
 --- Compiles a self-build after deriving its sources and recording its
 --- complete identities. `choose` selects the compiler actually running:
 --- the tree's for a boot, the running tool's until a rebuild settles.
