@@ -259,6 +259,14 @@ local function test_a_development_app_serves_the_loopback_only()
   end
   local ok, why = Web.serve(app, { listeners = { Net.tcp("127.0.0.1", 0), Net.tcp("10.1.2.3", 0) } })
   assert(ok == nil and tostring(why):find("loopback", 1, true) ~= nil, "one address beyond the loopback is enough")
+  assert(tostring(why):find("unset COSMIC_WEB_DEV", 1, true) ~= nil, "it says what turned the mode on: " .. tostring(why))
+end
+
+local function test_a_development_app_refuses_a_trusted_proxy_and_says_what_turned_the_mode_on()
+  local app = Dev.app({ routes = routes(), sink = quiet(), trusted_proxy = { "loopback" } }, { enabled = true })
+  local ok, why = Web.serve(app, { listeners = { Net.tcp("127.0.0.1", 0) } })
+  assert(ok == nil and tostring(why):find("trusted_proxy", 1, true) ~= nil, tostring(why))
+  assert(tostring(why):find("unset COSMIC_WEB_DEV", 1, true) ~= nil, tostring(why))
 end
 
 --- A socket file is how a proxy reaches an app, so a development app

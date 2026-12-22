@@ -22,9 +22,16 @@ next page: at most 10 are kept, of at most 500 bytes each.
 - [`SessionCookie.store`] keeps the whole session in a signed cookie
   and nothing on the server. **The cookie is signed, not encrypted**: the
   browser can read it, so never put a secret in it. A copy stays valid until
-  it expires, even after logout. The cookie line is limited to 3800 bytes,
-  and a session that does not fit makes the request a 500, so keep ids in it,
-  not objects, and bound what a visitor can put in it.
+  it expires, even after logout. That is 14 days after the session starts or
+  `regenerate()` renews it, unless [`Session.middleware`] is given another
+  `max_age` (in seconds). With `rolling = true`, a session in use is also
+  renewed once less than half of that is left.
+
+  The signed token is limited to 3800 bytes by default, so that the whole
+  cookie line stays under the 4096 a browser keeps. The token is base64 of
+  the session's JSON and a signature, so the JSON gets about 2700 bytes. A
+  session that does not fit makes the request a 500: keep ids in it, not
+  objects, and bound what a visitor can put in it.
 - [`SessionSqlite.store`] keeps the data in a SQLite table under a random id
   that the cookie holds alone. A session can be revoked, and
   `destroy_subject` ends all of one user's. It runs its queries on the
@@ -87,8 +94,8 @@ local Web = require("cosmic.web")
 local record Greet
 end
 
---- The longest name taken, in bytes: the signed-cookie store holds a
---- session in 3800 bytes, and a name is typed by whoever visits.
+--- The longest name taken, in bytes: a session in a signed cookie has
+--- little room, and a name is typed by whoever visits.
 local MAX_NAME <const> = 100
 
 --- The app over the sessions `options` describes.

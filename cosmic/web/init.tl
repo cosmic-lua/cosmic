@@ -306,7 +306,11 @@ local record Web
 
   --- Compiles routes and middleware into an app: see [`App.new`].
   app: function(spec: Types.AppSpec): Types.App
-  --- Serves an app until the server stops: see [`App.serve`].
+  --- Serves an app until the server stops: true, or nil and a [`Failure`]
+  --- when the lifespan, a listener or the tailnet refuses, or the app is in
+  --- development mode and has a `trusted_proxy` or a listener beyond the
+  --- loopback. Raises for more than one of `acme`, `tls` and `tailnet`.
+  --- [`App.serve`] lists every case.
   serve: function(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Failure)
 
   --- A client calling an app in-process: see [`Testing.test_client`].

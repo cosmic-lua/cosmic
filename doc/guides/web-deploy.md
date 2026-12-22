@@ -251,6 +251,27 @@ return function(): integer
 end
 ```
 
+## running it
+
+`cosmic build` prints the path of the program it wrote,
+`~/.cache/cosmic/trees/<key>/bin/hello`. `-o` also copies it to a
+directory of your choice, under its own name:
+
+```text
+cosmic build -o dist
+export HELLO_KEYS=$(cosmic -e 'print(require("cosmic.web.secret").generate())')
+HELLO_LISTEN=127.0.0.1:8080 ./dist/hello
+```
+
+The program prints nothing once it listens, and runs until a signal stops
+it. In another shell, `curl http://127.0.0.1:8080/` gets the page. Make the
+key once and keep it with the deployment's secrets: a new key at each start
+ends every session. Without `HELLO_KEYS` the program exits 2, and says that
+the variable is not set and which command makes a key.
+
+On a server, copy `dist/hello` there and set the same variables where the
+service manager keeps a service's environment. It needs no `cosmic` and no source tree.
+
 ## the tests
 
 The tests check the fingerprint, the settings, and what the proxy and https
@@ -295,7 +316,8 @@ local function test_the_settings_are_read_from_the_environment()
   local hosts, proxies = set.hosts, set.proxies
   assert(hosts ~= nil and #hosts == 2 and hosts[2] == "b.example")
   assert(proxies ~= nil and #proxies == 2 and proxies[2] == "10.0.1.0/24")
-  assert(Config.read({}) == nil, "no key, no program")
+  local none, why = Config.read({})
+  assert(none == nil and why:find("HELLO_KEYS is not set", 1, true) ~= nil, why)
   assert(Config.read({ HELLO_KEYS = key, HELLO_LISTEN = "nowhere" }) == nil)
 end
 
