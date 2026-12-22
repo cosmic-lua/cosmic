@@ -1459,6 +1459,15 @@ local function observed_lookup(rec: Recording, m: Module, id: string, may_stand:
   return out
 end
 
+--- Forgets what the tests of `rest_keys` read when each last passed, in this checkout's `records`.
+function test_key.forget_reads(records: Sqlite.Handle, rest_keys: {string}): boolean, string
+  for _, rest_key in ipairs(rest_keys) do
+    local ok, trouble = records:run("DELETE FROM observed_verdicts WHERE rest_key = ?1", { text(rest_key) })
+    if not ok then return false, tostring(trouble) end
+  end
+  return true, ""
+end
+
 --- Keeps what a test that ran the program read, under its `rest_key`, where it `passed` as a verdict is kept;
 --- and forgets what it read before where it read every module, failed, or told nothing.
 local function observed_keep(rec: Recording, rest_key: string, key: string?, passed: boolean, report: worker.Report?,
@@ -1476,7 +1485,7 @@ local function observed_keep(rec: Recording, rest_key: string, key: string?, pas
       observed.told = observed.told + 1
       observed.all[all] = (observed.all[all] or 0) + 1
     end
-    local _, _ = rec.records:run("DELETE FROM observed_verdicts WHERE rest_key = ?1", { text(rest_key) })
+    local _, _ = test_key.forget_reads(rec.records, { rest_key })
     local unread = rec.owed.unread or {}
     unread[#unread + 1] = rest_key
     rec.owed.unread = unread

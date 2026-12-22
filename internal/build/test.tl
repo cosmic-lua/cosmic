@@ -2665,31 +2665,32 @@ local class Removal
   end
 end
 
--- TODO: forget kept reads where a run is rolled back. `rec.owed.unread` names the tests whose `observed_verdicts` rows
--- it had deleted; the rollback brings those back, so a later run whose key moved can stand on the pass before a failure.
--- Delete them again beside the tombstones here; where a finished run's commit is aborted ([`work.abort`]), no tombstone
--- is written either, and both are due. It waits on nothing.
+--- Rolls back what `rec`'s run wrote and closes `handle`, keeping what its failed tests disprove: a tombstone for the
+--- key of each, and no row of what each read when it last passed, which the rollback brings back and a later run whose
+--- key moved would stand on. False and why where they are not kept.
+local function discard_run(rec: Recording, handle: work.Handle): boolean, string
+  local unread = rec.owed.unread or {}
+  local ok, trouble = work.rollback(handle)
+  if ok and #rec.owed.failed + #unread > 0 then
+    ok, trouble = work.begin(handle)
+    for _, key in ipairs(rec.owed.failed) do
+      if ok then
+        ok, trouble = test_key.record_verdict(rec.records, key, false, rec.run_at_ns, rec.run, 0)
+      end
+    end
+    if ok then ok, trouble = test_key.forget_reads(rec.records, unread) end
+  end
+  if ok then return work.close(handle) end
+  local _, _ = work.abort(handle)
+  return false, trouble
+end
 
 --- An incomplete run contributes no passes or coverage, but its completed
---- failures disprove old passes. Keep only those tombstones after rolling
+--- failures disprove old passes. Keep only what they do ([`discard_run`]) after rolling
 --- back the run, and remove only their keys from the shared cache.
 local function cancel_records(ctx: Run)
   local rec, handle = assert(ctx.rec), assert(ctx.handle)
-  local ok, trouble = work.rollback(handle)
-  if ok and #rec.owed.failed > 0 then
-    ok, trouble = work.begin(handle)
-    if ok then
-      for _, key in ipairs(rec.owed.failed) do
-        ok, trouble = test_key.record_verdict(rec.records, key, false, rec.run_at_ns, rec.run, 0)
-        if not ok then break end
-      end
-    end
-  end
-  if ok then
-    ok, trouble = work.close(handle)
-  else
-    local _, _ = work.abort(handle)
-  end
+  local ok, trouble = discard_run(rec, handle)
   if not ok then rec.errors[#rec.errors + 1] = "cancelled verdicts: " .. trouble end
   local shared = rec.shared
   if shared ~= nil then
@@ -2873,6 +2874,8 @@ end
 --- digests kept, the working database closed and the shared cache
 --- settled. Everything it meets goes in `errors`, never an exit.
 local function settle(ctx: Run)
+  -- TODO: hold off a signal until the run's records are committed. The guard of [`execute`] closed as the last test ended,
+  -- so a signal here ends the process before the commit, and what a failed test read when it last passed stays kept.
   local rec, records, tally = assert(ctx.rec), assert(ctx.records), assert(ctx.tally)
   local failures, errors = assert(ctx.failures), assert(ctx.errors)
   local hits, handle = assert(ctx.hits), assert(ctx.handle)
@@ -3049,9 +3052,15 @@ local function settle(ctx: Run)
   local finished: boolean
   local finish_trouble: string
   if #errors == 0 then
-    finished, finish_trouble = work.close(handle)
+    finished, finish_trouble = work.commit(handle)
+    if finished then
+      finished, finish_trouble = work.close(handle)
+    else
+      local discarded, discard_trouble = discard_run(rec, handle)
+      if not discarded then finish_trouble = finish_trouble .. "; " .. discard_trouble end
+    end
   else
-    finished, finish_trouble = work.abort(handle)
+    finished, finish_trouble = discard_run(rec, handle)
   end
   if not finished then
     errors[#errors + 1] = "close: " .. finish_trouble
