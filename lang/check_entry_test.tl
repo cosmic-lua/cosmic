@@ -110,6 +110,8 @@ local function test_a_generic_function_is_held_as_called_with_the_words()
     assert(codes(source, "lone") == "", params .. ": " .. codes(source, "lone"))
     assert(codes(source, "cmd.tool.main") == "", params .. ": " .. codes(source, "cmd.tool.main"))
   end
+  assert(codes("local function main(argv: mut {string | integer}): integer\n  return #argv\nend\nreturn main\n", "lone") ==
+      "entry_signature")
   -- The message shows the type as it is declared.
   local said = first("local function main<T>(argv: {string}, more?: T): {T}\n  return {}\nend\nreturn main\n", "lone")
   assert(said:find("which returns `{T}`", 1, true) ~= nil, said)
