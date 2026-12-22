@@ -203,6 +203,15 @@ local function test_a_function_in_a_loop_stores_a_parameter_the_call_types()
     "`w` is `integer | string`")
 end
 
+--- The passes of a loop may give a local the same type and tie it to other types of the lists of its call.
+local function test_a_function_in_a_loop_stores_a_local_tied_to_another()
+  refused("local function visit(f: function()) f() end\nlocal function mk(): integer | string return \"s\" end\n" ..
+      "local function pick<T>(v: T): (true, T) | (false, string) return true, v end\n" ..
+      "local z: integer | string = 1\nlocal w: integer | string = 1\nfor _ = 1, 4 do\n  local i: integer = w\n  print(i + 1)\n" ..
+      "  local y = z\n  z = mk()\n  local ok, r = pick(y)\n  local a = {}\n  visit(function() if ok then a.x = r end end)\n" ..
+      "  w = a.x or 0\nend\n", "not_assignable", "`w` is `integer | string`")
+end
+
 --- What a function in a loop stores may have its type only once the loop has settled.
 local function test_a_function_in_a_loop_stores_what_the_passes_settle_on()
   local visit = "local function visit(f: function()) f() end\n"

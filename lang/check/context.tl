@@ -234,10 +234,11 @@ local record BodyFills
   --- The locals around the function that the body, or a function in it, names.
   names: {integer}
   --- What the body was walked with: the function's own type, which its call may give it, the facts (nil before the first
-  --- walk) and the types of `names`.
+  --- walk), and the types and ties of `names`.
   mut fn: Type
   mut flow: Flow.State?
   mut types: {integer: Type}
+  mut ties: {integer: Tie}
   --- The locals of `names` that had no type yet then, each with the type the body gave it: invalid where it refused it, false
   --- where it gave none.
   mut fills: {integer: Type | false}
@@ -408,7 +409,8 @@ local record Ctx
   edges: mut {integer: Edges}
   --- The calls that narrow an argument, by the id of the node.
   guards: mut {integer: Guarded}
-  --- The ties of the locals of a `local` statement, by the id of its first local ([`Tie`]).
+  --- The ties of the locals of a `local` statement, by the id of its first local ([`Tie`]). A pass of a loop that makes
+  --- the tie the last one made keeps that table, so the same table is the same tie.
   ties: mut {integer: Tie}
   --- The member reads, by the id of the node, of a member of the standard library's `coroutine` record.
   coroutine_reads: mut {integer: boolean}

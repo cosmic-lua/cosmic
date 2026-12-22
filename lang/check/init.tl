@@ -1120,13 +1120,20 @@ local function tie_locals(ctx: Ctx, s: Ast.Local, vals: Values, errors: integer)
   if #selected == 0 or #rejected == 0 then
     return
   end
+  local last = ctx.ties[head.id]
+  local same = last ~= nil and last.by_nil == not by_bool and last.truth == (by_bool or truth)
   local rest: mut {TieSlot} = {}
   for i, b in ipairs(s.bindings) do
     if i > 1 then
-      rest[#rest + 1] = { id = b.id, yes = column(ctx, selected, i), no = column(ctx, rejected, i) }
+      local slot: TieSlot = { id = b.id, yes = column(ctx, selected, i), no = column(ctx, rejected, i) }
+      rest[#rest + 1] = slot
+      local was = if last ~= nil then last.rest[i - 1] else nil end
+      same = same and was ~= nil and was.yes == slot.yes and was.no == slot.no
     end
   end
-  ctx.ties[head.id] = { first = head.id, by_nil = not by_bool, truth = by_bool or truth, rest = rest }
+  if not same then
+    ctx.ties[head.id] = { first = head.id, by_nil = not by_bool, truth = by_bool or truth, rest = rest }
+  end
   for _, b in ipairs(s.bindings) do
     ctx.flow = Flow.narrow(ctx.flow, tie_key(ctx, b.id), ctx.store.boolean, ctx.store.integer)
   end
