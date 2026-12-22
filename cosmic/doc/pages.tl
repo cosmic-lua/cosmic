@@ -148,9 +148,10 @@ function Pages.type_source(view: View): alias_members.Source<Entry>
         { text(module), text(name) })
     end,
     exported = function(module: string, name: string): Entry?, string
+      -- The module's record hands out its own `Item` (`items.Item`), not a type `Item` its file declares beside it.
       return first_declared(view,
         "SELECT " .. columns .. " FROM docs d WHERE d.module = ?1 AND d.symbol = ?2 " ..
-          "AND d.exported = 1 AND " .. types .. "ORDER BY d.id LIMIT 1",
+          "AND d.exported = 1 AND " .. types .. "ORDER BY d.source_symbol = d.symbol, d.id LIMIT 1",
         { text(module), text(name) })
     end,
     bound = function(module: string, name: string): string?, string

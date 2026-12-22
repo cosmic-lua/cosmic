@@ -41,39 +41,43 @@ function symbols.library_modules(column: string): string
   return "(" .. column .. " LIKE 'cosmic.%' AND substr(" .. column .. ", -5) <> '_test')"
 end
 
---- The condition under which the SQL `signature`, a doc row's, is one
---- that can name a type of another module through the name its module
---- binds that one to: an alias (`type Handle = raw_sqlite.Handle`) or a
---- declaration with bases (`record Options is raw_http.Options`).
-function symbols.alias_signature(signature: string): string
-  return "(" .. signature .. " GLOB 'type * = *' OR " .. signature .. " GLOB '*record * is *' OR " ..
-    signature .. " GLOB '*interface * is *')"
-end
-
---- The condition under which the doc row `d` (an alias of `docs`) is a
---- type of its module ([`sqlite.Handle`], or a class the module's record
---- hands out as `type Pot = Pot`), or is declared under one at any depth
---- ([`Handle.exec`], a method `Pot:open`, a nested type and its fields),
---- that the signature `a.signature` names after `a.name`, the name the
---- declaring module binds `d`'s module to: what the alias's page lists,
---- and the pages of the types nested in it. `d.symbol` is not ''.
-function symbols.reached_by_alias(d: string, a: string): string
-  local function names(path: string): string
-    return "(" .. a .. ".signature GLOB '*[ ,]' || " .. a .. ".name || '.' || " .. path .. " OR " ..
-      a .. ".signature GLOB '*[ ,]' || " .. a .. ".name || '.' || " .. path .. " || ',*')"
+--- The query for the `id` of each row of `docs`, in the database under `qualifier` (`"whole."`), that the page of a
+--- type a public declaration names shows: that type's own row, and what is declared under it at any depth, less what
+--- is named `_...`. `public` is the condition on `p.module` that a module is public. A declaration names a type of
+--- another module as an alias (`type Handle = raw_sqlite.Handle`) or by its bases (`record Options is
+--- raw_http.Options`), through the name its module binds that one to (`bound`); a type so named that names another in
+--- its turn is followed to it, in its own module or in one that binds. A public module's rows are among them, which a
+--- caller that copies those anyway leaves out.
+function symbols.named_types(qualifier: string, public: string): string
+  -- Whether a signature ends in the name `path`, alone or among bases, or names a type under it where `t`, the row
+  -- of that name, is an alias.
+  local function names(signature: string, path: string): string
+    local ends = signature .. " GLOB '*[ ,]' || " .. path
+    return "(" .. ends .. " OR " .. ends .. " || ',*' OR (t.signature GLOB 'type * = *' AND " .. ends .. " || '.*'))"
   end
-  local typed = d .. ".kind IN ('record', 'interface', 'enum')"
-  -- The row's own path and each path it is under: `Crate`, `Crate.Lid` and `Crate.Lid.height` of the last.
-  local dotted = "replace(" .. d .. ".symbol, ':', '.') || '.'"
-  local within = "EXISTS (WITH RECURSIVE prefix(head, rest) AS (" ..
-    "SELECT substr(" .. dotted .. ", 1, instr(" .. dotted .. ", '.') - 1), " ..
-    "substr(" .. dotted .. ", instr(" .. dotted .. ", '.') + 1) " ..
-    "UNION ALL SELECT head || '.' || substr(rest, 1, instr(rest, '.') - 1), " ..
-    "substr(rest, instr(rest, '.') + 1) FROM prefix WHERE rest <> '') " ..
-    "SELECT 1 FROM prefix WHERE " .. names("head") .. ")"
-  return "((" .. typed .. " AND instr(" .. d .. ".source_symbol, '.') > 0 AND " ..
-    names("substr(" .. d .. ".source_symbol, instr(" .. d .. ".source_symbol, '.') + 1)") .. ") OR " ..
-    "((" .. typed .. " OR " .. d .. ".kind IN ('field', 'value', 'method', 'metamethod')) AND " .. within .. "))"
+  -- Whether `t` is what its module hands out by its name: where the module's record has an `Item`, a type `Item` the
+  -- file declares beside it is not.
+  local handed = " AND NOT (t.source_symbol = t.symbol AND EXISTS (SELECT 1 FROM kinds h WHERE h.module = t.module " ..
+    "AND h.symbol = t.symbol AND h.source_symbol <> h.symbol))"
+  local columns = "t.id, t.module, t.source_symbol, t.signature, t.naming"
+  local bound = "JOIN " .. qualifier .. "bound b ON b.path = "
+  local source = "replace(d.source_symbol, ':', '.')"
+  return "WITH RECURSIVE kinds AS MATERIALIZED (SELECT id, module, symbol, source_symbol, signature, " ..
+    "(signature GLOB 'type * = *' OR signature GLOB '*record * is *' OR signature GLOB '*interface * is *') " ..
+    "AS naming FROM " .. qualifier .. "docs WHERE symbol <> '' AND " ..
+    "(kind IN ('record', 'interface', 'enum') OR signature GLOB 'type * = *')), " ..
+    "named(id, module, source_symbol, signature, naming) AS (" ..
+    "SELECT " .. columns .. " FROM kinds p " .. bound .. "p.module JOIN kinds t ON t.module = b.requires " ..
+    "WHERE p.naming AND " .. public .. " AND " .. names("p.signature", "b.name || '.' || t.symbol") .. handed ..
+    " UNION SELECT " .. columns .. " FROM named n JOIN kinds t ON t.module = n.module " ..
+    "WHERE substr(t.source_symbol, 1, length(n.source_symbol) + 1) = n.source_symbol || '.' OR (n.naming AND (" ..
+    names("n.signature", "t.source_symbol") .. " OR " .. names("n.signature", "t.symbol") .. "))" ..
+    " UNION SELECT " .. columns .. " FROM named n " .. bound .. "n.module JOIN kinds t ON t.module = b.requires " ..
+    "WHERE n.naming AND " .. names("n.signature", "b.name || '.' || t.symbol") .. handed .. ") " ..
+    "SELECT d.id FROM named n JOIN " .. qualifier .. "docs d ON d.module = n.module WHERE d.id = n.id OR (" ..
+    "d.kind IN ('record', 'interface', 'enum', 'field', 'value', 'method', 'metamethod') AND " ..
+    "substr(" .. source .. ", 1, length(n.source_symbol) + 1) = n.source_symbol || '.' AND " ..
+    "(d.kind = 'metamethod' OR substr(" .. source .. ", length(n.source_symbol) + 1) NOT GLOB '*._*'))"
 end
 
 --- Whether a module is a page of one of the `cosmic` tool's verbs
@@ -159,8 +163,8 @@ end
 --- hide the one that does -- and a guide by its own row. Which database
 --- owns a module is the first of a lookup's that covers it, for
 --- `cosmic docs`, `cosmic fix` and the index of links alike.
---- `EXISTS` looks each declaration up in the docs: `IN` looked each module of the docs up among the declarations,
---- whose sources, on pages of their own, were read for every one.
+--- `EXISTS`, not `IN`, which looks each module of the docs up among the declarations and so reads their sources, on
+--- pages of their own, for every one.
 function symbols.owned_modules(qualifier: string): string
   return "SELECT path FROM " .. qualifier .. "modules UNION SELECT path FROM " ..
     qualifier .. "decls WHERE EXISTS (SELECT 1 FROM " .. qualifier .. "docs d WHERE d.module = " ..

@@ -1953,7 +1953,8 @@ end
 --- A type a public module aliases from a module the project keeps to
 --- itself is carried with all declared under it, and so is a nested type an
 --- alias names (`items.Crate.Lid`) and a class the module hands out through
---- its record (`items.Pot`). The rest of that module is not. The alias's
+--- its record, under its own name or another (`items.Jar`), and a type that
+--- module names of another it keeps to itself in turn. The rest of that module is not. The alias's
 --- page lists them, built or run from its source, a type nested in the
 --- aliased one has a page of its own under the alias, and no query finds
 --- them by the private module's names.
@@ -1963,6 +1964,7 @@ local function test_a_public_alias_carries_the_rows_of_the_private_type_it_names
   assert(Fs.mkdirs(tmp .. "/shop"))
   assert(Fs.write(tmp .. "/shop/items.tl", table.concat({
     "--- Items, which only the shop reads, sequestered.",
+    'local deep = require("shop.deep")',
     "",
     "--- A pot, which the shop sells by the lid.",
     "local class Pot",
@@ -1974,14 +1976,38 @@ local function test_a_public_alias_carries_the_rows_of_the_private_type_it_names
     "    return self.name",
     "  end",
     "",
+    "  --- Hides the pot, which no page says.",
+    "  function _hide(self): string",
+    "    return self.name",
+    "  end",
+    "",
     "  --- Names the pot on a label.",
     "  function __tostring(self): string",
     "    return self.name",
     "  end",
     "end",
     "",
+    "--- An item of the file's own, of the name of the one it hands out.",
+    "local record Item",
+    "  --- Its stripes.",
+    "  zebra: string",
+    "end",
+    "",
+    "--- A jar, which the shop is handed under another name.",
+    "local class Jug",
+    "  --- How much it holds.",
+    "  volume: integer",
+    "",
+    "  --- Pours the jug out.",
+    "  function pour(self): integer",
+    "    return self.volume",
+    "  end",
+    "end",
+    "",
     "local record items",
     "  type Pot = Pot",
+    "  type Jar = Jug",
+    "  type Bolt = deep.Bolt",
     "  --- An item on a shelf.",
     "  record Item",
     "    --- Its label, as the shelf shows it.",
@@ -2013,12 +2039,36 @@ local function test_a_public_alias_carries_the_rows_of_the_private_type_it_names
     "  end",
     "end",
     "",
+    "--- The stripes of an item of the file's own.",
+    "function items.stripes(): string",
+    '  local item: Item = { zebra = "none" }',
+    "  return item.zebra",
+    "end",
+    "",
     "--- The first shelf.",
     "function items.shelf(): items.Shelf",
     "  return { width = 1 }",
     "end",
     "",
     "return items",
+    "",
+  }, "\n")))
+  assert(Fs.write(tmp .. "/shop/deep.tl", table.concat({
+    "--- What the items are made of.",
+    "local record deep",
+    "  --- A bolt.",
+    "  record Bolt",
+    "    --- Its thread.",
+    "    record Thread",
+    "      --- How far apart the turns stand.",
+    "      pitch: integer",
+    "    end",
+    "    --- Its girth, as the smith cut it.",
+    "    girth: integer",
+    "  end",
+    "end",
+    "",
+    "return deep",
     "",
   }, "\n")))
   assert(Fs.write(tmp .. "/shop/init.tl", table.concat({
@@ -2031,6 +2081,10 @@ local function test_a_public_alias_carries_the_rows_of_the_private_type_it_names
     "  type Lid = items.Crate.Lid",
     "  --- A pot the shop sells.",
     "  type Pot = items.Pot",
+    "  --- A jar the shop sells.",
+    "  type Jar = items.Jar",
+    "  --- A bolt the shop sells.",
+    "  type Bolt = items.Bolt",
     "end",
     "",
     "--- The first item.",
@@ -2047,11 +2101,14 @@ local function test_a_public_alias_carries_the_rows_of_the_private_type_it_names
   local path = tmp .. "/carried.db"
   assert(Fs.write(path, database))
   local out: mut {string} = {}
-  for _, row in ipairs(rows_of(path, "SELECT module || ' ' || symbol FROM docs WHERE module = 'shop.items' ORDER BY id")) do
+  for _, row in ipairs(rows_of(path, "SELECT module || ' ' || symbol FROM docs WHERE module IN ('shop.items', 'shop.deep') ORDER BY id")) do
     out[#out + 1] = row:text(1)
   end
   local rows = table.concat(out, ", ")
-  assert(rows == "shop.items Pot, shop.items Pot.name, shop.items Pot.__tostring, shop.items Pot:open, shop.items Pot, " ..
+  assert(rows == "shop.deep Bolt, shop.deep Bolt.Thread, shop.deep Bolt.Thread.pitch, shop.deep Bolt.girth, " ..
+      "shop.items Pot, shop.items Pot.name, shop.items Pot.__tostring, shop.items Pot:open, " ..
+      "shop.items Jug, shop.items Jug.volume, shop.items Jug:pour, " ..
+      "shop.items Pot, shop.items Jar, shop.items Bolt, " ..
       "shop.items Item, shop.items Item.label, shop.items Item.Tag, shop.items Item.Tag.name, " ..
       "shop.items Item.Tag.Ink, shop.items Item.Tag.Ink.red, shop.items Crate.Lid, shop.items Crate.Lid.height",
     "the aliased types and what is declared under them alone: " .. rows)
@@ -2074,7 +2131,9 @@ local function test_a_public_alias_carries_the_rows_of_the_private_type_it_names
     assert(stdout:find("  types:\n    record Tag -- A tag on an item.", 1, true) ~= nil, stdout)
     for query, says in pairs({ ["Item.label"] = "as the shelf shows it", ["shop.Item.Tag"] = "as a till prints it", ["shop.Item.Tag.name"] = "as a till prints it",
         ["shop.Item.Tag.Ink"] = "\"red\"", ["shop.Item.Tag.Ink.red"] = "\"red\"", ["shop.Pot.__tostring"] = "on a label",
-        ["shop.Pot"] = "as the potter wrote it", ["shop.Pot.open"] = "Lifts the lid" }) do
+        ["shop.Pot"] = "as the potter wrote it", ["shop.Pot.open"] = "Lifts the lid",
+        ["shop.Jar"] = "How much it holds", ["shop.Jar.pour"] = "Pours the jug out", ["shop.Bolt"] = "as the smith cut it",
+        ["shop.Bolt.Thread.pitch"] = "How far apart" }) do
       local found_code, found, found_err = answer({ "docs", query }, sourced)
       assert(found_code == 0 and found:find("No exact", 1, true) == nil and found:find(says, 1, true) ~= nil,
         query .. ": " .. found .. found_err)

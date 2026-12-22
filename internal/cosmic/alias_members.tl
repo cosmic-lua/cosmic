@@ -252,7 +252,7 @@ function alias_members.named<T is alias_members.Declared>(source: alias_members.
           return nil, members_trouble
         end
         for _, member in ipairs(members) do
-          if member.source_symbol:match("([^.]*)$") == name then
+          if member.source_symbol:match("([^.:]*)$") == name then
             out[#out + 1] = source.as_member(owner, member, name,
               if alias_members.is_type(member) then "type " .. name .. " = " .. reference .. "." .. name else nil end)
           end

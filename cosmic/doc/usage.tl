@@ -135,7 +135,7 @@ function Usage.uses_of(db: Sqlite.Handle, public: boolean, query: string): {Use}
       " ORDER BY module, symbol, path, anchor, from_file, line, column",
     { text(query), text(path), text(anchor or ""),
       { integer = if public then 1 else 0 end },
-      { integer = if query:match("^%l[%w_%-]*$") ~= nil then 1 else 0 end } })
+      { integer = if query:match("^%l[%w_]*$") ~= nil then 1 else 0 end } })
   if link_rows == nil then
     return nil, tostring(link_trouble)
   end

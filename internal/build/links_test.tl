@@ -1046,7 +1046,8 @@ end
 
 --- A member a type takes from another module's, through the name its
 --- own module binds that module to (`B`, no spelling of `cosmic.base`),
---- resolves, by alias and by base; one it does not take does not.
+--- resolves, by alias and by base, and so do a type nested in it and a
+--- method of its class; one it does not take does not.
 local function test_a_member_through_a_required_modules_type_resolves(dir: string)
   local db = fixture.database(dir, {
     ["cosmic/base.tl"] = lines(
@@ -1057,6 +1058,14 @@ local function test_a_member_through_a_required_modules_type_resolves(dir: strin
       "    --- Its path.",
       "    path: string",
       "  end",
+      "  --- One box.",
+      "  record Box",
+      "    --- Its lid.",
+      "    record Lid",
+      "      --- Its height.",
+      "      height: integer",
+      "    end",
+      "  end",
       "end",
       "",
       "return Base"),
@@ -1064,12 +1073,26 @@ local function test_a_member_through_a_required_modules_type_resolves(dir: strin
       "--- Users.",
       "local B = require(\"cosmic.base\")",
       "",
+      "--- A pot.",
+      "local class Pot",
+      "  --- Its name.",
+      "  name: string",
+      "  --- Opens it.",
+      "  function open(self): string",
+      "    return self.name",
+      "  end",
+      "end",
+      "",
       "local record User",
       "  --- An entry, as the base has it.",
       "  type Entry = B.Entry",
       "  --- An entry of its own.",
       "  record Item is B.Entry",
       "  end",
+      "  --- A box, as the base has it.",
+      "  type Box = B.Box",
+      "  --- A pot, under another name.",
+      "  type Jar = Pot",
       "end",
       "",
       "return User"),
@@ -1080,7 +1103,7 @@ local function test_a_member_through_a_required_modules_type_resolves(dir: strin
   same(checked(context, dir .. "/b.tl", "teal", lines(
     "local User = require(\"cosmic.user\")",
     "-- [`User.Entry.path`], [`User.Item.path`], [`cosmic.user.Item.path`];",
-    "-- not [`User.Item.size`].",
+    "-- not [`User.Item.size`]. [`User.Box.Lid`], [`User.Box.Lid.height`], [`User.Jar.open`].",
     "return User")), {
       dir .. "/b.tl:3: link: User.Item.size does not resolve (cosmic.user has no Item.size)",
     })

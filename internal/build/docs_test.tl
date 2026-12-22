@@ -1162,6 +1162,13 @@ local function test_a_search_does_not_rank_by_the_entry_tag(dir: string)
     local found = assert(Doc.lookup(view({ db }), words))
     assert(#found == 2 and support.nth(found, 1).symbol == "beta", words .. ": " .. support.nth(found, 1).symbol)
   end
+  -- A module leads for the word its first paragraph says, not for one its tag says there.
+  local module = database({
+    { "lib.port", "", "module", "", "Calls.\n@entry the zeppelin\n\n" .. string.rep("Much else is said here of other matters. ", 20) .. "A zeppelin.", "lib/port.tl", "1" },
+    { "lib.port", "fly", "function", "function fly()", "Flies a zeppelin.", "lib/port.tl", "9" },
+  }, {}, { "lib.port" })
+  local led = assert(Doc.lookup(view({ module }), "zeppelin"))
+  assert(#led == 2 and support.nth(led, 1).symbol == "fly", support.nth(led, 1).symbol)
 end
 
 --- A search stems its words, so "writing" finds a comment that says
