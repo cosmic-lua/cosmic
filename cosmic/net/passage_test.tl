@@ -151,7 +151,8 @@ local function test_serving_admits_refuses_and_ends_with_the_child()
 end
 
 --- A connection the listener's predicate is still judging when serving is
---- cancelled never reaches the child.
+--- cancelled never reaches the child, even where the predicate waits past
+--- the cancel of its task and then admits it.
 local function test_a_cancelled_serving_passes_nothing_more()
   Poll.run(function()
     local server <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
@@ -162,7 +163,8 @@ local function test_a_cancelled_serving_passes_nothing_more()
     local serving = Poll.spawn(function()
       gate:serve(server, { accept = function(_: Net.Conn): boolean
         judging = true
-        while not released do assert(Clock.sleep(Clock.ms(5))) end
+        -- A cancel ends one sleep: the next ones sleep again.
+        while not released do local _, _ = Clock.sleep(Clock.ms(5)) end
         return true
       end })
     end)
@@ -178,6 +180,22 @@ local function test_a_cancelled_serving_passes_nothing_more()
     assert(data == false or data == nil, "the connection was closed")
     assert(conn:close())
   end)
+end
+
+--- Once the starter closes the passage, its listener's accept fails as
+--- closed for good, and Net.serve over it alone reports that once and
+--- returns, rather than accept again for ever.
+local function test_net_serve_over_a_closed_passage_returns()
+  local gate = assert(Passage.open())
+  local copy = assert(sys.dup(gate.child_fd))
+  local listener = assert(Passage.listen(copy))
+  assert(gate:close())
+  local reported: mut {string} = {}
+  local served, why = Net.serve({ listeners = {}, listening = { listener }, serve = function(conn: Net.Conn)
+    local _, _ = conn:close()
+  end, on_error = function(trouble: string) reported[#reported + 1] = trouble end })
+  assert(served == nil and why.message:find("closed for good", 1, true) ~= nil, tostring(why))
+  assert(#reported == 1 and reported[1]:find("the starter closed the passage", 1, true) ~= nil, table.concat(reported, "\n"))
 end
 
 --- Only a unix stream socket is a passage: a pipe's end is refused.

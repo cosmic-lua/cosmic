@@ -46,6 +46,10 @@ local class Failure
     --- What was read is not what was wanted: a download whose digest
     --- differs from the one given ([`Failure.mismatch`]).
     "mismatch"
+    --- What was waited on is closed for good, so no later wait gives
+    --- more: a listener closed, a passage whose starter closed it
+    --- ([`Failure.closed`]).
+    "closed"
   end
 
   --- What kind of failure it is.
@@ -143,6 +147,14 @@ end
 --- ("cancelled" when nil), about `path` when one is given. Its errno is 0.
 function Failure.cancelled(message?: string, path?: string): Failure
   return { kind = "cancelled", message = message or "cancelled", path = path, errno = 0, line = nil, column = nil,
+    code = nil, extended_code = nil }
+end
+
+--- What was waited on is closed for good, `message` saying what ("closed"
+--- when nil), about `path` when one is given: a wait again fails the
+--- same. Its errno is 0.
+function Failure.closed(message?: string, path?: string): Failure
+  return { kind = "closed", message = message or "closed", path = path, errno = 0, line = nil, column = nil,
     code = nil, extended_code = nil }
 end
 

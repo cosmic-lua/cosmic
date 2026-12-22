@@ -99,6 +99,7 @@ local function test_a_match_over_the_kind_is_exhaustive()
     | "parse" then return false
     | "library" then return false
     | "mismatch" then return false
+    | "closed" then return false
     end
   end
   assert(retry(Failure.timeout()) and not retry(Failure.cancelled()))

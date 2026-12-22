@@ -186,14 +186,14 @@ local class Listener is Net.Acceptor
         return self:opened(socket)
       end
       if errno == raw.EPROTO then
-        return nil, Failure.new("passage: the starter closed the passage")
+        return nil, Failure.closed("passage: the starter closed the passage")
       end
       if errno ~= raw.EAGAIN then return nil, Failure.new("passage: " .. tostring(errno)) end
       local left: integer? = if deadline ~= nil then math.max(deadline - Clock.monotonic_ns(), 0) else nil end
       local ready, failure = Poll.readable(self.socket:fd(), left)
       if not ready then return nil, failure end
     end
-    return nil, Failure.new("passage: the listener is closed")
+    return nil, Failure.closed("passage: the listener is closed")
   end
 
   --- Internal: tells the starter an end was taken, with one `+`, so that
@@ -447,7 +447,8 @@ local class Gate
   --- byte reaches the child: one it answers false for, or raises for, is
   --- closed. A failed `accept` of the listener is waited out (a timeout at
   --- once, any other a tenth of a second later) and asked again, as
-  --- [`Net.serve`] does. At most 64 connections are passed at once; past
+  --- [`Net.serve`] does, but for one closed for good ([`Failure.closed`]),
+  --- which ends serving. At most 64 connections are passed at once; past
   --- that the next waits to be accepted. The listener stays the caller's.
   --- In a task of [`Poll.run`].
   function serve(self, listener: Net.Acceptor, opts?: ServeOptions)
@@ -466,7 +467,7 @@ local class Gate
         else
           local conn, failure = listener:accept()
           if conn == nil then
-            if failure.kind == "cancelled" then return end
+            if failure.kind == "cancelled" or failure.kind == "closed" then return end
             if failure.kind ~= "timeout" then
               local slept, _ = Clock.sleep(Clock.ms(100))
               if not slept then return end
