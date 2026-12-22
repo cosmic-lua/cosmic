@@ -1738,6 +1738,40 @@ local function test_a_close_at_a_full_window_waits_for_a_slow_reader()
   end
 end
 
+--- Both ends close at once, and the first ACK of each FIN is lost: a FIN
+--- sent again is acked though its ACK of this end's ends CLOSING, so
+--- neither end is reset.
+local function test_crossed_closes_whose_acks_are_lost_end_clean()
+  local w = wire({ delay_ns = Clock.ms(300) })
+  local client, server = connected(w, B4, 80)
+  assert(pump(w, function(): boolean return #w.flight == 0 end))
+  local a, b = only_tcb(w.a), only_tcb(w.b)
+  local lost_a, lost_b = false, false
+  w.faults.drop = function(from_a: boolean, bytes: string): boolean
+    local s = assert(tcp.parse(Packet.payload(assert(Packet.parse(bytes)))))
+    if s.flags & tcp.FIN ~= 0 or (if from_a then lost_a else lost_b end) then return false end
+    if from_a then lost_a = true else lost_b = true end
+    return true
+  end
+  assert(client:shutdown("write"))
+  assert(server:shutdown("write"))
+  assert(pump(w, function(): boolean return a.state == "CLOSED" and b.state == "CLOSED" end, 3000))
+  assert(lost_a and lost_b and a.failure == "" and b.failure == "", a.failure .. " " .. b.failure)
+end
+
+--- A probe that acks more than any segment before it is answered as well
+--- as taken for its ACK.
+local function test_a_probe_that_acks_more_is_answered()
+  local b, conn, first = handshaken()
+  local tcb = only_tcb(b)
+  assert(conn:write("hello"))
+  local _ = b:packets()
+  b:input(raw(A4, B4, 5000, 80, first - 1, tcb.snd_max, tcp.ACK, 65535, ""))
+  assert(tcb.snd_una == tcb.snd_max)
+  local got = segments(b:packets())
+  assert(#got == 1 and got[1]!.flags == tcp.ACK, tostring(#got))
+end
+
 --- One end of a connection of the soak below.
 local record Side
   conn: Net.Conn
@@ -2262,6 +2296,31 @@ local function test_an_ack_that_reports_nothing_new_starts_no_sack_recovery()
   ack_with(una + 1000, una + 2000, una + 2200)
   ack_with(una + 1000, una + 2000, una + 2300)
   assert(tcb.recovering, "three duplicate ACKs start recovery")
+end
+
+--- A short hole goes again with what the peer holds past it, but never
+--- with what was not sent: its ACK would be refused, for good.
+local function test_a_short_hole_is_sent_again_no_further_than_what_was_sent()
+  local b, conn, first = handshaken()
+  local tcb = only_tcb(b)
+  -- As though the peer had offered SACK.
+  tcb.sack_ok = true
+  local una = tcb.snd_una
+  b:input(raw(A4, B4, 5000, 80, first, una, tcp.ACK, 384 >> tcb.snd_scale, ""))
+  for i = 1, 3 do
+    assert(conn:write(payload(128, i)))
+  end
+  assert(conn:write(payload(5000, 4)))
+  assert(tcb.snd_max == (una + 384) & 0xffffffff, "the window holds the rest")
+  local _ = b:packets()
+  for i = 1, 3 do
+    b:input(raw(A4, B4, 5000, 80, first, una, tcp.ACK, 384 >> tcb.snd_scale, "",
+      string.pack(">BBBBI4I4", 1, 1, 5, 10, (una + 128) & 0xffffffff, (una + 128 + 64 * i + 64) & 0xffffffff)))
+  end
+  assert(tcb.recovering)
+  for _, s in ipairs(segments(b:packets())) do
+    assert(s.last - s.first + 1 <= 384, tostring(s.last - s.first + 1))
+  end
 end
 
 local function test_a_sack_of_the_fin_past_a_hole_counts_as_new()

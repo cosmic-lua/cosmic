@@ -881,7 +881,7 @@ local class Tcb
         -- A hole shorter than a quarter segment goes with what the
         -- peer holds after it, so that scattered SACKs draw no flood
         -- of tiny segments.
-        local whole = math.min(self.snd_mss, self.written - x)
+        local whole = math.min(self.snd_mss, self.written - x, self:max_at() - x)
         if a - x >= whole // 4 then whole = math.min(whole, a - x) end
         return x, whole
       end
@@ -1271,7 +1271,8 @@ local class Tcb
       state ~= "SYN-RECEIVED" and state ~= "TIME-WAIT" and diff(s.ack, self.snd_una) > 0 and
       (diff(s.ack, self.snd_max) <= 0 or self:acks_probe(s.ack))
     if stale then
-      if length > 0 then self.ack_now = true end
+      -- Data, a FIN or a probe, one before the window, waits for an answer.
+      if length > 0 or off == -1 then self.ack_now = true end
       acceptable, last, fin = true, first - 1, false
     elseif not acceptable and wnd == 0 and off == 0 then
       -- A shut window takes the ACK and RST of a segment at its edge,
@@ -1389,6 +1390,8 @@ local class Tcb
         end
       elseif state == "CLOSING" then
         self:enter_time_wait(now)
+        -- The peer's FIN may have come again with its ACK of ours.
+        self:output(now)
         return
       elseif state == "LAST-ACK" then
         self:finish("")
