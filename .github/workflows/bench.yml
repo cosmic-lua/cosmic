@@ -1,0 +1,51 @@
+# A trial, not for main.
+{
+  name: "bench",
+  "on": {push: {branches: ["claude/project-thread-7p9zom-probe"]}},
+  permissions: {contents: "read"},
+  jobs: {
+    bench: {
+      strategy: {
+        "fail-fast": false,
+        matrix: {
+          copy: [1, 2, 3],
+          leg: [
+            {name: "linux-x86_64", runner: "ubuntu-24.04"},
+            {name: "linux-aarch64", runner: "ubuntu-24.04-arm"},
+            {name: "macos-aarch64", runner: "macos-15"},
+          ],
+        },
+      },
+      name: "${{ matrix.leg.name }} ${{ matrix.copy }}",
+      "runs-on": "${{ matrix.leg.runner }}",
+      "timeout-minutes": 90,
+      defaults: {
+        run: {"working-directory": "ci", shell: "sh"},
+      },
+      steps: [
+        {
+          uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
+        },
+        {
+          name: "set up the leg",
+          uses: "./.github/actions/leg-setup",
+          with: {leg: "${{ matrix.leg.name }}", shell: "sh"},
+        },
+        {
+          name: "let a test make a user namespace",
+          if: "runner.os == 'Linux'",
+          run: "sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0; lscpu | grep -i 'model name\\|^cpu(s)'; umask",
+        },
+        {
+          name: "build and boot",
+          run: "umask 022 && cosmic-ci zig-restat && cd .. && COSMIC_ZIG_CACHE=\"$COSMIC_ZIG_CACHE_SEED/zig-cache\" bin/zig build boot",
+        },
+        {
+          name: "time the benches",
+          "working-directory": ".",
+          run: "umask 022; COSMIC_ZIG_CACHE=\"$COSMIC_ZIG_CACHE_SEED/zig-cache\" bin/cosmic test --bench --against \"$GITHUB_SHA\" --rounds 40 --json cosmic/codec_test.tl cosmic/sqlite_test.tl cosmic/fs_test.tl cosmic/string_test.tl cosmic/proc_tool_test.tl cosmic/url_test.tl cosmic/http/server_test.tl",
+        },
+      ],
+    },
+  },
+}
