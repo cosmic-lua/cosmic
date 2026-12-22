@@ -93,10 +93,17 @@ local function test_a_killed_runs_repositories_are_taken_aside_at_the_next_start
   for _, name in ipairs(assert(Fs.list(locks))) do
     if name:find("%.dirs$") ~= nil then assert(Fs.remove(locks .. "/" .. name)) end
   end
-  -- A repository whose path is not UTF-8 is kept as any other: a killed run's snapshot of it reads back, so the next
-  -- run takes it for one that was there, not one a command made.
-  local bytes, away = scratch(), scratch()
-  assert(Fs.mkdirs(bytes .. "/a\xff\n%/.git"))
+end
+
+--- A repository whose path is not UTF-8 is kept as any other: a killed run's snapshot of it reads back, so the next
+--- run takes it for one that was there, not one a command made.
+local function test_a_killed_runs_paths_are_kept_by_their_bytes()
+  local locks, bytes, away = scratch(), scratch(), scratch()
+  local made, made_why = Fs.mkdirs(bytes .. "/a\xff\n%/.git")
+  if not made and Sandbox.on_macos() then
+    Test.skip("a file system whose names may be other than UTF-8")
+  end
+  assert(made, tostring(made_why))
   -- So is a `.git` link whose target, part of its identity, is not UTF-8.
   assert(Fs.mkdirs(bytes .. "/linked"))
   assert(Fs.mkdirs(away .. "/repo\xff/hooks"))
@@ -280,7 +287,7 @@ local function test_nothing_is_put_aside_through_a_link()
   local to, why = Policy.put_aside(assert(Fs.absolute(dir)) .. "/x/.git")
   assert(to == nil and why ~= "" and assert(Fs.status(away .. "/mine/.git")).is_dir, why)
   -- A link longer than one with more before it may be.
-  local long = ("d/"):rep(2045)
+  local long = ("d/"):rep(if Sandbox.on_macos() then 511 else 2045 end)
   assert(sys.symlink(long, dir .. "/long"))
   local put = assert(Policy.put_aside(assert(Fs.absolute(dir)) .. "/long", true))
   assert(assert(sys.readlink(put)):sub(1, 10) == "refused:d/")
