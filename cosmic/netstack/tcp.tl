@@ -296,11 +296,18 @@ local class Tcb
   --- sent the last segment again, not a new one.
   mut tlp_end: integer
   mut tlp_again: boolean
+  --- How many probes sent something again since a round trip was
+  --- measured: each doubles the wait of the next. An ACK after one may
+  --- be of either copy and measures nothing, so that probes sent too
+  --- soon, on a path grown slow, would never learn it.
+  mut tlp_backoff: integer
   --- When a tail loss probe is due, 0 for never: `tlp_at` runs to it or
   --- to one before it, so that an ACK need not arm a timer.
   mut tlp_due: integer
-  --- Whether `rto` is backed off.
+  --- Whether `rto` is backed off, and whether a backoff ended with no
+  --- round trip measured since.
   mut backed: boolean
+  mut guessed: boolean
   --- Congestion control.
   mut cwnd: integer
   mut ssthresh: integer
@@ -766,11 +773,15 @@ local class Tcb
       self.srtt = math.max((7 * self.srtt + r) // 8, 1)
     end
     self:estimate()
+    self.guessed, self.tlp_backoff = false, 0
   end
 
   --- Sets the RTO from the round-trip estimate, no longer backed off.
+  --- The least is past the round trip, not in all, as Linux's: an ACK
+  --- the peer delays may come that much later, and a timer that never
+  --- waits for one never learns so.
   function estimate(self)
-    self.rto = math.min(math.max(self.srtt + math.max(GRANULARITY, 4 * self.rttvar), self.min_rto), MAX_RTO)
+    self.rto = math.min(self.srtt + math.max(self.min_rto, 4 * self.rttvar), MAX_RTO)
     self.backed = false
   end
 
@@ -933,7 +944,9 @@ local class Tcb
     if self.snd_wnd == 0 then return end
     local pipe = self:pipe()
     local forced = first
-    while (forced or self.cwnd - pipe >= self.snd_mss) and #self.rack.again < MAX_AGAIN do
+    -- A segment's room, less the FIN, which the pipe may count twice.
+    local room = self.snd_mss - 2
+    while (forced or self.cwnd - pipe >= room) and #self.rack.again < MAX_AGAIN do
       if not self.link.ready(self.destination) then
         self:stall(now)
         break
@@ -983,12 +996,13 @@ local class Tcb
   end
 
   --- Whether a tail loss probe may go (RFC 8985 7.2): something is in
-  --- flight, and none went since what the last one filled. Where the
+  --- flight, not after a timeout, and none went since what the last one
+  --- filled. Where the
   --- peer holds more past a hole one goes too, past what the RFC says:
   --- with a small window, what was sent again may be the last sent, and
   --- its loss would else wait for the timer.
   function may_probe(self): boolean
-    return self.sack_ok and self.srtt > 0 and self.snd_wnd > 0 and self.snd_una ~= self.snd_max and
+    return self.sack_ok and not self.backed and self.srtt > 0 and self.snd_wnd > 0 and self.snd_una ~= self.snd_max and
       self.snd_nxt == self.snd_max and self.tlp_end <= self.una_at
   end
 
@@ -998,7 +1012,8 @@ local class Tcb
     self.tlp_due = 0
     if not self:may_probe() then return end
     local alone = diff(self.snd_max, self.snd_una) <= self.snd_mss
-    local at = now + 2 * self.srtt + PROBE_SLACK + (if alone then PEER_DELAYED_ACK else 0 end)
+    local wait = 2 * self.srtt + PROBE_SLACK + (if alone then PEER_DELAYED_ACK else 0 end)
+    local at = now + (wait << math.min(self.tlp_backoff, 10))
     if at >= (self.rto_at or 0) then return end
     self.tlp_due = at
     local running = self.tlp_at
@@ -1037,6 +1052,7 @@ local class Tcb
         self.tlp_again = true
       end
       self:send_again(from, to, now, true)
+      self.tlp_backoff = self.tlp_backoff + 1
     end
   end
 
@@ -1130,15 +1146,18 @@ local class Tcb
         self.timing = false
         self:sample(now - self.rtt_at)
       end
-      if self.backed and self.sack_ok and self.srtt > 0 then
+      if self.backed and not self.guessed and self.sack_ok and self.srtt > 0 then
         -- What was sent again is acked as soon as the estimate says it
         -- would be: that still holds, and the backoff ends. An ACK that
         -- comes sooner, or later, may be of the first time it went, and
         -- the longer RTO stays until a segment is timed (RFC 6298 5.7).
+        -- So it does the second time in a row: the first may have been
+        -- chance, on a path grown slow.
         local took = now - self.rack:when(self.una_at)
         if took >= self.rack.min_rtt and
             took <= self.srtt + math.max(self.srtt, GRANULARITY, 4 * self.rttvar) then
           self:estimate()
+          self.guessed = true
         end
       end
       self.retries = 0
@@ -1955,7 +1974,7 @@ function tcp.new(link: Link, key: string, source: string, source_port: integer, 
     rcv_mss = opts.mss - (if #source == 16 then 20 else 0 end),
     snd_scale = 0, rcv_scale = scale, scaling = false, sack_offered = opts.sack, sack_ok = false, sacked_at = {},
     sacked_end = {}, sacked_bytes = 0, high_rxt = 0, rack = rack.new(), went_back = 0, sample_at = 0,
-    tlp_end = -1, tlp_again = false, tlp_due = 0, backed = false, cwnd = 10 * default, ssthresh = math.maxinteger,
+    tlp_end = -1, tlp_again = false, tlp_due = 0, backed = false, guessed = false, tlp_backoff = 0, cwnd = 10 * default, ssthresh = math.maxinteger,
     limited_at = iss, avoided = 0,
     dupacks = 0, recovering = false, recover = iss, srtt = 0, rttvar = 0, rto = INITIAL_RTO,
     min_rto = opts.min_rto_ns, retries = 0, timing = false, rtt_seq = 0, rtt_at = 0,

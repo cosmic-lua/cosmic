@@ -67,12 +67,21 @@ local class Times
     self.ends[last] = to
   end
 
+  --- The burst that holds the byte before `to`, or the last where that is
+  --- past them all.
+  function burst(self, to: integer): integer
+    local lo, hi = self.first, self.last
+    while lo < hi do
+      local mid = (lo + hi) // 2
+      if self.ends[mid]! < to then lo = mid + 1 else hi = mid end
+    end
+    return lo
+  end
+
   --- When what ends at `to` went, or the last where that is past them
   --- all; 0 where nothing did.
   function when(self, to: integer): integer
-    local i = self.first
-    while i < self.last and self.ends[i]! < to do i = i + 1 end
-    return self.times[i] or 0
+    return self.times[self:burst(to)] or 0
   end
 
   --- Notes that the bytes from `from` to `to` went again at `now`, as a
@@ -119,7 +128,9 @@ local class Times
             local mid = (lo + hi) // 2
             if starts[mid]! <= r.from then lo = mid + 1 else hi = mid end
           end
-          come = lo > 1 and (stops[lo - 1] or 0) >= r.to
+          -- A peer may not say that it holds a FIN, one past the data.
+          local stop = if lo > 1 then stops[lo - 1]! else 0 end
+          come = stop > r.from and stop >= r.to - 1
         end
         if come then
           -- Lost, by what came after it, and here before one sent again
@@ -133,9 +144,8 @@ local class Times
       self.again = left
     end
     local measured = false
-    local i = self.first
     local top = math.max(una, high)
-    while i < self.last and self.ends[i]! < top do i = i + 1 end
+    local i = self:burst(top)
     if i <= self.last and top > (if i > self.first then self.ends[i - 1]! else self.lost_to end) and
         top <= self.ends[i]! then
       measured = self:came(top, self.times[i]!, self.orders[i]!, now, top <= doubt)
