@@ -2191,13 +2191,15 @@ local function test_a_limit_of_a_wait_that_is_over_hides_no_deadlock()
   assert(Clock.monotonic_ns() - began < Clock.seconds(30))
 end
 
---- What the run's polls are asked in `f`: the milliseconds of each, and how many polled with poll(2). With `held`, the clock stands still but for a poll's limit, which passes at once.
-local function polls_of(f: function(), held?: boolean): {integer}, integer
+--- What the run's polls are asked in `f`: the milliseconds of each, and how many polled with poll(2). With `held`, the
+--- clock stands still but for a poll's limit, which passes at once. `seen` is called with each poll's as it is made.
+local function polls_of(f: function(), held?: boolean, seen?: function(integer)): {integer}, integer
   local waited: mut {integer} = {}
   local fallen, passed = 0, 0
   local clock <const>, epoll_wait <const>, poll <const> = sys.clock_gettime, sys.epoll_wait, sys.poll
   local began = Clock.monotonic_ns()
   local function limit(ms: integer): integer
+    if seen ~= nil then seen(ms) end
     if held ~= true or ms < 0 then return ms end
     passed = passed + Clock.ms(ms)
     return 0
@@ -2383,7 +2385,7 @@ end
 
 --- What a finalizer does to a wait being entered, or to a run about to poll, counts as what a task does. A collector
 --- made to run at every step calls a finalizer again and again; the `nth` call made since the task began to wait acts.
-local function test_a_finalizer_acts_on_a_wait_wherever_it_runs()
+local function test_a_finalizer_acts_on_a_wait_wherever_it_runs(tmp: string)
   local pause = collectgarbage("param", "pause", 0)
   local stepmul = collectgarbage("param", "stepmul", 0)
   local stepsize = collectgarbage("param", "stepsize", 1)
@@ -2397,12 +2399,15 @@ local function test_a_finalizer_acts_on_a_wait_wherever_it_runs()
   -- The pause of the cycle before, which may last past the test, ends with it.
   collectgarbage()
   local first, second = assert(sys.pipe()), assert(sys.pipe())
-  local acted = 0
+  -- One no epoll set takes, so a run that waits on it polls with poll(2); it is always ready.
+  local file = assert(sys.open(tmp .. "/file", sys.O_RDWR | sys.O_CREAT, 384))
   for _, cancels in ipairs({ true, false }) do
-    for _, several in ipairs({ true, false }) do
+    for _, on in ipairs({ { first.reader, second.reader }, { first.reader }, { file } }) do
+      local acted, slept = 0, 0
+      local fd = assert(on[1])
       for nth = 1, 25 do
-        local ran, raised = pcall(Poll.run, function()
-          local waiting, done, calls = false, false, 0
+        local waiting, done, calls = false, false, 0
+        local function main()
           local task: Poll.Task? = nil
           local mine = Poll.spawn(function()
             stepped(function(): boolean
@@ -2414,7 +2419,7 @@ local function test_a_finalizer_acts_on_a_wait_wherever_it_runs()
                   if cancels then
                     assert(task):cancel()
                   else
-                    Poll.answer(first.reader, sys.POLLIN)
+                    Poll.answer(fd, sys.POLLIN)
                   end
                 end
               end
@@ -2422,15 +2427,15 @@ local function test_a_finalizer_acts_on_a_wait_wherever_it_runs()
             end)
             waiting = true
             local why: Failure?
-            if several then
-              local _, failed = Poll.wait_any({ first.reader, second.reader }, { sys.POLLIN, sys.POLLIN }, Clock.seconds(2))
+            if #on == 2 then
+              local _, failed = Poll.wait_any(on, { sys.POLLIN, sys.POLLIN }, Clock.seconds(2))
               why = failed
             else
-              local _, failed = Poll.readable(first.reader, Clock.seconds(2))
+              local _, failed = Poll.readable(fd, Clock.seconds(2))
               why = failed
             end
             waiting = false
-            if done and cancels then
+            if done and cancels and fd ~= file then
               assert(words(why) == Poll.CANCELLED, tostring(nth) .. ": " .. words(why))
             end
           end)
@@ -2442,12 +2447,18 @@ local function test_a_finalizer_acts_on_a_wait_wherever_it_runs()
           -- Nothing of the wait is left: a run that waited on a descriptor still would wait on, not find that none can
           -- wake it.
           local _, _ = Poll.notifier():wait()
+        end
+        local ran, raised = pcall(polls_of, function() Poll.run(main) end, false, function(ms: integer)
+          if cancels and done and waiting and ms ~= 0 then slept = slept + 1 end
         end)
         assert(not ran and tostring(raised):find("every task waits on another", 1, true) ~= nil, tostring(raised))
       end
+      assert(acted > 0)
+      -- One may act in the very call of the poll, its limit given already: once, where the call grows the stack.
+      assert(slept <= 1, tostring(slept) .. " polls for a time with a task to run")
     end
   end
-  assert(acted > 0)
+  assert(sys.close(file))
   for _, ends in ipairs({ first, second }) do
     assert(sys.close(ends.reader))
     assert(sys.close(ends.writer))
