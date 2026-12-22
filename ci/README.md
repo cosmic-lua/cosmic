@@ -341,6 +341,7 @@ The other workflows, by job, run:
   `prerelease-vendor-libs`, [`ci/prerelease.tl`]
 - promote.yml `promote`: `release-promote`, [`ci/release_promote.tl`]
 - train.yml `train`: `train`, [`ci/train.tl`]
+- find.yml `choose` and `at`: `find-jobs`, [`ci/find.tl`], and `platform`
 - fuzz.yml `fuzz`: `fuzz` and `fuzz-cancelled`, [`ci/fuzz.tl`]
 - ci-images.yml: `image-build` and `image-publish`, [`ci/images.tl`]
 - zig-mirrors.yml `check`: `zig-mirrors`, [`ci/zig_mirrors.tl`]
@@ -445,7 +446,13 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   apart after that one run. Any other failure has its failed
   jobs run again once, as it may be a flake. A flake seldom hits two machines,
   so where every test that failed did so in two jobs, the first failure counts.
-  At most two trains go at once ([`ci/train.tl`]). Where one failed, the pull requests
+  Then find.yml looks for the change at fault ([`ci/find.tl`]): it runs the tests that failed
+  on main and on each of the train's commits, all at once, some 5 minutes. A change
+  that a test fails with, and passes before, is put off, and the
+  others ride the next train together. Where it names none, a first failure's
+  jobs run again, and after a second one, as for a
+  test that only a checked suite fails, the train is halved instead.
+  At most two trains go at once ([`ci/train.tl`]). Where one is halved, the pull requests
   that were not on it ride one train, and a half of its own another, on top of
   that one; with no other to land, both halves go, each on main.
 - **a push to main** runs what fills the caches: a pull request's two jobs
@@ -663,6 +670,7 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/driver_commands.tl`]: driver_commands.tl
 [`ci/driver_fixture.tl`]: driver_fixture.tl
 [`ci/failures.tl`]: failures.tl
+[`ci/find.tl`]: find.tl
 [`ci/fuzz.tl`]: fuzz.tl
 [`ci/github.tl`]: github.tl
 [`ci/host_id.tl`]: host_id.tl

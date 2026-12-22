@@ -52,6 +52,17 @@ local function part_of(leg: Leg, part: string): string
     if part == "all" or part == "suite" then leg.name else part end, leg.name, part, leg.runner, leg.target, leg.image)
 end
 
+--- The entry of a job of the leg `name` in find.yml's matrix (ci/find.tl), as JSON: its name is `job`, and it tests `sha`.
+function Jobs.at(name: string, job: string, sha: string): string
+  for _, leg in ipairs({ X86_64, AARCH64, ALPINE_X86_64 }) do
+    if leg.name == name then
+      return ('{"name": "%s", "sha": "%s", "leg": "%s", "runner": "%s", "target": "%s", "image": "%s"}'):format(
+        job, sha, leg.name, leg.runner, leg.target, leg.image)
+    end
+  end
+  error("no Linux leg " .. name)
+end
+
 --- The platform job's matrix on a run of `kind`: a pull request's (`pr`), a
 --- `train`'s, main's `push`, every leg whole (`full`: the scheduled run, a
 --- manual run of main and one that asks for macOS), or another manual run
