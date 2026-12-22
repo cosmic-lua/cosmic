@@ -131,6 +131,17 @@ local function test_an_unenforced_worker_has_the_hosts_cores()
   assert(named["COSMIC_PORTABLE_CACHE"] == "/host/cores", tostring(named["COSMIC_PORTABLE_CACHE"]))
 end
 
+--- A sandboxed worker is given a host cache only in the tree this program was
+--- built from, since later runs execute what a cache holds; with no sandbox
+--- nothing holds it from one, and a module that declares none is never refused.
+local function test_only_the_programs_own_tree_is_given_a_host_cache()
+  local refused = test_sandbox.foreign_caches({ "zig", "bootstrap" }, true, false)
+  assert(refused:find("Test.policy grant of /cache/zig: ", 1, true) == 1 and refused:find("to fix: ", 1, true) ~= nil, refused)
+  assert(test_sandbox.foreign_caches({ "zig" }, true, true) == "")
+  assert(test_sandbox.foreign_caches({ "zig" }, false, false) == "")
+  assert(test_sandbox.foreign_caches({}, true, false) == "")
+end
+
 --- A failure to start a sandbox where the kernel refuses a user
 --- namespace is said plainly, naming why; any other is as it was.
 local function test_a_refused_user_namespace_is_said_plainly()

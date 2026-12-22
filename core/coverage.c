@@ -9,7 +9,7 @@
 #include "store.h"
 
 #include <fcntl.h>
-#include <pthread.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -214,10 +214,26 @@ static void native_collect (lua_State *L, int hits, enum native_want want) {
  * core -- the pinned release bin/zig runs, which a test starts and which
  * passes the variable on -- would report lines of another build's C under
  * the same paths, crediting this build's functions with lines they do not
- * have. */
+ * have.
+ *
+ * Between the two is the name of a file of that directory, which the
+ * process that starts another makes for it ahead ([`expect_reads`]) and the
+ * one started takes to tell what it read of its program
+ * ([`report_observed`]), or `-` where it made none. The file has its header
+ * alone until then, which the test reads as a read of every module: so a
+ * process that never tells -- another program, one its sandbox keeps from
+ * the directory, one killed -- is never taken for one that read nothing.
+ * It is `=` where the program that starts it named the variable empty: that
+ * program takes what the process read into its own account another way, as
+ * `cosmic test` takes a worker's from its report (internal/build/test_key.tl's
+ * `judge`), so the process tells none of it here. */
 #define CHILDREN_NAME "COSMIC_COVERAGE_CHILDREN"
 #define SIGNATURE_SIZE 16
-static char *children_entry; /* CHILDREN_NAME "=" signature ":" directory, or NULL */
+#define NO_FILE "-"
+#define VOUCHED "="
+/* The signature and the directory the processes this one starts are given, or NULL. */
+static char children_signature[SIGNATURE_SIZE + 1];
+static char *children_directory;
 static int reports;          /* this process is one a test started */
 /* Where it tells the test what it read of its program
  * ([`report_observed`]): the directory it was started with, which a
@@ -246,30 +262,15 @@ static const char *signature (void) {
   return text;
 }
 
-/* Sets the variable's entry to `value`, as it travels. */
-static int set_children_value (const char *value) {
-  size_t size = sizeof CHILDREN_NAME + strlen(value) + 1;
-  char *entry = malloc(size);
-  if (!entry) return 0;
-  snprintf(entry, size, "%s=%s", CHILDREN_NAME, value);
-  free(children_entry);
-  children_entry = entry;
+/* Names `directory`, behind `named_by`, the signature of the core that named
+ * it, for the processes this one starts. */
+static int set_children_value (const char *named_by, const char *directory) {
+  char *kept = strdup(directory);
+  if (!kept) return 0;
+  free(children_directory);
+  children_directory = kept;
+  snprintf(children_signature, sizeof children_signature, "%s", named_by);
   return 1;
-}
-
-/* Names `directory` for the processes this one starts, behind this
- * core's signature. */
-static int set_children (const char *directory) {
-  /* A process that gathers its own processes' reports keeps what they
-   * read from a test that started it, until it takes them into its own. */
-  cosmic_store_unfolded = true;
-  size_t size = SIGNATURE_SIZE + 1 + strlen(directory) + 1;
-  char *value = malloc(size);
-  if (!value) return 0;
-  snprintf(value, size, "%s:%s", signature(), directory);
-  int set = set_children_value(value);
-  free(value);
-  return set;
 }
 
 /* Whether `envp` has an entry of the variable `entry` (`NAME=value`)
@@ -292,17 +293,78 @@ static bool names_profile (char **envp) {
   return false;
 }
 
+/* Makes a file in `directory` for what a process reads of its program, with
+ * its header alone, and writes its path to `path`; false where it cannot. */
+static bool make_loads (const char *directory, char path[static COSMIC_LOADS_PATH]) {
+  static atomic_uint made; /* a process makes one for each it starts, and may tell more than once */
+  int length = snprintf(path, COSMIC_LOADS_PATH, "%s/%ld.%u.loads.XXXXXX", directory,
+                        (long)getpid(), atomic_fetch_add(&made, 1));
+  if (length < 0 || length >= COSMIC_LOADS_PATH) return false;
+  int fd = mkostemp(path, O_CLOEXEC);
+  if (fd < 0) return false;
+  bool ok = write(fd, "loads\n", 6) == 6;
+  close(fd);
+  return ok;
+}
+
+/* Makes the file a process about to be started tells its reads in
+ * ([`make_loads`]). Where there can be none, what it reads would be told
+ * nowhere, so this process tells a read of every module itself. */
+static bool expect_reads (const char *directory, char path[static COSMIC_LOADS_PATH]) {
+  if (make_loads(directory, path)) return true;
+  path[0] = '\0';
+  cosmic_store_observe_all("a process it started had no file to tell its reads in");
+  return false;
+}
+
+/* The index in `envp` of an empty entry of the variable, or of its end. */
+static size_t vouched_entry (char **envp) {
+  size_t at = 0;
+  while (envp[at] && strcmp(envp[at], CHILDREN_NAME "=") != 0) at++;
+  return at;
+}
+
+bool cosmic_coverage_gathered (void) {
+  return children_directory != NULL;
+}
+
+bool cosmic_coverage_vouched (char **envp) {
+  return envp[vouched_entry(envp)] != NULL;
+}
+
 char **cosmic_coverage_environment (char **envp) {
   char *const *profile = NULL;
   size_t profiled = cosmic_profile_entries(&profile);
-  if (!children_entry && profiled == 0) return envp;
+  size_t vouched = vouched_entry(envp);
+  bool telling = children_directory && (envp[vouched] || !has_entry(envp, CHILDREN_NAME "="));
+  if (children_directory && !telling)
+    cosmic_store_observe_all("a process it started was told to tell its reads elsewhere");
+  if (!telling && profiled == 0) return envp;
   size_t count = 0;
   for (; envp[count]; count++) {}
-  char **given = malloc((count + 2 + profiled) * sizeof *given);
-  if (!given) return envp; /* the child goes unreported rather than unstarted */
+  char path[COSMIC_LOADS_PATH];
+  const char *file = NO_FILE;
+  if (telling && envp[vouched])
+    file = VOUCHED;
+  else if (telling && expect_reads(children_directory, path))
+    file = strrchr(path, '/') + 1;
+  /* The entry of the variable is in the array's own block, past its end, so
+   * one free takes both. */
+  size_t entry_size = telling ? sizeof CHILDREN_NAME + SIGNATURE_SIZE + strlen(file) + strlen(children_directory) + 3 : 0;
+  size_t slots = count + 2 + profiled;
+  char **given = malloc(slots * sizeof *given + entry_size);
+  if (!given) {
+    /* The child goes unreported rather than unstarted. */
+    if (telling) cosmic_store_observe_all("a process it started was not told where to tell its reads");
+    return envp;
+  }
   memcpy(given, envp, count * sizeof *given);
   size_t at = count;
-  if (children_entry && !has_entry(envp, children_entry)) given[at++] = children_entry;
+  if (telling) {
+    char *entry = (char *)(given + slots);
+    snprintf(entry, entry_size, "%s=%s:%s:%s", CHILDREN_NAME, children_signature, file, children_directory);
+    given[envp[vouched] ? vouched : at++] = entry;
+  }
   /* A profile's variables the child's own environment leaves out: the
    * child profiles itself into the same directory, or on the same relay
    * where spawn hands it on (core/spawn.c). One it sets wins, and a
@@ -315,7 +377,7 @@ char **cosmic_coverage_environment (char **envp) {
     bool relay_entry = strncmp(profile[i], relay_name, sizeof relay_name - 1) == 0;
     if (!has_entry(envp, profile[i]) && !(relayed && own_profile && relay_entry)) given[at++] = profile[i];
   }
-  if (at == count) {
+  if (at == count && !telling) {
     free(given);
     return envp;
   }
@@ -323,36 +385,86 @@ char **cosmic_coverage_environment (char **envp) {
   return given;
 }
 
-/* The file this process tells the test that started it what it read of
- * its program in (`cosmic_store_write_observed`, core/store.c), made as it starts
- * with the header alone, and the process that made it. A process killed
- * or still running when the test gathers the files leaves it with no
- * `end` line, which the test reads as a read of every module. */
-static char observed_path[4096];
-static pid_t observed_pid;
-
-/* Makes a file for this process in `path`, with its header, and answers
- * whether it did. */
-static bool make_observed (char path[static sizeof observed_path]) {
-  static unsigned made; /* a process can report more than once: before a failed execve */
-  if (!observed_directory) return false;
-  int length = snprintf(path, sizeof observed_path, "%s/%ld.%u.loads.XXXXXX", observed_directory,
-                        (long)getpid(), made++);
-  if (length < 0 || (size_t)length >= sizeof observed_path) return false;
-  int fd = mkostemp(path, O_CLOEXEC);
-  if (fd < 0) return false;
-  bool ok = write(fd, "loads\n", 6) == 6;
-  close(fd);
-  return ok;
+void cosmic_coverage_told_in (char **envp, char path[static COSMIC_LOADS_PATH]) {
+  static const char name[] = CHILDREN_NAME "=";
+  path[0] = '\0';
+  for (size_t i = 0; children_directory && envp[i]; i++) {
+    if (strncmp(envp[i], name, sizeof name - 1) != 0) continue;
+    const char *file = strchr(envp[i], ':');
+    const char *end = file ? strchr(file + 1, ':') : NULL;
+    if (!end || end - file < 3) return; /* no name, or one of NO_FILE and VOUCHED */
+    int length = snprintf(path, COSMIC_LOADS_PATH, "%s/%.*s", end + 1, (int)(end - file - 1), file + 1);
+    if (length < 0 || length >= COSMIC_LOADS_PATH) path[0] = '\0';
+    return;
+  }
 }
 
-/* Makes this process's file as it starts, or as a fork's child does. */
-static void start_observed (void) {
-  if (make_observed(observed_path)) {
-    observed_pid = getpid();
-  } else {
-    observed_path[0] = '\0';
+/* The file this process tells the test that started it what it read of
+ * its program in (`cosmic_store_write_observed`, core/store.c), made with its
+ * header alone before it started, and the process it is of. A process killed
+ * or still running when the test gathers the files leaves it with no
+ * `end` line, which the test reads as a read of every module. */
+static char observed_path[COSMIC_LOADS_PATH];
+static pid_t observed_pid;
+
+/* The file it told its reads in last, held open until it ends or becomes
+ * another program, or -1. */
+static int told_fd = -1;
+
+/* What a fork's child tells its reads in, made before the fork, while a
+ * failure can still be told by this process. */
+static char forked_path[COSMIC_LOADS_PATH];
+
+/* Where a copy of this process tells its reads: with the processes it
+ * starts, once it gathers their reports itself, else where it tells its own. */
+static const char *copies_directory (void) {
+  return cosmic_store_unfolded ? children_directory : observed_directory;
+}
+
+void cosmic_coverage_before_fork (void) {
+  forked_path[0] = '\0';
+  const char *directory = copies_directory();
+  if (directory) (void)expect_reads(directory, forked_path);
+}
+
+void cosmic_coverage_forked (pid_t pid) {
+  if (pid < 0 && forked_path[0] != '\0') (void)unlink(forked_path);
+  const char *directory = copies_directory();
+  if (pid != 0 || !directory) return;
+  if (observed_directory != directory) {
+    /* It gathers no reports: its parent does. */
+    observed_directory = strdup(directory);
+    cosmic_store_unfolded = false;
   }
+  memcpy(observed_path, forked_path, sizeof observed_path);
+  observed_pid = getpid();
+}
+
+/* Has the exit tell what was read, and the C that ran. */
+static void tell_at_exit (void) {
+  static bool told;
+  if (told) return;
+  told = true;
+  atexit(cosmic_coverage_report);
+}
+
+/* Names `directory` for the processes this one starts, behind this
+ * core's signature. */
+static int set_children (const char *directory) {
+  /* A process that gathers its own processes' reports keeps what they
+   * read from a test that started it, until it takes them into its own. */
+  cosmic_store_unfolded = true;
+  /* A copy (a fork) that gathers them where it was to tell its own reads
+   * reports those itself, as its parent did. */
+  if (observed_directory && observed_pid == getpid() && observed_path[0] != '\0' &&
+      strcmp(observed_directory, directory) == 0) {
+    (void)unlink(observed_path);
+    observed_path[0] = '\0';
+    free(observed_directory);
+    observed_directory = NULL;
+  }
+  tell_at_exit();
+  return set_children_value(signature(), directory);
 }
 
 /* Tells the test that started this process what it read of its program,
@@ -360,18 +472,32 @@ static void start_observed (void) {
  * process -- a child that shares this one's memory and is about to exec,
  * which changes none of it -- or has told already. */
 static void report_observed (void) {
-  char made[sizeof observed_path];
+  char made[COSMIC_LOADS_PATH];
   const char *path = made;
   if (observed_path[0] != '\0' && observed_pid == getpid()) {
     path = observed_path;
-  } else if (!make_observed(made)) {
+  } else if (!make_loads(observed_directory, made)) {
     return;
   }
   int fd = open(path, O_WRONLY | O_APPEND | O_CLOEXEC);
   if (path == observed_path) observed_path[0] = '\0';
   if (fd < 0) return;
   cosmic_store_write_observed(fd);
-  close(fd);
+  if (observed_pid != getpid()) {
+    close(fd);
+    return;
+  }
+  if (told_fd >= 0) close(told_fd);
+  told_fd = fd;
+}
+
+void cosmic_coverage_went_on (void) {
+  static const char said[] = "all it went on after a start in its place that failed\n";
+  if (told_fd < 0 || observed_pid != getpid()) return;
+  /* With no room to say it, the file goes without its `end`. */
+  if (write(told_fd, said, sizeof said - 1) != (ssize_t)(sizeof said - 1)) (void)!ftruncate(told_fd, 0);
+  close(told_fd);
+  told_fd = -1;
 }
 
 void cosmic_coverage_report (void) {
@@ -385,7 +511,7 @@ void cosmic_coverage_report (void) {
    * there (core/sandbox_root.c's `start_unveiled`). */
   char path[4096];
   int length = snprintf(path, sizeof path, "%s/%ld.%u.XXXXXX",
-                        children_entry + sizeof CHILDREN_NAME + SIGNATURE_SIZE + 1,
+                        children_directory,
                         (long)getpid(), reported++);
   if (length < 0 || (size_t)length >= sizeof path) return;
   int fd = mkostemp(path, O_CLOEXEC);
@@ -707,26 +833,33 @@ static int coverage_children (lua_State *L) {
 
 void cosmic_coverage_prepare (void) {
   const char *children = getenv(CHILDREN_NAME);
-  if (children && children[0] && !observed_directory && set_children_value(children)) {
-    unsetenv(CHILDREN_NAME);
-    const char *value = children_entry + sizeof CHILDREN_NAME;
-    if (value[SIGNATURE_SIZE] != ':') return;
+  if (!children || observed_directory) return;
+  /* The value as it was: unsetenv may free what getenv answered. */
+  char *value = strdup(children);
+  unsetenv(CHILDREN_NAME);
+  char *file = value ? strchr(value, ':') : NULL;
+  char *directory = file ? strchr(file + 1, ':') : NULL;
+  if (directory && file == value + SIGNATURE_SIZE) {
+    *file++ = '\0';
+    *directory++ = '\0';
+    if (!set_children_value(value, directory)) goto done;
     /* What it reads of its program is told whatever its core: the names of
-     * modules are no build's own, and a process that told nothing would
-     * look like none started. */
-    observed_directory = strdup(value + SIGNATURE_SIZE + 1);
-    start_observed();
-    /* A fork that does not exec makes its own, so that one killed is told. */
-    (void)pthread_atfork(NULL, NULL, start_observed);
-    atexit(cosmic_coverage_report);
+     * modules are no build's own. */
+    tell_at_exit();
+    if (strcmp(file, VOUCHED) != 0) observed_directory = strdup(directory);
+    int length = snprintf(observed_path, sizeof observed_path, "%s/%s", directory, file);
+    if (strcmp(file, NO_FILE) == 0 || !observed_directory || length < 0 || (size_t)length >= sizeof observed_path) observed_path[0] = '\0';
+    observed_pid = getpid();
     /* The C it ran is passed on by any core, but told only by one of the
      * same build, whose lines are the test's. */
-    if (strncmp(value, signature(), SIGNATURE_SIZE) != 0) return;
+    if (strcmp(value, signature()) != 0) goto done;
     reports = 1;
 #ifdef COSMIC_NATIVE_COVERAGE
     if (native_count) native_ever = calloc(native_count, 1);
 #endif
   }
+  done:
+  free(value);
 }
 
 void cosmic_coverage_install (lua_State *L) {

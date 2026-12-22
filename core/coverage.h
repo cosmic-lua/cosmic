@@ -10,6 +10,9 @@
 #ifndef COSMIC_COVERAGE_H
 #define COSMIC_COVERAGE_H
 
+#include <stdbool.h>
+#include <sys/types.h>
+
 #include "lua.h"
 
 /* Install once on the main thread, before running any Lua code. The collector
@@ -37,8 +40,38 @@ int cosmic_open_budget (lua_State *L);
  * new array of the same entries plus the names that tell them where:
  * free it, not its entries, when it differs from `envp`.
  * Built before a child starts, since the child, on this process's memory
- * on Linux, may not allocate. */
+ * on Linux, may not allocate. It makes the file the process tells its
+ * reads of the program in, so one array is for one start. */
 char **cosmic_coverage_environment (char **envp);
+
+/* The most bytes of the path of a file a process tells its reads in. */
+#define COSMIC_LOADS_PATH 4096
+
+/* Writes to `path` the file cosmic_coverage_environment made for the
+ * process `envp` is to start, or "" for none: where the start then fails,
+ * no process tells its reads there and the caller removes it. */
+void cosmic_coverage_told_in (char **envp, char path[static COSMIC_LOADS_PATH]);
+
+/* Tells, after a report made for an `execve` that then failed, a read of
+ * every module: what this process reads from here is told at its end, and
+ * nowhere should it be killed before. */
+void cosmic_coverage_went_on (void);
+
+/* Whether a test gathers what this process reads of its program, in a
+ * report of its own or, as a worker's, with its processes'. */
+bool cosmic_coverage_gathered (void);
+
+/* Whether `envp`, as a program gave it, names the variable of the test's
+ * directory empty: it takes what the process reads into its own account
+ * itself (cosmic_store_observe_all, the raw store's `fold_observed`). */
+bool cosmic_coverage_vouched (char **envp);
+
+/* Around a fork whose child runs on as this program: the first makes the
+ * file the child tells its reads in, while a failure can still be told by
+ * this process; the second, in both after it, given what `fork` answered,
+ * has the child take it, or drops it where there is no child. */
+void cosmic_coverage_before_fork (void);
+void cosmic_coverage_forked (pid_t pid);
 
 /* In a process a test started, arranges for it to report the C it runs
  * ([`cosmic_coverage_report`]) and hides how from everything after. Called

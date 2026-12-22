@@ -73,6 +73,17 @@ local record shared_verdicts
     elapsed_ns: integer
   end
 
+  --- What a test that runs the program read of the program's modules when it last passed, to keep or as kept.
+  record Read
+    --- Its key with the program's modules left out ([`internal.build.test_key`]'s `observed_lookup`).
+    rest_key: string
+    --- The modules' names, a line each, and the digest of what the program held of them.
+    names: string
+    digest: string
+    --- The key of the verdict it passed under.
+    verdict: string
+  end
+
   --- How many rows the cache holds, and how many of them are of the
   --- tests a run looked up (`census`).
   record Census
@@ -111,6 +122,10 @@ local record shared_verdicts
     --- `address`): kept, or stamped as relied on, so a checkout without
     --- the store keys its tests without writing it ([`store_digest`]).
     stores?: mut {string:string}
+    --- What the tests that ran the program and passed read, and the `rest_key` of each that did not pass or whose
+    --- reads are not known, whose row goes.
+    mut reads?: mut {Read}
+    mut unread?: mut {string}
   end
 end
 
@@ -157,6 +172,10 @@ local declared <const> = cache_formats.declared
 --- names one store's bytes wherever it is written, and a checkout can
 --- key a test by a store it has not written. Bounded as `declared` is.
 local stores <const> = cache_formats.stores
+
+--- The table of what each test that runs the program read of its modules: `observed_v1`. A row names the verdict it
+--- was reached with, and is stamped as relied on whenever that is, so the two are kept and dropped together.
+local observed <const> = cache_formats.observed
 
 local text = bind.text
 local packed_text = raw_text.packed
@@ -242,9 +261,9 @@ end
 local function prepare(db: Sqlite.Handle): boolean, string
   local rows, trouble = db:rows(
     "SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('" .. declared ..
-      "', '" .. stores .. "')")
+      "', '" .. stores .. "', '" .. observed .. "')")
   if rows == nil then return false, tostring(trouble) end
-  if #rows > 1 then
+  if #rows > 2 then
     local named, named_trouble = has_parts(db)
     if named == nil then return false, named_trouble end
     if named then return true, "" end
@@ -300,6 +319,17 @@ function shared_verdicts.declared(cache: shared_verdicts.Cache,
   if row == nil then return nil, "" end
   return { kept = row:text(1),
     elapsed_ns = row:integer(2) }, ""
+end
+
+--- What the test of `rest_key` read of the program's modules when it last passed, or nil.
+function shared_verdicts.read_of(cache: shared_verdicts.Cache, rest_key: string): shared_verdicts.Read?, string
+  local rows, trouble = cache.db:rows(
+    "SELECT CAST(inflate(names) AS TEXT), digest, verdict FROM " .. observed .. " WHERE rest_key = ?1",
+    { text(rest_key) })
+  if rows == nil then return nil, tostring(trouble) end
+  local row = rows[1]
+  if row == nil then return nil, "" end
+  return { rest_key = rest_key, names = row:text(1), digest = row:text(2), verdict = row:text(3) }, ""
 end
 
 --- The digest of the bytes of the closure store at `address`, as a run
@@ -501,6 +531,21 @@ function shared_verdicts.settle(cache: shared_verdicts.Cache, origin: string,
           { { integer = now_ns }, text(key), text(parts) })
         if not ok then return false, tostring(trouble) end
       end
+      local ok, trouble = db:run("UPDATE " .. observed .. " SET used_ns = ?1 WHERE verdict = ?2",
+        { { integer = now_ns }, text(key) })
+      if not ok then return false, tostring(trouble) end
+    end
+    for _, rest_key in ipairs(owed.unread or {}) do
+      local ok, trouble = db:run("DELETE FROM " .. observed .. " WHERE rest_key = ?1", { text(rest_key) })
+      if not ok then return false, tostring(trouble) end
+    end
+    for _, read in ipairs(owed.reads or {}) do
+      local names, deflate_trouble = deflate(read.names)
+      if names == nil then return false, deflate_trouble end
+      local ok, trouble = db:run("INSERT OR REPLACE INTO " .. observed ..
+          " (rest_key, names, digest, verdict, used_ns) VALUES (?1, ?2, ?3, ?4, ?5)",
+        { text(read.rest_key), { blob = names }, text(read.digest), text(read.verdict), { integer = now_ns } })
+      if not ok then return false, tostring(trouble) end
     end
     local stored = owed.stores or {}
     local addresses: mut {string} = {}
@@ -519,7 +564,8 @@ function shared_verdicts.settle(cache: shared_verdicts.Cache, origin: string,
         { text(address), text(digest), { integer = now_ns } })
       if not ok then return false, tostring(trouble) end
     end
-    local bounds: {Bound} = { { name = declared, key = "key" }, { name = stores, key = "address" } }
+    local bounds: {Bound} = { { name = declared, key = "key" }, { name = stores, key = "address" },
+      { name = observed, key = "rest_key" } }
     for _, bound in ipairs(bounds) do
       local name, key = bound.name, bound.key
       local aged, age_trouble = db:run("DELETE FROM " .. name .. " WHERE used_ns < ?1",

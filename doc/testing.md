@@ -1208,7 +1208,9 @@ code under test may keep a cache outside them, such as a directory under
 finds it missing, cannot keep what it would write there, and never hits
 it. This is by design. A cache that could change a result would make a verdict turn on what its key does
 not name. `caches` in [`Test.policy`] admits only `"zig"` and `"bootstrap"`,
-whose contents are addressed by what they hold and never change a result.
+whose contents are addressed by what they hold and never change a result, and
+only for the tests of cosmic's own tree: later runs execute what those caches
+hold, so a sandboxed test of any other project that asks for one fails.
 
 Give the code a seam instead. Take the cache's path as a parameter or an
 option, and have the test pass a directory under its `tmp`. Then the test

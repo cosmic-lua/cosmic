@@ -87,6 +87,11 @@ void cosmic_store_write_observed (int fd);
  * that opens the program's file does (core/syscalls_fs.c). */
 void cosmic_store_observe_all (const char *why);
 
+/* Tells that this process opened its program's own file, as a read of every
+ * module, but in a read told as one of named modules (the raw store's
+ * `observed_as`). */
+void cosmic_store_observe_file (void);
+
 /* Set while this process gathers the reports of what the processes it
  * starts read and has not taken them into its own (the store's
  * `fold_observed`): what it tells then is a read of every module. */

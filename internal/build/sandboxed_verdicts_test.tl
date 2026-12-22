@@ -243,10 +243,7 @@ end
 end
 
 --- A checkout whose tests run this program: one that declares `tool`,
---- and two that do not, which must find it refused: one of them
---- declares the `bootstrap` cache, where a portable cosmic extracts its
---- cores, and is given cores of its own rather than the ones this
---- program's core is among.
+--- and one that does not, which must find it refused.
 local function tool_checkout(root: string)
   assert(Fs.mkdirs(root .. "/suite"))
   assert(Fs.mkdirs(support.build_dir(root) .. "/bin"))
@@ -303,31 +300,25 @@ local function test_is_refused_the_tool()
 end
 ]]
   assert(Fs.write(root .. "/suite/undeclared_test.tl", started .. refused))
-  assert(Fs.write(root .. "/suite/bootstrap_test.tl", started .. [[
-Test.policy { grants = { { path = "/cache/bootstrap", letters = "rwxc" } } }
-]] .. refused))
 end
 
 --- Sandboxed, a test that runs this program undeclared is refused it,
---- whether or not it declares the `bootstrap` cache, and one that
---- declares `tool` runs again when the tool changes -- the tool's own
---- modules, which it runs, are none of its closure's -- where the others
---- stand, keyed by nothing of it.
+--- and one that declares `tool` runs again when the tool changes -- the
+--- tool's own modules, which it runs, are none of its closure's -- where
+--- the other stands, keyed by nothing of it.
 local function test_a_sandboxed_test_runs_the_tool_only_declared(tmp: string)
   local root = tmp .. "/root"
   tool_checkout(root)
   local env = environment(tmp .. "/cache/verdicts.db")
-  -- The `bootstrap` cache, made where the runner can make it.
-  env["XDG_CACHE_HOME"] = tmp .. "/cache"
   local first = run(root, tmp .. "/first.out", env, nil, true)
   skip_if_unsandboxed(first)
-  assert(first:find("test: %d+ tests? passed in ") and first:find("3 ran, 0 stood", 1, true), first)
+  assert(first:find("test: %d+ tests? passed in ") and first:find("2 ran, 0 stood", 1, true), first)
   local again = run(root, tmp .. "/again.out", env)
-  assert(again:find("0 ran, 3 stood", 1, true), again)
+  assert(again:find("0 ran, 2 stood", 1, true), again)
   -- The tool rebuilt: what declares it runs again.
   assert(Fs.write(support.build_dir(root) .. "/bin/stand-in", "two\n"))
   local rebuilt = run(root, tmp .. "/rebuilt.out", env)
-  assert(rebuilt:find("1 ran, 2 stood", 1, true), rebuilt)
+  assert(rebuilt:find("1 ran, 1 stood", 1, true), rebuilt)
 end
 
 --- This program, rebuilt at `path` with `statements` run on the

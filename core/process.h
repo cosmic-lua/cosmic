@@ -88,6 +88,11 @@ extern _Atomic pid_t cosmic_own_pid;
 /* Opens the table as the raw [`internal.cosmic.process`] module. */
 int cosmic_open_process (lua_State *L);
 
+/* Tells a test that started this process, where the program at `path`,
+ * started now or about to replace this one, is not this program, that what
+ * it reads is not known (core/store.h's `cosmic_store_observe_all`). */
+void cosmic_observe_started (lua_State *L, const char *path);
+
 /* Records the working directory the runtime was entered in, for
  * `relaunch`'s `cwd`. */
 void cosmic_process_entered (void);
