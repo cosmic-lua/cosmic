@@ -144,3 +144,55 @@ local function test_a_file_changed_since_a_killed_run_is_left_alone(tmp: string)
   assert(ran.err:find("suite/gate.tl changed while it was mutated; left as it is", 1, true), ran.err)
   assert(assert(Fs.read(root .. "/suite/gate.tl")) == edited, "an edit was written over")
 end
+
+--- A module reached only by the tests of the module that imports it is judged by those, after its own let the mutant
+--- through; a chosen test module that fails on the file as it is judges nothing, and is said to be left out.
+local function test_a_later_stage_judges_what_the_first_lets_through(tmp: string)
+  local root = project(tmp)
+  assert(Fs.write(root .. "/suite/door.tl", "local gate = require(\"suite.gate\")\n\nlocal record door\nend\n\n" ..
+      "function door.open(n: integer): boolean\n  local open, _ = gate.check(n)\n  return open\nend\n\n" ..
+      "return door\n"))
+  assert(Fs.write(root .. "/suite/door_test.tl", "local door = require(\"suite.door\")\n\n" ..
+      "local function test_open()\n  assert(not door.open(500))\nend\n"))
+  assert(Fs.write(root .. "/suite/gate_bad_test.tl", "local gate = require(\"suite.gate\")\n\n" ..
+      "local function test_bad()\n  assert(not gate.check(5))\nend\n"))
+  -- One that does not load, and one a guide holds, are left out as one whose test fails is.
+  assert(Fs.write(root .. "/suite/gate_load_test.tl", "local _ = require(\"suite.gate\")\n\n" ..
+      "local function test_load()\n  assert(true)\nend\n\nerror(\"no\")\n"))
+  assert(Fs.mkdirs(root .. "/doc/guides"))
+  assert(Fs.write(root .. "/doc/guides/gate.md", "# gate\n\n```teal\nlocal gate = require(\"suite.gate\")\n" ..
+      "local open, _ = gate.check(5)\nprint(open)\n```\n\n```output\nfalse\n```\n"))
+  local ran = invoke(root, tmp, { "--mutate", "suite/gate.tl:6" })
+  assert(ran.result.ok, ran.out .. ran.err)
+  assert(ran.out:find("suite/gate.tl:6 caught: test: FAIL  suite.door_test test_open", 1, true), ran.out .. ran.err)
+  for _, bad in ipairs({ "suite/gate_bad_test.tl", "suite/gate_load_test.tl", "doc/guides/gate.md" }) do
+    assert(ran.err:find(bad .. " fails on suite/gate.tl as it is", 1, true), bad .. " was not left out: " .. ran.err)
+  end
+  assert(assert(Fs.read(root .. "/suite/gate.tl")) == GATE, "the run left the file changed")
+  local named = invoke(root, tmp, { "--mutate", "suite/gate.tl:6", "suite/gate_bad_test.tl" })
+  assert(named.result.code == 1 and named.err:find("the tests fail on suite/gate.tl as it is", 1, true) ~= nil,
+    named.out .. named.err)
+end
+
+--- An edit made to the file while a run goes is never written over: the run stops, and leaves the edit.
+local function test_an_edit_made_during_a_run_is_kept(tmp: string)
+  local root = project(tmp)
+  local edited = GATE .. "-- an edit\n"
+  assert(Fs.write(root .. "/suite/gate_edit_test.tl", "local Fs = require(\"cosmic.fs\")\n" ..
+      "local _ = require(\"suite.gate\")\n\nlocal function test_edit()\n" ..
+      "  assert(Fs.write([[" .. root .. "/suite/gate.tl]], [==[\n" .. edited .. "]==]))\nend\n"))
+  local ran = invoke(root, tmp, { "--mutate", "suite/gate.tl:6" })
+  assert(ran.result.code == 5, ran.out .. ran.err)
+  assert(ran.err:find("suite/gate.tl changed while it was mutated; left as it is", 1, true), ran.err)
+  assert(assert(Fs.read(root .. "/suite/gate.tl")) == edited, "the edit was written over")
+end
+
+--- Where every test chosen fails on the file as it is, no test can judge a mutant, and the run fails as where the tests
+--- named by hand do.
+local function test_a_run_with_no_test_left_fails(tmp: string)
+  local root = project(tmp)
+  assert(Fs.write(root .. "/suite/gate_test.tl", (GATE_TEST:gsub("assert%(fine%)", "assert(not fine)"))))
+  local ran = invoke(root, tmp, { "--mutate", "suite/gate.tl:6" })
+  assert(ran.result.code == 1 and ran.err:find("no test is left to judge suite/gate.tl", 1, true) ~= nil,
+    ran.out .. ran.err)
+end

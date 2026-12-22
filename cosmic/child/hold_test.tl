@@ -73,3 +73,48 @@ local function test_root_shared_copies_no_start_dated_for_thirty_days_are_remove
   local left = table.concat(assert(Fs.list(dir)), " ")
   assert(left == ".lock core-dir core-kept core-link core-recent core-running", left)
 end
+
+--- A grant of `x` on this process's own core is what a copy of the core stands for; the core itself is no copy, so
+--- no grant is said to give it by the file it copies.
+local function test_the_core_itself_is_no_copy_a_grant_gives()
+  local started = assert(Proc.relaunch())
+  local own = assert(started.argv[1])
+  local grants: {Rules.Path} = { { path = own, letters = "rx" } }
+  assert(Hold.copies_granted_core("/another/copy", grants, nil), "a copy of a granted core")
+  assert(not Hold.copies_granted_core(own, grants, nil), "the core itself")
+end
+
+--- The bind of a cap that leaves no `x` runs nothing, beneath a grant that gives `x`; one that leaves `x` runs.
+local function test_a_caps_bind_runs_only_what_the_cap_leaves(tmp: string)
+  assert(Fs.mkdirs(tmp .. "/shut"))
+  assert(Fs.mkdirs(tmp .. "/open"))
+  local merged: Rules.Policy = { grants = {
+    { path = tmp, letters = "rwx" },
+    { at_most = tmp .. "/shut", letters = "r" },
+    { at_most = tmp .. "/open", letters = "rx" },
+  } }
+  local root = assert(Hold.root_of(merged, tmp, {}, true, false, {}))
+  local noexec: mut {string: boolean} = {}
+  for _, bind in ipairs(assert(root.binds)) do
+    noexec[bind.at or bind.path] = bind.noexec == true
+  end
+  assert(noexec[tmp .. "/shut"] == true, "a cap with no x is bound to run")
+  assert(noexec[tmp .. "/open"] == false, "a cap with x is not bound to run")
+end
+
+--- A host program, which has no core to start past its own start, relaunches as nothing, and says no reason; a user
+--- other than this process's is handed no copy of a program that is not a cached core.
+local function test_a_program_with_no_cached_core_is_not_relaunched_past_its_start()
+  local host, host_why = Hold.relaunch_from({ argv = { "/usr/bin/cosmic" }, env = {}, fds = {} }, nil)
+  assert(host == nil and host_why == "", host_why)
+  local core, core_why = Hold.relaunch_from({ argv = { "/x/other", "--database", "/db" }, env = {}, fds = {} },
+    { uid = 65534, gid = 65534 })
+  assert(core == nil and core_why == "/x/other is not a cached core of this program", core_why)
+end
+
+--- A look at a descriptor that raises for another reason than that the runtime retains it is raised on, not told as
+--- one the runtime retains.
+local function test_a_descriptor_that_cannot_be_one_is_raised()
+  local ok, why = pcall(Hold.nest_descriptors, { [0] = 1 << 40 })
+  assert(not ok and tostring(why):find("retain", 1, true) == nil, tostring(why))
+end

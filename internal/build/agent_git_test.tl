@@ -65,6 +65,29 @@ local function test_a_snippet_commits_but_cannot_write_dot_git()
   assert(#status.staged == 0 and #status.unstaged == 1 and status.unstaged[1]!.path == "b.txt", "b.txt left alone")
 end
 
+--- A snippet that asks the agent past Host's own functions, with a path or a message that is no string, is refused by
+--- the agent, and nothing is staged or committed.
+local function test_a_git_call_with_an_argument_of_another_type_is_refused()
+  local dir = assert(Fs.mkdtemp("agent-git-"))
+  repository(dir)
+  local w = Worker.new()
+  local context: Tools.Context = { cwd = dir, worker = w,
+    policy = assert(Policy.of(dir, { mode = "write", network = false, grants = {} })) }
+  local r = Tools.run("run", { code = [[
+local Host = require("cosmic.agent.host")
+local Json = require("cosmic.json")
+Host.write("a.txt", "one\nmore\n")
+local _, path_why = Host.call("git.add", { paths = Json.array({ "a.txt", 7 }) })
+local _, message_why = Host.call("git.commit", { message = 7 })
+return tostring(path_why) .. "; " .. tostring(message_why)
+]] }, context)
+  Worker.close(w)
+  assert(not r.is_error, r.text)
+  assert(r.text:find("git.add: a path is no string; host: git.commit: git.commit: the call has no message", 1, true) ~= nil,
+    r.text)
+  assert(#assert(assert(Git.open(dir)):status()).staged == 0, "a refused call staged a file")
+end
+
 local NEW_REPOSITORY <const> = [[
 local Fs = require("cosmic.fs")
 local made, _ = Fs.mkdirs(".git/hooks")
@@ -131,8 +154,10 @@ local pushed = Host.git_push("agent/more")
 local pull = Host.github_pr({ branch = pushed.branch, title = "More", body = "Why." })
 local _, outside = pcall(Host.git_push, "main")
 local _, bodiless = Host.call("github.pr", { branch = pushed.branch, title = "More", body = 7 })
+local _, untitled = Host.call("github.pr", { branch = pushed.branch, body = "Why." })
+local _, unbranched = Host.call("git.push", { branch = 7 })
 return { oid = pushed.oid, number = pull.number, url = pull.url, outside = tostring(outside),
-  bodiless = tostring(bodiless) }
+  bodiless = tostring(bodiless), untitled = tostring(untitled), unbranched = tostring(unbranched) }
 ]]
 
 --- A snippet pushes HEAD to a prefixed branch and opens a pull request of it; the agent's process holds the token,
@@ -164,6 +189,8 @@ local function test_a_snippet_pushes_and_opens_a_pull_request()
   assert(r.text:find("does not start with agent/", 1, true) ~= nil, r.text)
   -- A body that is no string is refused before any pull request is asked for.
   assert(r.text:find("github.pr: the body is no string", 1, true) ~= nil, r.text)
+  assert(r.text:find("github.pr: the call has no title", 1, true) ~= nil, r.text)
+  assert(r.text:find("git.push: the call names no branch", 1, true) ~= nil, r.text)
   assert(#asked == 1 and asked[1] == "POST https://api.github.com/repos/o/r/pulls Bearer t", tostring(asked[1]))
   assert(none.is_error and none.text:find("no GitHub credential is set", 1, true) ~= nil, none.text)
   assert(unwritten.is_error and unwritten.text:find("read the working directory alone", 1, true) ~= nil,
