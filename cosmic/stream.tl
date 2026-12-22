@@ -44,22 +44,12 @@ local record Stream
     skip?: function(Reader, n: integer): (true) | (nil, Failure)
   end
 
-  interface Writer
-    --- Takes one chunk; nil and a [`Failure`] when it cannot.
-    write: function(Writer, string): (true) | (nil, Failure)
-    --- Commits what was written. Safe to call more than once.
-    close: function(Writer): (true) | (nil, Failure)
-    --- Discards what was written, where that means anything. Safe to
-    --- call more than once.
-    abort: function(Writer): (true) | (nil, Failure)
-  end
+  --- What takes bytes a chunk at a time, and then keeps them (`close`)
+  --- or discards them (`abort`); see the module's description.
+  type Writer = Fs.Writer
 
   --- What [`Stream.create`] returns: a Writer that can also `sync`.
-  interface FileWriter is Writer
-    --- Flushes what was written to storage, so that the rename `close`
-    --- makes cannot reach it before the data does.
-    sync: function(FileWriter): (true) | (nil, Failure)
-  end
+  type FileWriter = Fs.Staged
 
   --- Which direction of a [`Duplex`] its `shutdown` ends.
   enum Shutdown
@@ -380,8 +370,8 @@ local closed_writer <const> = "stream: the writer is closed"
 --
 -- * A record's `is` clause (not the `is` operator) takes only interfaces,
 --   so a public type that a record here implements is an interface
---   (FileWriter, FdWriter, Collector, Hashing, Lines and Sticky), whatever
---   fields it documents.
+--   (FdWriter, Collector, Hashing, Lines and Sticky), whatever fields it
+--   documents.
 -- * An interface method declared with an unnamed receiver
 --   (`read: function(Reader, ...)`, as here) takes the interface itself,
 --   and `function Rec:m` is checked against it as it stands, which a
@@ -1267,27 +1257,6 @@ function Stream.to_fd(fd: integer, opts?: Stream.FdOptions): Stream.FdWriter
   return w
 end
 
-local class StagedWriter is Stream.FileWriter
-  staged: Fs.Staged
-
-  function write(self, data: string): (true) | (nil, Failure)
-    return self.staged:write(data)
-  end
-
-  function sync(self): (true) | (nil, Failure)
-    return self.staged:sync()
-  end
-
-  function close(self): (true) | (nil, Failure)
-    return self.staged:close()
-  end
-
-  function abort(self): (true) | (nil, Failure)
-    self.staged:abort()
-    return true
-  end
-end
-
 --- A Writer over a file at `path`: bytes go to a temporary neighbor,
 --- which is renamed onto `path` only when `close` succeeds, so a
 --- reader of `path` never sees a partial write. A write or close
@@ -1296,13 +1265,7 @@ end
 --- This is [`Fs.create`], which says more of the file, and its Failure
 --- is Fs.create's, its errno kept.
 function Stream.create(path: string, mode?: integer): (Stream.FileWriter) | (nil, Failure)
-  local file, trouble = Fs.create(path, mode)
-  if file == nil then return nil, trouble end
-  -- Teal's interfaces are nominal, and cosmic.fs, a harness module,
-  -- does not require this module (see its note on its own loops), so its
-  -- Staged is no Stream.Writer of ours: this adapter makes it one.
-  local w: StagedWriter = { staged = file }
-  return w
+  return Fs.create(path, mode)
 end
 
 local class CollectWriter is Stream.Collector

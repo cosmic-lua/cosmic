@@ -140,7 +140,7 @@ local class Dir is Store.State
     if ok ~= nil then ok, why4 = file:sync() end
     if ok ~= nil then ok, why4 = file:close() end
     if ok == nil then
-      file:abort()
+      local _, _ = file:abort()
       return nil, Failure.within(why4!, "tailnet: the state")
     end
     values[name] = value
