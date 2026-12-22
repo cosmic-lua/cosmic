@@ -17,7 +17,7 @@ local fixture = require("internal.build.child_lua_fixture")
 local Bench = require("cosmic.bench")
 local GitFixture = require("internal.build.git_fixture")
 
-Test.policy{ profiles = { "cosmic" }, grants = { { path = "testdata/git", letters = "r" }, { path = "/etc/passwd", letters = "r" } } }
+Test.policy{ profiles = { "cosmic" }, grants = { { path = "testdata/git", letters = "r" }, { path = "/etc/passwd", letters = "r" }, { calls = "setid" } } }
 
 --- HEAD, HEAD~1 and HEAD~2 of the scratch repository, its tag `v1`
 --- (an annotated tag, so its own object) and HEAD~2's a.txt.
@@ -1405,6 +1405,73 @@ local function test_shared_repository_gives_the_index_its_mode(tmp: string)
   local added, why = assert(Git.open(root)):add({ "a" })
   assert(added == nil and tostring(why):find("core.sharedRepository is 0060", 1, true) ~= nil, tostring(why))
   assert(not assert(Fs.status(root .. "/.git/index.lock")).exists, "the lock is left")
+end
+
+--- core.sharedRepository gives what git shares of a repository the mode git gives it: loose objects, packs, refs, reflogs,
+--- a linked worktree's HEAD, and each directory made for them, with its setgid bit. One that was there keeps its mode.
+local function test_shared_repository_covers_the_store_and_the_logs(tmp: string)
+  -- A system may refuse the setgid bit, or drop it, where the directory's group is not this user's.
+  assert(Fs.mkdirs(tmp .. "/probe"))
+  assert(sys.chmod(tmp .. "/probe", 0x1F8))
+  local _, _ = sys.chmod(tmp .. "/probe", 0x5F8)
+  local refused = 0x400 & ~assert(Fs.stat(tmp .. "/probe")).mode
+  local packs = "testdata/git/scratch/dotgit/objects/pack/"
+  local pack = ""
+  for _, name in ipairs(assert(Fs.list(packs))) do
+    if name:sub(-5) == ".pack" then pack = assert(Fs.read(packs .. name)) end
+  end
+  for value, want in pairs({ ["group"] = { dir = 0x5F8, file = 0x1B0, object = 0x120 },
+      ["all"] = { dir = 0x5FD, file = 0x1B4, object = 0x124 }, ["0640"] = { dir = 0x5E8, file = 0x1A0, object = 0x120 },
+      ["0600"] = { dir = 0x1C0, file = 0x180, object = 0x100 } }) do
+    local root = tmp .. "/" .. value
+    empty(root, "main")
+    local config = assert(Fs.read(root .. "/.git/config"))
+    put(root, ".git/config", config .. "[core]\n\tsharedRepository = " .. value .. "\n")
+    local before = assert(Fs.stat(root .. "/.git/refs/heads")).mode
+    put(root, "a", value .. "\n")
+    local repo = assert(Git.open(root))
+    assert(repo:add({ "a" }))
+    local oid = assert(repo:commit({ message = "one", author = WHO, committer = WHO }))
+    assert(repo:branch("x/y", WHO))
+    assert(repo:index_pack(pack))
+    assert(repo:worktree_add(tmp .. "/p-" .. value .. "/wt-" .. value, "HEAD"))
+    --- Raises unless `path` has the bits a named value adds, or exactly those of an octal one.
+    local function has(path: string, bits: integer)
+      local mode = assert(Fs.stat(root .. "/.git/" .. path)).mode & 0xFFF
+      assert(if value:sub(1, 1) == "0" then mode == bits else mode & bits == bits end,
+        value .. " " .. path .. " " .. string.format("%o", mode))
+    end
+    local object = "objects/" .. oid:sub(1, 2)
+    for _, dir in ipairs({ object, "objects/pack", "logs", "logs/refs/heads", "logs/refs/heads/x", "refs/heads/x", "worktrees" }) do
+      has(dir, want.dir & ~refused | before & 0x400)
+    end
+    for _, dir in ipairs({ "p-" .. value, "p-" .. value .. "/wt-" .. value }) do
+      has("../../" .. dir, want.dir & ~refused | before & 0x400)
+    end
+    for _, file in ipairs({ "index", "logs/HEAD", "logs/refs/heads/main", "refs/heads/main", "refs/heads/x/y",
+        "worktrees/wt-" .. value .. "/HEAD", "worktrees/wt-" .. value .. "/index" }) do
+      has(file, want.file)
+    end
+    has(object .. "/" .. oid:sub(3), want.object)
+    for _, name in ipairs(assert(Fs.list(root .. "/.git/objects/pack"))) do
+      has("objects/pack/" .. name, want.object)
+      assert(assert(Fs.stat(root .. "/.git/objects/pack/" .. name)).mode & 0x92 == 0, name .. " is writable")
+    end
+    assert(assert(Fs.stat(root .. "/.git/refs/heads")).mode == before, "a directory that was there")
+    assert(sys.chmod(root .. "/.git/logs/HEAD", 0x1A4))
+    put(root, "a", "two\n")
+    assert(repo:add({ "a" }))
+    assert(repo:commit({ message = "two", author = WHO, committer = WHO }))
+    has("logs/HEAD", want.file)
+  end
+  -- The mode is set before the file has its name, so a mode refused leaves no file.
+  local root = tmp .. "/refused"
+  empty(root, "main")
+  assert(Fs.mkdirs(root .. "/.git/objects/pack"))
+  put(root, ".git/config", assert(Fs.read(root .. "/.git/config")) .. "[core]\n\tsharedRepository = 0040\n")
+  local kept, why = assert(Git.open(root)):index_pack(pack)
+  assert(kept == nil and tostring(why):find("core.sharedRepository is 0040", 1, true) ~= nil, tostring(why))
+  assert(#assert(Fs.list(root .. "/.git/objects/pack")) == 0, "a file is left")
 end
 
 --- A checkout records what the tree holds and the stat data of the file it wrote, with no second read of it: where
