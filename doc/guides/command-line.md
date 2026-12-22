@@ -15,7 +15,8 @@ library. No tree is built. The chunk is checked as a file is, but an
 unused name and a `c and x or y` are let pass, and one
 the checker refuses does not run: its messages are printed and `-e`
 exits 4, the status of code that did not compile. It takes the library by `require("cosmic.json")`, with a
-literal name, as a file does, and the tool's own modules the same way.
+literal name, as a file does, and the tool's own modules the same way,
+but for its raw tables (`internal.cosmic.*`) and its loaders.
 It requires a module of the working directory as a file at the root of
 that tree does: `require("util")` reads `util.tl` (or `util/init.tl`),
 which is checked with the chunk. Nothing is bound for it. The words after

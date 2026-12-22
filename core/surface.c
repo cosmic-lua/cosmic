@@ -656,11 +656,15 @@ static int open_compiled (lua_State *L) {
  * public modules that wrap them. */
 static const char internal_prefix[] = "internal.cosmic";
 
-/* The tool's modules that run a name or a text their caller chose as a
- * chunk of the tree, which is served the raw tables: one would hand them
- * to a chunk that asks it. */
+/* The tool's modules that run a name, a text, a file or a store their
+ * caller chose as chunks of the tree, which are served the raw tables:
+ * one would hand them to a chunk that asks it. The checker refuses a
+ * project the same (internal/build/project_refusals.tl's `loaders`,
+ * which core/load_env_test.tl holds this list to). */
 static const char *const tree_loaders[] = {
-  "internal.build.load_module", "internal.build.standalone", NULL,
+  "internal.build.load_module", "internal.build.standalone",
+  "internal.build.test_worker", "cmd.cosmic.dispatch", "cmd.cosmic.main",
+  NULL,
 };
 
 /* Whether `name` is a module served only to the tree's own code: one
@@ -710,13 +714,12 @@ static bool asked_by_tree (lua_State *L) {
           strcmp(ar.namewhat, "field") == 0);
 }
 
-/* Lua's `require` (upvalue 1), except that a `tree_only` module is served
- * only where a tree chunk calls it (asked_by_tree). The checker refuses a
- * `require` of the raw tables in a project's code
+/* Lua's `require` (upvalue 1), except that a module kept to the tree
+ * (tree_only) is served only where a tree chunk calls it (asked_by_tree).
+ * The checker refuses a `require` of one in a project's code
  * (internal/build/project_refusals.tl), but no checker read the text a
  * program hands to `load`, which may name any module through a `require`
- * its environment holds. A public module that requires its raw
- * table on such a chunk's behalf is its own caller, and is served. What
+ * its environment holds. A public module that requires its raw table on such a chunk's behalf is its own caller, and is served. What
  * counts is the source a chunk carries, which a stripped dump drops ("=?",
  * refused) and bytecode attached unchecked may name as it likes; such
  * bytecode is trusted whole already. */

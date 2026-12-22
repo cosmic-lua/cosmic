@@ -8,7 +8,7 @@
 --- than text, which with an environment of its own loads bytecode no checker read. So a project says none of them:
 ---
 --- - `require` is called with one literal name, as `require("m")` or `pcall(require, "m")`, and that name is
----   not under `internal.cosmic` nor one of the tool's loaders ([`LOADERS`]), nor, in a file checked alone, a module the standard library keeps to its directory
+---   not under `internal.cosmic` nor one of the tool's loaders ([`ProjectRefusals.loaders`]), nor, in a file checked alone, a module the standard library keeps to its directory
 ---   (`kept`), which a type import (`local type M = require("m")`) may not name either;
 --- - `package`, `debug`, `loadfile`, `dofile`, `_G` and `_ENV` are not used (the last two hold every global under a name this check
 ---   cannot read: `_G.load`, `_G["load"]`, `local g = _G`);
@@ -57,6 +57,9 @@ local record ProjectRefusals
     placed?: function(offset: integer): (integer, integer)): {string}
   --- The same places, each as its line, column and what is told, for a caller that lays them out itself.
   places: function(chunk: Ast.Chunk, scoped: Scopes.Scoped, kept?: function(name: string): string?): {ProjectRefusals.Place}
+  --- The tool's modules that run a name, a text, a file or a store they are handed as chunks of the tree, which reach the
+  --- modules under `internal.cosmic`: core/surface.c's `tree_loaders`, refused there to a chunk that `load` built.
+  loaders: {string}
   record Place
     y: integer
     x: integer
@@ -65,6 +68,11 @@ local record ProjectRefusals
     text: string
   end
 end
+
+ProjectRefusals.loaders = {
+  "internal.build.load_module", "internal.build.standalone", "internal.build.test_worker", "cmd.cosmic.dispatch",
+  "cmd.cosmic.main",
+}
 
 --- The prefix of the modules a project may not require: the tool's own, which are not its interface.
 local INTERNAL <const> = "internal.cosmic"
@@ -85,14 +93,12 @@ local whole: {string: string} = {
   dofile = "`dofile` runs a chunk no checker read: require a module by a literal name instead",
 }
 
---- The tool's modules that run a name or a text they are handed as a chunk of the tree, which reaches the modules under
---- [`INTERNAL`]: core/surface.c's `tree_loaders`, refused there to a chunk that `load` built.
-local LOADERS: {string: boolean} = { ["internal.build.load_module"] = true, ["internal.build.standalone"] = true }
-
---- Whether `name` is a module under `internal.cosmic` or one of [`LOADERS`], however its dots are written.
+--- Whether `name` is a module under `internal.cosmic` or one of [`ProjectRefusals.loaders`], however its dots are written.
 local function internal(name: string): boolean
   local dotted = (name:gsub("[/\\]", "."))
-  if LOADERS[dotted] == true then return true end
+  for _, loader in ipairs(ProjectRefusals.loaders) do
+    if dotted == loader then return true end
+  end
   return dotted == INTERNAL or dotted:sub(1, #INTERNAL + 1) == INTERNAL .. "."
 end
 
