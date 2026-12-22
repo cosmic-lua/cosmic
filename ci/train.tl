@@ -60,8 +60,8 @@
 --- The App may not push a change to a workflow file, so such a pull request
 --- lands by hand, with [`Train.by_hand`] (`driver.tl train-by-hand`) and the
 --- rights of who runs it: `train/hand-<numbers>-<time>`, held to the same
---- rules. It stands on the train that runs, if there is one of which no job
---- named a test that failed. Until it landed, failed, or [`HAND_WITHIN`]
+--- rules. It stands on the train that runs, if that one passed, or none of
+--- its jobs named a test that failed. Until it landed, failed, or [`HAND_WITHIN`]
 --- passed, the action builds no train, and lands none but the one it stands
 --- on: another would overtake it. The action then closes its pull requests.
 ---
@@ -1215,6 +1215,7 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
   end
   local members = members_of(c, sha)
   if members == nil then
+    cancelled(c, name, sha)
     return name .. " is dropped: it holds a commit that names no pull request", ""
   end
   -- It cannot land, so nothing waits for its run, or runs it again.

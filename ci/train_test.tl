@@ -454,10 +454,11 @@ end
 local function test_a_train_with_a_strange_commit_is_dropped()
   local w = world()
   open(w, { 1 })
-  train(w, { 1 }, "completed", "success", 1)
+  train(w, { 1 }, "in_progress", "", 1)
   w.git["log -1 --format=%B c1"] = "A fix\n\nLanded-from: #1 at aa1\n\nMore.\n"
   local said = step(w)
   assert(said:find("is dropped", 1, true) ~= nil and said:find("holds 1: #1", 1, true) ~= nil and at(w.ran, TO_MAIN) == nil, said)
+  assert(at(w.api, "POST actions/runs/3/cancel") ~= nil, table.concat(w.api, "|"))
 end
 
 --- The newest check decides: a cancelled or skipped one says nothing, and
@@ -619,14 +620,15 @@ local function test_one_pushed_to_since_is_no_suspect()
   w.git["log -1 --format=%B c1"] = "Fix (#1)\n\nLanded-from: #1 at 0de\n"
   step(w)
   assert(assert(w.api[1]):find("<!-- suspect aa2 2 -->", 1, true) ~= nil, w.api[1])
-  for _, more in ipairs({ "2whole", "2widewhole", "2" }) do
+  for _, more in ipairs({ "2whole", "2widewhole", "2", "" }) do
     w = world()
     w.get["git/matching-refs/heads/train/run-"] = "[]"
     open(w, { 1, 2, 3 })
-    stands(w, 2, "suspect", more)
-    stands(w, 3, "suspect", more)
+    stands(w, 2, "suspect", if more ~= "" then more else nil end)
+    -- All ride only where each says so.
+    stands(w, 3, "suspect", if more == "" then "2whole" else more end)
     local said = step(w)
-    assert(said:find(if more == "2" then "holds 1: #2" else "holds 2: #2, #3" end, 1, true) ~= nil, said)
+    assert(said:find(if #more < 2 then "holds 1: #2" else "holds 2: #2, #3" end, 1, true) ~= nil, said)
     local message = assert(w.ran[assert(at(w.ran, "commit "))])
     assert(message:find("\nChecked-share: 2/4" .. (if more == "2widewhole" then " wide" else "" end) .. "\n", 1, true) ~= nil, message)
   end
@@ -1050,9 +1052,12 @@ local function test_what_a_broken_main_held_boards_again()
       -- It passed when it ran again: it holds nothing, and still speaks.
       main_alone(w, "2/4", "completed", "success", 2)
     elseif case.key ~= "" then
+      -- Main moved past it while its run went on, which is cancelled.
+      main_alone(w, "2/4", "in_progress", "", 1)
       w.git[case.key] = case.answer
     end
     local said = step(w)
+    assert((at(w.api, "POST actions/runs/4/cancel") ~= nil) == (case.answer ~= ""), table.concat(w.api, "|"))
     local gone = at(w.ran, PUSH .. "--force-with-lease=refs/heads/train/main-6-1:" .. ALONE .. " " .. TO .. ":refs/heads/train/main-6-1") ~= nil
     assert(gone == (case.key ~= "" and case.key ~= "success") and (said:find("holds 1: #1", 1, true) ~= nil) == (case.key ~= ""), case.key .. ": " .. said)
   end
@@ -1214,10 +1219,16 @@ local function test_a_train_made_by_hand_goes_first()
     w.get["pulls/1"] = pull(1):gsub("aa1", "newer")
   end))
   local ran: {string} = {}
+  local asked: {string} = {}
   assert(not first("train/hand-1-900", { 1 }, "completed", "success", function(w: World)
     w.git["merge-base --is-ancestor " .. MAIN .. " " .. TRAIN_SHA] = "!"
     ran = w.ran
   end))
+  assert(not first("train/hand-1-900", { 1 }, "in_progress", "", function(w: World)
+    w.git["merge-base --is-ancestor " .. MAIN .. " " .. TRAIN_SHA] = "!"
+    asked = w.api
+  end))
+  assert(at(asked, "POST actions/runs/3/cancel") ~= nil)
   local deletes <const> = PUSH .. "--force-with-lease=refs/heads/train/hand-1-900:beef " .. TO .. ":refs/heads/train/hand-1-900"
   assert(at(ran, deletes) ~= nil)
   -- One that landed goes too, and by hand another waits for one that may land.
