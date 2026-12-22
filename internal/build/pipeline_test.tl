@@ -988,6 +988,33 @@ local function test_a_program_refused_for_its_types_is_refused_with_the_checkers
   end
 end
 
+--- A finding after a call the build completes is told at its place in the file, not in the text with the call completed: an
+--- error, a warning, the place a message names, and the stage its finding is keyed by.
+local function test_a_finding_after_a_completed_call_is_told_at_the_files_column()
+  local head = "local Shape = require(\"cosmic.shape\")\nlocal record R\n  n: integer\nend\n"
+  local call = 'local spec = Shape.record_of("R") '
+  --- The refusal of `line` after the call, built as a module of a tree and checked lone.
+  local function refused(line: string, wanted: string, column: integer)
+    local source = head .. call .. line .. "\nreturn spec.name\n"
+    local place = "m.tl:5:" .. tostring(column) .. ": "
+    local made, why = generated(source)
+    assert(made == nil and why:find(place .. wanted, 1, true) ~= nil, place .. wanted .. "\n" .. why)
+    local lone = Pipeline.checked_alone("m.tl", source, options())
+    local told = table.concat(lone.lines, "\n")
+    assert(lone.code == nil and told:find(place .. wanted, 1, true) ~= nil, place .. wanted .. "\n" .. told)
+  end
+  local bad = 'local bad: integer = "x"'
+  refused(bad, "", #call + (bad:find('"x"', 1, true) or 0))
+  refused("local unused = 1", "", #call + #"local " + 1)
+  local lone = Pipeline.checked_alone("m.tl", head .. call .. bad .. "\nreturn spec.name\n", options())
+  local key = "5:" .. tostring(#call + (bad:find('"x"', 1, true) or 0)) .. ":not_assignable"
+  assert(lone.stages[key] == "checked", key)
+  local twice = "local a = 1 local a = 2 print(a)"
+  local at = "declared at 5:" .. tostring(#call + #"local " + 1)
+  local _, why = generated(head .. call .. twice .. "\nreturn spec.name\n")
+  assert(why:find(at, 1, true) ~= nil, at .. "\n" .. why)
+end
+
 --- The options of [`options`] with one more module of the library, `cosmic.box`, for a kept checker to lower once.
 local function boxed(): Pipeline.Options
   local texts: mut {string: string} = {}

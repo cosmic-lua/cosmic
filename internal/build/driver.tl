@@ -175,8 +175,10 @@ local record Driver
     --- outcome returned before for a module forgotten is no longer the build's. Where the module replaced, or one that
     --- requires it, declares a global, the build begins a new program and lowers every module again. The splices of [`internal.build.syntax_shape_specs`] are
     --- made in the text of [`Driver.Outcome.text`] and checked this way. A `reading` of `text` ([`SourceParse.Reading`]) is
-    --- taken as its parse: the caller no longer reads the names' bindings off it, which this build sets again.
-    mut replace: function(Build, name: string, text: string, reading?: SourceParse.Reading): Outcome?
+    --- taken as its parse: the caller no longer reads the names' bindings off it, which this build sets again. `steps` says how
+    --- `text` was made of the file's ([`SourceParse.Source.steps`]), so that the module's errors are told at the places of the file.
+    mut replace: function(Build, name: string, text: string, reading?: SourceParse.Reading,
+      steps?: {SourceParse.Step}): Outcome?
     -- TODO: write the declarations of a retired module ([`Types.encode_declaration`]) and its verdict to the working database,
     -- and read them back when a module requires it, once [`Declarations.Program`] can load a module from rows: its entries,
     -- aliases, statics and values have no text, and a store reads only declarations through [`Types.Loader`]. Measured over the
@@ -286,6 +288,10 @@ local record Driver
   --- it keeps errors of codes outside each stage's and takes no `free`, so it errs toward a doubt. With `markers` false (a
   --- project's, which no marker holds) every error.
   unheld: function(result: Outcome, markers: boolean): Unheld
+
+  --- The place in the file of the `length` bytes at `offset` of the text `result`'s tree was read from
+  --- ([`Driver.Outcome.text`]), as [`SourceParse.placed`] tells one.
+  placed: function(result: Outcome, offset: integer, length: integer): SourceParse.Placed
 end
 
 Driver.source = SourceParse.source
@@ -409,38 +415,70 @@ local function problem_of(kind: string, stage: string, code: string, msg: string
     other = other, removed = false }
 end
 
+--- Whether the text `result` is of is not its file's own: pieces were put in it, or a lowering replaced some.
+local function moved(result: Driver.Outcome): boolean
+  return #result.splices > 0 or #result.source.steps > 0
+end
+
+--- `at`, a place in the text of `source`, as the place it is in the file's ([`SourceParse.Source.steps`]).
+local function stepped(source: Driver.Source, at: SourceParse.Placed): SourceParse.Placed
+  for _, step in ipairs(source.steps) do
+    local before = SourceParse.placed(step.splices, step.text, at.offset, at.length)
+    at = { y = before.y, x = before.x, offset = before.offset, length = before.length, inside = at.inside or before.inside }
+  end
+  return at
+end
+
+function Driver.placed(result: Driver.Outcome, offset: integer, length: integer): SourceParse.Placed
+  return stepped(result.source, SourceParse.placed(result.splices, result.source.text, offset, length))
+end
+
+--- `words`, of an error of `result`, with each place they name (`declared at 3:14`) told as an error's own place is.
+local function retold(result: Driver.Outcome, words: string): string
+  return (words:gsub("(declared at )(%d+):(%d+)", function(head: string, y: string, x: string): string
+    local row, column = math.tointeger(tonumber(y)), math.tointeger(tonumber(x))
+    local start = if row ~= nil then result.chunk.tokens.line[row] else nil end
+    if start == nil or column == nil then return head .. y .. ":" .. x end
+    local at = Driver.placed(result, start + column - 1, 0)
+    return head .. tostring(at.y) .. ":" .. tostring(at.x)
+  end))
+end
+
 --- The problem for an error: its fix is the words of [`cosmic.removed`] where it is about a name cosmic withholds
 --- ([`internal.build.removed_fix`]), else the fix the checker wrote.
 local function error_of(result: Driver.Outcome, stage: string, code: string, msg: string, fix: string, y: integer, x: integer,
                         offset: integer, length: integer, argument?: Check.Argument,
                         other?: Scopes.Place, rewrite?: Check.Rewrite): Driver.Problem
   local instead = RemovedFix.fix({ tokens = result.chunk.tokens, scoped = result.scoped }, code, offset, length)
-  local splices = result.splices
-  if #splices > 0 then
+  local tree_offset: integer? = nil
+  if moved(result) then
+    tree_offset = offset
     -- The place in the text written, not the lowered one: an error in what a lowering wrote is at what it replaced,
     -- and has no rewrite, which would edit text that is not there.
-    local at = SourceParse.placed(splices, result.source.text, offset, length)
+    local at = Driver.placed(result, offset, length)
     if at.inside then rewrite = nil end
     local into = if rewrite ~= nil then rewrite.place else nil end
     if rewrite ~= nil and into ~= nil then
       -- A rewrite of another place is at that place of the text written, and none where the place is in what a lowering wrote.
-      local moved = SourceParse.placed(splices, result.source.text, into.offset, into.length)
-      if moved.inside then
+      local target = Driver.placed(result, into.offset, into.length)
+      if target.inside then
         rewrite = nil
       else
         rewrite = { before = rewrite.before, after = rewrite.after, text = rewrite.text,
-          place = { y = moved.y, x = moved.x, offset = moved.offset, length = moved.length } }
+          place = { y = target.y, x = target.x, offset = target.offset, length = target.length } }
       end
     end
     y, x, offset, length = at.y, at.x, at.offset, at.length
     if other ~= nil then
-      local o = SourceParse.placed(splices, result.source.text, other.offset, other.length)
+      local o = Driver.placed(result, other.offset, other.length)
       other = { y = o.y, x = o.x, offset = o.offset, length = o.length }
     end
+    msg, fix = retold(result, msg), retold(result, fix)
   end
   return {
     kind = "error", stage = stage, code = code, msg = msg, fix = instead or fix, y = y, x = x, offset = offset,
     length = length, other = other, removed = instead ~= nil, argument = argument, rewrite = rewrite,
+    tree_offset = tree_offset,
   }
 end
 
@@ -555,7 +593,8 @@ function Driver.new(options: Driver.Options): Driver.Build
     held = function(_self: Driver.Build, _result: Driver.Outcome, _markers: boolean, _free?: {string: {string}}): {string}
       return {}
     end,
-    replace = function(_self: Driver.Build, _name: string, _text: string, _reading?: SourceParse.Reading): Driver.Outcome?
+    replace = function(_self: Driver.Build, _name: string, _text: string, _reading?: SourceParse.Reading,
+                       _steps?: {SourceParse.Step}): Driver.Outcome?
       return nil
     end,
     retire = function(_self: Driver.Build, _name: string) end,
@@ -751,8 +790,17 @@ function Driver.new(options: Driver.Options): Driver.Build
       -- The second place a syntax error names: the opener an `unclosed` is missing the end of, and the like.
       local o = e.other
       local other: Scopes.Place? = if o ~= nil then { y = o.y, x = o.x, offset = o.offset, length = o.length } else nil end
-      syntax[#syntax + 1] = problem_of("error", "syntax", tostring(e.code), e.msg, e.fix, e.y, e.x, e.offset, e.length,
-        other)
+      local y, x, offset, length = e.y, e.x, e.offset, e.length
+      -- The read has told these places in the source's text: the steps from the file's to it are left.
+      if #source.steps > 0 then
+        local at = stepped(source, { y = y, x = x, offset = offset, length = length, inside = false })
+        y, x, offset, length = at.y, at.x, at.offset, at.length
+        if other ~= nil then
+          local to = stepped(source, { y = other.y, x = other.x, offset = other.offset, length = other.length, inside = false })
+          other = { y = to.y, x = to.x, offset = to.offset, length = to.length }
+        end
+      end
+      syntax[#syntax + 1] = problem_of("error", "syntax", tostring(e.code), e.msg, e.fix, y, x, offset, length, other)
     end
     local result: Driver.Outcome = {
       module = source.module, source = source, text = read.text, splices = read.splices, never_false = Truthiness.never_false, chunk = read.chunk,
@@ -1143,14 +1191,15 @@ function Driver.new(options: Driver.Options): Driver.Build
   -- TODO: keep what is lowered of the other modules across the replacement of a declaration file of the globals, or of a module
   -- one requires, once a Declarations.Program forgets the globals and values of a module (lang/declarations.tl, `globals` and
   -- `values`): a module that names a global needs no `require`, so the program begins again for such a replacement.
-  build.replace = function(_self: Driver.Build, name: string, text: string, parse?: SourceParse.Reading): Driver.Outcome?
+  build.replace = function(_self: Driver.Build, name: string, text: string, parse?: SourceParse.Reading,
+                           steps?: {SourceParse.Step}): Driver.Outcome?
     local held = prepare(name)
     if held == nil then
       return nil
     end
     local old = held.result.source
     local source = make(old.module, old.filename, text, old.dialect, old.checked, old.aliases, old.tests, old.pinned,
-      old.entry)
+      old.entry, steps)
     local started = Clock.monotonic_ns()
     local before = takers[old.module]
     local fresh = entry_of(read_of(source, text, parse))
@@ -1283,10 +1332,12 @@ function Driver.new(options: Driver.Options): Driver.Build
         end
         for _, w in ipairs(checked.warnings) do
           if not (w.code == "unused_function" and exempt[w.offset] == true) then
-            local at = SourceParse.placed(result.splices, result.source.text, w.offset, w.length)
+            local at = Driver.placed(result, w.offset, w.length)
+            local tree_offset = if moved(result) then w.offset else nil end
             result.warnings[#result.warnings + 1] = {
               kind = w.kind, stage = "warning", code = w.code, msg = w.msg, fix = w.fix, y = at.y, x = at.x,
               offset = at.offset, length = at.length, removed = false,
+              tree_offset = tree_offset,
             }
           end
         end

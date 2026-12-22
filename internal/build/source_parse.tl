@@ -40,6 +40,15 @@ local record SourceParse
     --- file (a guide's examples, a template, the declarations of a header) is named for the file it comes from, which
     --- the tree has, where its `filename` names the text written.
     pinned: string
+    --- Where `text` is another text with pieces put in it, how it was made, the last step first: a place in it is told as
+    --- the one it has in the first of those texts, the file's. Empty where it is the file's own.
+    steps: {Step}
+  end
+
+  --- One step from a file's text to the text a build reads: `splices`, in order, made in `text`.
+  record Step
+    text: string
+    splices: {Splice}
   end
 
   --- A parse of `text` by a file's name and dialect, for a reader of the same text to take in place of its own.
@@ -82,6 +91,9 @@ local record SourceParse
     argument?: Codes.Argument
     --- The checker's rewrite of the place that puts the error right ([`Codes.Rewrite`]), where it has one.
     rewrite?: Codes.Rewrite
+    --- The byte of the text the tree was read from ([`Driver.Outcome.text`]) that the place begins at, where that text is
+    --- not the one the place is told in: for a reader that looks the place up in the tree.
+    tree_offset?: integer
     --- The module of cosmic ([`cosmic.csv`]) that a name not declared is the capitalized name of (`Csv`), for a caller that
     --- binds the name itself ([`Pipeline.implied`]); nil for any other problem.
     mut module?: string
@@ -120,7 +132,7 @@ local record SourceParse
 
   --- A source with every word given.
   make: function(module: string, filename: string, text: string, dialect: Ast.Dialect, checked: boolean,
-    aliases: mut {string}, tests: boolean, pinned: string, entry?: boolean): Source
+    aliases: mut {string}, tests: boolean, pinned: string, entry?: boolean, steps?: {Step}): Source
 
   --- A source with the defaults: checked, no alias, and a test module only where `tests`.
   source: function(module: string, filename: string, text: string, dialect: Ast.Dialect, tests?: boolean): Source
@@ -237,10 +249,12 @@ local record SourceParse
 end
 
 function SourceParse.make(module: string, filename: string, text: string, dialect: Ast.Dialect, checked: boolean,
-                          aliases: mut {string}, tests: boolean, pinned: string, entry?: boolean): SourceParse.Source
+                          aliases: mut {string}, tests: boolean, pinned: string, entry?: boolean,
+                          steps?: {SourceParse.Step}): SourceParse.Source
   return {
     module = module, filename = filename, text = text, dialect = dialect,
     checked = checked, tests = tests, aliases = aliases, pinned = pinned, entry = entry == true,
+    steps = steps or {},
   }
 end
 
@@ -311,13 +325,17 @@ function SourceParse.read(source: SourceParse.Source, written?: string, takes?: 
     takers = takers }
 end
 
---- Where byte `offset` of a lowered text is in the text written, and whether it is in what a splice wrote.
-local function original(splices: {SourceParse.Splice}, offset: integer): (integer, boolean)
+--- Where byte `offset` of a lowered text is in the text written, and whether it is in what a splice wrote: the first
+--- byte of a splice stands for what it replaced, and one that replaced nothing is in it where `begins` says the byte is one
+--- a place begins at, not the byte after its last.
+local function original(splices: {SourceParse.Splice}, offset: integer, begins: boolean): (integer, boolean)
   local shift = 0
   for _, s in ipairs(splices) do
     local start = s.offset + shift
     if offset < start then break end
-    if offset < start + #s.text then return s.offset, offset > start end
+    if offset < start + #s.text then
+      return s.offset, offset > start or (begins and s.length == 0)
+    end
     shift = shift + #s.text - s.length
   end
   return offset - shift, false
@@ -325,8 +343,8 @@ end
 
 function SourceParse.placed(splices: {SourceParse.Splice}, written: string, offset: integer, length: integer):
     SourceParse.Placed
-  local at, begins_inside = original(splices, offset)
-  local stop, ends_inside = original(splices, offset + length)
+  local at, begins_inside = original(splices, offset, true)
+  local stop, ends_inside = original(splices, offset + length, false)
   local inside = begins_inside or ends_inside or (stop - at ~= length and length > 0)
   if begins_inside or ends_inside then
     -- The whole of what the splice replaced.

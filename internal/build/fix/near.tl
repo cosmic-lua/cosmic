@@ -11,18 +11,16 @@
 ---   another module's function names as code (`` `which` ``,
 ---   `` `mkdir -p` ``) -- what it stands in for -- and no other public
 ---   symbol but a raw [`cosmic.sys`] binding is called that. Within one
----   module a backticked name is nearly always a reference to that very
----   sibling, so only other modules count.
+---   module a backticked name may be a reference to that very sibling, or
+---   another form of a command two functions each do a part of (`sort -k`
+---   beside `sort -V`), so a sibling counts only where it says that it
+---   does as the bare command does (``as `which` does``).
 --- - The two doc comments share most of their words: at least
 ---   `SIMILAR` of the words either uses, each having at least
 ---   `MIN_WORDS` of their own.
 ---
 --- Either is dropped when the function's own documentation already
 --- names the other, qualified ([`Proc.find`]) or as code (`` `find` ``).
--- TODO: tell a sibling a module's documentation refers to from a command
--- it stands in for, so a function named after a command that a sibling
--- in its own module already stands in for (Proc.which beside Proc.find)
--- is noted too.
 
 local Sqlite = require("cosmic.sqlite")
 local symbols = require("internal.cosmic.symbols")
@@ -145,11 +143,17 @@ end
 
 --- Whether `other`'s documentation spells `name` as code on its own or
 --- leading a command line (`` `which` ``, `` `mkdir -p` ``), and `name`
---- is not one of its own parameters, which it backticks anyway.
-local function stands_in(other: near.Known, name: string): boolean
+--- is not one of its own parameters, which it backticks anyway. Where the
+--- two are `siblings`, functions of one module, only the bare command
+--- after "as" or "like" counts: ``as `which` finds it``.
+local function stands_in(other: near.Known, name: string, siblings: boolean): boolean
   local lower = other.text:lower()
-  local spelled = lower:find("`" .. name .. "`", 1, true) ~= nil or
-    lower:find("`" .. name .. " -", 1, true) ~= nil
+  local spelled = lower:find("%f[%a]as%s+`" .. escaped(name) .. "`") ~= nil or
+    lower:find("%f[%a]like%s+`" .. escaped(name) .. "`") ~= nil
+  if not siblings then
+    spelled = lower:find("`" .. name .. "`", 1, true) ~= nil or
+      lower:find("`" .. name .. " -", 1, true) ~= nil
+  end
   local parameter = other.signature:lower():find("[(,]%s*" .. escaped(name) .. "%??:") ~= nil
   return spelled and not parameter
 end
@@ -278,7 +282,7 @@ function near.notes(module: string, candidates: {near.Candidate},
         local why: string? = nil
         if same then
           why = nil
-        elseif commands and other.module ~= module and stands_in(other, name) then
+        elseif commands and stands_in(other, name, other.module == module) then
           why = "stands in for `" .. name .. "`"
         else
           local together = shared[index]

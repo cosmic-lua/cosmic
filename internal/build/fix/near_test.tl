@@ -101,6 +101,33 @@ local function test_a_name_another_module_stands_in_for_is_noted(dir: string)
     notes[2])
 end
 
+--- A sibling that says it does as the bare command does stands in for
+--- it too; one that names the function as code, or another form of the
+--- command, does not.
+local function test_a_sibling_that_does_as_the_command_does_is_noted(dir: string)
+  local known = standard(dir)
+  local which: {near.Candidate} = { { source_symbol = "Proc.which", text = "Finds a program.", line = 7 } }
+  local notes = near.notes("cosmic.proc", which, known)
+  assert(#notes == 1, tostring(#notes))
+  assert(notes[1]:find("^7: Proc.which: Proc.find %(cosmic.proc%) stands in for `which`"), notes[1])
+  assert(#near.notes("cosmic.fs", {
+    { source_symbol = "Fs.mkdir", text = "Makes a directory.", line = 9 },
+  }, known) == 0, "`mkdir -p` is another form of the command")
+  local sibling = known_of(dir, { ["cosmic/hold.tl"] = joined(
+    "local record Hold",
+    "end",
+    "",
+    "--- Takes the hold `kill` ends.",
+    "function Hold.take(name: string): string",
+    "  return name",
+    "end",
+    "",
+    "return Hold") }, { "Hold.take" })
+  assert(#near.notes("cosmic.hold", {
+    { source_symbol = "Hold.kill", text = "Ends it.", line = 3 },
+  }, sibling) == 0, "a reference to the function itself")
+end
+
 --- A sibling in the same module names the function it refers to, not
 --- a command; a name another public symbol already carries means that
 --- symbol; and a function whose own documentation names the other knows

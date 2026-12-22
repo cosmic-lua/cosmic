@@ -1025,6 +1025,35 @@ local function test_a_class_function_offered_as_a_method_has_its_docs()
   assert(make.kind == METHOD and assert(make.documentation).value == "Makes one.", answer(ran, 2))
 end
 
+--- A record's `function R.m` that takes a value of it first is offered after a `:`, which calls it, and not after a `.`, which
+--- reads no such field: from the rows of a module, and from the checker for a record whose name is declared again, which has none.
+local function test_a_record_function_taking_a_value_first_is_offered_after_a_colon_alone()
+  local root = session_fixture.project()
+  assert(Fs.mkdirs(root .. "/lib"))
+  assert(Fs.write(root .. "/lib/r.tl", 'local record R\n  w: integer\nend\n--- How big.\n' ..
+      'function R.area(self: R, by: integer): integer return self.w * by end\n' ..
+      'function R.make(): R return { w = 1 } end\nreturn R\n'))
+  local required = 'local R = require("lib.r")\nlocal r: R = R.make()\n'
+  local head = 'local record R\n  w: integer\nend\nfunction R.area(self: R): integer return self.w end\n' ..
+    'function R.make(): R return { w = 1 } end\nlocal r = R.make()\n'
+  local tail = "local type R = integer\n"
+  local ran = served(root, { initialize(root), open(root, "main.tl", required .. "local _ = r\n"),
+    change(root, "main.tl", required .. "local _ = r:\n"), ask(2, root, "main.tl", 2, 12),
+    change(root, "main.tl", required .. "local _ = r.\n"), ask(3, root, "main.tl", 2, 12),
+    open(root, "other.tl", head .. "local _ = r\n" .. tail),
+    change(root, "other.tl", head .. "local _ = r:\n" .. tail), ask(4, root, "other.tl", 6, 12),
+    change(root, "other.tl", head .. "local _ = r.\n" .. tail), ask(5, root, "other.tl", 6, 12),
+  })
+  local called = items(ran, 2)
+  assert(has(called, { "area", "make", "w" }) == "area", answer(ran, 2) .. ran.err)
+  local area = assert(called["area"])
+  assert(area.kind == METHOD and assert(area.documentation).value == "How big.", answer(ran, 2))
+  assert(has(items(ran, 3), { "area", "make", "w" }) == "w", answer(ran, 3) .. ran.err)
+  assert(has(items(ran, 4), { "area", "make", "w" }) == "area", answer(ran, 4) .. ran.err)
+  assert(has(items(ran, 5), { "area", "make", "w" }) == "w", answer(ran, 5) .. ran.err)
+  assert(ran.tally.member_declarations == 2, tostring(ran.tally.member_declarations))
+end
+
 --- A function field that takes a value of the record first is a field every value holds: offered of an instance and not of
 --- the table of the record's functions.
 local function test_a_record_function_field_taking_self_is_offered_of_a_value_and_not_of_the_table()

@@ -107,6 +107,8 @@ local record completion
     --- Nil for an enum's value.
     type: Types.Type?
     method: boolean
+    --- Whether a method call alone reaches it: a function of a record, which no field of the value holds.
+    called?: boolean
     --- Where the member is a row: its type as written, its documentation and its kind.
     row: source.MemberRow?
     --- The names of its parameters its declaration writes ([`Declarations.Program`]'s `params`), where it is a function
@@ -353,6 +355,13 @@ local function receiver_of(t: Types.Type?): Types.Decl?, boolean
   return nil, false
 end
 
+--- Whether `t` is a function that takes a value of `decl` first.
+local function takes_first(t: Types.Type, decl: Types.Decl): boolean
+  if t.tag ~= "fn" then return false end
+  local first = t.params[1]
+  return first ~= nil and first.type.tag == "named" and first.type.decl == decl
+end
+
 --- The members `decl` has, by name: of a value (the table of its functions) when `value`, else of an instance of it. The
 --- rules are the checker's own for what a member read finds ([`lang.check`]).
 local function members_of(program: Declarations.Program, decl: Types.Decl, value: boolean): {Member}
@@ -361,10 +370,11 @@ local function members_of(program: Declarations.Program, decl: Types.Decl, value
   if body == nil then return out end
   local seen: mut {string: boolean} = {}
   local params = program.params[decl] or {}
-  local function add(name: string, t: Types.Type?, method: boolean, names?: {string})
+  local function add(name: string, t: Types.Type?, method: boolean, names?: {string}, called?: boolean)
     if seen[name] == true then return end
     seen[name] = true
-    out[#out + 1] = { name = name, type = t, method = method, row = nil, params = names or params[name] }
+    out[#out + 1] = { name = name, type = t, method = method, called = called == true, row = nil,
+      params = names or params[name] }
   end
   local absent = program.absent[decl] or {}
   for _, field in ipairs(body.fields) do
@@ -393,10 +403,15 @@ local function members_of(program: Declarations.Program, decl: Types.Decl, value
     for _, field in ipairs(Declarations.inherited(program.store, program.judge, decl)) do
       add(field.name, field.type, false)
     end
-    -- The table of a class is the metatable of its values: a function there is a method of them.
-    if decl.kind == "class" and (decl.arity or 0) == 0 then
+    -- The table of a class is the metatable of its values: a function there is a method of them. A value of a record has
+    -- none, and `v:m()` is the call `R.m(v)` of a function that takes a value of the record first.
+    if (decl.arity or 0) == 0 then
       for name, field in pairs(statics) do
-        if field.type.tag == "fn" then add(name, field.type, true) end
+        if decl.kind == "class" and field.type.tag == "fn" then
+          add(name, field.type, true)
+        elseif decl.kind == "record" and takes_first(field.type, decl) then
+          add(name, field.type, true, nil, true)
+        end
       end
     end
   end
@@ -663,12 +678,13 @@ local function rows_of(request: Request, decl: Types.Decl, value: boolean, depth
   local out: mut {Member} = {}
   local seen: mut {string: boolean} = {}
   for _, row in ipairs(owner.members) do
-    local wanted = if value then row.scope ~= "instance" else row.scope ~= "value" end
+    local wanted = if value then row.scope == "value" or row.scope == "both" else row.scope ~= "value" end
     if wanted and seen[row.name] ~= true then
       seen[row.name] = true
       local declared: Types.Type? = nil
       if row.kind == "field" then declared = fields[row.name] end
-      out[#out + 1] = { name = row.name, type = declared, method = row.kind == "method", row = row }
+      out[#out + 1] = { name = row.name, type = declared, method = row.kind == "method",
+        called = row.scope == "call", row = row }
     end
   end
   if (owner.kind == "interface" or owner.kind == "record" or owner.kind == "class") and not value then
@@ -849,8 +865,9 @@ local function member_items(request: Request, d: hover.Docs, decl: Types.Decl, v
   end
   local wanted: mut {Member} = {}
   for _, member in ipairs(members) do
-    -- A `:` reads a method.
-    if matches(member.name, context.prefix) and (not context.method or member.method) and
+    -- A `:` reads a method, and a `.` no function that a call by `:` alone reaches.
+    if matches(member.name, context.prefix) and
+        (if context.method then member.method else member.called ~= true end) and
         (request.options.only == nil or request.options.only == member.name) then
       wanted[#wanted + 1] = member
     end

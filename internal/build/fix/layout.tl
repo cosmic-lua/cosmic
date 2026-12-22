@@ -361,15 +361,40 @@ local function laid_out(source: string, placed: {Placed}, shebang: string?, toke
     put(shebang .. "\n")
   end
 
+  --- Whether the comment `item`, measured from the column `from` of the source, begins where the token after it does.
+  local function lines_up(item: Trivia.Item, from: integer): boolean
+    local x = Lexer.x(tokens, item.token)
+    -- The end of the file has no code to line up with: its column is where the last line ended.
+    return (from == x or item.x == x) and Lexer.kind(tokens, item.token) ~= "$EOF$"
+  end
+
+  --- The leftmost column that a line of each region has in the source, by the region's first token: the lines that
+  --- begin with a token of it, and in a kept body those of its comments that line up with no token after it.
+  local leftmost: mut {integer: integer} = {}
+  for _, one in ipairs(placed) do
+    if one.newlines > 0 and not one.comma and one.item.kind ~= "eof" then
+      local t = one.item.token
+      local col = Lexer.x(tokens, t) - 1
+      if one.item.kind == "comment" and not lines_up(one.item, one.from) then
+        t = cursor.levels.anchors[t] or t
+        col = one.from - 1
+      end
+      local region = if t > 0 then Roles.region(roled, t) else 0 end
+      if region ~= 0 then leftmost[region] = math.min(leftmost[region] or col, col) end
+    end
+  end
+  --- How far the lines of the region of token `t` move: as the statement that holds them, or less far left where that
+  --- would put one of them left of column 0, so that they all keep their offsets from one another.
+  local function region_shift(t: integer): integer
+    return math.max(cursor.shift, -(leftmost[Roles.region(roled, t)] or 0))
+  end
+
   --- The column a line that begins with token `t` takes: that of the continuation or the structure, or for a token
   --- of a type that began on an earlier line, the column it had in the source moved as the statement that holds
   --- the type moved.
   local function token_column(t: integer, prev_token: integer): integer
     if Roles.continues(roled, t, prev_token) then
-      -- TODO: a line of a kept body that the shift puts left of column 0 is clamped there, which loses its offset
-      -- from the lines beside it: move the whole body by one delta (a body deeper than its declaration moves by
-      -- less than the declaration), once such a body is met.
-      return math.max(0, Lexer.x(tokens, t) - 1 + cursor.shift)
+      return Lexer.x(tokens, t) - 1 + region_shift(t)
     end
     if Lexer.text(tokens, t) == ";" then
       -- A `;` that begins its line stays only where it parts comments from a declaration ([`without_semicolons`]): it
@@ -388,8 +413,7 @@ local function laid_out(source: string, placed: {Placed}, shebang: string?, toke
   local function comment_column(item: Trivia.Item, from: integer, prev_token: integer): integer
     local at = item.token
     local x = Lexer.x(tokens, at)
-    -- The end of the file has no code to line up with: its column is where the last line ended.
-    if (from == x or item.x == x) and Lexer.kind(tokens, at) ~= "$EOF$" then
+    if lines_up(item, from) then
       -- A `;` is deleted ([`without_semicolons`]), so the comment lines up with the token after it.
       local lined = at
       while Lexer.text(tokens, lined) == ";" do
@@ -506,7 +530,7 @@ local function laid_out(source: string, placed: {Placed}, shebang: string?, toke
       local from = if one_break and one.newlines == 0 then at - cursor.row + 1 else one.from end
       -- The members of a kept body begin no statement that moves the lines after them.
       if Roles.in_body(roled, item.token) then
-        from = at - cursor.shift + 1
+        from = at - region_shift(item.token) + 1
       end
       Continuation.wrote(cursor, item.token, at, from, item.text, starts_line)
       prev_token = item.token

@@ -59,6 +59,17 @@ local function test_a_class_without_type_parameters_has_its_functions_as_methods
   assert(generic:find("Box|make|function|value|", 1, true) ~= nil and generic:find("Box|make|method|", 1, true) == nil, generic)
 end
 
+local function test_a_record_function_that_takes_a_value_of_it_first_is_a_method_a_call_reaches()
+  local rows = rows_of("local record R\n  n: integer\nend\nfunction R.m(self: R, by: integer): integer return self.n + by end\n" ..
+      "function R.other(n: integer): integer return n end\nfunction R.none() end\nreturn R\n")
+  assert(rows:find("R|m|function|value|function(self: R, by: integer): integer\nR|m|method|call|function(self: R, by: integer): integer", 1,
+    true) ~= nil, rows)
+  assert(rows:find("R|other|method", 1, true) == nil and rows:find("R|none|method", 1, true) == nil, rows)
+  -- One of a generic record is no method of its values.
+  local generic = rows_of("local record Box<T>\n  v: T\nend\nfunction Box.size(self: Box<integer>): integer return self.v end\nreturn Box\n")
+  assert(generic:find("Box|size|function|value|", 1, true) ~= nil and generic:find("Box|size|method|", 1, true) == nil, generic)
+end
+
 local function test_a_function_the_checker_refuses_to_give_a_class_is_no_row()
   -- `x` is a field of the class (`repeated_field`) and `__index` is a name Lua reads (`class_metamethod`).
   local text = table.concat({
