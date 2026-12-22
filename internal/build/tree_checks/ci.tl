@@ -7,19 +7,8 @@ local identity = require("internal.build.identity")
 local tree_common = require("internal.build.tree_checks.common")
 local Pipeline = require("internal.build.pipeline")
 local Ceilings = require("internal.build.ceilings")
-local Warnings = require("lang.warnings")
 local _ = require("internal.build.reads.all")
 local record tree_ci
-end
-
---- Whether `line`, a finding of the new checker, is a warning of an unused name: it ends its message with the code.
-local function unused_warning(line: string): boolean
-  for _, code in ipairs(Warnings.codes) do
-    if Warnings.kind_of(code) == "unused" and line:find("(" .. code .. "): ", 1, true) ~= nil then
-      return true
-    end
-  end
-  return false
 end
 
 --- The Teal under `ci/testdata` that fails to type-check in the new checker ([`internal.build.pipeline`]), one line per complaint.
@@ -53,28 +42,25 @@ function tree_ci.ci_testdata(root: string): {string}
       local findings: mut {Ceilings.Finding} = {}
       local codes: mut {string} = {}
       local seen: mut {string: boolean} = {}
-      for _, line in ipairs(made.lines) do
-        if not (testy and unused_warning(line)) then
-          local y, x, msg, code, fix = line:match("^[^:]+:(%d+):(%d+): (.-) %(([%a_]+)%): (.*)$")
-          if code == nil or msg == nil or fix == nil then
-            -- The checker's own count of a code ("2 errors of x in its bodies") is told again, by the markers, below.
-            -- TODO: take the findings of [`Pipeline.checked_alone`] as the spots of [`internal.build.ceilings.marked`] and not parse its
-            -- prose here, once it returns them beside its lines; a changed wording tells a count twice, which fails closed.
-            if line:match("^[^:]+: %d+ errors? of [%a_]+ in its %a+ on line %d+; follow the fix above$") == nil then
-              out[#out + 1] = if line:sub(1, #name + 1) == name .. ":" then file .. line:sub(#name + 1) else line end
-            end
-          else
-            findings[#findings + 1] = { code = code, y = math.tointeger(tonumber(y)) or 0,
-              x = math.tointeger(tonumber(x)) or 0, msg = msg, fix = fix }
-            if seen[code] ~= true then
-              seen[code] = true
-              codes[#codes + 1] = code
-            end
+      for _, line in ipairs(made.told) do
+        local problem = line.problem
+        if problem == nil then
+          -- The checker's own count of a code is told again, by the markers, below.
+          if line.count == nil then
+            local text = line.text
+            out[#out + 1] = if text:sub(1, #name + 1) == name .. ":" then file .. text:sub(#name + 1) else text end
+          end
+        elseif not (testy and problem.kind == "unused") then
+          findings[#findings + 1] = { code = problem.code, y = problem.y, x = problem.x, msg = problem.msg,
+            fix = problem.fix }
+          if seen[problem.code] ~= true then
+            seen[problem.code] = true
+            codes[#codes + 1] = problem.code
           end
         end
       end
       for _, line in ipairs(Ceilings.marked("checked", file, "", findings, codes, "bodies", true).lines) do
-        out[#out + 1] = line
+        out[#out + 1] = line.text
       end
       if made.code == nil and #made.lines == 0 then
         out[#out + 1] = file .. ": the compiler refused it"

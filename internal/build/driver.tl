@@ -71,6 +71,17 @@ local record Driver
     bodies: {Problem}
   end
 
+  --- A line that refuses a module, and what it tells: an error or a warning, how many errors a line has
+  --- ([`Ceilings.Count`]), or neither, where another part of the build words it.
+  record Told
+    --- The line as a build prints it.
+    text: string
+    --- The file the line names.
+    file: string
+    problem?: Problem
+    count?: Ceilings.Count
+  end
+
   --- What a module came to.
   record Outcome
     module: string
@@ -167,7 +178,7 @@ local record Driver
     --- (`scoped`, `declared`, `checked`), the codes that stage never refuses: a code free in one stage is still refused in
     --- another that has it. `stale`, where given, gets each marker that holds more than its line has.
     mut held: function(Build, result: Outcome, markers: boolean, free?: {string: {string}},
-      stale?: mut {Ceilings.Spot}): {string}
+      stale?: mut {Ceilings.Spot}): {Told}
     --- Replaces the text of the module `name` with `text`, and returns its outcome, or nil where no provider has `name`. A module cannot be lowered twice in one program, so
     --- the program forgets the module and every module that requires it, through others as well ([`Declarations.forget`]),
     --- and lowers them again when they are next asked for, from the syntax tree the build has already; the others keep
@@ -288,6 +299,9 @@ local record Driver
   --- it keeps errors of codes outside each stage's and takes no `free`, so it errs toward a doubt. With `markers` false (a
   --- project's, which no marker holds) every error.
   unheld: function(result: Outcome, markers: boolean): Unheld
+
+  --- The words of each of `told`.
+  texts: function(told: {Told}): {string}
 
   --- The place in the file of the `length` bytes at `offset` of the text `result`'s tree was read from
   --- ([`Driver.Outcome.text`]), as [`SourceParse.placed`] tells one.
@@ -604,7 +618,7 @@ function Driver.new(options: Driver.Options): Driver.Build
     result = function(_self: Driver.Build, _name: string, _bodies: boolean): Driver.Outcome?
       return nil
     end,
-    held = function(_self: Driver.Build, _result: Driver.Outcome, _markers: boolean, _free?: {string: {string}}): {string}
+    held = function(_self: Driver.Build, _result: Driver.Outcome, _markers: boolean, _free?: {string: {string}}): {Driver.Told}
       return {}
     end,
     replace = function(_self: Driver.Build, _name: string, _text: string, _reading?: SourceParse.Reading,
@@ -1413,8 +1427,8 @@ function Driver.new(options: Driver.Options): Driver.Build
   end
 
   build.held = function(_self: Driver.Build, result: Driver.Outcome, markers: boolean, free?: {string: {string}},
-                        spots?: mut {Ceilings.Spot}): {string}
-    local out: mut {string} = {}
+                        spots?: mut {Ceilings.Spot}): {Driver.Told}
+    local out: mut {Driver.Told} = {}
     local source = result.source
     local file = source.filename
     if source.pinned ~= "" then
@@ -1425,9 +1439,11 @@ function Driver.new(options: Driver.Options): Driver.Build
       for _, code in ipairs((free or {})[tostring(name)] or {}) do
         exempt[code] = true
       end
+      local problems: mut {Driver.Problem} = {}
       local findings: mut {Ceilings.Finding} = {}
       for _, p in ipairs(list) do
         if exempt[p.code] ~= true then
+          problems[#problems + 1] = p
           findings[#findings + 1] = { code = p.code, y = p.y, x = p.x, msg = p.msg, fix = p.fix }
         end
       end
@@ -1439,7 +1455,8 @@ function Driver.new(options: Driver.Options): Driver.Build
       end
       local judged = Ceilings.marked(name, file, text, findings, codes, what, not markers)
       for _, line in ipairs(judged.lines) do
-        out[#out + 1] = line
+        local at = line.error
+        out[#out + 1] = { text = line.text, file = file, problem = if at ~= nil then problems[at] else nil end, count = line.count }
       end
       if spots ~= nil then
         for _, spot in ipairs(judged.stale) do
@@ -1449,7 +1466,8 @@ function Driver.new(options: Driver.Options): Driver.Build
     end
     if result.broken then
       for _, p in ipairs(result.syntax) do
-        table.insert(out, file .. ":" .. tostring(p.y) .. ":" .. tostring(p.x) .. ": " .. p.msg .. " (" .. p.code .. "): " .. p.fix)
+        local text = file .. ":" .. tostring(p.y) .. ":" .. tostring(p.x) .. ": " .. p.msg .. " (" .. p.code .. "): " .. p.fix
+        out[#out + 1] = { text = text, file = file, problem = p }
       end
       return out
     end
@@ -1457,13 +1475,21 @@ function Driver.new(options: Driver.Options): Driver.Build
     stage(result.declared, Declarations.codes, "declared", "declarations")
     stage(result.bodies, Check.codes, "checked", "bodies")
     if source.checked and source.dialect == "tl" and result.checked == nil then
-      out[#out + 1] = file .. ": its bodies were not checked, so no marker on them was held: ask for the result with the " ..
-        "bodies checked"
+      out[#out + 1] = { file = file, text = file .. ": its bodies were not checked, so no marker on them was held: ask for " ..
+          "the result with the bodies checked" }
     end
     return out
   end
 
   return build
+end
+
+function Driver.texts(told: {Driver.Told}): {string}
+  local out: mut {string} = {}
+  for _, line in ipairs(told) do
+    out[#out + 1] = line.text
+  end
+  return out
 end
 
 function Driver.unheld(result: Driver.Outcome, markers: boolean): Driver.Unheld

@@ -5,6 +5,7 @@ local type Ast = require("lang.ast")
 local Codegen = require("lang.codegen")
 local CompileGrammar = require("internal.build.compile_grammar")
 local Compiled = require("internal.cosmic.compiled")
+local Ceilings = require("internal.build.ceilings")
 local Driver = require("internal.build.driver")
 local Hash = require("cosmic.hash")
 local Fixture = require("internal.build.syntax_typed_fixture")
@@ -319,13 +320,13 @@ local function test_lone_files_checked_in_one_build_are_each_answered_as_alone()
     { "f.tl", "local two = require(\"lone2\")\nreturn two\n" },
     { "g.tl", "local n: string = 1\nreturn n\n" },
   }
-  -- The stages by place, in one line.
+  -- The place, the code and the stage of each problem told, in one line.
   local function staged(made: Pipeline.Alone): string
     local keys: mut {string} = {}
-    for key, stage in pairs(made.stages) do
-      keys[#keys + 1] = key .. "=" .. stage
+    for _, line in ipairs(made.told) do
+      local p = line.problem
+      keys[#keys + 1] = if p ~= nil then p.stage .. ":" .. tostring(p.y) .. ":" .. tostring(p.x) .. ":" .. p.code else "-" end
     end
-    table.sort(keys)
     return table.concat(keys, " ")
   end
   local each = Pipeline.checked_alone_each(items, options())
@@ -706,6 +707,36 @@ local function test_a_call_the_checker_could_not_type_is_held_by_its_untyped_mar
   assert(allowed ~= nil, tostring(allowed_why))
 end
 
+--- What [`Pipeline.review`] returns tells an editor which lines are the checker's own problems and which only count them,
+--- so it reads neither back out of their words.
+local function test_a_review_gives_each_line_the_problem_or_the_count_it_tells()
+  local function shape_of(source: string): string
+    local pipeline = Pipeline.over({ { "m.tl", source } }, { ["m.tl"] = "module" }, options())
+    local out: mut {string} = {}
+    for _, line in ipairs(Pipeline.review(module_of("m", "m.tl", "module", source, {}), pipeline)) do
+      local p, count = line.problem, line.count
+      if p ~= nil then
+        assert(line.text:find("m.tl:" .. tostring(p.y) .. ":" .. tostring(p.x) .. ": " .. p.msg, 1, true) == 1, line.text)
+        out[#out + 1] = p.stage .. " " .. p.code .. " " .. tostring(p.y)
+      elseif count ~= nil then
+        assert(line.text == Ceilings.counted(count), line.text)
+        out[#out + 1] = tostring(count.count) .. " of " .. count.code .. " on " .. tostring(count.line)
+      else
+        out[#out + 1] = line.text
+      end
+    end
+    return table.concat(out, ", ")
+  end
+  local bad = shape_of("local a: integer = \"x\"\nlocal unused = 1\nreturn a -- checked: export_not_declared\n")
+  assert(bad == "checked not_assignable 1, 1 of not_assignable on 1, warning unused_variable 2", bad)
+  local broken = shape_of("local a = = 1\n")
+  assert(broken:find("^syntax [%l_]+ 1") ~= nil, broken)
+  local untyped = shape_of("local sys = require(\"cosmic.sys\") -- checked: unchecked_binding\n" ..
+      "local v = sys.unlink(\"x\")\nreturn v -- checked: export_not_declared\n")
+  assert(untyped:find(", 1 of call on 2", 1, true) ~= nil, untyped)
+  assert(shape_of("local n: integer = 1\nreturn n\n") == "")
+end
+
 local function test_a_standard_library_module_is_held_to_its_stub()
   local source = table.concat({ "local record Box", "  n: integer", "  more: string", "end", "return Box", "" }, "\n")
   local stub = table.concat({ "local record Box", "  n: integer", "end", "return Box", "" }, "\n")
@@ -989,7 +1020,7 @@ local function test_a_program_refused_for_its_types_is_refused_with_the_checkers
 end
 
 --- A finding after a call the build completes is told at its place in the file, not in the text with the call completed: an
---- error, a warning, the place a message names, and the stage its finding is keyed by.
+--- error, a warning, the place a message names, and the problem beside the line.
 local function test_a_finding_after_a_completed_call_is_told_at_the_files_column()
   local head = "local Shape = require(\"cosmic.shape\")\nlocal record R\n  n: integer\nend\n"
   local call = 'local spec = Shape.record_of("R") '
@@ -1007,8 +1038,9 @@ local function test_a_finding_after_a_completed_call_is_told_at_the_files_column
   refused(bad, "", #call + (bad:find('"x"', 1, true) or 0))
   refused("local unused = 1", "", #call + #"local " + 1)
   local lone = Pipeline.checked_alone("m.tl", head .. call .. bad .. "\nreturn spec.name\n", options())
-  local key = "5:" .. tostring(#call + (bad:find('"x"', 1, true) or 0)) .. ":not_assignable"
-  assert(lone.stages[key] == "checked", key)
+  local problem = assert(assert(lone.told[1]).problem)
+  assert(problem.y == 5 and problem.x == #call + (bad:find('"x"', 1, true) or 0) and problem.stage == "checked" and
+      problem.code == "not_assignable", assert(lone.told[1]).text)
   local twice = "local a = 1 local a = 2 print(a)"
   local at = "declared at 5:" .. tostring(#call + #"local " + 1)
   local _, why = generated(head .. call .. twice .. "\nreturn spec.name\n")
@@ -1141,21 +1173,20 @@ local function test_the_edits_of_an_implied_require_are_told_at_the_texts_places
         named = tostring(p[2]) .. ":" .. tostring(p[3])
       end
     end
-    local lines: mut {string} = {}
+    local told: mut {Driver.Told} = {}
     local edits: mut {Rewrite.Edit} = {}
-    local stages: mut {string: string} = {}
     for _, p in ipairs(places) do
       local offset, y, x = p[1]!, p[2]!, p[3]!
-      lines[#lines + 1] = "f.tl:" .. tostring(y) .. ":" .. tostring(x) .. ": `bad` is refused, declared at " .. named ..
-        "; rename it (declared at " .. named .. ")"
+      local msg = "`bad` is refused, declared at " .. named .. "; rename it (declared at " .. named .. ")"
+      told[#told + 1] = { text = "f.tl:" .. tostring(y) .. ":" .. tostring(x) .. ": " .. msg, file = "f.tl", problem = {
+        kind = "error", stage = "checked", code = "c", msg = msg, fix = "", y = y, x = x, offset = offset, length = 3, removed = false } }
       edits[#edits + 1] = { code = "c", y = y, x = x, offset = offset, length = 3, before = "", after = "" }
-      stages[tostring(y) .. ":" .. tostring(x) .. ":c"] = "checked"
     end
-    return { code = nil, lines = lines, stages = stages, edits = edits }
+    return Pipeline.refused(told, edits)
   end
   local function implied(text: string): Pipeline.Alone
-    local made: Pipeline.Alone = { code = nil, lines = { "f.tl:1:1: `Json` is not declared" }, stages = {},
-      implicit = { { "Json", "cosmic.json" } } }
+    local made = Pipeline.refused({ { text = "f.tl:1:1: `Json` is not declared", file = "f.tl" } }, nil,
+      { { "Json", "cosmic.json" } })
     return Pipeline.implied(made, "f.tl", text, check)
   end
   -- The second check's edits and messages, told at the text's places, are what a check of the text alone gives.
@@ -1170,16 +1201,12 @@ local function test_the_edits_of_an_implied_require_are_told_at_the_texts_places
       assert(e.offset == w.offset and e.y == w.y and e.x == w.x, text .. ": " .. tostring(e.offset) .. " " ..
           tostring(e.y) .. ":" .. tostring(e.x) .. ", where " .. tostring(w.offset) .. " " .. tostring(w.y) .. ":" .. tostring(w.x))
     end
-    -- The stages, keyed by place and code, are the text's too.
-    local count = 0
-    for key, stage in pairs(got.stages) do
-      count = count + 1
-      assert(by_itself.stages[key] == stage, text .. ": stage " .. key)
+    -- The problems beside the lines are at the text's places too.
+    for i, line in ipairs(by_itself.told) do
+      local w, p = assert(line.problem), assert(assert(got.told[i]).problem)
+      assert(p.offset == w.offset and p.y == w.y and p.x == w.x and p.msg == w.msg, text .. ": " .. p.msg .. " at " ..
+          tostring(p.y) .. ":" .. tostring(p.x))
     end
-    for _ in pairs(by_itself.stages) do
-      count = count - 1
-    end
-    assert(count == 0, text .. ": " .. tostring(count) .. " stages more than the text's")
     assert(#got.lines == #by_itself.lines, tostring(#got.lines))
     for i, line in ipairs(got.lines) do
       assert(line == by_itself.lines[i], line .. ", where " .. tostring(by_itself.lines[i]))
