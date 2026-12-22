@@ -389,7 +389,8 @@ local function test_push_passes_classical_to_http(tmp: string)
   assert(tostring(strict):find("classical = true", 1, true) ~= nil, tostring(strict))
   local _, classical = repo:push(target, updates, { timeout_ns = Clock.seconds(30), script = { "" }, classical = true })
   local plain = tostring(classical)
-  assert(plain:find("ended or reset the connection", 1, true) ~= nil and plain:find("classical", 1, true) == nil, plain)
+  assert((plain:find("ended or reset the connection", 1, true) ~= nil or plain:find("left during the handshake", 1, true) ~= nil) and
+      plain:find("classical", 1, true) == nil, plain)
 end
 
 --- A push to an empty remote, and one that moves a ref, are done when

@@ -489,6 +489,16 @@ bool cosmic_roots_distrust (X509_STORE_CTX *ctx, struct cosmic_distrust_note *no
   return true;
 }
 
+void cosmic_roots_note (X509_STORE_CTX *ctx, struct cosmic_distrust_note *note) {
+  STACK_OF(X509) *chain = X509_STORE_CTX_get0_chain(ctx);
+  size_t length = chain != NULL ? sk_X509_num(chain) : 0;
+  if (length == 0) return;
+  const struct distrusted *top = distrusted_of(sk_X509_value(chain, length - 1));
+  for (size_t i = length; i-- > 0;) {
+    (void)distrust_verdict(sk_X509_value(chain, i), (int)i, top, note);
+  }
+}
+
 const char *cosmic_trust_ready (lua_State *L) {
   if (roots_ready) return NULL;
   return load_roots(L);
@@ -498,8 +508,9 @@ X509_STORE *cosmic_trust_store (void) {
   return roots;
 }
 
-/* A store of the roots core/http.c's transfers choose (`ca_blob`), kept
- * with the exact bytes it was read from. curl would read every root of a
+/* A store of the roots that core/http.c's transfers (`ca_blob`) and
+ * core/tls.c's clients choose, kept with the exact bytes it was read
+ * from. curl would read every root of a
  * blob again for each new connection, about 23 us a root; a transfer
  * naming the same roots takes the store already made. A lookup compares
  * every byte, so a changed `ca` or list of roots is read into a store of
@@ -512,6 +523,7 @@ struct chosen_store {
   size_t len;
   X509_STORE *store;
   unsigned long used;
+  bool partial;
 };
 static struct chosen_store chosen[CHOSEN_MOST];
 static unsigned long chosen_clock;
@@ -520,20 +532,20 @@ static unsigned long chosen_clock;
 lua_Integer cosmic_trust_chosen_reads;
 #endif
 
-/* A store of every certificate of `pem`, with the flags the trust store
- * and curl's own store of a blob have, or NULL. Stricter than curl's
+/* A store of every certificate of `pem`, or NULL. With `partial` it has
+ * the flags of the trust store and of curl's own store of a blob. Stricter than curl's
  * read of a blob: every block must be a CERTIFICATE that reads as
  * strictly as the trust store's own roots ([`read_der`]), and anything
  * but the clean end of the PEM -- a block that is not closed or not
  * base64, an allocation that failed -- refuses the whole of it, never
  * keeps the certificates read before. */
-static X509_STORE *store_of_pem (const char *pem, size_t len) {
+static X509_STORE *store_of_pem (const char *pem, size_t len, bool partial) {
   if (len == 0 || len > INT_MAX) return NULL;
   ERR_clear_error();
   X509_STORE *store = X509_STORE_new();
   BIO *in = BIO_new_mem_buf(pem, (int)len);
   bool ok = store != NULL && in != NULL &&
-    X509_STORE_set_flags(store, X509_V_FLAG_TRUSTED_FIRST | X509_V_FLAG_PARTIAL_CHAIN);
+    X509_STORE_set_flags(store, X509_V_FLAG_TRUSTED_FIRST | (partial ? X509_V_FLAG_PARTIAL_CHAIN : 0));
   int added = 0;
   while (ok) {
     char *name = NULL;
@@ -562,11 +574,11 @@ static X509_STORE *store_of_pem (const char *pem, size_t len) {
   return store;
 }
 
-X509_STORE *cosmic_trust_chosen_store (const char *pem, size_t len) {
+X509_STORE *cosmic_trust_chosen_store (const char *pem, size_t len, bool partial) {
   struct chosen_store *slot = NULL;
   for (size_t i = 0; i < CHOSEN_MOST; i++) {
     struct chosen_store *c = &chosen[i];
-    if (c->store != NULL && c->len == len && memcmp(c->pem, pem, len) == 0) {
+    if (c->store != NULL && c->partial == partial && c->len == len && memcmp(c->pem, pem, len) == 0) {
       c->used = ++chosen_clock;
       return X509_STORE_up_ref(c->store) ? c->store : NULL;
     }
@@ -580,7 +592,7 @@ X509_STORE *cosmic_trust_chosen_store (const char *pem, size_t len) {
 #ifdef COSMIC_CHECKED
   cosmic_trust_chosen_reads++;
 #endif
-  X509_STORE *store = store_of_pem(pem, len);
+  X509_STORE *store = store_of_pem(pem, len, partial);
   if (store == NULL) return NULL;
   char *copy = cosmic_malloc(len);
   /* Without memory for the copy the store serves this connection alone. */
@@ -591,7 +603,7 @@ X509_STORE *cosmic_trust_chosen_store (const char *pem, size_t len) {
   memcpy(copy, pem, len);
   X509_STORE_free(slot->store);
   cosmic_free(slot->pem);
-  *slot = (struct chosen_store){copy, len, store, ++chosen_clock};
+  *slot = (struct chosen_store){copy, len, store, ++chosen_clock, partial};
   return store;
 }
 

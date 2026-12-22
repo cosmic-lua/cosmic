@@ -455,7 +455,7 @@ static int testing_chosen_reads (lua_State *L) {
 static int testing_chosen_store (lua_State *L) {
   size_t len;
   const char *pem = luaL_checklstring(L, 1, &len);
-  X509_STORE *store = cosmic_trust_chosen_store(pem, len);
+  X509_STORE *store = cosmic_trust_chosen_store(pem, len, true);
   if (store == NULL) {
     lua_pushnil(L);
     return 1;

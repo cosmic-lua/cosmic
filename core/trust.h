@@ -30,6 +30,11 @@ struct cosmic_distrust_note {
  * refuses none. Defined in core/trust.c. */
 bool cosmic_roots_distrust (X509_STORE_CTX *ctx, struct cosmic_distrust_note *note);
 
+/* Writes to `note` what [`cosmic_roots_distrust`] would refuse of the
+ * whole chain of `ctx`, for a verification that failed before it was
+ * asked. It changes no verdict. */
+void cosmic_roots_note (X509_STORE_CTX *ctx, struct cosmic_distrust_note *note);
+
 /* The next CERTIFICATE block of `bio`, read strictly, as the trust
  * store reads DER: NULL for a certificate with bytes after it, or with an
  * extension AWS-LC cannot decode (decoded here, not left until a chain
@@ -50,11 +55,13 @@ const char *cosmic_trust_ready (lua_State *L);
 X509_STORE *cosmic_trust_store (void);
 
 /* A store of the certificates of `pem`, `len` bytes of PEM, for a
- * transfer's CURLOPT_CAINFO_BLOB: a reference the caller frees, or NULL
+ * transfer's CURLOPT_CAINFO_BLOB, or a client of core/tls.c; where
+ * `partial`, a chain may end at any of them, and not only at one that
+ * signed itself, as curl has it: a reference the caller frees, or NULL
  * when there is none, or a block is not a certificate read as strictly
  * as the trust store's roots, or the PEM cannot be read to its end.
  * Stores are kept by the exact bytes, so the same roots are read once. */
-X509_STORE *cosmic_trust_chosen_store (const char *pem, size_t len);
+X509_STORE *cosmic_trust_chosen_store (const char *pem, size_t len, bool partial);
 
 #ifdef COSMIC_CHECKED
 /* The checked core's count of the stores [`cosmic_trust_chosen_store`]

@@ -5,6 +5,7 @@
 --- Only the checked core counts the stores it reads ([`testing.chosen_reads`]).
 
 local Clock = require("cosmic.clock")
+local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
 local Net = require("cosmic.net")
@@ -153,5 +154,32 @@ local function test_a_new_connection_reads_no_roots_again()
     -- About 150 roots read again would add hundreds of KiB; a connection's own peak is about 55 KiB.
     assert(every < one + 16384, ("a connection trusting every root peaked at %d bytes, one trusting one at %d"):format(every,
       one))
+  end)
+end
+
+--- A client of [`Tls.client`] reads its roots once too, into a store
+--- apart from a request's of the same bytes, and holds a chain to a root
+--- that signed itself: a leaf among the roots ends none.
+local function test_a_tls_client_reads_the_same_roots_once()
+  local ca = fixture("client-ca.pem") .. fixture("ca.pem")
+  assert(Tls.client({ roots = "none", ca = ca }))
+  local before = testing.chosen_reads()
+  for _ = 1, 3 do
+    assert(Tls.client({ roots = "none", ca = ca }))
+  end
+  assert(testing.chosen_reads() == before)
+  assert(testing.chosen_store(ca) == 2)
+  assert(testing.chosen_reads() == before + 1, "a request's store of the same bytes is its own")
+  assert(testing.chosen_store(fixture("b.pem")) == 1)
+  serving(function(base: string)
+    local port = assert(math.tointeger(tonumber((base:match(":(%d+)")))))
+    local function dialed(roots: string): (Net.Conn) | (nil, Failure)
+      return Net.connect(Net.tcp("127.0.0.1", port), { timeout_ns = Clock.seconds(20), server_name = "127.0.0.1",
+        tls = assert(Tls.client({ roots = "none", ca = roots })) })
+    end
+    local conn <close> = assert(dialed(ca))
+    assert(conn:tls() ~= nil)
+    local leaf, why = dialed(fixture("b.pem"))
+    assert(leaf == nil and tostring(why):find("certificate", 1, true) ~= nil, tostring(why))
   end)
 end

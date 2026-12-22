@@ -271,13 +271,55 @@ local function test_a_certificate_no_root_signs_fails()
   assert(#said == 0, table.concat(said, "\n"))
 end
 
-local function test_a_set_proxy_variable_refuses_a_host_off_this_machine()
+local function test_a_proxy_that_cannot_be_reached_fails_naming_its_variable()
   assert(Env.with("https_proxy", "http://127.0.0.1:1", function()
     Poll.run(function()
       local got, why = Http.get("https://example.invalid/", { timeout_ns = TIMEOUT, version = "2" })
-      assert(got == nil and why.message:find("https_proxy is set", 1, true) ~= nil, tostring(why))
+      assert(got == nil and why.message:find("http: the proxy at 127.0.0.1 port 1, which https_proxy names: ", 1, true) ~= nil, tostring(why))
     end)
   end))
+end
+
+--- Accepts one connection at `listener`, takes a CONNECT and joins it
+--- to `port` of this machine; the CONNECT.
+local function tunnelled(listener: Net.Listener, port: integer): string
+  local near <close> = assert(listener:accept())
+  local head = ""
+  while head:find("\r\n\r\n", 1, true) == nil do
+    local chunk, _ = near:read()
+    if not (chunk is string) then return head end
+    head = head .. chunk
+  end
+  assert(near:write("HTTP/1.1 200 OK\r\n\r\n"))
+  local far <close> = assert(Net.connect(Net.tcp("127.0.0.1", port), { timeout_ns = TIMEOUT }))
+  local back = Poll.spawn(function()
+    local _, _ = Stream.copy(far, near)
+  end)
+  local _, _ = Stream.copy(near, far)
+  back:cancel()
+  local _, _ = back:join()
+  return head
+end
+
+local function test_a_request_goes_through_a_proxy_by_connect_over_tls_and_in_the_clear()
+  for _, scheme in ipairs({ "https", "http" }) do
+    local said = serving(function(req: Server.Request): Server.Reply
+      return { status = 200, body = req.version .. " " .. tostring(req.headers["host"]) }
+    end, function(base: string)
+      local port = assert(math.tointeger(tonumber((base:match("%d+$")))))
+      local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+      local asked = ""
+      local proxy = Poll.spawn(function() asked = tunnelled(listener, port) end)
+      assert(Env.with(scheme .. "_proxy", "http://127.0.0.1:" .. tostring(listener.address.port), function()
+        local got, why = Http.get(scheme .. "://node.a.test:8443/", { timeout_ns = TIMEOUT, version = "2", ca = fixture("ca.pem") })
+        assert(got ~= nil, tostring(why))
+        assert(got.body == "HTTP/2 node.a.test:8443", got.body)
+      end))
+      assert(proxy:join())
+      assert(asked:find("CONNECT node.a.test:8443 HTTP/1.1\r\n", 1, true) == 1, asked)
+    end, if scheme == "https" then { "h2" } else nil end)
+    assert(#said == 0, table.concat(said, "\n"))
+  end
 end
 
 local function test_options_are_refused_at_the_callers_line()
@@ -303,7 +345,7 @@ local function test_a_silent_server_fails_by_the_stall_guard_with_no_deadline()
     end)
     local port = listener.address.port!
     local got, why = Fetch.open(("http://127.0.0.1:%d/"):format(port), "GET", {}, {
-      timeout_ns = Http.FOREVER, stall_ns = Clock.ms(100),
+      version = "2", timeout_ns = Http.FOREVER, stall_ns = Clock.ms(100),
       escape = function(url: string): (string?, string) return url, "" end,
     })
     assert(got == nil and why.kind == "timeout", tostring(why))
