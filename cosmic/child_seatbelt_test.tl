@@ -526,7 +526,11 @@ local function test_a_mark_ends_what_left_the_run_and_nothing_else(tmp: string)
   local pidfile = real .. "/escapee.pid"
   local policy: Sandbox.Policy = { grants = { { profile = "system" }, { profile = "programs" }, { calls = "fork" },
     { path = real, letters = "rwc" }, mark.grant } }
-  local script = "use POSIX; fork and exit; POSIX::setsid(); open F, '>', $ARGV[0]; print F $$; close F; sleep 120"
+  -- The run's end kills its group, so the parent waits for the child to
+  -- leave it (the pid file is renamed in place after setsid).
+  local script = "use POSIX; if (fork) { select(undef, undef, undef, 0.02) until -s $ARGV[0]; exit }" ..
+    " POSIX::setsid(); open F, '>', \"$ARGV[0].new\"; print F $$; close F;" ..
+    " rename \"$ARGV[0].new\", $ARGV[0]; sleep 120"
   local result = run({ "/usr/bin/perl", "-e", script, pidfile }, policy)
   expect(result.ok, result)
   local escapee: integer? = nil
