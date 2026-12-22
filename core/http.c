@@ -385,7 +385,7 @@ static CURLcode use_chosen_roots (CURL *easy, void *ssl_ctx, void *data) {
   (void)data;
   struct transfer *t = transfer_of(easy);
   X509_STORE *chosen = t != NULL && t->ca_blob != NULL ?
-    cosmic_trust_chosen_store(t->ca_blob, t->ca_blob_len) : NULL;
+    cosmic_trust_chosen_store(t->ca_blob, t->ca_blob_len, true) : NULL;
   if (chosen == NULL) return CURLE_SSL_CACERT_BADFILE;
   SSL_CTX_set_cert_store(ssl_ctx, chosen);
   return use_policy(easy, ssl_ctx);

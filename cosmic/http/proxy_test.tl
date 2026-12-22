@@ -10,6 +10,7 @@ local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
+local Ip = require("internal.cosmic.ip")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Proxy = require("cosmic.http.proxy")
@@ -122,7 +123,7 @@ local function serve_socks(from: Reading, asked: Asked)
     assert(conn:write("\5\0"))
   end
   local kind = take(from, 4):byte(4)
-  local host = if kind == 3 then field(from) else table.concat({ take(from, 4):byte(1, 4) }, ".") end
+  local host = if kind == 3 then field(from) else Ip.text({ take(from, if kind == 4 then 16 else 4 end):byte(1, 16) }) end
   local port = (string.unpack(">I2", take(from, 2)))
   local seen = host .. " " .. tostring(port)
   asked.seen[#asked.seen + 1] = seen
@@ -293,7 +294,8 @@ local function test_a_socks5_proxy_carries_both_schemes_and_is_given_the_name()
         local got = assert(get("http://localhost/"))
         assert(got.body == "origin localhost nil", got.body)
       end)
-      assert(asked.seen[3] == "127.0.0.1 80", asked.seen[3])
+      -- curl may choose the other address of this machine.
+      assert(asked.seen[3] == "127.0.0.1 80" or (not Client.teal and asked.seen[3] == "::1 80"), asked.seen[3])
     end
     with({ all_proxy = "socks5h://user:hunter2@127.0.0.1:" .. tostring(port) }, function()
       local got, why = get("https://other.a.test/")

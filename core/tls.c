@@ -645,8 +645,9 @@ static int tls_config (lua_State *L) {
  * `roots` is false, verifies nothing; that offers the protocols of
  * `alpn` by ALPN; and that presents `identity`, a table of `cert` and
  * `key` as a server's pairs are, to a server that asks for a
- * certificate. Nil and why where `roots` holds no certificate the
- * library reads, or the identity cannot be read or its key is not its
+ * certificate. Nil and why where a block of `roots` is no certificate
+ * the library reads (`config`'s `clients` leaves such a one out), or
+ * there is none, or the identity cannot be read or its key is not its
  * certificate's. TLS 1.3 and the hybrid ML-KEM groups only, or, where
  * `classical`, TLS 1.2 and the classical groups too. */
 static int tls_client (lua_State *L) {
@@ -673,8 +674,20 @@ static int tls_client (lua_State *L) {
   int pushed = config_new(L, true, 3, count, 2, alpn_count, classical, &c);
   if (pushed != 1) return pushed;
   if (roots != NULL) {
-    pushed = roots_set(L, c, roots, roots_size, SSL_VERIFY_PEER);
-    if (pushed != 0) return pushed;
+    /* Read once for every client of the same roots: a client is made for
+     * each connection of cosmic.http, and reading takes about 23 us a
+     * root. */
+    X509_STORE *store = cosmic_trust_chosen_store(roots, roots_size, false);
+    if (store == NULL) {
+      lua_pushnil(L);
+      lua_pushliteral(L, "tls: the roots: one is no certificate, or there "
+                         "was no memory to read them");
+      return 2;
+    }
+    ERR_clear_error();
+    SSL_CTX_set_cert_store(c->ctx, store);
+    c->verify = true;
+    SSL_CTX_set_verify(c->ctx, SSL_VERIFY_PEER, verified);
   }
   return 1;
 }
