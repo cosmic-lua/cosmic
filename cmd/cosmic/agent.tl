@@ -197,12 +197,20 @@ local function take_chunk(): boolean
   return true
 end
 
+-- How long one wait for more of a line that has begun is, and how long all of a line's are: a client that writes one
+-- slowly, or never ends it, holds a turn for no longer.
+local LINE_GAP_MS <const> = 50
+local LINE_WAIT_NS <const> = Clock.ms(500)
+-- What is left of LINE_WAIT_NS for the line `pending` begins.
+local line_wait_ns = LINE_WAIT_NS
+
 --- The whole line `pending` begins with, taken from it, or nil.
 local function take_line(): string?
   local nl = pending:find("\n", 1, true)
   if nl == nil then return nil end
   local line = pending:sub(1, nl - 1)
   pending = pending:sub(nl + 1)
+  line_wait_ns = LINE_WAIT_NS
   return line
 end
 
@@ -234,31 +242,19 @@ local function wait(ns: integer): boolean
   return true
 end
 
--- How long a line that has begun is waited on for more of it, and how long one call reads, in all.
-local LINE_GAP_MS <const> = 50
-local LINE_MOST_NS <const> = Clock.seconds(1)
--- Whether the line begun was waited on and nothing came: it is not waited on again before something does.
-local stalled = false
-
 --- A line that has begun is read to its end while it keeps coming: a pipe holds 64 KiB, so a line of many megabytes
 --- would otherwise take a step of the turn for each, with an abort behind it unread. The wait holds the thread, and
 --- yields to no other task: a tool's calls ask here too, and of two tasks woken by one chunk the second would block
 --- in its read.
 local function typed(): string?
-  local deadline = Clock.monotonic_ns() + LINE_MOST_NS
   while true do
     local line = take_line()
     if line ~= nil then return line end
     local begun = pending ~= "" or #unended > 0
-    local waits = begun and not stalled and Clock.monotonic_ns() < deadline
-    local ready, _ = sys.poll({ Fs.stdin }, { sys.POLLIN }, if waits then LINE_GAP_MS else 0 end)
-    if ready == nil then return nil end
-    if (ready[1] or 0) == 0 then
-      stalled = waits or stalled
-      return nil
-    end
-    stalled = false
-    if not take_chunk() then return nil end
+    local before = Clock.monotonic_ns()
+    local ready, _ = sys.poll({ Fs.stdin }, { sys.POLLIN }, if begun and line_wait_ns > 0 then LINE_GAP_MS else 0 end)
+    if begun then line_wait_ns = line_wait_ns - (Clock.monotonic_ns() - before) end
+    if ready == nil or (ready[1] or 0) == 0 or not take_chunk() then return nil end
   end
 end
 

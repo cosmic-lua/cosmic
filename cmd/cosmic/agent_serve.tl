@@ -290,22 +290,23 @@ async function submit() {
   }
   if (!await command(body)) return;
   if (body.type === "follow_up") add("note", "the files go with a follow-up, which runs after this turn");
-  box.value = "";
-  files.value = "";
+  // The box takes words while a prompt without files goes: those typed since stay.
+  if (box.value === text) box.value = "";
+  if (picked.length > 0) files.value = "";
 }
 
 form.addEventListener("submit", async (ev) => {
   ev.preventDefault();
   if (sending || ended) return;
-  // What is typed or picked while files go would be cleared with them.
+  // What is picked while files go would be cleared with them.
   const held = files.files.length > 0 ? [box, files, send] : [];
   sending = true;
   for (const el of held) el.disabled = true;
   try { await submit(); } catch (err) { add("bad", String(err)); }
   sending = false;
   for (const el of held) el.disabled = el === send && ended;
-  // A disabled box lost the focus: it is given back where nothing else took it.
-  if (document.activeElement === document.body) box.focus();
+  // A disabled box lost the focus: it is given back where nothing but the button took it.
+  if ([document.body, send].includes(document.activeElement)) box.focus();
 });
 box.addEventListener("keydown", (ev) => {
   if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); form.requestSubmit(); }

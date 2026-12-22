@@ -12,6 +12,7 @@ local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Net = require("cosmic.net")
 local Policy = require("cosmic.agent.policy")
+local Poll = require("cosmic.poll")
 local Server = require("cosmic.http.server")
 local Stream = require("cosmic.stream")
 local agent_fixture = require("internal.build.agent_fixture")
@@ -242,8 +243,8 @@ local function test_a_held_rpc_reads_long_lines_and_is_handed_its_key_by_a_descr
   assert(#with_key == 1 and #with_url > 1, table.concat(with_key, " ") .. "; " .. table.concat(with_url, " "))
 end
 
---- An abort behind a follow_up of megabytes is read with it, at one step of the turn: the pipe holds 64 KiB of them,
---- and a turn that read only those at each step would make many more requests.
+--- An abort behind a follow_up of megabytes is read within a few steps of the turn (one, but where this host is slow
+--- to fill the pipe): the pipe holds 64 KiB of them, and a turn that read only those at each step would go on to the end.
 local function test_an_abort_behind_a_long_command_stops_the_turn(tmp: string)
   local bodies = 0
   local ran: Ran? = nil
@@ -278,7 +279,8 @@ local function test_a_very_long_line_is_read_in_time(tmp: string)
   assert(Clock.monotonic_ns() - started < Clock.seconds(20))
 end
 
---- A command left half written holds no turn: it runs to its end, and the command is read once its rest comes.
+--- A command that comes a byte at a time holds no turn for long, though a tool asks for a stop at each of its rows: the
+--- turn runs to its end, and the command is read once its rest comes.
 local function test_a_command_half_written_holds_no_turn(tmp: string)
   local base = assert(Fs.absolute(searchable.open(tmp)))
   local bodies = 0
@@ -286,7 +288,8 @@ local function test_a_command_half_written_holds_no_turn(tmp: string)
     local _ = assert(Stream.read_all(req.body))
     bodies = bodies + 1
     local reply: Json.Value = if bodies == 1 then { content = { { type = "tool_use", id = "t", name = "run",
-      input = { code = "local Clock = require(\"cosmic.clock\")\nassert(Clock.sleep(Clock.ms(500)))\n" } } },
+      input = { code = "print(#Host.history(\"WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n " ..
+          "WHERE i < 400) SELECT i FROM n\"))" } } },
       stop_reason = "tool_use" } else agent_fixture.text_reply("ok") end
     return { status = 200, headers = { ["Content-Type"] = "text/event-stream" },
       body = agent_fixture.streamed(assert(Json.encode(reply))) }
@@ -311,8 +314,20 @@ local function test_a_command_half_written_holds_no_turn(tmp: string)
     end
     assert(stdin:write('{"type":"prompt","text":"go"}\n{"type":'))
     until_said('"type":"tool"')
-    assert(stdin:write('"noth'))
+    assert(stdin:write('"'))
+    local done = false
+    local slowly = Poll.spawn(function()
+      while not done do
+        assert(stdin:write("n"))
+        assert(Clock.sleep(Clock.ms(40)))
+      end
+    end)
+    local asked = Clock.monotonic_ns()
     until_said('"type":"end"')
+    local took = Clock.monotonic_ns() - asked
+    done = true
+    assert(slowly:join())
+    assert(took < Clock.seconds(10), tostring(took))
     assert(stdin:write('ing"}\n'))
     until_said("not a command")
     assert(stdin:close())
