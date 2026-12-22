@@ -194,7 +194,7 @@ local function test_a_syntax_error_in_a_guide_example_is_told_at_the_guide_s_lin
     -- the reader's own code is told as it is written, whatever it says of lines
     { "quoted", "local s = \"see line 3, line 99999999999999999999\":rep(2)\n", "doc/guides/g.md:8:", "see line 3, line 99999999999999999999" },
     -- a line of what is written around the example is none of the guide's
-    { "around", "local n = if true then 1 else 2\n", "doc/guides/g.md:8:", " on generated line " },
+    { "around", "local n = if true then 1 else 2\n```\n\n```output\n", "doc/guides/g.md:8:", " on generated line " },
     { "block", "if true then\n  print(1)\n", "doc/guides/g.md:9:1: ", " on line 7" },
   }
   for _, case in ipairs(cases) do
@@ -210,7 +210,7 @@ local function test_a_syntax_error_in_a_guide_example_is_told_at_the_guide_s_lin
     ["doc/guides/g.md"] = "# g\n\n<!-- policy: profiles = { \"cosmic\" } grants = {} -->\n\n```teal\nprint(0)\n```\n",
     ["lib.tl"] = "local n: integer = 1\nreturn n\n",
   })
-  assert(ruled:find("doc/guides/g.md:3:1: ", 1, true) == 1, ruled)
+  assert(ruled:find("doc/guides/g.md:3:1: ", 1, true) == 1 and ruled:find(" on line 3,", 1, true) ~= nil, ruled)
 end
 
 --- Every module's own name is the way to share, so a project that

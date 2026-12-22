@@ -55,8 +55,9 @@ local record Located
   line?: integer
   --- Whether it is a line of an example's statements.
   stated: boolean
-  --- Whether it is the line that opens an example's function.
-  opens: boolean
+  --- Whether `line` is what it was written from, and not only the example it belongs to: a line of the statements, the line
+  --- that opens an example's function, or the doc's policy.
+  exact: boolean
   --- The doc line of the last line of an example's statements, or of the doc's policy, at or before it; nil where none is.
   last?: integer
 end
@@ -102,12 +103,12 @@ local function located(source: string, at: integer): Located
     end
   end
   if marker ~= nil and at > marker and at <= marker + count then
-    return { line = first + (at - marker - 1), stated = true, opens = false, last = last }
+    return { line = first + (at - marker - 1), stated = true, exact = true, last = last }
   elseif policy > 0 and at == policy + 1 then
-    return { line = last, stated = false, opens = false, last = last }
+    return { line = last, stated = false, exact = true, last = last }
   end
-  local opens = current ~= nil and (lines[at] or ""):find("^local function ") ~= nil
-  return { line = if current ~= nil then opened[current] else nil end, stated = false, opens = opens, last = last }
+  local exact = current ~= nil and (lines[at] or ""):find("^local function ") ~= nil
+  return { line = if current ~= nil then opened[current] else nil end, stated = false, exact = exact, last = last }
 end
 
 --- Where an error at line `at` of the source `extract` made stands in the doc: the doc's own line where the
@@ -147,7 +148,7 @@ function doctest.syntax_words(source: string, words: string): string
       local at = math.tointeger(tonumber(digits))
       if at == nil then return nil end
       local found = located(source, at)
-      if found.line == nil or not (found.stated or found.opens) then
+      if found.line == nil or not found.exact then
         return " generated line " .. digits
       end
       return before .. tostring(found.line)

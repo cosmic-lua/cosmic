@@ -233,6 +233,8 @@ function ParseDerive.derive(db: Sqlite.Handle, own: boolean, fresh: {Derivation.
       local scoped = Node.scope(read.chunk, one.file)
       local analysis, unread = Analyzer.analysis_of(read.chunk, scoped, read.text, one.file)
       if analysis == nil then
+        -- TODO: tell the place of a policy the build cannot read at the guide's own line too, once `analysis_of` returns the
+        -- place beside the words (they name the generated module's line).
         restore_collector(previous)
         if refusal ~= nil then refusal.refused = true end
         return false, one.file .. ": " .. unread
