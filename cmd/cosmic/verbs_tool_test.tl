@@ -129,12 +129,14 @@ local function test_a_file_run_of_an_init_is_its_directory(tmp: string)
   assert(result.code == 3, result.stderr)
 end
 
---- A removed verb is refused with the form that does its work now, unless a file has its name.
+--- A removed verb is refused with the form that does its work now, unless a file has its name; a
+--- directory of its name is not one.
 local function test_a_removed_verb_names_the_new_form(tmp: string)
   local refresh = verbs_fixture.expect(tmp, "refresh", { "refresh", "cacert", "-o", "copy" }, 2).stderr
   assert(refresh:find("cosmic refresh was removed: `cosmic pack [<file>] -o <copy> --refresh all`", 1, true) ~= nil, refresh)
   local db = verbs_fixture.expect(tmp, "db", { "db" }, 2).stderr
   assert(db:find("cosmic db was removed: ", 1, true) ~= nil and db:find("`cosmic cache`", 1, true) ~= nil, db)
+  assert(Fs.mkdirs(tmp .. "/tailnet"))
   local tailnet = verbs_fixture.expect(tmp, "tailnet", { "tailnet", "proxy" }, 2).stderr
   assert(tailnet:find("cosmic tailnet was removed: `cosmic tailscale proxy`", 1, true) ~= nil, tailnet)
   -- And that form reaches the proxy, which refuses the word before it joins anything.

@@ -63,9 +63,8 @@
 --- not running, an address or name no node has, a node with no name for a
 --- certificate, or a file that waits on a name already there, 2 a command
 --- line it refuses, 5 a daemon that could not be asked or refused, or a
---- read or a write that failed. `proxy` and `browse` exit 0 on a stop, 2
---- for a command line they refuse, and 5 for a node that could not join, a
---- port that could not be listened at or no browser to open. Complaints go to standard error as
+--- read or a write that failed. `proxy` and `browse` exit as
+--- [`cmd/cosmic/tailnet.tl`] says. Complaints go to standard error as
 --- `cosmic: tailscale: ...`. Its `spec` (cmd/cosmic/verb_spec.tl) is `bare`.
 
 local Verb = require("cmd.cosmic.help.tailscale")

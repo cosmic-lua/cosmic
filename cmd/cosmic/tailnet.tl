@@ -14,7 +14,10 @@
 --- (`~/.local/share/...`), on macOS as on Linux.
 ---
 --- Exit 0 is a stop (SIGINT, SIGTERM), 2 a command line it refuses, 5 a
---- node that could not join or a port that could not be listened at.
+--- node that could not join, a port that could not be listened at, or a
+--- password file that could not be read or that its group or others may
+--- read; for `browse`, also no browser found, or a managed policy that
+--- sets its proxy.
 --- Complaints go to standard error as `cosmic: tailscale: ...`.
 
 local Verb = require("cmd.cosmic.help.tailscale")

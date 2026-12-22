@@ -102,11 +102,12 @@
 --- its own that reaches the tailnet through it. The browser opens at the
 --- tailnet's home page, served at the proxy node's own name
 --- (`http://cosmic-proxy/`): a link to each node and Service under its
---- MagicDNS suffix, then the status page. Write a node's short name as `hub/` in the location bar.
---- The browser keeps a profile of its own in the state (`browser/`),
---- apart from your usual one, and takes the PAC file by flag: neither
---- your usual profile nor the system's proxy settings change. A first
---- sign-in prints its URL, as `proxy` does: open it in any browser.
+--- MagicDNS suffix, then the status page. Write a node's short name as
+--- `hub/` in the location bar. The browser keeps a profile of its own in
+--- the state (`browser/`), apart from your usual one, and takes the PAC
+--- file by flag: neither your usual profile nor the system's proxy
+--- settings change. A first sign-in prints its URL, as `proxy` does: open
+--- it in any browser.
 ---
 --- `browse` always asks for a password: `--password-file`, or one it
 --- makes at random and keeps at `<state>/proxy-password` (mode 600). The
@@ -137,6 +138,7 @@ local command: Flags.Command = {
     { line = "whois 100.101.102.103", about = "who an address is" },
     { line = "file send report.pdf laptop", about = "send a file with Taildrop" },
     { line = "proxy", about = "serve a proxy into the tailnet at 127.0.0.1:1080, with no Tailscale installed" },
+    { line = "proxy --hostname work-laptop", about = "the node's name on the tailnet" },
     { line = "browse", about = "serve the proxy and open a browser of its own into the tailnet" },
   },
   subcommands = {
