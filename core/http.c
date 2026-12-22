@@ -213,6 +213,7 @@ struct transfer {
   /* `request_headers` but those [`crosses_origin`] refuses, for every
    * hop once a redirect leaves the origin. */
   struct curl_slist *redirect_headers;
+  int pinned;   /* `opts.pin` names the key of the request's origin */
   int dropping; /* a request header is one [`crosses_origin`] refuses */
   int stripped;    /* the hops from here on go with `redirect_headers` */
   struct curl_slist *connect_to;
@@ -912,8 +913,24 @@ static bool same_part (CURLU *a, CURLU *b, CURLUPart part) {
   return same;
 }
 
+/* Whether `a` and `b`, two parsed URLs, name the same IPv6 zone, or
+ * neither names one: a link-local address is another host on another
+ * link, and CURLUPART_HOST leaves the zone out. Its case counts, as an
+ * interface's name's does. */
+static bool same_zone (CURLU *a, CURLU *b) {
+  char *x = NULL;
+  char *y = NULL;
+  CURLUcode ours = curl_url_get(a, CURLUPART_ZONEID, &x, 0);
+  CURLUcode theirs = curl_url_get(b, CURLUPART_ZONEID, &y, 0);
+  bool same = (ours == CURLUE_NO_ZONEID && theirs == CURLUE_NO_ZONEID) ||
+              (ours == CURLUE_OK && theirs == CURLUE_OK && strcmp(x, y) == 0);
+  curl_free(x);
+  curl_free(y);
+  return same;
+}
+
 /* Whether a redirect from `from` to `location` (absolute, or relative to
- * `from`) changes the scheme, host or port. One that cannot be parsed,
+ * `from`) changes the scheme, host, its IPv6 zone or port. One that cannot be parsed,
  * or whose parse runs out of memory, counts as a change. */
 static bool leaves_origin (const char *from, const char *location) {
   CURLU *here = curl_url();
@@ -926,11 +943,36 @@ static bool leaves_origin (const char *from, const char *location) {
           CURLUE_OK) {
     leaves = !same_part(here, there, CURLUPART_SCHEME) ||
              !same_part(here, there, CURLUPART_HOST) ||
+             !same_zone(here, there) ||
              !same_part(here, there, CURLUPART_PORT);
   }
   curl_url_cleanup(here);
   curl_url_cleanup(there);
   return leaves;
+}
+
+/* Whether the response names a Location to follow: one that is not
+ * empty, which curl passes over. */
+static bool redirects (CURL *easy) {
+  struct curl_header *location = NULL;
+  for (size_t i = 0; curl_easy_header(easy, "Location", i, CURLH_HEADER, -1,
+                                      &location) == CURLHE_OK; i++) {
+    if (location->value[0] != '\0') return true;
+  }
+  return false;
+}
+
+/* Whether any Location of the response leaves the origin of `from`. Not
+ * the one curl follows alone: which that is, curl's own reading of the
+ * lines decides, and it differs from its header API's (a first line led
+ * by a blank is a header to the API alone). */
+static bool any_leaves (CURL *easy, const char *from) {
+  struct curl_header *location = NULL;
+  for (size_t i = 0; curl_easy_header(easy, "Location", i, CURLH_HEADER, -1,
+                                      &location) == CURLHE_OK; i++) {
+    if (location->value[0] != '\0' && leaves_origin(from, location->value)) return true;
+  }
+  return false;
 }
 
 /* Marks the transfer ready at the blank line ending the final
@@ -950,10 +992,7 @@ static size_t header_cb (char *ptr, size_t size, size_t nmemb, void *userdata) {
   curl_easy_getinfo(t->easy, CURLINFO_RESPONSE_CODE, &status);
   if (status >= 100 && status < 200) return len;
   if (t->follow && status >= 300 && status < 400) {
-    struct curl_header *location = NULL;
-    if (curl_easy_header(t->easy, "Location", 0, CURLH_HEADER, -1,
-                         &location) == CURLHE_OK &&
-        location->value[0] != '\0') {
+    if (redirects(t->easy)) {
       int resends = t->sends_body &&
                     (status == 307 || status == 308 ||
                      (t->keeps_body && (status == 301 || status == 302)));
@@ -964,14 +1003,19 @@ static size_t header_cb (char *ptr, size_t size, size_t nmemb, void *userdata) {
                      "which a streamed opts.body cannot be";
         return 0;
       }
-      if (resends || (t->dropping && !t->stripped)) {
+      if (resends || t->pinned || (t->dropping && !t->stripped)) {
         const char *from = NULL;
         curl_easy_getinfo(t->easy, CURLINFO_EFFECTIVE_URL, &from);
-        int leaves = from == NULL || leaves_origin(from, location->value);
+        int leaves = from == NULL || any_leaves(t->easy, from);
         if (leaves && resends) {
           /* The body is the caller's for the origin it named: a token
            * form, a client secret. Returning short stops the transfer. */
           t->refusal = "http: a redirect to another origin would send the request's body there";
+          return 0;
+        }
+        if (leaves && t->pinned) {
+          /* curl holds only the first origin to the pin. */
+          t->refusal = "http: a redirect to another origin, whose key opts.pin does not pin";
           return 0;
         }
         if (leaves && t->dropping && !t->stripped) {
@@ -1710,7 +1754,10 @@ static CURLcode configure (struct transfer *t, const struct request *r,
       r->classical ? COSMIC_TLS_GROUPS : COSMIC_TLS_HYBRID_GROUPS);
   /* Only the origin's key: curl keys connection reuse and TLS session
    * resumption on the pin too. */
-  if (r->pin != NULL) SET(CURLOPT_PINNEDPUBLICKEY, r->pin);
+  if (r->pin != NULL) {
+    SET(CURLOPT_PINNEDPUBLICKEY, r->pin);
+    t->pinned = 1;
+  }
   if (r->cert_blob != NULL) {
     /* The client's identity, presented to the origin alone (a proxy
      * gets none). curl keys connection reuse and TLS session resumption

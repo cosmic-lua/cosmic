@@ -192,7 +192,7 @@ end
 --- The proxy variable curl would read for `scheme`, where one is set:
 --- core/http.c's `env_proxy`. This path sends through no proxy, so a
 --- request one would carry is refused, not sent direct.
-local function proxied(scheme: string): string?
+function H2Fetch.proxied(scheme: string): string?
   local names = if scheme == "https" then { "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY" }
     else { "http_proxy", "all_proxy", "ALL_PROXY" } end
   for _, name in ipairs(names) do
@@ -227,9 +227,9 @@ end
 -- TODO: race the addresses (Happy Eyeballs) once Net.dial lands: tried
 -- one at a time under one deadline, a silent first address spends it all.
 --- `first` says whether `parts` has the request's first origin: only
---- that origin is shown `opts.identity` and held to `opts.pin`, a
---- redirect back to it included, as curl's `Curl_ssl_easy_config_complete`
---- does; another origin a redirect leads to sees neither.
+--- that origin is shown `opts.identity`, a redirect back to it included, as curl's `Curl_ssl_easy_config_complete`
+--- does; another origin a redirect leads to does not see it. With `opts.pin`
+--- a redirect to another origin fails, so there is none.
 local function connect(parts: Url.Parts, opts: H2Fetch.Options, first: boolean, deadline: integer?): (Net.Conn) | (nil, Failure)
   local addresses, why = addresses_of(parts.host, deadline)
   if addresses == nil then return nil, why end
@@ -370,7 +370,7 @@ function H2Fetch.open(url: string, method: string, body: string?, opts: H2Fetch.
   while true do
     -- Each hop: a redirect from this machine may lead off it.
     if not Url.loopback(parts.host, true) then
-      local variable = proxied(parts.scheme)
+      local variable = H2Fetch.proxied(parts.scheme)
       if variable ~= nil then
         return nil, Failure.new(("http: opts.version \"2\" sends through no proxy, and %s is set; " ..
           "unset it or drop opts.version"):format(variable))
@@ -381,6 +381,7 @@ function H2Fetch.open(url: string, method: string, body: string?, opts: H2Fetch.
     local client, r = got.client, got.response
     local status = r.status
     local location = r.headers["location"]
+    if location == "" then location = nil end
     local redirect = status == 301 or status == 302 or status == 303 or status == 307 or status == 308
     if not (follow and redirect and location ~= nil) then
       local reader: Body = { response = r, client = client, timer = nil, timed_out = false, closed = false, skip = nil }
@@ -417,6 +418,9 @@ function H2Fetch.open(url: string, method: string, body: string?, opts: H2Fetch.
     if had ~= nil and body == nil then
       fields["content-type"] = nil
       fields["content-length"] = nil
+    end
+    if crossed and opts.pin ~= nil then
+      return nil, Failure.new("http: a redirect to another origin, whose key opts.pin does not pin")
     end
     if crossed then
       if body ~= nil then

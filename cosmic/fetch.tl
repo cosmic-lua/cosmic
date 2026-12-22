@@ -19,6 +19,7 @@ local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Http = require("cosmic.http")
 local Stream = require("cosmic.stream")
+local Url = require("cosmic.url")
 
 local record Fetch
   --- What came back.
@@ -63,7 +64,7 @@ function Fetch.request(url: string, options?: Fetch.Options): (Fetch.Response) |
   local o: Fetch.Options = options or {}
   local scheme = url:match("^(%a[%w+.-]*):")
   if scheme == nil or (scheme:lower() ~= "http" and scheme:lower() ~= "https") then
-    return nil, Failure.new("fetch: " .. url .. ": give an http or https URL")
+    return nil, Failure.new("fetch: " .. Url.without_userinfo(url) .. ": give an http or https URL")
   end
   local seconds = o.timeout or 30
   if seconds < 1 or seconds > Fetch.MOST_SECONDS then
@@ -75,13 +76,13 @@ function Fetch.request(url: string, options?: Fetch.Options): (Fetch.Response) |
     if why.code ~= nil and why.kind == "library" then
       return nil, Failure.new("fetch: " .. why.message .. "; give {any_status = true} to read the response as a value")
     end
-    return nil, Failure.new("fetch: " .. url .. ": " .. tostring(why))
+    return nil, Failure.new("fetch: " .. Url.without_userinfo(url) .. ": " .. tostring(why))
   end
   -- One byte past the most tells a body that is longer from one that is just so long.
   local body, read_why = Stream.read_up_to(res, Fetch.MOST_BYTES + 1)
   local _, _ = res:close()
   if body == nil then
-    return nil, Failure.new("fetch: " .. url .. ": " .. tostring(read_why))
+    return nil, Failure.new("fetch: " .. Url.without_userinfo(url) .. ": " .. tostring(read_why))
   end
   local cut = #body > Fetch.MOST_BYTES
   if cut then body = body:sub(1, Fetch.MOST_BYTES) end
