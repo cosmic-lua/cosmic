@@ -23,8 +23,6 @@ local PrereleaseSweep = require("ci.prerelease_sweep")
 local ReleasePromote = require("ci.release_promote")
 local Runner = require("ci.runner")
 local Report = require("ci.report")
-local Review = require("ci.review")
-local ReviewOpen = require("ci.review_open")
 local State = require("ci.state")
 local Train = require("ci.train")
 local TrainSuites = require("ci.train_suites")
@@ -188,12 +186,6 @@ local commands: {string:Command} = {
     usage = "", handler = Images.publish_command },
   ["zig-mirrors"] = { about = "fail where internal/build/zig_fetch.tl's mirrors differ from those zig publishes",
     usage = "", handler = ZigMirrors.command },
-  review = { about = "run the weekly review's agent, for review.yml",
-    usage = "", handler = Review.command },
-  ["review-rehearse"] = { about = "start the weekly review's agent with no credential, and pack a fix: what review-rehearsal.yml checks",
-    usage = "", handler = Review.rehearse_command },
-  ["review-open"] = { about = "push and open as draft pull requests the fixes the weekly review packed, each held to what it may open",
-    usage = "", handler = ReviewOpen.command },
   report = { about = "print CI's recent runs' times and suites, from GitHub's API",
     usage = "[options]", spec = Report.spec(), options = Report.command },
 }
