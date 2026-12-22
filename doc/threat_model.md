@@ -133,9 +133,9 @@ known limits:
   `COSMIC_CA_ROOTS` widens the default to every root in Mozilla's store.
   whoever sets the program's environment chooses what it trusts.
 - **some clients are classical by default**: [`cosmic.github`] and
-  [`cosmic.github_device`], and [`cosmic.tailnet`] to its DERP relays. a recording of such a session
-  is open to a future quantum computer where the server offers no
-  hybrid.
+  [`cosmic.github_device`], and [`cosmic.tailnet`] to its DERP relays. a
+  recording of such a session is open to a future quantum computer where
+  the server offers no hybrid.
 - **a caller can turn checks off.** `verify = false` checks no chain and
   no name. a `pin` still holds.
 - **revocation is as old as the binary.** roots, distrust dates and
