@@ -272,13 +272,13 @@ push to main; `GH_TOKEN` holds a token (`export GH_TOKEN=$(gh auth token)`):
     bin/cosmic ci/driver.tl train-by-hand train/hand-123-124-1797912345
 
 the first builds a train of the ready, green pull requests it names, on the
-running train if there is one, pushes it, which starts its tests, and prints
+running train if no test of it has failed, pushes it, which starts its tests, and prints
 its name. the second, once they passed, moves main to it: only where `ci`
 passed on that very commit, main did not move to anything else, and no pull request in it
 changed since, and never by force. where it refuses, it says why; build the train
 again. never push to main in any other way: GitHub does not stop an
-admin's push of an untested commit. the next train waits for one made by
-hand, and closes its pull requests.
+admin's push of an untested commit. the trains wait for one made by
+hand, but for the one it stands on, and the next closes its pull requests.
 
 on a failure, find the cause, fix it in the worktree, re-run the checks
 and push. never skip or disable a test to get green.
@@ -298,12 +298,16 @@ first, with macOS: a manual run
 (`workflow_dispatch` on the branch, from the Actions tab or
 `gh workflow run ci.yml --ref <branch> -f macos=true`) runs what main's
 daily run does. without `macos` a branch's manual run runs no macOS.
+while you work on it, run only the tests you need there:
+`gh workflow run macos-tests.yml --ref <branch> -f tests="cosmic/net_test.tl"`. it takes some 5 minutes. read
+its log's last lines for how many tests ran: one that needs what macOS lacks does
+not run, and the run is green.
 
 a train tests each change with the others in it, so it can fail where each
 change passed alone. every job runs, and a suite runs every
 test, so one run names most failures. but where the compiler refuses a
 file of the tree, each job ends at its boot, in minutes, and names the file. the train is halved until the change that
-fails is alone. a break in a share of the checked suites may land with a train that ran
+fails is alone; where one of them was pushed to since, the rest first ride together once. a break in a share of the checked suites may land with a train that ran
 another share, and fail a later one: main is then tested alone, and where it
 fails too, nobody's change is put off. the failed pull requests wait, a comment on them
 says what main fails and what landed since it last passed, and the one that
