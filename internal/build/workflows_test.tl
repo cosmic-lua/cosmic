@@ -1463,7 +1463,7 @@ end
 --- The condition on which a push to main and the scheduled run, and
 --- no other, save a cache: ci.yml's COSMIC_CI_SAVES, which each save's
 --- condition reads.
-local MAIN_SAVES <const> = "${{ github.ref == 'refs/heads/main' && " ..
+local MAIN_SAVES <const> = "${{ " .. MAIN_GUARD .. " && " ..
   "(github.event_name == 'push' || github.event_name == 'schedule') }}"
 local SAVES <const> = "env.COSMIC_CI_SAVES == 'true'"
 
@@ -2408,6 +2408,15 @@ local function test_only_main_saves_and_no_run_takes_anothers_artifacts()
         name .. "'s " .. tostring(step.name) .. " takes another run's artifact")
     end
   end
+  -- An action's step has no `env` of ci.yml's to read, as other workflows run it too.
+  local saves = 0
+  for _, step in ipairs(local_action(DRIVER).runs.steps) do
+    if (step.uses or ""):find("actions/cache/save@", 1, true) ~= nil then
+      saves = saves + 1
+      assert(held_to_main(step["if"]), "the driver's action saves off main: " .. tostring(step["if"]))
+    end
+  end
+  assert(saves == 1, "the driver's action saves " .. tostring(saves) .. " caches")
 end
 
 --- A train whose own ref holds a cache runs no job that

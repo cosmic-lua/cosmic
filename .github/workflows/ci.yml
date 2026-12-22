@@ -60,8 +60,10 @@
 
   env: {
     # Whether this run's jobs save the caches every run restores: a push
-    # to main and the scheduled run, no other. The driver does not read it.
-    COSMIC_CI_SAVES: "${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule') }}",
+    # to main and the scheduled run, no other. `ref_protected`, since GitHub
+    # compares strings ignoring case: a branch Main is not main. The driver
+    # does not read it.
+    COSMIC_CI_SAVES: "${{ github.ref == 'refs/heads/main' && github.ref_protected && (github.event_name == 'push' || github.event_name == 'schedule') }}",
     # Every boot compiles the vendor libraries from source rather than link
     # a published bundle (internal/build/vendor_libs.tl), so what a run tests and
     # releases, the bundles it packs among them, is built from the tree.
@@ -247,7 +249,7 @@
             "restore-keys": "checks-${{ matrix.leg }}-\n",
           },
         },
-        # The tree's format check (`fix --check .`), the same on every
+        # The tree's format check (`cosmic check .`), the same on every
         # host: linux-x86_64's, on every run but the daily one: main moves only
         # to a commit a train's check passed. main's
         # push runs it again to save its memo. It holds the markers of the tree to the
@@ -280,7 +282,7 @@
         # On a pull request and a train, what the commit changed since
         # that base, whose tree a train held to the check: the
         # check lays out only these and makes every check spanning files
-        # over the whole tree (driver.tl changed-paths, `fix --check
+        # over the whole tree (driver.tl changed-paths, `check
         # --changed`). Where it names none, it covers everything. It also
         # says where a path is one assemble and the regressions run on
         # (`product`), which such a pull request runs in this job too, as it
