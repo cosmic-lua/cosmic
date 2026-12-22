@@ -440,6 +440,7 @@ const core_sources = [_][]const u8{
     "html.c",
     "http.c",
     "json.c",
+    "lexer.c",
     "xml.c",
     "namespace_calls.c",
     "sign.c",

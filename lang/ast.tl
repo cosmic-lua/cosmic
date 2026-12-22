@@ -1560,40 +1560,40 @@ function Ast.peel(e: Ast.Node): Ast.Node
 end
 
 function Ast.walk(node: Ast.Node, visit: function(Ast.Node): boolean)
-  local pending: mut {Ast.Node} = { node }
-  local kids: mut {Ast.Node} = {}
+  -- The nodes to come are `pending[1]` to `pending[held]`, the next one last. What lies past `held` is left there: a
+  -- stack that clears each place it leaves pays for it at every node.
+  local pending: mut {integer: Ast.Node} = { [1] = node }
+  local held = 1
   local function push(child: Ast.Node)
-    kids[#kids + 1] = child
+    held = held + 1
+    pending[held] = child
   end
-  while true do
-    local cur = table.remove(pending)
-    if cur == nil then
-      break
-    end
+  while held > 0 do
+    local cur = pending[held]!
+    held = held - 1
     if visit(cur) then
-      -- The children are met in source order and go on in the reverse, so that the first is the next node taken.
+      -- The children are met in source order and turned round in place, so that the first is the next node taken.
+      local low = held + 1
       children(cur, push)
-      while true do
-        local child = table.remove(kids)
-        if child == nil then
-          break
-        end
-        pending[#pending + 1] = child
+      local high = held
+      while low < high do
+        pending[low], pending[high] = pending[high]!, pending[low]!
+        low, high = low + 1, high - 1
       end
     end
   end
 end
 
 function Ast.any(node: Ast.Node, found: function(Ast.Node): boolean, enter?: function(Ast.Node): boolean): boolean
-  local pending: mut {Ast.Node} = { node }
+  local pending: mut {integer: Ast.Node} = { [1] = node }
+  local held = 1
   local function push(child: Ast.Node)
-    pending[#pending + 1] = child
+    held = held + 1
+    pending[held] = child
   end
-  while true do
-    local cur = table.remove(pending)
-    if cur == nil then
-      return false
-    end
+  while held > 0 do
+    local cur = pending[held]!
+    held = held - 1
     if found(cur) then
       return true
     end
@@ -1601,6 +1601,7 @@ function Ast.any(node: Ast.Node, found: function(Ast.Node): boolean, enter?: fun
       children(cur, push)
     end
   end
+  return false
 end
 
 local function number_node(node: Ast.Base, id: integer)
