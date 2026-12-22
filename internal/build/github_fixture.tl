@@ -18,6 +18,10 @@ local record github_fixture
     headers: {string:string}
     --- Its JSON body, `{}` for none.
     body: {string: Json.Value}
+    --- The most bytes of the reply it reads.
+    max_bytes?: integer
+    --- Whether it takes a classical key exchange.
+    classical?: boolean
   end
 
   --- What the fake answers a request with.
@@ -35,7 +39,8 @@ function github_fixture.fake(replies: {github_fixture.Reply}, sent: mut {github_
     local reply = replies[#sent + 1]
     local body: {string: Json.Value} = {}
     if how.body ~= nil then body = assert(Json.decode_object(how.body!)) end
-    sent[#sent + 1] = { method = method, url = url, headers = how.headers or {}, body = body }
+    sent[#sent + 1] = { method = method, url = url, headers = how.headers or {}, body = body, max_bytes = how.max_bytes,
+      classical = how.classical }
     if reply == nil then return nil, Failure.new("no reply for " .. url) end
     return { status = reply.status, body = reply.body, headers = {} }
   end
