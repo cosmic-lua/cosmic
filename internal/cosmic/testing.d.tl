@@ -126,8 +126,8 @@ local record testing
 
   --- Where AWS-LC seeds its random generator, real in every core: "os"
   --- (the kernel's getrandom or getentropy, which every cosmic build
-  --- uses) or "cpu jitter" (AWS-LC's jitter entropy, which build.zig
-  --- turns off). For a test that holds the seed to the kernel's.
+  --- uses) or "cpu jitter" (AWS-LC's jitter entropy, which
+  --- internal/build/vendor_libs.zig turns off). For a test that holds the seed to the kernel's.
   entropy_source: function(): string
 
   --- Calls `f` while this process has a second thread, which does
