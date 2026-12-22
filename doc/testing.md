@@ -604,12 +604,13 @@ places declares `store_text`. A test that starts the program (`lua`,
 
 What makes the store sound is that a read of text it withholds fails: a
 source is withheld ([`Store.withheld`]) and a table is absent.
-`cosmic check .` also runs a lint, `text_readers`
-([`internal.build.tree_checks`]). It finds most modules that read text and asks
-them to declare it, so the failure is met early. A reader it misses (a
-table named at run time) is met by the first test that reaches it. That
-test declares `store_text`, or its module declares the read. The lint is
-a heuristic and no part of the guarantee.
+The failure of a query says what to declare: a view of the table's name
+stands in its place, and SQLite prints its words after "no such table".
+The first test that reaches such a read declares `store_text`, or its
+module declares the read. A reader that first asks the schema whether the
+table is there must not take a withheld one for an absent one: it asks for a
+table or a view, and so meets the failure, or refuses a store whose `meta`
+has a `pure_store` row, as [`cosmic.doc`] does.
 
 The pure store is held for a sandboxed worker alone: unsandboxed, a worker
 reads the real tree, which a key without the imports' sources would not follow.
@@ -1601,6 +1602,7 @@ Other rules:
 [`confine.own_proc_given`]: ../internal/build/confine.tl
 [`confine.userns_available`]: ../internal/build/confine.tl
 [`cosmic.bench`]: ../cosmic/bench.tl
+[`cosmic.doc`]: ../cosmic/doc/init.tl
 [`cosmic.fake.steps`]: ../cosmic/fake/steps.tl
 [`cosmic.fake`]: ../cosmic/fake/init.tl
 [`cosmic.flags.testing`]: ../cosmic/flags/testing.tl
