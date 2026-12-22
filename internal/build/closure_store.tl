@@ -285,8 +285,7 @@ end
 --- holds, by each value of its column `of`: of each row's `columns`,
 --- each quoted (`quote`) so no two rows spell one line, in `order`. A
 --- text is quoted as a blob of its bytes, since quote() ends a text at
---- its first NUL, which a blob's hex does not (as [`internal.build.declared_key`]'s
---- `carried_digest` quotes it).
+--- its first NUL, which a blob's hex does not.
 local function grouped(db: Sqlite.Handle, of: string, columns: {string}, from: string,
                        order: string): {string:string}?, string
   local quoted: mut {string} = {}

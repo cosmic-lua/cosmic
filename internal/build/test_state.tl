@@ -145,7 +145,7 @@ local record test_state
     mut told: integer
     mut all: mut {string:integer}
     mut names: integer
-    --- Why a record of what one read was not kept, the first time one was not, or "": it only spares a later run
+    --- Why a record of what one read was not kept, or those kept were not read, the first time, or "": it only spares a later run
     --- the test, so no failure of the run.
     mut unkept: string
   end
@@ -434,6 +434,8 @@ local record test_state
     mut program_parts?: declared_key.ProgramParts
     mut program_parts_tried?: boolean
     mut observed?: Observed
+    --- Whether this run takes account of those reads ([`internal.build.test_key`]'s `observes`), nil until asked.
+    mut observing?: boolean
     unkeyed: mut {string:string}
     --- Whether each module's workers can be kept from running this
     --- program (`can_forbid`), by module path.
