@@ -77,8 +77,8 @@ local record Provider
   --- Whether a reply's usage holds its `cost`, in USD, so no price table is needed.
   reports_cost: boolean
   --- How many tokens `model` takes, input and output together: nil where that cannot be told. `get` reads a path under
-  --- the API's root, signed as a request is: the body of a reply of status 200, else nil. Asked once a session for
-  --- each model; nil for a provider whose requests need not fit by it (the Messages API).
+  --- the API's root, signed as a request is: the body of a reply of status 200, else nil. Asked once a run for each
+  --- model a session is given, and again the next turn where the API did not answer; nil for a provider whose requests need not fit by it (the Messages API).
   context?: function(model: string, get: function(path: string): string?): integer?
   --- How many tokens the next request may read (those from the cache too) before the model sums up the conversation,
   --- by a request of `summary`'s, where the model takes `context` tokens (nil where that is not known): for a provider

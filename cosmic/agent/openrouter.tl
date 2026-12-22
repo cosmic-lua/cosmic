@@ -27,13 +27,15 @@
 --- more than three fifths of the model's context, and at most 150k tokens
 --- ([`OpenRouter.compact_at`]), the model sums up the conversation by a
 --- request of its own (no tool called), the next request sends that
---- summary alone, as a user message, and its reply is kept headed by it
---- as a compaction block, as the Messages API's server keeps its own.
---- A request after one sends the summary and what came since, not what
---- came before. The context is read once a session from OpenRouter's list
---- of the model's endpoints; where it cannot be, the limit is 100k tokens.
---- One prompt larger than the context still fails, with the provider's
---- own words.
+--- summary, as a user message, in place of all but the newest step (the
+--- last prompt, or the last calls and their results), and its reply is
+--- kept headed by it as a compaction block, as the Messages API's server
+--- keeps its own. A request after one sends the summary, that step and
+--- what came since. The context is read once a run from OpenRouter's list
+--- of the model's endpoints; where it cannot be (a router such as
+--- openrouter/auto has no one context), the limit is 100k tokens. A step
+--- larger than the context still fails, with the provider's own words, and
+--- so does a session gone on with whose history is.
 ---
 --- There is no cache warming. The cache is the provider's: OpenAI's,
 --- DeepSeek's and the like cache on their own. Anthropic's models cache
@@ -78,9 +80,8 @@ OpenRouter.COMPACT_AT = 100000
 OpenRouter.SUMMARY_ASK = "The conversation so far is about to be replaced by your summary of it, so that it can go " ..
   "on past the model's context. Write that summary now, for yourself, with no tool calls: the task and what the " ..
   "user asked for, in their words where they matter; what is done and how; the files, names, commands and " ..
-  "results that the rest of the work needs; what failed and why; what is left to do next; and the last " ..
-  "message in full, since the work goes on from it. Leave out " ..
-  "what no longer matters."
+  "results that the rest of the work needs; what failed and why; and what is left to do next. What comes after this " ..
+  "point is kept whole beside your summary. Leave out what no longer matters."
 OpenRouter.SUMMED_UP = "The conversation before this point was replaced by this summary of it:\n\n"
 
 --- The most tokens a request reads before the conversation is summed up, however many the model takes.
@@ -100,6 +101,8 @@ function OpenRouter.context(model: string, get: function(path: string): string?)
   local name = model
   local plain, variant = model:match("^(.*):([%w%-]+)$")
   if plain ~= nil and variant ~= nil and ROUTED[variant] == true then name = plain end
+  -- A router's own context is not that of the model it picks.
+  if name:sub(1, 11) == "openrouter/" then return nil end
   -- It goes in a path: only what a model's name is made of.
   if name:match("^[%w%-._~]+/[%w%-._~:]+$") == nil then return nil end
   local text = get("/models/" .. name .. "/endpoints")
@@ -159,13 +162,15 @@ local function result_text(content?: Json.Value): string
   return table.concat(parts, "\n")
 end
 
---- The data URL of an image block's `source` (base64 bytes and their type), or nil for any other source.
+--- The URL of an image block's `source`: a data URL of its base64 bytes, or the URL it names; nil for any other.
 local function image_url(source?: Json.Value): string?
   local given = Json.object_of(source)
   local kind, media, data = given and given["type"], given and given["media_type"], given and given["data"]
   if kind == "base64" and media is string and data is string then
     return "data:" .. media .. ";base64," .. data
   end
+  local url = given and given["url"]
+  if kind == "url" and url is string then return url end
   return nil
 end
 
@@ -366,7 +371,8 @@ local function summary(input: Provider.Input): {string: Json.Value}
       session = input.session })) do
     out[k] = v
   end
-  -- No request reads on from this one, so its end is not worth a cache write.
+  -- No request reads on from this one, so its end is not worth a cache write; and the conversation is not read from
+  -- the cache either, as Anthropic's holds it by the effort and the tool choice, which differ here.
   out["cache_control"] = nil
   if out["tools"] ~= nil then out["tool_choice"] = "none" end
   return out

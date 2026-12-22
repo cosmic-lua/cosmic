@@ -54,7 +54,8 @@
 ---     systems       each system prompt sent, once (requests.system)
 ---     shapes        each body sent less messages and system, once
 ---                   (requests.shape): a request's whole body is its
----                   shape, its system prompt, messages 1 to seq-1 and
+---                   shape, its system prompt, messages 1 to seq-1 (from
+---                   the last summary on, where cosmic asked for one) and
 ---                   diagnostics naming the id of the reply before
 ---                   (null for none)
 ---
@@ -319,6 +320,17 @@ function Sessions.last_reply(db: Sqlite.Handle, id: integer): string?
   local row = (rows or {})[1]
   if row == nil or row:is_null(1) then return nil end
   return row:text(1)
+end
+
+--- What the last request of session `id` that added a message read and wrote, in tokens, and that message's seq; nil
+--- where none is kept, or it said nothing of its usage.
+function Sessions.last_read(db: Sqlite.Handle, id: integer): {tokens: integer, seq: integer}?
+  local rows, _ = db:rows([[SELECT context + output_tokens, seq FROM requests
+    WHERE session = ?1 AND status = 200 AND summary = 0 AND seq IS NOT NULL AND context > 0
+    ORDER BY id DESC LIMIT 1]], { { integer = id } })
+  local row = (rows or {})[1]
+  if row == nil or row:is_null(1) then return nil end
+  return { tokens = row:integer(1), seq = row:integer(2) }
 end
 
 --- The database at `path`, made where there is none: its owner's alone
