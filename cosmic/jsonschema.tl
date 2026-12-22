@@ -40,7 +40,7 @@
 --- A failure's `path` is the JSON Pointer of the value that broke the schema ("" for the whole value, "/n" above), and
 --- its message says what is wrong and which keyword says so. A value nested past 64 levels, or a `$ref` that leads back
 --- to itself without reading into the value, fails rather than recurse for good. So does a check past 200000 steps, the
---- most a schema whose `anyOf` or `$ref` branch on each other is given; two items compared for `uniqueItems` are one,
+--- most a schema whose `anyOf` or `$ref` branch on each other is given; two values compared, as `uniqueItems` compares them, are one,
 --- and a number of many digits takes more each time it is compared or divided. Either fails the whole check: a schema
 --- under `not`, `if`, `oneOf` or `contains` that ran out is not taken as one that does not match. Only another branch
 --- of an `anyOf` that matches makes up for one that nested too deep. A schema of more than 10000 parts is refused.
