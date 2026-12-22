@@ -1220,15 +1220,8 @@ static int put_break (struct encoding *e, int depth) {
 
 /* Sixteen bytes, as the compiler's vector extension holds them: one
  * SSE2 or NEON register, which every target cosmic ships has, so the
- * scans below take sixteen bytes a step with no runtime dispatch. */
+ * scan below takes sixteen bytes a step with no runtime dispatch. */
 typedef unsigned char bytes16 __attribute__((vector_size(16)));
-
-/* Whether any of the sixteen bytes at `s` is 0x80 or above. */
-static bool any_high (const unsigned char *s) {
-  bytes16 v;
-  memcpy(&v, s, sizeof v);
-  return __builtin_reduce_or(v >= 0x80) != 0;
-}
 
 /* Whether any of the sixteen bytes at `s` must be escaped in a JSON
  * string: a control byte, `"` or `\`, or, when `ascii`, one 0x80 or
@@ -1239,30 +1232,6 @@ static bool any_special (const unsigned char *s, bool ascii) {
   bytes16 hit = (bytes16)((v < 0x20) | (v == '"') | (v == '\\'));
   if (ascii) hit |= (bytes16)(v >= 0x80);
   return __builtin_reduce_or(hit) != 0;
-}
-
-/* Whether s[0..n) is UTF-8 (core/chars.h). A short string is read here,
- * its ASCII runs skipped sixteen bytes at a time; a long one goes to
- * simdutf (core/simd_text.h), whose call costs more than a short string
- * takes to read. */
-static bool is_utf8 (const unsigned char *s, size_t n) {
-  if (n >= COSMIC_SIMD_UTF8_MIN) return cosmic_simdutf_is_utf8((const char *)s, n);
-  size_t i = 0;
-  while (i < n) {
-    if (n - i >= 16 && !any_high(s + i)) {
-      i += 16;
-      continue;
-    }
-    if (s[i] < 0x80) {
-      i++;
-      continue;
-    }
-    uint32_t code;
-    size_t width = cosmic_utf8_decode(s + i, n - i, &code);
-    if (width == 0) return false;
-    i += width;
-  }
-  return true;
 }
 
 static const char hex[] = "0123456789abcdef";
@@ -1339,7 +1308,7 @@ static int put_utf8_string (struct encoding *e, const char *s, size_t n) {
 
 /* s[0..n) as a JSON string, refused when it is not UTF-8. */
 static int put_string (struct encoding *e, const char *s, size_t n) {
-  if (!is_utf8((const unsigned char *)s, n)) {
+  if (!cosmic_utf8_valid((const unsigned char *)s, n)) {
     return refuse(e, "cannot encode a string that is not UTF-8");
   }
   return put_utf8_string(e, s, n);
