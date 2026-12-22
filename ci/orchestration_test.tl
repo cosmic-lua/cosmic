@@ -1218,7 +1218,7 @@ local function test_the_checked_job_boots_and_builds_what_the_checked_phase_read
       "case \"$*\" in\n" ..
       "'build cores boot -Dboot-cores=all') mkdir -p o/bin && printf '#!/bin/sh\\necho ran >> \"$0.ran\"\\n' > o/bin/cosmic && " ..
       "chmod 755 o/bin/cosmic ;;\n" ..
-      "'build sanitized') mkdir -p o/sanitized/bin ;;\n" ..
+      "'build sanitized -Dboot-cores=all') mkdir -p o/sanitized/bin ;;\n" ..
       "'build portable-format-" .. target .. "') mkdir -p o/portable-fixture/format && " ..
       "printf decoder > o/portable-fixture/format/format-test-" .. target .. " ;;\n" ..
       "*) exit 9 ;;\nesac\n", 493)
@@ -1228,7 +1228,7 @@ local function test_the_checked_job_boots_and_builds_what_the_checked_phase_read
       project, tmp .. "/logs", env)
     assert(outcome.result.ok, phase .. " failed: " .. Fixture.read(outcome.err))
   end
-  assert(assert(Fs.read(fake .. "/o/zig.ran")) == "build cores boot -Dboot-cores=all\nbuild sanitized\n" ..
+  assert(assert(Fs.read(fake .. "/o/zig.ran")) == "build cores boot -Dboot-cores=all\nbuild sanitized -Dboot-cores=all\n" ..
       "build portable-format-" .. target .. "\n", tostring((assert(Fs.read(fake .. "/o/zig.ran")))))
   local got, _ = Fs.read(fake .. "/o/bin/cosmic.ran")
   assert(got == nil, "boot ran the native suite")
