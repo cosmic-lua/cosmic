@@ -11,12 +11,12 @@
 
 local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
-local sys = require("cosmic.sys")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local Clock = require("cosmic.clock")
 local rebuild_lock = require("internal.build.rebuild_lock")
 local support = require("internal.build.test_support_fixture")
+local await = require("internal.build.await_fixture").await
 
 --- The program itself, which holds the lock against this process,
 --- started only to run a chunk (`lua`).
@@ -162,17 +162,6 @@ local function test_a_waiting_run_takes_the_lock_once_let_go(tmp: string)
   end
 end
 
---- Waits up to 20 s for `holds` to return true, checking every 20 ms,
---- and returns true once it has.
-local function await(what: string, holds: function(): boolean): boolean
-  local deadline = Clock.monotonic_ns() + Clock.seconds(20)
-  while not holds() do
-    assert(Clock.monotonic_ns() < deadline, "gave up waiting for " .. what)
-    assert(sys.nanosleep(Clock.ms(20)))
-  end
-  return true
-end
-
 --- Asks for the lock of the tree at the first `%q` by [`rebuild_lock.hold`]
 --- as the role `%q`, and prints what it returned.
 local holding = [[
@@ -209,7 +198,7 @@ local function test_a_handed_lock_lets_a_write_on_but_not_a_test_run(tmp: string
     local got, _ = Fs.read(tmp .. "/test.out")
     local text = got or ""
     return text:find("waiting for it", 1, true) ~= nil
-  end)
+  end, Clock.seconds(20))
   local running, _ = test_run:try_wait()
   rebuild_lock.release()
   local ran = assert(test_run:wait(Clock.seconds(20)))

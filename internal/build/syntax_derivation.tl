@@ -148,7 +148,7 @@ function Derivation.rows_of(chunk: Ast.Chunk, source: string, file: string, mapp
   end
   return { requires = Node.requires(chunk), globals = Globals.found(chunk), places = places,
     members = Members.found(chunk), stub = stub, analysis = analysis, links = links,
-    executable = Executable.joined(Executable.of_chunk(chunk)) }, ""
+    executable = Executable.joined(Executable.of_chunk(chunk, scoped)) }, ""
 end
 
 function Derivation.insert_stub(db: Sqlite.Handle, source_hash: string, file: string,

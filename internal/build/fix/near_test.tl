@@ -3,6 +3,7 @@
 --- check .`, which fails on a note on it ([`internal.build.tree_checks`]'
 --- `standard`), not here.
 
+local closure_store = require("internal.build.closure_store")
 local near = require("internal.build.fix.near")
 local Sqlite = require("cosmic.sqlite")
 local fixture = require("internal.build.docs_fixture")
@@ -291,6 +292,15 @@ local function test_a_database_without_docs_offers_nothing()
   local bare = assert(Sqlite.memory())
   local found, trouble = near.known({ bare })
   assert(found ~= nil and #found == 0, trouble)
+end
+
+--- A database whose `docs` is a view of rows a test's store withholds fails the read, and is not taken for one that
+--- documents nothing.
+local function test_a_database_that_withholds_its_docs_fails()
+  local withheld = assert(Sqlite.memory())
+  assert(withheld:exec(closure_store.withheld_view("docs")))
+  local found, trouble = near.known({ withheld })
+  assert(found == nil and trouble:find("store_text = true", 1, true) ~= nil, trouble)
 end
 
 --- One index of the library, made once and handed to the notes of each

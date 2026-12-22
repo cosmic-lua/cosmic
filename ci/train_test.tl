@@ -32,6 +32,7 @@ end
 --- The commands that change the checkout or a ref, and say nothing read.
 local SILENT <const>: {string} = { "fetch --no-tags origin ", "checkout --quiet --detach --force " .. "refs/remotes/origin/main",
   "checkout --quiet --detach --force mainsha", "checkout --quiet --detach --force headsha",
+  "checkout --quiet --detach --force beef",
   "merge --squash ", "reset --quiet --hard HEAD", "commit --no-verify --quiet --cleanup=verbatim --author=",
   "commit --no-verify --quiet --allow-empty --author=whilpbot[bot] <whilpbot[bot]@users.noreply.github.com> --message=", "push --no-verify " }
 
@@ -61,6 +62,10 @@ local function context(w: World): Train.Context
           -- No train was made by hand unless the test makes one.
           if body == nil and path == "git/matching-refs/heads/train/hand-" then body = "[]" end
           if body == nil and path == "git/matching-refs/heads/train/main-" then body = "[]" end
+          -- Nor asked whose change failed one.
+          if body == nil and path:find("^git/matching%-refs/heads/find/") ~= nil then
+            body = "[]"
+          end
           if path == "collaborators/gone/permission" then
             return { status = 404, headers = {}, body = "{}" }, ""
           end
@@ -632,6 +637,64 @@ local function test_one_pushed_to_since_is_no_suspect()
   end
 end
 
+--- Where another job failed each test that one did, none runs
+--- again: a train is taken apart at once, and a lone pull request waits for main
+--- alone. The gate's word, what is no test and what one job alone says are no such proof.
+local function test_a_test_two_jobs_fail_is_not_run_again()
+  local c <const> = "test: FAIL  a.b_test test_c: no"
+  local late <const> = "test: FAIL  a.b_test test_c: after 12 ms"
+  local lost <const>: {string} = {}
+  local record Case
+    --- What linux-x86_64 says, then each other failed job, by its name.
+    says: {string}
+    others: {string:{string}}
+    again: boolean
+  end
+  local cases: {Case} = {
+    { says = { c }, others = { ["linux-aarch64"] = { late }, ci = lost }, again = false },
+    { says = { c }, others = { ["linux-x86_64-checked-2of4"] = { late } }, again = false },
+    { says = { c, "test: FAIL  a.d_test test_e: no" }, others = { ["linux-aarch64"] = { c }, ["alpine-x86_64"] = { "test: FAIL  a.d_test test_e: no" } }, again = false },
+    -- A flake of one job alone would hide it too.
+    { says = { c }, others = { ["linux-aarch64"] = { "test: FAIL  a.d_test test_e: no", c } }, again = true },
+    { says = { c }, others = { ["linux-aarch64"] = { "error: no", c } }, again = true },
+    { says = { c }, others = { ["linux-aarch64"] = { "test: FAIL  a.b_test test_cc: no" } }, again = true },
+    { says = { c }, others = { ["linux-aarch64"] = { "test: FAIL  a.d_test test_c: no" } }, again = true },
+    { says = { c }, others = { ci = { c } }, again = true },
+    { says = { c, late }, others = {}, again = true },
+    { says = { "test: FAIL  a.b_test: no such module" }, others = { ["linux-aarch64"] = { "test: FAIL  a.b_test: no such module" } }, again = true },
+    { says = { c }, others = { ["linux-aarch64"] = lost }, again = true },
+    -- A third that lost its runner would hide that main fails the test too.
+    { says = { c }, others = { ["linux-aarch64"] = { c }, ["alpine-x86_64"] = lost }, again = true },
+  }
+  for i, case in ipairs(cases) do
+    for _, members in ipairs({ { 1, 2 }, { 1 } }) do
+      local w = world()
+      open(w, members)
+      train(w, members, "completed", "failure", 1)
+      local jobs: mut {string} = {}
+      local function job(name: string, says: {string})
+        local id = tostring(8 + #jobs)
+        jobs[#jobs + 1] = '{"id":' .. id .. ',"name":"' .. name .. '","conclusion":"failure"}'
+        local notes: mut {string} = {}
+        for _, message in ipairs(says) do
+          notes[#notes + 1] = '{"annotation_level":"failure","message":"' .. message .. '"}'
+        end
+        w.get["check-runs/" .. id .. "/annotations?per_page=100"] = "[" .. table.concat(notes, ",") .. "]"
+      end
+      job("linux-x86_64", case.says)
+      for name, says in pairs(case.others) do
+        job(name, says)
+      end
+      w.get["actions/runs/3/jobs?filter=latest&per_page=100"] = '{"jobs":[' .. table.concat(jobs, ",") .. "]}"
+      local said = step(w)
+      local where = "case " .. tostring(i) .. ": " .. said
+      assert((at(w.api, "POST actions/runs/3/rerun-failed-jobs") ~= nil) == case.again, where)
+      local next_step = if #members == 1 then "train/main-77-1 runs main alone first" else "find/5-1 tests each of its changes" end
+      assert((said:find(next_step, 1, true) ~= nil) == not case.again, where)
+    end
+  end
+end
+
 --- A failed job `id` named `name` of run `run`, whose annotations are `messages`.
 local function failed_job(w: World, run: integer, id: integer, name: string, messages: {string}, title?: string)
   -- The gate fails with any other.
@@ -671,6 +734,140 @@ local function test_a_train_that_does_not_build_is_taken_apart_at_once()
   assert(#w.api == 1 and at(w.api, "POST actions/runs/3/rerun-failed-jobs") == 1, table.concat(w.api, "|"))
 end
 
+local ASKS <const> = "f1d"
+local ASKED <const> = "Find what broke train/run-5-1\n\nLeg: linux-x86_64\nTest: a.b_test test_c\n" ..
+  "At: main mainsha\nAt: #1 c1\nAt: #2 c2\nAt: #3 c3\n"
+local SEARCH_RUN <const> = "actions/workflows/find.yml/runs?event=push&branch=find/5-1&head_sha=" .. ASKS .. "&per_page=1"
+
+--- A failed train of #1 to #3 whose search `find/5-1` ended in run 6, where the tests fail at each point of
+--- `fails` and pass at the others.
+local function search(fails: {string:boolean}, attempt: integer): World
+  local w = world()
+  open(w, { 1, 2, 3 })
+  train(w, { 1, 2, 3 }, "completed", "failure", attempt)
+  w.git["merge-base " .. MAIN .. " beef"] = "mainsha\n"
+  failed_job(w, 3, 8, "linux-x86_64", { "test: FAIL  a.b_test test_c: no" })
+  w.get["git/matching-refs/heads/find/5-1"] = '[{"ref":"refs/heads/find/5-1","object":{"sha":"' .. ASKS .. '"}},' ..
+    '{"ref":"refs/heads/find/5-12","object":{"sha":"0dd"}}]'
+  w.get["git/matching-refs/heads/find/"] = '[{"ref":"refs/heads/find/5-1","object":{"sha":"' .. ASKS .. '"}}]'
+  w.git["log -1 --format=%B " .. ASKS] = (ASKED:gsub("mainsha", "ab"))
+  w.get[SEARCH_RUN] = '{"workflow_runs":[{"id":6,"status":"completed","conclusion":"failure","run_attempt":1}]}'
+  local jobs: mut {string} = {}
+  for i, name in ipairs({ "0 main", "1 #1", "2 #2", "3 #3" }) do
+    local bad = fails[name] == true
+    jobs[i] = ('{"id":%d,"name":"%s","conclusion":"%s"}'):format(60 + i, name, if bad then "failure" else "success" end)
+    if bad then
+      w.get["check-runs/" .. tostring(60 + i) .. "/annotations?per_page=100"] =
+        '[{"annotation_level":"failure","message":"test: FAIL  a.b_test test_c: no"}]'
+    end
+  end
+  w.get["actions/runs/6/jobs?filter=latest&per_page=100"] = '{"jobs":[' .. table.concat(jobs, ",") .. "]}"
+  return w
+end
+
+--- A train that failed for good asks at once which of its changes did it, and waits for the answer.
+local function test_a_failed_train_asks_which_change_did_it()
+  local w = search({}, 2)
+  w.get["git/matching-refs/heads/find/5-1"] = '[{"ref":"refs/heads/find/5-12","object":{"sha":"0dd"}}]'
+  w.get["git/matching-refs/heads/find/"] = "[]"
+  local said = step(w)
+  assert(said:find("train/run-5-1 failed: find/5-1 tests each of its changes", 1, true) == 1, said)
+  local made = assert(w.ran[assert(at(w.ran, "commit --no-verify --quiet --allow-empty"))])
+  assert(made:sub(-#ASKED) == ASKED, made)
+  assert(at(w.ran, PUSH .. "--force-with-lease=refs/heads/find/5-1: " .. TO .. "HEAD:refs/heads/find/5-1") ~= nil and #w.api == 0)
+  for status, says in pairs({ ["in_progress"] = "are tested in the run 6: in_progress", [""] = "find/5-1 has no run yet" }) do
+    w = search({}, 2)
+    w.get[SEARCH_RUN] = if status == "" then '{"workflow_runs":[]}'
+      else '{"workflow_runs":[{"id":6,"status":"in_progress","conclusion":null,"run_attempt":1}]}' end
+    w.git["log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ " .. ASKS] = "1970-01-01T00:10:00Z\n"
+    said = step(w)
+    assert(said:find(says, 1, true) ~= nil and #w.api == 0 and #w.pushes == 0, said)
+  end
+end
+
+--- The change at fault is put off, and the others board the next train at once, though main moved meanwhile.
+local function test_the_change_at_fault_leaves_alone()
+  for _, moved in ipairs({ false, true }) do
+    local w = search({ ["2 #2"] = true, ["3 #3"] = true }, 1 + (if moved then 1 else 0 end))
+    if moved then w.git["merge-base --is-ancestor " .. MAIN .. " beef"] = "!" end
+    -- Two jobs fail the test, so the first failure counts.
+    w.get["actions/runs/3/jobs?filter=latest&per_page=100"] =
+      '{"jobs":[{"id":8,"name":"linux-x86_64","conclusion":"failure"},{"id":9,"name":"linux-aarch64","conclusion":"failure"}]}'
+    w.get["check-runs/9/annotations?per_page=100"] = assert(w.get["check-runs/8/annotations?per_page=100"])
+    local said = step(w)
+    assert(said:find("train/run-5-1 failed: put off, since the tests fail from it on: #2", 1, true) == 1, said)
+    local told = assert(w.api[1])
+    assert(told:find("POST issues/2/comments", 1, true) == 1 and told:find("<!-- off aa2 -->", 1, true) ~= nil and
+        told:find("actions/runs/6", 1, true) ~= nil and told:find("a.b_test test_c", 1, true) ~= nil, told)
+    for _, call in ipairs(w.api) do
+      assert(call:find("suspect", 1, true) == nil and call:find("rerun", 1, true) == nil, call)
+    end
+    assert(at(w.ran, PUSH .. "--force-with-lease=refs/heads/find/5-1:" .. ASKS .. " " .. TO .. ":refs/heads/find/5-1") ~= nil,
+      table.concat(w.ran, "\n"))
+  end
+end
+
+--- A step that stopped after it put the change off says so once; one pushed to since is not put off.
+local function test_the_change_at_fault_is_told_once()
+  local w = search({ ["2 #2"] = true, ["3 #3"] = true }, 2)
+  stands(w, 2, "off")
+  step(w)
+  for _, call in ipairs(w.api) do
+    assert(call:find("issues/2/comments", 1, true) == nil, call)
+  end
+  w = search({ ["1 #1"] = true, ["2 #2"] = true, ["3 #3"] = true }, 2)
+  w.git["log -1 --format=%B c1"] = "Fix (#1)\n\nLanded-from: #1 at 0de\n"
+  step(w)
+  assert(assert(w.api[1]):find("failed with an older push", 1, true) ~= nil and w.api[1]!:find("off aa1", 1, true) == nil, w.api[1])
+end
+
+--- One put off as the train's last, whose branch a stopped step left, makes no suspects of the others.
+local function test_a_train_whose_last_change_was_put_off_is_taken_up()
+  local w = search({ ["3 #3"] = true }, 2)
+  stands(w, 3, "off")
+  assert(step(w):find("put off, since the tests fail from it on: #3", 1, true) ~= nil)
+  for _, call in ipairs(w.api) do
+    assert(call:find("suspect", 1, true) == nil and call:find("issues/3/comments", 1, true) == nil, call)
+  end
+end
+
+--- A train that main moved past after its search named nobody is built again: nothing runs it again or waits for it.
+local function test_a_searched_train_main_moved_past_is_built_again()
+  for _, status in ipairs({ "completed", "in_progress", "main" }) do
+    local w = search(if status == "main" then { ["0 main"] = true, ["1 #1"] = true, ["2 #2"] = true, ["3 #3"] = true } else {} end, 2)
+    if status == "in_progress" then train(w, { 1, 2, 3 }, status, "", 2) end
+    w.git["merge-base --is-ancestor " .. MAIN .. " beef"] = "!"
+    local said = step(w)
+    assert(said:find("train/run-5-1 is built again: main moved", 1, true) == 1, said)
+    assert(at(w.api, "POST actions/runs/3/rerun-failed-jobs") == nil, said)
+  end
+end
+
+--- Where no change is at fault, a first failure is run again, a second one halved; where main fails the
+--- test too, main is tested alone, so that nobody is blamed.
+local function test_a_search_that_finds_no_change()
+  local w = search({}, 2)
+  assert(step(w):find("suspects (3)", 1, true) ~= nil)
+  w = search({ ["0 main"] = true, ["1 #1"] = true, ["2 #2"] = true, ["3 #3"] = true }, 2)
+  local said = step(w)
+  assert(said:find("train/run-5-1 failed: train/main-77-1 runs main alone first", 1, true) == 1, said)
+  w = search({}, 1)
+  w.get["actions/runs/3/jobs?filter=latest&per_page=100"] =
+    '{"jobs":[{"id":8,"name":"linux-x86_64","conclusion":"failure"},{"id":9,"name":"linux-aarch64","conclusion":"failure"}]}'
+  w.get["check-runs/9/annotations?per_page=100"] = assert(w.get["check-runs/8/annotations?per_page=100"])
+  said = step(w)
+  assert(said:find("its failed jobs run again", 1, true) ~= nil and at(w.api, "POST actions/runs/3/rerun-failed-jobs") == 1, said)
+end
+
+--- Suspects are halved with no search, which could not tell them apart before.
+local function test_suspects_are_not_searched_again()
+  local w = search({ ["2 #2"] = true, ["3 #3"] = true }, 2)
+  for number = 1, 3 do
+    stands(w, number, "suspect", "2")
+  end
+  assert(step(w):find("suspects (3)", 1, true) ~= nil)
+end
+
 local ALONE <const> = "a10e"
 local MADE <const> = "log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ " .. ALONE
 local ALONE_RUN <const> = "actions/workflows/ci.yml/runs?event=push&branch=train/main-6-1&head_sha=" .. ALONE .. "&per_page=1"
@@ -703,7 +900,7 @@ local function test_main_is_tested_alone_before_one_is_blamed()
     local w = world()
     open(w, case.members)
     train(w, case.members, "completed", "failure", 2)
-    failed_job(w, 3, 8, case.job, { "test: FAIL  a.b_test test_c: a.b_test:1: no" })
+    failed_job(w, 3, 8, case.job, { if case.alone then "test: FAIL  a.b_test test_c: a.b_test:1: no" else "error: no" end })
     local said = step(w)
     local where = "case " .. tostring(i) .. ": " .. said
     if case.alone then
@@ -971,7 +1168,7 @@ local function test_a_train_keeps_what_its_share_says()
     open(w, { 1, 2 })
     train(w, { 1, 2 }, "completed", "failure", 2)
     w.git["log -1 --format=%B " .. TRAIN_SHA] = message
-    failed_job(w, 3, 8, if mark == "0wide" then "linux-x86_64-checked-2" else "linux-x86_64" end, { "test: FAIL  a.b_test test_c: no" })
+    failed_job(w, 3, 8, if mark == "0wide" then "linux-x86_64-checked-2" else "linux-x86_64" end, { "error: no" })
     step(w)
     assert(assert(w.api[1]):find("<!-- suspect aa1 " .. mark .. " run-5-1 -->", 1, true) ~= nil, w.api[1])
   end
@@ -995,7 +1192,7 @@ local function test_what_failed_wide_is_looked_for_wide()
     local w = world()
     open(w, { 1 })
     train(w, { 1 }, "completed", "failure", 2)
-    failed_job(w, 3, 8, job, { "test: FAIL  a.b_test test_c: no" })
+    failed_job(w, 3, 8, job, { "error: no" })
     step(w)
     local made = assert(w.ran[assert(at(w.ran, "commit --no-verify --quiet --allow-empty"))])
     assert(made:sub(-#line) == line, job .. ": " .. made)
@@ -1003,7 +1200,7 @@ local function test_what_failed_wide_is_looked_for_wide()
     w = world()
     open(w, { 1, 2 })
     train(w, { 1, 2 }, "completed", "failure", 2)
-    failed_job(w, 3, 8, job, { "test: FAIL  a.b_test test_c: no" })
+    failed_job(w, 3, 8, job, { "error: no" })
     main_alone(w, (line:gsub("^Checked%-share: ", "")), "completed", "success", 1)
     step(w)
     assert(assert(w.api[1]):find("<!-- suspect aa1 2" .. (if wide then "wide" else "" end) .. " run-5-1 -->", 1, true) ~= nil, w.api[1])
@@ -1314,6 +1511,20 @@ end
 --- The line that deletes the branch `name`, which stood at `sha`.
 local function deletes(name: string, sha: string): string
   return PUSH .. "--force-with-lease=refs/heads/" .. name .. ":" .. sha .. " " .. TO .. ":refs/heads/" .. name
+end
+
+--- A search whose train is over ends with it, though two trains go: its run is cancelled and its branch deleted.
+local function test_a_search_nobody_waits_for_ends()
+  local w = world()
+  open(w, { 1, 2, 3 })
+  train(w, { 1 }, "in_progress", "", 1)
+  second(w, { 1 }, { 2 }, true, "in_progress", "")
+  w.get["git/matching-refs/heads/find/"] = '[{"ref":"refs/heads/find/4-1","object":{"sha":"' .. ASKS .. '"}}]'
+  w.get["actions/workflows/find.yml/runs?event=push&branch=find/4-1&head_sha=" .. ASKS .. "&per_page=1"] =
+    '{"workflow_runs":[{"id":6,"status":"in_progress","conclusion":null,"run_attempt":1}]}'
+  step(w)
+  assert(#w.api == 1 and at(w.api, "POST actions/runs/6/cancel") == 1, table.concat(w.api, "|"))
+  assert(at(w.ran, deletes("find/4-1", ASKS)) ~= nil and #w.pushes == 1, table.concat(w.ran, "\n"))
 end
 
 --- Suspects hold up no other: the others go on one train, and half the

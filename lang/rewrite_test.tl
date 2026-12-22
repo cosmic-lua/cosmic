@@ -62,6 +62,17 @@ local function test_a_string_key_map_field_is_written_as_an_index()
   assert(chained == "local m: {string: {string: integer}} = { inner = { value = 2 } }\nprint(m[\"inner\"]![\"value\"])\n", chained)
 end
 
+--- Pins what the general rule for a field read already gives where the map is what a call returns.
+local function test_a_map_field_of_what_a_call_returns_is_written_as_an_index()
+  local id = "local function id<T>(x: T): T\n  return x\nend\nlocal m: {string: integer} = { foo = 4 }\n"
+  local text = rewritten(id .. "print(id(m).foo)\n")
+  assert(text == id .. "print(id(m)[\"foo\"])\n", text)
+  local class = "local class O\n  n: integer\n  function g(self): {string: integer}\n    return { foo = self.n }\n  end\nend\n" ..
+    "local function mk(): O\n  return { n = 1 }\nend\n"
+  text = rewritten(class .. "print(mk():g().foo)\n")
+  assert(text == class .. "print(mk():g()[\"foo\"])\n", text)
+end
+
 local function test_a_map_field_with_a_non_string_key_or_a_comment_has_no_rewrite()
   local non_string, errors = edits_of("local m: {integer: string} = {}\nprint(m.foo)\n")
   assert(errors > 0 and #non_string == 0, tostring(errors) .. " errors, " .. tostring(#non_string) .. " rewrites")

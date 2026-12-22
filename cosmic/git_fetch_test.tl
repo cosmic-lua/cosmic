@@ -1266,7 +1266,7 @@ local function test_fast_forward_turns_a_nested_file_or_link_into_a_directory(tm
   empty(root)
   local repo = assert(Git.open(root))
   local text = loose(root, "blob", "text\n")
-  local inner = loose(root, "tree", "100644 x\0" .. Codec.unhex(text)!)
+  local inner = loose(root, "tree", "100644 x\0" .. Codec.unhex(text)! .. "100644 y\0" .. Codec.unhex(text)!)
   local first = loose_commit(root, { { "40000", "a", loose(root, "tree", "100644 f\0" .. Codec.unhex(text)!) },
     { "120000", "l", loose(root, "blob", "a") } })
   local second = loose_commit(root, { { "40000", "a", loose(root, "tree", "40000 f\0" .. Codec.unhex(inner)!) },
@@ -1274,7 +1274,7 @@ local function test_fast_forward_turns_a_nested_file_or_link_into_a_directory(tm
   assert(repo:fast_forward(first, WHO) == first)
   local got, why = repo:fast_forward(second, WHO)
   assert(got == second, tostring(why))
-  assert(Fs.read(root .. "/a/f/x") == "text\n" and Fs.read(root .. "/l/x") == "text\n")
+  assert(Fs.read(root .. "/a/f/x") == "text\n" and Fs.read(root .. "/l/y") == "text\n")
   assert(assert(Fs.status(root .. "/a/x")).exists == false)
   local names: mut {string} = {}
   for _, name in ipairs(assert(Fs.list(root))) do

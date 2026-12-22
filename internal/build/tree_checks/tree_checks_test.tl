@@ -420,68 +420,44 @@ local function test_a_module_requiring_the_loader_outside_the_entry_and_the_work
   assert(all:find("\ninternal%.build%.plugin: requires") ~= nil and all:find("\ninternal%.build%.probing: requires") ~= nil, all)
 end
 
---- A module that reads the store's text (its sources, or a table of text-derived rows, however it spells the table)
---- without requiring one of the `internal.build.reads.*` modules by value is refused, naming it; requiring one by value passes,
---- and requiring one by type alone does not, since a test's closure leaves that edge out. Prose, a commented query and
---- a read of rows no pure store withholds are none.
-local function test_a_module_reading_store_text_without_declaring_it_is_refused(dir: string)
-  local function reads(name: string, body: string, requires?: string): {string}
-    return { name, source(
-      'local Store = require("cosmic.store")',
-      requires or "",
-      "local record reader",
-      "end",
-      body,
-      "return reader") }
+--- A module that words a failure and has no row in the error catalog is refused at the failure's line, whatever shape
+--- hides it from the analyzer; one with a row, one whose failures only pass words on, and a test are not. An excuse that
+--- is needed holds, and one that is not is named.
+local function test_a_module_whose_failures_the_catalog_lacks_is_refused(dir: string)
+  local function words(body: string): string
+    return source('local Failure = require("cosmic.failure")', "local record M", "end", body, "return M")
   end
-  local files: mut {string:string} = {
-    ["internal/build/reads/all.tl"] = source("--- @public", "local record all", "end", "return all"),
-    ["internal/build/reads/pipeline.tl"] = source("--- @public", "local record pipeline", "end", "return pipeline"),
-  }
-  local cases = {
-    reads("internal/build/undeclared.tl", "function reader.run(): string? local s, _ = Store.source(\"x\") return s end"),
-    reads("internal/build/declared.tl", "function reader.run(): string? local s, _ = Store.source(\"x\") return s end",
-      'local _ = require("internal.build.reads.all")'),
-    reads("internal/build/typed.tl", "function reader.run(): string? local s, _ = Store.source(\"x\") return s end",
-      'local type _ = require("internal.build.reads.all")'),
-    reads("internal/build/withheld.tl", "function reader.run(): string? local w, _ = Store.withheld(\"x\") return w end"),
-    reads("internal/build/queries.tl",
-      'function reader.run(): string local _ = Store.databases() return "SELECT symbol FROM docs" end'),
-    reads("internal/build/counts.tl", "function reader.run(): integer return #Store.databases() end"),
-    -- A table named with a schema, as its full-text table, in a list, in pieces, or after a `--` inside a literal.
-    reads("internal/build/schema_named.tl", 'function reader.run(): string return "SELECT text FROM main.catalog WHERE 1" end'),
-    reads("internal/build/full_text.tl", 'function reader.run(): string return "SELECT 1 FROM examples_fts JOIN examples e ON 1" end'),
-    reads("internal/build/listed.tl", 'function reader.run(): string return "SELECT 1 FROM modules m, docs d" end'),
-    reads("internal/build/pieces.tl", 'function reader.run(): string return "SELECT 1 " .. "FROM " .. "places p" end'),
-    reads("internal/build/dashed.tl", 'function reader.run(): string return "SELECT \'--\' FROM links" end'),
-    -- Prose that says "from links", a commented query and a table of rows no pure store withholds are no read.
-    reads("internal/build/prose.tl", 'function reader.run(): string return "Read from links, then stop" end'),
-    reads("internal/build/commented.tl", 'function reader.run(): integer return 1 end -- "SELECT 1 FROM docs"'),
-    reads("internal/build/kept.tl", 'function reader.run(): string return "SELECT path FROM modules" end'),
-    -- A part of a module (internal/build/undeclared/part.tl beside build.undeclared), and a module further down.
-    reads("internal/build/undeclared/part.tl", "function reader.run(): string? local s, _ = Store.source(\"part\") return s end"),
-    reads("internal/build/undeclared/part/deep.tl",
-      "function reader.run(): string? local s, _ = Store.source(\"deep\") return s end"),
-  }
-  for _, case in ipairs(cases) do
-    local path, text = case[1], case[2]
-    if path ~= nil and text ~= nil then files[path] = text end
-  end
-  local db = fixture.database(dir, files)
-  local found = tree_readers.text_readers(db)
-  local joined = table.concat(found, "\n")
-  for _, name in ipairs({ "internal.build.undeclared", "internal.build.typed", "internal.build.withheld", "internal.build.queries", "internal.build.schema_named",
-      "internal.build.full_text", "internal.build.listed", "internal.build.pieces", "internal.build.dashed" }) do
-    assert(joined:find(name .. " reads text", 1, true) ~= nil, name .. " is refused: " .. joined)
-  end
-  for _, name in ipairs({ "internal.build.declared", "internal.build.counts", "internal.build.prose", "internal.build.commented", "internal.build.kept" }) do
-    assert(joined:find(name .. " reads", 1, true) == nil, name .. " is not: " .. joined)
-  end
-  -- An excused module excuses its parts, one level down, and no module further down.
-  local excused = table.concat(tree_readers.text_readers(db, { ["internal.build.undeclared"] = "a reason" }), "\n")
-  assert(excused:find("internal.build.undeclared reads", 1, true) == nil, excused)
-  assert(excused:find("internal.build.undeclared.part reads", 1, true) == nil, excused)
-  assert(excused:find("internal.build.undeclared.part.deep reads", 1, true) ~= nil, excused)
+  local db = fixture.database(dir, {
+    ["internal/build/seen.tl"] = words('function M.f(): nil, Failure return nil, Failure.new("the seen words") end'),
+    ["internal/build/hidden.tl"] = words("function M.f(): nil, Failure\n" ..
+        '  local why = Failure.new("the hidden words")\n  return nil, why\nend'),
+    ["internal/build/refused.tl"] = words("local refuse = Failure.refuser(\"m\")\nfunction M.f(): nil, Failure\n" ..
+        '  local none, why = refuse(("%d hidden words"):format(1))\n  return none, why\nend'),
+    ["internal/build/passed.tl"] = words("function M.f(why: string): nil, Failure\n" ..
+        '  local made = Failure.new("m: " .. why)\n  return nil, made\nend'),
+    ["internal/build/prefixed.tl"] = words('local refuse = Failure.refuser("archive")\nfunction M.f(why: string): nil, Failure\n' ..
+        '  return refuse(why)\nend'),
+    ["internal/build/pathed.tl"] = words("function M.f(why: string): nil, Failure\n" ..
+        '  return nil, Failure.system(2, "/etc/hostname", why)\nend'),
+    ["internal/build/keyed.tl"] = words('function M.f(a: {string: string}): nil, Failure\n' ..
+        '  local made = Failure.new(if a["message"] == "timeout" then "late" else a["message"] or "" end)\n' ..
+        '  return nil, made\nend'),
+    ["internal/build/renamed.tl"] = source('--- local Other = require("cosmic.failure")', 'local Fail <const> = require("cosmic.failure")', "local record M", "end",
+      'function M.f(): nil, Fail return nil, Fail.within(M.why({ 1, 2 }), "the renamed words") end', "return M"),
+    ["internal/build/hidden_test.tl"] = words('local why = Failure.new("the hidden words")'),
+  })
+  local found = tree_docs.uncataloged(db, {})
+  assert(#found == 3, table.concat(found, "\n"))
+  assert(support.nth(found, 3):find("^internal/build/renamed%.tl:5: words a failure") ~= nil, found[3])
+  assert(support.nth(found, 1):find("^internal/build/hidden%.tl:5: words a failure") ~= nil, found[1])
+  assert(support.nth(found, 2):find("^internal/build/refused%.tl:6: words a failure") ~= nil, found[2])
+  local excused = { ["internal.build.hidden"] = "a reason", ["internal.build.refused"] = "a reason",
+    ["internal.build.renamed"] = "a reason" }
+  assert(#tree_docs.uncataloged(db, excused) == 0)
+  excused = { ["internal.build.hidden"] = "a reason", ["internal.build.refused"] = "a reason",
+    ["internal.build.renamed"] = "a reason", ["internal.build.seen"] = "none" }
+  found = tree_docs.uncataloged(db, excused)
+  assert(#found == 1 and support.nth(found, 1):find("^internal%.build%.seen is named in") ~= nil, table.concat(found, "\n"))
 end
 
 --- A module outside the list that reads `package` is refused, whether it indexes it, reads a field or holds it under
@@ -943,15 +919,13 @@ local function test_a_run_names_each_check(dir: string)
     ["internal/build/thing.tl"] = source("local record thing", "end", "return thing"),
     ["cosmic/bare.tl"] = source("--- Bare.", "local record Bare", "end",
       "function Bare.go()", "end", "return Bare"),
-    ["internal/build/undeclared_reader.tl"] = source('local Store = require("cosmic.store")', "local record reader", "end",
-      'function reader.run(): string? local s, _ = Store.source("x") return s end', "return reader"),
   })
   local seen: mut {string: boolean} = {}
   for _, line in ipairs(tree_checks.run(db)) do
     seen[line:match("^([^:]+): ") or line] = true
   end
   for _, name in ipairs({ "doc anchors", "compiler readers", "image_hash readers", "stand-ins",
-      "docs queries", "quieted", "rendered docs", "doc references", "text readers" }) do
+      "docs queries", "quieted", "rendered docs", "doc references", "error catalog" }) do
     assert(seen[name] == true, name .. " reported nothing on a projection that has none of the tree")
   end
 end

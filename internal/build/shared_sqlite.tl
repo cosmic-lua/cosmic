@@ -1,7 +1,8 @@
 --- What the caches every checkout shares -- the compiles and parses
 --- ([`internal.build.shared_compiles`]) and the verdicts ([`internal.build.shared_verdicts`])
 --- -- do alike with their SQLite file: open it in write-ahead mode with a
---- busy timeout and retry a busy result within a bounded wait.
+--- busy timeout, retry a busy result within a bounded wait, keep a row for
+--- the same age, and empty a file that is damaged ([`shared_sqlite.mend`]).
 ---
 --- It is a module of the test harness, through internal.build.shared_verdicts:
 --- an edit to it that changes its bytecode moves every verdict key,
@@ -12,9 +13,14 @@ local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
+local formats = require("internal.build.cache_formats")
 
 local record shared_sqlite
+  --- How long a row no run uses is kept, in nanoseconds: thirty days, as an unused path of a cache is.
+  KEPT_NS: integer
 end
+
+shared_sqlite.KEPT_NS = 30 * 24 * 3600 * 1000000000
 
 -- One millisecond in nanoseconds, which SQLite counts its busy timeout
 -- in: cosmic.clock, whose `ms` and `ceil` this is, is no module the
@@ -84,6 +90,91 @@ function shared_sqlite.open(path: string, prepare: function(Sqlite.Handle): (boo
   local prepared, prepare_trouble = prepare(db)
   if not prepared then return fail(prepare_trouble) end
   return db, ""
+end
+
+--- What SQLite says of a file it cannot read for what is in it: a damaged page, a damaged schema, a header that is no
+--- database's, and one of a format it does not know.
+local UNREADABLE <const>: {string} = { "database disk image is malformed", "malformed database schema",
+  "file is not a database", "unsupported file format" }
+
+--- Whether SQLite's own check of `db` proves it damaged: a page of it, or an index that does not match its table, which
+--- a write then fails on. A check that fails for any other reason proves nothing, and neither does a page the check
+--- could not get, as where the disk failed the read: SQLite tells of that in a row too.
+local function damaged(db: Sqlite.Handle): boolean
+  local rows, why = db:rows("PRAGMA integrity_check(1)")
+  if rows == nil then return why.code == Sqlite.CORRUPT end
+  local first = rows[1]
+  if first == nil then return false end
+  local said = first:text(1)
+  return said ~= "ok" and said:find("unable to get the page", 1, true) == nil and
+    said:find("failed to get page", 1, true) == nil
+end
+
+--- Whether `db` is proven a cache of cosmic's: its schema reads, and holds a cache's tables ([`cache_formats.prefixes`])
+--- and no other.
+local function ours(db: Sqlite.Handle): boolean
+  local rows, _ = db:rows("SELECT name FROM sqlite_schema WHERE type IN ('table', 'view') AND substr(name, 1, 7) <> 'sqlite_'")
+  if rows == nil or #rows == 0 then return false end
+  for _, row in ipairs(rows) do
+    local prefix = row:text(1):match("^(.-)%d+$")
+    local known = false
+    for _, one in ipairs(formats.prefixes) do
+      known = known or one == prefix
+    end
+    if not known then return false end
+  end
+  return true
+end
+
+--- Empties the cache at `path` where a use of it failed for `why`, that failure says the file cannot be read
+--- ([`UNREADABLE`]), SQLite's check of it says so again ([`damaged`]), and it is proven a cache ([`ours`]), so the next
+--- run fills it again. The failure alone empties nothing: it may be of a file that another run has mended since. The
+--- file stays in its place and is emptied under SQLite's own locks ([`Sqlite.Handle.erase`]), so a run that has it open
+--- meets an empty cache, or an error it goes on without, and never a file swapped under it. Runs mend one at a time, by
+--- the lock `<path>.mend`, each with a check of its own, so none empties what another has filled again; where that lock
+--- is held, this leaves the file to its holder. A file that may be another program's is left for the user to remove.
+--- The caller has closed its handle. Returns what to say of it after `why`, "" where there is nothing to add.
+function shared_sqlite.mend(path: string, why: string): string
+  local unreadable = false
+  for _, text in ipairs(UNREADABLE) do
+    unreadable = unreadable or why:find(text, 1, true) ~= nil
+  end
+  if not unreadable then return "" end
+  local st, _ = sys.lstat(path)
+  if st == nil or st.kind ~= "file" or st.uid ~= sys.getuid() then return "" end
+  local left <const> = "; if nothing else uses " .. path .. ", remove it, and a run makes it again"
+  -- Held by another process, or not readable for another cause, the file is not shown damaged.
+  local function advice(code: integer?): string
+    return if code == Sqlite.CORRUPT or code == Sqlite.NOTADB then left else "" end
+  end
+  local probe, probe_why = Sqlite.open(path, { wait = 2000 * MS })
+  if probe == nil then return advice(probe_why.code) end
+  local readable, read_why = probe:rows("SELECT count(*) FROM sqlite_schema")
+  local mine, broken = false, false
+  if readable ~= nil then
+    mine, broken = ours(probe), damaged(probe)
+  end
+  local _, _ = probe:close()
+  if readable == nil then return advice(read_why.code) end
+  if not broken then return "" end
+  if not mine then return left end
+  local fd, _ = sys.open(path .. ".mend", sys.O_RDWR | sys.O_CREAT | sys.O_NOFOLLOW, 0x180)
+  if fd == nil then return left end
+  local said = ""
+  local locked, _ = sys.flock(fd, "exclusive", 0)
+  if locked then
+    local db, _ = Sqlite.open(path, { writable = true, create = false, wait = 2000 * MS })
+    if db ~= nil then
+      if ours(db) and damaged(db) then
+        local erased, erase_why = db:erase()
+        said = if erased then "; it was damaged, and is now empty for the next run to fill"
+          else "; it is damaged, and could not be emptied: " .. tostring(erase_why) end
+      end
+      local _, _ = db:close()
+    end
+  end
+  local _, _ = sys.close(fd)
+  return said
 end
 
 --- What `variable` holds in `environment`, or in this process's own where none is given: "" where it is unset.

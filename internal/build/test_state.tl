@@ -179,6 +179,9 @@ local record test_state
     wholes: mut {string:string}
     --- The entries of the directory sealed databases are kept in, listed the first time one is looked up there.
     mut kept_listed?: {string}
+    --- What each module of the program's own database requires, by its path, read the first time a database is
+    --- narrowed ([`internal.build.test_key`]'s `library_of`).
+    mut library_requires?: {string:{string}}
   end
 
   --- Everything a finished job's verdict is recorded into.
@@ -492,6 +495,11 @@ local record test_state
     --- Every module of the tree, by path, sorted: what a worker refuses a
     --- `require` of outside its closure ([`internal.build.test_worker`]).
     tree_names: mut {string}
+    --- The file of each declaration of the tree, by its import path; nil until the tests are keyed.
+    mut tree_declarations?: {string:string}
+    --- What each module of a project's tree requires that is no module of it, by its path: nil in cosmic's own tree,
+    --- which lacks none of what the program carries ([`internal.build.test_key`]'s `library_of`).
+    mut required_elsewhere?: {string:{string}}
     --- The address of the store of each module's import closure its
     --- workers are given at their build directory's cosmic.db, or attach unsandboxed
     --- ([`internal.build.closure_store`]'s `write`), by path, for every test and
@@ -543,8 +551,8 @@ local record test_state
     --- which the key of a worker on a sealed database holds in place of the
     --- launcher (`seals`).
     mut core?: string
-    --- The digest of the program's modules the tree lacks (`extras_digest`).
-    mut extras?: string
+    --- The digests of the program's modules and of its declarations that the tree lacks (`library_digest`).
+    mut library?: { modules: string, declarations: string }
     --- What the shared verdicts keep of each address this run looked up
     --- ("" for none), the closure and kind each address was keyed for, and
     --- the addresses whose bytes it found to differ, said once each.

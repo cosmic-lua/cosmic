@@ -165,6 +165,12 @@ local record sqlite
     --- that pragma replaces it. Call this method again to reinstall it.
     --- SQLite can refuse a lock without calling any busy handler.
     busy_timeout: function(Handle, timeout_ns: integer)
+    --- Holds a copy of `text`, for a table `USING csv(held=name)` to read
+    --- without the text going through SQL: true, or false and why where
+    --- there is no memory for it. A nil `text` lets go of it, which does
+    --- not fail: do it once the table is dropped. Raises for a text that
+    --- holds a NUL, and a name of over 52 bytes.
+    csv_text: function(Handle, name: string, text?: string): boolean, string
     --- Stops each later exec or step that runs past timeout_ns, rounded up
     --- to milliseconds from the call's start, as SQLite's progress handler
     --- looks every thousand steps of its virtual machine (a statement of
@@ -190,6 +196,10 @@ local record sqlite
     --- mode it is in after as `mode`, and whether the database is a
     --- temporary or memory one as `temporary`. A borrowed handle raises.
     wal_result: function(Handle): WalResult
+    --- Empties the main database in place, whatever state its pages are
+    --- in: see [`cosmic.sqlite`]'s [`cosmic.sqlite.Handle.erase`]. A borrowed handle
+    --- raises.
+    erase_result: function(Handle): ExecResult
     --- Compiles `sql`, which must hold exactly one statement.
     prepare: function(Handle, sql: string): Statement?, string
     --- The statement, or a failure captured before cleanup or another

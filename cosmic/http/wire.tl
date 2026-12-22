@@ -1088,7 +1088,7 @@ local LINE_PHASE <const>: {Phase:boolean} = {
 
 local function settle(p: StepParser, answer: wire.Event): wire.Event
   p.final = answer
-  p.pieces = {}
+  if #p.pieces > 0 then p.pieces = {} end
   return answer
 end
 
@@ -1266,7 +1266,7 @@ local function framed(p: StepParser, after: integer): wire.Event
       return refuse(p, code, "the transfer coding is not chunked alone")
     end
   elseif cl ~= nil then
-    local size, why = content_length(table.concat(cl, ", "))
+    local size, why = content_length(if #cl == 1 then cl[1]! else table.concat(cl, ", ") end)
     if size == nil then return refuse(p, 400, tostring(why)) end
     length = size
   end
@@ -1428,6 +1428,11 @@ local class StepParser is wire.Parser
           head_line(self)
           if pos > size then return { step = "more", next = pos, code = 0, reason = "" } end
         end
+        -- The blank line that ends the head, whole too.
+        if self.budget >= 2 and self.line_size == 0 and chunk:find("^\r\n", pos) ~= nil then
+          self.used = self.used + 2
+          return framed(self, pos + 2)
+        end
       end
       if LINE_PHASE[phase] == true then
         local lf = chunk:find("\n", pos, true)
@@ -1531,7 +1536,8 @@ local class StepParser is wire.Parser
 
   function again(self, g: wire.Grammar)
     self.g, self.final, self.head, self.phase, self.response = g, nil, nil, "start", g.kind == "response"
-    self.first, self.second, self.third, self.pieces, self.line_size = "", "", "", {}, 0
+    self.first, self.second, self.third, self.line_size = "", "", "", 0
+    if #self.pieces > 0 then self.pieces = {} end
     self.used, self.spent, self.count, self.left, self.body_size, self.body_bytes = 0, 0, 0, 0, 0, g.body_bytes
     self.headers, self.repeated = {}, {}
     head_line(self)

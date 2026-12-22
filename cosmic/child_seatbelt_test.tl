@@ -656,7 +656,7 @@ local function test_a_seatbelt_profile_is_no_argument_where_there_is_no_seatbelt
     Test.skip("macOS takes a profile: the tests above start a child under one")
   end
   local process = require("internal.cosmic.process")
-  local ok, why = pcall(process.spawn, { path = "/nowhere", argv = { "/nowhere" }, -- checked: overload_none
+  local ok, why = pcall(process.spawn, { path = "/nowhere", argv = { "/nowhere" },
     sandbox = { seatbelt = { profile = "(version 1)\n", parameters = {} } } })
   assert(not ok and tostring(why):find("seatbelt is macOS's", 1, true) ~= nil, tostring(why))
 end

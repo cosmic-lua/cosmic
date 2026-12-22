@@ -8,7 +8,6 @@ local Array = require("cosmic.array")
 local HeldClock = require("cosmic.clock.testing")
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
-local Fs = require("cosmic.fs")
 local H2 = require("cosmic.http.h2")
 local Hpack = require("cosmic.http.hpack")
 local Net = require("cosmic.net")
@@ -17,6 +16,7 @@ local Server = require("cosmic.http.server")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local Tls = require("cosmic.tls")
+local TlsFixture = require("internal.build.tls_fixture")
 
 Test.policy{ loopback = { "127.0.0.1" }, grants = { { path = "testdata/tls", letters = "r" } } }
 
@@ -202,13 +202,8 @@ local function test_a_stream_that_lasts_as_long_as_its_client_ends_when_it_reset
   assert(#said == 0, table.concat(said, "\n"))
 end
 
---- The fixture `name` of testdata/tls.
-local function fixture(name: string): string
-  return (assert(Fs.read("testdata/tls/" .. name)))
-end
-
 local function test_a_client_that_chooses_h2_by_alpn_is_served_http2_over_tls()
-  local pair: Tls.Pair = { cert = fixture("a.pem"), key = fixture("a.key") }
+  local pair: Tls.Pair = TlsFixture.pair("a")
   local versions: mut {string} = {}
   local said = assert(Server.serving({
     tls = Tls.certs(Tls.static({ pair }), { alpn = { "h2", "http/1.1" } }),
@@ -218,14 +213,14 @@ local function test_a_client_that_chooses_h2_by_alpn_is_served_http2_over_tls()
       return { status = 200, body = "secure" }
     end,
   }, function(address: Net.Address)
-    local tls = assert(Tls.client({ roots = "none", ca = fixture("ca.pem"), alpn = { "h2" } }))
+    local tls = assert(Tls.client({ roots = "none", ca = TlsFixture.read("ca.pem"), alpn = { "h2" } }))
     local conn = assert(Net.connect(address, { tls = tls, server_name = "localhost", timeout_ns = TIMEOUT }))
     local client <close> = H2.client(conn, conn)
     local response <close> = get(client, "/")
     assert(response.status == 200)
     assert(body_of(response) == "secure")
     -- A client that offers HTTP/1.1 alone is served it.
-    local old = assert(Tls.client({ roots = "none", ca = fixture("ca.pem"), alpn = { "http/1.1" } }))
+    local old = assert(Tls.client({ roots = "none", ca = TlsFixture.read("ca.pem"), alpn = { "http/1.1" } }))
     local plain <close> = assert(Net.connect(address, { tls = old, server_name = "localhost", timeout_ns = TIMEOUT }))
     assert(plain:write("GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"))
     local text = assert(Stream.read_all(plain))
@@ -515,13 +510,13 @@ local function test_an_idle_connection_gets_goaway_after_idle_ns()
 end
 
 local function test_a_preface_sent_slowly_is_closed_after_idle_ns()
-  local pair: Tls.Pair = { cert = fixture("a.pem"), key = fixture("a.key") }
+  local pair: Tls.Pair = TlsFixture.pair("a")
   local said = assert(Server.serving({
     idle_ns = Clock.ms(200), timeout_ns = Clock.ms(50),
     tls = Tls.certs(Tls.static({ pair }), { alpn = { "h2", "http/1.1" } }),
     handle = function(_: Server.Request): Server.Reply return { status = 200 } end,
   }, function(address: Net.Address)
-    local tls = assert(Tls.client({ roots = "none", ca = fixture("ca.pem"), alpn = { "h2" } }))
+    local tls = assert(Tls.client({ roots = "none", ca = TlsFixture.read("ca.pem"), alpn = { "h2" } }))
     local conn <close> = assert(Net.connect(address, { tls = tls, server_name = "localhost", timeout_ns = TIMEOUT }))
     local started = Clock.monotonic_ns()
     -- A byte of the preface at a time, each within the server's timeout_ns.

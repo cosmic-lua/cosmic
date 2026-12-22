@@ -6,47 +6,35 @@
 --- testdata/tls's; its README says how they were made.
 
 local Clock = require("cosmic.clock")
-local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
-local Net = require("cosmic.net")
 local Server = require("cosmic.http.server")
 local Test = require("cosmic.test")
 local Tls = require("cosmic.tls")
+local HttpsFixture = require("internal.build.https_fixture")
+local TlsFixture = require("internal.build.tls_fixture")
 
 Test.policy{ loopback = { "127.0.0.1" }, grants = { { path = "testdata/tls", letters = "r" } } }
 
---- The fixture `name` of testdata/tls.
-local function fixture(name: string): string
-  return (assert(Fs.read("testdata/tls/" .. name)))
-end
+local CLIENT <const>: Tls.Pair = TlsFixture.pair("client")
 
-local CLIENT <const>: Tls.Pair = { cert = fixture("client.pem"), key = fixture("client.key") }
-
---- Serves b.pem (for 127.0.0.1) over TLS, asking each client for a
---- certificate that leads to client-ca.pem (`required` says whether one
---- without is refused), and runs `body` with the server's https URL in a
---- task of its run. Each reply is the client's first URI ("none"
---- without one) and the port of the connection it came on.
+--- Runs `body` with the https URL of a server that asks each client for
+--- a certificate that leads to client-ca.pem (`required` says whether
+--- one without is refused). Each reply is the client's first URI
+--- ("none" without one) and the port of the connection it came on.
 local function serving(required: boolean, body: function(base: string))
-  assert(Server.serving({
-    tls = Tls.certs(Tls.static({ { cert = fixture("b.pem"), key = fixture("b.key") } }),
-      { clients = { ca = fixture("client-ca.pem"), required = required } }),
-    handle = function(req: Server.Request): Server.Reply
-      local info = req.tls
-      local peer = info and info.peer
-      local who = if peer ~= nil and peer.verified then peer.uris[1] or "?" else "none" end
-      local from = req.peer
-      return { status = 200, body = who .. " " .. tostring(from and from.port) }
-    end,
-  }, function(address: Net.Address)
-    body("https://127.0.0.1:" .. tostring(assert(address.port)) .. "/")
-  end))
+  HttpsFixture.serving(function(req: Server.Request): Server.Reply
+    local info = req.tls
+    local peer = info and info.peer
+    local who = if peer ~= nil and peer.verified then peer.uris[1] or "?" else "none" end
+    local from = req.peer
+    return { status = 200, body = who .. " " .. tostring(from and from.port) }
+  end, body, { clients = { ca = TlsFixture.read("client-ca.pem"), required = required } })
 end
 
 --- What a request to `base` presenting `identity` sees: options that
 --- trust testdata/tls's CA alone.
 local function options(identity?: Tls.Pair): Http.GetOptions
-  return { timeout_ns = Clock.seconds(20), roots = "none", ca = fixture("ca.pem"), identity = identity }
+  return { timeout_ns = Clock.seconds(20), roots = "none", ca = TlsFixture.read("ca.pem"), identity = identity }
 end
 
 local function test_a_server_that_requires_a_certificate_sees_the_identity()
@@ -67,7 +55,7 @@ end
 --- takes that one's connection back.
 local function test_a_connection_with_an_identity_is_kept_for_it_alone()
   serving(false, function(base: string)
-    local A: Tls.Pair = { cert = fixture("a.pem"), key = fixture("a.key") }
+    local A: Tls.Pair = TlsFixture.pair("a")
     local sequence: {Tls.Pair | boolean} = { false, CLIENT, A, CLIENT, false, A }
     local said: mut {string} = {}
     for _, step in ipairs(sequence) do
@@ -91,14 +79,14 @@ local function test_an_identity_that_cannot_be_presented_is_refused()
   end
   local junk = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"
   local cases: {Case} = {
-    { identity = { cert = fixture("client.pem"), key = fixture("a.key") },
+    { identity = { cert = TlsFixture.read("client.pem"), key = TlsFixture.read("a.key") },
       want = "invalid identity: tls: the identity's key, which is not the certificate's" },
     { identity = { cert = "not a certificate", key = CLIENT.key }, want = "invalid identity: tls: the identity's certificate" },
     -- A chain whose second certificate cannot be read, as Tls.client refuses it.
     { identity = { cert = CLIENT.cert .. junk, key = CLIENT.key }, want = "invalid identity: tls: the identity's certificate" },
     { identity = { cert = CLIENT.cert, key = "not a key" }, want = "invalid identity: tls: the identity's key" },
     -- A key sealed with a passphrase: none is asked for, so it is not read.
-    { identity = { cert = fixture("a.pem"), key = fixture("a-encrypted.key") }, want = "invalid identity: tls: the identity's key" },
+    { identity = { cert = TlsFixture.read("a.pem"), key = TlsFixture.read("a-encrypted.key") }, want = "invalid identity: tls: the identity's key" },
     { identity = { cert = string.rep("x", (1 << 20) + 1), key = CLIENT.key }, want = "invalid identity: too large" },
   }
   for _, case in ipairs(cases) do
@@ -108,7 +96,7 @@ local function test_an_identity_that_cannot_be_presented_is_refused()
       local versions: {Http.Version} = { "1.1", "2" }
       for _, version in ipairs(versions) do
         local got, why = Http.get(url, {
-          timeout_ns = Clock.seconds(20), roots = "none", ca = fixture("ca.pem"), identity = case.identity,
+          timeout_ns = Clock.seconds(20), roots = "none", ca = TlsFixture.read("ca.pem"), identity = case.identity,
           version = version,
         })
         assert(got == nil and tostring(why):find(case.want, 1, true) ~= nil, version .. " " .. url .. ": " .. tostring(why))

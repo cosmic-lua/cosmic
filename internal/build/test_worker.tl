@@ -1467,20 +1467,13 @@ end
 --- closure holds ([`test_inputs.modules`]), and `tree` the set of the
 --- modules of the tree's projection. A module of the tree outside the
 --- closure is refused, since the build does not follow it and a change
---- to it would leave the test's verdict standing; anything else --
---- the core's own modules, and whatever another database a test
---- attaches holds -- is no input of the tree and loads as ever.
--- TODO: hold a module the running program carries that is no module
--- of the tree -- in a project's tree, the standard library's -- for the
--- workers that run the program whole (`store`, `tool`, and a program
--- that is no portable artifact), once their keys hold the program's own
--- modules (a digest of its `modules` and `decls` beside the runtime
--- identity, which names only the core and the pins): the key of a worker
--- on a sealed database holds them already (internal.build.test_key's `extras_digest`),
--- but today a release that changes only the standard library's Teal leaves
--- standing a verdict of one of the others that read one of them outside its
--- closure. In this tree every module the program carries is a module of
--- the tree.
+--- to it would leave the test's verdict standing; anything else is no
+--- input of the tree and loads as ever: the core's own modules, whatever
+--- another database a test attaches holds, and a module the running
+--- program carries that the tree lacks (in a project's tree, the standard
+--- library's), which every key holds ([`internal.build.declared_key`]'s
+--- `library`) and a sealed database may leave out
+--- ([`internal.build.test_key`]'s `library_of`).
 local function refusal(name: string, module_path: string, closure: {string:boolean},
                        tree: {string:boolean}): string?
   if closure[name] == true or tree[name] ~= true then return nil end
@@ -1818,7 +1811,7 @@ end
 --- carries (`carried`) that is neither in `loads` nor in the test's
 --- import closure (`closure`). A module the tool does not carry is the
 --- core's own, or Lua's, which the runtime's identity holds; one it
---- carries that is no module of the tree is the TODO above `refusal`.
+--- carries that is no module of the tree every key holds ([`internal.build.declared_key`]'s `library`).
 local function unkeyed(modules: {string}, carried: {string:boolean},
                        closure: {string:boolean}): {string}
   local listed: mut {string:boolean} = {}

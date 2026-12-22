@@ -1,0 +1,107 @@
+--- What a search for the change that failed a train asks, and what its
+--- jobs' answers mean.
+local ChangedPaths = require("ci.changed_paths")
+local Find = require("ci.find")
+local GithubFake = require("ci.github_fake")
+local PrereleaseSweep = require("ci.prerelease_sweep")
+
+local C <const> = "test: FAIL  a.b_test test_c: a.b_test:3: no"
+local D <const> = "test: FAIL  a.d_test test_e: no"
+
+--- A run whose failed jobs say `said`, by name, and whose jobs `passed` passed.
+local function run_of(said: {string:{string}}, passed: {string}): PrereleaseSweep.Failed
+  local jobs: mut {PrereleaseSweep.FailedJob} = {}
+  for name, lines in pairs(said) do
+    jobs[#jobs + 1] = { name = name, said = lines }
+  end
+  local ok: mut {string:boolean} = {}
+  for _, name in ipairs(passed) do
+    ok[name] = true
+  end
+  return { messages = {}, bare = false, unbuilt = false, jobs = jobs, passed = ok }
+end
+
+--- Main and the changes #1 to #3.
+local function points(): {Find.Point}
+  return { { name = "main", sha = "a0" }, { name = "#1", sha = "a1" }, { name = "#2", sha = "a2" }, { name = "#3", sha = "a3" } }
+end
+
+--- The first native leg that names a test is asked, for ten tests at most;
+--- a checked suite, the gate and what is no test ask for nothing.
+local function test_what_failed_is_asked_of_one_native_leg()
+  local asked = assert(Find.asked(run_of({ ["linux-aarch64"] = { C, D, C, "error: no" }, ["alpine-x86_64"] = { D },
+    ["linux-x86_64"] = { "error: no" }, ["linux-x86_64-checked-1of4"] = { D } }, {}), points()))
+  assert(asked.leg == "linux-aarch64" and table.concat(asked.tests, "|") == "a.b_test test_c|a.d_test test_e", asked.leg)
+  local many: mut {string} = {}
+  for i = 1, 12 do
+    many[i] = "test: FAIL  a.b_test test_n" .. tostring(i) .. ": no"
+  end
+  assert(#assert(Find.asked(run_of({ ["linux-x86_64"] = many }, {}), points())).tests == 10)
+  for _, said in ipairs({ { ["linux-x86_64-checked-1of4"] = { C } }, { ci = { C } }, { ["linux-x86_64"] = { "test: FAIL  a.b_test: no such module" } } }) do
+    assert(Find.asked(run_of(said, {}), points()) == nil)
+  end
+end
+
+--- The commit's message carries the question whole, and the first job makes the matrix of it.
+local function test_the_question_goes_by_the_commits_message()
+  local asked = assert(Find.asked(run_of({ ["linux-aarch64"] = { C, D, "test: FAIL  a.b_test test_f: no" } }, {}), points()))
+  local message = Find.message("train/run-5-1", asked)
+  assert(Find.message("train/run-5-1", assert(Find.named(message))) == message, message)
+  local fake = GithubFake.new(function(_path: string, _nth: integer): string? return nil end)
+  local function choose(text: string): integer
+    return Find.choose(fake.host, function(_argv: {string}, _seconds: integer): ChangedPaths.Ran
+      return { ok = true, output = text }
+    end)
+  end
+  assert(choose(message) == 0)
+  assert(fake.outputs[2] == "tests=a.b_test a.d_test", fake.outputs[2])
+  local matrix = assert(fake.outputs[1])
+  assert(matrix:find('at=[{"name": "0 main", "sha": "a0", "leg": "linux-aarch64", "runner": "ubuntu-24.04-arm", ', 1, true) == 1 and
+      matrix:find('{"name": "3 #3", "sha": "a3", ', 1, true) ~= nil, matrix)
+  -- A test's name is a word of a command, so nothing else passes for one.
+  for _, bad in ipairs({ "Fix\n", (message:gsub("a%.b_test", "$(x)"):gsub("a%.d_test", "a;d_test")), (message:gsub("At: [^\n]*\n", "")) }) do
+    assert(choose(bad) == 1, bad)
+  end
+end
+
+--- A change is at fault where a test fails with it and passed before it.
+local function test_the_first_commit_that_fails_names_the_change()
+  local record Case
+    said: {string:{string}}
+    passed: {string}
+    culprits: string
+    main?: boolean
+  end
+  local lost <const>: {string} = {}
+  local many: mut {string} = { C }
+  for i = 1, 9 do
+    many[#many + 1] = "test: FAIL  a.x_test test_" .. tostring(i) .. ": no"
+  end
+  local cases: {Case} = {
+    { said = { ["2 #2"] = { C }, ["3 #3"] = { C } }, passed = { "0 main", "1 #1" }, culprits = "#2" },
+    { said = { ["1 #1"] = { D }, ["2 #2"] = { C, D }, ["3 #3"] = { C, D } }, passed = { "0 main" }, culprits = "#1 #2" },
+    -- Main fails one of them itself; a change breaks the other.
+    { said = { ["0 main"] = { C }, ["1 #1"] = { C }, ["2 #2"] = { C, D }, ["3 #3"] = { C, D } }, passed = {}, culprits = "#2", main = true },
+    { said = { ["0 main"] = { C }, ["1 #1"] = { C }, ["2 #2"] = { C }, ["3 #3"] = { C } }, passed = {}, culprits = "", main = true },
+    -- A job that gave no answer may have been the first.
+    { said = { ["1 #1"] = lost, ["2 #2"] = { C }, ["3 #3"] = { C } }, passed = { "0 main" }, culprits = "" },
+    { said = { ["1 #1"] = lost, ["3 #3"] = { C } }, passed = { "0 main", "2 #2" }, culprits = "#3" },
+    { said = { ["2 #2"] = { C }, ["3 #3"] = { C } }, passed = { "0 main" }, culprits = "" },
+    -- One that fails and then passes is a flake's, main's too.
+    { said = { ["2 #2"] = { C } }, passed = { "0 main", "1 #1", "3 #3" }, culprits = "" },
+    { said = { ["0 main"] = { C }, ["3 #3"] = { C } }, passed = { "1 #1", "2 #2" }, culprits = "" },
+    { said = { ["2 #2"] = { C }, ["3 #3"] = { D } }, passed = { "0 main", "1 #1" }, culprits = "#3" },
+    -- A module that did not load ran none of its tests.
+    { said = { ["1 #1"] = { D, "test: FAIL  a.b_test: no such module" }, ["2 #2"] = { C, D }, ["3 #3"] = { C, D } }, passed = { "0 main" }, culprits = "#1" },
+    -- So may one whose list was cut.
+    { said = { ["1 #1"] = many, ["2 #2"] = { C, D }, ["3 #3"] = { C, D } }, passed = { "0 main" }, culprits = "#1" },
+    -- It fails nowhere.
+    { said = {}, passed = { "0 main", "1 #1", "2 #2", "3 #3" }, culprits = "" },
+  }
+  for i, case in ipairs(cases) do
+    local asked: Find.Asked = { leg = "linux-x86_64", tests = { "a.b_test test_c", "a.d_test test_e" }, points = points() }
+    local found = Find.read(asked, run_of(case.said, case.passed))
+    local where = "case " .. tostring(i) .. ": " .. table.concat(found.culprits, " ")
+    assert(table.concat(found.culprits, " ") == case.culprits and found.main == (case.main == true), where)
+  end
+end

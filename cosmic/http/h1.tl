@@ -38,6 +38,16 @@ local HEAD_BYTES <const> = 300 * 1024
 local MOST_HEADERS <const> = 5000
 local MOST_INTERIM <const> = 100
 
+--- What a response may be: `bare` is one to a HEAD.
+local function grammar(bare: boolean): wire.Grammar
+  return {
+    accepted = { ["HTTP/1.1"] = true, ["HTTP/1.0"] = true }, head_bytes = HEAD_BYTES, line_bytes = HEAD_BYTES,
+    max_headers = MOST_HEADERS, body_bytes = math.maxinteger, head_only = bare, lengthless = nil, kind = "response",
+  }
+end
+
+local BODIED <const>, BARE <const> = grammar(false), grammar(true)
+
 local record H1
   --- What an exchange may take.
   record Limits
@@ -71,8 +81,9 @@ local record H1
     --- script's reply waits for the request it answers.
     body_first: boolean
     --- Takes the connection back once the response is read to its end
-    --- and another request may go over it.
-    give_back: function(conn: Net.Conn)
+    --- and another request may go over it, with the parser that read it,
+    --- for the next one's.
+    give_back: function(conn: Net.Conn, parser: wire.Parser)
   end
 
   --- A response whose head is read.
@@ -105,6 +116,8 @@ local TOO_LONG <const> = "http: the request took longer than opts.timeout_ns"
 --- slowly, or a body that is slow to come from it, is no stall.
 local class Meter
   limits: H1.Limits
+  --- The stretch one average covers; nil with no stall guard.
+  window?: integer
   --- The bytes moved, both ways.
   mut moved: integer
   --- When the stretch being averaged began, and `moved` then.
@@ -130,19 +143,12 @@ local class Meter
     self.since, self.before, self.slow_ns = now, self.moved, 0
   end
 
-  --- The stretch one average covers; nil with no stall guard.
-  function window(self): integer?
-    local limits = self.limits
-    if limits.low_speed_bytes == 0 or limits.low_speed_ns == 0 then return nil end
-    return math.min(WINDOW_NS, limits.low_speed_ns)
-  end
-
   --- The failure of a transfer past a limit at `now`, or nil.
   function late(self, now: integer): Failure?
     local limits = self.limits
     local deadline = limits.deadline
     if deadline ~= nil and now >= deadline then return Failure.timeout(TOO_LONG) end
-    local window = self:window()
+    local window = self.window
     if window == nil or now - self.since < window then return nil end
     local seconds = (now - self.since) / 1e9
     if (self.moved - self.before) / seconds < limits.low_speed_bytes then
@@ -160,7 +166,7 @@ local class Meter
   --- new to say; nil for ever.
   function patience(self, now: integer): integer?
     local rest: integer? = nil
-    local window = self:window()
+    local window = self.window
     if window ~= nil then rest = self.since + window - now end
     local deadline = self.limits.deadline
     if deadline ~= nil and (rest == nil or deadline - now < rest) then rest = deadline - now end
@@ -396,7 +402,9 @@ local class Exchange is Stream.Reader
     local sent = sending == nil or sending.whole
     self:hush()
     if self.keep and sent and not self.ended and self.at > #self.chunk then
-      self.request.give_back(self.conn)
+      -- Begun again here, so that a connection kept holds no head.
+      self.steps:again(BODIED)
+      self.request.give_back(self.conn, self.steps)
     else
       local _, _ = self.conn:close()
     end
@@ -539,19 +547,12 @@ local function headers_of(response: wire.Parsed): {string:string}, string?
   return headers, if location ~= "" and repeated["location"] == nil then location else nil end
 end
 
---- What a response may be: `bare` is one to a HEAD.
-local function grammar(bare: boolean): wire.Grammar
-  return {
-    accepted = { ["HTTP/1.1"] = true, ["HTTP/1.0"] = true }, head_bytes = HEAD_BYTES, line_bytes = HEAD_BYTES,
-    max_headers = MOST_HEADERS, body_bytes = math.maxinteger, head_only = bare, lengthless = nil, kind = "response",
-  }
-end
-
-local BODIED <const>, BARE <const> = grammar(false), grammar(true)
-
---- A reader of one response to `method`.
-local function steps_for(method: string): wire.Parser
-  return wire.parser(if method == "HEAD" then BARE else BODIED end)
+--- A reader of one response to `method`: `fresh`, one that begins with
+--- `BODIED`, where there is one.
+local function steps_for(method: string, fresh: wire.Parser?): wire.Parser
+  if fresh == nil then return wire.parser(if method == "HEAD" then BARE else BODIED end) end
+  if method == "HEAD" then fresh:again(BARE) end
+  return fresh
 end
 
 --- [`H1.Answer.left`] of `response`, whose head `e` has read.
@@ -597,7 +598,7 @@ local function heard(e: Exchange, wrote: boolean, tasked: boolean): (H1.Answer) 
     -- An interim response is its head alone.
     local over, unread = e:step()
     if over == nil then return nil, e:fail(unread) end
-    e.steps = steps_for(e.request.method)
+    e.steps:again(if e.request.method == "HEAD" then BARE else BODIED end)
   end
   return nil, e:fail(Failure.new("the server sent interim responses without end"))
 end
@@ -617,8 +618,9 @@ end
 --- and why otherwise, the connection closed, and whether it ended with
 --- no byte of a response: a kept connection the server closed as the
 --- request went. A caller that is no task holds its thread, and a signal
---- its guard caught ends the call.
-function H1.send(conn: Net.Conn, request: H1.Request): (H1.Answer) | (nil, Failure, boolean)
+--- its guard caught ends the call. `parser` is what
+--- [`give_back`] was handed with `conn`, nil for a new connection.
+function H1.send(conn: Net.Conn, request: H1.Request, parser?: wire.Parser): (H1.Answer) | (nil, Failure, boolean)
   local body = request.body
   local fields = request.fields
   local first: string? = nil
@@ -636,18 +638,20 @@ function H1.send(conn: Net.Conn, request: H1.Request): (H1.Answer) | (nil, Failu
     return nil, Failure.within(unwritable, "http: cannot send the request"), false
   end
   local now, tasked = Clock.monotonic_ns(), Poll.in_task()
-  local meter: Meter = { limits = request.limits, moved = 0, since = now, before = 0, slow_ns = 0, left = now }
+  local limits = request.limits
+  local guarded = limits.low_speed_bytes > 0 and limits.low_speed_ns > 0
+  local window: integer? = if guarded then math.min(WINDOW_NS, limits.low_speed_ns) else nil end
+  local meter: Meter = { limits = limits, window = window, moved = 0, since = now, before = 0, slow_ns = 0, left = now }
   local e: Exchange = {
     conn = conn, request = request, meter = meter,
-    steps = steps_for(request.method), chunk = "", at = 1, spare = "", ended = false, status = 0, answered = false, keep = false,
+    steps = steps_for(request.method, parser), chunk = "", at = 1, spare = "", ended = false, status = 0, answered = false, keep = false,
     sending = nil, state = "open", failure = nil, skip = nil,
   }
   local opening <close>: Opening = { exchange = e }
   -- Before anything goes: a request refused for a signal is not sent.
   if interrupted(tasked) then return nil, e:fail(Failure.cancelled(Poll.INTERRUPTED)), false end
   -- One write, which the peer must take within a stall's time.
-  local limits = request.limits
-  local most: integer? = if limits.low_speed_bytes > 0 and limits.low_speed_ns > 0 then limits.low_speed_ns else nil end
+  local most: integer? = if guarded then limits.low_speed_ns else nil end
   local rest = Clock.left(limits.deadline)
   if rest ~= nil and (most == nil or rest < most) then most = rest end
   conn:set_timeout(if most ~= nil then math.min(most, Poll.MOST_NS) else nil end)

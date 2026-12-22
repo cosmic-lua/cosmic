@@ -318,8 +318,9 @@ function near.known(databases: {Sqlite.Handle}): {near.Known}?, string
   local out: mut {near.Known} = {}
   local owner: mut {string: integer} = {}
   for index, db in ipairs(databases) do
+    -- The table, or the view that stands in for one a test's store withholds: the query of that fails.
     local tables, tables_trouble = db:rows(
-      "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'docs'")
+      "SELECT 1 FROM sqlite_schema WHERE type IN ('table', 'view') AND name = 'docs'")
     if tables == nil then
       return nil, tostring(tables_trouble)
     end

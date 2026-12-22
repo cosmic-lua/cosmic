@@ -20,19 +20,15 @@ local Web = require("cosmic.web")
 local _ = require("internal.build.standalone")
 --- What the client script requires, as in cosmic/http_tool_test.tl.
 local type _ = require("cosmic.http")
+local TlsFixture = require("internal.build.tls_fixture")
 
 Test.policy{
   profiles = { "cosmic" }, loopback = { "127.0.0.1" },
   grants = { { path = "testdata/tls", letters = "r" } },
 }
 
---- The fixture `name` of testdata/tls.
-local function fixture(name: string): string
-  return (assert(Fs.read("testdata/tls/" .. name)))
-end
-
-local A <const>: Tls.Pair = { cert = fixture("a.pem"), key = fixture("a.key") }
-local B <const>: Tls.Pair = { cert = fixture("b.pem"), key = fixture("b.key") }
+local A <const>: Tls.Pair = TlsFixture.pair("a")
+local B <const>: Tls.Pair = TlsFixture.pair("b")
 
 --- A client that GETs each URL after the first argument, the CA's file,
 --- trusting the CA alone, and prints a line for each: the status and
@@ -58,7 +54,7 @@ end
 local function fetched(tmp: string, port: integer, hosts: {string}): string
   local script = tmp .. "/client.tl"
   assert(Fs.write(script, CLIENT))
-  assert(Fs.write(tmp .. "/ca.pem", fixture("ca.pem")))
+  assert(Fs.write(tmp .. "/ca.pem", TlsFixture.read("ca.pem")))
   local argv: mut {string} = { "--standalone", script, tmp .. "/ca.pem" }
   for _, host in ipairs(hosts) do
     argv[#argv + 1] = "https://" .. host .. ":" .. tostring(port) .. "/"

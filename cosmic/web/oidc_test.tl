@@ -20,6 +20,7 @@ local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
 local Url = require("cosmic.url")
 local Web = require("cosmic.web")
+local await = require("internal.build.await_fixture").await
 
 local ISSUER <const> = "https://id.example.com"
 local CLIENT <const> = "my-app"
@@ -628,13 +629,9 @@ local function test_a_failed_fetch_of_the_keys_is_not_tried_again_at_once()
   assert(p.fetched[ISSUER .. "/jwks"] == 2)
 end
 
---- Waits, a second at most, until a fetch waits on `hold`.
+--- Waits until a fetch waits on `hold`.
 local function wait_for(hold: Poll.Notifier)
-  for _ = 1, 1000 do
-    if hold:waiting() >= 1 then return end
-    assert(Clock.sleep(1000000))
-  end
-  error("no fetch came to wait on the provider")
+  await("a fetch to wait on the provider", function(): boolean return hold:waiting() >= 1 end, nil, Clock.ms(1))
 end
 
 --- Runs `each` in `n` tasks while `hold` is held, once one of them waits on it, then lets it go; returns

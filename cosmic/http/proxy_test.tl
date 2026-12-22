@@ -8,7 +8,6 @@ local Client = require("internal.cosmic.http_client")
 local Codec = require("cosmic.codec")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
-local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
 local Ip = require("internal.cosmic.ip")
 local Net = require("cosmic.net")
@@ -16,20 +15,16 @@ local Poll = require("cosmic.poll")
 local Proxy = require("cosmic.http.proxy")
 local Test = require("cosmic.test")
 local Tls = require("cosmic.tls")
+local TlsFixture = require("internal.build.tls_fixture")
 
 Test.policy{ grants = { { path = "testdata/tls", letters = "r" } }, loopback = { "127.0.0.1" } }
 
 --- Every variable that names a proxy, or the hosts that need none.
 local VARIABLES <const> = { "http_proxy", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY", "no_proxy", "NO_PROXY" }
 
---- The fixture `name` of testdata/tls.
-local function fixture(name: string): string
-  return (assert(Fs.read("testdata/tls/" .. name)))
-end
-
 --- The TLS of a server with A's pair (localhost, *.a.test).
 local function certs(): Tls.Certs
-  local made = Tls.certs(Tls.static({ { cert = fixture("a.pem"), key = fixture("a.key") } }))
+  local made = Tls.certs(Tls.static({ TlsFixture.pair("a") }))
   assert(made:load())
   return made
 end
@@ -206,7 +201,7 @@ end
 
 --- Gets `url`, trusting the fixtures' CA.
 local function get(url: string): (Http.Body) | (nil, Failure)
-  return Http.get(url, { timeout_ns = Clock.seconds(20), roots = "none", ca = fixture("ca.pem") })
+  return Http.get(url, { timeout_ns = Clock.seconds(20), roots = "none", ca = TlsFixture.read("ca.pem") })
 end
 
 local function test_an_https_request_goes_through_connect_and_the_proxy_sees_no_header_of_it()
@@ -216,7 +211,7 @@ local function test_an_https_request_goes_through_connect_and_the_proxy_sees_no_
       local proxy = (if tls then "https://us%40er:pass@localhost:" else "http://us%40er:pass@127.0.0.1:" end) ..
         tostring(if tls then secure else clear end)
       with({ https_proxy = proxy }, function()
-        local got = assert(Http.get("https://node.a.test/x", { timeout_ns = Clock.seconds(20), roots = "none", ca = fixture("ca.pem"),
+        local got = assert(Http.get("https://node.a.test/x", { timeout_ns = Clock.seconds(20), roots = "none", ca = TlsFixture.read("ca.pem"),
           headers = { ["X-Secret"] = "secret-1" } }))
         assert(got.status == 200 and got.body == "origin node.a.test nil", got.body)
       end)
@@ -415,7 +410,7 @@ local function test_an_https_proxy_is_held_to_whom_each_request_trusts()
         assert(get(scheme .. "://node.a.test/"))
         local before = #asked.seen
         local others: {Http.GetOptions} = {
-          { timeout_ns = Clock.seconds(20) }, { timeout_ns = Clock.seconds(20), roots = "none", ca = fixture("client-ca.pem") },
+          { timeout_ns = Clock.seconds(20) }, { timeout_ns = Clock.seconds(20), roots = "none", ca = TlsFixture.read("client-ca.pem") },
         }
         for _, opts in ipairs(others) do
           local got, why = Http.get(scheme .. "://node.a.test/", opts)
@@ -433,7 +428,7 @@ local function test_a_kept_connection_is_not_shared_by_other_roots()
   served(function(clear: integer, _: integer, asked: Asked)
     asked.seen = {}
     with({ https_proxy = "http://127.0.0.1:" .. tostring(clear) }, function()
-      local ca = fixture("ca.pem")
+      local ca = TlsFixture.read("ca.pem")
       assert(Http.get("https://node.a.test/", { timeout_ns = Clock.seconds(20), ca = ca }))
       assert(Http.get("https://node.a.test/", { timeout_ns = Clock.seconds(20), ca = ca, roots = {} }))
       assert(Env.with("COSMIC_CA_ROOTS", "mozilla", function()

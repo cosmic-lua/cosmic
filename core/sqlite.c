@@ -1115,6 +1115,20 @@ static int handle_reads_only (lua_State *L) {
   return cosmic_done(L);
 }
 
+/* csv_text(name, text): holds `text` for a `csv` table made with
+ * `held=name` to read, or lets go of it where `text` is nil, which does not
+ * fail. False and why where there is no memory for the copy. */
+static int handle_csv_text (lua_State *L) {
+  struct handle *h = checked_handle(L);
+  const char *name = luaL_checkstring(L, 2);
+  size_t size = 0;
+  const char *text = luaL_optlstring(L, 3, NULL, &size);
+  luaL_argcheck(L, text == NULL || memchr(text, 0, size) == NULL, 3, "a text with no NUL expected");
+  int rc = cosmic_csv_hold(h->db, name, text, size);
+  luaL_argcheck(L, rc != SQLITE_MISUSE, 2, "a name of at most 52 bytes expected");
+  return rc == SQLITE_OK ? cosmic_done(L) : failed_effect(L, NULL, rc);
+}
+
 static int handle_busy_timeout (lua_State *L) {
   lua_Integer ns = luaL_checkinteger(L, 2);
   if (ns < 0) return luaL_error(L, "sqlite: busy_timeout must be nonnegative");
@@ -1511,6 +1525,34 @@ static int handle_wal_result (lua_State *L) {
   lua_setfield(L, -2, "mode");
   lua_pushboolean(L, temporary);
   lua_setfield(L, -2, "temporary");
+  return 1;
+}
+
+/* Empties the main database in place, however damaged its pages are:
+ * SQLite's SQLITE_DBCONFIG_RESET_DATABASE, which its next VACUUM reads as
+ * no schema and no content. The schema is read first, its failure
+ * ignored, as sqlite3.h asks of a connection just opened. The VACUUM takes
+ * SQLite's own locks, so another connection's transaction ends before it
+ * or fails it as busy. */
+static int handle_erase_result (lua_State *L) {
+  struct handle *h = checked_handle(L);
+  if (h->borrowed)
+    return luaL_error(L, "sqlite: cannot erase the database of a borrowed handle");
+  /* One budget for both statements. */
+  begin_wait(h);
+  if (h->parked_on != NULL) {
+    turn_taken(h, NULL);
+    push_outcome(L, NULL, SQLITE_BUSY, h, 0);
+    return 1;
+  }
+  drop_cached(h);
+  (void)sqlite3_exec(h->db, "SELECT 1 FROM sqlite_schema LIMIT 1", NULL, NULL, NULL);
+  int rc = sqlite3_db_config(h->db, SQLITE_DBCONFIG_RESET_DATABASE, 1, (int *)NULL);
+  if (rc == SQLITE_OK) rc = sqlite3_exec(h->db, "VACUUM", NULL, NULL, NULL);
+  /* Cleared before anything here can raise: left set, the handle's next
+   * VACUUM would erase again. It moves no error state of the connection. */
+  (void)sqlite3_db_config(h->db, SQLITE_DBCONFIG_RESET_DATABASE, 0, (int *)NULL);
+  push_outcome(L, h->db, rc, h, 0);
   return 1;
 }
 
@@ -2074,12 +2116,14 @@ static const luaL_Reg handle_methods[] = {
   {"last_insert_rowid", handle_last_insert_rowid},
   {"limit", handle_limit},
   {"busy_timeout", handle_busy_timeout},
+  {"csv_text", handle_csv_text},
   {"wait_ns", handle_wait_ns},
   {"time_limit", handle_time_limit},
   {"reads_only", handle_reads_only},
   {"in_transaction", handle_in_transaction},
   {"read_only", handle_read_only},
   {"wal_result", handle_wal_result},
+  {"erase_result", handle_erase_result},
   {"prepare_result", handle_prepare_result},
   {"prepare_cached_result", handle_prepare_cached_result},
   {NULL, NULL},

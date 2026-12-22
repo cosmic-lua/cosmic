@@ -161,6 +161,23 @@ local function test_missing_and_unreadable_active_files_are_never_created_or_rem
   assert(assert(Fs.read(path)) == "not a SQLite database")
 end
 
+--- A damaged file fails its pass, so nothing of it is saved, and is emptied for the runs to come.
+local function test_a_damaged_active_file_fails_and_is_emptied(tmp: string)
+  local path = tmp .. "/cache.db"
+  local db = database(path, formats.compiles)
+  for i = 1, 400 do
+    compiled(db, "key" .. tostring(i), i)
+  end
+  assert(db:close())
+  local bytes = assert(Fs.read(path))
+  assert(Fs.write(path, bytes:sub(1, 4096) .. ("\xff"):rep(#bytes - 4096)))
+  local result = trim(path, "compiles", 5)
+  local file = support.nth(result.report.files, 1)
+  assert(not result.complete and file.state == "failed" and result.report.digest == nil)
+  assert(file.reason:find("now empty", 1, true) ~= nil, file.reason)
+  assert(count(path, "sqlite_schema") == 0)
+end
+
 local function test_only_exact_retired_basename_siblings_are_removed(tmp: string)
   local path = tmp .. "/cache.db"
   local retired = { ".corrupt-1", ".corrupt-1234567890123456789-wal", ".corrupt-2-shm" }

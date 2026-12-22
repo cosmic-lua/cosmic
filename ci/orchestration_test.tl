@@ -2403,3 +2403,19 @@ local function test_the_ended_line_names_the_remains_of_a_failed_exit()
     trouble = "child: process group 7 still has members after SIGKILL" })
   assert(line == "\nerror: build: exit: child: process group 7 still has members after SIGKILL\n", line)
 end
+
+--- A named module is run by its file, one that is not there is left out, and what is no module's name is refused.
+local function test_the_named_modules_are_run_by_their_files()
+  local Orchestration = require("ci.orchestration")
+  local function words(text: string): string
+    local found = Orchestration.named_words(text, function(path: string): boolean
+      return path ~= "gone_test.tl"
+    end)
+    return if found == nil then "none" else table.concat(found, " ") end
+  end
+  assert(words("a.b_test gone_test c_test") == "test --all a/b_test.tl c_test.tl", words("a.b_test gone_test c_test"))
+  assert(words("gone_test") == "none" and words("") == "none")
+  for _, bad in ipairs({ "--jobs", "a.b", "a/b_test", "a_test;ls" }) do
+    Test.raises(function() words(bad) end, "names no test module")
+  end
+end

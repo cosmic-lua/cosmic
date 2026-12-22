@@ -69,10 +69,9 @@ end
 bare.ok = 0
 bare.failed = Flags.FAILED
 bare.refused = Flags.REFUSED
--- TODO: give archive (which returns `refused` for a failed read or write), acme, agent and mcp `undone` for
--- a read or a request that failed, and release for a failed listing of its releases; then the verbs that are
--- not bare, whose `cosmic help exit` text still counts a failed read or write as 1, and a file run's missing
--- file.
+-- TODO: give acme, agent and mcp `undone` for a read or a request that failed, and release for a failed listing
+-- of its releases; then the verbs that are not bare, whose `cosmic help exit` text still counts a failed read or
+-- write as 1, and a file run's missing file.
 bare.undone = Flags.UNDONE
 bare.empty_file = "an empty file name"
 
