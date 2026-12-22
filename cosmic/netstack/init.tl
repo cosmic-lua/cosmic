@@ -471,7 +471,7 @@ local class Listener
     Poll.checked_ns(wait_ns, "netstack", "timeout_ns", 2)
     local wait = wait_ns or self.limit
     while true do
-      if not self.open then return nil, Failure.new("netstack: the listener is closed") end
+      if not self.open then return nil, Failure.closed("netstack: the listener is closed") end
       while #self.queue > 0 do
         local key = table.remove(self.queue, 1)!
         self.pending = self.pending - 1

@@ -5,7 +5,7 @@ local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Net = require("cosmic.net")
-local type Stream = require("cosmic.stream")
+local Stream = require("cosmic.stream")
 local Server = require("cosmic.http.server")
 local Tailscale = require("cosmic.tailscale")
 local Tailnet = require("cosmic.web.tailnet")
@@ -693,4 +693,30 @@ local function test_a_node_names_who_came_in_at_its_own_listeners()
   assert(asked == "100.64.0.2@100.64.0.1,100.64.0.2@100.64.0.1", asked)
   local ok, raised = pcall(Web.tailnet, { node = node, whois = stand_in(seen) })
   assert(not ok and tostring(raised):find("one of node, whois and client", 1, true) ~= nil, tostring(raised))
+end
+
+--- A request over a connection the starter handed over with a whois
+--- (cosmic.net.passage) is who that whois says, and no daemon is asked:
+--- `null` is nobody, and text that is no whois cannot be told (503).
+local function test_a_passed_connection_is_who_its_starter_said()
+  local seen = new_seen()
+  local app = app_of(seen, { whois = stand_in(seen) })
+  local function got(whois: string, path: string): Web.Response
+    local raw: Server.Request = { gone = function(): boolean return false end,
+      wait_gone = function(_?: integer): boolean return false end, method = "GET", target = path, path = path,
+      query = "", version = "HTTP/1.1", headers = { host = "laptop" }, body = Stream.from_string(""), length = 0,
+      peer = Net.tcp("100.64.0.9", 50123), whois = whois }
+    return app.handle(raw)
+  end
+  local told = Tailscale.whois_encode(WILL)
+  local home = got(told, "/")
+  assert(home.status == 200 and home.body == "will@example.com Will whois laptop.tail1234.ts.net tagged=false",
+    tostring(home.body))
+  assert(got(told, "/admin").status == 200)
+  assert(got(Tailscale.whois_encode(DB), "/admin").status == 403)
+  assert(got("null", "/").status == 403)
+  local bad = got("{", "/")
+  assert(bad.status == 503, tostring(bad.status))
+  assert(#seen.asked == 0, table.concat(seen.asked, ","))
+  assert(#seen.lines == 1 and Array.at(seen.lines, 1):find("tailscale: whois", 1, true) ~= nil, table.concat(seen.lines, "|"))
 end
