@@ -652,8 +652,12 @@ macOS among them, for the prerelease. A branch's push runs nothing.
   daily run, and holds up the prerelease too. The checked suite runs
   in three shares at once (`linux-x86_64-checked-1` to `-3`,
   `cosmic test --shard`), so it is not the entry's longest job. A share
-  cannot check that a test enters every C function: the native suite does,
-  and the daily run's checked suite, which runs whole. The checked
+  cannot check the C functions alone: it writes the ones its tests did
+  not enter (`COSMIC_TEST_UNENTERED`), and the `ci` gate fails for one
+  no share entered ([`ci/unentered.tl`], `unentered-join`), as the
+  daily run, which runs the suite whole, does. The native suite does not
+  stand in for it: the checked core has some 170 functions that the
+  release build inlines or leaves out. The checked
   narrowing suite runs in three shares too
   (`linux-x86_64-checked-narrowing-1` to `-3`): whole, standing on no
   verdict, it reached its deadline. An entry takes as long as its longest job. Main moves
@@ -662,8 +666,8 @@ macOS among them, for the prerelease. A branch's push runs nothing.
 - **a push to main** runs what fills the caches: a pull request's two jobs
   and the native suites of `linux-aarch64` and `alpine-x86_64`. Each suite
   saves its leg's verdicts, compiles and zig outputs, and `check` the memo of
-  the tree checks. linux-x86_64's suite job also assembles, so the queue's
-  `product` and checked jobs find their cores built. It tests nothing the
+  the tree checks. Each suite job also assembles, so the queue's `product`
+  and checked jobs and the daily run find their cores built. It tests nothing the
   queue did not, and publishes nothing.
 - **the daily scheduled run** and **a manual run** of main (or one with
   `macos`) run all four legs whole (the native suite, the credential
@@ -672,8 +676,9 @@ macOS among them, for the prerelease. A branch's push runs nothing.
   compares the four products (`COSMIC_CI_PRODUCTS=4`), which
   prerelease.yml publishes: a prerelease is tested on all four legs, and
   some hours behind main (`prerelease-follow`, below). The daily run and a manual run stand on the
-  verdicts main's pushes left, as a push does (`COSMIC_CI_EVENT`), and
-  macOS's leg and the checked suites on the last daily run's; Sunday's,
+  verdicts main's pushes left, as a push does (`COSMIC_CI_EVENT`); a push
+  keeps no row of the portable suite, so that suite runs nearly whole.
+  macOS's leg and the checked suites stand on the last daily run's. Sunday's,
   the weekly run, stands on none, runs the fixed-point regression, and
   builds zig's caches cold. A manual run with `every_test` stands on none
   either, and one with `fixed_point` runs that regression too. macOS
@@ -717,7 +722,10 @@ never given).
 
 The platform job's `include` is an expression that chooses a list by the
 kind of run (`linux-x86_64` and `check` for a pull request; for the
-queue these, `product` and the two other Linux legs' suites; these without `product` for a push to main; all four for the daily run and a manual run of main or with `macos`; every leg but macOS for another manual run),
+queue these, `product` and the two other Linux legs' suites; for a push
+to main the queue's without `product`; for the daily run and a manual run
+of main or with `macos` all four legs whole; for another manual run every
+leg but macOS),
 each listing every job: an `include` entry naming a leg
 no dimension holds would start that leg anyway (GitHub adds an entry that
 fits no combination as one of its own). Each entry names the job
@@ -895,6 +903,7 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/run_local_proof.tl`]: run_local_proof.tl
 [`ci/strict-files.txt`]: strict-files.txt
 [`ci/suite_output.tl`]: suite_output.tl
+[`ci/unentered.tl`]: unentered.tl
 [`ci/zig_mirrors_test.tl`]: zig_mirrors_test.tl
 [`ci/zig_prune.tl`]: zig_prune.tl
 [`Fixture.figure`]: fixture.tl

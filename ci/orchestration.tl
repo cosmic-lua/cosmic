@@ -386,6 +386,17 @@ local function with_census(words: {string}): {string}
   return out
 end
 
+--- Where share `share` (`I/N`) of the checked suite writes the C
+--- functions its tests did not enter, under `temp` (RUNNER_TEMP):
+--- `checked-unentered/share-I.txt`, which ci.yml's `checked` uploads for
+--- the `ci` gate's join. Nil for a whole run, or with no `temp`.
+function Orchestration.checked_unentered(share?: string, temp?: string): string?
+  if share == nil or temp == nil then return nil end
+  local index = share:match("^(%d+)/%d+$")
+  if index == nil then return nil end
+  return temp .. "/checked-unentered/share-" .. index .. ".txt"
+end
+
 --- `words`, a suite's command, run as the share `share` (`I/N`) of its
 --- tests (`cosmic test --shard`); `words` itself where `share` is nil or
 --- empty.
@@ -1436,11 +1447,19 @@ local function checked_suite(c: Context, target: string, work: string,
   end
   -- The merge queue and a manual run of a branch run the suite in
   -- shares, each a job of its own (COSMIC_CI_CHECKED_SHARD, `I/N`;
-  -- ci.yml's `checked`). A share cannot check the C functions, which
-  -- only a whole run's tests all enter: the native suite does, and the
-  -- scheduled run, which runs this one whole.
+  -- ci.yml's `checked`). A share cannot check the C functions alone,
+  -- which only a whole run's tests all enter: it writes the ones its
+  -- tests did not enter (COSMIC_TEST_UNENTERED, [`checked_unentered`]),
+  -- and the `ci` gate fails for one no share entered
+  -- (ci/unentered.tl). The scheduled run and a manual run of main
+  -- run it whole.
   local share = named("COSMIC_CI_CHECKED_SHARD")
   local checked_env = Orchestration.deadlined(checked_run.env, checked_suite_timeout_ns, checked_margin_ns)
+  local unentered = Orchestration.checked_unentered(share, named("RUNNER_TEMP"))
+  if unentered ~= nil then
+    assert(Fs.mkdirs(unentered:match("^(.*)/[^/]*$") or "."))
+    checked_env = Maps.with(checked_env, { COSMIC_TEST_UNENTERED = unentered })
+  end
   s = logged(c, "checked suite", Orchestration.with_share(checked_argv, share),
     diagnostics .. "/checked-test.out", diagnostics .. "/checked-test.err",
     checked_suite_timeout_ns, c.root, checked_env)

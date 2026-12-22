@@ -2128,8 +2128,8 @@ local function test_each_kind_of_run_has_its_legs()
   -- (`<vendor>part-`), and a later run restores it and saves the whole entry: else a cold-cache failure repeats on
   -- every run, as linux-aarch64's format-contract did on 20+ pushes.
   -- A run that restored such an entry of its core part and fails again saves none: one entry for a leg red for days.
-  assert((zig_save["if"] or ""):find("steps.boot.outcome == 'success' && (" ..
-      "steps.assemble.outcome != 'failure' || !startsWith(steps.setup.outputs.build-matched-key, " ..
+  assert((zig_save["if"] or ""):find("steps.boot.outcome == 'success' && " ..
+      "steps.assemble.outcome == 'failure' && !startsWith(steps.setup.outputs.build-matched-key, " ..
       "format('{0}part-{1}-', steps.setup.outputs.vendor, steps.setup.outputs.core))", 1, true) ~= nil,
     "a leg whose assemble failed after its boot saves no zig build outputs, or saves them again on every red run: " ..
       tostring(zig_save["if"]))
@@ -2432,19 +2432,25 @@ local function test_the_format_check_stands_on_mains_memo()
 end
 
 --- `check` shares linux-x86_64's caches with its suite job, which alone saves them: `check` runs no suite, so what it
---- used of the verdicts and compiles would be saved as the newest, and holds none. linux-x86_64's suite job on main's
---- push also assembles, so the queue's `product` and checked jobs find their cores built.
+--- used of the verdicts and compiles would be saved as the newest, and holds none. A suite job on main's push also
+--- assembles, so the queue's `product` and checked jobs and the daily run find their cores built.
 local function test_check_leaves_the_legs_saves_to_the_suite()
   local steps = job_of(ci_workflow().jobs, "platform").steps
   for _, name in ipairs({ "keep only this run's compiles and parses", "keep only this run's test verdicts",
-      "prune the zig build outputs no step vouches for", "save zig build outputs",
-      "collect the zig build outputs of this core", "save the pinned zig" }) do
+      "save the pinned zig" }) do
     local condition = step_named(steps, name)["if"] or ""
     assert(condition:find("always() && matrix.part != 'check' && ", 1, true) == 1, name .. " runs in `check`: " .. condition)
   end
+  -- A boot alone is never saved as the leg's whole entry, nor as its core's: a later run would match it and save no
+  -- whole one. A job whose suite failed skips assemble, so it saves neither.
+  for _, name in ipairs({ "save zig build outputs", "collect the zig build outputs of this core" }) do
+    local condition = step_named(steps, name)["if"] or ""
+    assert(condition:find("steps.assemble.outcome == 'success'", 1, true) ~= nil and
+        condition:find("steps.assemble.outcome !=", 1, true) == nil, name .. " saves a boot alone: " .. condition)
+  end
   for name, leg in pairs(platform_legs("push")) do
     local assembles = evaluate("${{ " .. assert(step_with_id(steps, "assemble")["if"]) .. " }}", leg, "push", "refs/heads/main")
-    assert((assembles ~= false and assembles ~= "") == (name == "linux-x86_64"), name .. " assembles otherwise on main's push")
+    assert((assembles ~= false and assembles ~= "") == (name ~= "check"), name .. " assembles otherwise on main's push")
   end
 end
 
@@ -2728,6 +2734,24 @@ local function test_a_pull_request_runs_the_suites_and_the_light_check()
   for _, name in ipairs({ "checked" }) do
     assert(job_of(ci.jobs, name)["if"] == QUEUE_REF .. " && " .. PR_SKIPS .. " && github.event_name != 'push'", name .. " runs on a pull request")
   end
+end
+
+--- Each share of the checked suite uploads the C functions its tests did
+--- not enter, and the `ci` gate joins every share's list, so a function no
+--- test enters fails the merge queue, not the daily run alone, which
+--- runs the suite whole.
+local function test_the_gate_joins_the_checked_shares_c_functions()
+  local jobs = ci_workflow().jobs
+  local upload = step_named(job_of(jobs, "checked").steps, "upload the C functions this share's tests did not enter")
+  assert(upload["if"] == "matrix.phase == 'checked' && matrix.shard != ''", tostring(upload["if"]))
+  assert(with_of(upload)["name"] == "checked-unentered-${{ matrix.name }}", tostring(with_of(upload)["name"]))
+  assert(with_of(upload)["overwrite"] == true, "a share's job run again cannot upload its list again")
+  local gate = job_of(jobs, "ci").steps
+  local download = step_with_id(gate, "unentered-download")
+  assert(tostring(download["if"]):find("github.event_name == 'merge_group'", 1, true) ~= nil, tostring(download["if"]))
+  assert(with_of(download)["pattern"] == "checked-unentered-*", tostring(with_of(download)["pattern"]))
+  local join = step_named(gate, "fail for a C function no checked share entered")
+  assert(tostring(join.run):find("cosmic-ci unentered-join", 1, true) ~= nil, tostring(join.run))
 end
 
 --- prerelease.yml's `attest` job alone holds the OIDC and attestation permissions, and holds nothing else: it follows a

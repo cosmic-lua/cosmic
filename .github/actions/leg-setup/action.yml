@@ -103,9 +103,9 @@
       # this TODO.
       #
       # The newest of this leg's entries main saved for this vendor part:
-      # of this core part (whole, then one a failed assemble left), else any. Only the platform job saves them. The weekly
-      # run restores nothing and builds cold, which bounds what an entry
-      # carries; the daily ones restore as a push does.
+      # of this core part (whole, then one a failed assemble left), else any.
+      # Only the platform job saves them. The weekly run restores nothing and
+      # builds cold, which bounds what an entry carries; the daily ones restore as a push does.
       {
         name: "restore zig build outputs",
         id: "zig-cache-restore",

@@ -128,7 +128,7 @@ local variable <const>: Env.Name = "COSMIC_VERDICT_CACHE"
 --- moved, which the newest-first order drops before any this run used (CI
 --- keeps only the rows a run used, `verdicts-trim`, so the file it saves
 --- is the run's: some 8600 rows on aarch64 and macOS, 12800 on alpine and,
---- on a push to main, some 17000 on linux-x86_64, which runs the whole
+--- on a whole leg, some 17000 on linux-x86_64, which runs the
 --- portable suite. A row is some 3.8 KB live, so a full file is 125 to
 --- 150 MB. Nothing trims a local file but age and this bound;
 --- `cosmic cache trim verdicts PATH` cuts one to the rows a run used).

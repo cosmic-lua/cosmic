@@ -28,6 +28,7 @@ local Requeue = require("ci.requeue")
 local Review = require("ci.review")
 local ReviewOpen = require("ci.review_open")
 local State = require("ci.state")
+local Unentered = require("ci.unentered")
 local SuiteOutput = require("ci.suite_output")
 local QueueRef = require("ci.queue_ref")
 local Verdicts = require("ci.verdicts")
@@ -169,6 +170,8 @@ local commands: {string:Command} = {
     usage = "", handler = PrereleaseSweep.command },
   ["release-promote"] = { about = "each Monday, make the newest prerelease the latest release",
     usage = "", handler = ReleasePromote.command },
+  ["unentered-join"] = { about = "fail for a C function none of the checked suite's shares entered, from each share's list",
+    usage = "DIR", handler = Unentered.command },
   rebaseable = { about = "fail a pull request whose branch the merge queue's rebase could not land, as GitHub works it out; " ..
       "with --refuse, take it out of the queue and turn its auto-merge off",
     usage = "[--refuse]", spec = Rebaseable.spec(), options = Rebaseable.command },

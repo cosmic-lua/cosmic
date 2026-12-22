@@ -69,8 +69,7 @@
   },
 
   # A newer manual run supersedes a branch's. Main's pushes run one at a
-  # time and to the end, so their saves land in commit order and each
-  # completed run can publish a prerelease; the scheduled run
+  # time and to the end, so their saves land in commit order; the scheduled run
   # and a manual one take groups of their own, so no push cancels them or
   # is cancelled by them.
   concurrency: {
@@ -404,19 +403,20 @@
           if: "runner.os == 'Linux' && (matrix.part == 'all' || matrix.part == 'suite')",
           run: "cosmic-ci platform sandbox",
         },
-        # main's push builds them on linux-x86_64 for zig's cache alone: the
-        # queue's `product` and checked jobs read what they compile.
+        # main's push builds them for zig's cache alone, which holds a whole
+        # leg's build or none: the queue's `product` and checked jobs, and the
+        # daily run's legs, take their cores from it.
         {
           name: "build local portable and checked artifacts",
           id: "assemble",
-          if: "(matrix.part == 'all' || matrix.part == 'product') || (github.event_name == 'push' && matrix.leg == 'linux-x86_64' && matrix.part == 'suite')",
+          if: "(matrix.part == 'all' || matrix.part == 'product') || (github.event_name == 'push' && matrix.part == 'suite')",
           run: "cosmic-ci platform assemble",
         },
         # What a save of zig's caches would carry that no build of this tree
         # reads (ci/zig_prune.tl): only before main's save.
         {
           name: "prune the zig build outputs no step vouches for",
-          if: "always() && matrix.part != 'check' && steps.boot.outcome == 'success' && (steps.assemble.outcome != 'failure' || !startsWith(steps.setup.outputs.build-matched-key, format('{0}part-{1}-', steps.setup.outputs.vendor, steps.setup.outputs.core))) && env.COSMIC_CI_SAVES == 'true' && (github.event.schedule == '41 3 * * 0' || !startsWith(steps.setup.outputs.build-matched-key, format('{0}full-', steps.setup.outputs.vendor)))",
+          if: "always() && (steps.assemble.outcome == 'success' || steps.boot.outcome == 'success' && steps.assemble.outcome == 'failure' && !startsWith(steps.setup.outputs.build-matched-key, format('{0}part-{1}-', steps.setup.outputs.vendor, steps.setup.outputs.core))) && env.COSMIC_CI_SAVES == 'true' && (github.event.schedule == '41 3 * * 0' || !startsWith(steps.setup.outputs.build-matched-key, format('{0}full-', steps.setup.outputs.vendor)))",
           run: "cosmic-ci zig-prune",
         },
         {
@@ -532,7 +532,7 @@
           },
         },
         # Once per vendor part and leg, not per core change, which the
-        # cache cannot hold, where the build passed and main found no entry
+        # cache cannot hold, where assemble passed and main found no entry
         # of this vendor part; and on the weekly run, which built cold. A
         # core change saves only what it wrote over that entry (below).
         # Where assemble failed after the boot (a fixture test, a limit),
@@ -542,13 +542,11 @@
         # cold-cache failure repeated on every run (linux-aarch64's
         # format-contract, 20+ red pushes, #4776). A run that restored
         # such an entry of its core part and failed again saves none, so a
-        # leg red for days adds one entry, not one a run. On
-        # linux-aarch64 and alpine-x86_64, main's push builds only the boot,
-        # which is all a pull request or the queue builds there. `check`
-        # shares linux-x86_64's caches and leaves their saves to its suite.
+        # leg red for days adds one entry, not one a run. `check`, which
+        # assembles nothing, leaves the saves to linux-x86_64's suite job.
         {
           name: "save zig build outputs",
-          if: "always() && matrix.part != 'check' && steps.boot.outcome == 'success' && (steps.assemble.outcome != 'failure' || !startsWith(steps.setup.outputs.build-matched-key, format('{0}part-{1}-', steps.setup.outputs.vendor, steps.setup.outputs.core))) && env.COSMIC_CI_SAVES == 'true' && (github.event.schedule == '41 3 * * 0' || !startsWith(steps.setup.outputs.build-matched-key, format('{0}full-', steps.setup.outputs.vendor)))",
+          if: "always() && (steps.assemble.outcome == 'success' || steps.boot.outcome == 'success' && steps.assemble.outcome == 'failure' && !startsWith(steps.setup.outputs.build-matched-key, format('{0}part-{1}-', steps.setup.outputs.vendor, steps.setup.outputs.core))) && env.COSMIC_CI_SAVES == 'true' && (github.event.schedule == '41 3 * * 0' || !startsWith(steps.setup.outputs.build-matched-key, format('{0}full-', steps.setup.outputs.vendor)))",
           uses: "actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
           with: {
             path: "${{ runner.temp }}/zig-build",
@@ -567,7 +565,7 @@
         {
           name: "collect the zig build outputs of this core",
           id: "zig-core-collect",
-          if: "always() && matrix.part != 'check' && env.COSMIC_CI_SAVES == 'true' && github.event.schedule != '41 3 * * 0' && steps.boot.outcome == 'success' && steps.assemble.outcome != 'failure' && steps.setup.outputs.core-key != '' && steps.setup.outputs.core-hit != 'true'",
+          if: "always() && env.COSMIC_CI_SAVES == 'true' && github.event.schedule != '41 3 * * 0' && steps.assemble.outcome == 'success' && steps.setup.outputs.core-key != '' && steps.setup.outputs.core-hit != 'true'",
           # A cache it could not make costs the next run time, never a result.
           "continue-on-error": true,
           "working-directory": ".",
@@ -700,6 +698,22 @@
           if: "matrix.phase == 'narrowing'",
           run: "cosmic-ci platform checked-narrowing",
         },
+        # A share's tests enter only some of the core's C functions: the
+        # ones they did not are a file for the `ci` gate's join, which
+        # fails for a function no share entered, as a whole run does.
+        {
+          name: "upload the C functions this share's tests did not enter",
+          if: "matrix.phase == 'checked' && matrix.shard != ''",
+          uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", # v7.0.2
+          with: {
+            name: "checked-unentered-${{ matrix.name }}",
+            path: "${{ runner.temp }}/checked-unentered/",
+            "if-no-files-found": "error",
+            # A job run again writes its share's list again.
+            overwrite: true,
+            "retention-days": 1,
+          },
+        },
         {
           name: "check performance fixture histories on the checked core",
           if: "matrix.performance == 'run'",
@@ -814,6 +828,38 @@
           id: "driver",
           if: "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'",
           uses: "./.github/actions/cosmic-driver",
+        },
+        # The checked suite's shares (the queue's and a branch's manual
+        # run's, ci.yml's `checked`) each wrote the C functions their
+        # tests did not enter: one in every list is one no test of the
+        # whole suite entered, which fails here as it fails the daily
+        # run, which runs the suite whole (ci/unentered.tl).
+        {
+          name: "download the C functions each checked share did not enter",
+          id: "unentered-download",
+          if: "needs.checked.result == 'success' && (github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')",
+          "continue-on-error": true,
+          uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333", # v8.0.2
+          with: {pattern: "checked-unentered-*", "merge-multiple": true, path: "${{ runner.temp }}/checked-unentered"},
+        },
+        {
+          name: "download the C functions each checked share did not enter: wait before the second try",
+          if: "steps.unentered-download.outcome == 'failure'",
+          shell: "sh",
+          run: "rm -rf \"${{ runner.temp }}/checked-unentered\"; sleep 30",
+        },
+        {
+          name: "download the C functions each checked share did not enter: second try",
+          id: "unentered-retry",
+          if: "steps.unentered-download.outcome == 'failure'",
+          uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333", # v8.0.2
+          with: {pattern: "checked-unentered-*", "merge-multiple": true, path: "${{ runner.temp }}/checked-unentered"},
+        },
+        {
+          name: "fail for a C function no checked share entered",
+          if: "steps.unentered-download.outcome == 'success' || steps.unentered-retry.outcome == 'success'",
+          "working-directory": "ci",
+          run: "cosmic-ci unentered-join \"${{ runner.temp }}/checked-unentered\"",
         },
         {
           name: "download the products to compare",
