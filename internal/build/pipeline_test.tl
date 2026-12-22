@@ -1184,21 +1184,6 @@ local function test_a_kept_checker_lowers_the_library_once()
   assert(kept:lowerings() == lowered + 1, "the text alone, not cosmic.box: " .. tostring(kept:lowerings() - lowered))
 end
 
---- The place a problem also names is moved back with it, and is left out where it is in what was put in: here 10 bytes at the
---- start of the text.
-local function test_the_other_place_of_a_problem_is_moved_back_with_it()
-  local function other_of(offset: integer): Driver.Problem?
-    local made = Pipeline.refused({ { text = "f.tl:1:31: m (c): f", file = "f.tl", problem = {
-      kind = "error", stage = "checked", code = "c", msg = "m", fix = "f", y = 1, x = 31, offset = 31, length = 3, removed = false,
-      other = { y = 1, x = offset, offset = offset, length = 2 } } } })
-    return assert(Pipeline.moved_back(made, "f.tl", 1, 0, 10).told[1]).problem
-  end
-  local after = assert(other_of(15))
-  assert(after.x == 21 and after.offset == 21, "the problem itself")
-  assert(assert(after.other).x == 5 and assert(after.other).offset == 5 and assert(after.other).length == 2)
-  assert(assert(other_of(4)).other == nil, "a place in what was put in is no place of the text")
-end
-
 --- [`Pipeline.implied`] checks the text again with the requires it adds before the first line, after a `#!` line where
 --- there is one, and tells the second check's edits and messages at the text's own places. The check here is a stand-in
 --- that refuses the word `bad`, as the checker would with a rewrite, wherever it stands in the text it is given. Each

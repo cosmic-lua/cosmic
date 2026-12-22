@@ -74,9 +74,10 @@ local record Driver
   --- A line that refuses a module, and what it tells: an error or a warning, how many errors a line has
   --- ([`Ceilings.Count`]), or neither, where another part of the build words it.
   --
-  -- TODO: give the breaches of [`SyntaxContracts.check`] and the refusals of [`ProjectRefusals.check`] a problem here, once
-  -- the two return their places beside their words: the editor, a guide's lines and the names a lone file implies read the
-  -- place of such a line out of its text (`file:line:column:`).
+  -- TODO: give a problem to the lines that have none and name a place in their text (`file:line:` or `file:line:column:`),
+  -- which the editor, a guide's lines and [`Pipeline.implied`] read back out of it: the breaches of
+  -- [`SyntaxContracts.check`], once it returns their places; the refusals of [`ProjectRefusals.check`], once
+  -- [`ProjectRefusals.places`] has a code, a fix and a length for each; and the untyped calls the pipeline judges.
   record Told
     --- The line as a build prints it.
     text: string

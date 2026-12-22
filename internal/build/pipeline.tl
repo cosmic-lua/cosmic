@@ -1075,25 +1075,16 @@ local function line_back(line: string, file: string, y: integer, width: integer)
 end
 
 --- `p`, a problem of a text with `width` bytes put in after its first `lead`, which end the line before `y`, as the problem
---- of the text without them: nil where it is about what was put in, and with no `other` where that is. Its rewrite is left to the edits
---- ([`Pipeline.moved_back`]), and it has no place in the tree, which is of the longer text.
+--- of the text without them: nil where it is about what was put in. Its rewrite is left to the edits
+--- ([`Pipeline.moved_back`]), the other place it names to its words, and it has no place in the tree, which is of the longer
+--- text.
 local function problem_back(p: Driver.Problem, y: integer, lead: integer, width: integer): Driver.Problem?
   if p.offset > lead and p.offset <= lead + width then
     return nil
   end
-  local function offset_back(offset: integer): integer
-    return if offset > lead + width then offset - width else offset end
-  end
-  local other = p.other
-  if other ~= nil and other.offset > lead and other.offset <= lead + width then
-    other = nil
-  elseif other ~= nil then
-    other = { y = other.y, x = if other.y == y and other.x > width then other.x - width else other.x end,
-      offset = offset_back(other.offset), length = other.length }
-  end
   return { kind = p.kind, stage = p.stage, code = p.code, msg = words_back(p.msg, y, width), fix = words_back(p.fix, y, width),
-    y = p.y, x = if p.y == y then p.x - width else p.x end, offset = offset_back(p.offset), length = p.length, other = other,
-    removed = p.removed, argument = p.argument, module = p.module, named = p.named }
+    y = p.y, x = if p.y == y then p.x - width else p.x end, offset = if p.offset > lead then p.offset - width else p.offset end,
+    length = p.length, removed = p.removed, argument = p.argument, module = p.module, named = p.named }
 end
 
 function Pipeline.refused(told: {Driver.Told}, edits?: {Rewrite.Edit}, implicit?: {{string}}): Pipeline.Alone
@@ -1162,14 +1153,8 @@ function Pipeline.implied(made: Pipeline.Alone, file: string, text: string, agai
     implying.now = false
     if second.code ~= nil then return second end
     local failed: mut {integer: boolean} = {}
-    for _, line in ipairs(second.told) do
-      local problem = line.problem
-      local column: integer? = nil
-      if problem == nil then
-        column = math.tointeger(tonumber(line.text:match(head)))
-      elseif line.file == file and problem.y == y then
-        column = problem.x
-      end
+    for _, line in ipairs(second.lines) do
+      local column = math.tointeger(tonumber(line:match(head)))
       if column ~= nil and column <= #prefix then
         local before = 0
         for k, piece in ipairs(bound) do
