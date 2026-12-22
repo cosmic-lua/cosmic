@@ -1184,6 +1184,8 @@ local function alone_of(build: Driver.Build, module: string, file: string, text:
     for _, line in ipairs(build:held(result, false, { checked = allowed })) do
       told[#told + 1] = line
     end
+    -- TODO: tell these places, and those of `told`, in `text` rather than in the text with `splices` put in, once every
+    -- caller that tells a module it spliced does: past a splice on the same line, a column is too large by its length.
     note_stages(stages, "scoped", result.scope_errors)
     note_stages(stages, "declared", result.declared)
     note_stages(stages, "checked", result.bodies)

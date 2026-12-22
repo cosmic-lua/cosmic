@@ -19,7 +19,9 @@ local function test_the_program_runs_under_the_policy_of_the_tools_and_only_itse
   assert(Fs.write(dir .. "/money.tl", "local record Money\n  cents: integer\nend\n\nreturn Money\n"))
   assert(Fs.write(dir .. "/money_test.tl", "local _ = require(\"money\")\n\nlocal function test_cents()\n" ..
       "  assert(1 + 1 == 2)\nend\n"))
-  local p = assert(Policy.of(dir, { mode = "write", network = false, grants = {} }))
+  -- A home of its own, as the agent gives it: on macOS there is none otherwise, and so no build directory.
+  local home = assert(Fs.mkdtemp("agent-program-home-"))
+  local p = assert(Policy.of(dir, { mode = "write", network = false, grants = {}, home = home }))
   local tested = assert(Worker.program(w, { "test" }, dir, p, 60 * 1000000000))
   local tested_out = tested.stdout or ""
   assert(tested.ok and tested_out:find("1 test passed", 1, true) ~= nil, tested_out)
@@ -34,7 +36,7 @@ local function test_the_program_runs_under_the_policy_of_the_tools_and_only_itse
   -- the file is granted no `x`, and a snippet that runs it directly is refused.
   local program = assert(Sys.realpath(w.argv[1]!))
   local core = assert(Child.core(), "this program runs as a core")
-  local over = assert(Policy.of(dir, { mode = "write", network = false,
+  local over = assert(Policy.of(dir, { mode = "write", network = false, home = home,
     grants = { { path = Fs.dirname(program), letters = "rw" } } }))
   local exec = "local sys = require(\"cosmic.sys\")\n" ..
     "local done, _, errno = sys.execve(" .. string.format("%q", program) .. ", { \"cosmic\", \"--version\" }, {})\n" ..
@@ -46,7 +48,7 @@ local function test_the_program_runs_under_the_policy_of_the_tools_and_only_itse
   local inside_out = inside.stdout or ""
   assert(inside_out:find("exec refused: true", 1, true) ~= nil, inside_out)
   -- A core a snippet could write is refused: what it wrote would run.
-  local over_core = assert(Policy.of(dir, { mode = "write", network = false,
+  local over_core = assert(Policy.of(dir, { mode = "write", network = false, home = home,
     grants = { { path = Fs.dirname(core), letters = "rw" } } }))
   local refused, why = Worker.program(w, { "--version" }, dir, over_core, 60 * 1000000000)
   assert(refused == nil and tostring(why):find("lies where a snippet may write", 1, true) ~= nil, tostring(why))

@@ -1271,12 +1271,9 @@ local function policy(r: Run, got: Flags.Parsed): integer
   -- The grants below hold Host.bash; without --commands the worker runs no program, however much x they give.
   if got.set["--commands"] == true then
     say(r.io, "programs: Host.bash runs those the grants below let it run (x)")
-  elseif not Sandbox.on_macos() then
+  else
     say(r.io, "programs: none run without --commands: the sandbox lets no file but cosmic's own run, " ..
         "whatever x the grants below give")
-  else
-    say(r.io, "programs: none run by Host.bash without --commands, but on macOS a snippet may still run those the " ..
-        "grants below let it run (x)")
   end
   for _, line in ipairs(Policy.describe(merged, sandbox_home(r))) do
     say(r.io, line)

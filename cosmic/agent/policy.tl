@@ -62,10 +62,7 @@
 --- cosmic's binary, pip's and go's caches and modules, npm's, cargo's.
 --- It is held to your user (0700), and read and run in alone under
 --- --sandbox read. The first download needs --network; later runs find
---- it there. In a checkout of cosmic under --sandbox write, the pinned
---- release and zig that your own cosmic cache holds (its bootstrap and
---- zig directories) are read there, and COSMIC_CACHE_SEED names the
---- cache, so bin/cosmic copies them and builds with no --network. Every session in every directory shares the home, and
+--- it there. Every session in every directory shares the home, and
 --- what one session's commands leave there another's may run, its
 --- dotfiles too (a ~/.gitconfig alias, a .bashrc, an .npmrc), even
 --- under --sandbox read: keep nothing secret in it, trust it no more
@@ -73,6 +70,13 @@
 --- policy clear-home` to start clean. `cosmic agent policy` makes the home
 --- where it is not there. Where there is no cache directory, HOME is the
 --- sandbox's fresh /tmp on Linux, and unset on macOS.
+---
+--- In a checkout of cosmic under --sandbox write, the pinned release and
+--- zig that your own cosmic cache holds (its bootstrap and zig
+--- directories) are read there, and COSMIC_CACHE_SEED names the cache, so
+--- bin/cosmic copies them into the commands' home and builds with no
+--- --network. On Linux a command's /tmp runs no file, so there a test that
+--- runs a program it wrote needs TMPDIR="$HOME".
 ---
 --- On Linux, commands may hold what they run to less (the nest
 --- promise), so a test runner that sandboxes its tests runs. The price:
@@ -306,6 +310,9 @@ end
 local MODES <const>: {string: boolean} = { write = true, read = true, off = true }
 --- The most processes and threads one snippet's worker may run at once.
 local PROCESSES <const> = 512
+--- The most descriptors each may hold open, where this process may hold as many: a policy that says nothing is given
+--- 1024, which a cold build of cosmic runs past.
+local OPEN_FILES <const> = 16384
 
 -- What most programs read beyond the system profile, where the host has it.
 local READS <const>: {string} = { "/etc/ssl", "/etc/ca-certificates", "/etc/pki", "/etc/resolv.conf", "/etc/hosts",
@@ -1119,6 +1126,12 @@ local function worktree_dirs(root: string): {string}
   return { gitdir, common }
 end
 
+--- [`OPEN_FILES`], or this process's own hard limit where that is lower, which no child of it may pass.
+local function open_files(): integer
+  local held, _ = sys.getrlimit(sys.RLIMIT_NOFILE)
+  return if held ~= nil then math.min(held.hard, OPEN_FILES) else OPEN_FILES end
+end
+
 --- What the sandbox's commands are given, past the variables passed on:
 --- a home of their own, not the user's (the kept `home`, else on Linux
 --- its fresh /tmp), and on Linux a name, so user lookups
@@ -1584,7 +1597,7 @@ function Policy.of(cwd: string, config: Policy.Config): Sandbox.Policy?, string
     -- and it owns what it was, whoever runs the agent. macOS has no
     -- namespaces to give it one.
     isolate = if linux then { "file" } else nil end,
-    limits = if counts then { processes = PROCESSES } else nil end,
+    limits = { processes = if counts then PROCESSES else nil end, open_files = open_files() },
   }
   local merged, why = Sandbox.union(own)
   if merged == nil then return nil, tostring(why) end
@@ -1648,7 +1661,7 @@ function Policy.session(tools: Sandbox.Policy, session: Policy.Session): Sandbox
   for _, name in ipairs(session.env) do
     grants[#grants + 1] = { env = name }
   end
-  local session_policy, why = Sandbox.union({ grants = grants, isolate = { "file" },
+  local session_policy, why = Sandbox.union({ grants = grants, isolate = { "file" }, limits = { open_files = open_files() },
     setup = { tmp = true, set_env = { COSMIC_AGENT_HELD = "1" } } })
   if session_policy == nil then return nil, tostring(why) end
   return session_policy, ""

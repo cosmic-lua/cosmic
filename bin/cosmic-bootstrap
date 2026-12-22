@@ -438,9 +438,12 @@ if [ ! -x "$cached" ]; then
   case ${COSMIC_CACHE_SEED:-} in
     /*)
       seed=$COSMIC_CACHE_SEED/bootstrap/cosmic-$digest
-      if [ -f "$seed" ] && cp -- "$seed" "$partial" 2>/dev/null &&
-          [ "$(sha256_file "$partial")" = "$digest" ]; then
-        seeded=1
+      if [ -f "$seed" ]; then
+        if cp -- "$seed" "$partial" && [ "$(sha256_file "$partial")" = "$digest" ]; then
+          seeded=1
+        else
+          printf 'bin/cosmic-bootstrap: no whole copy of the pin'\''s release from %s; downloading it\n' "$seed" >&2
+        fi
       fi
       ;;
   esac

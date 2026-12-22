@@ -26,6 +26,7 @@ local function test_an_install_a_seed_holds_is_copied(tmp: string)
   local from = tmp .. "/seed/zig/" .. name
   assert(Fs.mkdirs(from .. "/lib/std"))
   assert(Fs.mkdirs(from .. "/lib-12ab"))
+  assert(Fs.mkdirs(from .. "/.scratch-1"))
   assert(Fs.write(from .. "/zig", "zig", 0x1ed))
   assert(Fs.write(from .. "/lib/std/std.zig", "std"))
   local zig, trouble = ZigFetch.install(cache, cache .. "/" .. name, "0.1.0", "x86_64-linux", "abc", tmp .. "/seed")

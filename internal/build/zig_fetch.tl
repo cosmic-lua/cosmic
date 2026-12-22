@@ -304,10 +304,11 @@ end
 
 --- Copies the install named `name` of the cosmic cache directory `seed` into
 --- `work`, returning the copy; nil where it has none, or one that cannot be
---- copied whole. The install was checked against its pin as it was
---- downloaded, and its name holds the pin's sha256, so no more is checked
---- here. The patched libraries beside it (`lib-<key>`) are left: zig.tl
---- writes the one the tree asks for.
+--- copied whole, which it says on standard error. The install is trusted as
+--- the cache of whoever names the seed is: it is not checked against the pin
+--- again. The patched libraries beside it (`lib-<key>`) are left, since zig.tl
+--- writes the one the tree asks for, and so are the names that start with a
+--- dot, the scratch and stamps of runs that may be going there.
 function ZigFetch.seeded(work: string, seed: string, name: string): string?
   local from = seed .. "/zig/" .. name
   local zig, _ = Fs.status(from .. "/zig")
@@ -317,9 +318,13 @@ function ZigFetch.seeded(work: string, seed: string, name: string): string?
   local made, _ = Fs.mkdirs(to)
   if names == nil or not made then return nil end
   for _, entry in ipairs(names) do
-    if entry:find("^lib%-") == nil then
-      local copied, _ = Fs.copy_tree(from .. "/" .. entry, to .. "/" .. entry)
-      if not copied then return nil end
+    if entry:find("^lib%-") == nil and entry:sub(1, 1) ~= "." then
+      local copied, why = Fs.copy_tree(from .. "/" .. entry, to .. "/" .. entry)
+      if not copied then
+        local _, _ = Fs.put(Fs.stderr, "internal/build/zig_fetch.tl: could not copy " .. from .. ", so downloading: " ..
+            tostring(why) .. "\n")
+        return nil
+      end
     end
   end
   return to

@@ -415,7 +415,7 @@ What the default sandbox holds:
   files programs need, such as `/etc/ssl`. Nothing else is there. In a
   git worktree, its git directories are granted too.
 - **Programs.** Without `--commands`, no file but cosmic's own may
-  run.
+  run. With `--sandbox off`, a `run` program still may run one.
 - **Home.** The commands get a home of their own, not yours, kept
   from one session to the next. Every session shares it, so keep
   nothing secret in it. `cosmic agent policy clear-home` empties it.
