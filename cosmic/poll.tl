@@ -1659,7 +1659,7 @@ Waits.cancelled = function(): boolean
   local task = own_task()
   if task == nil or not task.cancelled or task.shields > 0 then return false end
   if task.killed or not coroutine.isyieldable() then return false end
-  local _, _ = park(task, { task = task }, 0)
+  local _, _ = park(task, { task = task, seq = 0 }, 0)
   return true
 end
 
