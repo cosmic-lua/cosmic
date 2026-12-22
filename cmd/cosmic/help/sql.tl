@@ -102,8 +102,9 @@
 ---   its members, in order. A repeated name gets `_2`. A result of one
 ---   column named `_json`, as `--from` gives for each JSON row, is written as
 ---   that object's text, which holds the row's members with its keys in
----   byte order. A blob, an infinity, text or a name that is not UTF-8,
----   or a `_json` that is not an object's text on one line fails the statement, and the row
+---   byte order; a CSV's own `_json` column is a cell like any other. A
+---   blob, an infinity, text or a name that is not UTF-8, or a `_json` that
+---   is not an object's text on one line fails the statement, and the row
 ---   is named.
 ---
 --- It exits 0 when the statement ran, with rows or none. It exits 1 when

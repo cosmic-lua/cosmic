@@ -725,7 +725,7 @@ local function test_to_csv_writes_data_alone_and_its_summary_on_stderr()
     written.summary)
 end
 
---- A CSV or TSV written back out is the file it was: its table holds its
+--- A CSV or TSV written back out gains no column: its table holds its
 --- own columns alone, one named `_json` among them, where JSON's rows end
 --- in a `_json` of their own.
 local function test_a_csv_round_trip_adds_no_column()
@@ -735,6 +735,10 @@ local function test_a_csv_round_trip_adds_no_column()
   assert(code == 0 and table.concat(written.out, "\n") .. "\n" == text, table.concat(written.out, "\n"))
   code, written = run(dir, { "--from", dir .. "/scores.tsv", "SELECT * FROM scores" })
   assert(code == 0 and table.concat(written.out, "|") == "id\tpoints|1\t10|2\t20", table.concat(written.out, "|"))
+  code, written = run(dir, { "--from", "-", "--as", "csv", "--to", "ndjson", "SELECT * FROM stdin" },
+    '_json\nx\n"{""b"":1}"\n')
+  assert(code == 0 and table.concat(written.out, "|") == '{"_json":"x"}|{"_json":"{\\"b\\":1}"}',
+    table.concat(written.out, "|") .. table.concat(written.err, "|"))
   code, written = run(dir, { "--from", "-", "--as", "csv" }, "_json\nx\n")
   assert(code == 0 and written.out[3] == '  sample: {"_json":"x"}', table.concat(written.out, "|"))
   code, written = run(dir, { "--from", "-", "--as", "csv", "SELECT _json FROM stdin" }, "a\n1\n")

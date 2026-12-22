@@ -429,16 +429,17 @@ end
 --- `--to ndjson`: a JSON object per row, its members the columns in
 --- order, names made unique; an integer or a real a number, text a
 --- string, NULL null. A result of one column named `_json`, as `--from`
---- gives each row of JSON, writes that column's text, a JSON object, as it is.
+--- gives each row of JSON, writes that column's text, a JSON object, as it is,
+--- unless `whole` is false: a CSV's own `_json` column is a cell like any other.
 --- Nil and why for a blob, an infinity, text or a column name that is not
 --- UTF-8, and a `_json` that is not a JSON object's text on one line.
-local function ndjson_writer(): Writer
+local function ndjson_writer(whole: boolean): Writer
   local keys: {string} = {}
   local unnamable_key: string = ""
   local whole_json: boolean = false
   return {
     header = function(names: {string}): string?
-      whole_json = #names == 1 and names[1] == "_json"
+      whole_json = whole and #names == 1 and names[1] == "_json"
       local made: mut {string} = {}
       for index, name in ipairs(unique(names)) do
         local encoded, _ = Json.encode(name)
@@ -467,9 +468,10 @@ local function ndjson_writer(): Writer
   }
 end
 
---- The writers `--to` names.
-local writers: {string: function(): Writer} = {
-  csv = function(): Writer return csv_writer end,
+--- The writers `--to` names, each made with whether a result of `_json`
+--- alone is whole rows ([`ndjson_writer`]).
+local writers: {string: function(whole: boolean): Writer} = {
+  csv = function(_whole: boolean): Writer return csv_writer end,
   ndjson = ndjson_writer,
 }
 
@@ -964,7 +966,7 @@ end
 local function run_from(parsed: Flags.Parsed, to: sql.Output,
                         summarize: function(detail: string),
                         complain: function(line: string),
-                        stdin: bare.Stdin, writer: Writer?): integer
+                        stdin: bare.Stdin, make: (function(whole: boolean): Writer)?): integer
   local refuse = Flags.refuser(Verb, "cosmic sql", complain)
   for _, other in ipairs({ "--db", "--build", "--store" }) do
     if parsed.set[other] == true or parsed.all[other] ~= nil then
@@ -1028,6 +1030,15 @@ local function run_from(parsed: Flags.Parsed, to: sql.Output,
     end
     counted = tostring(#tables) .. (if #tables == 1 then " table" else " tables" end)
   else
+    local whole = true
+    for _, each in ipairs(tables) do
+      if not each.whole_rows then
+        for _, column in ipairs(each.columns) do
+          if column:lower() == "_json" then whole = false end
+        end
+      end
+    end
+    local writer = if make ~= nil then make(whole) else nil end
     local rows, statement_trouble = stream(db, statement_word, to.out, writer)
     if rows == nil then
       return fail(source .. ": " .. hinted(statement_trouble, tables) .. dot_hint(statement_word, false))
@@ -1064,7 +1075,7 @@ function sql.run(argv: {string}, root?: string, output?: sql.Output, stdin?: bar
   if parsed == nil then
     return refuse(parse_trouble)
   end
-  local writer: Writer? = nil
+  local make: (function(whole: boolean): Writer)? = nil
   local format = parsed.values["--to"]
   if format ~= nil then
     local times = 0
@@ -1075,11 +1086,10 @@ function sql.run(argv: {string}, root?: string, output?: sql.Output, stdin?: bar
       return refuse("give --to once")
     end
     -- Flags.parse held --to to its choices, the writers' names.
-    local make = assert(writers[format])
+    make = assert(writers[format])
     if #parsed.words == 0 then
       return refuse("--to writes a statement's rows: give one")
     end
-    writer = make()
   end
   local database, database_trouble = from_database(parsed)
   if database_trouble ~= "" then
@@ -1087,11 +1097,11 @@ function sql.run(argv: {string}, root?: string, output?: sql.Output, stdin?: bar
   end
   if database == nil and (parsed.all["--from"] ~= nil or parsed.all["--as"] ~= nil or
       parsed.all["--at"] ~= nil or parsed.set["--raw"] == true) then
-    return run_from(parsed, to, summarize, complain, stdin or bare.stdin, writer)
+    return run_from(parsed, to, summarize, complain, stdin or bare.stdin, make)
   end
   -- A database named by --from, --db or --build is described when no
   -- statement is given, as a data file is.
-  local describes = #parsed.words == 0 and writer == nil and
+  local describes = #parsed.words == 0 and make == nil and
     (database ~= nil or parsed.values["--db"] ~= nil or parsed.set["--build"] == true)
   local statement_text = parsed.words[1]
   if not describes and (#parsed.words ~= 1 or statement_text == nil) then
@@ -1161,6 +1171,7 @@ function sql.run(argv: {string}, root?: string, output?: sql.Output, stdin?: bar
   statement_text = assert(statement_text, "a line that describes nothing has its statement")
   local hint: string? = nil
   if source.path == nil then hint = store_hint end
+  local writer = if make ~= nil then make(true) else nil end
   local rows, trouble = stream(opened.db, statement_text, to.out, writer, hint)
   if opened.owned then
     local _, _ = opened.db:close()
