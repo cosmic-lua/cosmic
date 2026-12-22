@@ -229,12 +229,10 @@ local function test_a_run_that_fails_once_is_made_again(tmp: string)
   end
 end
 
---- What ci-images-publish.yml's step sees: a workflow_run in main's
---- context, whose GITHUB_SHA is main's head, which may be past the
---- commit whose images it joins (SOURCE_COMMIT).
+--- What ci-images.yml's `join` step sees.
 local function publish_env(tmp: string): {string:string}
   return Maps.with(fake(tmp), { IMAGE = "Ubuntu", ARCHES = "amd64 arm64", TOKEN = "s3cret-token",
-    SOURCE_COMMIT = "abc123", GITHUB_SHA = "main-head" })
+    GITHUB_SHA = "abc123" })
 end
 
 local function test_publish_joins_and_reports_the_digest(tmp: string)
