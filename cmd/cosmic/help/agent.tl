@@ -1,4 +1,4 @@
---- `cosmic agent <ask|chat|policy|prompt|resume|rpc|serve|sessions|worker> ...`: a
+--- `cosmic agent <ask|chat|policy|prompt|resume|rpc|serve|sessions|show> ...`: a
 --- small coding agent, after pi. It is Claude, with one tool, run: it
 --- checks and runs snippets in the cosmic environment, in a worker kept
 --- for the session, which read, edit and write files, run programs where
@@ -46,11 +46,10 @@
 ---   session is. Close the page and the session goes on; reopen it and the
 ---   page shows what happened.
 --- - `sessions` lists the newest sessions in this directory.
---- - `prompt` prints the system prompt that the model reads.
---- - `policy` prints, path by path, the sandbox that the tools would run
----   under here. `policy clear-home` empties the commands' kept home.
---- - `worker` (internal) is the worker's process, which runs the
----   snippets. The agent starts it.
+--- - `prompt` and `policy` show a run before it starts. `prompt` prints
+---   the system prompt that the model reads. `policy` prints, path by
+---   path, the sandbox that the tools would run under here, and
+---   `policy clear-home` empties the commands' kept home.
 ---
 --- Model and session:
 ---
@@ -129,6 +128,12 @@
 ---   Behind an `https_proxy`, an address `no_proxy` does not name is
 ---   asked of the proxy, which reaches its own host's loopback.
 --- - `--grant path[:rwxc]` adds a path.
+--- - Every repository below the working directory is read alone, and one a
+---   command makes (`git clone`, `cargo new`) is renamed aside once the
+---   command ends. `--uncap dir` leaves those in `dir` and below it to
+---   the commands, those of other agents live in the same tree too: git
+---   run there obeys the hooks and config they write. A link they make
+---   to it from elsewhere is renamed aside.
 ---
 --- GitHub (`cosmic docs cosmic.agent.github`): set `GITHUB_TOKEN` (a
 --- fine-grained token with Contents and Pull requests to write), or
@@ -179,6 +184,9 @@ local connect: Flags.Option = { value = "host:port", about = "let the tools reac
     "written out may be loopback or private (127.0.0.1:8123); a port of * opens every port" }
 local grant: Flags.Option = { value = "path[:rwxc]",
   about = "let the tools reach this path too, read alone unless letters say more" }
+local uncap: Flags.Option = { value = "dir",
+  about = "let commands make and change the git repositories in this directory below the working one; " ..
+    "git run there obeys them" }
 local commands: Flags.Option = { about = "let snippets run programs (Host.bash), as the grants below let them; " ..
     "by default none runs" }
 local modules: Flags.Option = { value = "list",
@@ -195,6 +203,7 @@ local function session_spec(): mut {string: Flags.Option}
     ["--model"] = model, ["--provider"] = provider, ["--effort"] = effort, ["--continue"] = continue_, ["--session"] = session,
     ["--new"] = new, ["--fork"] = fork,
     ["--sandbox"] = sandbox, ["--network"] = network, ["--connect"] = connect, ["--grant"] = grant, ["--mcp"] = mcp,
+    ["--uncap"] = uncap,
     ["--commands"] = commands, ["--modules"] = modules, ["--budget"] = budget,
   }
 end
@@ -226,7 +235,7 @@ ask_spec["--json"] = { about = "print each event as a line of JSON, not the mode
 
 local command: Flags.Command = {
   about = "a coding agent, Claude, held to a sandbox",
-  usage = "<ask|chat|policy|prompt|resume|rpc|serve|sessions|show|worker> ...",
+  usage = "<ask|chat|policy|prompt|resume|rpc|serve|sessions|show> ...",
   examples = {
     { line = "ask 'what does this repository do?'", about = "ask Claude about this directory" },
     { line = "chat", about = "a conversation, a prompt a line" },
@@ -248,8 +257,8 @@ local command: Flags.Command = {
     policy = { about = "the sandbox the tools would run under here; clear-home empties their kept home",
       usage = "[options] [clear-home]",
       spec = { ["--sandbox"] = sandbox, ["--network"] = network, ["--connect"] = connect, ["--grant"] = grant,
-        ["--commands"] = commands } },
-    worker = { about = "the process that runs the snippets; the agent starts it",
+        ["--uncap"] = uncap, ["--commands"] = commands } },
+    worker = { about = "the process that runs the snippets; the agent starts it", hidden = true,
       spec = { ["--modules"] = modules } },
   },
 }

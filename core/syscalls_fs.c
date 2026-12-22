@@ -485,7 +485,7 @@ static int open_resolved_once (lua_State *L, const char *path, int flags, int mo
   /* Its bytes are every module's: a test that started this process is
    * told so (core/store.c's `observed`), before the walk, so an open
    * then refused is told too, which only reruns a test more. */
-  cosmic_store_observe_all("it opened the program's file");
+  cosmic_store_observe_file();
   int held;
   int refused = walk_judged(path, follow, artifact, &held);
   if (refused != 0) return cosmic_fail(L, refused == ENOENT || refused == ENOTDIR ? EACCES : refused);
@@ -543,7 +543,7 @@ COSMIC_SYSCALL(open, 3) {
     struct stat st;
     refused = fstat(fd, &st) != 0 ? errno : artifact_through_descriptor(path, follow, artifact, &st);
     if (refused == 0 && (uint64_t)st.st_dev == artifact->device && (uint64_t)st.st_ino == artifact->inode)
-      cosmic_store_observe_all("it opened the program's file");
+      cosmic_store_observe_file();
 #if defined(__linux__)
     if (refused == 0 && truncating) refused = truncate_opened(fd, flags);
 #endif
@@ -726,6 +726,27 @@ COSMIC_SYSCALL(write, 4) {
   }
   lua_pushinteger(L, (lua_Integer)put);
   return 1;
+}
+
+COSMIC_SYSCALL(copy_file_range, 3) {
+  int from = cosmic_checkfd(L, 1);
+  int to = cosmic_checkfd(L, 2);
+  lua_Integer count = luaL_checkinteger(L, 3);
+  luaL_argcheck(L, count >= 0, 3, "count is negative");
+#if defined(__linux__)
+  /* The most one call moves, as the kernel caps a read or a write. */
+  size_t most = count > INT_MAX ? (size_t)INT_MAX : (size_t)count;
+  long copied;
+  COSMIC_RETRY(copied, syscall(SYS_copy_file_range, from, NULL, to, NULL,
+                               most, 0U));
+  if (copied < 0) return cosmic_fail(L, errno);
+  lua_pushinteger(L, (lua_Integer)copied);
+  return 1;
+#else
+  (void)from;
+  (void)to;
+  return cosmic_fail(L, ENOSYS);
+#endif
 }
 
 COSMIC_SYSCALL(lseek, 3) {

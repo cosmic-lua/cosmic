@@ -23,6 +23,7 @@
 #include "compress.h"
 #include "coverage.h"
 #include "crypto.h"
+#include "csv.h"
 #include "executable.h"
 #include "hash.h"
 #include "regex.h"
@@ -85,6 +86,10 @@ bool cosmic_store_unfolded;
 void cosmic_store_observe_all (const char *why) {
   if (observed.all[0] != '\0') return;
   snprintf(observed.all, sizeof observed.all, "%s", why[0] == '\0' ? "?" : why);
+}
+
+void cosmic_store_observe_file (void) {
+  if (observed.by_name == 0) cosmic_store_observe_all("it opened the program's file");
 }
 
 static void observe (const char *name) {
@@ -242,6 +247,7 @@ static const struct raw_value {
   {"internal.cosmic.tls", cosmic_open_tls, 1},
   {"internal.cosmic.bigint", cosmic_open_bigint, 1},
   {"internal.cosmic.text", cosmic_open_text, 1},
+  {"internal.cosmic.csv", cosmic_open_csv, 1},
   {"internal.cosmic.budget", cosmic_open_budget, 0},
   {"internal.cosmic.assertions", cosmic_open_assertions, 0},
 };
@@ -1548,7 +1554,9 @@ static int store_observed (lua_State *L) {
  * not of every module ([`observed`]). For the binary's own code that
  * reads a module's rows through a handle by its name, or a digest of
  * rows whose outcome no module's contents change (the stamps' check,
- * cosmic/store.tl's [`Store.stamped`]), with `names` empty. An error in `fn` is
+ * cosmic/store.tl's [`Store.stamped`]), or an open of the program's file
+ * only to name or copy it (internal/build/artifact.tl's
+ * `copied`), with `names` empty. An error in `fn` is
  * raised again. */
 static int store_observed_as (lua_State *L) {
   luaL_checktype(L, 1, LUA_TTABLE);
@@ -1595,10 +1603,13 @@ static int store_observe_all (lua_State *L) {
 /* Takes into this process's own account what the processes it started
  * read, as it gathered their reports (internal/build/test_worker.tl):
  * each of `names` (a list, argument 1) read by name, and `all` (argument
- * 2), why one read every module, or "". */
+ * 2), why one read every module, or "". Nothing where no test gathers
+ * what this process reads: `cosmic test` folds each of its workers', which
+ * is most of the program's modules thousands of times. */
 static int store_fold_observed (lua_State *L) {
   luaL_checktype(L, 1, LUA_TTABLE);
   const char *all = luaL_checkstring(L, 2);
+  if (!cosmic_coverage_gathered()) return 0;
   lua_Integer count = (lua_Integer)lua_rawlen(L, 1);
   for (lua_Integer i = 1; i <= count; i++) {
     lua_rawgeti(L, 1, i);

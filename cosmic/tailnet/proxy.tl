@@ -4,7 +4,7 @@
 --- Tailscale of its own (no root, no TUN device, no change to its routes
 --- or DNS) reaches the tailnet through it: a browser by a proxy setting
 --- or the PAC file the proxy serves, a command line by `curl -x`,
---- `ssh -o ProxyCommand` or `ALL_PROXY`. `cosmic tailnet proxy` runs one.
+--- `ssh -o ProxyCommand` or `ALL_PROXY`. `cosmic tailscale proxy` runs one.
 ---
 ---     Poll.run(function()
 ---       local node = assert(Tailnet.start{ hostname = "laptop-proxy", state = dir })
@@ -30,7 +30,9 @@
 --- gets [`Options.pac`]: a PAC file that sends the tailnet's names and
 --- addresses to the proxy and the rest direct.
 --- `GET /status` gets [`Options.status`]: how the tailnet is reached
---- ([`Proxy.report`]).
+--- ([`Proxy.report`]). `GET http://<the node's own name>/` made through
+--- the proxy gets [`Options.home`]: the tailnet's home page
+--- ([`Proxy.home`]).
 ---
 --- With [`Options.password`] every connection presents it before
 --- anything else: a CONNECT or plain request as the password of a Basic
@@ -56,6 +58,7 @@ local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
 local Hash = require("cosmic.hash")
 local Ip = require("internal.cosmic.ip")
+local Json = require("cosmic.json")
 local Net = require("cosmic.net")
 local type Netstack = require("cosmic.netstack")
 local Packet = require("cosmic.netstack.packet")
@@ -110,6 +113,14 @@ local record Proxy
     --- The status page served at `GET /status` ([`Proxy.report`]), behind
     --- the password where there is one; nil for none.
     status?: function(): string
+    --- The home page ([`Proxy.home`]) served to a plain HTTP request
+    --- made through the proxy for a name `own` takes (the proxy node's
+    --- own, `http://laptop/`), behind the password as any request
+    --- through it; nil for none.
+    home?: function(): string
+    --- Whether a host asked of the proxy is its own, whose `home` it
+    --- serves rather than dial it; nil for none.
+    own?: function(host: string): boolean
     --- What the proxy has done, counted across its connections: one
     --- [`Stats`] given to each [`Proxy.serve`]; nil to count nothing.
     stats?: Stats
@@ -192,6 +203,59 @@ function Proxy.suffix(node: Tailnet.Node): string
   return own:match("^[^.]+%.(.+)$") or own
 end
 
+--- The node's own name of one label, as control named it (`laptop`, or
+--- `laptop-1` where the name was taken); `fallback` before its first map.
+function Proxy.own_name(node: Tailnet.Node, fallback: string): string
+  local map = node:netmap()
+  if map == nil then return fallback:lower() end
+  return map.self.name:lower():gsub("%.+$", ""):match("^[^.]+") or fallback:lower()
+end
+
+--- Whether `host`, as a client asks it of the proxy (any case, a final
+--- dot or not), is the node's own name, of one label or full; false
+--- before its first map.
+function Proxy.own(node: Tailnet.Node, host: string): boolean
+  local map = node:netmap()
+  if map == nil then return false end
+  local full = map.self.name:lower():gsub("%.+$", "")
+  local name = host:lower():gsub("%.+$", "")
+  return name ~= "" and (name == full or name == full:match("^[^.]+"))
+end
+
+--- The names of one label the tailnet answers under the node's own
+--- suffix ([`Proxy.suffix`]), sorted: each node's of the map (`hub`
+--- for `hub.example.ts.net`) and each Tailscale Service's. None
+--- before the node's first map.
+function Proxy.names(node: Tailnet.Node): {string}
+  local map = node:netmap()
+  if map == nil then return {} end
+  local tail = "." .. Proxy.suffix(node)
+  local seen: mut {string: boolean} = {}
+  local function add(full: string)
+    local name = full:lower():gsub("%.+$", "")
+    if #tail > 1 and #name > #tail and name:sub(-#tail) == tail then
+      local label = name:sub(1, #name - #tail)
+      if label:find(".", 1, true) == nil then seen[label] = true end
+    end
+  end
+  for _, n in ipairs({ map.self, table.unpack(map.peers) }) do
+    add(n.name)
+  end
+  local dns = map.dns
+  local records = if dns ~= nil then Json.array_of(dns["ExtraRecords"]) else nil end
+  for _, v in ipairs(records or {}) do
+    local r = Json.object_of(v)
+    local name = if r ~= nil then r["Name"] else nil end
+    if name is string then add(name) end
+  end
+  local out: mut {string} = {}
+  for name in pairs(seen) do
+    out[#out + 1] = name
+  end
+  table.sort(out)
+  return out
+end
+
 --- A PAC file that sends to the proxy at `proxy` (`127.0.0.1:1080`) a
 --- request to a name under `suffix` (`example.ts.net`; none where ""),
 --- to a name of one label (`hub`, which the proxy looks up under the
@@ -219,6 +283,11 @@ function Proxy.pac(proxy: string, suffix: string): string
   lines[#lines + 1] = "  return \"DIRECT\";"
   lines[#lines + 1] = "}"
   return table.concat(lines, "\n") .. "\n"
+end
+
+--- `text` with HTML's special characters escaped.
+local function html(text: string): string
+  return (text:gsub("[&<>\"]", { ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ["\""] = "&quot;" }))
 end
 
 --- `n` bytes in words: `512 B`, `1.5 KB`, `20.0 MB`.
@@ -301,12 +370,39 @@ function Proxy.report(node: Tailnet.Node, stats?: Proxy.Stats): string
   return table.concat(lines, "\n") .. "\n"
 end
 
+--- The proxy's home page, as HTML: a link to each name of one label the
+--- tailnet answers ([`Proxy.names`]), `http://<name>/`, which a browser
+--- given the proxy's PAC file reaches through it, then the status page
+--- ([`Proxy.report`]). Runs in a task of [`Poll.run`].
+function Proxy.home(node: Tailnet.Node, stats?: Proxy.Stats): string
+  local links: mut {string} = {}
+  for _, name in ipairs(Proxy.names(node)) do
+    local shown = html(name)
+    links[#links + 1] = ('<li><a href="http://%s/">%s</a></li>'):format(shown, shown)
+  end
+  return table.concat({
+    "<!DOCTYPE html>",
+    '<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">',
+    "<title>tailnet</title>",
+    "<style>body{font:15px system-ui,sans-serif;margin:2em;max-width:70em}ul{columns:14em;padding:0}" ..
+      "li{list-style:none;margin:.2em 0}pre{font-size:12px;overflow-x:auto}</style></head><body>",
+    "<h1>tailnet</h1>",
+    "<ul>" .. table.concat(links) .. "</ul>",
+    "<h2>status</h2>",
+    "<pre>" .. html(Proxy.report(node, stats)) .. "</pre>",
+    "</body></html>",
+    "",
+  }, "\n")
+end
+
 --- One connection's settings, each chosen.
 local record Run
   dial: Proxy.Dial
   digest?: string
   pac?: function(): string
   status?: function(): string
+  home?: function(): string
+  own?: function(host: string): boolean
   stats: Proxy.Stats
   log: function(line: string)
   head: integer
@@ -456,12 +552,12 @@ end
 
 --- The reply refusing a request with no (or a wrong) credential.
 local AUTH_REPLY <const> = "HTTP/1.1 407 Proxy Authentication Required\r\n" ..
-  "Proxy-Authenticate: Basic realm=\"cosmic tailnet proxy\"\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+  "Proxy-Authenticate: Basic realm=\"cosmic tailscale proxy\"\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
 
 --- The reply asking a browser for the password before the status page,
 --- which it asks of the proxy as of a server, not through it.
 local STATUS_AUTH_REPLY <const> = "HTTP/1.1 401 Unauthorized\r\n" ..
-  "WWW-Authenticate: Basic realm=\"cosmic tailnet proxy\"\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+  "WWW-Authenticate: Basic realm=\"cosmic tailscale proxy\"\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
 
 --- The whole head of a request whose first bytes, `seen`, are read: read
 --- on until its empty line, at most CHUNK bytes, before `deadline`; nil
@@ -591,6 +687,16 @@ local function serve_http(run: Run, conn: Net.Conn, first: string)
     end
   end
   local host, port = assert(request.host), assert(request.port)
+  local asked = request.forward
+  if asked ~= nil and run.home ~= nil and run.own ~= nil and assert(run.own)(host) then
+    -- `/` alone: a browser asks for an icon too, and each page pings every peer.
+    local reply = if port == 80 and asked:find("^GET / HTTP/") ~= nil then
+      page_reply("text/html; charset=utf-8", assert(run.home)()) else
+      Wire.connect_refusal(404, "the proxy's own name has its home page alone") end
+    local _ = send(conn, reply, Clock.seconds(5))
+    close_refused(conn)
+    return
+  end
   local far, why = run.dial(host, port, run.connect)
   if far == nil then
     local status = failed(why)
@@ -722,7 +828,7 @@ function Proxy.serve(conn: Net.Conn, opts: Proxy.Options)
   local stats: Proxy.Stats = opts.stats or { open = 0, served = 0, refused = 0, up = 0, down = 0 }
   local log = opts.log
   local run: Run = {
-    dial = opts.dial, pac = opts.pac, status = opts.status, stats = stats,
+    dial = opts.dial, pac = opts.pac, status = opts.status, home = opts.home, own = opts.own, stats = stats,
     -- Every line the proxy logs is of a refusal or a failure.
     log = function(line: string)
       stats.refused = stats.refused + 1

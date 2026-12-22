@@ -689,7 +689,7 @@ local class OutputWriter is Stream.Writer
 
   function abort(self): (true) | (nil, Failure)
     local file = self.file
-    if file ~= nil then file:abort() end
+    if file ~= nil then return file:abort() end
     return true
   end
 end

@@ -44,8 +44,9 @@
 ---    name differs from the requested host, one that is malformed, and one
 ---    with no server name on a TLS port (443 and 853, or `tls_ports`)
 ---    close the connection, with a TLS alert, and log why. So does a TLS
----    record that is no handshake before the hello: a server may skip
----    some (a warning alert) and read a hello the relay would not. Bytes that
+---    record that is no handshake where another record follows it: a server
+---    may skip the first (a warning alert) and read a hello the relay would not. So does a
+---    hello the program ends its side before finishing. Bytes that
 ---    are not TLS pass: ssh on port 22 and every other protocol, on any port.
 ---    A client that does not send first (a server that speaks first, like
 ---    ssh and SMTP) is not waited for. A protocol that upgrades to TLS
@@ -69,7 +70,7 @@
 --- a name such as `internal.corp` reach what the upstream's own network
 --- resolves it to, which this relay cannot see: `localhost`, `*.localhost`
 --- and the loopback aliases /etc/hosts files ship ([`loopback_name`]) are
---- refused in this mode, and the rest is the upstream's to refuse.
+--- refused in this mode unless `routed` matches them, and the rest is the upstream's to refuse.
 ---
 --- Caps, each refused with its own reason in the program's reply: the
 --- connections open at once (`connections`), the bytes of a request
@@ -763,16 +764,19 @@ local function address_of(run: Running, name: string, kind: Wire.Kind, port: int
     -- relay may connect to it (a proxy on loopback or a private network is the
     -- usual one) without the program being granted it, which would let the
     -- program ask the proxy for any host. Every address of its name is trusted
-    -- so, and tried in order; the decision line names the one connected to;
-    -- the metadata and unspecified classes are not excepted,
-    -- since the caller, not the sandbox, chose this name.
+    -- so, and tried in order; the decision line names the one connected to.
+    -- A name that resolves to a metadata or an unspecified address is not
+    -- (no proxy is named so, and the answer is the DNS's, not the caller's):
+    -- https_proxy, or a grant, must give that address itself.
+    local literal = Address.parse(name) ~= nil
     local widened: mut {string} = {}
     for _, grant in ipairs(run.spec.grants) do
       widened[#widened + 1] = grant
     end
     for _, answer in ipairs(answers) do
-      local own = target(answer.address, port)
-      widened[#widened + 1] = own
+      if literal or not Address.never_a_proxy(answer.address) then
+        widened[#widened + 1] = target(answer.address, port)
+      end
     end
     grants = widened
   end
@@ -941,17 +945,9 @@ local function tunnel(run: Running, req: Request, client: Net.Conn, far: Net.Con
       end
       return true
     end
-    local function take(data: string): boolean
-      local sniffing = sniff_pending
-      if sniffing == nil then return pass(data) end
-      -- The hello's time starts at the program's first byte: a client that
-      -- waits for a server that speaks first is not on the clock.
-      if sniffing.deadline == 0 then
-        sniffing.deadline = Clock.monotonic_ns() + run.timeouts.head
-      end
-      sniffing.held = sniffing.held .. data
-      local seen = sniffing.reader:feed(data)
-      if seen.status == "more" then return true end
+    --- Acts on what the reader says of the held bytes: passes them on, or
+    --- ends the flow.
+    local function settle(sniffing: Sniff, seen: Wire.Hello): boolean
       local ok, why = judged(sniffing, seen, target(req.host, req.port))
       if not ok then
         run.log(("#%d %s %s: %s"):format(req.id, req.protocol, target(req.host, req.port), why))
@@ -963,6 +959,19 @@ local function tunnel(run: Running, req: Request, client: Net.Conn, far: Net.Con
       local held = sniffing.held
       sniff_pending = nil
       return pass(held)
+    end
+    local function take(data: string): boolean
+      local sniffing = sniff_pending
+      if sniffing == nil then return pass(data) end
+      -- The hello's time starts at the program's first byte: a client that
+      -- waits for a server that speaks first is not on the clock.
+      if sniffing.deadline == 0 then
+        sniffing.deadline = Clock.monotonic_ns() + run.timeouts.head
+      end
+      sniffing.held = sniffing.held .. data
+      local seen = sniffing.reader:feed(data)
+      if seen.status == "more" then return true end
+      return settle(sniffing, seen)
     end
     if pending ~= "" and not take(pending) then return end
     while flow_ended == "" do
@@ -989,6 +998,11 @@ local function tunnel(run: Running, req: Request, client: Net.Conn, far: Net.Con
       local data, why = from:read(CHUNK)
       if flow_ended ~= "" then return end
       if data == false then
+        -- Bytes still held for the hello check go first: none follow that could complete a hello.
+        local ending = sniff_pending
+        if ending ~= nil and ending.held ~= "" and not settle(ending, ending.reader:ended()) then
+          return
+        end
         -- The side has ended what it sends: the other hears it as a half-close.
         local _, _ = to:shutdown("write")
         return
@@ -1173,7 +1187,11 @@ local function serve_connection(run: Running, protocol: string, client: Net.Conn
         format(shown), 403, "not_allowed"), true)
     return
   end
-  if through ~= nil and req.kind == "name" and loopback_name(req.host) then
+  local route = run.spec.route
+  local routed = route ~= nil and (if req.kind == "name" then name_granted(run.routed_names, req.host, req.port)
+    else Address.granted(req.host, req.port, run.spec.routed or {}) end)
+  -- A routed name is the starter's to connect, and never reaches the upstream.
+  if through ~= nil and not routed and req.kind == "name" and loopback_name(req.host) then
     reject(refusal(("%s is not relayed through the upstream proxy: it would name the proxy's own host, not the " ..
       "sandbox's"):format(shown), 403, "not_allowed"), true)
     return
@@ -1182,9 +1200,6 @@ local function serve_connection(run: Running, protocol: string, client: Net.Conn
   local far: Net.Conn
   local first = ""
   local how: string
-  local route = run.spec.route
-  local routed = route ~= nil and (if req.kind == "name" then name_granted(run.routed_names, req.host, req.port)
-    else Address.granted(req.host, req.port, run.spec.routed or {}) end)
   if routed and route ~= nil then
     -- The starter connects: no lookup and no upstream, which know nothing
     -- of what it routes to (a tailnet peer, another sandbox).

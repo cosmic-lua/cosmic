@@ -13,8 +13,8 @@
 ---
 --- - A statement that starts with `.` (`.tables`) is a sqlite3 shell
 ---   command, not SQL. `SELECT name FROM sqlite_schema WHERE type='table'`
----   lists the tables, and `cosmic db` says what each database of the
----   build directory holds.
+---   lists the tables, and `cosmic cache` lists the databases of the
+---   build directory.
 --- - A statement that starts with an SQL comment, `--`, is read as an
 ---   option unless `--` comes before it.
 ---

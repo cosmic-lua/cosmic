@@ -195,6 +195,10 @@ local record test_key
     outcome: Outcome
     --- For a test that runs and runs the program, its key with the program's modules left out ([`observed_lookup`]).
     rest_key?: string
+    --- For one that shares a verdict reached under another key, on the modules it read then ([`observed_shared`]):
+    --- that verdict as it is to be shared under this key, and what it read.
+    kept_as?: shared_verdicts.Kept
+    read_as?: shared_verdicts.Read
   end
 
   --- How a finished job's worker was judged ([`test_key.judge`]), with what
@@ -1157,8 +1161,13 @@ local function extras_digest(rec: Recording): string
   else
     local binary = databases[#databases]
     if binary ~= nil then
-      local read, _ = test_key.extras_rows(binary)
-      rows = read
+      local held: {{string}}? = nil
+      local _ = artifact.copied(function(): boolean
+        local read, _ = test_key.extras_rows(binary)
+        held = read
+        return read ~= nil
+      end)
+      rows = held
     end
   end
   local digest = "unread"
@@ -1168,15 +1177,11 @@ local function extras_digest(rec: Recording): string
       in_tree[name] = true
     end
     local lines: mut {string} = {}
-    local kept: mut {string} = {}
+    -- Told to a test that started this run as a read of none: the rows only name in this run's keys what its workers
+    -- are given, each of which tells the modules it reads itself ([`artifact.copied`]).
     for _, row in ipairs(rows) do
-      if in_tree[row[1] or ""] ~= true then
-        lines[#lines + 1] = table.concat(row, "\0")
-        kept[#kept + 1] = row[1] or ""
-      end
+      if in_tree[row[1] or ""] ~= true then lines[#lines + 1] = table.concat(row, "\0") end
     end
-    -- Read through the stamp, which the store cannot see: a test that started this run is told the modules kept.
-    if stamped ~= nil then Store.reads(kept) end
     digest = hex_sha256(table.concat(lines, "\n"))
   end
   rec.extras = digest
@@ -1269,12 +1274,13 @@ end
 -- each test's worker gathers it ([`worker.Report`]'s `child_loads`), and here a passing test's reads are kept under
 -- its key with the program's modules left out ([`declared_key.program_parts`]). A later run that would run the test
 -- stands it on that pass where the modules it read are as they were, and keeps the verdict under its whole key.
--- Not on CI (`GITHUB_ACTIONS` is `true`), whose keys hold the whole program, nor under COSMIC_TEST_OBSERVED=0,
--- which says only what would have stood.
+-- A run that shares verdicts ([`shared_verdicts`]) shares what they read with them, so a checkout with no record of
+-- its own, as each of CI's is, stands on another's. Under COSMIC_TEST_OBSERVED=0 none does: the run says only what
+-- would have stood.
 -- None stands where o/bin holds any other program, which its key would hold by its rest alone.
--- TODO: a read of the program's file by a process that is not this program (`unzip`, `sh`), or by one started
--- with its environment stripped (`env -i`), is not told; and the parts are digested once a run, not carried in the
--- launcher's seed.
+-- A process that cannot tell what it read (core/coverage.c) is a read of every module: another program (`sh`, `git`),
+-- one killed, one its sandbox keeps from the directory of the reports.
+-- TODO: the parts are digested once a run, not carried in the launcher's seed.
 
 --- How long a row of `observed_verdicts` is kept: two weeks.
 local observed_kept_ns <const> = 14 * 24 * 3600 * 1000000000
@@ -1319,42 +1325,83 @@ local function observed_of(rec: Recording): State.Observed
     known[row:text(1)] = { names = row:text(2), digest = row:text(3), run_at_ns = row:integer(4),
       elapsed_ns = row:integer(5) }
   end
-  local stands = Env.read("COSMIC_TEST_OBSERVED") ~= "0" and Env.read("GITHUB_ACTIONS") ~= "true"
+  local stands = Env.read("COSMIC_TEST_OBSERVED") ~= "0"
   local made: State.Observed = { known = known, stands = stands, ran = 0, would = 0, told = 0, all = {}, names = 0,
     unkept = "" }
   rec.observed = made
   return made
 end
 
+--- Whether the program's modules `names`, a line each, are as `digest` says they were.
+local function unmoved(parts: declared_key.ProgramParts, names: string, digest: string): boolean
+  local listed: mut {string} = {}
+  for name in names:gmatch("[^\n]+") do
+    listed[#listed + 1] = name
+  end
+  return declared_key.names_digest(parts, listed) == digest
+end
+
+--- The verdict a test of `rest_key` stands on in the shared verdicts, with what it read ([`shared_verdicts.Read`]),
+--- where the modules it read when it passed there are as they were; else nil.
+local function observed_shared(rec: Recording, parts: declared_key.ProgramParts,
+                               rest_key: string): shared_verdicts.Found?, shared_verdicts.Read?
+  local shared = rec.shared
+  if shared == nil then return nil, nil end
+  local read, trouble = shared_verdicts.read_of(shared, rest_key)
+  if read == nil then
+    if trouble ~= "" then drop_shared(rec, trouble) end
+    return nil, nil
+  end
+  if not unmoved(parts, read.names, read.digest) then return nil, nil end
+  local found, found_trouble = shared_verdicts.declared(shared, read.verdict)
+  if found == nil then
+    if found_trouble ~= "" then drop_shared(rec, found_trouble) end
+    return nil, nil
+  end
+  return found, read
+end
+
+--- What [`observed_lookup`] found: a test's `rest_key`, and the pass it stands on, this checkout's (`own`) or one
+--- the shared verdicts hold (`elsewhere`, with what it read).
+local record Observed
+  mut rest_key?: string
+  mut own?: Verdict
+  mut elsewhere?: shared_verdicts.Found
+  mut read?: shared_verdicts.Read
+end
+
 --- For a test `m`'s `id` that is to run: where it runs the program, its key with the program's modules left out,
---- counted, and the pass it stands on where the modules it read when it last passed are as they were, counted too.
---- Nil for a test that does not run the program, or where the program has no parts.
-local function observed_lookup(rec: Recording, m: Module, id: string, may_stand: boolean): string?, Verdict?
+--- counted, and the pass it stands on where the modules it read when it last passed are as they were, counted too:
+--- the shared verdicts' only where the run `consult`s them and this checkout has none. No `rest_key` for a test
+--- that does not run the program, or where the program has no parts.
+local function observed_lookup(rec: Recording, m: Module, id: string, may_stand: boolean, consult: boolean): Observed
+  local out: Observed = {}
   local effective = assert(rec.effective[m.path])
-  if not effective.tool and tool_use(rec, m) ~= "allowed" then return nil, nil end
+  if not effective.tool and tool_use(rec, m) ~= "allowed" then return out end
   local parts = parts_of(rec)
-  if parts == nil then return nil, nil end
+  if parts == nil then return out end
   -- The program's other paths (a core it relaunches) whole, as its key holds them.
   local rest_key = declared_of(rec, m, id, nil,
     declared_key.program_identity(digests_of(rec), tool_of(rec), parts.rest))
-  if rest_key == nil or not may_stand then return rest_key, nil end
+  out.rest_key = rest_key
+  if rest_key == nil or not may_stand then return out end
   local observed = observed_of(rec)
   observed.ran = observed.ran + 1
   local was = observed.known[rest_key]
-  if was == nil then return rest_key, nil end
-  local names: mut {string} = {}
-  for name in was.names:gmatch("[^\n]+") do
-    names[#names + 1] = name
+  if was ~= nil and unmoved(parts, was.names, was.digest) then
+    out.own = { passed = true, run_at_ns = was.run_at_ns, elapsed_ns = was.elapsed_ns }
+  elseif consult then
+    out.elsewhere, out.read = observed_shared(rec, parts, rest_key)
   end
-  if declared_key.names_digest(parts, names) ~= was.digest then return rest_key, nil end
+  if out.own == nil and out.elsewhere == nil then return out end
   observed.would = observed.would + 1
-  if not observed.stands then return rest_key, nil end
-  return rest_key, { passed = true, run_at_ns = was.run_at_ns, elapsed_ns = was.elapsed_ns }
+  if not observed.stands then out.own, out.elsewhere, out.read = nil, nil, nil end
+  return out
 end
 
 --- Keeps what a test that ran the program read, under its `rest_key`, where it `passed` as a verdict is kept;
 --- and forgets what it read before where it read every module, failed, or told nothing.
-local function observed_keep(rec: Recording, rest_key: string, passed: boolean, report: worker.Report?,
+local function observed_keep(rec: Recording, rest_key: string, key: string?, passed: boolean, report: worker.Report?,
                              elapsed_ns: integer)
   local observed = observed_of(rec)
   local loads = if report ~= nil then report.child_loads else nil end
@@ -1365,16 +1412,23 @@ local function observed_keep(rec: Recording, rest_key: string, passed: boolean, 
       observed.all[loads.all] = (observed.all[loads.all] or 0) + 1
     end
     local _, _ = rec.records:run("DELETE FROM observed_verdicts WHERE rest_key = ?1", { text(rest_key) })
+    local unread = rec.owed.unread or {}
+    unread[#unread + 1] = rest_key
+    rec.owed.unread = unread
     return
   end
   observed.told = observed.told + 1
   observed.names = observed.names + #loads.modules
+  local names, digest = table.concat(loads.modules, "\n"), declared_key.names_digest(parts, loads.modules)
+  if key ~= nil then
+    local reads = rec.owed.reads or {}
+    reads[#reads + 1] = { rest_key = rest_key, names = names, digest = digest, verdict = key }
+    rec.owed.reads = reads
+  end
   local kept, trouble = rec.records:run(
     "INSERT OR REPLACE INTO observed_verdicts (rest_key, names, digest, run_at_ns, elapsed_ns) " ..
       "VALUES (?1, ?2, ?3, ?4, ?5)",
-    { text(rest_key), text(table.concat(loads.modules, "\n")),
-      text(declared_key.names_digest(parts, loads.modules)), { integer = rec.run_at_ns },
-      { integer = elapsed_ns } })
+    { text(rest_key), text(names), text(digest), { integer = rec.run_at_ns }, { integer = elapsed_ns } })
   if not kept and observed.unkept == "" then observed.unkept = tostring(trouble) end
 end
 
@@ -1384,7 +1438,7 @@ function test_key.observed_summary(rec: Recording): string?
   if observed == nil or observed.ran == 0 then return nil end
   local said = "observed reads: " .. tostring(observed.would) .. " of " ..
     plural.count(observed.ran, "test") .. " of the program " ..
-    (if observed.stands then "stood" else "would have stood (COSMIC_TEST_OBSERVED=0, or on CI)" end) ..
+    (if observed.stands then "stood" else "would have stood (COSMIC_TEST_OBSERVED=0)" end) ..
     " on the modules they read when they last passed"
   local every = 0
   local reasons: mut {string} = {}
@@ -1929,9 +1983,17 @@ local function sealing_for(rec: Recording): Sealing?, string
   -- What `fstat` said of the file read, not of its path: a link at the path, or a file renamed over it as it is
   -- read, names another file than the one whose database is digested.
   local artifact_said = ""
-  local parts, split_trouble = test_key.program_database(file, nil, function(st: sys.Stat)
-    artifact_said = declared_key.said(st)
+  local carried: artifact.Carried? = nil
+  local split_trouble = ""
+  -- A copy for the workers, each of which tells what it reads of the database it runs on.
+  local _ = artifact.copied(function(): boolean
+    local found, trouble = test_key.program_database(file, nil, function(st: sys.Stat)
+      artifact_said = declared_key.said(st)
+    end)
+    carried, split_trouble = found, trouble
+    return found ~= nil
   end)
+  local parts = carried
   if parts == nil then return refuse(file .. ": " .. split_trouble) end
   if parts.host then
     return refuse(file .. ": a host program has no database to seal from")
@@ -2975,6 +3037,9 @@ function test_key.gather(rec: Recording, from: Gather): string?
     local effective = test_inputs.effective(m, by_path, declarations, type_only, rec.sandbox, declared_modules)
     effective.cache_paths = caches_of(rec, m)
     test_inputs.resolve(effective, tree_roots(rec))
+    if effective.unresolved == "" then
+      effective.unresolved = test_sandbox.foreign_caches(effective.caches or {}, rec.sandbox, from.own_tree)
+    end
     -- A host program the module grants comes with what it needs to start,
     -- each a host file its key holds by its contents.
     effective.host = host_program.complete(effective.host, test_sandbox.path)
@@ -3083,7 +3148,7 @@ end
 --- the binary names none or its data tables cannot be digested.
 ---
 --- Every verdict is keyed on the data tables the binary carries too
---- ([`schema.tables_digest`]): `cosmic refresh` replaces its zones and
+--- ([`schema.tables_digest`]): `cosmic pack --refresh` replaces its zones and
 --- roots without moving its runtime identity, and a test that read one
 --- could fail on the refreshed binary. Every test, not only one that
 --- read a table: that read goes through `Store`'s own connection, which
@@ -3269,15 +3334,24 @@ function test_key.lookup(rec: Recording, m: Module, id: string,
     outcome = "stand"
   end
   local rest_key: string? = nil
+  local kept_as: shared_verdicts.Kept? = nil
+  local read_as: shared_verdicts.Read? = nil
   if outcome == "run" and key ~= nil then
-    local stood: Verdict? = nil
     -- Only where no verdict is held under its key: a failure kept there, or one forced (`--all`) whose record of
     -- what it read is still to be forgotten, is never stood over. A forced run keeps or forgets that record too.
-    rest_key, stood = observed_lookup(rec, m, id, not force and own == nil and elsewhere == nil)
+    local seen = observed_lookup(rec, m, id, not force and own == nil and elsewhere == nil, consult == true)
+    rest_key = seen.rest_key
     -- A pass that stands on the modules it read: kept under its whole key as this checkout's own.
-    if stood ~= nil then own, outcome = stood, "stand" end
+    if seen.own ~= nil then own, outcome = seen.own, "stand" end
+    local found, read = seen.elsewhere, seen.read
+    if found ~= nil and read ~= nil then
+      elsewhere, outcome = found, "share"
+      kept_as = { key = key, test = id, hits = "", packed = { found.kept }, elapsed_ns = found.elapsed_ns }
+      read_as = { rest_key = read.rest_key, names = read.names, digest = read.digest, verdict = key }
+    end
   end
-  return { key = key, own = own, elsewhere = elsewhere, asked = asked, outcome = outcome, rest_key = rest_key }
+  return { key = key, own = own, elsewhere = elsewhere, asked = asked, outcome = outcome, rest_key = rest_key,
+    kept_as = kept_as, read_as = read_as }
 end
 
 --- The job of a test whose `found` lookup says to run it. It is keyed by
@@ -3306,7 +3380,16 @@ end
 function test_key.share_verdict(rec: Recording, found: Lookup): boolean, string
   assert(found.outcome == "share", "a verdict is shared only where its lookup says so")
   local key, elsewhere = assert(found.key), assert(found.elsewhere)
-  rec.owed.used[#rec.owed.used + 1] = key
+  local kept_as, read_as = found.kept_as, found.read_as
+  if kept_as ~= nil and read_as ~= nil then
+    -- Reached under another key: the shared verdicts hold it under this one from here.
+    rec.owed.kept[#rec.owed.kept + 1] = kept_as
+    local reads = rec.owed.reads or {}
+    reads[#reads + 1] = read_as
+    rec.owed.reads = reads
+  else
+    rec.owed.used[#rec.owed.used + 1] = key
+  end
   return test_key.record_verdict(rec.records, key, true, rec.run_at_ns, rec.run,
     elsewhere.elapsed_ns)
 end
@@ -3347,6 +3430,15 @@ function test_key.judge(rec: Recording, job: Job, result: Child.Result?,
       closure = closure_set(rec, job.m),
       checks = rec.checks, waited = job.waited,
     })
+    -- What a worker read is this run's too, where a test started it: the worker, started to tell its reads in its
+    -- report alone (core/coverage.c), told all of them there or is a read of every module.
+    local report = judgement.report
+    local loads = if report ~= nil then report.child_loads else nil end
+    if loads ~= nil then
+      worker.fold(loads)
+    elseif refused ~= true then
+      worker.fold({ processes = 0, modules = {}, all = "a worker ended before it reported its reads" })
+    end
   end
   local passed, message = judgement.passed, judgement.message
   local skipped = ""
@@ -3439,7 +3531,7 @@ local function keep_now(rec: Recording, job: Job, judged: Judged, elapsed: integ
   end
   local rest_key = job.rest_key
   if rest_key ~= nil then
-    observed_keep(rec, rest_key, passed and checked and held, judged.report, elapsed)
+    observed_keep(rec, rest_key, key, passed and checked and held, judged.report, elapsed)
   end
 end
 

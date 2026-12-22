@@ -363,6 +363,32 @@ local function test_dispatch_runs_the_command_with_its_own_options()
   Test.raises(function() Flags.dispatch({ "x" }, 1, {}, "prog") end)
 end
 
+--- A hidden command runs, and its own help says so; no list of commands and no "did you mean" names it.
+local function test_a_hidden_command_runs_and_is_listed_nowhere()
+  local worker: Flags.Command = { about = "started by the program", hidden = true,
+    run = function(_: Flags.Parsed): integer return 7 end }
+  local commands: {string: Flags.Command} = {
+    build = { about = "builds", run = function(_: Flags.Parsed): integer return 0 end },
+    worker = worker,
+    group = { about = "a group", subcommands = { worker = worker,
+      list = { about = "lists", run = function(_: Flags.Parsed): integer return 0 end } } },
+  }
+  local ran = assert(Flags.dispatch({ "group", "worker" }, 1, commands, "prog"))
+  assert(ran.code == 7, tostring(ran.code))
+  assert(assert(Flags.dispatch({ "worker" }, 1, commands, "prog")).code == 7)
+  local asked = assert(Flags.dispatch({ "worker", "--help" }, 1, commands, "prog"))
+  assert(asked.help:find("started by the program", 1, true) ~= nil, asked.help)
+  local whole = Flags.program_help("prog", commands)
+  assert(whole:find("worker", 1, true) == nil and whole:find("build", 1, true) ~= nil, whole)
+  local group = assert(Flags.dispatch({ "group", "--help" }, 1, commands, "prog"))
+  assert(group.help:find("worker", 1, true) == nil and group.help:find("list", 1, true) ~= nil, group.help)
+  local none: {string} = {}
+  for _, line in ipairs({ { "wroker" }, { "group", "wroker" }, { "help", "wroker" }, none }) do
+    local refused, why = Flags.dispatch(line, 1, commands, "prog")
+    assert(refused == nil and why:gsub("wroker", ""):find("worker", 1, true) == nil, why)
+  end
+end
+
 local function test_dispatch_refuses_a_command_with_no_run()
   local commands: {string:Flags.Command} = { told = { about = "described, not run" } }
   local refused, trouble = Flags.dispatch({ "told" }, 1, commands, "prog")

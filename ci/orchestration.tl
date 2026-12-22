@@ -1864,7 +1864,7 @@ end
 local function phase_checked_build(p: PlatformContext): integer
   local c = p.operation
   local root = p.root
-  local s = checked(c, "checked build", { root .. "/bin/zig", "build", "sanitized" })
+  local s = checked(c, "checked build", { root .. "/bin/zig", "build", "sanitized", "-Dboot-cores=all" })
   if s ~= 0 then return s end
   s = checked(c, "format decoder build", { root .. "/bin/zig", "build", "portable-format-" .. p.target })
   if s ~= 0 then return s end
@@ -2057,7 +2057,7 @@ local function phase_assemble(p: PlatformContext): integer
   assert(LauncherSetup.build(root, contract .. "/launcher", target,
     work .. "/launcher-setup") == contract .. "/launcher",
     "launcher setup returned the wrong output")
-  s = checked(c, "checked build", { root .. "/bin/zig", "build", "sanitized" })
+  s = checked(c, "checked build", { root .. "/bin/zig", "build", "sanitized", "-Dboot-cores=all" })
   if s ~= 0 then return s end
   s = checked_suite(c, target, work, contract .. "/format/format-test-" .. target)
   if s ~= 0 then return s end
@@ -2483,7 +2483,7 @@ local function phase_self_rebuild(p: PlatformContext): integer
     return true, ""
   end)
   if s ~= 0 then return s end
-  s = checked(c, "checked build", { root .. "/bin/zig", "build", "sanitized" })
+  s = checked(c, "checked build", { root .. "/bin/zig", "build", "sanitized", "-Dboot-cores=all" })
   if s ~= 0 then return s end
   assert(ProductSetup.build(root, product, p.work .. "/product-setup") == product,
     "product setup returned the wrong product")

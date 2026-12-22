@@ -48,6 +48,7 @@ local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
+local Fields = require("cosmic.http.fields")
 local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
@@ -1625,7 +1626,7 @@ local class Client is Types.Source
       local _, _ = got.conn:close()
       return nil, Failure.new("tailscale: files: the daemon names no length for " .. name)
     end
-    local size = if length:match("^%d+$") ~= nil then math.tointeger(tonumber(length)) else nil end
+    local size = Fields.length(length)
     if size == nil then
       local _, _ = got.conn:close()
       return nil, Failure.new("tailscale: files: the daemon names a length that is no size for " .. name .. ": " .. length)

@@ -138,6 +138,61 @@ local record Status
   stat?: sys.Stat
 end
 
+-- cosmic.fs reads and copies with loops of its own, not cosmic.stream's:
+-- it is a harness module (internal/build/harness_epoch.tl's `library`), and
+-- requiring cosmic.stream would add it, cosmic.poll, cosmic.clock and the
+-- rest it requires to `library`, where an edit to any one moves every
+-- test key. cosmic.stream also requires cosmic.fs, so the require would
+-- be a cycle.
+
+local chunk_size = 1 << 16
+
+--- What the regular file or stream `fd` holds from its position on, at most `limit` bytes; `named` is its path in a
+--- failure. The caller closes `fd`.
+local function read_fd(fd: integer, named: string, limit?: integer): (string) | (nil, Failure)
+  -- A regular file says how big it is, so its bytes come in one read
+  -- into one string of that size; chunks follow only for whatever it
+  -- holds past that, or for a file that does not say (a pipe, /proc).
+  local st, _ = sys.fstat(fd)
+  local ask = chunk_size
+  if st ~= nil and st.kind == "file" and st.size > chunk_size then
+    ask = st.size
+  end
+  local left = limit or math.maxinteger
+  local parts: mut {string} = {}
+  while left > 0 do
+    local chunk, _, errno = sys.read(fd, math.min(ask, left))
+    if chunk == nil then return nil, Failure.system(errno, named) end
+    if #chunk == 0 then break end
+    parts[#parts + 1] = chunk
+    left = left - #chunk
+    ask = chunk_size
+  end
+  -- A file read whole in one read is that read's string, not a copy.
+  if #parts == 1 then return parts[1] end
+  return table.concat(parts)
+end
+
+--- Writes all of `data` to `fd`; a write that moves nothing fails
+--- "`blame`write made no progress", `blame` being "fs: " where no caller
+--- names the file.
+--- The errno of a failed write is the third value, 0 where no system
+--- call failed.
+local function write_all(fd: integer, data: string, blame: string): (true) | (false, string, integer)
+  local at = 1
+  while at <= #data do
+    local put, trouble, errno = sys.write(fd, data, at)
+    if put == nil then
+      return false, trouble, errno
+    end
+    if put == 0 then
+      return false, blame .. "write made no progress", 0
+    end
+    at = at + put
+  end
+  return true
+end
+
 --- How many temporary files [`Fs.Dir`]'s `write` made, to name the next one.
 local dir_writes = 0
 
@@ -168,18 +223,10 @@ local class Dir
       if st == nil then return nil, Failure.of_errno(st_errno, st_why, named) end
       return nil, Failure.new("no file (" .. st.kind .. "): a Dir reads files", named)
     end
-    local parts: mut {string} = {}
-    while true do
-      local chunk, _, read_errno = sys.read(fd, 1 << 16)
-      if chunk == nil then
-        local _, _ = sys.close(fd)
-        return nil, Failure.system(read_errno, named)
-      end
-      if #chunk == 0 then break end
-      parts[#parts + 1] = chunk
-    end
+    local data, trouble = read_fd(fd, named)
     local _, _ = sys.close(fd)
-    return table.concat(parts)
+    if data == nil then return nil, trouble end
+    return data
   end
 
   --- Writes `data` to `name` through a temporary neighbor in this
@@ -216,16 +263,9 @@ local class Dir
       local set, set_why, set_errno = sys.fchmod(fd, mode)
       if not set then wrote, write_why, write_errno = false, set_why, set_errno end
     end
-    local at = 1
-    while wrote and at <= #data do
-      local put, put_why, put_errno = sys.write(fd, data, at)
-      if put == nil then
-        wrote, write_why, write_errno = false, put_why, put_errno
-      elseif put == 0 then
-        wrote, write_why = false, "write made no progress"
-      else
-        at = at + put
-      end
+    if wrote then
+      local put, put_why, put_errno = write_all(fd, data, "")
+      if not put then wrote, write_why, write_errno = false, put_why, put_errno end
     end
     local closed, close_why, close_errno = sys.close(fd)
     local failed_why, failed_errno = "", 0
@@ -378,27 +418,31 @@ local record Fs
   --- missing path is a Status, not a failure.
   type Status = Status
 
-  --- A file at a path being written through a temporary neighbor and a
-  --- rename, as [`Fs.create`] returns it: the calls of a
-  --- [`cosmic.stream`] Writer (`write`, `close` and `abort`), returning
-  --- a [`Failure`], and `sync`; [`Stream.create`] offers it as a Writer.
-  --- Every failure names the path, never the temporary file, and is
-  --- sticky.
-  interface Staged
-    --- Appends `data`: nil and a [`Failure`] when it cannot all be
-    --- written.
-    write: function(Staged, string): (true) | (nil, Failure)
+  --- What takes bytes a chunk at a time, as [`cosmic.stream`]
+  --- describes it: [`Stream.Writer`] is this type, declared here because
+  --- that module requires this one.
+  interface Writer
+    --- Takes one chunk; nil and a [`Failure`] when it cannot.
+    write: function(Writer, string): (true) | (nil, Failure)
+    --- Commits what was written. Safe to call more than once.
+    close: function(Writer): (true) | (nil, Failure)
+    --- Discards what was written, where that means anything. Safe to
+    --- call more than once.
+    abort: function(Writer): (true) | (nil, Failure)
+  end
+
+  --- A file at a path being written, as [`Fs.create`] and
+  --- [`Fs.output`] return it: a [`Writer`] that can also `sync`. Its
+  --- bytes go to a temporary neighbor, which `close` renames onto the
+  --- path and `abort` removes, leaving the path as it was. Where
+  --- [`Fs.output`] writes the path in place there is no neighbor: both
+  --- only close it, and what was written stays. `abort` always returns
+  --- true. Every failure names the path, never the neighbor, and is
+  --- sticky: every later `write`, `sync` and `close` returns it.
+  interface Staged is Writer
     --- Flushes what was written to storage, so that the rename `close`
     --- makes cannot reach it before the data does.
     sync: function(Staged): (true) | (nil, Failure)
-    --- Renames the file onto its path: nil and a [`Failure`] when a
-    --- write failed, or the rename or the closing of the file does.
-    --- Safe to call more than once; after `abort` it renames nothing
-    --- and returns true.
-    close: function(Staged): (true) | (nil, Failure)
-    --- Removes the temporary file and leaves the path as it was. It
-    --- cannot fail, and is safe to call more than once.
-    abort: function(Staged)
   end
 
   --- A directory held by a descriptor, as [`Fs.dir`] opens it.
@@ -447,8 +491,6 @@ local record Fs
   --- The descriptor of standard error, 2: what [`Fs.put`] writes to.
   stderr: integer
 end
-
-local chunk_size = 1 << 16
 
 --- The most bytes a file's [`Fs.Positional`] holds at once, but for one
 --- read longer than it.
@@ -569,12 +611,6 @@ function Fs.positional(fd: integer, size: integer, what: string): Fs.Positional
   }
 end
 
--- cosmic.fs reads and copies with loops of its own, not cosmic.stream's:
--- it is a harness module (internal/build/harness_epoch.tl's `library`), and
--- requiring cosmic.stream would add it, cosmic.poll, cosmic.clock and the
--- rest it requires to `library`, where an edit to any one moves every
--- test key. cosmic.stream also requires cosmic.fs, so the require would
--- be a cycle.
 --- Reads the whole of a file as bytes, loading it in one call. Use this for
 --- the common io.open/io.read or io.lines case when streaming and Lua file
 --- handles are unnecessary. It returns the bytes alone, or nil and a
@@ -589,53 +625,10 @@ function Fs.read(path: string, limit?: integer): (string) | (nil, Failure)
   if fd == nil then
     return nil, Failure.system(errno, path)
   end
-  -- A regular file says how big it is, so its bytes come in one read
-  -- into one string of that size; chunks follow only for whatever it
-  -- holds past that, or for a file that does not say (a pipe, /proc).
-  local st, _ = sys.fstat(fd)
-  local ask = chunk_size
-  if st ~= nil and st.kind == "file" and st.size > chunk_size then
-    ask = st.size
-  end
-  local left = limit or math.maxinteger
-  local parts: mut {string} = {}
-  while left > 0 do
-    local chunk, _, read_errno = sys.read(fd, math.min(ask, left))
-    if chunk == nil then
-      local _, _ = sys.close(fd)
-      return nil, Failure.system(read_errno, path)
-    end
-    if #chunk == 0 then
-      break
-    end
-    parts[#parts + 1] = chunk
-    left = left - #chunk
-    ask = chunk_size
-  end
+  local data, trouble = read_fd(fd, path, limit)
   local _, _ = sys.close(fd)
-  -- A file read whole in one read is that read's string, not a copy.
-  if #parts == 1 then return parts[1] end
-  return table.concat(parts)
-end
-
---- Writes all of `data` to `fd`; a write that moves nothing fails
---- "`blame`write made no progress", `blame` being "fs: " where no caller
---- names the file.
---- The errno of a failed write is the third value, 0 where no system
---- call failed.
-local function write_all(fd: integer, data: string, blame: string): (true) | (false, string, integer)
-  local at = 1
-  while at <= #data do
-    local put, trouble, errno = sys.write(fd, data, at)
-    if put == nil then
-      return false, trouble, errno
-    end
-    if put == 0 then
-      return false, blame .. "write made no progress", 0
-    end
-    at = at + put
-  end
-  return true
+  if data == nil then return nil, trouble end
+  return data
 end
 
 -- How an object of this module is made: see the note on objects in
@@ -650,11 +643,20 @@ local function failing(self: StagedFile, why: string, errno: integer): Failure
   return failure
 end
 
---- What [`Fs.create`] returns: its methods live on the record's own
---- table, so creating a file costs a table, not four closures.
+--- Removes the temporary file, where there is one.
+local function discard(self: StagedFile)
+  local temporary = self.temporary
+  if temporary ~= nil then local _, _ = sys.unlink(temporary) end
+end
+
+--- What [`Fs.create`] and [`Fs.output`] return: its methods live on the
+--- record's own table, so creating a file costs a table, not four closures.
 local class StagedFile is Fs.Staged
   path: string
-  temporary: sys.TemporaryFile
+  fd: integer
+  -- The temporary neighbor `fd` writes, renamed onto `path` by `close`;
+  -- nil where `fd` writes `path` in place.
+  temporary?: string
   -- nil until a call fails.
   mut failure?: Failure
   mut closed: boolean
@@ -663,7 +665,7 @@ local class StagedFile is Fs.Staged
     if self.closed then return nil, Failure.new("the file is closed", self.path) end
     local failed = self.failure
     if failed ~= nil then return nil, failed end
-    local ok, why, errno = write_all(self.temporary.fd, data, "")
+    local ok, why, errno = write_all(self.fd, data, "")
     if not ok then return nil, failing(self, why, errno) end
     return true
   end
@@ -672,40 +674,41 @@ local class StagedFile is Fs.Staged
     if self.closed then return nil, Failure.new("the file is closed", self.path) end
     local failed = self.failure
     if failed ~= nil then return nil, failed end
-    local ok, why, errno = sys.fsync(self.temporary.fd)
-    if not ok then return nil, failing(self, why, errno) end
+    local ok, why, errno = sys.fsync(self.fd)
+    if ok then return true end
+    -- A character device or a FIFO has no storage to flush, and fsync on
+    -- one fails EINVAL (Linux) or ENOTSUP: no failure of the write.
+    if self.temporary == nil and (errno == sys.EINVAL or errno == sys.EOPNOTSUPP) then
+      return true
+    end
+    return nil, failing(self, why, errno)
+  end
+
+  function abort(self): (true) | (nil, Failure)
+    if self.closed then return true end
+    self.closed = true
+    local _, _ = sys.close(self.fd)
+    discard(self)
     return true
   end
 
-  function abort(self)
-    if self.closed then return end
-    self.closed = true
-    local _, _ = sys.close(self.temporary.fd)
-    local _, _ = sys.unlink(self.temporary.path)
-  end
-
   function close(self): (true) | (nil, Failure)
-    local temporary = self.temporary
     local failed = self.failure
     if self.closed then
       if failed ~= nil then return nil, failed end
       return true
     end
     self.closed = true
+    local closed, close_why, close_errno = sys.close(self.fd)
+    if failed == nil and not closed then failed = failing(self, close_why, close_errno) end
+    local temporary = self.temporary
+    if failed == nil and temporary ~= nil then
+      local moved, why, errno = sys.rename(temporary, self.path)
+      if not moved then failed = failing(self, why, errno) end
+    end
     if failed ~= nil then
-      local _, _ = sys.close(temporary.fd)
-      local _, _ = sys.unlink(temporary.path)
+      discard(self)
       return nil, failed
-    end
-    local closed, close_trouble, close_errno = sys.close(temporary.fd)
-    if not closed then
-      local _, _ = sys.unlink(temporary.path)
-      return nil, failing(self, close_trouble, close_errno)
-    end
-    local moved, why, errno = sys.rename(temporary.path, self.path)
-    if not moved then
-      local _, _ = sys.unlink(temporary.path)
-      return nil, failing(self, why, errno)
     end
     return true
   end
@@ -769,7 +772,7 @@ local function staged_file(path: string, mode?: integer): (StagedFile) | (nil, F
   local temporary, why, errno = sys.open_temporary(path, mode or 0x1a4)
   if temporary == nil then return nil, Failure.of_errno(errno, why, path) end
   local staged: StagedFile = {
-    path = path, temporary = temporary, failure = nil, closed = false,
+    path = path, fd = temporary.fd, temporary = temporary.path, failure = nil, closed = false,
   }
   return staged
 end
@@ -809,7 +812,7 @@ function Fs.write(path: string, data: string, mode?: integer): (true) | (nil, Fa
   if file == nil then return nil, trouble end
   local wrote, write_failure = file:write(data)
   if not wrote then
-    file:abort()
+    local _, _ = file:abort()
     return nil, write_failure
   end
   return file:close()
@@ -845,9 +848,9 @@ end
 function Fs.write_new(path: string, data: string, mode?: integer): (true) | (nil, Failure)
   local file, trouble = staged_file(path, mode)
   if file == nil then return nil, trouble end
-  local temporary = file.temporary
-  local wrote, write_why, write_errno = write_all(temporary.fd, data, "")
-  local closed, close_why, close_errno = sys.close(temporary.fd)
+  local temporary = file.temporary!
+  local wrote, write_why, write_errno = write_all(file.fd, data, "")
+  local closed, close_why, close_errno = sys.close(file.fd)
   file.closed = true
   local why, errno = "", 0
   if not wrote then
@@ -855,79 +858,19 @@ function Fs.write_new(path: string, data: string, mode?: integer): (true) | (nil
   elseif not closed then
     why, errno = close_why, close_errno
   else
-    local linked, link_why, link_errno = sys.link(temporary.path, path)
+    local linked, link_why, link_errno = sys.link(temporary, path)
     if linked then
-      local _, _ = sys.unlink(temporary.path)
+      local _, _ = sys.unlink(temporary)
       return true
     end
     why, errno = link_why, link_errno
     if errno == sys.EPERM or errno == sys.EOPNOTSUPP or errno == sys.EXDEV then
-      local _, _ = sys.unlink(temporary.path)
+      local _, _ = sys.unlink(temporary)
       return exclusive_write(path, data, mode)
     end
   end
-  local _, _ = sys.unlink(temporary.path)
+  local _, _ = sys.unlink(temporary)
   return nil, Failure.of_errno(errno, why, path)
-end
-
---- What [`Fs.output`] returns for a path written in place (a device, a
---- FIFO, `/dev/stdout`): the calls of [`Fs.Staged`] over a descriptor,
---- with no temporary file, so `abort` only closes it.
-local class InPlaceFile is Fs.Staged
-  path: string
-  fd: integer
-  -- nil until a call fails.
-  mut failure?: Failure
-  mut closed: boolean
-
-  function write(self, data: string): (true) | (nil, Failure)
-    if self.closed then return nil, Failure.new("the file is closed", self.path) end
-    local failed = self.failure
-    if failed ~= nil then return nil, failed end
-    local ok, why, errno = write_all(self.fd, data, "")
-    if not ok then
-      local failure = Failure.of_errno(errno, why, self.path)
-      self.failure = failure
-      return nil, failure
-    end
-    return true
-  end
-
-  -- A character device or a FIFO has no storage to flush, and fsync on
-  -- one fails EINVAL (Linux) or ENOTSUP: no failure of the write.
-  function sync(self): (true) | (nil, Failure)
-    if self.closed then return nil, Failure.new("the file is closed", self.path) end
-    local failed = self.failure
-    if failed ~= nil then return nil, failed end
-    local ok, why, errno = sys.fsync(self.fd)
-    if ok or errno == sys.EINVAL or errno == sys.EOPNOTSUPP then return true end
-    local failure = Failure.of_errno(errno, why, self.path)
-    self.failure = failure
-    return nil, failure
-  end
-
-  function abort(self)
-    if self.closed then return end
-    self.closed = true
-    local _, _ = sys.close(self.fd)
-  end
-
-  function close(self): (true) | (nil, Failure)
-    local failed = self.failure
-    if self.closed then
-      if failed ~= nil then return nil, failed end
-      return true
-    end
-    self.closed = true
-    local closed, why, errno = sys.close(self.fd)
-    if failed ~= nil then return nil, failed end
-    if not closed then
-      local failure = Failure.of_errno(errno, why, self.path)
-      self.failure = failure
-      return nil, failure
-    end
-    return true
-  end
 end
 
 --- Whether [`Fs.output`] writes `path` in place: a device or a FIFO
@@ -980,7 +923,7 @@ function Fs.output(path: string, mode?: integer): (Fs.Staged) | (nil, Failure)
     if reopened == nil then return nil, Failure.of_errno(reopen_errno, reopen_why, path) end
     fd = reopened
   end
-  local file: InPlaceFile = { path = path, fd = fd, failure = nil, closed = false }
+  local file: StagedFile = { path = path, fd = fd, temporary = nil, failure = nil, closed = false }
   return file
 end
 
@@ -992,7 +935,7 @@ function Fs.write_output(path: string, data: string, mode?: integer): (true) | (
   if file == nil then return nil, trouble end
   local wrote, write_failure = file:write(data)
   if not wrote then
-    file:abort()
+    local _, _ = file:abort()
     return nil, write_failure
   end
   return file:close()
@@ -1643,8 +1586,9 @@ function Fs.fsync(fd: integer): (true) | (nil, Failure)
   return true
 end
 
---- Copies one regular file's bytes a chunk at a time, so a large file
---- is never held in memory whole.
+--- Copies one regular file's bytes, in the kernel where it does that
+--- (Linux, between most file systems), else a chunk at a time, so a large
+--- file is never held in memory whole.
 local function copy_bytes(from: string, to: string): (true) | (nil, Failure)
   -- A source swapped for a link, a named pipe or a terminal since its
   -- lstat is refused rather than followed, waited on for a writer, or
@@ -1667,6 +1611,16 @@ local function copy_bytes(from: string, to: string): (true) | (nil, Failure)
     return nil, Failure.system(create_errno, to)
   end
   local failure: Failure? = nil
+  -- Both descriptors move past what the kernel copied, so the loop after
+  -- goes on from there. It has nothing left to copy where the kernel
+  -- reached the end, copies what the kernel does not (another system or
+  -- file system, a sandbox that refuses the call, a /proc file, which
+  -- says it holds nothing), and meets a failing disk's or a full one's
+  -- error itself.
+  while true do
+    local copied, _, _ = sys.copy_file_range(input, output, 1 << 30)
+    if copied == nil or copied == 0 then break end
+  end
   while true do
     local chunk, _, read_errno = sys.read(input, 1 << 20)
     if chunk == nil then

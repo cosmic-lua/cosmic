@@ -57,6 +57,7 @@ local type Stream = require("cosmic.stream")
 local Poll = require("cosmic.poll")
 local type Tailscale = require("cosmic.tailscale")
 local raw = require("internal.cosmic.socket")
+local Splice = require("internal.cosmic.splice")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 
@@ -79,10 +80,7 @@ local MOST_HELD <const> = 64
 --- How long the child waits for that line once the end has arrived.
 local LINE_NS <const> = Clock.seconds(10)
 
---- How many bytes a carry moves at a time.
-local CHUNK <const> = 65536
-
---- How long a carried connection may pass no byte one way before the
+--- How long a carried connection may pass no byte either way before the
 --- starter ends it.
 local IDLE_NS <const> = Clock.seconds(300)
 
@@ -101,41 +99,6 @@ end
 local function address_of(host: string, port: integer): Net.Address?
   if host == "-" then return nil end
   return { kind = "tcp", host = host, port = port }
-end
-
---- When either direction of a carried connection last moved a byte.
-local record Moved
-  mut at: integer
-end
-
---- Moves bytes from `from` to `to` until `from` ends, then ends what `to`
---- is sent. A read that waits past the idle limit ends the carrying only
---- where neither direction has moved a byte for that long (`moved`), so a
---- peer that only listens to a stream is not cut off; then, or on any
---- other failure, both are closed.
-local function carry(from: Net.Conn, to: Net.Conn, moved: Moved)
-  while true do
-    local data, failure = from:read(CHUNK)
-    if data == false then
-      local _, _ = to:shutdown("write")
-      return
-    end
-    if data == nil then
-      if failure.kind ~= "timeout" or Clock.monotonic_ns() - moved.at >= IDLE_NS then
-        local _, _ = from:close()
-        local _, _ = to:close()
-        return
-      end
-    else
-      moved.at = Clock.monotonic_ns()
-      local wrote, _ = to:write(data)
-      if wrote == nil then
-        local _, _ = from:close()
-        local _, _ = to:close()
-        return
-      end
-    end
-  end
 end
 
 --- How [`Gate.serve`] admits connections.
@@ -471,10 +434,10 @@ local class Gate
     serving.live[inside], serving.live[conn] = true, true
     inside:set_timeout(IDLE_NS)
     conn:set_timeout(IDLE_NS)
-    local moved: Moved = { at = Clock.monotonic_ns() }
-    local back = Poll.spawn(function() carry(inside, conn, moved) end)
+    local moved = Splice.moved(IDLE_NS)
+    local back = Poll.spawn(function() Splice.carry(inside, conn, moved) end)
     serving.backs[back] = true
-    carry(conn, inside, moved)
+    Splice.carry(conn, inside, moved)
     local _, _ = back:join()
     serving.backs[back] = nil
     local _, _ = inside:close()

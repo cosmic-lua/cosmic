@@ -366,31 +366,21 @@ within another.
 
 ## CSV
 
-- `csv`: SQLite's [CSV virtual table](https://sqlite.org/csv.html), made
-  only in the `temp` schema: `CREATE VIRTUAL TABLE temp.t USING
-  csv(filename='rows.csv')`, or `data='...'` for the text itself. Its
-  columns are `c0`, `c1`, ... and its first record is row 1, unless
-  `header=yes` names the columns from its first line, or `schema=` names
-  them, and `delimiter='X'` reads the one byte X between fields, a TSV's
-  tab written as a tab between the quotes; a quote, CR, LF or anything
-  but one byte is refused. Every cell is TEXT.
+- `csv`: a CSV as a virtual table, made only in the `temp` schema:
+  `CREATE VIRTUAL TABLE temp.t USING csv(filename='rows.csv')`, or
+  `data='...'` for the text itself, with `delimiter='X'` for a byte X
+  between fields other than a comma, never a quote, CR or LF. Its columns
+  are `c0`, `c1`, ..., one for each field of the header, every cell is
+  TEXT, and a row's `rowid` is the line its record begins on. The header
+  is its first row, so the rows of data are `WHERE rowid > (SELECT rowid FROM temp.t LIMIT 1)`.
   [`cosmic.csv`]'s `load` copies a CSV into a table through it, naming
   and typing the columns, and `cosmic sql` a csv or tsv file.
 
-  It reads as [`cosmic.csv`] reads, with a comma or the delimiter between
-  fields: a quoted field holds the delimiter, quotes as `""` and line
-  breaks; a record ends at LF
-  or CRLF, and a lone CR is data; a UTF-8 byte order mark at the start is
-  dropped. A blank line is a row of NULLs, an empty field `''`, and a
-  field a record lacks NULL. The width is `columns=N`, or else the field
-  count of the first record, which without `header=yes` or `schema=` is
-  the first that is not a blank line; then a wider record fails the
-  query, and with `columns=` or `schema=` its fields past the width are
-  dropped. A quote inside an unquoted field, anything but the delimiter or
-  a line end after a closing quote, a quote never closed, a NUL byte in a
-  file's record, and a file that cannot be read fail the query, naming
-  the line or record where the reader knows it; with `header=yes`, lines
-  count from the one after the header.
+  It reads what [`cosmic.csv`]'s `table` reads, with the same scanner: a
+  record of another width than the header's, a stray quote and a quote
+  never closed fail the query, naming the line and column, and a blank
+  line is a row only under a header of one field. A NUL byte, a file that
+  cannot be read and a header wider than a table may be are refused too.
 
 ## prepared statements
 

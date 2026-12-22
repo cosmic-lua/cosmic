@@ -68,8 +68,8 @@ local function test_an_https_peer_is_verified_against_the_carried_roots()
   assert(tostring(refused):find(UNTRUSTED, 1, true), refused)
   -- Trusting every root the binary carries, the carried roots may be what
   -- is stale: the failure says how to get newer ones.
-  assert(tostring(refused):find("`cosmic refresh cacert --binary <this program> -o <copy>`", 1, true), refused)
-  assert(not tostring(trusted):find("cosmic refresh", 1, true), trusted)
+  assert(tostring(refused):find("`cosmic pack <this program> -o <copy> --refresh cacert`", 1, true), refused)
+  assert(not tostring(trusted):find("cosmic pack", 1, true), trusted)
   -- Trusting the minimal roots, as a request does by default, it says
   -- how to trust them all.
   local _, fewer = Http.open("https://cosmic.test/", { timeout_ns = Clock.seconds(60), classical = true, script = { first_flight(broken) } })
@@ -131,7 +131,7 @@ local function test_minimal_roots_trust_only_their_own()
   local refused = verdict(outside, { timeout_ns = Clock.seconds(60), roots = "minimal" })
   assert(refused:find(UNTRUSTED, 1, true), refused)
   assert(refused:find('opts.roots = "mozilla"', 1, true), refused)
-  assert(not refused:find("cosmic refresh", 1, true), refused)
+  assert(not refused:find("cosmic pack", 1, true), refused)
   assert(verdict(listed, { timeout_ns = Clock.seconds(60) }) == "trusted")
   local default = verdict(outside, { timeout_ns = Clock.seconds(60) })
   assert(default:find(UNTRUSTED, 1, true) ~= nil, default)

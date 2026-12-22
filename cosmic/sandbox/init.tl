@@ -312,9 +312,13 @@ end
 --- its real path, and on Linux a grant reached through a link, or from
 --- `from`, whose real path lies beneath or above a cap where its name
 --- does not, may give no letter the cap leaves out -- the merge meets caps
---- and grants by name, and a Landlock rule or bind holds the file. A
---- relative path is named under `base`, or this process's working
---- directory.
+--- and grants by name, and a Landlock rule or bind holds the file. For the
+--- same reason a grant that writes may reach no other name of a file a cap
+--- holds (a hard link). On Linux a grant that gives more than a cap may
+--- also reach no other mount that shows what the cap holds. Every file
+--- beneath the caps is read by its stat, and, where one has a name outside
+--- them, every file beneath the grants that write. A relative path is named
+--- under `base`, or this process's working directory.
 ---
 ---     local merged = assert(Sandbox.union({ grants = { { path = "/", letters = "r" }, { at_most = "/", letters = "r" } } }))
 ---     print(Sandbox.caps_unreached(merged)) -- nil
@@ -1502,7 +1506,8 @@ end
 ---
 --- A policy with no `jit` holds the process to MDWE too where the kernel
 --- has it (Linux 6.3): no mapping of it, or of what it starts, may become
---- executable that was not.
+--- executable that was not. That is no boundary: a memfd mapped twice,
+--- writable and executable, still runs what was written to it.
 ---
 --- On macOS, Seatbelt holds the process instead: the policy is compiled
 --- as [`Child.start`]'s is ([`Seatbelt.compile`], whose refusals it

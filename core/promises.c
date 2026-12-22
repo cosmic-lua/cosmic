@@ -35,7 +35,8 @@
  * also map: the same file mapped shared and writable at one address and
  * executable at another is writable executable memory the filter does
  * not see. Nor does it hold against a write through /proc/self/mem. A
- * Landlock ruleset that grants no such file or /proc is what holds them.
+ * Landlock ruleset that grants no such file or /proc is what holds them,
+ * but for a memfd, which no ruleset names (RULE_MEMFD).
  * Nor does the filter keep a process from /proc/<pid>/mem of another
  * process of the same user: a Landlock ruleset (whose ptrace check
  * refuses one outside its domain) or a root of the process's own does.
@@ -675,7 +676,11 @@ static void rule_block (struct builder *b, enum rule rule, uint32_t pid, enum co
     }
     break;
     case RULE_MEMFD:
-    /* A memfd that can never be executed: MFD_NOEXEC_SEAL. */
+    /* A memfd no execveat can run: MFD_NOEXEC_SEAL. The seal does not
+     * refuse to map it executable, and RULE_MMAP cannot tell a memfd
+     * from a library, as a filter sees only a descriptor's number: one
+     * mapped writable at one address and executable at another runs what
+     * was written to it, PR_SET_MDWE or not. */
     load(&k, DATA_ARGUMENT(1) + DATA_LOW);
     mask(&k, MFD_NOEXEC_SEAL_BIT);
     test(&k, OP_EQ, MFD_NOEXEC_SEAL_BIT, JUMP_ALLOW, JUMP_DENY);

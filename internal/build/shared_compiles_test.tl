@@ -41,20 +41,26 @@ local function test_a_kept_compile_comes_back_whole(tmp: string)
   local lua = "return {}\n"
   local bytecode = "\27Lua\0\1\2\255"
   assert(shared_compiles.settle(cache, { kept = {
-    { key = "old", lua = lua, bytecode = bytecode, references = {},
+    { key = "old", lua = lua, bytecode = bytecode, references = {}, stale = {},
       fact_wraps = 0, parameter_checks = 0 },
   }, used = {} }, 1))
   assert(shared_compiles.settle(cache, { kept = {
     { key = "new", lua = lua, bytecode = bytecode, references = {
       { module = "c", member = "Box.value", line = 7 },
       { module = "cosmic.fs", member = "Stat.size", line = 12 },
+    }, stale = {
+      { stage = "declared", file = "new.tl", code = "float_key", line = 3, count = 1 },
+      { stage = "scoped", file = "new.tl", code = "unused_local", line = 9, count = 2 },
     }, fact_wraps = 0, parameter_checks = 0 },
   }, used = {} }, 31 * day))
-  local found = assert(shared_compiles.look(cache, "new"))
+  local found = assert(shared_compiles.look(cache, "new", "new.tl"))
   assert(found.lua == lua and found.bytecode == bytecode)
   assert(#found.references == 2 and found.references[2].module == "cosmic.fs" and
       found.references[2].member == "Stat.size" and found.references[2].line == 12)
-  local gone, trouble = shared_compiles.look(cache, "old")
+  assert(#found.stale == 2)
+  local late = assert(found.stale[2])
+  assert(late.stage == "scoped" and late.file == "new.tl" and late.code == "unused_local" and late.line == 9 and late.count == 2)
+  local gone, trouble = shared_compiles.look(cache, "old", "old.tl")
   assert(gone == nil and trouble == "", "a row unused for thirty days was kept")
   shared_compiles.close(cache)
 end
@@ -65,7 +71,7 @@ end
 local function test_past_its_bound_the_least_lately_used_go(tmp: string)
   local cache = assert(shared_compiles.open(tmp .. "/cache/cache.db"))
   local function kept(key: string): shared_compiles.Kept
-    return { key = key, lua = "return {}\n", bytecode = "\27Lua", references = {},
+    return { key = key, lua = "return {}\n", bytecode = "\27Lua", references = {}, stale = {},
       fact_wraps = 0, parameter_checks = 0 }
   end
   for at, key in ipairs({ "k1", "k2", "k3" }) do
@@ -159,6 +165,7 @@ local function test_many_compiles_made_at_once_come_back_each_its_own(tmp: strin
     assert(rest[m.path] == nil, "a module being made is not among those yet to make")
     if m.path == "suite.m7" then return nil end
     return { lua = "-- lua of " .. m.path, bytecode = "bytecode of " .. m.path, references = {},
+      stale = { { stage = "checked", file = m.file, code = "map_field", line = #m.path, count = 1 } },
       fact_wraps = #m.path, parameter_checks = 2 }
   end
   assert(fan({ assert(due[1]), assert(due[2]) }, true, make) == nil, "two modules are the process's own")
@@ -180,6 +187,9 @@ local function test_many_compiles_made_at_once_come_back_each_its_own(tmp: strin
       assert(found ~= nil, "no copy made the compile of " .. m.path .. ": one was not forked, or ended badly")
       assert(found.lua == "-- lua of " .. m.path and found.bytecode == "bytecode of " .. m.path, m.path)
       assert(found.fact_wraps == #m.path and found.parameter_checks == 2 and #found.references == 0)
+      local spot = assert(found.stale[1])
+      assert(#found.stale == 1 and spot.file == m.file and spot.stage == "checked" and spot.code == "map_field" and
+          spot.line == #m.path and spot.count == 1, m.path)
     end
   end
   assert(made.look({ path = "suite.other", file = "suite/other.tl", kind = "module", source = "", source_hash = "",

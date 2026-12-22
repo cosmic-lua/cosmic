@@ -1,8 +1,8 @@
 /*
  * SQLite at the Lua boundary. Values keep their type across it: a blob
  * comes back a blob and text comes back text, a parameter is bound by
- * an explicit call rather than guessed from a Lua value, and a handle
- * that has been closed fails the same way from every method.
+ * its Lua type or as the Value that names one, and a handle that has been
+ * closed fails the same way from every method.
  */
 
 #ifndef COSMIC_SQLITE_H
@@ -55,6 +55,12 @@ int cosmic_sqlite_hold_to_queries (sqlite3 *db, int *denied);
  * store's watch over the binary's own database (core/store.c). */
 int cosmic_sqlite_hold_to_queries_watched (sqlite3 *db,
                                            void (*watch)(const char *table, const char *column));
+
+/* Whether the call running on `db`, whose handle has been given a time
+ * limit, is past it or a guard caught a signal, which the call then fails for with
+ * SQLITE_INTERRUPT. SQLite asks between a statement's steps; a virtual
+ * table asks here within a long one. */
+bool cosmic_sqlite_stopped (sqlite3 *db);
 
 /* Whether any of an SQL function's arguments is NULL, for which the
  * functions of this module and of vector.h return NULL. */

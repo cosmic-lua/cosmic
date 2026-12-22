@@ -123,27 +123,31 @@ local function test_a_sandboxed_run_holds_each_worker_to_its_inputs(tmp: string)
   assert(not ok and text:find('COSMIC_TEST_SANDBOX is "yes"', 1, true) ~= nil, text)
 end
 
---- End to end: a sandboxed worker writes a host cache its module
---- declares, where the host has it, and cannot write one it does not
---- declare -- which the runner neither gives nor makes. Where no worker
---- can be sandboxed here, the run says so.
-local function test_a_sandboxed_worker_writes_only_the_caches_it_declares(tmp: string)
+--- End to end: a test of a project this program was not built from is given
+--- no host cache, whose contents later runs execute. One that declares a
+--- cache fails before its worker starts, saying why, and the cache is
+--- neither made nor written. With no sandbox nothing holds a worker from
+--- the caches, and it runs. Where no worker can be sandboxed here, the run
+--- says so.
+local function test_a_sandboxed_test_of_a_project_is_given_no_host_cache(tmp: string)
   local root, xdg = tmp .. "/root", assert(Fs.absolute(tmp)) .. "/xdg"
   assert(Fs.mkdirs(root .. "/suite"))
-  assert(Fs.write(root .. "/suite/cache_test.tl", [[
-local Fs = require("cosmic.fs")
-local sys = require("cosmic.sys")
-local Test = require("cosmic.test")
-
-Test.policy { grants = { { path = "/cache/zig", letters = "rwxc" } } }
-
-local function test_write()
-  local base = assert(sys.getenv("XDG_CACHE_HOME"))
-  local declared, _ = Fs.write(base .. "/cosmic/zig-global/entry", "cached")
-  local undeclared, _ = Fs.write(base .. "/cosmic/bootstrap/entry", "cached")
-  error("wrote|" .. tostring(declared) .. "|" .. tostring(undeclared) .. "|end")
+  assert(Fs.write(root .. "/suite/plain_test.tl", [[
+local function test_plain()
+  error("plain ran")
 end
 ]]))
+  for _, name in ipairs({ "zig", "bootstrap" }) do
+    assert(Fs.write(root .. "/suite/" .. name .. "_test.tl", [[
+local Test = require("cosmic.test")
+
+Test.policy { grants = { { path = "/cache/]] .. name .. [[", letters = "rwxc" } } }
+
+local function test_starts()
+  error("started with a cache")
+end
+]]))
+  end
   local env = Test.environment()
   env["COSMIC_VERDICT_CACHE"] = "0"
   env["COSMIC_TEST_ALL"] = nil
@@ -159,9 +163,16 @@ end
   local text, ok = run(root, tmp .. "/out", env)
   assert(not ok, text)
   skip_if_unsandboxed(text)
-  assert(text:find("wrote|true|nil|end", 1, true), text)
-  assert(assert(Fs.read(xdg .. "/cosmic/zig-global/entry")) == "cached")
+  assert(text:find("plain ran", 1, true) and not text:find("started with a cache", 1, true), text)
+  for _, name in ipairs({ "zig", "bootstrap" }) do
+    assert(text:find("Test.policy grant of /cache/" .. name .. ": a sandboxed test is given a host cache only in " ..
+        "the tree this cosmic was built from", 1, true), text)
+  end
+  assert(not assert(Fs.status(xdg .. "/cosmic/zig-global")).exists)
   assert(not assert(Fs.status(xdg .. "/cosmic/bootstrap")).exists)
+  env["COSMIC_TEST_SANDBOX"] = "0"
+  text, ok = run(root, tmp .. "/unsandboxed", env)
+  assert(not ok and text:find("started with a cache", 1, true) ~= nil, text)
 end
 
 --- End to end: a module that grants a `host` path has its worker given

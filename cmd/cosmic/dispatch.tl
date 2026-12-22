@@ -648,7 +648,7 @@ function Dispatch.main(argv: {string}): integer
   local verb = if word == nil or word == "-h" or word == "--help" then "help" else word end
   local chosen = spec_of(verb)
   -- TODO: give the rest of the verbs the line Flags.dispatch read (their spec's `parsed`, as time, rand, qr, hash,
-  -- fetch, acme, cache, archive, tailscale, release, codec, compile, pack and profile take it) and delete each one's
+  -- fetch, acme, cache, archive, tailscale, release, codec, compile and profile take it) and delete each one's
   -- own parse of it: until then a line is parsed twice, to the same result. agent reads its
   -- subcommands itself still; json reads its raw line for where `--` fell; a tree verb's line is rewritten by
   -- its move after it is read. `sql`, which says more of its usage than one line (a line a subcommand), needs its
@@ -812,6 +812,15 @@ function Dispatch.main(argv: {string}): integer
     log:complain("no such option: " .. verb .. require("cmd.cosmic.help").meant(verb, spelled))
     log:complain("`cosmic help` is the whole discovery surface")
     return 2
+  end
+  local gone = require("cmd.cosmic.verb_list").removed[verb]
+  if gone ~= nil then
+    local there, _ = Fs.status(verb)
+    -- A directory of that name is no file to run.
+    if there == nil or not there.exists or there.is_dir then
+      log:complain("cosmic " .. verb .. " was removed: " .. gone)
+      return 2
+    end
   end
   -- A word that could not be a file to run is a mistyped verb, told as
   -- one rather than as a file that is not there.
