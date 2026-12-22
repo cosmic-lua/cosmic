@@ -7,6 +7,7 @@ local Fs = require("cosmic.fs")
 local H2 = require("cosmic.http.h2")
 local Input = require("cosmic.web.input")
 local Net = require("cosmic.net")
+local Poll = require("cosmic.poll")
 local Response = require("cosmic.web.response")
 local Server = require("cosmic.http.server")
 local Shape = require("cosmic.shape")
@@ -357,6 +358,119 @@ local function test_the_loopback_client_sends_the_whole_body_past_a_reply_that_k
     local _, head_end = got:find("\r\n\r\n", 1, true)
     assert(head_end ~= nil and #got - head_end == size, "the client wrote " .. tostring(#got - (head_end or 0)) ..
         " bytes of a body of " .. tostring(size))
+  end)
+end
+
+--- Gives `client` a connection to a peer of the test's own, and returns the peer.
+local function lone_peer(client: Web.LoopbackClient): Net.Conn
+  local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+  local conn = assert(Net.connect(listener.address, { timeout_ns = Clock.seconds(5) }))
+  local peer = assert(listener:accept())
+  client.conn = conn
+  client.buf = ""
+  client:set_timeout(Clock.seconds(5))
+  return peer
+end
+
+--- More than the sockets between a client and a peer that stops reading hold.
+local STUCK_BODY <const> = 32 << 20
+
+--- Takes the head and some of the body of what `client` sends, and then no more, until the client is stuck. Returns
+--- how many bytes it took.
+local function take_until_stuck(client: Web.LoopbackClient, peer: Net.Conn): integer
+  local taken = 0
+  while taken < 1024 do taken = taken + #Test.chunk(peer) end
+  -- A socket still growing its buffer takes no byte for a moment too, so many looks in a row must agree.
+  local full = 0
+  local deadline = Clock.monotonic_ns() + Clock.seconds(5)
+  while full < 50 do
+    assert(Clock.monotonic_ns() < deadline, "the client was never stuck")
+    full = if Poll.writable(client.conn.fd, 0) then 0 else full + 1 end
+    assert(Clock.sleep(Clock.ms(1)))
+  end
+  return taken
+end
+
+--- A refusal that comes once the server has stopped taking the body is read while the body still waits to go out:
+--- the client that first sent it all would wait for room, and on BSD lose the reply to the close's reset. A
+--- `100 Continue` before it ends neither the reply nor the sending.
+local function test_the_loopback_client_reads_a_refusal_while_the_body_is_stuck()
+  local app = Web.app{ routes = {} }
+  Web.with_server(app, function(client: Web.LoopbackClient)
+    for _, interim in ipairs({ "", "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 103 Early Hints\r\n\r\n" }) do
+      local peer <close> = lone_peer(client)
+      if interim ~= "" then assert(peer:write(interim)) end
+      local refusing = Poll.spawn(function()
+        take_until_stuck(client, peer)
+        assert(peer:write("HTTP/1.1 413 Content Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"))
+      end)
+      local reply = assert(client:post("/up", { body = ("x"):rep(STUCK_BODY), content_type = "text/plain" }))
+      assert(reply.status == 413, tostring(reply.status))
+      assert(refusing:join())
+    end
+  end)
+end
+
+--- A server that takes a body late and then says nothing fails the request one limit after the body, not two.
+local function test_the_loopback_client_waits_once_for_a_server_silent_after_a_body()
+  local app = Web.app{ routes = {} }
+  Web.with_server(app, function(client: Web.LoopbackClient)
+    local peer <close> = lone_peer(client)
+    client:set_timeout(Clock.seconds(1))
+    local took_last = 0
+    local taking = Poll.spawn(function()
+      assert(Clock.sleep(Clock.ms(300)))
+      local taken = 0
+      while taken < STUCK_BODY do taken = taken + #Test.chunk(peer) end
+      took_last = Clock.monotonic_ns()
+    end)
+    local reply, why = client:post("/up", { body = ("x"):rep(STUCK_BODY), content_type = "text/plain" })
+    local waited = Clock.monotonic_ns() - took_last
+    assert(reply == nil and why.kind == "timeout", tostring(why))
+    assert(taking:join())
+    assert(waited < Clock.ms(1900), tostring(waited // Clock.ms(1)) .. " ms")
+  end)
+end
+
+--- A reply that keeps the connection is no answer where the server then takes none of the body.
+local function test_the_loopback_client_fails_when_the_body_is_never_taken()
+  local app = Web.app{ routes = {} }
+  Web.with_server(app, function(client: Web.LoopbackClient)
+    local peer <close> = lone_peer(client)
+    client:set_timeout(Clock.ms(200))
+    assert(peer:write("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"))
+    local reply, why = client:post("/up", { body = ("x"):rep(STUCK_BODY), content_type = "text/plain" })
+    assert(reply == nil and why.kind == "timeout", tostring(why))
+  end)
+end
+
+--- A cancelled request sends no more of its body, and leaves no connection on which a next request would be read as
+--- the rest of it.
+local function test_the_loopback_client_stops_sending_when_its_caller_is_cancelled()
+  local app = Web.app{ routes = {} }
+  Web.with_server(app, function(client: Web.LoopbackClient)
+    local peer <close> = lone_peer(client)
+    -- A reply that keeps the connection, so the request goes on for the body alone.
+    assert(peer:write("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"))
+    local why = ""
+    local asking = Poll.spawn(function()
+      local _, failure = client:post("/up", { body = ("x"):rep(STUCK_BODY), content_type = "text/plain" })
+      why = if failure ~= nil then failure.kind else "a reply" end
+    end)
+    local taken = take_until_stuck(client, peer)
+    asking:cancel()
+    assert(asking:join())
+    assert(why == "cancelled", why)
+    local _, closed = client:get("/next")
+    assert(tostring(closed):find("the connection is closed", 1, true) ~= nil,
+      "the connection was left in the middle of a body: " .. tostring(closed))
+    peer:set_timeout(Clock.seconds(5))
+    while true do
+      local piece = peer:read()!
+      if piece == false then break end
+      taken = taken + #piece
+    end
+    assert(taken < STUCK_BODY, "the whole body went out after the cancel")
   end)
 end
 

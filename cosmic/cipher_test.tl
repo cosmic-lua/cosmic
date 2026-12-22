@@ -381,8 +381,8 @@ local function test_seal_with_a_prefix_and_open_from_an_offset()
     local short, why = raw.open(algorithm, key, nonce, whole, nil, #whole - 14)
     assert(short == nil and why!.message:find("shorter than its tag", 1, true) ~= nil, tostring(why))
     assert(raw.open(algorithm, key, nonce, "", nil, 1) == nil)
-    Test.raises(function() local _ = raw.open(algorithm, key, nonce, whole, nil, 0) end, "starts past")
-    Test.raises(function() local _ = raw.open(algorithm, key, nonce, whole, nil, #whole + 2) end, "starts past")
+    Test.raises(function() local _, _ = raw.open(algorithm, key, nonce, whole, nil, 0) end, "starts past")
+    Test.raises(function() local _, _ = raw.open(algorithm, key, nonce, whole, nil, #whole + 2) end, "starts past")
   end
 end
 

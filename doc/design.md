@@ -473,7 +473,9 @@ calls (`mount`, `umount2`, `unshare`, `setns`, `chroot`) are real in
 every core, and have no [`cosmic.sys`] wrapper, because the sandbox
 tests need them on every core. They grant nothing a program could not
 do by starting `mount` or `unshare`. the kernel, and the filter of any
-sandbox the caller is in, are what refuse them.
+sandbox the caller is in, are what refuse them. Its `hold_waits` is real
+too, for [`cosmic.clock.testing`]: it swaps the functions that read a
+clock or wait, in the caller's own Lua state alone.
 
 ### the database
 
@@ -1421,11 +1423,13 @@ may be nil. a bounded type variable never is, `T is Some` among them.
 a test of the first local of `local v, why = f()` narrows the others.
 `match` takes a value apart by its type and no call by its lists.
 
-such a call is no statement (`failure_ignored`). its values are
+such a call is no statement, and is given to no single name that
+nothing reads (`local _ = f()`, `failure_ignored`). its values are
 bound, or they are discarded on purpose with
-`local _, _ = f()`. `assert(f())` gives the values of one list: the
-list whose first value is never nil or false, where every other list's
-is `nil` or `false`. the failure a library returns is a
+`local _, _ = f()`. a `<close>` local is never nil, for the same
+reason. `assert(f())` gives the values of one list: the list whose
+first value is never nil or false, where every other list's is `nil` or
+`false`. the failure a library returns is a
 [`cosmic.failure`]. it holds its message, the path it concerns and its
 errno, apart, with `tostring` for its text. a type changes only by a
 guard: `is` of a class or a tagged union, a narrowing declaration, or
@@ -2103,6 +2107,7 @@ with the status `proposed`.
 
 [`Child.start`]: ../cosmic/child/init.tl
 [`core/http.h`]: ../core/http.h
+[`cosmic.clock.testing`]: ../cosmic/clock/testing.tl
 [`cosmic.codec`]: ../cosmic/codec.tl
 [`cosmic.compress`]: ../cosmic/compress.tl
 [`cosmic.coverage`]: ../cosmic/coverage.tl

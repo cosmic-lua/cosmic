@@ -125,10 +125,10 @@ local function test_requests_take_a_classical_key_exchange_by_default()
         seen[#seen + 1] = line
         return { status = 404, body = "{}", headers = {} }
       end }
-    local _ = GithubDevice.start(CLIENT, opts)
-    local _ = GithubDevice.poll(CLIENT, "dc1", opts)
-    local _ = GithubDevice.refresh(CLIENT, "ghr_old", opts)
-    local _ = GithubDevice.login("ghu_abc", opts)
+    local _, _ = GithubDevice.start(CLIENT, opts)
+    local _, _ = GithubDevice.poll(CLIENT, "dc1", opts)
+    local _, _ = GithubDevice.refresh(CLIENT, "ghr_old", opts)
+    local _, _ = GithubDevice.login("ghu_abc", opts)
     local want = " " .. tostring(given ~= "false")
     local expected = table.concat({ "https://github.com/login/device/code" .. want,
       "https://github.com/login/oauth/access_token" .. want, "https://github.com/login/oauth/access_token" .. want,

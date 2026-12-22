@@ -5,6 +5,7 @@
 --- of ours sends.
 
 local Array = require("cosmic.array")
+local HeldClock = require("cosmic.clock.testing")
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local H2 = require("cosmic.http.h2")
@@ -540,6 +541,7 @@ local function test_a_preface_sent_slowly_is_closed_after_idle_ns()
 end
 
 local function test_a_reply_the_client_gives_no_window_is_reset_after_timeout_ns_despite_traffic()
+  local _time <close> = HeldClock.hold()
   local said = assert(Server.serving({ timeout_ns = Clock.ms(300), handle = function(_: Server.Request): Server.Reply
     return { status = 200, body = ("x"):rep(1000) }
   end }, function(address: Net.Address)
@@ -580,6 +582,7 @@ end
 --- longer than one that takes none of it: the reply is reset, and the
 --- connection, which opens no more streams, ends.
 local function test_a_reply_the_client_takes_a_byte_at_a_time_is_reset_and_the_connection_ends()
+  local _time <close> = HeldClock.hold()
   local said = assert(Server.serving({ timeout_ns = Clock.ms(300), idle_ns = Clock.seconds(60),
     handle = function(_: Server.Request): Server.Reply
       return { status = 200, body = ("x"):rep(1000) }
@@ -604,6 +607,7 @@ end
 --- A slow client is no stalled one: a reply that takes longer than
 --- `timeout_ns` in all arrives whole where 64 KiB of it at a time do not.
 local function test_a_reply_taken_slowly_but_steadily_outlasts_timeout_ns()
+  local _time <close> = HeldClock.hold()
   local piece, pieces = 64 * 1024, 4
   local said = assert(Server.serving({ timeout_ns = Clock.ms(1500), handle = function(_: Server.Request): Server.Reply
     return { status = 200, body = ("x"):rep(piece * pieces) }
@@ -649,6 +653,7 @@ end
 --- the one bound: a byte of window for the piece at hand does not begin it
 --- again.
 local function test_a_reader_whose_pieces_are_taken_a_byte_at_a_time_is_reset()
+  local _time <close> = HeldClock.hold()
   local said = assert(Server.serving({ timeout_ns = Clock.ms(300), idle_ns = Clock.seconds(60),
     handle = function(_: Server.Request): Server.Reply
       return { status = 200, body = Stream.from_string(("x"):rep(1000), 1) }
@@ -668,6 +673,7 @@ end
 --- A reply that waits its turn behind another, the client taking its
 --- 64 KiB in each `timeout_ns`, is not held to a pace of its own.
 local function test_a_reply_waits_behind_another_longer_than_timeout_ns()
+  local _time <close> = HeldClock.hold()
   local size, credit = 256 * 1024, 64 * 1024
   local said = assert(Server.serving({ timeout_ns = Clock.ms(1500), handle = function(_: Server.Request): Server.Reply
     return { status = 200, body = ("x"):rep(size) }
@@ -696,6 +702,7 @@ end
 --- promptly: not after the stalled one was reset, nor as it is, nor once the
 --- client gave it up.
 local function test_a_stalled_reply_costs_a_prompt_one_nothing()
+  local _time <close> = HeldClock.hold()
   local frame = 16384
   for _, case in ipairs({
       { late = Clock.ms(1300), credit = Clock.ms(0), cancelled = false },
@@ -753,6 +760,7 @@ end
 --- A reply that waited for most of the bound, and was given a byte before
 --- its end, is reset with the rest though its body is being read then.
 local function test_a_byte_before_the_bound_saves_no_reply()
+  local _time <close> = HeldClock.hold()
   local said = assert(Server.serving({ timeout_ns = Clock.seconds(1), idle_ns = Clock.seconds(60),
     handle = function(_: Server.Request): Server.Reply
       local body: Pausing = { reads = 0, skip = nil }
@@ -776,6 +784,7 @@ end
 --- A reply that waits for others to go out, and then finds the window they
 --- took closed, is bounded as one that waited for it from the first.
 local function test_a_window_that_closes_as_a_reply_waits_its_turn_bounds_the_reply()
+  local _time <close> = HeldClock.hold()
   local said = assert(Server.serving({ timeout_ns = Clock.ms(300), idle_ns = Clock.ms(300),
     handle = function(_: Server.Request): Server.Reply
       return { status = 200, body = ("x"):rep(8 * 1024 * 1024) }

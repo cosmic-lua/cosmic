@@ -14,7 +14,7 @@ local record Tally
 end
 
 local record test_report
-  --- Why a module's standing hits were dropped, in `stale` ([`internal.build.test`]'s `decode_hits`), where they were numbered
+  --- Why a module's standing hits were dropped, in `stale` ([`internal.build.test_hits`]'s `decode_hits`), where they were numbered
   --- in a text other than the run's: what follows "hits of" a module, or "its hits".
   other_text: string
 
@@ -512,7 +512,7 @@ end
 test_report.other_text = "came from runs on other text"
 
 --- How many modules `stale` names: those whose standing hits a run dropped,
---- each with why ([`internal.build.test`]'s `decode_hits`).
+--- each with why ([`internal.build.test_hits`]'s `decode_hits`).
 local function modules_left_out(stale: {string:string}): integer
   local count = 0
   for _ in pairs(stale) do
