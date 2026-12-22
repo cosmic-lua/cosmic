@@ -2519,6 +2519,11 @@ local function write_entry(d: Fs.Dir, name: string, mode: string, data: string):
   return true
 end
 
+--- `path`, taken from `dir` where it is relative.
+local function from_dir(dir: string, path: string): string
+  return if path:sub(1, 1) == "/" then path else dir .. "/" .. path end
+end
+
 --- `path` with no link and no `..` in it, as [`Fs.absolute`] makes it,
 --- where its last parts may not exist yet: the longest part of it that
 --- does is resolved, and the rest, which may hold no `.` or `..`, put
@@ -6597,13 +6602,30 @@ local class Repository is Git.Repo
   end
 
   --- The common directory with no link and no `..` in it, and the main
-  --- worktree's top where it can tell (a common directory named `.git`
-  --- is in it), for the checks that keep a removal out of them.
+  --- worktree's top where it can tell (`core.worktree` of its own config
+  --- names it, as in a submodule; else a common directory named `.git` is
+  --- in it), for the checks that keep a removal out of them.
   function common_and_main(self): (string, string?) | (nil, Failure)
     local common, trouble = Fs.absolute(self.commondir)
     if common == nil then return nil, trouble end
     local main: string? = nil
     if common:match("/%.git$") ~= nil then main = Fs.dirname(common) end
+    -- Read here, not taken from `local_config`: a linked worktree does not
+    -- read the main one's config.worktree.
+    local config: Config = {}
+    for _, name in ipairs({ "config", "config.worktree" }) do
+      local file = common .. "/" .. name
+      local text, _ = Fs.read(file)
+      if text ~= nil and (name == "config" or config_bool(config, "extensions.worktreeconfig", false)) then
+        local ok, ptrouble = parse_config(text, config, { file = file, gitdir = common, depth = 0, included = { files = 0 } })
+        if not ok then return nil, ptrouble end
+      end
+    end
+    local named = config_get(config, "core.worktree")
+    if named ~= nil then
+      local real, _ = sys.realpath(from_dir(common, named))
+      main = real or main
+    end
     return common, main
   end
 
@@ -6631,7 +6653,7 @@ local class Repository is Git.Repo
   end
 
   function worktrees(self): ({Git.Worktree}) | (nil, Failure)
-    local common, ctrouble = self:common_and_main()
+    local common, ctrouble = Fs.absolute(self.commondir)
     if common == nil then return nil, ctrouble end
     local dir = common .. "/worktrees"
     local names, ltrouble = Fs.list(dir)
@@ -6850,7 +6872,7 @@ local class Repository is Git.Repo
       end
     end
     -- An empty worktrees directory goes too, as git takes it out.
-    local common, _ = self:common_and_main()
+    local common, _ = Fs.absolute(self.commondir)
     if common ~= nil then local _, _ = sys.rmdir(common .. "/worktrees") end
     return pruned
   end
@@ -7004,8 +7026,18 @@ function Late.open(path?: string, plain?: boolean): (Repository) | (nil, Failure
   if config_bool(repo_config, "core.bare", false) and common_text == nil and not env_tree then
     return refuse("a bare repository has no worktree", commondir)
   end
-  if config_get(repo_config, "core.worktree") ~= nil and not env_tree then
-    return refuse("core.worktree is not supported", commondir)
+  -- git writes core.worktree in each submodule it makes, and may honor any
+  -- directory there. Here the worktree is always the one `.git` was found
+  -- in, so a config cannot lead a checkout elsewhere. Git passes over the
+  -- main worktree's in a linked one, but not under extensions.worktreeConfig.
+  local config_tree = config_get(repo_config, "core.worktree")
+  if config_tree ~= nil and not env_tree and
+      (common_text == nil or config_bool(repo_config, "extensions.worktreeconfig", false)) then
+    local named, _ = sys.realpath(from_dir(real_gitdir or gitdir, config_tree))
+    local real_top, _ = sys.realpath(top)
+    if named == nil or named ~= real_top then
+      return refuse("core.worktree is " .. config_tree .. ", not " .. top, commondir)
+    end
   end
   for name, values in pairs(repo_config) do
     local list = config[name]
@@ -7035,7 +7067,11 @@ end
 
 --- Opens the repository whose worktree holds `path` (default the
 --- current directory), looking up from it for `.git` as git does. A
---- bare repository is refused: this module works on a worktree.
+--- bare repository is refused: this module works on a worktree. So is
+--- one whose `core.worktree` names another directory than the worktree
+--- found so; a submodule's, as git writes it, names that one. It is not
+--- looked at where GIT_WORK_TREE names the worktree, nor in a linked
+--- worktree, except with `extensions.worktreeConfig`, as git does.
 ---
 --- The environment says what it does to git. GIT_DIR names the
 --- repository's own directory, and the worktree is then `path` (git:
