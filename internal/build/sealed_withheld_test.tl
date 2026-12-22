@@ -8,15 +8,16 @@ local Test = require("cosmic.test")
 
 Test.policy{}
 
---- Skips the calling test where its worker is not given the stores that withhold text: an unsandboxed worker (macOS,
---- COSMIC_TEST_SANDBOX=0) is given whole ones (doc/testing.md, "the pure store"), and one with no sealed database none of
---- its own. Whether it is sandboxed is asked of its start and not of the stores, so a store that wrongly holds text fails.
+--- Skips the calling test where its worker holds a database with all the text. An unsandboxed worker (macOS,
+--- COSMIC_TEST_SANDBOX=0) does: its stores are whole (doc/testing.md, "the pure store"). So does one not started on a
+--- sealed database, which holds the program's own. The start says which this is, not the stores: a store that wrongly
+--- holds text fails the test.
 local function skip_unless_withheld()
   if Sandbox.held() == nil then
     Test.skip("an unsandboxed worker's stores withhold no text", "sandbox")
   end
   if Test.relaunch().database == nil then
-    Test.skip("this worker does not run on a sealed database")
+    Test.skip("this worker does not run on a sealed database", "relaunch")
   end
 end
 
