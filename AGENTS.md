@@ -53,7 +53,7 @@ directory with the worktree.
    runs [`internal/build/tree_checks/`].
 3. A tool older than the tree rebuilds itself when a verb runs (`fix`,
    `test`, `docs` and the rest; not `--version`, `-e` or `-`, which note
-   on stderr that the tool is older than its checkout). A change to the core's C, `build.zig`, the launcher, the
+   on stderr that the tool is older than its checkout). A change to the core's C, `build.zig`, [`internal/build/vendor_libs.zig`], the launcher, the
    artifact format or a vendored pin or patch boots first. A failed boot
    stops the command: check its exit status, do not pipe it away.
 4. Test what you changed: `bin/cosmic test <their *_test.tl files>`.
@@ -135,4 +135,5 @@ change that moves the pin takes up the TODOs it unblocks: `bin/cosmic todos list
 [`internal/build/flow.tl`]: internal/build/flow.tl
 [`internal/build/paths.tl`]: internal/build/paths.tl
 [`internal/build/tree_checks/`]: internal/build/tree_checks/init.tl
+[`internal/build/vendor_libs.zig`]: internal/build/vendor_libs.zig
 [`Test.policy`]: cosmic/test.tl

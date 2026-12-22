@@ -42,10 +42,12 @@
 --- vendor trees, each named by its contents in the manifest; the files
 --- under core/ the release libraries read ([`VendorLibs.core`]), and none
 --- of the others there;
---- patch/zig-lib/, which changes zig's library; build.zig, which holds
---- the flags, and internal/build/aws_lc.zig, AWS-LC's file lists;
---- build.zig.zon; and bin/zig.pin, the compiler. A tree that
---- differs in any of them compiles the libraries, as it did before.
+--- patch/zig-lib/, which changes zig's library;
+--- internal/build/vendor_libs.zig, which holds the source lists, the flags
+--- and the targets, and internal/build/aws_lc.zig, AWS-LC's file lists;
+--- build.zig.zon; and bin/zig.pin, the compiler. build.zig is not one: it
+--- links what those compile. A tree that differs in any of them compiles
+--- the libraries, as it did before.
 ---
 --- Like [`internal/build/zig.tl`], which runs it, this runs standalone, against
 --- the running binary's own standard library, so it requires `cosmic.*`
@@ -77,7 +79,7 @@ local record VendorLibs
     bundles: {string:Bundle}
   end
   --- The libraries in each bundle, in the order the core links them
-  --- (build.zig's `vendor_library_names`, which internal/build/vendor_libs_test.tl
+  --- (internal/build/vendor_libs.zig's `vendor_library_names`, which internal/build/vendor_libs_test.tl
   --- holds this to).
   libraries: {string}
   --- The patched trees the libraries are compiled from.
@@ -86,7 +88,7 @@ local record VendorLibs
   --- directories (each ends in `/`) of which every file is read. A
   --- bundle holds no checked library, so core/checked-libc/ is not here.
   core: {string}
-  --- The release targets, by `uname` (build.zig's `targets`).
+  --- The release targets, by `uname` (internal/build/vendor_libs.zig's `targets`).
   records: string
   --- How a bundle or a pin is downloaded: Http.download, or a test's
   --- stand-in for the release.
@@ -149,7 +151,7 @@ function VendorLibs.key(root: string, manifest: string): string?, string
     if dir == nil then return nil, "the manifest names no patched " .. tree end
     lines[#lines + 1] = "tree " .. dir
   end
-  local files: mut {string} = { "build.zig", "internal/build/aws_lc.zig", "build.zig.zon", "bin/zig.pin" }
+  local files: mut {string} = { "internal/build/vendor_libs.zig", "internal/build/aws_lc.zig", "build.zig.zon", "bin/zig.pin" }
   local directories: mut {string} = { "patch/zig-lib/" }
   for _, path in ipairs(VendorLibs.core) do
     if String.ends_with(path, "/") then

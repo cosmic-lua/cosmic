@@ -117,7 +117,8 @@ end
 --- is one they run on, or lies under a directory of theirs; a path that only starts
 --- like one does not reach it.
 local function test_the_product_runs_where_a_path_changed_reaches_it(tmp: string)
-  for _, path in ipairs({ "ci/cosmic-driver.pin", "ci/fixtures/format_test.tl", "test/portable/tool.tl" }) do
+  for _, path in ipairs({ "ci/cosmic-driver.pin", "ci/fixtures/format_test.tl", "test/portable/tool.tl", "build.zig",
+      "internal/build/vendor_libs.zig" }) do
     assert(ChangedPaths.reaching_product("doc/a.md\0" .. path .. "\0") == path)
   end
   for _, listed in ipairs({ "", "ci/fixtures\0", "ci/fixture.tl.md\0", "core/text.c\0" }) do

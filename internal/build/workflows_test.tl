@@ -16,6 +16,7 @@ local flow = require("internal.build.flow")
 local String = require("cosmic.string")
 local Jobs = require("ci.jobs")
 local TrainSuites = require("ci.train_suites")
+local VendorLibs = require("internal.build.vendor_libs")
 
 --- The workflows and actions, and the programs and pins they name.
 Test.policy{
@@ -1708,6 +1709,37 @@ local function test_every_job_gates_the_run()
   end
 end
 
+--- What a manual run was given is text anyone who starts it chose: a script that holds the expression runs it as
+--- code. A step takes an input from its environment. The workflows' own steps are read here, not the local actions'.
+local function holds_an_input(script: string): boolean
+  for expression in script:lower():gmatch("%${{(.-)}}") do
+    -- `github.event` holds the inputs too, `github` whole or by index the event, and `env` what a step gave it; a name
+    -- such as github.event_name does not.
+    if expression:find("%f[%w_]inputs%f[^%w_]") ~= nil or expression:find("%f[%w_]env%f[^%w_]") ~= nil or
+        expression:find("github%.event%f[^%w_]") ~= nil or expression:find("github%s*[%[%)]") ~= nil then
+      return true
+    end
+  end
+  return false
+end
+
+local function test_no_script_holds_an_input()
+  for _, held in ipairs({ "x ${{ inputs.tests }}", "${{ Inputs['a'] }}", "${{ github.event.inputs.a }}", "${{ toJSON(github) }}", "${{ github['event'].a }}", "${{ env.TESTS }}" }) do
+    assert(holds_an_input(held), held)
+  end
+  for _, clean in ipairs({ "echo inputs", "${{ github.event_name }}", "${{ steps.x.outputs.inputs_sha }}" }) do
+    assert(not holds_an_input(clean), clean)
+  end
+  for path, workflow in pairs(decoded_workflows()) do
+    for job_name, job in pairs(workflow.jobs) do
+      for _, step in ipairs(job.steps) do
+        assert(not holds_an_input(step.run or ""), path .. " " .. job_name .. "'s step " .. tostring(step.name) ..
+            " holds an input in its script: give it to the step in `env`, and read the variable")
+      end
+    end
+  end
+end
+
 --- GitHub's default policy for a public repository starts no
 --- pull_request_target run: each ends in startup_failure, with no job and
 --- no log, so the check it holds never runs. A workflow takes pull_request instead.
@@ -1905,11 +1937,18 @@ local function test_the_vendor_part_hashes_the_trees_and_records_but_not_the_app
   local action = cache_names()
   local named = assert(action.runs.steps[1])
   local vendor = map_of(named.env)["VENDOR"]
-  assert(vendor == "${{ hashFiles('bin/zig.pin', 'build.zig', 'internal/build/aws_lc.zig', 'build.zig.zon', 'internal/build/zig.tl', " ..
+  assert(vendor == "${{ hashFiles('bin/zig.pin', 'build.zig', 'internal/build/aws_lc.zig', 'internal/build/vendor_libs.zig', 'build.zig.zon', 'internal/build/zig.tl', " ..
       "'vendor/**', '!vendor/tzdata/**', '!vendor/cacert/**', '!vendor/onecrl/**', '!vendor/htmx/**', '!vendor/htmx-ext-sse/**', '!vendor/wpt-url/**', '!vendor/html5lib-tokenizer/**', '!vendor/wpt-html-parsing/**', 'patch/**', " ..
-      "'core/ares_config.h', 'core/curl_config.h', 'core/xz_config/**', 'core/vendor_symbols.zig', " ..
+      "'core/ares_config.h', 'core/bytes.h', 'core/chars.h', 'core/curl_config.h', 'core/expat_config.h', " ..
+      "'core/simd_text.cpp', 'core/simd_text.h', 'core/xz_config/**', 'core/vendor_symbols.zig', " ..
       "'core/darwin-compat/**', 'core/checked-libc/**') }}", "the vendor cache hashes different inputs: " .. assert(vendor))
   for _, wanted in ipairs({ "'vendor/**'", "'patch/**'", "'build.zig'", "'internal/build/zig.tl'" }) do
+    assert(assert(vendor):find(wanted, 1, true), "the vendor part hashes no " .. wanted .. ": " .. assert(vendor))
+  end
+  -- What a prebuilt library's key reads under core/ is what the vendored libraries compile from there.
+  for _, path in ipairs(VendorLibs.core) do
+    local dir = path:match("^(core/[^/]+/)")
+    local wanted = "'" .. (if dir ~= nil then dir .. "**" else path end) .. "'"
     assert(assert(vendor):find(wanted, 1, true), "the vendor part hashes no " .. wanted .. ": " .. assert(vendor))
   end
   assert(not assert(vendor):find("internal/build/patch.tl", 1, true),
