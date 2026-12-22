@@ -1,4 +1,4 @@
---- `cosmic todos [--overlay DIR] [--oldest] [--json] [<command> ...]`: the TODOs of the tree, and
+--- `cosmic todos [--overlay DIR] [[--oldest] [--json] | <command> ...]`: the TODOs of the tree, and
 --- optionally a folder of JSON items beside them. `list [path | words...]`
 --- shows every `TODO:` comment in the tree, as file:line, with the date and commit git blames its
 --- first line on -- in a git repository only: elsewhere git is not

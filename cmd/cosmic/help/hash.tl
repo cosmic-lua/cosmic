@@ -27,8 +27,8 @@
 --- with its name escaped as above. `--quiet` prints only the failures.
 ---
 --- - BSD lines (`SHA256 (file) = hex`) and one-space separators are
----   malformed. A malformed line makes the exit 5, even when every
----   entry is OK. (GNU only warns, without `--strict`.)
+---   malformed. A malformed line makes the exit 5 when no digest is
+---   wrong. (GNU only warns, without `--strict`.)
 --- - A CRLF sums file leaves the CR in each name.
 --- - Each listed path is opened as given. A path that is not a regular
 ---   file is `FAILED open or read`. A sums file you do not trust can

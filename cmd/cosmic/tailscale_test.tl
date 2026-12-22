@@ -554,9 +554,9 @@ end
 local function test_file_send_names_a_target_and_streams_the_file(tmp: string)
   local json = run(tmp, { "file", "targets", "--json" })
   assert(json.code == 0, json.err)
-  for line in json.out:gmatch("([^\n]*)\n") do
-    assert(line:find('^{"addresses":%[.*"stable_id":"[^"]+"}$') ~= nil, line)
-  end
+  local _, targets = json.out:gsub('{"addresses":%[[^\n]*"stable_id":"[^"\n]+"}\n', "")
+  local _, lines = json.out:gsub("\n", "")
+  assert(targets == lines and lines > 1, json.out)
   local listed = run(tmp, { "file", "targets" })
   assert(listed.code == 0, listed.err)
   assert(listed.out == "alpha.tail1234.ts.net  nALPHA  100.64.0.2  macOS\n" ..

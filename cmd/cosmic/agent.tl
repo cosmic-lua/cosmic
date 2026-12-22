@@ -300,8 +300,8 @@ local standard: verb.Io = {
   env = Env.get,
 }
 
---- Writes `line` and its newline to standard output. A lost write goes unreported: `agent`'s exit status
---- does not depend on it.
+--- Writes `line` and its newline to standard output. A lost write goes unreported: the exit status of a
+--- turn does not depend on it.
 local function say(io: verb.Io, line: string)
   local _, _ = io.out(line .. "\n")
 end
@@ -1274,13 +1274,13 @@ local function sessions(r: Run, got: Flags.Parsed): integer
     r.io.err("sessions: none in " .. cwd(r))
     return bare.ok
   end
-  say(r.io, string.format("%4s  %-19s  %-17s  %4s  %7s  %7s  %s", "id", "started", "model", "msgs", "context", "cost",
-    "first prompt"))
+  local lines: mut {string} = { string.format("%4s  %-19s  %-17s  %4s  %7s  %7s  %s\n", "id", "started", "model", "msgs",
+    "context", "cost", "first prompt") }
   for _, e in ipairs(list) do
-    say(r.io, string.format("%4d  %-19s  %-17s  %4d  %7s  %7s  %s", e.id, e.started, e.model, e.messages,
-      tokens(e.context), string.format("$%.3f", e.cost), Show.brief(e.first)))
+    lines[#lines + 1] = string.format("%4d  %-19s  %-17s  %4d  %7s  %7s  %s\n", e.id, e.started, e.model, e.messages,
+      tokens(e.context), string.format("$%.3f", e.cost), Show.brief(e.first))
   end
-  return bare.ok
+  return bare.written(r.complain, r.io.out(table.concat(lines)))
 end
 
 --- `cosmic agent show`: a kept session as Markdown, the newest in this directory or the one `--session` names.

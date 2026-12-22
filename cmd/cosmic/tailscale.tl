@@ -47,9 +47,9 @@
 --- no daemon: they join a tailnet as a node of their own
 --- ([`cmd/cosmic/tailnet.tl`], loaded for them alone).
 ---
---- `--json` prints the result of `status`, `whois`, `ping`, `file
---- targets` or `file list` as JSON
---- object, the fields of [`cosmic.tailscale`]'s record. `--socket
+--- `--json` prints the result of `status`, `whois` or `ping` as a JSON
+--- object, the fields of [`cosmic.tailscale`]'s record, and `file targets`
+--- and `file list` as an object a line. `--socket
 --- <path>` names the daemon's socket, where it is not where
 --- [`Tailscale.connect`] looks; those that ask no daemon take neither.
 ---

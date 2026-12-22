@@ -57,7 +57,8 @@ local function report(binary: build_schema.Build, command: string, ask: Ask, ver
       log:complain("bom: " .. notice_trouble)
       return 5
     end
-    log:say(notices)
+    local said, why = log:say(notices)
+    if not said then return lost(why) end
     return passed(plural.count(#rows, "component"))
   end
   if command == "cyclonedx" then
@@ -68,7 +69,8 @@ local function report(binary: build_schema.Build, command: string, ask: Ask, ver
     end
     local path = ask.out
     if path == nil or path == "-" then
-      log:say(document)
+      local said, why = log:say(document)
+      if not said then return lost(why) end
       return passed(plural.count(#rows, "component"))
     end
     local written, write_trouble = Fs.write_output(path, document .. "\n")
