@@ -103,9 +103,7 @@ local function write(path: string, data: string) assert(Fs.write(path, data)) en
 --- The events whose run a suite may stand on verdicts in (`stands`): a
 --- push, main's or a branch's, a pull request's run, and the merge queue's run, which restores main's
 --- verdicts (.github/actions/leg-verdicts' "restore test verdicts") and so runs only what its
---- merge moved from what main's last run reached; main's push of each
---- leg takes that leg's queue verdicts of its commit too
---- (ci/queue_verdicts.tl). ci.yml gives main's daily scheduled
+--- merge moved from what main's last run reached. ci.yml gives main's daily scheduled
 --- run and a manual run `push` as well; the weekly run and a manual run
 --- with `every_test` are the backstop, running every test.
 --- A pull request's suites stand on main's verdicts as the queue's do, so
@@ -386,17 +384,6 @@ local function with_census(words: {string}): {string}
     if at == 1 then out[#out + 1] = "--census" end
   end
   return out
-end
-
---- Where share `share` (`I/N`) of the checked suite writes the C
---- functions its tests did not enter, under `temp` (RUNNER_TEMP):
---- `checked-unentered/share-I.txt`, which ci.yml's `checked` uploads for
---- the `ci` gate's join. Nil for a whole run, or with no `temp`.
-function Orchestration.checked_unentered(share?: string, temp?: string): string?
-  if share == nil or temp == nil then return nil end
-  local index = share:match("^(%d+)/%d+$")
-  if index == nil then return nil end
-  return temp .. "/checked-unentered/share-" .. index .. ".txt"
 end
 
 --- `words`, a suite's command, run as the share `share` (`I/N`) of its
@@ -774,8 +761,8 @@ local checked_suite_test_timeout_s <const> = "120"
 --- runs of 23 October 2026), and by November 1276 and 1289 s, past its deadline
 --- (the bound less `checked_margin_ns`, 1260 s; #4241, #4245). The bound is
 --- 1500 s; the merge queue and a manual run of a branch run the suite in three
---- shares (COSMIC_CI_NARROWING_SHARD), each well within it, and main's push and
---- the scheduled run whole, standing on the verdicts the last push saved.
+--- shares (COSMIC_CI_NARROWING_SHARD), each well within it, and the scheduled
+--- run and a manual run of main whole.
 local checked_narrowing_timeout_ns <const> = Clock.seconds(1500)
 local checked_narrowing_test_timeout_s <const> = "120"
 
@@ -1449,19 +1436,11 @@ local function checked_suite(c: Context, target: string, work: string,
   end
   -- The merge queue and a manual run of a branch run the suite in
   -- shares, each a job of its own (COSMIC_CI_CHECKED_SHARD, `I/N`;
-  -- ci.yml's `checked`). A share cannot check the C functions alone,
-  -- which only a whole run's tests all enter: it writes the ones its
-  -- tests did not enter (COSMIC_TEST_UNENTERED, [`checked_unentered`]),
-  -- and the `ci` gate fails for one no share entered
-  -- (ci/unentered.tl). Main's push and the scheduled run run it
-  -- whole.
+  -- ci.yml's `checked`). A share cannot check the C functions, which
+  -- only a whole run's tests all enter: the native suite does, and the
+  -- scheduled run, which runs this one whole.
   local share = named("COSMIC_CI_CHECKED_SHARD")
   local checked_env = Orchestration.deadlined(checked_run.env, checked_suite_timeout_ns, checked_margin_ns)
-  local unentered = Orchestration.checked_unentered(share, named("RUNNER_TEMP"))
-  if unentered ~= nil then
-    assert(Fs.mkdirs(unentered:match("^(.*)/[^/]*$") or "."))
-    checked_env = Maps.with(checked_env, { COSMIC_TEST_UNENTERED = unentered })
-  end
   s = logged(c, "checked suite", Orchestration.with_share(checked_argv, share),
     diagnostics .. "/checked-test.out", diagnostics .. "/checked-test.err",
     checked_suite_timeout_ns, c.root, checked_env)

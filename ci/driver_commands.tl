@@ -28,9 +28,8 @@ local Requeue = require("ci.requeue")
 local Review = require("ci.review")
 local ReviewOpen = require("ci.review_open")
 local State = require("ci.state")
-local Unentered = require("ci.unentered")
 local SuiteOutput = require("ci.suite_output")
-local QueueVerdicts = require("ci.queue_verdicts")
+local QueueRef = require("ci.queue_ref")
 local Verdicts = require("ci.verdicts")
 local ZigMirrors = require("ci.zig_mirrors")
 local ZigPrune = require("ci.zig_prune")
@@ -134,25 +133,10 @@ local commands: {string:Command} = {
     usage = "SINCE|whole", handler = Verdicts.trim_command },
   ["checks-seal"] = { about = "seal the tree checks' memo at PATH for a save: keep the rows used since SINCE, in one file",
     usage = "PATH [SINCE]", handler = ChecksSeal.command },
-  ["queue-run"] = { about = "name the merge-queue run that tested SHA and uploaded ARTIFACT, the verdicts main's push takes",
-    usage = "", handler = QueueVerdicts.find_command },
-  ["queue-base-run"] = { about = "name the merge-queue run that tested SHA, a queue entry's base, or a commit before it that HEAD holds, " ..
-      "and uploaded ARTIFACT, the verdicts the entry takes",
-    usage = "", handler = QueueVerdicts.find_base_command },
   ["queue-ref-caches"] = { about = "fail a merge-queue run whose own ref, GITHUB_REF, holds a cache, which only code it ran could have saved",
-    usage = "", handler = QueueVerdicts.ref_caches_command },
+    usage = "", handler = QueueRef.ref_caches_command },
   ["queue-head"] = { about = "say which commits a merge-queue run tests (the entry's) and where its pull request's branch is",
-    usage = "", handler = QueueVerdicts.head_command },
-  ["queue-tried-run"] = { about = "name the failed merge-queue run of HEAD_REF's pull request that uploaded ARTIFACT, the verdicts its next try takes",
-    usage = "", handler = QueueVerdicts.find_tried_command },
-  ["verdicts-merge"] = { about = "merge the verdicts in FROM, the merge queue's, into those restored",
-    usage = "FROM", handler = QueueVerdicts.merge_command },
-  ["verdicts-name"] = { about = "write VERDICTS, the verdict cache the queue's verdicts in DIR belong in, beside them",
-    usage = "DIR", handler = QueueVerdicts.name_command },
-  ["verdicts-key"] = { about = "name the verdict cache of LEG the merge queue's verdicts in DIR belong in, for the relay's save",
-    usage = "DIR LEG", handler = QueueVerdicts.key_command },
-  ["main-newest"] = { about = "say whether main is still SHA, so main's push of it saves the caches the relay keeps",
-    usage = "", handler = QueueVerdicts.newest_command },
+    usage = "", handler = QueueRef.head_command },
   ["zig-prune"] = { about = "remove the zig build outputs no manifest of a current step vouches for",
     usage = "", handler = ZigPrune.prune_command },
   ["zig-restat"] = { about = "take restored zig caches' new inodes into their manifests",
@@ -185,8 +169,6 @@ local commands: {string:Command} = {
     usage = "", handler = PrereleaseSweep.command },
   ["release-promote"] = { about = "each Monday, make the newest prerelease the latest release",
     usage = "", handler = ReleasePromote.command },
-  ["unentered-join"] = { about = "fail for a C function none of the checked suite's shares entered, from each share's list",
-    usage = "DIR", handler = Unentered.command },
   rebaseable = { about = "fail a pull request whose branch the merge queue's rebase could not land, as GitHub works it out; " ..
       "with --refuse, take it out of the queue and turn its auto-merge off",
     usage = "[--refuse]", spec = Rebaseable.spec(), options = Rebaseable.command },

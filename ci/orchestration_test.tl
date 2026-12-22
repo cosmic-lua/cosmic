@@ -1335,10 +1335,9 @@ local function test_the_checked_suite_runs_in_jobs_of_its_own_and_the_format_che
     local run = step.run or ""
     if run:find("cosmic-ci platform format", 1, true) ~= nil then
       formats = formats + 1
-      -- linux-x86_64's, on every run but main's push and the daily one,
-      -- whose commit the merge queue checked.
+      -- linux-x86_64's, on every run but the daily one, whose commit the
+      -- merge queue checked.
       assert(step["if"] == "matrix.leg == 'linux-x86_64' && (matrix.part == 'all' || matrix.part == 'check') && " ..
-          "github.event_name != 'push' && " ..
           "github.event.schedule != '41 3 * * 1-6'" and assert(step.env)["COSMIC_CI_FORMAT"] == "run",
         "the format check runs on another leg, or is skipped: " .. tostring(step["if"]))
     end
@@ -1602,16 +1601,6 @@ local function test_a_share_of_the_checked_suite_runs_only_its_share()
   assert(Orchestration.with_share(words, nil) == words and Orchestration.with_share(words, "") == words,
     "a whole run is given a share")
   assert(#words == 4, "the share was added to the caller's words")
-end
-
---- A share of the checked suite writes the C functions its tests did not enter under the runner's temporary
---- directory, one file a share, for the `ci` gate's join; a whole run, which checks them itself, writes none.
-local function test_a_share_names_where_it_writes_what_it_did_not_enter()
-  local Orchestration = require("ci.orchestration")
-  assert(Orchestration.checked_unentered("2/3", "/tmp/r") == "/tmp/r/checked-unentered/share-2.txt")
-  assert(Orchestration.checked_unentered(nil, "/tmp/r") == nil)
-  assert(Orchestration.checked_unentered("2/3", nil) == nil)
-  assert(Orchestration.checked_unentered("two", "/tmp/r") == nil)
 end
 
 --- The checked suite and the others alike ([`suite_run`]): the words are

@@ -223,7 +223,7 @@ null-argument and `_FORTIFY_SOURCE` checks, which musl's lack. a
 header the checked build force-includes would recover them.
 
 `bin/zig build sanitized` boots with that core and embeds it in the
-build directory's `sanitized/bin/cosmic`. main's push, the scheduled
+build directory's `sanitized/bin/cosmic`. the scheduled
 runs and a manual run build that checked artifact on every platform
 leg, and verify its embedded core bytes. the merge queue does both on
 linux-x86_64 alone. on all these runs, the `checked` job on linux-x86_64's host runs the

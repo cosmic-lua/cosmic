@@ -640,29 +640,27 @@ end
 --- `include` expression chooses between them: the merge queue's and a pull
 --- request's (`queue`), a push to main's (`push`), the scheduled run, a
 --- manual run of main and one that asks for macOS (`full`), and every other
---- manual run (`dispatch`: a branch's checks before the queue). An
---- include that names no `dispatch` list ([`FOUR_KINDS`]) gives it `full`'s.
+--- manual run (`dispatch`: a branch's checks before the queue). The
+--- checked job, which a pull request and a push skip, names the others
+--- ([`CHECKED_CHOICE`]).
 --- What else a manual run asks for to be `full` is the include's own
 --- (the platform job's `inputs.macos`); [`full_condition`] answers it.
 local KIND_CHOICE <const> = "^%${{ fromJSON%(github%.event_name == 'pull_request' && '(%[[^']-%])' || " ..
   "github%.event_name == 'merge_group' && '(%[[^']-%])' || github%.event_name == 'push' && '(%[[^']-%])' || " ..
   "%((github%.event_name == 'schedule' || github%.ref == 'refs/heads/main'[^)]-)%) && '(%[[^']-%])' || " ..
   "'(%[[^']-%])'%) }}$"
-local FOUR_KINDS <const> = "^%${{ fromJSON%(github%.event_name == 'pull_request' && '(%[[^']-%])' || " ..
-  "github%.event_name == 'merge_group' && '(%[[^']-%])' || github%.event_name == 'push' && '(%[[^']-%])' || " ..
+local CHECKED_CHOICE <const> = "^%${{ fromJSON%(github%.event_name == 'merge_group' && '(%[[^']-%])' || " ..
+  "%((github%.event_name == 'schedule' || github%.ref == 'refs/heads/main'[^)]-)%) && '(%[[^']-%])' || " ..
   "'(%[[^']-%])'%) }}$"
 
 --- What every run but a pull request's runs: the merge queue, main's
 --- push, the scheduled and a manual run.
 local PR_SKIPS <const> = "github.event_name != 'pull_request'"
+--- The runs of whole legs: the scheduled and a manual run.
+local FULL_RUNS <const> = "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'"
 --- How a job that restores a cache starts: in the merge queue, only where
 --- the merge-queue ref's check (`queue-ref`) passed.
 local QUEUE_REF <const> = "!cancelled() && (github.event_name != 'merge_group' || needs.queue-ref.result == 'success')"
---- A batch's pull request: a branch of this repository that internal/build/batch.tl
---- stacked (`claude/batch-*`), whose legs and driver check are skipped and
---- read as passed, the merge queue testing the batch.
-local BATCH_PR <const> = "github.event_name == 'pull_request' && " ..
-  "github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'claude/batch-')"
 --- The parts of a leg ([`expand`]'s `part`) a step runs in: a whole leg
 --- (`all`) runs every part; a pull request and the queue run some, each a job.
 local SUITE_PART <const> = "(matrix.part == 'all' || matrix.part == 'suite')"
@@ -768,8 +766,7 @@ local function expand(matrix: {string: Json.Value}, kind: string): {{string: str
   if include is string then
     local pr, queue, push, _, full, dispatch = include:match(KIND_CHOICE)
     if dispatch == nil then
-      pr, queue, push, full = include:match(FOUR_KINDS)
-      dispatch = full
+      queue, _, full, dispatch = include:match(CHECKED_CHOICE)
     end
     assert(dispatch ~= nil, "the include is chosen other than by the kind of run: " .. include)
     local chosen = if kind == "pr" then pr elseif kind == "queue" then queue elseif kind == "push" then push
@@ -820,6 +817,7 @@ local function full_condition(job: Job): string?
   local include = assert(Json.to_object(assert(assert(job.strategy).matrix)))["include"]
   if not (include is string) then return nil end
   local _, _, _, condition = include:match(KIND_CHOICE)
+  if condition == nil then _, condition = include:match(CHECKED_CHOICE) end
   return condition
 end
 
@@ -1576,10 +1574,7 @@ end
 --- A step that runs in a leg's container, through `leg-shell`, sees only
 --- the variables leg-container.sh hands it (GitHub's, the runner's and cosmic's own):
 --- any other a step's `env` sets stays on the runner, and the script
---- reads it empty. So the merge queue's `verdicts-name` once read no
---- VERDICTS, wrote no cache's name beside the verdicts, and the relay
---- (relay.yml) saved none for days while every queue run restored a
---- stale cache. Such a step names its variables as leg-shell passes
+--- reads it empty. Such a step names its variables as leg-shell passes
 --- them, or runs on the runner (`shell: sh`).
 local function test_a_step_in_a_leg_container_sets_only_what_leg_shell_passes()
   local passes = leg_shell_passes()
@@ -2011,7 +2006,7 @@ local function test_every_leg_has_its_promises_and_no_other_does()
   end
   local checked = job_of(ci_workflow().jobs, "checked")
   assert(map_of(checked.env)["COSMIC_WORKER"] == "${{ matrix.worker }}", "the checked job names its worker otherwise")
-  for _, kind in ipairs({ "queue", "push", "full", "dispatch" }) do
+  for _, kind in ipairs({ "queue", "full", "dispatch" }) do
     for _, entry in ipairs(legs_of(checked, kind)) do
       ran[assert(entry["worker"])] = true
     end
@@ -2091,8 +2086,8 @@ local function test_a_gating_download_is_tried_twice()
   assert(retries > 0, "no retried download found: the test reads nothing")
 end
 
---- A pull request runs linux-x86_64's suite and `check`; the merge queue a job for each part of a Linux leg it runs; a push to main the three
---- Linux legs whole; the daily scheduled run and a manual run of main all four. A leg has the same values whatever the
+--- A pull request runs linux-x86_64's suite and `check`; the merge queue a job for each part of a Linux leg it runs; a push to main a pull request's jobs and
+--- the two other Linux legs' suites; the daily scheduled run and a manual run of main all four. A leg has the same values whatever the
 --- run, every entry sets the same values, and alpine-x86_64,
 --- linux-x86_64's runner and target in the alpine image, is the only leg in
 --- that image.
@@ -2101,14 +2096,14 @@ local function test_each_kind_of_run_has_its_legs()
   assert(names_of(pr) == "check linux-x86_64", "a pull request's legs: " .. names_of(pr))
   -- None of the queue's is macOS's: 25 macOS jobs waiting for five runners held every entry (2026-12-22).
   assert(names_of(queue) == "alpine-x86_64 check linux-aarch64 linux-x86_64 product", "the queue's legs: " .. names_of(queue))
-  -- The product's boot of its own tree (the self-driven fixture's) proves the next pin: main's push and the daily run
+  -- The product's boot of its own tree (the self-driven fixture's) proves the next pin: the daily run and a manual run
   -- run it, the queue does not.
   assert(map_of(job_of(ci_workflow().jobs, "platform").env)["COSMIC_CI_SELF_BOOT"] ==
-      "${{ github.event_name == 'merge_group' && 'skip' || 'run' }}", "the queue runs the product's self-boot, or main does not")
+      "${{ github.event_name == 'merge_group' && 'skip' || 'run' }}", "the queue runs the product's self-boot, or a full run does not")
   local parts <const>: {string: string} = { check = "check", product = "product" }
   for name, job in pairs(queue) do
     local part = parts[name] or "suite"
-    local leg = assert(push[assert(job["leg"])], name .. " is of no leg a push runs")
+    local leg = assert(full[assert(job["leg"])], name .. " is of no leg a full run has")
     assert(job["part"] == part and (part == "suite" and job["leg"] == name or job["leg"] == "linux-x86_64"),
       name .. " runs " .. tostring(job["part"]) .. " of " .. tostring(job["leg"]))
     for _, key in ipairs({ "runner", "target", "image" }) do
@@ -2121,24 +2116,24 @@ local function test_each_kind_of_run_has_its_legs()
       assert(assert(queue[name])[key] == value, "a pull request runs " .. name .. " otherwise: " .. key)
     end
   end
-  -- macOS's caches are the daily run's to save.
-  assert(names_of(push) == "alpine-x86_64 linux-aarch64 linux-x86_64", "a push's legs: " .. names_of(push))
-  -- A suite job's zig build outputs are its boot's alone, saved apart (`<vendor>boot-`), so that the daily run, which
-  -- assembles the whole leg, still saves the leg's `<vendor>full-` entry.
+  -- So are a push's, which fills the caches both restore. macOS's are the daily run's to save.
+  assert(names_of(push) == "alpine-x86_64 check linux-aarch64 linux-x86_64", "a push's legs: " .. names_of(push))
+  for name, job in pairs(push) do
+    for key, value in pairs(job) do
+      assert(assert(queue[name])[key] == value, "a push runs " .. name .. " otherwise: " .. key)
+    end
+  end
   local zig_save = step_named(job_of(ci_workflow().jobs, "platform").steps, "save zig build outputs")
-  assert(tostring(with_of(zig_save)["key"]):find("matrix.part == 'suite' && format('{0}boot-", 1, true) ~= nil and
-      (zig_save["if"] or ""):find("format('{0}boot-', steps.setup.outputs.vendor)", 1, true) ~= nil,
-    "a suite job saves its boot as the leg's whole entry")
   -- A leg whose assemble fails after its boot (a fixture's limit, #4776) still saves what zig built, apart
   -- (`<vendor>part-`), and a later run restores it and saves the whole entry: else a cold-cache failure repeats on
   -- every run, as linux-aarch64's format-contract did on 20+ pushes.
   -- A run that restored such an entry of its core part and fails again saves none: one entry for a leg red for days.
-  assert((zig_save["if"] or ""):find("steps.boot.outcome == 'success' && (matrix.part == 'suite' || " ..
-      "steps.assemble.outcome == 'failure' && !startsWith(steps.setup.outputs.build-matched-key, " ..
-      "format('{0}part-{1}-', steps.setup.outputs.vendor, steps.setup.outputs.core)))", 1, true) ~= nil,
+  assert((zig_save["if"] or ""):find("steps.boot.outcome == 'success' && (" ..
+      "steps.assemble.outcome != 'failure' || !startsWith(steps.setup.outputs.build-matched-key, " ..
+      "format('{0}part-{1}-', steps.setup.outputs.vendor, steps.setup.outputs.core))", 1, true) ~= nil,
     "a leg whose assemble failed after its boot saves no zig build outputs, or saves them again on every red run: " ..
       tostring(zig_save["if"]))
-  assert(tostring(with_of(zig_save)["key"]):find("|| steps.assemble.outcome == 'failure' && format('{0}part-", 1, true) ~=
+  assert(tostring(with_of(zig_save)["key"]):find("steps.assemble.outcome == 'failure' && format('{0}part-", 1, true) ~=
       nil, "a failed assemble's zig build outputs are saved as the leg's whole entry")
   local zig_restore = step_named(local_action(LEG_SETUP).runs.steps, "restore zig build outputs")
   local restore_keys = tostring(with_of(zig_restore)["restore-keys"])
@@ -2178,7 +2173,6 @@ local function test_each_kind_of_run_has_its_legs()
     assert(count == #keys, name .. " sets other values than " .. table.concat(keys, ", "))
     for _, key in ipairs(keys) do
       assert(leg[key] ~= nil, name .. " has no " .. key)
-      assert((push[name] or leg)[key] == leg[key], name .. "'s " .. key .. " differs between runs")
     end
     local alpine = assert(leg["image"]):find("^ghcr%.io/cosmic%-lua/cosmic%-ci%-alpine@sha256:") ~= nil
     assert(alpine == (name == "alpine-x86_64"), name .. "'s image: " .. assert(leg["image"]))
@@ -2193,9 +2187,8 @@ local function test_each_kind_of_run_has_its_legs()
   assert(assert(platform.strategy)["fail-fast"] == false, "a failed leg cancels the others")
 end
 
---- The format check's runs: linux-x86_64's, on every run but main's push
---- and the daily one.
-local FORMAT_RUNS <const> = "matrix.leg == 'linux-x86_64' && " .. CHECK_PART .. " && github.event_name != 'push' && " ..
+--- The format check's runs: linux-x86_64's, on every run but the daily one.
+local FORMAT_RUNS <const> = "matrix.leg == 'linux-x86_64' && " .. CHECK_PART .. " && " ..
   "github.event.schedule != '41 3 * * 1-6'"
 
 --- The merge queue runs, before a change lands, the native suite of each Linux leg, the checks and the root tests, and
@@ -2212,16 +2205,14 @@ local function test_the_merge_queue_runs_each_part_in_a_job()
       "upload the attested product" }) do
     assert(step_named(steps, name)["if"] == WHOLE_LEG, name .. " runs other than in a whole leg")
   end
-  for _, name in ipairs({ "build local portable and checked artifacts",
-      "run runtime, launcher, rebuild, and identity regressions" }) do
-    assert(step_named(steps, name)["if"] == PRODUCT_PART, name .. " runs other than in a whole leg or `product`")
-  end
+  assert(step_named(steps, "run runtime, launcher, rebuild, and identity regressions")["if"] == PRODUCT_PART,
+    "the regressions run other than in a whole leg or `product`")
   for _, name in ipairs({ "name the built tool for the root tests", "run the root caller's tests as root" }) do
     assert(step_named(steps, name)["if"] == "matrix.leg == 'linux-x86_64' && " .. CHECK_PART,
       name .. " runs other than in a whole leg or `check`")
   end
   for _, name in ipairs({ "checked" }) do
-    assert(job_of(jobs, name)["if"] == QUEUE_REF .. " && " .. PR_SKIPS, name .. " is skipped in the merge queue")
+    assert(job_of(jobs, name)["if"] == QUEUE_REF .. " && " .. PR_SKIPS .. " && github.event_name != 'push'", name .. " is skipped in the merge queue")
   end
   -- Each job runs its part's phases, as GitHub would choose them.
   local named <const>: {string: Value} = {
@@ -2260,15 +2251,13 @@ local function test_the_merge_queue_runs_each_part_in_a_job()
     "the format check runs elsewhere than on linux-x86_64, or in assemble too")
 end
 
---- Main moves only through the merge queue, so main's push tests the very
---- commit the queue just checked: it repeats not the format check. ci/'s
---- tests are the tree's, run in each leg's suite, so no step or job runs
---- them apart on the pinned driver.
-local function test_mains_push_repeats_nothing_the_queue_checked()
+--- ci/'s tests are the tree's, run in each leg's suite, so no step or job
+--- runs them apart on the pinned driver.
+local function test_cis_tests_run_in_the_suites_alone()
   local jobs = ci_workflow().jobs
   local steps = job_of(jobs, "platform").steps
   local base = step_named(steps, "find the base the markers are held to")
-  assert(base["if"] == FORMAT_RUNS, "the markers' base is found on main's push: " .. tostring(base["if"]))
+  assert(base["if"] == FORMAT_RUNS, "the markers' base is found on other runs than the format check's: " .. tostring(base["if"]))
   assert(step_named(steps, "name the base the ceilings are held to")["if"] ==
       "matrix.leg == 'linux-x86_64' && steps.ceilings-base.outputs.sha != ''",
     "a leg but linux-x86_64 holds the ceilings to a base")
@@ -2319,19 +2308,16 @@ local function conjuncts(condition: string): {string}
 end
 
 --- Only main's push and the weekly run save a cache (COSMIC_CI_SAVES):
---- every save ANDs it at the top of its own condition. Two things are
---- relayed between runs: main's push of a commit takes the verdicts the
---- merge queue's run of the same commit reached (ci/queue_verdicts.tl),
---- and the memo of its tree checks (internal/build/check_memo.tl).
---- No other step downloads another run's artifacts, only the jobs that
---- relay verdicts read the runs (`actions: read`), and none holds
---- `actions: write`.
-local function test_only_main_saves_and_only_the_queue_relays_to_main()
+--- every save ANDs it at the top of its own condition. No step downloads
+--- another run's artifacts: main's caches are all one run takes from
+--- another. Only the jobs that list the queue ref's caches read
+--- `actions`, and none writes it.
+local function test_only_main_saves_and_no_run_takes_anothers_artifacts()
   local ci = ci_workflow()
   assert(map_of(ci.env)["COSMIC_CI_SAVES"] == MAIN_SAVES, "the saves' condition: " .. tostring(map_of(ci.env)["COSMIC_CI_SAVES"]))
   for name, job in pairs(ci.jobs) do
     local actions = map_of(job.permissions)["actions"]
-    assert(actions == nil or ((name == "platform" or name == "checked" or name == "queue-ref" or name == "ci") and actions == "read"), name .. " holds actions permission")
+    assert(actions == nil or ((name == "queue-ref" or name == "ci") and actions == "read"), name .. " holds actions permission")
     for _, step in ipairs(job.steps) do
       local condition = step["if"] or ""
       if (step.uses or ""):find("actions/cache/save@", 1, true) ~= nil then
@@ -2341,132 +2327,10 @@ local function test_only_main_saves_and_only_the_queue_relays_to_main()
         end
         assert(held, name .. "'s " .. tostring(step.name) .. " saves off main: " .. condition)
       end
-      assert(with_of(step)["run-id"] == nil or step.id == "queue-download" or step.id == "tried-download" or step.id == "queue-checks" or
-          step.id == "queue-compiles",
+      assert(with_of(step)["run-id"] == nil,
         name .. "'s " .. tostring(step.name) .. " takes another run's artifact")
     end
   end
-  -- Each verdicts' save holds the saves' condition itself: the queue trims them too, for the
-  -- relay and the next try, and a save on a queue ref fails the run (`queue-ref`).
-  for _, name in ipairs(LEG_JOBS) do
-    local save = step_named(job_of(ci.jobs, name).steps, "save test verdicts")
-    assert((save["if"] or ""):find(SAVES, 1, true) ~= nil, name .. " saves its verdicts in the queue: " .. tostring(save["if"]))
-  end
-end
-
---- A merge-queue entry takes in the verdicts its base's queue run left
---- (ci/queue_verdicts.tl's `find_base`), after main's cache and before
---- its failed try's, so a try's own rows win. Only where the job names
---- the base's artifact (`base`, else a passed try's, `passed`): each
---- checked and narrowing share reads the same share's upload of the
---- base's run, which it uploads passing or failing. Only in the queue,
---- by the artifact's id the lookup checked, and never failing the job.
-local function test_a_queue_entry_stands_on_its_bases_verdicts()
-  local steps = local_action(LEG_VERDICTS).runs.steps
-  local _, restore_at = step_with_id(steps, "verdicts-restore")
-  local find, find_at = step_with_id(steps, "base-run")
-  local download, download_at = step_with_id(steps, "base-download")
-  local taken, taken_at = step_named(steps, "take in the base's verdicts")
-  local _, tried_at = step_with_id(steps, "tried-run")
-  assert(restore_at < find_at and find_at < download_at and download_at < taken_at and taken_at < tried_at,
-    "the base's verdicts are taken in out of order")
-  local env = map_of(find.env)
-  -- On the runner's own shell: a leg's container takes in only some of the step's env.
-  assert(find["if"] == "github.event_name == 'merge_group' && (inputs.base != '' || inputs.passed != '')" and
-      find["continue-on-error"] == true and
-      find.shell == "sh" and env["SHA"] == "${{ github.event.merge_group.base_sha }}" and
-      env["ARTIFACT"] == "${{ inputs.base || inputs.passed }}" and env["GH_TOKEN"] == "${{ github.token }}" and
-      (find.run or ""):find("cosmic-ci queue-base-run", 1, true) ~= nil,
-    "the base run's lookup")
-  assert(download["if"] == "steps.base-run.outputs.artifact != ''" and download["continue-on-error"] == true and
-      with_of(download)["name"] == nil and param(download, "artifact-ids") == "${{ steps.base-run.outputs.artifact }}" and
-      with_of(download)["merge-multiple"] == true and param(download, "run-id") == "${{ steps.base-run.outputs.run }}",
-    "the base's verdicts' download")
-  assert(taken["if"] == "steps.base-download.outcome == 'success'" and taken["continue-on-error"] == true and
-      taken.shell == "${{ inputs.shell }}" and
-      (taken.run or ""):find("cosmic-ci verdicts-merge \"" .. param(download, "path") .. "\"", 1, true) ~= nil,
-    "the base's verdicts are taken in otherwise")
-  for _, job_name in ipairs({ "checked" }) do
-    local job_steps = job_of(ci_workflow().jobs, job_name).steps
-    local verdicts = step_with_id(job_steps, "verdicts")
-    local upload = step_named(job_steps, "upload what this try in the merge queue reached")
-    assert(param(verdicts, "base") == "queue-tried-verdicts-${{ matrix.name }}" and
-        param(upload, "name") == param(verdicts, "base") and
-        param(verdicts, "tried") == "queue-tried-verdicts-${{ matrix.name }}",
-      job_name .. " does not read the same share of its base's run")
-  end
-end
-
---- A merge-queue run takes in what the last failed try of its pull
---- request reached, before each job's suite: what each release leg, checked
---- shard and the narrowing suite uploaded under the job's own name, or a
---- release leg's suite's verdicts for main's push. None of the steps takes
---- part outside the queue or fails the job.
-local function test_a_queue_try_stands_on_its_pull_requests_last_failed_try()
-  -- Each job that runs a suite in the queue: its suite step, its artifact, what its upload
-  -- of its rows waits on, and the artifact it reads where a try passed in a run that
-  -- failed. A release leg's suite that passed left them for main's push
-  -- ("upload the merge queue's verdicts"); the others upload theirs passing or failing.
-  local release = "${{ matrix.part == 'suite' && " ..
-    "format('queue-verdicts-{0}', matrix.leg) || '' }}"
-  for _, leg in ipairs({
-      { "platform", "release-suite", "queue-tried-verdicts-${{ matrix.name }}", "job.status == 'failure' && ", release },
-      { "checked", "checked-suite", "queue-tried-verdicts-${{ matrix.name }}", "", "" },
-      { "checked", "checked-narrowing", "queue-tried-verdicts-${{ matrix.name }}", "", "" } }) do
-    local job_name, suite, name, waits, passed = leg[1]!, leg[2]!, leg[3]!, leg[4]!, leg[5]!
-    local steps = job_of(ci_workflow().jobs, job_name).steps
-    local verdicts, verdicts_at = step_with_id(steps, "verdicts")
-    local _, suite_at = step_with_id(steps, suite)
-    local trim, trim_at = step_with_id(steps, "verdicts-trim")
-    local upload, upload_at = step_named(steps, if waits == "" then "upload what this try in the merge queue reached"
-      else "upload what this failed try in the merge queue reached" end)
-    assert(verdicts_at < suite_at and trim_at < upload_at, "the tried verdicts are taken in out of order")
-    assert(verdicts.uses == LEG_VERDICTS and param(verdicts, "tried") == name and
-        (passed == "" and with_of(verdicts)["passed"] == nil or with_of(verdicts)["passed"] == passed), job_name .. " looks for another try's verdicts")
-    assert(trim["if"] == "always() && steps.setup.outcome == 'success' && " ..
-        "(env.COSMIC_CI_SAVES == 'true' || github.event_name == 'merge_group')", job_name .. "'s trim: " .. tostring(trim["if"]))
-    assert((trim.run or ""):find("(job.status == 'success' || github.event_name == 'merge_group') && " ..
-        "steps.setup.outputs.since || 'whole'", 1, true) ~= nil, "a failed try uploads the rows it restored")
-    assert(upload["if"] == "always() && github.event_name == 'merge_group' && " .. waits ..
-        "steps.verdicts-trim.outputs.digest != ''" and upload["continue-on-error"] == true and
-        param(upload, "name") == name and param(upload, "path") == "${{ runner.temp }}/verdicts/*.db" and
-        with_of(upload)["retention-days"] == 1,
-      "the tried verdicts' upload: " .. tostring(upload["if"]))
-    assert(map_of(job_of(ci_workflow().jobs, job_name).permissions)["actions"] == "read", job_name .. " cannot read the runs")
-  end
-  local steps = local_action(LEG_VERDICTS).runs.steps
-  local find, find_at = step_with_id(steps, "tried-run")
-  local download, download_at = step_with_id(steps, "tried-download")
-  local taken, taken_at = step_named(steps, "take in the last failed try's verdicts")
-  local _, restore_at = step_with_id(steps, "verdicts-restore")
-  assert(restore_at < find_at and find_at < download_at and download_at < taken_at,
-    "the tried verdicts are taken in out of order")
-  local env = map_of(find.env)
-  -- On the runner's own shell: a leg's container takes in only some of the step's env.
-  assert(find["if"] == "github.event_name == 'merge_group'" and find["continue-on-error"] == true and find.shell == "sh" and
-      env["ARTIFACT"] == "${{ inputs.tried }}" and env["HEAD_REF"] == "${{ github.event.merge_group.head_ref }}" and
-      env["RUN_ID"] == "${{ github.run_id }}" and env["BASE_SHA"] == "${{ github.event.merge_group.base_sha }}" and
-      env["SHA"] == "${{ github.sha }}" and env["GH_TOKEN"] == "${{ github.token }}" and
-      env["PASSED_ARTIFACT"] == "${{ inputs.passed }}" and
-      (find.run or ""):find("cosmic-ci queue-tried-run", 1, true) ~= nil,
-    "the tried run's lookup")
-  -- By the artifact's id, which the lookup checked, not its name: an
-  -- attempt again uploads another of the same name.
-  assert(download["if"] == "steps.tried-run.outputs.artifact != ''" and download["continue-on-error"] == true and
-      with_of(download)["name"] == nil and with_of(download)["pattern"] == nil and
-      param(download, "artifact-ids") == "${{ steps.tried-run.outputs.artifact }}" and
-      with_of(download)["merge-multiple"] == true and param(download, "run-id") == "${{ steps.tried-run.outputs.run }}",
-    "the tried verdicts' download")
-  assert(taken["if"] == "steps.tried-download.outcome == 'success'" and taken["continue-on-error"] == true and
-      (taken.run or ""):find("cosmic-ci verdicts-merge \"" .. param(download, "path") .. "\"", 1, true) ~= nil,
-    "the tried verdicts are taken in otherwise")
-  -- The lookup reads a tried run's ref checks by these names
-  -- (QueueVerdicts.REF_JOB, GATE_JOB, the key of a job with no name, and
-  -- RECHECK_STEP); a name changed here turns the lookup off.
-  local jobs = ci_workflow().jobs
-  assert(job_of(jobs, "queue-ref").name == "merge-queue ref" and job_of(jobs, "ci").name == nil,
-    "the tried run's ref job, or the gate, is named otherwise")
-  local _ = step_named(job_of(jobs, "ci").steps, "refuse a cache the merge-queue ref saved, after every job")
 end
 
 --- A merge-queue run whose own ref holds a cache runs no job that
@@ -2527,14 +2391,13 @@ local function test_a_queue_run_refuses_its_own_refs_caches()
       map_of(recheck.env)["GH_TOKEN"] == "${{ github.token }}" and
       (recheck.run or ""):find("cosmic-ci queue-ref-caches", 1, true) ~= nil and fetch["if"] == "github.event_name == 'merge_group'" and
       (fetch.run or ""):find("cosmic-driver.sh", 1, true) ~= nil and fetch_at < recheck_at and recheck_at < passed_at and
-      passed_at < action_at and (action["if"] or ""):find("github.event_name != 'merge_group'", 1, true) ~= nil,
+      passed_at < action_at and action["if"] == FULL_RUNS,
     "the gate checks the queue ref's caches otherwise")
   -- In the queue the gate restores nothing: each restore it has runs on other events alone.
   for _, step in ipairs(ci.steps) do
     local uses = step.uses or ""
     if restores_cache(uses) then
-      assert((step["if"] or ""):find("github.event_name != 'merge_group'", 1, true) ~= nil and
-          (step["if"] or ""):find("||", 1, true) == nil, "the gate restores in the merge queue: " .. tostring(step.name))
+      assert(step["if"] == FULL_RUNS, "the gate restores in the merge queue: " .. tostring(step.name))
     end
   end
   local summary = step_named(ci.steps, "summarize provenance operations")
@@ -2545,235 +2408,44 @@ local function test_a_queue_run_refuses_its_own_refs_caches()
     "the queue ref's caches cannot be listed")
 end
 
-local function relay_workflow(): Workflow
-  return (assert(decoded_workflows()[DIR .. "/relay.yml"]))
-end
-
---- The format check stands on the memo of the tree checks main keeps,
---- apart from the compiles: restored before the check, and, in the queue,
---- sealed and uploaded once the check passed. The relay of the commit
---- (relay.yml) downloads that, holds it to a memo with rows, and saves it;
---- main's push, which runs no format check, takes no part. No step of the
---- relay fails it.
-local function test_the_format_check_takes_the_queues_memo_through_main()
+--- The format check stands on the memo of the tree checks main keeps, apart from the compiles: restored before the check,
+--- and, on a run that saves, sealed and saved once the check passed.
+local function test_the_format_check_stands_on_mains_memo()
   local steps = job_of(ci_workflow().jobs, "platform").steps
   local _, compiles_at = step_with_id(steps, "compiles-restore")
   local restore, restore_at = step_named(steps, "restore the tree checks' memo")
   local _, format_at = step_with_id(steps, "format")
   local seal, seal_at = step_with_id(steps, "checks-seal")
-  local upload, upload_at = step_named(steps, "upload the merge queue's tree checks memo")
-  assert(compiles_at < restore_at and restore_at < format_at and format_at < seal_at and seal_at < upload_at,
-    "the memo is made and uploaded out of order")
-  for _, step in ipairs(steps) do
-    local uses = step.uses
-    assert(with_of(step)["name"] ~= "queue-checks-${{ matrix.leg }}" or uses == nil or
-        uses:find("actions/upload-artifact@", 1, true) ~= nil,
-      "main's push takes the queue's memo: " .. tostring(step.name))
-  end
+  local save, save_at = step_named(steps, "save the tree checks' memo")
+  assert(compiles_at < restore_at and restore_at < format_at and format_at < seal_at and seal_at < save_at,
+    "the memo is made and saved out of order")
   local file = "${{ runner.temp }}/cache/cosmic/build/checks.db"
   -- The memo is apart from the compiles, whose save takes their whole directory.
   assert(param(step_named(steps, "save compiles and parses"), "path") == "${{ runner.temp }}/build-cache")
-  assert(seal["if"] == "github.event_name == 'merge_group' && steps.format.outcome == 'success'" and
+  assert(seal["if"] == SAVES .. " && steps.format.outcome == 'success'" and
       seal["continue-on-error"] == true and (seal.run or ""):find("cosmic-ci checks-seal \"" .. file .. "\" \"${{ steps.setup.outputs.since }}\"", 1, true) ~= nil,
-    "the queue seals its memo otherwise: " .. tostring(seal.run))
+    "the memo is sealed otherwise: " .. tostring(seal["if"]))
   assert(restore["if"] == FORMAT_RUNS and param(restore, "path") == file and
       param(restore, "key") == "checks-${{ matrix.leg }}-", "the memo's restore: " .. tostring(restore["if"]))
-  assert(upload["if"] == "steps.checks-seal.outcome == 'success'" and
-      param(upload, "path") == file and param(upload, "name") == "queue-checks-${{ matrix.leg }}" and
-      upload["continue-on-error"] == true, "the memo's upload: " .. tostring(upload["if"]))
-  local relayed = job_of(relay_workflow().jobs, "relay").steps
-  local _, find_at = step_with_id(relayed, "queue-run")
-  local download, download_at = step_with_id(relayed, "queue-checks")
-  local held, held_at = step_with_id(relayed, "queue-checks-held")
-  local save, save_at = step_named(relayed, "save the tree checks' memo")
-  assert(find_at < download_at and download_at < held_at and held_at < save_at, "the memo is relayed out of order")
-  -- linux-x86_64's `check` job alone seals the memo, so the other legs' relays look for none.
-  assert(download["if"] == "matrix.leg == 'linux-x86_64' && steps.queue-run.outputs.run != ''" and
-      download["continue-on-error"] == true and param(download, "name") == "queue-checks-linux-x86_64" and
-      param(download, "path") == "${{ runner.temp }}/cache/cosmic/build" and
-      param(download, "run-id") == "${{ steps.queue-run.outputs.run }}", "the memo's download")
-  assert(held["if"] == "steps.queue-checks.outcome == 'success'" and held["continue-on-error"] == true and
-      (held.run or ""):find("cosmic-ci checks-seal \"" .. file .. "\"", 1, true) ~= nil, "the relay holds the memo otherwise")
-  assert(save["if"] == "steps.queue-checks-held.outcome == 'success'" and param(save, "path") == file and
-      param(save, "key") == "checks-linux-x86_64-${{ github.sha }}" and save["continue-on-error"] == true,
-    "the memo's save: " .. tostring(save["if"]))
+  assert(save["if"] == SAVES .. " && steps.checks-seal.outcome == 'success'" and param(save, "path") == file and
+      param(save, "key") == "checks-${{ matrix.leg }}-${{ github.sha }}", "the memo's save: " .. tostring(save["if"]))
 end
 
---- Main's push boots on the compiles and parses of the queue's run of its
---- commit, in place of the entry it restored, and leaves their save to the
---- relay (relay.yml), which saves them a minute after the merge; main's own
---- save is then skipped. The queue uploads them where its native suite
---- passed, as main's save would keep them; the relay never fails a job.
-local function test_mains_push_saves_the_queues_compiles_at_once()
+--- `check` shares linux-x86_64's caches with its suite job, which alone saves them: `check` runs no suite, so what it
+--- used of the verdicts and compiles would be saved as the newest, and holds none. linux-x86_64's suite job on main's
+--- push also assembles, so the queue's `product` and checked jobs find their cores built.
+local function test_check_leaves_the_legs_saves_to_the_suite()
   local steps = job_of(ci_workflow().jobs, "platform").steps
-  local _, find_at = step_with_id(steps, "queue-run")
-  local _, restore_at = step_with_id(steps, "compiles-restore")
-  local download, download_at = step_with_id(steps, "queue-compiles")
-  local taken, taken_at = step_with_id(steps, "queue-compiles-taken")
-  local _, boot_at = step_with_id(steps, "boot")
-  local trim, trim_at = step_with_id(steps, "compiles-trim")
-  local upload, upload_at = step_named(steps, "upload the merge queue's compiles and parses")
-  local late = step_named(steps, "save compiles and parses")
-  assert(find_at < download_at and restore_at < download_at and download_at < taken_at and taken_at < boot_at and
-      trim_at < upload_at, "the compiles are taken in out of order")
-  local dir = "${{ runner.temp }}/build-cache"
-  assert(download["if"] == "steps.queue-run.outputs.run != ''" and download["continue-on-error"] == true and
-      param(download, "name") == "queue-compiles-${{ matrix.leg }}" and
-      param(download, "run-id") == "${{ steps.queue-run.outputs.run }}" and param(download, "path") ~= dir,
-    "the compiles' download")
-  assert(taken["if"] == "steps.queue-compiles.outcome == 'success'" and taken["continue-on-error"] == true,
-    "the compiles are taken in otherwise")
-  assert(trim["if"] == "always() && steps.setup.outcome == 'success' && (" .. SAVES .. " || github.event_name == 'merge_group')",
-    "the compiles' trim: " .. tostring(trim["if"]))
-  assert(upload["if"] == "github.event_name == 'merge_group' && job.status == 'success' && " ..
-      "steps.release-suite.outcome == 'success' && steps.compiles-trim.outputs.digest != ''" and
-      upload["continue-on-error"] == true and param(upload, "path") == dir and
-      param(upload, "name") == "queue-compiles-${{ matrix.leg }}", "the compiles' upload: " .. tostring(upload["if"]))
-  -- The trim runs in the queue too, so main's own save holds the saves' condition itself. Where it took the queue's
-  -- compiles it saves them under the relay's name, which a relay that saved them leaves as it is, and a push main
-  -- moved past saves none.
-  assert(late["if"] == "always() && " .. SAVES .. " && steps.main-newest.outputs.newest != 'false' && " ..
-      "steps.release-suite.outcome == 'success' && steps.compiles-trim.outputs.digest != '' && " ..
-      "steps.compiles-restore.outputs.cache-matched-key != format('compiles-{0}-{1}', matrix.leg, steps.compiles-trim.outputs.digest)",
-    "main's own save of the compiles: " .. tostring(late["if"]))
-  assert(param(late, "key") == "${{ steps.queue-compiles-taken.outcome == 'success' && " ..
-      "format('compiles-{0}-queue-{1}', matrix.leg, github.sha) || " ..
-      "format('compiles-{0}-{1}', matrix.leg, steps.compiles-trim.outputs.digest) }}", "main's own compiles' name")
-  local newest, newest_at = step_with_id(steps, "main-newest")
-  local _, late_at = step_named(steps, "save compiles and parses")
-  local _, verdicts_at = step_named(steps, "save test verdicts")
-  local _, moved_at = step_named(steps, "tear down the leg")
-  assert(newest_at < moved_at and moved_at < late_at and moved_at < verdicts_at and
-      newest["if"] == "always() && steps.queue-run.outcome != 'skipped' && steps.setup.outcome == 'success'" and
-      newest["continue-on-error"] == true and map_of(newest.env)["SHA"] == "${{ github.sha }}" and
-      (newest.run or ""):find("cosmic-ci main-newest", 1, true) ~= nil, "a push asks otherwise whether main moved")
-  assert((step_named(steps, "save test verdicts")["if"] or ""):find("steps.main-newest.outputs.newest != 'false'", 1, true) ~= nil,
-    "a push main moved past saves its verdicts")
-  local relayed = job_of(relay_workflow().jobs, "relay").steps
-  local _, relay_find_at = step_with_id(relayed, "queue-run")
-  local fetched, fetched_at = step_with_id(relayed, "queue-compiles")
-  local save, save_at = step_named(relayed, "save the merge queue's compiles and parses")
-  assert(relay_find_at < fetched_at and fetched_at < save_at, "the compiles are relayed out of order")
-  assert(fetched["if"] == "steps.queue-run.outputs.run != ''" and fetched["continue-on-error"] == true and
-      param(fetched, "name") == "queue-compiles-${{ matrix.leg }}" and param(fetched, "path") == dir and
-      param(fetched, "run-id") == "${{ steps.queue-run.outputs.run }}", "the relay's download of the compiles")
-  assert(save["if"] == "steps.queue-compiles.outcome == 'success'" and save["continue-on-error"] == true and
-      param(save, "path") == dir and param(save, "key") == "compiles-${{ matrix.leg }}-queue-${{ github.sha }}",
-    "the relay's save of the compiles")
-end
-
---- The relay runs on main's pushes alone, apart from ci.yml's concurrency,
---- one at a time and never cancelled: it reads the runs (`actions: read`)
---- and holds no write. It saves the queue's verdicts under the cache the
---- queue's own host named (driver.tl verdicts-name, verdicts-key), merged
---- into main's newest of that cache, and no step fails the job.
-local function test_the_relay_saves_the_queues_verdicts_under_the_queues_name()
-  local relay = relay_workflow()
-  local triggers: mut {string} = {}
-  for trigger in pairs(relay["on"]) do
-    triggers[#triggers + 1] = trigger
+  for _, name in ipairs({ "keep only this run's compiles and parses", "keep only this run's test verdicts",
+      "prune the zig build outputs no step vouches for", "save zig build outputs",
+      "collect the zig build outputs of this core", "save the pinned zig" }) do
+    local condition = step_named(steps, name)["if"] or ""
+    assert(condition:find("always() && matrix.part != 'check' && ", 1, true) == 1, name .. " runs in `check`: " .. condition)
   end
-  local push = filters_of(relay["on"])["push"]
-  local branches = push and push.branches
-  assert(#triggers == 1 and branches ~= nil and #branches == 1 and branches[1] == "main",
-    "the relay runs on other events: " .. table.concat(triggers, ", "))
-  local concurrency = relay.concurrency or {}
-  assert(concurrency["group"] == "relay" and concurrency["cancel-in-progress"] == false,
-    "the relay is not in a group of its own, or is cancelled")
-  local job = job_of(relay.jobs, "relay")
-  -- A job a leg main's push runs, each relaying its own leg's.
-  local relayed: mut {string} = {}
-  local queue_legs = platform_legs("queue")
-  for _, entry in ipairs(legs_of(job, "full")) do
-    local leg = assert(entry["leg"])
-    relayed[#relayed + 1] = leg
-    assert(job["runs-on"] == "${{ matrix.runner }}" and entry["runner"] == assert(queue_legs[leg])["runner"],
-      "the relay of " .. leg .. " runs on another runner than its leg's")
+  for name, leg in pairs(platform_legs("push")) do
+    local assembles = evaluate("${{ " .. assert(step_with_id(steps, "assemble")["if"]) .. " }}", leg, "push", "refs/heads/main")
+    assert((assembles ~= false and assembles ~= "") == (name == "linux-x86_64"), name .. " assembles otherwise on main's push")
   end
-  table.sort(relayed)
-  local pushed: mut {string} = {}
-  for _, leg in pairs(platform_legs("push")) do
-    pushed[#pushed + 1] = assert(leg["leg"])
-    assert(assert(queue_legs[assert(leg["leg"])])["part"] == "suite", "the queue runs no suite of " .. tostring(leg["leg"]))
-  end
-  table.sort(pushed)
-  assert(table.concat(relayed, " ") == table.concat(pushed, " "),
-    "the relay's legs " .. table.concat(relayed, " ") .. " are not a push's " .. table.concat(pushed, " "))
-  assert(map_of(job.permissions)["actions"] == "read" and map_of(job.permissions)["contents"] == "read",
-    "the relay's permissions")
-  local steps = job.steps
-  local find = step_with_id(steps, "queue-run")
-  assert(map_of(find.env)["SHA"] == "${{ github.sha }}" and
-      map_of(find.env)["ARTIFACT"] == "queue-verdicts-${{ matrix.leg }}", "the relay looks for another run")
-  local _, find_at = step_with_id(steps, "queue-run")
-  local download, download_at = step_with_id(steps, "queue-download")
-  local key, key_at = step_with_id(steps, "verdicts-key")
-  local restore, restore_at = step_with_id(steps, "verdicts-restore")
-  local merge, merge_at = step_with_id(steps, "verdicts-merged")
-  local save, save_at = step_named(steps, "save test verdicts")
-  assert(find_at < download_at and download_at < key_at and key_at < restore_at and restore_at < merge_at and
-      merge_at < save_at, "the verdicts are relayed out of order")
-  assert(param(download, "name") == "queue-verdicts-${{ matrix.leg }}" and
-      param(download, "run-id") == "${{ steps.queue-run.outputs.run }}", "the relay's download of the verdicts")
-  assert((key.run or ""):find("cosmic-ci verdicts-key \"${{ runner.temp }}/queue-verdicts\" ${{ matrix.leg }}", 1, true) ~= nil,
-    "the cache's name is read otherwise")
-  local named = "${{ steps.verdicts-key.outputs.verdicts }}"
-  assert(param(restore, "key") == named and param(restore, "restore-keys") == named .. "\n" and
-      param(restore, "path") == "${{ runner.temp }}/verdicts", "the relay restores another cache")
-  assert(map_of(merge.env)["COSMIC_VERDICT_CACHE"] == "${{ runner.temp }}/verdicts/verdicts.db" and
-      (merge.run or ""):find("cosmic-ci verdicts-merge", 1, true) ~= nil, "the verdicts are merged otherwise")
-  assert(param(save, "key") == named .. "queue-${{ github.sha }}" and param(save, "path") == "${{ runner.temp }}/verdicts" and
-      save["if"] == "steps.verdicts-merged.outcome == 'success'", "the relay saves the verdicts otherwise")
-  for _, step in ipairs(steps) do
-    assert(step.id == "driver" or step["continue-on-error"] == true or
-        (step.uses or ""):find("actions/checkout@", 1, true) == 1,
-      tostring(step.name) .. " can fail the relay")
-  end
-  -- The queue names its cache beside the verdicts it uploads.
-  local platform = job_of(ci_workflow().jobs, "platform").steps
-  local named_step, named_at = step_with_id(platform, "verdicts-named")
-  local upload, upload_at = step_named(platform, "upload the merge queue's verdicts")
-  assert(named_at < upload_at and map_of(named_step.env)["VERDICTS"] == "${{ steps.verdicts.outputs.key }}" and
-      (named_step.run or ""):find("cosmic-ci verdicts-name \"${{ runner.temp }}/verdicts\"", 1, true) ~= nil and
-      named_step["if"] == upload["if"] and named_step["continue-on-error"] == true, "the queue names its cache otherwise")
-  assert(param(upload, "path") == "${{ runner.temp }}/verdicts/*.db\n${{ runner.temp }}/verdicts/cache-key",
-    "the queue uploads its cache's name otherwise")
-end
-
---- Each queue leg's suite job uploads the verdicts it trimmed where
---- its native suite passed, and main's push of the leg finds that run by
---- its commit, downloads them and merges them in after it restores its
---- cache and before its suites. The relay never fails the leg.
-local function test_mains_push_takes_the_queues_verdicts_before_its_suites()
-  local steps = job_of(ci_workflow().jobs, "platform").steps
-  local _, restore_at = step_with_id(steps, "verdicts")
-  local find, find_at = step_with_id(steps, "queue-run")
-  local download, download_at = step_with_id(steps, "queue-download")
-  local merge, merge_at = step_named(steps, "take in the merge queue's verdicts")
-  local _, suite_at = step_with_id(steps, "release-suite")
-  assert(restore_at < find_at and find_at < download_at and download_at < merge_at and merge_at < suite_at,
-    "the queue's verdicts are taken in out of order")
-  assert(find["if"] == "github.event_name == 'push' && github.ref == 'refs/heads/main'" and
-      map_of(find.env)["SHA"] == "${{ github.sha }}" and
-      map_of(find.env)["ARTIFACT"] == "queue-verdicts-${{ matrix.leg }}" and
-      (find.run or ""):find("cosmic-ci queue-run", 1, true) ~= nil,
-    "the queue's run is looked for otherwise: " .. tostring(find["if"]))
-  assert(download["if"] == "steps.queue-run.outputs.run != ''" and
-      with_of(download)["run-id"] == "${{ steps.queue-run.outputs.run }}" and
-      with_of(download)["name"] == "queue-verdicts-${{ matrix.leg }}",
-    "the queue's verdicts are downloaded otherwise")
-  assert((merge.run or ""):find("cosmic-ci verdicts-merge", 1, true) ~= nil and
-      merge["if"] == "steps.queue-download.outcome == 'success'", "the queue's verdicts are merged otherwise")
-  local upload, upload_at = step_named(steps, "upload the merge queue's verdicts")
-  for _, step in ipairs({ find, download, merge, upload }) do
-    assert(step["continue-on-error"] == true, tostring(step.name) .. " can fail the leg")
-  end
-  local _, trim_at = step_with_id(steps, "verdicts-trim")
-  assert(trim_at < upload_at and suite_at < upload_at, "the queue uploads its verdicts before its suite and their trim")
-  assert(upload["if"] == "github.event_name == 'merge_group' && job.status == 'success' && " ..
-      "steps.release-suite.outcome == 'success' && steps.verdicts-trim.outputs.digest != ''" and
-      with_of(upload)["name"] == "queue-verdicts-${{ matrix.leg }}",
-    "the queue uploads its verdicts otherwise: " .. tostring(upload["if"]))
 end
 
 --- The merge queue and a manual run of a branch run each checked phase in three shares at once, each a job named
@@ -2812,11 +2484,9 @@ local function test_the_queue_runs_each_checked_phase_in_three_shares()
     assert(shares("queue", phase) == queue[phase], "the queue's " .. phase .. " shares: " .. shares("queue", phase))
     -- A manual run of a branch runs the queue's shares; the scheduled run and a manual run of main run it whole.
     assert(shares("dispatch", phase) == queue[phase], "a branch's manual run's shares: " .. shares("dispatch", phase))
-    for _, kind in ipairs({ "push", "full" }) do
-      assert(shares(kind, phase) == whole[phase], kind .. " runs the " .. phase .. " suite in shares: " .. shares(kind, phase))
-    end
+    assert(shares("full", phase) == whole[phase], "a full run runs the " .. phase .. " suite in shares: " .. shares("full", phase))
   end
-  for _, kind in ipairs({ "queue", "push", "full", "dispatch" }) do
+  for _, kind in ipairs({ "queue", "full", "dispatch" }) do
     for _, entry in ipairs(legs_of(checked, kind)) do
       assert(entry["phase"] == "checked" and entry["worker"] == "linux-x86_64-checked" or
           entry["phase"] == "narrowing" and entry["worker"] == "linux-x86_64-checked-narrowing",
@@ -2855,9 +2525,9 @@ end
 --- The gate (`ci`, the one check a ruleset requires) needs every job and
 --- fails on any that failed or was cancelled, but for a pull request's
 --- cancelled run, which skips it. The checked job's suites read as
---- passed on a pull request, which skips them. On every
---- run of whole legs it compares their products: a push's three, the
---- scheduled and a manual run's four (prerelease.yml publishes from the
+--- passed on a pull request and a push, which skip them. On every
+--- run of whole legs it compares their products: a branch's manual run's
+--- three, the scheduled and a manual run of main's four (prerelease.yml publishes from the
 --- last two).
 local function test_the_gate_needs_every_job_and_compares_the_legs_products()
   local jobs = ci_workflow().jobs
@@ -2867,8 +2537,8 @@ local function test_the_gate_needs_every_job_and_compares_the_legs_products()
     "the gate needs " .. table.concat(needs_of(gate), ","))
   local passed = step_named(gate.steps, "every job passed")
   local env = map_of(passed.env)
-  assert(env["RESULT"] == "${{ (" .. BATCH_PR .. ") && 'success' || needs.platform.result }}" and
-      env["CHECKED"] == "${{ github.event_name == 'pull_request' && 'success' || needs.checked.result }}" and
+  assert(env["RESULT"] == "${{ needs.platform.result }}" and
+      env["CHECKED"] == "${{ (github.event_name == 'pull_request' || github.event_name == 'push') && 'success' || needs.checked.result }}" and
       env["NARROWING"] == nil and
       env["QUEUE_REF"] == "${{ github.event_name == 'merge_group' && needs.queue-ref.result || 'success' }}" and
       env["DRIVER"] == nil and (passed.run or ""):find("DRIVER", 1, true) == nil and
@@ -2879,12 +2549,12 @@ local function test_the_gate_needs_every_job_and_compares_the_legs_products()
       (passed.run or ""):find("[ \"$REF_TYPE\" != tag ] && ", 1, true) ~= nil,
     "the gate passes a run on a tag")
   local compare = step_named(gate.steps, "compare the Cosmic bytes executed on every native host")
-  -- The queue and a pull request run no whole leg, so they have no products to compare.
-  assert(compare["if"] == PR_SKIPS .. " && github.event_name != 'merge_group'" and
+  -- The queue, a pull request and a push run no whole leg, so they have no products to compare.
+  assert(compare["if"] == FULL_RUNS and
       map_of(compare.env)["COSMIC_CI_PRODUCTS"] ==
       "${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && " ..
       "(github.ref == 'refs/heads/main' || inputs.macos)) && '4' || '3' }}",
-    "the join compares other than main's products: " .. tostring(map_of(compare.env)["COSMIC_CI_PRODUCTS"]))
+    "the join compares other than whole legs' products: " .. tostring(map_of(compare.env)["COSMIC_CI_PRODUCTS"]))
   local function count(legs: {string: {string: string}}): integer
     local n = 0
     for _ in pairs(legs) do
@@ -2892,12 +2562,7 @@ local function test_the_gate_needs_every_job_and_compares_the_legs_products()
     end
     return n
   end
-  -- A push's products are its three Linux legs'.
-  local pushed = 0
-  for _, leg in pairs(platform_legs("push")) do
-    if leg["part"] == "all" then pushed = pushed + 1 end
-  end
-  assert(pushed == 3 and count(platform_legs("push")) == 3 and count(platform_legs("full")) == 4, "the runs' legs")
+  assert(count(platform_legs("dispatch")) == 3 and count(platform_legs("full")) == 4, "the runs' legs")
   -- prerelease.yml publishes four lanes, so only from a run of all four:
   -- the scheduled and a manual run of main, never a push. Its `follow`
   -- job alone reads a push's run, which publishes nothing.
@@ -3061,42 +2726,8 @@ local function test_a_pull_request_runs_the_suites_and_the_light_check()
   assert(types == "opened synchronize reopened", "a pull request's check runs on other events: " ..
       types)
   for _, name in ipairs({ "checked" }) do
-    assert(job_of(ci.jobs, name)["if"] == QUEUE_REF .. " && " .. PR_SKIPS, name .. " runs on a pull request")
+    assert(job_of(ci.jobs, name)["if"] == QUEUE_REF .. " && " .. PR_SKIPS .. " && github.event_name != 'push'", name .. " runs on a pull request")
   end
-end
-
---- A batch's pull request runs no leg and no driver check, and its gate
---- passes: internal/build/batch.tl stacks it from members whose newest `ci` jobs passed,
---- and the merge queue tests the batch on every leg. Only a branch of this
---- repository takes it, so a fork's pull request named like one still runs.
-local function test_a_batchs_pull_request_skips_its_legs_and_passes()
-  local jobs = ci_workflow().jobs
-  local skip = " && !(" .. BATCH_PR .. ")"
-  assert(job_of(jobs, "platform")["if"] == QUEUE_REF .. skip,
-    "a batch's pull request runs its legs: " .. tostring(job_of(jobs, "platform")["if"]))
-  assert(BATCH_PR:find("head.repo.full_name == github.repository", 1, true) ~= nil,
-    "a fork's pull request named like a batch skips its legs")
-  for _, name in ipairs({ "checked" }) do
-    assert(job_of(jobs, name)["if"] == QUEUE_REF .. " && " .. PR_SKIPS, name .. " runs on a batch's pull request")
-  end
-end
-
---- Each share of the checked suite uploads the C functions its tests did
---- not enter, and the `ci` gate joins every share's list, so a function no
---- test enters fails the merge queue, not main's push alone, which runs
---- the suite whole.
-local function test_the_gate_joins_the_checked_shares_c_functions()
-  local jobs = ci_workflow().jobs
-  local upload = step_named(job_of(jobs, "checked").steps, "upload the C functions this share's tests did not enter")
-  assert(upload["if"] == "matrix.phase == 'checked' && matrix.shard != ''", tostring(upload["if"]))
-  assert(with_of(upload)["name"] == "checked-unentered-${{ matrix.name }}", tostring(with_of(upload)["name"]))
-  assert(with_of(upload)["overwrite"] == true, "a share's job run again cannot upload its list again")
-  local gate = job_of(jobs, "ci").steps
-  local download = step_with_id(gate, "unentered-download")
-  assert(tostring(download["if"]):find("github.event_name == 'merge_group'", 1, true) ~= nil, tostring(download["if"]))
-  assert(with_of(download)["pattern"] == "checked-unentered-*", tostring(with_of(download)["pattern"]))
-  local join = step_named(gate, "fail for a C function no checked share entered")
-  assert(tostring(join.run):find("cosmic-ci unentered-join", 1, true) ~= nil, tostring(join.run))
 end
 
 --- prerelease.yml's `attest` job alone holds the OIDC and attestation permissions, and holds nothing else: it follows a
