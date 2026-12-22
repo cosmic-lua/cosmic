@@ -363,6 +363,22 @@ local function test_a_key_that_was_collected_signs_nothing()
   end
 end
 
+-- By hand, so that each function meets one whatever order Lua finalizes in.
+local function test_every_function_refuses_a_collected_signing_key()
+  local ed, rsa = raw_sign.ed25519_key(string.rep("s", 32)), raw_sign.rsa_key(Sign.rsa_secret())
+  for _, key in ipairs({ ed, rsa }) do
+    local gc = assert(getmetatable(key)).__gc
+    gc(key)
+    gc(key)
+  end
+  local says = "the key was collected"
+  Test.raises(function() local _ = raw_sign.ed25519(ed, "message") end, says)
+  Test.raises(function() local _ = raw_sign.ed25519_public(ed) end, says)
+  Test.raises(function() local _ = raw_sign.rsa(rsa, "message") end, says)
+  Test.raises(function() local _ = raw_sign.rsa_pss(rsa, "message") end, says)
+  Test.raises(function() local _ = raw_sign.rsa_public(rsa) end, says)
+end
+
 local function test_a_signing_key_of_another_algorithm_raises()
   local ed, rsa = raw_sign.ed25519_key(string.rep("s", 32)), raw_sign.rsa_key(Sign.rsa_secret())
   local says = "a key of another algorithm"

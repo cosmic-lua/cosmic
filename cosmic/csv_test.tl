@@ -133,7 +133,7 @@ local function test_a_ragged_record_is_refused_strictly_naming_its_line()
   none, why = rows_of("a,b\n1,2,\n")
   assert(none == nil, "a trailing delimiter makes a third field")
   assert(rows_of("a,b,\n1,2,\n") ~= nil)
-  -- Parse alone keeps them.
+  -- `decode` alone keeps them.
   assert(parsed("a,b\n1\n") == "a|b;1")
   local bad_quote, quote_why = rows_of('a\n"x\n')
   assert(bad_quote == nil and quote_why:find("unclosed quote", 1, true) ~= nil, quote_why)

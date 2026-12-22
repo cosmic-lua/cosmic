@@ -279,7 +279,7 @@ local function test_check_signature_raises_on_a_digest_not_listed()
   assert(not ok and tostring(why):find("invalid option", 1, true) ~= nil, tostring(why))
 end
 
-local function test_read_names_the_version_subject_extensions_and_ca()
+local function test_decode_names_the_version_subject_extensions_and_ca()
   local made = x509_fixture.chain({ "leaf.example" }, true)
   local root = assert(X509.decode(made.root.der))
   assert(root.version == 3 and root.ca and #root.subject == 1)
@@ -299,14 +299,14 @@ local function test_read_names_the_version_subject_extensions_and_ca()
   assert(deep.oid == "1.3.6.1.4.1.45724.1.1.4" and deep.value == "deep arc")
 end
 
-local function test_read_refuses_what_is_no_certificate()
+local function test_decode_refuses_what_is_no_certificate()
   for _, der in ipairs({ "", "not a certificate", der_of(P384_LEAF) .. "\0" }) do
     local cert, why = X509.decode(der)
     assert(cert == nil and tostring(why):find("x509: not an X.509 certificate", 1, true) ~= nil, tostring(why))
   end
 end
 
-local function test_read_names_the_key_kind_and_reads_past_a_huge_arc()
+local function test_decode_names_the_key_kind_and_reads_past_a_huge_arc()
   local made = x509_fixture.chain()
   assert(assert(X509.decode(made.leaf.der)).key == "p256")
   assert(assert(X509.decode(der_of(P384_LEAF))).key == "p384")
@@ -321,7 +321,7 @@ local function test_read_names_the_key_kind_and_reads_past_a_huge_arc()
   assert(last.oid:sub(1, 1) == "x" and last.critical, last.oid)
 end
 
-local function test_read_refuses_an_extension_given_twice()
+local function test_decode_refuses_an_extension_given_twice()
   local twice = x509_fixture.issue({ name = "twice", serial = 10, extensions = {
     x509_fixture.extension("2.5.29.15", true, "\3\2\7\128"), x509_fixture.extension("2.5.29.15", true, "\3\2\7\128"),
   } })

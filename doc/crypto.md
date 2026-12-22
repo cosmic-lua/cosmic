@@ -11,7 +11,7 @@ the libraries are two, both vendored and built into the one binary:
   X25519, Ed25519, P-256, RSA, ML-DSA, ML-KEM and big integers.
 - **sha1dc**: SHA-1 with collision detection, for git objects.
 
-and the core's own C computes what neither of them has: SipHash, BLAKE2s,
+and the core's own C computes the rest: SipHash, BLAKE2s,
 and NaCl's XSalsa20 with its HSalsa20 (over AWS-LC's Poly1305), which
 WireGuard and Tailscale's disco and DERP protocols are built on.
 
