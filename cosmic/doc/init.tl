@@ -61,6 +61,7 @@ local modules_of = Search.modules_of
 local named = Search.named
 local named_all = Search.named_all
 local refuse_pure = Search.refuse_pure
+local compact_text = Pages.compact_text
 local render_text = Pages.render_text
 local taking_of = Members.taking_of
 local text = Examples.text
@@ -430,6 +431,12 @@ function Doc.lookup(view: Doc.View, query: string): (Doc.Lookup) | (nil, Failure
   return value
 end
 
+--- Whether `entry` is a guide that opens with front matter: a file for another program to read, as an agent reads a
+--- SKILL.md, which is printed as it is written.
+local function written(entry: Entry): boolean
+  return entry.symbol == "" and symbols.is_public_guide(entry.module) and entry.text:sub(1, 4) == "---\n"
+end
+
 -- Doc.index, its failure in words.
 local function index_text(view: View): {Summary}?, string
   local found, trouble = across(view, modules_of, entry_module)
@@ -615,10 +622,18 @@ end
 
 --- The lines `found`, what `query` looked up, prints as: every entry
 --- whole when the query names it; else a line saying they only relate,
---- the first [`SHOWN_WHOLE`] whole, and the rest a line each.
+--- the first [`SHOWN_WHOLE`] whole, and the rest a line each. A guide
+--- that is [`written`] for another program is its text alone.
 local function page(view: View, found: Lookup,
                     query: string): {string}?, string
   local lines: mut {string} = {}
+  local alone = if found.exact and #found == 1 then found[1] else nil end
+  if alone ~= nil and written(alone) then
+    for line in String.lines(Doc.shown(alone.text)) do
+      lines[#lines + 1] = line
+    end
+    return lines, ""
+  end
   local meant = found.respelled
   if meant ~= nil then
     lines[#lines + 1] = "Nothing named or documented as '" .. query .. "'; showing '" .. meant .. "':"
@@ -909,6 +924,27 @@ function Doc.listing(brief: Doc.Answer): string?
   end
   if first == nil then return nil end
   return table.concat(brief.lines, "\n") .. "\n(print(Host.docs(" .. Json.quote(first) .. ")) shows one whole)"
+end
+
+--- The page of the one module `query` names, cut to what a caller picks from: the first paragraph of its docs, a line for
+--- each call it offers (its signature and the start of its note), and the names of its types. The notes are cut, then
+--- left out, so that the page takes at most `most` bytes; where the signatures alone take more, only the calls' names are
+--- given. For the agent's Host.docs, whose output is cut past a few KB. False where `query` names no module, or one that
+--- offers no call, such as a guide; nil and a [`Failure`] when a database cannot be read.
+function Doc.compact(view: Doc.View, query: string, most: integer): (string | false) | (nil, Failure)
+  local found, why = lookup_text(view, query)
+  if found == nil then return nil, Failure.new(why) end
+  local entry = found[1]
+  if not found.exact or entry == nil or entry.symbol ~= "" or entry.kind ~= "module" or
+      (found.named > 1 and found.verb == nil) then
+    return false
+  end
+  local short, short_why = compact_text(view, entry, most)
+  if short == nil then
+    if short_why == "" then return false end
+    return nil, Failure.new(short_why)
+  end
+  return short
 end
 
 --- What `cosmic docs` prints for `query` (words), as text: [`Doc.answer`]'s lines joined. Nil and a [`Failure`] that

@@ -17,13 +17,13 @@ local _fake = require("internal.build.confine_fake")
 local support = require("internal.build.test_support_fixture")
 local type raw_process = require("internal.cosmic.process")
 
---- What the fake is tested holding: /proc, where the fake program
---- a test starts finds itself; `nests`, since the processes it confines
---- have roots of their own; and `tool`, since a process confined is
---- given the program (the TODO above internal.build.test_hold's `restrict`).
+--- What the fake is tested holding: `nests`, since the processes it
+--- confines have roots of their own; and `lua`, for the child of its own
+--- that reads the raw process table. A process it confines is given the fake
+--- program alone, never this one, so it declares no `tool`.
 Test.policy{
-  profiles = { "cosmic", "proc" },
-  grants = { { path = "o/bin", letters = "rx" }, { calls = "nest" } },
+  profiles = { "cosmic" },
+  grants = { { calls = "nest" } },
 }
 
 --- A fake program built under `tmp` from internal/build/confine_fake.tl, which runs

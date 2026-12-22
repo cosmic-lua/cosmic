@@ -68,8 +68,7 @@ local record Agent
     name: string
     --- The prompt, which says what to leave and in what form.
     prompt: string
-    --- A second prompt, asked once the first's turn ended, in the same session (ask goes on with the newest
-    --- session in the directory): for a task about what the first turn saw.
+    --- A second prompt, asked once the first's turn ended, in the same session (ask --continue): for a task about what the first turn saw.
     follow_up?: string
     --- A bash command run in an untouched copy of the fixture (after `setup`): its output is what a right answer
     --- leaves. `$tool` is the path of the first tool, and `$files` that of eval/testdata/files/<task name>, which
@@ -1569,6 +1568,7 @@ function Agent.execute(options: Agent.Options, system: Agent.System, key: string
             if unserved ~= nil then return end
             asked = own.run(argv, work, run_env, options.timeout)
             if follow_up == nil or asked.code ~= 0 then return end
+            again[#again + 1] = "--continue"
             again[#again + 1] = follow_up
             local next_asked = own.run(again, work, run_env, options.timeout)
             asked = { code = next_asked.code, stdout = asked.stdout .. "\n--- follow-up\n" .. next_asked.stdout,
