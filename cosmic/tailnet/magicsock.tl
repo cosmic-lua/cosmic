@@ -38,8 +38,9 @@
 --- the machine's interfaces ([`Net.interfaces`]), and where their
 --- addresses changed (a Wi-Fi network joined, a cable pulled, an address
 --- renewed) it rebinds ([`Socket.rebind`]): its UDP sockets anew at the
---- same port where it is free, its DERP connections closed and its home
---- region's made anew (others on demand), a STUN round for its new
+--- same port where it is free, each DERP connection closed where its
+--- address is gone or its server answers no ping (the home region's made
+--- anew, others on demand), a STUN round for its new
 --- endpoints, and no peer's path trusted until a pong comes again, so
 --- that a peer's next datagram goes over DERP too and pings its paths,
 --- as Go's magicsock does on a major link change.
@@ -104,6 +105,9 @@ local TICK_NS <const> = Clock.ms(200)
 --- Go's polling link monitor reads them every 10 seconds where the system
 --- gives no change events.
 local LINK_CHECK_NS <const> = Clock.seconds(5)
+--- How long a DERP connection kept across a rebind has to answer a ping,
+--- as Go's maybeCloseDERPsOnRebind gives it.
+local DERP_CHECK_NS <const> = Clock.seconds(3)
 --- The longest a DERP connection backs off before connecting again.
 local DERP_BACKOFF_MAX_NS <const> = Clock.seconds(5)
 local DERP_BACKOFF_MIN_NS <const> = Clock.ms(100)
@@ -279,6 +283,16 @@ local record PeerState
   mut candidate_pings: integer
 end
 
+--- A ping of a DERP server, which shows that its connection still works.
+local record Check
+  --- The 8 bytes the pong returns.
+  data: string
+  --- When the pong is late.
+  due: integer
+  --- Whether the writer has taken it.
+  mut sent: boolean
+end
+
 --- A DERP connection, kept up by its task, written by its writer.
 local record Conn
   --- The region connected to.
@@ -300,6 +314,8 @@ local record Conn
   mut writer?: Poll.Task
   --- Wakes the writer.
   mut notifier?: Poll.Notifier
+  --- The ping out since a rebind, until its pong comes.
+  mut check?: Check
   --- The key of each server of the region, by its node's name, for a
   --- fast start next time.
   server_keys: mut {string: string}
@@ -570,6 +586,25 @@ local function link_of(list?: {Net.Interface}): string?
   end
   table.sort(out)
   return table.concat(out, ",")
+end
+
+--- The numeric address `host` in one spelling, for comparing.
+local function numeric(host: string): string
+  local bytes = Ip.address(host)
+  return if bytes ~= nil then Ip.text(bytes) else host end
+end
+
+--- The addresses of the interfaces of `list` that are up, loopback too.
+local function addresses_up(list?: {Net.Interface}): {string: boolean}
+  local out: mut {string: boolean} = {}
+  for _, iface in ipairs(list or {}) do
+    if iface.up then
+      for _, a in ipairs(iface.addresses) do
+        out[numeric(a.address)] = true
+      end
+    end
+  end
+  return out
 end
 
 --- Binds the UDP sockets of `opts` (see [`Magicsock.new`]) at `port`:
@@ -1141,6 +1176,9 @@ local class Socket
       end
       if peer == nil then return end
       self.opts.receive(data, "peer:" .. Codec.hex(source), source)
+    elseif m.kind == "pong" then
+      local check = c.check
+      if check ~= nil and check.data == m.data then c.check = nil end
     elseif m.kind == "peer_gone" then
       if self.derp_route[m.peer!] == c then self.derp_route[m.peer!] = nil end
     end
@@ -1435,6 +1473,7 @@ local class Socket
       local client = self:dial(c)
       if client ~= nil then
         c.client = client
+        c.check = nil
         local n = c.notifier
         if n ~= nil then n:notify_all() end
         local on = self.opts.on_derp_up
@@ -1443,7 +1482,7 @@ local class Socket
           local m, why = client:receive()
           if m == nil then
             if why.kind == "cancelled" then
-              if c.client == client then c.client = nil end
+              self:lost(c, client)
               self:forget_routes(c)
               local _, _ = client:close()
               return
@@ -1453,7 +1492,7 @@ local class Socket
           backoff = 0
           self:on_derp(c, m)
         end
-        if c.client == client then c.client = nil end
+        self:lost(c, client)
         self:forget_routes(c)
         local _, _ = client:close()
       end
@@ -1489,12 +1528,20 @@ local class Socket
     c.queue = queue
   end
 
+  --- Internal: forgets `client` of `c`, and the ping out to its server:
+  --- what `keep` dials next is not judged by it.
+  function lost(self, c: Conn, client: Derp.Client)
+    local _ = self
+    if c.client ~= client then return end
+    c.client, c.check = nil, nil
+  end
+
   --- Internal: closes `client` of `c` after a write failed, which ends
   --- the reader's wait and has `keep` connect again; the writer waits
   --- for that, so that what is queued goes to the next client and is not
   --- spent on this one.
   function drop_client(self, c: Conn, client: Derp.Client)
-    if c.client == client then c.client = nil end
+    self:lost(c, client)
     self:forget_routes(c)
     local _, _ = client:close()
   end
@@ -1505,9 +1552,17 @@ local class Socket
     local n = c.notifier!
     while not c.closed and not self.closed do
       local client = c.client
-      if client == nil or (#c.queue == 0 and c.preferred == nil) then
+      local check = c.check
+      if client == nil or (#c.queue == 0 and c.preferred == nil and (check == nil or check.sent)) then
         local ok, _ = n:wait()
         if not ok then return end
+      elseif check ~= nil and not check.sent then
+        check.sent = true
+        local ok, why = client:ping(check.data)
+        if not ok then
+          if why.kind == "cancelled" then return end
+          self:drop_client(c, client)
+        end
       elseif c.preferred ~= nil then
         local preferred = c.preferred!
         c.preferred = nil
@@ -1915,10 +1970,11 @@ local class Socket
   --- Starts over on the machine's network as it is now, as Go's
   --- magicsock does on a major link change (`Rebind` and `ReSTUN`): binds
   --- the UDP sockets anew, at the port they had where it is free; closes
-  --- every DERP connection (Go closes only those whose local address is
-  --- gone, which a connection here does not name), and connects again
-  --- to the home region; starts
-  --- a STUN round, which finds the new endpoints and calls
+  --- each DERP connection whose local address no interface that is up has
+  --- now (every one, where the system does not say; Go closes those of
+  --- another interface than the default route's too), and pings the
+  --- others, closing one with no pong in 3 seconds; connects again to
+  --- the home region where its connection closed; starts a STUN round, which finds the new endpoints and calls
   --- [`on_endpoints`]; and drops the trust in each peer's best path, so
   --- that the next datagram to it goes over DERP too and pings every
   --- path. The socket calls it itself when the interfaces' addresses
@@ -1944,12 +2000,24 @@ local class Socket
     -- Closed over a snapshot, and quietly: `on_room` may send, which
     -- may make a connection anew.
     local queued = false
+    local listed, _ = self.interfaces()
+    local held = addresses_up(listed)
     for _, region in ipairs(sorted_keys(self.derps)) do
       local c = self.derps[region]!
-      if #c.queue > 0 then queued = true end
-      self:close_conn(c, true)
+      local client = c.client
+      local host = if client ~= nil then client.local_host else nil end
+      if host ~= nil and held[numeric(host)] ~= nil then
+        c.check = { data = self.draw:bytes(8), due = now + DERP_CHECK_NS, sent = false }
+        local n = c.notifier
+        if n ~= nil then n:notify_all() end
+      else
+        if #c.queue > 0 then queued = true end
+        self:close_conn(c, true)
+      end
     end
-    if self.home ~= 0 then self:conn(self.home).preferred = true end
+    if self.home ~= 0 and self.derps[self.home] == nil then
+      self:conn(self.home).preferred = true
+    end
     self.endpoints_at = nil
     self.round = nil
     self.next_stun = now
@@ -1993,13 +2061,22 @@ local class Socket
   end
 
   --- Runs the socket's timers once: heartbeats and timeouts of disco
-  --- pings, STUN rounds, and closing idle DERP connections.
+  --- pings, STUN rounds, and closing DERP connections that are idle or
+  --- answered no ping since a rebind.
   --- [`Socket.run`] calls it every 200 ms; a test with its own clock
   --- calls it after moving the clock.
   function tick(self)
     if self.closed then return end
     local now = self.clock()
     if now >= self.next_link then self:check_link(now) end
+    for _, region in ipairs(sorted_keys(self.derps)) do
+      local c = self.derps[region]!
+      local check = c.check
+      if check ~= nil and now >= check.due then
+        self:close_conn(c)
+        if region == self.home then self:conn(region).preferred = true end
+      end
+    end
     for _, public in ipairs(sorted_keys(self.peers)) do
       local peer = self.peers[public]!
       for _, tx in ipairs(sorted_keys(peer.sent)) do
@@ -2096,6 +2173,8 @@ local record Magicsock
   type PeerState = PeerState
   --- Internal: a DERP connection a socket keeps.
   type Conn = Conn
+  --- Internal: a ping of a DERP connection's server.
+  type Check = Check
   --- What [`Socket.ping`] found.
   type Pong = Pong
   --- Internal: a ping of [`Socket.ping`] out.
