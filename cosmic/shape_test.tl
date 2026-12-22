@@ -561,9 +561,9 @@ end
 -- describe, which a strict record needs.
 local function test_a_spec_written_by_hand_composes_by_its_check()
   local text: Shape.Spec<string> = {
-    check = function(value: any, path: string): string?, string
-      if value is string then return value, "" end
-      return nil, path .. ": a string, by hand"
+    check = function(value: any): (true, string) | (false, Shape.Miss)
+      if value is string then return true, value end
+      return false, { code = "type", message = "a string, by hand", steps = {} }
     end,
   }
   assert(Shape.into("x", text) == "x")
@@ -579,15 +579,10 @@ local function test_a_spec_written_by_hand_composes_by_its_check()
   fails({ k = 1 }, Shape.map(text), "$.k: a string, by hand")
   assert(Shape.into(Json.null, Shape.optional(text)) == nil)
   fails({ [1] = "a", [3] = "c" }, Shape.list(text), "$[1]: missing")
-  -- a check that returns nothing for a value it accepts is a hole, which a list fails
-  local nothing: Shape.Spec<string> = { check = function(_value: any, _path: string): string?, string
-    return nil, ""
-  end }
-  fails({ "a" }, Shape.list(nothing), "$[0]: missing")
   -- a record written by hand is checked by a check written by hand, whatever it is named
   local honest: Shape.Spec<Server> = {
-    check = function(_value: any, _path: string): Server?, string
-      return nil, "no server is a Server here"
+    check = function(_value: any): (true, Server) | (false, Shape.Miss)
+      return false, { code = "type", message = "no server is a Server here", steps = {} }
     end,
   }
   local forged: Shape.Typed<Server> = {
@@ -598,9 +593,36 @@ local function test_a_spec_written_by_hand_composes_by_its_check()
     strict = SERVER.strict, lenient = SERVER.lenient,
   }
   local _, said = forged:into({ host = "h" })
-  assert(said == "Server: no server is a Server here", said)
+  assert(said == "Server: $: no server is a Server here", said)
   -- the specs the module makes are composed, strict ones included, and `strict` returns the same spec each time
   assert(SERVER:strict() == SERVER:strict() and SERVER:strict():strict() == SERVER:strict())
+end
+
+--- A miss names the value by steps, for a caller that spells its place another way, and what is wrong by a code.
+local function test_a_miss_holds_its_code_and_its_steps()
+  local spec = Shape.map(Shape.list(SERVER:strict().spec))
+  local function missed(value: any): string
+    local fits, found = spec.check(value)
+    if fits then return "fits" end
+    return found.code .. " " .. assert(Json.pointer(found.steps)) .. " " .. found.message
+  end
+  assert(missed(nil) == "required  missing")
+  assert(missed({ ["a/b"] = { { host = "h", port = 1 }, { host = 5 } } }) == "type /a~1b/1/host want string, got integer")
+  assert(missed({ k = { { host = "h", port = 1 }, { port = 1 } } }) == "required /k/1/host missing")
+  assert(missed({ k = { [2] = { host = "h" } } }) == "required /k/0 missing")
+  assert(missed({ k = { { host = "h", port = 1, prot = 1 } } }) == "unknown /k/0/prot unknown key")
+  assert(missed({ k = { { host = "h", port = "1" } } }) == "integer /k/0/port want integer, got string")
+  -- A spec written by hand may answer the same miss each time.
+  local no: Shape.Miss = { code = "type", message = "no", steps = {} }
+  local never: Shape.Spec<string> = {
+    check = function(_value: any): (true, string) | (false, Shape.Miss) return false, no end,
+  }
+  for _ = 1, 2 do
+    local _, why = Shape.into({ k = { "x" } }, Shape.map(Shape.list(never)))
+    assert(why == "$.k[0]: no", why)
+  end
+  local fits, none = Shape.optional(spec).check(nil)
+  assert(fits and none == nil, "an optional spec reads a missing value as nothing")
 end
 
 local function test_a_lenient_record_passes_over_what_does_not_fit()

@@ -478,14 +478,21 @@ local record Net
   --- while it was asked; a connect the file's bits refuse fails
   --- "Permission denied", and a file that is no socket file, a symlink
   --- included, which is never followed, "Not a socket" (ENOTSOCK).
-  --- Each file is left alone. One starter at a time: a listener bound
-  --- but not yet listening reads as stale, so two that replace one name
-  --- at once can take it from each other, and the one that lost fails
-  --- "Address in use" once it reads its file back. A process that may
-  --- write the directory can put a socket file of its own at the name
-  --- between the last check and the remove, and so lose it; it could
-  --- remove the file any time. On macOS a connect to a server whose
-  --- backlog is full is refused as well, so such a server reads as
+  --- Each file is left alone. Of two that replace one name at once, one
+  --- listens and the other finds it there: each holds a lock (`flock`) on
+  --- the directory from its look at the file until it listens, and waits
+  --- up to 5 seconds, as a sleep does, for whoever has it. Without the
+  --- lock two starters at once can take the name from each other, as a
+  --- listener bound but not yet listening reads as stale, and one that
+  --- finds its file gone fails "Address in use". The lock is not held where
+  --- the directory cannot be read or locked, where another keeps it past
+  --- the 5 seconds, and by a starter that does not replace. A cancel
+  --- ends the wait, and so does, outside a task, a signal the innermost
+  --- [`Signal.guard`] caught: the listen then fails.
+  --- A process that may write the directory can put a socket file of its
+  --- own at the name between the last check and the remove, and so lose it;
+  --- it could remove the file any time. On macOS a connect to a server
+  --- whose backlog is full is refused as well, so such a server reads as
   --- stale.
   enum Stale
     "refuse"
@@ -1100,6 +1107,51 @@ local function taken_hint(errno: integer, replace: boolean): string
   return " (a file is there: stale = \"replace\" takes the name of a socket file no server listens at)"
 end
 
+--- How long a listener that replaces a stale socket file waits for
+--- another that is at it in the same directory: far past what a bind and a
+--- listen take, and short enough that a program that keeps the lock for
+--- itself, as any that may read /tmp could, only delays a start.
+local REPLACE_WAIT_NS <const> = Clock.seconds(5)
+
+--- A directory's lock ([`sys.flock`]), let go as it closes.
+local class DirectoryLock
+  --- The directory, open; -1 where none is.
+  mut fd: integer
+
+  function __close(self)
+    if self.fd >= 0 then local _, _ = sys.close(self.fd) end
+  end
+
+  --- Holds the directory of the socket file at `path` against another that
+  --- would replace a file there, or not, where it cannot be locked or
+  --- another keeps its lock for [`REPLACE_WAIT_NS`]. Nil and why where the
+  --- wait for the lock is cancelled or, outside a task, a signal the
+  --- innermost [`Signal.guard`] caught ends it.
+  function hold(self, path: string): (true) | (nil, Failure)
+    -- With the "/.", what is no directory is refused, not opened.
+    local fd, _ = sys.open(Fs.dirname(path) .. "/.", sys.O_RDONLY)
+    if fd == nil then return true end
+    self.fd = fd
+    local deadline = Clock.monotonic_ns() + REPLACE_WAIT_NS
+    while true do
+      -- Asked again and again, not waited for: the wait would hold up the
+      -- other tasks of a run.
+      local held, _, errno = sys.flock(fd, "exclusive", 0)
+      if held then return true end
+      -- In a run the signal is for the task that reads the guard, as a
+      -- server's does.
+      if errno == raw.EINTR and not Poll.in_task() then
+        return nil, Failure.cancelled(Poll.INTERRUPTED)
+      end
+      if errno ~= raw.ETIMEDOUT and errno ~= raw.EINTR or Clock.monotonic_ns() >= deadline then
+        return true
+      end
+      local slept, why = Clock.sleep(Clock.ms(5))
+      if not slept then return nil, why end
+    end
+  end
+end
+
 --- What [`Net.listen`] opens, with its descriptor, or why not, with
 --- the errno of the system call that failed; it raises at `level` above
 --- its caller.
@@ -1114,6 +1166,12 @@ local function listening(address: Net.Address, opts: Net.ListenOptions,
   if field ~= "" then error("net: " .. field .. " must be " .. wanted, level + 1) end
   local keepalive = keepalive_seconds(opts.keepalive_ns, "keepalive_ns", level + 1)
   local replace = opts.stale == "replace"
+  local lock <close>: DirectoryLock = { fd = -1 }
+  local path = address.path
+  if replace and path ~= nil then
+    local held, why = lock:hold(path)
+    if not held then return nil, Failure.within(why, path) end
+  end
   local socket, trouble, errno = raw.listen(address, backlog, opts.mode, replace)
   if socket == nil then
     local hint = if address.kind == "unix" then taken_hint(errno, replace) else "" end
@@ -1155,7 +1213,8 @@ end
 --- A unix path too long to bind whole is bound from its directory,
 --- and raises where the process cannot return to its working directory
 --- after. With `opts.stale` "replace", a socket file at which no server
---- listens is removed first (see [`Net.Stale`]); with `opts.mode`, the
+--- listens is removed first, which may wait for another starter (see
+--- [`Net.Stale`]); with `opts.mode`, the
 --- file's permission bits are set before it listens.
 --- A failure a system call returned keeps its errno, which
 --- [`sys.errno_name`] names: EADDRNOTAVAIL for an address no interface
