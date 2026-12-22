@@ -1472,7 +1472,7 @@ end
 --- another database a test attaches holds, and a module the running
 --- program carries that the tree lacks (in a project's tree, the standard
 --- library's), which every key holds ([`internal.build.declared_key`]'s
---- `library`) and a sealed database only where the closure requires it
+--- `library`) and a sealed database may leave out
 --- ([`internal.build.test_key`]'s `library_of`).
 local function refusal(name: string, module_path: string, closure: {string:boolean},
                        tree: {string:boolean}): string?

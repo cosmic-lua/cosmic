@@ -1048,7 +1048,7 @@ local seals = test_key.seals
 --- program: "declared" where its module declares `tool`; "sealed" where
 --- it declares `lua` or `nests` and runs on a sealed database of its
 --- closure ([`sealed_for`]), which it may run the core on but which holds no
---- more of the program than its closure, so its key holds no more;
+--- more of the program than its closure and the library, which its key holds;
 --- "forbidden" where it is kept from running it ([`can_forbid`]), and
 --- "allowed" where it is not -- its module declares `nests` or `lua` and
 --- runs the program whole, or it cannot be -- which its key holds as if
@@ -1928,10 +1928,10 @@ local data_fill <const>: {string} = {
     "WHERE path = 'cosmic.web.htmx') ORDER BY name",
   "INSERT INTO main.ca_roots SELECT sha256, label, der, distrust_after FROM program.ca_roots " ..
     "WHERE NOT EXISTS (SELECT 1 FROM main.ca_roots) AND EXISTS (SELECT 1 FROM main.modules " ..
-    "WHERE path = 'cosmic.http') ORDER BY sha256",
+    "WHERE path IN ('cosmic.http', 'internal.cosmic.trust')) ORDER BY sha256",
   "INSERT INTO main.ca_revoked SELECT kind, name, value FROM program.ca_revoked " ..
     "WHERE NOT EXISTS (SELECT 1 FROM main.ca_revoked) AND EXISTS (SELECT 1 FROM main.modules " ..
-    "WHERE path = 'cosmic.http') ORDER BY rowid",
+    "WHERE path IN ('cosmic.http', 'internal.cosmic.trust')) ORDER BY rowid",
 }
 
 --- The statements [`write_sealed`] runs on a copy of the run's base
@@ -2020,23 +2020,23 @@ local function base_kind(program: string, narrowed: boolean): string
   return program .. (if narrowed then "\0narrowed" else "" end)
 end
 
---- Modules of the library that no `require` names, so that a walk of them misses: the core requires [`cosmic.errors`]
---- for an uncaught error's guidance and [`cosmic.removed`] for what a removed name became, and says nothing where it
---- finds neither (core/main.c, core/surface.c).
+--- Modules of the library that the core requires by name, so that a walk of the closure's requires misses them:
+--- [`cosmic.errors`] for an uncaught error's guidance (core/main.c), and [`cosmic.removed`] for what a removed name
+--- became (core/surface.c).
 local library_asked <const>: {string} = { "cosmic.errors", "cosmic.removed" }
 
---- The module [`cosmic.child`] runs as a program of its own, by its name alone ([`Hold.RELAY_MAIN`]), for a child
---- that is held to its connections.
+--- The module [`cosmic.child`] runs as a program of its own, by its name alone, for a child that is held to its
+--- connections.
 local library_relay <const> = "internal.cosmic.relay_main"
 
 --- The modules of the program that the sealed database of `m`'s worker holds beside its closure's and what every worker
 --- loads, sorted: each that the tree lacks and the closure requires, directly or not, with what the library reaches by
 --- name alone ([`library_asked`], [`library_relay`]). Nil where it holds every one the tree lacks: for a module that
---- declares `lua` or `nests`, whose tests may start this program again on that database, to run a chunk that requires
---- any of them; and in cosmic's own tree, which lacks none. Nil too where the program's `imports` cannot be read.
+--- declares `lua` or `nests`, and any whose worker is not sandboxed, whose tests may start this program again on that
+--- database, to run a chunk that requires any of them; and in cosmic's own tree, which lacks none. Nil too where the program's `imports` cannot be read.
 local function library_of(rec: Recording, sealing: Sealing, m: Module): {string}?
   local roots, effective = rec.required_elsewhere, rec.effective[m.path]
-  if roots == nil or effective == nil or effective.lua == true or effective.nests == true then
+  if not rec.sandbox or roots == nil or effective == nil or effective.lua == true or effective.nests == true then
     return nil
   end
   local requires = sealing.library_requires

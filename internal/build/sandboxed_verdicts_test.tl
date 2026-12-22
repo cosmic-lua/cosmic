@@ -1393,7 +1393,7 @@ end
 
 --- In a project's tree a worker is given only the modules of the standard library that its closure requires,
 --- directly or not, and those the library reaches by name alone. A module that declares `lua` or `nests`, whose tests
---- may start the program again on that database, is given them all.
+--- may start the program again on that database, is given them all, as is every one whose worker is not sandboxed.
 local function test_a_projects_worker_is_given_the_library_its_closure_requires(tmp: string)
   local root = tmp .. "/root"
   assert(Fs.mkdirs(root .. "/suite"))
@@ -1401,6 +1401,7 @@ local function test_a_projects_worker_is_given_the_library_its_closure_requires(
     "local Json = require(\"cosmic.json\")\nlocal record Lib\n  one: string\nend\n" ..
       "local lib: Lib = { one = assert(Json.encode({ 1 })) }\nreturn lib\n"))
   assert(Fs.write(root .. "/suite/narrow_test.tl", [[
+local Child = require("cosmic.child")
 local Store = require("cosmic.store")
 local lib = require("suite.lib")
 
@@ -1414,9 +1415,20 @@ local function test_what_it_does_not_is_not()
 end
 
 local function test_what_is_reached_by_name_alone_is_given()
+  assert(Child.FOREVER ~= 0)
   for _, name in ipairs({ "cosmic.child", "internal.cosmic.relay_main", "cosmic.errors", "cosmic.removed" }) do
     assert(Store.bytecode(name) ~= nil, name .. " is not given")
   end
+end
+]]))
+  -- The program's CA roots go with what verifies by them, with no module of HTTP there.
+  assert(Fs.write(root .. "/suite/tls_test.tl", [[
+local Store = require("cosmic.store")
+local Tls = require("cosmic.tls")
+
+local function test_a_client_has_the_roots()
+  assert(Store.bytecode("cosmic.http") == nil, "a module nothing requires is given")
+  local _ = assert(Tls.client())
 end
 ]]))
   for name, declared in pairs({ lua = 'profiles = { "cosmic" }', nests = 'grants = { { calls = "nest" } }' }) do
@@ -1437,5 +1449,16 @@ end
   end
   local env = environment(tmp .. "/cache/verdicts.db")
   local text = run(root, tmp .. "/first.out", env)
-  assert(text:find("5 ran, 0 stood", 1, true), text)
+  assert(text:find("6 ran, 0 stood", 1, true), text)
+  assert(Fs.remove(root .. "/suite/narrow_test.tl"))
+  assert(Fs.write(root .. "/suite/tls_test.tl", [[
+local Store = require("cosmic.store")
+
+local function test_all_of_it_is_given()
+  assert(Store.bytecode("cosmic.zip") ~= nil, "a module of the library is not given")
+end
+]]))
+  env["COSMIC_TEST_SANDBOX"] = "0"
+  local unsandboxed = run(root, tmp .. "/unsandboxed.out", env)
+  assert(unsandboxed:find("3 ran, 0 stood", 1, true), unsandboxed)
 end
