@@ -10,6 +10,7 @@ local standalone = require("internal.build.standalone")
 -- The modules the snippets below require: the store carries their stubs for a test that names them.
 local type Bench = require("cosmic.bench")
 local type _ = require("cosmic.html")
+local type _ = require("cosmic.shape")
 local Markup = require("cosmic.template.html")
 local type _ = require("cosmic.template")
 local type _ = require("cosmic.template.html")
@@ -56,6 +57,24 @@ local function test_a_place_after_a_template_on_its_line_keeps_its_column()
   local made = checked(HEAD .. 'local s = Template.text("{{.a}}", { a = "x" }) local n: integer = "no"\nreturn s .. n\n')
   local told = table.concat(made.lines, "\n")
   assert(told:find("t.tl:2:67: ", 1, true) ~= nil, told)
+end
+
+--- A line with a template and a call of [`Shape.record_of`] is changed twice before the checker reads it: a place after both
+--- is the file's, an error's, one its words name and one a project's refusal names.
+local function test_a_place_after_a_template_and_a_completed_call_keeps_its_column()
+  local line = 'local s = Template.text("{{.a}}", { a = "x" }) local I = Shape.record_of("Item") ' ..
+    'local n: integer = "no" local n = 2 local p = package'
+  local function column(piece: string): string
+    return tostring((assert(line:find(piece, 1, true))))
+  end
+  local made = checked(HEAD .. 'local Shape = require("cosmic.shape")\nlocal record Item\n  name: string\nend\n' .. line ..
+      "\nreturn s, I, n, p\n")
+  local told = table.concat(made.lines, "\n")
+  for _, wanted in ipairs({ "t.tl:6:" .. column('"no"') .. ": ",
+      "t.tl:6:" .. column("n = 2") .. ": variable `n` shadows the variable `n` declared at 6:" .. column("n: integer") .. " ",
+      "t.tl:6:" .. column("package") .. ": `package` holds" }) do
+    assert(told:find(wanted, 1, true) ~= nil, wanted .. "\n" .. told)
+  end
 end
 
 local function test_a_literal_alone_is_its_text_and_a_slot_in_it_is_refused()
