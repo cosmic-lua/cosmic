@@ -50,7 +50,7 @@
 --- type.
 ---
 --- Line N of the template is line N of the module. The requires, the
---- helpers, `render`'s header and `local parts` share the `{{type}}`'s
+--- helpers, `render`'s header and `local parts`, where there is a list, share the `{{type}}`'s
 --- line, after a blank line for each blank line before it, so an error
 --- in them (a refused require, an unknown record type) names that line;
 --- each action is written on its line, with the
@@ -75,8 +75,8 @@
 --- range's index variable, and the list of a `range` that has an `else`),
 --- so a template's variable is never declared under its own name and can
 --- shadow nothing; `v` (a slot's value, in a block of its own, and
---- `_one`'s parameter), `s1`, `s2` and so on (the text of each slot of a
---- piece that joins several), `T` (`_one`'s type parameter), and the helpers
+--- `_one`'s parameter), `s1`, `s2` and so on (the text of each slot
+--- of a piece that joins it to others or to literal text), `T` (`_one`'s type parameter), and the helpers
 --- `_one`, `_text`, `_rtext`, `_ftext`, `_attr`, `_url`, `_lurl`, `_part`, `_json`,
 --- `_sel`, `_wsel`, `_trig` and `_turl`; a module that
 --- is required is named by the last word of its path, or that word, `_`

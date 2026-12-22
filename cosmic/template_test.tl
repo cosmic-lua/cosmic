@@ -1152,6 +1152,8 @@ local function test_a_module_is_named_by_its_last_word_unless_that_is_taken()
   assert(out:find('local html_3 = require("other.html")', 1, true), out)
   assert(out:find('local d_2 = require("a.d")', 1, true), out)
   assert(out:find('local d_3 = require("b.d")', 1, true), out)
+  local slot = compiled(HEAD .. "{{.x | s1.f}} {{.s1}}")
+  assert(slot:find('local s1_2 = require("s1")', 1, true) and slot:find("= _one(s1_2.f(d.x)) s1 = ", 1, true), slot)
 end
 
 local function test_literal_text_is_quoted_byte_for_byte()
