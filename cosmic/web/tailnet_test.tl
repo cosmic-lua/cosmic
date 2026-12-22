@@ -4,6 +4,7 @@
 local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
+local H2 = require("cosmic.http.h2")
 local type Json = require("cosmic.json")
 local Net = require("cosmic.net")
 local Passage = require("cosmic.net.passage")
@@ -864,21 +865,24 @@ local function test_a_passed_whois_is_decoded_once_for_its_connection()
   assert(held[1] == nil, "the whois outlives its peer table")
 end
 
---- Two requests over one passed connection, through the server, share one
---- decoded whois.
-local function test_the_server_gives_a_passed_connections_requests_one_whois()
+--- Serves an app behind [`Web.tailnet`] at a passage's listener while
+--- `fn` runs with the address the starter accepts at, which passes the
+--- connections in turn as those of `whos`. What each request's identity
+--- was, in order; the app answers `<version> <login name>`.
+local function over_passage(whos: {Tailscale.WhoIs}, fn: function(address: Net.Address)): {Web.TailnetIdentity}
   local seen: mut {Web.TailnetIdentity} = {}
   local app = Web.app{
     middleware = { Web.tailnet() },
     routes = { Web.get("/", function(req: Web.Request): Web.Response
       local who = assert(Web.who(req).tailnet)
       seen[#seen + 1] = who
-      return Web.text("ok")
+      return Web.text(req.raw.version .. " " .. who.login_name)
     end) },
   }
   local gate <close> = assert(Passage.open())
   local listener = assert(Passage.listen(assert(sys.dup(gate.child_fd))))
   gate:started()
+  local passed = 0
   local served, why = Server.serve{
     listening = { listener },
     handle = app.handle,
@@ -886,18 +890,54 @@ local function test_the_server_gives_a_passed_connections_requests_one_whois()
       local tcp = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
       local _ = Poll.spawn(function()
         gate:serve(tcp, { whois = function(_: Net.Conn): (Tailscale.WhoIs | false) | (nil, Failure)
-          return WILL
+          passed = passed + 1
+          return whos[passed]!
         end })
       end)
       local _ = Poll.spawn(function()
-        local conn = assert(Net.connect(tcp.address, { timeout_ns = Clock.seconds(5) }))
-        assert(conn:write("GET / HTTP/1.1\r\nHost: laptop\r\n\r\nGET / HTTP/1.1\r\nHost: laptop\r\nConnection: close\r\n\r\n"))
-        while conn:read(4096) is string do end
-        assert(conn:close() and listener:close() and tcp:close())
+        fn(tcp.address)
+        assert(listener:close() and tcp:close())
       end)
       return true
     end,
   }
   assert(served == nil and why.kind == "closed", tostring(why))
+  return seen
+end
+
+--- Two requests over one passed connection, through the server, share one
+--- decoded whois.
+local function test_the_server_gives_a_passed_connections_requests_one_whois()
+  local seen = over_passage({ WILL }, function(address: Net.Address)
+    local conn = assert(Net.connect(address, { timeout_ns = Clock.seconds(5) }))
+    assert(conn:write("GET / HTTP/1.1\r\nHost: laptop\r\n\r\nGET / HTTP/1.1\r\nHost: laptop\r\nConnection: close\r\n\r\n"))
+    while conn:read(4096) is string do end
+    assert(conn:close())
+  end)
   assert(#seen == 2 and rawequal(seen[1]!.caps, seen[2]!.caps), "decoded once for each request")
+end
+
+--- Two passed connections speaking HTTP/2 at once, two requests on each in
+--- turn: every request is who its own connection's starter said, and the
+--- two of a connection share one decoded whois.
+local function test_http2_requests_on_passed_connections_are_who_each_was_passed_as()
+  local seen = over_passage({ WILL, DB }, function(address: Net.Address)
+    local function dialed(): H2.Client
+      local conn = assert(Net.connect(address, { timeout_ns = Clock.seconds(5) }))
+      return H2.client(conn, conn)
+    end
+    local function asked(client: H2.Client): string
+      local response <close> = assert(client:request({ method = "GET", path = "/", authority = "laptop" }))
+      return (assert(Stream.read_all(response)))
+    end
+    local will <close> = dialed()
+    assert(asked(will) == "HTTP/2 will@example.com")
+    local db <close> = dialed()
+    assert(asked(db) == "HTTP/2 tagged-devices")
+    assert(asked(will) == "HTTP/2 will@example.com")
+    assert(asked(db) == "HTTP/2 tagged-devices")
+  end)
+  assert(#seen == 4)
+  assert(rawequal(seen[1]!.caps, seen[3]!.caps) and rawequal(seen[2]!.caps, seen[4]!.caps),
+    "decoded once for each request")
 end
