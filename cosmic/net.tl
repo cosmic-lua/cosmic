@@ -1772,13 +1772,16 @@ local class Serving
   mut stopper?: Poll.Task
   --- Waits out the grace while the server drains.
   mut grace?: Poll.Task
-  --- Renews the certificates of `spec.tls`, while there are any.
+  --- Loads the certificates of `spec.tls` where none are, then renews
+  --- them.
   mut renewer?: Poll.Task
   --- Set once a signal has ended the grace.
   mut hurried: boolean
   --- Set while `spec.tls` is loaded for the first time: only `clear`'s
   --- listeners accept meanwhile.
   mut loading: boolean
+  --- Woken as `loading` ends, and at a stop.
+  loaded: Poll.Notifier
   --- Why the first load of `spec.tls` failed, which stopped the server.
   mut unloaded?: string
   --- Why every listener is closed for good, which stopped the server.
@@ -1918,6 +1921,7 @@ local function stop(s: Serving)
   end
   local renewer = s.renewer
   if renewer ~= nil then renewer:cancel() end
+  s.loaded:notify_all()
   assert(s.waiter):cancel()
 end
 
@@ -2090,7 +2094,7 @@ local function serving(spec: Net.ServeSpec): (true) | (nil, Failure)
     spec = spec, most = limits and limits.connections or math.maxinteger,
     open = 0, stopping = false, accepts = {}, conns = {}, hurried = false,
     signalled = false, loading = false, shut = nil, waiter = nil, guard = nil, watcher = nil, stopper = nil,
-    grace = nil, renewer = nil, unloaded = nil,
+    grace = nil, renewer = nil, unloaded = nil, loaded = Poll.notifier(),
   }
   local guard, guard_trouble = Signal.guard()
   if guard == nil then return nil, Failure.within(guard_trouble, "net: signal guard") end
@@ -2138,37 +2142,36 @@ local function serving(spec: Net.ServeSpec): (true) | (nil, Failure)
   local on_ready = spec.on_ready
   local on_listen = spec.on_listen
   if on_listen ~= nil then on_listen(addresses, server) end
-  s.loading = certs ~= nil and certs:config() == nil
-  resume_accepting(s)
-  if certs ~= nil and s.loading then
-    -- The first load waits in a task of its own, which `stop` cancels:
-    -- `clear` serves meanwhile, so an ACME check reaches it, and a signal
-    -- ends the wait.
-    local loaded, why = false, ""
-    local loader = Poll.spawn(function()
-      loaded, why = certs:begin(function(trouble: string)
-        report(s, UNCERTIFIED .. trouble)
-      end, function(): boolean return s.stopping end)
-    end)
-    s.renewer = loader
-    local _, _ = loader:join()
-    -- A stop or a signal during the load cut it short: no failure.
-    if not loaded and not s.stopping then
-      s.unloaded = why
-      stop(s)
-    end
-    if not s.stopping then
-      s.loading = false
-      resume_accepting(s)
-    end
-  end
-  if certs ~= nil and not s.stopping then
+  if certs ~= nil then
+    -- The first load waits in this task, which `stop` cancels: `clear`
+    -- serves meanwhile, so an ACME check reaches it, and a signal ends
+    -- the wait.
+    s.loading = certs:config() == nil
     s.renewer = Poll.spawn(function()
+      if s.loading then
+        local loaded, why = certs:begin(function(trouble: string)
+          report(s, UNCERTIFIED .. trouble)
+        end, function(): boolean return s.stopping end)
+        -- A stop or a signal during the load cut it short: no failure.
+        if s.stopping then return end
+        if not loaded then
+          s.unloaded = why
+          stop(s)
+          return
+        end
+        s.loading = false
+        s.loaded:notify_all()
+        resume_accepting(s)
+      end
       certs:keep(function(trouble: string) report(s, trouble) end, function(): boolean
         return s.stopping
       end)
     end)
   end
+  resume_accepting(s)
+  -- Not for the load's task to end: a source that takes no notice of its
+  -- cancel would hold back the drain, and its grace.
+  while s.loading and not s.stopping do local _, _ = s.loaded:wait() end
   if on_ready ~= nil and not s.loading then on_ready(addresses, server) end
   local _, _ = waiter:join()
   drain(s)

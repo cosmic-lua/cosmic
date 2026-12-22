@@ -251,7 +251,7 @@ local class Certs
   end
 
   --- Internal: whether a server whose first load just failed tries
-  --- again. [`Net.serve`] reads it.
+  --- again.
   function tries_again(self): boolean
     local again = self.again
     return again ~= nil and again()

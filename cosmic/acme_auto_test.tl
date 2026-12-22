@@ -7,12 +7,14 @@
 --- trusts `d.pem` itself.
 
 local Acme = require("cosmic.acme")
+local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Key = require("cosmic.key")
 local Http = require("cosmic.http")
 local Net = require("cosmic.net")
+local Poll = require("cosmic.poll")
 local Signal = require("cosmic.signal")
 local Stream = require("cosmic.stream")
 local Tls = require("cosmic.tls")
@@ -438,6 +440,47 @@ end
 
 local function test_a_signal_during_the_first_load_with_no_clear_listener_is_a_clean_stop()
   a_signal_during_the_first_load_is_a_clean_stop({})
+end
+
+--- Closed as its task ends: whether it has.
+local class Ended
+  mut ended: boolean
+  function __close(self) self.ended = true end
+end
+
+--- A source that takes no notice of a stop holds back neither the drain
+--- nor its grace: a connection open is ended while the source goes on.
+local function test_a_stop_during_a_load_that_goes_on_still_ends_connections_at_the_grace()
+  local serving: Ended = { ended = false }
+  local begun, ended_first = false, false
+  local certs = Tls.certs(function(_min?: integer): {Tls.Pair}?, string
+    Poll.shielded(function()
+      local until_ns = Clock.monotonic_ns() + Clock.seconds(10)
+      while not serving.ended and Clock.monotonic_ns() < until_ns do
+        assert(Clock.sleep(Clock.ms(1)))
+      end
+    end)
+    ended_first = serving.ended
+    return nil, "the source gave up"
+  end)
+  assert(Net.serve{
+    listeners = { Net.tcp("127.0.0.1", 0) }, clear = { Net.tcp("127.0.0.1", 0) }, tls = certs,
+    grace_ns = Clock.ms(1),
+    serve = function(conn: Net.Conn)
+      local _held <close> = serving
+      begun = true
+      local _, _ = conn:read()
+    end,
+    on_listen = function(addresses: {Net.Address}, server: Net.Server)
+      Poll.spawn(function()
+        local _client <close> = assert(Net.connect(Array.at(addresses, 2), { timeout_ns = Clock.seconds(5) }))
+        while not begun do assert(Clock.sleep(Clock.ms(1))) end
+        server:stop()
+        while not serving.ended do assert(Clock.sleep(Clock.ms(1))) end
+      end)
+    end,
+  })
+  assert(ended_first, "the connection was held open until the source ended")
 end
 
 --- An Ed25519 account key there is refused as no account: Let's Encrypt

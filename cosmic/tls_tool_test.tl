@@ -147,7 +147,7 @@ local function test_a_first_load_that_may_pass_later_is_tried_again(tmp: string)
     local given = i == 3
     local calls = 0
     local troubles: mut {string} = {}
-    local listened_at = 0
+    local listened_at = -1
     local said = ""
     assert(Server.serve{
       listeners = if given then none else { Net.tcp("127.0.0.1", 0) } end,
@@ -166,7 +166,7 @@ local function test_a_first_load_that_may_pass_later_is_tried_again(tmp: string)
         server:stop()
       end,
     })
-    assert(calls == 3 and listened_at < 3, tostring(calls) .. " " .. tostring(listened_at))
+    assert(calls == 3 and listened_at == 0, tostring(calls) .. " " .. tostring(listened_at))
     assert(#troubles == 2 and troubles[1] == "no certificate to serve yet, trying again: the CA timed out",
       table.concat(troubles, "; "))
     assert(said == "200 TLSv1.3 X25519MLKEM768 localhost", said)
