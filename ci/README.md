@@ -493,9 +493,9 @@ the results of the C check, the links, the markers, and the checks of the
 projection.
 
 `COSMIC_CI_SAVES` is `true` only for a push to main and the scheduled runs,
-the only runs that save a cache, and is decided in the top-level `env`. The
-driver does not read it (it is `COSMIC_CI_*`, which a suite's workers are
-never given).
+the only runs that save a cache, and only while a ruleset protects main. It
+is decided in the top-level `env`. The driver does not read it (it is
+`COSMIC_CI_*`, which a suite's workers are never given).
 
 The platform job's `include` is an expression that chooses a list by the
 kind of run (`linux-x86_64` and `check` for a pull request; for a
