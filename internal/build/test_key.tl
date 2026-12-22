@@ -2238,7 +2238,7 @@ end
 --- The tables of the program attached to `db` that a program from before them has no such table to carry.
 local function absent_of(db: Sqlite.Handle): {string:boolean}?, Failure
   local held, held_trouble = db:rows(
-    "SELECT name FROM program.sqlite_master WHERE name IN ('web_assets', 'stubs', 'places')")
+    "SELECT name FROM program.sqlite_master WHERE type = 'table' AND name IN ('web_assets', 'stubs', 'places')")
   if held == nil then return nil, held_trouble end
   local absent: mut {string:boolean} = { web_assets = true, stubs = true, places = true }
   for _, row in ipairs(held) do
@@ -2335,7 +2335,7 @@ local function write_sealed(sealing: Sealing, store: string, whole: string, out:
       if absent == nil then return nil, absent_trouble end
       -- A pure closure store leaves out the tables of text-derived rows ([`internal.build.closure_store`]'s `write`).
       local carried, carried_trouble = db:rows(
-        "SELECT name FROM closure.sqlite_master WHERE name = 'places'")
+        "SELECT name FROM closure.sqlite_master WHERE type = 'table' AND name = 'places'")
       if carried == nil then return nil, carried_trouble end
       local left_out = #carried == 0
       local closed, closed_trouble = run_fill(db, closure_fill, absent,
@@ -2344,10 +2344,16 @@ local function write_sealed(sealing: Sealing, store: string, whole: string, out:
       local data, data_trouble = run_fill(db, data_fill, absent)
       if not data then return nil, data_trouble end
       if left_out then
-        -- A pure worker's database says so and holds no `places`, the closure's rows being withheld: a query of it fails,
-        -- as the readers of a missing text table refuse ([`internal.cosmic.symbols`]'s `refuse_withheld`).
-        for _, statement in ipairs({ "DROP TABLE main.places",
-            "INSERT INTO main.meta (key, value) VALUES ('pure_store', X'31')" }) do
+        -- A pure worker's database says so and holds none of the tables its closure store withholds: a query of one fails
+        -- and says what to declare, as the readers of a missing text table refuse ([`internal.cosmic.symbols`]'s
+        -- `refuse_withheld`).
+        local statements: mut {string} = { "DROP TABLE main.places",
+          "INSERT INTO main.meta (key, value) VALUES ('pure_store', X'31')" }
+        for _, name in ipairs(closure_store.withheld_names) do
+          local view = closure_store.withheld_view(name)
+          statements[#statements + 1] = view
+        end
+        for _, statement in ipairs(statements) do
           local done, done_trouble = db:exec(statement)
           if not done then return nil, Failure.new(tostring(done_trouble)) end
         end
