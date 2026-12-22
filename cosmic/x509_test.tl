@@ -142,6 +142,10 @@ local function test_a_host_must_be_one_the_leaf_names()
     local ok, why = X509.verify(chain, { anchors = { root.der }, at_ns = AT, host = host })
     assert(refused(ok, why, "x509: certificate 1:"), host .. ": " .. tostring(why))
   end
+  for _, host in ipairs({ ".example", ".feeds.example", "one..feeds.example" }) do
+    local ok, why = X509.verify(chain, { anchors = { root.der }, at_ns = AT, host = host })
+    assert(refused(ok, why, "x509: opts.host has an empty label"), host .. ": " .. tostring(why))
+  end
 end
 
 local function test_code_signing_must_be_in_the_leafs_extended_key_usage()

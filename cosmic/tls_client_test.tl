@@ -209,6 +209,18 @@ local function test_a_client_that_verifies_needs_a_name()
   end)
 end
 
+--- A name with an empty label is refused before a byte is sent: a
+--- verifier takes one that starts with a dot for every name under it.
+local function test_a_server_name_with_an_empty_label_is_refused()
+  served(A, function(port: integer)
+    for _, name in ipairs({ ".a.test", ".test", ".", "www..a.test", "www.a.test.." }) do
+      local none, why = Net.connect(Net.tcp("127.0.0.1", port), { tls = trusting(), server_name = name })
+      assert(none == nil, name .. " was taken")
+      assert(tostring(why):find("no empty label", 1, true) ~= nil, tostring(why))
+    end
+  end)
+end
+
 local function test_client_refuses_options_out_of_range()
   Test.raises(function() local _, _ = Tls.client({ pin = "x" }) end, "opts.pin[1] must be sha256//")
   Test.raises(function() local _, _ = Tls.client({ pin = {} }) end, "opts.pin must hold a pin")

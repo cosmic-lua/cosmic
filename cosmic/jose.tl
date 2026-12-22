@@ -30,6 +30,7 @@
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Der = require("internal.cosmic.der")
+local quoted = require("internal.cosmic.quoted")
 local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
 local Key = require("cosmic.key")
@@ -195,7 +196,7 @@ local function key_text(jwk: {string: Json.Value}): Jose.Jwk?, string
     if #x ~= 32 then return nil, "jose: an Ed25519 key is 32 bytes" end
     alg, public = "EdDSA", x
   else
-    return nil, ("jose: a key of type %q is not taken"):format(kty)
+    return nil, ("jose: a key of type %s is not taken"):format(quoted.line(kty))
   end
   for _, name in ipairs({ "alg", "kid", "use" }) do
     if jwk[name] ~= nil and text(jwk, name) == nil then
@@ -207,7 +208,7 @@ local function key_text(jwk: {string: Json.Value}): Jose.Jwk?, string
   -- names none.
   if named == "PS256" and alg == "RS256" then alg = "PS256" end
   if named ~= nil and named ~= alg then
-    return nil, ("jose: a %s key cannot sign with %s"):format(kty, named)
+    return nil, ("jose: a %s key cannot sign with %s"):format(kty, quoted.line(named))
   end
   -- The checks above are those Key.public makes, so it takes the bytes.
   local key = assert(Key.public(key_alg(alg), public))
@@ -317,7 +318,7 @@ local function verify_text(token: string, keys: {Jose.Jwk}, opts?: Jose.VerifyOp
     if name == alg then taken = true end
   end
   if not taken or not known(alg) then
-    return nil, ("jose: the algorithm %q is not allowed"):format(alg)
+    return nil, ("jose: the algorithm %s is not allowed"):format(quoted.line(alg))
   end
   -- No extension is understood, so one a token says must be is refused
   -- (RFC 7515 section 4.1.11).
@@ -333,7 +334,9 @@ local function verify_text(token: string, keys: {Jose.Jwk}, opts?: Jose.VerifyOp
     end
   end
   if tried == 0 then
-    if kid ~= nil then return nil, ("jose: no %s key has the id %q"):format(alg, kid) end
+    if kid ~= nil then
+      return nil, ("jose: no %s key has the id %s"):format(alg, quoted.line(kid))
+    end
     return nil, ("jose: no key signs with %s"):format(alg)
   end
   return nil, "jose: the signature does not check"
