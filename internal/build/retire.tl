@@ -223,7 +223,13 @@ function retire.of_lsof(text: string, own: integer): {retire.Holder}?
     elseif kind == "n" and value:sub(1, 1) == "/" then
       seen = true
       if pid ~= own then
-        out[#out + 1] = { pid = pid, path = unescaped(value), dev = dev, ino = ino }
+        local path = unescaped(value)
+        out[#out + 1] = { pid = pid, path = path, dev = dev, ino = ino }
+        -- A control byte is printed as `^` and the character 64 past it, the same as those two characters: held by both.
+        local control = path:gsub("%^([@-_?])", function(letter: string): string
+          return string.char((letter:byte() or 0) ~ 64)
+        end)
+        if control ~= path then out[#out + 1] = { pid = pid, path = control } end
       end
     end
   end

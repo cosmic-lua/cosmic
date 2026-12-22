@@ -52,16 +52,17 @@ local function test_holders_are_what_processes_run_and_have_open(tmp: string)
 end
 
 --- What lsof(8) prints for a script to read, on macOS: a file's device and inode stand before its name, bytes it takes
---- for unprintable and a backslash are escaped, and a socket's or a pipe's name is no path. The own process's files
+--- for unprintable and a backslash are escaped, a control byte in a way that is also a plain name, and a socket's or a pipe's name is no path. The own process's files
 --- count as seen and not as held; with no file named at all, nothing is told.
 local function test_what_lsof_prints_is_read_as_the_files_processes_hold()
   local text = table.concat({ "p7", "fcwd", "D0x1000004", "i12", "n/tmp/jos\\xc3\\xa9", "ftxt", "D0x1000004", "i13",
-    "n/tmp/back\\\\slash x", "f3", "n->0xabc", "fpn", "n/tmp/tab\\there", "p8", "fcwd", "i2", "n/", "" }, "\n")
+    "n/tmp/back\\\\slash x", "f3", "n->0xabc", "fpn", "n/tmp/tab\\there", "f4", "n/tmp/esc^[x", "p8", "fcwd", "i2", "n/", "" }, "\n")
   local seen: mut {string} = {}
   for _, one in ipairs(assert(retire.of_lsof(text, 8))) do
     seen[#seen + 1] = ("%d %s %s %s"):format(one.pid, tostring(one.dev), tostring(one.ino), one.path)
   end
-  assert(table.concat(seen, "|") == "7 16777220 12 /tmp/josé|7 16777220 13 /tmp/back\\slash x|7 nil nil /tmp/tab\there",
+  assert(table.concat(seen, "|") == "7 16777220 12 /tmp/josé|7 16777220 13 /tmp/back\\slash x|7 nil nil /tmp/tab\there" ..
+      "|7 nil nil /tmp/esc^[x|7 nil nil /tmp/esc\x1bx",
     table.concat(seen, "|"))
   assert(retire.of_lsof("", 8) == nil and #assert(retire.of_lsof("p8\nfcwd\nn/\n", 8)) == 0)
 end

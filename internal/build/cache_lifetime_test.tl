@@ -91,6 +91,18 @@ local function test_a_directory_whose_use_cannot_be_told_stays(tmp: string)
   assert(exists(base .. "/.pruned"), "the pass was not dated")
 end
 
+--- A directory a process has a file of open stays, and one beside it goes.
+local function test_a_directory_a_process_holds_stays(tmp: string)
+  local base = base_of(tmp)
+  local own = made(base, "own", 0)
+  local held, free = made(base, "held", 90), made(base, "free", 90)
+  assert(Fs.mkdirs(tmp .. "/proc/7/fd"))
+  assert(sys.symlink(assert(sys.realpath(held)) .. "/build.db", tmp .. "/proc/7/fd/3"))
+  local report = cache_lifetime.prune(own, nil, nil, nil, tmp .. "/proc")
+  assert(#report.busy == 1 and report.busy[1] == held and exists(held .. "/build.db"))
+  assert(#report.removed == 1 and report.removed[1] == free)
+end
+
 --- A link is never followed or removed, whatever it is named, and what
 --- is not a build directory's name is left alone.
 local function test_only_real_build_directories_are_touched(tmp: string)

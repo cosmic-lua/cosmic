@@ -57,7 +57,7 @@
 --- goes as such. This removal is not held to the pass's five seconds; it
 --- comes at most once a day.
 ---
---- A pass stops starting removals after five seconds, beside the time it
+--- A pass stops starting removals after five seconds, not counting the time it
 --- takes to ask what processes hold, and runs again at
 --- the next `cosmic test`, so one run is not held up by a base of many
 --- large directories; it spares its base for a day only once it has
@@ -215,6 +215,12 @@ local function consider(base: string, name: string, now: integer, asker: retire.
   end
   if not expired(layout.used, name, now) then return end
   if not built(layout) then return end
+  -- Before the lock: a run in that checkout would wait for the answer.
+  local holders = retire.held(asker)
+  if holders == nil or retire.holder_of(path, holders) ~= nil then
+    report.busy[#report.busy + 1] = path
+    return
+  end
   local lock, lock_why = rebuild_lock.claim(path)
   if lock == nil then
     if lock_why == "" then
@@ -225,11 +231,6 @@ local function consider(base: string, name: string, now: integer, asker: retire.
     return
   end
   local _held <close> = lock
-  local holders = retire.held(asker)
-  if holders == nil or retire.holder_of(path, holders) ~= nil then
-    report.busy[#report.busy + 1] = path
-    return
-  end
   remove(path, name, base, now, report)
 end
 
