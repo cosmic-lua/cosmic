@@ -195,8 +195,8 @@ local function symbols(rows: {symbol_index.Row}): {link_resolve.Symbol}
   return out
 end
 
---- The members and types declared directly under `target`, less any field
---- named `_...`, as [`cosmic.doc`] reads them: those of the first
+--- The members and types declared directly under `target`, less any
+--- named `_...` that is no metamethod, as [`cosmic.doc`] reads them: those of the first
 --- database that declares any, in its order.
 local function members_under(index: symbol_index.Index, target: symbol_index.Row): {symbol_index.Row}
   local rows = index.under[target.module .. "\n" .. target.source_symbol] or {}

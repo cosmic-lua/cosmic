@@ -2736,7 +2736,7 @@ local function test_a_public_type_lists_what_it_takes_from_another(dir: string)
 end
 
 --- The page of an alias lists the types nested in the one it stands for, each with a page of its own under the
---- alias, through an alias of that alias too, and a generic method of a class among its methods. A method is found by
+--- alias, through an alias of that alias too, the members of its bases, and a generic method of a class among its methods. A method is found by
 --- its class and name with a `.`, as a link writes it.
 local function test_an_alias_page_lists_nested_types_and_generic_methods(dir: string)
   local db = built(dir, {
@@ -2757,8 +2757,28 @@ local function test_an_alias_page_lists_nested_types_and_generic_methods(dir: st
       "  end",
       "end",
       "",
+      "--- An entry of the file's own.",
+      "local record Entry",
+      "  --- Its stripes.",
+      "  zebra: integer",
+      "end",
+      "",
       "local record Base",
       "  type Box = Box",
+      "  --- What closes.",
+      "  interface Closing",
+      "    --- Closes it.",
+      "    close: function(Base.Closing): boolean",
+      "    --- Says it, as what closes does.",
+      "    say: function(Base.Closing): string",
+      "  end",
+      "  --- What writes.",
+      "  interface Writer is Base.Closing",
+      "    --- Writes to it.",
+      "    write: function(Base.Writer, text: string): boolean",
+      "    --- Says it, as what writes does.",
+      "    say: function(Base.Writer): string",
+      "  end",
       "  --- One entry.",
       "  record Entry",
       "    --- Its path.",
@@ -2771,6 +2791,12 @@ local function test_an_alias_page_lists_nested_types_and_generic_methods(dir: st
       "  end",
       "end",
       "",
+      "--- The stripes of an entry of the file's own.",
+      "function Base.own(): integer",
+      "  local entry: Entry = { zebra = 1 }",
+      "  return entry.zebra",
+      "end",
+      "",
       "return Base"),
     ["cosmic/user.tl"] = source(
       "--- Users.",
@@ -2779,6 +2805,8 @@ local function test_an_alias_page_lists_nested_types_and_generic_methods(dir: st
       "local record User",
       "  --- An entry, as the base has it.",
       "  type Entry = B.Entry",
+      "  --- A writer, as the base has it.",
+      "  type Out = B.Writer",
       "end",
       "",
       "return User"),
@@ -2801,13 +2829,20 @@ local function test_an_alias_page_lists_nested_types_and_generic_methods(dir: st
   end
   for _, owner in ipairs({ "User", "Third" }) do
     local entry = page(owner .. ".Entry")
-    assert(entry:find("  types:\n    record Mark -- Its mark.", 1, true), entry)
+    assert(entry:find("  types:\n    record Mark -- Its mark.", 1, true) and not entry:find("zebra", 1, true), entry)
     local mark = page(owner .. ".Entry.Mark")
     assert(mark:find("cosmic." .. owner:lower() .. " " .. owner .. ".Entry.Mark ", 1, true) == 1 and
         mark:find("  fields:\n    depth: integer -- How deep the mark is.", 1, true) ~= nil, mark)
     local depth = page(owner .. ".Entry.Mark.depth")
     assert(depth:find("How deep the mark is.", 1, true), depth)
   end
+  -- An alias takes the members of the type's bases too, the nearest of a name.
+  local out = page("User.Out")
+  assert(out:find("  fields:\n    write: function(Base.Writer, text: string): boolean -- Writes to it.\n" ..
+      "    say: function(Base.Writer): string -- Says it, as what writes does.\n" ..
+      "    close: function(Base.Closing): boolean -- Closes it.", 1, true), out)
+  assert(page("User.Out.close"):find("Closes it.", 1, true), page("User.Out.close"))
+  assert(page("User.Out.say"):find("as what writes does", 1, true), page("User.Out.say"))
   local box = page("Base.Box")
   assert(box:find("  methods:\n    map<T>(by: function(integer): T): T -- Each thing, mapped.\n    shut(): boolean -- Shuts it.",
     1, true), box)

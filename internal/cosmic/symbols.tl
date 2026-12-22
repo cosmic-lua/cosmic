@@ -43,41 +43,57 @@ end
 
 --- The query for the `id` of each row of `docs`, in the database under `qualifier` (`"whole."`), that the page of a
 --- type a public declaration names shows: that type's own row, and what is declared under it at any depth, less what
---- is named `_...`. `public` is the condition on `p.module` that a module is public. A declaration names a type of
---- another module as an alias (`type Handle = raw_sqlite.Handle`) or by its bases (`record Options is
---- raw_http.Options`), through the name its module binds that one to (`bound`); a type so named that names another in
---- its turn is followed to it, in its own module or in one that binds. A public module's rows are among them, which a
---- caller that copies those anyway leaves out.
+--- is named `_...` and is no metamethod. `public` is the condition on `p.module` that a module is public. A
+--- declaration names another type as an alias (`type Handle = raw_sqlite.Handle`) or by its bases (`record Options is
+--- raw_http.Options`), and each type so named is followed to those it names in turn, as
+--- [`internal.cosmic.alias_members`] resolves them: one its module declares, from the scope of the declaration out, or
+--- one of the module its first name is bound to (`bound`). A public module's rows are among them, which a caller that
+--- copies those anyway leaves out.
 function symbols.named_types(qualifier: string, public: string): string
-  -- Whether a signature ends in the name `path`, alone or among bases, or names a type under it where `t`, the row
-  -- of that name, is an alias.
-  local function names(signature: string, path: string): string
-    local ends = signature .. " GLOB '*[ ,]' || " .. path
-    return "(" .. ends .. " OR " .. ends .. " || ',*' OR (t.signature GLOB 'type * = *' AND " .. ends .. " || '.*'))"
+  -- Whether `row` is in scope of `n` and named `r.ref` there: its source symbol is the reference, under a record that
+  -- encloses `n` or under none.
+  local function in_scope(row: string): string
+    local source = row .. ".source_symbol"
+    local scope = "substr(" .. source .. ", 1, length(" .. source .. ") - length(r.ref))"
+    return "(" .. row .. ".id <> n.id AND substr(" .. source .. ", -length(r.ref)) = r.ref AND (" .. scope ..
+      " = '' OR (substr(" .. scope .. ", -1) = '.' AND substr(n.source_symbol, 1, length(" .. scope .. ")) = " ..
+      scope .. ")))"
   end
-  -- Whether `t` is what its module hands out by its name: where the module's record has an `Item`, a type `Item` the
-  -- file declares beside it is not.
-  local handed = " AND NOT (t.source_symbol = t.symbol AND EXISTS (SELECT 1 FROM kinds h WHERE h.module = t.module " ..
-    "AND h.symbol = t.symbol AND h.source_symbol <> h.symbol))"
-  local columns = "t.id, t.module, t.source_symbol, t.signature, t.naming"
-  local bound = "JOIN " .. qualifier .. "bound b ON b.path = "
+  -- The types `r.ref`, written in the module `path`, names in the module its first name is bound to: what that module
+  -- hands out by the name, which is its record's `Item` and not a type `Item` its file declares beside it.
+  local function through(path: string): string
+    return "JOIN " .. qualifier .. "bound b ON b.path = " .. path .. " AND " ..
+      "substr(r.ref, 1, length(b.name) + 1) = b.name || '.' JOIN kinds t ON t.module = b.requires AND " ..
+      "t.symbol = substr(r.ref, length(b.name) + 2) WHERE NOT (t.source_symbol = t.symbol AND EXISTS (SELECT 1 " ..
+      "FROM kinds h WHERE h.module = t.module AND h.symbol = t.symbol AND h.source_symbol <> h.symbol))"
+  end
+  local columns = "SELECT t.id, t.module, t.source_symbol "
   local source = "replace(d.source_symbol, ':', '.')"
-  return "WITH RECURSIVE kinds AS MATERIALIZED (SELECT id, module, symbol, source_symbol, signature, " ..
-    "(signature GLOB 'type * = *' OR signature GLOB '*record * is *' OR signature GLOB '*interface * is *') " ..
-    "AS naming FROM " .. qualifier .. "docs WHERE symbol <> '' AND " ..
+  return "WITH RECURSIVE kinds AS MATERIALIZED (SELECT id, module, symbol, source_symbol, signature FROM " ..
+    qualifier .. "docs WHERE symbol <> '' AND " ..
     "(kind IN ('record', 'interface', 'enum') OR signature GLOB 'type * = *')), " ..
-    "named(id, module, source_symbol, signature, naming) AS (" ..
-    "SELECT " .. columns .. " FROM kinds p " .. bound .. "p.module JOIN kinds t ON t.module = b.requires " ..
-    "WHERE p.naming AND " .. public .. " AND " .. names("p.signature", "b.name || '.' || t.symbol") .. handed ..
-    " UNION SELECT " .. columns .. " FROM named n JOIN kinds t ON t.module = n.module " ..
-    "WHERE substr(t.source_symbol, 1, length(n.source_symbol) + 1) = n.source_symbol || '.' OR (n.naming AND (" ..
-    names("n.signature", "t.source_symbol") .. " OR " .. names("n.signature", "t.symbol") .. "))" ..
-    " UNION SELECT " .. columns .. " FROM named n " .. bound .. "n.module JOIN kinds t ON t.module = b.requires " ..
-    "WHERE n.naming AND " .. names("n.signature", "b.name || '.' || t.symbol") .. handed .. ") " ..
+    -- Each name a declaration refers to: the one after `=`, or each base after `is`.
+    "split(id, ref, rest) AS (SELECT id, '', CASE WHEN signature GLOB 'type * = *' " ..
+    "THEN substr(signature, instr(signature, ' = ') + 3) ELSE substr(signature, instr(signature, ' is ') + 4) END " ..
+    "|| ',' FROM kinds WHERE signature GLOB 'type * = *' OR signature GLOB '*record * is *' OR " ..
+    "signature GLOB '*interface * is *' " ..
+    "UNION ALL SELECT id, trim(substr(rest, 1, instr(rest, ',') - 1), ' ' || char(10)), " ..
+    "substr(rest, instr(rest, ',') + 1) FROM split WHERE rest <> ''), " ..
+    "refs AS MATERIALIZED (SELECT id, ref FROM split WHERE ref <> ''), " ..
+    "named(id, module, source_symbol) AS (" ..
+    columns .. "FROM kinds p JOIN refs r ON r.id = p.id " .. through("p.module") .. " AND " .. public ..
+    " UNION " .. columns .. "FROM named n JOIN kinds t ON t.module = n.module " ..
+    "WHERE substr(t.source_symbol, 1, length(n.source_symbol) + 1) = n.source_symbol || '.' AND " ..
+    "substr(t.source_symbol, length(n.source_symbol) + 1) NOT GLOB '*._*'" ..
+    " UNION " .. columns .. "FROM named n JOIN refs r ON r.id = n.id JOIN kinds t ON t.module = n.module WHERE " ..
+    in_scope("t") .. " AND NOT EXISTS (SELECT 1 FROM kinds h WHERE h.module = n.module AND " .. in_scope("h") ..
+    " AND length(h.source_symbol) > length(t.source_symbol))" ..
+    " UNION " .. columns .. "FROM named n JOIN refs r ON r.id = n.id " .. through("n.module") .. ") " ..
     "SELECT d.id FROM named n JOIN " .. qualifier .. "docs d ON d.module = n.module WHERE d.id = n.id OR (" ..
     "d.kind IN ('record', 'interface', 'enum', 'field', 'value', 'method', 'metamethod') AND " ..
     "substr(" .. source .. ", 1, length(n.source_symbol) + 1) = n.source_symbol || '.' AND " ..
-    "(d.kind = 'metamethod' OR substr(" .. source .. ", length(n.source_symbol) + 1) NOT GLOB '*._*'))"
+    "substr(" .. source .. ", length(n.source_symbol) + 1) NOT GLOB " ..
+    "CASE d.kind WHEN 'metamethod' THEN '*._*.*' ELSE '*._*' END)"
 end
 
 --- Whether a module is a page of one of the `cosmic` tool's verbs

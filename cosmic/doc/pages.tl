@@ -99,8 +99,9 @@ local function first_declared(view: View, sql: string,
 end
 
 --- The fields, methods, metamethods, values and types declared directly
---- under `target`, as its own module documents them, less any field
---- named `_...`: what a type alias or a base record hands to its users.
+--- under `target`, as its own module documents them, less any
+--- named `_...` that is no metamethod: what a type alias or a base record
+--- hands to its users.
 local function members_under(view: View, target: Entry): {Entry}?, string
   local out: mut {Entry} = {}
   for _, db in ipairs(view.databases) do
@@ -225,19 +226,17 @@ local function inherited_lines(view: View, entry: Entry): {string}?, string
   local types: mut {string} = {}
   local values: mut {string} = {}
   for _, reference in ipairs(references) do
-    local target, target_trouble = alias_members.resolved(type_source(view), entry, reference)
-    if target == nil and target_trouble ~= "" then
-      return nil, target_trouble
+    local handed, handed_trouble = alias_members.handed(type_source(view), entry, reference)
+    if handed == nil then
+      return nil, handed_trouble
     end
-    if target ~= nil and target.source_symbol ~= entry.source_symbol then
-      local members, members_trouble = members_under(view, target)
-      if members == nil then
-        return nil, members_trouble
-      end
-      local short = last_name(target.source_symbol)
-      for _, member in ipairs(members) do
+    for _, from in ipairs(handed) do
+      local short = last_name(from.target.source_symbol)
+      local taken: mut {string} = {}
+      for _, member in ipairs(from.members) do
         local name = last_name(member.source_symbol)
         if own[name] ~= true then
+          taken[#taken + 1] = name
           local note = first_sentence(member.text)
           local tail = method_tail(member, short)
           if member.kind == "value" then
@@ -247,12 +246,15 @@ local function inherited_lines(view: View, entry: Entry): {string}?, string
           elseif alias_members.is_type(member) then
             types[#types + 1] = "    " .. member_line(member)
           elseif tail ~= nil then
-            methods[#methods + 1] = "    " .. name .. tail ..
-              (if note ~= "" then " -- " .. note else "" end)
+            methods[#methods + 1] = "    " .. name .. tail .. (if note ~= "" then " -- " .. note else "" end)
           else
             fields[#fields + 1] = "    " .. member_line(member)
           end
         end
+      end
+      -- A nearer type's member stands for one of its name in a type it takes members from.
+      for _, name in ipairs(taken) do
+        own[name] = true
       end
     end
   end

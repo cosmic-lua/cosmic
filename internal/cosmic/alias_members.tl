@@ -30,8 +30,8 @@ local record alias_members
     --- ([`internal.build.syntax_analyzer`]'s `Bound`), or nil for none.
     bound: function(module: string, name: string): string?, string
     --- What is declared directly under `target`, its nested types among
-    --- them, less any field named `_...`: what it hands to a declaration
-    --- that stands for it.
+    --- them, less any named `_...` that is no metamethod: what it hands to
+    --- a declaration that stands for it.
     under: function(target: T): {T}?, string
     --- `member`, a member of the type `owner` stands for, as `owner`'s
     --- own member named `name`. `alias` is set for a type nested in the
@@ -39,6 +39,12 @@ local record alias_members
     --- out as (`type Tag = items.Item.Tag`), which `owner`'s module
     --- resolves, and no signature of the member's own module does.
     as_member: function(owner: T, member: T, name: string, alias?: string): T
+  end
+
+  --- A type a reference hands members from, and what that type declares itself.
+  record Handed<T>
+    target: T
+    members: {T}
   end
 end
 
@@ -234,6 +240,36 @@ function alias_members.resolved<T is alias_members.Declared>(source: alias_membe
   end
 end
 
+--- The types whose members `reference`, written in the declaration `from`, hands to it: the one it names
+--- ([`alias_members.resolved`]) and, after each, its bases. A member of an earlier one stands for one of the same
+--- name in a later. Empty when it names none; nil and why when `source` cannot be read.
+function alias_members.handed<T is alias_members.Declared>(source: alias_members.Source<T>, from: T,
+                                                           reference: string): {alias_members.Handed<T>}?, string
+  local out: mut {alias_members.Handed<T>} = {}
+  local seen: mut {string: boolean} = {}
+  local function add(declaring: T, named: string): boolean, string
+    local target, target_trouble = alias_members.resolved(source, declaring, named)
+    if target == nil then
+      if target_trouble ~= "" then return false, target_trouble end
+      return true, ""
+    end
+    local key = target.module .. "\n" .. target.source_symbol
+    if seen[key] == true then return true, "" end
+    seen[key] = true
+    local members, members_trouble = source.under(target)
+    if members == nil then return false, members_trouble end
+    out[#out + 1] = { target = target, members = members }
+    for _, base in ipairs(alias_members.references(target)) do
+      local ok, trouble = add(target, base)
+      if not ok then return false, trouble end
+    end
+    return true, ""
+  end
+  local ok, trouble = add(from, reference)
+  if not ok then return nil, trouble end
+  return out, ""
+end
+
 --- The members named `name` of the types `owners` stand for, each as
 --- the owner's own member (`Handle.close` of [`cosmic.sqlite`] for the
 --- `close` of the record its `Handle` aliases).
@@ -242,17 +278,16 @@ function alias_members.named<T is alias_members.Declared>(source: alias_members.
   local out: mut {T} = {}
   for _, owner in ipairs(owners) do
     for _, reference in ipairs(alias_members.references(owner)) do
-      local target, target_trouble = alias_members.resolved(source, owner, reference)
-      if target == nil and target_trouble ~= "" then
-        return nil, target_trouble
+      local handed, trouble = alias_members.handed(source, owner, reference)
+      if handed == nil then
+        return nil, trouble
       end
-      if target ~= nil then
-        local members, members_trouble = source.under(target)
-        if members == nil then
-          return nil, members_trouble
-        end
-        for _, member in ipairs(members) do
+      local found = false
+      for _, from in ipairs(handed) do
+        if found then break end
+        for _, member in ipairs(from.members) do
           if member.source_symbol:match("([^.:]*)$") == name then
+            found = true
             out[#out + 1] = source.as_member(owner, member, name,
               if alias_members.is_type(member) then "type " .. name .. " = " .. reference .. "." .. name else nil end)
           end

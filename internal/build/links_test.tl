@@ -1052,6 +1052,13 @@ local function test_a_member_through_a_required_modules_type_resolves(dir: strin
   local db = fixture.database(dir, {
     ["cosmic/base.tl"] = lines(
       "--- Bases.",
+      "",
+      "--- A box of the file's own.",
+      "local record Box",
+      "  --- Its stripes.",
+      "  stripes: integer",
+      "end",
+      "",
       "local record Base",
       "  --- One entry.",
       "  interface Entry",
@@ -1068,6 +1075,12 @@ local function test_a_member_through_a_required_modules_type_resolves(dir: strin
       "  end",
       "end",
       "",
+      "--- A box of the file's own.",
+      "function Base.own(): integer",
+      "  local box: Box = { stripes = 1 }",
+      "  return box.stripes",
+      "end",
+      "",
       "return Base"),
     ["cosmic/user.tl"] = lines(
       "--- Users.",
@@ -1079,6 +1092,10 @@ local function test_a_member_through_a_required_modules_type_resolves(dir: strin
       "  name: string",
       "  --- Opens it.",
       "  function open(self): string",
+      "    return self.name",
+      "  end",
+      "  --- Names it.",
+      "  function __tostring(self): string",
       "    return self.name",
       "  end",
       "end",
@@ -1103,7 +1120,8 @@ local function test_a_member_through_a_required_modules_type_resolves(dir: strin
   same(checked(context, dir .. "/b.tl", "teal", lines(
     "local User = require(\"cosmic.user\")",
     "-- [`User.Entry.path`], [`User.Item.path`], [`cosmic.user.Item.path`];",
-    "-- not [`User.Item.size`]. [`User.Box.Lid`], [`User.Box.Lid.height`], [`User.Jar.open`].",
+    "-- not [`User.Item.size`]. [`User.Box.Lid`], [`User.Box.Lid.height`], [`User.Jar.open`],",
+    "-- [`User.Jar.__tostring`].",
     "return User")), {
       dir .. "/b.tl:3: link: User.Item.size does not resolve (cosmic.user has no Item.size)",
     })
