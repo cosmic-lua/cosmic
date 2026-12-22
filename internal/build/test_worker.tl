@@ -1458,6 +1458,12 @@ function worker.decode(text: string): worker.Report?, string
   return report, ""
 end
 
+-- TODO: hold the program's own docs, catalog, examples, uses, links and components, which an unsealed worker of a
+-- project reads from it ([`cosmic.doc`]) and no key holds but one that declares `tool` or `store`: a release that edits a
+-- guide alone leaves standing the verdict of a test that read it. In cosmic's own tree they move with every edit, so
+-- the fix is a part for each worker told by name, as [`internal.build.declared_key`]'s `program_parts` has. It waits on
+-- nothing.
+
 --- Why the module `module_path`'s tests may not `require` `name`, or
 --- nil when they may: `closure` is the set of module names its import
 --- closure holds ([`test_inputs.modules`]), and `tree` the set of the

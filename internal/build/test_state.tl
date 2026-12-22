@@ -544,8 +544,8 @@ local record test_state
     --- which the key of a worker on a sealed database holds in place of the
     --- launcher (`seals`).
     mut core?: string
-    --- The digest of the program's modules the tree lacks (`library_digest`).
-    mut library?: string
+    --- The digests of the program's modules and of its declarations that the tree lacks (`library_digest`).
+    mut library?: { modules: string, declarations: string }
     --- What the shared verdicts keep of each address this run looked up
     --- ("" for none), the closure and kind each address was keyed for, and
     --- the addresses whose bytes it found to differ, said once each.
