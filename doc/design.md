@@ -391,7 +391,7 @@ exists.
   `cosmic check .` lexes each file several times. [`lang.lexer`] reads
   every other token and makes every error. over 1.8 MB of the tree's
   source, lexing took 159 ms in Teal and takes 64 ms. the lexer's fuzz
-  test holds the two together: the tokens tile any source.
+  test checks that the tokens of both tile any source.
 
 the benchmark harness, not taste, moves a module across the line in
 either direction.

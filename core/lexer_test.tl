@@ -35,6 +35,12 @@ local function test_it_refuses_a_place_outside_the_source_and_a_table_that_is_no
     local ok, why = pcall(raw.run, "x", empty(), {}, pos, 1, 1)
     assert(not ok and tostring(why):find("outside the source", 1, true) ~= nil, tostring(why))
   end
+  for _, bad in ipairs({ 0, 2, math.maxinteger, math.mininteger }) do
+    for _, places in ipairs({ { bad, 1 }, { 1, bad } }) do
+      local ok, why = pcall(raw.run, "\n--x", empty(), {}, 1, places[1]!, places[2]!)
+      assert(not ok and tostring(why):find("past the place", 1, true) ~= nil, tostring(why))
+    end
+  end
   local none: {string: boolean} = {}
   local ok, why = pcall(raw.run, "x", none, none, 1, 1, 1)
   assert(not ok and tostring(why):find("not the lexer's tokens", 1, true) ~= nil, tostring(why))

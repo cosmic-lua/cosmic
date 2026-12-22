@@ -56,7 +56,9 @@ static bool opens_long (const char *at) {
  * `n`. */
 static void add_comment (lua_State *L, const char *text, size_t len, lua_Integer n, lua_Integer offset,
                          lua_Integer line, lua_Integer x) {
-  if (lua_rawgeti(L, COMMENTS, n) == LUA_TNIL) {
+  int held = lua_rawgeti(L, COMMENTS, n);
+  luaL_argcheck(L, held == LUA_TNIL || held == LUA_TTABLE, TOKENS, "not the lexer's tokens");
+  if (held == LUA_TNIL) {
     lua_pop(L, 1);
     lua_createtable(L, 1, 0);
     lua_pushvalue(L, -1);
@@ -93,6 +95,9 @@ static int lexer_run (lua_State *L) {
   lua_Integer line = luaL_checkinteger(L, LINE);
   lua_Integer line_start = luaL_checkinteger(L, LINE_START);
   luaL_argcheck(L, pos >= 1 && (lua_Unsigned)pos <= (lua_Unsigned)len + 1, POS, "outside the source");
+  /* A line begins after the break of the one before, so none passes `pos`. */
+  luaL_argcheck(L, line >= 1 && line <= pos, LINE, "past the place");
+  luaL_argcheck(L, line_start >= 1 && line_start <= pos, LINE_START, "past the place");
   lua_settop(L, LINE_START);
   static const char *const arrays[] = {"kind", "text", "offset", "y", "line", "value", "number", "comments"};
   for (size_t i = 0; i < sizeof arrays / sizeof *arrays; i++) {
