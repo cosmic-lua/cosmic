@@ -323,8 +323,9 @@ end
 --- still ends, answered or failed: no query is left with no timer to end
 --- it. The server answers each query with the response code `rcode`: 0
 --- ends the query, and 2, a server's failure, has c-ares send it again.
---- Some run is sent it `sends` times or more: not each, as a refusal or a
---- slow run may spend a try.
+--- Some run is sent it `sends` times or more before its refusal, which may
+--- have it sent again whatever the code: not each run, as a slow one may
+--- spend a try on c-ares's timer.
 local function ends_whichever_allocation_fails(rcode: integer, sends: integer)
   local server <close> = assert(Udp.bind("127.0.0.1", 0))
   local servers = "127.0.0.1:" .. tostring(server.address.port)
@@ -361,7 +362,7 @@ local function ends_whichever_allocation_fails(rcode: integer, sends: integer)
     while not ended do
       local asked = Udp.receive(server, 0)
       if asked ~= nil then
-        received = received + 1
+        if not spent then received = received + 1 end
         local query = assert(Dns.decode(asked.data))
         assert(Udp.send(server, assert(Dns.encode({ ...Dns.reply(query), rcode = rcode })), asked.address))
       end
