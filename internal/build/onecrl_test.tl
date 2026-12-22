@@ -311,7 +311,7 @@ end
 --- the time the PIN says the chain was fetched (`fetched`; a state may be
 --- signed again long after its timestamp), and the signature covers its
 --- signed form. The x5u lies under the PIN's chains prefix, which is
---- where `cosmic refresh` fetches chains from. The chain's bytes are the
+--- where `cosmic pack --refresh` fetches chains from. The chain's bytes are the
 --- ones the PIN's chain-sha256 names, so a chain swapped for another the
 --- same root vouches for does not pass.
 local function test_the_snapshot_is_signed_under_its_vendored_chain()

@@ -272,33 +272,33 @@ local function test_a_missing_database_and_bad_sql_fail()
 end
 
 --- A statement opening with `.` is the sqlite3 shell's command, which SQLite refuses as a syntax error: the refusal names
---- the query that lists the tables, and, for the build directory's databases, `cosmic db`.
+--- the query that lists the tables, and, for the build directory's databases, `cosmic cache`.
 local function test_a_shell_dot_command_is_answered_with_the_query_that_lists_the_tables()
   local root = support.sql_project()
   local code, written = run(root, { " .tables" })
   assert(code == 1 and #written.out == 0, table.concat(written.out, "|"))
   local said = support.nth(written.err, 1)
   assert(said:find("syntax error", 1, true) ~= nil, said)
-  assert(said:find("`SELECT name FROM sqlite_schema WHERE type='table'` names the tables, and `cosmic db` says what each holds",
+  assert(said:find("`SELECT name FROM sqlite_schema WHERE type='table'` names the tables, and `cosmic cache` lists the databases",
     1, true) ~= nil, said)
   local listed, listed_written = run(root, { "SELECT name FROM sqlite_schema WHERE type='table' AND name = 't'" })
   assert(listed == 0 and table.concat(listed_written.out, "|") == "name|t", table.concat(listed_written.out, "|"))
-  -- an SQL comment before it is skipped; `cosmic db` is named for a database of the build directory however it is named,
+  -- an SQL comment before it is skipped; `cosmic cache` is named for a database of the build directory however it is named,
   -- and for no other
   code, written = run(root, { "/* first */ -- then\n.schema" })
   said = support.nth(written.err, 1)
-  assert(code == 1 and said:find("names the tables, and `cosmic db`", 1, true) ~= nil, said)
+  assert(code == 1 and said:find("names the tables, and `cosmic cache`", 1, true) ~= nil, said)
   code, written = run(root, { ".tables", support.build_dir(root) .. "/cosmic.db" })
   said = support.nth(written.err, 1)
-  assert(code == 1 and said:find("names the tables, and `cosmic db`", 1, true) ~= nil, said)
+  assert(code == 1 and said:find("names the tables, and `cosmic cache`", 1, true) ~= nil, said)
   assert(Fs.write(root .. "/other.db", (assert(Fs.read(support.build_dir(root) .. "/cosmic.db")))))
   code, written = run(root, { ".tables", root .. "/other.db" })
   said = support.nth(written.err, 1)
-  assert(code == 1 and said:find("names the tables", 1, true) ~= nil and said:find("cosmic db", 1, true) == nil, said)
-  -- a file has no `cosmic db`; a syntax error of any other statement gets no hint
+  assert(code == 1 and said:find("names the tables", 1, true) ~= nil and said:find("cosmic cache", 1, true) == nil, said)
+  -- a file has no `cosmic cache`; a syntax error of any other statement gets no hint
   code, written = run(root, { ".schema", "-", "--as", "csv" }, "a\n1\n")
   said = support.nth(written.err, 1)
-  assert(code == 1 and said:find("names the tables", 1, true) ~= nil and said:find("cosmic db", 1, true) == nil, said)
+  assert(code == 1 and said:find("names the tables", 1, true) ~= nil and said:find("cosmic cache", 1, true) == nil, said)
   code, written = run(root, { "SELEC 1" })
   said = support.nth(written.err, 1)
   assert(code == 1 and said:find("sqlite3 shell", 1, true) == nil, said)

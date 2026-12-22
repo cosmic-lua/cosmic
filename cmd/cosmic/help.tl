@@ -390,8 +390,8 @@ function help.page(argv: {string}, asked: string?, asked_subs?: {string}): integ
       local found = level[word]
       if found == nil then
         local names: mut {string} = {}
-        for name in pairs(level) do
-          names[#names + 1] = name
+        for name, command in pairs(level) do
+          if command.hidden ~= true then names[#names + 1] = name end
         end
         local what = if word == "" then "named by an empty word" else word .. meant(word, names) end
         log:complain("help: " .. named .. " has no command " .. what .. help_usage)
@@ -420,6 +420,11 @@ function help.page(argv: {string}, asked: string?, asked_subs?: {string}): integ
         known = true
         break
       end
+    end
+    local gone = verb_list.removed[requested]
+    if gone ~= nil then
+      log:complain("help: cosmic " .. requested .. " was removed: " .. gone)
+      return 2
     end
     if not known then
       local topics: mut {string} = { "exit" }

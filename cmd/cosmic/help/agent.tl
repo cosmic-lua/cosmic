@@ -1,4 +1,4 @@
---- `cosmic agent <ask|chat|policy|prompt|resume|rpc|serve|sessions|worker> ...`: a
+--- `cosmic agent <ask|chat|policy|prompt|resume|rpc|serve|sessions|show> ...`: a
 --- small coding agent, after pi. It is Claude, with one tool, run: it
 --- checks and runs snippets in the cosmic environment, in a worker kept
 --- for the session, which read, edit and write files, run programs where
@@ -46,11 +46,10 @@
 ---   session is. Close the page and the session goes on; reopen it and the
 ---   page shows what happened.
 --- - `sessions` lists the newest sessions in this directory.
---- - `prompt` prints the system prompt that the model reads.
---- - `policy` prints, path by path, the sandbox that the tools would run
----   under here. `policy clear-home` empties the commands' kept home.
---- - `worker` (internal) is the worker's process, which runs the
----   snippets. The agent starts it.
+--- - `prompt` and `policy` show a run before it starts. `prompt` prints
+---   the system prompt that the model reads. `policy` prints, path by
+---   path, the sandbox that the tools would run under here, and
+---   `policy clear-home` empties the commands' kept home.
 ---
 --- Model and session:
 ---
@@ -236,7 +235,7 @@ ask_spec["--json"] = { about = "print each event as a line of JSON, not the mode
 
 local command: Flags.Command = {
   about = "a coding agent, Claude, held to a sandbox",
-  usage = "<ask|chat|policy|prompt|resume|rpc|serve|sessions|show|worker> ...",
+  usage = "<ask|chat|policy|prompt|resume|rpc|serve|sessions|show> ...",
   examples = {
     { line = "ask 'what does this repository do?'", about = "ask Claude about this directory" },
     { line = "chat", about = "a conversation, a prompt a line" },
@@ -259,7 +258,7 @@ local command: Flags.Command = {
       usage = "[options] [clear-home]",
       spec = { ["--sandbox"] = sandbox, ["--network"] = network, ["--connect"] = connect, ["--grant"] = grant,
         ["--uncap"] = uncap, ["--commands"] = commands } },
-    worker = { about = "the process that runs the snippets; the agent starts it",
+    worker = { about = "the process that runs the snippets; the agent starts it", hidden = true,
       spec = { ["--modules"] = modules } },
   },
 }

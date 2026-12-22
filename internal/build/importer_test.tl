@@ -2569,6 +2569,15 @@ local function test_an_unjudged_compile_is_judged_by_the_next()
   assert(refused:find("cosmic/casting.tl:4: get: its error slot is dropped", 1, true), refused)
 end
 
+--- `count` locals of a main chunk, each read.
+local function wide_locals(count: integer): string
+  local lines: mut {string} = {}
+  for index = 1, count do
+    lines[index] = "local v" .. tostring(index) .. " = 1\nprint(v" .. tostring(index) .. ")\n"
+  end
+  return table.concat(lines)
+end
+
 --- A compile a stale tool's rebuild keeps though internal.build.syntax_contracts
 --- refuses it is that run's alone: never offered the compiles every
 --- checkout shares, while the rest of the same run's are.
@@ -2594,6 +2603,7 @@ local function test_an_unjudged_refused_compile_is_not_shared()
       "return Casting",
     }, "\n") .. "\n",
     ["cosmic/clean.tl"] = "local record Clean end\nreturn Clean\n",
+    ["cosmic/wide.tl"] = wide_locals(181) .. "local record Wide end\nreturn Wide\n",
   }))
   local path = root .. "/cache/cache.db"
   local handle = assert(work.open(root))
@@ -2608,12 +2618,13 @@ local function test_an_unjudged_refused_compile_is_not_shared()
   local shared: mut {string:boolean} = {}
   for _, m in ipairs(result.modules) do
     local found, look_trouble = shared_compiles.look(cache,
-      shared_compiles.key(assert(m.key), true, m.generated))
+      shared_compiles.key(assert(m.key), true, m.generated), m.file)
     assert(look_trouble == "", look_trouble)
     shared[m.path] = found ~= nil
   end
   shared_compiles.close(cache)
   assert(shared["cosmic.clean"] == true, "the passing compile was not shared")
+  assert(shared["cosmic.wide"] == false, "a compile over the limit on main locals was shared")
   assert(shared["cosmic.casting"] == false, "the refused compile was shared")
 end
 
@@ -2727,6 +2738,9 @@ local function test_a_compile_sweeps_the_uses_of_a_vanished_compile()
   assert(handle.db:run(
     "INSERT INTO typed_refs (key, ordinal, module, member, line) " ..
       "VALUES ('no-such-compile', 1, 'shapes', 'Box.width', 3)"))
+  local held = "INSERT INTO stale_marks (key, ordinal, stage, code, line, count) "
+  assert(handle.db:run(held .. "VALUES ('no-such-compile', 1, 'checked', 'map_field', 3, 1)"))
+  assert(handle.db:run(held .. "SELECT max(key), 1, 'checked', 'map_field', 3, 1 FROM compiled"))
   local again = compiled_clean(handle)
   assert(again.compiled == 0, tostring(again.compiled) .. " compiled on a warm run")
   assert(count_of(handle.db,
@@ -2734,6 +2748,8 @@ local function test_a_compile_sweeps_the_uses_of_a_vanished_compile()
     "the uses of a vanished compile were kept")
   assert(count_of(handle.db, "SELECT count(*) FROM typed_refs") == live,
     "the uses of a held compile were dropped")
+  assert(count_of(handle.db, "SELECT count(*) FROM stale_marks WHERE key <> 'no-such-compile'") == 1 and
+      count_of(handle.db, "SELECT count(*) FROM stale_marks") == 1, "the stale markers did not go with their compiles")
   work.close(handle)
 end
 
@@ -2838,6 +2854,55 @@ end
 
 --- A meminfo that says the host has memory for every copy: what it has free is not what these tests check.
 local plenty <const> = "MemAvailable: 1073741824 kB\n"
+
+--- The stale markers of a module are the same whichever way its compile came: made in the process, made in a copy of it,
+--- standing in the working database, or taken from another checkout's through the shared cache.
+local function test_the_stale_markers_survive_every_compile_path()
+  local files: mut {string: string} = { ["internal/build/importer.tl"] = "local record Stub end\nreturn Stub\n" }
+  for index = 1, 8 do
+    files["internal/build/m" .. tostring(index) .. ".tl"] = ("\n"):rep(index) ..
+      "local a = 1 -- checked: map_field*" .. tostring(index) .. "\nprint(a)\nlocal record Kept end\nreturn Kept\n"
+  end
+  --- Compiles the fixture at `root`: the result, and the stale markers its working database holds of the plan.
+  local function compiled(root: string, cache?: string): importer.Result, string
+    local handle = assert(work.open(root))
+    assert(work.stage(handle, { own = true }))
+    local shared = if cache ~= nil then shared_compiles.for_build({ COSMIC_BUILD_CACHE = cache }) else nil end
+    local result, trouble = importer.compile(handle, "stale-test", false, shared)
+    local lines: mut {string} = {}
+    for _, row in ipairs(assert(handle.db:rows("SELECT p.path, s.stage, s.code, s.line, s.count FROM plan AS p " ..
+          "JOIN stale_marks AS s ON s.key = p.key ORDER BY p.path"))) do
+      lines[#lines + 1] = table.concat(row:as_texts(), " ")
+    end
+    work.close(handle)
+    assert(result ~= nil, trouble)
+    assert(#result.refused == 0, table.concat(result.refused, "\n"))
+    return result, table.concat(lines, "\n")
+  end
+  local root = assert(write_fixture("stale", files))
+  local cache = root .. "/cache/cache.db"
+  local cold, marks = compiled(root, cache)
+  assert(cold.compiled == 9, tostring(cold.compiled))
+  assert(select(2, marks:gsub("\n", "\n")) == 7 and marks:find("internal.build.m3 checked map_field 4 3", 1, true) ~= nil, marks)
+  local warm, warm_marks = compiled(root)
+  assert(warm.compiled == 0 and warm_marks == marks, warm_marks)
+  local copied, copied_marks = compiled(assert(write_fixture("stale-other", files)), cache)
+  assert(copied.shared == 9 and copied.compiled == 0 and copied_marks == marks, copied_marks)
+  if Proc.cpu_count() < 2 then
+    Test.skip("this host has one processor, for which no copy is forked", "processors")
+  end
+  local least, ended = fanout.least, fanout.ended_well
+  fanout.least = 1
+  fanout.meminfo = plenty
+  local fan_root = assert(write_fixture("stale-fanned", files))
+  local _, fanned_marks = compiled(fan_root, fan_root .. "/cache/cache.db")
+  fanout.least = least
+  fanout.meminfo = nil
+  if fanout.ended_well == ended then
+    Test.skip("this host made no copy of the process, though it has more than one processor: COSMIC_COMPILE_COPIES, memory room or a refused fork")
+  end
+  assert(fanned_marks == marks, fanned_marks)
+end
 
 --- Whether a copy of the process, forked here, ran.
 local function forks(): boolean

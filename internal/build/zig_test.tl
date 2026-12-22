@@ -140,14 +140,21 @@ end
 --- `zig build` finds its global cache only in the environment, and
 --- uses the shared one whatever the caller named.
 local function test_build_names_its_global_cache_in_the_environment()
-  local got = Zig.build_environment("/g", { ZIG_GLOBAL_CACHE_DIR = "/mine", PATH = "/bin" })
+  local got = Zig.build_environment("/g", "/zig", { ZIG_GLOBAL_CACHE_DIR = "/mine", PATH = "/bin" })
   assert(got["ZIG_GLOBAL_CACHE_DIR"] == "/g" and got["PATH"] == "/bin")
+end
+
+--- build.zig's own zig commands start the zig that runs, whatever the
+--- caller's variable names.
+local function test_build_names_the_zig_that_runs()
+  local got = Zig.build_environment("/g", "/pinned/zig", { COSMIC_ZIG_PROGRAM = "/mine" })
+  assert(got["COSMIC_ZIG_PROGRAM"] == "/pinned/zig")
 end
 
 --- `zig build` compiles its maker in Debug, which a cache restored on
 --- another CPU model compiles again in seconds rather than minutes.
 local function test_build_compiles_its_maker_in_debug()
-  assert(Zig.build_environment("/g", {})["ZIG_DEBUG_CMD"] == "1")
+  assert(Zig.build_environment("/g", "/zig", {})["ZIG_DEBUG_CMD"] == "1")
 end
 
 -- The global cache is shared: named outright, else in this user's cache

@@ -230,8 +230,8 @@ stands on another checkout's pass.
 
   So is a class's method read through the class (`Counter.add(c, 1)`).
   That use is under the class's own name, where the class defines the
-  method. A value of no known type is a use of nothing. `cosmic db` and
-  `cosmic sql` read the rows that build wrote. A module the build refuses
+  method. A value of no known type is a use of nothing. `cosmic sql`
+  reads the rows that build wrote. A module the build refuses
   leaves the last build as it was, and the lookup says why. A mistyped
   value is refused by `docs` and `uses` as by `test`.
 
@@ -1514,7 +1514,7 @@ table in the build directory's `build.db`, and run with
 and `stood` counts with the elapsed time. [`doc/performance.md`] covers
 the benches of the tool itself.
 
-`bin/cosmic db` names the databases by their paths.
+`bin/cosmic cache` prints the paths of the databases.
 
 ## changing the harness
 

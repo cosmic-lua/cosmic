@@ -10,6 +10,7 @@ local Hash = require("cosmic.hash")
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
 local Proc = require("cosmic.proc")
+local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local Child = require("cosmic.child")
 local fixture = require("internal.build.child_lua_fixture")
@@ -757,10 +758,10 @@ local function test_a_hostile_store_config_and_index_are_refused(tmp: string)
   -- A lowercase signature is an extension git requires readers to know,
   -- one with no bytes of its own at the index's end too.
   for _, payload in ipairs({ "", "xyz" }) do
-    local body = "DIRC" .. string.pack(">I4I4", 2, 0) .. "link" .. string.pack(">I4", #payload) .. payload
+    local body = "DIRC" .. string.pack(">I4I4", 2, 0) .. "abcd" .. string.pack(">I4", #payload) .. payload
     assert(Fs.write(root .. "/.git/index", body .. Hash.digest("unsafe-sha1", body)))
     local status, status_why = assert(Git.open(root)):status()
-    assert(status == nil and tostring(status_why):find('index extension "link" is not supported', 1, true) ~= nil,
+    assert(status == nil and tostring(status_why):find('index extension "abcd" is not supported', 1, true) ~= nil,
       tostring(status_why))
   end
   -- An index another tool wrote, with a .gitmodules that is a link, or
@@ -1118,6 +1119,262 @@ local function test_index_version_4_round_trips(tmp: string)
   assert(#assert(assert(Git.open(root)):status()).staged == 1)
 end
 
+--- What `git update-index --split-index` left (git 2.43), after a, b and d/c were added and then a was changed, b
+--- taken out and f added: the index, and the shared index it names.
+local SPLIT_INDEX <const> = "4449524300000002000000036b2a08882de7ccf16b2a08882de7ccf10000fe00000dc1e1000081a4000000000000000000000003" ..
+  "c1827f07e114c20547dc6a7296588870a4b5b62c000000006b2a08882d806ed56b2a08882d806ed50000fe00000dc201000081a4" ..
+  "000000000000000000000002f2ad6c76f0115a6ba5b00456a849810e7ec0af20000000006b2a08882e678c026b2a08882e678c02" ..
+  "0000fe00000dc213000081a40000000000000000000000026a69f92020f5df77af6e8813ff1232493383b708000166006c696e6b" ..
+  "0000004cb5994fc6d9664a708e3c465d1a9471c639103f8c00000002000000020000000200000000000000000000000200000000" ..
+  "000000030000000200000002000000000000000000000005000000005452454500000033003320310a6eaf86fbb6b9b9e4a7b555" ..
+  "a0f7ec287e46207a0364003120300a1933da329284aca10dab8dc2fdd54213acd39be5678e2fb792910e85092d56816181ccee6f" ..
+  "b0c59d"
+local SHARED_INDEX <const> = "4449524300000002000000036b2a08882d806ed56b2a08882d806ed50000fe00000dc1e1000081a4000000000000000000000002" ..
+  "78981922613b2afb6025042ff6bd878ac1994e85000161006b2a08882d806ed56b2a08882d806ed50000fe00000dc1f1000081a4" ..
+  "00000000000000000000000261780798228d17af2d34fce4cfbdf35556832472000162006b2a08882d806ed56b2a08882d806ed5" ..
+  "0000fe00000dc201000081a4000000000000000000000002f2ad6c76f0115a6ba5b00456a849810e7ec0af200003642f63000000" ..
+  "00000000b5994fc6d9664a708e3c465d1a9471c639103f8c"
+local SHARED_NAME <const> = "sharedindex.b5994fc6d9664a708e3c465d1a9471c639103f8c"
+
+--- A split index reads as git reads it: the shared entries less those deleted, with those replaced, and those added.
+--- `git write-tree` gave the tree. An add then writes the index whole, naming no shared one.
+local function test_a_split_index_reads_as_git_reads_it(tmp: string)
+  local root = tmp .. "/repo"
+  empty(root, "main")
+  for path, text in pairs({ ["a"] = "a2\n", ["d/c"] = "c\n", ["f"] = "f\n" }) do
+    put(root, path, text)
+  end
+  put(root, ".git/index", Codec.unhex(SPLIT_INDEX)!)
+  put(root, ".git/" .. SHARED_NAME, Codec.unhex(SHARED_INDEX)!)
+  local repo = assert(Git.open(root))
+  assert(repo:write_tree()! == "6eaf86fbb6b9b9e4a7b555a0f7ec287e46207a03")
+  put(root, "b", "back\n")
+  assert(repo:add({ "b" }))
+  assert(not assert(Fs.read(root .. "/.git/index")):find("link", 1, true), "the index is still split")
+  assert(Fs.remove(root .. "/.git/" .. SHARED_NAME))
+  local st = assert(repo:status())
+  assert(#st.staged == 4 and #st.unstaged == 0 and #st.untracked == 0, tostring(#st.staged))
+end
+
+--- A split index is refused where its shared index is missing, is another's bytes, or is named by a link extension that
+--- is cut short, names an entry the shared index lacks, or goes with entries it does not count.
+local function test_a_damaged_split_index_is_refused(tmp: string)
+  local root = tmp .. "/repo"
+  empty(root, "main")
+  local whole, shared = Codec.unhex(SPLIT_INDEX)!, Codec.unhex(SHARED_INDEX)!
+  local link_at = assert(whole:find("link", 1, true))
+  local length = string.unpack(">I4", whole, link_at + 4)
+  local link = whole:sub(link_at + 8, link_at + 7 + length)
+  local function refused(index: string, beside: string?, want: string)
+    local body = index:sub(1, -21)
+    put(root, ".git/index", body .. Hash.digest("unsafe-sha1", body))
+    assert(Fs.remove(root .. "/.git/" .. SHARED_NAME))
+    if beside ~= nil then put(root, ".git/" .. SHARED_NAME, beside) end
+    local status, why = assert(Git.open(root)):status()
+    assert(status == nil and tostring(why):find(want, 1, true) ~= nil, want .. ": " .. tostring(why))
+  end
+  local function linked(bytes: string): string
+    return whole:sub(1, link_at + 3) .. string.pack(">s4", bytes) .. whole:sub(link_at + 8 + length)
+  end
+  refused(whole, nil, "No such file")
+  refused(whole, shared:sub(1, -21) .. string.rep("\0", 20), "not the one its name says")
+  refused(linked(link:sub(1, 19)), shared, "link extension is malformed")
+  refused(linked(link:sub(1, -2)), shared, "link extension is malformed")
+  refused(linked(link .. "x"), shared, "link extension is malformed")
+  -- No bitmaps: the entries with no path replace nothing.
+  refused(linked(link:sub(1, 20)), shared, "link extension is malformed")
+  refused(linked(string.rep("\0", 20)), shared, "link extension is malformed")
+  local function bitmaps(deletes: {integer}, replaces: {integer}): string
+    local parts: mut {string} = { link:sub(1, 20) }
+    for _, words in ipairs({ deletes, replaces }) do
+      parts[#parts + 1] = string.pack(">I4I4", 3, #words)
+      for _, word in ipairs(words) do
+        parts[#parts + 1] = string.pack(">i8", word)
+      end
+      parts[#parts + 1] = string.pack(">I4", 0)
+    end
+    return table.concat(parts)
+  end
+  -- One literal word after a marker, as git writes it, reads.
+  local literal = 1 << 33
+  put(root, ".git/index", (function(): string
+    local body = linked(bitmaps({ literal, 2 }, { literal, 5 })):sub(1, -21)
+    return body .. Hash.digest("unsafe-sha1", body)
+  end)())
+  assert(assert(Git.open(root)):write_tree()! == "6eaf86fbb6b9b9e4a7b555a0f7ec287e46207a03")
+  -- An entry past the shared index's three, a run of 2^32 - 1 words of set bits, and a word that is not there.
+  refused(linked(bitmaps({ literal, 8 }, { literal, 5 })), shared, "link extension is malformed")
+  refused(linked(bitmaps({ 0x1FFFFFFFF }, { literal, 5 })), shared, "link extension is malformed")
+  refused(linked(bitmaps({ literal * 2, 2 }, { literal, 5 })), shared, "link extension is malformed")
+  -- One replacement more, and one fewer, than the entries with no path.
+  refused(linked(bitmaps({ literal, 0 }, { literal, 7 })), shared, "link extension is malformed")
+  refused(linked(bitmaps({ literal, 2 }, { literal, 1 })), shared, "link extension is malformed")
+end
+
+--- Puts `extensions` at the end of the index at `root`.
+local function extend_index(root: string, extensions: string)
+  local body = assert(Fs.read(root .. "/.git/index")):sub(1, -21) .. extensions
+  assert(Fs.write(root .. "/.git/index", body .. Hash.digest("unsafe-sha1", body)))
+end
+
+--- What follows the entries of the index at `root`, less the checksum.
+local function extensions_of(root: string): string
+  local data = assert(Fs.read(root .. "/.git/index"))
+  local offset = 13
+  for _ = 1, string.unpack(">I4", data, 9) do
+    local nul = assert(data:find("\0", offset + 62, true))
+    offset = offset + (nul - offset + 8) // 8 * 8
+  end
+  return data:sub(offset, -21)
+end
+
+local function ext(signature: string, data: string): string
+  return string.pack(">c4s4", signature, data)
+end
+
+--- A write of the index keeps the extensions that hold: a status that writes back stat data keeps the cache tree, the
+--- resolve-undo list and the untracked cache as they are; an add of a tracked file marks its directories' trees not
+--- known, and no other; one of a new file drops the untracked cache; and one of a file where a directory was drops the
+--- directory's tree. What git makes of each was checked with git 2.43.
+local function test_an_index_write_keeps_the_extensions_that_hold(tmp: string)
+  local root = tmp .. "/repo"
+  empty(root, "main")
+  for _, path in ipairs({ "a", "d/b", "d/e/c", "f/g" }) do
+    put(root, path, path .. "\n")
+  end
+  local repo = assert(Git.open(root))
+  assert(repo:add({ "a", "d/b", "d/e/c", "f/g" }))
+  assert(extensions_of(root) == "")
+  local one, two, three, four = string.rep("1", 20), string.rep("2", 20), string.rep("3", 20), string.rep("4", 20)
+  local tree = ext("TREE", "\0" .. "4 2\n" .. one .. "d\0" .. "2 1\n" .. two .. "e\0" .. "1 0\n" .. three ..
+      "f\0" .. "1 0\n" .. four)
+  local others = ext("REUC", "undo") .. ext("UNTR", "cache")
+  extend_index(root, tree .. ext("FSMN", "token") .. others)
+  set_entry_stat(root, "a", with_fields(entry_stat(root, "a"), { [10] = 0 }))
+  assert(#assert(repo:status()).unstaged == 0)
+  assert(entry_stat(root, "a")[10] == 2, "status wrote no index")
+  assert(extensions_of(root) == tree .. others)
+  put(root, "d/b", "changed\n")
+  assert(repo:add({ "d/b" }))
+  local kept = ext("TREE", "\0" .. "-1 2\n" .. "d\0" .. "-1 1\n" .. "e\0" .. "1 0\n" .. three ..
+      "f\0" .. "1 0\n" .. four)
+  assert(extensions_of(root) == kept .. others)
+  put(root, "new", "new\n")
+  assert(repo:add({ "new" }))
+  assert(extensions_of(root) == kept .. ext("REUC", "undo"))
+  assert(Fs.remove_tree(root .. "/d"))
+  put(root, "d", "a file\n")
+  assert(repo:add({ "d" }))
+  assert(extensions_of(root) == ext("TREE", "\0" .. "-1 1\n" .. "f\0" .. "1 0\n" .. four) .. ext("REUC", "undo"))
+  assert(repo:write_tree())
+  -- One cut short is dropped.
+  extend_index(root, "")
+  local entries_end = assert(Fs.read(root .. "/.git/index")):sub(1, -21 - #extensions_of(root))
+  put(root, ".git/index", entries_end .. string.rep("\0", 20))
+  extend_index(root, ext("TREE", "\0" .. "4 2\n" .. one))
+  put(root, "a", "again\n")
+  assert(repo:add({ "a" }))
+  assert(extensions_of(root) == "")
+end
+
+--- core.sharedRepository gives the index the mode git gives it: what the group or all may do is added to the umask's
+--- mode, and an octal mode stands alone.
+local function test_shared_repository_gives_the_index_its_mode(tmp: string)
+  local root = tmp .. "/repo"
+  empty(root, "main")
+  put(root, "a", "a\n")
+  local config = assert(Fs.read(root .. "/.git/config"))
+  local plain = 0
+  local function mode(value: string): integer
+    put(root, ".git/config", config .. "[core]\n\tsharedRepository" .. value .. "\n")
+    assert(assert(Git.open(root)):add({ "a" }))
+    return assert(Fs.stat(root .. "/.git/index")).mode & 0xFFF
+  end
+  plain = mode(" = umask")
+  -- What the umask leaves of 0666, as git's lock files start.
+  local fd = assert(sys.open(tmp .. "/made", sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL, 0x1b6))
+  assert(sys.close(fd))
+  assert(plain == assert(Fs.stat(tmp .. "/made")).mode & 0xFFF)
+  for _, value in ipairs({ " = false", " = 0" }) do
+    assert(mode(value) == plain, value)
+  end
+  for value, want in pairs({ [" = group"] = 0x1B0, [" = true"] = 0x1B0, [""] = 0x1B0, [" = 1"] = 0x1B0,
+      [" = all"] = 0x1B4, [" = world"] = 0x1B4, [" = everybody"] = 0x1B4, [" = 2"] = 0x1B4 }) do
+    assert(mode(value) == plain | want, value .. " gave " .. string.format("%o", mode(value)))
+  end
+  assert(mode(" = 0640") == 0x1A0 and mode(" = 0660") == 0x1B0, "an octal mode")
+  put(root, ".git/config", config .. "[core]\n\tsharedRepository = 0060\n")
+  local added, why = assert(Git.open(root)):add({ "a" })
+  assert(added == nil and tostring(why):find("core.sharedRepository is 0060", 1, true) ~= nil, tostring(why))
+  assert(not assert(Fs.status(root .. "/.git/index.lock")).exists, "the lock is left")
+end
+
+--- A checkout records what the tree holds and the stat data of the file it wrote, with no second read of it: where
+--- core.filemode is off an executable stays one, and no entry is smudged.
+local function test_a_checkout_records_the_trees_entries(tmp: string)
+  local root = tmp .. "/repo"
+  empty(root, "main")
+  put(root, "run", "#!/bin/sh\n")
+  put(root, "d/plain", "text\n")
+  assert(sys.chmod(root .. "/run", 0x1ed))
+  assert(Fs.symlink("run", root .. "/link"))
+  local repo = assert(Git.open(root))
+  assert(repo:add({ "run", "d/plain", "link" }))
+  assert(repo:commit({ message = "one", author = WHO, committer = WHO }))
+  put(root, ".git/config", assert(Fs.read(root .. "/.git/config")) .. "[core]\n\tfilemode = false\n")
+  local wt = assert(assert(Git.open(root)):worktree_add(tmp .. "/wt", "HEAD"))
+  local st = assert(wt:status())
+  assert(#st.staged == 0 and #st.unstaged == 0 and #st.untracked == 0, "staged " .. tostring(#st.staged))
+  assert(assert(Fs.stat(tmp .. "/wt/run")).mode & 0x1ff == 0x1ed)
+end
+
+--- A file added where a directory was takes the directory's entries out of the index, and one added beneath what was a
+--- file takes that file's; entries whose names only start alike stay.
+local function test_an_add_replaces_a_directory_and_a_file(tmp: string)
+  local root = tmp .. "/repo"
+  empty(root, "main")
+  local paths = { "a/b/c", "a/b/d", "a/b.txt", "a/bb/c", "x", "xy" }
+  for _, path in ipairs(paths) do
+    put(root, path, path)
+  end
+  local repo = assert(Git.open(root))
+  assert(repo:add(paths))
+  assert(Fs.remove_tree(root .. "/a/b"))
+  put(root, "a/b", "file")
+  assert(Fs.remove(root .. "/x"))
+  put(root, "x/y/z", "deep")
+  assert(repo:add({ "a/b", "x/y/z" }))
+  local staged: mut {string} = {}
+  local st = assert(repo:status())
+  for _, c in ipairs(st.staged) do
+    staged[#staged + 1] = c.path
+  end
+  assert(table.concat(staged, " ") == "a/b a/b.txt a/bb/c x/y/z xy", table.concat(staged, " "))
+  assert(#st.unstaged == 0)
+end
+
+--- [`Git.valid_ref`] tells a ref name git takes from one it does not.
+local function test_valid_ref_is_gits_rule()
+  for _, name in ipairs({ "HEAD", "refs/heads/main", "refs/heads/a.b/c-d", "refs/tags/v1" }) do
+    assert(Git.valid_ref(name), name)
+  end
+  for _, name in ipairs({ "", "main", "refs/heads/", "refs/heads/a..b", "refs/heads/.a", "refs/heads/a.lock",
+      "refs/heads/a.lock/b", "refs/heads//a", "refs/heads/a.", "refs/heads/a b", "refs/heads/a@{b", "refs/heads/a\\b" }) do
+    assert(not Git.valid_ref(name), name)
+  end
+end
+
+--- [`Git.Repo`]'s `ref_value` gives a ref's own value: a symbolic one's text, one kept in packed-refs, and false for none.
+local function test_ref_value_follows_nothing(tmp: string)
+  local root = scratch(tmp)
+  put(root, ".git/refs/remotes/origin/HEAD", "ref: refs/remotes/origin/main\n")
+  put(root, ".git/packed-refs", "# pack-refs with: peeled fully-peeled sorted\n" .. SECOND .. " refs/remotes/origin/main\n")
+  local repo = assert(Git.open(root))
+  assert(repo:ref_value("refs/remotes/origin/HEAD")! == "ref: refs/remotes/origin/main")
+  assert(repo:ref_value("refs/remotes/origin/main")! == SECOND)
+  assert(repo:ref_value("refs/remotes/origin/gone") == false)
+end
+
 --- A file that git would convert or filter on `add` is one cosmic.git refuses: it cannot run the filter, and
 --- recording the raw bytes would store what git would not.
 local function test_add_refuses_what_a_filter_would_change(tmp: string)
@@ -1233,6 +1490,21 @@ local function bench_read_blob(b: Bench.B)
   b.reset()
   for _ = 1, b.n do
     assert(repo:read(blob))
+  end
+end
+
+--- An add of many files, each held already: its cost is linear in them.
+local function bench_add_many_held(b: Bench.B)
+  local root, repo = sample_repo(b.dir)
+  local paths: mut {string} = {}
+  for i = 1, if b.n == 1 then 50 else 2000 end do
+    paths[i] = string.format("many/%02d/%d.txt", i % 40, i)
+    put(root, paths[i]!, tostring(i))
+  end
+  assert(repo:add(paths))
+  b.reset()
+  for _ = 1, b.n do
+    assert(repo:add(paths))
   end
 end
 

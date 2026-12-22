@@ -16,7 +16,7 @@
 --- snapshot here moves when `bin/vendor onecrl` takes the feed's newest
 --- into vendor/onecrl, for a pull request.
 ---
---- `cosmic refresh` checks the changeset it fetches before it reads it
+--- `cosmic pack --refresh` checks the changeset it fetches before it reads it
 --- (a file given with `--onecrl` is the caller's, read as it is)
 --- ([`onecrl.check`]): its `metadata.signature`, a P-384 content
 --- signature under a chain that Mozilla's content-signing root
@@ -26,7 +26,7 @@
 --- cannot require this module) fetches the snapshot and the chain its
 --- signature names, [`vendor/onecrl/onecrl.chain`], and checks neither; the
 --- tree's test (internal/build/onecrl_test.tl) checks the snapshot under that chain
---- as `cosmic refresh` does, so a snapshot no signer vouches for fails
+--- as `cosmic pack --refresh` does, so a snapshot no signer vouches for fails
 --- before it lands.
 
 local Codec = require("cosmic.codec")
@@ -404,7 +404,7 @@ end
 --- Writes `found` into the `ca_revoked` table of the database `db` holds
 --- as `qualifier`, which must hold no rows yet: one row per distinct
 --- entry, in the order of their bytes, so the same entries make the
---- same table. `cosmic refresh` writes a snapshot it fetched through
+--- same table. `cosmic pack --refresh` writes a snapshot it fetched through
 --- this too.
 function onecrl.put(db: Sqlite.Handle, qualifier: string, found: {onecrl.Entry}): boolean, string
   -- SQLite orders and dedupes them: the new checker types no `table.sort` call.

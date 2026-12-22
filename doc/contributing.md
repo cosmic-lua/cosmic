@@ -115,8 +115,9 @@ inside a long string cannot take a comment, so its marker is a comment
 of its own on the line above, which begins `-- checked:` and holds the
 line below it. [`internal/build/markers.tl`] has the rules.
 
-- a finding with no marker for its code on its line is refused, by a
-  compile of the module and by the tree check: fix the code. a marker is
+- a finding with no marker for its code on its line is refused by the
+  compile of the module (by the tree check in a `.d.tl` and under
+  `testdata/`, which nothing compiles): fix the code. a marker is
   never the fix, and none is ever added.
 - a new rule of the checker that finds existing code lands with that code
   fixed. a marker written by hand for it (`-- <stage>: <code>`) is

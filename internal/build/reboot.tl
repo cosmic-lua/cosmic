@@ -150,8 +150,11 @@ local foreign_refusal = "this cosmic is stale against the tree and is not " ..
 --- itself nor boots, since both write the tree's shared build directory (its projection, and the tool a boot writes)
 --- under any `cosmic test` running there, whose workers then start a core other than their launcher's.
 -- TODO: once a sanitized tool builds into a directory of its own, let it rebuild itself there.
-local sanitized_refusal = "the sanitized tool is stale or unsettled against the tree, and it rebuilds nothing, " ..
-  "since that would write the build directory another run may be using; run bin/zig build sanitized"
+local function sanitized_refusal(): string
+  return "the sanitized tool is stale or unsettled against the tree, and it rebuilds nothing, " ..
+    "since that would write the build directory another run may be using; run bin/zig build sanitized" ..
+    (if host_only_tool() then "" else " -Dboot-cores=all" end)
+end
 
 --- Whether `tool`, the path the running tool was started as (by default this process's), is the checked suite's
 --- sanitized tool of `root` (under [`internal.build.paths`]'s `sanitized`), judged as [`tree.own_tool`] judges a path.
@@ -1080,7 +1083,7 @@ end
 --- ([`reboot.rebuild_failed`]). Only the tree's own tool
 --- ([`tree.own_tool`]) does either; another refuses with
 --- `foreign_refusal`, rebuilding nothing, and so does the checked
---- suite's sanitized tool, with `sanitized_refusal`. A fresh tool of the tree's
+--- suite's sanitized tool, with [`sanitized_refusal`]. A fresh tool of the tree's
 --- own whose database another writer wrote (`unsettled`) writes itself
 --- again, as a rebuild does, and re-enters `argv` (where only its stamps
 --- are missing, it writes those alone: `restamp`); so does one a
@@ -1119,7 +1122,7 @@ function reboot.guard(handle: work.Handle, root: string,
     return 1
   end
   if own and sanitized(root, tool) then
-    log:complain(closing(handle, sanitized_refusal))
+    log:complain(closing(handle, sanitized_refusal()))
     return 3
   end
   if state == "fresh" then
@@ -1338,7 +1341,7 @@ end
 
 --- The staleness guard for a verb that runs `internal.build.*` Teal this binary
 --- embedded at its own boot before, or without, compiling the tree
---- itself -- `docs`, `uses`, `db`, `help`, `todos`, `fix`, and the
+--- itself -- `docs`, `uses`, `help`, `todos`, `fix`, and the
 --- `fresh` ones, `lsp` among them ([`cmd/cosmic/verb_spec.tl`]). `fix` compiles
 --- the tree after this check, with the code the check holds to it. Inside
 --- cosmic's own tree, an edit to that Teal is otherwise invisible
@@ -1390,7 +1393,7 @@ end
 --- databases alone, and `cosmic lsp`, which runs for good and so reads
 --- them at every stage and hover once a boot or a rebuild has moved the
 --- tool on, finds no module in the one and no docs in the other. `sql`
---- and `db` show the rows as stored, taking them to mean nothing.
+--- shows the rows as stored, taking them to mean nothing.
 ---
 --- Where the tree is not cosmic's own (a project, or `ci/`), the tool is
 --- held instead to the checkout it was built from, when it is that

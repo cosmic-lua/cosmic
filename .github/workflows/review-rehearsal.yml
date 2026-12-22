@@ -1,0 +1,77 @@
+# Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
+# JSON5 read alike; a longer script lives under .github/scripts/.
+{
+  name: "review rehearsal",
+
+  # The weekly review (review.yml) runs once a week, so a change that
+  # stops its agent from starting would show days later, with no review
+  # that week (2026-12-20: the agent's user's home was closed to the
+  # process that started it). A pull request that changes what starts the
+  # agent runs the same start here, on the same runner image and by the
+  # same scripts: the agent's user, its copy of the tree, and the pinned
+  # driver's `agent ask` with the review's own options. It stops where it
+  # would ask for a Claude token, as it is given no credential, and one
+  # fix made beforehand is packed as the review packs the agent's
+  # (ci/review.tl's `rehearse`). So the trade for a Claude token, and what
+  # the agent does after it, are not rehearsed. It costs no Claude call and holds no
+  # token that writes. The train takes no pull request it fails
+  # (ci/train.tl's `waits`).
+  "on": {
+    pull_request: {
+      paths: [
+        ".github/workflows/review.yml",
+        ".github/workflows/review-rehearsal.yml",
+        ".github/scripts/review-user.sh",
+        ".github/scripts/cosmic-driver.sh",
+        ".github/actions/cosmic-driver/**",
+        "bin/cosmic",
+        "bin/cosmic-bootstrap",
+        "ci/cosmic-driver.pin",
+        "ci/review.tl",
+        "ci/review_open.tl",
+      ],
+    },
+  },
+
+  permissions: {contents: "read"},
+
+  concurrency: {group: "review-rehearsal-${{ github.ref }}", "cancel-in-progress": true},
+
+  jobs: {
+    rehearse: {
+      # The name ci/train.tl reads the check by.
+      name: "review-rehearsal",
+      "runs-on": "ubuntu-24.04",
+      permissions: {contents: "read"},
+      "timeout-minutes": 30,
+      # review.yml's `review` job's own (workflows_test.tl holds the two alike).
+      env: {REVIEW_USER: "cosmic-review", REVIEW_HOME: "/home/cosmic-review", REVIEW_IDENTITY: "/run/cosmic-review"},
+      steps: [
+        {
+          uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
+          with: {"fetch-depth": 0, "persist-credentials": false},
+        },
+
+        {uses: "./.github/actions/cosmic-driver"},
+
+        {
+          name: "make the review's user",
+          run: "sh .github/scripts/review-user.sh start",
+        },
+
+        {
+          name: "rehearse the weekly review",
+          "working-directory": "ci",
+          run: "cosmic-ci review-rehearse",
+        },
+
+        {
+          name: "end the review's user's processes",
+          id: "end",
+          if: "always()",
+          run: "sh .github/scripts/review-user.sh end",
+        },
+      ],
+    },
+  },
+}

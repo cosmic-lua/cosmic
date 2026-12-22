@@ -500,17 +500,20 @@ static const luaL_Reg hasher_methods[] = {
   {NULL, NULL},
 };
 
-/* SHA-1 of data with collision detection (sha1dc): the raw digest and
-   whether data holds a block of a known near-collision attack. The
-   digest is plain SHA-1 either way; the safe-hash mode, which changes
-   it on a collision, is off. */
+/* SHA-1 of data, and of more after it where given, with collision
+   detection (sha1dc): the raw digest and whether the bytes hold a block
+   of a known near-collision attack. The digest is plain SHA-1 either
+   way; the safe-hash mode, which changes it on a collision, is off. */
 static int hash_sha1dc (lua_State *L) {
   size_t len;
   const char *data = luaL_checklstring(L, 1, &len);
+  size_t more_len;
+  const char *more = luaL_optlstring(L, 2, "", &more_len);
   SHA1_CTX ctx;
   SHA1DCInit(&ctx);
   SHA1DCSetSafeHash(&ctx, 0);
   SHA1DCUpdate(&ctx, data, len);
+  SHA1DCUpdate(&ctx, more, more_len);
   unsigned char digest[20];
   int collision = SHA1DCFinal(digest, &ctx);
   lua_pushlstring(L, (const char *)digest, sizeof digest);

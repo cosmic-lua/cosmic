@@ -9,7 +9,6 @@ local Clock = require("cosmic.clock")
 local exit_status = require("internal.build.exit_status")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
-local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local verb_cases = require("cmd.cosmic.verb_cases")
@@ -20,7 +19,7 @@ local support = require("internal.build.test_support_fixture")
 local tool_fixture = require("internal.build.tool_fixture")
 
 --- The tool itself, whose core a program `build` writes runs on, the CA
---- bundle `refresh` reads, and what bin/zig reads to find or fetch zig.
+--- bundle `pack` reads, and what bin/zig reads to find or fetch zig.
 --- `store`: the verbs it runs in this process ([`cmd.cosmic.invoke`]) read
 --- every module's rows.
 Test.policy{
@@ -36,7 +35,7 @@ Test.policy{
     "https_proxy", "no_proxy" },
 }
 
---- The vendored bundle, which `refresh` reads with no network; the
+--- The vendored bundle, which `pack` reads with no network; the
 --- tree's root is where a test module loads.
 local bundle = assert(Fs.absolute("vendor/cacert/certdata.txt"))
 
@@ -46,7 +45,6 @@ local cases = verb_cases.cases(bundle)
 --- each run saying how it went.
 local function says_how_it_went(tmp: string)
   local tree = verbs_fixture.write_tree(tmp)
-  -- `db` passes once the tree has a database.
   local _ = verbs_fixture.expect(tree, "build", { "build" }, 0)
   for _, verb in ipairs(Cli.order) do
     local case = cases[verb]
@@ -69,7 +67,7 @@ end
 local function test_help_takes_a_verb(tmp: string)
   local _ = verbs_fixture.expect(tmp, "help", { "help", "test" }, 0)
   local _ = verbs_fixture.expect(tmp, "help", { "test", "--help" }, 0)
-  local _ = verbs_fixture.expect(tmp, "help", { "db", "-h" }, 0)
+  local _ = verbs_fixture.expect(tmp, "help", { "uses", "-h" }, 0)
   local _ = verbs_fixture.expect(tmp, "help", { "help", "--standalone" }, 0)
   -- Anywhere on the verb's line, before a "--".
   local late = verbs_fixture.expect(tmp, "help", { "test", "good", "--jobs", "2", "--help" }, 0).stdout
@@ -193,10 +191,11 @@ local function test_fetch_and_bom_take_their_modes_as_subcommands(tmp: string)
   assert(get.code == 0 and get.stdout:find("^usage: cosmic fetch <url") ~= nil, get.stdout)
   local refusals: {{string}} = {
     { "fetch", "head", "--bogus", "https://example.com/" }, { "fetch", "--json", "https://example.com/" },
-    { "bom", "zz" }, { "bom", "--licenses" }, { "bom", "list", "x" }, { "bom", "cyclonedx", "-o" },
+    { "bom", "a", "b" }, { "bom", "--licenses" }, { "bom", "list", "a", "b" }, { "bom", "cyclonedx", "-o" },
   }
   local endings: {string} = { "usage: cosmic fetch head [--json] [options] <url>\n", "usage: cosmic fetch <url",
-    "usage: cosmic bom [list", "usage: cosmic bom [list", "usage: cosmic bom list\n", "usage: cosmic bom cyclonedx [options]\n" }
+    "usage: cosmic bom [list", "usage: cosmic bom [list", "usage: cosmic bom list [file|-]\n",
+    "usage: cosmic bom cyclonedx [-o path] [file|-]\n" }
   for slot, words in ipairs(refusals) do
     local r = verbs_fixture.run(tmp, words)
     local ending = assert(endings[slot])
@@ -233,7 +232,7 @@ local function test_help_is_a_short_index_of_every_verb(tmp: string)
   -- where a verb has no word of its own.
   for _, line in ipairs({ "\n  cosmic test [selector...]  ", "\n  cosmic <file.tl|-> [args]  ",
       "\n  cosmic --standalone [--check] <file.tl> [args]\n", "\n  cosmic -e '<chunk>' [args]  ",
-      "\n  cosmic --version  ", "\n  cosmic bom [list | licenses | cyclonedx] ...\n" }) do
+      "\n  cosmic --version  ", "\n  cosmic bom [list | licenses | cyclonedx] [file|-]\n" }) do
     assert(all:find(line, 1, true), line .. ":\n" .. all)
   end
   for _, pointer in ipairs({ "cosmic help <verb>", "cosmic help exit", "cosmic docs <module>",
@@ -411,47 +410,6 @@ local function test_fix_says_one_file_not_one_files(tmp: string)
   assert(two:find("fix: 2 Teal files, 0 fixed", 1, true), two)
 end
 
-local function test_db_takes_paths_to_narrow_it(tmp: string)
-  local tree = write_programs(tmp)
-  local _ = verbs_fixture.expect(tree, "build", { "build", "--host" }, 0)
-  local narrowed_run = verbs_fixture.expect(tree, "db", { "db", "./lib/" }, 0)
-  local narrowed = narrowed_run.stdout
-  assert(narrowed_run.stderr:find("rows about lib in 2 databases", 1, true) ~= nil, narrowed_run.stderr)
-  -- lib/reader.tl is one module and one staged file.
-  assert(narrowed:find("\n +1  modules\n"), narrowed)
-  assert(narrowed:find("\n +1  files\n"), narrowed)
-  -- And one row of `parsed`, a table keyed only by its source's hash.
-  assert(narrowed:find("\n +1  parsed\n"), narrowed)
-  assert(not narrowed:find("builds, latest first", 1, true), narrowed)
-  assert(not narrowed:find("pages", 1, true), narrowed)
-  local whole = verbs_fixture.expect(tree, "db", { "db" }, 0)
-  assert(whole.stderr:find("in 2 databases", 1, true) ~= nil, whole.stderr)
-  assert(whole.stdout:find("builds, latest first", 1, true) ~= nil, whole.stdout)
-  local none = verbs_fixture.expect(tree, "db", { "db", "nowhere" }, 1).stderr
-  assert(none:find("db: no row is about nowhere", 1, true), none)
-end
-
---- `db` describes no working database of another schema, another
---- tool's, whose rows this tool's code may misread: it says so, and
---- describes the rest. Here the file lacks a table this tool's has, so
---- reading it, narrowed or not, would fail.
-local function test_db_reads_none_of_a_working_database_of_another_schema(tmp: string)
-  local tree = write_programs(tmp)
-  local _ = verbs_fixture.expect(tree, "build", { "build", "--host" }, 0)
-  local working = support.build_dir(tree) .. "/build.db"
-  local db = assert(Sqlite.open(working, { writable = true }))
-  assert(db:exec("UPDATE meta SET value = 'another' WHERE key = 'schema'"))
-  assert(db:exec("DROP TABLE derived"))
-  assert(db:close())
-  local whole = verbs_fixture.expect(tree, "db", { "db" }, 0)
-  local err, out = whole.stderr, whole.stdout
-  assert(err:find("db: " .. working .. " is of schema another", 1, true), err)
-  assert(not out:find("builds, latest first", 1, true), out)
-  assert(not out:find(working, 1, true), out)
-  local narrowed = verbs_fixture.expect(tree, "db", { "db", "./lib/" }, 0).stdout
-  assert(not narrowed:find(working, 1, true), narrowed)
-end
-
 --- `sql` reads o/ and nothing else: it never lists a directory of the
 --- tree, and never checks the tool is as new as the tree, which would
 --- stage it, not even after refusing its command line. Here that check
@@ -464,7 +422,7 @@ local function test_sql_never_stages_the_tree(tmp: string)
   assert(support.build_dir(tmp))
   local garbage = string.rep("not a database. ", 16)
   assert(Fs.write(support.build_dir(tmp) .. "/build.db", garbage))
-  local staged = verbs_fixture.expect(tmp, "db", { "db" }, 1)
+  local staged = verbs_fixture.expect(tmp, "uses", { "uses", "Fs.read" }, 0)
   assert(staged.stderr:find("file is not a database", 1, true) ~= nil, staged.stderr)
   -- Every listing `sql` makes, through [`cosmic.sys`]'s shared table,
   -- which `Fs` lists through: it runs in-process.
@@ -500,16 +458,19 @@ local function test_sql_never_stages_the_tree(tmp: string)
   assert(table.concat(names, " ") == "build.db used", table.concat(names, " "))
 end
 
---- `db` counts the closures' stores under o/stores, and not the store of
---- no module beside them (internal/build/test_key.tl's `base_name`).
-local function test_db_counts_the_closure_stores_alone(tmp: string)
-  local tree = write_programs(tmp)
-  local _ = verbs_fixture.expect(tree, "build", { "build", "--host" }, 0)
-  assert(Fs.mkdirs(support.build_dir(tree) .. "/stores"))
-  assert(Fs.write(support.build_dir(tree) .. "/stores/" .. ("a"):rep(64) .. ".db", "abc"))
-  assert(Fs.write(support.build_dir(tree) .. "/stores/base-" .. ("b"):rep(64) .. ".db", "defgh"))
-  local whole = verbs_fixture.expect(tree, "db", { "db" }, 0).stdout
-  assert(whole:find("1 closure store, 3 bytes", 1, true), whole)
+--- `cosmic help` lists no verb that was removed, and `help agent` lists no `worker`, which the agent starts itself;
+--- the help of a removed verb names what does its work.
+local function test_help_lists_no_removed_verb_and_no_worker(tmp: string)
+  local index = verbs_fixture.expect(tmp, "help", { "help" }, 0).stdout
+  for _, gone in ipairs({ "db", "refresh" }) do
+    assert(index:find("\n +cosmic " .. gone .. "[ \n]") == nil, index)
+    local refused = verbs_fixture.expect(tmp, "help", { "help", gone }, 2).stderr
+    assert(refused:find("cosmic " .. gone .. " was removed: ", 1, true) ~= nil, refused)
+  end
+  assert(index:find("\n +cosmic cache[ \n]") ~= nil, index)
+  local agent = verbs_fixture.expect(tmp, "help", { "help", "agent" }, 0).stdout
+  assert(agent:find("\n +worker[ \n]") == nil and agent:find("|worker", 1, true) == nil, agent)
+  assert(agent:find("\n +policy[ \n]") ~= nil, agent)
 end
 
 --- Every verb refuses a mistyped option by one rule, Flags.dispatch's: it names the option meant, `--help`
