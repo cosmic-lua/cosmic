@@ -1,10 +1,8 @@
 local Array = require("cosmic.array")
 local Failure = require("cosmic.failure")
+local Html = require("cosmic.html")
 local Template = require("cosmic.template")
-
--- TODO: once a test can load generated Lua into a typed module (a `load` environment that takes values of several
--- types, and a validator for a table of functions), the `any` environments and the casts of `chunk()` and of its
--- renders here go.
+local template_fixture = require("internal.build.template_fixture")
 
 local HEAD <const> = "{{type T from m.t}}\n"
 
@@ -1156,20 +1154,11 @@ end
 --- What the module [`Template.compile`] makes of `src`, which has no
 --- slot, renders: its types struck out, it is run as Lua.
 local function rendered(src: string): string
-  local lua = compiled(src):gsub("%(_: t%.T%): [%w%.]+", "()"):gsub("local parts: mut {string}", "local parts")
+  local lua = compiled(src):gsub("^local type t = require%b() ", "")
+  lua = lua:gsub("%(_: t%.T%): [%w%.]+", "()"):gsub("local parts: mut {string}", "local parts")
   lua = lua:gsub("local record _Module .- end local _module: _Module =", "local _module =")
-  local env: mut {string: any} = {
-    require = function(name: string): any -- checked: any_use
-      if name == "cosmic.html" then
-        return { trust = function(s: string): string return s end } -- checked: any_use
-      end
-      return {} -- checked: literal_needs_type
-    end,
-    table = table, -- checked: any_use
-  }
-  local chunk = assert(load(lua, "=module", "t", env))
-  local module = chunk() as {string: function(): string} -- checked: cast_refused
-  return module.render()
+  local mod = template_fixture.load({ page = lua }, "page", Html, { "table" })
+  return if src:find("{{mode text}}", 1, true) ~= nil then mod.text(nil) else mod.markup(nil) end
 end
 
 local TEXT <const> = "{{type T from m.t}}{{mode text}}\n"

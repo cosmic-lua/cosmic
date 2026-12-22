@@ -71,6 +71,7 @@
 local CompileGrammar = require("internal.build.compile_grammar")
 local Html = require("cosmic.html")
 local Template = require("cosmic.template")
+local template_fixture = require("internal.build.template_fixture")
 
 local HEAD <const> = "{{type T from m.t}}\n"
 
@@ -696,16 +697,7 @@ local function render(body: string, page: Page): string
   local compiled = assert(CompileGrammar.compile({ { path = "t.tl", relative = "t.tl", text = out, declaration = false } })[1])
   local code = compiled.code
   assert(code ~= nil and #compiled.syntax_errors == 0, "no Lua for " .. body)
-  local env: mut {string: any} = setmetatable({}, { __index = _G }) -- checked: setmetatable_call, unchecked_binding
-  env.require = function(name: string): any -- checked: map_field
-    return if name == "cosmic.html" then Html else {} end -- checked: literal_needs_type
-  end
-  local chunk = assert(load(assert(code), "=template", "t", env))
-  local loaded = chunk()
-  assert(loaded is {string: function(...: any): any...}, "no render") -- checked: is_on_record
-  local made = loaded.render(page) -- checked: map_field
-  assert(made is Html.SafeHtml, "render answered a " .. type(made))
-  return (Html.raw(made):gsub("^\n", ""))
+  return (template_fixture.load({ t = assert(code) }, "t", Html).markup(page):gsub("^\n", ""))
 end
 
 --- `s` as a quoted attribute value is written.

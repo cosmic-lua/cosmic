@@ -1,0 +1,43 @@
+local Html = require("cosmic.html")
+local Test = require("cosmic.test")
+local template_fixture = require("internal.build.template_fixture")
+
+local MARKUP <const> = 'local html = require("cosmic.html") return { render = function(s) return html.escape(s) end }'
+local TEXT <const> = "return { render = function(s) return s .. '!' end }"
+
+local function test_text_and_markup_each_take_only_what_their_template_returns()
+  local text = template_fixture.load({ page = TEXT }, "page", Html)
+  local markup = template_fixture.load({ page = MARKUP }, "page", Html)
+  assert(text.text("a<") == "a<!")
+  assert(markup.markup("a<") == "a&lt;")
+  Test.raises(function() local _ = markup.text("a") end, "page: render returned a")
+  Test.raises(function() local _ = text.markup("a") end, "raw")
+end
+
+local function test_a_module_is_loaded_at_its_first_require_and_once()
+  local lua: {string: string} = {
+    ["count"] = "local n = 0 return { up = function() n = n + 1 return tostring(n) end }",
+    ["page"] = "return { render = function() require('count').up() return require('count').up() end }",
+  }
+  local page = template_fixture.load(lua, "page", Html)
+  assert(page.required("page") and not page.required("count"))
+  assert(page.text(nil) == "2" and page.text(nil) == "4")
+  assert(page.required("count"))
+  assert(template_fixture.load(lua, "page", Html).text(nil) == "2", "two loads shared a module")
+end
+
+local function test_a_module_given_globals_reads_no_other()
+  local lua: {string: string} = { ["page"] = "return { render = function() return type(tostring) .. type(pairs) end }" }
+  assert(template_fixture.load(lua, "page", Html, { "type", "tostring" }).text(nil) == "functionnil")
+  assert(template_fixture.load(lua, "page", Html).text(nil) == "functionfunction")
+end
+
+local function test_a_module_that_cannot_be_rendered_is_named()
+  local function refuses(source: string, says: string)
+    Test.raises(function() local _ = template_fixture.load({ page = source }, "page", Html) end, says)
+  end
+  refuses("return {}", "page exports no render")
+  refuses("return nil", "page exports no render")
+  refuses("return return", "page does not load: ")
+  refuses("return require('other')", "no module other")
+end
