@@ -1,4 +1,4 @@
-/* auto-generated on 2026-11-23 19:06:34 -0500. Do not edit! */
+/* auto-generated on 2026-11-30 13:55:52 +0100. Do not edit! */
 /* begin file include/simdutf.h */
 #ifndef SIMDUTF_H
 #define SIMDUTF_H
@@ -1005,7 +1005,7 @@ SIMDUTF_DISABLE_UNDESIRED_WARNINGS
 #define SIMDUTF_SIMDUTF_VERSION_H
 
 /** The version of simdutf being used (major.minor.revision) */
-#define SIMDUTF_VERSION "9.5.0"
+#define SIMDUTF_VERSION "9.5.1"
 
 namespace simdutf {
 enum {
@@ -1020,7 +1020,7 @@ enum {
   /**
    * The revision (major.minor.REVISION) of simdutf being used.
    */
-  SIMDUTF_VERSION_REVISION = 0
+  SIMDUTF_VERSION_REVISION = 1
 };
 } // namespace simdutf
 
