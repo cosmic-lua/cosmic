@@ -1,7 +1,19 @@
---- `cosmic profile [options] <dir|file|->...`: reads the profiles a run with `COSMIC_PROFILE=<dir>` wrote, and
+--- `cosmic profile [options] <dir|file|->...`: reads the profiles that `cosmic --profile <dir>` wrote, and
 --- prints where their time went. It only reads: it runs nothing and writes no file.
 ---
----     COSMIC_PROFILE=prof bin/cosmic fix --check .
+--- `cosmic --profile <dir> <file.tl|verb> ...` records a run. After `<dir>` comes any command line of `cosmic`: a file
+--- or `-`, a verb, `-e`, or `--standalone`, with its words. The option makes `<dir>` and its parents. Each cosmic
+--- process of the run writes a profile, `<dir>/<pid>.prof`, as it ends. The exit code is the command's.
+---
+--- For tests, use `cosmic test --profile <dir>`: it runs each test it selects. `cosmic --profile <dir> test` runs only
+--- the tests that have no verdict yet, so it can record no test. A sandboxed test's profile is
+--- `<dir>/<pid>-relayed-*.prof`.
+---
+--- For a program that `cosmic build` made, set `COSMIC_PROFILE=<dir>` in its environment. The parent of `<dir>` must
+--- exist. Where the program cannot make `<dir>` or write there, it records nothing and prints no complaint.
+---
+---     cosmic --profile prof hello.tl
+---     cosmic test --profile prof cosmic/fs_test.tl
 ---     cosmic profile prof
 ---     cosmic profile --by line --top 10 prof
 ---     cosmic profile --folded prof > stacks.txt

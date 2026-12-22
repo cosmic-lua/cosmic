@@ -436,10 +436,9 @@ function Htmx.redirect_to(req: Types.Request, url: string | Html.SafeUrl): (Type
     return Htmx.apply(Response.empty(200), { redirect = Html.trust_url(target) })
   end
   local redirect = if Response.local_path(target) then Response.redirect else Response.redirect_external end
-  match pcall(redirect, target) do
-  | (true, made) then return made
-  | (false, _) then return nil, Failure.new("htmx: redirect is not a path or an http(s) URL")
-  end
+  local ok, made = pcall(redirect, target)
+  if ok then return made end
+  return nil, Failure.new("htmx: redirect is not a path or an http(s) URL")
 end
 
 local VARY <const>: {string} = { "HX-Request", "HX-History-Restore-Request", "HX-Boosted" }

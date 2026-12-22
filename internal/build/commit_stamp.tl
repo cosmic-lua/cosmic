@@ -19,6 +19,12 @@ end
 
 commit_stamp.KEY = "commit_stamp"
 
+--- `YYYYMMDD-<commit>`: how cosmic names a release, the UTC day of the committer date, `seconds` after the epoch, then
+--- the commit.
+local function named(commit: string, seconds: integer): string
+  return Time.format_date(seconds * 1000000000):gsub("-", "") .. "-" .. commit
+end
+
 --- Whether the worktree path `path` (from the top, `/` between parts; a
 --- nested repository ends in `/`) is under `prefix`, the project root
 --- relative to the top: "." holds every path.
@@ -81,7 +87,7 @@ end
 --- not the commit's: cosmic.git opens none that git made, so nothing here says what is in one.
 local function reads_the_commit(root: string, top: string, prefix: string,
                                 files: {string:GitModule.TreeEntry}): (boolean) | (nil, Failure)
-  local function named(entry: string): string
+  local function from_top(entry: string): string
     return if prefix == "." then entry else prefix .. "/" .. entry end
   end
   --- Whether the commit has at or under `place` (from the top), which the build reads as `entry` of the project ("" for
@@ -115,7 +121,7 @@ local function reads_the_commit(root: string, top: string, prefix: string,
   if walked == nil then return nil, trouble end
   for _, entry in ipairs(walked) do
     if identity.is_input(entry, false) then
-      local place = place_of(top, named(entry), files)
+      local place = place_of(top, from_top(entry), files)
       local e = if place ~= false then files[place] else nil end
       if place == false or e == nil then return false end
       local data, _ = Fs.read(top .. "/" .. place)
@@ -125,7 +131,7 @@ local function reads_the_commit(root: string, top: string, prefix: string,
   for _, entry in ipairs(links) do
     local st, _ = Fs.stat(root .. "/" .. entry)
     if st == nil or st.kind == "dir" then
-      local place = place_of(top, named(entry), files)
+      local place = place_of(top, from_top(entry), files)
       if place ~= false and lacks(if place == "" then "." else place end, entry) then
         return false
       end
@@ -218,8 +224,19 @@ function commit_stamp.read(root: string, out?: string): string?, string
     end
     modified = not same
   end
-  local day = Time.format_date(commit.committer.time * 1000000000):gsub("-", "")
-  return day .. "-" .. head .. (if modified then "+modified" else "" end), ""
+  return named(head, commit.committer.time) .. (if modified then "+modified" else "" end), ""
+end
+
+--- `YYYYMMDD-<commit>` of the commit the checkout at `root` is at, whatever its files hold: it takes no `status`,
+--- which reads every tracked file. Nil where git cannot say.
+function commit_stamp.head(root: string): string?
+  local repo, _ = require("cosmic.git").open(root, true)
+  if repo == nil then return nil end
+  local head, _ = repo:head()
+  if head == nil or head == false then return nil end
+  local commit, _ = repo:commit_info(head)
+  if commit == nil then return nil end
+  return named(head, commit.committer.time)
 end
 
 return commit_stamp

@@ -1,6 +1,6 @@
 --- `cosmic <file.tl> [args]`, run as this program: the file's words
---- reach its top level in `arg`, as `lua file a b` gives them, beside
---- the function it returns (cmd/cosmic/dispatch.tl's `run`).
+--- reach its top level in `arg` and its `...`, as `lua file a b` gives
+--- them, beside the function it returns (cmd/cosmic/dispatch.tl's `run`).
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -10,18 +10,40 @@ local Test = require("cosmic.test")
 --- The program itself, which builds the tree around the file it runs.
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
 
-local function test_a_file_finds_its_words_in_arg_at_its_top_level(tmp: string)
+--- A file that needs its tree, one that runs alone (`COSMIC_STANDALONE` unset) and one told to build its tree find
+--- the same words, and a module the file requires finds its own name.
+local function test_a_file_finds_its_words_at_its_top_level(tmp: string)
   local root = tmp .. "/project"
   assert(Fs.mkdirs(root))
-  assert(Fs.write(root .. "/top.tl", 'print((arg[0] or "") .. "|" .. table.concat(arg, ","))\n' ..
-      'return function(argv: {string}): integer\n  print(table.concat(argv, ","))\n' ..
-      '  return 0\nend\n'))
-  local started = Test.cosmic({ "top.tl", "one", "two" }, { cwd = root,
-    env = Test.environment(), stdout = "capture", stderr = "capture",
-    timeout_ns = Clock.seconds(60) })
-  local result = assert(Child.run(started.argv, started.options))
-  assert(result.code == 0 and result.stdout == "top.tl|one,two\none,two\n",
-    tostring(result.stdout) .. tostring(result.stderr))
+  local body = 'print((arg[0] or "") .. "|" .. table.concat(arg, ","))\nprint(select("#", ...), ...)\n' ..
+    'return function(argv: {string}): integer\n  print(table.concat(argv, ","))\n' ..
+    '  return 0\nend\n'
+  assert(Fs.write(root .. "/top.tl", body))
+  assert(Fs.write(root .. "/needs.tl", 'local named = require("named")\nprint(named.word)\n' .. body))
+  assert(Fs.write(root .. "/named.tl",
+    'local record Named\n  word: string\nend\nlocal named: Named = { word = (...) or "none" }\nreturn named\n'))
+  local function check(file: string, standalone: string?, ahead: string)
+    local env = Test.environment()
+    if standalone ~= nil then env["COSMIC_STANDALONE"] = standalone end
+    local words: {{string}} = { { "one", "two" }, {} }
+    for _, given in ipairs(words) do
+      local line: mut {string} = { file }
+      for _, word in ipairs(given) do
+        line[#line + 1] = word
+      end
+      local started = Test.cosmic(line, { cwd = root, env = env, stdout = "capture", stderr = "capture",
+        timeout_ns = Clock.seconds(60) })
+      local result = assert(Child.run(started.argv, started.options))
+      local joined = table.concat(given, ",")
+      local dots = tostring(#given) .. (if #given > 0 then "\t" .. table.concat(given, "\t") else "" end)
+      assert(result.code == 0 and
+          result.stdout == ahead .. file .. "|" .. joined .. "\n" .. dots .. "\n" .. joined .. "\n",
+        tostring(result.stdout) .. tostring(result.stderr))
+    end
+  end
+  check("top.tl", nil, "")
+  check("top.tl", "0", "")
+  check("needs.tl", nil, "named\n")
 end
 
 --- Runs `file` in `root` as this program, with no compile cache shared
@@ -52,6 +74,18 @@ local function test_a_declaration_beside_its_source_stops_a_file_run(tmp: string
   assert(Fs.remove(root .. "/foo.d.tl"))
   local result = run_in(root, "main.tl")
   assert(result.code == 0 and result.stdout == "42\n", (result.stdout or "") .. (result.stderr or ""))
+end
+
+--- An error a file raises at level 2 of its top level names no line, as one of a module under `require` does: the
+--- caller is no file of the project, so none of cosmic's own is blamed.
+local function test_a_level_two_error_at_the_top_level_blames_no_file(tmp: string)
+  local root = tmp .. "/raises"
+  assert(Fs.mkdirs(root))
+  assert(Fs.write(root .. "/named.tl", 'local record Named\n  word: string\nend\nlocal named: Named = { word = "w" }\n' ..
+      "return named\n"))
+  assert(Fs.write(root .. "/main.tl", 'local named = require("named")\nerror("boom " .. named.word, 2)\n'))
+  local result = run_in(root, "main.tl")
+  assert(result.code == 1 and (result.stderr or ""):match("^cosmic: boom w\n") ~= nil, result.stderr)
 end
 
 --- A tree of `files`, by name, under `tmp`.

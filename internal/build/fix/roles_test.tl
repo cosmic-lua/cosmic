@@ -26,12 +26,9 @@ local function test_a_minus_is_binary_or_unary_by_its_place_in_the_tree()
   assert(roles_of("x = not b") == "x=word ==word not=word b=word", "not keeps its space")
 end
 
-local function test_a_paren_is_a_call_a_group_or_a_pattern_by_its_place_in_the_tree()
+local function test_a_paren_is_a_call_or_a_group_by_its_place_in_the_tree()
   assert(roles_of("x = f((a))") ==
       "x=word ==word f=word (=call_open (=group_open a=word )=paren_close )=paren_close", roles_of("x = f((a))"))
-  assert(roles_of("match f() do | (true, v) then end") ==
-      "match=word f=word (=call_open )=paren_close do=word |=word (=group_open true=word ,=comma v=word " ..
-      ")=paren_close then=word end=word", roles_of("match f() do | (true, v) then end"))
 end
 
 local function test_a_colon_is_a_method_call_or_a_declaration_by_its_place_in_the_tree()

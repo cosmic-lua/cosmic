@@ -302,16 +302,6 @@ function Continuation.of(chunk: Ast.Chunk): Continuation.Plan
         mark(base.first, body.first - 1, true)
       end
     elseif kind == "MatchArm" then
-      local pats: mut {Ast.Node} = {}
-      for _, kid in ipairs(kids) do
-        if kid.kind == "PatBool" or kid.kind == "PatNil" or kid.kind == "PatBind" then
-          pats[#pats + 1] = kid
-        end
-      end
-      local last = pats[#pats]
-      if last ~= nil then
-        bracket(base.first, last.last + 1, "(", pats, false, false)
-      end
       local body = body_of(kids)
       if body ~= nil then
         mark(base.first, body.first - 1, true)

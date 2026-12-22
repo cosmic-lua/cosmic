@@ -63,8 +63,11 @@ stat and open calls and took 52 ms a run; the copy made 46 calls and took
 
 # Finding where time goes
 
-`COSMIC_PROFILE=<dir>` makes any cosmic process, and every child it starts,
-write a profile to `<dir>/<pid>.prof` as it exits. A timer samples the
+`cosmic --profile <dir> <file.tl|verb> ...` runs a command and records it.
+It makes `<dir>`, then runs the command with `COSMIC_PROFILE=<dir>` set.
+That variable makes any cosmic process, and every child it starts, write a
+profile to `<dir>/<pid>.prof` as it exits. `cosmic test --profile <dir>`
+records the tests it selects. A timer samples the
 stack about 1000 times a second of CPU time, or of wall time with
 `COSMIC_PROFILE_CLOCK=wall`, which counts waits too
 (`COSMIC_PROFILE_HZ` sets the rate). Time in C is seen: a sample in a
@@ -80,8 +83,7 @@ its profile too; any other process it starts writes none.
 `cosmic profile <dir>` prints the spans, then the functions with the most
 time of their own and in their stack. `--by line` lists the lines,
 `--by process` the processes, and `--folded` prints folded stacks for a
-flame graph tool. `cosmic --profile <dir> <file.tl>` (or any verb) runs
-the command with the variable set.
+flame graph tool.
 
 `--per-process` adds a row under each span for each process that closed
 one, so a fanned run shows which worker spent a phase's time.

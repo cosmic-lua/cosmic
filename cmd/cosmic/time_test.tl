@@ -206,11 +206,11 @@ local function test_a_day_a_month_lacks_is_an_error_unless_clamped()
   assert(refused.err:find("2026-02 has no day 31", 1, true), refused.err)
   assert(refused.err:find("--clamp", 1, true), refused.err)
   says_time_once(refused.err)
-  assert(said({ "add", "2026-01-31", "1mo", "--clamp", "--zone", "UTC" }) == "2026-02-28T00:00:00+00:00\n")
-  assert(said({ "add", "2028-01-31", "1mo", "--clamp", "--zone", "UTC" }) == "2028-02-29T00:00:00+00:00\n")
-  assert(said({ "add", "2026-03-31", "-1mo", "--clamp", "--zone", "UTC" }) == "2026-02-28T00:00:00+00:00\n")
+  assert(said({ "add", "2026-01-31", "1mo", "--clamp", "--zone", "UTC" }) == "2026-02-28\n")
+  assert(said({ "add", "2028-01-31", "1mo", "--clamp", "--zone", "UTC" }) == "2028-02-29\n")
+  assert(said({ "add", "2026-03-31", "-1mo", "--clamp", "--zone", "UTC" }) == "2026-02-28\n")
   assert(run({ "add", "2026-03-31", "-1mo", "--zone", "UTC" }).code == 1)
-  assert(said({ "add", "2026-01-30", "1mo1d", "--zone", "UTC", "--clamp" }) == "2026-03-01T00:00:00+00:00\n")
+  assert(said({ "add", "2026-01-30", "1mo1d", "--zone", "UTC", "--clamp" }) == "2026-03-01\n")
 end
 
 local function test_an_add_with_no_answer_exits_1()
@@ -434,5 +434,32 @@ local function test_the_old_convert_zone_names_say_where_they_went()
     local ran = run({ "convert", "@0", old, "UTC" })
     assert(ran.code == 2 and ran.out == "", old)
     assert(ran.err:find("no such option: " .. old .. "; " .. hint, 1, true) ~= nil, ran.err)
+  end
+end
+
+local function test_now_is_a_time_wherever_one_is_read()
+  assert(said({ "add", "now", "3d" }) == "2026-03-11T21:00:00+09:00\n")
+  assert(said({ "convert", "now", "--zone", "UTC" }) == "2026-03-08T12:00:00+00:00\n")
+  assert(said({ "between", "2026-03-01", "now", "--days" }) == "7\n")
+  assert(said({ "between", "now", "now", "--seconds" }) == "0\n")
+  local wrong = run({ "convert", "nwo" })
+  assert(wrong.code == 2 and wrong.err:find("or now: ", 1, true) ~= nil, wrong.err)
+end
+
+local function test_a_date_plus_whole_days_is_a_date()
+  assert(said({ "add", "2024-01-30", "3d" }) == "2024-02-02\n")
+  assert(said({ "add", "2024-01-30", "1y1mo", "--clamp" }) == "2025-02-28\n")
+  assert(said({ "add", "2024-01-30", "-30d" }) == "2023-12-31\n")
+  -- Hours make it a time, and --format still says how one is written.
+  assert(said({ "add", "2024-01-30", "1d2h", "--zone", "UTC" }) == "2024-01-31T02:00:00+00:00\n")
+  assert(said({ "add", "2024-01-30", "24h", "--zone", "UTC" }) == "2024-01-31T00:00:00+00:00\n")
+  assert(said({ "add", "2024-01-30", "3d", "--zone", "UTC", "--format", "rfc3339" }) == "2024-02-02T00:00:00+00:00\n")
+  assert(said({ "add", "2024-01-30", "1d0h", "--zone", "UTC" }) == "2024-01-31T00:00:00+00:00\n")
+  -- A midnight or a whole day the zone skips is still a date.
+  for _, how in ipairs({ "compatible", "earlier", "later", "reject" }) do
+    assert(said({ "add", "2024-09-07", "1d", "--zone", "America/Santiago", "--disambiguate", how }) == "2024-09-08\n")
+    assert(said({ "add", "2011-12-28", "2d", "--zone", "Pacific/Apia", "--disambiguate", how }) == "2011-12-30\n")
+    assert(said({ "add", "2011-12-28", "2d", "--zone", "Pacific/Apia", "--disambiguate", how, "--format", "date" }) ==
+        "2011-12-30\n")
   end
 end
