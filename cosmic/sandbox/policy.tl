@@ -2284,6 +2284,7 @@ local function linked_name_meets_cap(grants: {rules.Path}, names: {string}, real
   -- The directories each such grant writes, each with the mount it is on: its own, the mounts beneath it, and the
   -- host's paths those write in place. The file systems they are on are the only ones that matter.
   local under_grants = mounts_beneath(over_reals, mounts)
+  local in_place: mut {string} = {}
   local roots: mut {mut {Root}} = {}
   local written_on: mut {string:boolean} = {}
   for _, real in ipairs(over_reals) do
@@ -2300,6 +2301,7 @@ local function linked_name_meets_cap(grants: {rules.Path}, names: {string}, real
         local source_mount = mount_at(source, by_point)
         if source_mount ~= nil then
           own[#own + 1] = { path = source, mount = source_mount, shown = path, by = mount }
+          in_place[#in_place + 1] = source
           written_on[source_mount.dev] = true
         end
       end
@@ -2310,6 +2312,7 @@ local function linked_name_meets_cap(grants: {rules.Path}, names: {string}, real
     end
     roots[#roots + 1] = own
   end
+  local under_places = mounts_beneath(in_place, mounts)
   -- Where each cap's files are: at its own path, and where a grant shows another directory there (`from`).
   local cap_paths: mut {string} = {}
   local held: mut {string} = {}
@@ -2446,6 +2449,22 @@ local function linked_name_meets_cap(grants: {rules.Path}, names: {string}, real
       end
       if mount ~= nil and outside[mount.dev] == nil and shut_on[mount.dev] == nil then
         return nil
+      end
+      -- What a mount beneath a source hides is written through the grant, and is read by no name.
+      local parts: {Mount}? = if by ~= nil then under_places[root] else nil end
+      for _, under in ipairs(parts or {}) do
+        local left_out = false
+        for _, held_there in ipairs(hidden) do
+          if within(under.point, held_there) then left_out = true end
+        end
+        if not left_out and mount ~= nil then
+          local first = outside[mount.dev]
+          local held_file = if first ~= nil then first.path else shut_on[mount.dev]! end
+          return "grant \"" .. grant.path .. "\" writes " .. root .. ", whose part beneath the mount at " ..
+            under.point .. " cannot be read and may hold another name of a file a cap holds, in " .. held_file ..
+            ": a cap meets a grant by name, not by file; grant no overlay of a directory with a mount beneath it, " ..
+            "make the capped file a copy, or give the grant no w"
+        end
       end
       local found = names_beneath(root, mount, if #hidden == 0 then points else skipped_names(by_point, hidden) end)
       for _, name in ipairs(found.names) do

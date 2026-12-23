@@ -84,26 +84,75 @@ local function test_a_grant_that_may_hold_a_name_of_a_file_in_a_closed_capped_di
   assert(owned:find(neither, 1, true) ~= nil, owned)
 end
 
---- In a mount namespace of its own, mounts at `args[1]/shown` an overlay
---- whose upper directory is `args[1]/up`, then prints what the fake
---- `args[2]` says of a grant of it with a cap of `kept` in each, and with
---- one of `shown/kept` alone; or `skip=<why>`. CLONE_NEWNS 0x20000; MS_REC|MS_PRIVATE 0x44000.
-test_child.register("overlay", function(args: {string}): integer
-  local base, fake = args[1]!, args[2]!
+--- In a mount namespace of its own, mounts at `at` an overlay whose upper
+--- directory is `up`, both beneath `base`: "" or why it could not.
+--- CLONE_NEWNS 0x20000; MS_REC|MS_PRIVATE 0x44000.
+local function overlaid(base: string, up: string, at: string): string
   local apart, why = testing.unshare(0x20000)
   if apart then apart, why = testing.mount(nil, "/", nil, 0x44000) end
   if apart then
-    apart, why = testing.mount("overlay", base .. "/shown", "overlay", 0,
-      "lowerdir=" .. base .. "/low,upperdir=" .. base .. "/up,workdir=" .. base .. "/work")
+    apart, why = testing.mount("overlay", base .. "/" .. at, "overlay", 0,
+      "lowerdir=" .. base .. "/low,upperdir=" .. base .. "/" .. up .. ",workdir=" .. base .. "/work")
   end
-  if not apart then
-    print("skip=" .. tostring(why))
+  return if apart then "" else tostring(why) end
+end
+
+--- In a mount namespace of its own, mounts at `args[1]/shown` an overlay
+--- whose upper directory is `args[1]/up`, then prints what the fake
+--- `args[2]` says of a grant of it with a cap of `kept` in each, and with
+--- one of `shown/kept` alone; or `skip=<why>`.
+test_child.register("overlay", function(args: {string}): integer
+  local base, fake = args[1]!, args[2]!
+  local why = overlaid(base, "up", "shown")
+  if why ~= "" then
+    print("skip=" .. why)
     return 0
   end
   print(asked(fake, { base .. "/up/kept", base .. "/shown/kept", "--", base .. "/shown" }))
   print(asked(fake, { base .. "/shown/kept", "--", base .. "/shown" }))
   return 0
 end)
+
+--- The same with an overlay mounted within its own upper directory, at
+--- `args[1]/up/at`: what the fake says of a grant of it with a cap of
+--- `linked`, and with one of `alone`.
+test_child.register("within", function(args: {string}): integer
+  local base, fake = args[1]!, args[2]!
+  local why = overlaid(base, "up", "up/at")
+  if why ~= "" then
+    print("skip=" .. why)
+    return 0
+  end
+  print(asked(fake, { base .. "/linked", "--", base .. "/up/at" }))
+  print(asked(fake, { base .. "/alone", "--", base .. "/up/at" }))
+  return 0
+end)
+
+--- A grant of an overlay mounted within its own upper directory writes what
+--- the mount hides there, which is read by no name: it is refused where a
+--- capped file has a name that is not found.
+local function test_a_grant_that_writes_what_a_mount_hides_of_its_source_is_refused(tmp: string)
+  searchable.open(tmp)
+  local base = assert(sys.realpath(tmp))
+  local fake = assert(Fake.build(base .. "/fake", "internal.build.caps_closed_fake"))
+  for _, dir in ipairs({ "up/at", "low", "work", "linked", "alone" }) do
+    assert(Fs.mkdirs(base .. "/" .. dir))
+    searchable.open(base .. "/" .. dir)
+  end
+  assert(Fs.write(base .. "/linked/file", "kept"))
+  assert(sys.link(base .. "/linked/file", base .. "/up/at/other"))
+  assert(Fs.write(base .. "/alone/file", "kept"))
+  local started = Test.cosmic(test_child.words(base, "cosmic.sandbox_caps_closed_test", "within", { base, fake }),
+    { timeout_ns = Clock.seconds(40), stdout = "capture", stderr = "stdout" })
+  local result = assert(Child.run(started.argv, started.options))
+  local out = result.stdout or ""
+  assert(result.code == 0, tostring(result.code) .. ": " .. out)
+  local skip = out:match("skip=([^\n]*)")
+  if skip ~= nil then Test.skip(skip, "root") end
+  assert(out:find("writes " .. base .. "/up, whose part beneath the mount at " .. base .. "/up/at cannot be read", 1,
+    true) ~= nil, out)
+  assert(out:find("\nheld\n", 1, true) ~= nil, out)
+end
 
 --- A grant of an overlay writes its upper directory, where a cap holds a
 --- closed directory and a file with a name elsewhere: both are held there.
