@@ -861,6 +861,86 @@ local function test_call_me_maybe_caps_endpoints()
   end)
 end
 
+--- A netmap entry gives at most its first 64 endpoints as paths, so a
+--- send to the peer sends at most 64 pings however many it lists, and
+--- leaves room for a path of the peer's own ping.
+local function test_netmap_endpoints_are_capped()
+  Poll.run(function()
+    local sock = idle_socket({ 900 })
+    local bob = keys()
+    local b_pub = bob.node.public.bytes
+    local raw <close> = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
+    local from = "127.0.0.1:" .. tostring(raw.address.port)
+    local endpoints: mut {string} = {}
+    for i = 1, 5000 do
+      endpoints[i] = ("127.7.%d.%d:9"):format(i // 250, 1 + i % 250)
+    end
+    local function set(list: {string})
+      sock:set_peers({ { public = b_pub, disco = bob.disco.public.bytes, endpoints = list, home_derp = 0 } })
+    end
+    set(endpoints)
+    local peer = sock.peers[b_pub]!
+    assert(size(peer.paths) == 64 and peer.count == 64, tostring(size(peer.paths)))
+    assert(peer.paths[endpoints[64]!] ~= nil and peer.paths[endpoints[65]!] == nil)
+    local _ = sock:send("\4\0\0\0", b_pub)
+    assert(size(peer.sent) == 64, tostring(size(peer.sent)))
+    -- Another list takes the place of the first.
+    local others: mut {string} = {}
+    for i = 1, 1000 do
+      others[i] = ("127.8.%d.%d:9"):format(i // 250, 1 + i % 250)
+    end
+    set(others)
+    assert(size(peer.paths) == 64 and peer.count == 64 and peer.paths[others[1]!] ~= nil)
+
+    sock:on_disco(sealed(bob, sock, { kind = "ping", tx_id = string.rep("\5", 12), node_key = b_pub }), from)
+    assert(peer.paths[from] ~= nil and peer.count == 65)
+    assert(opened(bob, sock, assert(raw:receive(Clock.seconds(2))).data).kind == "pong")
+    sock:close()
+  end)
+end
+
+--- Where two peers have one disco key, a ping sealed with it is answered
+--- though the first of them has no room for its source: the other does.
+--- Where none has, it is not.
+local function test_a_ping_is_answered_past_a_full_peer_of_the_same_disco_key()
+  Poll.run(function()
+    local sock = idle_socket({ 900 })
+    local bob = keys()
+    local b_pub, full_pub = bob.node.public.bytes, string.rep("\1", 32)
+    local raw <close> = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
+    local from = "127.0.0.1:" .. tostring(raw.address.port)
+    local listed: mut {string} = {}
+    local called: mut {string} = {}
+    for i = 1, 64 do
+      listed[i] = "127.7.0." .. tostring(i) .. ":9"
+      called[i] = "127.7.1." .. tostring(i) .. ":9"
+    end
+    local disco = bob.disco.public.bytes
+    local crowded: Magicsock.Peer = { public = full_pub, disco = disco, endpoints = listed, home_derp = 0 }
+    sock:set_peers({ crowded })
+    sock:on_disco(sealed(bob, sock, { kind = "call_me_maybe", endpoints = called }), nil, 900, full_pub)
+    assert(sock.peers[full_pub]!.count == 128)
+    local function ping(n: integer): string
+      return sealed(bob, sock, { kind = "ping", tx_id = string.rep(string.char(n), 12), node_key = b_pub })
+    end
+    sock:on_disco(ping(1), from)
+    assert(raw:receive(Clock.ms(200)) == nil, "no peer took the path")
+
+    sock:set_peers({ crowded, { public = b_pub, disco = disco, endpoints = {}, home_derp = 0 } })
+    assert(sock.by_disco[disco]![1] == sock.peers[full_pub], "the full one is asked first")
+    local second = ping(2)
+    sock:on_disco(second, from)
+    local pong = opened(bob, sock, assert(raw:receive(Clock.seconds(2))).data)
+    assert(pong.kind == "pong" and pong.tx_id == string.rep("\2", 12) and pong.source == from)
+    assert(opened(bob, sock, assert(raw:receive(Clock.seconds(2))).data).kind == "ping", "the new address is pinged")
+    assert(sock.peers[b_pub]!.paths[from] ~= nil and sock.peers[full_pub]!.paths[from] == nil)
+    -- A repeat still gets nothing.
+    sock:on_disco(second, from)
+    assert(raw:receive(Clock.ms(200)) == nil, "the repeated ping got a pong")
+    sock:close()
+  end)
+end
+
 --- A STUN answer counts only from where its request went, and the
 --- address it reports only where it can be a path: loopback only from a
 --- server on loopback.
