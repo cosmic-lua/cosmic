@@ -19,6 +19,7 @@ local type sandbox_node = require("cmd.cosmic.sandbox_node")
 local type TsNode = require("cosmic.tailscale.node")
 local sys = require("cosmic.sys")
 local sandbox = require("cmd.cosmic.sandbox")
+local searchable = require("internal.build.searchable")
 local support = require("internal.build.test_support_fixture")
 local ShapeFixture = require("internal.build.shape_fixture")
 
@@ -591,6 +592,8 @@ end
 --- each, and starts nothing; a start that would be refused exits 125.
 local function test_explain_prints_the_layers_and_starts_nothing(tmp: string)
   local own = assert(Proc.executable())
+  -- The user a root caller's program runs as searches only what every user may.
+  searchable.open(tmp)
   local ran = run({ "--explain", "--grant", tmp, "--promise", "fork", "--cpu-seconds", "5", "--", own, "print hi" })
   if ran.code ~= 0 and assert(sys.uname()).sysname == "Darwin" then
     assert(ran.err:find("Seatbelt", 1, true) ~= nil, ran.err)

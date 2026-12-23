@@ -1353,7 +1353,8 @@ end
 --- for checking a body against a published digest as it streams past
 --- -- `tee` it beside the Writer the body is really going to. Given a
 --- `key`, it is the HMAC under that key ([`Hash.hmac_hasher`]) that
---- `digest` returns, not the plain digest.
+--- `digest` returns, not the plain digest. Returns the Writer, or nil and
+--- a Failure when the digest cannot start; raises on an unknown algorithm.
 function Stream.hashing(algorithm: Hash.Algorithm, key?: string): (Stream.Hashing) | (nil, Failure)
   local hasher, why = hasher_for(algorithm, key)
   if hasher == nil then return nil, why end

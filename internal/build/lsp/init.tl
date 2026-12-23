@@ -247,17 +247,20 @@ function lsp.run(argv: {string}): integer
   local parsed, trouble = Flags.parse(argv, 2, spec)
   if parsed == nil then return refuse(trouble) end
   local given = parsed.words[1]
-  if given ~= nil then return refuse("takes no words, given " .. given) end
+  if given ~= nil then
+    return refuse("takes no words, given " .. bare.shown(given))
+  end
   local none: {string} = {}
   local listeners: mut {Net.Address} = {}
   for _, word in ipairs(parsed.all["--listen"] or none) do
     local address = listen_address(word)
     if address == nil then
-      return refuse("--listen takes [host:]port, a numeric IPv4 host or an IPv6 one in brackets, given " .. word)
+      return refuse("--listen takes [host:]port, a numeric IPv4 host or an IPv6 one in brackets, given " .. bare.shown(word))
     end
     listeners[#listeners + 1] = address
   end
   for _, path in ipairs(parsed.all["--socket"] or none) do
+    if path == "" then return refuse("--socket takes a file's path, given " .. bare.shown(path)) end
     listeners[#listeners + 1] = Net.unix(path)
   end
   if parsed.set["--stdio"] == true and #listeners > 0 then

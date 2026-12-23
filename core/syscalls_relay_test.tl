@@ -42,7 +42,7 @@ local socket = require("internal.cosmic.socket")
 local function unsandboxable(why: string): boolean
   if why:find("relay's listeners", 1, true) then return false end
   if why == "Operation not permitted" then return true end
-  for _, word in ipairs({ "namespace", "seccomp", "not implemented", "root could not be built" }) do
+  for _, word in ipairs({ "namespace", "seccomp", "not implemented" }) do
     if why:find(word, 1, true) then return true end
   end
   return false

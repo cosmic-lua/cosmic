@@ -36,6 +36,9 @@
 --- - The checked leg's core is the checked build, whose instruments the
 ---   tests that require `checked` use: the leg's run fails them if
 ---   they skip.
+--- - linux-x86_64-root is no job's leg but what .github/scripts/root-tests.sh
+---   names its run, in linux-x86_64's admin container: the one run of CI
+---   whose tests' workers are root. It gives its `cosmic test` this list itself.
 --- - tailnet-interop is tailnet-interop.yml's job, not a platform leg:
 ---   it starts headscale and Go peers on its container's loopback, sets
 ---   COSMIC_TAILNET_INTEROP for cosmic/tailnet/interop_test.tl, and

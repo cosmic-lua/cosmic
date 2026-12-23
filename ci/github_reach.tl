@@ -1,6 +1,5 @@
 --- `driver.tl github-reach`: whether the pinned driver reaches GitHub's API
---- at all. ci.yml runs it on a pull request that runs the product's parts,
---- one that moves the driver's pin among them.
+--- at all. ci.yml runs it on a pull request that moves the driver's pin.
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local GithubApi = require("ci.github_api")
