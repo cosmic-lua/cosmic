@@ -5,6 +5,7 @@ local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local H2 = require("cosmic.http.h2")
+local Testing = require("cosmic.clock.testing")
 local type Json = require("cosmic.json")
 local Net = require("cosmic.net")
 local Passage = require("cosmic.net.passage")
@@ -770,6 +771,7 @@ end
 --- next request asks again, of a stranger's address too. Where it
 --- cannot be told that it has not, a kept reply does not count.
 local function test_a_kept_reply_ends_with_the_daemons_tailnet(tmp: string)
+  local _time <close> = Testing.hold()
   local d: Switched = { key = "nodekey:01", login = "will", held = false, mute = false, asked = {}, still = false, looks = 0 }
   with_switched(tmp, d, function(who: function(address: string): string)
     assert(who("100.64.0.2") == "will" and who("100.64.0.2") == "will")
@@ -832,6 +834,7 @@ end
 --- Requests that come while one looks at which node the daemon is wait for
 --- what it finds, a refusal too, rather than each ask the daemon.
 local function test_requests_at_once_share_one_look_at_the_daemon(tmp: string)
+  local _time <close> = Testing.hold()
   local d: Switched = { key = "nodekey:01", login = "will", held = false, mute = false, asked = {}, still = false, looks = 0 }
   with_switched(tmp, d, function(who: function(address: string): string)
     local function at_once(): string
@@ -862,6 +865,7 @@ end
 --- A request that is cancelled while it looks at the daemon ends for itself
 --- alone: those that waited on its look find who they are.
 local function test_a_cancelled_look_harms_no_other_request(tmp: string)
+  local _time <close> = Testing.hold()
   local d: Switched = { key = "nodekey:01", login = "will", held = false, mute = false, asked = {}, still = false,
     looks = 0 }
   with_switched(tmp, d, function(who: function(address: string): string)
@@ -936,6 +940,7 @@ end
 --- as one that has ended counts: a later request looks itself, and what the
 --- old look finds after that is dropped.
 local function test_an_old_look_under_way_is_not_shared(tmp: string)
+  local _time <close> = Testing.hold()
   local d: Switched = { key = "nodekey:01", login = "will", held = false, mute = false, asked = {}, still = false,
     looks = 0 }
   with_switched(tmp, d, function(who: function(address: string): string)
