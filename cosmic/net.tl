@@ -1897,7 +1897,7 @@ end
 --- lookup [`ResolveOptions.complete`], are waited for whole.
 ---
 --- It fails with a [`Failure`] whose message starts with `host:port`:
---- of kind "timeout" once `opts.timeout_ns` passes, "cancelled" in a
+--- of kind "timeout" once `opts.timeout_ns` or `opts.connect_ns` passes, "cancelled" in a
 --- cancelled task or, outside a task, once the innermost
 --- [`Signal.guard`] catches a signal ("interrupted"), and otherwise
 --- naming why each address failed, in the order they were tried. A
