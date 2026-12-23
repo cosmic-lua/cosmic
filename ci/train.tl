@@ -27,7 +27,7 @@
 ---   for goes on until that is known, and so does one whose jobs run again, or that failed for good, since
 ---   its change at fault would fail the next train too; one that failed once with nobody named, or
 ---   as main does, is built again. One that holds a pull request which was closed or made a draft
----   is dropped at once, but for one of suspects. One of suspects goes on too, as
+---   is dropped at once, but for one of suspects, or whose change at fault is looked for. One of suspects goes on too, as
 ---   what it fails still says who is at fault; where it passes, its pull
 ---   requests are suspects no more;
 --- - one whose run is going is left to it, but where two of its jobs failed the
@@ -1639,8 +1639,8 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
     for _, pull in ipairs(pulls) do
       ready = ready or (pull.number == member.number and not pull.draft)
     end
-    -- Asked again, as the list may miss one that is open.
-    local why = if ready then "" else changed(c, { member }) end
+    -- Asked again, as the list may miss one that is open. A search goes on: it says who is at fault among the rest.
+    local why = if ready or #finds(c, name) > 0 then "" else changed(c, { member }) end
     if why ~= "" then return rebuilt(why) end
   end
   local share = TrainSuites.named(git(c, { "log", "-1", "--format=%B", sha }))
