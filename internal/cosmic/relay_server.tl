@@ -58,8 +58,10 @@
 ---    are not TLS pass: ssh on port 22 and every other protocol, on any port.
 ---    A client that does not send first (a server that speaks first, like
 ---    ssh and SMTP) is not waited for. A protocol that upgrades to TLS
----    after its own greeting (STARTTLS) is not seen, and a hello after
----    the first bytes is not read.
+---    after its own greeting (STARTTLS) is not seen. After a hello that is
+---    let through, the program may send another (after a server's
+---    HelloRetryRequest): it closes the connection unless it names the same
+---    server. A hello inside an encrypted record is not read.
 --- 6. Bytes are carried both ways until both sides have ended what they
 ---    send, one side fails, or no byte moves in either direction for the
 ---    `idle` timeout. A side that ends is passed on to the other as a
@@ -654,7 +656,7 @@ end
 --- hello refused is logged and counted, and the program sent an alert.
 local function hello_filter(run: Running, req: Request, client: Net.Conn, sniff: Sniff): Tunnel.Filter
   local settled = false
-  --- Reads what is no hello, or a broken one, for one a server would find; nil once none can come.
+  --- Reads what follows a hello, is none, or is a broken one, for one a server would find; nil once none can come.
   local watch: Wire.HelloWatch? = nil
   local requested = target(req.host, req.port)
   local function refused(why: string, ending: string): string
@@ -663,13 +665,17 @@ local function hello_filter(run: Running, req: Request, client: Net.Conn, sniff:
     local _ = send(client, TLS_ALERT, Clock.seconds(1))
     return ending
   end
-  --- `data` to pass on, unless it shows a hello behind other records.
+  --- Whether a hello was let through, so that the watch looks for a second.
+  local later = false
+  --- `data` to pass on, unless it shows a hello behind other records, or a
+  --- second one that differs from the first.
   local function watched(data: string): string?, string
     local reader = watch
     if reader == nil then return data, "" end
     local why = reader:feed(data)
     if why ~= nil then
-      return nil, refused("refused a hidden TLS ClientHello: " .. why, "refused by the hello check")
+      local what = if later then "refused what follows the first TLS ClientHello: " else "refused a hidden TLS ClientHello: " end
+      return nil, refused(what .. why, "refused by the hello check")
     end
     if reader:over() then watch = nil end
     return data, ""
@@ -690,8 +696,17 @@ local function hello_filter(run: Running, req: Request, client: Net.Conn, sniff:
     if not ok then return nil, refused(why, "refused by the hello check") end
     settled = true
     sniff.held = ""
-    if seen.status == "not_tls" then watch = begun end
-    return watched(data)
+    if seen.status == "not_tls" then
+      watch = begun
+      return watched(data)
+    end
+    -- An SSLv2-format hello, which has a reason, offers no TLS 1.3, and so
+    -- is answered with no HelloRetryRequest.
+    if seen.reason ~= nil then return data, "" end
+    later, watch = true, Wire.hello_watch(seen)
+    local rest, late = watched(data:sub(seen.consumed + 1))
+    if rest == nil then return nil, late end
+    return data, ""
   end
   return {
     feed = function(data: string): string?, string

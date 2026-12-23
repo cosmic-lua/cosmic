@@ -944,6 +944,40 @@ local function test_a_hello_behind_other_records_is_refused(tmp: string)
   end)
 end
 
+--- A second hello, which a server that sent a HelloRetryRequest reads, goes
+--- through where it names the host asked for, and is refused where it does not.
+local function test_a_second_hello_is_held_to_the_same_name(tmp: string)
+  Poll.run(function()
+    local server = origin(function(conn: Net.Conn, seen: Origin)
+      drain(conn, seen)
+    end)
+    local port = server.port
+    local rig = start(tmp, { grants = { "svc.test:" .. tostring(port), "127.0.0.1:" .. tostring(port) } })
+    local hello = Fixture.records(Fixture.hello({ name = "svc.test" }))
+    local other = Fixture.records(Fixture.hello({ name = "evil.test" }))
+    -- In one write with the first, the refusal keeps both back.
+    local once = connect_to(rig, "svc.test:" .. tostring(port))
+    assert(once:write(hello .. other))
+    assert(read_all(once) == "\21\3\3\0\2\2\40")
+    assert(server.received == "", server.received)
+    local _, _ = once:close()
+    local conn = connect_to(rig, "svc.test:" .. tostring(port))
+    local passed = hello .. "\20\3\3\0\1\1" .. hello
+    assert(conn:write(hello))
+    assert(conn:write(passed:sub(#hello + 1)))
+    await("the server to receive both hellos", function(): boolean
+      return #server.received == #passed
+    end)
+    assert(conn:write(other))
+    assert(read_all(conn) == "\21\3\3\0\2\2\40")
+    assert(server.received == passed, "nothing of the last hello reached the server")
+    assert(#lines_with(rig, "refused what follows the first TLS ClientHello: it names evil.test, " ..
+      "and the first named svc.test") == 2, table.concat(rig.log, "\n"))
+    local _, _ = conn:close()
+    finish(rig, server)
+  end)
+end
+
 --- A binary message whose length prefix reads as a TLS record's header
 --- (788, a change_cipher_spec's, and 790, a handshake's, little end first) is passed
 --- on whole.
