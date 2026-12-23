@@ -289,8 +289,9 @@ local function owned_root(path: string)
 end
 
 --- Why another user than root could change what `path` leads to, or "": it is no link, nor is a directory above it, all
---- are root's, and no other user can write there or, further up in one like /tmp, replace what is root's. Opening a
---- database makes files beside it, and a copy of one is the driver's to read, so another user must not choose it.
+--- are root's, and no other user can write there or, further up in one like /tmp, replace what is root's. What root
+--- copies from there is the driver's to read, and opening a database makes files beside it, so another user must not
+--- choose it.
 local function not_roots_alone(path: string): string
   if path:sub(1, 1) ~= "/" then return path .. ": not an absolute path" end
   local at = path
@@ -582,6 +583,7 @@ local function execute(argv: {string}, program: string): integer
   -- Only the start of that cache ([`ci.orchestration`]'s `boot`) reads the seed, and its copy below.
   if present(zig_kept .. "/zig-cache") then
     seed = ""
+    -- Runs before 2026-12-24 left a copy of the seed here.
     assert(Fs.remove_tree(state .. "/zig-seed"))
   end
   if credentials then
@@ -622,17 +624,25 @@ local function execute(argv: {string}, program: string): integer
       -- Root reads the seed where the driver's user cannot (a private home
       -- directory), so hand that user a copy; without one the candidate
       -- builds cold, minutes slower.
-      local copy = state .. "/zig-seed"
-      say(user .. " cannot read " .. seed .. "; copying it to " .. copy)
-      local ok, why = pcall(function()
-        assert(Fs.remove_tree(copy))
-        assert(Fs.copy_tree(resolved(seed), copy))
-        reown(copy, true)
-      end)
-      if ok then
+      -- Beside the core, where that user can put no link in its way as root writes it.
+      local copy = runtime.path .. "/zig-seed"
+      -- The copy is the driver's user's, so nobody but root may choose what is copied.
+      local trouble = not_roots_alone(seed)
+      if trouble == "" then
+        say(user .. " cannot read " .. seed .. "; copying it to " .. copy)
+        local held <close> = assert(current.signal_guard())
+        local ok, why = pcall(function()
+          assert(Fs.copy_tree(seed, copy))
+          reown(copy, true)
+        end)
+        local signal = held:cancelled()
+        if signal ~= 0 then error("cancelled by signal " .. tostring(signal), 0) end
+        if not ok then trouble = tostring(why) end
+      end
+      if trouble == "" then
         seed = copy
       else
-        say("could not copy the seed (" .. tostring(why) .. "); the candidate builds without it")
+        say("could not copy the seed (" .. trouble .. "); the candidate builds without it")
         local _, _ = Fs.remove_tree(copy)
         seed = ""
       end
