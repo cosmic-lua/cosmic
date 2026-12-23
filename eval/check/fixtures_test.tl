@@ -260,6 +260,14 @@ local function test_mirror_follows_links(dir: string)
   })
 end
 
+--- A link that leads outside spoils the listing it stands in.
+local function test_mirror_listing_fails_on_a_link(dir: string)
+  fails(dir, "mirror", { { file = "mirror.tl", from = "if there ~= nil then kept[#kept + 1] = name end",
+    to = "if there == nil then return nil, \"no entry \" .. name end\n      kept[#kept + 1] = name" } }, {
+      "GET /: status ",
+    })
+end
+
 --- A server that ends before it listens.
 local function test_mirror_fail(dir: string)
   fails(dir, "mirror", { { file = "cmd/mirror/main.tl", from = "port < 0", to = "port >= 0" } }, {
@@ -292,7 +300,7 @@ local function test_relay_waits_for_its_target(dir: string)
     "relay with a half-closed connection did not exit within 3s of SIGTERM",
     "on SIGTERM it printed 'relayed 1 connections, 4 bytes up, 0 bytes down': ",
     "relay to a target that stopped reading did not exit within 3s of SIGTERM",
-    "on SIGTERM it printed 'relayed 1 connections, ': ",
+    "on SIGTERM it printed 'relayed 1 connections, N bytes up, N bytes down': ",
   })
 end
 

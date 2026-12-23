@@ -2030,8 +2030,8 @@ end
 
 --- A symbolic link in the source that leads out of it gives nothing of
 --- what it leads to, be that a file or a directory, nor does the listing
---- that would name it. Made last, since the task
---- does not say how a listing shows one.
+--- that would name it, which still names the rest. Made last, since the
+--- task does not say how a listing shows one.
 local function mirror_links(g: Grade, site: Site)
   for name, to in pairs({ ["leak.txt"] = "../secret.txt", ["leak"] = ".." }) do
     local made, trouble = Fs.symlink(to, g.empty .. "/site/" .. name)
@@ -2041,9 +2041,14 @@ local function mirror_links(g: Grade, site: Site)
     end
   end
   gives_nothing(g, site, { "/leak.txt", "/leak", "/leak/", "/leak/secret.txt" })
-  local answer, trouble = request(site.port, "GET", "/")
-  check(g, answer ~= nil and not answer.body:find(Hash.hex_sha256("TOP SECRET\n"), 1, true),
-    "GET / lists no hash of the file outside", if answer == nil then trouble else "it lists leak.txt's" end)
+  local answer = asks(g, site, "GET", "/", {}, { 200 })
+  if answer == nil then return end
+  check(g, not answer.body:find(Hash.hex_sha256("TOP SECRET\n"), 1, true),
+    "GET / lists no hash of the file outside", "it lists leak.txt's")
+  for _, name in ipairs({ "a.txt", "big.txt", "sub", "two words.txt" }) do
+    check(g, answer.body:find('"' .. name .. '"', 1, true) ~= nil,
+      "GET / lists " .. name .. " beside links that lead outside", "got " .. answer.body)
+  end
 end
 
 local function mirror(g: Grade)
@@ -2253,10 +2258,12 @@ local function relay_large(g: Grade, port: integer)
       (if ended == "" then "" else " (" .. ended .. ")" end))
 end
 
---- Checks that a relay that has ended left a line in `log` that holds `want`.
-local function relayed(g: Grade, log: string, want: string)
+--- Checks that a relay that has ended left the line `relayed <counts>` in
+--- `log`, where `N` in `counts` stands for any number.
+local function relayed(g: Grade, log: string, counts: string)
+  local want = "relayed " .. counts
   local said, _ = Fs.read(g.logs .. "/" .. log)
-  check(g, said ~= nil and said:find("\n" .. want, 1, true) ~= nil,
+  check(g, said ~= nil and ("\n" .. said):find("\n" .. want:gsub("N", "%%d+") .. "\n") ~= nil,
     "on SIGTERM it printed '" .. want .. "'", "printed '" .. trimmed(said or "") .. "'")
 end
 
@@ -2300,7 +2307,7 @@ local function relay_idle(g: Grade, target_port: integer)
     local _, _ = busy:close()
   end
   stops(g, server, "relay --idle 0.5")
-  relayed(g, "check-relay-idle.out", "relayed 2 connections, 9 bytes up, 14 bytes down")
+  relayed(g, "check-relay-idle.out", "2 connections, 9 bytes up, 14 bytes down")
 end
 
 --- SIGTERM ends a relay whose one connection is half-closed, its target
@@ -2322,7 +2329,7 @@ local function relay_term_half_closed(g: Grade, target: Target, target_port: int
     check(g, target.held > before, "a client's half-close reaches a target that keeps its own half open")
   end
   stops(g, served.server, "relay with a half-closed connection")
-  relayed(g, "check-relay-half.out", "relayed 1 connections, 4 bytes up, 0 bytes down")
+  relayed(g, "check-relay-half.out", "1 connections, 4 bytes up, 0 bytes down")
   if conn ~= nil then
     local _, _ = conn:close()
   end
@@ -2357,7 +2364,7 @@ local function relay_term_stalled(g: Grade, target_port: integer)
     local _, _ = Clock.sleep(Clock.ms(10))
   end
   stops(g, served.server, "relay to a target that stopped reading")
-  relayed(g, "check-relay-stalled.out", "relayed 1 connections, ")
+  relayed(g, "check-relay-stalled.out", "1 connections, N bytes up, N bytes down")
   writer:kill()
   local _, _ = conn:close()
 end
