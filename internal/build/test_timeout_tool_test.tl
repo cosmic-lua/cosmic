@@ -143,7 +143,7 @@ local function written_below(dir: string, name: string): string?
   return nil
 end
 
---- Runs a module of two tests under a limit of two seconds, and stops the runner for three once the second has begun,
+--- Runs a module of two tests under a limit of four seconds, and stops the runner for five once the second has begun,
 --- which then prints more than a pipe or a socket holds: what the run said. `sandbox` is its COSMIC_TEST_SANDBOX.
 local function stopped_runner(tmp: string, sandbox: string): string
   local root, temp, output = tmp .. "/project", tmp .. "/temp", tmp .. "/run.out"
@@ -173,7 +173,7 @@ end
   env["COSMIC_VERDICT_CACHE"], env["COSMIC_TEST_SLOWDOWN"] = "0", "1"
   env["COSMIC_TEST_SANDBOX"], env["TMPDIR"] = sandbox, temp
   local fd = assert(Fs.open_write(output)):release()
-  local started = Test.cosmic({ "test", "--timeout", "2", "--jobs", "1" },
+  local started = Test.cosmic({ "test", "--timeout", "4", "--jobs", "1" },
     { cwd = root, env = env, stdout = fd, stderr = fd, process_group = true, timeout_ns = Clock.seconds(60) })
   local runner <close> = assert(Child.start(started.argv, started.options))
   assert(Fs.close(fd))
@@ -188,7 +188,7 @@ end
   -- SIGSTOP and SIGCONT, which the two number differently.
   assert(sys.kill(runner.pid, if darwin then 17 else 19 end))
   assert(Fs.write(Fs.dirname(begun!) .. "/stopped", ""))
-  assert(Clock.sleep(Clock.seconds(3)))
+  assert(Clock.sleep(Clock.seconds(5)))
   assert(sys.kill(runner.pid, if darwin then 19 else 18 end))
   assert(runner:wait())
   return assert(Fs.read(output))

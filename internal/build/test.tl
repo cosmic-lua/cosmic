@@ -985,6 +985,8 @@ local record JobRun
   mut served_ns: integer
   --- How long the runner was away between the end of the wait before and that one's ([`unread`]).
   mut away_ns: integer
+  --- What `own` held of starting and recording when the runner last took it for `away_ns`.
+  mut counted_ns: integer
   --- The units still to start, in order, from `next_unit`: a module's tests together where there are several.
   pending: mut {Unit}
   mut next_unit: integer
@@ -1197,8 +1199,8 @@ end
 --- What a test or worker begun at `started_ns` is given beyond its limit where the runner was away for `away_ns` up to
 --- `now`: starting, keying and recording others, or not scheduled. Nothing read its worker meanwhile, whose write of a
 --- report or of a test's output waits once the pipe or socket is full. A test that hangs has that time too, since the
---- runner cannot tell them apart: it is ended late in a run whose runner is busy, but by the time the others have
---- finished.
+--- runner cannot tell them apart: it is ended that much later. The time it takes to read the workers is not away, or
+--- tests that print without end would put off each other's end.
 local function unread(away_ns: integer, started_ns: integer, now: integer): integer
   return math.max(0, math.min(away_ns, now - started_ns))
 end
@@ -1353,7 +1355,9 @@ end
 local function serve(run: JobRun)
   local rec, guard = run.rec, run.guard
   local waiting = Clock.monotonic_ns()
-  local away_ns = waiting - run.served_ns
+  local spent_ns = run.own.starting_ns + run.own.recording_ns
+  local away_ns = spent_ns - run.counted_ns
+  run.counted_ns = spent_ns
   spare(run, away_ns, waiting)
   local earliest = math.maxinteger
   local handles: mut {Child.Handle} = {}
@@ -1551,9 +1555,10 @@ local function run_jobs(rec: Recording, jobs: {Job}, limits: State.Limits,
     return 0
   end
   local ran_before = rec.tally.ran
+  local own = spent or test_report.unspent()
   local run: JobRun = {
-    rec = rec, guard = guard, bail = bail == true, own = spent or test_report.unspent(),
-    served_ns = Clock.monotonic_ns(), away_ns = 0,
+    rec = rec, guard = guard, bail = bail == true, own = own,
+    served_ns = Clock.monotonic_ns(), away_ns = 0, counted_ns = own.starting_ns + own.recording_ns,
     pending = units_of(jobs, limits), next_unit = 1, running = {}, batches = {}, unforkable_modules = {}, copies = 0,
     workers = 0, retirements = 0, refusals = 0, first_refusal = "", first_retirement = "", stop_at = limits.deadline_ns,
   }
