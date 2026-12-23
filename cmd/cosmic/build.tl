@@ -117,6 +117,10 @@ local function run(argv: {string}, at?: string, carried?: string): integer
   end
   local out: string? = nil
   local given = parsed.values["-o"]
+  if given == "" then
+    log:complain("build: -o: an empty directory name")
+    return 2
+  end
   if given ~= nil then
     local directory, directory_trouble = out_directory(root, given)
     if directory == nil then

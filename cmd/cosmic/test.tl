@@ -252,6 +252,10 @@ local function options_of(argv: {string}): Read
     end
   end
   local mutated = parsed.values["--mutate"]
+  if mutated == "" then
+    log:complain("test: --mutate: an empty file name")
+    return { code = 2 }
+  end
   -- A quiet run's one line is of a run of tests that says no more: these ask it to print something.
   if parsed.set["--quiet"] == true then
     for _, flag in ipairs({ "--bench", "--census", "--check-types", "--list", "--mutate", "--show-output" }) do
@@ -399,6 +403,10 @@ local function options_of(argv: {string}): Read
   if parsed.set["--bench"] == true then
     local target_ms = assert(parsed.integers["--target-ms"], "--target-ms has a default")
     local old = parsed.values["--against"]
+    if old == "" then
+      log:complain("test: --against: an empty name of a cosmic, a round or a commit")
+      return { code = 2 }
+    end
     if old ~= nil then
       return { code = test_against.run({ root = root, selectors = selectors, old = old,
         rounds = parsed.integers["--rounds"], target_ms = target_ms,

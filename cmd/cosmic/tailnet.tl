@@ -610,6 +610,9 @@ local function plan_of(io: verb.Io, sub: string, parsed: Flags.Parsed): verb.Pla
   end
   local password: string? = nil
   local file = parsed.values["--password-file"]
+  if file == "" then
+    return nil, { why = "--password-file: an empty file name", code = bare.refused }
+  end
   if file ~= nil then
     local text, why = io.read(file)
     if text == nil then return nil, { why = "--password-file: " .. why, code = bare.undone } end

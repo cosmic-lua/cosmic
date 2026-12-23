@@ -1052,6 +1052,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
     if #words < 2 or output == nil then
       return refuse("give an output file and at least one path")
     end
+    if output == "" then return refuse(bare.empty_file) end
     local paths: mut {string} = {}
     for slot = 2, #words do
       paths[#paths + 1] = words[slot]

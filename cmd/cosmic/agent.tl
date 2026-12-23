@@ -1909,6 +1909,15 @@ function verb.run(argv: {string}, io?: verb.Io): integer
     complain(sub .. ": " .. trouble .. "; " .. Flags.usage(Verb, "cosmic agent", { sub }))
     return bare.refused
   end
+  -- An unset shell variable gives these an empty value, which names nothing or, for --grant, the working directory.
+  for _, option in ipairs({ "--audio", "--connect", "--grant", "--image", "--mcp", "--run-text", "--uncap" }) do
+    for _, value in ipairs(got.all[option] or {}) do
+      if value == "" then
+        complain(sub .. ": " .. option .. ": an empty value; " .. Flags.usage(Verb, "cosmic agent", { sub }))
+        return bare.refused
+      end
+    end
+  end
   local parsed: Flags.Parsed = got
   local environment: mut {string: string} = {}
   for _, name in ipairs({ "HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME" }) do
