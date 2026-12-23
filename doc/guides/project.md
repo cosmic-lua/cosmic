@@ -11,8 +11,8 @@ directory that holds the files below. After that, a verb run from a
 directory inside the project uses the root's tree, where the last build
 at the root read Teal or Markdown in that directory or beneath it. In any
 other directory, such as one made since that build or one that holds only
-scripts, a verb takes the directory as a project of its own: `cosmic test`
-finds no test there and passes. Run it at the root.
+scripts, a verb takes the directory as a project of its own, where a
+`require` of the project's modules finds nothing. Run it at the root.
 
 ## the files
 

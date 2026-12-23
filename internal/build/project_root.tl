@@ -2,18 +2,19 @@
 ---
 --- A tree is established where its build directory ([`internal.build.paths`])
 --- holds the projection, `cosmic.db`, and a working directory is in one
---- when that tree's last build also read a file at or under it: a source
+--- when that tree's last build also staged a file at or under it: a source
 --- (`build.db`'s `files`), one of the tool's own (`tool`, which holds
 --- lang/check/init.tl) or one whose links are checked (`linked`: the prose
 --- of `doc/`). Nothing in the tree marks it: the climb asks
 --- the resolver of each ancestor in turn. `build.db` alone is left by a
 --- run that failed, in the wrong directory too, so it names no tree.
---- A directory none of those files is in is a root of its own, since
---- nothing tells it from a new project made below a built tree: one made
---- since the last build, or one that holds only scripts, or a checkout with
---- a `.git` of its own and no Teal. The working directory whose build directory
---- holds a projection is the tree; else the nearest ancestor that holds
---- one, where it read a file there, never the home directory or
+--- Any other directory is a root of its own: one made since that build,
+--- which may be a new project, and one that holds only scripts. The
+--- build reads those for TODOs (`scanned`), but it reads the files of a
+--- nested checkout too, so that table says nothing here. The working
+--- directory whose build directory holds a projection is the tree. Else the
+--- tree is the nearest ancestor with a projection, if its last build staged
+--- a file in the working directory; it is never the home directory or
 --- anything above it; and where none does, the working directory is the
 --- tree as before -- a first `cosmic test` starts a project where it is
 --- run. `COSMIC_TREE=<dir>` names the root instead, `.` for the working
@@ -48,9 +49,9 @@ function project_root.established(dir: string): boolean
   return found ~= nil and found.exists
 end
 
---- Whether `root`'s last build read a file at `path` or under it, `path` relative to `root`; nil and why when its
---- `build.db` cannot be read, which settles nothing either way.
-local function read_under(root: string, path: string): boolean?, string
+--- Whether `root`'s last build staged a source, a file of the tool or one whose links are checked at `path` or under it,
+--- `path` relative to `root`; nil and why when its `build.db` cannot be read, which settles nothing either way.
+local function staged(root: string, path: string): boolean?, string
   local file = build_paths.resolve(root).working
   local db, open_trouble = Sqlite.open(file)
   if db == nil then return nil, tostring(open_trouble) end
@@ -63,7 +64,7 @@ local function read_under(root: string, path: string): boolean?, string
 end
 
 --- The nearest established ancestor of `dir`, absolute, where its last
---- build read a file at or under `dir`; or nil: it read none, or `dir` is at or above `home`,
+--- build staged a file at or under `dir`; or nil: it staged none, or `dir` is at or above `home`,
 --- or `dir` holds an established tree itself. The climb ends at `home`
 --- and at the filesystem root, neither of which is a tree. A second
 --- result says why when a tree was found but its database could not be
@@ -79,7 +80,7 @@ local function above(dir: string, home: string?): string?, string
     if project_root.established(parent) then
       local rest, _ = Fs.relative(dir, parent)
       if rest == nil then return nil, "" end
-      local found, trouble = read_under(parent, rest)
+      local found, trouble = staged(parent, rest)
       if found == nil then
         return nil, "not using the tree at " .. parent .. ": " .. trouble
       end
