@@ -1338,9 +1338,9 @@ local class Handle
   --- its descriptor before a byte is written, and synced before the
   --- move; the directory is not synced. Where `path` is there, the copy
   --- fails with EEXIST (`why.errno == sys.EEXIST`) unless `opts.replace`
-  --- is true, which renames onto it. Without `replace` the move is a
-  --- hard link, so a file made at `path` meanwhile is never replaced,
-  --- and a file system with no hard links refuses it. Returns true, or
+  --- is true, which renames onto it. Without `replace` the move is
+  --- [`sys.rename_new`], so a file made at `path` meanwhile is never
+  --- replaced. Returns true, or
   --- nil and why, naming `path`, with the new file removed; a crash
   --- part way can leave it beside `path` as `<path>.snapshot.*`.
   ---
@@ -1397,20 +1397,12 @@ local class Handle
     local synced, _, sync_errno = sys.fsync(file)
     if not synced then return undone(Failure.system(sync_errno, path)) end
     local _, _ = sys.close(file)
-    if replace then
-      local moved, _, move_errno = sys.rename(temporary, named)
-      if not moved then
-        local _, _ = sys.unlink(temporary)
-        return nil, Failure.system(move_errno, path)
-      end
-      return true
+    local move = if replace then sys.rename else sys.rename_new end
+    local moved, _, move_errno = move(temporary, named)
+    if not moved then
+      local _, _ = sys.unlink(temporary)
+      return nil, Failure.system(move_errno, path)
     end
-    -- TODO: a no-replace rename (renameat2 RENAME_NOREPLACE, renamex_np
-    -- RENAME_EXCL) once cosmic.sys has one, for a file system with no
-    -- hard links.
-    local linked, _, link_errno = sys.link(temporary, named)
-    local _, _ = sys.unlink(temporary)
-    if not linked then return nil, Failure.system(link_errno, path) end
     return true
   end
 

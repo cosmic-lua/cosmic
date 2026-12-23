@@ -1,6 +1,6 @@
 --- What the checked core's instruments reach of the syscall bindings: a
---- directory entry of unknown type, a path buffer too small, and the mount
---- table of an NFS file. Another core has none of them, so this module
+--- directory entry of unknown type, a path buffer too small, the mount
+--- table of an NFS file, and a file system without a move that never replaces. Another core has none of them, so this module
 --- requires `checked`.
 
 local Fs = require("cosmic.fs")
@@ -49,6 +49,22 @@ local function test_linked_names_tells_an_entry_of_unknown_type_as_lstat_does(tm
     assert(not testing.fail_at(), "entry " .. tostring(skip) .. " never reached readdir_d_type")
     assert(#found.files == 2 and #found.dirs == 1 and found.dirs[1] == "sub", "entry " .. tostring(skip))
   end
+end
+
+--- Where the file system has no move that never replaces, [`sys.rename_new`] links and unlinks: a name that is
+--- there is still kept, and the old name is gone after.
+local function test_rename_new_without_the_hosts_move(tmp: string)
+  assert(Fs.write(tmp .. "/a", "new"))
+  assert(Fs.write(tmp .. "/b", "kept"))
+  testing.fail_at("rename_new", 0)
+  local moved, _, errno = sys.rename_new(tmp .. "/a", tmp .. "/b")
+  assert(not testing.fail_at(), "the move never reached rename_new")
+  assert(not moved and errno == sys.EEXIST)
+  assert(assert(Fs.read(tmp .. "/a")) == "new" and assert(Fs.read(tmp .. "/b")) == "kept")
+  testing.fail_at("rename_new", 0)
+  assert(sys.rename_new(tmp .. "/a", tmp .. "/c"))
+  assert(not testing.fail_at(), "the move never reached rename_new")
+  assert(assert(Fs.read(tmp .. "/c")) == "new" and not assert(Fs.status(tmp .. "/a")).exists)
 end
 
 --- The core's own lookup of its path refuses a buffer the path does not

@@ -73,7 +73,9 @@ local record testing
   --- or [`sys.linked_names`] lists, and makes that entry's type unknown,
   --- as a filesystem that does not say leaves it, so the entry is asked
   --- with an lstat.
-  --- "renameat" fails a rename as a full disk would (ENOSPC), and "pread"
+  --- "renameat" fails a rename as a full disk would (ENOSPC),
+  --- "rename_new" has a [`sys.rename_new`] go without the host's own move,
+  --- as on a filesystem that lacks it, and "pread" fails
   --- a [`sys.pread`] as a failing disk would (EIO). "spawn_pair_room"
   --- leaves an unveiled start no room to record its init, as a nested
   --- start that took the last would (core/spawn.c). "map_root" refuses

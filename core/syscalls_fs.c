@@ -39,6 +39,10 @@
 #ifndef SYS_fchmodat2
 #define SYS_fchmodat2 452
 #endif
+/* Likewise RENAME_NOREPLACE. */
+#ifndef RENAME_NOREPLACE
+#define RENAME_NOREPLACE 1
+#endif
 /* The magic number of /proc's filesystem (linux/magic.h), and the inode
  * of its root (PROC_ROOT_INO). */
 #define COSMIC_PROC_SUPER_MAGIC 0x9fa0
@@ -1015,6 +1019,33 @@ COSMIC_SYSCALL(rename, 2) {
   if (rename(from, to) != 0) {
     return cosmic_fail_effect(L, errno);
   }
+  return cosmic_ok(L);
+}
+
+/* The host's own move that never replaces: 0, or the errno. */
+static int renamed_new (const char *from, const char *to) {
+  /* The checked core's fault point is a file system without it. */
+  if (COSMIC_FAULT("rename_new")) return EINVAL;
+#if defined(__APPLE__)
+  return renamex_np(from, to, RENAME_EXCL) == 0 ? 0 : errno;
+#else
+  return syscall(SYS_renameat2, AT_FDCWD, from, AT_FDCWD, to, RENAME_NOREPLACE) == 0 ? 0 : errno;
+#endif
+}
+
+COSMIC_SYSCALL(rename_new, 2) {
+  const char *from = cosmic_path(L, 1);
+  if (from == NULL) return cosmic_fail_effect(L, EINVAL);
+  const char *to = cosmic_path(L, 2);
+  if (to == NULL) return cosmic_fail_effect(L, EINVAL);
+  int number = renamed_new(from, to);
+  if (number == 0) return cosmic_ok(L);
+  /* EINVAL is Linux's answer for a file system without the move (NFS),
+   * ENOTSUP macOS's, ENOSYS that of a kernel or a filter without the call. */
+  if (number != EINVAL && number != ENOTSUP && number != ENOSYS)
+    return cosmic_fail_effect(L, number);
+  if (linkat(AT_FDCWD, from, AT_FDCWD, to, 0) != 0) return cosmic_fail_effect(L, errno);
+  if (unlink(from) != 0) return cosmic_fail_effect(L, errno);
   return cosmic_ok(L);
 }
 
