@@ -530,9 +530,10 @@ Codes.catalog = {
   {
     code = "mixed_operators", rule = "operators that mix need parentheses",
     why = "few readers know the whole order of the operators, and it is another one in C: `flags & 2 == 2` tests " ..
-      "`flags & 2` here and `2 == 2` there. An operator stands without parentheses only as a comparison under `and` or " ..
-      "`or`, as arithmetic or `..` in a comparison, as `*`, `/`, `//` or `%` under `+` or `-`, as `^` in other " ..
-      "arithmetic, and in a chain of `+` and `-` or of one of `*`, `..`, `and`, `or`, `&`, `|` and `~`",
+      "`flags & 2` here and `2 == 2` there. An operator stands without parentheses only as a comparison, a `not` or " ..
+      "an `is` under `and` or `or`, as arithmetic or `..` in a comparison, as `*`, `/`, `//` or `%` under `+` or " ..
+      "`-`, as `^` in other arithmetic, as a sign, `#` or `~` before one operand, and in a chain of `+` and `-` or of " ..
+      "one of `*`, `..`, `and`, `or`, `&`, `|` and `~`. A chain of `/`, `//`, `%`, `^`, `<<` or `>>` needs them too",
     fix = "write `(<operand>)`, or put the parentheses where you mean them",
   },
   {

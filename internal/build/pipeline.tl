@@ -93,8 +93,8 @@ local record Pipeline
     --- are told.
     mut lax?: boolean
     --- Whether the text is a chunk of `cosmic -e` (or `cosmic -`), run once and read by no one after: a
-    --- `c and x or y` (and_ternary) and operators that mix without parentheses (mixed_operators) are let pass in it too. An agent's snippet is not one: it is told the rewrite, so the
-    --- model learns it.
+    --- `c and x or y` (and_ternary) and operators that mix without parentheses (mixed_operators) are let pass in it
+    --- too. An agent's snippet is not one: it is told the rewrite, so the model learns it.
     mut throwaway?: boolean
     --- The modules of the working directory's tree that the checked text requires, by module, each its file and its
     --- text: what `standard` read of the tree ([`internal.build.chunk_requires`]), and so what the text is checked with and what runs

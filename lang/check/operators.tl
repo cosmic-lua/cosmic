@@ -388,6 +388,8 @@ local BARE <const>: {string: {string: boolean}} = {
   compare = { join = true, add = true, multiply = true, power = true },
   add = { add = true, multiply = true, power = true },
   multiply = { power = true },
+  -- `..` takes no number, so its own refusal (`concat_type`) tells these, with a `tostring( )` that shows the order.
+  join = { add = true, multiply = true, power = true },
 }
 
 --- The operators whose operands group either way with one result, so `a op b op c` needs no parentheses. `+` and `-` are
@@ -396,8 +398,9 @@ local ASSOCIATIVE <const>: {string: boolean} = {
   ["or"] = true, ["and"] = true, ["|"] = true, ["~"] = true, ["&"] = true, [".."] = true, ["*"] = true,
 }
 
---- Reports `inner`, an operand of the operator `op`, of the family `outer` (nil for a unary operator), with no parentheses around it, where the order of the two operators is
---- one that a reader must remember. The rewrite writes the parentheses that Lua reads there, so the meaning stays.
+--- Reports `inner`, an operand of the operator `op`, of the family `outer` (nil for a unary operator), with no
+--- parentheses around it, where the order of the two operators is one that a reader must remember. The rewrite writes
+--- the parentheses that Lua reads there, so the meaning stays.
 local function mixed(ctx: Ctx, op: string, outer: string?, inner: Ast.Exp)
   local other: string
   if inner.kind == "Binary" then
@@ -409,9 +412,9 @@ local function mixed(ctx: Ctx, op: string, outer: string?, inner: Ast.Exp)
         return
       end
     end
-  elseif inner.kind == "Unary" and inner.op == "not" then
-    other = "not"
-    if op == "and" or op == "or" then return end
+  elseif (inner.kind == "Unary" and inner.op == "not") or inner.kind == "IsTest" then
+    other = if inner.kind == "IsTest" then "is" else "not" end
+    if outer == nil or op == "and" or op == "or" then return end
   else
     return
   end

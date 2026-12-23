@@ -203,7 +203,8 @@ local HELD_MOST <const> = 64
 
 --- What the checker makes of `source`, the file `file`, alone ([`Pipeline.checked_alone`]) as [`standalone.code`] asks:
 --- with the tool's own modules where `own`, and an unused name refused where `strict`; `own` and not `strict`, a chunk
---- of `-e`, also lets a `c and x or y` (and_ternary) and operators that mix (mixed_operators) pass. nil and why where the options of a file alone cannot be had.
+--- of `-e`, also lets a `c and x or y` (and_ternary) and operators that mix (mixed_operators) pass. nil and why where
+--- the options of a file alone cannot be had.
 local function checked(file: string, source: string, own: boolean, strict: boolean): Checker.Alone?, string
   local Pipeline = require("internal.build.pipeline")
   local key = file .. "\0" .. tostring(own) .. tostring(strict)

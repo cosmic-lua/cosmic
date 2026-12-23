@@ -554,14 +554,15 @@ Lua has an order for all its operators, and few readers know the whole of it. C 
 (`mixed_operators`, `cosmic docs mixed_operators`). `cosmic fix` writes the parentheses that Lua reads, so the meaning
 stays. These orders need none:
 
-- a comparison under `and` or `or`: `x ~= nil and y > 0`
+- a comparison, a `not` or an `is` under `and` or `or`: `x ~= nil and not done`
 - arithmetic or `..` in a comparison: `a + 1 < b`
 - `*`, `/`, `//` and `%` under `+` and `-`, and `^` in other arithmetic: `a + b * c ^ 2`
 - a chain of `+` and `-`, or of one of `*`, `..`, `and`, `or`, `&`, `|` and `~`: `a - b + c`
-- a sign or a `not` before an operand of its own: `-a * b`, `p and not q`
+- a sign, `#` or `~` before one operand: `-a * b`, `#xs + 1`
 
-So `(p and q) or r`, `(a * b) / c`, `-(a ^ b)` and `(not p) == q` are written with theirs. A chunk of `cosmic -e` is held
-to none of this.
+So `(p and q) or r`, `(a * b) / c`, `-(a ^ b)` and `(not p) == q` are written with theirs. So is a chain of `/`, `//`,
+`%`, `^`, `<<` or `>>`, where the grouping changes the result: `(a / b) / c`. A chunk of `cosmic -e` is held to none of
+this.
 
 ```teal
 local flags = 6
