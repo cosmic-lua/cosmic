@@ -559,6 +559,35 @@ local function test_a_run_text_file_is_what_the_model_reads_of_run()
   assert(gone.code == Flags.UNDONE and gone.err:find("--run-text", 1, true) ~= nil, gone.err)
 end
 
+--- A file the agent itself reads is not read through a link that a command may have left, with a sandbox or without
+--- one: a link beneath a writable grant that leads out of it.
+local function test_the_agent_reads_no_file_through_a_planted_link()
+  home = scratch()
+  local open, away = assert(Fs.absolute(scratch())), assert(Fs.absolute(scratch()))
+  assert(Fs.write(away .. "/file", '{"servers": {}}'))
+  assert(Fs.symlink(away .. "/file", open .. "/link"))
+  local link = open .. "/link"
+  local function refused(what: string, argv: {string}, env: {string: string})
+    local words: mut {string} = { table.unpack(argv) }
+    for _, word in ipairs({ "--grant", open .. ":rw", "--sandbox", "read" }) do
+      words[#words + 1] = word
+    end
+    local ran = cli(words, env, {})
+    assert(ran.code == Flags.REFUSED and ran.err:find(what .. " " .. link .. ": reached through the link", 1, true) ~= nil,
+      what .. ": " .. ran.err)
+  end
+  refused("--mcp", { "ask", "hi", "--mcp", link }, KEYED)
+  refused("--run-text", { "ask", "hi", "--run-text", link }, KEYED)
+  refused("GITHUB_APP_KEY_FILE", { "ask", "hi" }, { ANTHROPIC_API_KEY = "k", GITHUB_APP_KEY_FILE = link })
+  refused("ANTHROPIC_IDENTITY_TOKEN_FILE", { "ask", "hi" }, { ANTHROPIC_IDENTITY_TOKEN_FILE = link })
+  -- The commands' kept home, whose links are held with no sandbox too.
+  local kept = home .. "/.cache/cosmic/agent/home"
+  assert(Fs.mkdirs(kept, 0x1c0))
+  assert(Fs.symlink(away .. "/file", kept .. "/link"))
+  local off = cli({ "ask", "--sandbox", "off", "--mcp", kept .. "/link", "hi" }, KEYED, {})
+  assert(off.code == Flags.REFUSED and off.err:find("--mcp " .. kept .. "/link: reached", 1, true) ~= nil, off.err)
+end
+
 local function test_ask_refuses_audio_on_the_messages_api_and_a_bad_clip()
   home = scratch()
   local dir = scratch()
