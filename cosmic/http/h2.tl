@@ -49,6 +49,7 @@ local Meter = require("cosmic.http.meter")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local String = require("cosmic.string")
+local wire = require("cosmic.http.wire")
 
 local record H2
   --- One frame: its type, flags, stream and payload as sent, padding
@@ -283,7 +284,7 @@ local record H2
   HTTP_1_1_REQUIRED: integer
 end
 
-H2.PREFACE = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+H2.PREFACE = wire.H2_PREFACE
 
 H2.DATA = 0x0
 H2.HEADERS = 0x1

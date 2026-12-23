@@ -4,7 +4,6 @@
 --- the plain [`Web.Route`]: its handler closes over the binding.
 --- @public
 
-local Input = require("cosmic.web.input")
 local Json = require("cosmic.json")
 local Response = require("cosmic.web.response")
 local Shape = require("cosmic.shape")
@@ -166,6 +165,8 @@ end
 --- @return Types.TypedHandler What a route takes as its handler
 function Typed.typed<P is Some, Q is Some, B is Some>(input: Types.Input<P,Q,B>,
                                                       fn: function(Types.Request, P, Q, B): Types.Response): Types.TypedHandler
+  -- The readers of input, and the upload parsers they carry, load where an app makes a typed route.
+  local Input = require("cosmic.web.input")
   local has_path = not rawequal(input.path, NONE)
   local has_query = not rawequal(input.query, NONE)
   local kind = input.body.kind

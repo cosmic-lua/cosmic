@@ -21,6 +21,9 @@ local Url = require("cosmic.url")
 local text_raw = require("internal.cosmic.text")
 
 local record wire
+  --- The bytes that begin an HTTP/2 connection (RFC 9113 section 3.4): [`H2.PREFACE`], kept here so that a server
+  --- can look for them with no HTTP/2 loaded.
+  H2_PREFACE: string
   --- The bounds one request is read under.
   record Limits
     --- The most bytes of a head, its request line and blank lines before
@@ -1571,5 +1574,7 @@ function wire.parser(g: wire.Grammar): wire.Parser
   head_line(p)
   return p
 end
+
+wire.H2_PREFACE = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
 
 return wire

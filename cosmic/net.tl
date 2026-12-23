@@ -75,7 +75,8 @@
 
 local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
-local Dns = require("cosmic.dns")
+-- Only the type: the DNS codec loads where a program looks a record up.
+local type Dns = require("cosmic.dns")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Ip = require("internal.cosmic.ip")
@@ -1028,6 +1029,7 @@ end
 --- `record_type` outside 1 to 65535 raises, as do options
 --- [`Net.resolve`] refuses.
 function Net.lookup(name: string, record_type: integer, opts?: Net.LookupOptions): ({Dns.Record}) | (nil, Failure)
+  local dns = require("cosmic.dns")
   if math.type(record_type) ~= "integer" or record_type < 1 or record_type > 65535 then
     error("net: the record type must be an integer from 1 to 65535", 2)
   end
@@ -1037,11 +1039,11 @@ function Net.lookup(name: string, record_type: integer, opts?: Net.LookupOptions
   if not taken then return nil, Failure.of_words("Invalid argument") end
   local answer, why = Resolv.records(name, record_type, { timeout_ns = opts.timeout_ns, servers = servers })
   if answer == nil then return nil, Failure.of_words(why) end
-  local message = Dns.decode(answer)
+  local message = dns.decode(answer)
   if message == nil then return nil, Failure.of_words("name server failed") end
   local found: mut {Dns.Record} = {}
   for _, record in ipairs(message.answers) do
-    if record.class == Dns.IN and (record.type == record_type or record_type == Dns.ANY) then
+    if record.class == dns.IN and (record.type == record_type or record_type == dns.ANY) then
       found[#found + 1] = record
     end
   end

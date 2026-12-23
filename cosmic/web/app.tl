@@ -3,7 +3,6 @@
 --- runs it over [`cosmic.http.server`] with its lifespan and graceful stop.
 --- @public
 
-local Builtin = require("cosmic.web.builtin")
 local Clock = require("cosmic.clock")
 local Errors = require("cosmic.web.errors")
 local Failure = require("cosmic.failure")
@@ -255,9 +254,9 @@ function App.new(spec: Types.AppSpec): Types.App
   app.client_stream_limit = per_client_limit(app)
   local function dispatch(req: Types.Request): Types.Response
     local given = req.outcome
-    if given == nil and kept.builtin == true then
-      -- Ahead of the routes, so that a catch-all cannot shadow the files.
-      local served = Builtin.handle(req)
+    if given == nil and kept.builtin == true and req.segments[1] == "_web" then
+      -- Ahead of the routes, so that a catch-all cannot shadow the files. They load where one is asked for.
+      local served = require("cosmic.web.builtin").handle(req)
       if served ~= nil then return served end
     end
     local outcome = given or Router.lookup(router, req.method, req.segments, req.trailing)
