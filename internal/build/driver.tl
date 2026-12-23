@@ -286,8 +286,9 @@ local record Driver
 
   --- The errors of `result` that the markers of its text do not hold ([`internal.build.ceilings`]). Unlike [`Driver.Build.held`],
   --- it keeps errors of codes outside each stage's and takes no `free`, so it errs toward a doubt. With `markers` false (a
-  --- project's, which no marker holds) every error.
-  unheld: function(result: Outcome, markers: boolean): Unheld
+  --- project's, which no marker holds) every error. `text` is the module's own text where the result's is its stub, which
+  --- keeps the lines and leaves the markers out.
+  unheld: function(result: Outcome, markers: boolean, text?: string): Unheld
 
   --- The words of each of `told`.
   texts: function(told: {Told}): {string}
@@ -1541,13 +1542,13 @@ function Driver.texts(told: {Driver.Told}): {string}
   return out
 end
 
-function Driver.unheld(result: Driver.Outcome, markers: boolean): Driver.Unheld
+function Driver.unheld(result: Driver.Outcome, markers: boolean, text?: string): Driver.Unheld
   local source = result.source
   -- As [`Driver.Build.held`] reads them: a text the build writes from another file has no markers, and a project's none.
-  local text = if source.pinned ~= "" or not markers then "" else source.text end
+  local marked = if source.pinned ~= "" or not markers then "" else text or source.text end
   local file = if source.pinned ~= "" then source.pinned else source.filename end
   local function stage(list: {Driver.Problem}, codes: {string}, name: Ceilings.Stage): {Driver.Problem}
-    local held = Ceilings.holds(name, file, text, codes)
+    local held = Ceilings.holds(name, file, marked, codes)
     local found: mut {integer: mut {string: integer}} = {}
     for _, p in ipairs(list) do
       local on = found[p.y] or {}
