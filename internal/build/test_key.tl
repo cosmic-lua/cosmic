@@ -353,13 +353,6 @@ end
 --- epoch (internal/build/harness_epoch.tl). internal/build/harness_epoch_test.tl fails
 --- where a module here or in [`worker.loads`] requires one of the tree
 --- the harness does not name.
--- TODO: key the sandbox's plan as data -- its unveils and binds, with
--- the tree, the scratch directory and the host caches named relative to
--- what they stand for, and its environment -- rather than leaving it to
--- the epoch, once the caches' binds name no host location:
--- then a change to a hold or a bind moves every key it touches by
--- itself, where today it moves none unless someone bumps the epoch by
--- hand.
 local harness_own <const>: {string} = { "internal.build.test_sandbox", "internal.build.test_policy",
   "internal.build.caches", "internal.build.zig_caches" }
 
@@ -832,8 +825,8 @@ end
 --- `imports` closure of it is walked, which would follow the requires
 --- a worker never runs: Teal erases a `local type` one, and what an
 --- imported type does at run time (an `is` against a record's `where`,
---- an enum's test) is compiled into the importer's bytecode. None of it
---- is keyed by what it is: the epoch stands for it
+--- an enum's test) is compiled into the importer's bytecode. Every key
+--- holds all of it by its `digest`, beside the epoch
 --- (internal/build/harness_epoch.tl).
 function test_key.binary_harness(): Harness?, string
   local looked: Looked<Harness> = { trouble = "the running binary has no database" }
