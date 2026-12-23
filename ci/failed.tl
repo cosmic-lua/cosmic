@@ -87,15 +87,6 @@ local function test_of(line: string): string?
   return line:match("^test: FAIL  ([%w_%.]+_test [%w_]+)%f[^%w_]")
 end
 
---- The job each other's failure fails too (ci.yml).
-local JOINS <const>: {string:boolean} = { ci = true, gate = true }
-
---- Whether `name` is that job's. Where a run is cancelled before that job starts,
---- GitHub names it by the expression ci.yml chooses its name with.
-local function is_join(name: string): boolean
-  return JOINS[name] == true or name:find("'gate'$") ~= nil
-end
-
 local function said_by(failed: PrereleaseSweep.Failed): Said
   local said: Said = { faults = {}, order = {}, silent = {}, full = {} }
   for _, job in ipairs(failed.jobs) do
@@ -115,7 +106,7 @@ local function said_by(failed: PrereleaseSweep.Failed): Said
       end
     end
     if #job.said >= KEPT then said.full[#said.full + 1] = job.name end
-    if not told and (not is_join(job.name) or #failed.jobs == 1) then
+    if not told and (not Report.is_join(job.name) or #failed.jobs == 1) then
       said.silent[#said.silent + 1] = job.name
     end
   end
