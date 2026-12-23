@@ -199,6 +199,12 @@ local function test_rename_failure_preserves_destination_and_cleans_its_temp(tmp
   assert(created ~= "" and not assert(Fs.status(created)).exists)
 end
 
+local function test_a_failed_rename_names_both_paths(tmp: string)
+  local ok, why = Fs.rename(tmp .. "/absent", tmp .. "/b")
+  assert(not ok and why.path == tmp .. "/absent" and why.errno == sys.ENOENT)
+  assert(tostring(why) == tmp .. "/absent: rename to " .. tmp .. "/b: No such file or directory", tostring(why))
+end
+
 --- A file begun with `create` is a stage of `write`: nothing is at the
 --- path until `close`, `abort` leaves the old file, and a failure is
 --- sticky and names the caller's path, never the temporary file's.

@@ -655,18 +655,30 @@ local REFUSED <const> = if Sandbox.on_macos() then sys.EPERM else 30 end
 
 --- What `value`, which a snippet raised, says: where that is a file and why a write of it was refused, as a call of Fs
 --- fails (`cosmic/x.tl: Read-only file system`), and the sandbox holds the file read-only beneath one of `held`, which
---- name holds it and the --grant that reopens it too, as Host.write says ([`Policy.held_why`]).
+--- name holds it and the --grant that reopens it too, as Host.write says ([`Policy.held_why`]). A rename into or out of
+--- what a mount holds fails as one between two file systems does, and says so of either of its paths.
 local function raised(value: any, held: {string}): string
   local said = String.as_utf8(tostring(value))
   local why = Failure.system(REFUSED)
-  local ending = ": " .. why.message
-  if said:sub(-#ending) ~= ending then return said end
+  local before: string? = nil
+  for _, errno in ipairs({ REFUSED, sys.EXDEV }) do
+    local ending = ": " .. sys.errno_message(errno)
+    if said:sub(-#ending) == ending then before = said:sub(1, -#ending - 1) end
+  end
+  if before == nil then return said end
   -- What stands before it (`error("write: " .. why)`, which adds its line too) is no part of the path, though a name may
   -- hold a colon: better no hint than that of another path.
-  local path = said:sub(1, -#ending - 1):gsub("^.*: ", "")
+  local paths = { (before:gsub("^.*: ", "")) }
+  local from, to = before:match("^(.*): rename to (.*)$")
+  if from ~= nil and to ~= nil then paths = { to, (from:gsub("^.*: ", "")) } end
   -- The policy module is loaded only for a refused write; where it cannot be, the failure is told as it is.
   local ok, holds = pcall(function(): string?
-    return require("cosmic.agent.policy").held_why(".", path, why, held)
+    local policy = require("cosmic.agent.policy")
+    for _, path in ipairs(paths) do
+      local name = policy.held_why(".", path, why, held)
+      if name ~= nil then return name end
+    end
+    return nil
   end)
   if ok and holds ~= nil then return said .. ": " .. holds end
   return said

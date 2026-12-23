@@ -126,6 +126,16 @@ local function test_a_refused_write_names_the_cap_the_worker_was_started_under()
   assert(tostring(told["error"]):find("^run.tl:2: write: cosmic/x.tl: .*%-%-grant cosmic:rwc") ~= nil, shown(told))
   local outside = assert(Worker.run(w, "Fs.append(\"/usr/x.tl\", \"x\")!\n", { cwd = dir, policy = p, seconds = 60 }))
   assert(outside["ok"] == false and tostring(outside["error"]):find("--grant", 1, true) == nil, shown(outside))
+  -- So does a rename into what is held, or out of it, which fails as one between two file systems; one between two that
+  -- are not held names no grant.
+  assert(Fs.write(dir .. "/free.tl", "x"))
+  assert(Fs.write(dir .. "/cosmic/held.tl", "x"))
+  for _, code_of in ipairs({ "Fs.rename(\"free.tl\", \"cosmic/b.tl\")!\n", "Fs.rename(\"cosmic/held.tl\", \"b.tl\")!\n" }) do
+    local moved = assert(Worker.run(w, code_of, { cwd = dir, policy = p, seconds = 60 }))
+    assert(moved["ok"] == false and tostring(moved["error"]):find("--grant cosmic:rwc", 1, true) ~= nil, shown(moved))
+  end
+  local away = assert(Worker.run(w, "Fs.rename(\"free.tl\", \"/usr/b.tl\")!\n", { cwd = dir, policy = p, seconds = 60 }))
+  assert(away["ok"] == false and tostring(away["error"]):find("--grant", 1, true) == nil, shown(away))
   -- What stands before the path names no other: here the place of an error of a held module.
   local placed = assert(Worker.run(w, "error(\"cosmic/x.tl:7: /usr/x.tl: Read-only file system\", 0)\n",
     { cwd = dir, policy = p, seconds = 60 }))
