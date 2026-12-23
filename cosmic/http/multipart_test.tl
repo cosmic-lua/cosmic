@@ -162,6 +162,18 @@ local function test_part_headers_that_could_smuggle_are_refused()
   assert(refused(with(cd .. "\r\nX-A: " .. string.rep("z", 100)), { max_header_bytes = 64 }):find("max_header_bytes"))
 end
 
+local function test_the_limit_on_headers_holds_for_a_later_part_however_it_is_read()
+  local cd = 'form-data; name="a"'
+  -- Counted from the end of the delimiter to the blank line.
+  local limit = #("\r\nContent-Disposition: " .. cd)
+  local text = part(cd, "one"):rep(3)
+  for _, n in ipairs({ 1, 2, 3, 7, 64, 100000 }) do
+    assert(#assert(parse(text .. close_it(), n, { max_header_bytes = limit })) == 3, n)
+    local got, why = parse(text .. part(cd .. " ", "two") .. close_it(), n, { max_header_bytes = limit })
+    assert(got == nil and why:find("longer than max_header_bytes") ~= nil, n)
+  end
+end
+
 local function test_disposition_parameters_are_read_as_browsers_write_them()
   local function one(disposition: string): Seen
     local got = assert(parse(part(disposition, "v") .. close_it()))
