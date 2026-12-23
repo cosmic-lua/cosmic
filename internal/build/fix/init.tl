@@ -69,7 +69,7 @@ local Landed = require("internal.build.landed")
 local FixRead = require("internal.build.fix.read")
 local ReadMemo = require("internal.build.fix.read_memo")
 local ReadFan = require("internal.build.fix.read_fan")
-local MemoFan = require("internal.build.fix.memo_fan")
+local MemoFan = require("internal.build.memo_fan")
 local FixRewrites = require("internal.build.fix.rewrites")
 local Format = require("internal.build.fix.format")
 local link_files = require("internal.build.link_files")
@@ -1040,7 +1040,7 @@ end
 --- A shorter list is looked up whole.
 local sampled <const> = 32
 
---- Works out, in copies of this process ([`internal.build.fix.memo_fan`]), the verdict of each of `files` that `kept`
+--- Works out, in copies of this process ([`internal.build.memo_fan`]), the verdict of each of `files` that `kept`
 --- does not hold, and keeps it, so that [`fix.links`] then resolves none of them. `opened` runs in a copy, which can use
 --- no database this process opened: it gives what the copy resolves against and recalls reads by, as [`fix.links`]
 --- takes them. Where a sample of the files finds most of them held, none is worked out here: to read and look up each file

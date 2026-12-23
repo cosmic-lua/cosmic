@@ -5,6 +5,7 @@ local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
 local c = require("internal.build.c")
+local fanout = require("internal.build.compile_fanout")
 
 --- The core's C and the headers it includes, which zig parses to a syntax tree, and the pinned zig, which a check starts
 --- itself where it is installed.
@@ -146,4 +147,32 @@ int f(void) {
       trouble:find("unused variable 'only_linux'", 1, true) ~= nil, trouble)
   local plain = assert(c.check(root, { "case.c" }, tmp)[1])
   assert(plain.findings ~= nil, plain.trouble)
+end
+
+--- Copies of the process that make the dumps leave the run what it would have made itself: each file's finding, in the
+--- order of the files, kept in the memo; and a file clang refuses, which no copy keeps, says why.
+local function test_dumps_made_in_copies_are_the_runs_own(tmp: string)
+  local files: mut {string} = {}
+  for index = 1, 9 do
+    local name = "case" .. tostring(index) .. ".c"
+    files[index] = name
+    local source = if index == 9 then "int f (void) { return undeclared; }\n" elseif index % 2 == 0 then fixed else broken end
+    assert(Fs.write(tmp .. "/" .. name, source))
+  end
+  local store = assert(Sqlite.open(":memory:", { writable = true }))
+  local meminfo, ended = fanout.meminfo, fanout.ended_well
+  fanout.meminfo = "MemAvailable: 67108864 kB\n"
+  local outcomes = c.check(root, files, tmp, nil, store)
+  fanout.meminfo = meminfo
+  if fanout.ended_well == ended then
+    Test.skip("no copy of the process can be forked here", "processors")
+  end
+  for index = 1, 8 do
+    local outcome = assert(outcomes[index])
+    local findings = assert(outcome.findings, outcome.trouble)
+    assert(outcome.file == files[index] and #findings == (if index % 2 == 0 then 0 else 1 end),
+      outcome.file .. " has " .. tostring(#findings))
+  end
+  assert(assert(assert(outcomes[9]).trouble):find("undeclared", 1, true) ~= nil, outcomes[9]!.trouble)
+  assert(kept(store) == 8, "kept " .. tostring(kept(store)))
 end
