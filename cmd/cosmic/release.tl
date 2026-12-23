@@ -78,8 +78,8 @@
 ---   A file already there whose sha256 is the digest is kept, and
 ---   made executable, as a run cut off before its chmod would leave it.
 --- * `pin <file>`: writes the three pin lines there, once the binary's
----   bytes are verified: streamed and hashed when neither `-o` nor
----   `--cache` keeps them.
+---   bytes are verified: in memory, as for a device, when neither `-o`
+---   nor `--cache` keeps them.
 --- * `launcher <file>`: sets a project up to run on the release. It
 ---   writes the pin as `pin <file>.pin` does, then at `<file>`, mode
 ---   0755, the shell script that fetches, verifies, caches and runs the
@@ -180,7 +180,7 @@ local max_tags <const> = 10
 local max_pages <const> = 100
 --- What SHA256SUMS or source.json may weigh; each is a line or two.
 local max_small <const> = 65536
---- The most a binary written in place is held to in memory, while its
+--- The most a binary that no file keeps is held to in memory, while its
 --- digest is checked: many times a release's size.
 local max_binary <const> = 256 * 1024 * 1024
 
