@@ -18,7 +18,7 @@ end
 
 --- A record of the internet class about `name`, with no data yet.
 local function record_of(name: string, rtype: integer): Dns.Record
-  return { name = name, type = rtype, class = Dns.IN, cache_flush = false, ttl = 60 }
+  return { name = name, type = rtype, class = Dns.IN, cache_flush = false, ttl_seconds = 60 }
 end
 
 --- The answers by "name type".
@@ -104,7 +104,7 @@ local function test_srv_txt_mx_and_caa_records_come_back_decoded()
   with_server(function(port: integer)
     local srv = assert(Net.lookup("_imaps._tcp.example.test", Dns.SRV, at(port)))
     assert(#srv == 2, tostring(#srv))
-    assert(srv[1].name == "_imaps._tcp.example.test" and srv[1].type == Dns.SRV and srv[1].ttl == 60)
+    assert(srv[1].name == "_imaps._tcp.example.test" and srv[1].type == Dns.SRV and srv[1].ttl_seconds == 60)
     local first, second = assert(srv[1].srv), assert(srv[2].srv)
     assert(first.priority == 10 and first.weight == 5 and first.port == 993 and first.target == "mail.example.test")
     assert(second.priority == 20 and second.port == 994 and second.target == "backup.example.test")

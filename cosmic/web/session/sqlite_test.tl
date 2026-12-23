@@ -1,3 +1,4 @@
+local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
@@ -262,7 +263,7 @@ local function test_an_earlier_table_s_binding_to_a_login_goes()
 end
 
 local function test_sweep_deletes_expired_rows_in_bounded_batches()
-  local store, db = open({ sweep_interval = 1000000 })
+  local store, db = open({ sweep_interval_ns = Clock.seconds(1000000) })
   for _ = 1, 5 do
     create(store, { a = 1 }, 200)
   end
@@ -276,7 +277,7 @@ local function test_sweep_deletes_expired_rows_in_bounded_batches()
 end
 
 local function test_a_save_sweeps_expired_rows_at_most_once_per_interval()
-  local store, db = open({ sweep_interval = 600, sweep_limit = 10 })
+  local store, db = open({ sweep_interval_ns = Clock.seconds(600), sweep_limit = 10 })
   for _ = 1, 3 do
     create(store, { a = 1 }, 150)
   end
@@ -365,7 +366,7 @@ local function note(store: Session.Store, token: string, now: integer, from: str
 end
 
 local function test_list_puts_the_session_seen_last_first_and_one_never_seen_by_when_it_began()
-  local store, db = open({ seen_interval = 60 })
+  local store, db = open({ seen_interval_ns = Clock.seconds(60) })
   local ids: mut {string} = {}
   for i = 1, 3 do
     ids[i] = assert(store:save("", { values = {}, created = 100 * i, expires = 5000 }, changed({ n = i }),
@@ -396,7 +397,7 @@ local function test_destroy_id_revokes_that_session_alone()
 end
 
 local function test_a_regeneration_keeps_the_public_id_the_label_and_last_seen()
-  local store = open({ seen_interval = 60 })
+  local store = open({ seen_interval_ns = Clock.seconds(60) })
   local id = create(store, { a = 1 })
   bind(store, id, nil, "laptop")
   note(store, id, 500, "10.0.0.2")
@@ -478,7 +479,7 @@ local function seen_app(store: Session.Store, clock: function(): integer): Web.A
 end
 
 local function test_a_poll_every_second_notes_the_session_seen_once_a_minute()
-  local store, db = open({ seen_interval = 60 })
+  local store, db = open({ seen_interval_ns = Clock.seconds(60) })
   local now = 1000
   local client = browser(seen_app(store, function(): integer return now end))
   assert(client:post("/in", { headers = { ["x-forwarded-for"] = "192.0.2.7" } }):text() == "in")
@@ -516,7 +517,7 @@ local function test_without_seen_interval_nothing_is_noted()
 end
 
 local function test_two_requests_that_loaded_the_same_old_note_write_it_once()
-  local store, db = open({ seen_interval = 60 })
+  local store, db = open({ seen_interval_ns = Clock.seconds(60) })
   local id = create(store, { a = 1 })
   local first = assert(loaded(store, id, 500, "session"))
   local second = assert(loaded(store, id, 500, "session"))
@@ -542,7 +543,7 @@ end
 
 local function test_a_seen_interval_or_a_limit_below_one_is_refused()
   local ok, why = pcall(function()
-    local _, _ = SessionSqlite.store(assert(Sqlite.memory()), { seen_interval = 0 })
+    local _, _ = SessionSqlite.store(assert(Sqlite.memory()), { seen_interval_ns = Clock.seconds(0) })
   end)
   assert(not ok and tostring(why):find("at least 1", 1, true) ~= nil)
   local store = open()

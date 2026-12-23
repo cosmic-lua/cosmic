@@ -21,6 +21,7 @@ local tree_ci = require("internal.build.tree_checks.ci")
 local tree_common = require("internal.build.tree_checks.common")
 local tree_declares = require("internal.build.tree_checks.declares")
 local tree_docs = require("internal.build.tree_checks.docs")
+local tree_durations = require("internal.build.tree_checks.durations")
 local tree_failures = require("internal.build.tree_checks.failures")
 local tree_readers = require("internal.build.tree_checks.readers")
 local tree_tests = require("internal.build.tree_checks.tests")
@@ -421,6 +422,27 @@ local function test_a_public_failure_in_words_is_refused(dir: string)
   assert(support.nth(found, 2):find("^cosmic/thing%.tl:9: cosmic%.thing read answers a failure") ~= nil, found[2])
   found = tree_failures.worded(db, { "cosmic.thing Part.bytes", "cosmic.thing read", "cosmic.thing open" })
   assert(#found == 1 and found[1]:find("^cosmic%.thing open is listed") ~= nil, table.concat(found, "\n"))
+end
+
+--- A length of time names its unit, as a field or a parameter.
+local function test_which_signatures_name_no_unit()
+  for _, signature in ipairs({
+      "timeout?: integer",
+      "mut sweep_interval: integer",
+      "function T.f(wait?: integer): string",
+      "f: function(self: T, max_age: integer)",
+  }) do
+    assert(#tree_durations.named(signature) == 1, signature)
+  end
+  for _, signature in ipairs({
+      "timeout_ns?: integer",
+      "max_age_seconds?: integer",
+      "waits: integer",
+      "timeout: string",
+      "function T.f(opts?: T.Options): integer",
+  }) do
+    assert(#tree_durations.named(signature) == 0, signature)
+  end
 end
 
 --- What a signature answers a failure as: words beside nil, a value that may be nil, or a boolean.

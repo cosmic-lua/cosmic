@@ -8,10 +8,10 @@
 ---     print("enter " .. code.user_code .. " at " .. code.verification_uri)
 ---     local token: GithubDevice.Token? = nil
 ---     while token == nil do
----       assert(Clock.sleep(Clock.seconds(code.interval)))
+---       assert(Clock.sleep(Clock.seconds(code.interval_seconds)))
 ---       local got = assert(GithubDevice.poll(client_id, code.device_code, opts))
 ---       if got.token ~= nil then token = got.token end
----       if got.interval ~= nil then code.interval = got.interval end
+---       if got.interval_seconds ~= nil then code.interval_seconds = got.interval_seconds end
 ---     end
 ---
 --- No error names a token or a code: what GitHub answers is shown, and what was sent is not.
@@ -56,7 +56,7 @@ local record GithubDevice
     --- Seconds until both codes stop working (900).
     expires_in: integer
     --- The fewest seconds between two polls (5): longer once GitHub asks to slow down.
-    mut interval: integer
+    mut interval_seconds: integer
   end
 
   --- A user access token.
@@ -90,7 +90,7 @@ local record GithubDevice
     --- The token, once the person entered the code.
     token?: Token
     --- The new interval in seconds, where GitHub asked for one.
-    interval?: integer
+    interval_seconds?: integer
   end
 end
 
@@ -160,7 +160,7 @@ function GithubDevice.start(client_id: string, opts: GithubDevice.Options): (Git
     return refuse("the device code reply has no codes" .. (if err ~= nil then ": " .. err else "" end))
   end
   return { device_code = device, user_code = user, verification_uri = uri,
-    expires_in = Json.integer_of(got["expires_in"]) or 900, interval = Json.integer_of(got["interval"]) or 5 }
+    expires_in = Json.integer_of(got["expires_in"]) or 900, interval_seconds = Json.integer_of(got["interval"]) or 5 }
 end
 
 --- Asks once whether the person entered the code of `device_code`: a token where they did, nothing yet where they
@@ -180,7 +180,7 @@ function GithubDevice.poll(client_id: string, device_code: string, opts: GithubD
   if err == "authorization_pending" then return {} end
   if err == "slow_down" then
     local object = Json.decode_object(got.body)
-    return { interval = if object ~= nil then Json.integer_of(object["interval"]) else nil end }
+    return { interval_seconds = if object ~= nil then Json.integer_of(object["interval"]) else nil end }
   end
   if err == "expired_token" then return refuse("the code expired: start again") end
   if err == "access_denied" then return refuse("the sign-in was cancelled") end

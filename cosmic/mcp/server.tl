@@ -148,7 +148,7 @@ local record McpServer
     --- What the handler gave `keep` in the round before this one, once
     --- the server has checked that it sealed it, for this method, name
     --- and arguments, for this caller ([`HttpSpec.principal`]), and
-    --- within [`Spec.state_ttl_ms`]; nil in the first round. The client
+    --- within [`Spec.state_ttl_ns`]; nil in the first round. The client
     --- sees none of it. A client may send it back more than once within
     --- that time: a handler whose step must happen once records it.
     state?: string
@@ -258,8 +258,8 @@ local record McpServer
     --- The most items of a list in one page (100).
     page_size?: integer
     --- How long a client may keep a list or a read before asking
-    --- again, in milliseconds (0: ask each time).
-    ttl_ms?: integer
+    --- again, in nanoseconds, sent as whole milliseconds (0: ask each time).
+    ttl_ns?: integer
     --- Who may keep a list or `server/discover` ("private"); a read is
     --- always "private", as what a resource holds may be one caller's.
     cache_scope?: CacheScope
@@ -272,8 +272,9 @@ local record McpServer
     --- balancer) share one; nil makes one at random, so the client's
     --- retry must reach this process.
     state_key?: string
-    --- How long sealed state stays good, in milliseconds (10 minutes).
-    state_ttl_ms?: integer
+    --- How long sealed state stays good, in nanoseconds, at least a
+    --- millisecond (10 minutes).
+    state_ttl_ns?: integer
   end
 
   --- What [`McpServer.Instance.handler`] serves over HTTP.
@@ -605,8 +606,8 @@ local function state_of(spec: McpServer.Spec): State
   end
   local page_size = spec.page_size or 100
   if page_size < 1 then refuse("page_size must be at least 1") end
-  local ttl_ms = spec.ttl_ms or 0
-  if ttl_ms < 0 then refuse("ttl_ms must not be negative") end
+  local ttl_ns = spec.ttl_ns or 0
+  if ttl_ns < 0 then refuse("ttl_ns must not be negative") end
   local state_key = spec.state_key
   if state_key == nil then
     local made, why = Rand.entropy(Cipher.key_length)
@@ -616,14 +617,14 @@ local function state_of(spec: McpServer.Spec): State
   if #state_key ~= Cipher.key_length then
     refuse("state_key must be " .. String.counted(Cipher.key_length, "byte"))
   end
-  local state_ttl_ms = spec.state_ttl_ms or 600000
-  if state_ttl_ms < 1 then refuse("state_ttl_ms must be at least 1") end
+  local state_ttl_ns = spec.state_ttl_ns or Clock.minutes(10)
+  if state_ttl_ns < Clock.ms(1) then refuse("state_ttl_ns must be at least a millisecond") end
   return {
     spec = spec, tools = spec.tools or {}, by_tool = by_tool, mirrors = mirrors, inputs = inputs, outputs = outputs,
     resources = spec.resources or {}, by_uri = by_uri, templates = spec.templates or {}, offered = offered,
-    prompts = spec.prompts or {}, by_prompt = by_prompt, page_size = page_size, ttl_ms = ttl_ms,
+    prompts = spec.prompts or {}, by_prompt = by_prompt, page_size = page_size, ttl_ms = ttl_ns // Clock.ms(1),
     cache_scope = spec.cache_scope or "private", hub = { listeners = {} },
-    state_key = state_key, state_ttl_ns = Clock.ms(state_ttl_ms),
+    state_key = state_key, state_ttl_ns = state_ttl_ns,
   }
 end
 
@@ -2361,9 +2362,9 @@ local class Running is McpServer.Instance
       resources = changes.resources or spec.resources, templates = changes.templates or spec.templates,
       read = spec.read, prompts = changes.prompts or spec.prompts, offers = spec.offers, complete = spec.complete,
       page_size = spec.page_size,
-      ttl_ms = spec.ttl_ms,
+      ttl_ns = spec.ttl_ns,
       cache_scope = spec.cache_scope, on_error = spec.on_error, state_key = old.state_key,
-      state_ttl_ms = spec.state_ttl_ms,
+      state_ttl_ns = spec.state_ttl_ns,
     }
     local fresh = state_of(next_spec)
     old.spec, old.tools, old.by_tool, old.mirrors = fresh.spec, fresh.tools, fresh.by_tool, fresh.mirrors

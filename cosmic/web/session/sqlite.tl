@@ -19,7 +19,7 @@
 --- ([`SessionSqlite.destroy_id`]) without ever showing a cookie: a page of
 --- "your devices" with a label each ([`Handle:label`]) and when and from
 --- where each was last seen. Last-seen is noted only with
---- `seen_interval`, at most once per interval for a session, after a
+--- `seen_interval_ns`, at most once per interval for a session, after a
 --- request that read or saved it.
 ---
 --- **Sqlite blocks the thread.** A session query runs inside the handler's
@@ -56,8 +56,8 @@ local record SessionSqlite
     --- The table's name, a plain identifier ("web_sessions").
     table?: string
     --- The least seconds between two opportunistic sweeps of expired rows,
-    --- run after a save (600).
-    sweep_interval?: integer
+    --- run after a save, in nanoseconds, a whole number of seconds (600 of them).
+    sweep_interval_ns?: integer
     --- The most rows one sweep deletes (500).
     sweep_limit?: integer
     --- Set journal mode WAL, synchronous NORMAL and a 250 ms busy timeout
@@ -67,7 +67,7 @@ local record SessionSqlite
     --- and its client address, which [`SessionSqlite.list`] shows (none:
     --- not noted). Each note is a write, so a client that polls every
     --- second costs one write per interval, not per request.
-    seen_interval?: integer
+    seen_interval_ns?: integer
   end
 
   --- A session as [`SessionSqlite.list`] shows it: never its token.
@@ -86,7 +86,7 @@ local record SessionSqlite
     --- When it ends, in seconds since the epoch.
     expires: integer
     --- When it was last seen, in seconds since the epoch; nil where it
-    --- never was (`seen_interval` unset).
+    --- never was (`seen_interval_ns` unset).
     seen_at?: integer
     --- The client address it was last seen from; nil where it never was
     --- seen, "" where the address was not known.
@@ -170,7 +170,7 @@ end
 
 --- Deletes up to `limit` (the store's `sweep_limit` by default) expired
 --- sessions, for a lifespan task that sweeps on a timer; a save sweeps on
---- its own every `sweep_interval`. Returns how many it deleted.
+--- its own every `sweep_interval_ns`. Returns how many it deleted.
 --- @param store Session.Store The store
 --- @param now integer The time in seconds since the epoch
 --- @param limit integer | nil The most rows
@@ -608,17 +608,21 @@ function SessionSqlite.store(db: Sqlite.Handle, opts?: SessionSqlite.Options): (
     if not ok then return nil, Failure.within(why, "sessions") end
     db:busy_timeout(Clock.ms(250))
   end
-  local seen_interval = o.seen_interval
-  if seen_interval ~= nil and seen_interval < 1 then
-    error("session: seen_interval is a number of seconds, at least 1", 2)
+  local sweep_interval_ns, seen_interval_ns = o.sweep_interval_ns, o.seen_interval_ns
+  if sweep_interval_ns ~= nil and sweep_interval_ns < 0 then
+    error("session: sweep_interval_ns is a number of nanoseconds, at least 0", 2)
   end
+  if seen_interval_ns ~= nil and seen_interval_ns < Clock.seconds(1) then
+    error("session: seen_interval_ns is a number of nanoseconds, at least a second", 2)
+  end
+  local seen_interval = if seen_interval_ns ~= nil then seen_interval_ns // Clock.seconds(1) else nil end
   local ok, why = migrate(db, name)
   if not ok then return nil, Failure.within(why, "sessions") end
   local store: Session.Store = {
     load = load_session, save = save_session, destroy = destroy_session, revocable = true, on_server = true,
     seen = if seen_interval ~= nil then seen_session else nil end,
   }
-  backings[store] = { db = db, table = name, sweep_interval = o.sweep_interval or 600,
+  backings[store] = { db = db, table = name, sweep_interval = if sweep_interval_ns ~= nil then sweep_interval_ns // Clock.seconds(1) else 600 end,
     sweep_limit = o.sweep_limit or 500, seen_interval = seen_interval, swept = 0 }
   return store
 end

@@ -61,7 +61,7 @@ local record Cors
     allow_credentials?: boolean
     --- Seconds a browser may keep a preflight's response (600). Browsers
     --- cap it: Chrome 7200, Firefox 86400.
-    max_age?: integer
+    max_age_seconds?: integer
   end
 end
 
@@ -139,9 +139,9 @@ function Cors.middleware(opts: Cors.Options): Types.Middleware
   local expose_headers = opts.expose_headers
   local exposed = if expose_headers ~= nil and #expose_headers > 0 then
     table.concat(expose_headers, ", ") else nil end
-  local max_age = opts.max_age or 600
-  if math.type(max_age) ~= "integer" or max_age < 0 then
-    error("cors: max_age is a number of seconds, 0 or more", 2)
+  local max_age_seconds = opts.max_age_seconds or 600
+  if math.type(max_age_seconds) ~= "integer" or max_age_seconds < 0 then
+    error("cors: max_age_seconds is a number of seconds, 0 or more", 2)
   end
   local predicate = opts.allow_origin
   --- The origin to respond with, or nil where `sent` is not allowed.
@@ -201,7 +201,7 @@ function Cors.middleware(opts: Cors.Options): Types.Middleware
     elseif #listed_headers > 0 then
       Response.set_header(out, "Access-Control-Allow-Headers", table.concat(listed_headers, ", "))
     end
-    Response.set_header(out, "Access-Control-Max-Age", tostring(max_age))
+    Response.set_header(out, "Access-Control-Max-Age", tostring(max_age_seconds))
     return out
   end
 

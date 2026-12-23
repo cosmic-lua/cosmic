@@ -12,7 +12,7 @@ local Sqlite = require("cosmic.sqlite")
 local function held(path: string, lock: string): Sqlite.Handle, Sqlite.Handle
   local holder = assert(Sqlite.open(path, { writable = true }))
   assert(holder:exec("CREATE TABLE IF NOT EXISTS t (x INTEGER)"))
-  local waiter = assert(Sqlite.open(path, { writable = true, wait = Clock.seconds(5) }))
+  local waiter = assert(Sqlite.open(path, { writable = true, busy_timeout_ns = Clock.seconds(5) }))
   assert(holder:exec(lock))
   return holder, waiter
 end
@@ -86,7 +86,7 @@ local function test_a_prepare_parks_at_a_schema_read(tmp: string)
   local path = tmp .. "/schema.db"
   local holder, waiter = held(path, "BEGIN EXCLUSIVE")
   -- A handle reads the schema at its first prepare, under the lock.
-  local fresh = assert(Sqlite.open(path, { wait = Clock.seconds(5) }))
+  local fresh = assert(Sqlite.open(path, { busy_timeout_ns = Clock.seconds(5) }))
   local ok, first = race(holder, function(): boolean
     local statement, _ = fresh:prepare("SELECT x FROM t")
     if statement == nil then return false end
@@ -136,7 +136,7 @@ end
 local function test_a_pragma_waits_in_the_core(tmp: string)
   local holder = assert(Sqlite.open(tmp .. "/pragma.db", { writable = true }))
   assert(holder:exec("CREATE TABLE t (x INTEGER)"))
-  local waiter = assert(Sqlite.open(tmp .. "/pragma.db", { writable = true, wait = Clock.ms(40) }))
+  local waiter = assert(Sqlite.open(tmp .. "/pragma.db", { writable = true, busy_timeout_ns = Clock.ms(40) }))
   assert(holder:exec("BEGIN IMMEDIATE"))
   local ticks, ticked_in_wait = 0, -1
   Poll.run(function()
@@ -160,7 +160,7 @@ end
 local function test_a_parked_wait_ends_at_the_handles_wait(tmp: string)
   local holder = assert(Sqlite.open(tmp .. "/spent.db", { writable = true }))
   assert(holder:exec("CREATE TABLE t (x INTEGER)"))
-  local waiter = assert(Sqlite.open(tmp .. "/spent.db", { writable = true, wait = Clock.ms(40) }))
+  local waiter = assert(Sqlite.open(tmp .. "/spent.db", { writable = true, busy_timeout_ns = Clock.ms(40) }))
   assert(holder:exec("BEGIN IMMEDIATE"))
   local ticks, ticked_in_wait = 0, 0
   local why: Failure? = nil
@@ -213,7 +213,7 @@ end
 local function test_outside_a_task_the_wait_holds_the_thread(tmp: string)
   local holder = assert(Sqlite.open(tmp .. "/plain.db", { writable = true }))
   assert(holder:exec("CREATE TABLE t (x INTEGER)"))
-  local waiter = assert(Sqlite.open(tmp .. "/plain.db", { writable = true, wait = Clock.ms(20) }))
+  local waiter = assert(Sqlite.open(tmp .. "/plain.db", { writable = true, busy_timeout_ns = Clock.ms(20) }))
   assert(holder:exec("BEGIN IMMEDIATE"))
   local co = coroutine.create(function(): boolean
     local done, why = waiter:run("INSERT INTO t VALUES (1)")
