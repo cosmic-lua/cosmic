@@ -704,10 +704,7 @@ local function written(first: string, fields: {Message.Field}, headers: {string:
     local length = "Content-Length: " .. tostring(#body)
     lines[#lines + 1] = length
   end
-  -- The blank line, and the body after it: one join copies the body once.
-  lines[#lines + 1] = ""
-  lines[#lines + 1] = body or ""
-  return table.concat(lines, "\r\n")
+  return table.concat(lines, "\r\n") .. "\r\n\r\n" .. (body or "")
 end
 
 --- `parts` as the bytes of a request, or nil and a [`Failure`] that
