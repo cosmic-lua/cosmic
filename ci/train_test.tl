@@ -1003,12 +1003,22 @@ end
 --- failed, and the others board the next train. One that the list misses is asked for, and suspects and a search run to the end.
 local function test_a_train_that_lost_a_pull_request_is_dropped_at_once()
   local list = "pulls?state=open&base=main&sort=created&direction=asc&per_page=100"
-  local w = search({ ["2 #2"] = true, ["3 #3"] = true }, 2)
-  w.get["pulls/1"] = pull(1):gsub('"draft":false', '"draft":true')
-  w.get[list] = "[" .. w.get["pulls/1"]! .. "," .. pull(2) .. "," .. pull(3) .. "]"
-  assert(step(w):find("put off, since the tests fail from it on: #2", 1, true) ~= nil)
+  -- A search is waited for and read; where it names nobody, no job runs again for one that cannot land.
+  for state, says in pairs({ found = "failed: put off, since the tests fail from it on: #2", pending = "failed: its changes are tested in the run 6",
+      nobody = "is built again: #1 was closed", again = "is built again: #1 was closed" }) do
+    local w = search(if state == "found" then { ["2 #2"] = true, ["3 #3"] = true } else {} end, if state == "found" then 2 else 1 end)
+    if state == "nobody" then train(w, { 1, 2, 3 }, "completed", "cancelled", 1) end
+    if state == "again" then train(w, { 1, 2, 3 }, "in_progress", "", 2) end
+    if state == "pending" then
+      w.get[SEARCH_RUN] = '{"workflow_runs":[{"id":6,"status":"in_progress","conclusion":null,"run_attempt":1}]}'
+    end
+    w.get["pulls/1"] = pull(1):gsub('"draft":false', '"draft":true')
+    w.get[list] = "[" .. w.get["pulls/1"]! .. "," .. pull(2) .. "," .. pull(3) .. "]"
+    local said = step(w)
+    assert(said:find("train/run-5-1 " .. says, 1, true) == 1 and at(w.api, "POST actions/runs/3/rerun-failed-jobs") == nil, state .. ": " .. said)
+  end
   for name, attempt in pairs({ draft = 1, closed = 2, failed = 2, missed = 1, suspect = 1 }) do
-    w = world()
+    local w = world()
     open(w, { 1, 2 })
     train(w, { 1, 2 }, if name == "failed" then "completed" else "in_progress" end, if name == "failed" then "failure" else "" end, attempt)
     if name == "suspect" then stands(w, 2, "suspect", "2 run-4-1") end

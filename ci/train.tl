@@ -1620,28 +1620,28 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
     cancelled(c, name, sha)
     return { over = true, said = name .. " is dropped: it holds a commit that names no pull request" }
   end
-  local past = not c.git({ "merge-base", "--is-ancestor", MAIN, sha }).ok
   local held = held_as(c, members).state
-  -- One that main moved past, or that holds a pull request which left it, cannot land: it is built again.
-  local function rebuilt(left?: string): Settled
+  -- Why it cannot land, where a pull request left it. Asked again, as the list may miss one that is open.
+  local left = ""
+  for _, member in ipairs(members) do
+    local ready = held ~= "" or left ~= ""
+    for _, pull in ipairs(pulls) do
+      ready = ready or (pull.number == member.number and not pull.draft)
+    end
+    if not ready then left = changed(c, { member }) end
+  end
+  local past = left ~= "" or not c.git({ "merge-base", "--is-ancestor", MAIN, sha }).ok
+  -- One that main moved past, or that a pull request left, cannot land: it is built again.
+  local function rebuilt(): Settled
     local open: mut {integer} = {}
     for _, pull in ipairs(pulls) do
       for _, member in ipairs(members) do
         if pull.number == member.number then open[#open + 1] = pull.number end
       end
     end
-    tell_each(c, open, "Off " .. linked(c, name) .. ", since " .. (left or "main moved without it") .. ". The next train is built anew.")
+    tell_each(c, open, "Off " .. linked(c, name) .. ", since " .. (if left ~= "" then left else "main moved without it" end) .. ". The next train is built anew.")
     cancelled(c, name, sha)
-    return { over = true, said = name .. " is built again: " .. (left or "main moved") }
-  end
-  for _, member in ipairs(members) do
-    local ready = held ~= ""
-    for _, pull in ipairs(pulls) do
-      ready = ready or (pull.number == member.number and not pull.draft)
-    end
-    -- Asked again, as the list may miss one that is open. A search goes on: it says who is at fault among the rest.
-    local why = if ready or #finds(c, name) > 0 then "" else changed(c, { member }) end
-    if why ~= "" then return rebuilt(why) end
+    return { over = true, said = name .. " is built again: " .. (if left ~= "" then left else "main moved" end) }
   end
   local share = TrainSuites.named(git(c, { "log", "-1", "--format=%B", sha }))
   local run = run_of(c, name, sha)
@@ -1649,6 +1649,10 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
   -- would fail the next train too. One off or held was taken apart by a step that stopped before the branch went.
   local fails = run ~= nil and (run.run_attempt > 1 or run.status == "completed") and run.conclusion ~= "success"
   if past and held == "" and not fails and #finds(c, name) == 0 then return rebuilt() end
+  -- What it fails is asked no more, but by a search: one that runs again has none, or one that named nobody.
+  if left ~= "" and (#finds(c, name) == 0 or (run ~= nil and run.status ~= "completed" and run.run_attempt > 1)) then
+    return rebuilt()
+  end
   if run == nil then
     local at = Report.seconds_of(git(c, { "log", "-1", "--format=%cd", "--date=format-local:%Y-%m-%dT%H:%M:%SZ", sha }))
     if at ~= nil and c.now - at < STARTED_WITHIN then
