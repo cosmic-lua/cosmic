@@ -1594,15 +1594,46 @@ local function same_columns(a: {Column}, b: {Column}): boolean
   return true
 end
 
---- The tables a schema's DDL creates: their names in order, and each
---- one's columns.
+--- The tables a schema's DDL creates: their names in order, and the
+--- statement that made each, by its name in lower case, as SQLite keeps it.
 local record SchemaTables
-  mut names: mut {string}
-  mut columns: mut {string: {Column}}
+  names: {string}
+  made: {string: string}
 end
 
 --- What each schema value's DDL creates, read once per value.
 local declared_tables: mut {Schema: SchemaTables} = setmetatable({}, { __mode = "k" })
+
+--- The user tables of `handle`'s main database, as [`SchemaTables`]. It reads no table's columns, which costs
+--- SQLite many times as much.
+local function tables_made(handle: Handle): (SchemaTables) | (nil, Failure)
+  local rows, why = handle:rows("SELECT name, ifnull(sql, '') FROM main.sqlite_schema " ..
+      "WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name")
+  if rows == nil then return nil, why end
+  local names: mut {string} = {}
+  local made: mut {string: string} = {}
+  for _, row in ipairs(rows) do
+    local name = row:text(1)
+    names[#names + 1] = name
+    made[name:lower()] = row:text(2)
+  end
+  return { names = names, made = made }
+end
+
+--- A memory database `schema`'s DDL was run in: raises, naming why, when SQLite refuses it.
+local function run_ddl(schema: Schema): Handle
+  local opened = sqlite.open_result(":memory:", true, nil, nil, true)
+  if opened.code ~= OK then error("sqlite: schema: " .. tostring(failed(opened)), 0) end
+  local handle = handle_of(opened.handle)
+  -- Nothing but this memory database is written: an `ATTACH` fails.
+  local _ = handle:limit("attached", 0)
+  local ran, why = handle:exec(schema.ddl)
+  if not ran then
+    local _, _ = handle:close()
+    error("sqlite: schema: the DDL fails: " .. tostring(why), 0)
+  end
+  return handle
+end
 
 --- What `schema`'s DDL creates, read by running it in a memory
 --- database the first time: raises, naming why, when SQLite refuses it
@@ -1610,19 +1641,8 @@ local declared_tables: mut {Schema: SchemaTables} = setmetatable({}, { __mode = 
 local function declared(schema: Schema): SchemaTables
   local known = declared_tables[schema]
   if known ~= nil then return known end
-  local opened = sqlite.open_result(":memory:", true, nil, nil, true)
-  if opened.code ~= OK then error("sqlite: schema: " .. tostring(failed(opened)), 0) end
-  local handle <close> = handle_of(opened.handle)
-  -- Nothing but this memory database is written: an `ATTACH` fails.
-  local _ = handle:limit("attached", 0)
-  local ran, why = handle:exec(schema.ddl)
-  if not ran then error("sqlite: schema: the DDL fails: " .. tostring(why), 0) end
-  local names, columns = assert(tables_of(handle))
-  local found: SchemaTables = { names = {}, columns = {} }
-  for _, name in ipairs(names) do
-    found.names[#found.names + 1] = name
-    found.columns[name] = assert(columns[name:lower()])
-  end
+  local handle <close> = run_ddl(schema)
+  local found = assert(tables_made(handle))
   if #found.names == 0 then error("sqlite: schema: the DDL creates no table", 0) end
   declared_tables[schema] = found
   return found
@@ -1660,12 +1680,22 @@ local function hold_schema(handle: Handle, schema: Schema, writable: boolean): (
       if not made then return nil, made_why end
     end
   end
+  -- A table made by the same statement has the same columns, so they are read only where one differs.
+  local there, there_why = tables_made(handle)
+  if there == nil then return nil, there_why end
+  local same = true
+  for _, name in ipairs(wanted.names) do
+    if there.made[name:lower()] ~= wanted.made[name:lower()] then same = false end
+  end
+  if same then return true end
   local listed, held = tables_of(handle, wanted.names)
   if listed == nil then return nil, held end
+  local model <close> = run_ddl(schema)
+  local _, columns = assert(tables_of(model))
   local differences: mut {string} = {}
   for _, name in ipairs(wanted.names) do
     local has = held[name:lower()] or {}
-    local want = assert(wanted.columns[name])
+    local want = assert(columns[name:lower()])
     if #has == 0 then
       differences[#differences + 1] = ("no table %s %s"):format(name, column_list(want))
     elseif not same_columns(has, want) then
