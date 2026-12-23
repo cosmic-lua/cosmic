@@ -1131,8 +1131,8 @@ end
 
 -- classes ------------------------------------------------------------------------------------------------------
 
---- The generator's result for `source`, a program of one module checked as [`lang.check`] checks it, told which table
---- literals make a value of a class.
+--- The generator's result for `source`, a program of one module checked as [`lang.check`] checks it, told what
+--- [`Codegen.inputs_of`] takes from the check.
 local function classed(source: string): Codegen.Generated
   local checked = Programs.run(source)
   -- The programs return what they run for the test to read, which a module does not declare.
