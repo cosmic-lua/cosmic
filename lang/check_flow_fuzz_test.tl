@@ -1157,21 +1157,21 @@ local function gen_shape(g: Gen)
         called(first, second)
         tied = true
       elseif step == 10 then
-        -- One to three tests in turn of the locals of a call of three lists, told apart by no one value.
+        -- The tests that leave one of three lists, told apart by no one value, and a read of it. Another read is drawn now
+        -- and then, which the checker should refuse.
         line("  do")
         line("    local v, why, k = three()")
-        local tests = g.src:int(1, 3)
-        for _ = 1, tests do
-          line("    if " .. Fuzz.pick(g.src, { "v == nil", "v ~= nil", "v", "not v", "why == nil", "why ~= nil", "why", "not why" }) .. " then")
+        local tests, uses = Fuzz.pick(g.src, { "v", "v ~= nil", "not (v == nil)" }), { "v", "#k" }
+        local list = g.src:int(0, 2)
+        if list == 1 then
+          tests, uses = Fuzz.pick(g.src, { "why", "why ~= nil", "v == nil and why ~= nil" }), { "#why", "k" }
+        elseif list == 2 then
+          tests, uses = Fuzz.pick(g.src, { "v == nil and why == nil", "why == nil and v == nil", "not v and not why" }), { "#k" }
         end
-        line("    " .. Fuzz.pick(g.src, { "total = total + v", "total = total + #why", "total = total + #k", "total = total + k" }))
-        for i = 1, tests do
-          if i == 1 and g.src:int(0, 1) == 0 then
-            line("    else")
-            line("    " .. Fuzz.pick(g.src, { "total = total + v", "total = total + #why", "total = total + #k", "total = total + k" }))
-          end
-          line("    end")
-        end
+        line("    if " .. tests .. " then")
+        line("      total = total + " .. (if g.src:int(0, 5) == 0 then Fuzz.pick(g.src, { "v", "#why", "#k", "k" }) else
+          Fuzz.pick(g.src, uses) end))
+        line("    end")
         line("  end")
       end
     end

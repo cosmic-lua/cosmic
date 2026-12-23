@@ -306,7 +306,7 @@ function Operands.condition_kind(ctx: Ctx, node: Ast.Node, t: Type, default?: As
   local fix = "remove the condition: " .. s .. " is never false"
   local tested = Places.place_of(ctx, ctx.flow, node)
   local narrowed = if tested ~= nil and nilable(tested.declared) then
-    ", or remove the condition where it asks for nil: a test before it showed that " .. s .. " is not nil" else "" end
+    ", or remove the condition where it asks for nil: " .. s .. " is not nil here" else "" end
   if (t.tag == "var") then
     fix = "a type parameter may be nil or false: test it with `" .. text_of(ctx, node) .. " ~= nil` where it is bounded"
   elseif default ~= nil then

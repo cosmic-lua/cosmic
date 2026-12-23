@@ -99,19 +99,19 @@ function ValueLists.optional_first(ctx: Ctx, alts: {Alt}): Type?
   return ctx.store:optional(first)
 end
 
---- What a fix says to test of the locals bound to a call returning `alts`: "the first", or the name of the first value that
---- is `true` or `false` or may be nil in some list and not in another, where the first value tells nothing.
-local function telling(alts: {Alt}): string
-  local names = Naming.names_of(alts)
-  for i, name in ipairs(names) do
-    local flag, none, some = false, false, false
+--- What a fix says to test of the locals bound to a call returning `alts`: "the first", or the name of the first value that is
+--- `true` in one list and `false` in another, or nil in one and never nil in another, where the first value tells nothing.
+local function telling(ctx: Ctx, alts: {Alt}): string
+  for i, name in ipairs(Naming.names_of(alts)) do
+    local yes, no, none, some = false, false, false, false
     for _, alt in ipairs(alts) do
       local item = alt.items[i]
-      flag = flag or (item ~= nil and (item.tag == "true" or item.tag == "false"))
+      yes = yes or (item ~= nil and item.tag == "true")
+      no = no or (item ~= nil and item.tag == "false")
       none = none or item == nil or item.tag == "nil"
-      some = some or (item ~= nil and Types.present(item))
+      some = some or (item ~= nil and ValueLists.present(ctx, item))
     end
-    if flag or (none and some) then
+    if (yes and no) or (none and some) then
       return if i == 1 then "the first" else "`" .. name .. "`" end
     end
   end
@@ -136,7 +136,7 @@ function ValueLists.first_value(ctx: Ctx, node: Ast.Node, alts: {Alt}): Type
         "where it fails" else "" end
     report(ctx, "alternatives_as_value", node, subject(ctx, node) .. " answers one of " .. tostring(#alts) ..
         " lists of values, which is no value",
-      raises .. "bind its values and test " .. telling(alts) .. " (`local " .. Naming.bound(alts) .. " = " .. call .. "`)" .. taken ..
+      raises .. "bind its values and test " .. telling(ctx, alts) .. " (`local " .. Naming.bound(alts) .. " = " .. call .. "`)" .. taken ..
         Naming.json_hint(call))
     return ctx.invalid
   end
@@ -162,7 +162,7 @@ function ValueLists.ignored(ctx: Ctx, node: Ast.Node, alts: {Alt}, how: string)
   local call = Naming.call(ctx, node)
   report(ctx, "failure_ignored", node, subject(ctx, node) .. " answers one of " .. tostring(#alts) .. " lists of values, " ..
       "one of which may be a failure, and " .. how .. " drops which one it answered, so a failure would pass unseen",
-    "bind its values and test " .. telling(alts) .. " (`local " .. Naming.bound(alts) .. " = " .. call .. "`), " ..
+    "bind its values and test " .. telling(ctx, alts) .. " (`local " .. Naming.bound(alts) .. " = " .. call .. "`), " ..
       (if ValueLists.asserted(ctx, alts, true) ~= nil then "raise where it fails with `" .. call .. "!`, " else "" end) ..
       "or discard them on purpose: `local " .. Naming.bound(alts, true) .. " = " .. call .. "`")
 end

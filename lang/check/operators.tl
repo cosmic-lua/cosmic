@@ -71,7 +71,8 @@ function Operators.disjoint_fix(ctx: Ctx, node: Ast.Binary, left: Type, right: T
   if other.tag == "nil" and shown.tag ~= "nil" then
     -- A local narrowed to `nil` is compared with a value written there: `ok == true` where `ok` is nil.
     local written = peel(subject_node)
-    if written.kind == "Boolean" or written.kind == "String" or written.kind == "Integer" or written.kind == "Float" then
+    if written.kind == "Boolean" or written.kind == "String" or written.kind == "Integer" or written.kind == "Float" or
+        written.kind == "Unary" or written.kind == "Binary" then
       return "remove the test: " .. quoted(text_of(ctx, if left.tag == "nil" then node.left else node.right end)) .. " is nil here"
     end
     return quoted(text_of(ctx, subject_node)) .. " is never nil: remove the test, or give it a type that admits nil (`" ..
