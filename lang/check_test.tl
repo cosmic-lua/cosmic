@@ -2515,11 +2515,12 @@ local function test_a_statement_that_only_computes_a_value_is_refused()
       "table.concat(xs)", "ipairs(xs)", "type(xs)" }) do
     expect_codes(head .. call .. "\nprint(n)\n", "value_unused")
   end
-  -- one that raises, prints, writes a table or moves on the generator does something, and a value dropped on purpose passes
+  -- one that raises, prints or writes a table does something, and a value dropped on purpose passes
   -- as does one given what a call that does something answers
   head = head .. "local function step(): integer\n  return 1\nend\n"
   for _, call in ipairs({ "assert(n > 1)", "print(s)", "table.insert(xs, s)", "table.sort(xs)", "table.remove(xs)", "local _ = s:upper()", "tostring(table.remove(xs))",
-      "math.max(step(), 1)", "table.remove(xs)!:upper()", "type(step())" }) do
+      "math.max(step(), 1)", "table.remove(xs)!:upper()", "type(step())",
+      "type(xs[1]!)" }) do
     expect_codes(head .. call .. "\nprint(n)\n", "")
   end
   -- one that may run code of the program: `__tostring` of a class, a function given to `gsub`
