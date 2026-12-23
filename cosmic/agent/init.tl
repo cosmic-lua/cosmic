@@ -483,8 +483,8 @@ local record Agent
     mut compacted_at?: integer
     --- Whether `messages` holds a sound, which some providers take none of.
     mut holds_audio: boolean
-    --- How many summaries in a row were refused (HTTP 400), cut off or empty: each more, the next may cover half as much.
-    --- Read from where the session is kept in a new process.
+    --- How many summaries in a row were refused (HTTP 400), cut off or empty: with each, the next may cover less
+    --- ([`cut_of`]). Read from where the session is kept in a new process.
     mut summary_failures: integer
     --- How many messages the conversation held when a summary was last paid for and cut off or empty, with none come
     --- since: no other is asked for until enough was added to it, or the next request does not fit. Nil where none was.
