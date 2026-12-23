@@ -2151,7 +2151,7 @@ static int statement_step_row (lua_State *L) {
  * call, under one time limit and one wait at locks. No Lua code runs in
  * the loop, a finalizer included (patch/lua/19-finalizers-at-calls-gc.txt),
  * so nothing can close the statement under it, and no count of Lua's
- * instructions (a fuzz case's budget) can stop it: only the time limit. */
+ * instructions (a fuzz case's budget) can stop it: only [`progress`] does. */
 static int statement_rows_result (lua_State *L) {
   struct statement *s = checked_statement(L);
   lua_settop(L, 3);
