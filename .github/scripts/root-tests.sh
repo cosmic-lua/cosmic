@@ -27,8 +27,11 @@ if [ -f "${COSMIC_BUILD_CACHE-}" ]; then
 fi
 # A root caller's child runs as a user of its own, in whose namespace the
 # runner is no one: it reaches the tool, and so starts it, only where every
-# user may search the tool's directory, which the build makes 0700.
-chmod go+x "$(dirname "$(dirname "$tool")")"
+# user may search the tool's directory and the two above it (cosmic/trees/ID),
+# which the build makes 0700.
+tree=$(dirname "$(dirname "$tool")")
+trees=$(dirname "$tree")
+chmod go+x "$tree" "$trees" "$(dirname "$trees")"
 status=0
 # The leg whose promises (ci/capabilities.json's list, which
 # internal/build/workflows_test.tl holds this one to) fail a test that skips
