@@ -418,7 +418,7 @@ local function run(argv: {string}): integer
   if parsed == nil then
     return Flags.refuser(Verb, "cosmic pack", function(line: string)
       log:complain("pack: " .. line)
-    end)(trouble)
+    end)(tostring(trouble))
   end
   return run_parsed(parsed)
 end

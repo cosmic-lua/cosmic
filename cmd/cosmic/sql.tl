@@ -1119,7 +1119,7 @@ function sql.run(argv: {string}, root?: string, output?: sql.Output, stdin?: bar
   local refuse = Flags.refuser(Verb, "cosmic sql", complain)
   local parsed, parse_trouble = Flags.parse(argv, 2, spec)
   if parsed == nil then
-    return refuse(parse_trouble)
+    return refuse(tostring(parse_trouble))
   end
   local statement, files, words_trouble = split_words(parsed.words)
   if statement == nil then

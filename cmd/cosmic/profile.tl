@@ -676,7 +676,7 @@ end
 function verb.run(argv: {string}, io?: verb.Io): integer
   local line, trouble = Flags.parse(argv, 2, spec)
   if line == nil then
-    return Flags.refuser(Verb, "cosmic profile", bare.complainer("profile", (io or standard).err))(trouble)
+    return Flags.refuser(Verb, "cosmic profile", bare.complainer("profile", (io or standard).err))(tostring(trouble))
   end
   return verb.run_parsed(line, io)
 end

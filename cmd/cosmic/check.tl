@@ -157,7 +157,7 @@ local function run(argv: {string}): integer
   voice.verb = "check"
   local parsed, trouble = Flags.parse(argv, 2, assert(Verb.spec))
   if parsed == nil then
-    voice.complain(trouble)
+    voice.complain(tostring(trouble))
     return 2
   end
   local files = parsed.words

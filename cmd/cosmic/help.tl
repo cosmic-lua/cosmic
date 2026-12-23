@@ -329,7 +329,7 @@ function help.page(argv: {string}, asked: string?, asked_subs?: {string}): integ
     end
     local parsed, parse_trouble = require("cosmic.flags").parse(line, 2, { ["--help"] = { about = "the index" }, ["-h"] = { about = "the index" } })
     if parsed == nil then
-      log:complain("help: " .. parse_trouble .. help_usage)
+      log:complain("help: " .. tostring(parse_trouble) .. help_usage)
       return 2
     end
     words = parsed.words

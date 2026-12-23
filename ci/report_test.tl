@@ -289,7 +289,7 @@ local function report(f: Fake, args: {string}): Answer, string
     argv[#argv + 1] = word
   end
   local got, why = Flags.parse(argv, 1, Report.spec())
-  if got == nil then return { code = 2, ok = false, stdout = "" }, why end
+  if got == nil then return { code = 2, ok = false, stdout = "" }, tostring(why) end
   local answered = Report.answer(got, f.env, f.client)
   return { code = answered.code, ok = answered.code == 0, stdout = answered.out }, answered.out .. answered.err
 end

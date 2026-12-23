@@ -703,7 +703,7 @@ end
 function verb.run(argv: {string}, io?: verb.Io): integer
   local parsed, trouble = Flags.parse(argv, 2, spec)
   if parsed == nil then
-    return Flags.refuser(Verb, "cosmic codec", bare.complainer("codec", (io or standard).err))(trouble)
+    return Flags.refuser(Verb, "cosmic codec", bare.complainer("codec", (io or standard).err))(tostring(trouble))
   end
   return verb.run_parsed(parsed, io)
 end

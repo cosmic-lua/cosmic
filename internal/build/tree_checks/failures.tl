@@ -92,8 +92,6 @@ local worded: {string} = {
   "cosmic.agent.sessions shown",
   "cosmic.agent.sessions start",
   "cosmic.agent.stream message",
-  "cosmic.flags dispatch",
-  "cosmic.flags parse",
   "cosmic.fuzz Property.check",
   "cosmic.fuzz replay",
   "cosmic.log Logger.complain",

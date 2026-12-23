@@ -1914,7 +1914,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   end
   local got, trouble = Flags.parse(argv, 3, described.spec or {})
   if got == nil then
-    complain(sub .. ": " .. trouble .. "; " .. Flags.usage(Verb, "cosmic agent", { sub }))
+    complain(sub .. ": " .. tostring(trouble) .. "; " .. Flags.usage(Verb, "cosmic agent", { sub }))
     return bare.refused
   end
   -- An unset shell variable gives these an empty value, which names nothing or, for --grant, the working directory.

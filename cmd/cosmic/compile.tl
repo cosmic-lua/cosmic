@@ -149,7 +149,7 @@ end
 function verb.run(argv: {string}, streams?: verb.Io): integer
   local parsed, trouble = Flags.parse(argv, 2, spec)
   if parsed == nil then
-    return Flags.refuser(Verb, "cosmic compile", bare.complainer("compile", (streams or { out = bare.out, err = bare.err }).err))(trouble)
+    return Flags.refuser(Verb, "cosmic compile", bare.complainer("compile", (streams or { out = bare.out, err = bare.err }).err))(tostring(trouble))
   end
   return verb.run_parsed(parsed, streams)
 end
