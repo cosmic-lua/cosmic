@@ -64,8 +64,11 @@ local Poll = require("cosmic.poll")
 -- `internal.cosmic.` namespace, which only cosmic's own tree may require
 -- (see cosmic/store.tl for why).
 local x509 = require("internal.cosmic.x509")
+local process = require("internal.cosmic.process")
 local Trust = require("internal.cosmic.trust")
 local Waits = require("internal.cosmic.waits")
+-- Set as cosmic.poll loads.
+local give_way <const>, task_cancelled <const> = assert(Waits.give_way), assert(Waits.cancelled)
 
 local Stream = require("cosmic.stream")
 local String = require("cosmic.string")
@@ -153,8 +156,8 @@ local class Response is Stream.Reader
     return self.body:read(max_bytes)
   end
 
-  --- Releases the body, each decoder freeing its codec and closing the
-  --- reader beneath it, down to the connection's.
+  --- Releases the body: a decoder frees its codec and closes the
+  --- connection's reader beneath it.
   function close(self): (true) | (nil, Failure)
     self.closed = true
     return self.body:close()
@@ -480,13 +483,13 @@ local record Http
     --- Whether to ask for a compressed body and decode it: the request
     --- carries `Accept-Encoding: zstd, gzip, deflate` unless `headers`
     --- names an Accept-Encoding of its own, and the body is read through
-    --- the coding the response's `Content-Encoding` names. `deflate` is read as zlib (RFC 9110) or, as servers also
-    --- send it, raw deflate; `identity` is no coding. A coding none of
-    --- these names, or two codings, one over the other, fail the open (nil and why,
-    --- the response closed); past `timeout_ns` a read fails, though
-    --- all of the body has come;
-    --- corrupt data, or bytes after the compressed data, fail the read,
-    --- naming the coding. `headers` stay as the server
+    --- the coding the response's `Content-Encoding` names. `deflate` is
+    --- read as zlib (RFC 9110) or, as servers also send it, raw deflate;
+    --- `identity` is no coding. A response that names any other coding,
+    --- or two of them, fails the open (nil and why, the response closed).
+    --- Corrupt data, or bytes after the compressed data, fail the read,
+    --- naming the coding. So does `timeout_ns`, which counts the
+    --- decoding too. `headers` stay as the server
     --- sent them, so a Content-Length counts the bytes before decoding;
     --- a download's `digests` are of the bytes after it.
     --- False by default, so a body comes as the server sent it.
@@ -727,24 +730,26 @@ local class DecodingReader is Stream.Reader
     return failed
   end
 
-  --- Asked before each step: fails the reader past the request's
-  --- deadline or in a cancelled task, and lets the run's other tasks go
-  --- on where it has decoded for long. A body that decodes to little or
-  --- nothing, or to much, meets no other limit while its bytes are here.
+  --- Asked before each step, since one that decodes bytes already here
+  --- waits for nothing: lets the run's other tasks go on, and says why
+  --- the read ends, if it does. Past the request's deadline or in a
+  --- cancelled task the reader fails; a caught signal ends the read alone.
   function held(self): Failure?
-    local give_way, cancelled = Waits.give_way, Waits.cancelled
-    if give_way ~= nil then give_way() end
-    local why: Failure? = nil
+    if not Poll.in_task() and process.child_signal_caught() then
+      return Failure.cancelled(Poll.INTERRUPTED)
+    end
+    give_way()
+    local why: Failure
     local deadline = self.deadline
-    if cancelled ~= nil and cancelled() then
+    if task_cancelled() then
       why = Failure.of_words(Poll.CANCELLED)
     elseif deadline ~= nil and Clock.monotonic_ns() >= deadline then
       why = Failure.timeout("http: the request took longer than opts.timeout_ns")
+    else
+      return nil
     end
-    if why ~= nil then
-      self.failed = why
-      local _, _ = self.source:close()
-    end
+    self.failed = why
+    local _, _ = self.source:close()
     return why
   end
 
@@ -779,15 +784,18 @@ local class DecodingReader is Stream.Reader
     local failed = self.failed
     if failed ~= nil then return nil, failed end
     while true do
+      local codec = self.codec
+      local pending = codec ~= nil and codec:pending()
+      if self.ended and not pending then return false end
       local late = self:held()
       if late ~= nil then return nil, late end
-      local codec = self.codec
-      if codec ~= nil and codec:pending() then
+      if pending then
         local out, trouble = self:feed("", max_bytes)
         if out == nil then return nil, trouble end
         if out ~= "" then return out end
-      elseif self.ended then
-        return false
+      elseif codec ~= nil and codec:done() and codec:rest() ~= "" then
+        -- Now, not at the end: the codec keeps every byte that follows.
+        return nil, self:fail("bytes follow the compressed data")
       else
         local chunk, why = self.source:read()
         if chunk == nil then

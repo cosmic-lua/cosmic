@@ -5,6 +5,7 @@
 --- reply and records what was sent.
 
 local Clock = require("cosmic.clock")
+local Testing = require("cosmic.clock.testing")
 local Codec = require("cosmic.codec")
 local Compress = require("cosmic.compress")
 local Failure = require("cosmic.failure")
@@ -1280,23 +1281,38 @@ local function test_decompress_refuses_one_coding_over_another()
       "without opts.decompress the body comes as sent", tostring(trouble))
 end
 
---- All of the body has come, so that no read of the connection meets the
---- time limit: the decoding does.
-local function test_decompress_holds_to_the_requests_time_limit()
-  local response <close> = assert(Http.open(url, { timeout_ns = Clock.ms(200), decompress = true,
-    script = { reply("200 OK", "Content-Encoding: zstd\r\n", encoded("zstd", ("\0"):rep(4 << 20))) } }))
-  local first, trouble = response:read(4096)
-  assert(first ~= nil and first ~= false, tostring(trouble))
-  assert(Clock.sleep(Clock.ms(250)))
-  local late, why = response:read(4096)
-  assert(late == nil and why!.kind == "timeout", tostring(why))
-  local again, still = response:read(4096)
-  assert(again == nil and still!.kind == "timeout", tostring(still))
+--- An open response whose body, all here already, is `packed` in zstd.
+local function here(packed: string, timeout_ns: integer): Http.Response
+  return assert(Http.open(url, { timeout_ns = timeout_ns, decompress = true,
+    script = { reply("200 OK", "Content-Encoding: zstd\r\n", packed) } }))
 end
 
---- Decoding a body that is here already waits for nothing by itself.
-local function test_decompress_lets_the_other_tasks_of_its_run_go_on()
-  local body = encoded("zstd", ("\0"):rep(64 << 20))
+--- No read of the connection meets the time limit: the decoding does.
+local function test_decompress_holds_to_the_requests_time_limit()
+  local time <close> = Testing.hold()
+  local response <close> = here(encoded("zstd", ("\0"):rep(4 << 20)), Clock.seconds(2))
+  assert(#Test.chunk(response) > 0)
+  assert(Clock.sleep(Clock.seconds(3)))
+  for _ = 1, 2 do
+    local late, why = response:read(4096)
+    assert(late == nil and why.kind == "timeout", tostring(why))
+  end
+  assert(time:passed() == Clock.seconds(3))
+end
+
+local function test_a_decoded_body_read_to_its_end_stays_ended_past_the_time_limit()
+  local _time <close> = Testing.hold()
+  local response <close> = here(encoded("zstd", "x"), Clock.seconds(2))
+  assert(Test.chunk(response) == "x")
+  assert(response:read() == false)
+  assert(Clock.sleep(Clock.seconds(3)))
+  assert(response:read() == false)
+end
+
+--- One read, which finds nothing to give: a body of empty frames, all
+--- here already.
+local function test_a_read_that_decodes_to_nothing_lets_the_other_tasks_go_on()
+  local empty = encoded("zstd", "")
   local turns = 0
   Poll.run(function()
     local over = false
@@ -1306,18 +1322,45 @@ local function test_decompress_lets_the_other_tasks_of_its_run_go_on()
         local _, _ = Clock.sleep(Clock.ms(1))
       end
     end)
-    local response <close> = assert(Http.open(url, { timeout_ns = Clock.seconds(60), decompress = true,
-      script = { reply("200 OK", "Content-Encoding: zstd\r\n", body) } }))
+    local response <close> = here(empty:rep((4 << 20) // #empty), Clock.seconds(60))
     turns = 0
-    while true do
-      local chunk, why = response:read(4096)
-      assert(chunk ~= nil, tostring(why))
-      if chunk == false then break end
-    end
+    assert(response:read() == false)
     over = true
     assert(beside:join())
   end)
   assert(turns > 1, tostring(turns))
+end
+
+local function test_a_cancel_ends_a_read_of_a_body_being_decoded()
+  Poll.run(function()
+    local response <close> = here(encoded("zstd", ("\0"):rep(4 << 20)), Clock.seconds(60))
+    local task = Poll.spawn(function()
+      while true do
+        local chunk, why = response:read(4096)
+        if chunk == nil then
+          assert(why.kind == "cancelled", tostring(why))
+          return
+        end
+        assert(chunk ~= false, "the cancel ended no read")
+        local _, _ = Clock.sleep(0)
+      end
+    end)
+    assert(Clock.sleep(Clock.ms(1)))
+    task:cancel()
+    assert(task:join())
+  end)
+end
+
+local function test_a_caught_signal_ends_a_read_of_a_body_being_decoded()
+  local response <close> = here(encoded("zstd", ("\0"):rep(4 << 20)), Clock.seconds(60))
+  assert(#Test.chunk(response) > 0)
+  local guard = assert(Signal.guard())
+  assert(sys.kill(sys.getpid(), sys.SIGINT))
+  local cut, why = response:read(4096)
+  local _ = assert(guard:release())
+  assert(cut == nil and why.kind == "cancelled", tostring(why))
+  local more, still = response:read(4096)
+  assert(more ~= nil and more ~= false, tostring(still))
 end
 
 local function test_without_decompress_the_body_comes_as_sent()
