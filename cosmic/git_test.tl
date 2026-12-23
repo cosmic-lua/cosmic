@@ -1621,6 +1621,135 @@ local function test_add_refuses_what_a_filter_would_change(tmp: string)
   assert(crlf:add({ "lone.txt" }))
 end
 
+--- A macro stands for its settings by its last definition, wherever a later line does not say, as git ranks them;
+--- macros that name each other many times over settle each name once, and one below the top is none.
+local function test_attribute_macros_as_git_expands_them(tmp: string)
+  local root = scratch(tmp)
+  local lines: mut {string} = { "[attr]m0 ident", "*.txt m40", "*.off m40 -ident", "*.late later", "[attr]later ident",
+    "*.un m40", "*.un -m40", "*.bin binary", "[attr] -text ident" }
+  for i = 1, 40 do
+    lines[#lines + 1] = ("[attr]m%d m%d m%d"):format(i, i - 1, i - 1)
+  end
+  put(root, ".gitattributes", table.concat(lines, "\n") .. "\n")
+  put(root, "sub/.gitattributes", "[attr]low ident\n*.low low\n")
+  for _, path in ipairs({ "x.txt", "x.off", "x.late", "x.un", "sub/x.low" }) do
+    put(root, path, "$Id$\n")
+  end
+  put(root, "x.bin", "a\r\n")
+  local config = assert(Fs.read(root .. "/.git/config"))
+  put(root, ".git/config", config .. "[core]\n\tautocrlf = true\n")
+  local repo = assert(Git.open(root))
+  for _, path in ipairs({ "x.txt", "x.late" }) do
+    local made, why = repo:add({ path })
+    assert(made == nil and tostring(why):find("ident", 1, true) ~= nil, path .. ": " .. tostring(why))
+  end
+  -- A `[attr]` with no name joined to it is a pattern: a file of one of its letters.
+  put(root, "r", "$Id$\n")
+  local one, one_why = repo:add({ "r" })
+  assert(one == nil and tostring(one_why):find("ident", 1, true) ~= nil, tostring(one_why))
+  assert(repo:add({ "x.off", "x.un", "x.bin", "sub/x.low" }))
+  -- info/attributes ranks above the worktree's files, its macros too.
+  put(root, ".git/info/attributes", "[attr]later text\n")
+  assert(repo:add({ "x.late" }))
+end
+
+--- What git ignores of a line that ends in spaces: a backslash keeps the first of them, unless it is quoted itself.
+local function test_ignore_lines_that_end_in_spaces(tmp: string)
+  local root = tmp .. "/repo"
+  empty(root, "main")
+  put(root, ".gitignore", "plain   \nkept\\  \nslash\\\\  \n   \n")
+  for _, name in ipairs({ "plain", "kept ", "kept", "slash\\" }) do
+    put(root, name, "")
+  end
+  local listed = assert(assert(Git.open(root)):status()).untracked
+  assert(table.concat(listed, ",") == ".gitignore,kept", table.concat(listed, ","))
+end
+
+--- What git takes a bracket for where a range or a class in it is odd, as `git check-ignore` of git 2.43 told it.
+local function test_odd_brackets_as_git_reads_them(tmp: string)
+  local root = tmp .. "/repo"
+  empty(root, "main")
+  put(root, ".gitignore", "x[b-a]\ny[a-\\c]\nz[[:a]\nw[[-:]\n")
+  for _, name in ipairs({ "xa", "xb", "yb", "y\x5D", "z[", "za", "zb", "w[", "w:" }) do
+    put(root, name, "")
+  end
+  local listed = assert(assert(Git.open(root)):status()).untracked
+  assert(table.concat(listed, ",") == ".gitignore,w:,xa,y],zb", table.concat(listed, ","))
+end
+
+--- An ignore file past the most this module reads of one is refused by name, not read in part.
+local function test_a_large_ignore_file_is_refused(tmp: string)
+  local root = tmp .. "/repo"
+  empty(root, "main")
+  local repo = assert(Git.open(root))
+  for _, name in ipairs({ "sub/.gitignore", ".git/info/exclude" }) do
+    put(root, name, ("*.x\n"):rep(1 << 18))
+    assert(repo:status())
+    put(root, name, ("*.x\n"):rep(1 << 18) .. "\n")
+    local status, why = repo:status()
+    assert(status == nil and tostring(why):find("1 MiB", 1, true) ~= nil and
+        tostring(why):find(name, 1, true) ~= nil, tostring(why))
+    if name == "sub/.gitignore" then
+      local ignored, ignored_why = repo:ignored()
+      assert(ignored == nil and tostring(ignored_why):find(name, 1, true) ~= nil, tostring(ignored_why))
+    end
+    assert(Fs.remove(root .. "/" .. name))
+  end
+  -- The files that hold for one directory count together, and those beside it do not.
+  for _, dir in ipairs({ "sub", "sub/in", "beside" }) do
+    put(root, dir .. "/.gitignore", ("*.x\n"):rep(150000))
+  end
+  local status, why = repo:status()
+  assert(status == nil and tostring(why):find("sub/in/.gitignore", 1, true) ~= nil, tostring(why))
+  assert(Fs.remove(root .. "/sub/in/.gitignore"))
+  assert(repo:status())
+end
+
+--- A tree deeper than git goes (core.maxTreeDepth, 2048) is refused, and one as deep is read.
+local function test_a_tree_past_gits_depth_is_refused(tmp: string)
+  local root = tmp .. "/repo"
+  empty(root, "main")
+  local tree = GitFixture.loose(root, "tree", "100644 f\0" .. Codec.unhex(GitFixture.loose(root, "blob", "x"))!)
+  for _ = 1, 2047 do
+    tree = GitFixture.loose(root, "tree", "40000 d\0" .. Codec.unhex(tree)!)
+  end
+  local repo = assert(Git.open(root))
+  local whole = GitFixture.loose_commit(root, { { "40000", "d", tree } })
+  assert(assert(repo:files(whole))[("d/"):rep(2048) .. "f"] ~= nil)
+  local long, long_why = repo:worktree_add(tmp .. "/w", whole)
+  assert(long == nil and tostring(long_why):find("longer than 4095 bytes", 1, true) ~= nil, tostring(long_why))
+  local deeper = GitFixture.loose(root, "tree", "40000 d\0" .. Codec.unhex(tree)!)
+  local files, why = repo:files(GitFixture.loose_commit(root, { { "40000", "d", deeper } }))
+  assert(files == nil and tostring(why):find("more than 2048 directories deep", 1, true) ~= nil, tostring(why))
+  local made, add_why = repo:worktree_add(tmp .. "/w", GitFixture.loose_commit(root, { { "40000", "d", deeper } }))
+  assert(made == nil and tostring(add_why):find("2048", 1, true) ~= nil, tostring(add_why))
+end
+
+--- An add ends at its time limit, and one a file is too large for is refused before it is read; neither leaves the
+--- index's lock.
+local function test_an_add_that_fails_leaves_no_lock(tmp: string)
+  local root = scratch(tmp)
+  local repo = assert(Git.open(root))
+  put(root, "a.txt", "changed\n")
+  local made, why = repo:add({ "a.txt" }, { timeout_ns = 0 })
+  assert(made == nil and why.kind == "timeout", tostring(why))
+  assert(not assert(Fs.status(root .. "/.git/index.lock")).exists)
+  put(root, "large", "")
+  local fd = assert(sys.open(root .. "/large", sys.O_WRONLY))
+  assert(sys.ftruncate(fd, 200 << 30))
+  assert(sys.close(fd))
+  made, why = repo:add({ "large" })
+  assert(made == nil and tostring(why):find("256 MiB", 1, true) ~= nil, tostring(why))
+  assert(not assert(Fs.status(root .. "/.git/index.lock")).exists)
+  assert(Fs.remove(root .. "/large"))
+  put(root, ".gitattributes", ("*.x y\n"):rep(200000))
+  made, why = repo:add({ "a.txt" })
+  assert(made == nil and tostring(why):find("past 1 MiB", 1, true) ~= nil, tostring(why))
+  assert(assert(repo:status()).filtered[1] == "a.txt")
+  assert(Fs.remove(root .. "/.gitattributes"))
+  assert(repo:add({ "a.txt" }, { timeout_ns = 60000000000 }))
+end
+
 --- Benches. A copy of the scratch repository with 100 files more and 30 commits more on `main`, each of one changed
 --- file: opening it, `status`, `log`, a revision, the packed first commit's tree and a blob of it, an add, a commit and
 --- a checkout.
