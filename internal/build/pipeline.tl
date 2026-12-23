@@ -142,8 +142,9 @@ local record Pipeline
     --- the results declared is as often mended in the declaration, which a finding of the other module would rest on.
     --- Absent for a module that was written.
     standing: mut {string: boolean}
-    --- The modules the caller has yet to write: the table it last gave [`Pipeline.forget`]; nil before it has said, and what the first
-    --- module requires is then held until it does.
+    --- The modules the caller has yet to write, which it sets before it compiles one and takes from as it goes: a compile
+    --- retires what its module requires as it lowers it, but these. Nil where the caller does not say, and what a module
+    --- requires is then held.
     mut rest?: {string: boolean}
   end
 
@@ -969,29 +970,16 @@ function Pipeline.took(m: Module, built: Pipeline.Built)
   built.build:retire(m.path)
 end
 
-local record Paced
-  mut limit?: number
-end
-local paced: Paced = {}
-
---- Retires every module `built` holds but those `rest` names: what a copy of the process that compiles some of the
---- tree's modules calls after each, having lowered modules it will never write. A module compiled after it retires what
---- it requires as it goes, but those `rest` names then: the caller may take from `rest`, and adds none to it.
-function Pipeline.forget(built: Pipeline.Built, rest: {string: boolean})
-  built.rest = rest
+--- Retires every module `built` holds but those its `rest` names: what a copy of the process that compiles some of the
+--- tree's modules calls after each, having lowered modules it will never write. The caller sets `rest` before the first
+--- compile: without it that compile holds all its module requires at once.
+function Pipeline.forget(built: Pipeline.Built)
+  local rest = assert(built.rest, "the modules yet to write are set before a compile")
   built.build:retire_all(function(held: Driver.Outcome): boolean
     return rest[held.module] == true
   end)
-  -- The types of a module retired here are held weakly ([`Types.Store.types`]), and the generational collector reaches
-  -- them only in a major collection, which waits on the heap to double: a copy collects in full
-  -- once the heap grows half again past what was live.
-  local limit = paced.limit
-  if limit == nil then
-    paced.limit = TreeProgram.collected_limit()
-  elseif collectgarbage("count") > limit then
-    collectgarbage("collect")
-    paced.limit = TreeProgram.collected_limit()
-  end
+  -- The types of a module retired here are held weakly ([`Types.Store.types`]) until a full collection.
+  TreeProgram.collect_grown()
 end
 
 function Pipeline.review(m: Module, built: Pipeline.Built, hints?: ErrorRender.Hints): {Driver.Told}
