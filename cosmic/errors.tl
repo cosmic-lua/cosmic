@@ -8,6 +8,8 @@
 
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
+local String = require("cosmic.string")
+local errno = require("cosmic.errno")
 local errors = require("internal.cosmic.errors")
 local source_run = require("internal.cosmic.source_run")
 
@@ -150,6 +152,41 @@ local function lua_wrote(message: string): boolean
     line == "the value before `!` is nil"
 end
 
+--- The fields of [`cosmic.errno`], each with the message it stands for.
+local errnos: {{ name: string, message: string }} = {
+  { name = "ENOENT", message = errno.ENOENT },
+  { name = "EACCES", message = errno.EACCES },
+  { name = "EEXIST", message = errno.EEXIST },
+  { name = "ENOTDIR", message = errno.ENOTDIR },
+  { name = "EISDIR", message = errno.EISDIR },
+  { name = "ENOSPC", message = errno.ENOSPC },
+  { name = "EMFILE", message = errno.EMFILE },
+}
+
+--- What [`cosmic.errno`] says of the message the first line of `message`
+--- ends with, whole or after a `: ` (`x.toml: No such file or directory`),
+--- in the lines [`Errors.guidance`] prints; nil where it ends with none of
+--- them. A program built with `cosmic build` does not carry the library's
+--- docs, so there it is a line naming the page.
+local function errno_guidance(handles: {Sqlite.Handle}, message: string): string?
+  local line = message:match("^[^\n]*") or ""
+  for _, one in ipairs(errnos) do
+    if line == one.message or String.ends_with(line, ": " .. one.message) then
+      local symbol = "Errno." .. one.name
+      for _, handle in ipairs(handles) do
+        local rows, _ = handle:rows("SELECT text FROM main.docs WHERE module = 'cosmic.errno' AND symbol = ?1",
+          { { text = symbol } })
+        local row = if rows ~= nil then rows[1] else nil end
+        if row ~= nil then
+          return guidance_lines(symbol, row:text(1))
+        end
+      end
+      return "cosmic: cosmic docs " .. symbol .. "\n"
+    end
+  end
+  return nil
+end
+
 --- What the catalog of the one database `handle` says beneath an
 --- uncaught error's `message`, in the lines [`Errors.guidance`] prints: the
 --- best row's guidance, or nil when it has none -- no catalog, no row
@@ -263,7 +300,8 @@ end
 --- What cosmic says beneath an uncaught error's `message`, one
 --- `cosmic: ` line per line: the [`hint`] a message Lua wrote earns,
 --- ahead of the catalog, whose rows share only common words ("call",
---- "value") with such a message; else the guidance the first database
+--- "value") with such a message; else what [`cosmic.errno`] says to check,
+--- where the message ends with one of its own; else the guidance the first database
 --- in search order (a project's own ahead of the binary's) holds for
 --- the error it matches, a row's own text or a line naming the function
 --- the message came from; or nil when none matches it. The core prints
@@ -273,7 +311,12 @@ function Errors.guidance(message: string): string?
   if hint ~= nil then
     return "cosmic: hint: " .. hint .. "\n"
   end
-  for _, handle in ipairs(Store.databases()) do
+  local handles = Store.databases()
+  local checked = errno_guidance(handles, message)
+  if checked ~= nil then
+    return checked
+  end
+  for _, handle in ipairs(handles) do
     local found = Errors.guidance_in(handle, message)
     if found ~= nil then
       return found

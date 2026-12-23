@@ -142,7 +142,7 @@ end
 test_inputs.lua_loads = {
   "cmd.cosmic.dispatch", "cmd.cosmic.eval", "cmd.cosmic.stale", "cmd.cosmic.version", "internal.build.exit_status", "internal.build.help_source", "internal.build.paths",
   "internal.build.logger", "internal.build.terminal_text", "internal.build.chunk_requires", "cmd.cosmic.main", "cosmic.codec", "cosmic.env", "cosmic.failure", "cosmic.fs", "cosmic.hash", "cosmic.log",
-  "cosmic.errors", "internal.cosmic.source_run", "cosmic.removed",
+  "cosmic.errors", "cosmic.errno", "internal.cosmic.source_run", "cosmic.removed",
 }
 
 --- What `cosmic -e` and `cosmic --standalone` load beyond `lua_loads` before the chunk or file they check and
