@@ -710,8 +710,8 @@ end
 --- would show it. A [`Test.skip`] inside `fn` is caught like any raise. The
 --- call counts as a call to `assert`.
 ---
----     local why = Test.raises(function() Http.open(url, { timeout_ns = -5 }) end, "timeout_ns")
----     assert(why:find("negative", 1, true))
+---     local why = Test.raises(function() local _, _ = Http.open(url, { timeout_ns = -5 }) end, "timeout_ns")
+---     assert(why:find("must be between 0 and", 1, true))
 --- @param fn the call that must raise
 --- @param says text the message must hold; none checks only that it raised
 function Test.raises(fn: function(), says?: string): string

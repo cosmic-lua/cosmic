@@ -53,7 +53,7 @@
 --- (`cosmic docs Child.wait_any` shows it).
 ---
 --- In a task of [`Poll.run`], every wait here -- a handle's, a stream's,
---- [`Child.run`]'s, [`Child.wait_any`]'s, [`Child.end_strays`]'s -- waits
+--- [`Child.run`]'s, [`Child.wait_any`]'s -- waits
 --- through the run, and the other tasks run meanwhile; elsewhere it
 --- holds the thread. A child's exit wakes a wait once the kernel says
 --- it has exited, where the platform gives a descriptor for that (a
@@ -67,6 +67,8 @@
 --- done: its grace ([`Options.grace_ns`], 250 ms by default) and a second or
 --- so for each child that ignores SIGTERM, most of it waiting for its group
 --- to empty; a close in a finalizer holds the thread as long.
+--- [`Child.end_strays`] too goes on in a cancelled task, and returns its
+--- count.
 ---
 --- A stream redirected to "stream" is the caller's to read or write
 --- while the child runs, through the handle's `stdout_stream`,

@@ -55,13 +55,13 @@ local record test_policy
     --- a read of it, on an absolute path a host file. A grant of "rx" on a
     --- path of the tree is a read the tests may run too (`runs`).
     mut grants?: {Grant}
-    --- How far the worker is isolated. Not yet taken.
+    --- How far the worker is isolated: not yet taken, so a policy that sets it is refused.
     mut isolate?: {string}
     --- The loopback addresses the tests reach: `network` of [`Test.Needs`].
     mut loopback?: {string}
     --- The variables passed through: `env` of [`Test.Needs`].
     mut env?: {string}
-    --- The resources the tests may spend. Not yet taken.
+    --- The resources the tests may spend: not yet taken, so a policy that sets one is refused.
     mut limits?: Limits
     --- What the tests need of the host that no other field says, by name
     --- from a closed table: `portable`, `relaunch` (a program that can

@@ -1254,8 +1254,10 @@ function Fs.data_dir(name: string, opts?: Fs.CacheOptions): (string) | (nil, Fai
   return own_dir(base, { name }, opts)
 end
 
---- Removes a name: the path operation corresponding to os.remove, or
---- `unlink`. A name that is already gone is not a failure.
+--- Removes a file or a link, never what the link names: `unlink`. A name
+--- that is already gone is not a failure. A directory is refused, even an
+--- empty one, which Lua's `os.remove` would remove: [`Fs.remove_tree`]
+--- removes it.
 function Fs.remove(path: string): (true) | (nil, Failure)
   local gone, _, number = sys.unlink(path)
   if gone or number == sys.ENOENT or number == sys.ENOTDIR then
@@ -1271,7 +1273,8 @@ end
 --- while this walks, which is
 --- removed with the rest: the walk is by descriptor, from each directory
 --- to its entries. A path that is already gone is not a failure. A
---- directory that cannot be opened, or that something keeps filling,
+--- directory that cannot be opened, that something keeps filling, or that
+--- lies more than 1000 directories below `path` (errno `ENAMETOOLONG`)
 --- fails the call, with what was removed gone.
 function Fs.remove_tree(path: string): (true) | (nil, Failure)
   local removed, _, number = sys.remove_tree(path)
@@ -1477,9 +1480,8 @@ function Fs.chmod(path: string, mode: integer): (true) | (nil, Failure)
   return true
 end
 
---- The Lua io module and io.open handles are unavailable. This opens a file
---- for reading and returns it as an [`Fs.File`], whose `fd` [`Fs.take`]
---- reads: `local f <close> = assert(Fs.open_read(path))` closes it on
+--- Opens a file for reading as an [`Fs.File`], whose `fd` [`Fs.take`]
+--- reads, in place of a handle of Lua's `io.open`, which cosmic does not have: `local f <close> = assert(Fs.open_read(path))` closes it on
 --- every way out of the block. Most callers want [`Fs.read`].
 function Fs.open_read(path: string): (Fs.File) | (nil, Failure)
   local fd, why, errno = sys.open(path, sys.O_RDONLY)
