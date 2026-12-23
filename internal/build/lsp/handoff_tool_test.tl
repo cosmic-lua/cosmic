@@ -5,6 +5,7 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
+local build_paths = require("internal.build.paths")
 local protocol = require("internal.build.lsp.protocol")
 local session_fixture = require("internal.build.lsp.session_fixture")
 
@@ -13,18 +14,25 @@ Test.policy{ profiles = { "cosmic", "system" }, grants = { { path = "o/bin", let
 
 --- Serves standard input in the project it runs in, as `cosmic lsp` does, and at a save takes the tool for one the
 --- checkout has outdated and rebuilt: [`reboot.recheck`]'s part, its hook asked and the process replaced by the program
---- running `lsp`, is done here, since a test's worker sees no checkout to rebuild a tool from.
+--- running `lsp`, is done here, since a test's worker sees no checkout to rebuild a tool from. The checkout it takes the
+--- tool to be of is one beside the project, whose build directory the session is handed over in.
 local REPLACED <const> = [[
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local Stream = require("cosmic.stream")
 local bare = require("internal.build.bare")
+local build_paths = require("internal.build.paths")
+local fresh_tool = require("internal.build.fresh_tool")
 local lsp = require("internal.build.lsp")
 local session = require("internal.build.lsp.session")
+local tree = require("internal.build.tree")
 local root = assert(Fs.absolute("."))
+local checkout = root .. "/../checkout"
+local own: fresh_tool.Seen = { tool = build_paths.resolve(checkout).tool, environment = {},
+  meta = { built_from = assert(tree.built_from(checkout)) } }
 local checks = 0
-local reenter = lsp.reentry(root, function(_at: string, before_enter: function(): {string:string}?, string): integer?
+local reenter = lsp.reentry(function(_at: string, before_enter: function(): {string:string}?, string): integer?
   checks = checks + 1
   -- The open is the first check, and the save the second.
   if checks == 1 then return nil end
@@ -34,15 +42,18 @@ local reenter = lsp.reentry(root, function(_at: string, before_enter: function()
   end
   environment["COSMIC_REBOOTED"] = "1"
   error(tostring(Proc.exec({ assert(Proc.executable()), "lsp" }, { env = environment })))
-end, function() end, function(_at: string): boolean return true end)
+end, function() end, own)
 local _ = session.serve(session.new(root, { reenter = reenter }), Stream.from_fd(0), bare.out)
 error("the process was not replaced")
 ]]
 
 --- A project's session goes on in the program that replaces its process: the save that was about to be handled is
 --- handled there, against the project's modules and the text the editor holds, and so is what the editor sends after.
-local function test_a_projects_session_goes_on_in_the_program_that_replaces_its_process()
-  local root = session_fixture.project()
+local function test_a_projects_session_goes_on_in_the_program_that_replaces_its_process(tmp: string)
+  assert(Fs.mkdirs(tmp .. "/project"))
+  local root = session_fixture.made_project(tmp .. "/project")
+  assert(Fs.mkdirs(tmp .. "/checkout/core"))
+  assert(Fs.mkdirs(build_paths.resolve(tmp .. "/checkout").bin))
   assert(Fs.write(root .. "/helper.tl",
     "local record helper\nend\n\nfunction helper.twice(n: integer): integer\n  return n * 2\nend\n\nreturn helper\n"))
   local good = 'local helper = require("helper")\nlocal n: integer = helper.twice(2)\nreturn n\n'

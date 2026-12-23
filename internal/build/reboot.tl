@@ -752,7 +752,10 @@ end
 --- return. Returns nil where the tool is the tree's or the check was
 --- deferred, and otherwise the exit code of a check or a rebuild that
 --- failed, having said why on stderr: the tree is then left unchecked,
---- as nothing this tool derives of it can be trusted. `before_enter`,
+--- as nothing this tool derives of it can be trusted. Where `root` is a
+--- project, the tool is held to the checkout it was built from, as
+--- [`reboot.stale_exit`] says: that is what is checked and rebuilt, and a
+--- check deferred leaves the project staged by the tool as it is. `before_enter`,
 --- when given, is asked only once the rebuild has succeeded,
 --- immediately before the exec, and nothing is written for the
 --- successor earlier: it returns the environment entries the successor
@@ -770,7 +773,8 @@ function reboot.recheck(argv: {string}, root: string, seen?: reboot.Seen,
   entering = before_enter
   local code = reboot.stale_exit(argv, true, root, seen)
   entering = nil
-  if code ~= nil then leave_unchecked(root) end
+  -- A root that can have no build directory (one the build home is in) stages nothing, so it needs no mark.
+  if code ~= nil and directory ~= nil then unchecked_trees[directory] = true end
   return code
 end
 

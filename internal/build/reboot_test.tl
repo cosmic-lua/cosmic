@@ -775,6 +775,9 @@ local function test_a_project_run_holds_the_tool_to_the_checkout_it_was_built_fr
   -- The check dispatch makes before a file run or `test` in a project.
   local rechecked = reboot.recheck(argv, project, own)
   assert(rechecked == 3, tostring(rechecked))
+  -- A session's root need be no project: one the build directories are below has none of its own to leave unchecked.
+  local above = reboot.recheck(argv, "/", own)
+  assert(above == 3 and not reboot.unchecked("/"), tostring(above))
   -- In the checkout itself the verb's own guard checks, not this.
   local inside = reboot.checkout_exit(argv, checkout, own)
   assert(inside == nil, tostring(inside))

@@ -558,7 +558,8 @@ local function answers(s: Session, body: string, unanswered: function(): string)
         shown = s.root .. " is not built yet, so its modules " ..
           "are not found and nothing is checked: run `cosmic test` (or `cosmic build`) there"
       else
-        shown = source.unchecked(s.checker.source)
+        -- Where a rebuild failed, that is why the tree is unchecked, and it was said ([`reentering`]).
+        if not s.told_stale then shown = source.unchecked(s.checker.source) end
         if shown ~= nil then s.err("cosmic: lsp: " .. shown) end
       end
       if shown ~= nil then

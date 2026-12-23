@@ -38,7 +38,7 @@ verb.spec = {
     "2 for a command line it refuses.",
   passthrough = "it serves until its editor exits, which a case of the verb list cannot be",
   guide = "none: an editor starts it, not a person",
-  tests = { "internal.build.lsp.check_test", "internal.build.lsp.dependents_test", "internal.build.lsp.handoff_test", "internal.build.lsp.lines_test", "internal.build.lsp.protocol_test", "internal.build.lsp.session_test",
+  tests = { "internal.build.lsp.check_test", "internal.build.lsp.dependents_test", "internal.build.lsp.handoff_test", "internal.build.lsp.handoff_tool_test", "internal.build.lsp.lines_test", "internal.build.lsp.protocol_test", "internal.build.lsp.session_test",
     "internal.build.lsp.source_test", "internal.build.lsp.tool_test" },
 }
 

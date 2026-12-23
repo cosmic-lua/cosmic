@@ -18,14 +18,14 @@
 --- left for a person to remove. A command line it refuses exits 2.
 ---
 --- Its `spec` ([`cmd/cosmic/lsp.tl`]) is `bare`, since standard output is the
---- protocol's, `fresh`: in cosmic's own tree a tool older than the tree
---- rebuilds itself first, as `docs` does, and `reads`: where another run holds
---- the working database or the rebuild lock, it starts at once and rebuilds no
---- tool; where that left the tool unchecked against the tree, it stages nothing
---- for the session ([`reboot.unchecked`]) until it holds the tool to the tree
---- again. Over standard input and output it does so before each message that
---- stages the tree (in a project, to the checkout the tool was built from:
---- [`lsp.holds`]), and where the tool is older than the tree and no run holds
+--- protocol's, `fresh`: a tool older than the tree (in a project, than the
+--- checkout it was built from: [`lsp.holds`]) rebuilds itself first, as `docs`
+--- does, and `reads`: where another run holds that tree's working database or
+--- its rebuild lock, it starts at once and rebuilds no tool. Where that left
+--- the tool unchecked in cosmic's own tree, it stages nothing for the session
+--- ([`reboot.unchecked`]) until it holds the tool to the tree again; a project
+--- is staged by the tool as it is. Over standard input and output it holds the
+--- tool to the tree before each message that stages one, and where the tool is older than the tree and no run holds
 --- the locks, it is replaced in its process by the rebuilt tool, which serves
 --- the same editor and the same open documents ([`internal.build.lsp.handoff`]); a
 --- listener holds nothing to the tree after it started. Complaints go to
@@ -51,9 +51,8 @@ local record lsp
   --- Runs `cosmic lsp` on its arguments and returns its exit status ([`cmd/cosmic/lsp.tl`] registers it).
   run: function(argv: {string}): integer
   --- How a session holds its tool to the tree ([`lsp.reentry`] says how).
-  reentry: function(home: string, recheck: function(root: string, before_enter: function(): {string:string}?,
-    string): integer?, release: function(), holds: function(root: string): boolean): function(root: string,
-    state: function(): handoff.Session): integer?
+  reentry: function(recheck: function(root: string, before_enter: function(): {string:string}?, string): integer?,
+    release: function(), seen?: fresh_tool.Seen): function(root: string, state: function(): handoff.Session): integer?
 end
 
 local spec = Verb.spec or {}
@@ -187,46 +186,6 @@ local function socket_taken(path: string): string?
   return path .. " is a socket file already; remove it if no server is running there"
 end
 
---- How a session holds its tool to the tree ([`session.Options`]'s `reenter`),
---- given `recheck`, the check of the tool ([`reboot.recheck`]), and `release`,
---- what lets this process rebuild again ([`reboot.release_entry`]). Where `holds`
---- ([`lsp.holds`]) says no, no tool is held to a tree. `recheck` is given the hook
---- that, once a rebuild has succeeded and immediately before the exec, writes
---- the session for the successor under a fresh nonce ([`internal.build.lsp.handoff`])
---- and hands the nonce on in its environment, so no file is left by a process
---- that dies during the rebuild; a session that cannot be written is not handed
---- over, and the check fails. It is removed again where the process was not
---- replaced. `release` is called once the first check has returned, not before:
---- a process a reboot entered refuses to rebuild again until then, so a tool
---- that is still stale after a rebuild cannot replace itself in a loop on the
---- message it was handed.
-function lsp.reentry(home: string, recheck: function(root: string,
-                       before_enter: function(): {string:string}?, string): integer?,
-                     release: function(), holds: function(root: string): boolean): function(root: string,
-                       state: function(): handoff.Session): integer?
-  local released = false
-  return function(root: string, state: function(): handoff.Session): integer?
-    local code: integer? = nil
-    if holds(root) then
-      local written = ""
-      code = recheck(root, function(): {string:string}?, string
-        local nonce, why = handoff.nonce()
-        if nonce == nil then return nil, why end
-        local put, put_why = handoff.put(home, nonce, state())
-        if not put then return nil, put_why end
-        written = nonce
-        return { COSMIC_LSP_HANDOFF = nonce }, ""
-      end)
-      if written ~= "" then handoff.drop(home, written) end
-    end
-    if not released then
-      released = true
-      release()
-    end
-    return code
-  end
-end
-
 --- Whether a session of the tree at `root` has a tool to hold to a tree: `root` is cosmic's own, or the tool is the
 --- own tool of the checkout it was built from ([`fresh_tool.checkout`]), which [`reboot.recheck`] holds it to from a
 --- project. A release, or a copy of a tool run from outside its checkout's build directory, is held to none in a project.
@@ -234,6 +193,51 @@ end
 function lsp.holds(root: string, seen?: fresh_tool.Seen): boolean
   local standing, _ = reboot.standing(root, seen)
   return standing ~= nil and (standing.own or fresh_tool.checkout(seen) ~= nil)
+end
+
+--- How a session holds its tool to the tree ([`session.Options`]'s `reenter`),
+--- given `recheck`, the check of the tool ([`reboot.recheck`]), and `release`,
+--- what lets this process rebuild again ([`reboot.release_entry`]). A tool held
+--- to no tree ([`lsp.holds`]) is not checked. `recheck` is given the hook
+--- that, once a rebuild has succeeded and immediately before the exec, writes
+--- the session for the successor under a fresh nonce ([`internal.build.lsp.handoff`])
+--- and hands the file's path on in its environment, so no file is left by a process
+--- that dies during the rebuild; a session that cannot be written is not handed
+--- over, and the check fails. It is removed again where the process was not
+--- replaced. `release` is called once the first check has returned, not before:
+--- a process a reboot entered refuses to rebuild again until then, so a tool
+--- that is still stale after a rebuild cannot replace itself in a loop on the
+--- message it was handed.
+--- @param seen how a test has the check see the running tool ([`fresh_tool.Seen`])
+function lsp.reentry(recheck: function(root: string, before_enter: function(): {string:string}?, string): integer?,
+                     release: function(), seen?: fresh_tool.Seen): function(root: string,
+                       state: function(): handoff.Session): integer?
+  local released = false
+  return function(root: string, state: function(): handoff.Session): integer?
+    local code: integer? = nil
+    if lsp.holds(root, seen) then
+      local written = ""
+      code = recheck(root, function(): {string:string}?, string
+        -- The checkout as it stands now: it may have come back since the session started.
+        local home = fresh_tool.checkout(seen)
+        if home == nil then return nil, "the checkout this tool was built from is gone" end
+        local nonce, why = handoff.nonce()
+        if nonce == nil then return nil, why end
+        local put, put_why = handoff.put(home, nonce, state())
+        if put == nil then return nil, put_why end
+        written = put
+        return { COSMIC_LSP_HANDOFF = put }, ""
+      end)
+      if written ~= "" then
+        local _, _ = Fs.remove(written)
+      end
+    end
+    if not released then
+      released = true
+      release()
+    end
+    return code
+  end
 end
 
 --- Runs the command line `argv`, `lsp` at slot 1, and returns the exit
@@ -267,16 +271,14 @@ function lsp.run(argv: {string}): integer
   end
   if #listeners == 0 then
     local input = Stream.from_fd(0)
-    -- A tool held to no checkout is replaced by none, so where it would write a session is never asked.
-    local home = fresh_tool.checkout() or root
-    local options: session.Options = { reenter = lsp.reentry(home, function(at: string, before_enter: function(): {string:string}?, string): integer?
+    local options: session.Options = { reenter = lsp.reentry(function(at: string, before_enter: function(): {string:string}?, string): integer?
       return reboot.recheck(argv, at, nil, before_enter)
-    end, reboot.release_entry, function(at: string): boolean return lsp.holds(at) end) }
+    end, reboot.release_entry) }
     local resumed: session.State? = nil
     -- A tool a reboot entered serves the session its predecessor handed over,
     -- if it left one, the file its environment names.
     if reboot.entered() then
-      local state, why = handoff.take(home, Env.read("COSMIC_LSP_HANDOFF"))
+      local state, why = handoff.take(fresh_tool.checkout() or root, Env.read("COSMIC_LSP_HANDOFF"))
       if why ~= "" then
         complain(why)
         return bare.failed

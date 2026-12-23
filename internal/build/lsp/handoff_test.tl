@@ -12,6 +12,7 @@ local build_paths = require("internal.build.paths")
 local fresh_tool = require("internal.build.fresh_tool")
 local handoff = require("internal.build.lsp.handoff")
 local lsp = require("internal.build.lsp")
+local reboot = require("internal.build.reboot")
 local protocol = require("internal.build.lsp.protocol")
 local session_fixture = require("internal.build.lsp.session_fixture")
 local tree = require("internal.build.tree")
@@ -134,57 +135,58 @@ local function session_of(root: string, pid: integer): handoff.Session
     documents = { { uri = "file://" .. root .. "/a.tl", text = "é\n" } }, input = protocol.frame('{"a":1}') }
 end
 
---- A session is written for the exec that is to follow, under a nonce its successor is told, and read once, by that
---- successor alone: the file is gone as it is read, and one of another version or with no absolute root is refused.
+--- A session is written for the exec that is to follow, under a nonce, and read once, by the successor told its path: the
+--- file is gone as it is read, and a file that is not there, one of another version or one with no absolute root is refused.
 local function test_a_handoff_is_read_once_and_only_as_written()
-  local launch = session_fixture.project()
+  local home = session_fixture.project()
   local pid = sys.getpid()
   local nonce = assert(handoff.nonce())
-  assert(handoff.put(launch, nonce, session_of(launch, pid)))
-  local taken, trouble = handoff.take(launch, nonce)
+  local file = assert(handoff.put(home, nonce, session_of(home, pid)))
+  assert(Fs.dirname(file) == directory_of(home), file)
+  local taken, trouble = handoff.take(home, file)
   assert(taken ~= nil, trouble)
-  assert(taken.root == launch and taken.watch and taken.lazy and not taken.snippets and taken.nonce == nonce)
+  assert(taken.root == home and taken.watch and taken.lazy and not taken.snippets and taken.nonce == nonce)
   assert(assert(taken.documents[1]).text == "é\n" and taken.input == protocol.frame('{"a":1}'))
-  local again, again_trouble = handoff.take(launch, nonce)
-  assert(again == nil and again_trouble == "", "a handoff is read twice")
+  local again, again_trouble = handoff.take(home, file)
+  assert(again == nil and again_trouble:find(file, 1, true) ~= nil, "a file that is gone is no session: " .. again_trouble)
 
-  local old = session_of(launch, pid)
+  local old = session_of(home, pid)
   local newer: handoff.Session = { version = handoff.version() + 1, pid = old.pid, nonce = "", root = old.root,
     encoding = old.encoding, watch = false, snippets = false, lazy = false, told_outside = false, documents = {},
     input = "" }
-  assert(handoff.put(launch, nonce, newer))
-  local refused, why = handoff.take(launch, nonce)
+  local refused, why = handoff.take(home, (assert(handoff.put(home, nonce, newer))))
   assert(refused == nil and why:find("version", 1, true) ~= nil, why)
 
   local loose = session_of("relative", pid)
-  assert(handoff.put(launch, nonce, loose))
-  local relative, relative_why = handoff.take(launch, nonce)
+  local relative, relative_why = handoff.take(home, (assert(handoff.put(home, nonce, loose))))
   assert(relative == nil and relative_why:find("absolute", 1, true) ~= nil, relative_why)
-
-  assert(handoff.put(launch, nonce, old))
-  handoff.drop(launch, nonce)
-  local dropped, dropped_why = handoff.take(launch, nonce)
-  assert(dropped == nil and dropped_why == "", "a handoff dropped was read")
 end
 
 --- A file a process of this pid left, dying between its write and its exec, is no handoff to a process that was not
---- told its nonce, whether it was told none or another: it is refused, and removed unread, since it holds an editor's
---- unsaved text.
+--- told its path, whether it was told none or another: it is refused, and removed unread, since it holds an editor's
+--- unsaved text. A path that is no file of this process's is not read, nor removed.
 local function test_a_file_left_at_this_pid_is_refused_and_removed()
-  local launch = session_fixture.project()
-  local directory = directory_of(launch)
+  local home = session_fixture.project()
   local pid = sys.getpid()
   local left = assert(handoff.nonce())
-  assert(handoff.put(launch, left, session_of(launch, pid)))
-  local file = directory .. "/lsp-handoff-" .. tostring(pid) .. "-" .. left .. ".json"
+  local file = assert(handoff.put(home, left, session_of(home, pid)))
   assert(assert(Fs.status(file)).exists)
-  local none, none_why = handoff.take(launch, nil)
-  assert(none == nil and none_why == "", "a file was taken with no nonce")
+  local none, none_why = handoff.take(home, nil)
+  assert(none == nil and none_why == "", "a file was taken with no path")
   assert(not assert(Fs.status(file)).exists, "the file was left")
-  assert(handoff.put(launch, left, session_of(launch, pid)))
-  local other, other_why = handoff.take(launch, (assert(handoff.nonce())))
-  assert(other == nil and other_why == "", "a file was taken under another nonce")
+  assert(handoff.put(home, left, session_of(home, pid)))
+  local another = directory_of(home) .. "/lsp-handoff-" .. tostring(pid) .. "-" .. assert(handoff.nonce()) .. ".json"
+  local other, other_why = handoff.take(home, another)
+  assert(other == nil and other_why ~= "", "a file was taken under another nonce")
   assert(not assert(Fs.status(file)).exists, "the file was left")
+  local foreign = directory_of(home) .. "/lsp-handoff-1-abcd.json"
+  assert(Fs.write(foreign, "{}"))
+  for _, path in ipairs({ foreign, "lsp-handoff-" .. tostring(pid) .. "-abcd.json", home .. "/main.tl" }) do
+    local wrong, wrong_why = handoff.take(home, path)
+    assert(wrong == nil and wrong_why:find("no session handed to this process", 1, true) ~= nil, path .. ": " .. wrong_why)
+  end
+  assert(assert(Fs.status(foreign)).exists, "another process's file was removed")
+  local _, _ = Fs.remove(foreign)
 end
 
 --- A write removes the files of a process that is gone, and leaves those of one that is not.
@@ -195,76 +197,106 @@ local function test_a_put_sweeps_the_files_of_dead_processes()
   local alive = directory .. "/lsp-handoff-1-abcd.json"
   assert(Fs.write(dead, "{}"))
   assert(Fs.write(alive, "{}"))
-  local nonce = assert(handoff.nonce())
-  assert(handoff.put(launch, nonce, session_of(launch, sys.getpid())))
+  local file = assert(handoff.put(launch, (assert(handoff.nonce())), session_of(launch, sys.getpid())))
   assert(not assert(Fs.status(dead)).exists, "a dead process's file was left")
   assert(assert(Fs.status(alive)).exists, "a live process's file was removed")
-  handoff.drop(launch, nonce)
+  local _, _ = Fs.remove(file)
   local _, _ = Fs.remove(alive)
 end
 
---- The session is built and written only where the process is to be replaced, just before the exec, with a nonce
---- handed on; a process that was not replaced removes its file. A process a reboot entered is let rebuild again once
---- its first check has returned, not before, so a rebuild that never converges is refused at the first message it was
---- handed (the check says stale) and cannot replace the process in a loop.
-local function test_the_session_is_written_only_for_an_exec_and_the_entry_released_after_the_first_check()
-  local launch = session_fixture.project()
+--- A checkout in `tmp`, and its own tool as a check sees it.
+local function own_tool(tmp: string): string, fresh_tool.Seen
+  local checkout = tmp .. "/checkout"
+  assert(Fs.mkdirs(checkout .. "/core"))
+  local layout = build_paths.resolve(checkout)
+  assert(Fs.mkdirs(layout.bin))
+  return checkout, { tool = layout.tool, environment = {}, meta = { built_from = assert(tree.built_from(checkout)) } }
+end
+
+--- The session is built and written only where the process is to be replaced, just before the exec, in the build
+--- directory of the tool's checkout whatever project the session is of, its path handed on; a process that was not
+--- replaced removes its file. A process a reboot entered is let rebuild again once its first check has returned, not
+--- before, so a rebuild that never converges is refused at the first message it was handed (the check says stale) and
+--- cannot replace the process in a loop.
+local function test_the_session_is_written_only_for_an_exec_and_the_entry_released_after_the_first_check(tmp: string)
+  local checkout, own = own_tool(tmp)
+  local project = tmp .. "/project"
+  assert(Fs.mkdirs(project))
   local log: mut {string} = {}
   local built = 0
   local function state(): handoff.Session
     built = built + 1
-    return session_of(launch, sys.getpid())
+    return session_of(project, sys.getpid())
   end
-  local nonces: mut {string} = {}
+  local files: mut {string} = {}
+  local gone = ""
   local function recheck(_root: string, before_enter: function(): {string:string}?, string): integer?
     log[#log + 1] = "recheck"
     -- A check that finds the tool fresh never asks.
     if #log == 1 then return 3 end
     local env, why = before_enter()
-    assert(env ~= nil, why)
-    local given = assert(env["COSMIC_LSP_HANDOFF"])
-    nonces[#nonces + 1] = given
-    local file = directory_of(launch) .. "/lsp-handoff-" .. tostring(sys.getpid()) .. "-" .. assert(nonces[1]) .. ".json"
+    if env == nil then
+      gone = why
+      return 3
+    end
+    local file = assert(env["COSMIC_LSP_HANDOFF"])
+    files[#files + 1] = file
+    assert(Fs.dirname(file) == directory_of(checkout), file)
     assert(assert(Fs.status(file)).exists, "nothing was written for the exec")
     -- The exec failed, as it returns only then.
     return 3
   end
   local function release() log[#log + 1] = "release" end
-  local holding = lsp.reentry(launch, recheck, release, function(_root: string): boolean
-    return true
-  end)
-  assert(holding("/x", state) == 3)
+  local holding = lsp.reentry(recheck, release, own)
+  assert(holding(project, state) == 3)
   assert(built == 0, "the session was built for a check that found nothing to replace")
   assert(table.concat(log, ",") == "recheck,release", table.concat(log, ","))
-  assert(holding("/x", state) == 3)
+  assert(holding(project, state) == 3)
   assert(built == 1 and table.concat(log, ",") == "recheck,release,recheck", table.concat(log, ","))
-  local file = directory_of(launch) .. "/lsp-handoff-" .. tostring(sys.getpid()) .. "-" .. assert(nonces[1]) .. ".json"
-  assert(not assert(Fs.status(file)).exists, "a process that was not replaced left its file")
-  local first = assert(nonces[1])
-  assert(first:match("^%x+$") ~= nil and #first >= 16)
+  assert(not assert(Fs.status(assert(files[1]))).exists, "a process that was not replaced left its file")
+  -- A checkout that goes away during its rebuild has no directory for the session, which is not handed over.
+  local vanishing = lsp.reentry(function(root: string, before_enter: function(): {string:string}?, string): integer?
+    assert(Fs.remove_tree(checkout .. "/core"))
+    return recheck(root, before_enter)
+  end, release, own)
+  assert(vanishing(project, state) == 3)
+  assert(gone:find("is gone", 1, true) ~= nil and built == 1, gone)
   -- A tool held to no tree ([`lsp.holds`]) has nothing to check.
-  local foreign = lsp.reentry(launch, recheck, release, function(_root: string): boolean
-    return false
-  end)
-  assert(foreign("/x", state) == nil)
+  assert(holding(project, state) == nil and #files == 1)
 end
 
 --- The tool of a checkout is held to that checkout from a project as from the checkout itself; a copy of it run from
 --- elsewhere, and a release, which records no checkout, are held to nothing in a project, nor is any tool where the
 --- editor's root is no directory.
 local function test_a_session_in_a_project_holds_the_tool_of_a_checkout_to_it(tmp: string)
-  local checkout, project = tmp .. "/checkout", tmp .. "/project"
-  assert(Fs.mkdirs(checkout .. "/core"))
+  local checkout, own = own_tool(tmp)
+  local project = tmp .. "/project"
   assert(Fs.mkdirs(project))
-  local layout = build_paths.resolve(checkout)
-  assert(Fs.mkdirs(layout.bin))
-  local meta: {string:string} = { built_from = assert(tree.built_from(checkout)) }
-  local own: fresh_tool.Seen = { tool = layout.tool, environment = {}, meta = meta }
   assert(lsp.holds(checkout, own), "the checkout's own session is held to no tree")
   assert(lsp.holds(project, own), "a project's session is held to no checkout")
   assert(not lsp.holds(tmp .. "/none", own), "a root that is not there is held to a tree")
-  local copy: fresh_tool.Seen = { tool = tmp .. "/elsewhere/cosmic", environment = {}, meta = meta }
+  local copy: fresh_tool.Seen = { tool = tmp .. "/elsewhere/cosmic", environment = {}, meta = own.meta }
   assert(not lsp.holds(project, copy), "a copy of the tool is held to the checkout")
   local release: fresh_tool.Seen = { tool = tmp .. "/elsewhere/cosmic", environment = {}, meta = { built_from = "" } }
   assert(not lsp.holds(project, release), "a release is held to a checkout")
+end
+
+--- A project whose tool's checkout could not be rebuilt is staged by nothing, and the person is told that alone: not
+--- that another run was in the way, which is what else leaves a tree unchecked ([`source.unchecked`]).
+local function test_a_project_whose_checkout_does_not_build_is_told_why_and_nothing_else(tmp: string)
+  local checkout, own = own_tool(tmp)
+  assert(Fs.mkdirs(checkout .. "/internal/build"))
+  assert(Fs.write(checkout .. "/internal/build/importer.tl", "return {}\n"))
+  -- A tool a rebuild entered, and still older than its checkout, refuses to rebuild again.
+  local stale: fresh_tool.Seen = { tool = own.tool, environment = { COSMIC_REBOOTED = "1" }, meta = own.meta }
+  local root = session_fixture.project()
+  local ran = session_fixture.served_holding(root, {
+    initialize(root), open(root, "main.tl", GOOD), save(root, "main.tl"), SHUTDOWN, EXIT,
+  }, lsp.reentry(function(at: string, before_enter: function(): {string:string}?, string): integer?
+    return reboot.recheck({ "lsp" }, at, stale, before_enter)
+  end, function() end, stale))
+  assert(ran.code == 0, ran.err)
+  assert(reboot.unchecked(root), "the project was staged by a tool its checkout outdated")
+  local shown = shown_of(ran)
+  assert(#shown == 1 and assert(shown[1]):find("could not be rebuilt", 1, true) ~= nil, table.concat(shown, "\n"))
 end

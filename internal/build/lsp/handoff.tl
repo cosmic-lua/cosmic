@@ -12,16 +12,16 @@
 --- URI and the text the editor holds. A document has no version here:
 --- the session keeps none.
 ---
---- The file is `lsp-handoff-<pid>-<nonce>.json` in the build directory of
---- the checkout the tool was built from ([`fresh_tool.checkout`]), whatever
---- project the session is of and wherever the process was started, version 1. It is written only
---- once the rebuild has succeeded, immediately before the exec
---- ([`reboot.recheck`]), and the nonce, drawn afresh, is handed to the
---- successor in its environment (`COSMIC_LSP_HANDOFF`): the successor
---- reads the one file that names, and removes it as it reads it, so
---- nothing is entered by it twice, and refuses a file of another
---- version, pid or nonce, or whose `root` is not absolute. A file left
---- by a process that died before its exec holds an editor's unsaved
+--- The file, of version 1, is `lsp-handoff-<pid>-<nonce>.json` in the
+--- build directory of the checkout the tool was built from
+--- ([`fresh_tool.checkout`]), which is there whatever project the session is
+--- of. It is written only once the rebuild has succeeded, immediately before
+--- the exec ([`reboot.recheck`]), under a nonce drawn afresh, and its path is
+--- handed to the successor in its environment (`COSMIC_LSP_HANDOFF`). The
+--- successor reads that one file and removes it as it reads it, so
+--- nothing is entered by it twice, and refuses a file that is not there, one
+--- of another version, pid or nonce, or whose `root` is not absolute. A file
+--- left by a process that died before its exec holds an editor's unsaved
 --- text, so every put and every take removes those of this pid that are
 --- not the one named, those of a process that is gone and those a day
 --- old; and the process that was not replaced removes its own again.
@@ -121,47 +121,45 @@ local function sweep(directory: string, keep: string)
 end
 
 --- Writes `session` for the successor of this process, whose tool is of the checkout `home`, under `nonce`, which only that
---- successor is told ([`handoff.take`]); first it removes the files nothing is to read ([`sweep`]). False and why
+--- successor is told ([`handoff.take`]), and returns the file's path; first it removes the files nothing is to read ([`sweep`]). Nil and why
 --- where it cannot be written: the caller does not replace its process then.
-function handoff.put(home: string, nonce: string, session: handoff.Session): boolean, string
+function handoff.put(home: string, nonce: string, session: handoff.Session): string?, string
   local directory, trouble = directory_of(home)
-  if directory == nil then return false, trouble end
+  if directory == nil then return nil, trouble end
   local name = name_of(session.pid, nonce)
   sweep(directory, name)
   local bound: handoff.Session = { version = session.version, pid = session.pid, nonce = nonce, root = session.root,
     encoding = session.encoding, watch = session.watch, snippets = session.snippets, lazy = session.lazy,
     told_outside = session.told_outside, documents = session.documents, input = session.input }
   local text, encode_trouble = Json.encode_any(bound)
-  if text == nil then return false, tostring(encode_trouble) end
+  if text == nil then return nil, tostring(encode_trouble) end
   local wrote, why = Fs.write(directory .. "/" .. name, text, 0x180)
-  if not wrote then return false, tostring(why) end
-  return true, ""
+  if not wrote then return nil, tostring(why) end
+  return directory .. "/" .. name, ""
 end
 
---- Removes the file `put` wrote under `nonce` for this process: it was not replaced.
-function handoff.drop(home: string, nonce: string)
-  local directory, _ = directory_of(home)
-  if directory ~= nil then
-    local _, _ = Fs.remove(directory .. "/" .. name_of(sys.getpid(), nonce))
+--- The session this process was entered with, as the file `file`, the path [`handoff.put`] returned, holds it; nil and
+--- "" where `file` is nil: nothing told the process of one. The files of this pid that `file` is not are removed unread,
+--- as are the files nothing is to read ([`sweep`]): a process of this pid that died in the middle of a rebuild left one,
+--- which a reused pid is not to take for its own. The directory swept is that of `file`, or without one that of the
+--- checkout `home`. The file is removed as it is read. Nil and why where one was named and cannot be taken: the stream it
+--- holds the start of is then lost, and the process ends.
+function handoff.take(home: string, file?: string): handoff.Session?, string
+  if file == nil then
+    local directory, path_trouble = directory_of(home)
+    if directory == nil then return nil, path_trouble end
+    sweep(directory, "")
+    return nil, ""
   end
-end
-
---- The session this process was entered with, its tool of the checkout `home`, as the file `nonce` names holds it; nil
---- and "" where none was left for it, `nonce` nil (nothing told a process of one). The files of this pid that
---- `nonce` does not name are removed unread, as are the files nothing is to read ([`sweep`]): a process of this pid
---- that died in the middle of a rebuild left one, which a reused pid is not to take for its own. The file is removed
---- as it is read. Nil and why where one was named and cannot be taken: the stream it holds the start of is then lost,
---- and the process ends.
-function handoff.take(home: string, nonce?: string): handoff.Session?, string
-  local directory, path_trouble = directory_of(home)
-  if directory == nil then return nil, path_trouble end
-  local named = ""
-  if nonce ~= nil and nonce:match("^%x+$") ~= nil then named = name_of(sys.getpid(), nonce) end
-  sweep(directory, named)
-  if named == "" then return nil, "" end
-  local path = directory .. "/" .. named
-  local text, _ = Fs.read(path)
-  if text == nil then return nil, "" end
+  local path: string = file
+  local name = Fs.basename(path)
+  local nonce = name:match("^lsp%-handoff%-%d+%-(%x+)%.json$")
+  if path:sub(1, 1) ~= "/" or nonce == nil or name ~= name_of(sys.getpid(), nonce) then
+    return nil, path .. ": no session handed to this process"
+  end
+  sweep(Fs.dirname(path), name)
+  local text, read_trouble = Fs.read(path)
+  if text == nil then return nil, "the session handed over: " .. tostring(read_trouble) end
   local _, _ = Fs.remove(path)
   local session, trouble = SESSION:decode_into(text)
   if session == nil then return nil, path .. ": " .. trouble end
