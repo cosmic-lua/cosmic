@@ -16,7 +16,7 @@
 --- `print`, `error` and `assert` with a failure nothing catches. `..`
 --- takes strings alone: write `tostring(why)` where text is wanted.
 
-local sys = require("cosmic.sys")
+local errnos = require("internal.cosmic.errnos")
 
 --- What went wrong, where, and why, returned by [`Failure.new`],
 --- [`Failure.at`], [`Failure.system`], [`Failure.coded`],
@@ -120,8 +120,8 @@ end
 ---     local fd, _, errno = sys.open(path, sys.O_RDONLY)
 ---     if fd == nil then return nil, Failure.system(errno, nil, "config: open " .. path) end
 function Failure.system(errno: integer, path?: string, message?: string): Failure
-  local kind: Failure.Kind = if sys.errno_name(errno) == "ETIMEDOUT" then "timeout" else "system" end
-  return { kind = kind, message = message or sys.errno_message(errno), path = path, errno = errno, line = nil, column = nil,
+  local kind: Failure.Kind = if errnos.name(errno) == "ETIMEDOUT" then "timeout" else "system" end
+  return { kind = kind, message = message or errnos.message(errno), path = path, errno = errno, line = nil, column = nil,
     code = nil, extended_code = nil }
 end
 
