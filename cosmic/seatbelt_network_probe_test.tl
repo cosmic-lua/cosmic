@@ -377,6 +377,7 @@ local function listens(program: string, text: string, port: integer): string
     local conn, _ = Net.connect(Net.tcp("127.0.0.1", port), { timeout_ns = Clock.seconds(1.5) })
     if conn ~= nil then
       local _, _ = conn:write("ping\n")
+      local _, _ = Clock.sleep(Clock.ms(300))
       local _, _ = conn:close()
       reached = true
     end
