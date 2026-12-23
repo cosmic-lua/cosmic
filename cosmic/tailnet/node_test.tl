@@ -174,8 +174,9 @@ local record World
   mut certs: boolean
   --- Whether set-dns times out.
   mut no_dns: boolean
-  --- How the next set-dns fails, its connection broken; nil for not so.
-  mut cut_dns?: Failure
+  --- How the next set-dns requests fail, in order: with an HTTP status
+  --- as control's answer, else with the connection broken.
+  cut_dns: mut {Failure}
   --- The TXT records set-dns published, by name.
   txt: mut {string: string}
   --- Each c2n answer to `GET /vip-services`, its body, in order.
@@ -285,7 +286,7 @@ local function new_world(): World
   return {
     known = {}, pollers = {}, registers = {}, socks = {}, updates = 0, failed_updates = 0, expired = {}, refuse_renewals = 0, gone_followups = 0, lost_followups = 0, repeated_followups = 0, failed_asks = 0, refused_followups = 0, expired_links = 0, fresh_followups = 0, login_url = LOGIN_URL, links_handed = 0, register_keys = {}, failed_connects = 0, unnamed = 0, hang = false, silent_followups = 0,
     caps = {}, attributes = {}, no_hybrid = {}, initiations = {}, rate_limited = 0, rate_wait_ns = 0, rate_limited_asks = 0,
-    limits = {}, silent = false, withheld = {}, homes_reported = false, home_delay_ns = 0, own_home_hidden = false, own_expiry_hidden = false, renewals_wait = false, names = {}, vip_answers = {}, certs = false, no_dns = false, cut_dns = nil, txt = {},
+    limits = {}, silent = false, withheld = {}, homes_reported = false, home_delay_ns = 0, own_home_hidden = false, own_expiry_hidden = false, renewals_wait = false, names = {}, vip_answers = {}, certs = false, no_dns = false, cut_dns = {}, txt = {},
     derp_json = '{"Regions":{"1":{"RegionID":1,"RegionCode":"one","RegionName":"One","Nodes":[]}}}',
     filter = '[{"SrcIPs":["*"],"DstPorts":[{"IP":"*","Ports":{"First":0,"Last":65535}}]},' ..
       '{"SrcIPs":["100.64.0.0/10"],"CapGrant":[{"Dsts":["100.64.0.0/10"],' ..
@@ -666,10 +667,11 @@ local class FakeClient is Control.Client
     if known == nil or kind ~= "TXT" or not own then
       return nil, Failure.new("tailnet.control: POST /machine/set-dns answered 403: not this node's name")
     end
-    local cut = world.cut_dns
+    local cut = table.remove(world.cut_dns, 1)
     if cut ~= nil then
-      world.cut_dns = nil
-      local _, _ = self:close()
+      if (cut.code or 0) < 100 then
+        local _, _ = self:close()
+      end
       return nil, cut
     end
     if world.no_dns then
@@ -1173,12 +1175,67 @@ local function test_a_set_dns_cut_off_is_asked_again(tmp: string)
     local wiki, certs = certified(world, tmp .. "/" .. tostring(i))
     Poll.run(function()
       assert(wiki:up(WAIT))
-      world.cut_dns = way
+      world.cut_dns[1] = way
       assert(certs:load())
-      assert(world.cut_dns == nil)
+      assert(#world.cut_dns == 0)
       wiki:close()
     end)
   end
+end
+
+--- A set-dns is asked again once, and not at all where control answered
+--- it: the load fails, and the next is left to its caller.
+local function test_a_set_dns_is_asked_again_once_and_never_past_an_answer(tmp: string)
+  local _time <close> = HeldClock.hold()
+  local broke = Failure.new("h2: the server closed the connection")
+  local answer = Failure.coded("tailnet.control: POST /machine/set-dns answered 403: no", 403)
+  for i, c in ipairs({ { ways = { broke, broke, broke }, left = 1 }, { ways = { answer, broke }, left = 1 } }) do
+    local world = new_world()
+    local wiki, certs = certified(world, tmp .. "/" .. tostring(i))
+    Poll.run(function()
+      assert(wiki:up(WAIT))
+      for _, way in ipairs(c.ways) do
+        world.cut_dns[#world.cut_dns + 1] = way
+      end
+      local loaded, _ = certs:load()
+      assert(not loaded and #world.cut_dns == c.left, tostring(i) .. ": " .. tostring(#world.cut_dns))
+      wiki:close()
+    end)
+  end
+end
+
+--- The names of one load wait for control together, not each in turn.
+local function test_a_load_of_two_names_waits_for_control_once(tmp: string)
+  local _time <close> = HeldClock.hold()
+  local world = new_world()
+  world.certs = true
+  local ca = acme_fixture.new_server()
+  ca.check = function(_domain: string, _token: string): string return "valid" end
+  local host = Tailnet.new(options(world, "media-node", 2, { tags = { "tag:media" } }))
+  local _miles <close> = assert(host:listen_service("svc:miles", 443))
+  local _tv <close> = assert(host:listen_service("svc:tv", 443))
+  local certs = host:certs({
+    domains = { "miles.example.ts.net", "tv.example.ts.net" }, dir = tmp .. "/certs",
+    directory = acme_fixture.BASE .. "/directory", request = ca.request, pause = acme_fixture.no_pause,
+    settle_ns = 0, ca_classical = true,
+  })
+  Poll.run(function()
+    assert(host:up(WAIT))
+    while #assert(host:status()).cert_domains < 3 do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    world.failed_connects = math.maxinteger
+    drop_control(world)
+    while not away(host) do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    local began = Clock.monotonic_ns()
+    local loaded, why = certs:load()
+    local waited = Clock.monotonic_ns() - began
+    assert(not loaded and select(2, why:gsub("waiting to reconnect to control", "")) == 2, why)
+    assert(waited >= Clock.minutes(3) and waited < Clock.minutes(4), tostring(waited))
+    host:close()
+  end)
 end
 
 --- A name the map does not list yet, as a Service's before control

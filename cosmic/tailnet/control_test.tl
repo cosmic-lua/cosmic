@@ -407,6 +407,37 @@ local function test_set_dns_asks_control_for_the_record()
     table.concat(seen, ","))
 end
 
+--- A server that sends GOAWAY but leaves the map poll open takes no more
+--- requests: the first it refuses ends the client, and the poll with it.
+local function test_a_request_refused_after_goaway_ends_the_client()
+  local control, machine, node, disco = TailKey.generate(), TailKey.generate(), TailKey.generate(), TailKey.generate()
+  local self_json = ('{"Node":{"ID":1,"Key":"%s","Addresses":[]}}'):format(TailKey.public_text("node", node.public))
+  local asked = 0
+  local handle = function(p: Peer, r: Request)
+    asked = asked + 1
+    respond(p, r.stream, 200, message(self_json), true)
+    send(p, H2.GOAWAY, 0, 0, string.pack(">I4I4", r.stream, H2.NO_ERROR))
+  end
+  with_server(control, 1, handle, "", function(url: string)
+    local client = assert(Control.connect({ url = url, machine = machine, control_key = control.public }))
+    local mapped = Poll.notifier()
+    local poll = Poll.spawn(function()
+      local _, _ = client:poll({ node = node, disco = disco.public, hostname = "x", compress = true,
+        on_netmap = function(_: ControlMap.NetMap)
+          mapped:notify_all()
+        end })
+    end)
+    assert(mapped:wait(LIMIT))
+    -- The GOAWAY follows the map: a request sent before it is read is
+    -- refused by it, and one after is not sent.
+    local ok, why = client:set_dns(node.public, "_acme-challenge.wiki.example.ts.net", "TXT", "abc", LIMIT)
+    assert(ok == nil and why.code == H2.REFUSED_STREAM, why!.message)
+    assert(poll:join(LIMIT), "the map poll outlived the connection's use")
+    assert(client:close())
+  end)
+  assert(asked == 1, tostring(asked))
+end
+
 --- A map stream that goes quiet past the watchdog fails, as Go's does.
 local function test_a_quiet_map_stream_trips_the_watchdog()
   local control, machine, node, disco = TailKey.generate(), TailKey.generate(), TailKey.generate(), TailKey.generate()
