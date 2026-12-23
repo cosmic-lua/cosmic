@@ -455,7 +455,7 @@ local function test_an_identity_is_not_shown_to_another_origin_a_redirect_leads_
   local troubles = assert(Server.serving({
     listening = { a, b },
     tls = Tls.certs(Tls.static({ TlsFixture.pair("b") }),
-      { alpn = { "h2" }, clients = { ca = TlsFixture.read("client-ca.pem"), required = false } }),
+      { alpn = { "h2", "http/1.1" }, clients = { ca = TlsFixture.read("client-ca.pem"), required = false } }),
     handle = function(req: Server.Request): Server.Reply
       local info = req.tls
       local peer = info and info.peer
@@ -467,15 +467,18 @@ local function test_an_identity_is_not_shown_to_another_origin_a_redirect_leads_
       return { status = 200, body = "ok" }
     end,
   }, function(_: Net.Address)
-    local got = assert(Http.get(a_base .. "/", {
-      timeout_ns = TIMEOUT, version = "2", roots = "none", ca = TlsFixture.read("ca.pem"),
-      identity = TlsFixture.pair("client"),
-    }))
-    assert(got.status == 200 and got.body == "ok", got.body)
+    local versions: {Http.Version} = { "1.1", "2" }
+    for _, version in ipairs(versions) do
+      local got = assert(Http.get(a_base .. "/", {
+        timeout_ns = TIMEOUT, version = version, roots = "none", ca = TlsFixture.read("ca.pem"),
+        identity = TlsFixture.pair("client"),
+      }))
+      assert(got.status == 200 and got.body == "ok", got.body)
+    end
   end))
   assert(#troubles == 0, table.concat(troubles, "\n"))
   local said = table.concat(seen, ", ")
-  assert(said == "/ client, /b none, /back client", said)
+  assert(said == ("/ client, /b none, /back client, "):rep(2):sub(1, -3), said)
 end
 
 --- `opts.pin` names the key of the URL's origin: a redirect to another

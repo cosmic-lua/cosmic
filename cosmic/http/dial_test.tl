@@ -4,6 +4,7 @@
 --- fixtures are testdata/tls's; its README says how they were made.
 
 local Clock = require("cosmic.clock")
+local Compress = require("cosmic.compress")
 local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Http = require("cosmic.http")
@@ -119,6 +120,29 @@ local function test_a_request_goes_over_a_dialed_stack_connection()
   assert(table.concat(asked, ",") == "peer.test:80,peer.test:80", table.concat(asked, ","))
   assert(table.concat(seen, ",") == "POST /echo peer.test 100.64.1.1,GET /big peer.test 100.64.1.1",
     table.concat(seen, ","))
+end
+
+local function test_retry_and_decompress_hold_over_a_dialed_connection()
+  local asked: mut {string} = {}
+  local count = 0
+  local big = string.rep("0123456789abcdef", 1024)
+  served({
+    ports = { 80 },
+    handle = function(req: Server.Request): Server.Reply
+      count = count + 1
+      if count == 1 then return { status = 429, headers = { ["Retry-After"] = "0" } } end
+      assert(req.headers["accept-encoding"] ~= nil)
+      return { status = 200, headers = { ["Content-Encoding"] = "gzip" },
+        body = assert(Compress.encode("gzip", big)) }
+    end,
+    client = function(a: Netstack.Stack)
+      local got = assert(Http.get("http://peer.test/", { timeout_ns = Clock.seconds(20), dial = to_b(a, asked),
+        retry = { attempts = 2 }, decompress = true }))
+      assert(got.status == 200 and got.body == big, tostring(got.status) .. " " .. tostring(#got.body))
+    end,
+  })
+  -- The answer left unread took its connection with it.
+  assert(count == 2 and table.concat(asked, ",") == "peer.test:80,peer.test:80", table.concat(asked, ","))
 end
 
 local function test_a_followed_redirect_dials_the_host_and_port_it_names()
