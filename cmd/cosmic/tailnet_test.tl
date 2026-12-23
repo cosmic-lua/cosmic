@@ -28,6 +28,8 @@ local record Host
   last?: string
   --- Whether the command is in a `run`.
   inside?: boolean
+  --- What the node complains of once it serves.
+  peer_says?: string
 end
 
 --- A run of `argv` with `files` to read: its exit code, the plan it
@@ -64,8 +66,9 @@ local function run(argv: {string}, files?: {string: string}, host?: Host): integ
       said[#said + 1] = line
       return bare.ok
     end,
-    serve = function(plan: tailnet.Plan, _: function(line: string)): integer
+    serve = function(plan: tailnet.Plan, err: function(line: string)): integer
       served = plan
+      if h.peer_says ~= nil then err(h.peer_says) end
       return bare.ok
     end,
     secret = function(path: string): string?, string
@@ -97,6 +100,12 @@ local function run(argv: {string}, files?: {string: string}, host?: Host): integ
   end,
     function(_: string) end, io.err)
   return code, served, table.concat(said, "\n")
+end
+
+--- A node's complaint may repeat a peer's words, which reach the terminal escaped.
+local function test_a_running_node_s_complaint_holds_nothing_a_terminal_acts_on()
+  local code, _, said = run({ "tailscale", "proxy" }, nil, { peer_says = "cosmic: tailscale: a\27[2Kb" })
+  assert(code == 0 and said:find("a\\x1B[2Kb", 1, true) ~= nil and said:find("\27", 1, true) == nil, ("%q"):format(said))
 end
 
 local function test_defaults()

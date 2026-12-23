@@ -38,6 +38,7 @@ local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
 local Proxy = require("cosmic.tailnet.proxy")
 local Rand = require("cosmic.rand")
+local TerminalText = require("internal.build.terminal_text")
 local bare = require("internal.build.bare")
 local shared = require("cmd.cosmic.tailnet_run")
 local sys = require("cosmic.sys")
@@ -691,7 +692,9 @@ end
 --- @param io what it reads and runs; the process's own when nil
 function verb.run(line: verb_spec.Read, io?: verb.Io): integer
   local to = io or standard
-  local complain = bare.complainer("tailscale", to.err)
+  -- Each line may repeat a peer's or a file's words.
+  local function err(said: string) to.err(TerminalText.lines(said)) end
+  local complain = bare.complainer("tailscale", err)
   local sub, parsed = assert(line.path[1]), line.line
   if sub == "run" then return run_program(to, parsed, complain) end
   if sub == "connect" then
@@ -702,11 +705,11 @@ function verb.run(line: verb_spec.Read, io?: verb.Io): integer
     end
     -- A node the line names is another than the `run`'s, perhaps.
     if to.inside() and parsed.values["--hostname"] == nil and parsed.values["--state"] == nil then
-      return to.join(nil, host, number, to.err)
+      return to.join(nil, host, number, err)
     end
     local node, astray = node_of(to, parsed)
     if node == nil then return refuse(complain, astray.why, sub) end
-    return to.join(node.state, host, number, to.err)
+    return to.join(node.state, host, number, err)
   end
   if sub == "forward" then
     local routes: mut {shared.Route} = {}
@@ -723,7 +726,7 @@ function verb.run(line: verb_spec.Read, io?: verb.Io): integer
     end
     local node, astray = node_of(to, parsed)
     if node == nil then return refuse(complain, astray.why, sub) end
-    return to.forward(node, routes, to.err)
+    return to.forward(node, routes, err)
   end
   local plan, miss = plan_of(to, sub, parsed)
   if plan == nil then
@@ -732,10 +735,10 @@ function verb.run(line: verb_spec.Read, io?: verb.Io): integer
     return miss.code
   end
   if plan.browser ~= nil and parsed.values["--password-file"] == nil then
-    to.err("cosmic: tailscale: the browser asks once a session for the proxy's password (any user name), kept in " ..
+    err("cosmic: tailscale: the browser asks once a session for the proxy's password (any user name), kept in " ..
         assert(plan.state) .. "/proxy-password")
   end
-  return to.serve(plan, to.err)
+  return to.serve(plan, err)
 end
 
 return verb
