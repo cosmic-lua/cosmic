@@ -543,9 +543,10 @@ local function write_cert(to: verb.Io, complain: function(line: string), ts: Tai
   -- Each file is written beside itself first and renamed over its name
   -- only once both are written, so a write that fails leaves a key and a
   -- certificate that were a pair as they were, never one new and one old.
+  local chain_file = cert_file or (name .. ".crt")
   local files: {Output} = {
     { path = key_file or (name .. ".key"), data = pair.key, mode = OWNER_ONLY },
-    { path = cert_file or (name .. ".crt"), data = pair.cert, mode = READABLE },
+    { path = chain_file, data = pair.cert, mode = Fs.output_mode(chain_file) or READABLE },
   }
   local staged: mut {string} = {}
   for _, file in ipairs(files) do
