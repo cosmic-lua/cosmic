@@ -147,8 +147,8 @@ end
 local function test_an_ipv6_address_carrying_ipv4_is_refused_outright_whatever_it_carries()
   local carriers: {{string}} = {
     -- { reason of the form, how a carried address is written in it }
-    { "an IPv4-mapped address, which the relay does not decode", "::ffff:%s" },
-    { "a NAT64 address, which the relay does not decode", "64:ff9b::%s" },
+    { "an IPv4-mapped address, which cosmic does not decode", "::ffff:%s" },
+    { "a NAT64 address, which cosmic does not decode", "64:ff9b::%s" },
   }
   local samples: {string} = {
     "10.0.0.1", "127.0.0.1", "169.254.169.254", "100.64.0.1", "224.0.0.1", "0.0.0.1",
@@ -193,7 +193,7 @@ local function test_ipv4_compatible_and_translated_forms_are_refused_outright()
       "0:0:0:0:0:0:ffff:ffff" }) do
     local no, why = refused(address)
     assert(no, address)
-    assert(why:find(address .. " is an IPv4-compatible address, which the relay does not decode", 1, true), why)
+    assert(why:find(address .. " is an IPv4-compatible address, which cosmic does not decode", 1, true), why)
   end
   -- ::1:a00:1 has its sixth group set, so it lies outside ::/96, and carries
   -- nothing: it is judged as itself, and like all below 2000::/3 refused.
@@ -211,7 +211,7 @@ local function test_ipv4_compatible_and_translated_forms_are_refused_outright()
     assert(no and why:find("outside 2000::/3", 1, true) ~= nil, address .. ": " .. why)
   end
   local no, why = refused("::ffff:10.0.0.1")
-  assert(no and why:find("an IPv4-mapped address, which the relay does not decode", 1, true) ~= nil, why)
+  assert(no and why:find("an IPv4-mapped address, which cosmic does not decode", 1, true) ~= nil, why)
 end
 
 local function test_the_neighbours_of_each_embedding_prefix_carry_nothing()
@@ -295,7 +295,7 @@ local function test_the_hosts_own_addresses_are_refused_as_their_own()
   -- A form that carries one of them is refused undecoded.
   ok, why = relay_address.check("::ffff:8.8.4.4", 443, NONE, own)
   assert(not ok)
-  assert(why:find("an IPv4-mapped address, which the relay does not decode", 1, true), why)
+  assert(why:find("an IPv4-mapped address, which cosmic does not decode", 1, true), why)
   ok, why = relay_address.check("64:ff9b::8.8.4.4", 443, NONE, own)
   assert(not ok)
   assert(why:find("a NAT64 address", 1, true), why)
@@ -342,7 +342,7 @@ local function test_a_refusal_names_the_class_and_the_remedy()
   _, why = relay_address.check("::1", 8080, NONE, NO_OWN)
   assert(why == "::1 is a loopback address: grant it literally with --connect [::1]:8080", why)
   _, why = relay_address.check("::ffff:192.168.1.1", 22, NONE, NO_OWN)
-  assert(why == "::ffff:192.168.1.1 is an IPv4-mapped address, which the relay does not decode: " ..
+  assert(why == "::ffff:192.168.1.1 is an IPv4-mapped address, which cosmic does not decode: " ..
       "grant it literally with --connect [::ffff:192.168.1.1]:22", why)
 end
 

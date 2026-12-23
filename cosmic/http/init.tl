@@ -327,6 +327,18 @@ local record Http
   --- what is sent once the connection has taken 16 KiB of it, or all of
   --- a body up to 64 KiB.
   ---
+  --- `public_only` is for a URL that is not trusted, such as one a user
+  --- gave: each connection, a redirect's too, goes to a public address or
+  --- fails the request, as [`Net.DialOptions.public_only`] says. The check
+  --- is of the address dialed, not of a lookup before it. `private_hosts`
+  --- names the hosts that may be at any address, as the URL writes them:
+  --- with `public_only` a request to an internal service, and one no
+  --- redirect leads astray, is one that lists that service. A proxy the
+  --- environment names looks the host up itself, so a request that would go
+  --- through one fails; `dial` and `via` say themselves where the request
+  --- goes, so either with `public_only` raises. A connection made without
+  --- `public_only` is never reused for a request with it.
+  ---
   --- `script` is for tests: instead of connecting anywhere, the Nth
   --- connection opened (one request each) reads `script[N]` as the
   --- server's whole reply, and the `sent` of a [`Http.Response`] returns what was written.
@@ -503,6 +515,12 @@ local record Http
     --- A certificate and its key to present to an https server that asks
     --- for one (mutual TLS), as [`Tls.ClientOptions.identity`]: see above.
     identity?: Tls.Pair
+    --- Whether to connect to public addresses alone, at each redirect
+    --- too: see above. False by default.
+    public_only?: boolean
+    --- The hosts a request with `public_only` may reach at any address,
+    --- each a name or an address, at any port. Only with `public_only`.
+    private_hosts?: {string}
     --- The HTTP version: "1.1", the default; or "2",
     --- through [`cosmic.http.h2`]: TLS that must choose
     --- `h2` by ALPN for https, and HTTP/2 from the first byte (h2c, prior
@@ -1286,6 +1304,24 @@ local function stated(opts: Http.Options)
       end
     end
   end
+  local public, hosts = opts.public_only, opts.private_hosts
+  if public ~= nil and type(public) ~= "boolean" then
+    error("http: opts.public_only must be a boolean", 3)
+  end
+  if public == true and (opts.dial ~= nil or opts.via ~= nil) then
+    error("http: opts.public_only takes no opts.dial or opts.via: each says where the request goes", 3)
+  end
+  if hosts ~= nil then
+    local listed = type(hosts) == "table" and public == true
+    if listed then
+      for _, host in ipairs(hosts) do
+        if type(host) ~= "string" or host == "" then listed = false end
+      end
+    end
+    if not listed then
+      error("http: opts.private_hosts must be a list of hosts, beside opts.public_only", 3)
+    end
+  end
   local protocols = opts.redirect_protocols
   if protocols ~= nil then
     local listed = type(protocols) == "table" and #protocols > 0
@@ -1360,13 +1396,14 @@ local function taken(opts: Http.Options, sent: Sent?, headers: {string:string}):
   end
   -- A redirect's Location names a host the socket may not serve.
   local follow = if opts.follow == nil and opts.via ~= nil then false else opts.follow end
-  local schemes, via = opts.redirect_protocols, opts.via
+  local schemes, via, hosts = opts.redirect_protocols, opts.via, opts.private_hosts
   return {
     version = opts.version, dial = opts.dial, via = if via ~= nil then { kind = via.kind, path = via.path } else nil end, script = nil, headers = headers, follow = follow, max_redirects = opts.max_redirects,
     redirect_protocols = if schemes ~= nil then { table.unpack(schemes) } else nil end, connect_timeout_ns = opts.connect_timeout_ns,
     timeout_ns = opts.timeout_ns, low_speed_bytes = opts.low_speed_bytes, low_speed_ns = opts.low_speed_ns,
     classical = opts.classical, roots = own(opts.roots), ca = opts.ca, pin = own(opts.pin),
     identity = if identity ~= nil then { cert = identity.cert, key = identity.key } else nil end,
+    public_only = opts.public_only, private_hosts = if hosts ~= nil then { table.unpack(hosts) } else nil end,
     escape = sendable,
   }
 end

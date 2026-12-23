@@ -252,3 +252,26 @@ local function test_silent_addresses_hold_a_bounded_number_of_sockets()
   assert(most >= 8 and most <= 10, tostring(most) .. " descriptors held by one dial")
   assert(took >= Clock.seconds(2) and took < Clock.seconds(3), "an attempt was not given up at its time: " .. tostring(took))
 end
+
+--- With `public_only` an address that is not public is not dialed, given or looked up, and the failure says of each what
+--- it is; without it the same dial connects.
+local function test_public_only_dials_no_address_of_this_machine_or_its_network(tmp: string)
+  local live <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0), { timeout_ns = Clock.ms(200) }))
+  local port = assert(live.address.port)
+  local hosts = tmp .. "/hosts"
+  assert(Fs.write(hosts, "127.0.0.1 dial.example.test\n"))
+  local ways: {Net.DialOptions} = { { addresses = { "127.0.0.1" } }, { resolve = { hosts_file = hosts } } }
+  for _, opts in ipairs(ways) do
+    local conn, why = Net.dial("dial.example.test", port, { ...opts, public_only = true, timeout_ns = Clock.seconds(20) })
+    assert(conn == nil and why.message == "dial.example.test:" .. tostring(port) ..
+        ": 127.0.0.1 is a loopback address, which public_only refuses", tostring(why))
+    local none, _ = live:accept()
+    assert(none == nil, "the listener was reached")
+    local _open <close> = assert(Net.dial("dial.example.test", port, { ...opts, timeout_ns = Clock.seconds(20) }))
+    local _taken <close> = assert(live:accept())
+  end
+  local _, why = Net.dial("dial.example.test", port, { public_only = true, timeout_ns = Clock.seconds(20),
+    addresses = { "0.0.0.0", "10.0.0.1", "169.254.169.254", "::1", "::ffff:127.0.0.1", "64:ff9b::7f00:1" } })
+  local _, refused = tostring(why):gsub("which public_only refuses", "")
+  assert(refused == 6, tostring(why))
+end

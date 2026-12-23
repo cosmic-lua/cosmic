@@ -622,6 +622,16 @@ local record Net
     --- 250 ms by default, from 10 ms to 2 seconds. An attempt that fails
     --- starts the next one at once.
     attempt_delay_ns?: integer
+    --- Whether to connect to public addresses alone, for a host that is
+    --- not trusted, such as one in a URL a user gave: each address, just
+    --- before it is dialed and whether looked up or given, is held to the
+    --- classes [`cosmic.relay.address`] refuses (loopback, private,
+    --- link-local, metadata and the like) and to this machine's own
+    --- addresses ([`Net.interfaces`]). One refused is passed over, and
+    --- the dial fails where none is left. No second lookup is made, so a
+    --- name cannot show one address to the check and another to the
+    --- connection. False by default.
+    public_only?: boolean
   end
 
   --- What [`Net.serve`] serves, and how. A value out of range (no
@@ -1507,6 +1517,8 @@ local class Untried
   --- When the IPv4 addresses go without the IPv6 ones, which are still
   --- asked for: 0 for no wait.
   mut four_at: integer
+  --- Why an address is not dialed, "" where it may be; nil where any may.
+  mut barred?: function(address: string): string
 
   function __close(self)
     local asking = self.asking
@@ -1559,7 +1571,7 @@ end
 
 --- `addresses`, none of them tried, the first one's family first.
 local function untried(addresses: {string}): Untried
-  local all: Untried = { four = {}, six = {}, six_next = false, taken = 0, asking = nil, four_at = 0 }
+  local all: Untried = { four = {}, six = {}, six_next = false, taken = 0, asking = nil, four_at = 0, barred = nil }
   all:restore(addresses)
   return all
 end
@@ -1673,6 +1685,13 @@ local function race(left: Untried, port: integer, deadline: integer?, delay_ns: 
       tried = tried + 1
       local place = tried
       local address = Net.tcp(host, port)
+      local barred = left.barred
+      local bar = if barred ~= nil then barred(host) else "" end
+      if bar ~= "" then
+        -- Nothing is started, and the loop takes the next at once.
+        failed[place] = host .. " is " .. bar .. ", which public_only refuses"
+        continue
+      end
       local socket, trouble, errno = raw.start(address)
       if socket == nil then
         local why = host .. ": " .. said(trouble, errno, address)
@@ -1808,7 +1827,7 @@ local function targets(host: string, opts: Net.DialOptions, budget: integer?): (
     return all
   end
   return {
-    four = {}, six = {}, six_next = true, taken = 0, four_at = 0,
+    four = {}, six = {}, six_next = true, taken = 0, four_at = 0, barred = nil,
     asking = Resolv.ask(host, { timeout_ns = lookup_ns, servers = servers, hosts = asked.hosts_file }),
   }
 end
@@ -1827,6 +1846,26 @@ local class Securing
   end
 end
 
+--- Says why an address is no public one, "" for one that is: by the
+--- classes the sandbox's relay refuses, and this machine's addresses.
+local function public_alone(): (function(address: string): string) | (nil, Failure)
+  local found, why = Net.interfaces()
+  if found == nil then
+    return nil, Failure.within(why, "public_only cannot tell this machine's own addresses")
+  end
+  local addresses: mut {string} = {}
+  for _, interface in ipairs(found) do
+    for _, resolved in ipairs(interface.addresses) do
+      -- A loopback address has a class, which says more.
+      if not Ip.loopback(resolved.address) then addresses[#addresses + 1] = resolved.address end
+    end
+  end
+  -- Loaded here, so that no other dial loads it.
+  local Address = require("cosmic.relay.address")
+  local own = Address.own_addresses(addresses)
+  return function(address: string): string return Address.refused(address, own) end
+end
+
 --- [`Net.dial`], its failure.
 local function dialing(host: string, port: integer, opts: Net.DialOptions): (Net.Conn) | (nil, Failure)
   local timeout_ns = opts.timeout_ns
@@ -1837,6 +1876,11 @@ local function dialing(host: string, port: integer, opts: Net.DialOptions): (Net
   local found, unfound = targets(host, opts, budget)
   if found == nil then return nil, Failure.within(unfound, where) end
   local left <close> = found
+  if opts.public_only == true then
+    local barred, unlisted = public_alone()
+    if barred == nil then return nil, Failure.within(unlisted, where) end
+    left.barred = barred
+  end
   local client = opts.tls
   -- Why the addresses tried failed.
   local lost: mut {string} = {}
