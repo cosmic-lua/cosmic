@@ -221,7 +221,7 @@ local class UnpackingReader is Stream.ArchiveReader
     local unpacked = self.unpacked
     if e ~= false then
       -- A body is filled up to whole blocks of 512 bytes.
-      unpacked.bodies = unpacked.bodies + (e.size + 511) // 512 * 512
+      unpacked.bodies = unpacked.bodies + (((e.size + 511) // 512) * 512)
       return e
     end
     if not self.finished then
