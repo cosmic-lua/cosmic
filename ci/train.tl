@@ -645,10 +645,11 @@ local EPOCH_LINE <const> = 'harness_epoch%.epoch = "([^"]+)"'
 --- does not. A branch that bumped the epoch before it held main's newest bump must end on a token of neither: under
 --- either stand the verdicts earned without the other's change. A bump made on top of main's is no such one, whatever
 --- token it sets. The rule errs to refuse, which costs a merge of main and a fresh token drawn on top of it: a bump that
---- the branch took back counts, and so does one that came with another change, landed or not, as history does not tell
---- either from a resolution that kept a value, nor a change that main took back from one that stands. What it does not see is a rebase, which leaves no
---- trace of when a bump was made. `--full-history`, as git else leaves out the side of a merge whose file was not
---- kept, and `--cc`, which shows a token drawn in a merge.
+--- the branch took back counts, and so does one that came with another change, landed or not, unless main holds its
+--- token now, as history does not tell either from a resolution that kept a value, nor a change that main took back
+--- from one that stands. What it does not see is a rebase, which leaves no trace of when a bump was made.
+--- `--full-history`, as git else leaves out the side of a merge whose file was not kept, and `--cc`, which shows a
+--- token drawn in a merge.
 local function epoch_kept(c: Train.Context, range: {string}, tree: string): string
   local words: mut {string} = { table.unpack(range) }
   words[#words + 1] = "--"
