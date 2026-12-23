@@ -31,11 +31,15 @@
 --- last prompt, or the last calls and their results), and its reply is
 --- kept headed by it as a compaction block, as the Messages API's server
 --- keeps its own. A request after one sends the summary, that step and
---- what came since. The context is read once a run from OpenRouter's list
---- of the model's endpoints; where it cannot be (a router such as
---- openrouter/auto has no one context), the limit is 100k tokens. A step
---- larger than the context still fails, with the provider's own words, and
---- so does a session gone on with whose history is.
+--- what came since. Where the conversation leaves no room in the context
+--- for a summary of 8000 tokens, or a summary was refused or cut off, it
+--- covers fewer of the oldest steps, and the next request sends the rest
+--- whole; where that does not fit either, one more summary covers the
+--- first and the steps after it. The context is read once a run from
+--- OpenRouter's list of the model's endpoints; where it cannot be (a
+--- router such as openrouter/auto has no one context), the limit is 100k
+--- tokens. A step larger than the context still fails, with the
+--- provider's own words.
 ---
 --- There is no cache warming. The cache is the provider's: OpenAI's,
 --- DeepSeek's and the like cache on their own. Anthropic's models cache

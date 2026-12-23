@@ -331,10 +331,10 @@ end
 
 --- A session on OpenRouter whose API replies with each of `replies` in turn (a stream, or a status and body where it
 --- starts with digits), the bodies it was sent, and the words shown as they streamed. The API says the model takes
---- `context` tokens, and nothing where that is nil.
+--- `context` tokens, and nothing where that is nil. `reply_to`, where given, makes each reply from the body instead.
 local function session_on(replies: {string}, context?: integer, tools?: {Tools.Tool},
-                          messages?: {Json.Value}): Agent.Session,
-    {{string: Json.Value}}, {string}
+                          messages?: {Json.Value}, reply_to?: function(body: {string: Json.Value}): string):
+    Agent.Session, {{string: Json.Value}}, {string}
   local sent: mut {{string: Json.Value}} = {}
   local shown: mut {string} = {}
   -- The context is asked for once a session.
@@ -352,7 +352,7 @@ local function session_on(replies: {string}, context?: integer, tools?: {Tools.T
     local given = opts.body
     local decoded = assert(Json.decode_object(if given is string then given else "" end))
     sent[#sent + 1] = decoded
-    local reply = replies[#sent]
+    local reply = if reply_to ~= nil then reply_to(decoded) else replies[#sent] end
     if reply == nil then return nil, Failure.new("no more replies") end
     local status = reply:match("^(%d%d%d) ")
     if status ~= nil then
@@ -530,6 +530,120 @@ local function test_a_failed_summary_that_spends_the_budget_ends_the_turn()
   assert(not ok and has(why, Agent.BUDGET_SPENT) and s.spent, why)
   -- The whole conversation is not sent once more.
   assert(#sent == 2, tostring(#sent))
+end
+
+--- A provider that takes `context` tokens, `max_tokens` too, at 4 bytes a token, and refuses more; a tool's result with
+--- no call before it fails. Its first `failing` summaries are cut off, and each reply is `text` and calls no tool.
+local function strict(context: integer, failing: integer, text: string): function(body: {string: Json.Value}): string
+  local summaries = 0
+  return function(body: {string: Json.Value}): string
+    local messages = assert(Json.array_of(body["messages"]))
+    local called = false
+    for _, item in ipairs(messages) do
+      local message = assert(Json.object_of(item))
+      assert(message["role"] ~= "tool" or called, "a result without its call")
+      called = message["tool_calls"] ~= nil
+    end
+    local said = assert(Json.encode(body["messages"]!))
+    local read, most = #said // 4, Json.integer_of(body["max_tokens"])!
+    if read + most > context then return "400 {}" end
+    if not has(said, "replaced by your summary") then return streamed_text(text, read) end
+    summaries = summaries + 1
+    if summaries <= failing or most < 2000 then return streamed_text("cut", read, "length") end
+    return streamed_text("summary " .. tostring(summaries), read)
+  end
+end
+
+local function test_a_session_whose_context_is_full_goes_on_after_two_failed_summaries()
+  local s, sent = session_on({}, 64000, nil, nil, strict(64000, 2, "ok"))
+  -- 20 prompts of 3000 tokens, the last of which fills the context.
+  local failed = 0
+  for _ = 1, 24 do
+    if not s:prompt(string.rep("word ", 2400)) then failed = failed + 1 end
+  end
+  assert(failed == 0 and s.summary_failures == 0, tostring(failed))
+  local ok, why = s:prompt("go on")
+  assert(ok, why)
+  assert(has(messages_sent(sent, #sent), "replaced by this summary"))
+end
+
+local function test_a_summary_leaves_out_the_newest_steps_that_leave_it_no_room()
+  -- 60000 tokens of 64000: a whole summary of them does not fit.
+  local s, sent = session_on({}, 64000, { agent_fixture.SAY }, agent_fixture.history(20, 6000),
+    strict(64000, 0, "done"))
+  local ok, why = s:prompt("go on")
+  assert(ok, why)
+  assert(#sent == 2 and sent[1]!["max_tokens"] == 8000)
+  -- The steps it left out are sent whole after it, each call with its result.
+  local kept = messages_sent(sent, 2)
+  assert(has(kept, "summary 1") and has(kept, '"id":"t20"') and has(kept, "go on") and not has(kept, '"id":"t1"'))
+  assert(not has(messages_sent(sent, 1), '"id":"t20"'))
+  -- A later request sends the same, and what came since; so does a session gone on with.
+  assert(s:prompt("and on"))
+  assert(has(messages_sent(sent, 3), kept:sub(1, -2)))
+  local again, again_sent = session_on({}, 64000, { agent_fixture.SAY }, s.messages, strict(64000, 0, "done"))
+  assert(again:prompt("still on"))
+  assert(has(messages_sent(again_sent, #again_sent), "summary"))
+end
+
+local function test_a_history_past_the_context_is_summed_up_in_parts()
+  -- About 180000 tokens.
+  local s, sent = session_on({}, 64000, { agent_fixture.SAY }, agent_fixture.history(60, 6000),
+    strict(64000, 0, "done"))
+  local ok, why = s:prompt("go on")
+  assert(ok, why)
+  -- Each summary after the first covers the one before it.
+  assert(#sent > 3 and has(messages_sent(sent, 2), "summary 1") and has(messages_sent(sent, 3), "summary 2"))
+  local last = messages_sent(sent, #sent)
+  assert(has(last, "summary " .. tostring(#sent - 1)) and not has(last, "summary 1\""))
+end
+
+local function test_a_new_summary_replaces_one_that_heads_a_message_it_leaves_out()
+  -- The last summary heads the reply at 42, and left out the ten messages before it.
+  local head: Json.Value = { role = "assistant", carried = 10, content = Json.array({
+    { type = "compaction", content = "the old summary" }, { type = "text", text = "the reply it heads" } }) }
+  local messages: mut {Json.Value} = {}
+  for _, message in ipairs(agent_fixture.history(20, 6000)) do
+    messages[#messages + 1] = message
+  end
+  messages[#messages + 1] = head
+  for _, message in ipairs(agent_fixture.history(8, 6000)) do
+    messages[#messages + 1] = message
+  end
+  local s, sent = session_on({ streamed_text("the new summary", 900), streamed_text("done", 900) }, 64000,
+    { agent_fixture.SAY }, messages)
+  -- So the next covers few steps, and stops before that reply.
+  s.summary_failures = 2
+  local ok, why = s:prompt("go on")
+  assert(ok, why)
+  assert(has(messages_sent(sent, 1), "the old summary") and not has(messages_sent(sent, 1), "the reply it heads"))
+  local last = messages_sent(sent, #sent)
+  assert(has(last, "the reply it heads") and has(last, "the new summary") and not has(last, "the old summary"),
+    last:sub(1, 400))
+end
+
+local function test_a_refused_request_goes_again_after_a_summary()
+  -- By the count here the request fits, with room for a reply; the provider says that it does not.
+  local s, sent = session_on({ streamed_text("first answer", 38000), "400 {}", streamed_text("the summary", 900),
+    streamed_text("second answer", 500) }, 64000)
+  assert(s:prompt("first question"))
+  local ok, why = s:prompt(string.rep("w", 1200))
+  assert(ok, why)
+  assert(#sent == 4 and has(messages_sent(sent, 4), "the summary") and not s.refused)
+end
+
+local function test_a_summary_waits_over_a_request_that_fails()
+  local s, sent = session_on({ streamed_text("first answer", 38400), streamed_text("the summary", 900), "503 {}",
+    streamed_text("third answer", 500) }, 64000)
+  assert(s:prompt("first question"))
+  assert(not s:prompt("second question"))
+  assert(s:prompt("third question"))
+  assert(#sent == 4)
+  local last = messages_sent(sent, 4)
+  assert(has(last, "the summary") and has(last, "second question") and has(last, "third question") and
+      not has(last, "first question"), last)
+  -- The reply is kept with what the summary left out: both prompts.
+  assert(assert(Json.object_of(s.messages[#s.messages]))["carried"] == 2)
 end
 
 local function test_a_request_that_fails_after_a_summary_spent_the_budget_ends_the_turn()
