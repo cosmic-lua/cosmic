@@ -214,10 +214,6 @@ local record Driver
     --- [`Driver.Build.retire`] of every module the build holds but those `keep` returns true for: for a build whose result
     --- for a module is read once it is lowered, and whose lowering of the modules it requires is not read at all.
     mut retire_all: function(Build, keep?: function(Outcome): boolean)
-    --- A build of its own over the same options and providers, made when first asked for and the same afterwards: a caller
-    --- reads a module in it without lowering the module here. Its program, and what it holds of the modules read in it, are
-    --- its own; a module of this build is not retired in it.
-    mut scratch: function(Build): Build
   end
 
   --- A build over `options`.
@@ -657,9 +653,6 @@ function Driver.new(options: Driver.Options): Driver.Build
       return false
     end,
     retire_all = function(_self: Driver.Build, _keep?: function(Driver.Outcome): boolean) end,
-    scratch = function(self: Driver.Build): Driver.Build
-      return self
-    end,
   }
   local timing = build.timing
   --- The bindings of C: those the build was made with, and those the files read since require ([`Driver.Options.outside`]).
@@ -677,7 +670,6 @@ function Driver.new(options: Driver.Options): Driver.Build
   --- The names each module read requires, by the module: what a replacement follows to the modules that read the one it
   --- replaces, those retired among them, whose syntax tree is gone.
   local needs: mut {string: {string}} = {}
-  local scratches: mut {Driver.Build} = {}
   --- The fields of each module read that are functions that take a template, by every name the module goes by: kept
   --- after the module is retired, for the lowering of a module read after it.
   local takers: mut {string: {string: string}} = {}
@@ -1387,18 +1379,6 @@ function Driver.new(options: Driver.Options): Driver.Build
         release(entry, entry.lowered)
       end
     end
-  end
-
-  build.scratch = function(_self: Driver.Build): Driver.Build
-    local held = scratches[1]
-    if held == nil then
-      held = Driver.new(options)
-      for _, provider in ipairs(providers) do
-        held:provide(provider)
-      end
-      scratches[1] = held
-    end
-    return held
   end
 
   build.result = function(self: Driver.Build, name: string, bodies: boolean): Driver.Outcome?

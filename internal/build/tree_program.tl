@@ -64,6 +64,11 @@ local record TreeProgram
   build: function(index: Driver.Index, globals: Globals, types?: boolean, stubs?: {string: Driver.Source},
     standard?: Driver.Provider, meant?: function(name: string, file: string): {string}): Driver.Build
 
+  --- Lowers in `build` the modules `module` requires, directly or not, and retires each but those `rest` names, the modules
+  --- the caller has yet to write: `module` is then lowered with the syntax of none of them held. Neither lowers nor
+  --- retires `module`, but where one it requires requires it in turn.
+  lower_required: function(build: Driver.Build, module: string, rest: {string: boolean})
+
   --- What a `require` of `name` in the file `file` that names no module may have meant, as "`b.m` (b/m.tl)" each: the modules of
   --- `index` ending in `.name` that `file` may require ([`positions.permits`]), so that no hint names a module the next check
   --- refuses. `own` is whether the tree is cosmic's own, whose position rules are more.
@@ -100,6 +105,42 @@ function TreeProgram.reserved(entries: {{string}}, names: {string: boolean}): st
   return Driver.reserved(entries, skipped, names)
 end
 
+--- The modules are lowered one at a time, each after what it requires, and each is retired at once. Lowered together, as
+--- the module's own lowering would, the closure of one held the syntax of all its modules at once: 300 MB of
+--- internal.build.lsp.session_fixture's in each copy of a `cosmic check` fan, which keeps the pages, half empty, to its
+--- end.
+function TreeProgram.lower_required(build: Driver.Build, module: string, rest: {string: boolean})
+  local seen: mut {string: boolean} = {}
+  local limit = TreeProgram.collected_limit()
+  local function visit(name: string)
+    if seen[name] == true or build:retired(name) then
+      return
+    end
+    seen[name] = true
+    local outcome = build:parsed(name)
+    if outcome == nil then
+      return
+    end
+    for _, required in ipairs(outcome.chunk.requires) do
+      visit(required.module)
+    end
+    if outcome.module == module then
+      return
+    end
+    build:lower({ name })
+    if rest[outcome.module] ~= true then
+      build:retire(name)
+    end
+    -- A module retired is garbage the collector would leave until the heap doubled (old garbage, which the generational
+    -- mode's minor collections never free): collected in full once the heap is half again what was live.
+    if collectgarbage("count") > limit then
+      collectgarbage("collect")
+      limit = TreeProgram.collected_limit()
+    end
+  end
+  visit(module)
+end
+
 --- Resolves the calls the build completes in `module` of `build` (the text of `file`) and replaces the module's text
 --- with the text resolved. Answers the splices made, the last in the source first, none where the text has no such
 --- call. The build tells the module's errors at their places in the file ([`SourceParse.Source.steps`]).
@@ -112,57 +153,14 @@ function TreeProgram.splice(build: Driver.Build, module: string, file: string): 
   if not RecordSplices.mentions(read.text) then
     return {}, ""
   end
-  -- The calls are read in a build of its own, where the module is lowered as it stands and then retired: this build has not
-  -- met the module when its text is replaced, so the replacement keeps its program, and what the reading lowered of the
-  -- modules the module requires is not kept here as syntax.
-  local scratch = build:scratch()
-  -- A module the reading lowers in passing that has calls of its own to resolve is kept, and read here again when its
-  -- turn comes.
-  local function kept(other: string, text: string): boolean
-    return other ~= module and RecordSplices.mentions(text)
-  end
-  -- The modules the module requires are lowered one at a time, each after what it requires, and each retired once it is
-  -- lowered: lowered together, as the module's own lowering would, a closure such as internal.build.lsp.session_fixture's held
-  -- 300 MB of syntax at once in each copy of a `cosmic check` fan.
-  local seen: mut {string: boolean} = {}
-  local limit = TreeProgram.collected_limit()
-  local function visit(name: string)
-    if seen[name] == true or scratch:retired(name) then
-      return
-    end
-    seen[name] = true
-    local outcome = scratch:parsed(name)
-    if outcome == nil then
-      return
-    end
-    for _, required in ipairs(SyntaxNode.requires(outcome.chunk)) do
-      visit(required)
-    end
-    if outcome.module ~= module then
-      scratch:lower({ name })
-      if not kept(outcome.module, outcome.text) then
-        scratch:retire(name)
-      end
-      -- A module retired here is garbage the collector would leave until the heap doubled (old garbage, which the
-      -- generational mode's minor collections never free): collected in full once the heap is half again what was
-      -- live. With no collection
-      -- here, the reading of internal.build.tree_checks.build's closure grew a `cosmic check` copy's heap from 50 MB to 275 MB at
-      -- once, and the copy kept those pages, half empty, to its end.
-      if collectgarbage("count") > limit then
-        collectgarbage("collect")
-        limit = TreeProgram.collected_limit()
-      end
-    end
-  end
-  if RecordSplices.lowers(read) then
-    visit(module)
-  end
-  local found = RecordSplices.splices(scratch, module, file, read.text)
-  scratch:retire_all(function(other: Driver.Outcome): boolean
-    return kept(other.module, other.text)
-  end)
+  -- The calls are read of the module lowered as it stands, which the build then forgets for the text resolved: what the
+  -- module requires is lowered once.
+  local found = RecordSplices.splices(build, module, file, read.text)
   if found.refusal ~= "" then
     return nil, found.refusal
+  end
+  if #found.splices == 0 then
+    return {}, ""
   end
   local resolved = RecordCalls.spliced(read.text, found.splices)
   local steps: mut {SourceParse.Step} = { { text = read.text, splices = RecordCalls.pieces(found.splices) } }
@@ -172,7 +170,7 @@ function TreeProgram.splice(build: Driver.Build, module: string, file: string): 
   for _, step in ipairs(read.source.steps) do
     steps[#steps + 1] = step
   end
-  if resolved ~= read.text and build:replace(module, resolved, nil, steps) == nil then
+  if build:replace(module, resolved, nil, steps) == nil then
     return nil, file .. ": the new checker's build lost the module " .. module
   end
   return found.splices, ""
