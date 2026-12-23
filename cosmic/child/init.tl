@@ -280,9 +280,10 @@ local record Options
   --- (3 to 255): a descriptor of this process, or "capture". Every other
   --- descriptor above 2 is closed in the child.
   ---
-  --- On Linux no policy narrows what these and 0 to 2 were opened for. A
+  --- On Linux these, and 0 to 2, give more than their open flags say. A
   --- file handed open for writing can be emptied and overwritten, one
-  --- opened with O_APPEND too. A program that runs as the user who made a
+  --- opened with O_APPEND too (`nest` is handed no file open for writing
+  --- alone). A program that runs as the user who made a
   --- pipe can open the pipe's other end through /proc/self/fd/N. Give a
   --- program a pipe that no other process shares, and copy a log it may only
   --- add to from that pipe.

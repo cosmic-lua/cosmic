@@ -774,7 +774,8 @@ bool root_shows_no_socket (char *const *resolved, const char *const *at, int cou
  * (cosmic/child/hold.tl's `nest_descriptors`). An end of a pipe is handed,
  * and the program may open the other end the same way, where the pipe's
  * owner may: a ruleset would not stop it, since Landlock governs no pipe
- * without a name. */
+ * without a name. A pipe is not relayed: the program would get one all the
+ * same. */
 static const char *reopened_for_more (int fd) {
   struct stat st;
   int flags = fcntl(fd, F_GETFL);

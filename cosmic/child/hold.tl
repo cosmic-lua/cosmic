@@ -1332,7 +1332,8 @@ end
 --- write-only is reopened through /proc/self/fd/N for what it was not
 --- opened for, where its owner (this process's user) may. The root holds no
 --- descriptor. So a directory, or a regular file not open for both, is
---- refused, naming it. A pipe is handed, as it is to every held program. A socket, a device and any descriptor opened with O_PATH
+--- refused, naming it. A pipe is handed, and its other end can be opened, as under every policy
+--- ([`cosmic.child`]'s `fds`). A socket, a device and any descriptor opened with O_PATH
 --- are judged by the start itself (core/sandbox_rules.c's `cosmic_whole_descriptor`).
 --- `slots` is `wire` in [`cosmic.child`]'s: the descriptor each child number copies, and
 --- 0 to 2 not in it are this process's own.
