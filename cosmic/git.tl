@@ -2306,13 +2306,12 @@ local record Seen
   recorded?: Recorded
 end
 
---- The bytes of the file at `path` beneath the worktree `top`, each
---- directory on the way opened from the one above it and the file from
---- the last ([`Fs.Dir`]): a link swapped in on the way after a check
---- fails, so what is read lies in the tree. A process that serves a
---- sandboxed one reads by this what that one may change. With `limit`, at
---- most that many bytes.
-local function read_beneath(top: string, path: string, limit?: integer): (string) | (nil, Failure)
+--- The directory that holds `path`, a path beneath the worktree `top`, and
+--- the path's last name: each directory on the way is opened from the one
+--- above it ([`Fs.Dir`]), so a link swapped in on the way after a check
+--- fails, and what is read by the name lies in the tree. A process that
+--- serves a sandboxed one reads by this what that one may change.
+local function open_beneath(top: string, path: string): (Fs.Dir, string) | (nil, Failure)
   local real, why = sys.realpath(top)
   if real == nil then return nil, Failure.new(why, top) end
   local parts: mut {string} = {}
@@ -2327,10 +2326,31 @@ local function read_beneath(top: string, path: string, limit?: integer): (string
     if inner == nil then return nil, next_trouble end
     at = inner
   end
-  local data, read_trouble = at:read(parts[#parts]!, limit)
-  at:close()
-  if data == nil then return nil, read_trouble end
+  return at, parts[#parts]!
+end
+
+--- The bytes of the file at `path` beneath the worktree `top`
+--- ([`open_beneath`]). With `limit`, at most that many bytes.
+local function read_beneath(top: string, path: string, limit?: integer): (string) | (nil, Failure)
+  local dir, name = open_beneath(top, path)
+  if dir == nil then return nil, name end
+  local data, trouble = dir:read(name, limit)
+  dir:close()
+  if data == nil then return nil, trouble end
   return data
+end
+
+--- What the link at `path` beneath the worktree `top` leads to
+--- ([`open_beneath`]), and what the link itself is.
+local function link_beneath(top: string, path: string): (string, sys.Stat) | (nil, Failure)
+  local dir, name = open_beneath(top, path)
+  if dir == nil then return nil, name end
+  local target, trouble = dir:readlink(name)
+  local st, why, errno = sys.fstatat(dir.fd, name)
+  dir:close()
+  if target == nil then return nil, trouble end
+  if st == nil then return nil, Failure.of_errno(errno, why, path) end
+  return target, st
 end
 
 --- `above` and then the rules of `text`, the ignore file `file`, for the paths under `base`; refused once the files
@@ -3757,11 +3777,11 @@ local class Repository is Git.Repo
       return nil, Failure.system(errno, full)
     end
     if st.kind == "link" then
-      local target, trouble = Fs.readlink(full)
-      if target == nil then return nil, trouble end
+      local target, link = link_beneath(self.worktree, path)
+      if target == nil then return nil, link end
       local oid, ntrouble = name_of("blob", target)
       if oid == nil then return nil, ntrouble end
-      return { st = st, blob = target, recorded = { mode = 0xA000, oid = raw_of(oid) } }
+      return { st = link, blob = target, recorded = { mode = 0xA000, oid = raw_of(oid) } }
     end
     if st.kind ~= "file" then return { st = st } end
     -- A file that grows while it is read is no reason to take all of memory.
