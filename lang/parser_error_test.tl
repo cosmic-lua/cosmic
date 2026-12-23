@@ -415,6 +415,11 @@ local function test_an_error_whose_fix_moves_no_token_carries_it()
     { "local type X = enum\n  'a'\nend", "local enum X       \n  'a'\nend" },
     { "local type X =\n  record\nend" },
     { "local a: A, b: B = f()" },
+    -- values compared, whose text is no type
+    { "local ok = id < n > (2)" },
+    { "local ok = limit < count + 1 > (top)" },
+    { "local ok = id < m.n > (2)" },
+    { "local v = f<M.Row>(2)", "local v = f       (2)" },
   }
   for _, case in ipairs(cases) do
     local source, want = assert(case[1]), case[2]
@@ -452,6 +457,14 @@ local function test_a_local_that_types_each_name_is_one_error_with_the_form_to_w
     { "local a, b: A, B, c: C", "local a, b, c: A, B, C" },
     { "local a <const>: A, b: B = 1, 2", "local a <const>, b: A, B" },
   }
+  for _, source in ipairs({ "local c: integer, d: string, e = 1", "local n: integer, o: = 1", "local r: integer | nil, s: string = 1" }) do
+    local errors = Parser.parse(Lexer.lex(source, "t.tl"), "t.tl", "tl").errors
+    local general = false
+    for _, e in ipairs(errors) do
+      general = general or e.fix == "write a type for each name, after the last name: `local a, b: A, B`"
+    end
+    assert(general, source)
+  end
   for _, case in ipairs(cases) do
     local source, want = assert(case[1]), assert(case[2])
     local errors = Parser.parse(Lexer.lex(source .. "\nprint(a)", "t.tl"), "t.tl", "tl").errors

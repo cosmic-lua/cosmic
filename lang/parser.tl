@@ -1632,6 +1632,20 @@ local function finish_postfix(first: integer, e: Ast.Exp): Ast.Exp
   return e
 end
 
+--- The names of the types every program has.
+local BUILTIN_TYPE <const>: {string: boolean} = { any = true, boolean = true, integer = true, number = true, string = true }
+
+--- Whether `e`, read as an operand between `<` and `>`, is the spelling of a type and not of a value: a builtin type, a name
+--- that begins with a capital, alone or as the last of a path, or a type in braces. `n < limit > (2)` compares values.
+local function names_a_type(e: Ast.Exp): boolean
+  if e.kind == "Name" then
+    return BUILTIN_TYPE[e.text] == true or e.text:find("^%u") ~= nil
+  elseif e.kind == "Field" then
+    return e.name:find("^%u") ~= nil and (e.object.kind == "Name" or names_a_type(e.object))
+  end
+  return e.kind == "Table"
+end
+
 --- The expression at the token, with operators of priority above `limit`. `seed` is a prefix expression already
 --- read from the token `first`, which the expression goes on from.
 local function subexpression(limit: integer, seed: Ast.Exp?): Ast.Exp
@@ -1672,7 +1686,8 @@ local function subexpression(limit: integer, seed: Ast.Exp?): Ast.Exp
     end
     if entry.op == ">" and left.kind == "Binary" and left.op == "<" and peek_text(1) == "(" and same_line(S.pos + 1) then
       report("type_argument", S.pos, "a call takes no type arguments: `" .. quoted_text(first, S.pos) ..
-          " (...)` reads as two comparisons", nil, nil, rewritten(base_of(left.left).last + 1, S.pos, ""))
+          " (...)` reads as two comparisons", nil, nil,
+        if names_a_type(left.right) then rewritten(base_of(left.left).last + 1, S.pos, "") else nil end)
       -- Read on as the call it is meant to be, so that its arguments are not one operand.
       advance()
       left = parse_suffixes(first, left.left, true)
@@ -2195,7 +2210,7 @@ parse_typedecl = function(first: integer, scope: Ast.Scope?): Decl
     local body_word = S.text
     report("old_type_declaration", S.pos, "`type " .. name.name .. " = " .. body_word .. "` is not in the grammar: " ..
         (if body_word == "enum" then "an " else "a " end) .. body_word .. " is declared with its own word",
-      "write `" .. (scope or "local") .. " " .. body_word .. " " .. name.name .. " ... end`", nil,
+      "write `" .. (if scope ~= nil then scope .. " " else "" end) .. body_word .. " " .. name.name .. " ... end`", nil,
       rewritten(at, S.pos, body_word .. " " .. source_text(at + 1, declared_to, 0)))
     local body_at = S.pos
     advance()
@@ -2336,9 +2351,11 @@ local function parse_schema(first: integer): Ast.Class
 end
 
 --- The names after the first type of a `local` that types each name where it stands (`local a: A, b: B`), as a parameter
---- list does: read into `bindings`, whose types begin at the token `from` and are `types` so far, and reported once with the
---- form to write. Gives the types of them all.
-local function parse_typed_names(first: integer, from: integer, bindings: mut {Ast.Binding}, types: {Ast.Type}): {Ast.Type}
+--- list does: read into `bindings`, whose types begin at the token `from` and are `types` so far, and reported once. The fix
+--- is the form to write, or the general one where a name has no type or a type has an error: more than `errors` are
+--- reported by then. Gives the types of them all.
+local function parse_typed_names(first: integer, from: integer, bindings: mut {Ast.Binding}, types: {Ast.Type},
+                                 errors: integer): {Ast.Type}
   local comma = S.pos
   local all: mut {Ast.Type} = {}
   local names: mut {string} = {}
@@ -2357,16 +2374,15 @@ local function parse_typed_names(first: integer, from: integer, bindings: mut {A
     if S.text == ":" then
       advance()
       local at = S.pos
-      for _, t in ipairs(parse_type_list()) do
-        all[#all + 1] = t
-      end
-      settle()
+      all[#all + 1] = parse_annotation()
       written[#written + 1] = source_text(at, S.pos - 1, 0)
     end
   end
+  local word = S.texts[first] or "local"
   report("unexpected_token", comma, "unexpected `,` after the type of `" .. (names[1] or "a local") ..
-      "`: the types of the names of one `" .. (S.texts[first] or "local") .. "` follow all the names",
-    "write `" .. (S.texts[first] or "local") .. " " .. table.concat(names, ", ") .. ": " .. table.concat(written, ", ") .. "`")
+      "`: the types of the names of one `" .. word .. "` follow all the names",
+    if #S.errors == errors and #all == #names then "write `" .. word .. " " .. table.concat(names, ", ") .. ": " ..
+        table.concat(written, ", ") .. "`" else "write a type for each name, after the last name: `" .. word .. " a, b: A, B`" end)
   return all
 end
 
@@ -2426,11 +2442,11 @@ local function parse_local(): Ast.Stat
   local types: {Ast.Type} = {}
   if S.text == ":" then
     advance()
-    local from = S.pos
+    local from, errors = S.pos, #S.errors
     types = parse_type_list()
     settle()
     if S.text == "," and #types == #bindings and starts_parameter() and peek_text(1) ~= "..." then
-      types = parse_typed_names(first, from, bindings, types)
+      types = parse_typed_names(first, from, bindings, types, errors)
     end
   end
   local values: {Ast.Exp} = {}
