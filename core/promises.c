@@ -27,9 +27,12 @@
  * `jit`, `fattr`, `nest`) and the basics every program has, for a sandbox
  * whose paths Landlock holds (or, under `nest`, whose root does): a call that opens, creates or changes a file is a
  * basic, since which files it reaches is Landlock's to say. Landlock does
- * not cover the calls that only look (stat, access, readlink, getxattr,
- * statfs, inotify_add_watch); only a root of the program's own that
- * leaves the files out (`isolate file`) hides what they would report.
+ * not cover the calls that only look (stat, access, readlink, statfs,
+ * file_getattr); only a root of the program's own that leaves the files out (`isolate
+ * file`) hides what they would report. Nor does it cover a file's extended
+ * attributes by path, or inotify, which tell more than that: what an
+ * attribute holds, and the names a directory's files get. The filter
+ * refuses both without such a root (COSMIC_HELD_NAMES).
  *
  * `jit` is not a boundary against a program that can write a file it can
  * also map: the same file mapped shared and writable at one address and
@@ -159,6 +162,9 @@ enum rule {
   RULE_NONE,
   /* The call fails with ENOSYS. */
   RULE_ENOSYS,
+  /* The call fails with EOPNOTSUPP, as on a file system that keeps no
+   * extended attributes. */
+  RULE_NO_ATTRIBUTES,
   /* mmap, mprotect and memfd_create, which `jit` grants whole. */
   RULE_MMAP,
   RULE_MPROTECT,
@@ -193,8 +199,9 @@ enum rule {
   RULE_SOCKET_UNIX_INET,
   RULE_SOCKET_INET_ROUTE,
   RULE_SOCKET_UNIX_INET_ROUTE,
-  /* open and openat: never a special mode bit, and O_TRUNC only where
-   * the access mode writes; the `_TRUNCATE` ones take O_TRUNC in any. */
+  /* open and openat: never a special mode bit or the access mode 3, and
+   * O_TRUNC only where the access mode writes; the `_TRUNCATE` ones take
+   * O_TRUNC beside O_RDONLY too. */
   RULE_OPEN,
   RULE_OPENAT,
   RULE_OPEN_TRUNCATE,
@@ -236,9 +243,11 @@ struct grant {
  *   ruleset -- that make a unix socket harmless (COSMIC_HELD_UNIX)
  *   or the caller names the families (`sockets`).
  * - vmsplice.
- * - truncate, and open and openat with O_TRUNC beside O_RDONLY or the
- *   access mode 3, unless a Landlock ruleset that handles truncation holds
- *   the process (COSMIC_HELD_TRUNCATE).
+ * - truncate, and open and openat with O_TRUNC beside O_RDONLY, unless a
+ *   Landlock ruleset that handles truncation holds the process
+ *   (COSMIC_HELD_TRUNCATE).
+ * - open and openat with the access mode 3, which opens a file neither to
+ *   read nor to write, so that Landlock asks no right for it.
  * - The never-allowed set (ptrace, bpf, io_uring, ...), which no table names.
  *
  * `clone3` and `openat2` fail with ENOSYS: the filter cannot read the
@@ -297,8 +306,11 @@ static const struct grant basics[] = {
   A(epoll_pwait2), A(eventfd), A(eventfd2), A(sendfile), A(splice), A(tee),
   A(copy_file_range), A(readahead), A(fadvise64), A(fallocate), A(fsync),
   A(fdatasync), A(sync_file_range), A(sync), A(syncfs), A(flock),
-  A(ftruncate), A(inotify_init), A(inotify_init1),
-  A(inotify_add_watch), A(inotify_rm_watch),
+  A(ftruncate),
+  /* Which files change, and their names: a kernel with no inotify, but
+   * in a root that holds what a watch may name (COSMIC_HELD_NAMES). */
+  R(inotify_init, ENOSYS), R(inotify_init1, ENOSYS),
+  R(inotify_add_watch, ENOSYS), A(inotify_rm_watch),
   /* Sockets: a socketpair of unix stream or seqpacket sockets, and the
    * calls on a socket it already has. A datagram pair is refused: connect
    * and sendto take a new peer for one, which would reach any datagram
@@ -324,16 +336,22 @@ static const struct grant basics[] = {
   A(sendmsg), A(recvmsg), A(sendmmsg), A(recvmmsg), A(shutdown),
   A(setsockopt), A(getsockopt),
   /* Files: Landlock holds the paths, and the filter holds a mode to none
-   * with a setuid or setgid bit. truncate, and O_TRUNC in an
-   * access mode that does not write, wait on COSMIC_HELD_TRUNCATE. */
+   * with a setuid or setgid bit. truncate, and O_TRUNC beside
+   * O_RDONLY, wait on COSMIC_HELD_TRUNCATE. The
+   * extended attributes are read of a file opened to read or to write,
+   * which Landlock holds: an open for neither, the access mode 3, is
+   * refused, and an O_PATH descriptor reads none (EBADF). By path they
+   * wait on COSMIC_HELD_NAMES. */
   R(open, OPEN), R(openat, OPENAT), R(creat, MODE1), R(openat2, ENOSYS),
   A(stat), A(fstat), A(lstat), A(newfstatat), A(statx), A(statfs), A(fstatfs),
   A(access), A(faccessat), A(faccessat2), A(readlink), A(readlinkat),
   A(getcwd), A(chdir), A(fchdir), A(rename), A(renameat), A(renameat2),
   R(mkdir, MODE1), R(mkdirat, MODE2), A(rmdir), A(link), A(linkat), A(unlink),
   A(unlinkat), A(symlink), A(symlinkat), R(mknod, MKNOD1), R(mknodat, MKNOD2),
-  A(getdents), A(getdents64), A(getxattr), A(lgetxattr), A(fgetxattr),
-  A(listxattr), A(llistxattr), A(flistxattr), A(getxattrat), A(listxattrat),
+  A(getdents), A(getdents64), A(fgetxattr), A(flistxattr),
+  R(getxattr, NO_ATTRIBUTES), R(lgetxattr, NO_ATTRIBUTES),
+  R(getxattrat, NO_ATTRIBUTES), R(listxattr, NO_ATTRIBUTES),
+  R(llistxattr, NO_ATTRIBUTES), R(listxattrat, NO_ATTRIBUTES),
   A(file_getattr),
 };
 
@@ -359,10 +377,18 @@ static const struct grant basics[] = {
  * - mount, chroot, and open_tree, move_mount and mount_setattr, which a
  *   mount of an idmapped tree and a flag change are made with, the
  *   first two with the flags a start gives them alone
- *   (RULE_OPEN_TREE, RULE_MOVE_MOUNT). Not umount2 or pivot_root: the
- *   root this start built, and what it mounted there, stay where they
- *   are in every namespace the program makes. A start of its own puts its
- *   root over the old one (core/sandbox_root.c's `enter_root`).
+ *   (RULE_OPEN_TREE, RULE_MOVE_MOUNT). Not umount2 or pivot_root, for
+ *   any flags: the mounts over parts of a grant are what hold them (a cap,
+ *   a directory on the way to one, a read-only grant beneath a writable
+ *   one: cosmic/child/hold.tl's `root_of` and `with_caps`), and the kernel holds a
+ *   mount point's name only against a process whose own mount namespace
+ *   has the mount. Elsewhere the name is renamed, or removed and the mount
+ *   with it in every namespace. A namespace made here copies the one it is
+ *   made in whole, its copied mounts are locked in place, and no other
+ *   call granted takes one out of it or moves the root beneath a name that
+ *   can be removed. So each has every mount the program was given. A start
+ *   of its own puts its root over the old one (core/sandbox_root.c's
+ *   `enter_root`).
  * - clone into those namespaces, and with CLONE_PARENT, as a start from
  *   a sandbox of its own makes its init: only beside `fork`, which is
  *   what makes a process.
@@ -453,6 +479,7 @@ static const struct grant fattr_calls[] = {
 #define LINUX_EPERM 1u
 #define LINUX_ENOTTY 25u
 #define LINUX_ENOSYS 38u
+#define LINUX_EOPNOTSUPP 95u
 
 #define AUDIT_X86_64 0xc000003eu
 #define AUDIT_AARCH64 0xc00000b7u
@@ -849,17 +876,19 @@ static void rule_block (struct builder *b, enum rule rule, uint32_t pid, enum co
     case RULE_OPEN_TRUNCATE:
     case RULE_OPENAT_TRUNCATE: {
       uint32_t flags = rule == RULE_OPEN || rule == RULE_OPEN_TRUNCATE ? 1 : 2;
-      if (rule == RULE_OPEN || rule == RULE_OPENAT) {
-        /* O_TRUNC beside O_RDONLY, or beside the access mode 3, which
-         * reads and writes neither: Landlock below ABI 3 asks such an
-         * open for no write right, yet the kernel truncates the file. */
+      bool truncates = rule == RULE_OPEN_TRUNCATE || rule == RULE_OPENAT_TRUNCATE;
+      /* The access mode 3, which reads and writes neither: Landlock asks
+       * no right of such an open, yet its descriptor is of the file. */
+      load(&k, DATA_ARGUMENT(flags) + DATA_LOW);
+      mask(&k, O_ACCMODE_BITS);
+      test(&k, OP_EQ, O_ACCMODE_BITS, JUMP_DENY, truncates && setid ? JUMP_ALLOW : JUMP_NEXT);
+      if (!truncates) {
+        /* O_TRUNC beside O_RDONLY: Landlock below ABI 3 asks such an open
+         * for no write right, yet the kernel truncates the file. */
         load(&k, DATA_ARGUMENT(flags) + DATA_LOW);
         mask(&k, O_TRUNC_BIT | O_ACCMODE_BITS);
-        test(&k, OP_EQ, O_TRUNC_BIT, JUMP_DENY, JUMP_NEXT);
-        test(&k, OP_EQ, O_TRUNC_BIT | O_ACCMODE_BITS, JUMP_DENY,
-             setid ? JUMP_ALLOW : JUMP_NEXT);
+        test(&k, OP_EQ, O_TRUNC_BIT, JUMP_DENY, setid ? JUMP_ALLOW : JUMP_NEXT);
       }
-      /* With `setid` the truncating rules are RULE_ALLOW (program_for). */
       if (setid) break;
       /* A mode is read only where the call creates a file. */
       load(&k, DATA_ARGUMENT(flags) + DATA_LOW);
@@ -921,6 +950,8 @@ static void tree (struct builder *b, const struct entry *entries, size_t count,
         emit(b, OP_RETURN, 0, 0, RETURN_ALLOW);
       } else if (entries[i].rule == RULE_ENOSYS) {
         emit(b, OP_RETURN, 0, 0, RETURN_ERRNO(LINUX_ENOSYS));
+      } else if (entries[i].rule == RULE_NO_ATTRIBUTES) {
+        emit(b, OP_RETURN, 0, 0, RETURN_ERRNO(LINUX_EOPNOTSUPP));
       } else {
         size_t at = emit(b, OP_JUMP, 0, 0, 0);
         pending[(*pending_count)++] = (struct pending){ at, entries[i].rule };
@@ -983,9 +1014,10 @@ static void add (uint8_t *rules, const struct grant *table, size_t count) {
  * namespace of its own a pid names a process of the sandbox or none (the
  * call fails with ESRCH), and setpgid reaches only the caller and its
  * children whichever pid it is given.
- * COSMIC_HELD_TRUNCATE lets truncate through, and O_TRUNC in an open of
- * any access mode, which Landlock refuses from ABI 3 where no grant gives
- * the right. Nothing in it depends on the host. */
+ * COSMIC_HELD_TRUNCATE lets truncate through, and O_TRUNC in an open
+ * beside O_RDONLY, which Landlock refuses from ABI 3 where no grant gives
+ * the right. COSMIC_HELD_NAMES lets inotify, and extended attributes read
+ * by path, through. Nothing in it depends on the host. */
 static size_t program_for (struct cosmic_insn *out, enum cosmic_arch arch,
                                       unsigned promises, unsigned sockets, uint32_t pid,
                                       unsigned held) {
@@ -1037,14 +1069,19 @@ static size_t program_for (struct cosmic_insn *out, enum cosmic_arch arch,
     rules[CALL_open] = RULE_OPEN_TRUNCATE;
     rules[CALL_openat] = RULE_OPENAT_TRUNCATE;
   }
+  if (held & COSMIC_HELD_NAMES) {
+    static const uint16_t named[] = {
+      CALL_inotify_init, CALL_inotify_init1, CALL_inotify_add_watch, CALL_getxattr, CALL_lgetxattr,
+      CALL_getxattrat, CALL_listxattr, CALL_llistxattr, CALL_listxattrat,
+    };
+    for (size_t i = 0; i < sizeof named / sizeof named[0]; i++) rules[named[i]] = RULE_ALLOW;
+  }
   bool setid = (promises & COSMIC_PROMISE_SETID) != 0;
   if (setid) {
     /* The mode rules read nothing else; open and mknod still check their
      * flags and file type. */
     for (int call = 0; call < CALL_COUNT; call++)
       if (rules[call] == RULE_MODE1 || rules[call] == RULE_MODE2) rules[call] = RULE_ALLOW;
-    if (rules[CALL_open] == RULE_OPEN_TRUNCATE) rules[CALL_open] = RULE_ALLOW;
-    if (rules[CALL_openat] == RULE_OPENAT_TRUNCATE) rules[CALL_openat] = RULE_ALLOW;
   }
 
   /* The calls this architecture has a number for, in number order. */
@@ -1256,6 +1293,7 @@ COSMIC_SYSCALL(promise_filter, 3) {
       { "scoped", COSMIC_HELD_SIGNALS }, { "unix_held", COSMIC_HELD_UNIX },
       { "limits_held", COSMIC_HELD_LIMITS }, { "pids_held", COSMIC_HELD_PIDS },
       { "network_held", COSMIC_HELD_NETWORK }, { "truncate_held", COSMIC_HELD_TRUNCATE },
+      { "names_held", COSMIC_HELD_NAMES },
     };
     for (size_t i = 0; i < sizeof holds / sizeof holds[0]; i++) {
       lua_getfield(L, 3, holds[i].name);

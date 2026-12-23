@@ -279,7 +279,13 @@ function standalone.code(file: string, source: string, variables?: {string:strin
       return nil, trouble
     end
     if made.code == nil then
-      if outcome ~= nil then outcome.refused = true end
+      if outcome ~= nil then
+        outcome.refused = true
+        for _, line in ipairs(made.told) do
+          local problem = line.problem
+          if problem ~= nil and problem.code == "require_unknown" then outcome.unfound = true end
+        end
+      end
       return nil, table.concat(made.lines, "\n")
     end
     code = made.code
@@ -455,13 +461,27 @@ local function project_module(file: string, source: string): string?
   return nil
 end
 
---- What a refusal of `file` checked alone ends with where the file requires a module of its project ([`project_module`]),
---- or "".
-local function project_hint(file: string, source: string): string
+--- What `file`, refused alone, is told where it requires a module of its project ([`project_module`]), or "";
+--- `by_environment` as [`standalone.run`] says.
+local function project_hint(file: string, source: string, by_environment?: boolean): string
   local needed = project_module(file, source)
   if needed == nil then return "" end
+  if by_environment == true then
+    return file .. " belongs to a project (it requires " .. needed .. ", a module of the project), and " ..
+      "COSMIC_STANDALONE=1 (as under `cosmic sandbox`) runs a file alone, with only cosmic.* modules: run it as " ..
+      "`COSMIC_STANDALONE=0 cosmic " .. file .. "`, which builds its project, in a build directory it must be able to write"
+  end
   return file .. " belongs to a project (it requires " .. needed .. ", a module of the project), and --standalone " ..
     "finds only cosmic.* modules: drop --standalone, or check it with `cosmic check " .. file .. "`"
+end
+
+--- Whether `file` requires, by a literal name, a module that is not `cosmic.*`.
+local function requires_other(file: string, source: string): boolean
+  local required, _ = standalone.requires(file, source)
+  for _, name in ipairs(required or {}) do
+    if name:sub(1, 7) ~= "cosmic." and name ~= "cosmic" then return true end
+  end
+  return false
 end
 
 --- Why the checker refuses `source`, the file `file`, checked alone as a run checks it but for an unused name, which
@@ -490,13 +510,13 @@ end
 
 --- Runs `argv[2]` standalone: `argv` is the whole command line, `--standalone`
 --- at slot 1, so the file sees what follows its own path, and its path at
---- `argv[0]`. `why`, where given, says what made this run standalone, which
---- a file that does not compile is told beside its refusal: a require of a
---- module that is not `cosmic.*` is refused here and not in the run the
---- caller may have meant. A file the checker refuses or that does not parse exits [`exit_status.uncompiled`].
+--- `argv[0]`. `by_environment` says that COSMIC_STANDALONE=1 made this run
+--- standalone, not the command line, so that a file refused for a module that is
+--- not `cosmic.*` is told of it. One that is a module of the file's project is all that such a file is told: the
+--- checker's own finding, that the project has no such module, is wrong of it. A file the checker refuses or that does not parse exits [`exit_status.uncompiled`].
 --- `name`, where given, is the module the file is, as a file run that runs it alone names it: its chunk is loaded as
 --- that module's, as its tree loads it (a traceback and coverage name the module).
-function standalone.run(argv: {string}, why?: string, name?: string): integer
+function standalone.run(argv: {string}, by_environment?: boolean, name?: string): integer
   local file = argv[2]
   if file == "--check" then
     log:complain("--standalone --check was removed: use `cosmic check --standalone <file.tl>`")
@@ -518,19 +538,20 @@ function standalone.run(argv: {string}, why?: string, name?: string): integer
   local outcome: importer.Outcome = { refused = false }
   local chunk, trouble = standalone.compile(file, source, nil, nil, outcome, name)
   if chunk == nil then
+    local unfound = outcome.unfound == true
+    local hint = if unfound then project_hint(file, source, by_environment) else "" end
+    if hint ~= "" then
+      log:complain(hint)
+      return exit_status.uncompiled
+    end
     local shown = require("internal.build.error_render").annotated(trouble, function(named: string): string?
       local text, _ = Fs.read(named)
       return text
     end)
     local _, _ = Fs.put(Fs.stderr, require("internal.build.terminal_text").lines(shown) .. "\n")
-    if why ~= nil then
-      log:complain(why)
-    end
-    if outcome.refused then
-      local hint = project_hint(file, source)
-      if hint ~= "" then
-        log:complain(hint)
-      end
+    if unfound and by_environment == true and requires_other(file, source) then
+      log:complain("this file ran alone, where only cosmic.* modules are found, because COSMIC_STANDALONE=1 " ..
+          "(as under `cosmic sandbox`): COSMIC_STANDALONE=0 builds the tree around it, which finds its own")
     end
     return if outcome.refused then exit_status.uncompiled else 5 end
   end

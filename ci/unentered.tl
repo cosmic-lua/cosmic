@@ -1,11 +1,11 @@
---- Joins the checked core's shares' C coverage, where a run holds every
---- share: a train that changes the core, or a manual run of a branch
+--- Joins the C coverage of a suite's shares, where a run holds every
+--- share: a pull request's native suite, and the checked suite of a train
+--- that changes the core or of a manual run of a branch
 --- (`driver.tl unentered-join DIR`).
 ---
 --- Every C function of the core must be one some test enters, which only
---- a whole run settles (internal/build/test.tl, internal/build/c_functions.tl). A train
---- like that runs the checked suite in shares, each a job of its own (ci.yml's
---- `checked`), so no share could tell; the first whole run after a change
+--- a whole run settles (internal/build/test.tl, internal/build/c_functions.tl). Each
+--- share is a job of its own (ci.yml's `platform` and `checked`), so no share could tell; the first whole run after a change
 --- landed was the first to: on 2026-11-27 three push runs of main failed on
 --- `core/text.c:cosmic_open_text: a C function no test enters` after the
 --- merge queue of the time passed #4482. Each share now writes the functions its tests did
@@ -93,7 +93,7 @@ end
 --- `actions` an annotation too, which ci/train.tl compares and quotes.
 function Unentered.finding(key: string, count: integer, actions: boolean): string
   return (if actions then "::error::" else "" end) .. "test: FAIL  " .. key ..
-    ": a C function no test enters (in none of the checked suite's " .. String.counted(count, "share") .. ")"
+    ": a C function no test enters (in none of the suite's " .. String.counted(count, "share") .. ")"
 end
 
 --- `driver.tl unentered-join DIR`: 0 where some share entered every
