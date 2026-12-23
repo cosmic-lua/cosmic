@@ -1,0 +1,15 @@
+name: s3c-probe
+on: {push: {branches: [claude/s3c-probe]}}
+permissions: {contents: read}
+jobs:
+  probe:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: ./.github/actions/cosmic-driver
+      - run: cc -O1 -Wno-deprecated-declarations -o /tmp/probe probe/probe.c && /tmp/probe
+        timeout-minutes: 6
+      - run: sh probe/xcrun.sh "$(command -v cosmic-driver)"
+        if: always()
+        timeout-minutes: 6
