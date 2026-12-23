@@ -209,8 +209,8 @@ end
 
 --- What a policy grants `c` on is not the program's to take away: a
 --- program makes and removes what is in a granted directory, and neither
---- that directory, nor the policy's own `tmp`, nor a granted file is
---- removed, moved or replaced. Were one, the program could leave a link at
+--- that directory, nor the policy's own `tmp`, nor a file granted
+--- alone is removed, moved or replaced. Were one, the program could leave a link at
 --- its name, which the next start of the policy would resolve, and grant
 --- what the link names. Every script that was let is reported.
 local function test_what_is_granted_is_not_removed_moved_or_replaced(tmp: string)
