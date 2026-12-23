@@ -414,6 +414,16 @@ COSMIC_SYSCALL(unlinkat, 2);
 COSMIC_SYSCALL(rmdirat, 2);
 
 /*
+ * --- Removes the file, or the empty directory, that `fd` holds, by the name it has now, wherever it was moved since it was opened. Only that name goes, and only while it is this file: another file put in its place stays (ESTALE), and a link put on the way to it is not followed (ELOOP). Where the system cannot say the name, it is sought at `path`, the one it was opened by.
+ * ---@param fd integer a descriptor of the file or directory
+ * ---@param path string the path it was opened by
+ * ---@return boolean ok false on failure
+ * ---@return string error what went wrong, when ok is false
+ * ---@return integer errno the error number, when ok is false
+ */
+COSMIC_SYSCALL(remove_held, 2);
+
+/*
  * --- Makes `name`, in the directory `dir` holds, a symbolic link holding `target`. A name with "/", or "." or "..", is EINVAL.
  * ---@param target string the link's contents
  * ---@param dir integer a directory's descriptor, from `open_dir`

@@ -460,37 +460,10 @@ local record Scratch
   mut file?: integer
 end
 
---- Removes the file, or the empty directory, that `fd` holds by the name it has now, `path` being the one it was made by.
---- It is removed as a name in the directory above, held by a descriptor too, and only while that name is this file: what
---- a program or another process puts on the way, or in its place, is not removed. One moved where this run finds no
---- name of it (out of the mount TMPDIR is on, beneath a directory this run may not search) stays.
-local function remove_held(fd: integer, path: string)
-  -- TODO: find it where the program moved it on macOS too, which has no /proc to name what a descriptor holds; waits on
-  -- a binding of fcntl's F_GETPATH.
-  local at, _ = sys.readlink("/proc/self/fd/" .. tostring(fd))
-  if at == nil then
-    local real, _ = sys.realpath(path)
-    at = real
-  end
-  local own, _ = sys.fstat(fd)
-  if at == nil or own == nil then return end
-  -- A real path, so a link met on it was put there since: `open_dir` refuses one.
-  local above, _ = sys.open_dir(Fs.dirname(at))
-  if above == nil then return end
-  local name = Fs.basename(at)
-  local found, _ = sys.fstatat(above, name)
-  if found ~= nil and found.ino == own.ino and found.dev == own.dev then
-    if own.kind == "dir" then
-      local _, _ = sys.rmdirat(above, name)
-    else
-      local _, _ = sys.unlinkat(above, name)
-    end
-  end
-  local _, _ = sys.close(above)
-end
-
---- Removes the program's file and its directory ([`remove_held`]). The directory goes only where it is then empty: what
---- else is in it the program put there, and this run, which may be root's, must not remove what the program could not.
+--- Removes the program's file and its directory, by the names they have now ([`sys.remove_held`]): one moved where this
+--- run finds no name of it (out of the mount TMPDIR is on, beneath a directory this run may not search) stays. The
+--- directory goes only where it is then empty: what else is in it the program put there, and this run, which may be
+--- root's, must not remove what the program could not.
 local function remove_scratch(held: Scratch)
   local dir, fd, file = held.dir, held.fd, held.file
   if dir == nil then return end
@@ -501,13 +474,13 @@ local function remove_scratch(held: Scratch)
   -- The program may have shut its directory, which this run, where it is no root's, then could not write.
   local _, _ = sys.fchmod(fd, 448)
   if file ~= nil then
-    remove_held(file, dir .. "/" .. SEALED)
+    local _, _ = sys.remove_held(file, dir .. "/" .. SEALED)
     local _, _ = sys.close(file)
   else
     -- Not sealed, so no program ran: the name is still this run's.
     local _, _ = sys.unlinkat(fd, SEALED)
   end
-  remove_held(fd, dir)
+  local _, _ = sys.remove_held(fd, dir)
   local _, _ = sys.close(fd)
 end
 

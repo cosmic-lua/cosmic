@@ -1204,6 +1204,48 @@ COSMIC_SYSCALL(rmdirat, 2) {
   return cosmic_ok(L);
 }
 
+/* [`cosmic_remove_held`], at the name `at`, which it cuts at its last part. */
+static int remove_held_at (int fd, char *at) {
+  struct stat own, there;
+  if (fstat(fd, &own) != 0) return errno;
+  char *slash = strrchr(at, '/');
+  if (slash == NULL || slash[1] == '\0') return EINVAL;
+  const char *name = slash + 1;
+  *slash = '\0';
+  int above = -1;
+  int number = open_dir_unlinked(slash == at ? "/" : at, &above);
+  if (number != 0) return number;
+  if (fstatat(above, name, &there, AT_SYMLINK_NOFOLLOW) != 0) number = errno;
+  else if (there.st_dev != own.st_dev || there.st_ino != own.st_ino) number = ESTALE;
+  else if (unlinkat(above, name, S_ISDIR(own.st_mode) ? AT_REMOVEDIR : 0) != 0) number = errno;
+  close(above);
+  return number;
+}
+
+int cosmic_remove_held (int fd, const char *path) {
+  char at[PATH_MAX], now[PATH_MAX];
+  if (!descriptor_path(fd, at) && realpath(path, at) == NULL) return errno;
+  int number = 0;
+  /* One moved between the two steps is sought again, a few times: a
+   * process may move it as often as it likes. */
+  for (int tries = 0; tries < 8; tries++) {
+    snprintf(now, sizeof now, "%s", at);
+    number = remove_held_at(fd, now);
+    if (number == 0 || !descriptor_path(fd, now) || strcmp(now, at) == 0) break;
+    memcpy(at, now, sizeof at);
+  }
+  return number;
+}
+
+COSMIC_SYSCALL(remove_held, 2) {
+  int fd = cosmic_checkfd(L, 1);
+  const char *path = cosmic_path(L, 2);
+  if (path == NULL) return cosmic_fail_effect(L, EINVAL);
+  int number = cosmic_remove_held(fd, path);
+  if (number != 0) return cosmic_fail_effect(L, number);
+  return cosmic_ok(L);
+}
+
 COSMIC_SYSCALL(symlinkat, 3) {
   const char *target = cosmic_path(L, 1);
   if (target == NULL) return cosmic_fail_effect(L, EINVAL);
