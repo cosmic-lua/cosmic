@@ -29,8 +29,8 @@ end
 --- its own under a directory one test shares.
 local written: integer = 0
 
---- The working database that holds the tree `files`, whose root is `dir`, and their paths, each file's in the tree to its
---- contents. `own` says whether the tree stands in for cosmic's own.
+--- A working database that holds the tree `files`: the path of each file, from the root, to its contents. The root is
+--- named `dir`, where no file is written. `own` says whether the tree stands in for cosmic's own.
 local function staged(dir: string, files: {string: string}, own: boolean): work.Handle
   local db = assert(Sqlite.memory({ schema = work_schema.Database }))
   local paths: mut {string} = {}
@@ -48,8 +48,9 @@ local function staged(dir: string, files: {string: string}, own: boolean): work.
   return { db = db, root = dir, dir = build_paths.required(dir), run = 1, inside = false, standing = { own = own } }
 end
 
---- Writes `result`, made from `handle`, as a file of its own under `dir`, and opens it read-only. The links of the
---- tree resolve in it alone.
+--- Writes `result`, made from `handle`, as a file of its own under `dir`, and opens it read-only. A link
+--- that names no file or symbol of the tree is dropped, one to the binary's standard library too: such a row would move
+--- with the binary.
 local function projected(handle: work.Handle, dir: string, result: importer.Result): build_schema.Build
   written = written + 1
   local path = dir .. "/cosmic-" .. tostring(written) .. ".db"
@@ -80,11 +81,9 @@ function docs_fixture.database(dir: string, files: {string: string}): build_sche
   assert(db:exec(
     "INSERT INTO compiled (key, tool, lua, bytecode, seen) " ..
       "SELECT key, '', '', '', 0 FROM plan"))
-  -- A fixture's tree stands in for cosmic's own, whose links name its
-  -- own standard library and not the binary's. Its result names the
-  -- compiler a build in this process names, though nothing was compiled,
-  -- so a lookup takes the projection for its own code's
-  -- ([`writer.other_code`]).
+  -- The result names the compiler a build in this process names,
+  -- though nothing was compiled, so a lookup takes the projection for
+  -- its own code's ([`writer.other_code`]).
   return projected(handle, dir, {
     modules = {}, tool = rebuild.compiled_by(), refused = {}, left_out = {}, compiled = 0, cached = 0, shared = 0, fact_wraps = 0, parameter_checks = 0,
     parses = { parsed = 0, shared = 0 },

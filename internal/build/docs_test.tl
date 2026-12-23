@@ -671,8 +671,8 @@ local function test_uses_of_a_typed_values_member_are_that_modules(dir: string)
   assert(db:close())
 end
 
---- `cosmic uses` lists a use through a typed value, whatever the value is called: a method called on it and a field read
---- from it, in the module that made it and in one that was given it.
+--- `cosmic uses` lists a use through a typed value, whatever the value is called: a method called on it, and a field
+--- read from it in the module that declares its type and in another.
 local function test_uses_through_a_typed_value_are_listed(dir: string)
   local db = fixture.compiled(dir, {
     ["box.tl"] = source(
@@ -2086,7 +2086,8 @@ end
 --- it ends in, and of nothing else with the same last name: a use is
 --- recorded without the module's own record (`write`, [`Writer.write`]).
 --- Written by hand: `Writer.add_file` is a use through a typed
---- value, which only a compile finds (see [`internal.build.docs_fixture`]).
+--- value, which only a compile finds, in a `cosmic.*` module, which
+--- [`internal.build.docs_fixture`] compiles none of.
 local function test_a_qualified_name_lists_only_its_own_uses()
   local db = database({}, {
     { "cosmic.fs", "write", "internal.build.boot", "internal/build/boot.tl", "10" },
