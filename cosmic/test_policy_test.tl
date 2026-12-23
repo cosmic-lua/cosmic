@@ -178,7 +178,7 @@ end
 local function test_a_policy_with_no_needs_is_refused()
   local cases: {Refusal} = {
     { call = 'Test.policy { isolate = { "file" } }',
-      says = "fixture_test.tl:2: test.policy: isolate is not yet taken" },
+      says = "fixture_test.tl:2:1: test.policy: isolate is not yet taken" },
     { call = 'Test.policy { limits = { processes = 4 } }', says = "test.policy: limits is not yet taken" },
     { call = 'Test.policy { setup = { set_env = { A = "1" } } }', says = "test.policy: has no field setup: what a worker's start sets up" },
     { call = 'Test.policy { set_env = { A = "1" } }', says = "test.policy: has no field set_env: what a worker's start sets up" },
@@ -311,10 +311,10 @@ end
 --- A module declares its policy once, at the top level.
 local function test_a_module_declares_its_policy_once()
   local twice, again = declared('Test.policy { }\nTest.policy { }')
-  assert(twice == nil and again:find("fixture_test.tl:3: test.policy: a module declares its " .. -- checked: or_mix
+  assert(twice == nil and again:find("fixture_test.tl:3:1: test.policy: a module declares its " .. -- checked: or_mix
       "policy once; line 2 did already", 1, true), again)
   local inside, within = declared('local function f() Test.policy { } end')
-  assert(inside == nil and within:find("test.policy: call it as a statement at the module's " .. -- checked: or_mix
+  assert(inside == nil and within:find("call it as a statement at the module's " .. -- checked: or_mix
       "top level", 1, true), within)
 end
 
@@ -387,7 +387,7 @@ local function test_a_requirement_that_breaks_a_rule_fails_the_build()
   }
   for _, case in ipairs(cases) do
     local found, why = declared(case.call)
-    assert(found == nil and why:find("fixture_test.tl:2: test.policy: ", 1, true) ~= nil and
+    assert(found == nil and why:find("fixture_test.tl:2:1: test.policy: ", 1, true) ~= nil and
         why:find(case.says, 1, true) ~= nil, case.call .. ": " .. tostring(why))
   end
   for _, call in ipairs({

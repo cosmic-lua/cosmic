@@ -132,6 +132,9 @@ local record SourceParse
     by_module: mut {string: Source}
   end
 
+  --- The line for `problem` of the file `file`, its fix included: `file:line:column: message (code): fix`.
+  line: function(file: string, problem: Problem): string
+
   --- A source with every word given.
   make: function(module: string, filename: string, text: string, dialect: Ast.Dialect, checked: boolean,
     aliases: mut {string}, tests: boolean, pinned: string, entry?: boolean, steps?: {Step}): Source
@@ -248,6 +251,11 @@ local record SourceParse
   --- that is in no pair, one to a line and in the order of the declarations: "" for none. What a build refuses a tree or
   --- project for before an index is made.
   declared: function(entries: {{string}}, skip: function(path: string): boolean, own: boolean): string
+end
+
+function SourceParse.line(file: string, problem: SourceParse.Problem): string
+  return file .. ":" .. tostring(problem.y) .. ":" .. tostring(problem.x) .. ": " .. problem.msg .. " (" .. problem.code .. "): " ..
+    problem.fix
 end
 
 function SourceParse.make(module: string, filename: string, text: string, dialect: Ast.Dialect, checked: boolean,
