@@ -130,7 +130,7 @@ local record worker
   --- One value that crossed a typed boundary of a checked run
   --- ([`importer.compile`]'s `checks`) as a kind its declared type does
   --- not admit, which the run reports, and fails where it is a parameter
-  --- declared under "cosmic/" ([`worker.install_checks`]). `at` is the place
+  --- declared under "cosmic/" or "internal/cosmic/" ([`worker.install_checks`]). `at` is the place
   --- that sent it: the caller's file and line for a parameter, the `return`
   --- or the write for a return value and a field. The same boundary, place
   --- and kinds again count up `count`.
@@ -442,12 +442,14 @@ end
 --- function, or the field), and for each value the kinds its declared type
 --- admits (after the parameter's name and "=" for "p"; "-" for a value not
 --- checked), joined by "|" (`type`'s
---- names, and "integer" for a number that `math.type` says is one). The
+--- names, "integer" for a number that `math.type` says is one, and
+--- "class C" for an instance of the class C, which the test ahead of the
+--- call has read, so a value that reaches the hook is none). The
 --- hook returns the values (the first, for a field) and records a value of
 --- another kind: "absent" for a return value the `return` gave none of,
 --- which Lua reads as nil, apart from a nil it gave. A violation is
 --- recorded, and the value passes on, except where the check is in the
---- standard library (a place under "cosmic/"): the call raises "parameter
+--- standard library (a place under "cosmic/" or "internal/cosmic/"): the call raises "parameter
 --- violated at <caller>: parameter <name> of <function> (<declaration>) is
 --- <kind>, declared <kinds>" (or "return value violated", "field violated",
 --- for a `return` of a declared list and a field written there, outside a
