@@ -485,6 +485,25 @@ local class Slow is Stream.Writer
   end
 end
 
+--- A Writer to `conn` whose writes return some time after their bytes went.
+local class LateReturn is Stream.Writer
+  conn: Net.Conn
+
+  function write(self, data: string): (true) | (nil, Failure)
+    local ok, why = self.conn:write(data)
+    if not ok then return nil, why end
+    return Clock.sleep(Clock.ms(50))
+  end
+
+  function close(self): (true) | (nil, Failure)
+    return self.conn:close()
+  end
+
+  function abort(self): (true) | (nil, Failure)
+    return self.conn:abort()
+  end
+end
+
 --- It waits until the body is written, not only queued: closing the client then would cut it.
 local function test_the_end_of_a_2xx_waits_for_a_slow_write()
   local body = ("u"):rep(40000)
@@ -1086,6 +1105,38 @@ local function test_a_body_of_a_few_writes_goes_once()
       local response <close> = assert(client:request({ method = "PUT", path = "/", authority = "a", body = body }))
       assert(response.status == 200)
     end)
+  end
+end
+
+--- A response that is all here is closed with no reset, also where the
+--- server answered before the client's write of the body's end returned, and
+--- the client asks no PING about a body whose response is closed.
+local function test_a_close_after_a_whole_answer_sends_nothing()
+  -- No write returns while there is a frame to read.
+  local _time <close> = Testing.hold()
+  for _, status in ipairs({ "200", "404" }) do
+    -- A string ends with its last DATA frame, and a Reader with an empty one.
+    local bodies: {string | Stream.Reader} = { "upload", Stream.from_string("upload", 3) }
+    for _, body in ipairs(bodies) do
+      exchange(function(conn: Net.Conn)
+        local p = handshake(conn)
+        local _, f = read_request(p)
+        assert(read_body(p, f.stream) == "upload")
+        respond(p, f.stream, { { ":status", status } }, true)
+        local last = next_frame(p)
+        while last.type == H2.WINDOW_UPDATE or last.type == H2.SETTINGS do last = next_frame(p) end
+        assert(last.type == H2.GOAWAY, "a frame of type " .. tostring(last.type) .. " came after the close")
+      end, function(client: H2.Client)
+        local response <close> = assert(client:request({ method = "PUT", path = "/", authority = "a", body = body }))
+        assert(response.status == math.tointeger(tonumber(status)))
+        assert(response:close())
+        -- Until the write has returned, so that what follows it is seen.
+        assert(Clock.sleep(Clock.ms(100)))
+      end, nil, nil, function(conn: Net.Conn): Stream.Writer
+        local late: LateReturn = { conn = conn }
+        return late
+      end)
+    end
   end
 end
 
