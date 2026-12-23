@@ -666,9 +666,10 @@ end
 --- what the docs searches find,
 --- and what their markers hold ([`marker_findings`]).
 --- A file outside them, the help, and what only every file can tell wait for a run of the whole tree. With `fresh`, the
---- caller has just built the projection from the tree as it stands (`fresh`), and it is opened as it is.
+--- caller has just built the projection from the tree as it stands (`fresh`), and it is opened as it is. Given a `sink`
+--- that mends ([`Ceilings.Sink`]), the stale markers are listed there and not told.
 function tree_checks.named(root: string, standing: tree_standing.Standing, named: {string: string},
-                           fresh?: boolean): {string}
+                           fresh?: boolean, sink?: Ceilings.Sink): {string}
   local findings: mut {string} = {}
   local db: Build? = nil
   local projection_trouble = ""
@@ -678,7 +679,7 @@ function tree_checks.named(root: string, standing: tree_standing.Standing, named
   end
   local held_markers: {string} = {}
   local function read(working: work_schema.Database)
-    held_markers = marker_findings(root, working, nil, paths)
+    held_markers = marker_findings(root, working, { sink = sink }, paths)
   end
   -- Another run beside this one, of another tool, may have put its own file in the place of the one the caller built in:
   -- the tree is then built again, and the markers read while that build holds the file.

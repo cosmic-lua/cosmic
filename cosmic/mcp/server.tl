@@ -2146,9 +2146,9 @@ local function handler(self: State, spec: McpServer.HttpSpec): function(HttpServ
     if not accepts(req.headers["accept"], "application/json") then
       return refused(406, Mcp.INVALID_REQUEST, "this server answers application/json")
     end
-    local text, why = Stream.read_up_to(req.body, Mcp.MAX_MESSAGE_BYTES + 1)
-    if text == nil then return refused(400, Mcp.PARSE_ERROR, tostring(why)) end
-    if #text > Mcp.MAX_MESSAGE_BYTES then
+    local text, over = Stream.read_at_most(req.body, Mcp.MAX_MESSAGE_BYTES)
+    if text == nil then return refused(400, Mcp.PARSE_ERROR, tostring(over)) end
+    if over then
       return refused(413, Mcp.INVALID_REQUEST, "the message is too large")
     end
     local message, bad = wire.message(text)

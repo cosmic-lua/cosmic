@@ -39,6 +39,7 @@ local MainLocals = require("internal.build.main_locals")
 local Node = require("internal.build.syntax_node")
 local ProjectRefusals = require("internal.build.project_refusals")
 local library_record = require("internal.build.library_record")
+local SourceParse = require("internal.build.source_parse")
 local type Rewrite = require("lang.rewrite")
 local positions = require("internal.build.positions")
 local Receivers = require("internal.build.syntax_receivers")
@@ -175,7 +176,7 @@ local record Pipeline
   --- where the text does not parse.
   requires: function(file: string, text: string): {string}?, string
 
-  --- What [`Pipeline.checked_alone`] made of a source: its Lua, or the lines that refuse it, one problem each.
+  --- What [`Pipeline.checked_alone`] made of a source: its Lua, or the lines that refuse it: a problem each, or a count or a heading of them.
   record Alone
     code: string?
     lines: {string}
@@ -1296,6 +1297,34 @@ local function alone_of(build: Driver.Build, module: string, file: string, optio
   return { code = emitted.code, lines = {}, told = {}, nearby = if #near_names > 0 then near_code else nil end }
 end
 
+--- `made` of `text` as the file `file`, with what `again` makes of the text once its syntax errors are repaired
+--- ([`SourceParse.repaired`]) told under them, as the tree's compile tells it.
+local function past_syntax(made: Pipeline.Alone, file: string, text: string,
+                           again: function(text: string): Pipeline.Alone): Pipeline.Alone
+  local first = made.told[1]
+  local problem = if first ~= nil then first.problem else nil end
+  if problem == nil or problem.stage ~= "syntax" then return made end
+  local heading = SourceParse.repaired_heading(file)
+  for _, line in ipairs(made.told) do
+    -- A check made of another tells it already.
+    if line.text == heading then return made end
+  end
+  local source = SourceParse.source("lone", file, text, if file:match("%.d%.tl$") ~= nil then "decl" else "tl" end)
+  local repaired = SourceParse.repaired(source, SourceParse.parse(source))
+  if repaired == nil then return made end
+  local more = again(repaired)
+  if #more.told == 0 then return made end
+  local told: mut {Driver.Told} = {}
+  for _, line in ipairs(made.told) do
+    told[#told + 1] = line
+  end
+  told[#told + 1] = { file = file, text = heading }
+  for _, line in ipairs(more.told) do
+    told[#told + 1] = line
+  end
+  return Pipeline.refused(told, nil, more.implicit)
+end
+
 function Pipeline.checked_alone_each(items: {{string}}, options: Pipeline.Options, tests?: boolean,
                                      declared_return?: boolean, entry_point?: boolean): {Pipeline.Alone}
   -- Each a module of its own. A text that names `lone` could require another item's module, which alone it could not,
@@ -1348,6 +1377,9 @@ function Pipeline.checked_alone_each(items: {{string}}, options: Pipeline.Option
           return Pipeline.checked_alone(file, again, options, tests, declared_return, entry_point)
         end)
       end
+      made = past_syntax(made, file, text, function(again: string): Pipeline.Alone
+        return Pipeline.checked_alone(file, again, options, tests, declared_return, entry_point)
+      end)
       at = at + 1
     end
     out[#out + 1] = made
@@ -1389,13 +1421,15 @@ function Pipeline.kept_alone(file: string, options: Pipeline.Options, tests?: bo
       return if b == nil then 0 else b.build.timing.lowerings end
     end,
     check = function(_self: Pipeline.Kept, text: string, plain?: boolean): Pipeline.Alone
-      if plain == true then return check(text) end
-      if options.lax ~= true then return check(text) end
+      if plain == true then return past_syntax(check(text), file, text, check) end
+      if options.lax ~= true then return past_syntax(check(text), file, text, check) end
       -- A text with calls to splice is checked alone, which binds what it implies already.
       -- TODO: a text with calls to splice is checked in a new build each time. The kept build could take it, here and in
       -- `check`: [`TreeProgram.splice`] leaves no second build behind.
       if RecordSplices.mentions(text) then return check(text) end
-      return Pipeline.implied(check(text), file, text, check)
+      return past_syntax(Pipeline.implied(check(text), file, text, check), file, text, function(again: string): Pipeline.Alone
+        return Pipeline.implied(check(again), file, again, check)
+      end)
     end,
   }
 end
