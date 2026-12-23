@@ -3,10 +3,11 @@
 --- the kernel still counts what is mounted. So a sysfs that the first one
 --- shows whole has a part covered, or a program of the second could mount
 --- a sysfs of its own. A sandboxed test worker shows no /sys, so this runs
---- as root and not sandboxed (`COSMIC_TEST_SANDBOX=0 cosmic test`): on CI in
---- .github/scripts/root-tests.sh.
+--- not sandboxed (`COSMIC_TEST_SANDBOX=0 cosmic test`), and as root, as
+--- .github/scripts/root-tests.sh, CI's one such run, does.
 
 local Child = require("cosmic.child")
+local Fs = require("cosmic.fs")
 local Sandbox = require("cosmic.sandbox")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
@@ -93,10 +94,13 @@ local function test_a_sandbox_started_in_one_that_shows_sys_mounts_no_sysfs(tmp:
     assert(result.code == 0, tostring(result.code) .. ": " .. (result.stdout or ""))
     return result.stdout or ""
   end
+  assert(Fs.status("/sys/kernel")!.exists, "this host shows no /sys")
   local here = ran({})
   if here ~= "sysfs=ok\n" then
-    -- A container's runtime covers parts of /sys, which refuses every sysfs in it.
-    Test.skip("this host's /sys is not whole, so no program mounts a sysfs: " .. here)
+    assert(here:find("sysfs=" .. tostring(sys.EPERM) .. " ", 1, true) == 1, here)
+    -- `nest`, as the leg that promises it is the one that must not lose this test.
+    Test.skip("a program shown this host's /sys may not mount a sysfs either; a container's often has parts covered",
+      "nest")
   end
   local inner = ran(words)
   assert(inner:find("inner 0 sysfs=" .. tostring(sys.EPERM) .. " ", 1, true) == 1, inner)
