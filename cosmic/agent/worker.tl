@@ -117,7 +117,8 @@ local record Worker
   record Set
     --- The command that starts it; `cosmic agent worker` by this program's own file by default.
     argv: {string}
-    --- The environment and descriptors it starts with beside its pipes, where given: a test's.
+    --- What it starts with beside its pipes, where given: `env` and `fds`, a test's, and `ask_connect`, asked
+    --- under a policy about a target that no grant names, in a run ([`Poll.run`]) that ends after the worker.
     base?: Child.Options
     --- The worker running, nil where none runs.
     mut handle?: Child.Handle
@@ -158,7 +159,8 @@ local OUTPUT_WAIT <const> = Clock.seconds(5)
 
 Worker.MODULES = { "cosmic", "." }
 
---- A set with no worker yet, started by `argv` where given, with the `env` and `fds` of `base`.
+--- A set with no worker yet, started by `argv` where given, with the `env`, `fds` and `ask_connect` of
+--- `base`.
 function Worker.new(argv?: {string}, base?: Child.Options): Worker.Set
   local command = argv
   if command == nil then
@@ -419,6 +421,7 @@ local function started(set: Worker.Set, opts: Worker.Options): (Stream.Lines) | 
   argv[#argv + 1] = if modules == "" then "none" else modules end
   local handle, why = Child.start(argv, { cwd = opts.cwd, stdin = "stream", stdout = "stream", stderr = "stream",
     policy = policy, timeout_ns = Child.FOREVER, ends_with_parent = true,
+    ask_connect = if base ~= nil and policy ~= nil then base.ask_connect else nil end,
     env = if base ~= nil then base.env else nil end,
     fds = if base ~= nil then base.fds else nil end })
   if handle == nil then

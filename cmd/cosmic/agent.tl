@@ -96,6 +96,7 @@
 
 local Agent = require("cosmic.agent")
 local AgentGithub = require("cosmic.agent.github")
+local Ask = require("cmd.cosmic.agent_ask")
 local AgentMcp = require("cosmic.agent.mcp")
 local Anthropic = require("cosmic.agent.anthropic")
 local Auth = require("cosmic.agent.auth")
@@ -334,6 +335,8 @@ local record Run
   complain: function(line: string)
   --- The variables Fs.data_dir and Fs.cache_dir read.
   environment: {string: string}
+  --- Whether it is the `chat` subcommand.
+  chats: boolean
   --- On macOS: what finds the processes the run's commands and sandboxed
   --- MCP servers started, named in each policy ([`Sandbox.mark`]), so the
   --- run's end ends them, before it lets a .git it holds go.
@@ -343,6 +346,14 @@ local record Run
   --- run tells a live run's mark from one left behind.
   mut mark_file?: string
   mut mark_lock?: integer
+  --- The questions a chat asks itself, where its session runs unheld ([`Ask`]).
+  mut asker?: Ask.Asker
+end
+
+--- Whether the run is a chat that asks about each host its commands are refused ([`Ask`]): one on a terminal, whose
+--- tools are held and not given the network whole.
+local function asks(r: Run, got: Flags.Parsed): boolean
+  return r.chats and r.io.tty() and got.values["--sandbox"] ~= "off" and got.set["--network"] ~= true
 end
 
 --- The working directory.
@@ -472,7 +483,7 @@ local function policy_of(r: Run, got: Flags.Parsed, here: string): Sandbox.Polic
   return Policy.of(here, { mode = got.values["--sandbox"] or "write", home = sandbox_home(r), seed = cosmic_cache(r),
     path = r.io.env("PATH"), user_home = r.io.env("HOME"), kept_out = kept_out(r, got.values["--mcp"]),
     network = got.set["--network"] == true, connect = connect, grants = grants,
-    uncapped = got.all["--uncap"],
+    asks = asks(r, got), uncapped = got.all["--uncap"],
     cert_file = r.io.env("SSL_CERT_FILE"), executable = executable, mark = r.mark })
 end
 
@@ -635,6 +646,16 @@ local function tools_of(got: Flags.Parsed): {Tools.Tool}?, string
   return Tools.with_run_text(text), ""
 end
 
+--- What a chat's worker asks about a target that no grant names ([`Child.Options.ask_connect`]), nil where nothing is
+--- asked: the starter of a held session, else the person.
+local function ask_connect_of(r: Run, got: Flags.Parsed): (function(host: string, port: integer): Child.Approval?)?
+  if not asks(r, got) then return nil end
+  if r.io.env("COSMIC_AGENT_HELD") == "1" then return Ask.through end
+  local asker = Ask.new(r.io.err)
+  r.asker = asker
+  return function(host: string, port: integer): Child.Approval? return asker:decide(host, port) end
+end
+
 --- The session the options of `got` name, kept in `db`, or nil and why.
 --- With no --session, it is the newest in the directory under --continue or --fork, or where `newest`, and else a
 --- fresh one. `items` are what the prompt carries beside its words: sound on a provider that takes none, or more than
@@ -781,7 +802,8 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
     send = r.io.send, system = Prompt.build(here, Prompt.contexts(here, skipped),
       { commands = commands, loads = modules, github = if github ~= nil then github.prefix else nil end }),
     sandbox = if policy == nil then nil else { policy } end, commands = commands, modules = modules,
-    worker = if r.io.worker ~= nil then r.io.worker() else Worker.new() end,
+    worker = if r.io.worker ~= nil then r.io.worker() else Worker.new(nil, { timeout_ns = Child.FOREVER,
+      ask_connect = ask_connect_of(r, got) }) end,
     mcp = AgentMcp.new(servers, here, r.mark), github = forge_of_session, build = build(), messages = held, db = db, id = id, restarts = restarts, ended = ended, budget = budget })
   if budget ~= nil and budget.cost ~= nil and not chosen.provider.reports_cost and Agent.cost(model, {}) == nil then
     s:close()
@@ -1078,7 +1100,7 @@ local function ask(r: Run, got: Flags.Parsed): integer
   end, false, attachments)
 end
 
-local function chat(r: Run, got: Flags.Parsed): integer
+local function chatting(r: Run, got: Flags.Parsed): integer
   if #got.words > 0 then
     r.complain("chat: takes no words; type the prompts; " .. Flags.usage(Verb, "cosmic agent", { "chat" }))
     return bare.refused
@@ -1098,13 +1120,16 @@ local function chat(r: Run, got: Flags.Parsed): integer
       while true do
         local line = r.io.typed()
         if line == nil then return false end
-        if line == "/exit" then
-          later[#later + 1] = line
-        elseif line:sub(1, 7) == "/later " then
-          local rest = line:sub(8)
-          later[#later + 1] = rest
-        elseif not line:match("^%s*$") then
-          steers[#steers + 1] = line
+        local asker = r.asker
+        if asker == nil or not asker:answer(line) then
+          if line == "/exit" then
+            later[#later + 1] = line
+          elseif line:sub(1, 7) == "/later " then
+            local rest = line:sub(8)
+            later[#later + 1] = rest
+          elseif not line:match("^%s*$") then
+            steers[#steers + 1] = line
+          end
         end
       end
     end
@@ -1121,6 +1146,14 @@ local function chat(r: Run, got: Flags.Parsed): integer
       end
     end
   end)
+end
+
+--- The chat, in a run of its own where it asks: the relay of its commands is served there until their worker ends.
+local function chat(r: Run, got: Flags.Parsed): integer
+  if not asks(r, got) then return chatting(r, got) end
+  local code: integer = bare.undone
+  Poll.run(function() code = chatting(r, got) end)
+  return code
 end
 
 local function resume(r: Run, got: Flags.Parsed): integer
@@ -1620,9 +1653,26 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
     r.complain("the session's sandbox: " .. tostring(hand_why))
     return bare.undone
   end
-  local result, trouble = HeldRun.run({ program, table.unpack(words) }, { policy = held_to, cwd = here,
-    fds = handed.fds, timeout_ns = Child.FOREVER })
+  local start: Child.Options = { policy = held_to, cwd = here, fds = handed.fds, timeout_ns = Child.FOREVER }
+  local ended: Child.Result? = nil
+  local trouble: Failure? = nil
+  local command = { program, table.unpack(words) }
+  if asks(r, got) then
+    -- Asked here and not in the session, which is held so that it cannot reach a host by itself.
+    local asker = Ask.new()
+    Poll.run(function()
+      ended, trouble = HeldRun.run(command, { ...start,
+        ask_connect = function(host: string, port: integer): Child.Approval?
+          return asker:decide(host, port)
+        end },
+        { open = function(): string? return asker:open() end,
+          answer = function(line: string): boolean return asker:answer(line) end })
+    end)
+  else
+    ended, trouble = HeldRun.run(command, start)
+  end
   handed.release()
+  local result = ended
   if result == nil then
     local said = tostring(trouble)
     -- A wait that failed is of a session that started: not a refusal of its sandbox.
@@ -1932,7 +1982,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
     local value = to.env(name)
     if value ~= nil then environment[name] = value end
   end
-  local r: Run = { io = to, complain = complain, environment = environment }
+  local r: Run = { io = to, complain = complain, environment = environment, chats = sub == "chat" }
   if sub == "serve" then return serve(r, parsed, argv) end
   local git, git_why = hold_git(r, sub, parsed)
   if git == nil and git_why ~= "" then
@@ -2003,7 +2053,7 @@ end
 verb.spec = {
   name = "agent",
   guide = "more quick tools",
-  tests = { "cmd.cosmic.agent_test", "cmd.cosmic.agent_held_test", "cmd.cosmic.agent_mark_test", "cmd.cosmic.agent_serve_test" },
+  tests = { "cmd.cosmic.agent_test", "cmd.cosmic.agent_ask_test", "cmd.cosmic.agent_held_test", "cmd.cosmic.agent_mark_test", "cmd.cosmic.agent_serve_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
   bare = true,
   exits = "`agent` prints the model's words or its events, and nothing after; it exits 0 when it did what was asked, 1 when a turn was stopped or spent its budget, or there is no session to show, 2 when it refuses its command line, 5 when a request failed, a file or the sessions database could not be read, a session could not start, or what it prints could not be written.",
