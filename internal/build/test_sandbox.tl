@@ -887,7 +887,9 @@ function test_sandbox.plan(root: string, scratch: string, effective: test_inputs
   --   what it started; and
   -- - its `lo` carries 127/8, so a connection to a closed port there
   --   (127.0.0.1:1, 127.0.0.2:1) is refused as on the host's, and a bind
-  --   finds no host listener or socket in TIME_WAIT in its way.
+  --   finds no host listener or socket in its way. A test of a worker that
+  --   runs its module's others too may find a connection of theirs in
+  --   TIME_WAIT ([`internal.build.test_key`]'s `relay_for`).
   --
   -- A test that needed a service of the host's on its loopback fails,
   -- rather than standing on a verdict that service gave.
