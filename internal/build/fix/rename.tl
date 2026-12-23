@@ -207,16 +207,6 @@ local record Places
   mut declared: integer
 end
 
---- Whether every member of the union `members` (`Dot | Line`, as a message of the checker writes one) is a type of
---- `names`, its type arguments aside: each has the renamed member from the one interface.
-local function all_covered(members: string, names: {string: boolean}): boolean
-  for member in (members:gsub("%b<>", "") .. "|"):gmatch("([^|]*)|") do
-    local name = member:match("^%s*(.-)%s*$")!
-    if name ~= "nil" and names[name] ~= true then return false end
-  end
-  return true
-end
-
 --- The offset of the name of each read or call of `old` in `text` (`p.old`, `p:old()`), by the span of the whole of it:
 --- its offset and its length, as `offset:length`. That span is where the checker reports what it refuses of one.
 local function named_at(text: string, filename: string, old: string): {string: integer}
@@ -228,6 +218,41 @@ local function named_at(text: string, filename: string, old: string): {string: i
       local span = Lexer.span(tokens, node.first, node.last)
       -- The name follows the object and its `.` or `:`.
       out[tostring(span.offset) .. ":" .. tostring(span.length)] = Lexer.offset(tokens, node.object.last + 2)
+    end
+    return true
+  end)
+  return out
+end
+
+--- What tells a declaration from every other of a build: its module and its names.
+local function identity(module: string, name: string): string
+  return module .. "\n" .. name
+end
+
+--- Whether the object of each read or call of `old` in `result` whose span is `offset:length` is a union of types of
+--- `covered` alone, nil aside: each has the member from the one interface. A text with places the lowering replaced is
+--- left, since the spans of its tree are not the text's.
+local function covered_unions(result: Driver.Outcome, covered_keys: {string: boolean}, old: string): {string: boolean}
+  local out: mut {string: boolean} = {}
+  if #result.splices > 0 then return out end
+  local tokens = result.chunk.tokens
+  Ast.walk(result.chunk, function(node: Ast.Node): boolean
+    if (node.kind == "Field" or node.kind == "MethodCall") and node.name == old then
+      local t = result.types[node.object.id]
+      if t ~= nil and t.tag == "union" then
+        local all = true
+        for _, member in ipairs(t.members) do
+          if member.tag ~= "named" then
+            all = false
+          elseif covered_keys[identity(member.decl.module, member.decl.name)] ~= true then
+            all = false
+          end
+        end
+        if all then
+          local span = Lexer.span(tokens, node.first, node.last)
+          out[tostring(span.offset) .. ":" .. tostring(span.length)] = true
+        end
+      end
     end
     return true
   end)
@@ -258,6 +283,8 @@ local record Covered
   decls: {Types.Decl: boolean}
   --- The name of each covered type, as the checker's messages write it.
   names: {string: boolean}
+  --- The [`identity`] of each, which holds after a module is replaced and its declarations are new ones.
+  keys: {string: boolean}
 end
 
 --- What a rename in the declaration `record` of the module `module` covers, of what `build` has lowered.
@@ -279,19 +306,16 @@ local function covered(build: Driver.Build, module: string, record: string): Cov
   end
   local decls: mut {Types.Decl: boolean} = {}
   local names: mut {string: boolean} = { [record] = true }
+  local keys: mut {string: boolean} = {}
   for _, entry in pairs(build.program.entries) do
     local decl = entry.decl
     if decl ~= nil and is_below(decl) then
       names[Types.decl_name(decl)] = true
       decls[decl] = true
+      keys[identity(decl.module, decl.name)] = true
     end
   end
-  return { decls = decls, names = names }
-end
-
---- What tells a declaration from every other of a build: its module and its names.
-local function identity(module: string, name: string): string
-  return module .. "\n" .. name
+  return { decls = decls, names = names, keys = keys }
 end
 
 --- The offset of `old` at each place of `result`, a module lowered, that declares it in a type of `decls`: a field, a
@@ -500,6 +524,7 @@ local function refused_edits(built: Pipeline.Built, root: string, declared: stri
       local text, file = texts[module]!, files[module]!
       local splices: mut {Splice} = {}
       local names: {string: integer}? = nil
+      local unions: {string: boolean}? = nil
       if result == nil then continue end
       -- The places of this file found so far, by offset: a place may be refused twice.
       local met: mut {integer: boolean} = {}
@@ -507,12 +532,19 @@ local function refused_edits(built: Pipeline.Built, root: string, declared: stri
         local code, msg = tostring(problem.code), problem.msg
         local at: integer? = nil
         -- The checker words the refusal of a union so: `open` is not a field of `Pot`, a member of `Jar | Pot`.
-        local union = msg:match(", a member of `([^`]*)`")
-        local ours = false
+        local union = msg:find(", a member of `", 1, true) ~= nil
+        local ours = union
         for name in msg:gmatch("`([^`]*)`") do
-          if types.names[name] == true then ours = true end
+          -- The name without its type arguments.
+          if types.names[(name:gsub("%b<>", ""))] == true then ours = true end
         end
-        if (union == nil or all_covered(union, types.names)) and ours and msg:find(field, 1, true) ~= nil then
+        if union then
+          -- The message writes the members by name, which another type may share: ask their declarations.
+          local whole = unions or covered_unions(result, types.keys, old)
+          unions = whole
+          ours = whole[tostring(problem.offset) .. ":" .. tostring(problem.length)] == true
+        end
+        if ours and msg:find(field, 1, true) ~= nil then
           if code == "literal_unknown" then
             -- A key of a table literal is where the error is.
             if text:find("^" .. old .. "%f[^%w_]", problem.offset) ~= nil then
@@ -595,11 +627,28 @@ local function link_names(entry: Doc.Entry, last: string, bound: {string: boolea
   return names
 end
 
---- Adds to `places` the links to the member `last` of each type below `record` that declares it itself, and returns
---- that member of each. A type that only inherits it has no member a link can name.
+--- The member of a type below the renamed one's interface.
+local record Below
+  member: Doc.Entry
+  --- Whether no other member of the tree is written as this one is without its module.
+  alone: boolean
+end
+
+--- Whether each member that `written` (`Dot.name`) names, its module aside, is `member`.
+local function written_alone(view: Doc.View, written: string, member: Doc.Entry): (boolean) | (nil, string)
+  local found, trouble = Doc.exact(view, written)
+  if found == nil then return nil, tostring(trouble) end
+  for _, other in ipairs(found) do
+    if other.module ~= member.module or other.symbol ~= member.symbol then return false end
+  end
+  return true
+end
+
+--- Adds to `places` the links to the member `last` of each type below `record`, one it declares or has from the
+--- interface, and returns those members.
 local function links_below(view: Doc.View, built: Pipeline.Built, entry: Doc.Entry, record: string, last: string,
-                           places: function(file: string): Places): (mut {Doc.Entry}) | (nil, string)
-  local out: mut {Doc.Entry} = {}
+                           places: function(file: string): Places): (mut {Below}) | (nil, string)
+  local out: mut {Below} = {}
   local types = covered(built.build, module_of(built, entry.file), record)
   for decl in pairs(types.decls) do
     local written = decl.name .. "." .. last
@@ -617,7 +666,13 @@ local function links_below(view: Doc.View, built: Pipeline.Built, entry: Doc.Ent
           places(use.from_file).links[use.line] = true
         end
       end
-      out[#out + 1] = one
+      local alone = true
+      for _, form in ipairs({ one.symbol, one.source_symbol }) do
+        local only, alone_trouble = written_alone(view, form, one)
+        if only == nil then return nil, alone_trouble end
+        alone = alone and only
+      end
+      out[#out + 1] = { member = one, alone = alone }
     end
   end
   return out
@@ -690,8 +745,8 @@ function Rename.run(root: string, own: boolean, old: string, new: string): (Rena
   local record_name = entry.source_symbol:match("^(.+)[.:][%a_][%w_]*$")
   local built_tree: Pipeline.Built? = nil
   local tree_trouble = ""
-  -- The member of each type that lists the renamed one's interface and declares it itself.
-  local below: mut {Doc.Entry} = {}
+  -- The member of each type that lists the renamed one's interface.
+  local below: mut {Below} = {}
   if record_name ~= nil then
     local opened, trouble = staged(root, own)
     if opened == nil then
@@ -751,7 +806,14 @@ function Rename.run(root: string, own: boolean, old: string, new: string): (Rena
     table.sort(linked)
     local names = link_names(entry, last, owners)
     for _, one in ipairs(below) do
-      for name in pairs(link_names(one, last, aliases(source, one.module))) do
+      local member = one.member
+      local mine = link_names(member, last, aliases(source, member.module))
+      -- Two types may share a name: there, a link with no module names this one only in its own file.
+      if not one.alone and file ~= member.file then
+        mine[dotted(member.symbol)] = nil
+        mine[dotted(member.source_symbol)] = nil
+      end
+      for name in pairs(mine) do
         names[name] = true
       end
     end
