@@ -3202,9 +3202,11 @@ end
 --- The root [`held_to`] builds under `isolate` file, binding the database
 --- from `database_bound` where it is given: false with no `isolate`
 --- file, nil and why where the root cannot hold what `merged` grants.
+--- `asked` holds the paths the policy itself grants: the others are the
+--- start's own.
 local function held_root(merged: Rules.Policy, base?: string, idmap: {integer: boolean}, nest: boolean,
                          tmp_exec: boolean, file: boolean, database_bound: integer?,
-                         relaunch: Proc.Relaunch?): (raw_process.Unveil | false) | (nil, Failure)
+                         relaunch: Proc.Relaunch?, asked: {string:boolean}): (raw_process.Unveil | false) | (nil, Failure)
   if not file then
     -- [`unmet`] refuses `nest` without `isolate` file, which alone holds a nested child.
     assert(not nest, "nest needs isolate file")
@@ -3223,7 +3225,11 @@ local function held_root(merged: Rules.Policy, base?: string, idmap: {integer: b
   if database_bound ~= nil and relaunch ~= nil then
     held = { [assert(relaunch.argv[3])] = database_bound }
   end
-  local made, root_trouble = root_of(merged, here, idmap, nest, tmp_exec, held)
+  local own: mut {string:boolean} = {}
+  for _, grant in ipairs(require("cosmic.sandbox").paths(merged)) do
+    if asked[grant.path] == nil then own[grant.path] = true end
+  end
+  local made, root_trouble = root_of(merged, here, idmap, nest, tmp_exec, held, own)
   if made == nil then return unplanned(root_trouble) end
   -- The hash below is of that descriptor, so the root must bind from it.
   if database_bound ~= nil then
@@ -3397,6 +3403,10 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   local relaunch: Proc.Relaunch?
   local named_database = setup_of(merged).database
   local database = if named_database ~= nil then named_database.path else nil end
+  local asked: mut {string:boolean} = {}
+  for _, grant in ipairs(require("cosmic.sandbox").paths(merged)) do
+    asked[grant.path] = true
+  end
   local core, relaunch_trouble = core_of(argv, opts, merged, user, base, require("cosmic.sandbox").paths(merged))
   if core == nil then return nil, relaunch_trouble end
   local found: Proc.Relaunch? = if core ~= false then core else nil end
@@ -3491,7 +3501,7 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
       drop = user
     end
   end
-  local made_root, root_trouble = held_root(merged, base, idmap, nest, tmp_exec, file, database_bound, relaunch)
+  local made_root, root_trouble = held_root(merged, base, idmap, nest, tmp_exec, file, database_bound, relaunch, asked)
   if made_root == nil then return nil, root_trouble end
   local root: raw_process.Unveil? = if made_root ~= false then made_root else nil end
   -- Under `isolate` file the program runs from where the host has it, so

@@ -329,10 +329,12 @@ end
 --- without `x` is noexec. `held` maps the real path of a file this
 --- process holds open, and may have checked, to that descriptor: a grant
 --- of that file at its own name is bound from the descriptor, so the root
---- shows what was opened, whatever the path names by the start. Nil and
+--- shows what was opened, whatever the path names by the start. `own` holds
+--- the grants the start adds for itself, by path: the directories above one
+--- may be moved, as no policy names it. Nil and
 --- why where a grant cannot be placed.
 function Hold.root_of(merged: Rules.Policy, base: string, idmap: {integer: boolean}, nest: boolean,
-                      tmp_exec: boolean, held?: {string:integer}): raw_process.Unveil?, string
+                      tmp_exec: boolean, held?: {string:integer}, own?: {string:boolean}): raw_process.Unveil?, string
   local setup = merged.setup or {}
   local binds: mut {raw_process.Bind} = {}
   local placed: mut {string} = {}
@@ -354,7 +356,8 @@ function Hold.root_of(merged: Rules.Policy, base: string, idmap: {integer: boole
     if held ~= nil and grant.from == nil and idmap[index] ~= true then by = held[name] end
     binds[#binds + 1] = { path = named(grant.from or grant.path, base),
       at = if grant.from ~= nil then name else nil end, writable = writable,
-      noexec = (writable or nest) and not lettered(grant.letters, "x"), idmap = idmap[index] == true, fd = by }
+      noexec = (writable or nest) and not lettered(grant.letters, "x"), idmap = idmap[index] == true, fd = by,
+      movable = own ~= nil and own[grant.path] == true }
     placed[#placed + 1] = name
   end
   local held_binds = with_caps(merged, base, binds, placed)

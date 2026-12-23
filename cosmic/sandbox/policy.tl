@@ -66,9 +66,7 @@ local record rules
     --- hold its path so beneath one that may (not one shown there `from`
     --- elsewhere), and the directories between
     --- the two may then not be renamed or removed, and a file renamed out
-    --- of one is copied (EXDEV), as with those above a cap. The core a start
-    --- grants a program of its own to run by is such a one, so where a grant
-    --- holds the cache it is in, those above it are held too.
+    --- of one is copied (EXDEV), as with those above a cap.
     letters: string
     --- The host's path, when it differs from `path`: the program sees this
     --- file or directory under another name. Needs `isolate` file.
