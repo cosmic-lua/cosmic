@@ -781,14 +781,51 @@ local function test_a_malformed_hello_is_refused(tmp: string)
       drain(conn, seen)
     end)
     local port = server.port
+    local grants = { "svc.test:" .. tostring(port), "127.0.0.1:" .. tostring(port) }
+    local function refuses(rig: Rig, bytes: string)
+      local conn = connect_to(rig, "svc.test:" .. tostring(port))
+      assert(conn:write(bytes))
+      assert(read_all(conn) == "\21\3\3\0\2\2\40")
+      local _, _ = conn:close()
+      assert(#lines_with(rig, "refused a malformed TLS ClientHello") == 1, table.concat(rig.log, "\n"))
+      assert(server.received == "")
+    end
+    local strict = start(tmp, { grants = grants, tls_ports = { port } })
+    -- A record longer than TLS allows.
+    refuses(strict, "\22\3\1\64\1\1")
+    finish(strict)
+    -- Off a TLS port too where some server reads it: a record of a version no TLS has.
+    local open = start(tmp, { grants = grants })
+    refuses(open, Fixture.records(Fixture.hello({ name = "evil.test" }), nil, 0x0901))
+    finish(open, server)
+  end)
+end
+
+--- A message of a protocol that is not TLS whose first bytes look like a
+--- hello's record passes on a port that is not TLS's, and a hello behind it
+--- is refused as behind any other bytes.
+local function test_a_message_that_begins_like_a_hello_passes(tmp: string)
+  Poll.run(function()
+    local server = origin(function(conn: Net.Conn, seen: Origin)
+      drain(conn, seen)
+    end)
+    local port = server.port
     local rig = start(tmp, { grants = { "svc.test:" .. tostring(port), "127.0.0.1:" .. tostring(port) } })
     local conn = connect_to(rig, "svc.test:" .. tostring(port))
-    -- A record longer than TLS allows.
-    assert(conn:write("\22\3\1\64\1\1"))
-    assert(read_all(conn) == "\21\3\3\0\2\2\40")
+    local message = Fixture.mongodb(278, 65800)
+    assert(conn:write(message))
+    await("the server to receive the message", function(): boolean
+      return #server.received == #message
+    end)
+    assert(server.received == message)
+    assert(#lines_with(rig, "refused") == 0, table.concat(rig.log, "\n"))
     local _, _ = conn:close()
-    assert(#lines_with(rig, "refused a malformed TLS ClientHello") == 1, table.concat(rig.log, "\n"))
-    assert(server.received == "")
+    -- A whole record that begins like a hello, and then a hello.
+    local hidden = connect_to(rig, "svc.test:" .. tostring(port))
+    assert(hidden:write("\22\3\1\0\40\1\0\0\0" .. ("x"):rep(36) .. Fixture.records(Fixture.hello({ name = "evil.test" }))))
+    assert(read_all(hidden) == "\21\3\3\0\2\2\40")
+    assert(server.received == message)
+    local _, _ = hidden:close()
     finish(rig, server)
   end)
 end
