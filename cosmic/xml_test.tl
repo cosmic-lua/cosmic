@@ -128,6 +128,13 @@ local function test_what_a_small_text_repeats_is_bounded()
   local function defaults(attributes: string): string
     return "<!DOCTYPE r [<!ATTLIST b " .. attributes .. ">]><r>" .. ("<b/>"):rep(5000) .. "</r>"
   end
+  -- Attributes that are in no event, which expat walks at each start tag all the same.
+  local implied: mut {string} = {}
+  for i = 1, 20000 do
+    implied[i] = "a" .. tostring(i) .. " CDATA #IMPLIED"
+  end
+  local prefixed = '<!DOCTYPE r [<!ATTLIST p:b ' .. table.concat(implied, " ") .. '>]><r xmlns:p="u">' ..
+    ("<p:b/>"):rep(5000) .. "</r>"
   local spaced = '<r xmlns="' .. long .. '">' .. ("<b/>"):rep(5000) .. "</r>"
   local record Case
     text: string
@@ -140,6 +147,8 @@ local function test_what_a_small_text_repeats_is_bounded()
     { text = defaults('xmlns:p CDATA "' .. long .. '"'), opts = { namespaces = true } },
     { text = defaults('x CDATA "' .. long .. '"') },
     { text = defaults(table.concat(many, " ")) },
+    { text = defaults(table.concat(implied, " ")) },
+    { text = prefixed, opts = { namespaces = true } },
     { text = '<!DOCTYPE r [<!ENTITY a "' .. ("<b/>"):rep(1000) .. '">]><r>' .. ("&a;"):rep(1000) .. "</r>" },
   }
   for i, case in ipairs(cases) do
@@ -178,6 +187,17 @@ local function test_large_texts_that_repeat_little_are_read()
   end
   assert(count + #assert(p:finish()) == 450002)
   assert(#assert(Xml.events("<r>" .. ("a<b/>"):rep(50000) .. "</r>")) == 150002)
+  -- 100 elements of 50 attributes each, more than any document type in use has for one element.
+  local declared: mut {string} = {}
+  for i = 1, 100 do
+    declared[#declared + 1] = "<!ATTLIST e" .. tostring(i)
+    for k = 1, 50 do
+      declared[#declared + 1] = " a" .. tostring(k) .. " CDATA #IMPLIED"
+    end
+    declared[#declared + 1] = ">"
+  end
+  local typed = "<!DOCTYPE r [" .. table.concat(declared) .. "]><r>" .. ("<e1/><e2/>"):rep(50000) .. "</r>"
+  assert(#assert(Xml.events(typed)) == 200002)
 end
 
 --- UTF-16 is read into UTF-8: a surrogate pair that straddles expat's

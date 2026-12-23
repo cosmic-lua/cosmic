@@ -39,7 +39,10 @@
 --- an entity's elements at every reference. Names and attributes may come
 --- to 8 MiB in all events, or 100 times the text read so far, and there may
 --- be 65,536 events, or one for each byte read. An attribute counts for 32
---- bytes beside its name and value. No external entity or DTD is ever read:
+--- bytes beside its name and value. Refused as well are start tags that
+--- together have more than 64 Mi (2^26) attributes declared in the DTD for
+--- their elements, and 100 for each byte read, whether or not a tag holds
+--- them. No external entity or DTD is ever read:
 --- a reference to an external entity in content is skipped, and so is
 --- one to an entity a document with an external DTD leaves undeclared,
 --- as XML allows a parser that reads no DTD; one in an attribute value
