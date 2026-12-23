@@ -1098,7 +1098,10 @@ end
 --- `mode` "write" links each plain span [`internal.build.links`]'s `rewrite`
 --- would, writes the file, and checks its links as written; "check"
 --- lists each such span in `would` and writes nothing. With no mode,
---- no span is looked at.
+--- no span is looked at. "write" writes no link once `context` says its
+--- symbols are stale, since the tree does not build: a span the last build
+--- reads one way may name two symbols, or another, as the tree stands. A
+--- note counts the spans left.
 ---
 --- What a file's links read of its parse is `facts` of it, else what `recall` gives for its text as read now, else a
 --- parse of it again.
@@ -1134,6 +1137,9 @@ function fix.links(context: link_resolve.Context, files: {string}, mode?: string
   local would: mut {string} = {}
   local redefined: mut {string} = {}
   local rewritten: mut {string} = {}
+  -- The spans a "write" left plain, the symbols being stale.
+  local left = 0
+  local stale = context.stale or function(): string? return nil end
   -- Only a check keeps its verdicts: a run that writes a file reads it as written.
   local memo = if mode == "check" then kept else nil end
   for _, file in ipairs(files) do
@@ -1169,6 +1175,9 @@ function fix.links(context: link_resolve.Context, files: {string}, mode?: string
           if linked.redefined then
             redefined[#redefined + 1] = file .. ": link: its definitions would be rewritten"
           end
+        elseif linked.source ~= source and stale() ~= nil then
+          -- Asked after the rewrite: its first look at a symbol is what finds that the tree does not build.
+          left = left + #linked.linked
         elseif linked.source ~= source then
           local text, trouble = relaid(kind, linked.source)
           if text == nil then
@@ -1202,6 +1211,9 @@ function fix.links(context: link_resolve.Context, files: {string}, mode?: string
   if resolver.unchecked > 0 then
     notes[1] = "links: " .. plural.count(resolver.unchecked, "link") ..
       " to a symbol not checked: " .. tostring(context.unbuilt())
+  end
+  if left > 0 then
+    notes[#notes + 1] = "links: " .. plural.count(left, "plain reference") .. " not linked: the tree does not build"
   end
   return { broken = out, notes = notes, would = would, redefined = redefined, rewritten = rewritten }
 end
