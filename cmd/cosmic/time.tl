@@ -165,9 +165,9 @@ local function read_input(text: string, zone: Time.Zone?,
     "^(%d%d%d%d)%-(%d%d)%-(%d%d)[Tt](%d%d):(%d%d)(.*)$")
   if tail ~= nil and (tail == "" or tail:match("^:%d%d$") ~= nil or tail:match("^:%d%d%.%d+$") ~= nil) then
     local c: Time.CivilFields = { -- checked: literal_shape
-      year = math.tointeger(tonumber(year)), month = math.tointeger(tonumber(month)),
-      day = math.tointeger(tonumber(day)), hour = math.tointeger(tonumber(hour)),
-      minute = math.tointeger(tonumber(minute)), second = 0, ns = 0,
+      year = math.tointeger(tonumber(year))!, month = math.tointeger(tonumber(month))!,
+      day = math.tointeger(tonumber(day))!, hour = math.tointeger(tonumber(hour))!,
+      minute = math.tointeger(tonumber(minute))!, second = 0, ns = 0,
     }
     if tail ~= "" then
       c.second = assert(math.tointeger(tonumber(tail:sub(2, 3))), "a tail of seconds starts with two digits")
