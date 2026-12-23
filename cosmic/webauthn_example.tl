@@ -43,7 +43,7 @@ function Example.verify_registration()
     challenge = Webauthn.challenge(), origin = "https://example.com", rp_id = "example.com",
   })
   print(credential == nil, why)
-  assert(credential == nil and why:find("challenge", 1, true) ~= nil)
+  assert(credential == nil and tostring(why):find("challenge", 1, true) ~= nil)
   assert(Webauthn.credential_id(answer) == "\1\2\3")
 end
 
@@ -63,7 +63,7 @@ function Example.verify_authentication()
     challenge = Webauthn.challenge(), origin = "https://example.com", rp_id = "example.com",
   })
   print(assertion == nil, why)
-  assert(assertion == nil and why:find("another credential", 1, true) ~= nil)
+  assert(assertion == nil and tostring(why):find("another credential", 1, true) ~= nil)
 end
 
 return Example

@@ -27,8 +27,8 @@ end
 --- field `field` (as `oldText` for the tool), and each replacement by its index from `first` (0 where nil, as a JSON
 --- list counts; 1 for a snippet's list).
 function Edit.apply(raw: string, edits: {Edit.Replacement}, path: string, field: string, first?: integer):
-    (string, integer) | (nil, string)
-  if #edits == 0 then return nil, "edits must hold at least one replacement" end
+    (string, integer) | (nil, Failure)
+  if #edits == 0 then return nil, Failure.new("edits must hold at least one replacement") end
   local crlf = raw:find("\r\n", 1, true) ~= nil
   local body = lf(raw)
   local order: mut {integer} = {}
@@ -36,15 +36,15 @@ function Edit.apply(raw: string, edits: {Edit.Replacement}, path: string, field:
   for i, e in ipairs(edits) do
     local name = string.format("edits[%d]", i - 1 + (first or 0))
     local old = lf(e.old)
-    if old == "" then return nil, name .. "." .. field .. " must not be empty" end
+    if old == "" then return nil, Failure.new(name .. "." .. field .. " must not be empty") end
     local at = body:find(old, 1, true)
     if at == nil then
-      return nil, "Could not find " .. name .. " in " .. path .. ". The " .. field ..
-        " must match exactly, including all whitespace and newlines."
+      return nil, Failure.new("Could not find " .. name .. " in " .. path .. ". The " .. field ..
+          " must match exactly, including all whitespace and newlines.")
     end
     if body:find(old, at + 1, true) ~= nil then
-      return nil, "Found more than one occurrence of " .. name .. " in " .. path .. ". Each " .. field ..
-        " must be unique: give more context to make it so."
+      return nil, Failure.new("Found more than one occurrence of " .. name .. " in " .. path .. ". Each " .. field ..
+          " must be unique: give more context to make it so.")
     end
     starts[i] = at
     order[#order + 1] = i
@@ -57,7 +57,9 @@ function Edit.apply(raw: string, edits: {Edit.Replacement}, path: string, field:
   for _, i in ipairs(order) do
     local e = assert(edits[i])
     local at = starts[i] or 0
-    if at < from then return nil, "Two edits overlap in " .. path .. ": merge them into one." end
+    if at < from then
+      return nil, Failure.new("Two edits overlap in " .. path .. ": merge them into one.")
+    end
     out[#out + 1] = body:sub(from, at - 1)
     out[#out + 1] = lf(e.new)
     from = at + #lf(e.old)
@@ -84,7 +86,7 @@ function Edit.file(path: string, edits: {Edit.Replacement}): (integer) | (nil, F
   local raw, why = Fs.read(file)
   if raw == nil then return nil, why end
   local edited, made = Edit.apply(raw, edits, path, "old", 1)
-  if edited == nil then return nil, Failure.new(made) end
+  if edited == nil then return nil, made end
   local ok, write_why = Fs.write(file, edited)
   if not ok then return nil, write_why end
   return made

@@ -404,7 +404,7 @@ function Passkeys.middleware(opts: Passkeys.Options): Types.Middleware
       return Response.problem(401, "the registration is not for the user logged in")
     end
     local credential, why = Webauthn.verify_registration(answer, user.handle, expected(took.challenge))
-    if credential == nil then return Response.problem(400, why) end
+    if credential == nil then return Response.problem(400, tostring(why)) end
     local refused = spent(req, took)
     if refused ~= nil then return refused end
     local added, wrong = store:add(credential)
@@ -429,14 +429,14 @@ function Passkeys.middleware(opts: Passkeys.Options): Types.Middleware
       return Response.problem(400, "no login of this browser is under way for this answer")
     end
     local id, bad = Webauthn.credential_id(answer)
-    if id == nil then return Response.problem(400, bad) end
+    if id == nil then return Response.problem(400, tostring(bad)) end
     local credential, why = store:find(id)
     if credential == nil then return failed(req, why) end
     if credential == false then
       return Response.problem(401, "this passkey is not registered here")
     end
     local assertion, refused = Webauthn.verify_authentication(answer, credential, expected(took.challenge))
-    if assertion == nil then return Response.problem(401, refused) end
+    if assertion == nil then return Response.problem(401, tostring(refused)) end
     local used = spent(req, took)
     if used ~= nil then return used end
     credential.sign_count = assertion.sign_count
