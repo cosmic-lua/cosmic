@@ -887,8 +887,6 @@ local function test_the_index_marks_a_module_private_to_its_package(dir: string)
   local all = table.concat(shown, "\n")
   assert(all == table.concat({
     "app.internal.store  (internal to app/) A store.",
-    "cosmic.http  HTTP.",
-    "cosmic.http.server  A server.",
     "cosmic.web  The web.",
     "cosmic.web.secret  (private to cosmic/web/) Secrets.",
     "doc.guides.notes  A guide.",
@@ -900,6 +898,8 @@ local function test_the_index_marks_a_module_private_to_its_package(dir: string)
     "rules.returns.deep.leaf  (private to rules/returns/deep/) Leaf.",
     "rules.returns.open  Open.",
     "rules.returns.paths  (private to rules/returns/) Paths.",
+    "cosmic.http  HTTP.",
+    "cosmic.http.server  A server.",
   }, "\n"), all)
   local records = assert(docs.record_lines(both, {})).lines
   local marked = 0
@@ -3141,6 +3141,37 @@ local function test_a_project_s_public_module_is_not_the_library_s(dir: string)
   local text = table.concat(library.lines, "\n")
   assert(library.said == "1 module", library.said)
   assert(text:find("cosmic.fs", 1, true) ~= nil and text:find("The project's queries", 1, true) == nil, text)
+end
+
+--- With no words a project's own modules come first, whatever their names, then the standard library's. The help pages
+--- of the `cosmic` verbs, which a binary carries as public, are not listed; cosmic's own tree lists them.
+local function test_a_project_lists_its_own_modules_then_the_library(dir: string)
+  local project = database({
+    { "zebra", "", "module", "", "Stripes.", "zebra.tl", "1" },
+    { "app.main", "", "module", "", "The program.", "app/main.tl", "1" },
+  }, {})
+  local binary = built(dir, {
+    ["cmd/cosmic/help/sql.tl"] = source("--- Runs SQL.", "--- @public", "", "local command = { about = \"x\" }", "", "return command"),
+    ["cosmic/fs.tl"] = source("--- Files.", "", "local record Fs", "end", "", "return Fs"),
+  })
+  local function listed(seen: Doc.View): string
+    local names: mut {string} = {}
+    for _, line in ipairs(assert(Doc.answer(seen, {})).lines) do
+      if line == "" then break end
+      names[#names + 1] = line:match("^%S+")!
+    end
+    local brief: mut {string} = {}
+    for _, line in ipairs(assert(Doc.brief(seen, {})).lines) do
+      brief[#brief + 1] = line:match("^%S+")!
+    end
+    local all = table.concat(names, " ")
+    assert(table.concat(brief, " ") == all, table.concat(brief, " "))
+    return all
+  end
+  local outside = listed((assert(docs.view({ project, binary }, { false, true }))))
+  assert(outside == "app.main zebra cosmic.fs", outside)
+  local own = listed(view({ binary }))
+  assert(own == "cmd.cosmic.help.sql cosmic.fs", own)
 end
 
 --- A guide that opens with front matter is a file for another program, so its page is the text as written, alone, to be
