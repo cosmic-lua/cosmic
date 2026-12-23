@@ -75,8 +75,7 @@ local record Fetch
     --- Escapes a URL as [`Http.open`] escapes one: a redirect's
     --- Location goes through it.
     escape: function(url: string): string?, string
-    --- The stall guard, as
-    --- [`Http.Options.low_speed_bytes`] and `low_speed_ns`.
+    --- As [`Http.Options.low_speed_bytes`] and `low_speed_ns`.
     low_speed_bytes?: integer
     low_speed_ns?: integer
   end

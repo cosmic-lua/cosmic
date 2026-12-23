@@ -324,9 +324,9 @@ local function test_options_are_refused_at_the_callers_line()
 end
 
 --- Serves one connection at a listener of its own, its request answered by
---- `frames` and then a byte of what `trickle` makes every 20 ms, while
---- `fn` runs with its URL.
-local function trickling(frames: {H2.Frame}, trickle: H2.Frame, fn: function(url: string))
+--- `frames` and then `trickle` every 20 ms, or nothing where it is nil,
+--- while `fn` runs with its URL.
+local function trickling(frames: {H2.Frame}, trickle: H2.Frame?, fn: function(url: string))
   Poll.run(function()
     local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0), { timeout_ns = TIMEOUT }))
     local server = Poll.spawn(function()
@@ -339,23 +339,33 @@ local function trickling(frames: {H2.Frame}, trickle: H2.Frame, fn: function(url
         assert(conn:write(H2.frame(frame)))
       end
       -- Until the client gives up and closes.
-      while conn:write(H2.frame(trickle)) do assert(Clock.sleep(Clock.ms(20))) end
+      while true do
+        if trickle ~= nil then
+          if not conn:write(H2.frame(trickle)) then break end
+          assert(Clock.sleep(Clock.ms(20)))
+        else
+          local chunk, _ = conn:read(65536)
+          if chunk == nil or chunk == false then break end
+        end
+      end
     end)
     fn(("http://127.0.0.1:%d/"):format(listener.address.port!))
     assert(server:join(TIMEOUT))
   end)
 end
 
---- With no deadline, a server that answers with nothing but PINGs, or
+--- With no deadline, a server that answers with nothing, or with PINGs, or
 --- with a body that trickles, is caught by the stall guard: any frame it
 --- sends would hold a guard of silence open.
 local function test_a_trickling_server_fails_by_the_stall_guard_with_no_deadline()
   local opts: Http.OpenOptions = { timeout_ns = Http.FOREVER, version = "2", low_speed_bytes = 1000, low_speed_ns = Clock.ms(300) }
   local said = "under opts.low_speed_bytes, 1000 a second, for 0.3 s"
-  trickling({}, { type = H2.PING, flags = 0, stream = 0, payload = ("p"):rep(8) }, function(url: string)
+  local function unanswered(url: string)
     local got, why = Http.open(url, opts)
     assert(got == nil and why.kind == "timeout" and why.message:find(said, 1, true) ~= nil, tostring(why))
-  end)
+  end
+  trickling({}, nil, unanswered)
+  trickling({}, { type = H2.PING, flags = 0, stream = 0, payload = ("p"):rep(8) }, unanswered)
   -- 0x88 is `:status: 200` in HPACK's static table.
   trickling({ { type = H2.HEADERS, flags = H2.END_HEADERS, stream = 1, payload = "\x88" } },
     { type = H2.DATA, flags = 0, stream = 1, payload = "x" }, function(url: string)

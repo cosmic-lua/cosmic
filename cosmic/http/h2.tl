@@ -112,8 +112,9 @@ local record H2
     --- for the response's headers, or in a `read` of its body. One that
     --- moves less is reset and fails with kind "timeout", whatever
     --- other frames the server sends. Time the caller takes to read, or
-    --- a Reader `body` to give a chunk, does not count. No such limit
-    --- where either is nil or 0.
+    --- a Reader `body` to give a chunk, does not count, and nor does
+    --- the wait for room to open a stream, which `timeout_ns` bounds. No
+    --- such limit where either is nil or 0.
     low_speed_bytes?: integer
     --- See `low_speed_bytes`, in nanoseconds.
     low_speed_ns?: integer
@@ -329,6 +330,9 @@ local SMALL_CHUNK <const> = 4096
 --- How many bytes may wait to be written before a body's sender waits
 --- for them to go: the window alone could let a body queue a gigabyte.
 local QUEUED_MOST <const> = 256 * 1024
+--- The most one write sends of a queue that holds some of a body, as an
+--- HTTP/1.1 body's.
+local PIECE <const> = 16 * 1024
 --- How many before the reader task stops reading until they go: what it
 --- answers (PING and SETTINGS ACKs, WINDOW_UPDATE, RST_STREAM) would
 --- otherwise pile up without end from a server that sends and does not
@@ -454,6 +458,8 @@ local class Connection
   mut queue: mut {string}
   --- Internal: the size of `queue`.
   mut queued: integer
+  --- Internal: the streams whose bodies have bytes in `queue`.
+  mut loaded: mut {integer: H2.Exchange}
   --- Internal: wakes the writer task.
   wake_writer: Poll.Notifier
   --- Internal: woken when a window grows, the queue drains, a stream
@@ -580,7 +586,8 @@ local class ResponseReader is Stream.Reader
 
   --- The next chunk of the body, as [`Stream.Reader`] reads it,
   --- waiting for the server to send it; `false` at the body's end. A
-  --- wait cancelled or timed out leaves the response usable.
+  --- cancelled wait leaves the response usable; one that fails by
+  --- [`Request.low_speed_bytes`] ends it.
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
     if max_bytes ~= nil and max_bytes < 1 then
       error("h2: read's max_bytes must be at least 1, got " .. tostring(max_bytes), 2)
@@ -926,7 +933,8 @@ local function on_settings(c: Connection, f: H2.Frame): Fault?
     if #f.payload ~= 0 then return fault(H2.FRAME_SIZE_ERROR, "a SETTINGS ACK with a payload") end
     -- TODO: end the connection with SETTINGS_TIMEOUT when the server does
     -- not ACK the client's SETTINGS in time (RFC 9113 6.5.3); a server
-    -- that never does is now found only by the PING a quiet read sends.
+    -- that never does is now found only by the PING a quiet read sends,
+    -- where the connection has a read limit, or by `low_speed_bytes`.
     return nil
   end
   if #f.payload % 6 ~= 0 then
@@ -1173,12 +1181,26 @@ local function run_writer(c: Connection)
       local ok, _ = c.wake_writer:wait()
       if not ok then break end
     else
-      local data = table.concat(c.queue)
-      c.queue, c.queued = {}, 0
-      local ok, why = c.writer:write(data)
+      local data, loaded = table.concat(c.queue), c.loaded
+      c.queue, c.queued, c.loaded = {}, 0, {}
+      -- With a body in it, a piece at a time, so that one the server takes
+      -- slowly is seen to move.
+      local most = if next(loaded) == nil then #data else PIECE end
+      local ok, why: (true)?, Failure? = true, nil
+      local at = 1
+      while ok and at <= #data do
+        local piece = if #data <= most then data else data:sub(at, at + most - 1) end
+        ok, why = c.writer:write(piece)
+        if ok then
+          for _, x in pairs(loaded) do
+            x.meter.moved = x.meter.moved + #piece
+          end
+        end
+        at = at + #piece
+      end
       c.room:notify_all()
       if not ok then
-        Steps.fail_connection(c, why)
+        Steps.fail_connection(c, why!)
         break
       end
     end
@@ -1295,7 +1317,7 @@ local function send_body(c: Connection, x: H2.Exchange, source: Stream.Reader?, 
       at = at + n
       c.send_window = c.send_window - n
       x.send_window = x.send_window - n
-      x.meter.moved = x.meter.moved + n
+      c.loaded[x.id] = x
       local last = at > #pending and drained
       Steps.enqueue(c, frame_bytes(H2.DATA, if last then H2.END_STREAM else 0 end, x.id, piece))
       if last then
@@ -1391,7 +1413,7 @@ function H2.client(reader: Stream.Reader, writer: Stream.Writer, opts?: H2.Clien
     decoder = Hpack.decoder({ max_list_bytes = max_list }),
     streams = {}, active = 0, next_id = 1, peer_window = START_WINDOW, peer_frame_size = START_FRAME_SIZE,
     peer_streams = math.maxinteger, send_window = START_WINDOW, receive_window = CONNECTION_WINDOW, unacked = 0,
-    queue = {}, queued = 0, wake_writer = Poll.notifier(), room = Poll.notifier(), pongs = Poll.notifier(),
+    queue = {}, queued = 0, loaded = {}, wake_writer = Poll.notifier(), room = Poll.notifier(), pongs = Poll.notifier(),
     answered = {}, pings_sent = 0, goaway = false, finishing = false, max_list = max_list, block_stream = 0,
     block_parts = {}, block_size = 0, block_ends = false, failed = nil, reader_task = nil, writer_task = nil,
   }

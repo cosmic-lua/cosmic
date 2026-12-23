@@ -31,6 +31,12 @@ end
 
 Meter.TOO_LONG = "http: the request took longer than opts.timeout_ns"
 
+--- The failure of a transfer slower than `limits` allow.
+function Meter.too_slow(limits: Meter.Limits): (nil, Failure)
+  return nil, Failure.timeout(("http: the transfer moved under opts.low_speed_bytes, %d a second, for %g s")
+      :format(limits.low_speed_bytes, limits.low_speed_ns / 1e9))
+end
+
 --- How much a transfer moved, against its [`Meter.Limits`]. Time counts
 --- only while the exchange waits for the peer: a caller that reads
 --- slowly, or a body that is slow to come from it, is no stall.
@@ -78,8 +84,8 @@ local class Measure
     end
     self.since, self.before = now, self.moved
     if self.slow_ns < limits.low_speed_ns then return nil end
-    return Failure.timeout(("http: the transfer moved under opts.low_speed_bytes, %d a second, for %g s")
-        :format(limits.low_speed_bytes, limits.low_speed_ns / 1e9))
+    local _, slow = Meter.too_slow(limits)
+    return slow
   end
 
   --- How long, from `now`, a wait may last before [`late`] has anything

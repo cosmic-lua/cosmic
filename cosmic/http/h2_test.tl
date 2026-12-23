@@ -168,9 +168,10 @@ end
 
 --- Runs `serve` on the server's side of a loopback connection and `body`
 --- with a client on the other, in one run; raises what either raises.
---- `read_ns` is the client connection's timeout.
+--- `read_ns` is the client connection's timeout, and `writer` makes what
+--- the client writes to, where it is not the connection.
 local function exchange(serve: function(conn: Net.Conn), body: function(client: H2.Client), opts?: H2.ClientOptions,
-                        read_ns?: integer)
+                        read_ns?: integer, writer?: function(conn: Net.Conn): Stream.Writer)
   Poll.run(function()
     local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0), { timeout_ns = LIMIT }))
     local server = Poll.spawn(function()
@@ -179,7 +180,7 @@ local function exchange(serve: function(conn: Net.Conn), body: function(client: 
     end)
     local conn = assert(Net.connect(listener.address, { timeout_ns = LIMIT }))
     conn:set_timeout(read_ns or LIMIT)
-    local client <close> = H2.client(conn, conn, opts)
+    local client <close> = H2.client(conn, if writer ~= nil then writer(conn) else conn end, opts)
     body(client)
     client:close()
     assert(server:join(LIMIT))
@@ -787,6 +788,97 @@ local class Stuck is Stream.Writer
   function abort(self): (true) | (nil, Failure)
     return true
   end
+end
+
+--- A Writer to `conn` that takes 400 KB a second.
+local class Slow is Stream.Writer
+  conn: Net.Conn
+
+  function write(self, data: string): (true) | (nil, Failure)
+    assert(Clock.sleep(#data * 2500))
+    return self.conn:write(data)
+  end
+
+  function close(self): (true) | (nil, Failure)
+    return self.conn:close()
+  end
+
+  function abort(self): (true) | (nil, Failure)
+    return self.conn:abort()
+  end
+end
+
+--- An upload that moves is not cut by `low_speed_bytes`, though all that
+--- the client had queued of it takes longer than `low_speed_ns` to go.
+local function test_a_slow_upload_that_moves_is_no_stall()
+  local body = ("u"):rep(512 * 1024)
+  exchange(function(conn: Net.Conn)
+    local p = handshake(conn, { { 0x4, #body } })
+    send(p, H2.WINDOW_UPDATE, 0, 0, string.pack(">I4", #body))
+    local _, f = read_request(p)
+    assert(#read_body(p, f.stream) == #body)
+    respond(p, f.stream, { { ":status", "200" } }, true)
+    next_of(p, H2.GOAWAY)
+  end, function(client: H2.Client)
+    assert(client:ping(LIMIT))
+    local response <close> = assert(client:request({ method = "PUT", path = "/", authority = "a", body = body,
+      low_speed_bytes = 1000, low_speed_ns = Clock.ms(300) }))
+    assert(response.status == 200)
+  end, nil, nil, function(conn: Net.Conn): Stream.Writer
+    local slow: Slow = { conn = conn }
+    return slow
+  end)
+end
+
+--- A Reader that waits `wait_ns` before its one chunk.
+local class Late is Stream.Reader
+  wait_ns: integer
+  mut given: boolean
+
+  function read(self, _max_bytes?: integer): (string | false) | (nil, Failure)
+    if self.given then return false end
+    assert(Clock.sleep(self.wait_ns))
+    self.given = true
+    return "late"
+  end
+
+  function close(self): (true) | (nil, Failure)
+    return true
+  end
+end
+
+--- The time the caller's Reader takes is no stall of the server's.
+local function test_a_body_slow_to_come_from_the_caller_is_no_stall()
+  exchange(function(conn: Net.Conn)
+    local p = handshake(conn)
+    local _, f = read_request(p)
+    assert(read_body(p, f.stream) == "late")
+    respond(p, f.stream, { { ":status", "200" } }, true)
+    next_of(p, H2.GOAWAY)
+  end, function(client: H2.Client)
+    local late: Late = { wait_ns = Clock.ms(1500), given = false, skip = nil }
+    local response <close> = assert(client:request({ method = "PUT", path = "/", authority = "a", body = late,
+      low_speed_bytes = 1, low_speed_ns = Clock.ms(500) }))
+    assert(response.status == 200)
+  end)
+end
+
+--- The response's headers are bytes that moved: a body has the whole of
+--- `low_speed_ns` to begin after them.
+local function test_the_headers_that_came_count_as_moved()
+  exchange(function(conn: Net.Conn)
+    local p = handshake(conn)
+    local _, f = read_request(p)
+    assert(Clock.sleep(Clock.ms(200)))
+    respond(p, f.stream, { { ":status", "200" } }, false)
+    assert(Clock.sleep(Clock.ms(600)))
+    send(p, H2.DATA, H2.END_STREAM, f.stream, "body")
+    next_of(p, H2.GOAWAY)
+  end, function(client: H2.Client)
+    local response <close> = assert(client:request({ method = "GET", path = "/", authority = "a",
+      low_speed_bytes = 1, low_speed_ns = Clock.ms(600) }))
+    assert(body_of(response) == "body")
+  end)
 end
 
 --- A server that floods PINGs and reads nothing: the client stops reading
