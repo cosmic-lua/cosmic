@@ -173,6 +173,44 @@ local function test_a_signal_ends_a_run_that_copies_to_a_log(tmp: string)
   assert(ended.signal == sys.SIGTERM, tostring(ended.code))
 end
 
+--- What `cosmic sandbox` with `options` gives for `script`, run by sh, its output the log `tmp`/log.
+local function logged(tmp: string, options: {string}, script: string): Child.Result, string
+  searchable.open(tmp)
+  local log = assert(sys.open(tmp .. "/log", sys.O_WRONLY | sys.O_CREAT | sys.O_APPEND, 0x1a4))
+  local argv: mut {string} = { "sandbox", "--system", "--programs" }
+  table.move(options, 1, #options, #argv + 1, argv)
+  for _, word in ipairs({ "--", "sh", "-c", script }) do
+    argv[#argv + 1] = word
+  end
+  local started = Test.cosmic(argv, { cwd = tmp, stdin = "null", stdout = log, stderr = "capture",
+    timeout_ns = Clock.seconds(60) })
+  local result = assert(Child.run(started.argv, started.options))
+  local _, _ = sys.close(log)
+  local err = result.stderr or ""
+  if result.code == 125 and ChildPolicy.unsandboxable(err) then Test.skip(err) end
+  return result, assert(Fs.read(tmp .. "/log"))
+end
+
+--- A process that the program leaves behind, writing to the log for good, holds the run no longer than its limit.
+local function test_what_a_program_leaves_behind_ends_with_the_limit(tmp: string)
+  -- It ends by itself too: it is no child of the test's to stop.
+  local left = "setsid sh -c 'for i in $(seq 200); do echo x || exit; sleep 0.1; done' & "
+  local ended, text = logged(tmp, { "--timeout", "3" }, left .. "sleep 0.3; exit 3")
+  assert(ended.code == 3 and text:find("x\n", 1, true) ~= nil and #text < 300, tostring(ended.code) .. ": " .. text)
+  local late, more = logged(tmp, { "--timeout", "1" }, left .. "sleep 60")
+  assert(late.code == 124 and #more < 460, tostring(late.code) .. ": " .. more)
+end
+
+--- A limit on a file's size holds a log, though the program writes it through a pipe.
+local function test_file_bytes_holds_a_log(tmp: string)
+  assert(Fs.write(tmp .. "/log", "history\n"))
+  local ran, text = logged(tmp, { "--file-bytes", "1000" }, "head -c 500000 /dev/zero | tr '\\0' x")
+  assert(#text == 1000 and text:sub(1, 9) == "history\nx", tostring(#text))
+  -- The shell's own status, that of its last program, which the closed pipe ended.
+  assert(ran.code == 128 + sys.SIGPIPE and (ran.stderr or ""):find("standard output: the file is at the policy's limits.file_bytes, 1000", 1, true) ~= nil,
+    tostring(ran.code) .. tostring(ran.stderr))
+end
+
 --- `--fd` hands no log: nothing here copies to it.
 local function test_fd_refuses_a_file_open_for_appending(tmp: string)
   assert(Fs.write(tmp .. "/log", "history\n"))

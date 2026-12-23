@@ -985,7 +985,7 @@ local function execute(argv: {string}, io: verb.Io?, held: Scratch): integer
   local status = Child.shell_status(result)
   -- The program wrote into a pipe, and ends by SIGPIPE or well: the loss is known here alone.
   if result.lost_output ~= nil then
-    complain("standard output: " .. result.lost_output)
+    complain(result.lost_output)
     if status == 0 or result.signal == sys.SIGPIPE then return bare.undone end
   end
   -- A loader that is not granted a library exits so too, and says only that the file is not there.
@@ -1023,7 +1023,7 @@ verb.spec = {
   bare = true,
   program_slot = verb.program_slot,
   takes = "options, then a program and its arguments",
-  exits = "`sandbox` prints nothing of its own when the program starts (`--tailnet-node` says what its node does; a program that loads libraries and exits 127 without `--system` gets a hint at it; `--explain` prints the layers and exits 0, or 125 where the start would be refused) and exits with the program's status, 128 and the signal's number when a signal ended it or the wait for the node's sign-in, or 124 when `--timeout` did; it exits 2 when it refuses its command line, 5 when a file that is standard output did not take all that the program wrote, 125 when the start failed, 126 when the program cannot be run and 127 when it is not there.",
+  exits = "`sandbox` prints nothing of its own when the program starts (`--tailnet-node` says what its node does; a program that loads libraries and exits 127 without `--system` gets a hint at it; `--explain` prints the layers and exits 0, or 125 where the start would be refused) and exits with the program's status, 128 and the signal's number when a signal ended it or the wait for the node's sign-in, or 124 when `--timeout` did; it exits 2 when it refuses its command line, 5 when the file of an output did not take all that the program wrote, 125 when the start failed, 126 when the program cannot be run and 127 when it is not there.",
   passthrough = "its output and exit status are the program's (cmd/cosmic/sandbox_test.tl)",
 }
 
