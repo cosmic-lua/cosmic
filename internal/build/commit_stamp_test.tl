@@ -111,6 +111,10 @@ local function test_what_a_link_leads_to_counts(tmp: string)
   link("../lib", "app/lib")
   link("lib/x.tl", "app/through.tl")
   link("../lib/none.tl", "app/none.tl")
+  -- A way on through a part that is not there, or through a file, leads nowhere.
+  link("nowhere/../../lib/x.tl", "app/past-none.tl")
+  link("../lib/x.tl/../../lib", "app/past-file")
+  link("../lib/x.tl/", "app/into-file.tl")
   local repo = assert(Git.open(root, true))
   assert(repo:add(paths))
   local function commit(): string

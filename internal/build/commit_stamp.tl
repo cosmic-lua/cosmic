@@ -48,17 +48,23 @@ local enum Way
   "left"
   --- It passes a link that the commit does not have there.
   "changed"
+  --- It goes on through a part that is no directory there: nothing is read
+  --- by it.
+  "nowhere"
 end
 
 --- Where a read of `path`, from the repository's top, ends once every link on the way is followed, as a path from the
 --- top: "" is the top itself. `link_at` says what the link at a path leads to, nil for none there and false for one the
---- commit does not have. The place means nothing where the way is not "held".
-local function place_of(path: string, link_at: function(place: string): (string | false)?): string, Way
+--- commit does not have. `is_dir` says whether a path that is no link is a directory. The place means nothing where the
+--- way is not "held".
+local function place_of(path: string, link_at: function(place: string): (string | false)?,
+                        is_dir: function(place: string): boolean): string, Way
   local at, rest = "", path
   local links = 0
   while rest ~= "" do
-    local part, after = rest:match("^([^/]*)/*(.*)$")
+    local part, slashes, after = rest:match("^([^/]*)(/*)(.*)$")
     rest = after or ""
+    local through = slashes ~= nil and slashes ~= ""
     if part == ".." then
       if at == "" then return "", "left" end
       at = at:match("^(.*)/[^/]*$") or ""
@@ -66,13 +72,14 @@ local function place_of(path: string, link_at: function(place: string): (string 
       local place = if at == "" then part else at .. "/" .. part end
       local target = link_at(place)
       if target == nil then
+        if through and not is_dir(place) then return place, "nowhere" end
         at = place
       elseif target == false then
         return place, "changed"
       else
         links = links + 1
         if target:sub(1, 1) == "/" or links > 40 then return place, "left" end
-        rest = target .. "/" .. rest
+        rest = if through then target .. "/" .. rest else target end
       end
     end
   end
@@ -138,6 +145,10 @@ local function reads_the_commit(root: string, top: string, prefix: string, files
     local e = files[place]
     return if e ~= nil and e.oid == blob_name(target) then target else false end
   end
+  local function dir_now(place: string): boolean
+    local st, _ = Fs.stat(top .. "/" .. place)
+    return st ~= nil and st.kind == "dir"
+  end
   local walked, trouble = Fs.walk(root, { follow = true, skip = function(entry: string, name: string, kind: string): boolean
     if identity.skip_input(entry, name) then return true end
     if kind ~= "link" then return false end
@@ -150,7 +161,7 @@ local function reads_the_commit(root: string, top: string, prefix: string, files
   for _, entry in ipairs(walked) do
     if identity.is_input(entry, false) then
       read[entry] = true
-      local place, way = place_of(if prefix == "." then entry else prefix .. "/" .. entry end, link_now)
+      local place, way = place_of(if prefix == "." then entry else prefix .. "/" .. entry end, link_now, dir_now)
       local e = files[place]
       if way ~= "held" or e == nil then return false end
       local data, _ = Fs.read(top .. "/" .. place)
@@ -173,7 +184,15 @@ local function reads_the_commit(root: string, top: string, prefix: string, files
       place = dir
     end
   end
-  local unread: Failure = Failure.new("a link of the commit cannot be read")
+  local function dir_then(place: string): boolean
+    if names[place] ~= nil then return true end
+    -- What a submodule holds that is not at its commit is not known.
+    for _, path in ipairs(not_at_commit) do
+      if under(place, path) then return true end
+    end
+    return false
+  end
+  local unread: Failure? = nil
   local function link_then(place: string): (string | false)?
     local e = files[place]
     if e == nil or e.mode ~= "120000" then return nil end
@@ -196,11 +215,12 @@ local function reads_the_commit(root: string, top: string, prefix: string, files
       local place = if dir == "" then name else dir .. "/" .. name end
       local e = files[place]
       if e ~= nil and e.mode == "120000" then
-        local to, way = place_of(place, link_then)
-        if way == "changed" then return nil, unread end
+        local to, way = place_of(place, link_then, dir_then)
+        if way == "changed" then return nil, unread! end
+        if way == "nowhere" then continue end
         if way == "left" then
           -- Nothing says what it led to: the build reads it only as the commit has it.
-          local _, way_now = place_of(place, link_now)
+          local _, way_now = place_of(place, link_now, dir_now)
           if way_now ~= "left" then return false end
           continue
         end
