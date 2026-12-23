@@ -8,10 +8,29 @@ local String = require("cosmic.string")
 
 local type Block = markdown.Block
 
-local record FileWrite
-  path: string
-  content: string
-  line: integer
+local record generate
+  --- One guide example as a reader copies it: the statements of its
+  --- opening block and its `continue` blocks, joined as the generated
+  --- test joins them.
+  record Entry
+    source: string
+    --- The doc line of the block that opens it.
+    line: integer
+    --- Whether `file=` companions come with it: its code then reads
+    --- them through the generated test's `tmp`, and is a project's
+    --- entry rather than a script to run alone.
+    companions: boolean
+    output: boolean
+  end
+
+  --- A `file=` block of a guide: a file of the project an example runs in.
+  record FileWrite
+    --- Its path in that project.
+    path: string
+    content: string
+    --- The doc line of the block's opening fence, the one before its first line.
+    line: integer
+  end
 end
 
 --- One command line of a `sh` block.
@@ -23,7 +42,7 @@ local record Command
 end
 
 local record Example
-  files: mut {FileWrite}
+  files: mut {generate.FileWrite}
   --- Each opening statement (`teal`/`lua`) or `continue` block's own
   --- content, in doc order, joined with a blank line between them when
   --- rendered.
@@ -50,22 +69,6 @@ local record Item
   kind: string
   text?: string
   example?: Example
-end
-
-local record generate
-  --- One guide example as a reader copies it: the statements of its
-  --- opening block and its `continue` blocks, joined as the generated
-  --- test joins them.
-  record Entry
-    source: string
-    --- The doc line of the block that opens it.
-    line: integer
-    --- Whether `file=` companions come with it: its code then reads
-    --- them through the generated test's `tmp`, and is a project's
-    --- entry rather than a script to run alone.
-    companions: boolean
-    output: boolean
-  end
 end
 
 --- Whether a block's content opens with a shebang line. A shebang is
@@ -217,7 +220,7 @@ end
 --- @return string why, naming the source line the block sits at
 local function to_items(blocks: {Block}): {Item}?, string
   local items: mut {Item} = {}
-  local pending_files: mut {FileWrite} = {}
+  local pending_files: mut {generate.FileWrite} = {}
   local current: Example? = nil
 
   for _, b in ipairs(blocks) do
@@ -275,7 +278,7 @@ local function to_items(blocks: {Block}): {Item}?, string
         -- none open (before any entry in its run, or after the run
         -- closed) it waits in `pending_files` for the next entry, and is
         -- refused below if none follows.
-        local write: FileWrite = { path = file_modifier, content = b.content,
+        local write: generate.FileWrite = { path = file_modifier, content = b.content,
           line = b.line }
         if current ~= nil then
           current.files[#current.files + 1] = write
@@ -344,6 +347,33 @@ function generate.entries(blocks: {Block}): {generate.Entry}?, string
       out[#out + 1] = { source = table.concat(example.statements, "\n\n"),
         line = example.line, companions = #example.files > 0,
         output = example.has_output }
+    end
+  end
+  return out, ""
+end
+
+--- The files of each example of a doc that has any, whatever the example runs, in the order written: where two are of one
+--- path the last stands, as it does where the example runs.
+--- @return {{generate.FileWrite}} | nil nil on the grammar error [`from_blocks`] names
+--- @return string why
+function generate.projects(blocks: {Block}): {{generate.FileWrite}}?, string
+  local items, trouble = to_items(blocks)
+  if items == nil then
+    return nil, trouble
+  end
+  local out: mut {{generate.FileWrite}} = {}
+  for _, item in ipairs(items) do
+    local example = item.example
+    if example ~= nil and #example.files > 0 then
+      local last: mut {string: integer} = {}
+      for at, each in ipairs(example.files) do
+        last[each.path] = at
+      end
+      local files: mut {generate.FileWrite} = {}
+      for at, each in ipairs(example.files) do
+        if last[each.path] == at then files[#files + 1] = each end
+      end
+      out[#out + 1] = files
     end
   end
   return out, ""
