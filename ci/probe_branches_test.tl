@@ -57,7 +57,9 @@ end
 --- once the others are done.
 local function test_a_refusal_fails_after_the_rest()
   local ok, said, deletes = sweep({
-    [LISTING] = refs({ "refs/heads/claude/probe-held", "refs/heads/claude/probe-dark", "refs/heads/claude/probe-old" }),
+    [LISTING] = refs({ "refs/heads/claude/probe-held", "refs/heads/claude/probe-dark",
+      "refs/heads/claude/probe-odd", "refs/heads/claude/probe-old" }),
+    [pushes_of("probe-odd")] = GithubApiFake.reply('[{"timestamp":7}]'),
     [pushes_of("probe-held")] = pushed("2026-12-01T00:00:00Z"),
     [pushes_of("probe-old")] = pushed("2026-12-01T00:00:00Z"),
     ["DELETE /git/refs/heads/claude/probe-held"] = GithubApiFake.reply('{"message":"Protected"}', 422),
@@ -65,6 +67,7 @@ local function test_a_refusal_fails_after_the_rest()
   })
   assert(not ok and #deletes == 2, said)
   assert(said:find("probe-held: HTTP 422: Protected", 1, true) ~= nil and said:find("probe-dark: HTTP 404", 1, true) ~= nil and
+      said:find("probe-odd: ", 1, true) ~= nil and
       said:find("deleted refs/heads/claude/probe-old", 1, true) ~= nil, said)
 end
 

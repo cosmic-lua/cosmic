@@ -39,15 +39,15 @@ local PUSHES <const> = Shape.list(Shape.record_of("Push").spec)
 
 --- Whether `reply` says there is no such branch: a person deleted it first.
 local function is_gone(reply: GithubApi.Reply): boolean
-  return reply.status == 404 or reply.status == 422 and reply.body:find("Reference does not exist", 1, true) ~= nil
+  return reply.status == 422 and reply.body:find("Reference does not exist", 1, true) ~= nil
 end
 
 --- Deletes each probe branch whose last push is over a day old, and says
 --- which, with the commit each was at, so a person can push it back. The
 --- push is what is timed, not the commit, which may be older than the
---- branch. One GitHub names no push of is kept, as is one with a character
---- in its name that a URL gives a meaning (`#`, `%`, a second `/`): the
---- request would name another branch. GitHub deletes a branch whatever
+--- branch. One GitHub names no push of is kept, as is one with more in its
+--- name than letters, digits, `.`, `_` and `-`: a URL reads some characters
+--- (`#`, `%`) otherwise, so the request would name another branch. GitHub deletes a branch whatever
 --- commit it is at, so a push in the moment before is lost. Raises before
 --- it deletes any where GitHub lists another branch, and once it has tried
 --- them all where one could not be read or deleted.
@@ -71,7 +71,13 @@ function ProbeBranches.sweep(context: ProbeBranches.Context): string
       failed[#failed + 1] = why
       return false
     end
-    local newest = assert(Shape.decode_into(text, PUSHES))[1]
+    local pushes, trouble = Shape.decode_into(text, PUSHES)
+    if pushes == nil then
+      local unread = path .. ": " .. tostring(trouble)
+      failed[#failed + 1] = unread
+      return false
+    end
+    local newest = pushes[1]
     local pushed = if newest ~= nil then Report.seconds_of(newest.timestamp) else nil end
     if pushed == nil then
       lines[#lines + 1] = "kept " .. branch.ref .. ": GitHub does not say when it was pushed"
