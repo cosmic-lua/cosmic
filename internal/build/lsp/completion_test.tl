@@ -528,6 +528,11 @@ local function test_the_name_being_typed_is_no_part_of_what_is_offered()
     local ran = served(root, { initialize(root, SNIPPETS), open(root, "main.tl", base),
       change(root, "main.tl", text), ask(2, root, "main.tl", line, character) })
     assert(answer(ran, 2):find("COSMIC_COMPLETION_HERE", 1, true) == nil, typed .. answer(ran, 2))
+    local foo = items(ran, 2)["foo"]
+    if typed:find("foo", 1, true) ~= nil then
+      local inserts = if typed:find("a: ", 1, true) ~= nil then "foo(${1:a}, ${2:arg2})" else "foo(${1:arg1})" end
+      assert(foo ~= nil and answer(ran, 2):find(inserts, 1, true) ~= nil, typed .. answer(ran, 2))
+    end
   end
 end
 
