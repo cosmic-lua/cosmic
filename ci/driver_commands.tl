@@ -22,6 +22,7 @@ local Orchestration = require("ci.orchestration")
 local PlaceTree = require("ci.place_tree")
 local Prerelease = require("ci.prerelease")
 local PrereleaseNext = require("ci.prerelease_next")
+local ProbeBranches = require("ci.probe_branches")
 local ReleasePromote = require("ci.release_promote")
 local Runs = require("ci.runs")
 local Train = require("ci.train")
@@ -63,8 +64,8 @@ local commands: {string:Command} = {
     usage = "", handler = RefCaches.command },
   ["carry-find"] = { about = "name the green train's run that tested this commit, whose verdicts and compiles main's push takes",
     usage = "", handler = Carry.find_command },
-  ["carry-keys"] = { about = "name the caches a train's job of LEG uploaded, from the file it wrote",
-    usage = "LEG SHA FILE", handler = Carry.keys_command },
+  ["carry-join"] = { about = "join the caches the halves of LEG's suite uploaded on a train into DIR's first, and name them",
+    usage = "LEG SHA DIR", handler = Carry.join_command },
   ["github-reach"] = { about = "fail where the pinned driver gets no answer from GitHub's API",
     usage = "", handler = GithubReach.command },
   ["zig-restat"] = { about = "take restored zig caches' new inodes into their manifests",
@@ -97,6 +98,8 @@ local commands: {string:Command} = {
     usage = "", handler = Prerelease.vendor_libs_command },
   ["prerelease-next"] = { about = "start a full run of main or retry a failed one where due, and name a green one of main's history to publish",
     usage = "", handler = PrereleaseNext.command },
+  ["probe-branches"] = { about = "each day, delete the claude/probe-* branches last pushed over a day ago",
+    usage = "", handler = ProbeBranches.command },
   ["release-promote"] = { about = "each Monday, make the newest prerelease the latest release",
     usage = "", handler = ReleasePromote.command },
   ["unentered-join"] = { about = "fail for a C function none of a suite's shares entered, from each share's list",
@@ -107,8 +110,6 @@ local commands: {string:Command} = {
     usage = "NUMBER... | NAME", handler = Train.by_hand_command },
   fuzz = { about = "fuzz every property on the checked core, for fuzz.yml",
     usage = "", handler = Fuzz.fuzz },
-  ["fuzz-cancelled"] = { about = "say how far a cancelled fuzz run got",
-    usage = "", handler = Fuzz.cancelled },
   ["image-build"] = { about = "build one of ci/images/ for one architecture",
     usage = "", handler = Images.build_command },
   ["image-publish"] = { about = "join one image's architectures under one tag",

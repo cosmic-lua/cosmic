@@ -414,8 +414,9 @@ print(count("[1, 2, 3]"))
 `xs[i]` is `T?`: Lua gives nil for an index out of range. Write `xs[i] or 0` and an out-of-range read becomes a zero that
 nothing reports. Four ways to read that name the case instead (`index_may_be_nil`, `cosmic docs index_may_be_nil`).
 
-A loop `for i = 1, #xs do` counts the keys of `xs`, and in its body `xs[i]` is a `T`. It holds when the loop starts at a
-literal of 1 or more, steps by 1 or not at all, and runs to `#xs` of a local `xs`, and the body cannot change `xs`:
+A loop `for i = 1, #xs do` counts the keys of `xs`, and in its body `xs[i]` is a `T`. So does a loop that
+counts down, `for i = #xs, 1, -1 do`. It holds when the loop runs between a literal of 1 or more and `#xs` of a local
+`xs`, its step is a literal or left out, and the body cannot change `xs`. Where other code may name `xs`, that last means:
 
 - It calls only functions that run no code of the program. `assert` and `type` run none, whatever they are given.
   `print`, `tostring`, `tonumber`, `select`, `rawlen`, `string.*`, `math.*`, `utf8.*`, `table.concat`,
@@ -429,13 +430,17 @@ literal of 1 or more, steps by 1 or not at all, and runs to `#xs` of a local `xs
   assigns neither `xs` nor `i`, writes `xs` only at `xs[i]`, writes nil to no table (any table may be `xs` under
   another name), and gives each target of an assignment a value.
 
+The body may run any code, and loop over any iterator, where nothing but the function's own code can name `xs`: a local
+made with a table literal, assigned nowhere else, read by no function made inside, and not yet stored, passed to a function
+or given another name when the loop ends. Then only a call given `xs` itself, such as `table.remove(xs)`, ends the count.
+
 Where the body stops the loop from counting, the error at a read of `xs[i]` names the earliest code in the body that may
 shorten `xs`, and its line.
 
 A function made in the body may run later, when `xs` is shorter, so a read inside one is still `T?`. `xs` is a name,
 not a field: `r.items` is not counted, so copy it to a local. `ipairs` gives a `T` as well.
 
-The loop holds the keys beside its index too. In `for i = a, #xs - b do`, with `a` and `b` literals, `xs[i - c]` and
+The loop holds the keys beside its index too. In `for i = a, #xs - b do` or `for i = #xs - b, a, -1 do`, with `a` and `b` literals, `xs[i - c]` and
 `xs[i + c]` are a `T` for a literal `c` where the bounds of the loop keep the key inside the array: for `xs[i - c]`, `a - c`
 is 1 or more; for `xs[i + c]`, `c` is at most `b`. So `for i = 2, #xs - 1 do` reads `xs[i - 1]`, `xs[i]` and `xs[i + 1]`.
 
@@ -1110,6 +1115,9 @@ locals ends this narrowing.
   (`failure_ignored`), and neither can `local _ = f()`: one name that
   nothing reads drops the failure too. Bind its results, or discard
   them on purpose with `local _, _ = f()`.
+- Neither can a call of the library that only computes a value:
+  `s:upper()` on its own changes nothing (`value_unused`). Write
+  `local _ = s:rep(n)` where the call is made to raise.
 - A call that is the last argument passes on whichever list it returns
   where every parameter it fills is `any`: `print(f())` prints the
   value, or `nil` and the failure. `pcall(f)` returns `true` before

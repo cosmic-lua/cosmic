@@ -102,7 +102,7 @@ end
 
 --- What the file `name` serves the modules that require it, where `open`
 --- gives the texts of the documents open ([`source.Open`]), as its
---- tokens and their places, whether it says it is public and that it
+--- tokens and their places, whether it says it is open and that it
 --- only computes, and in cosmic's own tree its markers: "" where it is no
 --- module the stage lists, which no `require` reads.
 local function key_of(checker: check.Checker, name: string, open: source.Open): string
@@ -111,7 +111,7 @@ local function key_of(checker: check.Checker, name: string, open: source.Open): 
   local served = source.served(checker.source, listed.path, open, true)
   if served == nil then return "" end
   local text = source.text_of(checker.source, name, open) or ""
-  return (if AnalysisSchema.declares_public(text) then "public " else "" end) ..
+  return (if AnalysisSchema.declares_open(text) then "open " else "" end) ..
     (if AnalysisSchema.declares_computes(text) then "computes " else "" end) ..
     (if source.standing(checker.source).own then held_by(text) else "" end) ..
     Hash.hex_sha256(table.concat(syntax_read.token_parts(served.text, served.file), "\0"))

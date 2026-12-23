@@ -78,6 +78,8 @@ local record Codes
     "alternatives_as_value"
     -- a call with several return lists, as a statement that drops which one it returned
     "failure_ignored"
+    -- a call of the library that does nothing but answer a value, as a statement that drops it
+    "value_unused"
     -- a type the value of a `match` may have that no arm takes
     "match_missing"
     -- a `match` arm no value reaches
@@ -284,7 +286,8 @@ Codes.catalog = {
     code = "index_may_be_nil", rule = "an index read may be nil",
     why = "Lua answers nil for an index out of range. Only a test of the length against a literal shows an element " ..
       "(`#<xs> ~= 0` for `<xs>[1]`, until code runs that may shorten an array) and the index of a loop `for <i> = 1, " ..
-      "#<xs> do` (from a literal of 1 or more, by 1, over a local whose body shortens nothing), with the keys beside it " ..
+      "#<xs> do` or `for <i> = #<xs>, 1, -1 do` (between a literal of 1 or more and the length, by a literal step, over a " ..
+      "local that the body does not shorten), with the keys beside it " ..
       "that the bounds of the loop hold inside the array (`<xs>[<i> - 1]` and `<xs>[<i> + 1]` in `for <i> = 2, #<xs> - 1 " ..
       "do`), and an integer local `<i>` in the block of `if <i> >= 1 and <i> <= #<xs> then`, held to the rule of the " ..
       "loop's body; no other refinement " ..
@@ -344,7 +347,7 @@ Codes.catalog = {
   {
     code = "array_hole", rule = "index writes append, or overwrite what is there",
     why = "`t[#t + 1] = v` and `table.insert` grow an array, `t[#t] = nil` and `table.remove` shorten it, and a value that " ..
-      "is not nil written at `1`, or at the index of a `for i = 1, #t do` that leaves the length of `t` alone, overwrites " ..
+      "is not nil written at `1`, or at the index of a `for i = 1, #t do` or `for i = #t, 1, -1 do` that leaves the length of `t` alone, overwrites " ..
       "an element or appends to an empty array, as does the write of `a[i]` in every pass of a loop that counts " ..
       "`i` from 1 by 1 (`for i = 1, n` or `for i in ipairs(t)`) over a list `a` made from `{}` before the loop that " ..
       "nothing else names, in a statement of the body that no `continue` precedes, so no write makes a hole and `#`, " ..
@@ -472,6 +475,13 @@ Codes.catalog = {
       "statement, or given to one name that begins with `_` and nothing reads, drops which list it returned, so a failure would pass unseen",
     fix = "bind its values and test the one that tells them apart, most often the first (`local v, why = <call>`), or discard them on purpose: " ..
       "`local _, _ = <call>`",
+  },
+  {
+    code = "value_unused", rule = "a statement does something",
+    why = "a function of the library that only computes a value changes nothing it is given (`s:upper()` answers a new " ..
+      "string and leaves `s` as it was), so a call of it as a statement does nothing, and its value was meant to be used",
+    fix = "use the value (`s = s:upper()`, `local up = s:upper()`), delete the statement, or drop the value on purpose where the call " ..
+      "is made to raise (`local _ = s:rep(n)`)",
   },
   {
     code = "match_missing", rule = "a `match` takes every value",

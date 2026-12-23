@@ -343,7 +343,7 @@ COSMIC_SYSCALL(rename, 2);
 COSMIC_SYSCALL(rename_new, 2);
 
 /*
- * --- Opens the directory `path` names, reached with no link anywhere on it, its last part included: a link met is ELOOP, a part that is no directory ENOTDIR. Each part is opened from the one before it, so a link a process swaps in on the path meanwhile is met, not followed. The descriptor is for the *at calls below (`openat`, `fstatat`, `mkdirat`, `renameat`, `unlinkat`, `rmdirat`, `symlinkat`), which act on one name in it; on Linux it is an O_PATH descriptor, which reads nothing itself.
+ * --- Opens the directory `path` names, reached with no link anywhere on it, its last part included: a link met is ELOOP, a part that is no directory ENOTDIR. Each part is opened from the one before it, so a link a process swaps in on the path meanwhile is met, not followed. The descriptor is for the *at calls below (`openat`, `fstatat`, `mkdirat`, `renameat`, `unlinkat`, `rmdirat`, `symlinkat`, `readlinkat`), which act on one name in it; on Linux it is an O_PATH descriptor, which reads nothing itself.
  * ---@param path string the directory
  * ---@return integer|nil fd the descriptor, or nil on failure
  * ---@return string error what went wrong, when fd is nil
@@ -1100,6 +1100,16 @@ COSMIC_SYSCALL(lchown, 3);
  * ---@return integer errno the error number, when target is nil
  */
 COSMIC_SYSCALL(readlink, 1);
+
+/*
+ * --- Reads the target of the symbolic link `name` in the directory `dir` holds. Anything but a link at the name is EINVAL, and so is a name with "/", or "." or "..".
+ * ---@param dir integer a directory's descriptor, from `open_dir`
+ * ---@param name string one name in it
+ * ---@return string|nil target the link's contents, or nil on failure
+ * ---@return string error what went wrong, when target is nil
+ * ---@return integer errno the error number, when target is nil
+ */
+COSMIC_SYSCALL(readlinkat, 2);
 
 /*
  * --- Sets a path's access time, modification time, or both, each as

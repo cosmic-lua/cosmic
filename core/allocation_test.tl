@@ -603,7 +603,7 @@ end
 --- deflater, whenever an allocation fails: a refusal raises or returns
 --- nil and a message, and leaves no block behind.
 local function test_compress_leaves_nothing_whenever_an_allocation_fails()
-  local function packed(format: Compress.Format): string
+  local function packed(format: Compress.EncodeFormat): string
     local encoder = assert(Compress.encoder(format))
     return assert(encoder:update(hello)) .. assert(encoder:finish())
   end
@@ -644,26 +644,12 @@ local function test_compress_leaves_nothing_whenever_an_allocation_fails()
     assert(#out > 0)
   end)
   assert_c_heap(bytes, blocks, "zstd encoding under refusal")
-  -- Preset 0, whose dictionary is the smallest: every refusal is walked,
-  -- and each walk allocates what the preset asks for.
-  ended = ended + AllocationFixture.under_every_failure(function()
-    local encoder = assert(Compress.encoder("xz", { level = 0 }))
-    local out = assert(encoder:update(string.rep(hello, 64))) .. assert(encoder:finish())
-    assert(#out > 0)
-  end)
-  assert_c_heap(bytes, blocks, "xz encoding under refusal")
-  ended = ended + AllocationFixture.under_every_failure(function()
-    local encoder = assert(Compress.encoder("bz2", { level = 1 }))
-    local out = assert(encoder:update(string.rep(hello, 64))) .. assert(encoder:finish())
-    assert(#out > 0)
-  end)
-  assert_c_heap(bytes, blocks, "bzip2 encoding under refusal")
   assert(ended > 0, "decoding allocates")
 end
 
 --- A one-byte update allocates nothing in proportion to the codec's
 --- output slice: after fifty updates to warm the stream and the coverage
---- hook, 1950 more of every bzip2, xz and zstd codec, in both directions,
+--- hook, 1950 more of each bzip2, xz and zstd decoder and of the zstd encoder
 --- run on 50 granted allocations (they need fewer than 5; a slice boxed
 --- per update needs thousands). Counting allocations, not time, keeps
 --- this from flaking.
@@ -675,62 +661,45 @@ local function test_one_byte_updates_do_not_allocate_a_slice_each()
     noise[i] = string.char((x >> 16) % 256)
   end
   local plain = table.concat(noise)
-  local record Pair
+  local record Case
     name: string
-    encoder: function(): (Compress.Stream) | (nil, Failure)
-    decoder: function(): (Compress.Stream) | (nil, Failure)
+    input: string
+    make: function(): (Compress.Stream) | (nil, Failure)
   end
-  local codecs: {Pair} = {
-    { name = "zstd", encoder = function(): (Compress.Stream) | (nil, Failure)
-      return Compress.encoder("zstd")
-    end,
-      decoder = function(): (Compress.Stream) | (nil, Failure) return Compress.decoder("zstd") end },
-    { name = "xz", encoder = function(): (Compress.Stream) | (nil, Failure)
-      return Compress.encoder("xz")
-    end,
-      decoder = function(): (Compress.Stream) | (nil, Failure) return Compress.decoder("xz") end },
-    { name = "bz2", encoder = function(): (Compress.Stream) | (nil, Failure)
-      return Compress.encoder("bz2")
-    end,
-      decoder = function(): (Compress.Stream) | (nil, Failure) return Compress.decoder("bz2") end },
+  local cases: {Case} = {
+    { name = "zstd encoder", input = plain,
+      make = function(): (Compress.Stream) | (nil, Failure) return Compress.encoder("zstd") end },
+    { name = "zstd decoder", input = assert(Compress.encode("zstd", plain)),
+      make = function(): (Compress.Stream) | (nil, Failure) return Compress.decoder("zstd") end },
+    -- Many small streams, one after another: each starts the decoder anew.
+    { name = "xz decoder", input = hello_xz:rep(40),
+      make = function(): (Compress.Stream) | (nil, Failure) return Compress.decoder("xz") end },
+    { name = "bz2 decoder", input = hello_bz2:rep(40),
+      make = function(): (Compress.Stream) | (nil, Failure) return Compress.decoder("bz2") end },
   }
   local count = 2000
   local warm = 50
   local granted = 50
-  for _, codec in ipairs(codecs) do
-    local packer = assert(codec.encoder())
-    local packed = assert(packer:update(plain)) .. assert(packer:finish())
-    -- The one-byte inputs, and the streams, are made before refusal starts.
-    local bytes: mut {string} = {}
-    local packed_bytes: mut {string} = {}
+  for _, case in ipairs(cases) do
+    -- The one-byte inputs, and the stream, are made before refusal starts.
+    local pieces: mut {string} = {}
     for i = 1, count do
-      bytes[i] = plain:sub(i, i)
-      packed_bytes[i] = packed:sub(i, i)
+      pieces[#pieces + 1] = case.input:sub(i, i)
     end
-    local encoder = assert(codec.encoder())
-    local decoder = assert(codec.decoder())
-    local function run(stream: Compress.Stream, pieces: {string}, first: integer): integer
+    local stream = assert(case.make())
+    local function run(first: integer): integer
       for i = first, count do
         local out, _ = stream:update(assert(pieces[i]))
         if out == nil then return i end
       end
       return count + 1
     end
-    for _, side in ipairs({ "encoder", "decoder" }) do
-      local stream = encoder
-      local pieces: {string} = bytes
-      if side == "decoder" then
-        stream = decoder
-        pieces = packed_bytes
-      end
-      for i = 1, warm do assert(stream:update(assert(pieces[i]))) end
-      testing.fail_allocations(granted)
-      local done, reached = pcall(run, stream, pieces, warm + 1)
-      local refused = testing.allow_allocations()
-      assert(done and refused == 0 and reached == count + 1,
-        codec.name .. " " .. side .. " allocated past " .. tostring(granted) ..
-          " in " .. tostring(reached) .. " updates")
-    end
+    for i = 1, warm do assert(stream:update(assert(pieces[i]))) end
+    testing.fail_allocations(granted)
+    local done, reached = pcall(run, warm + 1)
+    local refused = testing.allow_allocations()
+    assert(done and refused == 0 and reached == count + 1,
+      case.name .. " allocated past " .. tostring(granted) .. " in " .. tostring(reached) .. " updates")
   end
 end
 

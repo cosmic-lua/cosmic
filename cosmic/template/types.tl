@@ -4,7 +4,6 @@
 --- that the stages stay apart (`lex`, `parse`, `context`, `codegen`) and
 --- none imports another's internals. [`cosmic.template`] names the ones a
 --- caller gives it.
---- @public
 
 local record Types
   --- The two kinds of output a template makes. `html` escapes by the

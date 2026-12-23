@@ -174,6 +174,20 @@ local function test_the_public_line_is_read_on_a_line_of_its_own()
   assert(not analysis_schema.declares_public("--- @public \n"))
   assert(not analysis_schema.declares_public("--- @publicly\n"))
   assert(not analysis_schema.declares_public("--- @kind binding\n"))
+  -- A module for its own tree is open, and is not public.
+  assert(analysis_schema.declares_open("--- A module.\n--- @tree\nlocal x = 1\n"))
+  assert(analysis_schema.declares_open("--- A module.\n--- @public\nlocal x = 1\n"))
+  assert(not analysis_schema.declares_public("--- A module.\n--- @tree\nlocal x = 1\n"))
+  assert(not analysis_schema.declares_open("local x = 1\n--- @tree\n"))
+end
+
+--- The `--- @computes` line is read as the public line is.
+local function test_the_computes_line_is_read_as_the_public_one_is()
+  assert(analysis_schema.declares_computes("#!/usr/bin/env cosmic\n--- @computes\nreturn 1\n"))
+  assert(analysis_schema.declares_computes("--- A module.\n--- @public\n--- @computes\nlocal x = 1\n"))
+  assert(analysis_schema.declares_computes("--- @computes\r\n"))
+  assert(not analysis_schema.declares_computes("local x = 1\n--- @computes\n"))
+  assert(not analysis_schema.declares_computes("--- It says `--- @computes`.\n"))
 end
 
 --- The `--- @computes` line is read as the public line is.

@@ -253,11 +253,11 @@ local function todo_comments(run: {Lexer.Comment}): {integer:boolean}
 end
 
 --- Whether the comment `c` is a line only the build reads: the one that names the kind of a declaration, opens a module or
---- says that it only computes ([`internal.build.analysis_schema`]'s `kind_tags`, `public_tag` and `computes_tag`), whatever its
---- line end.
+--- says that it only computes ([`internal.build.analysis_schema`]'s `kind_tags`, `public_tag`, `tree_tag` and
+--- `computes_tag`), whatever its line end.
 local function is_build_tag(c: Lexer.Comment): boolean
   local line = c.text:gsub("\r$", "")
-  if line == AnalysisSchema.public_tag() or line == AnalysisSchema.computes_tag() then
+  if line == AnalysisSchema.public_tag() or line == AnalysisSchema.tree_tag() or line == AnalysisSchema.computes_tag() then
     return true
   end
   for _, tag in ipairs(AnalysisSchema.kind_tags()) do

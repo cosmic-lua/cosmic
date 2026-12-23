@@ -135,7 +135,7 @@ local function test_an_x86_64_host_keys_only_what_a_core_dispatches_on(tmp: stri
 end
 
 --- On aarch64, only the features a core chooses code by are keyed --
---- AWS-LC's AES instructions and xz's CRC32 -- as on x86_64.
+--- AWS-LC's AES instructions, and no CRC32 -- as on x86_64.
 local function test_an_aarch64_host_keys_only_what_a_core_dispatches_on(tmp: string)
   local base = "fp asimd evtstrm aes pmull sha1 sha2 crc32 atomics"
   local write, seen = host(tmp, "aarch64", "processor : 0\nFeatures : " .. base .. "\n")
@@ -143,7 +143,7 @@ local function test_an_aarch64_host_keys_only_what_a_core_dispatches_on(tmp: str
   write("cpuinfo", "Features : " .. base .. " sve sve2\n")
   seen("sve more", false, false)
   write("cpuinfo", "Features : " .. (base:gsub(" crc32", "")) .. "\n")
-  seen("no crc32", false, true)
+  seen("no crc32", false, false)
   write("cpuinfo", "Features : " .. (base:gsub(" pmull", "")) .. "\n")
   seen("no pmull", false, true)
 end
@@ -194,7 +194,7 @@ end
 --- feature each reports.
 local darwin_features: {string:string} = {
   ["hw.optional.arm.FEAT_AES"] = "aes", ["hw.optional.AdvSIMD"] = "asimd",
-  ["hw.optional.armv8_crc32"] = "crc32", ["hw.optional.arm.FEAT_PMULL"] = "pmull",
+  ["hw.optional.arm.FEAT_PMULL"] = "pmull",
   ["hw.optional.arm.FEAT_SHA1"] = "sha1", ["hw.optional.arm.FEAT_SHA256"] = "sha2",
   ["hw.optional.armv8_2_sha3"] = "sha3", ["hw.optional.armv8_2_sha512"] = "sha512",
 }

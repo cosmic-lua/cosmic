@@ -61,7 +61,12 @@ local record rules
     --- `isolate` file, and only where no grant is a directory or a socket
     --- not granted `u`, since nothing else tells the granted socket from
     --- the root's others). A grant on a directory reaches what is beneath
-    --- it.
+    --- it, so a grant beneath another takes nothing away: a cap does. Only
+    --- under `isolate` file does one that may not be written, or not run,
+    --- hold its path so beneath one that may (not one shown there `from`
+    --- elsewhere), and the directories between
+    --- the two may then not be renamed or removed, and a file renamed out
+    --- of one is copied (EXDEV), as with those above a cap.
     letters: string
     --- The host's path, when it differs from `path`: the program sees this
     --- file or directory under another name. Needs `isolate` file.
@@ -1673,7 +1678,9 @@ local function mounts_of(): {Mount}?
     if id ~= nil and parent ~= nil and dev ~= nil and root ~= nil and point ~= nil then
       local sources: {string} = {}
       local written: {string} = {}
-      if kind ~= nil then sources, written = sources_of(kind, source!, dev, options!) end
+      if kind ~= nil then
+        sources, written = sources_of(kind, source!, dev, options!)
+      end
       local readonly = ("," .. (flags or "") .. ","):find(",ro,", 1, true) ~= nil
       local mount: Mount = { id = id, parent = parent, dev = dev, root = mount_field(root), point = mount_field(point),
         kind = kind or "", readonly = readonly, sources = sources, written = written }
@@ -1744,7 +1751,8 @@ end
 --- whether a write there leaves the cap's files as they are (`copied`);
 --- whether a FUSE mount led to it by a name (`crossed`); and, for a source,
 --- its path as the mount names it (`source`), and whether it is where the
---- cap's files are rather than all that may hold them (`exact`).
+--- cap's files are rather than all that may hold them (`exact`), and is the
+--- place its name leads to (`nearest`: [`Source`]).
 local record Holding
   place: Place
   through: {string:boolean}
@@ -1753,6 +1761,7 @@ local record Holding
   crossed: boolean
   source?: string
   exact?: boolean
+  nearest?: boolean
 end
 
 --- Another name of a cap ([`cap_aliases`]); whether a write there is
@@ -1774,13 +1783,15 @@ local record Unseen
 end
 
 --- A host path the file system `dev` of type `kind` shows ([`Mount`]'s
---- `sources`), a place it may be, whether it is a file (a loop device's),
---- and whether a write to the file system changes it in place.
+--- `sources`), a place it may be, whether that is the one its name leads to
+--- but for the file system's own mounts (`nearest`), rather than one a mount
+--- there hides, whether it is a file (a loop device's), and whether a write to the file system changes it in place.
 local record Source
   dev: string
   kind: string
   path: string
   place: Place
+  nearest: boolean
   is_file: boolean
   written: boolean
 end
@@ -1863,8 +1874,8 @@ local function shown_by(mounts: {Mount}): Shown
       for _, one in ipairs(first.written) do
         written = written or one == path
       end
-      for _, place in ipairs(source_places(path, dev, by_point)) do
-        local source: Source = { dev = dev, kind = kind, path = path, place = place, is_file = is_file,
+      for nth, place in ipairs(source_places(path, dev, by_point)) do
+        local source: Source = { dev = dev, kind = kind, path = path, place = place, nearest = nth == 1, is_file = is_file,
           written = written }
         put(sources, dev, source)
         put(at_place, place_key(place.dev, place.file), source)
@@ -1937,10 +1948,10 @@ local function cap_aliases(at: string, shown: Shown): ({Alias}, {Unseen})
     return out
   end
   -- Where a cap's place is on its way: a source of the file system it is on.
-  local function behind(from: Holding, dev: string, file: string, source: string, exact: boolean)
+  local function behind(from: Holding, dev: string, file: string, source: string, exact: boolean, nearest: boolean)
     if from.through[dev] ~= nil then return end
     add({ place = { dev = dev, file = file }, through = passed(from, from.place.dev), behind = true, copied = false,
-      crossed = false, source = source, exact = exact })
+      crossed = false, source = source, exact = exact, nearest = nearest })
   end
   -- What shows a cap's place: `file` of the file system `source` is of.
   local function shows(from: Holding, source: Source, file: string, by_name: boolean)
@@ -1982,13 +1993,13 @@ local function cap_aliases(at: string, shown: Shown): ({Alias}, {Unseen})
     end
     for _, source in ipairs(sources) do
       if source.is_file or not kept then
-        behind(from, source.place.dev, source.place.file, source.path, source.is_file)
+        behind(from, source.place.dev, source.place.file, source.path, source.is_file, source.nearest)
       else
-        behind(from, source.place.dev, joined(source.place.file, tail), joined(source.path, tail), true)
+        behind(from, source.place.dev, joined(source.place.file, tail), joined(source.path, tail), true, source.nearest)
         if source.kind ~= "overlay" then
           local place = place_of(joined(source.path, tail), shown.by_point)
           if place ~= nil then
-            behind(from, place.dev, place.file, joined(source.path, tail), true)
+            behind(from, place.dev, place.file, joined(source.path, tail), true, true)
           end
         end
       end
@@ -2023,7 +2034,8 @@ local function cap_aliases(at: string, shown: Shown): ({Alias}, {Unseen})
     i = i + 1
   end
   local out: mut {Alias} = {}
-  -- By its path, whether each source is shown in one of the places it may be.
+  -- By its path, whether each source is shown where its name leads: a mount that shows what is hidden there shows
+  -- another directory.
   local source_shown: mut {string:boolean} = {}
   for _, each in ipairs(found) do
     for _, name in ipairs(names(each.place)) do
@@ -2035,7 +2047,7 @@ local function cap_aliases(at: string, shown: Shown): ({Alias}, {Unseen})
         out[#out + 1] = { path = name, copied = each.copied, made_of = made_of,
           exact = each.exact ~= false }
         -- A bind of a part of it shows that part alone.
-        if made_of and each.source ~= nil and here!.file == each.place.file then
+        if made_of and each.source ~= nil and each.nearest == true and here!.file == each.place.file then
           source_shown[each.source] = true
         end
       end
@@ -2211,12 +2223,14 @@ end
 
 --- A directory or file a grant writes: its path, the mount that is on, the
 --- path the grant shows it by (`shown`), and the mount that writes it there
---- where it is one's source (`by`).
+--- where it is one's source (`by`), with the points of the mounts that hide it,
+--- or a part of it, from every name but those `by` shows (`hidden_at`).
 local record Root
   path: string
   mount: Mount?
   shown: string
   by?: Mount
+  hidden_at?: {string}
 end
 
 --- Where a write at `path`, on `mount`, changes the mount's sources in
@@ -2235,6 +2249,43 @@ local function written_at(path: string, mount: Mount): {string}
     end
   end
   return if kept then out else mount.written end
+end
+
+--- What `mount` writes in place where it writes `source` ([`written_at`]),
+--- shown at `shown`. A FUSE server follows names, so its source is what the
+--- name leads to now. Any other mount writes the directory it was mounted
+--- from, whatever a mount beneath that, or its own, now shows by the name:
+--- the source is then on the mount that holds that directory, and
+--- `hidden_at` names what hides it or a part of it. A mount of the very
+--- directory it lies on hides nothing, and is read as well.
+local function roots_of(source: string, shown: string, mount: Mount, by_point: {string:Mount}, mounts: {Mount}): {Root}
+  if mount.kind:sub(1, 4) == "fuse" then
+    return { { path = source, mount = mount_at(source, by_point), shown = shown, by = mount } }
+  end
+  local top = source
+  for _, written in ipairs(mount.written) do
+    if within(source, written) then top = written end
+  end
+  local holds = mount_at(top, by_point)
+  while holds ~= nil and holds.dev == mount.dev and holds.point ~= "/" do
+    holds = mount_at(Fs.dirname(holds.point), by_point)
+  end
+  if holds == nil then return {} end
+  local out: mut {Root} = {}
+  local hidden_at: mut {string} = {}
+  for _, each in ipairs(mounts) do
+    -- One above the directory is told to hide it where it is the mount's own, and not where what holds it lies within.
+    local at = within(each.point, top) or (each.dev == mount.dev and within(each.point, holds.point))
+    if at and each ~= holds and (within(each.point, source) or within(source, each.point)) then
+      if each.dev ~= holds.dev or each.root ~= joined(holds.root, tail_of(each.point, holds.point)) then
+        hidden_at[#hidden_at + 1] = each.point
+      elseif each.point ~= source and within(each.point, source) then
+        out[#out + 1] = { path = each.point, mount = each, shown = shown, by = mount }
+      end
+    end
+  end
+  out[#out + 1] = { path = source, mount = holds, shown = shown, by = mount, hidden_at = hidden_at }
+  return out
 end
 
 --- Why a grant that writes files (`w`, which every cap leaves out) reaches
@@ -2297,10 +2348,12 @@ local function linked_name_meets_cap(grants: {rules.Path}, names: {string}, real
       own[#own + 1] = { path = path, mount = mount, shown = path }
       written_on[mount.dev] = true
       for _, source in ipairs(written_at(path, mount)) do
-        local source_mount = mount_at(source, by_point)
-        if source_mount ~= nil then
-          own[#own + 1] = { path = source, mount = source_mount, shown = path, by = mount }
-          written_on[source_mount.dev] = true
+        for _, root in ipairs(roots_of(source, path, mount, by_point, mounts)) do
+          local on = root.mount
+          if on ~= nil then
+            own[#own + 1] = root
+            written_on[on.dev] = true
+          end
         end
       end
     end
@@ -2447,7 +2500,35 @@ local function linked_name_meets_cap(grants: {rules.Path}, names: {string}, real
       if mount ~= nil and outside[mount.dev] == nil and shut_on[mount.dev] == nil then
         return nil
       end
-      local found = names_beneath(root, mount, if #hidden == 0 then points else skipped_names(by_point, hidden) end)
+      local hiding: string? = nil
+      for _, point in ipairs(at_root.hidden_at or {}) do
+        local left_out = false
+        for _, held_there in ipairs(hidden) do
+          if within(point, held_there) or within(root, held_there) then left_out = true end
+        end
+        if not left_out then hiding = point end
+      end
+      local first_there = if mount ~= nil then outside[mount.dev] else nil end
+      if hiding ~= nil and first_there ~= nil then
+        return "grant \"" .. grant.path .. "\" writes " .. root .. ", which the mount at " .. hiding ..
+          " hides, or a part of it, so it cannot be read, and " .. first_there.path .. ", which a cap holds with " ..
+          "fewer letters, has another name that may lie there: a cap meets a grant by name, not by file; unmount " ..
+          hiding .. ", make the capped file a copy, or give the grant no w"
+      end
+      local found: LinkedNames
+      if hiding ~= nil and mount ~= nil and by ~= nil then
+        -- Which file a name is there `by` need not tell, but it shows each, with how many names it has.
+        local seen = names_beneath(at_root.shown, by, skipped_names(by_point, capped))
+        found = { names = {}, unread = {} }
+        for _, name in ipairs(seen.names) do
+          found.names[#found.names + 1] = { ...name, on = mount.dev }
+        end
+        for _, dir in ipairs(seen.unread) do
+          found.unread[#found.unread + 1] = { ...dir, on = mount.dev }
+        end
+      else
+        found = names_beneath(root, mount, if #hidden == 0 then points else skipped_names(by_point, hidden) end)
+      end
       for _, name in ipairs(found.names) do
         local other = inside[name.key]
         -- A name in a place a cap holds is the capped name itself, shown by another mount, which is judged as one.

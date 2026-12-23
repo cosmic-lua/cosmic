@@ -92,7 +92,7 @@ local Context = require("lang.check.context")
 local Naming = require("lang.check.naming")
 local type Ctx = Context.Ctx
 local type Tie = Context.Tie
-local type Fill = Context.Fill
+local type Range = Context.Range
 local type Grow = Context.Grow
 local type Loop = Context.Loop
 local type Lost = Context.Lost
@@ -446,9 +446,27 @@ local function dispatch_call(ctx: Ctx, node: Ast.Node, callee_node: Ast.Node, ca
                              cands: {Type}?, args: {Ast.Exp}, recv: Type?, recv_node: Ast.Node?, expected: Type?): {Alt}
   local outer = ctx.callee_module
   ctx.callee_module = module
+  -- What a type parameter wants of an argument is what the program gives it elsewhere.
+  if cands == nil and ft.tag == "fn" and #ft.tparams == 0 then
+    for given in args do
+      Naming.wants(ctx, module, given)
+    end
+  end
+  if Naming.fixed(ctx, module) then ctx.given_by[base_of(node).id] = module end
   local alts = Calls.dispatch(ctx, node, callee_node, callee, ft, cands, args, recv, recv_node, expected)
   ctx.callee_module = outer
   return alts
+end
+
+--- The module that declares the function `e` names, just read: "" where the walk does not know it.
+local function declared_by(ctx: Ctx, e: Ast.Exp): string
+  local at = peel(e)
+  if at.kind ~= "Name" then
+    -- The read of a field was the last member read, and left its declaration's module.
+    return if ctx.member_node == at then ctx.member_module else ctx.given_by[at.id] or "" end
+  end
+  local bound = at.binding
+  return if bound == nil then Naming.GLOBALS else ctx.given_by[bound] or "" end
 end
 
 --- A call `callee(args)` whose callee has type `ft`.
@@ -459,9 +477,7 @@ local function apply_call(ctx: Ctx, node: Ast.Call, ft: Type, expected: Type?): 
     cands = ctx.cands
   end
   ctx.cands, ctx.cand_node = nil, nil
-  -- The read of a field callee was the last member read, and left its declaration's module.
-  local module = if ctx.member_node == peel(callee) then ctx.member_module elseif callee.kind == "Name" and
-      callee.binding == nil then Naming.GLOBALS else "" end
+  local module = declared_by(ctx, callee)
   local callee_text = text_of(ctx, callee)
   if (callee.kind == "Name") and callee.binding == nil then
     local mode = if callee.text == "setmetatable" then Calls.weak_mode(node.args) else nil end
@@ -1290,6 +1306,9 @@ local function local_statement(ctx: Ctx, s: Ast.Local)
     local held = ctx.scoped.vars[b.id]
     if written ~= nil and want == nil then
       local literal = peel(written)
+      local from = if t ~= nil and t.tag == "fn" and (literal.kind == "Field" or literal.kind == "Name") then
+        declared_by(ctx, literal) else "" end
+      if Naming.fixed(ctx, from) then ctx.given_by[b.id] = from end
       if literal.kind == "Integer" or (literal.kind == "Unary" and literal.op == "-" and peel(literal.operand).kind == "Integer") then
         ctx.starts[b.id] = text_of(ctx, literal)
       end
@@ -1434,6 +1453,7 @@ local function place_of_target(ctx: Ctx, s: Ast.Assign, target: Ast.Exp, at: int
         return nil, false
       end
       local field = assert(list[1])
+      if Naming.fixed(ctx, base.decl.module) then ctx.given_by[target.id] = base.decl.module end
       local fixed = not field.mut and not inits_module(ctx, s, target)
       if fixed and Types.inferred_record(base.decl) then
         TableLiterals.fixed(ctx, target, base, target.name)
@@ -1753,8 +1773,9 @@ local function check_assignment(ctx: Ctx, s: Ast.Assign): Values?
       local written = peel(at) -- checked: nil_not_allowed
       if not (deletes[i] == true and (written.kind == "Nil")) then
         ctx.written = if target.kind == "Name" then target else nil end
+        ctx.wanted_by = if target.kind == "Field" then ctx.given_by[target.id] or "" else "" end
         local _ = expect(ctx, at, t, want, " in the assignment to " .. subject(ctx, target)) -- checked: nil_not_allowed
-        ctx.written = nil
+        ctx.written, ctx.wanted_by = nil, ""
       end
     end
   end
@@ -2127,8 +2148,8 @@ local function run_loop(ctx: Ctx, entry: Flow.State, walk: function(head: Flow.S
 end
 
 --- Opens a loop: where its `break`s and `continue`s are met.
-local function open_loop(ctx: Ctx, fill?: Fill, grow?: Grow, span?: Span, lost?: Lost): Loop
-  local loop: Loop = { fill = fill, grow = grow, span = span, lost = lost } -- checked: literal_missing
+local function open_loop(ctx: Ctx, grow?: Grow, span?: Span, lost?: Lost): Loop
+  local loop: Loop = { grow = grow, span = span, lost = lost } -- checked: literal_missing
   ctx.loops[#ctx.loops + 1] = loop
   return loop
 end
@@ -2156,11 +2177,12 @@ end
 --- Whether each call in `pending`, which [`Writes.keeps_length`] left to the types of their arguments, has a callee that
 --- may run no code of the program: a method (of a string, [`Calls.note_plain`]), or a function of
 --- [`Tests.inert_callee`] or [`Tests.quiet_callee`]. A call of any other function runs code of the program, whatever it is
---- given.
+--- given, and so does a loop over another iterator (`ForIn`) or a `<close>` local.
 local function may_be_inert(pending: {Ast.Node}): boolean
   -- A comparison (`Binary`) may be inert whatever it compares: its operands' types say ([`Operators.runs`]).
   for _, node in ipairs(pending) do
-    if (node.kind == "Call") and not (Tests.quiet_callee(node.callee) or Tests.inert_callee(node.callee)) then
+    if (node.kind == "ForIn") or (node.kind == "Local") or
+        ((node.kind == "Call") and not (Tests.quiet_callee(node.callee) or Tests.inert_callee(node.callee))) then
       return false
     end
   end
@@ -2186,7 +2208,7 @@ end
 --- held by the local `held` or assign the local `var`: what [`Writes.length_breaker`] finds, or a call or comparison
 --- waiting on types that may run code of the program: by its callee ([`may_be_inert`]), or, where the quiet walk ran
 --- (`walked`), by its verdict. Nil where none is found.
-local function breaker_of(ctx: Ctx, parts: {Ast.Node}, held: integer, var: integer, walked: boolean): Ast.Node?
+local function breaker_of(ctx: Ctx, parts: {Ast.Node}, object: Ast.Exp, held: integer, var: integer, walked: boolean): Ast.Node?
   local node: Ast.Node? = nil
   local waiting: mut {Ast.Node} = {}
   for _, part in ipairs(parts) do
@@ -2195,9 +2217,15 @@ local function breaker_of(ctx: Ctx, parts: {Ast.Node}, held: integer, var: integ
       node = found
     end
   end
-  for _, at in ipairs(waiting) do
+  local first, last = parts[1], parts[#parts]
+  if first == nil or last == nil then
+    return node
+  end
+  for _, at in ipairs(Writes.may_reach(ctx, waiting, object, var, base_of(first).first, base_of(last).last)) do
     local runs = false
-    if (at.kind == "Call") and not (Tests.quiet_callee(at.callee) or Tests.inert_callee(at.callee)) then
+    if (at.kind == "ForIn") or (at.kind == "Local") then
+      runs = true
+    elseif (at.kind == "Call") and not (Tests.quiet_callee(at.callee) or Tests.inert_callee(at.callee)) then
       runs = true
     elseif walked and (at.kind == "Binary") then
       runs = ctx.runs[at.id] == true
@@ -2219,7 +2247,7 @@ local function lost_of(ctx: Ctx, s: Ast.ForNum, walked: boolean): Lost?
   if object == nil or held == nil then
     return nil
   end
-  local node = breaker_of(ctx, { s.body }, held, s.var.id, walked)
+  local node = breaker_of(ctx, { s.body }, object, held, s.var.id, walked)
   if node == nil then
     return nil
   end
@@ -2229,7 +2257,7 @@ end
 --- What stopped each range test the condition of `arm` is written as ([`Writes.range_tests`]) and `ranges` does not
 --- hold from proving the keys of its array: the earliest code of the condition or the block that may change it
 --- ([`breaker_of`]).
-local function lost_ranges_of(ctx: Ctx, arm: Ast.Arm, ranges: {Fill}, walked: boolean): {Lost}
+local function lost_ranges_of(ctx: Ctx, arm: Ast.Arm, ranges: {Range}, walked: boolean): {Lost}
   local out: mut {Lost} = {}
   for _, test in ipairs(Writes.range_tests(arm.cond)) do
     local object = peel(test.object)
@@ -2240,7 +2268,7 @@ local function lost_ranges_of(ctx: Ctx, arm: Ast.Arm, ranges: {Fill}, walked: bo
         proved = true
       end
     end
-    local node = if held ~= nil and not proved then breaker_of(ctx, { arm.cond, arm.body }, held, test.var, walked) else nil end
+    local node = if held ~= nil and not proved then breaker_of(ctx, { arm.cond, arm.body }, test.object, held, test.var, walked) else nil end
     if node ~= nil then
       out[#out + 1] = { var = test.var, object = test.object, node = node, ranged = true }
     end
@@ -2268,9 +2296,9 @@ local function for_numeric(ctx: Ctx, s: Ast.ForNum)
   local entry = ctx.flow
   -- The calls of the limit and the body, whose arguments say whether they run code of the program
   -- ([`Writes.keeps_length`]).
-  local pending: mut {Ast.Node} = {}
-  local fill = Writes.fill_of(s, pending)
-  local span = Writes.span_of(s, pending)
+  local waiting: mut {Ast.Node} = {}
+  local span = Writes.span_of(s, waiting)
+  local pending = if span ~= nil then Writes.may_reach(ctx, waiting, span.object, s.var.id, s.first, s.last) else waiting end
   local grow: Grow? = nil
   if Writes.counts_from_one(s) then
     grow = Writes.grow_in(ctx, s, s.var, s.body)
@@ -2279,14 +2307,14 @@ local function for_numeric(ctx: Ctx, s: Ast.ForNum)
   local walked = false
   local function walk(head: Flow.State): Flow.State, Flow.State
     ctx.flow = head
-    local loop = open_loop(ctx, fill, grow, span, lost)
+    local loop = open_loop(ctx, grow, span, lost)
     declare_local(ctx, s.var.id, false)
     ctx.walk.block(ctx, s.body)
     local back, breaks = close_loop(ctx, loop, ctx.flow)
     return back, merge_maybe(ctx, head, breaks)
   end
-  if #pending > 0 and (fill ~= nil or span ~= nil) then
-    -- The loop holds its keys if no call in it runs code of the program. A quiet run of the loop with the keys held
+  if #pending > 0 and span ~= nil then
+    -- The loop holds its keys if no call in it that may reach the array ([`Writes.may_reach`]) runs code of the program. A quiet run of the loop with the keys held
     -- types the arguments of each call: where each is inert, nothing ran to shorten the array before it, so the reads
     -- before it were elements, and by induction over the passes every read is. The run that reports starts from the
     -- same state and walks the same way, so its calls are the same.
@@ -2303,13 +2331,43 @@ local function for_numeric(ctx: Ctx, s: Ast.ForNum)
       inert = all_inert(ctx, pending)
     end
     if not inert then
-      fill, span = nil, nil
+      span = nil
     end
   end
-  if fill == nil and span == nil then
+  if span == nil then
     lost = lost_of(ctx, s, walked)
   end
   ctx.flow = run_loop(ctx, entry, walk)
+end
+
+--- Holds what a `for` passes its iterator beside the values the loop names to the parameters. Lua calls it with the state
+--- and the control value, which are the second and third of the values `given` and nil where the loop names none, and passes
+--- the first value of each pass, of type `first`, back as the control value of the next. `own` says that the iterator
+--- is a local function, whose parameters the program can change.
+local function passed_back(ctx: Ctx, at: Ast.Node, iterator: Fn, given: {Type}, first: Type?, own: boolean)
+  for place, role in ipairs({ "state", "first control value" }) do
+    local param = iterator.params[place]
+    local wanted = if param ~= nil then param.type else iterator.rest end
+    if wanted == nil or wanted.tag == "any" or Refusals.names_invalid(wanted) then
+      continue
+    end
+    local named = given[place + 1]
+    if named == nil and not below(ctx, ctx.nil_type, wanted) then
+      report(ctx, "arity", at, "the iterator takes " .. tq(ctx, wanted) .. " as its " .. (if place == 1 then "first" else "second" end) ..
+          " argument, and this `for` names no " .. role .. ", so it gets nil",
+        "name it after the iterator (`for x in iterator, state, control do`)" ..
+          (if own then ", or declare the parameter optional" else "" end), { show(ctx, wanted) })
+      return
+    elseif place == 2 and first ~= nil and first.tag ~= "invalid" and not below(ctx, first, wanted) and
+        (named == nil or below(ctx, named, wanted)) then
+      -- The first pass gives it the value that the loop names, or nil.
+      local takes = ctx.store:union({ named or ctx.nil_type, first })
+      report(ctx, "not_assignable", at, "the iterator answers " .. tq(ctx, first) .. " first, which a `for` passes back to it as " ..
+          "its second argument, and it takes " .. tq(ctx, wanted) .. " there",
+        (if own then "declare its second parameter " .. tq(ctx, takes) .. ", or loop" else "loop" end) ..
+          " over a function of your own that takes nothing and calls it", { show(ctx, first), show(ctx, wanted) })
+    end
+  end
 end
 
 local function for_generic(ctx: Ctx, s: Ast.ForIn)
@@ -2438,13 +2496,21 @@ local function for_generic(ctx: Ctx, s: Ast.ForIn)
       local at = s.iterators[math.min(place + 1, #s.iterators)]
       if given ~= nil and at ~= nil then
         if wanted ~= nil then
+          ctx.wanted_by = if stepped ~= nil then declared_by(ctx, stepped) else "" end
           local _ = expect_argument(ctx, at, given, wanted, " as the " .. role .. " of the iterator")
+          ctx.wanted_by = ""
         elseif given.tag ~= "nil" and given.tag ~= "invalid" then
           -- A `function()` may be one with an optional parameter of any type, which the value would fill.
           report(ctx, "arity", at, "the iterator takes no " .. role .. ", but the `for` gives it " .. tq(ctx, given),
             "leave it out, or declare the parameter that the iterator takes it in")
         end
       end
+    end
+    if stepped ~= nil and vals.tail == nil then
+      local at = peel(stepped)
+      local bound = if at.kind == "Name" then at.binding else nil end
+      local held = if bound ~= nil then ctx.scoped.vars[bound] else nil end
+      passed_back(ctx, stepped, iterator, vals.types, types[1], held ~= nil and held.kind == "function")
     end
   else
     report(ctx, "not_callable", s.iterators[1], subject(ctx, s.iterators[1]) .. " is " .. tq(ctx, iterator) .. -- checked: index_may_be_nil*2
@@ -2471,7 +2537,7 @@ local function for_generic(ctx: Ctx, s: Ast.ForIn)
     -- The iterator runs before each pass and when the loop ends, and may shorten an array.
     local ran = Flow.forget_lengths(head)
     ctx.flow = ran
-    local loop = open_loop(ctx, nil, grow)
+    local loop = open_loop(ctx, grow)
     for _, v in ipairs(s.vars) do
       declare_local(ctx, v.id, false)
     end
@@ -2622,8 +2688,19 @@ local function if_statement(ctx: Ctx, s: Ast.If)
     local _ = condition(ctx, arm.cond)
     local yes, no = edges(ctx, ctx.flow, arm.cond)
     ctx.flow = yes
-    local pending: mut {Ast.Node} = {}
-    local ranges = Writes.ranges_of(arm.cond, arm.body, pending)
+    local waiting: mut {Ast.Node} = {}
+    local ranges: mut {Range} = {}
+    -- Each array has code of its own that may reach it: what ends the range of one leaves the others.
+    local reaching: mut {{Ast.Node}} = {}
+    local unsettled = false
+    for _, range in ipairs(Writes.ranges_of(arm.cond, arm.body, waiting)) do
+      local nodes = Writes.may_reach(ctx, waiting, range.object, range.var, base_of(arm.cond).first, arm.body.last)
+      if may_be_inert(nodes) then
+        ranges[#ranges + 1] = range
+        reaching[#reaching + 1] = nodes
+        unsettled = unsettled or #nodes > 0
+      end
+    end
     local lost: {Lost} = {}
     local walked = false
     local function walk()
@@ -2641,21 +2718,25 @@ local function if_statement(ctx: Ctx, s: Ast.If)
         ctx.lost_ranges[#ctx.lost_ranges] = nil
       end
     end
-    if #ranges > 0 and #pending > 0 then
+    while unsettled and ctx.proving == 0 do
       -- As in a counted loop ([`for_numeric`]): a quiet walk with the ranges types the calls, which the condition's
-      -- walk has typed already, and the ranges stand if none runs code of the program.
-      local inert = may_be_inert(pending)
-      if inert and ctx.proving == 0 then
-        ctx.proving = ctx.proving + 1
-        Unfilled.quietly(ctx, walk)
-        ctx.proving = ctx.proving - 1
-        ctx.flow = yes
-        walked = true
-        inert = all_inert(ctx, pending)
+      -- walk has typed already, and a range stands if none that may reach its array runs code of the program. Where one
+      -- falls, the others were typed with it held, so they are walked again without it.
+      ctx.proving = ctx.proving + 1
+      Unfilled.quietly(ctx, walk)
+      ctx.proving = ctx.proving - 1
+      ctx.flow = yes
+      walked = true
+      local kept: mut {Range} = {}
+      local kept_reaching: mut {{Ast.Node}} = {}
+      for k, nodes in ipairs(reaching) do
+        if all_inert(ctx, nodes) then
+          kept[#kept + 1] = ranges[k]!
+          kept_reaching[#kept_reaching + 1] = nodes
+        end
       end
-      if not inert then
-        ranges = {}
-      end
+      unsettled = #kept < #ranges and #kept > 0
+      ranges, reaching = kept, kept_reaching
     end
     lost = lost_ranges_of(ctx, arm, ranges, walked)
     walk()
@@ -2802,6 +2883,12 @@ local function stat(ctx: Ctx, s: Ast.Stat)
       local alts = lists_of(ctx, c, nil)
       if #alts > 1 then
         ValueLists.ignored(ctx, c, alts, "as a statement it")
+      elseif Tests.only_answers(ctx, c) then
+        local call = Naming.call(ctx, c)
+        report(ctx, "value_unused", c, subject(ctx, c) .. " only answers a value and changes nothing, so as a statement it " ..
+            "does nothing",
+          "use the value (`local v = " .. call .. "`), delete the statement, or drop the value on purpose, where the call is " ..
+            "made to raise: `local _ = " .. call .. "`")
       end
     end
   elseif (s.kind == "Assign") then
@@ -2925,7 +3012,7 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
       return false
     end, function(_node: Ast.Node, _spelled: string, _found: LoadOrder.Found) end),
     literals = {}, spreads = {}, tags = {}, lists = {}, receivers = {}, declared = {}, union_fields = {}, spine = {},
-    ternaries = {}, right_types = {}, spare = {}, plain_calls = {}, invalid = store.invalid, nil_type = store:atom("nil"), flow = Flow.start(), unfixed_now = {}, string_subs = {}, annotated = {}, assigning = {}, quiet = 0, muted = 0, proving = 0, closers = 0, callee_module = "", member_module = "", wanted_by = "", moves = {},
+    ternaries = {}, right_types = {}, spare = {}, plain_calls = {}, invalid = store.invalid, nil_type = store:atom("nil"), flow = Flow.start(), unfixed_now = {}, string_subs = {}, annotated = {}, assigning = {}, quiet = 0, muted = 0, proving = 0, closers = 0, callee_module = "", member_module = "", given_by = {}, wanted_by = "", moves = {},
     loops = {}, ranges = {}, lost_ranges = {}, map_reads = {}, positive = {}, ranged = {}, keys = {}, edges = {}, guards = {}, ties = {}, top = tops, module_table = module_table(input, lowered), initialized = {}, given = {}, handed = false, reads = {}, unfixed = {}, narrowed = {}, inert = {}, runs = {}, inferred = {}, boundaries = {}, types = {}, callees = {}, consts = {}, unread_schemas = {}, unfilled = {}, unfilled_literals = {}, united_literals = {}, unfilled_n = 0, body_fills = {}, asking = false, field_maps = {}, discards = {}, call_columns = {}, row_lists = {}, row_columns = {}, starts = {}, library = {}, typed = typed ~= false, warnings = {},
     unite = function(a: Type, b: Type): Type
       return store:union({ a, b })

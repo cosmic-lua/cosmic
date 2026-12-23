@@ -79,8 +79,8 @@ local function doc_start(tokens: Lexer.Tokens, i: integer, comments: {Lexer.Comm
   local floor = if i > 1 then Lexer.yend(tokens, i - 1) else 0 end
   local from = #comments + 1
   for k = #comments, 1, -1 do
-    local comment = comments[k]
-    if comment == nil or comment.y ~= line or comment.y <= floor then
+    local comment = comments[k]!
+    if comment.y ~= line or comment.y <= floor then
       break
     end
     from = k

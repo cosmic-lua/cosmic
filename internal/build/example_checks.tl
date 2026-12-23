@@ -17,7 +17,10 @@
 --- runs, so an entry that made its own directory would repeat each
 --- file's text a second time, in code, beside the block that shows it;
 --- doctest has no notion of a companion written into the current
---- directory instead.
+--- directory instead. The companions of an example are compiled as the
+--- project they are ([`internal.build.pipeline`]'s `examine`), its templates among them. The project's root is the
+--- example's `tmp`, so a guide whose project sits in a directory of it (`file=proj/main.tl` that requires `lib` of
+--- `proj/lib.tl`) is refused: write it at the root.
 ---
 --- The indented blocks of the standard library's doc comments ([`internal.build.comment_blocks`]) are compiled too. A
 --- block is often a fragment: it may read a name it does not declare, leave a local unused, and leave out the `require` of
@@ -38,10 +41,13 @@ local Markers = require("internal.build.markers")
 local build_schema = require("internal.build.schema")
 local type Build = build_schema.Build
 local String = require("cosmic.string")
+local Template = require("cosmic.template")
+local analysis_schema = require("internal.build.analysis_schema")
 local comment_blocks = require("internal.build.comment_blocks")
 local doctest = require("internal.build.doctest")
 local symbols = require("internal.cosmic.symbols")
 local type Driver = require("internal.build.driver")
+local type Module = require("internal.build.module")
 local type Pipeline = require("internal.build.pipeline")
 -- Declares what text this module reads ([`internal.build.code_walk`]'s `markers`): the docs, examples, uses or links of the database it is handed.
 local _ = require("internal.build.reads.all")
@@ -360,11 +366,89 @@ local function examples(db: Build, options: function(): Pipeline.Options?, strin
   return out
 end
 
+--- The place a finding begins with, and what it says after the line: `:5: ...`.
+local record Placed
+  line: integer
+  rest: string
+end
+
+--- The line of `file` that the finding `said` begins with, or nil where it begins otherwise.
+local function place_in(said: string, file: string): Placed?
+  if not String.starts_with(said, file .. ":") then return nil end
+  local digits, rest = said:sub(#file + 2):match("^(%d+)(:.*)$")
+  local line = math.tointeger(tonumber(digits or ""))
+  if line == nil or rest == nil then return nil end
+  return { line = line, rest = rest }
+end
+
+--- What the compiler refuses of the project that the `file=` blocks `files` of the guide `guide_file` make, each finding
+--- at the guide's own line.
+---
+--- TODO: hold the project to what `cosmic check` in it says beside the compiler: who may require a module
+--- ([`internal.build.positions`]), the shape of a `cmd/<name>/main.tl`, a `.d.tl` that names no kind, and two files of
+--- one module.
+local function project(files: {doctest.FileWrite}, guide_file: string, options: Pipeline.Options): {string}
+  local out: mut {string} = {}
+  local entries: mut {{string}} = {}
+  local kinds: mut {string: string} = {}
+  local by_path: mut {string: doctest.FileWrite} = {}
+  for _, each in ipairs(files) do
+    if each.path:match("%.tmpl$") ~= nil then
+      local source, trouble = Template.compile(each.content, each.path)
+      if source == nil then
+        local said = tostring(trouble)
+        local placed = place_in(said, each.path)
+        out[#out + 1] = if placed ~= nil then
+          guide_file .. ":" .. tostring(each.line + placed.line) .. placed.rest .. " (in " .. each.path .. ")"
+          else guide_file .. ":" .. tostring(each.line) .. ": " .. said end
+      else
+        local name = each.path:gsub("%.tmpl$", ""):gsub("/init$", ""):gsub("/", ".")
+        entries[#entries + 1] = { each.path, source, name }
+        kinds[each.path] = "module"
+        by_path[each.path] = each
+      end
+    elseif each.path:match("%.tl$") ~= nil then
+      -- A comment line for each line of the guide before the file's first: a place in the text is then the guide's own,
+      -- and the doc block that opens the file is still the first.
+      local text = ("--\n"):rep(each.line) .. each.content:gsub("^#![^\n]*", "--")
+      entries[#entries + 1] = { each.path, text }
+      kinds[each.path] = analysis_schema.kind_of(each.path, each.content)
+      by_path[each.path] = each
+    end
+  end
+  -- A file that requires a template refused above would be refused for that alone.
+  if #out > 0 or #entries == 0 then return out end
+  local pipeline = require("internal.build.pipeline")
+  local built = pipeline.over(entries, kinds, options)
+  for _, source in ipairs(built.index.sources) do
+    local path = source.filename
+    local each = by_path[path]
+    if each ~= nil then
+      local module: Module.Plan = { path = source.module, file = path, kind = kinds[path] or "module", source = source.text,
+        source_hash = "", requires = {}, tests = {}, inputs = nil }
+      for line in pipeline.examine(module, built):gmatch("[^\n]+") do
+        -- A template is not padded, so a finding is at its own line.
+        local placed = place_in(line, path)
+        if analysis_schema.is_declaration(module.kind) and
+            String.starts_with(line, path .. ": the generator wrote no Lua: ") then
+          -- A declaration writes no program: one the checker takes is only told so.
+        elseif placed ~= nil then
+          local at = if path:match("%.tmpl$") ~= nil then each.line + placed.line else placed.line end
+          out[#out + 1] = guide_file .. ":" .. tostring(at) .. placed.rest .. " (in " .. path .. ")"
+        else
+          out[#out + 1] = guide_file .. ":" .. tostring(each.line) .. ": " .. line
+        end
+      end
+    end
+  end
+  return out
+end
+
 --- One guide's examples, each compiled alone (`file` is the guide's
 --- path, named in a complaint). One with `file=` companions is a
 --- project's entry, whose code reads them through `tmp`: it compiles
 --- with `tmp` a string in scope, and a name it needs beyond that is
---- still refused.
+--- still refused. The companions of each example are compiled as a project.
 local function guided(text: string, file: string, options: Pipeline.Options): {string}
   local entries, trouble = doctest.entries(text)
   if entries == nil then
@@ -382,6 +466,15 @@ local function guided(text: string, file: string, options: Pipeline.Options): {s
   for i, said in ipairs(problems(options, items)) do
     local item = assert(items[i])
     for _, line in ipairs(held(assert(item[1]), assert(item[2]), said, false)) do
+      out[#out + 1] = line
+    end
+  end
+  local projects, projects_trouble = doctest.projects(text)
+  if projects == nil then
+    return { file .. ": " .. projects_trouble }
+  end
+  for _, files in ipairs(projects) do
+    for _, line in ipairs(project(files, file, options)) do
       out[#out + 1] = line
     end
   end

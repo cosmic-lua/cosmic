@@ -1,37 +1,24 @@
 #include "compress.h"
 
-#include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#include "bzlib.h"
 #include "check.h"
 #include "fail.h"
 #include "fault.h"
 #include "lauxlib.h"
-#include "lzma.h"
 #include "memory.h"
 #include "meta.h"
 #include "miniz.h"
 #include "unzstd.h"
 #include "words.h"
+#include "wuffs.h"
 
 /* For the *_advanced constructors, which take the allocator below. */
 #define ZSTD_STATIC_LINKING_ONLY
 #include "zstd.h"
-
-/* bzlib built with BZ_NO_STDIO asks its embedder to supply this: it is
- * called only for an assertion inside the library itself (a bug in
- * bzlib, never a shape corrupt input can reach -- that comes back as an
- * ordinary BZ_* status code instead), so there is nothing a caller can
- * do but stop. */
-_Noreturn void bz_internal_error (int errcode);
-_Noreturn void bz_internal_error (int errcode) {
-  fprintf(stderr, "cosmic: internal bzip2 library error %d\n", errcode);
-  abort();
-}
 
 #define STREAM_TYPE "cosmic.compress.stream"
 
@@ -40,7 +27,7 @@ _Noreturn void bz_internal_error (int errcode) {
 #define DEFAULT_MAX_OUT ((lua_Integer)1 << 20)
 
 /* The xz decoder's memory ceiling when the caller names none: enough
- * for any preset xz itself writes (-9e needs 65 MiB to decode) with
+ * for any preset xz itself writes (-9e needs 64 MiB of dictionary) with
  * room to spare, and far short of what a hostile header could ask. */
 #define DEFAULT_XZ_MEMLIMIT ((lua_Integer)256 << 20)
 
@@ -54,21 +41,11 @@ _Noreturn void bz_internal_error (int errcode) {
 #define MAX_ZSTD_LEVEL 19
 #define DEFAULT_ZSTD_LEVEL 3
 
-/* The xz encoder's presets: those the `xz` command takes, 0 to 9. The
- * default is the command's own. */
-#define MAX_XZ_PRESET 9
-#define DEFAULT_XZ_PRESET 6
-
-/* The bzip2 encoder's block size, in units of 100 kB, as the `bzip2`
- * command's -1 to -9 name it; it writes -9 without a flag. */
-#define MAX_BZ2_LEVEL 9
-#define DEFAULT_BZ2_LEVEL 9
-
 /* The most output one library call is offered at a time, and the size of
- * the scratch buffer a bzip2, xz or zstd stream owns for it. The library
- * writes there and only the bytes it gave are added to the update's
- * buffer: reserving a slice in a luaL_Buffer instead makes it box a whole
- * slice on every update, however little that gives. */
+ * the scratch buffer a stream owns for it. The library writes there and
+ * only the bytes it gave are added to the update's buffer: reserving a
+ * slice in a luaL_Buffer instead makes it box a whole slice on every
+ * update, however little that gives. */
 #define CODEC_SLICE ((size_t)1 << 16)
 
 typedef enum {
@@ -78,8 +55,6 @@ typedef enum {
   OP_XZ,
   OP_ZSTD,        /* the zstd decoder */
   OP_ZSTD_ENCODE, /* the zstd encoder */
-  OP_XZ_ENCODE,   /* the xz encoder */
-  OP_BZ2_ENCODE,  /* the bzip2 encoder */
 } stream_op;
 
 typedef enum {
@@ -131,17 +106,24 @@ struct bytes {
   size_t cap;
 };
 
-/* tinfl's state and its 32 KiB window, allocated only by an inflater.
- * `held` is output tinfl has already written into the window but the
- * caller has not been given yet, because it would have gone past the
- * output limit; tinfl is not run again until it has all gone out. */
-struct inflate_state {
-  tinfl_decompressor tinfl;
-  unsigned char dict[TINFL_LZ_DICT_SIZE];
-  size_t dict_ofs;
+/* What a stream keeps beside a Wuffs decoder, in one block with the
+ * decoder's own struct and then `slice`, CODEC_SLICE bytes, after it
+ * ([`decoder_alloc`]). `slice` holds output
+ * Wuffs has written but the caller has not been given yet, because it would
+ * have gone past the output limit; Wuffs is not run again until it has all
+ * gone out. So every call offers Wuffs a whole slice: it asks for room for
+ * several bytes at once, and offered fewer it would never move. */
+struct decoder {
+  wuffs_base__io_transformer *wuffs;
+  unsigned char *slice;
   size_t held_ofs;
   size_t held_len;
   int body_done;
+  /* xz: the dictionary, which Wuffs asks for once a block names its size. */
+  unsigned char *work;
+  size_t work_len;
+  uint64_t made; /* bytes of the body so far, which Wuffs places a buffer by */
+  char why[96]; /* the words of the refusal, where they are Wuffs' own */
 
   gzip_state gstate;
   unsigned char field[10];
@@ -153,13 +135,6 @@ struct inflate_state {
   uint32_t hcrc;
   uint32_t crc;   /* the current gzip member's output CRC-32 */
   uint32_t isize; /* ... and its length, mod 2^32 */
-  /* What the current deflate body has taken in and given out, whole,
-   * for [`inflate_step`]'s ratio check. */
-  uint64_t in_total;
-  uint64_t out_total;
-  /* The checked core's "tinfl_decompress" fault fired: every call after
-   * it acts as a tinfl that stopped consuming input (see inflate_step). */
-  int stuck;
 };
 
 struct stream {
@@ -179,17 +154,10 @@ struct stream {
   struct bytes in;    /* input not consumed yet */
   size_t in_pos;
   struct bytes rest;  /* input after the end of the compressed data */
-  struct inflate_state *inf;
-  int codec_open; /* bz or lzma below is live */
-  /* Named, so the checked core's sanitizer names the type by it rather
-     than by where it sits, a path in zig's cache (build.zig's `Own`). */
-  union codec {
-    bz_stream bz;
-    lzma_stream lzma;
-  } u;
+  struct decoder *dec; /* deflate, xz and bzip2 */
 
-  /* bzip2, xz and zstd, both directions: CODEC_SLICE bytes of output room
-   * for one library call, owned from the constructor to `release`. */
+  /* zstd, both directions: CODEC_SLICE bytes of output room for one
+   * library call, owned from the constructor to `release`. */
   unsigned char *slice;
 
   ZSTD_DCtx *zd;
@@ -257,16 +225,16 @@ static struct stream *checked_stream (lua_State *L) {
  * mark again. */
 static void begin (struct stream *s) { s->finished = 1; }
 
-/* A deflate compressor (about 300 KB) and an inflate state, each kept
+/* A deflate compressor (about 300 KB) and an inflater (about 110 KB), each kept
  * for the next stream to reuse: making one for each small body (a zip
  * writer's or reader's file) cost most of its time in the allocation.
  * One of each is kept; another is freed. Taken and given back
  * atomically, since threads may compress at once. */
 static void *spare_tdefl = NULL;
-static void *spare_inf = NULL;
+static void *spare_dec = NULL;
 
 /* The spare `slot` holds, or `size` new bytes; NULL on failure. The
- * caller sets it up whole (tdefl_init, a memset). */
+ * caller sets it up whole (tdefl_init, [`start_decoder`]). */
 static void *take_spare (void **slot, size_t size) {
 #ifdef COSMIC_CHECKED
   /* The checked core keeps no spare: its heap counts each stream's block
@@ -301,8 +269,15 @@ static void give_tdefl (tdefl_compressor *d) { give_spare(&spare_tdefl, d); }
 static void release (struct stream *s) {
   give_tdefl(s->tdefl);
   s->tdefl = NULL;
-  give_spare(&spare_inf, s->inf);
-  s->inf = NULL;
+  if (s->dec != NULL) {
+    cosmic_free(s->dec->work);
+    if (s->op == OP_INFLATE) {
+      give_spare(&spare_dec, s->dec);
+    } else {
+      cosmic_free(s->dec);
+    }
+    s->dec = NULL;
+  }
   cosmic_free(s->slice);
   s->slice = NULL;
   ZSTD_freeDCtx(s->zd);
@@ -313,12 +288,6 @@ static void release (struct stream *s) {
   memset(&s->in, 0, sizeof s->in);
   s->in_pos = 0;
   s->more = 0;
-  if (s->codec_open) {
-    if (s->op == OP_BZ2) BZ2_bzDecompressEnd(&s->u.bz);
-    if (s->op == OP_BZ2_ENCODE) BZ2_bzCompressEnd(&s->u.bz);
-    if (s->op == OP_XZ || s->op == OP_XZ_ENCODE) lzma_end(&s->u.lzma);
-    s->codec_open = 0;
-  }
 }
 
 /* Drops the partial output in `out`, finishes the stream, and returns
@@ -330,73 +299,137 @@ __attribute__((noinline)) static int fail (lua_State *L, struct stream *s, luaL_
   lua_pop(L, 1);
   s->finished = 1;
   s->more = 0;
-  release(s);
+  /* `msg` may be the decoder's own `why`: copied before it is freed. */
   lua_pushfstring(L, "compress: %s", msg);
+  release(s);
   return cosmic_failure_from_top(L);
 }
 
-/* ---- tinfl: raw deflate, zlib, and the gzip body ---- */
+/* ---- Wuffs: raw deflate, zlib, the gzip body, xz and bzip2 ---- */
 
-/* tinfl refuses what zlib refuses as corrupt only through cosmic's
- * patches (patch/miniz/): bits that land on no code (01), a dynamic
- * block's HLIT above 286 or HDIST above 30 (02), an incomplete table of
- * one code (03), a literal/length table with no end-of-block code (04),
- * literal/length symbols 286 and 287 and distance symbols 30 and 31 (05,
- * 06), and a distance too far back while the output wraps through the
- * window (07 to 10). Upstream it decoded each, bounded, as data. */
-
-/* What tinfl refused, in zlib's words, from the state it stopped in:
- * TINFL_CR_RETURN_FOREVER leaves its index in m_state, upstream's own
- * (1 to 54) and the patches' (70 to 75, and 100 + a decode's index). */
-static const char *tinfl_refusal (const tinfl_decompressor *t, tinfl_status status) {
-  if (status == TINFL_STATUS_ADLER32_MISMATCH)
-    return "corrupt compressed data (incorrect data check)";
-  switch (t->m_state) {
-    case 10: return "corrupt compressed data (invalid block type)";
-    case 17: return "corrupt compressed data (invalid bit length repeat)";
-    case 21: return "corrupt compressed data (invalid code lengths: they run past the table)";
-    case 35: return "corrupt compressed data (invalid code lengths set: over-subscribed or incomplete)";
-    case 36: return "corrupt compressed data (incorrect zlib header)";
-    case 37: return "corrupt compressed data (invalid distance too far back)";
-    case 39: return "corrupt compressed data (invalid stored block lengths)";
-    case 40: case 54: case 123:
-    return "corrupt compressed data (invalid literal/length code)";
-    case 70: return "corrupt compressed data (too many length or distance symbols)";
-    case 71: return "corrupt compressed data (invalid code lengths set: incomplete, of one code)";
-    case 72: return "corrupt compressed data (invalid code -- missing end-of-block)";
-    case 73: return "corrupt compressed data (invalid literal/length code: symbol 286 or 287)";
-    case 74: return "corrupt compressed data (invalid distance code: symbol 30 or 31)";
-    case 75: return "corrupt compressed data (invalid distance too far back)";
-    case 116: return "corrupt compressed data (invalid code lengths code)";
-    case 126: return "corrupt compressed data (invalid distance code)";
-    default: return "corrupt compressed data";
+/* The CRC-32 of `p[0..n)` after bytes whose CRC-32 is `crc`. Wuffs' hasher
+ * starts from nothing alone, so for a `crc` other than nothing's, 0, it is
+ * first given the one four-byte word that brings it there: the word a
+ * CRC-32 register run backwards for 32 bits stands at. */
+static uint32_t crc32_add (uint32_t crc, const void *p, size_t n) {
+  _Alignas(16) unsigned char room[64];
+  wuffs_crc32__ieee_hasher *hasher = (wuffs_crc32__ieee_hasher *)(void *)room;
+  if (sizeof__wuffs_crc32__ieee_hasher() > sizeof room) abort();
+  wuffs_base__status started = wuffs_crc32__ieee_hasher__initialize(
+      hasher, sizeof__wuffs_crc32__ieee_hasher(), WUFFS_VERSION, 0);
+  if (started.repr != NULL) abort();
+  if (crc != 0) {
+    uint32_t reg = ~crc;
+    for (int bit = 0; bit < 32; bit++) {
+      reg = reg >> 31 != 0 ? (reg ^ 0xedb88320u) << 1 | 1u : reg << 1;
+    }
+    unsigned char word[4];
+    cosmic_store_le32(word, ~reg);
+    wuffs_crc32__ieee_hasher__update(hasher, wuffs_base__make_slice_u8(word, sizeof word));
   }
+  return wuffs_crc32__ieee_hasher__update_u32(
+      hasher, wuffs_base__make_slice_u8((uint8_t *)p, n));
 }
 
-/* Deflate's largest ratio: a 258-byte match coded in two bits, one for
- * its length and one for its distance, is 1032 bytes out per byte in. */
-#define DEFLATE_MAX_RATIO 1032u
+/* Starts `s`'s decoder on a new member. The struct's arrays stay as the
+ * last member left them: clearing bzip2's 4 MB for each of many empty
+ * members would cost far more than reading them. */
+static void start_decoder (struct stream *s) {
+  struct decoder *d = s->dec;
+  void *codec = d->wuffs;
+  uint32_t flags = WUFFS_INITIALIZE__LEAVE_INTERNAL_BUFFERS_UNINITIALIZED;
+  wuffs_base__status status;
+  if (s->op == OP_XZ) {
+    status = wuffs_xz__decoder__initialize(codec, sizeof__wuffs_xz__decoder(), WUFFS_VERSION, flags);
+  } else if (s->op == OP_BZ2) {
+    status = wuffs_bzip2__decoder__initialize(codec, sizeof__wuffs_bzip2__decoder(), WUFFS_VERSION, flags);
+  } else if (s->format == FMT_ZLIB) {
+    status = wuffs_zlib__decoder__initialize(codec, sizeof__wuffs_zlib__decoder(), WUFFS_VERSION, flags);
+  } else {
+    /* The gzip body is plain deflate: its framing is parsed here. */
+    status = wuffs_deflate__decoder__initialize(codec, sizeof__wuffs_deflate__decoder(), WUFFS_VERSION, flags);
+  }
+  /* It refuses a wrong size, version or flag, which none of these is. */
+  if (status.repr != NULL) abort();
+  d->body_done = 0;
+  d->made = 0;
+  d->crc = 0;
+  d->isize = 0;
+}
 
-static int inflate_step (struct stream *s, const unsigned char *p, size_t n,
-                         size_t *used, struct sink *out, const char **err) {
-  struct inflate_state *f = s->inf;
-  /* The gzip body is plain deflate: its framing is parsed here. */
-  mz_uint32 flags = TINFL_FLAG_HAS_MORE_INPUT |
-                    (s->format == FMT_ZLIB ? TINFL_FLAG_PARSE_ZLIB_HEADER : 0);
+/* `size` rounded up to a multiple of 16, the most a field can want. */
+static size_t whole16 (size_t size) { return (size + 15) & ~(size_t)15; }
+
+/* Gives `s` its decoder, all zero but `slice`: a spare holds what another
+ * stream decoded. Returns -1 when memory runs out. */
+static int decoder_alloc (struct stream *s) {
+  /* One size for the three formats that share the spare: zlib's decoder
+   * holds a deflate one. */
+  size_t size = s->op == OP_XZ    ? sizeof__wuffs_xz__decoder()
+                : s->op == OP_BZ2 ? sizeof__wuffs_bzip2__decoder()
+                                  : sizeof__wuffs_zlib__decoder();
+  size_t offset = whole16(sizeof(struct decoder));
+  size_t zeroed = offset + whole16(size);
+  unsigned char *block;
+  if (s->op == OP_INFLATE) {
+    block = take_spare(&spare_dec, zeroed + CODEC_SLICE);
+    if (block != NULL) memset(block, 0, zeroed);
+  } else {
+    /* bzip2's pages stay untouched until a block needs them. */
+    block = cosmic_calloc(1, zeroed + CODEC_SLICE);
+  }
+  if (block == NULL) return -1;
+  s->dec = (struct decoder *)(void *)block;
+  s->dec->wuffs = (wuffs_base__io_transformer *)(void *)(block + offset);
+  s->dec->slice = block + zeroed;
+  return 0;
+}
+
+/* Gives the xz decoder the dictionary it asked for. A block's dictionary
+ * starts empty, so nothing of the last one is kept. */
+static const char *grow_work (struct stream *s) {
+  struct decoder *d = s->dec;
+  uint64_t need = wuffs_base__io_transformer__workbuf_len(d->wuffs).min_incl;
+  if (need > s->memlimit) return "xz memory limit exceeded";
+  cosmic_free(d->work);
+  d->work_len = 0;
+  d->work = cosmic_malloc((size_t)need);
+  if (d->work == NULL) return "out of memory";
+  d->work_len = (size_t)need;
+  return NULL;
+}
+
+/* What Wuffs refused, in its own words ("#deflate: bad distance") after
+ * this format's name. Data that is whole but asks for what Wuffs has not is
+ * not corrupt: an "unsupported" filter, or the preset dictionary a zlib
+ * stream wants, which is a note ("@zlib: dictionary required"). */
+static const char *refusal (struct stream *s, wuffs_base__status status) {
+  const char *colon = strstr(status.repr, ": ");
+  const char *words = colon == NULL ? status.repr : colon + 2;
+  const char *kind = s->op == OP_XZ ? "xz" : s->op == OP_BZ2 ? "bzip2" : "compressed";
+  bool whole = status.repr[0] == '@' || strncmp(words, "unsupported", 11) == 0;
+  snprintf(s->dec->why, sizeof s->dec->why, "%s %s data (%s)",
+           whole ? "cannot read" : "corrupt", kind, words);
+  return s->dec->why;
+}
+
+static int wuffs_step (struct stream *s, const unsigned char *p, size_t n,
+                       size_t *used, struct sink *out, const char **err) {
+  struct decoder *d = s->dec;
   size_t i = 0;
   int starved = 0;
   for (;;) {
-    if (f->held_len > 0) {
-      size_t k = f->held_len < out->budget ? f->held_len : out->budget;
-      sink_add(out, f->dict + f->held_ofs, k);
-      f->held_ofs += k;
-      f->held_len -= k;
-      if (f->held_len > 0) {
+    if (d->held_len > 0) {
+      size_t k = d->held_len < out->budget ? d->held_len : out->budget;
+      sink_add(out, d->slice + d->held_ofs, k);
+      d->held_ofs += k;
+      d->held_len -= k;
+      if (d->held_len > 0) {
         *used = i;
         return STEP_FULL;
       }
     }
-    if (f->body_done) {
+    if (d->body_done) {
       *used = i;
       return STEP_END;
     }
@@ -404,67 +437,37 @@ static int inflate_step (struct stream *s, const unsigned char *p, size_t n,
       *used = i;
       return STEP_INPUT;
     }
-    size_t in_size = n - i;
-    size_t out_avail = TINFL_LZ_DICT_SIZE - f->dict_ofs;
-    tinfl_status status;
-    if (f->stuck || COSMIC_FAULT("tinfl_decompress")) {
-      /* The checked core's stand-in for a tinfl that stopped consuming,
-       * as upstream's did on a table with no codes: a full window out,
-       * nothing in, on every call from here on. */
-      f->stuck = 1;
-      in_size = 0;
-      memset(f->dict + f->dict_ofs, 0, out_avail);
-      status = TINFL_STATUS_HAS_MORE_OUTPUT;
-    } else {
-      status = tinfl_decompress(&f->tinfl, p + i, &in_size, f->dict,
-                                f->dict + f->dict_ofs, &out_avail, flags);
+    wuffs_base__io_buffer src = wuffs_base__ptr_u8__reader((uint8_t *)(p + i), n - i, false);
+    wuffs_base__io_buffer dst = wuffs_base__ptr_u8__writer(d->slice, CODEC_SLICE);
+    dst.meta.pos = d->made;
+    wuffs_base__status status = wuffs_base__io_transformer__transform_io(
+        d->wuffs, &dst, &src, wuffs_base__make_slice_u8(d->work, d->work_len));
+    i += src.meta.ri;
+    d->held_ofs = 0;
+    d->held_len = dst.meta.wi;
+    d->made += dst.meta.wi;
+    if (s->format == FMT_GZIP) {
+      d->crc = crc32_add(d->crc, d->slice, d->held_len);
+      d->isize += (uint32_t)d->held_len;
     }
-    i += in_size;
-    /* No deflate stream gives out more than DEFLATE_MAX_RATIO times what
-     * it took in: the bits tinfl holds (at most 8 bytes' worth, counted
-     * as taken already) and a window's slack cover what it gives out
-     * ahead of the bytes that coded it. Past that, tinfl is decoding
-     * without consuming -- a decoder bug the patch above closed once --
-     * and it fails here rather than spinning. */
-    f->in_total += in_size;
-    f->out_total += out_avail;
-    if (f->out_total >
-        DEFLATE_MAX_RATIO * (f->in_total + 8) + TINFL_LZ_DICT_SIZE) {
-      *err = "corrupt compressed data (more output than deflate codes in its input)";
-      return STEP_ERROR;
-    }
-    if (out_avail > 0) {
-      if (s->format == FMT_GZIP) {
-        f->crc = lzma_crc32(f->dict + f->dict_ofs, out_avail, f->crc);
-        f->isize += (uint32_t)out_avail;
-      }
-      f->held_ofs = f->dict_ofs;
-      f->held_len = out_avail;
-      f->dict_ofs = (f->dict_ofs + out_avail) & (TINFL_LZ_DICT_SIZE - 1);
-    }
-    if (status == TINFL_STATUS_DONE) {
-      f->body_done = 1;
-    } else if (status == TINFL_STATUS_NEEDS_MORE_INPUT) {
-      starved = 1; /* tinfl takes every byte offered before asking */
-    } else if (status != TINFL_STATUS_HAS_MORE_OUTPUT) {
-      *err = tinfl_refusal(&f->tinfl, status);
+    if (status.repr == NULL) {
+      d->body_done = 1;
+    } else if (status.repr == wuffs_base__suspension__short_read) {
+      starved = 1; /* Wuffs takes every byte offered before asking */
+    } else if (status.repr == wuffs_base__suspension__short_workbuf) {
+      *err = grow_work(s);
+      if (*err != NULL) return STEP_ERROR;
+    } else if (status.repr != wuffs_base__suspension__short_write || d->held_len == 0) {
+      /* A zlib stream that wants a dictionary ends here too. */
+      *err = refusal(s, status);
       return STEP_ERROR;
     }
   }
 }
 
-static void inflate_start_body (struct inflate_state *f) {
-  tinfl_init(&f->tinfl);
-  f->body_done = 0;
-  f->crc = 0;
-  f->isize = 0;
-  f->in_total = 0;
-  f->out_total = 0;
-}
-
 /* Copies bytes toward a fixed-size header field; true once it holds
  * `need` of them. */
-static int gzip_collect (struct inflate_state *f, const unsigned char *p,
+static int gzip_collect (struct decoder *f, const unsigned char *p,
                          size_t n, size_t *i, size_t need) {
   while (*i < n && f->field_have < need) f->field[f->field_have++] = p[(*i)++];
   return f->field_have == need;
@@ -472,7 +475,8 @@ static int gzip_collect (struct inflate_state *f, const unsigned char *p,
 
 /* Moves to whichever optional header part the flags still name, or to
  * the body once none is left. Each part clears its flag when done. */
-static void gzip_next (struct inflate_state *f) {
+static void gzip_next (struct stream *s) {
+  struct decoder *f = s->dec;
   f->field_have = 0;
   if (f->flg & GZ_FEXTRA) {
     f->gstate = GZ_XLEN;
@@ -484,20 +488,20 @@ static void gzip_next (struct inflate_state *f) {
     f->gstate = GZ_HCRC;
   } else {
     f->gstate = GZ_BODY;
-    inflate_start_body(f);
+    start_decoder(s);
   }
 }
 
 static int gzip_step (struct stream *s, const unsigned char *p, size_t n,
                       size_t *used, struct sink *out, const char **err) {
-  struct inflate_state *f = s->inf;
+  struct decoder *f = s->dec;
   size_t i = 0;
   for (;;) {
     switch (f->gstate) {
       case GZ_FIXED: {
         size_t from = i;
         bool whole = gzip_collect(f, p, n, &i, 10);
-        f->hcrc = lzma_crc32(p + from, i - from, f->hcrc);
+        f->hcrc = crc32_add(f->hcrc, p + from, i - from);
         if (!whole) goto starved;
         if (f->field[2] != 8) {
           *err = "unsupported gzip compression method";
@@ -508,13 +512,13 @@ static int gzip_step (struct stream *s, const unsigned char *p, size_t n,
           return STEP_ERROR;
         }
         f->flg = f->field[3];
-        gzip_next(f);
+        gzip_next(s);
         break;
       }
       case GZ_XLEN: {
         size_t from = i;
         bool whole = gzip_collect(f, p, n, &i, 2);
-        f->hcrc = lzma_crc32(p + from, i - from, f->hcrc);
+        f->hcrc = crc32_add(f->hcrc, p + from, i - from);
         if (!whole) goto starved;
         f->extra_remaining = (size_t)f->field[0] | ((size_t)f->field[1] << 8);
         f->gstate = GZ_EXTRA;
@@ -522,23 +526,23 @@ static int gzip_step (struct stream *s, const unsigned char *p, size_t n,
       }
       case GZ_EXTRA: {
         size_t take = n - i < f->extra_remaining ? n - i : f->extra_remaining;
-        f->hcrc = lzma_crc32(p + i, take, f->hcrc);
+        f->hcrc = crc32_add(f->hcrc, p + i, take);
         i += take;
         f->extra_remaining -= take;
         if (f->extra_remaining > 0) goto starved;
         f->flg &= ~GZ_FEXTRA;
-        gzip_next(f);
+        gzip_next(s);
         break;
       }
       case GZ_NAME:
       case GZ_COMMENT: {
         const unsigned char *nul = i < n ? memchr(p + i, 0, n - i) : NULL;
         size_t end = nul == NULL ? n : (size_t)(nul - p) + 1;
-        f->hcrc = lzma_crc32(p + i, end - i, f->hcrc);
+        f->hcrc = crc32_add(f->hcrc, p + i, end - i);
         i = end;
         if (nul == NULL) goto starved;
         f->flg &= f->gstate == GZ_NAME ? ~GZ_FNAME : ~GZ_FCOMMENT;
-        gzip_next(f);
+        gzip_next(s);
         break;
       }
       case GZ_HCRC:
@@ -548,11 +552,11 @@ static int gzip_step (struct stream *s, const unsigned char *p, size_t n,
         return STEP_ERROR;
       }
       f->flg &= ~GZ_FHCRC;
-      gzip_next(f);
+      gzip_next(s);
       break;
       case GZ_BODY: {
         size_t u = 0;
-        int rc = inflate_step(s, p + i, n - i, &u, out, err);
+        int rc = wuffs_step(s, p + i, n - i, &u, out, err);
         i += u;
         if (rc != STEP_END) {
           *used = i;
@@ -581,88 +585,7 @@ static int gzip_step (struct stream *s, const unsigned char *p, size_t n,
   return STEP_INPUT;
 }
 
-/* ---- bzip2 and xz ---- */
-
-static int bz2_step (struct stream *s, const unsigned char *p, size_t n,
-                     size_t *used, struct sink *out, const char **err) {
-  bz_stream *bz = &s->u.bz;
-  size_t i = 0;
-  for (;;) {
-    if (out->budget == 0) {
-      *used = i;
-      return STEP_FULL;
-    }
-    /* bzlib counts in unsigned int: offer a larger chunk in pieces. */
-    size_t in_take = n - i < UINT_MAX ? n - i : UINT_MAX;
-    size_t out_take = out->budget < CODEC_SLICE ? out->budget : CODEC_SLICE;
-    char *dst = (char *)s->slice;
-    bz->next_in = (char *)(p + i);
-    bz->avail_in = (unsigned)in_take;
-    bz->next_out = dst;
-    bz->avail_out = (unsigned)out_take;
-    int rc = BZ2_bzDecompress(bz);
-    size_t produced = out_take - bz->avail_out;
-    i += in_take - bz->avail_in;
-    sink_add(out, dst, produced);
-    if (rc == BZ_STREAM_END) {
-      BZ2_bzDecompressEnd(bz);
-      s->codec_open = 0;
-      *used = i;
-      return STEP_END;
-    }
-    if (rc != BZ_OK) {
-      *err = "corrupt bzip2 data";
-      return STEP_ERROR;
-    }
-    if (i == n && produced < out_take) {
-      *used = i;
-      return STEP_INPUT;
-    }
-  }
-}
-
-static int xz_step (struct stream *s, const unsigned char *p, size_t n,
-                    size_t *used, struct sink *out, const char **err) {
-  lzma_stream *z = &s->u.lzma;
-  size_t i = 0;
-  for (;;) {
-    if (out->budget == 0) {
-      *used = i;
-      return STEP_FULL;
-    }
-    size_t out_take = out->budget < CODEC_SLICE ? out->budget : CODEC_SLICE;
-    unsigned char *dst = s->slice;
-    z->next_in = p + i;
-    z->avail_in = n - i;
-    z->next_out = dst;
-    z->avail_out = out_take;
-    lzma_ret rc = lzma_code(z, LZMA_RUN);
-    size_t produced = out_take - z->avail_out;
-    i = n - z->avail_in;
-    sink_add(out, dst, produced);
-    if (rc == LZMA_STREAM_END) {
-      *used = i;
-      return STEP_END;
-    }
-    /* LZMA_BUF_ERROR is liblzma saying a call made no progress: with no
-     * input left that is just a decoder waiting for more. */
-    if (rc == LZMA_BUF_ERROR && i == n) {
-      *used = i;
-      return STEP_INPUT;
-    }
-    if (rc != LZMA_OK) {
-      *err = rc == LZMA_MEMLIMIT_ERROR       ? "xz memory limit exceeded"
-             : rc == LZMA_MEM_ERROR         ? "out of memory"
-             : rc == LZMA_UNSUPPORTED_CHECK ? "unsupported xz integrity check"
-                                            : "corrupt xz data";
-      return STEP_ERROR;
-    }
-    if (i == n && produced < out_take) {
-      *used = i;
-      return STEP_INPUT;
-    }
-  }
-}
+/* ---- zstd ---- */
 
 /* zstd's allocator: the core's own, so the checked core counts and
  * refuses what zstd allocates as it does the rest of this file's. */
@@ -677,36 +600,6 @@ static void zstd_free (void *opaque, void *block) {
 }
 
 static const ZSTD_customMem zstd_memory = {zstd_alloc, zstd_free, NULL};
-
-/* liblzma's allocator, both directions: the core's own, as zstd's above.
- * liblzma asks for `nmemb` items of `size` bytes and zeroes them itself
- * where it needs zeros. */
-/* The shim has no calloc, so liblzma's lzma_alloc_zero memsets the hash
- * table itself: about 15 to 56 ms per stream, preset 0 to 9 (accepted). */
-static void *xz_alloc (void *opaque, size_t nmemb, size_t size) {
-  (void)opaque;
-  if (size != 0 && nmemb > SIZE_MAX / size) return NULL;
-  return cosmic_malloc(nmemb * size);
-}
-
-static void xz_free (void *opaque, void *block) {
-  (void)opaque;
-  cosmic_free(block);
-}
-
-static const lzma_allocator xz_memory = {xz_alloc, xz_free, NULL};
-
-/* bzip2's allocator: the core's own, as zstd's above. */
-static void *bz2_alloc (void *opaque, int items, int size) {
-  (void)opaque;
-  if (items < 0 || size < 0) return NULL;
-  return cosmic_malloc((size_t)items * (size_t)size);
-}
-
-static void bz2_free (void *opaque, void *block) {
-  (void)opaque;
-  cosmic_free(block);
-}
 
 /* What a zstd failure says, for one of the decoder's codes. */
 static const char *zstd_why (size_t rc) {
@@ -834,64 +727,27 @@ static int magic_match (const struct stream *s, const unsigned char *p,
   return 1;
 }
 
-static int start_member (struct stream *s, const char **err) {
+static void start_member (struct stream *s) {
   if (s->op == OP_INFLATE) {
-    s->inf->gstate = GZ_FIXED;
-    s->inf->field_have = 0;
-    s->inf->hcrc = 0;
-    return 0;
-  }
-  if (s->op == OP_BZ2) {
-    memset(&s->u.bz, 0, sizeof s->u.bz);
-    s->u.bz.bzalloc = bz2_alloc;
-    s->u.bz.bzfree = bz2_free;
-    int rc = BZ2_bzDecompressInit(&s->u.bz, 0, 0);
-    if (rc != BZ_OK) {
-      *err = rc == BZ_MEM_ERROR ? "out of memory" : "cannot start the bzip2 decoder";
-      return -1;
-    }
-    s->codec_open = 1;
-    return 0;
+    s->dec->gstate = GZ_FIXED;
+    s->dec->field_have = 0;
+    s->dec->hcrc = 0;
+    return;
   }
   if (s->op == OP_ZSTD) { /* the context starts each frame afresh */
     s->zhdr_ok = 0;
-    return 0;
+    return;
   }
-  /* One stream at a time, without LZMA_CONCATENATED: stream padding and
-   * what follows the last stream are this file's to judge, the same
-   * way gzip and bzip2 members are. Re-initializing a live decoder
-   * reuses its memory. */
-  if (!s->codec_open) {
-    s->u.lzma = (lzma_stream)LZMA_STREAM_INIT;
-    s->u.lzma.allocator = &xz_memory;
-  }
-  /* A check liblzma cannot compute (one of the IDs the format reserves)
-   * is refused: told nothing, liblzma decodes such a stream verifying
-   * none of it, so a changed byte of the data passes. */
-  lzma_ret rc = lzma_stream_decoder(&s->u.lzma, s->memlimit,
-                                    LZMA_TELL_UNSUPPORTED_CHECK);
-  if (rc != LZMA_OK) {
-    *err = rc == LZMA_MEM_ERROR ? "out of memory"
-                                : "cannot start the xz decoder";
-    return -1;
-  }
-  s->codec_open = 1;
-  return 0;
+  /* One stream at a time: stream padding and what follows the last stream
+   * are this file's to judge, the same way gzip members are. */
+  start_decoder(s);
 }
 
 static int member_step (struct stream *s, const unsigned char *p, size_t n,
                         size_t *used, struct sink *out, const char **err) {
-  switch (s->op) {
-    case OP_BZ2:
-    return bz2_step(s, p, n, used, out, err);
-    case OP_XZ:
-    return xz_step(s, p, n, used, out, err);
-    case OP_ZSTD:
-    return zstd_step(s, p, n, used, out, err);
-    default:
-    return s->format == FMT_GZIP ? gzip_step(s, p, n, used, out, err)
-                                 : inflate_step(s, p, n, used, out, err);
-  }
+  if (s->op == OP_ZSTD) return zstd_step(s, p, n, used, out, err);
+  if (s->format == FMT_GZIP) return gzip_step(s, p, n, used, out, err);
+  return wuffs_step(s, p, n, used, out, err);
 }
 
 static const char *not_a_stream (const struct stream *s) {
@@ -988,7 +844,7 @@ static int decode (struct stream *s, const unsigned char *p, size_t n,
       return -1;
     }
     s->padding = 0;
-    if (start_member(s, err) != 0) return -1;
+    start_member(s);
     s->ph = PH_MEMBER;
   }
   oom:
@@ -1013,16 +869,14 @@ static int inflater (lua_State *L) {
       (stream_format)luaL_checkoption(L, 1, NULL, format_names);
   struct stream *s = new_stream(L, OP_INFLATE);
   s->format = fmt;
-  s->inf = take_spare(&spare_inf, sizeof *s->inf);
-  if (s->inf == NULL) {
+  if (decoder_alloc(s) != 0) {
     return cosmic_failure(L, "compress: out of memory");
   }
-  memset(s->inf, 0, sizeof *s->inf);
   if (fmt == FMT_GZIP) {
     s->ph = PH_BETWEEN;
   } else {
     s->ph = PH_MEMBER;
-    inflate_start_body(s->inf);
+    start_decoder(s);
   }
   return 1;
 }
@@ -1064,7 +918,7 @@ static int xz_decoder (lua_State *L) {
   lua_Integer memlimit = luaL_optinteger(L, 1, DEFAULT_XZ_MEMLIMIT);
   luaL_argcheck(L, memlimit > 0, 1, "the memory limit must be positive");
   struct stream *s = new_stream(L, OP_XZ);
-  if (slice_alloc(L, s) != 0) return 2;
+  if (decoder_alloc(s) != 0) return cosmic_failure(L, "compress: out of memory");
   s->memlimit = (uint64_t)memlimit;
   s->ph = PH_BETWEEN;
   return 1;
@@ -1072,7 +926,7 @@ static int xz_decoder (lua_State *L) {
 
 static int bz2_decoder (lua_State *L) {
   struct stream *s = new_stream(L, OP_BZ2);
-  if (slice_alloc(L, s) != 0) return 2;
+  if (decoder_alloc(s) != 0) return cosmic_failure(L, "compress: out of memory");
   s->ph = PH_BETWEEN;
   return 1;
 }
@@ -1108,26 +962,6 @@ static int zstd_decoder (lua_State *L) {
   return 1;
 }
 
-static int bz2_encoder (lua_State *L) {
-  int level = cosmic_optint(L, 1, DEFAULT_BZ2_LEVEL);
-  luaL_argcheck(L, level >= 1 && level <= MAX_BZ2_LEVEL, 1,
-                "level must be 1 to 9");
-  struct stream *s = new_stream(L, OP_BZ2_ENCODE);
-  if (slice_alloc(L, s) != 0) return 2;
-  memset(&s->u.bz, 0, sizeof s->u.bz);
-  s->u.bz.bzalloc = bz2_alloc;
-  s->u.bz.bzfree = bz2_free;
-  /* The default work factor, as the `bzip2` command uses, so the bytes
-   * written are its own. */
-  if (BZ2_bzCompressInit(&s->u.bz, level, 0, 0) != BZ_OK) {
-    s->finished = 1;
-    release(s);
-    return cosmic_failure(L, "compress: out of memory");
-  }
-  s->codec_open = 1;
-  return 1;
-}
-
 static int zstd_encoder (lua_State *L) {
   int level = cosmic_optint(L, 1, DEFAULT_ZSTD_LEVEL);
   luaL_argcheck(L, level >= 1 && level <= MAX_ZSTD_LEVEL, 1,
@@ -1154,28 +988,6 @@ static int zstd_encoder (lua_State *L) {
     release(s);
     return cosmic_failure(L, "compress: out of memory");
   }
-  return 1;
-}
-
-static int xz_encoder (lua_State *L) {
-  int preset = cosmic_optint(L, 1, DEFAULT_XZ_PRESET);
-  luaL_argcheck(L, preset >= 0 && preset <= MAX_XZ_PRESET, 1,
-                "preset must be 0 to 9");
-  uint32_t flags = (uint32_t)preset;
-  if (lua_toboolean(L, 2)) flags |= LZMA_PRESET_EXTREME;
-  struct stream *s = new_stream(L, OP_XZ_ENCODE);
-  if (slice_alloc(L, s) != 0) return 2;
-  s->u.lzma = (lzma_stream)LZMA_STREAM_INIT;
-  s->u.lzma.allocator = &xz_memory;
-  /* CRC-64, as the `xz` command writes. */
-  lzma_ret rc = lzma_easy_encoder(&s->u.lzma, flags, LZMA_CHECK_CRC64);
-  if (rc != LZMA_OK) {
-    s->finished = 1;
-    release(s);
-    return cosmic_failure(L, rc == LZMA_MEM_ERROR ? "compress: out of memory"
-                                                  : "compress: cannot start the xz encoder");
-  }
-  s->codec_open = 1;
   return 1;
 }
 
@@ -1251,72 +1063,6 @@ static const char *zstd_chunk (struct stream *s, const unsigned char *data,
   }
 }
 
-/* Compresses `data` with `action`, appending to `out`: every byte is
- * taken, and with LZMA_FINISH the stream is closed. Returns NULL, or
- * why it failed. */
-static const char *xz_chunk (struct stream *s, const unsigned char *data,
-                             size_t len, lzma_action action,
-                             luaL_Buffer *out) {
-  lzma_stream *z = &s->u.lzma;
-  /* A call that takes nothing and gives nothing is liblzma's error the
-   * second time in a row, so an empty update is not passed on. */
-  if (action == LZMA_RUN && len == 0) return NULL;
-  z->next_in = data;
-  z->avail_in = len;
-  for (;;) {
-    z->next_out = s->slice;
-    z->avail_out = CODEC_SLICE;
-    lzma_ret rc = lzma_code(z, action);
-    luaL_addlstring(out, (const char *)s->slice, CODEC_SLICE - z->avail_out);
-    if (rc == LZMA_STREAM_END) return NULL;
-    if (rc != LZMA_OK) {
-      return rc == LZMA_MEM_ERROR ? "out of memory" : "xz encoder failed";
-    }
-    /* LZMA_RUN is done once the input is taken and the output had room
-     * to spare; LZMA_FINISH only at the stream's end. */
-    if (action == LZMA_RUN && z->avail_in == 0 && z->avail_out != 0) {
-      return NULL;
-    }
-  }
-}
-
-/* Compresses `data` with `action` (BZ_RUN, or BZ_FINISH to close the
- * stream), appending to `out`: every byte is taken. Returns NULL, or why
- * it failed. bzip2 allocates only when it starts, so the one failure it
- * can report here is its own state being wrong. */
-static const char *bz2_chunk (struct stream *s, const unsigned char *data,
-                              size_t len, int action, luaL_Buffer *out) {
-  bz_stream *bz = &s->u.bz;
-  size_t i = 0;
-  /* BZ_RUN with nothing to take and nothing to emit is "no progress" to
-   * bzlib, which returns BZ_PARAM_ERROR: there is nothing to do. */
-  if (action == BZ_RUN && len == 0) return NULL;
-  for (;;) {
-    /* bzlib counts in unsigned int: offer a larger chunk in pieces. */
-    size_t in_take = len - i < UINT_MAX ? len - i : UINT_MAX;
-    bz->next_in = (char *)(data + i);
-    bz->avail_in = (unsigned)in_take;
-    bz->next_out = (char *)s->slice;
-    bz->avail_out = (unsigned)CODEC_SLICE;
-    int rc = BZ2_bzCompress(bz, action);
-    size_t produced = CODEC_SLICE - bz->avail_out;
-    i += in_take - bz->avail_in;
-    luaL_addlstring(out, (const char *)s->slice, produced);
-    if (rc == BZ_STREAM_END) return NULL;
-    /* When a call's output filled the slice exactly with the input all
-     * taken, the next call may find nothing left to do: bzlib then
-     * returns BZ_PARAM_ERROR having moved nothing, which is done, not
-     * a failure. */
-    if (rc == BZ_PARAM_ERROR && action == BZ_RUN && i == len && produced == 0) {
-      return NULL;
-    }
-    if (rc != BZ_RUN_OK && rc != BZ_FINISH_OK) {
-      return rc == BZ_MEM_ERROR ? "out of memory" : "bzip2 encoder failure";
-    }
-    if (action == BZ_RUN && i == len && produced < CODEC_SLICE) return NULL;
-  }
-}
-
 static void gzip_write_header (struct stream *s, luaL_Buffer *out) {
   static const unsigned char header[10] = {
     0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255,
@@ -1347,7 +1093,7 @@ static int stream_update (lua_State *L) {
 
   if (s->op == OP_DEFLATE) {
     gzip_write_header(s, &out);
-    s->enc_crc = lzma_crc32(data, len, s->enc_crc);
+    s->enc_crc = crc32_add(s->enc_crc, data, len);
     s->enc_isize += (uint32_t)len;
     const char *why = deflate_chunk(s, data, len, TDEFL_NO_FLUSH, &out);
     if (why != NULL) return fail(L, s, &out, why);
@@ -1355,18 +1101,8 @@ static int stream_update (lua_State *L) {
     s->finished = 0;
     return 1;
   }
-  if (s->op == OP_BZ2_ENCODE) {
-    const char *why = bz2_chunk(s, data, len, BZ_RUN, &out);
-    if (why != NULL) return fail(L, s, &out, why);
-    luaL_pushresult(&out);
-    s->finished = 0;
-    return 1;
-  }
-  if (s->op == OP_ZSTD_ENCODE || s->op == OP_XZ_ENCODE) {
-    const char *why =
-        s->op == OP_XZ_ENCODE
-            ? xz_chunk(s, data, len, LZMA_RUN, &out)
-            : zstd_chunk(s, data, len, ZSTD_e_continue, &out);
+  if (s->op == OP_ZSTD_ENCODE) {
+    const char *why = zstd_chunk(s, data, len, ZSTD_e_continue, &out);
     if (why != NULL) return fail(L, s, &out, why);
     luaL_pushresult(&out);
     s->finished = 0;
@@ -1434,21 +1170,10 @@ static int stream_finish (lua_State *L) {
     luaL_pushresult(&out);
     return 1;
   }
-  if (s->op == OP_BZ2_ENCODE) {
+  if (s->op == OP_ZSTD_ENCODE) {
     /* An empty string, not NULL, as for deflate_chunk above. */
     const char *why =
-        bz2_chunk(s, (const unsigned char *)"", 0, BZ_FINISH, &out);
-    if (why != NULL) return fail(L, s, &out, why);
-    release(s);
-    luaL_pushresult(&out);
-    return 1;
-  }
-  if (s->op == OP_ZSTD_ENCODE || s->op == OP_XZ_ENCODE) {
-    /* An empty string, not NULL, as for deflate_chunk above. */
-    const unsigned char *none = (const unsigned char *)"";
-    const char *why = s->op == OP_XZ_ENCODE
-                          ? xz_chunk(s, none, 0, LZMA_FINISH, &out)
-                          : zstd_chunk(s, none, 0, ZSTD_e_end, &out);
+        zstd_chunk(s, (const unsigned char *)"", 0, ZSTD_e_end, &out);
     if (why != NULL) return fail(L, s, &out, why);
     release(s);
     luaL_pushresult(&out);
@@ -1559,9 +1284,7 @@ static int compress_crc32 (lua_State *L) {
   lua_Integer crc = luaL_optinteger(L, 2, 0);
   luaL_argcheck(L, crc >= 0 && crc <= 0xffffffff, 2,
                 "a CRC-32 is 0 to 0xffffffff");
-  uint32_t result =
-      lzma_crc32((const uint8_t *)data, len, (uint32_t)crc);
-  lua_pushinteger(L, (lua_Integer)result);
+  lua_pushinteger(L, (lua_Integer)crc32_add((uint32_t)crc, data, len));
   return 1;
 }
 
@@ -1576,8 +1299,6 @@ static const luaL_Reg module[] = {
   {"inflater", inflater},     {"deflater", deflater},
   {"xz_decoder", xz_decoder}, {"bz2_decoder", bz2_decoder},
   {"zstd_decoder", zstd_decoder}, {"zstd_encoder", zstd_encoder},
-  {"xz_encoder", xz_encoder},
-  {"bz2_encoder", bz2_encoder},
   {"crc32", compress_crc32},  {NULL, NULL},
 };
 
@@ -1619,51 +1340,21 @@ const char *cosmic_inflate_raw (const void *data, size_t len, size_t max,
   *out = NULL;
   *out_len = 0;
   if (max > SIZE_MAX / 2) max = SIZE_MAX / 2;
-  tinfl_decompressor *d = cosmic_malloc(sizeof *d);
+  wuffs_deflate__decoder *d = cosmic_malloc(sizeof__wuffs_deflate__decoder());
   if (d == NULL) return "not enough memory";
-  tinfl_init(d);
-  const unsigned char *in = data;
+  wuffs_base__status status = wuffs_deflate__decoder__initialize(
+      d, sizeof__wuffs_deflate__decoder(), WUFFS_VERSION, 0);
+  if (status.repr != NULL) abort(); /* as in [`start_decoder`] */
+  wuffs_base__io_buffer src = wuffs_base__ptr_u8__reader((uint8_t *)data, len, true);
   unsigned char *buffer = NULL;
-  size_t cap = 0;
   size_t got = 0;
-  size_t in_pos = 0;
+  /* The first block is a few times the compressed length, where what these
+   * streams hold (sources, bytecode) nearly always fits, instead of
+   * doubling up from 128 bytes one realloc at a time. */
+  size_t room = len > max / 4 ? max : len * 4;
+  if (room < 128) room = max < 128 ? max : 128;
   const char *why = NULL;
   for (;;) {
-    size_t in_size = len - in_pos;
-    size_t out_size = cap - got;
-    /* The whole output is one growing buffer, so tinfl copies a match
-     * from anywhere in it; it is handed the buffer again after each
-     * growth, as miniz's own tinfl_decompress_mem_to_heap does. */
-    tinfl_status status = tinfl_decompress(
-        d, in + in_pos, &in_size, buffer,
-        buffer == NULL ? NULL : buffer + got, &out_size,
-        TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF);
-    in_pos += in_size;
-    got += out_size;
-    if (status == TINFL_STATUS_DONE) {
-      if (in_pos != len) why = "the deflate stream is followed by more bytes";
-      break;
-    }
-    if (status != TINFL_STATUS_HAS_MORE_OUTPUT) {
-      /* Told no more input follows, tinfl says it cannot make progress
-       * where the stream stops short. */
-      why = status == TINFL_STATUS_FAILED_CANNOT_MAKE_PROGRESS ||
-                    status == TINFL_STATUS_NEEDS_MORE_INPUT
-                ? "truncated deflate stream"
-                : "the deflate stream is damaged";
-      break;
-    }
-    if (cap >= max) {
-      why = "the deflate stream decodes to more than the limit";
-      break;
-    }
-    /* The first block is a few times the compressed length, where what
-     * these streams hold (sources, bytecode) nearly always fits, instead
-     * of doubling up from 128 bytes one realloc at a time. */
-    size_t room = cap > max / 2 ? max : cap * 2;
-    if (cap == 0) room = len > max / 4 ? max : len * 4;
-    if (room < 128) room = 128;
-    if (room > max) room = max;
     /* One byte past the room for the NUL the result carries. */
     unsigned char *grown = cosmic_realloc(buffer, room + 1);
     if (grown == NULL) {
@@ -1671,13 +1362,27 @@ const char *cosmic_inflate_raw (const void *data, size_t len, size_t max,
       break;
     }
     buffer = grown;
-    cap = room;
+    wuffs_base__io_buffer dst = wuffs_base__ptr_u8__writer(buffer, room);
+    dst.meta.wi = got;
+    status = wuffs_deflate__decoder__transform_io(d, &dst, &src, wuffs_base__empty_slice_u8());
+    got = dst.meta.wi;
+    if (status.repr == NULL) {
+      if (src.meta.ri != len) why = "the deflate stream is followed by more bytes";
+      break;
+    }
+    if (status.repr != wuffs_base__suspension__short_write) {
+      why = status.repr == wuffs_deflate__error__truncated_input
+                ? "truncated deflate stream"
+                : "the deflate stream is damaged";
+      break;
+    }
+    if (room == max) {
+      why = "the deflate stream decodes to more than the limit";
+      break;
+    }
+    room = room > max / 2 ? max : room * 2;
   }
   cosmic_free(d);
-  if (why == NULL && buffer == NULL) {
-    buffer = cosmic_malloc(1);
-    if (buffer == NULL) why = "not enough memory";
-  }
   if (why != NULL) {
     cosmic_free(buffer);
     return why;

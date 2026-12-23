@@ -51,7 +51,7 @@
 --- with no leading zeros, IPv6 in hex groups of one to four digits with at
 --- most one "::" and an IPv4 tail, no zone. Anything else is refused as
 --- not numeric: a resolved address is untrusted bytes from DNS.
---- @public
+--- @tree
 --- @computes
 
 local Failure = require("cosmic.failure")

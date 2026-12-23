@@ -1578,8 +1578,8 @@ struct cpu_feature {
 
 static const struct cpu_feature cpu_features[] = {
   { "aes", "hw.optional.arm.FEAT_AES" }, { "asimd", "hw.optional.AdvSIMD" },
-  { "crc32", "hw.optional.armv8_crc32" }, { "pmull", "hw.optional.arm.FEAT_PMULL" },
-  { "sha1", "hw.optional.arm.FEAT_SHA1" }, { "sha2", "hw.optional.arm.FEAT_SHA256" },
+  { "pmull", "hw.optional.arm.FEAT_PMULL" }, { "sha1", "hw.optional.arm.FEAT_SHA1" },
+  { "sha2", "hw.optional.arm.FEAT_SHA256" },
   { "sha3", "hw.optional.armv8_2_sha3" }, { "sha512", "hw.optional.armv8_2_sha512" },
 };
 #elif defined(__x86_64__)
@@ -1640,7 +1640,7 @@ struct cpu_feature {
 };
 
 static const struct cpu_feature cpu_features[] = {
-  { "aes", 3 }, { "asimd", 1 }, { "crc32", 7 }, { "pmull", 4 }, { "sha1", 5 }, { "sha2", 6 },
+  { "aes", 3 }, { "asimd", 1 }, { "pmull", 4 }, { "sha1", 5 }, { "sha2", 6 },
   { "sha3", 17 }, { "sha512", 21 },
 };
 #endif

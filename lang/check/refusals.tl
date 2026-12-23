@@ -185,7 +185,8 @@ local function index_fix(ctx: Ctx, e: Ast.Index, t: Type): string
       "in the body, before the read or after it, calls a function that may run code of the program: one it declares, " ..
       "one of the library that may (`table.remove`, `pcall`), or one given a function or a class value " ..
       "(`print`, `tostring`, `string.*`, `math.*`, `table.insert`, `ipairs`, `pairs` and a string's methods, given " ..
-      "strings, numbers or tables of them, do not count), compares values of a class with `<`, `<=`, `>` or `>=`, " ..
+      "strings, numbers or tables of them, do not count, nor does a call not given " .. quoted(xs) .. " where it is a local " ..
+      "made with a table literal that nothing else has been given), compares values of a class with `<`, `<=`, `>` or `>=`, " ..
       "loops with `for ... in` over other than `ipairs` or `pairs`, or assigns " .. quoted(xs) .. " or " .. quoted(key) ..
       "; else "
   end
@@ -338,6 +339,10 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
   -- An argument of a library's function, or a field of its record: the program cannot edit what that takes.
   local argument = ctx.argument
   local library = Naming.fixed(ctx, if argument ~= nil then argument.module else ctx.wanted_by end)
+  -- What a call of a library's function answers is made there, so the program declares a copy. A global
+  -- (`assert`, `select`) may answer what it was given.
+  local maker = if e.kind == "Call" or e.kind == "MethodCall" then ctx.given_by[e.id] else nil end
+  local answered = maker ~= nil and not (e.kind == "Call" and peel(e.callee).kind == "Name" and maker == Naming.GLOBALS)
   if code == "nil" then
     -- A function given may be called with nil where it takes none: `r` is of the parameter alone.
     local first, second = r.path[1], r.path[2]
@@ -398,7 +403,8 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
       super = "mut " .. gm
     end
     local held = Types.display(r.sub, ctx.binders, ctx.fn_names)
-    local fix = Naming.declare_mut(ctx, node, made) .. ", or pass a collection made `mut`"
+    local fix = if answered then "copy what it holds into a collection of your own, declared `" .. made .. "`" else
+      Naming.declare_mut(ctx, node, made) .. ", or pass a collection made `mut`" end
     -- An argument's receiver is a parameter, which may be `mut` by mistake: one typed as the view takes both.
     local callee = where:match("^ as argument %d+ of (`.+`)$")
     if callee ~= nil and not library then
@@ -410,7 +416,7 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
     report(ctx, "invariant_mut", node, quoted(disp(r.sub)) .. " is not " ..
         quoted(disp(r.super)) .. " (" .. s .. " is " .. quoted(gm) .. ", where " .. quoted(wm) ..
         " is wanted" .. where .. "): a receiver could store another element type through a `mut` collection",
-      if library then "declare " .. s .. " " .. quoted(w) .. " where it is made" else
+      if answered and library then "copy what it holds into a collection of your own, declared " .. quoted(w) elseif library then "declare " .. s .. " " .. quoted(w) .. " where it is made" else
         "pass a view, or declare the receiver's type " .. quoted(g) .. " as the argument has it" end, shown)
   elseif code == "declaration_value" then
     local decl: Decl? = nil
@@ -579,6 +585,9 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
         leaf = leaf .. " (" .. quoted(disp(r.sub)) .. (if r.has_name == true then " has `" .. field.name .. "`, but not as " else
           " has no field " end) .. quoted(written) .. ", which " .. quoted(disp(r.super)) .. " declares)"
         fix = "declare `" .. written .. "` in " .. sub .. ", as the interface does, or pass a value that has it"
+        if (r.sub.tag == "named") and Naming.fixed(ctx, r.sub.decl.module) then
+          fix = "pass a value of your own that has it: a program adds no field to what a library declares"
+        end
         if (r.sub.tag == "named") and Types.shape_record(r.sub.decl) then
           fix = "write `" .. written .. "` in the braces of " .. sub .. ", or pass a value that has it"
         end

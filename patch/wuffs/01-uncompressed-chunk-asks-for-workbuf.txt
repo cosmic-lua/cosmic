@@ -1,0 +1,11 @@
+file: release/c/wuffs-v0.4.c
+note: The LZMA2 decoder asks for its work buffer only before a compressed chunk. A block that begins with an uncompressed one (what `xz` writes for data it cannot shrink) was copied out without one, and the next suspension failed the stream with "#base: bad workbuf length", since the history has nowhere to go. This asks before the copy as well, with the next free suspension point of `do_transform_io`; `v_length` is one of the variables a suspension saves. Seen with 0.4.0-alpha.13 on 3 MB of random bytes, decoded in pieces; not reported upstream. cosmic/compress_test.tl decodes such a stream.
+--- find
+          v_length = (1u + v_c32);
+--- replace
+          v_length = (1u + v_c32);
+          while (((uint64_t)(a_workbuf.len)) < (((uint64_t)(self->private_impl.f_dict_size)) + 273u)) {
+            status = wuffs_base__make_status(wuffs_base__suspension__short_workbuf);
+            WUFFS_BASE__COROUTINE_SUSPENSION_POINT_MAYBE_SUSPEND(24);
+          }
+--- end
