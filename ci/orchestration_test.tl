@@ -2475,7 +2475,8 @@ local function test_the_changed_tests_run_on_what_only_a_train_has(tmp: string)
       "('b_test', 'b_test.tl', 'test', deflate('Test.policy{ requires = { \"checked\" } }')); " ..
       "INSERT INTO imports VALUES ('b_test', 'a')"))
   assert(db:close())
-  local tool = "#!/bin/sh\nprintf '%s|%s|%s|%s|%s\\n' \"$*\" \"$COSMIC_TEST_SANDBOX\" \"$COSMIC_TEST_TIMEOUT\" " ..
+  local tool = "#!/bin/sh\ncase \",$COSMIC_TEST_PROMISES,\" in *,checked,*) echo x > \"$0.promised\" ;; esac\n" ..
+    "printf '%s|%s|%s|%s|%s\\n' \"$*\" \"$COSMIC_TEST_SANDBOX\" \"$COSMIC_TEST_TIMEOUT\" " ..
     "\"$COSMIC_TEST_LEG\" \"$COSMIC_TEST_PLATFORM\" >> \"$0.ran\"\n" ..
     "if [ -e unchecked ]; then :; else echo 'test: run-time types: 3 fact wraps and 2 parameter checks written in the compile'; fi\n" ..
     "if [ -e writes ]; then echo x >> written; fi\n"
@@ -2508,6 +2509,8 @@ local function test_the_changed_tests_run_on_what_only_a_train_has(tmp: string)
     local phase = assert(case.phase)
     local ran_by = fake .. (if phase == "changed-core" or case.worker == "linux-x86_64-checked" then "/o/sanitized" else "/o" end) .. "/bin/cosmic.ran"
     local _, _ = Fs.remove(ran_by)
+    local promised = ran_by:gsub("ran$", "promised")
+    local _, _ = Fs.remove(promised)
     local list = tmp .. "/changed-paths"
     local _, _ = Fs.remove(list)
     if case.listed ~= nil then assert(Fs.write(list, case.listed)) end
@@ -2517,6 +2520,8 @@ local function test_the_changed_tests_run_on_what_only_a_train_has(tmp: string)
     assert(outcome.result.ok == (case.ok == "yes"), phase .. ": " .. Fixture.read(outcome.err))
     local ran, _ = Fs.read(ran_by)
     assert(ran == case.ran, phase .. " ran " .. tostring(ran))
+    -- The core of a checked run has no such instruments, whatever its leg promises.
+    assert(assert(Fs.status(promised)).exists == (ran ~= nil and ran:find("linux-x86_64-checked|", 1, true) ~= nil), phase .. "'s promises")
   end
   -- Only the checked core's search builds it.
   assert(Fixture.read(fake .. "/bin/zig.ran") == "build sanitized -Dboot-cores=all\n")

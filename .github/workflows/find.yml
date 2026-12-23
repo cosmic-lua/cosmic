@@ -41,7 +41,8 @@
       "runs-on": "${{ matrix.runner }}",
       # packages: to pull the leg's image from GHCR.
       permissions: {contents: "read", packages: "read"},
-      "timeout-minutes": 25,
+      # The checked core too, built cold where its C changed, then named_timeout_ns (ci/orchestration.tl).
+      "timeout-minutes": 35,
       env: {
         COSMIC_WORKER: "${{ matrix.worker }}",
         TARGET: "${{ matrix.target }}",

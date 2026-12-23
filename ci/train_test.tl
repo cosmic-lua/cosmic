@@ -1313,6 +1313,21 @@ local function test_a_broken_main_puts_nobody_off()
   assert(at(w.ran, PUSH .. "--force-with-lease=refs/heads/train/main-6-1:") == nil, "main alone goes while it speaks for main")
 end
 
+--- Where a search ends with main at fault, a run of main alone that fails the same holds them all, whichever suite it was.
+local function test_a_main_that_a_search_names_puts_nobody_off()
+  local w = search({ ["0 main"] = true, ["1 #1"] = true, ["2 #2"] = true, ["3 #3"] = true }, 2)
+  failed_job(w, 3, 8, "linux-x86_64-checked-2of4", { "test: FAIL  a.b_test test_c: no" })
+  main_alone(w, "2/4", "completed", "failure", 1)
+  failed_job(w, 4, 9, "linux-x86_64-checked-2of4", { "test: FAIL  a.b_test test_c: no" })
+  w.git["log --max-count=50 --format=%H%n%B%x00 --grep=^Checked-share: 2/4 " .. MAIN] = ""
+  local said = step(w)
+  assert(said:find("main fails the same tests alone", 1, true) ~= nil, said)
+  for number = 1, 3 do
+    assert(at(w.api, "POST issues/" .. tostring(number) .. "/comments") ~= nil and
+        assert(w.api[number]):find("<!-- held aa", 1, true) ~= nil, table.concat(w.api, "|"))
+  end
+end
+
 --- Where the train fails a test main alone does not, or main alone passed,
 --- the change is at fault.
 local function test_a_failure_main_does_not_have_is_the_changes()
