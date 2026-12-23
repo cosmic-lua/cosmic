@@ -432,7 +432,7 @@ local record Shared
   --- Whether each stream so far ended as it should: a connection of
   --- which one did not, dead perhaps, is given to no more requests.
   mut sound: boolean
-  --- When it was made, or the server last answered a request on it.
+  --- When it was made, or a request last read from it.
   mut heard: integer
 end
 
@@ -678,6 +678,9 @@ local class Ending
   end
 end
 
+-- Set as cosmic.poll loads.
+local parks <const> = assert(Waits.parks)
+
 --- One request's hold on a connection others may share.
 local class Lease
   held: Shared
@@ -696,6 +699,12 @@ local class Lease
     strike(shared, held)
     if held.users > 0 then return end
     local client = held.client
+    -- In a killed task's handler, or a coroutine that is no task, no wait
+    -- for the client's own tasks can go on.
+    if not parks() then
+      client:abort_connection()
+      return
+    end
     local ending <close>: Ending = { client = client }
     if held.sound and client:pause() then
       keep(held.conn, held.use, if held.use.dial ~= nil then held.run else nil end, nil, client)
@@ -824,6 +833,7 @@ local class Body is Stream.Reader
       end
       return nil, why
     end
+    self.lease.held.heard = Clock.monotonic_ns()
     -- At the end the connection and the timer go, so a caller that does
     -- not close holds no task of the run open.
     if chunk == false then
@@ -889,9 +899,9 @@ local function over_h2(hop: Hop, opts: Fetch.Options): (H1.Answer) | (nil, Failu
   local lease: Lease? = nil
   local by = connect_deadline(opts, deadline)
   -- A streamed body, read once, could not go again where a kept
-  -- connection fails. And one with a body joins no other request: a
-  -- server slow to read the one body would hold up the other, since the
-  -- connection has one window for both.
+  -- connection fails. And one with a body joins no connection in use: two
+  -- bodies there share one window, so a server slow to read the one
+  -- would hold up the other. A request with none needs no window.
   if upload == nil then
     local within = if again then IDLE_NS else FRESH_NS end
     local alone = body ~= nil and body ~= ""

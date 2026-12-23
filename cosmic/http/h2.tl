@@ -624,9 +624,11 @@ local class Connection is h2_connection.Role<H2.Exchange>
   end
 
   --- Whether a new request would be sent at once: the client is usable
-  --- and has fewer streams open than the server takes.
+  --- and has fewer streams open than the server takes, or than 100, the
+  --- least RFC 9113 asks a server to take, before the server has said.
   function free(self): boolean
-    return self:usable() and self.active < self.core.peer_streams
+    local core = self.core
+    return self:usable() and self.active < (if core.greeted then core.peer_streams else 100 end)
   end
 
   function __close(self)

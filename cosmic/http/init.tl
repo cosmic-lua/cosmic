@@ -529,7 +529,7 @@ local record Http
     --- knowledge) for http. Requests of one run with the same origin and
     --- options share a connection, each on a stream of its own, and one
     --- with none on it is kept for a later request, as version 1.1 keeps
-    --- its. A request with a body shares with no other that runs, and one
+    --- its. A request with a body joins no connection in use, and one
     --- with a streamed body goes on a new connection. A connection on
     --- which a response failed, timed out or was closed before its end
     --- serves no later request. An [`Http.open`] response not read to its
