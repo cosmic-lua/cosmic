@@ -791,8 +791,8 @@ end
 local record DialOptions
   --- As [`SocketOptions.max_message_bytes`].
   max_message_bytes?: integer
-  --- As [`SocketOptions.timeout_ns`]; for [`WebSocket.connect`], each
-  --- name lookup and connect too.
+  --- As [`SocketOptions.timeout_ns`]; for [`WebSocket.connect`], the
+  --- lookup and the connecting together too.
   timeout_ns?: integer
   --- As [`SocketOptions.compress`].
   compress?: Compression
@@ -806,8 +806,8 @@ local record DialOptions
   --- The TLS client for a `wss://` URL ([`Tls.client`]'s defaults when
   --- nil).
   tls?: Tls.Client
-  --- Whether to connect to a public address alone, for a URL that is not
-  --- trusted, as [`Net.DialOptions.public_only`] says. A redirect is
+  --- Whether [`WebSocket.connect`] is to reach a public address alone,
+  --- for a URL that is not trusted, as [`Net.DialOptions.public_only`] says. A redirect is
   --- never followed, so the one connection is all there is to check.
   public_only?: boolean
 end
@@ -1179,7 +1179,7 @@ end
 
 --- Opens a socket to `url`, `ws://` (or `wss://`, over TLS), as
 --- [`WebSocket.client`] does over a connection to its host: looks the
---- host up and tries each of its addresses in turn. Nil and a
+--- host up and races its addresses, as [`Net.dial`] does. Nil and a
 --- [`Failure`] where no connection is made or the handshake fails. A
 --- URL with a fragment, or of another scheme, fails. It goes through no
 --- proxy: where the proxy variable of the URL's scheme is set, `http_proxy`
@@ -1190,6 +1190,9 @@ end
 function WebSocket.connect(url: string, opts?: DialOptions): (Socket) | (nil, Failure)
   opts = opts or {}
   check_options(opts.max_message_bytes, opts.timeout_ns, 2)
+  if opts.public_only ~= nil and type(opts.public_only) ~= "boolean" then
+    error("websocket: opts.public_only must be a boolean", 2)
+  end
   local parts, why = Url.parse(url)
   if parts == nil then return nil, Failure.within(why, "websocket") end
   if parts.scheme ~= "ws" and parts.scheme ~= "wss" then
