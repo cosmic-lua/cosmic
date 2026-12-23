@@ -6,12 +6,14 @@ local Declarations = require("lang.declarations")
 local Lexer = require("lang.lexer")
 local Scopes = require("lang.scopes")
 local Types = require("lang.types")
+local LibraryNames = require("internal.cosmic.library_names")
 local type Alt = Types.Alt
 local type Code = Codes.Code
 local Context = require("lang.check.context")
 local Lookup = require("lang.check.members")
 local type Ctx = Context.Ctx
 local type Type = Types.Type
+local type Decl = Types.Decl
 local members_index = Lookup.members_index
 local names_of = Lookup.names_of
 local base_of = Context.base_of
@@ -21,7 +23,11 @@ local text_of = Context.text_of
 
 --- How an error names what it shows: the type parameters by their authors' names, and the statement a nil test runs.
 local record Naming
+  --- The module a call of a global counts as declared by.
+  GLOBALS: string
 end
+
+Naming.GLOBALS = "lang.stdlib"
 
 --- The names the lowering of `module` kept for the type parameters of the generic functions it declares, by the id of
 --- each one's type: a copy, which the check adds the functions in bodies to.
@@ -140,10 +146,9 @@ function Naming.report(ctx: Ctx, code: Code, node: Ast.Node, msg: string, fix: s
   })
 end
 
---- Names that bind the values of a call returning `alts`, as a fix spells them: two at least, as many as the longest
---- list has; `ok` for a first value of `true` or `false`, `v` otherwise, then `why` for a second and `v3`, `v4`, ... for
---- the rest; `_` in place of each when `discard` is true.
-function Naming.bound(alts: {Alt}, discard?: boolean): string
+--- Names for the values of a call returning `alts`, as a fix spells them: two at least, as many as the longest list has;
+--- `ok` for a first value of `true` or `false`, `v` otherwise, then `why` for a second and `v3`, `v4`, ... for the rest.
+function Naming.names_of(alts: {Alt}): {string}
   local width, tagged = 2, false
   for _, alt in ipairs(alts) do
     width = math.max(width, #alt.items)
@@ -158,9 +163,15 @@ function Naming.bound(alts: {Alt}, discard?: boolean): string
     elseif i == 2 then
       name = "why"
     end
-    out[i] = if discard == true then "_" else name end
+    out[i] = name
   end
-  return table.concat(out, ", ")
+  return out
+end
+
+--- [`Naming.names_of`] as a `local` statement lists them, or `_` in place of each when `discard` is true.
+function Naming.bound(alts: {Alt}, discard?: boolean): string
+  local names = Naming.names_of(alts)
+  return if discard == true then ("_, "):rep(#names - 1) .. "_" else table.concat(names, ", ") end
 end
 
 --- The call `node` as a fix spells it: its text, or its callee and `(...)` where the text is too long to show whole.
@@ -184,6 +195,59 @@ function Naming.json_hint(call: string): string
   return "; a `Json.Value` may be false, so `!` does not take it: read an object with `Json.decode_object(text)!` (`Json.read_object(path)!` " ..
     "for a file), an array with `Json.decode_array(text)!`, one field with `Json.string_of(v)`, `Json.integer_of(v)`, " ..
     "`Json.object_of(v)` or `Json.array_of(v)`, or decode into a record with `Shape.decode_into(text, spec)`"
+end
+
+--- The modules that declare the language's own globals and types, each by the name a build and the checker's tests give it.
+local LANGUAGE: {string: boolean} = {
+  ["lang.stdlib"] = true, ["lang.prelude"] = true, ["checker.stdlib"] = true, ["checker.prelude"] = true,
+}
+
+--- Whether `module`, the module of a declaration ([`Types.Decl`]), declares the language's own globals and types.
+function Naming.language(module: string): boolean
+  -- A declaration that is not at the top level of its module has the place after an `@`.
+  return LANGUAGE[module:match("^[^@]*") or module] == true
+end
+
+--- Whether the program being checked cannot edit what `module` declares: the language's own modules, and cosmic's to any
+--- module outside it. A fix does not tell such a program to declare a member or a parameter there.
+function Naming.fixed(ctx: Ctx, module: string): boolean
+  return Naming.language(module) or (LibraryNames.has(module) and not LibraryNames.has(ctx.input.module))
+end
+
+--- The name of `decl` as a program writes it: the library `string` is declared as `std.string`.
+function Naming.owner(decl: Decl): string
+  local name = Types.decl_name(decl)
+  return if Naming.language(decl.module) and name:sub(1, 4) == "std." then name:sub(5) else name end
+end
+
+--- The module of the first of the union's `members` whose declaration the program cannot edit, or nil. A text has the
+--- functions of the library `string`.
+function Naming.library_member(ctx: Ctx, members: {Type}): string?
+  for _, m in ipairs(members) do
+    if Context.is_text(m) then
+      return Naming.GLOBALS
+    elseif (m.tag == "named") and Naming.fixed(ctx, m.decl.module) then
+      return m.decl.module
+    end
+  end
+  return nil
+end
+
+--- `, or declare <name> in every member` for a fix about a name some of `members` lack, or "" where the program cannot edit
+--- the declaration of one that lacks it. No program declares a member of a text: its functions are the library `string`'s,
+--- and a read of a field never finds them.
+function Naming.or_declare(ctx: Ctx, members: {Type}, name: string): string
+  for _, m in ipairs(members) do
+    if Context.is_text(m) or not (m.tag == "named") then
+      return ""
+    elseif Naming.fixed(ctx, m.decl.module) then
+      local index = members_index(ctx, m.decl, m.value)
+      if index == nil or index.by_name[name] == nil then
+        return ""
+      end
+    end
+  end
+  return ", or declare " .. quoted(name) .. " in every member"
 end
 
 --- What `t` (named) has, for a read of the field `name` it does not have: the members `name` may mean ([`Context.nearest`]
@@ -223,7 +287,7 @@ function Naming.members_told(ctx: Ctx, t: Type, name: string, close: string): st
       if #rest < NearNames.NAMED then rest[#rest + 1] = n else more = more + 1 end
     end
   end
-  local owner = quoted(Types.decl_name(t.decl))
+  local owner = quoted(Naming.owner(t.decl))
   local told = if #typed > 0 then owner .. " has " .. table.concat(typed, ", ") .. "; " ..
       (if #rest > 0 then "its other members: " else "" end) else owner .. " has: " end
   if #rest > 0 then

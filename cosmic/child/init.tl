@@ -67,6 +67,8 @@
 --- done: its grace ([`Options.grace_ns`], 250 ms by default) and a second or
 --- so for each child that ignores SIGTERM, most of it waiting for its group
 --- to empty; a close in a finalizer holds the thread as long.
+--- [`Child.end_strays`] does not fail in a cancelled task: it goes on, and
+--- returns its count.
 ---
 --- A stream redirected to "stream" is the caller's to read or write
 --- while the child runs, through the handle's `stdout_stream`,
@@ -643,7 +645,8 @@ local record Options
   --- read the file too. A policy that grants the program to write a
   --- directory above, one its user reaches only as this process's user
   --- does, lets it move or open the file's directory, though never write
-  --- the file. No effect where the program runs as this process's
+  --- the file: a caller that removes the directory after the run does so by
+  --- a descriptor of it, as its path may name another by then. No effect where the program runs as this process's
   --- user.
   own_database?: boolean
   --- The IDs and privilege limits for this launch. Excludes `policy`. Child setup errors precede exec;
@@ -4355,7 +4358,7 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
     end
     -- The errno stays the cause a caller tests; the words say the step
     -- and why it may have come.
-    local reason, code = trouble!, errno or 0
+    local reason, code = trouble, errno
     local said = "child: start: " .. reason .. spawn_hint(reason, code, held, argv, opts, path, slots)
     if code == 0 then return nil, Failure.new(said) end
     return nil, Failure.system(code, nil, said)

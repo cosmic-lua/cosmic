@@ -13,8 +13,8 @@
     # branch runs what main's daily run does, macOS only when it asks
     # (`macos`).
     push: {branches: ["main", "train/**"]},
-    # A pull request, a draft or not, runs two jobs (linux-x86_64's suite
-    # and `check`, below). Its gate is not named `ci`: these two are not
+    # A pull request, a draft or not, runs three jobs (linux-x86_64's
+    # suite, `check` and `product`, below). Its gate is not named `ci`: these are not
     # enough to move main.
     pull_request: {types: ["opened", "synchronize", "reopened"]},
     # A dispatch stands on the verdicts main's earlier runs left, as the
@@ -87,7 +87,7 @@
     # cache waits on this one, which restores none and fails where the
     # ref holds a cache (ci/ref_caches.tl); the gate (`ci`) checks again
     # once they have run. It also chooses the run's jobs (ci/jobs.tl), so a
-    # pull request, whose two jobs `platform` spells, does not wait for it.
+    # pull request, whose three jobs `platform` spells, does not wait for it.
     jobs: {
       if: "github.event_name != 'pull_request'",
       name: "jobs",
@@ -129,13 +129,12 @@
       ],
     },
     # A platform leg, whole (part `all`) or one part of it. A pull request
-    # runs linux-x86_64's native suite and, at once, `check`: the format
-    # check of what it changed and the root caller's tests, with assemble
-    # and the regressions where it changed what they run on. A train
-    # runs both, the native suites of the two other Linux legs, `product`
-    # (linux-x86_64's assemble and regressions) and the checked jobs. A
-    # push to main runs a pull request's jobs and the two other suites, for
-    # the caches they save. A scheduled and a manual run have whole legs,
+    # runs linux-x86_64's native suite and, at once, `check` (the format
+    # check of what it changed and the root caller's tests) and `product`
+    # (linux-x86_64's assemble and regressions, and the tests of the checked
+    # core the change reaches). A train runs the three, the native suites of
+    # the two other Linux legs and the checked jobs. A push to main runs
+    # `check` and every Linux leg's suite, for the caches they save. A scheduled and a manual run have whole legs,
     # with the portable suite, the attestation and the product, whose bytes
     # the join compares. What only a whole leg runs (ci/README.md lists it)
     # is met after the change lands, and holds up the prerelease.
@@ -154,11 +153,11 @@
       strategy: {
         # Every leg runs to its end and shows every failure.
         "fail-fast": false,
-        # A pull request's two jobs, and every other run's from ci/jobs.tl,
+        # A pull request's three jobs, and every other run's from ci/jobs.tl,
         # which says what each value is; the two lists are held alike by
         # internal/build/workflows_test.tl. A push's `suite` assembles too.
         matrix: {
-          include: "${{ fromJSON(github.event_name == 'pull_request' && '[{\"name\": \"linux-x86_64\", \"leg\": \"linux-x86_64\", \"part\": \"suite\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"check\", \"leg\": \"linux-x86_64\", \"part\": \"check\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}]' || needs.jobs.outputs.platform) }}",
+          include: "${{ fromJSON(github.event_name == 'pull_request' && '[{\"name\": \"linux-x86_64\", \"leg\": \"linux-x86_64\", \"part\": \"suite\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"check\", \"leg\": \"linux-x86_64\", \"part\": \"check\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}, {\"name\": \"product\", \"leg\": \"linux-x86_64\", \"part\": \"product\", \"runner\": \"ubuntu-24.04\", \"target\": \"x86_64-linux-musl\", \"image\": \"ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a\"}]' || needs.jobs.outputs.platform) }}",
         },
       },
       "runs-on": "${{ matrix.runner }}",
@@ -262,7 +261,7 @@
         {
           name: "find the base the markers are held to",
           id: "ceilings-base",
-          if: "matrix.leg == 'linux-x86_64' && (matrix.part == 'all' || matrix.part == 'check') && github.event.schedule != '41 3 * * 1-6'",
+          if: "matrix.leg == 'linux-x86_64' && (matrix.part == 'all' || matrix.part == 'check' || github.event_name == 'pull_request' && matrix.part == 'product') && github.event.schedule != '41 3 * * 1-6'",
           shell: "sh",
           env: {SHA: "${{ github.sha }}", EVENT: "${{ github.event_name }}", REF: "${{ github.ref }}", PR_BASE_REF: "${{ github.base_ref }}"},
           run: "cosmic-ci ceilings-base",
@@ -278,14 +277,12 @@
         # that base, whose tree a train held to the check: the
         # check lays out only these and makes every check spanning files
         # over the whole tree (driver.tl changed-paths, `cosmic check
-        # --changed`). Where it names none, it covers everything. It also
-        # says where a path is one assemble and the regressions run on
-        # (`product`), which such a pull request runs in this job too, as it
-        # does where this step fails.
+        # --changed`). Where it names none, it covers everything. A pull
+        # request's `product` picks the tests of the checked core by it.
         {
           name: "name the paths the commit changed",
           id: "changed",
-          if: "matrix.leg == 'linux-x86_64' && (matrix.part == 'all' || matrix.part == 'check') && (github.event_name == 'pull_request' || github.event_name == 'push' && github.ref != 'refs/heads/main') && steps.ceilings-base.outputs.sha != ''",
+          if: "matrix.leg == 'linux-x86_64' && (matrix.part == 'all' || matrix.part == 'check' || github.event_name == 'pull_request' && matrix.part == 'product') && (github.event_name == 'pull_request' || github.event_name == 'push' && github.ref != 'refs/heads/main') && steps.ceilings-base.outputs.sha != ''",
           shell: "sh",
           "continue-on-error": true,
           env: {BASE: "${{ steps.ceilings-base.outputs.sha }}", OUT: "${{ runner.temp }}/changed-paths"},
@@ -293,13 +290,14 @@
         },
         # The one GitHub API call a pull request's run makes through the
         # pinned driver, so a pin that cannot reach api.github.com (its TLS
-        # refused) fails here, not in a train.
+        # refused) fails here, not in a train. Only where the pin moved, or what
+        # changed is not known: an API that is down is no other change's fault.
         {
           name: "reach GitHub through the pinned driver",
-          if: "github.event_name == 'pull_request' && (steps.changed.outputs.product == 'run' || steps.changed.outcome == 'failure')",
+          if: "github.event_name == 'pull_request' && matrix.part == 'product'",
           shell: "sh",
-          env: {GH_TOKEN: "${{ github.token }}"},
-          run: "cosmic-ci github-reach",
+          env: {GH_TOKEN: "${{ github.token }}", CHANGED: "${{ steps.changed.outputs.paths }}"},
+          run: "if [ -z \"$CHANGED\" ] || grep -qx ci/cosmic-driver.pin \"$CHANGED\"; then cosmic-ci github-reach; fi",
         },
         # To a path of this commit's and leg's own, so a test that turns
         # on the tree's path fails some run (driver.tl place-tree). After
@@ -394,6 +392,22 @@
           shell: "leg-shell --admin {0}",
           run: "sh .github/scripts/root-tests.sh",
         },
+        # What else a train or macOS alone would fail of a pull request's tests
+        # (ci/changed_tests.tl): the test modules it changed, on a checked run
+        # and unsandboxed. The second runs whatever the first found, so one run
+        # names what fails in either.
+        {
+          name: "run the changed tests with type checks",
+          if: "!cancelled() && steps.boot.outcome == 'success' && github.event_name == 'pull_request' && matrix.part == 'check' && steps.changed.outputs.paths != ''",
+          env: {COSMIC_CI_FORMAT_CHANGED: "${{ steps.changed.outputs.paths }}"},
+          run: "cosmic-ci platform changed-types",
+        },
+        {
+          name: "run the changed tests unsandboxed",
+          if: "!cancelled() && steps.boot.outcome == 'success' && github.event_name == 'pull_request' && matrix.part == 'check' && steps.changed.outputs.paths != ''",
+          env: {COSMIC_CI_FORMAT_CHANGED: "${{ steps.changed.outputs.paths }}"},
+          run: "cosmic-ci platform changed-unsandboxed",
+        },
         # The macOS leg's darwin-branch tests, which stand on no verdict
         # (ci/darwin-tests.txt).
         {
@@ -410,17 +424,16 @@
           if: "runner.os == 'Linux' && (matrix.part == 'all' || matrix.part == 'suite')",
           run: "cosmic-ci platform sandbox",
         },
-        # A pull request builds them, in its `check` job, only where it
-        # changed the driver's pin, a fixture or what runs them (driver.tl
-        # changed-paths), so a break of those fails there and not in a
-        # train, where it stops every change in it. main's push builds them
+        # A pull request builds them in its `product` job, as a train does, so a
+        # break fails there and not in a train, where it stops every
+        # change in it. main's push builds them
         # for zig's cache alone, whose `full-` entry holds a leg's whole
         # build: a train's `product` and checked jobs, and the daily run's
         # legs, take their cores from it.
         {
           name: "build local portable and checked artifacts",
           id: "assemble",
-          if: "(matrix.part == 'all' || matrix.part == 'product') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.part == 'suite') || (github.event_name == 'pull_request' && (steps.changed.outputs.product == 'run' || steps.changed.outcome == 'failure'))",
+          if: "(matrix.part == 'all' || matrix.part == 'product') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.part == 'suite')",
           run: "cosmic-ci platform assemble",
         },
         # What a save of zig's caches would carry that no build of this tree
@@ -432,8 +445,18 @@
         },
         {
           name: "run runtime, launcher, rebuild, and identity regressions",
-          if: "(matrix.part == 'all' || matrix.part == 'product') || (github.event_name == 'pull_request' && (steps.changed.outputs.product == 'run' || steps.changed.outcome == 'failure'))",
+          if: "(matrix.part == 'all' || matrix.part == 'product')",
           run: "cosmic-ci platform fixtures",
+        },
+        # The tests of the checked core that load what a pull request changed
+        # (ci/changed_tests.tl), on the one assemble built: the native suite
+        # finds them n/a, and a train's checked jobs would fail first. All of
+        # them where the core changed, or what changed is not known.
+        {
+          name: "run the checked core's tests the change reaches",
+          if: "!cancelled() && steps.assemble.outcome == 'success' && github.event_name == 'pull_request' && matrix.part == 'product'",
+          env: {COSMIC_CI_FORMAT_CHANGED: "${{ steps.changed.outputs.paths }}"},
+          run: "cosmic-ci platform changed-core",
         },
         {
           name: "run the product suite from fresh tracked source",
@@ -782,7 +805,7 @@
     # Its check is named `ci`, the one main's ruleset requires of a commit
     # main moves to, on a push alone: a train's, which ran its tests on
     # caches only main saved, or main's own. Every other run's is `gate`,
-    # so a pull request's two jobs, or a manual run on a branch, whose
+    # so a pull request's three jobs, or a manual run on a branch, whose
     # caches nothing checks, never let a commit onto main.
     # On every run of whole legs it is
     # the provenance join too, proving the legs attested identical bytes:

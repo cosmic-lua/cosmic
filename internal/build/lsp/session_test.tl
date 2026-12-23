@@ -973,8 +973,8 @@ local function test_a_global_is_published_as_refused()
   local root = session_fixture.project()
   local refused = only(nth(served(root, { initialize(root),
     open(root, "main.tl", "local n = 1\nglobal shared_count: integer = n\nreturn shared_count\n") }), 1))
-  assert(refused.message == "`global` declares a global, which only a declaration file does (global_in_program): " ..
-      "write `local`; a program's globals are exactly the ones a declaration file (`.d.tl`) declares", refused.message)
+  assert(refused.message == "`global` declares a global, which a program may not (global_in_program): " ..
+      "write `local`; a module shares a value by returning it for others to `require`", refused.message)
   local start = edge(refused, "start")
   assert(start.line == 1 and start.character == 0, tostring(start.line) .. ":" .. tostring(start.character))
 end

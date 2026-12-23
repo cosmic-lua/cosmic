@@ -12,7 +12,7 @@
 --- Over standard input and output it exits 0 after `shutdown`, at `exit` or the
 --- stream's end, and 1 at an `exit` or an end that comes without `shutdown`, or
 --- a stream that breaks. A listener exits 0 when SIGHUP, SIGINT or SIGTERM stops it,
---- closing every connection still open, and 1 when it cannot listen, a socket
+--- closing every connection still open, and 5 when it cannot listen, a socket
 --- file already at its path among the reasons: one a listener that crashed left
 --- looks the same as one a live listener whose backlog is full holds, so it is
 --- left for a person to remove. A command line it refuses exits 2.
@@ -169,7 +169,7 @@ local function listen(root: string, listeners: {Net.Address}): integer
   })
   if not ok then
     bare.err("cosmic: lsp: " .. tostring(trouble))
-    return bare.failed
+    return bare.undone
   end
   return bare.ok
 end
@@ -247,17 +247,20 @@ function lsp.run(argv: {string}): integer
   local parsed, trouble = Flags.parse(argv, 2, spec)
   if parsed == nil then return refuse(trouble) end
   local given = parsed.words[1]
-  if given ~= nil then return refuse("takes no words, given " .. given) end
+  if given ~= nil then
+    return refuse("takes no words, given " .. bare.shown(given))
+  end
   local none: {string} = {}
   local listeners: mut {Net.Address} = {}
   for _, word in ipairs(parsed.all["--listen"] or none) do
     local address = listen_address(word)
     if address == nil then
-      return refuse("--listen takes [host:]port, a numeric IPv4 host or an IPv6 one in brackets, given " .. word)
+      return refuse("--listen takes [host:]port, a numeric IPv4 host or an IPv6 one in brackets, given " .. bare.shown(word))
     end
     listeners[#listeners + 1] = address
   end
   for _, path in ipairs(parsed.all["--socket"] or none) do
+    if path == "" then return refuse("--socket takes a file's path, given " .. bare.shown(path)) end
     listeners[#listeners + 1] = Net.unix(path)
   end
   if parsed.set["--stdio"] == true and #listeners > 0 then
@@ -266,7 +269,7 @@ function lsp.run(argv: {string}): integer
   local root, root_trouble = Fs.absolute(".")
   if root == nil then
     complain(tostring(root_trouble))
-    return bare.failed
+    return bare.undone
   end
   if #listeners == 0 then
     local input = Stream.from_fd(0)
@@ -280,7 +283,7 @@ function lsp.run(argv: {string}): integer
       local state, why = handoff.take(root, Env.read("COSMIC_LSP_HANDOFF"))
       if why ~= "" then
         complain(why)
-        return bare.failed
+        return bare.undone
       end
       if state ~= nil then resumed = session.handed(state, options) end
     end
@@ -290,7 +293,7 @@ function lsp.run(argv: {string}): integer
     local taken = socket_taken(path)
     if taken ~= nil then
       complain(taken)
-      return bare.failed
+      return bare.undone
     end
   end
   return listen(root, listeners)

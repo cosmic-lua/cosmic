@@ -35,6 +35,22 @@ local function test_readdir_names_an_entry_of_unknown_type_as_lstat_does(tmp: st
   end
 end
 
+--- So does [`sys.linked_names`], which leaves a link out and takes a directory as one.
+local function test_linked_names_tells_an_entry_of_unknown_type_as_lstat_does(tmp: string)
+  local d = tmp .. "/d"
+  assert(sys.mkdir(d))
+  assert(Fs.write(d .. "/file", ""))
+  assert(sys.link(d .. "/file", d .. "/again"))
+  assert(sys.mkdir(d .. "/sub"))
+  assert(sys.symlink("sub", d .. "/to_dir"))
+  for skip = 0, 3 do
+    testing.fail_at("readdir_d_type", skip)
+    local found = assert(sys.linked_names(d))
+    assert(not testing.fail_at(), "entry " .. tostring(skip) .. " never reached readdir_d_type")
+    assert(#found.files == 2 and #found.dirs == 1 and found.dirs[1] == "sub", "entry " .. tostring(skip))
+  end
+end
+
 --- The core's own lookup of its path refuses a buffer the path does not
 --- fit in, NUL included, rather than returning it cut short. Only the
 --- checked core can hand it a buffer that small.

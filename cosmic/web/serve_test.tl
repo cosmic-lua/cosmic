@@ -224,20 +224,30 @@ local function test_serve_warns_when_debug_meets_a_listener_beyond_the_loopback(
   assert(#quiet_recorded.lines == 0)
 end
 
+--- Puts `serve` in the place of [`Server.serve`].
+local function serving_with(serve: function(spec: Server.ServeSpec): (true) | (nil, Failure))
+  Server.serve = serve -- checked: field_fixed
+end
+
+--- Puts `spawn` in the place of [`Poll.spawn`].
+local function spawning_with(spawn: function(fn: function()): Poll.Task)
+  Poll.spawn = spawn -- checked: field_fixed
+end
+
 local function test_serve_gives_the_server_a_grace_of_ten_seconds_unless_told_otherwise()
   local graces: mut {integer} = {}
   local real = Server.serve
-  Server.serve = function(spec: Server.ServeSpec): (true) | (nil, Failure) -- checked: field_fixed
+  serving_with(function(spec: Server.ServeSpec): (true) | (nil, Failure)
     local spec_grace_ns = assert(spec.grace_ns, "expected spec.grace_ns")
     graces[#graces + 1] = spec_grace_ns
     return true
-  end
+  end)
   local ran, err = pcall(function()
     local app = Web.app{ routes = {} }
     assert(Web.serve(app, { listeners = { Net.tcp("127.0.0.1", 0) } }))
     assert(Web.serve(app, { listeners = { Net.tcp("127.0.0.1", 0) }, grace_ns = Clock.ms(250) }))
   end)
-  Server.serve = real -- checked: field_fixed
+  serving_with(real)
   assert(ran, tostring(err))
   assert(graces[1] == Clock.seconds(10), "the default grace: " .. tostring(graces[1]))
   assert(graces[2] == Clock.ms(250), "an explicit grace is forwarded")
@@ -295,11 +305,19 @@ local function test_the_loopback_client_refuses_a_chunk_size_that_is_garbage()
   end)
 end
 
+--- All that `client` sent `peer`, once it can send no more: its connection is closed, so none is still on its way.
+local function all_sent(client: Web.LoopbackClient, peer: Net.Conn): string
+  assert(client.conn:close())
+  peer:set_timeout(Clock.seconds(5))
+  return (assert(Stream.read_all(peer)))
+end
+
 --- A reply the head earns is read before any of the body goes out: a
 --- server that refuses on the head and closes with the body unread resets
 --- the connection, which on BSD drops the reply from the client's buffer.
 --- Here the reply waits before the request is sent, and the server's end
---- finds the head alone.
+--- finds the head alone, also where the client is held up between its write
+--- and its read for as long as makes a read give other tasks a turn.
 local function test_the_loopback_client_writes_no_body_past_a_reply_to_its_head()
   local app = Web.app{ routes = {} }
   Web.with_server(app, function(client: Web.LoopbackClient)
@@ -310,15 +328,21 @@ local function test_the_loopback_client_writes_no_body_past_a_reply_to_its_head(
     client.buf = ""
     local refusal = "HTTP/1.1 413 Content Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
     assert(peer:write(refusal))
-    local reply = assert(client:post("/up", { body = ("x"):rep(256 * 1024), content_type = "text/plain" }))
-    assert(reply.status == 413, tostring(reply.status))
-    peer:set_timeout(0)
-    local got = ""
-    while true do
-      local piece, _ = peer:read()
-      if not piece is string or piece == "" then break end
-      got = got .. piece
-    end
+    -- A loopback may deliver after the write returns.
+    assert(Poll.readable(conn.fd, Clock.seconds(5)))
+    local real = Poll.spawn
+    spawning_with(function(fn: function()): Poll.Task
+      local held = Clock.monotonic_ns() + Clock.ms(3)
+      while Clock.monotonic_ns() < held do
+      end
+      return real(fn)
+    end)
+    local ran, answered = pcall(function(): integer
+      return assert(client:post("/up", { body = ("x"):rep(256 * 1024), content_type = "text/plain" })).status
+    end)
+    spawning_with(real)
+    assert(ran and answered == 413, tostring(answered))
+    local got = all_sent(client, peer)
     local _, head_end = got:find("\r\n\r\n", 1, true)
     assert(head_end ~= nil and head_end == #got, "the client wrote " .. tostring(#got - (head_end or 0)) ..
         " bytes of body past a reply to its head")
@@ -340,13 +364,7 @@ local function test_the_loopback_client_sends_the_whole_body_past_a_reply_that_k
     local size = 256 * 1024
     local reply = assert(client:post("/up", { body = ("x"):rep(size), content_type = "text/plain" }))
     assert(reply.status == 200, tostring(reply.status))
-    peer:set_timeout(0)
-    local got = ""
-    while true do
-      local piece, _ = peer:read()
-      if not piece is string or piece == "" then break end
-      got = got .. piece
-    end
+    local got = all_sent(client, peer)
     local _, head_end = got:find("\r\n\r\n", 1, true)
     assert(head_end ~= nil and #got - head_end == size, "the client wrote " .. tostring(#got - (head_end or 0)) ..
         " bytes of a body of " .. tostring(size))

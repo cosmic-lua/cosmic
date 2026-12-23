@@ -259,9 +259,10 @@ local function run_parsed(parsed: Flags.Parsed): integer
   end)
   local function fail(why: string): integer
     log:complain("pack: " .. why)
-    return 1
+    return 5
   end
   if #parsed.words > 1 then return refuse("it takes one file") end
+  if parsed.words[1] == "" then return refuse("an empty file name") end
   local out = parsed.values["-o"]
   local with = split_list(parsed.values["--with"])
   local without = split_list(parsed.values["--without"])

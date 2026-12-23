@@ -10,7 +10,6 @@ local Refusals = require("lang.check.refusals")
 local Names = require("lang.check.names")
 local Lookup = require("lang.check.members")
 local TableLiterals = require("lang.check.table_literals")
-local LibraryNames = require("internal.cosmic.library_names")
 local type Type = Types.Type
 local type Named = Types.Named
 local type Decl = Types.Decl
@@ -133,7 +132,7 @@ function Fields.field_unknown(ctx: Ctx, node: Ast.Node, t: Type, name: string)
       fix, { show(ctx, t) })
     return
   end
-  local owner = (t.tag == "named") and quoted(Types.decl_name(t.decl)) or tq(ctx, t) -- checked: and_ternary
+  local owner = if (t.tag == "named") then quoted(Naming.owner(t.decl)) else tq(ctx, t) end
   if (t.tag == "named") and not t.value and Types.inferred_record(t.decl) then
     local close = nearest(name, names_of(ctx, t))
     report(ctx, "field_unknown", node, tq(ctx, t) .. ", the record inferred for a literal, has no field " .. quoted(name) ..
@@ -167,11 +166,12 @@ function Fields.field_unknown(ctx: Ctx, node: Ast.Node, t: Type, name: string)
   elseif (t.tag == "named") and t.value and t.decl.kind == "integer_enum" then
     declare = "add the member `" .. name .. " = n` to " .. owner
   end
-  if (t.tag == "named") and LibraryNames.has(t.decl.module) and not LibraryNames.has(ctx.input.module) then
-    -- A record of cosmic's own modules is the binary's to a program, which cannot declare a field in it: what it has
-    -- is told here, so the next try needs no lookup.
+  if (t.tag == "named") and Naming.fixed(ctx, t.decl.module) then
+    -- A record of the language or of cosmic's own modules is the binary's to a program, which cannot declare a field in
+    -- it: what it has is told here, so the next try needs no lookup.
     told = Naming.members_told(ctx, t, name, close)
-    declare = told or ("`cosmic docs " .. t.decl.module .. "` lists what " .. owner .. " has")
+    declare = told or ("`cosmic docs " .. (if Naming.language(t.decl.module) then Naming.owner(t.decl) else t.decl.module end) ..
+      "` lists what " .. owner .. " has")
   end
   if close == "" and told == nil and #names > 0 then
     -- No name is near: the members it has are the choices, so the next try needs no lookup.
@@ -186,7 +186,7 @@ function Fields.field_unknown(ctx: Ctx, node: Ast.Node, t: Type, name: string)
     declare = declare .. "; the members of " .. owner .. " are " .. table.concat(shown, ", ") ..
       (if more > 0 then " and " .. tostring(more) .. " more" else "" end)
   end
-  local advised = if (t.tag == "named") then Refusals.advice[t.decl.module .. " " .. t.decl.name .. " ." .. name] else nil end
+  local advised = if (t.tag == "named") then Refusals.advised(t.decl, name) else nil end
   report(ctx, "field_unknown", node, owner .. " has no field " .. quoted(name) ..
       (if close ~= "" then ", nearest " .. quoted(close) else "" end),
     if advised ~= nil then advised elseif close ~= "" then
@@ -303,8 +303,8 @@ function Fields.member_read(ctx: Ctx, node: Ast.Node, t: Type, name: string): Ty
       else
         report(ctx, "field_unknown", node, quoted(name) .. " is not a field of " .. tq(ctx, m) ..
             ", a member of " .. tq(ctx, t),
-          "narrow the value to the member that has it (`x.kind == \"...\"` or `x is T`), or declare " .. quoted(name) ..
-            " in every member", { show(ctx, t) })
+          "narrow the value to the member that has it (`x.kind == \"...\"` or `x is T`)" ..
+            Naming.or_declare(ctx, t.members, name), { show(ctx, t) })
         return ctx.invalid
       end
     end
@@ -331,8 +331,12 @@ function Fields.member_read(ctx: Ctx, node: Ast.Node, t: Type, name: string): Ty
     if list == nil then
       report(ctx, "field_unknown", node, (if is_enum(t) then tq(ctx, t) .. " is an enum, a string with no method " else
         "a string has no field " end) .. quoted(name),
-        "call a function of `string` on it: `s:upper()`, `s:sub(i, j)`", { show(ctx, t) })
+        (if decl ~= nil then Refusals.advised(decl, name) else nil end) or
+          "call a function of `string` on it: `s:upper()`, `s:sub(i, j)`", { show(ctx, t) })
       return ctx.invalid
+    end
+    if decl ~= nil then
+      ctx.member_module = decl.module
     end
     if #list > 1 then
       local all: mut {Type} = {}

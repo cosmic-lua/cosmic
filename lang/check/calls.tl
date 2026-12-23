@@ -356,6 +356,7 @@ end
 --- Reports a call with the wrong number of arguments.
 local function arity_error(ctx: Ctx, node: Ast.Node, callee: string, f: Fn, off: integer, n: integer, why: string)
   local np = #f.params - off
+  local fixed = Naming.fixed(ctx, ctx.callee_module)
   local required = 0
   for pos = 1 + off, #f.params do
     if f.params[pos].omittable ~= true then -- checked: nil_not_allowed
@@ -365,8 +366,8 @@ local function arity_error(ctx: Ctx, node: Ast.Node, callee: string, f: Fn, off:
   if why == "too many" then
     report(ctx, "arity", node, callee .. " takes " .. plural(np, "argument") .. ", but " .. tostring(n) .. " " ..
         (if n == 1 then "is" else "are" end) .. " given",
-      "remove the extra " .. (if n - np == 1 then "argument" else "arguments" end) .. ", or declare the parameter in the function " ..
-        "type", { Types.display(f, ctx.binders, ctx.fn_names) })
+      "remove the extra " .. (if n - np == 1 then "argument" else "arguments" end) ..
+        (if fixed then "" else ", or declare the parameter in the function type" end), { Types.display(f, ctx.binders, ctx.fn_names) })
   else
     local missing = f.params[n + off + 1]
     -- A parameter typed `T?` takes nil but is still passed: only `name?: T` lets a call leave it out, and only where every
@@ -385,7 +386,7 @@ local function arity_error(ctx: Ctx, node: Ast.Node, callee: string, f: Fn, off:
     report(ctx, "arity", node, callee .. " takes " .. (if required < np then tostring(required) .. " to " .. plural(np, "argument") else
       plural(required, "argument") end) .. ", but " .. tostring(n) .. " " .. (if n == 1 then "is" else "are" end) .. " given",
       "pass the missing argument " .. tostring((n + 1)) .. (if missing ~= nil then ", " .. tq(ctx, missing.type) else "" end) ..
-        ", or " .. declare, { Types.display(f, ctx.binders, ctx.fn_names) })
+        (if fixed then "" else ", or " .. declare end), { Types.display(f, ctx.binders, ctx.fn_names) })
   end
 end
 
@@ -744,7 +745,7 @@ local function apply_function(ctx: Ctx, node: Ast.Node, callee: string, f: Fn, a
     if pos ~= nil and want ~= nil then
       if missing then
         local fix = "varargs end in nil: take the values into locals and test them (`local a, b = " .. text_of(ctx, last) ..
-          " if b == nil then ... end`), or declare the parameter `name?: T`"
+          " if b == nil then ... end`)" .. (if Naming.fixed(ctx, ctx.callee_module) then "" else ", or declare the parameter `name?: T`" end)
         if strict == true then
           fix = "pass the values explicitly (`" .. callee .. "(..., a, b)`), or count them first (`select(\"#\", ...)` or " ..
             "`#t`) and index each value, since " .. quoted(callee) .. " raises on a conversion that has no value, nil or not"
@@ -1018,6 +1019,8 @@ function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast
     if held == nil and to_any and #bounds == 0 and solver.tainted[i] ~= true and solver.invalid_at[i] ~= true then
       held = store.any
     end
+    -- A guess, so it does not choose among overloads: the candidate after it may fit without one.
+    if held == nil and loud then held = Generics.from_lists(solver, i) end
     if held ~= nil then
       given[#given + 1] = held
     else

@@ -9,9 +9,9 @@
 --- Like `cosmic json` it prints no summary: its standard output is data
 --- (a listing, the paths written) for a pipe or a `$(...)`, and its exit
 --- status says how it went: 0 done, 1 a member that is not in the
---- archive, a name `--json` cannot write, or files that `extract` or `create` would overwrite without
+--- archive, or files that `extract` or `create` would overwrite without
 --- `--force`, 2 a command line it refuses, 5 an archive, an input or an
---- output it cannot use, or an archive it will not unpack. Complaints go
+--- output it cannot use, a name `--json` cannot write, or an archive it will not unpack. Complaints go
 --- to standard error. Its spec's
 --- `bare = true` makes it one of the bare verbs (internal/build/bare.tl).
 
@@ -229,7 +229,7 @@ local function list(file: string, as_json: boolean, to: verb.Io): Outcome
         rows[#rows + 1] = row
       end
       local encoded, encode_why = Json.encode(Json.array(rows), { layout = "expanded" })
-      if encoded == nil then return fail(bare.failed, tostring(encode_why)) end
+      if encoded == nil then return fail(bare.undone, tostring(encode_why)) end
       text = encoded .. "\n"
     else
       local lines: mut {string} = {}
@@ -645,6 +645,18 @@ local function extract_streamed(file: string, source: Stream.Reader, dest: strin
   return print_written(written, to)
 end
 
+--- Makes the directory `dest` and says whether this process did: it did not
+--- where something is there, or where it cannot be made, which is for the
+--- caller to meet and say. The directories above it may be made even so.
+local function made_new(dest: string): boolean
+  local there, _, errno = sys.lstat(dest)
+  if there ~= nil or errno ~= sys.ENOENT then return false end
+  local parents, _ = Fs.mkdirs(Fs.dirname(dest))
+  if not parents then return false end
+  local made, _ = sys.mkdir(dest)
+  return made == true
+end
+
 local function extract(file: string, dest: string, force: boolean, members: {string}, limits: Limits,
                        to: verb.Io): Outcome
   local wanted: mut {string} = {}
@@ -663,6 +675,27 @@ local function extract(file: string, dest: string, force: boolean, members: {str
     return false
   end
   return with_archive(file, to, function(path: string): Outcome
+    -- A directory made here holds nothing to replace, so where no member
+    -- is named there is nothing to look for, and a compressed tar is
+    -- decompressed once. Opened first, so that a file that is no archive
+    -- makes no directory.
+    if #wanted == 0 then
+      local reader, open_why = Archive.open(path)
+      if reader == nil then return fail(bare.undone, trouble_of(file, path, tostring(open_why))) end
+      if made_new(dest) then
+        local written, new_why = Archive.extract(reader, dest, {
+          links = "create",
+          max_bytes = limits.max_bytes,
+          max_entry_bytes = limits.max_entry_bytes,
+        })
+        if written ~= nil then return print_written(written, to) end
+        -- Only a directory nothing was written in goes. Those made above
+        -- it stay, since another extraction may be about to use them.
+        local _, _ = sys.rmdir(dest)
+        return fail(bare.undone, trouble_of(file, path, tostring(new_why)))
+      end
+      local _, _ = reader:close()
+    end
     -- One look first, for what a walk that writes would find too late:
     -- a member that is not in the archive, and files it would replace.
     local entries, why = Archive.list(path)
@@ -692,7 +725,7 @@ local function extract(file: string, dest: string, force: boolean, members: {str
     -- No rollback: [`Archive.extract`] streams entries out as it reads
     -- them, so a refusal partway (an escaping link, a path through a
     -- symlink, a corrupt body) leaves the entries before it written.
-    -- A file is read twice anyway (the look above, then this), and an
+    -- A file is read twice here (the look above, then this), and an
     -- archive that arrives as a stream is staged instead
     -- ([`extract_streamed`]); a file, which is the caller's own, keeps
     -- `tar -x`'s way of extracting into a directory that already holds
@@ -912,7 +945,7 @@ local standard: verb.Io = {
 }
 
 --- Runs the subcommand Flags.dispatch read (`read`), reading and writing through `to`: returns the exit code: 0
---- done, 1 a member that is not there, a name JSON cannot hold or files that would be overwritten, 2 a command line it refuses, 5 a file it
+--- done, 1 a member that is not there or files that would be overwritten, 2 a command line it refuses, 5 a name JSON cannot hold or a file it
 --- cannot read, pack, unpack or write.
 local function run_read(read: verb_spec.Read, to: verb.Io): integer
   local complain = bare.complainer("archive", to.err)
@@ -984,7 +1017,7 @@ verb.spec = {
   parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
   takes = "a subcommand and its paths",
-  exits = "`archive` prints its listing or the paths it wrote, and exits 0 when done, 1 for a member that is not there, a name JSON cannot hold or files it would overwrite, 2 for a command line it refused, 5 for a file it could not read, pack or write, or an archive it refused to unpack.",
+  exits = "`archive` prints its listing or the paths it wrote, and exits 0 when done, 1 for a member that is not there or files it would overwrite, 2 for a command line it refused, 5 for a file it could not read, pack or write, a name JSON cannot hold, or an archive it refused to unpack.",
   passthrough = "its output is data for a pipe, so its exit status is the verdict (cmd/cosmic/archive_test.tl)",
 }
 
