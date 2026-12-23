@@ -356,6 +356,7 @@ The other workflows, by job, run:
 - ci-images.yml: `image-build` and `image-publish`, [`ci/images.tl`]
 - zig-mirrors.yml `check`: `zig-mirrors`, [`ci/zig_mirrors.tl`]
 - zig-mirrors.yml `copy`: `zig-copy`, [`ci/zig_copy.tl`]
+- probe-branches.yml `sweep`: `probe-branches`, [`ci/probe_branches.tl`]
 - bench.yml `bench`: `ceilings-base` and `zig-restat`
 - agent-eval.yml `eval`: `identity-run`, [`ci/identity.tl`]
 
@@ -732,6 +733,7 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/prerelease_follow.tl`]: prerelease_follow.tl
 [`ci/prerelease_gate.tl`]: prerelease_gate.tl
 [`ci/prerelease_sweep.tl`]: prerelease_sweep.tl
+[`ci/probe_branches.tl`]: probe_branches.tl
 [`ci/ref_caches.tl`]: ref_caches.tl
 [`ci/release_promote.tl`]: release_promote.tl
 [`ci/run-local`]: run-local

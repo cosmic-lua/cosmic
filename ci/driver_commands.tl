@@ -26,6 +26,7 @@ local Prerelease = require("ci.prerelease")
 local PrereleaseFollow = require("ci.prerelease_follow")
 local PrereleaseGate = require("ci.prerelease_gate")
 local PrereleaseSweep = require("ci.prerelease_sweep")
+local ProbeBranches = require("ci.probe_branches")
 local ReleasePromote = require("ci.release_promote")
 local Runs = require("ci.runs")
 local State = require("ci.state")
@@ -157,6 +158,8 @@ local commands: {string:Command} = {
     usage = "", handler = PrereleaseGate.command },
   ["prerelease-sweep"] = { about = "each hour, publish or retry the newest full run follow started, which fires no workflow_run",
     usage = "", handler = PrereleaseSweep.command },
+  ["probe-branches"] = { about = "each day, delete the claude/probe-* branches last pushed over a day ago",
+    usage = "", handler = ProbeBranches.command },
   ["release-promote"] = { about = "each Monday, make the newest prerelease the latest release",
     usage = "", handler = ReleasePromote.command },
   ["unentered-join"] = { about = "fail for a C function none of a suite's shares entered, from each share's list",
