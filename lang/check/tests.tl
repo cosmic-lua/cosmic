@@ -271,7 +271,7 @@ function Tests.tag_field(ctx: Ctx, list: {Type}): string?, {string}?
   if first == nil or not ((first.tag == "named")) or first.decl.body == nil then
     return nil, nil
   end
-  for _, f in ipairs(TableLiterals.fields_of(ctx, first.decl)) do
+  for _, f in ipairs(Declarations.fields_of(ctx.store, ctx.judge, first.decl)) do
     local values: mut {string} = {}
     local seen: mut {string: boolean} = {}
     local apart = true

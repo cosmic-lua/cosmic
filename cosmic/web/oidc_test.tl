@@ -209,6 +209,10 @@ local function app_of(p: Provider, extra?: Extra): Web.App
         session:set("theme", "kept")
         return Web.empty()
       end),
+      Web.post("/bind", function(req: Web.Request): Web.Response
+        Session.of(req):bind_subject("account-1")
+        return Web.empty()
+      end),
       Web.get("/passkey", function(req: Web.Request): Web.Response
         local session = Session.of(req)
         return Web.text(tostring(session:get("_passkey") ~= nil) .. " " .. (session:get_string("theme") or "-"))
@@ -610,6 +614,21 @@ local function test_a_login_takes_the_place_of_a_passkey_s()
   assert(client:get("/passkey"):text() == "false kept")
 end
 
+--- The session is the provider's user's, and no longer the passkey's, whose login is gone; the app's own binding stays.
+local function test_a_login_s_session_ends_by_the_provider_s_user()
+  for _, case in ipairs({ { "YQ", "0" }, { "user-1", "1" }, { "account-1", "1" } }) do
+    local user, ended = assert(case[1]), assert(case[2])
+    local p = provider_new()
+    local store = assert(SessionSqlite.store((assert(Sqlite.memory()))))
+    local client = browser(app_of(p, { store = store }))
+    assert(client:post("/passkey").status == 204)
+    assert(client:post("/bind").status == 204)
+    assert(callback(client, start(client, p)).status == 303)
+    assert(tostring(assert(SessionSqlite.destroy_subject(store, user))) == ended, user)
+    assert(client:get("/"):text() == (if ended == "1" then "nobody" else "user-1 ada@example.com Ada" end))
+  end
+end
+
 local function test_a_fifth_login_drops_the_oldest()
   local p = provider_new()
   local client = browser(app_of(p))
@@ -948,6 +967,25 @@ local function test_trades_from_one_address_are_limited()
   assert(callback(client, state).status == 429)
   p.now = p.now + 60
   assert(callback(client, state).status == 303)
+end
+
+--- One host commonly holds a whole IPv6 /64: its addresses are one client, which cannot use up the limit of all.
+local function test_trades_from_one_ipv6_network_are_limited_as_one()
+  local p = provider_new()
+  p.token_status = 400
+  local app = app_of(p)
+  local function trade(host: string): integer
+    local client, peer = browser(app), Net.tcp(host, 50000)
+    local location = assert(client:get("/auth/login", { peer = peer }).redirect_location)
+    local state = assert(Url.query_first(query_of(location), "state"))
+    return client:get("/auth/callback", { query = { state = state, code = "x" }, peer = peer }).status
+  end
+  for i = 1, 10 do
+    assert(trade(("2001:db8:1:2::%x"):format(i)) == 401)
+  end
+  assert(trade("2001:db8:1:2:ffff::1") == 429)
+  assert(trade("2001:db8:1:3::1") == 401, "another network is another client")
+  assert(p.fetched[TOKEN] == 11, p.fetched[TOKEN])
 end
 
 --- Logins that succeed count for their address alone: many addresses

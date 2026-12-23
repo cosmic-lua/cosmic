@@ -201,9 +201,13 @@ local function test_the_config_travels_as_one_line_and_reads_back()
   local routed = assert(RelayConfig.decode(RelayConfig.encode({ grants = { "100.64.0.3:5432" }, own_addresses = {},
     name_servers = { "[::1]:53" }, log = "null", routed = { "100.64.0.3:5432" }, route_fd = 5 })))
   assert(table.concat(assert(routed.routed), ",") == "100.64.0.3:5432" and routed.route_fd == 5)
-  assert(bare.routed == nil and bare.route_fd == nil)
+  assert(bare.routed == nil and bare.route_fd == nil and bare.asks == nil and routed.asks == nil)
+  local asks = assert(RelayConfig.decode(RelayConfig.encode({ grants = { "a.test:1" }, own_addresses = {},
+    name_servers = { "[::1]:53" }, log = "null", asks = true, route_fd = 5 })))
+  assert(asks.asks == true and asks.route_fd == 5 and asks.routed == nil)
   for _, malformed in ipairs({ "grants=a&own_addresses=&name_servers=%5B%3A%3A1%5D%3A53&log=null&routed=a%3A1",
       "grants=a&own_addresses=&name_servers=%5B%3A%3A1%5D%3A53&log=null&route_fd=5",
+      "grants=a&own_addresses=&name_servers=%5B%3A%3A1%5D%3A53&log=null&asks=1",
       "grants=a&own_addresses=&name_servers=%5B%3A%3A1%5D%3A53&log=null&routed=a%3A1&route_fd=2" }) do
     local none, why = RelayConfig.decode(malformed)
     assert(none == nil and why:find("route", 1, true) ~= nil, malformed .. ": " .. why)

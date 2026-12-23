@@ -27,29 +27,11 @@ local ZigRestat = require("ci.zig_restat")
 local String = require("cosmic.string")
 
 local record Orchestration
-  --- A unit of fixture work for [`run_groups`]. `run` does it whole in this
-  --- process, in order with the rest (the serial path). `start` spawns it
-  --- ([`Runner.spawn`]) for the lanes; once it has ended `finish` is
-  --- given its reaped outcome, replays its retained log whole and records
-  --- it, and returns its status; `abandon` is given the outcome of a group
-  --- stopped before it ended, and replays what it logged.
-  record Group
-    name: string
-    run: function(): integer
-    start: function(): Runner.Running
-    finish: function(outcome: Runner.Outcome): integer
-    abandon: function(outcome: Runner.Outcome)
-  end
   stands: function(env: {string:string}): boolean
   --- A gating suite's `cosmic test` words and its environment.
   record SuiteRun
     words: {string}
     env: {string:string}
-  end
-  --- How many lanes of fixtures, high and low, the environment asks for; nil where it asks none.
-  record Lanes
-    high?: integer
-    low?: integer
   end
   test_words: function(env: {string:string}): {string}
   deadlined: function(env: {string:string}, timeout_ns: integer, margin_ns: integer): {string:string}
@@ -61,24 +43,14 @@ local record Orchestration
   fixture_run: function(source: string, env: {string:string}, tmpdir: string,
     compiles: string): {string:string}
   say_figures: function(name: string, directory: string, to?: integer): integer
-  fixture_project: function(driver: string, work: string, group?: string): string
+  fixture_project: function(driver: string, work: string): string
   forget_run: function(env: {string:string}): {string:string}
   suite_run: function(extra?: {string:string}): SuiteRun
   suite_verdicts: function(env: {string:string}, name: string): string
   darwin_modules: function(text: string): {string}
   darwin_words: function(words: {string}, modules: {string}): {string}?
   native_ran_every: function(text: string, code: integer): boolean
-  replay: function(out: string, err: string, to_out?: integer, to_err?: integer): boolean
   ended_line: function(phase: string, outcome: Runner.Outcome): string
-  fixture_lanes: function(env: {string:string}, cpus: integer): Lanes
-  run_groups: function(high: Orchestration.Group, low: {Orchestration.Group},
-    lanes: boolean): integer
-  --- `group`, named as running from its start until it finishes or is
-  --- abandoned ([`Failures.begin`]), and a failed run's lines kept
-  --- ([`Failures.keep`]) as `phase`'s. `files` returns the files its
-  --- output goes to.
-  watched_group: function(group: Orchestration.Group, phase: string,
-    files: function(): (string, string)): Orchestration.Group
 end
 
 local given, named = ContextEnv.given, ContextEnv.variable
@@ -476,17 +448,15 @@ local function step(c: Context, phase: string,
   return Runner.step(runner, phase, work).code
 end
 
---- Says a retained log whole, stdout then stderr (to `to_out` and `to_err`,
---- the process's own by default), as `logged` does after its command. False,
---- with the trouble said on stderr, when it could not.
-function Orchestration.replay(out: string, err: string, to_out?: integer,
-                              to_err?: integer): boolean
+--- Says a retained log whole, stdout then stderr, as `logged` does after
+--- its command. False, with the trouble said on stderr, when it could not.
+local function replay(out: string, err: string): boolean
   local replay_ok = named("COSMIC_CI_SELFTEST_REPLAY_FAILURE") ~= "true"
   if replay_ok then
-    local out_ok, _ = Fs.put(to_out or Fs.stdout, read(out))
+    local out_ok, _ = Fs.put(Fs.stdout, read(out))
     replay_ok = out_ok == true
     if replay_ok then
-      local err_ok, _ = Fs.put(to_err or Fs.stderr, read(err))
+      local err_ok, _ = Fs.put(Fs.stderr, read(err))
       replay_ok = err_ok == true
     end
   end
@@ -495,8 +465,6 @@ function Orchestration.replay(out: string, err: string, to_out?: integer,
   end
   return replay_ok
 end
-
-local replay = Orchestration.replay
 
 --- Says the figures a fixture called `name` left in `directory`
 --- ([`Fixture.figures_variable`]), one line each, `name: line`, to `to`
@@ -604,50 +572,6 @@ local function watched(c: Context, phase: string, command: {string},
       outcome.code == TREE_REFUSED and String.ends_with(command[1] or "", "/bin/zig"))
   end
   return outcome.code
-end
-
---- What [`Failures.begin`] named a watched group's run by, while it runs.
-local record Named
-  mut running?: string
-end
-
-function Orchestration.watched_group(group: Orchestration.Group, phase: string,
-                                     files: function(): (string, string)): Orchestration.Group
-  local held: Named = {}
-  local function done()
-    local name = held.running
-    if name ~= nil then
-      held.running = nil
-      Failures.done(name)
-    end
-  end
-  return {
-    name = group.name,
-    run = group.run,
-    start = function(): Runner.Running
-      -- Named before it starts, so no moment of its run goes unnamed.
-      local out, err = files()
-      held.running = Failures.begin(phase, out, err)
-      local ran, running = pcall(group.start)
-      if not ran then
-        done()
-        error(running, 0)
-      end
-      return running
-    end,
-    finish = function(outcome: Runner.Outcome): integer
-      done()
-      if outcome.code ~= 0 then
-        local out, err = files()
-        Failures.keep(phase, read_or_empty(out) .. "\n" .. read_or_empty(err) .. ended_line(phase, outcome))
-      end
-      return group.finish(outcome)
-    end,
-    abandon = function(outcome: Runner.Outcome)
-      done()
-      group.abandon(outcome)
-    end,
-  }
 end
 
 local function checked(c: Context, phase: string, command: {string},
@@ -883,14 +807,12 @@ local function copy_flat_dir(source: string, destination: string, data: boolean)
 end
 
 --- The fixture project beneath `work`, made afresh from the namespace of
---- `driver` (ci/driver.tl) and the fixtures beside it: the shared one, or
---- where `group` is given (a fixture's source name) the group's own, so
---- groups running at once never remove one another's. Its build
+--- `driver` (ci/driver.tl) and the fixtures beside it. Its build
 --- directory goes with it ([`BuildPaths.driven`]): that is outside the
 --- project, named by its path, so the fixture before at the same path
 --- would otherwise leave its build and what [`place`] put there.
-function Orchestration.fixture_project(driver: string, work: string, group?: string): string
-  local project = work .. "/fixture-project" .. (if group then "-" .. group else "" end)
+function Orchestration.fixture_project(driver: string, work: string): string
+  local project = work .. "/fixture-project"
   local driver_namespace = Fs.dirname(driver)
   local fixtures_source = driver_namespace .. "/fixtures"
   assert(Fs.remove_tree(project))
@@ -1087,32 +1009,17 @@ local record Prepared
   figures: string
 end
 
---- What a fixture group has prepared, once it has started.
-local record FixtureHeld
-  mut prepared?: Prepared
-  --- When its run was started ([`Clock.monotonic_ns`]).
-  mut started_ns?: integer
-end
-
---- Where the fixture `name` keeps its output and diagnostics, under `work`.
-local function fixture_diagnostics(work: string, name: string): string
-  return work .. "/fixture-test-diagnostics/" .. name
-end
-
---- Makes the fixture `spec`'s project (a group's own where `group` is
---- given, [`Orchestration.fixture_project`]), places its inputs and its diagnostics
---- directory, and says what to run: `jobs` workers where given, else the
---- runner's default.
-local function prepare_fixture(c: Context, work: string, spec: FixtureSpec,
-                               group?: string, jobs?: integer): Prepared
+--- Makes the fixture `spec`'s project ([`Orchestration.fixture_project`]),
+--- places its inputs and its diagnostics directory, and says what to run.
+local function prepare_fixture(c: Context, work: string, spec: FixtureSpec): Prepared
   local name, source = spec.name, spec.source
   assert(name:match("^[%w-]+$"), "invalid fixture test name")
   assert(source:match("^[%w_]+$"), "invalid fixture test source")
   local setup = spec.setup
   if setup then setup() end
-  local project = Orchestration.fixture_project(c.driver, work, group)
+  local project = Orchestration.fixture_project(c.driver, work)
   place(project, spec.placements or {})
-  local diagnostics = fixture_diagnostics(work, name)
+  local diagnostics = work .. "/fixture-test-diagnostics/" .. name
   mkdir(diagnostics)
   mkdir(diagnostics .. "/tmp")
   mkdir(diagnostics .. "/figures")
@@ -1137,12 +1044,7 @@ local function prepare_fixture(c: Context, work: string, spec: FixtureSpec,
     own["COSMIC_FIXTURE_PLACED"] = table.concat(kinds, ",")
   end
   local env = environment(Maps.with(own, spec.extra))
-  local command = { Launch.cosmic() or assert(Proc.executable()), "test" }
-  if jobs then
-    command[#command + 1] = "--jobs"
-    command[#command + 1] = tostring(jobs)
-  end
-  command[#command + 1] = "fixtures/" .. source .. "_test.tl"
+  local command = { Launch.cosmic() or assert(Proc.executable()), "test", "fixtures/" .. source .. "_test.tl" }
   return { project = project, command = command,
     out = diagnostics .. "/test.out", err = diagnostics .. "/test.err",
     figures = diagnostics .. "/figures",
@@ -1168,48 +1070,6 @@ local function fixture_test(c: Context, work: string, name: string,
                             placements?: {Placement}): integer
   return fixture_run_spec(c, work, { name = name, source = source,
     timeout_ns = timeout_ns, extra = extra, placements = placements })
-end
-
---- The fixture `spec` as a [`Orchestration.Group`] for [`run_groups`]. Its
---- project is its own (named for its source), and its `cosmic test` runs
---- `jobs` workers where given. Its log is retained in files and said whole
---- when the group ends, as `logged` says it, so the suite summary a reader
---- or [`record_suite`] parses is unbroken by another group's output.
-local function fixture_group(c: Context, work: string, spec: FixtureSpec,
-                             jobs?: integer): Orchestration.Group
-  -- The preparation, once the group has started.
-  local held: FixtureHeld = {}
-  return Orchestration.watched_group({
-    name = spec.name,
-    run = function(): integer return fixture_run_spec(c, work, spec) end,
-    start = function(): Runner.Running
-      local made = prepare_fixture(c, work, spec, spec.source, jobs)
-      held.prepared = made
-      held.started_ns = Clock.monotonic_ns()
-      local runner, request = request_for(c, made.command, spec.timeout_ns,
-        made.project, made.env, made.out, made.err)
-      return Runner.spawn(runner, "fixture: " .. spec.name, request)
-    end,
-    finish = function(outcome: Runner.Outcome): integer
-      local made = assert(held.prepared, "fixture group finished before it started")
-      local replay_ok = replay(made.out, made.err)
-      if outcome.code == 0 then assert(replay_ok, "could not replay retained output") end
-      say_bound(spec.name, assert(held.started_ns), spec.timeout_ns)
-      Orchestration.say_figures(spec.name, made.figures)
-      record_suite(c, "fixture " .. spec.name, outcome.code, made.out)
-      return outcome.code
-    end,
-    abandon = function(_: Runner.Outcome)
-      local begun = held.prepared
-      if begun ~= nil then
-        replay(begun.out, begun.err)
-        Orchestration.say_figures(spec.name, begun.figures)
-      end
-    end,
-  }, "fixture: " .. spec.name, function(): (string, string)
-    local diagnostics = fixture_diagnostics(work, spec.name)
-    return diagnostics .. "/test.out", diagnostics .. "/test.err"
-  end)
 end
 
 --- The checked core, verified on every leg -- its manifest entry in the
@@ -2383,93 +2243,6 @@ function Orchestration.seed_compiles(env: {string:string},
   return true, ""
 end
 
---- The workers of the two lanes the fixtures run in at once
---- ([`run_groups`]), high and low, when `env` asks for them
---- (COSMIC_CI_FIXTURE_BUDGET=run) and `cpus` allow two: the high lane's
---- `--jobs` is all processors but one, the low lane's one, so together they
---- never claim more workers than processors. Nil when the fixtures run one
---- after another, as they always did.
-function Orchestration.fixture_lanes(env: {string:string}, cpus: integer): Orchestration.Lanes
-  if given(env, "COSMIC_CI_FIXTURE_BUDGET") ~= "run" or cpus < 2 then return {} end
-  return { high = cpus - 1, low = 1 }
-end
-
---- Where the lanes of [`Orchestration.run_groups`] stand: the last group's
---- status and the index of the next low group to start.
-local record Progress
-  mut status: integer
-  mut next_low: integer
-end
-
---- Runs `high`, then each of `low`, one after another, and returns the first
---- nonzero status (0 for all well), the rest not started. With `lanes`, `high`
---- runs beside the low groups, which run in turn: whichever of the two
---- lanes' groups ends first is reaped and its log said whole, so output
---- never interleaves. Each group keeps the timeout it was spawned
---- with. A nonzero status, a timeout or an error in either lane stops the
---- other lane's group, process group included, and reaps it
---- ([`Runner.stop`]) before this returns or raises; no group is left
---- running or unobserved, and nothing is started after a failure. The caller
---- does what must follow every group (the product's checks, attest)
---- only on a 0.
-function Orchestration.run_groups(high: Orchestration.Group,
-                                  low: {Orchestration.Group}, lanes: boolean): integer
-  if not lanes then
-    local status = high.run()
-    if status ~= 0 then return status end
-    for _, group in ipairs(low) do
-      status = group.run()
-      if status ~= 0 then return status end
-    end
-    return 0
-  end
-  local active: mut {Runner.Running} = {}
-  local owner: mut {Runner.Running:Orchestration.Group} = {}
-  local in_low: mut {Runner.Running:boolean} = {}
-  local function begin(group: Orchestration.Group, is_low: boolean)
-    local running = group.start()
-    active[#active + 1] = running
-    owner[running] = group
-    in_low[running] = is_low
-  end
-  local run: Progress = { status = 0, next_low = 1 }
-  local ran, failure = pcall(function(): boolean
-    begin(high, false)
-    local first = low[1]
-    if first ~= nil then
-      begin(first, true)
-      run.next_low = 2
-    end
-    while #active > 0 and run.status == 0 do
-      local done = Runner.wait_any(active)
-      for index, running in ipairs(active) do
-        if running == done then
-          table.remove(active, index)
-          break
-        end
-      end
-      local group = owner[done]
-      run.status = assert(group).finish(Runner.reap(done))
-      local following = low[run.next_low]
-      if run.status == 0 and in_low[done] == true and following ~= nil then
-        run.next_low = run.next_low + 1
-        begin(following, true)
-      end
-    end
-    return true
-  end)
-  for _, running in ipairs(active) do
-    local outcome = Runner.stop(running)
-    local abandoned, trouble = pcall(function(): boolean
-      assert(owner[running]).abandon(outcome)
-      return true
-    end)
-    if not abandoned and ran then ran, failure = false, trouble end
-  end
-  if not ran then error(failure, 0) end
-  return run.status
-end
-
 --- Whether the self-driven fixture's boot of the tree by the product runs (`run`) or not (`skip`), given `env`, the
 --- driver's: COSMIC_CI_SELF_BOOT, which ci.yml sets to `skip` on a pull request and a train; unset, `run`.
 function Orchestration.self_boot(env: {string:string}): string
@@ -2516,9 +2289,9 @@ local function phase_fixtures(p: PlatformContext): integer
   if s ~= 0 then return s end
   -- The fixed-point regression is the slowest fixture on every leg
   -- (`fixed_point_test_timeout_ns` says why), and what it checks, that the compiler compiles itself to
-  -- itself, is the same on every platform. So no gating run runs it (ci.yml sets
-  -- COSMIC_CI_FIXED_POINT=skip); main's Sunday scheduled run, and a
-  -- dispatch with ci.yml's `fixed_point` input, run it on every leg.
+  -- itself, is the same on every platform. So a train runs it on one leg (its `product` job, which ends minutes
+  -- before its suites), and a pull request does not (ci.yml sets COSMIC_CI_FIXED_POINT=skip); main's Sunday
+  -- scheduled run, and a dispatch with ci.yml's `fixed_point` input, run it on every leg.
   if named("COSMIC_CI_FIXED_POINT") == "skip" then
     local _, _ = Fs.put(Fs.stderr, "fixture: fixed-point-regression: skipped on this leg " ..
         "(COSMIC_CI_FIXED_POINT=skip)\n")
@@ -2540,28 +2313,18 @@ local function phase_fixtures(p: PlatformContext): integer
       })
     if s ~= 0 then return s end
   end
-  -- What is left is independent of one another: each fixture has a
-  -- project of its own ([`fixture_group`]) and reads prepared inputs. Run
-  -- one after another, the one-test self-driven fixture leaves the
-  -- processors idle beside the small groups' tail (#2778); with
-  -- COSMIC_CI_FIXTURE_BUDGET=run it runs beside them in a lane of
-  -- processors - 1 workers, and they in one of 1, the total never more
-  -- than the processors ([`fixture_lanes`]). Each keeps its own timeout.
-  local lanes = Orchestration.fixture_lanes(Env.all(), Proc.cpu_count())
-  local high_jobs, low_jobs = lanes.high, lanes.low
   local launcher_placements: {Placement} = {
     { kind = "product", from = product, only = { "prefix" } },
     { kind = "launcher", from = contract .. "/launcher" } }
-  local high = fixture_group(c, work, { name = "self-driven-regression",
+  local specs: mut {FixtureSpec} = { { name = "self-driven-regression",
     source = "self_driven", timeout_ns = self_driven_test_timeout_ns, extra = {
       COSMIC_FIXTURE_SOURCE = source,
       COSMIC_FIXTURE_PRODUCT = product,
       COSMIC_FIXTURE_SELF_BOOT = Orchestration.self_boot(Env.all()),
       COSMIC_TEST_TIMEOUT = self_driven_per_test_timeout_s,
-    } }, high_jobs)
-  local low: mut {Orchestration.Group} = {}
+    } } }
   local function add(spec: FixtureSpec)
-    table.insert(low, fixture_group(c, work, spec, low_jobs))
+    specs[#specs + 1] = spec
   end
   add({ name = "runtime-regression", source = "runtime",
     timeout_ns = runtime_test_timeout_ns, extra = {},
@@ -2586,8 +2349,10 @@ local function phase_fixtures(p: PlatformContext): integer
     extra = { COSMIC_TEST_TIMEOUT = identity_per_test_timeout_s },
     placements = { { kind = "product", from = product, only = { "prefix" } },
       { kind = "runtime", from = runtime } } })
-  s = Orchestration.run_groups(high, low, high_jobs ~= nil)
-  if s ~= 0 then return s end
+  for _, spec in ipairs(specs) do
+    s = fixture_run_spec(c, work, spec)
+    if s ~= 0 then return s end
+  end
   -- The product fixture ran on these bytes in assemble
   -- (product-verification); run again on the same bytes and inputs, it
   -- would check nothing more than that none of them moved since.

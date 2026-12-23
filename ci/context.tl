@@ -39,8 +39,6 @@ local record Context
     "COSMIC_CI_DECLARED_KEYS"
     --- The run's event, as its suites take it (ci.orchestration's `stands`).
     "COSMIC_CI_EVENT"
-    --- "run" gives the fixtures lanes of their own.
-    "COSMIC_CI_FIXTURE_BUDGET"
     --- How many legs' products the provenance join expects.
     "COSMIC_CI_PRODUCTS"
     --- "1" makes an unheld sandbox a failure.

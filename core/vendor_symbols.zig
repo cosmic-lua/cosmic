@@ -351,6 +351,7 @@ pub const used = [_][]const u8{
     "SSL_CTX_set_alpn_select_cb",
     "SSL_CTX_set_cert_cb",
     "SSL_CTX_set_cert_store",
+    "SSL_CTX_set_cert_verify_callback",
     "SSL_CTX_set_ciphersuites",
     "SSL_CTX_set_default_read_buffer_len",
     "SSL_CTX_set_max_proto_version",
