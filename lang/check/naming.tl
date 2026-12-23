@@ -228,16 +228,14 @@ function Naming.library_member(ctx: Ctx, members: {Type}): string?
 end
 
 --- `, or declare <name> in every member` for a fix about a name some of `members` lack, or "" where the program cannot edit
---- the declaration of one that lacks it.
+--- the declaration of one that lacks it. No program declares a member of a text: its functions are the library `string`'s,
+--- and a read of a field never finds them.
 function Naming.or_declare(ctx: Ctx, members: {Type}, name: string): string
   for _, m in ipairs(members) do
-    local text = Context.is_text(m)
-    local held = if text then ctx.program.globals["string"] else nil end
-    local decl = if held ~= nil then held.decl elseif (m.tag == "named") then m.decl else nil end
-    if decl == nil then
+    if Context.is_text(m) or not (m.tag == "named") then
       return ""
-    elseif text or Naming.fixed(ctx, decl.module) then
-      local index = members_index(ctx, decl, (m.tag == "named") and not text and m.value)
+    elseif Naming.fixed(ctx, m.decl.module) then
+      local index = members_index(ctx, m.decl, m.value)
       if index == nil or index.by_name[name] == nil then
         return ""
       end

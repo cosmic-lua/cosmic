@@ -97,6 +97,11 @@ local function test_a_member_of_a_union_the_program_cannot_edit_is_only_narrowed
   local text = "local record Own\n  a: integer\nend\nlocal function f(v: string | Own): any\n  return v.nothing\nend\nprint(f)\n"
   local _, of_text = told(text)
   assert(not has(of_text, "declare"), of_text)
+  -- nor where the library `string` has the name, which neither a field nor a method of the program's own can join
+  for _, read in ipairs({ "v.upper", "v:upper()" }) do
+    local _, held = told((text:gsub("v%.nothing", read)))
+    assert(has(held, "narrow the value") and not has(held, "declare"), held)
+  end
   local _, own = told((source:gsub("cosmic%.box", "own.box")), "own.box")
   assert(has(own, "or declare `kind` in every member"), own)
 end
