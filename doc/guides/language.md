@@ -415,7 +415,8 @@ print(count("[1, 2, 3]"))
 nothing reports. Four ways to read that name the case instead (`index_may_be_nil`, `cosmic docs index_may_be_nil`).
 
 A loop `for i = 1, #xs do` counts the keys of `xs`, and in its body `xs[i]` is a `T`. It holds when the loop starts at a
-literal of 1 or more, steps by 1 or not at all, and runs to `#xs` of a local `xs`, and the body cannot change `xs`. Where other code may name `xs`, that means:
+literal of 1 or more, steps by a literal of 1 or more or not at all, and runs to `#xs` of a local `xs`, and the body cannot
+change `xs`. So does a loop that counts down, `for i = #xs, 1, -1 do`, to a literal of 1 or more by a negative literal. Where other code may name `xs`, that means:
 
 - It calls only functions that run no code of the program. `assert` and `type` run none, whatever they are given.
   `print`, `tostring`, `tonumber`, `select`, `rawlen`, `string.*`, `math.*`, `utf8.*`, `table.concat`,
@@ -439,7 +440,7 @@ shorten `xs`, and its line.
 A function made in the body may run later, when `xs` is shorter, so a read inside one is still `T?`. `xs` is a name,
 not a field: `r.items` is not counted, so copy it to a local. `ipairs` gives a `T` as well.
 
-The loop holds the keys beside its index too. In `for i = a, #xs - b do`, with `a` and `b` literals, `xs[i - c]` and
+The loop holds the keys beside its index too. In `for i = a, #xs - b do` or `for i = #xs - b, a, -1 do`, with `a` and `b` literals, `xs[i - c]` and
 `xs[i + c]` are a `T` for a literal `c` where the bounds of the loop keep the key inside the array: for `xs[i - c]`, `a - c`
 is 1 or more; for `xs[i + c]`, `c` is at most `b`. So `for i = 2, #xs - 1 do` reads `xs[i - 1]`, `xs[i]` and `xs[i + 1]`.
 

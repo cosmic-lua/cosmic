@@ -215,14 +215,12 @@ function Fuzz.tail(path: string): {string}?
       block_end = block_start
     end
     for i = #spans, 1, -1 do
-      local span = spans[i]
-      if span ~= nil then
-        local line = ""
-        if span.last > span.first then
-          line = at(span.first, math.min(cut, span.last - span.first))
-        end
-        tailed.lines[#tailed.lines + 1] = line
+      local span = spans[i]!
+      local line = ""
+      if span.last > span.first then
+        line = at(span.first, math.min(cut, span.last - span.first))
       end
+      tailed.lines[#tailed.lines + 1] = line
     end
   end)
   local closed, trouble = Fs.close(fd)
