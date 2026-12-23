@@ -333,17 +333,31 @@ local function test_requests_split_at_every_byte()
 end
 
 local function test_a_hosts_name_does_not_choose_the_reply()
-  local unknown = Failure.new("no node or service of the tailnet is named unreachable.example.ts.net")
-  Net.with_loopback(function(near: Net.Conn)
-    Proxy.serve(near, { dial = function(_: string, _: integer, _: integer): (Net.Conn) | (nil, Failure)
-      return nil, unknown
-    end })
-  end, function(port: integer)
-    local asked <close> = client(port)
-    assert(asked:write("\5\1\0" .. "\5\1\0\3\26unreachable.example.ts.net\0\22"))
-    local got, _ = read_to_end(asked)
-    assert(got:sub(1, 4) == "\5\0\5\4", Codec.hex(got))
-  end)
+  local record Case
+    host: string
+    why: string
+    reply: string
+  end
+  local missing <const> = "no node or service of the tailnet is named "
+  local cases: {Case} = {
+    { host = "unreachable.example.ts.net", why = missing .. "unreachable.example.ts.net", reply = "\4" },
+    { host = "refused", why = missing .. "refused", reply = "\4" },
+    { host = "refused", why = "dial refused:22: Network is unreachable", reply = "\3" },
+    { host = "d", why = "100.64.0.3:22: Connection refused", reply = "\5" },
+    { host = "ref", why = "connection refused", reply = "\5" },
+  }
+  for _, case in ipairs(cases) do
+    Net.with_loopback(function(near: Net.Conn)
+      Proxy.serve(near, { dial = function(_: string, _: integer, _: integer): (Net.Conn) | (nil, Failure)
+        return nil, Failure.new(case.why)
+      end })
+    end, function(port: integer)
+      local asked <close> = client(port)
+      assert(asked:write("\5\1\0" .. "\5\1\0\3" .. string.char(#case.host) .. case.host .. "\0\22"))
+      local got, _ = read_to_end(asked)
+      assert(got:sub(1, 4) == "\5\0\5" .. case.reply, case.why .. ": " .. Codec.hex(got))
+    end)
+  end
 end
 
 local function test_a_half_close_passes_through()

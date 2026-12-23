@@ -505,10 +505,13 @@ end
 local function failed(host: string, why: Failure): Front.Refusal
   local words = tostring(why)
   if Proxy.is_outside(why) then return Front.refusal(words, 403, "not_allowed") end
-  -- The client chose the host's name, which may hold words that would
-  -- choose the reply.
-  local cause = words:gsub(host:gsub("%W", "%%%0"), "")
-  return Front.unreached(words, if why.message == Poll.TIMEOUT then why.message else cause end)
+  if why.message == Poll.TIMEOUT then return Front.unreached(words, why.message) end
+  -- The client chose the host's name, whose words must not choose the
+  -- reply: a message that ends by naming it gives no cause, and the cause
+  -- of any other is past its last ": ", which no host holds.
+  local named = "named " .. host
+  local cause = if words:sub(-#named) == named then "" else words:match("^.*: (.*)$") or words end
+  return Front.unreached(words, cause)
 end
 
 --- A reply of the proxy's own page, `body` of type `kind`.
@@ -731,7 +734,7 @@ function Proxy.serve(conn: Net.Conn, opts: Proxy.Options)
     end
     -- A client sends its credential once asked: no news until it is wrong.
     if refused.cause ~= "unauthenticated" then
-      run.log(("refused %s request: %s"):format(if protocol == "socks5" then "a SOCKS5" else "an HTTP" end, refused.reason))
+      run.log(("refused %s request: %s"):format(if protocol == "socks5" then "a SOCKS5" else "a" end, refused.reason))
     end
     Front.refuse(conn, protocol, refused, run.terms)
     return
