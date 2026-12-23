@@ -17,7 +17,6 @@ local Derp = require("cosmic.tailnet.derp")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
-local H2 = require("cosmic.http.h2")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local Key = require("cosmic.key")
@@ -466,11 +465,6 @@ local class FakeClient is Control.Client
   --- register on it fails.
   mut dead: boolean
 
-  function challenge(self): string
-    local _ = self
-    return ""
-  end
-
   function register(self, opts: Control.RegisterOptions): (Control.Registration) | (nil, Failure)
     local world = self.world
     world.limits[#world.limits + 1] = opts.timeout_ns ~= nil
@@ -615,7 +609,7 @@ local class FakeClient is Control.Client
     while not p.closed do
       while #p.queue > 0 and not world.silent and world.withheld[p.key] == nil do
         local text = table.remove(p.queue, 1)!
-        local netmap, why = p.session:apply(text)
+        local netmap, why = p.session:apply(assert(Json.decode_object(text, { null_value = Json.null })))
         if netmap == nil then error(tostring(why)) end
         if netmap ~= false then opts.on_netmap!(netmap) end
       end
@@ -669,12 +663,6 @@ local class FakeClient is Control.Client
     end
     world.txt[name] = value
     return true
-  end
-
-  function post(self, _path: string, _body: string, _node_key?: Key.Public, _timeout_ns?: integer):
-      (H2.Response) | (nil, Failure)
-    local _ = self
-    return nil, Failure.new("not here")
   end
 
   function close(self): (true) | (nil, Failure)
