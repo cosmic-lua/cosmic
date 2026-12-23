@@ -1827,7 +1827,7 @@ local function links_finder(db: Database): string?, string
     return nil, tostring(reach_trouble)
   end
   -- A module of the walk with no source (a native module) is left out of the identity, not hashed as empty.
-  local finder, refused = CodeHash.identity({ names = names, source = carried.source })
+  local finder, refused = CodeHash.identity({ names = names, hash = CodeHash.of(carried.source) })
   if finder == nil then
     return nil, refused
   end
