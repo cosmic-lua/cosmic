@@ -2148,7 +2148,7 @@ end
 --- state: to bring an old file to it, open the file without the schema
 --- and [`Handle.migrate`] it.
 ---
---- The first open or [`Sqlite.hold`] of a schema runs its DDL once in
+--- The first open or [`Sqlite.hold`] of a schema runs its DDL in
 --- a memory database, to read the tables, and raises when SQLite
 --- refuses it or it creates no table, as [`Sqlite.schema`] does at once.
 --- So the DDL creates and does nothing else: an `ATTACH` in it fails
