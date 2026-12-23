@@ -379,11 +379,11 @@ function Errors.position(message: string, raised?: string): string?
   if said ~= nil then
     return said
   end
-  local place = name .. ":" .. tostring(at)
-  if message:sub(1, #place + 1) == place .. ":" then
+  local at_line = name .. ":" .. tostring(at)
+  if message:sub(1, #at_line + 1) == at_line .. ":" then
     return nil
   end
-  return "cosmic: at " .. place .. "\n"
+  return "cosmic: at " .. at_line .. "\n"
 end
 
 --- The call stack as text, with `message` at the top when one is given.
