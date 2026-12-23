@@ -244,7 +244,11 @@ local function table_of(parsed: Flags.Parsed): PolicyFields?, string
   end
   local grants: mut {{string:string}} = {}
   if parsed.set["--system"] == true then grants[#grants + 1] = { profile = "system" } end
-  if parsed.set["--programs"] == true then grants[#grants + 1] = { profile = "programs" } end
+  if parsed.set["--programs"] == true then
+    grants[#grants + 1] = { profile = "programs" }
+    -- A shell runs a program in a process of its own.
+    grants[#grants + 1] = { calls = "fork" }
+  end
   for _, text in ipairs(list("--grant")) do
     local given = Sandbox.split_grant(text)
     local wrong = given.letters:match("[^rwxcu]")

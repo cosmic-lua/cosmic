@@ -10,13 +10,12 @@
 --- that looks like an option. The program is found on the PATH. The
 --- start grants the program and its loader to run, and nothing else:
 --- `--system` grants the libraries and files a host's programs read,
---- and `--programs` lets the program run the host's programs in turn (a
---- shell's commands).
+--- and `--programs` lets the program run the host's programs in turn, each
+--- in a process of its own (a shell's commands): it promises `fork` too.
 ---
 ---     cosmic sandbox --system --grant . -- ls -l
----     cosmic sandbox --system --programs --grant . --promise fork -- sh -c 'ls | wc -l'
----     cosmic sandbox --system --programs --grant .:rwxc --tmp --promise fork \
----       --isolate file -- make
+---     cosmic sandbox --system --programs --grant . -- sh -c 'ls | wc -l'
+---     cosmic sandbox --system --programs --grant .:rwxc --tmp --isolate file -- make
 ---
 --- Each option is one field of the policy, and each number is a whole
 --- number. `cosmic docs cosmic.sandbox` lists the policy's fields.
@@ -201,7 +200,7 @@ local command: Flags.Command = {
     ["--grant"] = { value = "path[:rwxcu]", about = "grant a path these letters, in that order; r alone where none" },
     ["--cap"] = { value = "path[:rx]", about = "hold the other grants to r (where none) or rx at a path and beneath it" },
     ["--system"] = { about = "the libraries and files a host's programs read" },
-    ["--programs"] = { about = "run the host's programs from the program, as a shell does" },
+    ["--programs"] = { about = "run the host's programs from the program, as a shell does (promises fork)" },
     ["--database"] = { value = "path", about = "run this program on a sealed database: only its modules load",
       dash = "input" },
     ["--modules"] = { value = "a,b,...", about = "seal these modules (the first the main) and run on that" },
