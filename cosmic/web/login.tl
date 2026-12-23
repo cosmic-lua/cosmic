@@ -70,7 +70,7 @@ local MAX_NEXT <const> = 512
 --- it), or nil.
 function Login.secure(url: string, browser: boolean): Url.Parts?
   local parts, _ = Url.parse(url)
-  if parts == nil or not Url.secure(parts, browser) then return nil end
+  if parts == nil or not Url.secure(parts, { browser = browser }) then return nil end
   return parts
 end
 

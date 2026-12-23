@@ -244,7 +244,7 @@ local function test_arguments_and_a_structure_are_held_to_their_schemas()
   end
   assert(#troubles == 3 and troubles[1]:find("no structuredContent", 1, true) ~= nil and
       troubles[2]:find("/length", 1, true) ~= nil, table.concat(troubles, "\n"))
-  local failed = measured(Mcp.result({ "no" }, true), troubles)
+  local failed = measured(Mcp.result({ "no" }, { failed = true }), troubles)
   local f = object(decoded(failed:answer(request(9, "tools/call", '"name":"measure","arguments":{"word":"a"}')).body)["result"])
   assert(f["isError"] == true, "an error needs no structure")
 end
@@ -376,7 +376,7 @@ local function test_a_client_holds_a_structure_to_the_schema_it_listed()
   writer.server = promising(Mcp.result({ "1" }))
   local bare, bwhy = session:call("measure")
   assert(bare == nil and tostring(bwhy):find("no structuredContent", 1, true) ~= nil, tostring(bwhy))
-  writer.server = promising(Mcp.result({ "no" }, true))
+  writer.server = promising(Mcp.result({ "no" }, { failed = true }))
   assert(assert(session:call("measure")).isError == true, "an error needs no structure")
 end
 
