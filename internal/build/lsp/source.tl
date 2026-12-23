@@ -1342,6 +1342,14 @@ local function reader_of(src: source.View, found: Module, opened: source.Text?):
   end
 end
 
+--- The text of the module of `file` as a build reads it: an open document's, else the working database's, and for a module
+--- generated from its file always the database's. nil where the database lists no such module or cannot be read.
+function source.text_of(src: source.View, file: string, open: source.Open): string?
+  local found = src.files[file]
+  if found == nil then return nil end
+  return reader_of(src, found, if found.origin == "tree" then open(file) else nil end)()
+end
+
 --- Where the module `name` declares its types and their members ([`internal.build.syntax_places`]), in its text as written
 --- (an open document's, else the working database's), nil where that is none. The rows the stage derived of the file
 --- (`places`) serve it while the text is the staged file's (not open, or open and the same) and they are the running
