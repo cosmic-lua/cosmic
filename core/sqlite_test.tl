@@ -620,10 +620,8 @@ local function test_exec_result_reports_readonly_and_malformed_databases(tmp: st
   assert(denied.code == 8 and denied.reason ~= "", "SQLITE_READONLY was not retained")
   assert(readonly:close())
   assert(Fs.write(tmp .. "/bad", string.rep("not a database", 32)))
-  local bad = assert(open(tmp .. "/bad"))
-  local malformed = bad:exec_result("SELECT * FROM sqlite_schema")
-  assert(malformed.code == 26 and malformed.reason ~= "", "SQLITE_NOTADB was not retained")
-  assert(bad:close())
+  local bad, malformed = open(tmp .. "/bad")
+  assert(bad == nil and malformed.code == 26 and malformed.message ~= "", "SQLITE_NOTADB was not retained")
 end
 
 --- An expression deeper than the depth limit is refused, not compiled

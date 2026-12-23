@@ -6,7 +6,6 @@
 --- fixtures), so it is keyed and runs offline. The program run as a process is cmd/cosmic/fetch_tool_test.tl's.
 
 local bare_fixture = require("internal.build.bare_fixture")
-local Client = require("internal.cosmic.http_client")
 local Signal = require("cosmic.signal")
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
@@ -241,8 +240,8 @@ local function test_credentials_never_reach_a_message_or_the_json(tmp: string)
   assert(mismatch.code == 1 and not mismatch.err:find("hunter2", 1, true), mismatch.err)
   local json = run({ "head", "--json", secret }, { reply("200 OK", "") })
   assert(json.code == 0 and not json.out:find("hunter2", 1, true), json.out)
-  -- libcurl (since 8.23.0) leaves userinfo out of the effective URL, the URL's own and a redirect's
-  -- (CVE-2026-94266), so what the JSON shows is without it before `redact_url` sees it.
+  -- [`Http`] leaves userinfo out of a response's URL, so what the JSON shows is without it before
+  -- `redact_url` sees it.
   assert(json.out:find('"url": "http://cosmic.test/data"', 1, true), json.out)
   local moved = run({ "head", "--json", "http://cosmic.test/data" }, {
     reply("302 Found", "Location: http://user:hunter2@cosmic.test/final\r\n"), reply("200 OK", "") })
@@ -252,17 +251,11 @@ local function test_credentials_never_reach_a_message_or_the_json(tmp: string)
   assert(refused.code == 5 and not refused.err:find("hunter2", 1, true), refused.err)
 end
 
-local function test_head_escapes_control_bytes_in_header_values()
+local function test_head_refuses_control_bytes_in_header_values()
   local ran = run({ "head", url }, { reply("200 OK", "X-Evil: a\027[31mb\1c\127d\te\r\n") })
-  if Client.teal then
-    -- The client in Teal refuses such a header.
-    assert(ran.code == 5, ran.out)
-    assert(ran.err:find("header X-Evil holds a control byte", 1, true) ~= nil and not ran.err:find("\027", 1, true), ran.err)
-    return
-  end
-  assert(ran.code == 0, ran.err)
-  assert(not ran.out:find("\027", 1, true), "an escape byte reached the terminal")
-  assert(ran.out:find("x-evil: a\\x1B[31mb\\x01c\\x7Fd\te\n", 1, true), ran.out)
+  -- [`Http`] refuses such a header.
+  assert(ran.code == 5, ran.out)
+  assert(ran.err:find("header X-Evil holds a control byte", 1, true) ~= nil and not ran.err:find("\027", 1, true), ran.err)
 end
 
 local function test_a_truncated_body_fails_after_what_arrived()
@@ -354,12 +347,11 @@ local function test_an_https_start_limits_redirects_to_https_unless_allowed()
 end
 
 local function test_a_refused_downgrade_is_named_plainly()
-  local curl = 'Protocol "http" is disabled (in redirect)'
-  local said = fetch.refusal(curl, { "https" })
+  local why = "http: a redirect to http, a scheme opts.redirect_protocols does not allow"
+  local said = fetch.refusal(why, { "https" })
   assert(said:find("refused a redirect from https to http", 1, true) ~= nil, said)
   assert(said:find("--allow-downgrade", 1, true) ~= nil, said)
-  assert(fetch.refusal("http: a redirect to http, a scheme opts.redirect_protocols does not allow", { "https" }) == said)
-  assert(fetch.refusal(curl, nil) == curl, "a fetch not limited to https says what curl said")
+  assert(fetch.refusal(why, nil) == why, "a fetch not limited to https says what Http said")
   assert(fetch.refusal("Could not resolve host", { "https" }) == "Could not resolve host")
 end
 

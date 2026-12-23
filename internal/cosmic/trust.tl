@@ -10,7 +10,7 @@ local Env = require("cosmic.env")
 local Hash = require("cosmic.hash")
 local Store = require("cosmic.store")
 
-local http = require("internal.cosmic.http")
+local x509 = require("internal.cosmic.x509")
 
 --- The roots of `opts.roots = "minimal"`, by the SHA-256 of each root's
 --- DER as lower-case hex.
@@ -206,7 +206,7 @@ local END <const> = "%-%-%-%-%-END CERTIFICATE%-%-%-%-%-"
 --- stack reads.
 local function certificates(text: string): {string}?, string
   if not text:find("-----BEGIN", 1, true) then
-    local ok, why = http.check_certificate(text)
+    local ok, why = x509.check_certificate(text)
     if not ok then return nil, why end
     return { text }, ""
   end
@@ -217,7 +217,7 @@ local function certificates(text: string): {string}?, string
     if der == nil then
       return nil, ("certificate %d is not base64: %s"):format(#ders + 1, why)
     end
-    local ok, unread = http.check_certificate(der)
+    local ok, unread = x509.check_certificate(der)
     if not ok then
       return nil, ("certificate %d: %s"):format(#ders + 1, unread)
     end
@@ -260,7 +260,7 @@ local function carried_roots(): {Carried}?, string
   if held ~= nil then
     return held, ""
   end
-  local roots, trouble = http.roots()
+  local roots, trouble = x509.roots()
   if roots == nil then
     return nil, trouble
   end

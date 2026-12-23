@@ -74,18 +74,13 @@ local fifo, await_ready, release = Process.fifo, Process.await_ready, Process.re
 -- case takes back the compiles the leg's boot made of the tree
 -- ([`seeded_compiles`]), so it compiles only what it edited: what they
 -- check is the rebuild's way through the lock, the artifact and the
--- re-entry, which a compile of every module only slows. The leg's boot
--- compiles the whole tree cold already. The docs verb's case and the
--- refused test's once compiled it cold too, at once, and that followed the
--- tree: 140 to 177 s for 952 modules on four cores of a development host,
--- and on a three-core macOS runner beside the other cases it ran past this
--- bound (push run 45879986997, 2026-11-26: "docs-rebuild: 270493 ms;
--- timed_out=true"). The bound names a hung rebuild rather than a slow one.
--- The driver bounds each test here at 300 s (orchestration.tl), which
--- this leaves room inside.
--- TODO: bring this bound down to a few times a seeded rebuild's time once
--- CI's fixture logs show that time on each leg.
-local rebuild_timeout_ns <const> = Clock.seconds(270)
+-- re-entry, which a compile of every module only slows. A case took 41 s
+-- at most, all its runs together, beside the file's others on a four-core
+-- host (December 23, 2026), so the bound, over three times that, names a
+-- hung rebuild rather than a slow one. The driver bounds each test here
+-- too (orchestration.tl's `self_rebuild_per_test_timeout_s`), which this
+-- leaves room inside for the `rename` case's last run (`rerun_timeout_ns`).
+local rebuild_timeout_ns <const> = Clock.seconds(150)
 
 -- The `rename`/`unlink` cases' run once the rebuilt tool is released: it
 -- builds the tree from the seeded compiles, runs four tests, and writes
@@ -192,9 +187,15 @@ end
 
 -- A fresh tree, the tree the product was booted from
 -- (COSMIC_FIXTURE_SOURCE), the same fixture every rebuild/refusal case
--- starts from.
-local function archive_tree(tree: string)
+-- starts from, but without its tests ([`Fixture.leave_out_tests`]): the tool
+-- carries none, and a rebuild would compile each. `kept` names, by their paths
+-- from the tree's root, those a case runs.
+local function archive_tree(tree: string, kept?: {string})
   Fixture.source_tree(tree)
+  Fixture.leave_out_tests(tree)
+  for _, path in ipairs(kept or {}) do
+    Fixture.copy(Fixture.required("COSMIC_FIXTURE_SOURCE") .. "/" .. path, tree .. "/" .. path)
+  end
 end
 
 -- Copies the fixture-only runtime into the archived tree's tool,
@@ -257,7 +258,7 @@ local function run_rebuild_case(fixture_dir: string,
   local cache = case_root .. "/cache"
   local diagnostics = case_root .. "/logs"
   Fixture.mkdir(diagnostics)
-  archive_tree(tree)
+  archive_tree(tree, { "internal/build/embed_test.tl" })
   local program = place_runtime(fixture_dir, tree)
   local original_hash = Fixture.hash(program)
   local prefix_length = Fixture.read_prefix_length(fixture_dir)
@@ -673,7 +674,7 @@ local function test_self_rebuild_by_concurrent_runs(tmp: string)
   local cache = case_root .. "/cache"
   local diagnostics = case_root .. "/logs"
   Fixture.mkdir(diagnostics)
-  archive_tree(tree)
+  archive_tree(tree, { "cmd/cosmic/version_test.tl" })
   local program = place_runtime(fixture_dir, tree)
   local before_hash = Fixture.hash(program)
   apply_docs_marker_edit(tree)
@@ -850,7 +851,7 @@ local function test_a_cosmic_outside_the_tree_is_a_project_to_it_and_rebuilds_no
   local cache = case_root .. "/cache"
   local diagnostics = case_root .. "/logs"
   Fixture.mkdir(diagnostics)
-  archive_tree(tree)
+  archive_tree(tree, { "internal/build/embed_test.tl" })
   local program = case_root .. "/elsewhere/cosmic"
   Fixture.mkdir(case_root .. "/elsewhere")
   Fixture.copy(fixture_dir .. "/runtime.old", program, 0x1ed)
@@ -896,7 +897,7 @@ local function test_a_tool_of_the_trees_build_directory_built_from_another_refus
   local tree = case_root .. "/tree"
   local diagnostics = case_root .. "/logs"
   Fixture.mkdir(diagnostics)
-  archive_tree(tree)
+  archive_tree(tree, { "internal/build/embed_test.tl" })
   local program = BuildPaths.directory(tree) .. "/bin/cosmic"
   Fixture.mkdir(BuildPaths.directory(tree) .. "/bin")
   local values = Fixture.environment({ COSMIC_PORTABLE_CACHE = case_root .. "/cache" })

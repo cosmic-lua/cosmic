@@ -567,7 +567,7 @@ local function opened(root: string, dir: string?, wait: boolean,
   local before = identity_of(path)
   local db, open_trouble = Sqlite.open(path, { writable = true })
   if db == nil then
-    return nil, path .. ": " .. tostring(open_trouble)
+    return nil, tostring(open_trouble)
   end
   mapped(db)
   -- Before the schema is made: a run meeting a fresh file another is

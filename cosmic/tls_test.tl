@@ -84,13 +84,13 @@ local function test_a_load_refuses_what_cannot_be_served_and_keeps_what_it_had()
     for want, pairs_given in pairs(case) do
       given = pairs_given
       local ok, why = certs:load()
-      assert(not ok and why:find(want, 1, true) ~= nil, want .. ": " .. why)
+      assert(not ok and tostring(why):find(want, 1, true) ~= nil, want .. ": " .. tostring(why))
       assert(certs:config() == served, want .. ": the pairs before are served still")
     end
   end
   local raising = Tls.certs(function(_?: integer): {Tls.Pair}?, string error("no daemon") end)
   local ok, why = raising:load()
-  assert(not ok and why:find("^tls: the source raised: .*no daemon") ~= nil, why)
+  assert(not ok and tostring(why):find("^tls: the source raised: .*no daemon") ~= nil, why)
 end
 
 --- A leaf that starts within 5 minutes of the clock loads, for a server
@@ -100,7 +100,7 @@ local function test_a_load_takes_a_leaf_that_starts_within_five_minutes()
   local starts = 1767225600 * 1000000000
   certs.now_ns = function(): integer return starts - Clock.minutes(5) - 1 end
   local ok, why = certs:load()
-  assert(not ok and why:find("is not valid yet", 1, true) ~= nil, why)
+  assert(not ok and tostring(why):find("is not valid yet", 1, true) ~= nil, why)
   certs.now_ns = function(): integer return starts - Clock.minutes(5) end
   assert(certs:load())
 end
@@ -113,7 +113,7 @@ local function test_certs_refuses_options_out_of_range()
   end, "at most 8")
   Test.raises(function() Tls.certs(source, { retry_ns = 0 }) end, "retry_ns")
   local ok, why = Tls.certs(source):load()
-  assert(not ok and why == "tls: static holds no pair", why)
+  assert(not ok and tostring(why) == "tls: static holds no pair", why)
 end
 
 --- `keep` loads at once where nothing is loaded, retries a failure

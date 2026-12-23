@@ -65,7 +65,8 @@ function of the handle, that makes the next `PRAGMA user_version`. The
 steps the database lacks run in one transaction. A version past the last
 step is refused, and so is version 0 on a database that holds a schema
 already; to adopt such a database, set its `user_version` to the step it
-is at, once.
+is at, once. On a handle opened with no `writable`, `migrate` runs no
+step: it says whether the database is at the last one.
 
 ```teal
 local Sqlite = require("cosmic.sqlite")

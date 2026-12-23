@@ -40,6 +40,7 @@
 
 local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
+local Defer = require("cosmic.defer")
 local errors = require("internal.cosmic.errors")
 local Failure = require("cosmic.failure")
 local String = require("cosmic.string")
@@ -143,6 +144,64 @@ local record Poll
     --- Wakes every task waiting now. It never waits, and does nothing
     --- where none does.
     wake: function(Waiters)
+  end
+
+  --- A turn that one task holds at a time (the right to write to a
+  --- stream, line by line), which [`Poll.lock`] makes. Like
+  --- [`Poll.Waiters`], it belongs to no run.
+  interface Lock
+    --- Takes the turn, once no other holds it: true then, or nil and a
+    --- Failure of kind "cancelled", the turn not taken, once the task is
+    --- cancelled first. Tasks are given the turn in the order they
+    --- asked. Outside a task it takes a turn that is free, and fails, in
+    --- the words [`Poll.lock`] was given, where another holds it. Like a
+    --- notifier's wait, it raises where it must wait in a `<close>`
+    --- handler of a task being ended.
+    ---
+    --- The turn stays with the holder until it calls [`release`],
+    --- however its task ends. Work a cancel must not cut short runs in
+    --- [`Poll.shielded`].
+    acquire: function(Lock): (true) | (nil, Failure)
+    --- Gives the turn to the task that has waited longest, or lets it go
+    --- where none waits. It never waits, and raises where no one holds
+    --- the turn. It is not for a finalizer, which may run as another
+    --- task is about to wait for the turn and miss it.
+    release: function(Lock)
+  end
+
+  --- Work done once for every task that needs it meanwhile (a fetch of
+  --- keys, a sign-in), which [`Poll.flight`] makes. It keeps no result:
+  --- the caller looks for that where the work leaves it, so that a task
+  --- does the work itself where another's left nothing:
+  ---
+  ---     while keys == nil do
+  ---       if flight:under_way() then
+  ---         local ok, why = flight:wait_out()
+  ---         if not ok then return nil, why end
+  ---       else
+  ---         local _ <close> = flight:begin()
+  ---         keys = fetch()
+  ---         break
+  ---       end
+  ---     end
+  ---
+  --- Like [`Poll.Waiters`], it belongs to no run.
+  interface Flight
+    --- Whether a task does the work now.
+    under_way: function(Flight): boolean
+    --- Waits until the work under way ends, however it does: true then,
+    --- and at once where none is. Another task may have begun it again by
+    --- then: the caller looks again. Nil and a Failure of kind
+    --- "cancelled" once the task is cancelled first, and one in the
+    --- words [`Poll.flight`] was given where the work is under way and
+    --- there is no task to wait in. Like a notifier's wait, it raises in
+    --- a `<close>` handler of a task being ended.
+    wait_out: function(Flight): (true) | (nil, Failure)
+    --- Marks the work under way until what it returns is closed, which
+    --- wakes every task in [`wait_out`]. Where it is under way already,
+    --- as for a caller that cannot wait and does the work itself, it
+    --- stays so until both are closed.
+    begin: function(Flight): Defer
   end
 
   --- The words of a wait that ran past its `timeout_ns`: the message of
@@ -402,7 +461,7 @@ end
 
 --- Takes `fd`, which nothing waits on now, out of the run's epoll set, while the number still names the file
 --- added, and forgets it. The last wait on it to leave does so at once, unless its owner says of its close
---- ([`leave`]): a module that closes it next and opens another under its number, as curl and c-ares close their
+--- ([`leave`]): a module that closes it next and opens another under its number, as c-ares closes its
 --- sockets, tells no one, and the set would watch the old file in the new one's place. A failure (the number closed
 --- already) leaves at most the old file, whose events come under a tag the run no longer knows ([`epoll_ready`]). A child
 --- forked during the run leaves its parent's set alone ([`epoll_of`]).
@@ -415,7 +474,7 @@ local function epoll_drop(loop: Loop, fd: integer, entry: Watched)
   entry.added = nil
   forget(loop, fd, entry)
   local epoll = loop.epoll
-  if added and epoll ~= nil and loop.epoll_pid == sys.getpid() then
+  if added and epoll >= 0 and loop.epoll_pid == sys.getpid() then
     local _, _, _ = sys.epoll_ctl(epoll, "del", fd, 0, 0)
   end
 end
@@ -803,9 +862,12 @@ local record Loop
   mut closing?: boolean
   --- On Linux, the epoll instance its descriptors are watched in, made at the run's first poll and closed with it (one
   --- whose number a program took is not the run's to close): a poll then costs what is ready, not every descriptor
-  --- watched, which an idle connection held open would add to. Nil before that, and where there is none, as on macOS,
-  --- where [`poll_once`] hands them to [`sys.poll`].
-  mut epoll?: integer
+  --- watched, which an idle connection held open would add to. -1 before that, and where there is none, as on macOS,
+  --- where [`poll_once`] hands them to [`sys.poll`]. Never nil, so that to set it is never refused memory.
+  mut epoll: integer
+  --- The instances made while one took a number waited on ([`epoll_of`]), each closed with the run at the latest, as `epoll` is; -1
+  --- where there is none.
+  epoll_held: mut {integer:integer}
   --- The process that made `epoll`: a child forked during the run would share the instance, and makes its own.
   mut epoll_pid?: integer
   --- Whether `epoll_create` failed: the run polls with poll(2) from then on.
@@ -1177,6 +1239,104 @@ function Poll.waiters(outside: string): Poll.Waiters
   return made
 end
 
+--- What [`Poll.lock`] makes: who waits for the turn, the first to ask
+--- first.
+local class LockState is Poll.Lock
+  outside: string
+  mut held: boolean
+  queue: mut {Poll.Notifier}
+  --- The waiter the turn was given to, until its task runs and takes it:
+  --- the turn is held meanwhile, so none that asks then goes before it.
+  mut given?: Poll.Notifier
+
+  function acquire(self): (true) | (nil, Failure)
+    if not self.held then
+      self.held = true
+      return true
+    end
+    if not Poll.in_task() then return nil, Failure.new(self.outside) end
+    local turn = Poll.notifier()
+    local taken = false
+    -- Made before the turn is queued, so a refused allocation leaves nothing there. A task killed once it was given the
+    -- turn hands it on.
+    local _ <close> = Defer.new(function()
+      if taken then return end
+      if self.given == turn then
+        self:release()
+        return
+      end
+      for i, each in ipairs(self.queue) do
+        if each == turn then
+          table.remove(self.queue, i)
+          return
+        end
+      end
+    end)
+    self.queue[#self.queue + 1] = turn
+    while self.given ~= turn do
+      local ok, why = turn:wait()
+      if not ok then return nil, why end
+    end
+    self.given, taken = nil, true
+    return true
+  end
+
+  function release(self)
+    if not self.held then error("poll: Lock.release of a lock no one holds", 2) end
+    local first = table.remove(self.queue, 1)
+    self.given = first
+    if first == nil then
+      self.held = false
+    else
+      first:notify_one()
+    end
+  end
+end
+
+--- A lock no one holds, as [`Poll.Lock`] says. Outside a task,
+--- [`Lock.acquire`] of one held fails with the message `outside`.
+function Poll.lock(outside: string): Poll.Lock
+  local made: LockState = { outside = outside, held = false, queue = {}, given = nil }
+  return made
+end
+
+--- What [`Poll.flight`] makes.
+local class FlightState is Poll.Flight
+  waiters: Poll.Waiters
+  --- How many do the work now: more than one only where one began it
+  --- that could not wait.
+  mut doing: integer
+
+  function under_way(self): boolean
+    return self.doing > 0
+  end
+
+  function wait_out(self): (true) | (nil, Failure)
+    if self.doing == 0 then return true end
+    return self.waiters:wait()
+  end
+
+  function begin(self): Defer
+    local ended = false
+    local closer = Defer.new(function()
+      if ended then return end
+      ended = true
+      self.doing = self.doing - 1
+      if self.doing == 0 then self.waiters:wake() end
+    end)
+    self.doing = self.doing + 1
+    return closer
+  end
+end
+
+--- Work not under way, as [`Poll.Flight`] says. Where there is no task
+--- to wait in, [`Flight.wait_out`] of work under way fails with the
+--- message `outside`.
+function Poll.flight(outside: string): Poll.Flight
+  local made: FlightState = { waiters = Poll.waiters(outside), doing = 0 }
+  return made
+end
+
 --- A new task running `fn`, ready to run.
 local function start(fn: function()): Poll.Task
   local loop = running()
@@ -1340,40 +1500,33 @@ local function epoll_sync(loop: Loop, epoll: integer)
   end
 end
 
---- Whether the run's epoll descriptor `epoll` is still the instance it made, given `closed`, what
---- [`sys.epoll_closed`] read: a program that closes descriptors it did not open, or puts a file on that number with
---- `dup2`, takes it from the run, which then neither waits in it nor closes it.
-local function epoll_kept(epoll: integer, closed: {integer} | boolean): boolean
-  -- Past the kept numbers, an epoll instance on the number may be the program's own: the run gives up its own rather
-  -- than close what it cannot tell apart.
-  if closed is boolean then return closed end
-  for _, fd in ipairs(closed) do
-    if fd == epoll then return false end
-  end
-  return true
-end
-
 --- Whether anything waits on `fd`.
 local function waited_on(loop: Loop, fd: integer): boolean
   local entry = loop.watched[fd]
   return entry ~= nil and entry.count > 0
 end
 
+--- A new epoll instance; -1 where there is none to be had.
+local function epoll_new(): integer
+  local fd, _, _ = sys.epoll_create()
+  return fd or -1
+end
+
 --- The run's epoll set, brought up to the run's waits; nil where there is none ([`Loop`]'s `epoll`). A descriptor
---- number closed or made another file's since the last poll ([`sys.epoll_closed`]) is taken out and added again, so
+--- number closed or made another file's since the last poll ([`process.epoll_closed`]) is taken out and added again, so
 --- a file that took the number is watched, and a number left closed is refused and polled with poll(2), which
 --- returns POLLNVAL for it. The set is made anew the first time, where it may hold what the run does not watch, where more numbers
 --- were closed than are kept, and where another process made it: a child forked during the run shares the parent's
 --- instance, so it changes nothing in it and makes its own.
 local function epoll_of(loop: Loop): integer?
   if loop.epoll_none == true then return nil end
-  local closed = sys.epoll_closed()
-  local pid = sys.getpid()
   local epoll = loop.epoll
-  if epoll ~= nil and not epoll_kept(epoll, closed) then
-    loop.epoll, epoll = nil, nil
-  end
-  if epoll ~= nil and loop.epoll_stale ~= true and loop.epoll_pid == pid then
+  -- An instance whose number a program closed, or put a file on with `dup2`, is no longer the run's to close. Past the
+  -- numbers kept that cannot be told: the run gives its own up rather than close the program's.
+  local closed = process.epoll_closed(epoll)
+  if closed == false then loop.epoll, epoll = -1, -1 end
+  local pid = sys.getpid()
+  if epoll >= 0 and loop.epoll_stale ~= true and loop.epoll_pid == pid then
     if not closed is boolean then
       for _, fd in ipairs(closed) do
         local entry = loop.watched[fd]
@@ -1389,29 +1542,35 @@ local function epoll_of(loop: Loop): integer?
     epoll_sync(loop, epoll)
     if loop.epoll_stale ~= true then return epoll end
   end
-  if epoll ~= nil then
-    loop.epoll = nil
-    local _, _ = sys.close(epoll)
+  if epoll >= 0 then
+    loop.epoll = -1
+    local _ = process.epoll_end(epoll)
   end
-  local made, _, _ = sys.epoll_create()
+  -- Each instance is the run's as soon as it is made, with nothing between that may be refused memory: a run that ends
+  -- there closes it.
+  loop.epoll_pid, loop.epoll_stale = pid, true
+  loop.epoll = epoll_new()
   -- A number closed under a wait must poll as closed, as poll(2) returns it: the instance is made again while it took
   -- one, each held until the next is made so none takes the same number.
-  local held: mut {integer} = {}
-  while made ~= nil and waited_on(loop, made) do
-    held[#held + 1] = made
-    local again, _, _ = sys.epoll_create()
-    made = again
+  local held, count = loop.epoll_held, 0
+  while loop.epoll >= 0 and waited_on(loop, loop.epoll) do
+    count = count + 1
+    -- The place first, as it alone may be refused memory.
+    held[count] = -1
+    held[count], loop.epoll = loop.epoll, -1
+    loop.epoll = epoll_new()
   end
-  for _, fd in ipairs(held) do
-    local _, _ = sys.close(fd)
+  for place = 1, count do
+    local fd = assert(held[place])
+    held[place] = -1
+    local _ = process.epoll_end(fd)
   end
-  -- The run's own closes, which the next poll would read as a program's close of the new instance's number.
-  local _ = sys.epoll_closed()
-  if made == nil then
+  local made = loop.epoll
+  if made < 0 then
     loop.epoll_none, loop.dirty = true, {}
     return nil
   end
-  loop.epoll, loop.epoll_pid, loop.epoll_stale = made, pid, nil
+  loop.epoll_stale = nil
   local idle: mut {integer:Watched} = {}
   loop.refused, loop.dirty = 0, {}
   for fd, entry in pairs(loop.watched) do
@@ -1675,7 +1834,10 @@ end
 
 --- Starts `main` as the first task and runs the loop until every task
 --- has ended.
-local function run_tasks(main: function())
+local function run_tasks(loop: Loop, main: function())
+  -- Set here, under the pcall, whose own call may be refused the stack it needs: set before it, a refusal would leave
+  -- the loop set for every later run.
+  ongoing.loop = loop
   start(main)
   turn()
 end
@@ -1688,19 +1850,14 @@ end
 function Poll.run(main: function())
   if ongoing.loop ~= nil then error("poll: Poll.run is already running", 2) end
   local loop: Loop = { tasks = {}, live = 0, ready = {}, watched = {}, waited = 0, spare = {}, timers = {},
-    timer_count = 0, seq = 0, tags = 0, dirty = {}, refused = 0 }
+    timer_count = 0, seq = 0, tags = 0, dirty = {}, refused = 0, epoll = -1, epoll_held = {} }
   runs = runs + 1
-  ongoing.loop = loop
-  -- Nothing may allocate between setting `loop` and the pcall, or a
-  -- refused allocation would raise past the teardown and leave `loop`
-  -- set for every later run: so no closure is made here.
-  local ok, err: boolean, any = pcall(run_tasks, main)
+  local ok, err: boolean, any = pcall(run_tasks, loop, main)
   if not ok then local _, _: boolean, any = pcall(close_all) end
   ongoing.loop = nil
-  local epoll = loop.epoll
-  if epoll ~= nil then
-    loop.epoll = nil
-    if epoll_kept(epoll, sys.epoll_closed()) then local _, _ = sys.close(epoll) end
+  if loop.epoll >= 0 then local _ = process.epoll_end(loop.epoll) end
+  for _, fd in pairs(loop.epoll_held) do
+    if fd >= 0 then local _ = process.epoll_end(fd) end
   end
   if not ok then error(err, 0) end
 end
