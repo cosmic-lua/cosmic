@@ -27,7 +27,7 @@ local EXPECTED: Webauthn.Expected = { challenge = CHALLENGE, origin = ORIGIN, rp
 -- nonce each time, so the login's signature is fixed below as well: the
 -- same seed then reaches the same inputs, except for the bytes of a
 -- signature that a property makes anew, which differ but verify alike.
-local secret <const> = Hash.sha256("cosmic.webauthn_fuzz_test key")
+local signer <const> = Sign.p256_key(Hash.sha256("cosmic.webauthn_fuzz_test key"))
 
 --- The bytes base64url `text` spells, or "" where it spells none.
 local function bytes_of(text: string): string
@@ -39,11 +39,11 @@ local der_of = WebauthnFixture.der_of
 
 --- `message` signed by the stand-in key, as WebAuthn spells ES256.
 local function signed(message: string): string
-  return der_of(Sign.p256(secret, message))
+  return der_of(Sign.p256(signer, message))
 end
 
 local function cose(): string
-  local public = Sign.p256_public(secret)
+  local public = Sign.p256_public(signer)
   return Cbor.encode(Cbor.map({
     { Cbor.integer(1), Cbor.integer(2) }, { Cbor.integer(3), Cbor.integer(-7) },
     { Cbor.integer(-1), Cbor.integer(1) }, { Cbor.integer(-2), Cbor.bytes(public:sub(2, 33)) },
@@ -92,7 +92,7 @@ local login_data <const> = head(0x05 | 0x08)
 local login_raw <const> = assert(Codec.unhex(
   "ff60a644a6f1bbafff01dd780e1db17cecae4777f4ebe627afeae5bf745dae05" ..
     "c64895cb5b771036010c863556a6dd7f123b9b0c31d207245483ef202876a26f"))
-assert(Sign.p256_verify(Sign.p256_public(secret), login_data .. Hash.sha256(login_client), login_raw),
+assert(Sign.p256_verify(Sign.p256_public(signer), login_data .. Hash.sha256(login_client), login_raw),
   "the fixed login signature is not one of the login")
 local login_signature <const> = der_of(login_raw)
 

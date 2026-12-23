@@ -67,7 +67,7 @@ end
 local function cose(key: Key): string
   local entries: {{Cbor.Item}}
   if key.alg == -7 then
-    local public = Sign.p256_public(key.secret)
+    local public = Sign.p256_public(Sign.p256_key(key.secret))
     entries = {
       { Cbor.integer(1), Cbor.integer(2) }, { Cbor.integer(3), Cbor.integer(-7) },
       { Cbor.integer(-1), Cbor.integer(1) }, { Cbor.integer(-2), Cbor.bytes(public:sub(2, 33)) },
@@ -90,7 +90,7 @@ end
 
 --- `message` signed by `key` as WebAuthn spells it.
 local function signed(key: Key, message: string): string
-  if key.alg == -7 then return der_signature(Sign.p256(key.secret, message)) end
+  if key.alg == -7 then return der_signature(Sign.p256(Sign.p256_key(key.secret), message)) end
   if key.alg == -8 then return Sign.ed25519(Sign.ed25519_key(key.secret), message) end
   if key.alg == -37 then return Sign.rsa_pss(Sign.rsa_key(key.secret), message) end
   return Sign.rsa(Sign.rsa_key(key.secret), message)
@@ -375,7 +375,7 @@ local function test_logins_that_are_refused()
   refused({ signature = der_signature(("\1"):rep(64)) }, "does not check")
   refused({ tail = "\0" }, "bytes follow")
   -- A signature in a DER that is not minimal is no signature.
-  local raw = Sign.p256(key.secret, "x")
+  local raw = Sign.p256(Sign.p256_key(key.secret), "x")
   refused({ signature = "\x30\x45\x02\x21\0" .. raw:sub(1, 32) .. "\x02\x20" .. raw:sub(33, 64) }, "does not check")
 end
 
@@ -447,7 +447,7 @@ end
 
 local function test_cose_keys_that_are_refused()
   local key = key_new(-7)
-  local public = Sign.p256_public(key.secret)
+  local public = Sign.p256_public(Sign.p256_key(key.secret))
   local x, y = public:sub(2, 33), public:sub(34, 65)
   local challenge = Webauthn.challenge()
   local function refused(c: string, says: string)
