@@ -8,12 +8,13 @@
 local Compress = require("cosmic.compress")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
+local Test = require("cosmic.test")
 local artifact = require("internal.build.artifact")
--- [`internal.build.boot`] loads the compiler's module at the top; a test has no
--- bridge to have put it there, and a stage never gets as far as using it.
-package.loaded["internal.build.compiler"] = {} -- checked: literal_needs_type, view_written
 local boot = require("internal.build.boot")
 local build_paths = require("internal.build.paths")
+local exit_status = require("internal.build.exit_status")
+
+Test.policy{ grants = { { path = "lang/prelude.d.tl", letters = "r" }, { path = "lang/stdlib.d.tl", letters = "r" } } }
 
 local records <const> = table.concat({
   "1\t1\trelease\tx86\tLinux\tx86_64",
@@ -77,18 +78,25 @@ local function run(mode: string, records_path: string, build_directory: string,
   return boot("/nonexistent-tree", argv)
 end
 
---- `run`'s status and the summary and complaints a boot writes to [`Fs.stderr`].
-local function run_capturing(mode: string, records_path: string,
-                             build_directory: string, extra?: {string}): integer, string
+--- The status `work` returns and what it writes to [`Fs.stderr`], kept beside `build_directory`.
+local function capturing(build_directory: string, work: function(): integer): integer, string
   local path = build_directory .. ".stderr"
   local fd = assert(Fs.open_write(path)):release()
   local real = Fs.stderr
   Fs.stderr = fd -- checked: field_fixed
-  local ok, code = pcall(run, mode, records_path, build_directory, extra)
+  local ok, code = pcall(work)
   Fs.stderr = real -- checked: field_fixed
   assert(Fs.close(fd))
   assert(ok, tostring(code))
   return code as integer, (assert(Fs.read(path))) -- checked: cast_refused
+end
+
+--- `run`'s status and the summary and complaints a boot writes to [`Fs.stderr`].
+local function run_capturing(mode: string, records_path: string,
+                             build_directory: string, extra?: {string}): integer, string
+  return capturing(build_directory, function(): integer
+    return run(mode, records_path, build_directory, extra)
+  end)
 end
 
 local function tool_of(build_directory: string): string
@@ -159,6 +167,68 @@ local function test_stage_does_not_need_the_cores(tmp: string)
   assert(Fs.mkdirs(other.directory))
   assert(run("--assemble", tmp .. "/targets.tsv", other.directory) == 1)
   assert(not assert(Fs.status(other.bin)).exists, "the assembly went on without a core")
+end
+
+--- A tree a stage reads to its compile, under `tmp`: what it reads before (a zone, the files cosmic.web serves, a
+--- `core/`) and `modules`, by path.
+local function small_tree(tmp: string, modules: {string:string}): string
+  local root = tmp .. "/tree"
+  local files: mut {string:string} = {
+    ["core/empty.h"] = "",
+    ["lang/prelude.d.tl"] = assert(Fs.read("lang/prelude.d.tl")),
+    ["lang/stdlib.d.tl"] = assert(Fs.read("lang/stdlib.d.tl")),
+    ["internal/build/importer.tl"] = "local record Stub end\nreturn Stub\n",
+    ["internal/build/pipeline.tl"] = "local fs = require(\"cosmic.fs\")\nlocal record Stub end\nlocal _ = fs\nreturn Stub\n",
+    ["vendor/tzdata/zoneinfo/UTC"] = "TZif",
+    ["vendor/htmx/PIN"] = "version 1\n",
+    ["vendor/htmx/dist/htmx.min.js"] = "",
+    ["vendor/htmx-ext-sse/PIN"] = "version 1\n",
+    ["vendor/htmx-ext-sse/dist/sse.min.js"] = "",
+  }
+  for path, text in pairs(modules) do
+    files[path] = text
+  end
+  for path, text in pairs(files) do
+    assert(Fs.mkdirs(Fs.dirname(root .. "/" .. path)))
+    assert(Fs.write(root .. "/" .. path, text))
+  end
+  return root
+end
+
+--- Where the tree's checker refuses the tree, a stage and a whole boot exit with the status that says so and leave the
+--- mark bin/zig reads it by ([`build_paths.Layout.refused`]); a boot that fails for any other cause leaves none, and
+--- removes the mark of an earlier one.
+local function test_a_refused_tree_and_no_other_leaves_the_mark(tmp: string)
+  local good, bad = "local record Thing end\nreturn Thing\n", "local n: number = \"text\"\nreturn { n = n }\n"
+  local refused = small_tree(tmp .. "/refused", { ["internal/build/thing.tl"] = bad })
+  local unparsed = small_tree(tmp .. "/unparsed", { ["internal/build/thing.tl"] = "local = 1\n" })
+  local unread = small_tree(tmp .. "/unread", { ["internal/build/thing.tl"] = bad })
+  assert(Fs.remove_tree(unread .. "/vendor/tzdata"))
+  local taken = small_tree(tmp .. "/taken", { ["internal/build/thing.tl"] = good })
+  local build_directory, records_path = directory(tmp)
+  local layout = build_paths.under(build_directory)
+  for _, mode in ipairs({ "--stage", "" }) do
+    local function booted(root: string): integer, string, boolean
+      -- One left by the boot before.
+      assert(Fs.write(layout.refused, ""))
+      local argv: mut {string} = { "--boot", root, "/nonexistent-seed" }
+      if mode ~= "" then argv[#argv + 1] = mode end
+      for _, word in ipairs({ "x86", records_path, build_directory }) do
+        argv[#argv + 1] = word
+      end
+      local code, said = capturing(build_directory, function(): integer return boot(root, argv) end)
+      return code, said, assert(Fs.status(layout.refused)).exists
+    end
+    for _, root in ipairs({ refused, unparsed }) do
+      local code, said, marked = booted(root)
+      assert(code == exit_status.uncompiled and marked, mode .. " " .. tostring(code) .. ": " .. said)
+      assert(said:find("thing.tl", 1, true) ~= nil, said)
+    end
+    local code, said, marked = booted(unread)
+    assert(code == 1 and not marked, mode .. " " .. tostring(code) .. ": " .. said)
+    code, said, marked = booted(taken)
+    assert(code ~= exit_status.uncompiled and not marked, mode .. " " .. tostring(code) .. ": " .. said)
+  end
 end
 
 --- The assembly ships only the database its stage stamped, and says the
