@@ -20,7 +20,7 @@ local function named_of(sources: {string:string}): function(name: string): strin
 end
 
 local function hash_of(sources: {string:string}, names: {string}): string
-  local hash, trouble = CodeHash.identity({ names = names, source = named_of(sources) })
+  local hash, trouble = CodeHash.identity({ names = names, hash = CodeHash.of(named_of(sources)) })
   assert(hash ~= nil, trouble)
   return hash
 end
@@ -47,23 +47,30 @@ end
 
 local function test_the_head_is_held()
   local sources = { ["internal.build.a"] = "return 1\n" }
-  local one, _ = CodeHash.identity({ names = { "internal.build.a" }, source = named_of(sources), head = "basis 1" })
-  local two, _ = CodeHash.identity({ names = { "internal.build.a" }, source = named_of(sources), head = "basis 2" })
+  local one, _ = CodeHash.identity({ names = { "internal.build.a" }, hash = CodeHash.of(named_of(sources)), head = "basis 1" })
+  local two, _ = CodeHash.identity({ names = { "internal.build.a" }, hash = CodeHash.of(named_of(sources)), head = "basis 2" })
   assert(one ~= nil and two ~= nil and one ~= two, "the head is not in the identity")
+end
+
+local function test_the_tail_is_held()
+  local hash = CodeHash.of(named_of({ ["internal.build.a"] = "return 1\n" }))
+  local one, _ = CodeHash.identity({ names = { "internal.build.a" }, hash = hash, tail = "image 1" })
+  local two, _ = CodeHash.identity({ names = { "internal.build.a" }, hash = hash, tail = "image 2" })
+  assert(one ~= nil and two ~= nil and one ~= two, "the tail is not in the identity")
 end
 
 local function test_a_module_with_no_source_is_left_out_or_names_the_binary()
   local sources = { ["internal.build.a"] = "return 1\n" }
   assert(hash_of(sources, { "internal.build.a", "cosmic.native" }) == hash_of(sources, { "internal.build.a" }),
     "a module with no source moved the identity")
-  local whole, _ = CodeHash.identity({ names = { "internal.build.a", "cosmic.native" }, source = named_of(sources), whole = true })
+  local whole, _ = CodeHash.identity({ names = { "internal.build.a", "cosmic.native" }, hash = CodeHash.of(named_of(sources)), whole = true })
   assert(whole == CodeHash.whole(), "a module with no source did not name the binary whole: " .. tostring(whole))
 end
 
 local function test_a_refused_module_refuses_the_identity()
-  local hash, trouble = CodeHash.identity({ names = { "internal.build.a" }, source = function(_: string): string?, string
+  local hash, trouble = CodeHash.identity({ names = { "internal.build.a" }, hash = CodeHash.of(function(_: string): string?, string
     return nil, "internal.build.a is held without its source"
-  end, whole = true })
+  end), whole = true })
   assert(hash == nil, "a refused module was named")
   assert(trouble == "internal.build.a is held without its source", trouble)
 end
