@@ -37,6 +37,8 @@ Test.policy{
   grants = { { path = "o/bin", letters = "rx" }, { path = "/dev/urandom", letters = "r" },
     { path = "core/vector.c", letters = "r" }, { calls = "nest" } },
   env = { "COSMIC_TEST_SANDBOX" },
+  -- The filter that holds this test's sockets holds those of the runs it starts too.
+  loopback = { "127.0.0.1" },
   -- Each test runs `cosmic test` once to several times, each run bounded at 60 s: on a loaded runner the
   -- default 10 s ended a test that was still working.
   timeout = 120,
@@ -227,7 +229,7 @@ Test.policy { loopback = { HOSTS } }
 
 local function test_refused()
   local response, trouble = Http.open("http://127.0.0.1:1/", { timeout_ns = Clock.seconds(60), connect_timeout_ns = Clock.seconds(2) })
-  assert(response == nil and tostring(trouble) ~= "")
+  assert(response == nil and tostring(trouble):find("onnection refused", 1, true) ~= nil, tostring(trouble))
   if PROBE then local ns, _ = Fs.readlink("/proc/self/ns/net") error("NAME in " .. tostring(ns) .. " |") end
 end
 ]]
