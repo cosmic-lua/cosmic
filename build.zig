@@ -1049,8 +1049,9 @@ const closure_checked = [_][]const u8{
 /// is built from. None is zig's native target: that takes the build
 /// machine's libc, which no core links.
 ///
-/// Both steps are cached, and shared by checkouts: the compiler runs at the
-/// tree's root and is given paths under it, so its list names no checkout.
+/// Both steps are cached, for each checkout: the compiler runs at the tree's
+/// root and is given paths under it, so its list names no checkout, but
+/// zig keys a step by the directory it runs in.
 /// The files of the closure are inputs of its run. One it read that they
 /// lack fails the check, and a list is only used again with the same
 /// closure, so a list that passed names nothing that is no input.

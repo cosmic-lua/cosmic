@@ -182,8 +182,8 @@ the host language is C. Lua, SQLite, and the small libraries are the
 C they ship as. one pinned zig is the compiler and the build for the
 C core. `zig cc` cross-compiles all three targets from a Linux lane.
 `build.zig` owns the C build graph: release and checked cores, the two
-links that embed the coverage map, static analysis, fixture programs,
-installation and the boot bridge. [`internal/build/vendor_libs.zig`]
+links that embed the coverage map, fixture programs, installation and
+the boot bridge. [`internal/build/vendor_libs.zig`]
 holds the vendored libraries' source lists, flags and targets, apart,
 since a prebuilt bundle's key hashes it and not `build.zig`.
 
