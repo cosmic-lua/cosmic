@@ -517,9 +517,10 @@ local function planted_file(r: Run, got: Flags.Parsed, here: string): string
   for _, entry in ipairs(named) do
     local what, file = entry[1] or "", entry[2] or ""
     if file ~= "" then
-      local _, why = Policy.reach(here, config, file)
-      if why ~= "" then
-        return what .. " " .. file .. ": " .. why .. "; name its real path" ..
+      local real, why = Policy.reach(here, config, file)
+      -- One that is not there is told of where it is read.
+      if real == nil and why.errno == 0 then
+        return what .. " " .. file .. ": " .. why.message .. "; name its real path" ..
           (if what == "the MCP config" then " with --mcp" else "" end)
       end
     end

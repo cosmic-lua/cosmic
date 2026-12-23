@@ -163,7 +163,7 @@
 --- is stopped; on Linux, so does what it started outside the group,
 --- and in a root of its own nothing outlives it.
 
-local type Failure = require("cosmic.failure")
+local Failure = require("cosmic.failure")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Fs = require("cosmic.fs")
@@ -1328,15 +1328,16 @@ local function opened_by(root: string, config: Policy.Config, roots: {PlantedLin
 end
 
 --- The real path of the file `path`, named from `cwd`, for the agent
---- itself to read: nil and "" where it is not there, nil and why where it is
---- reached through a link that a command may have planted, as a grant of
---- `config` would be refused.
-function Policy.reach(cwd: string, config: Policy.Config, path: string): string?, string
+--- itself to read: nil and ENOENT where it is not there, nil and why, with
+--- the errno 0, where it is reached through a link that a command may have
+--- planted, as a grant of `config` would be refused.
+function Policy.reach(cwd: string, config: Policy.Config, path: string): (string) | (nil, Failure)
   local root, root_why = Fs.absolute(cwd)
-  if root == nil then return nil, tostring(root_why) end
+  if root == nil then return nil, root_why end
   local walked = PlantedLink.walk(whole_from(root, path), planting_roots(root, config))
-  if walked.real == nil then return nil, walked.refused end
-  return walked.real, ""
+  if walked.refused ~= "" then return nil, Failure.new(walked.refused, path) end
+  if walked.real == nil then return nil, Failure.system(sys.ENOENT, path) end
+  return walked.real
 end
 
 --- The policy `config` asks for in `cwd`: nil and "" for mode off, or
