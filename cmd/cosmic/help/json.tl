@@ -75,7 +75,7 @@
 --- `<query>: no match in any line`. It exits 5 when a line is not JSON,
 --- naming that line.
 ---
---- A path that is not there is told on standard error by its JSON Pointer, up to
+--- Without `--exists` or `--lines`, a path that is not there is told on standard error by its JSON Pointer, up to
 --- the first place that is not there (`no value at pointer "/users/4"`), and a
 --- many-value query that matches nothing as `<query>: no match`. A `null` value is found.
 --- @public

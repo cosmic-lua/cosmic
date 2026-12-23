@@ -165,7 +165,7 @@ and the body of a record or enum, which is copied as read. Lining
 those up is the author's judgement, not the tool's.]]
 
 --- What each verb's own text says of its command line, after its
---- options: what it takes and how it ends, from the verb's spec
+--- options: how it ends, from the verb's spec
 --- (cmd/cosmic/verb_spec.tl) and wrapped here.
 --- @param verb the verb's name
 --- @param spec the verb's spec, or nil for a verb that has none (a file
