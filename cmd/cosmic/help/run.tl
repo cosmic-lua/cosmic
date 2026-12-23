@@ -18,9 +18,9 @@
 ---
 --- The file's top level finds the same words in its `...`, each a
 --- `string?`, and in the global `arg`. A module the file requires finds
---- its own name in its `...`, as `require` gives it. So does the main
---- module of a program `cosmic build` made, which has no `arg`: the
---- function it returns takes the words in both. Every word after
+--- its own name in its `...`, as `require` gives it. The main module of a
+--- program `cosmic build` made finds its words in its `...` too, and has
+--- no `arg`. The function it returns takes the words in both. Every word after
 --- the file is the file's, "--" too: no option of cosmic comes after the
 --- file. [`Flags.parse`] from `argv[1]` reads "--" as the end of the
 --- options, so `cosmic f.tl -- --help` gives the file the word "--help"

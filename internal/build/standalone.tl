@@ -394,6 +394,13 @@ function standalone.compile(file: string, source: string, variables?: {string:st
   return loaded_in(module or file, code, Globals.table())
 end
 
+--- What `fn`, the top level or the main of a program the tool runs, returns for the arguments after it: called as [`Compiled.call`]
+--- calls it, so an error it raises blames no line of the tool's.
+function standalone.call(fn: standalone.Main, ...: any): any
+  local value: any = Compiled.call(fn, ...)
+  return value
+end
+
 --- The entry point `produced` names: itself when it is a function, its
 --- `main` field when that is one, nil otherwise.
 function standalone.entry(produced: any): standalone.Main?
@@ -529,11 +536,11 @@ function standalone.run(argv: {string}, why?: string, name?: string): integer
   end
   local arguments = standalone.set_arg(argv, file)
   -- The words are the `...` of the file's top level, as they are of a chunk of `cosmic -e`.
-  local main = standalone.entry(chunk(table.unpack(argv, 3)))
+  local main = standalone.entry(standalone.call(chunk, table.unpack(argv, 3)))
   if main == nil then
     return 0
   end
-  return exit_status.of(file, main(arguments))
+  return exit_status.of(file, standalone.call(main, arguments))
 end
 
 return standalone

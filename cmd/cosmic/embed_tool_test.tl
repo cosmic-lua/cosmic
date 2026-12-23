@@ -967,6 +967,26 @@ end
     "and the guidance that matches it: " .. err)
 end
 
+--- The top level of a built program's main finds its words in `...`, as a file run's does; a module it requires finds its
+--- own name there.
+local function test_a_built_programs_main_finds_its_words_at_its_top_level(tmp: string)
+  assert(Fs.mkdirs(tmp .. "/cmd/words"))
+  assert(Fs.write(tmp .. "/named.tl", "print(...)\nreturn {}\n"))
+  assert(Fs.write(tmp .. "/cmd/words/main.tl", [[
+local _ = require("named")
+print(select("#", ...), ...)
+return function(argv: {string}): integer
+  print(table.concat(argv, ","))
+  return 0
+end
+]]))
+  local names, trouble = embed.tree(tmp, true)
+  assert(names ~= nil and names[1] == "words", trouble)
+  local r = assert(Child.run({ support.build_dir(tmp) .. "/bin/words", "a", "b" },
+    { stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) }))
+  assert(r.code == 0 and r.stdout == "named\n2\ta\tb\na,b\n", tostring(r.stdout) .. tostring(r.stderr))
+end
+
 --- An error that is not a string is reported as a failure with nothing
 --- beneath it: no line to name, and no message to find guidance for.
 local function test_an_uncaught_error_that_is_no_string_says_it_failed(tmp: string)

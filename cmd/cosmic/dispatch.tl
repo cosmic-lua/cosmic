@@ -199,7 +199,7 @@ local function run_projected(file: string, argv: {string}, tree_root: Root, name
   local load_module = require("internal.build.load_module")
   local entry = standalone.entry(load_module.run(name, words))
   if entry ~= nil then
-    return exit_status.of(file, entry(arguments))
+    return exit_status.of(file, standalone.call(entry, arguments))
   end
   return 0
 end

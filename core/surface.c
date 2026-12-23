@@ -651,8 +651,21 @@ static int compiled_load_binary (lua_State *L) {
   return 1;
 }
 
+/* The function at 1 called with the arguments after it, and the first value
+ * it returns. The call is made from C, so an `error(e, 2)` in the function
+ * finds no line to name, rather than one of the tool's. */
+static int compiled_call (lua_State *L) {
+  luaL_checktype(L, 1, LUA_TFUNCTION);
+  lua_call(L, lua_gettop(L) - 1, 1);
+  return 1;
+}
+
 static int open_compiled (lua_State *L) {
-  lua_createtable(L, 0, 2);
+  lua_createtable(L, 0, 4);
+  lua_pushcfunction(L, compiled_call);
+  lua_setfield(L, -2, "call");
+  lua_pushcfunction(L, cosmic_store_give_words);
+  lua_setfield(L, -2, "give_words");
   lua_pushcfunction(L, compiled_load);
   lua_setfield(L, -2, "load");
   lua_pushcfunction(L, compiled_load_binary);
