@@ -44,7 +44,7 @@ end
 local function identity(reader: CodeHash.Reader): string?, string
   local names, trouble = CodeWalk.reach(CodeWalk.pipeline, reader.requires)
   if names == nil then return nil, tostring(trouble) end
-  return CodeHash.identity({ names = names, source = reader.source })
+  return CodeHash.identity({ names = names, hash = CodeHash.of(reader.source) })
 end
 
 --- The identity of the code the running binary carries, which nothing in this process changes: read once, rather than

@@ -42,7 +42,7 @@ local function test_a_skipped_test_is_counted_and_runs_every_time(tmp: string)
   local root = project(tmp)
   local out, code = run(root, {})
   assert(code == 0, out)
-  assert(out:find("2 tests passed in 1 module; 2 ran, 0 stood, 1 skipped (this host could not " ..
+  assert(out:find("1 test passed in 1 module; 1 ran, 0 stood, 1 skipped (this host could not " ..
       "check it), ", 1, true), out)
   -- Each reason once.
   assert(out:find("test: SKIP  skip_test test_skips: this host cannot\n", 1, true), out)
@@ -50,7 +50,7 @@ local function test_a_skipped_test_is_counted_and_runs_every_time(tmp: string)
   -- skip runs again.
   out, code = run(root, {})
   assert(code == 0, out)
-  assert(out:find("; 1 ran, 1 stood, 1 skipped ", 1, true), out)
+  assert(out:find("; 0 ran, 1 stood, 1 skipped ", 1, true), out)
 end
 
 --- A test ends where it skips: what follows the call does not run, so

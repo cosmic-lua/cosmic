@@ -119,7 +119,8 @@ local record Git
     head?: string
     --- HEAD's tree against the index: what a commit would record.
     staged: {Change}
-    --- The index against the worktree: what `add` would stage.
+    --- The index against the worktree: what `add` would stage. A file
+    --- `git add -N` named is "added".
     unstaged: {Change}
     --- Paths with conflicts left by a merge.
     unmerged: {string}
@@ -140,7 +141,8 @@ local record Git
   record AddOptions
     --- How long the call may take: once it passes, `add` fails with kind
     --- "timeout". It is looked at before each path and each attributes
-    --- rule, so one file being read and stored may end late.
+    --- rule, so a call that reads and stores one file may end
+    --- late; it then fails too, with nothing staged.
     timeout_ns?: integer
   end
 
@@ -354,8 +356,10 @@ local record Git
     diff: function(Repo, paths?: {string}): (string) | (nil, Failure)
     --- Stages files as `git add` does: each path, from the top of the
     --- worktree, is a file or a symbolic link to record, or a path no
-    --- longer there to record as deleted. A directory is refused, and so is a
-    --- file larger than 256 MiB, or one that an attributes file past 1 MiB
+    --- longer there to record as deleted: so each path `status` lists may be
+    --- given, a file's where a directory or a link to one now stands too,
+    --- but for a nested repository. Any other directory is refused, and so is
+    --- a file larger than 256 MiB, or one that an attributes file past 1 MiB
     --- may say something of. A failure changes nothing in the index.
     add: function(Repo, paths: {string}, opts?: AddOptions): (true) | (nil, Failure)
     --- Writes the index as a tree and returns its oid.
@@ -2339,6 +2343,30 @@ local function ignores_of(top: string, dir: string, above: Ignores): (Ignores) |
   return more_ignores(above, text, dir, name)
 end
 
+--- Which directories of a worktree are real ones, asked once each.
+local record RealDirs
+  top: string
+  mut known: mut {string:boolean}
+end
+
+--- Whether each directory `path` is in, from the worktree's top, is a
+--- directory there and no link: only then does git take what is at `path`
+--- for the worktree's own.
+local function in_real_dirs(dirs: RealDirs, path: string): boolean
+  local dir = path:match("^(.*)/[^/]*$")
+  if dir == nil then return true end
+  local known = dirs.known[dir]
+  if known == nil then
+    known = false
+    if in_real_dirs(dirs, dir) then
+      local st, _ = sys.lstat(dirs.top .. "/" .. dir)
+      known = st ~= nil and st.kind == "dir"
+    end
+    dirs.known[dir] = known
+  end
+  return known
+end
+
 --- The failure of a file larger than an object this module reads.
 local function too_large(path: string): Failure
   return Failure.new("git: a file larger than 256 MiB, the most this module reads of one", path)
@@ -3740,7 +3768,8 @@ local class Repository is Git.Repo
 
   --- How a submodule's directory differs from the commit its gitlink
   --- entry names: "modified" where the submodule's HEAD is another
-  --- commit, "deleted" where the directory is gone, false where it is
+  --- commit, "deleted" where the directory is gone, "typechange" where a
+  --- file or a link is in its place, false where it is
   --- the same, or an empty directory or not yet cloned (git, too, says
   --- nothing of a submodule it has not set up). What is changed inside
   --- the submodule is not looked at.
@@ -3751,7 +3780,8 @@ local class Repository is Git.Repo
       if errno == sys.ENOENT or errno == sys.ENOTDIR then return "deleted" end
       return nil, Failure.system(errno, full)
     end
-    if st.kind ~= "dir" or not holds_repository(full) then return false end
+    if st.kind ~= "dir" then return "typechange" end
+    if not holds_repository(full) then return false end
     local head = submodule_head(full)
     if head == nil then return false end
     if head ~= Codec.hex(e.oid) then return "modified" end
@@ -3885,9 +3915,11 @@ local class Repository is Git.Repo
   --- when it does not.
   --- An entry whose file holds what it records but whose stat data did not show it is added to `fresh` with the
   --- file's stat data.
-  function worktree_change(self, e: Entry, index: Index, attrs: AttrCache,
+  function worktree_change(self, e: Entry, index: Index, attrs: AttrCache, dirs: RealDirs,
                            filtered: mut {string}, fresh: mut {Entry}): (Git.ChangeKind | false) | (nil, Failure)
-    if e.xflags & (XFLAG_SKIP_WORKTREE | XFLAG_INTENT_TO_ADD) ~= 0 then return false end
+    if e.xflags & XFLAG_SKIP_WORKTREE ~= 0 then return false end
+    -- What a link where its directory was leads to is not it.
+    if not in_real_dirs(dirs, e.path) then return "deleted" end
     if e.mode == 0xE000 then return self:submodule_change(e) end
     local full = self.worktree .. "/" .. e.path
     local st, _, errno = sys.lstat(full)
@@ -3896,8 +3928,13 @@ local class Repository is Git.Repo
       return nil, Failure.system(errno, full)
     end
     local is_link = e.mode == 0xA000
-    if st.kind == "dir" then return "deleted" end
-    if (st.kind == "link") ~= is_link then return "typechange" end
+    -- git takes a repository with a commit for a submodule in the file's place, and any other directory for one
+    -- whose files are paths of their own.
+    local submodule = st.kind == "dir" and holds_repository(full) and submodule_head(full) ~= nil
+    if st.kind == "dir" and not submodule then return "deleted" end
+    -- `git add -N` records that a file is to be added, not what it holds.
+    if e.xflags & XFLAG_INTENT_TO_ADD ~= 0 then return "added" end
+    if submodule or (st.kind == "link") ~= is_link then return "typechange" end
     if not is_link and config_bool(self.config, "core.filemode", true) and
         (st.mode & 0x40 ~= 0) ~= (e.mode == 0x81ED) then
       return "modified"
@@ -3963,30 +4000,33 @@ local class Repository is Git.Repo
     local filtered: mut {string} = {}
     local attrs: AttrCache = { dirs = {} }
     local fresh: mut {Entry} = {}
+    local dirs: RealDirs = { top = self.worktree, known = {} }
     local in_index: mut {string:boolean} = {}
     for _, e in ipairs(index.entries) do
       if stage_of(e) ~= 0 then
         if in_index[e.path] == nil then unmerged[#unmerged + 1] = e.path end
         in_index[e.path] = true
-      elseif e.xflags & XFLAG_INTENT_TO_ADD ~= 0 then
-        in_index[e.path] = true
       else
-        in_index[e.path] = true
+        -- A path only to be added is not in the index's tree.
+        local intended = e.xflags & XFLAG_INTENT_TO_ADD ~= 0
+        in_index[e.path] = not intended
         local was = recorded[e.path]
-        if was == nil then
+        if intended then
+          -- Only its file is told, below.
+        elseif was == nil then
           staged[#staged + 1] = { path = e.path, kind = "added" }
         elseif (was.mode & 0xF000) ~= (e.mode & 0xF000) then
           staged[#staged + 1] = { path = e.path, kind = "typechange" }
         elseif was.oid ~= e.oid or was.mode ~= e.mode then
           staged[#staged + 1] = { path = e.path, kind = "modified" }
         end
-        local change, wtrouble = self:worktree_change(e, index, attrs, filtered, fresh)
+        local change, wtrouble = self:worktree_change(e, index, attrs, dirs, filtered, fresh)
         if change == nil then return nil, wtrouble end
         if change ~= false then unstaged[#unstaged + 1] = { path = e.path, kind = change } end
       end
     end
     for path in pairs(recorded) do
-      if in_index[path] == nil then staged[#staged + 1] = { path = path, kind = "deleted" } end
+      if in_index[path] ~= true then staged[#staged + 1] = { path = path, kind = "deleted" } end
     end
     table.sort(staged, function(a: Git.Change, b: Git.Change): boolean return a.path < b.path end)
     if #fresh > 0 then self:refresh_index(index, fresh) end
@@ -4250,7 +4290,9 @@ local class Repository is Git.Repo
       return Codec.hex(r.oid):sub(1, 7)
     end
     -- One side's file: its mode and bytes; a submodule's directory is its HEAD commit.
+    local dirs: RealDirs = { top = self.worktree, known = {} }
     local function now(path: string): (Seen) | (nil, Failure)
+      if not in_real_dirs(dirs, path) then return {} end
       local full = self.worktree .. "/" .. path
       local st, _ = sys.lstat(full)
       if st ~= nil and st.kind == "dir" and holds_repository(full) then
@@ -4327,8 +4369,9 @@ local class Repository is Git.Repo
   end
 
   --- `path` as an index path: relative to the top of the worktree,
-  --- with no `.`, `..` or `.git` part.
-  function index_name(self, path: string): (string) | (nil, Failure)
+  --- with no `.`, `..` or `.git` part. One of `indexed` whose directory is
+  --- now a link or a file is a path no longer there.
+  function index_name(self, path: string, indexed: function(path: string): boolean): (string) | (nil, Failure)
     if path:sub(1, 1) == "/" then
       local inside, _ = Fs.relative(path, self.worktree)
       if inside == nil or not Fs.within(path, self.worktree) then
@@ -4354,6 +4397,7 @@ local class Repository is Git.Repo
         return nil, Failure.system(errno, walked)
       end
       if st.kind ~= "dir" then
+        if indexed(path) then break end
         return refuse("path goes through a symbolic link or a file", path)
       end
     end
@@ -4373,6 +4417,10 @@ local class Repository is Git.Repo
     end)
     local ok, trouble = self:add_held(lock, paths, nil, deadline)
     if not ok then return nil, trouble end
+    -- The last file's own work can pass the limit.
+    if deadline ~= nil and Clock.monotonic_ns() >= deadline then
+      return nil, Failure.timeout("git: timed out", nil)
+    end
     held = nil
     return commit_lock(lock)
   end
@@ -4402,6 +4450,10 @@ local class Repository is Git.Repo
     local drop: mut {string:boolean} = {}
     local put: mut {string:Entry} = {}
     local known: {string:Entry} = written or {}
+    local dirs: RealDirs = { top = self.worktree, known = {} }
+    local function indexed(path: string): boolean
+      return by_path[path] ~= nil or unmerged[path] ~= nil
+    end
     for _, given in ipairs(paths) do
       local ready = known[given]
       if ready ~= nil then
@@ -4412,11 +4464,15 @@ local class Repository is Git.Repo
       if deadline ~= nil and Clock.monotonic_ns() >= deadline then
         return nil, Failure.timeout("git: timed out", given)
       end
-      local path, ntrouble = self:index_name(given)
+      local path, ntrouble = self:index_name(given, indexed)
       if path == nil then return nil, ntrouble end
       local old = by_path[path]
-      local seen, strouble = self:hash_worktree(path, if old ~= nil then old.mode else nil end)
-      if seen == nil then return nil, strouble end
+      local seen: Seen = {}
+      if in_real_dirs(dirs, path) then
+        local found, strouble = self:hash_worktree(path, if old ~= nil then old.mode else nil end)
+        if found == nil then return nil, strouble end
+        seen = found
+      end
       drop[path] = true
       local now, st, blob = seen.recorded, seen.st, seen.blob
       if now ~= nil and now.mode == 0xA000 and is_gitmodules(path) then
@@ -4439,6 +4495,9 @@ local class Repository is Git.Repo
           dev = st.dev, ino = st.ino, mode = now.mode, uid = st.uid, gid = st.gid, size = st.size,
           oid = now.oid, flags = 0, xflags = 0, path = path,
         }
+      elseif st ~= nil and st.kind == "dir" and indexed(path) and (old == nil or old.mode ~= 0xE000) and
+          not holds_repository(self.worktree .. "/" .. path) then
+        -- A directory where the index has a file: the file is gone, and the files beneath are paths of their own.
       elseif st ~= nil then
         return nil, Failure.new("git: not a file or a symbolic link; name the files in a directory", path)
       elseif old == nil and unmerged[path] == nil then

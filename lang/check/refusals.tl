@@ -394,7 +394,7 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
       super = "mut " .. gm
     end
     local held = Types.display(r.sub, ctx.binders, ctx.fn_names)
-    local fix = "declare " .. s .. " `" .. made .. "` where it is made or received, or pass a collection made `mut`"
+    local fix = Naming.declare_mut(ctx, node, made) .. ", or pass a collection made `mut`"
     -- An argument's receiver is a parameter, which may be `mut` by mistake: one typed as the view takes both.
     local callee = where:match("^ as argument %d+ of (`.+`)$")
     if callee ~= nil and not library then

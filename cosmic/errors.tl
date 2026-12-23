@@ -33,10 +33,13 @@ for _, word in ipairs({
   stopwords[word] = true
 end
 
---- The words any comparison is reported with. A row that shares only these
---- with a message says nothing of it: `x: want 1, got 2` is anyone's.
+--- The words any comparison, limit or demand for a type is reported with. They
+--- say nothing of which failure a row is: `x: want 1, got 2`, `more than 5` and
+--- `name must be a string` are anyone's.
 local comparison: {string:boolean} = {
   want = true, wants = true, wanted = true, expected = true, got = true, gave = true,
+  more = true, than = true, most = true, must = true,
+  string = true, number = true, integer = true, boolean = true, table = true,
 }
 
 --- The significant words of `text`, in order: its runs of ASCII letters
@@ -57,14 +60,22 @@ end
 --- it reads as a string, not syntax; nil when it has none. The column
 --- matters: `catalog_fts` also indexes the guidance prose, where an
 --- ordinary word would match rows about something else. A catalog row's
---- message is a literal prefix of a real one, so it is the message's
---- words that are sought in the row's, and `bm25` ranks a row sharing
---- more, or rarer, words first. At most sixteen words, and under 1024 bytes.
+--- message is pieces of a real one, so it is the message's words that are
+--- sought in the row's, and `bm25` ranks a row sharing more, or rarer,
+--- words first. At most sixteen words, and under 1024 bytes, those of paths
+--- (runs without a space that hold a `/`) taken last.
 --- `every` asks for the rows that hold all of the words instead.
 local function catalog_query(message: string, every?: boolean): string?
   local terms: mut {string} = {}
   local used = #"message: ()"
-  for _, word in ipairs(significant(message)) do
+  local sought: mut {string} = {}
+  for _, text in ipairs({ (message:gsub("%S*/%S*", " ")), message }) do
+    for _, word in ipairs(significant(text)) do
+      sought[#sought + 1] = word
+    end
+  end
+  local taken: mut {string:boolean} = {}
+  for _, word in ipairs(sought) do
     if #terms == 16 then
       break
     end
@@ -73,8 +84,11 @@ local function catalog_query(message: string, every?: boolean): string?
     if used + needed >= 1024 then
       break
     end
-    terms[#terms + 1] = term
-    used = used + needed
+    if taken[word] ~= true then
+      taken[word] = true
+      terms[#terms + 1] = term
+      used = used + needed
+    end
   end
   if #terms == 0 then
     return nil
@@ -82,40 +96,71 @@ local function catalog_query(message: string, every?: boolean): string?
   return "message: (" .. table.concat(terms, if every == true then " AND " else " OR " end) .. ")"
 end
 
---- Whether the catalog row message `candidate` fits the error's
---- `message`: the check on each row the query ranks, since bm25 alone
---- does not tell a real match from one sharing an ordinary word such as
---- "files" or "column". A row's message is the literal text of a real
---- one, its dynamic parts left out, so nearly every one of its
---- significant words is a word of the message it came from: at least two
---- of them, and all but one or at least three in four (a row that shares only
---- "json" and "column" with an invalid JSON message is no match). Not all, since a literal glued
---- to a dynamic part (`n .. "s found"`) makes a word the message does not
---- hold. A number or a single letter is no evidence ("listeners is not
---- 1 or 2" is no match for a message at "line 1, column 2"), so neither
---- is counted. A word of `comparison` counts, but some other word must be
---- shared as well. Distinct and whole, because a word said three times
---- is one word, and "os" is not in "cosmic".
-local function fits(message: string, candidate: string): boolean
-  local present: mut {string:boolean} = {}
-  for word in message:gmatch("[%w]+") do
-    present[word:lower()] = true
+--- The fields of [`cosmic.errno`], each with the message it stands for.
+local errnos: {{ name: string, message: string }} = {
+  { name = "ENOENT", message = errno.ENOENT },
+  { name = "EACCES", message = errno.EACCES },
+  { name = "EEXIST", message = errno.EEXIST },
+  { name = "ENOTDIR", message = errno.ENOTDIR },
+  { name = "EISDIR", message = errno.EISDIR },
+  { name = "ENOSPC", message = errno.ENOSPC },
+  { name = "EMFILE", message = errno.EMFILE },
+}
+
+--- The field of [`cosmic.errno`] whose message the first line of `message`
+--- ends with, whole or after a `: ` (`x.toml: No such file or directory`),
+--- and what comes before it; nil where it ends with none of them.
+local function errno_of(message: string): { symbol: string, before: string }?
+  local line = message:match("^[^\n]*") or ""
+  for _, one in ipairs(errnos) do
+    if line == one.message or String.ends_with(line, ": " .. one.message) then
+      return { symbol = "Errno." .. one.name, before = line:sub(1, #line - #one.message) }
+    end
+  end
+  return nil
+end
+
+--- How many letters of `message` are the static text of the catalog row
+--- message `candidate`, or nil where the message does not carry that text.
+--- A row's message is the literal text of a failure, each dynamic part of
+--- it one byte 1 (internal.build.syntax_analyzer), so a message is the
+--- row's when it holds every literal piece, whole and in order. The text
+--- must also say enough to be no one's: two significant words, one of
+--- them no word of `comparison`. A number or a single letter is no word
+--- here, and nor is a word of the errno the message ends with: `x: Permission
+--- denied` is any function's.
+--
+-- TODO: catalog a message a function builds through a helper of its own (`unknown(name, name)` of cosmic.flags), once
+-- internal.build.syntax_analyzer reads a message through a call.
+local function carried_letters(message: string, candidate: string): integer?
+  -- The errno the message ends with is at these places of it.
+  local ends = errno_of(message)
+  local line = message:match("^[^\n]*") or ""
+  local before = if ends ~= nil then #ends.before else #line end
+  local at, letters = 1, 0
+  local said: mut {string} = {}
+  for piece in candidate:gmatch("[^\1]+") do
+    local from, upto = message:find(piece, at, true)
+    if from == nil or upto == nil then
+      return nil
+    end
+    at = upto + 1
+    local _, found = piece:gsub("%a", "")
+    letters = letters + found
+    said[#said + 1] = if from <= #line and upto > before then message:sub(from, before) else piece end
   end
   local counted: mut {string:boolean} = {}
-  local words, shared, telling = 0, 0, 0
-  for _, word in ipairs(significant(candidate)) do
+  local words, telling = 0, 0
+  for _, word in ipairs(significant(table.concat(said, " "))) do
     if #word > 1 and word:find("^%d+$") == nil and counted[word] ~= true then
       counted[word] = true
       words = words + 1
-      if present[word] == true then
-        shared = shared + 1
-        if comparison[word] ~= true then
-          telling = telling + 1
-        end
+      if comparison[word] ~= true then
+        telling = telling + 1
       end
     end
   end
-  return shared >= 2 and telling >= 1 and (words - shared <= 1 or shared * 4 >= words * 3)
+  return if words >= 2 and telling >= 1 then letters else nil end
 end
 
 --- The lines printed for a catalog row's guidance `text`: the first
@@ -201,9 +246,8 @@ end
 --- is one of the runtime messages the Lua VM and its argument checks write:
 --- `attempt to ...`, `module '...' not found` or `bad argument #n to ...`
 --- (whose `X expected, got Y` is theirs too), which cosmic's own bindings
---- raise as well. They share ordinary words with doc comments the catalog
---- holds, and no row matches them (none matched the `bad argument`
---- messages cosmic's bindings raise); [`Errors.hint`] handles what it can. The location is `file:N: `, or `[string "..."]:N: ` for a
+--- raise as well. The catalog is for the messages cosmic's own code
+--- returns, so none is looked up for them. The location is `file:N: `, or `[string "..."]:N: ` for a
 --- chunk `load` made; a file name with a space in it is not seen.
 local function lua_wrote(message: string): boolean
   local newline = message:find("\n", 1, true)
@@ -214,30 +258,6 @@ local function lua_wrote(message: string): boolean
     line:find("^module '.-' not found") ~= nil or
     line:find("^bad argument #%d+ to ") ~= nil or
     line == "the value before `!` is nil"
-end
-
---- The fields of [`cosmic.errno`], each with the message it stands for.
-local errnos: {{ name: string, message: string }} = {
-  { name = "ENOENT", message = errno.ENOENT },
-  { name = "EACCES", message = errno.EACCES },
-  { name = "EEXIST", message = errno.EEXIST },
-  { name = "ENOTDIR", message = errno.ENOTDIR },
-  { name = "EISDIR", message = errno.EISDIR },
-  { name = "ENOSPC", message = errno.ENOSPC },
-  { name = "EMFILE", message = errno.EMFILE },
-}
-
---- The field of [`cosmic.errno`] whose message the first line of `message`
---- ends with, whole or after a `: ` (`x.toml: No such file or directory`),
---- and what comes before it; nil where it ends with none of them.
-local function errno_of(message: string): { symbol: string, before: string }?
-  local line = message:match("^[^\n]*") or ""
-  for _, one in ipairs(errnos) do
-    if line == one.message or String.ends_with(line, ": " .. one.message) then
-      return { symbol = "Errno." .. one.name, before = line:sub(1, #line - #one.message) }
-    end
-  end
-  return nil
 end
 
 --- What [`cosmic.errno`] says of the message `message` ends with
@@ -261,34 +281,12 @@ local function errno_guidance(handles: {Sqlite.Handle}, message: string): string
   return "cosmic: the message is " .. symbol .. "; cosmic docs " .. symbol .. "\n"
 end
 
---- Whether a row message `candidate` shares two words with `message` beside
---- those of the errno it ends with, where it ends with one: `project/a.txt:
---- No such file or directory` is no match for a row about a project's
---- directory.
-local function beyond_errno(message: string, candidate: string): boolean
-  local ends = errno_of(message)
-  if ends == nil then
-    return true
-  end
-  local present: mut {string:boolean} = {}
-  for _, word in ipairs(significant(ends.before)) do
-    present[word] = #word > 1
-  end
-  local shared = 0
-  for _, word in ipairs(significant(candidate)) do
-    if present[word] == true then
-      present[word] = false
-      shared = shared + 1
-    end
-  end
-  return shared >= 2
-end
-
 --- What the catalog of the one database `handle` says beneath an
 --- uncaught error's `message`, in the lines [`Errors.guidance`] prints: the
 --- best row's guidance, or nil when it has none -- no catalog, no row
---- among the eight best ranked whose words fit the message (see `fits`),
---- or an empty guidance on the row that fits. A row with no guidance of
+--- whose static text the message carries (see [`carried_letters`]), or an
+--- empty guidance on that row. Of several such rows the one with the most
+--- letters of static text is the best, and then the one bm25 ranks first. A row with no guidance of
 --- its own gets one line, naming its function and `cosmic docs`: the
 --- function's whole doc comment describes its use, not this failure, and
 --- would bury the message. Where functions word a failure alike, that line
@@ -332,7 +330,7 @@ function Errors.guidance_in(handle: Sqlite.Handle, message: string): string?
       "catalog.line, catalog.text IS NULL " ..
       "FROM main.catalog_fts JOIN main.catalog " ..
       "ON catalog.id = catalog_fts.rowid " ..
-      "WHERE catalog_fts MATCH ?1" .. carried .. " ORDER BY bm25(catalog_fts) LIMIT 8",
+      "WHERE catalog_fts MATCH ?1" .. carried .. " ORDER BY bm25(catalog_fts)",
     values)
   if rows == nil then
     -- A test's pure store leaves the catalog out ([`internal.build.closure_store`]): that is no database without guidance, which
@@ -345,10 +343,11 @@ function Errors.guidance_in(handle: Sqlite.Handle, message: string): string?
     return nil
   end
   local row: Sqlite.Row? = nil
+  local most = -1
   for _, ranked in ipairs(rows) do
-    if fits(message, ranked:text(2)) and beyond_errno(message, ranked:text(2)) then
-      row = ranked
-      break
+    local letters = carried_letters(message, ranked:text(2))
+    if letters ~= nil and letters > most then
+      row, most = ranked, letters
     end
   end
   if row == nil then
@@ -371,39 +370,14 @@ function Errors.guidance_in(handle: Sqlite.Handle, message: string): string?
   return guidance_lines(head, text)
 end
 
---- What to do about a runtime error whose `message` Lua itself wrote,
---- read from the message alone, as one line: nil for any other. The
---- message's first line must end with Lua's words, so one that only
---- quotes them (`wrapped: x.tl:3: attempt ...: more`) earns nothing.
----
---- `attempt to call a nil value (method 'set')` calls a method the value
---- lacks. The checker refuses each way to write that in Teal, so the value
---- comes from code it did not check, and only a table literal typed as the
---- class gets the class's methods.
-function Errors.hint(message: string): string?
-  local method = message:match("^[^\n]*attempt to call a nil value %(method '([%a_][%w_]*)'%)\n") or
-    message:match("^[^\n]*attempt to call a nil value %(method '([%a_][%w_]*)'%)$")
-  if method == nil then
-    return nil
-  end
-  return "'" .. method .. "' is nil on that value: code the checker did not check made it without its class; " ..
-    "make it as a table literal typed as the class that has the method (`local v: R = { ... }`)"
-end
-
 --- What cosmic says beneath an uncaught error's `message`, one
---- `cosmic: ` line per line: the [`hint`] a message Lua wrote earns,
---- ahead of the catalog, whose rows share only common words ("call",
---- "value") with such a message; else the guidance the first database
+--- `cosmic: ` line per line: the guidance the first database
 --- in search order (a project's own ahead of the binary's) holds for
 --- the error it matches, a row's own text or a line naming the function
 --- the message came from; else what [`cosmic.errno`] says to check, where
 --- the message ends with one of its own; or nil. The core prints
 --- it for an error nothing caught.
 function Errors.guidance(message: string): string?
-  local hint = Errors.hint(message)
-  if hint ~= nil then
-    return "cosmic: hint: " .. hint .. "\n"
-  end
   local handles = Store.databases()
   for _, handle in ipairs(handles) do
     local found = Errors.guidance_in(handle, message)
