@@ -59,10 +59,13 @@
 --- the terminal, and what is typed then is the caller's and not the
 --- program's, up to a line's end: echoed here, and offered as the answer. A
 --- line that is no answer goes to the program, as if typed before, and the
---- question is shown again. The program's output waits meanwhile, so that it
---- writes nothing over the question, nor one of its own in its place. ^C goes
---- to the program and answers nothing: the question stays until the caller
---- takes it back.
+--- question is shown again. What the program did to the terminal (hidden
+--- text, a region, the alternate screen) is undone first, and its output
+--- waits until the question is answered or taken back. Keys of a question's
+--- first `READ_MS` are the program's still, so that an answer is typed at a
+--- question that could be read, and none meant for the one before it, or for
+--- the program, is taken. ^C goes to the program and answers nothing, and ^U
+--- takes the line back.
 ---
 --- The loop waits at most `TICK_MS` at a time, which is
 --- what every check that no descriptor announces is made at: the
@@ -86,6 +89,7 @@
 --- @public
 
 local Child = require("cosmic.child")
+local Clock = require("cosmic.clock")
 local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Poll = require("cosmic.poll")
@@ -202,6 +206,9 @@ function TermRelay.note_lines(held: string, data: string): TermRelay.Notes
   local shown = whole:gsub("[%z\1-\9\11-\31\127-\255]", "?"):gsub("\n", "\r\n")
   return { text = shown .. "\r\n", tail = tail }
 end
+
+--- How long a question is shown before what is typed is taken as its answer.
+local READ_MS <const> = 1000
 
 --- The longest line typed at a question; what is past it is dropped.
 local MOST_ANSWER <const> = 4096
@@ -425,6 +432,7 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
     mut notes_open: boolean
     mut note_tail: string
     mut question?: string
+    mut asked_ns: integer
     mut line: string
   end
   -- `pending` is what the master is yet to be written, past its first
@@ -432,7 +440,7 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
   -- `failure` ends the run; `question` is the caller's question shown now,
   -- and `line` what is typed at it so far.
   local relay: Relaying = { pending = "", sent = 0, master_open = true, queue = {}, queued = 0,
-    notes_open = notes ~= nil, note_tail = "", question = nil, line = "" }
+    notes_open = notes ~= nil, note_tail = "", question = nil, asked_ns = 0, line = "" }
 
   --- Writes what the caller's terminal takes of the queue, without waiting.
   --- A write that fails drops its bytes, and ends the run where it was the
@@ -554,15 +562,21 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
     if open == relay.question then return end
     -- What was typed at a question taken back is the program's.
     if relay.line ~= "" then pend(relay.line) end
-    relay.line, relay.question = "", open
-    enqueue(shown, "\r\n" .. (open or ""):gsub("[%z\1-\31\127-\255]", "?"), false)
+    relay.line, relay.question, relay.asked_ns = "", open, Clock.monotonic_ns()
+    if open == nil then
+      enqueue(shown, "\r\n", false)
+    else
+      -- On a line of its own with nothing below it, in the terminal's own state.
+      enqueue(shown, filter:restore() .. "\r\n\27[J" .. open:gsub("[%z\1-\31\127-\255]", "?"), false)
+    end
   end
 
   --- What the caller typed: the program's, but for a line at an open question.
   local function take_keys(typed: string)
     local at = 1
     local echo: mut {string} = {}
-    while at <= #typed and relay.question ~= nil do
+    local read = Clock.monotonic_ns() - relay.asked_ns >= Clock.ms(READ_MS)
+    while read and at <= #typed and relay.question ~= nil do
       local byte = typed:byte(at) or 0
       if byte == 3 then
         -- The program's, and it drops the line, as a terminal does.
@@ -574,6 +588,15 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
         echo[#echo + 1] = "\r\n"
         relay.line, relay.question = "", nil
         if questions == nil or not questions.answer(line) then pend(line .. "\r") end
+      elseif byte == 21 then
+        while relay.line ~= "" do
+          relay.line = without_last(relay.line)
+          echo[#echo + 1] = "\b \b"
+        end
+      elseif byte == 27 then
+        -- A key such as an arrow, whole: no text of the line.
+        local _, last = typed:find("^[%[O][0-?]*[ -/]*[@-~]", at + 1)
+        at = last or at
       elseif byte == 127 or byte == 8 then
         local left, taken = without_last(relay.line)
         relay.line = left

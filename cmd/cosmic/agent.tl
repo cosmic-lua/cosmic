@@ -225,6 +225,8 @@ local function read_line(prompt: string): string?
   while true do
     local line = take_line()
     if line ~= nil then return line end
+    -- The other tasks of a chat that asks go on meanwhile.
+    if Poll.in_task() then local _, _ = Poll.readable(Fs.stdin) end
     if not take_chunk() then
       join_pending()
       if pending == "" then return nil end
@@ -1140,6 +1142,9 @@ local function chatting(r: Run, got: Flags.Parsed): integer
     while true do
       local line = table.remove(steers, 1) or table.remove(later, 1) or next_line(r, s, "chat", "> ", keep)
       if line == nil or line == "/exit" then return bare.ok end
+      local asker = r.asker
+      -- What a snippet left running may be asked about between turns.
+      if asker ~= nil and asker:answer(line) then continue end
       if not line:match("^%s*$") then
         local ok, trouble = turn(r, s, events, prompting(line), poll, steers)
         if not ok then r.complain("chat: " .. trouble) end

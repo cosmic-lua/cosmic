@@ -1,7 +1,8 @@
 --- The question of `cosmic agent chat`: a command of the session was refused a connection to a host that no grant
 --- names, and the person at the terminal says whether it may be made ([`Child.Options.ask_connect`]). Each host and
---- port is asked about once: the answer, yes or no, holds until the chat ends. A yes opens that host and port alone,
---- and the relay's address checks hold after it: a name that leads to a private or metadata address is still refused.
+--- port is asked about until it is answered: the answer, yes or no, holds until the chat ends. A yes opens that host
+--- and port alone, and the relay's address checks hold after it: a name that leads to a private or metadata address is
+--- still refused. (Behind an `https_proxy` the proxy resolves the name, and only it can refuse the address.)
 ---
 --- The process that asks is the one nearest the terminal that holds the session. On Linux that is the agent's starter,
 --- outside the session's own sandbox, so the session cannot answer for the person: the starter's relay asks, and
@@ -13,10 +14,11 @@ local type Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Net = require("cosmic.net")
+local Poll = require("cosmic.poll")
 local Url = require("cosmic.url")
 
---- How often a connection that waits for an answer looks for it.
-local LOOK_NS <const> = Clock.ms(50)
+--- How long a question is open before a line answers it, so that one typed at another question, or at none, does not.
+local READ_NS <const> = Clock.seconds(1)
 
 --- How long the starter's relay may take to answer: a little more than a relay lets a question wait.
 local ANSWER_NS <const> = Clock.seconds(310)
@@ -28,6 +30,8 @@ local MOST_HEAD <const> = 16 * 1024
 local record Question
   target: string
   mut waiting: integer
+  --- Wakes them.
+  told: Poll.Notifier
 end
 
 --- The questions of one chat, and what was answered.
@@ -36,6 +40,8 @@ local class Asker
   answers: mut {string: boolean}
   --- What waits to be answered, the first of them the one shown.
   queue: mut {Question}
+  --- When the open question was shown ([`Clock.monotonic_ns`]).
+  mut since: integer
   --- Shows a question, where nothing else shows the open one; nil where the terminal's relay does.
   show?: function(text: string)
 
@@ -48,15 +54,15 @@ local class Asker
       for _, question in ipairs(self.queue) do
         if question.target == target then found = question end
       end
-      local question: Question = found or { target = target, waiting = 0 }
+      local question: Question = found or { target = target, waiting = 0, told = Poll.notifier() }
       question.waiting = question.waiting + 1
       if found == nil then
         self.queue[#self.queue + 1] = question
         if #self.queue == 1 then self:shown() end
       end
       while self.answers[target] == nil do
-        local slept, _ = Clock.sleep(LOOK_NS)
-        if not slept then break end
+        local woken, _ = question.told:wait()
+        if not woken then break end
       end
       question.waiting = question.waiting - 1
       if question.waiting == 0 and self.answers[target] == nil then self:drop(question) end
@@ -71,15 +77,17 @@ local class Asker
     return "cosmic: agent: a command wants to connect to " .. first.target .. ". Allow it in this chat? [y/n] "
   end
 
-  --- Takes `line` as the answer to the open question: false where none is open, or `line` is neither yes nor no.
+  --- Takes `line` as the answer to the open question: false where none is open, or `line` is neither yes nor no, or
+  --- the question was not there long enough to be read.
   function answer(self, line: string): boolean
     local first = self.queue[1]
-    if first == nil then return false end
+    if first == nil or Clock.monotonic_ns() - self.since < READ_NS then return false end
     local word = line:lower():match("^%s*(.-)%s*$")
     local yes = word == "y" or word == "yes"
     if not yes and word ~= "n" and word ~= "no" then return false end
     self.answers[first.target] = yes
     self:drop(first)
+    first.told:notify_all()
     return true
   end
 
@@ -96,6 +104,7 @@ local class Asker
 
   --- Shows the open question, if any.
   function shown(self)
+    self.since = Clock.monotonic_ns()
     local show, text = self.show, self:open()
     if show ~= nil and text ~= nil then show(text) end
   end
@@ -108,11 +117,12 @@ end
 
 --- The questions of a chat, none asked yet. `show` prints a question where the caller has no terminal relay to.
 function Ask.new(show?: function(text: string)): Asker
-  return { answers = {}, queue = {}, show = show }
+  return { answers = {}, queue = {}, since = 0, show = show }
 end
 
 --- Whether the relay that a held session reaches the network by lets it connect to `host` at `port`, which is asked by
---- a CONNECT made and closed: the relay asks the person, and answers once they did. "run" for a yes.
+--- a CONNECT made and closed: the relay asks the person, and answers once they did. Nil where it says 403, that the
+--- target is not granted; "run" for any other answer, so that a target that is down is told as one.
 function Ask.through(host: string, port: integer): Child.Approval?
   local proxy, _ = Url.parse(Env.get("https_proxy") or "")
   local at = if proxy ~= nil then proxy.port else nil end
@@ -130,7 +140,8 @@ function Ask.through(host: string, port: integer): Child.Approval?
     if data == nil or data == false then return nil end
     head = head .. data
   end
-  return if head:find("^HTTP/1%.[01] 200[ \r]") ~= nil then "run" else nil end
+  local code = head:match("^HTTP/1%.[01] (%d%d%d)")
+  return if code ~= nil and code ~= "403" then "run" else nil end
 end
 
 return Ask

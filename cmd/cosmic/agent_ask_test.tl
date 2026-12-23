@@ -2,7 +2,15 @@
 
 local Ask = require("cmd.cosmic.agent_ask")
 local Clock = require("cosmic.clock")
+local Env = require("cosmic.env")
+local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
+local Test = require("cosmic.test")
+
+Test.policy{ loopback = { "127.0.0.1" }, env = { "https_proxy" } }
+
+--- How long a question is there before a line answers it.
+local READ_NS <const> = Clock.seconds(1)
 
 --- Waits until `asker` shows a question whose text holds `target`, or fails.
 local function wait_for(asker: Ask.Asker, target: string)
@@ -30,15 +38,20 @@ local function test_each_target_is_asked_about_once()
     local other = connect("b", "::1", 80)
     wait_for(asker, "a.test:443. ")
     assert(not asker:answer("yesterday") and not asker:answer(""), "a line that is no answer was taken")
-    assert(asker:answer(" Yes "))
+    assert(not asker:answer("y"), "a yes was taken before the question could be read")
+    assert(Clock.sleep(READ_NS))
+    assert(not asker:answer("yesterday") and asker:answer(" Yes "))
     assert(first:join() and second:join())
     wait_for(asker, "[::1]:80. ")
+    assert(not asker:answer("y"), "a yes to one question was taken for the next")
+    assert(Clock.sleep(READ_NS))
     assert(asker:answer("n"))
     assert(other:join())
     assert(asker:open() == nil and not asker:answer("y"), "a question stayed open")
     assert(asker:decide("a.test", 443) == "run" and asker:decide("::1", 80) == nil)
     local port = connect("port", "a.test", 80)
     wait_for(asker, "a.test:80. ")
+    assert(Clock.sleep(READ_NS))
     assert(asker:answer("no"))
     assert(port:join())
   end)
@@ -63,7 +76,36 @@ local function test_a_connection_that_ends_takes_its_question_back()
     assert(asker:open() == nil, "the question stayed")
     local again = Poll.spawn(function() assert(asker:decide("a.test", 443) == "run") end)
     wait_for(asker, "a.test:443. ")
+    assert(Clock.sleep(READ_NS))
     assert(asker:answer("y"))
     assert(again:join())
   end)
+end
+
+--- The relay a held session goes through says no by 403. Any other answer came after a yes: a target that is down is
+--- the session's relay's to tell.
+local function test_only_a_403_of_the_starters_relay_is_a_no()
+  local asked: mut {string} = {}
+  Poll.run(function()
+    local listener = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+    local server = Poll.spawn(function()
+      while true do
+        local conn, _ = listener:accept()
+        if conn == nil then return end
+        local head, _ = conn:read(4096)
+        local line = if head is string then head:match("^[^\r]*") or "" else "" end
+        asked[#asked + 1] = line
+        local code = line:match("CONNECT %a+(%d+)") or "500"
+        local _, _ = conn:write("HTTP/1.1 " .. code .. " said\r\n\r\n")
+        local _, _ = conn:close()
+      end
+    end)
+    assert(Env.set("https_proxy", "http://127.0.0.1:" .. tostring(assert(listener.address.port))))
+    assert(Ask.through("a200", 443) == "run" and Ask.through("a502", 443) == "run" and Ask.through("a403", 443) == nil)
+    server:cancel()
+    assert(server:join())
+    assert(listener:close())
+  end)
+  assert(table.concat(asked, "|") == "CONNECT a200:443 HTTP/1.1|CONNECT a502:443 HTTP/1.1|CONNECT a403:443 HTTP/1.1",
+    table.concat(asked, "|"))
 end

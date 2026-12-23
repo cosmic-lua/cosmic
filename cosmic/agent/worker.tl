@@ -69,7 +69,8 @@ local record Worker
     cwd: string
     --- What it is held to (cosmic.agent.policy); nil for nothing.
     policy?: Sandbox.Policy
-    --- How long the snippet may run, in seconds; nil or 0 for no limit.
+    --- How long the snippet may run, in seconds; nil or 0 for no limit. The time in which `ask_connect` is
+    --- asked is not counted, five minutes at most.
     seconds?: integer
     --- Whether the user stopped the turn, which ends the worker as a timeout does.
     stopped?: function(): boolean
@@ -140,6 +141,8 @@ local record Worker
     mut next: integer
     --- The temporary directory of the running worker, nil where it has the sandbox's own.
     mut temp?: Worker.Temp
+    --- How many of its connections wait for an answer of `base`'s `ask_connect`.
+    mut asking: integer
     --- How many workers it started.
     mut started: integer
   end
@@ -154,6 +157,9 @@ local STOP_CHECK <const> = Clock.ms(100)
 --- The least time such a wait gives an answer that may be there already, the snippet's time out or not.
 local LAST_LOOK <const> = Clock.ms(10)
 
+--- The most a snippet's time is put off, in all, while its connections wait for a person's answer.
+local MOST_ASKED <const> = Clock.minutes(5)
+
 --- How long the output of a snippet that ended may take to end.
 local OUTPUT_WAIT <const> = Clock.seconds(5)
 
@@ -167,7 +173,7 @@ function Worker.new(argv?: {string}, base?: Child.Options): Worker.Set
     local self, _ = Proc.executable()
     command = { self or "cosmic", "agent", "worker" }
   end
-  return { argv = command, base = base, read_only = {}, next = 1, started = 0 }
+  return { argv = command, base = base, read_only = {}, next = 1, asking = 0, started = 0 }
 end
 
 --- What the name of a worker's temporary directory begins with, before six random characters.
@@ -419,9 +425,16 @@ local function started(set: Worker.Set, opts: Worker.Options): (Stream.Lines) | 
   end
   argv[#argv + 1] = "--modules"
   argv[#argv + 1] = if modules == "" then "none" else modules end
+  local ask = if base ~= nil and policy ~= nil then base.ask_connect else nil end
+  set.asking = 0
   local handle, why = Child.start(argv, { cwd = opts.cwd, stdin = "stream", stdout = "stream", stderr = "stream",
     policy = policy, timeout_ns = Child.FOREVER, ends_with_parent = true,
-    ask_connect = if base ~= nil and policy ~= nil then base.ask_connect else nil end,
+    ask_connect = if ask == nil then nil else function(host: string, port: integer): Child.Approval?
+      set.asking = set.asking + 1
+      local answer = ask(host, port)
+      set.asking = set.asking - 1
+      return answer
+    end end,
     env = if base ~= nil then base.env else nil end,
     fds = if base ~= nil then base.fds else nil end })
   if handle == nil then
@@ -660,11 +673,15 @@ function Worker.run(set: Worker.Set, code: string, opts: Worker.Options): (Worke
   local timed_out, halted = false, false
   local stopped = opts.stopped
   local deadline = if seconds ~= nil and seconds > 0 then Clock.monotonic_ns() + Clock.seconds(seconds) else nil end
+  --- How long the snippet's connections waited for an answer: its deadline is that much later.
+  local asked_ns = 0
   local budget: Worker.Budget = {
     over = function(): boolean
-      return (deadline ~= nil and Clock.monotonic_ns() >= deadline) or (stopped ~= nil and stopped())
+      return (deadline ~= nil and Clock.monotonic_ns() >= deadline + asked_ns) or (stopped ~= nil and stopped())
     end,
-    left = function(): integer? return Clock.left(deadline) end,
+    left = function(): integer?
+      return Clock.left(if deadline ~= nil then deadline + asked_ns else nil end)
+    end,
   }
   -- Whether a call the snippet made ended past its time: the snippet was not at its end in time, however soon after it
   -- answered.
@@ -674,7 +691,7 @@ function Worker.run(set: Worker.Set, code: string, opts: Worker.Options): (Worke
   if given_serve ~= nil then
     serve = function(name: string, args: Json.Value, left: Worker.Budget): (Json.Value) | (nil, Failure)
       local value, serve_why = given_serve(name, args, left)
-      if deadline ~= nil and Clock.monotonic_ns() >= deadline then overran = true end
+      if deadline ~= nil and Clock.monotonic_ns() >= deadline + asked_ns then overran = true end
       if value == nil then return nil, serve_why end
       return value
     end
@@ -693,15 +710,20 @@ function Worker.run(set: Worker.Set, code: string, opts: Worker.Options): (Worke
     while true do
       local slice = STOP_CHECK
       if deadline ~= nil then
-        slice = math.max(math.min(slice, deadline - Clock.monotonic_ns()), LAST_LOOK)
+        slice = math.max(math.min(slice, deadline + asked_ns - Clock.monotonic_ns()), LAST_LOOK)
       end
+      local asking, before = set.asking > 0, Clock.monotonic_ns()
       local done, _ = reading:join(slice)
+      -- The time a person takes to answer is not the snippet's.
+      if asking and asked_ns < MOST_ASKED then
+        asked_ns = asked_ns + Clock.monotonic_ns() - before
+      end
       if done then
         timed_out = overran
         break
       end
       -- `stopped` may hold the thread, so an answer that came meanwhile is looked for before the time is said to be out.
-      local late = deadline ~= nil and Clock.monotonic_ns() >= deadline
+      local late = deadline ~= nil and Clock.monotonic_ns() >= deadline + asked_ns
       if stopped ~= nil and stopped() then
         halted = true
       elseif overran or (late and answer == nil) then
