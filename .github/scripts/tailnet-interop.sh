@@ -125,8 +125,8 @@ EOF
   retry 60 docker exec interop-headscale headscale health
   docker exec interop-headscale headscale users create ci >/dev/null
   key=$(auth_key --user 1)
-  tagged=$(auth_key --tags tag:ci)
   echo "::add-mask::$key"
+  tagged=$(auth_key --tags tag:ci)
   echo "::add-mask::$tagged"
   mkdir -p "$dir/gopeer"
   peer gopeer 41641 "$key" -e TS_SOCKS5_SERVER="127.0.0.1:$SOCKS" -v "$dir/gopeer:/tmp"
