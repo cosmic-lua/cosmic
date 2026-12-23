@@ -290,13 +290,14 @@ static void on_start (void *data, const XML_Char *name,
   deliver(p, &ev);
 }
 
-/* Expat copies a namespace's name for each element that declares it, also
- * where a DTD's default attribute does and no event tells of it. */
+/* Expat binds a namespace, and copies its name, for each element that
+ * declares it, also where a DTD's default attribute does and no event tells
+ * of it. */
 static void on_namespace (void *data, const XML_Char *prefix,
                           const XML_Char *uri) {
   struct parser *p = data;
   (void)prefix;
-  if (!stopped(p) && uri != NULL) count_repeats(p, strlen(uri));
+  if (!stopped(p) && uri != NULL) count_repeats(p, strlen(uri) + ATTRIBUTE_BYTES);
 }
 
 static void on_end (void *data, const XML_Char *name) {
@@ -456,7 +457,7 @@ static int answer (lua_State *L, struct parser *p, bool parsed) {
       lua_pushliteral(L, "xml: out of memory");
     } else if (too_much) {
       lua_pushfstring(L, "xml: line %I, column %I: what entities, namespace "
-                      "names or default attributes repeat comes to too much "
+                      "names or declared attributes repeat comes to too much "
                       "for the text read", (lua_Integer)line,
                       (lua_Integer)column + 1);
     } else {
