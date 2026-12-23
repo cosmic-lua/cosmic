@@ -1,5 +1,5 @@
-/* Raster images decoded to pixels, by Wuffs' PNG and JPEG decoders, for
- * [`cosmic.image`]. */
+/* Raster images decoded to pixels, by Wuffs' PNG and JPEG decoders, and
+ * PNG's row filters, for [`cosmic.image`]. */
 
 #ifndef COSMIC_IMAGE_H
 #define COSMIC_IMAGE_H

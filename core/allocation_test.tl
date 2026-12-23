@@ -716,10 +716,12 @@ local function test_an_image_leaves_nothing_whenever_an_allocation_fails()
   local ended = AllocationFixture.under_every_failure(function()
     local image = assert(Image.decode(png))
     assert(image.rgba == "\255\0\0\255\0\0\255\128")
+    local again = assert(Image.encode(image))
+    assert(assert(Image.info(again)).width == 2)
     local cut, why = Image.decode(png:sub(1, 45))
     assert(cut == nil and (tostring(why) == "image: truncated PNG" or tostring(why) == "image: out of memory"))
   end)
-  assert(ended > 0, "decoding allocates")
+  assert(ended > 0, "an image allocates")
   assert_c_heap(bytes, blocks, "an image under refusal")
 end
 

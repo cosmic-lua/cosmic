@@ -220,9 +220,75 @@ local function test_a_damaged_image_is_refused()
   end
 end
 
+local function test_a_written_png_reads_back_the_same()
+  local seed = 11
+  local function noise(n: integer): string
+    local out: mut {string} = {}
+    for _ = 1, n do
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff
+      out[#out + 1] = string.char((seed >> 16) & 255)
+    end
+    return table.concat(out)
+  end
+  local sizes: {{integer}} = { { 1, 1 }, { 1, 7 }, { 7, 1 }, { 33, 20 } }
+  for _, size in ipairs(sizes) do
+    local width, height = assert(size[1]), assert(size[2])
+    local mixed = { width = width, height = height, rgba = noise(width * height * 4) }
+    local opaque = { width = width, height = height, rgba = (mixed.rgba:gsub("(...).", "%1\255")) }
+    for colour, image in pairs({ [6] = mixed, [2] = opaque }) do
+      for _, level in ipairs({ 0, 6, 9 }) do
+        local bytes = assert(Image.encode(image, { level = level }))
+        -- A picture with no transparency is written without an alpha.
+        assert(bytes:byte(26) == colour)
+        local back = decoded(bytes)
+        assert(back.width == width and back.height == height and back.rgba == image.rgba)
+      end
+    end
+  end
+end
+
+local function test_each_filter_is_picked_where_it_is_smallest()
+  -- The filters' numbers begin the rows of the data.
+  local function filters(width: integer, height: integer, rgba: string): string
+    local bytes = assert(Image.encode({ width = width, height = height, rgba = rgba }))
+    local length = string.unpack(">I4", bytes, 34)
+    local rows = assert(Compress.decode("zlib", bytes:sub(42, 41 + length)))
+    local out: mut {string} = {}
+    for y = 0, height - 1 do
+      out[#out + 1] = tostring(rows:byte(1 + y * (1 + width * 3)))
+    end
+    return table.concat(out)
+  end
+  local black = string.rep("\0\0\0\255", 4)
+  local ramp = "\10\20\30\255\20\40\60\255\30\60\90\255\40\80\120\255"
+  assert(filters(4, 1, black) == "0")
+  assert(filters(4, 2, ramp .. ramp) == "12")
+  -- Halfway between the row above and the pixel to the left; then each
+  -- pixel the one to its left plus the one above less the one between.
+  assert(filters(2, 2, "\40\40\40\255\80\80\80\255" .. "\20\20\20\255\50\50\50\255"):sub(2) == "3")
+  assert(filters(3, 2, "\10\10\10\255\90\90\90\255\90\90\90\255" .. "\100\100\100\255\100\100\100\255\90\90\90\255"):sub(2) ~= "0")
+end
+
+local function test_pixels_that_are_not_an_image_raise()
+  assert(Test.raises(function() local _, _ = Image.encode({ width = 0, height = 1, rgba = "" }) end))
+  assert(Test.raises(function() local _, _ = Image.encode({ width = 1, height = -1, rgba = "" }) end))
+  assert(Test.raises(function()
+    local _, _ = Image.encode({ width = 2, height = 1, rgba = "\0\0\0\0" })
+  end))
+  assert(Test.raises(function()
+    local _, _ = Image.encode({ width = 1, height = 1, rgba = "\0\0\0\0\0" })
+  end))
+  local dot = { width = 1, height = 1, rgba = "\0\0\0\0" }
+  assert(Test.raises(function() local _, _ = Image.encode(dot, { level = 11 }) end, "image: level must be 0 to 10"))
+  -- Sides whose product wraps to nothing.
+  assert(Test.raises(function()
+    local _, _ = Image.encode({ width = 1 << 32, height = 1 << 32, rgba = "" })
+  end))
+end
+
 --- Benches. A picture of 1024 by 1024 whose rows are all alike but for
 --- noise, as a PNG.
-local function bench_decode_png_1_megapixel(b: Bench.B)
+local function megapixel(): string
   local rows: mut {string} = {}
   local seed = 7
   for y = 1, 1024 do
@@ -233,10 +299,23 @@ local function bench_decode_png_1_megapixel(b: Bench.B)
     end
     rows[#rows + 1] = "\0" .. table.concat(row)
   end
-  local bytes = png({ width = 1024, height = 1024, depth = 8, colour = 2, rows = table.concat(rows) })
+  return png({ width = 1024, height = 1024, depth = 8, colour = 2, rows = table.concat(rows) })
+end
+
+local function bench_decode_png_1_megapixel(b: Bench.B)
+  local bytes = megapixel()
   b.bytes = 1024 * 1024 * 4
   b.reset()
   for _ = 1, b.n do
     local _ = Image.decode(bytes)!
+  end
+end
+
+local function bench_encode_png_1_megapixel(b: Bench.B)
+  local image = decoded(megapixel())
+  b.bytes = #image.rgba
+  b.reset()
+  for _ = 1, b.n do
+    local _ = Image.encode(image)!
   end
 end

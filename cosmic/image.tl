@@ -1,6 +1,6 @@
 --- Raster images: [`Image.info`] reads the format and the size out of a
---- PNG's, JPEG's, GIF's or WebP's header, and [`Image.decode`] gives the
---- pixels of a PNG or a JPEG.
+--- PNG's, JPEG's, GIF's or WebP's header, [`Image.decode`] gives the
+--- pixels of a PNG or a JPEG, and [`Image.encode`] writes pixels as a PNG.
 ---
 ---     local bytes = assert(Fs.read("photo.jpg"))
 ---     local info = assert(Image.info(bytes))
@@ -17,9 +17,11 @@
 --- Of an animated PNG, the first frame is given, with nothing around it
 --- where it is smaller than the whole.
 
+local Compress = require("cosmic.compress")
 local Failure = require("cosmic.failure")
 
 local raw = require("internal.cosmic.image")
+local raw_compress = require("internal.cosmic.compress")
 
 local refuse <const> = Failure.refuser("image")
 
@@ -66,9 +68,20 @@ local record Image
     --- default. Not positive raises.
     max_pixels?: integer
   end
+
+  --- How [`Image.encode`] writes.
+  record EncodeOptions
+    --- How hard to compress, 0 to 10, default 6, as [`Compress.encode`]
+    --- does for zlib. Any other raises.
+    level?: integer
+  end
 end
 
 local MAX_PIXELS <const> = 1 << 26
+
+--- The largest number a PNG's four bytes may hold: a side, or a chunk's
+--- length.
+local MAX_SIDE <const> = 0x7fffffff
 
 local PNG_MAGIC <const> = "\137PNG\r\n\26\n"
 
@@ -177,6 +190,39 @@ function Image.decode(bytes: string, opts?: Image.DecodeOptions): (Image.Pixels)
   local rgba, width, height = raw.decode(format, bytes, max_pixels)
   if rgba == nil then return nil, width end
   return { width = width, height = height, rgba = rgba }
+end
+
+--- One of a PNG's chunks.
+local function chunk(kind: string, data: string): string
+  return string.pack(">I4", #data) .. kind .. data .. string.pack(">I4", raw_compress.crc32(kind .. data))
+end
+
+--- `pixels` as a PNG, with nothing lost: 8 bits a channel, and no alpha
+--- where every pixel is opaque. Nil and a Failure where memory runs out,
+--- and for more than 2 GiB of compressed data. Raises where `pixels.rgba` is
+--- not `width * height * 4` bytes, or a side is less than 1 or more than
+--- 2147483647.
+---
+---     local red = { width = 2, height = 1, rgba = string.rep("\255\0\0\255", 2) }
+---     local bytes = assert(Image.encode(red))
+function Image.encode(pixels: Image.Pixels, opts?: Image.EncodeOptions): (string) | (nil, Failure)
+  local width, height = pixels.width, pixels.height
+  if width < 1 or width > MAX_SIDE or height < 1 or height > MAX_SIDE then
+    error("image: a side must be from 1 to 2147483647 pixels", 2)
+  end
+  if #pixels.rgba % 4 ~= 0 or #pixels.rgba // 4 ~= width * height then
+    error(("image: %d x %d pixels take 4 bytes each, and rgba has %d"):format(width, height, #pixels.rgba), 2)
+  end
+  local level = if opts ~= nil then opts.level else nil end
+  if level ~= nil and (level < 0 or level > 10) then error("image: level must be 0 to 10", 2) end
+  local rows, opaque = raw.filter(pixels.rgba, width, height)
+  if rows == nil then return nil, opaque end
+  local data, why = Compress.encode("zlib", rows, { level = level })
+  if data == nil then return nil, why end
+  if #data > MAX_SIDE then return refuse("the PNG's data is over 2 GiB") end
+  local colour = if opaque then 2 else 6 end
+  return PNG_MAGIC .. chunk("IHDR", string.pack(">I4I4BBBBB", width, height, 8, colour, 0, 0, 0)) ..
+    chunk("IDAT", data) .. chunk("IEND", "")
 end
 
 return Image
