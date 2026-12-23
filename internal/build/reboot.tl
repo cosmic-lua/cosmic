@@ -1307,6 +1307,49 @@ function reboot.guard(handle: work.Handle, root: string,
   return reboot.rebuild_failed(root, argv, trouble, moved)
 end
 
+--- What says which files the running tool is older than, for a process that serves others until it is replaced (a `cosmic
+--- lsp` that listens): a digest of `home`, the checkout it was built from ([`fresh_tool.checkout`]), as it stands
+--- ([`staged_state`]), by which the caller knows the files a rebuild failed on. Nil where the tool is the checkout's, which
+--- is then held to it, and nil where no rebuild can put it right now: another run holds the checkout's rebuild lock or its
+--- working database, or the tool rebuilds nothing. A tool that is not known to be the checkout's leaves it unchecked
+--- ([`reboot.unchecked`]). It stages the checkout where a file moved, and rebuilds nothing: [`reboot.recheck`] does.
+--- @param seen how a test has the check see the running tool ([`reboot.Seen`])
+function reboot.outdated(home: string, seen?: reboot.Seen): string?
+  local directory, _ = build_paths.optional(home)
+  if directory == nil then return nil end
+  if not reboot.unchecked(home) and fresh_tool.reads_fresh(home, seen) and not unsettled(seen) then
+    return nil
+  end
+  local standing, _ = reboot.standing(home, seen)
+  if standing == nil or not standing.own then return nil end
+  unchecked_trees[directory] = true
+  local tried, _ = work.try_open_remaking(home)
+  if tried == nil then return nil end
+  local handle = tried.handle
+  if handle == nil then return nil end
+  local state: reboot.State? = nil
+  local digest: string? = nil
+  local staged, _ = work.stage(handle, standing)
+  if staged ~= nil then
+    state, _ = state_of(handle, seen)
+    digest, _ = staged_state(handle)
+  end
+  local _, _ = work.close(handle)
+  if state == nil then return nil end
+  if state == "fresh" and not unsettled(seen) then
+    unchecked_trees[directory] = nil
+    return nil
+  end
+  local environment: {string:string}? = nil
+  local tool: string? = nil
+  if seen ~= nil then environment, tool = seen.environment, seen.tool end
+  if sanitized(home, tool) or (state == "core" and not reboot.auto_boot(environment)) then
+    return nil
+  end
+  local elsewhere, _ = rebuild_lock.held_elsewhere(directory)
+  return if elsewhere == false then digest else nil end
+end
+
 --- What the tree at `root` is to the running tool, as `seen` has the tool
 --- ([`reboot.Seen`]): [`tree.standing`] for the tool's `built_from` and the
 --- path it was started as. A verb that stages the tree asks this once, on

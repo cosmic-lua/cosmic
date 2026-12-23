@@ -14,6 +14,9 @@ local record Env
     "COSMIC_BOOT_WHOLE"
     --- The path of the session file a replaced `cosmic lsp` hands its successor.
     "COSMIC_LSP_HANDOFF"
+    --- The process id of a `cosmic lsp` that listened and was replaced, whose place its successor takes, and the files it
+    --- was replaced for.
+    "COSMIC_LSP_LISTENER"
     --- "0" turns the build's caches off.
     "COSMIC_BUILD_CACHE"
     --- Moves the build directory.
