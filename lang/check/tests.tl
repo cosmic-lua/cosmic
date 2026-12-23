@@ -63,10 +63,10 @@ local record Tests
   --- Whether the read `object[key]` of an array is an element it has: `key` is an integer literal, or `#object`, and the
   --- flow has the array at least that long, or a local the flow has the array hold as a key.
   length_proves: function(ctx: Ctx, object: Ast.Exp, key: Ast.Exp): boolean
-  --- Whether the assignment to `target`, an index of the array type `base`, of a value of the type `written` overwrites an
-  --- element that a test shows to be there: `t[i], t[j] = t[j], t[i]` in the block of `if t[i] ~= nil and t[j] ~= nil`. The
-  --- statement must call no code of the program, which may shorten the array once the key is computed.
-  overwrites: function(ctx: Ctx, target: Ast.Index, base: Type, written: Type?): boolean
+  --- Whether the assignment to `target`, an index of the array type `base`, of a value that is not nil overwrites an element
+  --- that a test shows to be there: `t[i], t[j] = t[j], t[i]` in the block of `if t[i] ~= nil and t[j] ~= nil`. The statement
+  --- must call no code of the program, which may shorten the array once the key is computed.
+  overwrites: function(ctx: Ctx, target: Ast.Index, base: Type): boolean
   --- Whether `if t[i] ~= nil then` would show the element that `target`, an index of `base`, writes: the flow keeps facts of
   --- the array, none of its elements is nil, and the scope of no `<close>` local is open.
   element_shown: function(ctx: Ctx, target: Ast.Index, base: Type): boolean
@@ -533,9 +533,8 @@ function Tests.length_proves(ctx: Ctx, object: Ast.Exp, key: Ast.Exp): boolean
   return false
 end
 
-function Tests.overwrites(ctx: Ctx, target: Ast.Index, base: Type, written: Type?): boolean
-  return written ~= nil and Writes.present(written) and base.tag == "array" and Tests.dense(ctx, base.element) and
-    Tests.length_proves(ctx, target.object, target.key)
+function Tests.overwrites(ctx: Ctx, target: Ast.Index, base: Type): boolean
+  return base.tag == "array" and Tests.dense(ctx, base.element) and Tests.length_proves(ctx, target.object, target.key)
 end
 
 function Tests.element_shown(ctx: Ctx, target: Ast.Index, base: Type): boolean

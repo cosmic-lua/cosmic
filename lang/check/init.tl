@@ -1609,7 +1609,11 @@ local function check_assignment(ctx: Ctx, s: Ast.Assign): Values?
     runs = runs or Tests.has_call(ctx, value)
   end
   local function leaves_no_hole(p: Pending): boolean
-    return (not runs and (Writes.is_append(p.target) or Tests.overwrites(ctx, p.target, p.base, value_at(ctx, vals, p.at)))) or
+    if not runs and Writes.is_append(p.target) then
+      return true
+    end
+    local written = value_at(ctx, vals, p.at)
+    return (not runs and written ~= nil and ValueLists.present(ctx, written) and Tests.overwrites(ctx, p.target, p.base)) or
       Writes.leaves_no_hole(ctx, vals, p)
   end
   for _, p in ipairs(pending) do
