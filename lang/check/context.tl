@@ -392,6 +392,9 @@ local record Ctx
   mut member_node: Ast.Node?
   --- The call argument being checked: [`Naming.report`] gives it to the error it files.
   mut argument: Codes.Argument?
+  --- The module of the declaration that wants the value being checked, where that value is a field of a literal or a
+  --- receiver and not an `argument`; "" for any other.
+  mut wanted_by: string
   --- Added to the fix of an error reported now: what a call spilling values into later parameters did ([`Calls.spill_note`]).
   mut spill: string?
   --- The loops being walked, innermost last.

@@ -126,7 +126,7 @@ local CASES <const>: {Case} = {
     says = "`return` begins a statement, which cannot continue an expression", fix = "`if cond then a else b end`", count = 1 },
   { code = "chained_is", source = "local y = a is B is C", y = 1, x = 18, says = "`is` does not chain", fix = "`a is B and a is C`" },
   { code = "is_union", source = "local y = a is B | C", y = 1, x = 18, says = "`is` takes one type", fix = "`x is A or x is B`" },
-  { code = "bare_function", source = "function f() end", y = 1, x = 1, says = "`function f(...)` declares a global", fix = "write `local function f(...)`" },
+  { code = "bare_function", source = "function f() end", y = 1, x = 1, says = "`function f(...)` declares a global", fix = "write `local function f(...)`, or `f = function(...)` where a local `f` is declared above" },
   { code = "bare_declaration", source = "record R\nend", y = 1, x = 1, says = "`record R` declares a type that nothing scopes", fix = "write `local record R`" },
   { code = "function_path", source = "function a.b.c() end", y = 1, x = 1, says = "more than one dot", fix = "`a.b.c = function(...) ... end`" },
   { code = "computed_require", source = "local m = require(name)", y = 1, x = 19, says = "`require(name)` names its module by an expression",
