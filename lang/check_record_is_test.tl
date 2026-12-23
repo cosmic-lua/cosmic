@@ -98,6 +98,32 @@ local function test_an_alias_of_a_union_of_records_is_refused_and_each_record_is
       "print(round({ kind = \"dot\" }))\nprint(round({ kind = \"square\", s = 1 }))\n", "true,false")
 end
 
+--- A list, a function or an interface in a union is told by its Lua type alone, so a value that may be another value of
+--- that type is refused.
+local function test_is_of_a_union_that_takes_another_value_for_a_member_is_refused()
+  local head = "local class K\n  n: integer\nend\nlocal interface I\n  n: integer\nend\nlocal type A = {integer} | string\n"
+  local function test(of: string, value: string, more?: string): string
+    return head .. (more or "") .. "local function f(v: " .. value .. "): boolean\n  return v is " .. of .. "\nend\n"
+  end
+  local why = "a `{integer}` among its members is told as any `table`, and `v` may be a `K`"
+  refused(test("A", "{integer} | K | string"), "is_on_record", why, "test `K` first (`if v is K then ... elseif v is ")
+  refused(head .. "local function f(v: {integer} | K | string): integer\n  match v do\n  | A _ then return 1\n" ..
+      "  | K k then return k.n\n  end\nend\n", "is_on_record", "`v` may be a `K`", "write an arm for `K` before this one")
+  refused(test("A", "any"), "is_on_record", "`v` may be any value")
+  refused(test("F", "K | (function(string)) | string", "local type F = (function(integer)) | string\n"), "is_on_record",
+    "is told as any `function`")
+  refused(test("J", "I | {integer} | string", "local type J = I | string\n"), "is_on_record", "`v` may be a `{integer}`")
+end
+
+local function test_is_of_a_union_stands_where_the_value_has_no_other_value_of_that_type()
+  Programs.stands("local class K\n  n: integer\nend\nlocal type A = {integer} | string\nlocal type Id = integer | string\n" ..
+      "local function f(v: {integer} | string | boolean): boolean\n  return v is A\nend\n" ..
+      "local function g(v: {integer} | K | string): integer\n  if v is K then\n    return v.n\n  elseif v is A then\n" ..
+      "    return 0\n  end\nend\nlocal function h(v: any): boolean\n  return v is Id\nend\nlocal k: K = { n = 7 }\nlocal xs: {integer} = { 1 }\n" ..
+      "print(f(\"ab\"))\nprint(f(true))\nprint(g(k))\nprint(g(xs))\nprint(h(1))\nprint(h(true))\n",
+    "true,false,7,0,true,false")
+end
+
 local function test_a_tag_of_several_strings_and_a_test_inside_other_operators()
   local source = "local enum Round\n  \"circle\"\n  \"oval\"\nend\nlocal record Curve\n  kind: Round\nend\n" ..
     "local record Box\n  kind: \"box\"\nend\nlocal function f(v: Curve | Box, b: boolean): boolean\n" ..
