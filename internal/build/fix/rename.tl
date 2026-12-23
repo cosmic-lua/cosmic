@@ -12,8 +12,8 @@
 --- union is not renamed, because the name is that of its other members too: the build after names it.
 ---
 --- A type that lists the interface of a renamed field, itself or through another interface, has the field too: it is
---- renamed where such a type declares it, writes it as a method or defines it (`function M.old`), and at its places. A
---- type that has the name from another interface as well keeps it, and the build after names that type.
+--- renamed where such a type declares it, writes it as a method or defines it (`function M.old`), and at its places. Where
+--- such a type has the new name, or has the old one from another interface as well, the rename is refused before it writes.
 ---
 --- A Teal code block of a Markdown file is not changed: each line of one with `.old` or `:old` is told, in the files that
 --- name the module or a type that has the member.
@@ -248,17 +248,14 @@ local record Covered
   names: {string: boolean}
 end
 
---- What the rename of `old` in the declaration `record` of the module `module` covers, of what `build` has lowered.
-local function covered(build: Driver.Build, module: string, record: string, old: string): Covered
+--- What a rename in the declaration `record` of the module `module` covers, of what `build` has lowered.
+local function covered(build: Driver.Build, module: string, record: string): Covered
   local below: mut {Types.Decl: boolean} = {}
-  local function is_named(decl: Types.Decl): boolean
-    return decl.module == module and decl.name == record
-  end
   -- Whether `decl` is the renamed one or lists it, through others too. No declaration lists itself.
   local function is_below(decl: Types.Decl): boolean
     local known = below[decl]
     if known ~= nil then return known end
-    local found = is_named(decl)
+    local found = decl.module == module and decl.name == record
     local body = decl.body
     if not found and body ~= nil then
       for _, super in ipairs(body.supers) do
@@ -268,30 +265,13 @@ local function covered(build: Driver.Build, module: string, record: string, old:
     below[decl] = found
     return found
   end
-  -- Whether `decl` has `old` from an interface that is not renamed.
-  local function keeps(decl: Types.Decl): boolean
-    local body = decl.body
-    if body == nil then return false end
-    for _, super in ipairs(body.supers) do
-      if super.tag == "named" then
-        local above = super.decl.body
-        if above ~= nil and not is_below(super.decl) then
-          for _, field in ipairs(above.fields) do
-            if field.name == old then return true end
-          end
-        end
-        if keeps(super.decl) then return true end
-      end
-    end
-    return false
-  end
   local decls: mut {Types.Decl: boolean} = {}
   local names: mut {string: boolean} = { [record] = true }
   for _, entry in pairs(build.program.entries) do
     local decl = entry.decl
     if decl ~= nil and is_below(decl) then
       names[Types.decl_name(decl)] = true
-      if is_named(decl) or not keeps(decl) then decls[decl] = true end
+      decls[decl] = true
     end
   end
   return { decls = decls, names = names }
@@ -364,31 +344,44 @@ local function module_of(built: Pipeline.Built, file: string): string
   return ""
 end
 
---- The name of a type that lists the interface `record`, which the file `declared` declares, and has a member `new` of its
---- own, so that `old` cannot take that name there: nil where none has, or `record` is no interface.
-local function taken_below(built: Pipeline.Built, declared: string, record: string, old: string, new: string): string?
-  local build = built.build
-  local module = module_of(built, declared)
-  build:lower({ module })
-  local result = build:result(module, false)
-  local lowered = if result ~= nil then result.lowered else nil end
-  if lowered == nil then return nil end
-  local interface = false
-  for _, decl in pairs(lowered.decls) do
-    if decl.module == module and decl.name == record and decl.kind == "interface" then
-      interface = true
+--- The name of the interface `decl` has the field `name` from, itself aside, that is none of `skip`: nil for none.
+local function inherited_from(decl: Types.Decl, name: string, skip: {Types.Decl: boolean}): string?
+  local body = decl.body
+  if body == nil then return nil end
+  for _, super in ipairs(body.supers) do
+    if super.tag == "named" then
+      local listed = super.decl
+      local held = listed.body
+      if held ~= nil and skip[listed] ~= true then
+        for _, field in ipairs(held.fields) do
+          if field.name == name then return listed.name end
+        end
+      end
+      local found = inherited_from(listed, name, skip)
+      if found ~= nil then return found end
     end
   end
-  if not interface then return nil end
+  return nil
+end
+
+--- Why the field `old` of `record`, which the file `declared` declares, cannot be renamed to `new` in the types that have
+--- it from there, or nil. One that has `new` already would have two fields made one, and one that has `old` from another
+--- interface too would have it by both names: the build after may pass with either.
+local function unfit(built: Pipeline.Built, declared: string, record: string, old: string, new: string): string?
+  local build = built.build
   local due: mut {string} = {}
   for _, source in ipairs(built.index.sources) do
-    if source.dialect == "tl" and source.text:find("%f[%w_]" .. new .. "%f[^%w_]") ~= nil then
+    if source.filename == declared or source.dialect == "tl" and
+        (source.text:find("%f[%w_]" .. new .. "%f[^%w_]") ~= nil or
+            source.text:find("%f[%w_]" .. old .. "%f[^%w_]") ~= nil) then
       due[#due + 1] = source.module
     end
   end
   build:lower(due)
+  local module = module_of(built, declared)
+  local types = covered(build, module, record).decls
   local found: mut {string} = {}
-  for decl in pairs(covered(build, module, record, old).decls) do
+  for decl in pairs(types) do
     local has = (build.program.statics[decl] or {})[new] ~= nil
     local body = decl.body
     if body ~= nil then
@@ -399,7 +392,14 @@ local function taken_below(built: Pipeline.Built, declared: string, record: stri
         if method.name == new then has = true end
       end
     end
-    if has then found[#found + 1] = decl.name end
+    if has or inherited_from(decl, new, types) ~= nil then
+      found[#found + 1] = decl.name .. " has a member " .. new .. " already: pick another name"
+    elseif decl.module ~= module or decl.name ~= record then
+      local other = inherited_from(decl, old, types)
+      if other ~= nil then
+        found[#found + 1] = decl.name .. " has " .. old .. " from " .. other .. " too: rename them by hand"
+      end
+    end
   end
   table.sort(found)
   return found[1]
@@ -452,7 +452,7 @@ local function refused_edits(built: Pipeline.Built, root: string, declared: stri
     edited[file] = texts[module]!
   end
   build:lower(due)
-  local types = covered(build, module_of(built, declared), record, old)
+  local types = covered(build, module_of(built, declared), record)
   local redeclared: mut {string} = {}
   for _, module in ipairs(due) do
     local result = build:result(module, false)
@@ -635,10 +635,8 @@ function Rename.run(root: string, own: boolean, old: string, new: string): (Rena
       tree_trouble = trouble
     else
       built_tree = opened
-      local below = taken_below(opened, entry.file, record_name, last, new)
-      if below ~= nil then
-        return nil, below .. ", which lists " .. record_name .. ", has a member " .. new .. " already: pick another name"
-      end
+      local why = unfit(opened, entry.file, record_name, last, new)
+      if why ~= nil then return nil, why end
     end
   end
   -- Each type a Markdown file may name the member through: the module, its record, and the types that list that.

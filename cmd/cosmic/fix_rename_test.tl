@@ -237,8 +237,8 @@ local function test_a_field_of_an_interface_is_renamed_in_the_types_that_list_it
   assert(draw:find("return dot.label .. line.label .. b.label .. l.label .. o.name", 1, true), draw)
 end
 
---- A class writes the method an interface declares: both are renamed, and the calls on either. A class that has the name
---- from another interface as well keeps it, and the build after names it.
+--- A class writes the method an interface declares: both are renamed, and the calls on either. Where a type has the
+--- name from another interface as well, the rename is refused and nothing is written.
 local function test_a_method_an_interface_declares_is_renamed_in_its_classes(tmp: string)
   local project = project_in(tmp)
   local pots = "--- What opens.\nlocal interface Opens\n  open: function(o: Opens): boolean\nend\n\n" ..
@@ -257,11 +257,13 @@ local function test_a_method_an_interface_declares_is_renamed_in_its_classes(tmp
   assert(Fs.write(project .. "/pots.tl", (pots:gsub("%-%-%- A pot.\nlocal class Pot is Opens",
     "--- Both.\nlocal interface Both is Opens, Shuts\nend\n\n--- A pot.\nlocal class Pot is Both"))))
   local kept = cosmic(project, { "fix", "--rename", "Opens.open=lift" })
-  assert(kept.code ~= 0 and (kept.stdout .. kept.stderr):find("`Pot`", 1, true) ~= nil, kept.stdout .. kept.stderr)
-  assert(read(project .. "/pots.tl"):find("  function open(self): boolean", 1, true) ~= nil)
+  assert(kept.code ~= 0 and (kept.stdout .. kept.stderr):find("has open from Shuts too", 1, true) ~= nil,
+    kept.stdout .. kept.stderr)
+  assert(read(project .. "/pots.tl"):find("local interface Opens\n  open:", 1, true) ~= nil)
 end
 
---- A type below an interface that has the new name already refuses the rename before anything is written.
+--- A type below an interface that has the new name already, its own or from another interface, refuses the rename
+--- before anything is written.
 local function test_a_rename_of_an_interface_field_is_refused_where_a_type_below_has_the_name(tmp: string)
   local project = project_in(tmp)
   local text = "--- Shapes.\nlocal record Shapes\n  --- Named.\n  interface Named\n    mut name: string\n  end\nend\n\n" ..
@@ -271,7 +273,15 @@ local function test_a_rename_of_an_interface_field_is_refused_where_a_type_below
     "local Shapes = require(\"shapes\")\n\n--- A dot.\nlocal record Dot is Shapes.Named\n  mut label: string\nend\n\nreturn Dot\n"))
   local result = cosmic(project, { "fix", "--rename", "Shapes.Named.name=label" })
   local said = result.stdout .. result.stderr
-  assert(result.code ~= 0 and said:find("Dot, which lists Shapes.Named, has a member label already", 1, true) ~= nil, said)
+  assert(result.code ~= 0 and said:find("Dot has a member label already", 1, true) ~= nil, said)
+  assert(read(project .. "/shapes.tl") == text)
+  assert(Fs.write(project .. "/dot.tl",
+    "local Shapes = require(\"shapes\")\n\n--- A label.\nlocal interface Labelled\n  label: string\nend\n\n" ..
+      "--- Both.\nlocal interface Both is Shapes.Named, Labelled\nend\n\n--- A dot.\nlocal record Dot is Both\nend\n\n" ..
+      "return Dot\n"))
+  local inherited = cosmic(project, { "fix", "--rename", "Shapes.Named.name=label" })
+  assert(inherited.code ~= 0 and inherited.stderr:find("has a member label already", 1, true) ~= nil,
+    inherited.stdout .. inherited.stderr)
   assert(read(project .. "/shapes.tl") == text)
 end
 
