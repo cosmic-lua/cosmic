@@ -5,15 +5,16 @@
 --- holds is declared. A userdata record is held to the metatable of one
 --- value made of it: its methods to `__index`, its metamethods to the
 --- rest. A record the C builds as a table is held to one it built: each
---- field there and of its type, and none beside them. A test run holds
---- each core it runs on to them, the checked one included, so a member only
---- one configuration registered would fail the other's run; a checked-only
---- instrument is registered by every core instead, raising outside the
---- checked one (core/testing.c).
+--- field there and of its declared type, a union's aside, and none beside
+--- them. A test run holds each core it runs on to them, the checked one
+--- included, so a member only one configuration registered would fail the
+--- other's run; a checked-only instrument is registered by every core
+--- instead, raising outside the checked one (core/testing.c).
 
 -- TODO: hold each function's result count to its declaration too, once
 -- something reads it from the C: this compares names and whether each is a
--- function, nothing of a function's signature.
+-- function, nothing of a function's signature. Nor is a field that a table
+-- may lack held to its type where the one table made here lacks it.
 
 local Fs = require("cosmic.fs")
 local Ast = require("lang.ast")
@@ -21,6 +22,7 @@ local AnalysisSchema = require("internal.build.analysis_schema")
 local gen_syscalls = require("internal.build.gen_syscalls")
 local Lexer = require("lang.lexer")
 local Parser = require("lang.parser")
+local socket_fixture = require("internal.build.socket_fixture")
 local testing = require("internal.cosmic.testing")
 local Test = require("cosmic.test")
 
@@ -94,8 +96,8 @@ end
 local record Surface
   fields: mut {string: boolean}
   metamethods: mut {string: boolean}
-  --- The Lua type of each field declared as a plain one, by name: "string",
-  --- "boolean", "integer" or "number".
+  --- What each field holds, by name, where its type is one: "string",
+  --- "boolean", "integer", "number", "table", "userdata" or "function".
   kinds: mut {string: string}
   --- The fields a value may lack, by name.
   optional: mut {string: boolean}
@@ -113,10 +115,39 @@ local function marks_userdata(items: {Ast.Member}): boolean
   return false
 end
 
---- The plain types a field is held to by name.
-local plain_kinds <const>: {string: boolean} = { string = true, boolean = true, integer = true, number = true }
+--- What a value of the type `declared_type` is ([`Surface`]'s `kinds`), or
+--- nil where it may be one of several, or is of a type of another module.
+--- @param named what a value of each type the module declares is, by name
+local function held_as(declared_type: Ast.Type, named: {string: string}): string?
+  if declared_type.kind == "TypeName" then return named[declared_type.path[#declared_type.path] or ""] end
+  if declared_type.kind == "TypeOptional" or declared_type.kind == "TypeMut" then
+    return held_as(declared_type.inner, named)
+  end
+  if declared_type.kind == "TypeArray" or declared_type.kind == "TypeMap" or declared_type.kind == "TypeRecord" then
+    return "table"
+  end
+  if declared_type.kind == "TypeString" then return "string" end
+  if declared_type.kind == "TypeBool" then return "boolean" end
+  return if declared_type.kind == "TypeFunction" then "function" else nil end
+end
 
-local function surface_of(items: {Ast.Member}, is_userdata: boolean): Surface
+--- What a value of each type `items` declare is, by name, and of each plain
+--- type.
+local function kinds_named(items: {Ast.Member}): {string: string}
+  local named: mut {string: string} = { string = "string", boolean = "boolean", integer = "integer", number = "number" }
+  for _, member in ipairs(items) do
+    if member.kind == "Record" then
+      named[member.name.name] = if marks_userdata(member.members) then "userdata" else "table" end
+    elseif member.kind == "Enum" then
+      named[member.name.name] = if member.numeric == true then "integer" else "string" end
+    end
+  end
+  return named
+end
+
+--- What `items` declare.
+--- @param named as [`held_as`]'s
+local function surface_of(items: {Ast.Member}, is_userdata: boolean, named: {string: string}): Surface
   local s: Surface = { fields = {}, metamethods = {}, kinds = {}, optional = {}, userdata = is_userdata, nested = {} }
   for _, member in ipairs(items) do
     if member.kind == "FieldDecl" then
@@ -126,15 +157,12 @@ local function surface_of(items: {Ast.Member}, is_userdata: boolean): Surface
         s.metamethods[name] = is_function
       else
         s.fields[name] = is_function
-        if member.omittable then s.optional[name] = true end
-        local declared_type = member.type
-        if declared_type.kind == "TypeName" and #declared_type.path == 1 then
-          local plain = declared_type.path[1]!
-          if plain_kinds[plain] == true then s.kinds[name] = plain end
-        end
+        if member.omittable or member.type.kind == "TypeOptional" then s.optional[name] = true end
+        local kind = held_as(member.type, named)
+        if kind ~= nil then s.kinds[name] = kind end
       end
     elseif member.kind == "Record" then
-      s.nested[member.name.name] = surface_of(member.members, marks_userdata(member.members))
+      s.nested[member.name.name] = surface_of(member.members, marks_userdata(member.members), named)
     end
   end
   return s
@@ -153,7 +181,7 @@ local function declared(source: string, file: string): Surface
   local returned = first.text
   for _, stmt in ipairs(body) do
     if stmt.kind == "Record" and stmt.name.name == returned then
-      return surface_of(stmt.members, marks_userdata(stmt.members))
+      return surface_of(stmt.members, marks_userdata(stmt.members), kinds_named(stmt.members))
     end
   end
   error(file .. " returns " .. returned .. ", which is no record it declares")
@@ -208,9 +236,6 @@ local function compare_table(where: string, surface: Surface, value: any, proble
   end
 end
 
---- Why this test holds no table made from the program's artifact.
-local no_artifact <const> = "it takes the program's artifact, which this test's worker is not given"
-
 --- The records of the declarations that this test holds to no table of the
 --- core's, by module and record, and why: what a caller builds, or what
 --- this test cannot have the core build.
@@ -220,7 +245,7 @@ local unbuilt <const>: {string: string} = {
   ["process.Credentials"] = "a caller builds it",
   ["process.Grant"] = "a caller builds it",
   ["process.PromiseOptions"] = "a caller builds it",
-  ["process.Relaunch"] = no_artifact,
+  ["process.Relaunch"] = "which fields it has is by how the program started; cosmic/proc_tool_test.tl starts one",
   ["process.Relay"] = "a caller builds it",
   ["process.Restriction"] = "a caller builds it",
   ["process.Sandbox"] = "a caller builds it",
@@ -228,11 +253,10 @@ local unbuilt <const>: {string: string} = {
   ["process.SpawnOptions"] = "a caller builds it",
   ["process.Unveil"] = "a caller builds it",
   ["process.ChildStatus"] = "it takes a child; core/syscalls_test.tl reads one",
-  ["process.User"] = "it takes the host's accounts; core/proc_user_test.tl reads one",
-  ["sqlite.Value"] = "a caller builds it",
-  ["store.ArtifactFile"] = no_artifact,
+  ["process.User"] = "it takes the host's accounts; core/proc_user_test.tl reads its uid",
+  ["store.ArtifactFile"] = "it takes a retained artifact, which a worker on a sealed database has none of",
   ["tls.Pair"] = "a caller builds it",
-  ["tls.Peer"] = "it takes a handshake; cosmic/tls_test.tl reads one",
+  ["tls.Peer"] = "it takes a handshake; cosmic/tls_client_test.tl reads what the wrapper makes of one",
 }
 
 --- The metamethods a declaration has no way to say, or no reason to:
@@ -402,6 +426,7 @@ local makers: {string: function(raw: {string: any}): Made} = {
     local udp = call(members(datagram)["fd"], datagram)
     local address = assert(call(raw["bound"], udp))
     assert(call(raw["sendto"], udp, "x", address))
+    assert(socket_fixture.wait(assert(math.tointeger(udp)), false, 5000))
     return { instances = { Socket = socket, Lookup = lookup, Address = address,
       Packet = assert(call(raw["recvfrom"], udp, 1)),
       MulticastSettings = assert(call(raw["multicast_settings"], udp)),
@@ -439,7 +464,7 @@ local makers: {string: function(raw: {string: any}): Made} = {
     local handle = assert(call(raw["open"], ":memory:", true))
     local statement = assert(call(members(handle)["prepare"], handle, "SELECT 1"))
     local opened = call(raw["open_result"], ":memory:", true)
-    return { instances = { Handle = handle, Statement = statement, OpenResult = opened,
+    return { instances = { Handle = handle, Statement = statement, OpenResult = opened, Value = raw["NULL"],
       ExecResult = call(members(handle)["exec_result"], handle, "SELECT 1"),
       WalResult = call(members(handle)["wal_result"], handle),
       PrepareResult = call(members(handle)["prepare_result"], handle, "not SQL") },
@@ -572,7 +597,7 @@ local function test_every_declaration_is_what_the_core_registers()
   local names, refused = split_bindings(declarations_of_the_core())
   assert(#refused == 0, table.concat(refused, "\n"))
   assert(#names > 0, "no bindings under internal/cosmic")
-  local left = 0
+  local held_to_none: mut {string: boolean} = {}
   for _, name in ipairs(names) do
     local raw = raw_module(name)
     local maker = makers[name]
@@ -585,15 +610,14 @@ local function test_every_declaration_is_what_the_core_registers()
     made.release()
     for record_name, nested in pairs(declared(source, name .. ".d.tl").nested) do
       if not nested.userdata and unbuilt[name .. "." .. record_name] ~= nil then
-        left = left + 1
+        held_to_none[name .. "." .. record_name] = true
         assert(made.instances[record_name] == nil, name .. "." .. record_name .. " is made here, so is no longer `unbuilt`")
       end
     end
   end
-  for _ in pairs(unbuilt) do
-    left = left - 1
+  for each in pairs(unbuilt) do
+    assert(held_to_none[each] == true, "`unbuilt` names " .. each .. ", a record no declaration holds")
   end
-  assert(left == 0, "`unbuilt` names a record no declaration holds")
   assert(#problems == 0, "the core and its declarations disagree (" ..
       testing.configuration .. " core):\n  " .. table.concat(problems, "\n  "))
 end
@@ -833,13 +857,17 @@ end
 --- another type and one the record does not declare are each named, a field
 --- it may leave out is not, and a record this test makes none of is.
 local function test_a_table_the_core_builds_is_held_to_its_record()
-  local source = "local record m\n  record Row\n    name: string\n    count: integer\n    note?: string\n  end\nend\nreturn m\n"
+  local source = "local record m\n  record Row\n    name: string\n    count: integer\n    note?: string\n    tags?: {string}\n" ..
+    "    next?: Row\n    each?: function()\n    either?: string | integer\n  end\nend\nreturn m\n"
   local bare: {string: any} = {}
   local function row(built: any): string
     return table.concat(disagreements("m", source, bare, { Row = built }), "\n")
   end
   assert(row({ name = "a", count = 1 }) == "", row({ name = "a", count = 1 }))
-  assert(row({ name = "a", count = 1, note = "b" }) == "")
+  assert(row({ name = "a", count = 1, note = "b", tags = { "c" }, next = { "d" }, each = nothing, either = 1 }) == "")
+  assert(row({ name = "a", count = 1, tags = "c", next = 2, each = "d" }) ==
+      "m.Row.each is declared as function but built as string\nm.Row.next is declared as table but built as number\n" ..
+      "m.Row.tags is declared as table but built as string")
   assert(row({ count = 1.5, extra = true }) == "m.Row.count is declared as integer but built as float\n" ..
       "m.Row.extra is in the table the core builds but not declared\n" ..
       "m.Row.name is declared but not in the table the core builds", row({ count = 1.5, extra = true }))
