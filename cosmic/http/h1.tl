@@ -130,8 +130,6 @@ local class Exchange is Stream.Reader
   --- The chunk last read, and where in it the bytes not yet taken begin.
   mut chunk: string
   mut at: integer
-  --- What a read's `max_bytes` left of a piece of the body.
-  mut spare: string
   --- The peer ended its side.
   mut ended: boolean
   --- The final response's status, once its head is read; 0 before.
@@ -253,10 +251,11 @@ local class Exchange is Stream.Reader
       (sending == nil or sending.trouble == nil) and self.conn:tls() == nil
   end
 
-  --- The next step of the response but `more`.
-  function step(self): (wire.Event) | (nil, Failure)
+  --- The next step of the response but `more`, a piece of the body of at
+  --- most `most` bytes, when given.
+  function step(self, most?: integer): (wire.Event) | (nil, Failure)
     while true do
-      local step = self.steps:feed(self.chunk, self.at)
+      local step = self.steps:feed(self.chunk, self.at, most)
       self.at = step.next
       if step.step ~= "more" then return step end
       local chunk, why = self:fill()
@@ -335,7 +334,7 @@ local class Exchange is Stream.Reader
     -- The reader may be a task where the caller that sent was none.
     local tasked = Poll.in_task()
     if interrupted(tasked) then return nil, Failure.cancelled(Poll.INTERRUPTED) end
-    local piece = self.spare
+    local piece = ""
     while piece == "" do
       if self.state == "failed" then return nil, self.failure! end
       if self.state == "done" then return false end
@@ -343,7 +342,7 @@ local class Exchange is Stream.Reader
       local sending = self.sending
       local trouble = sending and sending.trouble
       if trouble ~= nil then return nil, self:fail(trouble) end
-      local step, why = self:step()
+      local step, why = self:step(max_bytes)
       -- Closed by another task while this one waited.
       if self.state == "closed" then return nil, Failure.new("http: the response is closed") end
       if step == nil then
@@ -368,11 +367,6 @@ local class Exchange is Stream.Reader
         return nil, self:fail(Failure.new("a malformed response: " .. step.reason))
       end
     end
-    if max_bytes ~= nil and #piece > max_bytes then
-      self.spare = piece:sub(max_bytes + 1)
-      return piece:sub(1, max_bytes)
-    end
-    self.spare = ""
     return piece
   end
 
@@ -380,7 +374,7 @@ local class Exchange is Stream.Reader
   --- read to its end.
   function close(self): (true) | (nil, Failure)
     local open = self.state == "open"
-    self.state, self.spare, self.chunk = "closed", "", ""
+    self.state, self.chunk = "closed", ""
     if open then
       self:hush()
       local _, _ = self.conn:abort()
@@ -560,7 +554,7 @@ function H1.send(conn: Net.Conn, request: H1.Request, parser?: wire.Parser): (H1
   local meter = Meter.new(limits, now)
   local e: Exchange = {
     conn = conn, request = request, meter = meter,
-    steps = steps_for(request.method, parser), chunk = "", at = 1, spare = "", ended = false, status = 0, answered = false, keep = false,
+    steps = steps_for(request.method, parser), chunk = "", at = 1, ended = false, status = 0, answered = false, keep = false,
     sending = nil, state = "open", failure = nil, skip = nil,
   }
   local opening <close>: Opening = { exchange = e }

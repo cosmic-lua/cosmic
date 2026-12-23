@@ -624,6 +624,61 @@ local function test_plain_chunks_given_together_are_one_piece()
   assert(chunked_steps(ab .. "fffffff\r\ncd\r\n", g) == "ab" .. over)
 end
 
+--- The answer to a chunked body does not depend on what the core joins: given whole, or cut anywhere, it is the one
+--- of the same bytes given one at a time, which it never joins.
+local function test_joined_chunks_answer_as_single_bytes_do()
+  local g: wire.Grammar = { accepted = { ["HTTP/1.1"] = true }, head_bytes = 90, line_bytes = 60, max_headers = 4,
+    body_bytes = 200, head_only = false, kind = "request" }
+  local function answer(body: string, size: integer, most?: integer): string
+    local p = wire.parser(g)
+    assert(p:feed("PUT / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n", 1).step == "head")
+    if #body % 2 == 0 then assert(p:limit_body(60) == nil) end
+    local data: mut {string} = {}
+    for at = 1, #body, size do
+      local text = body:sub(at, at + size - 1)
+      local pos = 1
+      while true do
+        local event = p:feed(text, pos, most)
+        if event.step == "more" then break end
+        if event.step ~= "data" then
+          -- What a refused message took is not the same for each cut.
+          local taken = if event.step == "done" then p:taken() else 0 end
+          return table.concat({ table.concat(data), event.step, tostring(event.code), event.reason, tostring(taken) }, "|")
+        end
+        data[#data + 1] = assert(event.piece)
+        pos = event.next
+      end
+    end
+    return table.concat(data) .. "|more|" .. tostring(p:taken())
+  end
+  -- A generator of its own, so that a failure is met again.
+  local state = 20261223
+  local function draw(n: integer): integer
+    state = ((state * 48271) % 2147483647)
+    return (state % n) + 1
+  end
+  local forms = { "%x", "%x", "%x", "%X", "0%x", "%x;a=b" }
+  local bits = { "\r", "\n", "\r\n", "0", "f", "g", ";", " ", "" }
+  for _ = 1, 1500 do
+    local parts: mut {string} = {}
+    for _ = 1, draw(6) do
+      local size = draw(30)
+      parts[#parts + 1] = assert(forms[draw(#forms)]):format(size) .. "\r\n" .. ("d"):rep(size) .. "\r\n"
+    end
+    local body = table.concat(parts) .. "0\r\n\r\n"
+    if draw(3) > 1 then
+      local at = draw(#body)
+      body = body:sub(1, at - 1) .. assert(bits[draw(#bits)]) .. body:sub(at + draw(3) - 1)
+    end
+    local single = answer(body, 1)
+    local most: integer? = if draw(3) == 1 then draw(40) else nil end
+    for _, size in ipairs({ #body, draw(#body) }) do
+      local got = answer(body, size, most)
+      assert(got == single, ("%q in pieces of %d: %s, not %s"):format(body, size, got, single))
+    end
+  end
+end
+
 local function test_a_parser_refuses_with_the_status_a_server_sends()
   assert(parser_code("GET / HTTP/1.1\r\nX: " .. ("a"):rep(80) .. "\r\n\r\n") == 431)
   assert(parser_code("GET / HTTP/1.1\r\nA: 1\r\nB: 1\r\nC: 1\r\nD: 1\r\nE: 1\r\n\r\n") == 431)

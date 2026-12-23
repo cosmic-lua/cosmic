@@ -1087,9 +1087,6 @@ function wire.target(text: string): boolean
   return text:find(TARGET) ~= nil
 end
 
---- The most bytes of a size line that [`chunks_raw.join`] takes: 7 digits and CRLF.
-local PLAIN_SIZE_LINE <const> = 9
-
 --- Where a parser is in its message. A line phase reads to the next LF;
 --- "length", "data" and "end" take body bytes; "complete" has read the
 --- message whole.
@@ -1457,11 +1454,13 @@ local class StepParser is wire.Parser
           return framed(self, pos + 2)
         end
       end
-      if phase == "size" and self.line_size == 0 and self.budget >= PLAIN_SIZE_LINE then
+      if phase == "size" and self.line_size == 0 then
         -- Chunks whole in the bytes given, as most small ones are, read in
         -- the core and joined up to the first it would not take as it is:
         -- one with an extension, one cut short or malformed, the last, or
         -- one past what may be given, which the lines below read or refuse.
+        -- The size lines it takes, of 9 bytes at most, are within any
+        -- `line_bytes` that took the head's `Transfer-Encoding: chunked`.
         local room = self.body_bytes - self.body_size
         if most ~= nil and most < room then room = most end
         local piece, after = chunks_raw.join(chunk, pos, room)

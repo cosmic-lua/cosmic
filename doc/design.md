@@ -407,7 +407,7 @@ exists.
 - the plain chunks of a chunked HTTP/1.1 body, those that need no
   judgement, are joined by the core's own Wuffs ([`core/chunks.wuffs`]),
   for the same reasons. 64 chunks of 1 KiB took 205 us to read in Teal
-  and take 35 us. Teal reads every other chunk, makes every refusal and
+  and take 40 us. Teal reads every other chunk, makes every refusal and
   keeps every limit.
 
 the benchmark harness, not taste, moves a module across the line in
