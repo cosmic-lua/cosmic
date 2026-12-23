@@ -44,6 +44,7 @@ local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Fields = require("cosmic.http.fields")
 local Hpack = require("cosmic.http.hpack")
+local h2_connection = require("cosmic.http.h2_connection")
 local h2_rules = require("cosmic.http.h2_rules")
 local Meter = require("cosmic.http.meter")
 local Poll = require("cosmic.poll")
@@ -54,29 +55,10 @@ local wire = require("cosmic.http.wire")
 local record H2
   --- One frame: its type, flags, stream and payload as sent, padding
   --- and all.
-  record Frame
-    --- The frame's type: [`H2.DATA`], [`H2.HEADERS`], ...
-    type: integer
-    --- Its flags: [`H2.END_STREAM`], [`H2.ACK`], ...
-    flags: integer
-    --- Its stream, 0 for the connection.
-    stream: integer
-    --- Its payload.
-    payload: string
-  end
+  type Frame = h2_connection.Frame
 
   --- The frames of a Reader, one at a time: what [`H2.frames`] returns.
-  interface Frames
-    --- The next frame, `false` where the Reader ended between frames,
-    --- or nil and a [`Failure`]: the Reader's own, one with `code`
-    --- [`H2.FRAME_SIZE_ERROR`] for a frame past the most, or one for a
-    --- Reader that ended inside a frame. A Reader's failure of kind
-    --- "timeout" or "cancelled" leaves the frames usable: what was read
-    --- of a frame is kept.
-    next: function(self: Frames): (H2.Frame | false) | (nil, Failure)
-    --- Sets the largest payload a frame may have.
-    set_max: function(self: Frames, max_size: integer)
-  end
+  type Frames = h2_connection.Frames
 
   --- A request, as [`Connection.request`] sends it.
   record Request
@@ -143,17 +125,9 @@ local record H2
 
   --- Internal: one stream's state, which the reader task, the body's
   --- sender and the response over it share. No caller reads or writes it.
-  record Exchange
-    --- The stream's identifier.
-    id: integer
+  record Exchange is h2_connection.Exchange
     --- Woken when the stream gets headers, data, its end or a failure.
     notifier: Poll.Notifier
-    --- What the request's body may still send before the server gives more.
-    mut send_window: integer
-    --- What the server may still send before it is given more.
-    mut receive_window: integer
-    --- What was read of the body and not yet given back.
-    mut unacked: integer
     --- The body that arrived and was not yet read, from `first` to `last`.
     mut chunks: mut {integer: string}
     --- See `chunks`.
@@ -321,9 +295,7 @@ H2.HTTP_1_1_REQUIRED = 0xd
 local error_name <const> = h2_rules.error_name
 local shown <const> = h2_rules.shown
 
-local SETTINGS_HEADER_TABLE_SIZE <const> = h2_rules.HEADER_TABLE_SIZE
 local SETTINGS_ENABLE_PUSH <const> = h2_rules.ENABLE_PUSH
-local SETTINGS_MAX_CONCURRENT_STREAMS <const> = h2_rules.MAX_CONCURRENT_STREAMS
 local SETTINGS_INITIAL_WINDOW_SIZE <const> = h2_rules.INITIAL_WINDOW_SIZE
 local SETTINGS_MAX_FRAME_SIZE <const> = h2_rules.MAX_FRAME_SIZE
 local SETTINGS_MAX_HEADER_LIST_SIZE <const> = h2_rules.MAX_HEADER_LIST_SIZE
@@ -335,7 +307,6 @@ local START_FRAME_SIZE <const> = h2_rules.START_FRAME_SIZE
 --- a bulk read runs about twice as fast as at the 16 KiB every peer
 --- starts with.
 local READ_FRAME_SIZE <const> = 256 * 1024
-local MOST_FRAME_SIZE <const> = h2_rules.MOST_FRAME_SIZE
 local MOST_WINDOW <const> = h2_rules.MOST_WINDOW
 local MOST_STREAM <const> = h2_rules.MOST_STREAM
 local HEAD_BYTES <const> = h2_rules.HEAD_BYTES
@@ -347,9 +318,6 @@ local CONNECTION_WINDOW <const> = 16 * 1024 * 1024
 local DEFAULT_LIST_BYTES <const> = 256 * 1024
 --- Below this many bytes, a DATA frame's piece is held in `small`.
 local SMALL_CHUNK <const> = 4096
---- How many bytes may wait to be written before a body's sender waits
---- for them to go: the window alone could let a body queue a gigabyte.
-local QUEUED_MOST <const> = 256 * 1024
 --- The least and the most one write sends of a queue that holds some of
 --- a body: less while the server takes it slowly, since what a write
 --- sends counts for [`Request.low_speed_bytes`] once all of it went, and
@@ -358,18 +326,13 @@ local PIECE <const> = 16 * 1024
 local MOST_PIECE <const> = 64 * 1024
 --- A write that takes this long is a slow one.
 local SLOW_WRITE_NS <const> = Clock.ms(10)
---- How many before the reader task stops reading until they go: what it
---- answers (PING and SETTINGS ACKs, WINDOW_UPDATE, RST_STREAM) would
---- otherwise pile up without end from a server that sends and does not
---- read (CVE-2019-9512, CVE-2019-9515). Above QUEUED_MOST, so a body
---- queued to its most does not stop the reader.
-local REPLIES_MOST <const> = 2 * QUEUED_MOST
 --- How long [`Connection.close`] waits for what was queued to be written.
 local CLOSE_WAIT_NS <const> = Clock.seconds(1)
 
-local function frame_bytes(kind: integer, flags: integer, stream: integer, payload: string): string
-  return string.pack(">I3BBI4", #payload, kind, flags, stream) .. payload
-end
+local QUEUED_MOST <const> = h2_connection.QUEUED_MOST
+local frame_bytes <const> = h2_connection.frame
+local enqueue <const> = h2_connection.enqueue
+local give_back <const> = h2_connection.give_back
 
 --- The bytes of `frame`.
 function H2.frame(frame: H2.Frame): string
@@ -449,56 +412,26 @@ end
 --- The client's steps, defined after the classes whose methods call them.
 local record Steps end
 
-local class Connection
+local class Connection is h2_connection.Role<H2.Exchange>
   --- Internal: what the server sends. No caller reads or writes this or
   --- any field below.
   reader: Stream.Reader
   --- Internal: what the server is sent.
   writer: Stream.Writer
-  --- Internal: each stream's receive window, as given.
-  window: integer
-  --- Internal: the HPACK state of what the client sends.
-  encoder: Hpack.Encoder
-  --- Internal: the HPACK state of what the server sends.
-  decoder: Hpack.Decoder
-  --- Internal: the open streams by identifier.
-  streams: mut {integer: H2.Exchange}
+  --- Internal: what the client shares with the server.
+  core: h2_connection.Core<H2.Exchange>
   --- Internal: how many streams are open.
   mut active: integer
   --- Internal: the identifier the next stream takes.
   mut next_id: integer
-  --- Internal: the server's SETTINGS_INITIAL_WINDOW_SIZE.
-  mut peer_window: integer
-  --- Internal: the server's SETTINGS_MAX_FRAME_SIZE.
-  mut peer_frame_size: integer
-  --- Internal: the server's SETTINGS_MAX_CONCURRENT_STREAMS.
-  mut peer_streams: integer
-  --- Internal: what the client may still send on the connection.
-  mut send_window: integer
-  --- Internal: what the server may still send on the connection.
-  mut receive_window: integer
-  --- Internal: what arrived on the connection and was not yet given back.
-  mut unacked: integer
-  --- Internal: frames to write, which the writer task joins.
-  mut queue: mut {string}
-  --- Internal: the size of `queue`.
-  mut queued: integer
   --- Internal: the pieces of bodies in `queue`, in order.
   mut loaded: mut {H2.Load}
-  --- Internal: wakes the writer task.
-  wake_writer: Poll.Notifier
-  --- Internal: woken when a window grows, the queue drains, a stream
-  --- ends or the connection fails: whatever a body's sender or a new
-  --- request waits for.
-  room: Poll.Notifier
   --- Internal: woken by each PING ACK.
   pongs: Poll.Notifier
   --- Internal: the payload of each PING waited on, true once echoed.
   mut answered: mut {string: boolean}
   --- Internal: how many PINGs `ping` sent, its next payload.
   mut pings_sent: integer
-  --- Internal: why the connection ended.
-  mut failed?: Failure
   --- Internal: whether the server sent GOAWAY.
   mut goaway: boolean
   --- Internal: whether the writer task is to finish.
@@ -507,17 +440,6 @@ local class Connection
   mut reader_task?: Poll.Task
   --- Internal: the task that writes the connection.
   mut writer_task?: Poll.Task
-  --- Internal: the largest header list a response may have.
-  max_list: integer
-  --- Internal: the stream of the header block being read, 0 for none.
-  mut block_stream: integer
-  --- Internal: the parts of the header block so far.
-  mut block_parts: mut {string}
-  --- Internal: their size.
-  mut block_size: integer
-  --- Internal: whether the block's HEADERS ended the stream.
-  mut block_ends: boolean
-
   --- Sends `request` on a new stream and waits for the response's
   --- headers: an informational (1xx) response is skipped. Nil and a
   --- [`Failure`] where the request cannot be sent, the stream or the
@@ -530,15 +452,15 @@ local class Connection
   --- Sends a PING and waits for its answer, at most `timeout_ns`
   --- (no limit when nil): true, or nil and a [`Failure`].
   function ping(self, timeout_ns?: integer): (true) | (nil, Failure)
-    local failed = self.failed
+    local failed = self.core.failed
     if failed ~= nil then return nil, failed end
     self.pings_sent = self.pings_sent + 1
     local payload = string.pack(">I8", self.pings_sent)
     self.answered[payload] = false
-    Steps.enqueue(self, frame_bytes(H2.PING, 0, 0, payload))
+    enqueue(self.core, frame_bytes(H2.PING, 0, 0, payload))
     local deadline = if timeout_ns ~= nil then Clock.monotonic_ns() + timeout_ns else nil end
     while self.answered[payload] ~= true do
-      local gone = self.failed
+      local gone = self.core.failed
       if gone ~= nil then
         self.answered[payload] = nil
         return nil, gone
@@ -557,7 +479,7 @@ local class Connection
   --- closes the Reader and the Writer once what was queued is written,
   --- waiting at most a second for that. Safe to call more than once.
   function close(self)
-    if self.failed == nil then Steps.enqueue(self, goaway_bytes(0, H2.NO_ERROR, "")) end
+    if self.core.failed == nil then enqueue(self.core, goaway_bytes(0, H2.NO_ERROR, "")) end
     Steps.fail_connection(self, Failure.new("h2: the client is closed"))
     -- Joined though the connection had failed: a writer still in a write
     -- to a stalled transport is cancelled here, not left to the run.
@@ -568,15 +490,84 @@ local class Connection
     end
   end
 
+  --- Internal: this and each `on_` function is of [`h2_connection.Role`].
+  function idle(self, id: integer): boolean
+    return id % 2 == 0 or id >= self.next_id
+  end
+
+  --- Internal.
+  function on_block(self, id: integer, fields: {Hpack.Field}?, why: Failure?, ends: boolean): h2_connection.Fault?
+    Steps.on_block(self, id, fields, why, ends)
+    return nil
+  end
+
+  --- Internal.
+  function on_body(self, id: integer, data: string, length: integer, ends: boolean): h2_connection.Fault?
+    Steps.on_body(self, id, data, length, ends)
+    return nil
+  end
+
+  --- Internal.
+  function on_reset(self, x: H2.Exchange, code: integer)
+    Steps.on_reset(self, x, code)
+  end
+
+  --- Internal.
+  function on_pong(self, payload: string): boolean
+    return Steps.on_pong(self, payload)
+  end
+
+  --- Internal.
+  function on_goaway(self, last: integer, code: integer, debug: string)
+    Steps.on_goaway(self, last, code, debug)
+  end
+
+  --- Internal.
+  function on_room(self)
+    self.core.room:notify_all()
+  end
+
+  --- Internal: a quiet server is sent a PING, and one as quiet after it
+  --- ends the connection.
+  function on_quiet(self, again: boolean)
+    if again then
+      Steps.fail_connection(self, Failure.timeout("h2: the server sent nothing, not even a PING's echo, " ..
+          "in two of the connection's timeouts"))
+    else
+      enqueue(self.core, frame_bytes(H2.PING, 0, 0, "keepidle"))
+    end
+  end
+
+  --- Internal.
+  function on_end(self)
+    Steps.fail_connection(self, Failure.new("h2: the server closed the connection"))
+  end
+
+  --- Internal.
+  function abort(self, x: H2.Exchange, code: integer, words: string)
+    Steps.stream_error(self, x, code, words)
+  end
+
+  --- Internal.
+  function break_off(self, code: integer, words: string)
+    if self.core.failed == nil then enqueue(self.core, goaway_bytes(0, code, words)) end
+    self:fail(Failure.coded("h2: " .. words .. " (" .. error_name(code) .. ")", code))
+  end
+
+  --- Internal.
+  function fail(self, why: Failure)
+    Steps.fail_connection(self, why)
+  end
+
   --- Why the connection ended, nil while it is open.
   function failure(self): Failure?
-    return self.failed
+    return self.core.failed
   end
 
   --- Whether a new request can be sent: the connection is open and the
   --- server has sent no GOAWAY.
   function usable(self): boolean
-    return self.failed == nil and not self.goaway
+    return self.core.failed == nil and not self.goaway
   end
 
   function __close(self)
@@ -680,25 +671,18 @@ local class ResponseReader is Stream.Reader
   end
 end
 
-function Steps.enqueue(c: Connection, bytes: string)
-  local queue = c.queue
-  queue[#queue + 1] = bytes
-  c.queued = c.queued + #bytes
-  c.wake_writer:notify_one()
-end
-
 --- Takes `x` off the connection's open streams, once. A connection the
 --- server sent GOAWAY on ends with its last stream.
 local function release(c: Connection, x: H2.Exchange)
   if x.released then return end
   x.released = true
-  c.streams[x.id] = nil
+  c.core.streams[x.id] = nil
   c.active = c.active - 1
   local sender = x.sender
   if sender ~= nil and not x.sent_end then sender:cancel() end
   x.notifier:notify_all()
-  c.room:notify_all()
-  if c.goaway and c.active == 0 and c.failed == nil then
+  c.core.room:notify_all()
+  if c.goaway and c.active == 0 and c.core.failed == nil then
     Steps.fail_connection(c, Failure.coded("h2: the server ended the connection with GOAWAY", H2.NO_ERROR))
   end
 end
@@ -713,34 +697,28 @@ local function fail_exchange(c: Connection, x: H2.Exchange, why: Failure)
 end
 
 function Steps.fail_connection(c: Connection, why: Failure)
-  if c.failed == nil then c.failed = why end
+  if c.core.failed == nil then c.core.failed = why end
   c.finishing = true
-  for _, x in pairs(c.streams) do
+  for _, x in pairs(c.core.streams) do
     fail_exchange(c, x, why)
   end
-  c.room:notify_all()
+  c.core.room:notify_all()
   c.pongs:notify_all()
-  c.wake_writer:notify_all()
+  c.core.wake_writer:notify_all()
   local reader = c.reader_task
   if reader ~= nil then reader:cancel() end
 end
 
---- Sends GOAWAY with `code` and ends the connection.
-local function connection_error(c: Connection, code: integer, message: string)
-  if c.failed == nil then Steps.enqueue(c, goaway_bytes(0, code, message)) end
-  Steps.fail_connection(c, Failure.coded("h2: " .. message .. " (" .. error_name(code) .. ")", code))
-end
-
 function Steps.reset(c: Connection, x: H2.Exchange, code: integer, why: Failure)
   if x.released then return end
-  if c.failed == nil then
-    Steps.enqueue(c, frame_bytes(H2.RST_STREAM, 0, x.id, string.pack(">I4", code)))
+  if c.core.failed == nil then
+    h2_connection.send_reset(c.core, x.id, code)
   end
   fail_exchange(c, x, why)
 end
 
 --- Resets `x` for what the server sent on it.
-local function stream_error(c: Connection, x: H2.Exchange, code: integer, message: string)
+function Steps.stream_error(c: Connection, x: H2.Exchange, code: integer, message: string)
   Steps.reset(c, x, code, Failure.coded(("h2: stream %d: %s (%s)"):format(x.id, message, error_name(code)), code))
 end
 
@@ -765,26 +743,10 @@ function Steps.await(c: Connection, x: H2.Exchange, deadline?: integer): (true) 
   return nil, why
 end
 
+--- Gives the server `n` more bytes of `x`'s window, where it has more to
+--- send.
 function Steps.give_back(c: Connection, x: H2.Exchange, n: integer)
-  if x.released or x.ended then return end
-  x.unacked = x.unacked + n
-  -- At least 1: a window of 1 halves to 0, and a WINDOW_UPDATE of 0 is a
-  -- PROTOCOL_ERROR to the peer.
-  if x.unacked > 0 and x.unacked >= math.max(c.window // 2, 1) then
-    Steps.enqueue(c, frame_bytes(H2.WINDOW_UPDATE, 0, x.id, string.pack(">I4", x.unacked)))
-    x.receive_window = x.receive_window + x.unacked
-    x.unacked = 0
-  end
-end
-
---- A connection error: its code and words.
-local record Fault
-  code: integer
-  words: string
-end
-
-local function fault(code: integer, words: string): Fault
-  return { code = code, words = words }
+  if not x.released and not x.ended then give_back(c.core, x.flow, x.id, n) end
 end
 
 local CONNECTION_FIELDS <const> = h2_rules.CONNECTION_FIELDS
@@ -799,7 +761,7 @@ end
 local function remote_end(c: Connection, x: H2.Exchange)
   local length = x.content_length
   if length ~= nil and x.received ~= length then
-    stream_error(c, x, H2.PROTOCOL_ERROR, "the body is " .. String.counted(x.received, "byte") .. ", not its content-length, " .. tostring(length))
+    Steps.stream_error(c, x, H2.PROTOCOL_ERROR, "the body is " .. String.counted(x.received, "byte") .. ", not its content-length, " .. tostring(length))
     return
   end
   x.ended = true
@@ -809,28 +771,28 @@ end
 
 local function on_headers(c: Connection, x: H2.Exchange, fields: {Hpack.Field}, end_stream: boolean)
   if x.ended then
-    stream_error(c, x, H2.STREAM_CLOSED, "HEADERS after the stream ended")
+    Steps.stream_error(c, x, H2.STREAM_CLOSED, "HEADERS after the stream ended")
     return
   end
   if not x.got_headers then
     local first = fields[1]
     if first == nil or first.name ~= ":status" then
-      stream_error(c, x, H2.PROTOCOL_ERROR, "a response does not start with :status")
+      Steps.stream_error(c, x, H2.PROTOCOL_ERROR, "a response does not start with :status")
       return
     end
     local status = first.value:match("^[1-5]%d%d$") and math.tointeger(tonumber(first.value))
     if status == nil or status == 101 then
-      stream_error(c, x, H2.PROTOCOL_ERROR, "a response's :status is " .. shown(first.value))
+      Steps.stream_error(c, x, H2.PROTOCOL_ERROR, "a response's :status is " .. shown(first.value))
       return
     end
     local map, why = field_map(fields, 2)
     if map == nil then
-      stream_error(c, x, H2.PROTOCOL_ERROR, why)
+      Steps.stream_error(c, x, H2.PROTOCOL_ERROR, why)
       return
     end
     if status < 200 then
       if end_stream then
-        stream_error(c, x, H2.PROTOCOL_ERROR, "an informational response ends the stream")
+        Steps.stream_error(c, x, H2.PROTOCOL_ERROR, "an informational response ends the stream")
         return
       end
       -- Their sum is held to max_list as each one is: a server could
@@ -838,9 +800,9 @@ local function on_headers(c: Connection, x: H2.Exchange, fields: {Hpack.Field}, 
       for _, field in ipairs(fields) do
         x.informational = x.informational + #field.name + #field.value + 32
       end
-      if x.informational > c.max_list then
-        stream_error(c, x, H2.PROTOCOL_ERROR,
-          "informational responses past " .. String.counted(c.max_list, "byte"))
+      if x.informational > c.core.max_list then
+        Steps.stream_error(c, x, H2.PROTOCOL_ERROR,
+          "informational responses past " .. String.counted(c.core.max_list, "byte"))
       end
       return
     end
@@ -855,19 +817,19 @@ local function on_headers(c: Connection, x: H2.Exchange, fields: {Hpack.Field}, 
     if length ~= nil and x.method ~= "HEAD" and status ~= 204 and status ~= 304 then
       local n = Fields.length(length)
       if n == nil then
-        stream_error(c, x, H2.PROTOCOL_ERROR, "a content-length is " .. shown(length))
+        Steps.stream_error(c, x, H2.PROTOCOL_ERROR, "a content-length is " .. shown(length))
         return
       end
       x.content_length = n
     end
   else
     if not end_stream then
-      stream_error(c, x, H2.PROTOCOL_ERROR, "trailers that do not end the stream")
+      Steps.stream_error(c, x, H2.PROTOCOL_ERROR, "trailers that do not end the stream")
       return
     end
     local map, why = field_map(fields, 1)
     if map == nil then
-      stream_error(c, x, H2.PROTOCOL_ERROR, why)
+      Steps.stream_error(c, x, H2.PROTOCOL_ERROR, why)
       return
     end
     x.trailers = map
@@ -876,79 +838,44 @@ local function on_headers(c: Connection, x: H2.Exchange, fields: {Hpack.Field}, 
   if end_stream then remote_end(c, x) end
 end
 
---- Decodes the header block now whole and hands it to its stream: nil,
---- or the connection error it makes.
-local function end_block(c: Connection): Fault?
-  local id, ends = c.block_stream, c.block_ends
-  local block = table.concat(c.block_parts)
-  c.block_stream, c.block_parts, c.block_size = 0, {}, 0
-  local fields, why = c.decoder:decode(block)
-  if fields == nil and why.code == Hpack.MALFORMED then
-    return fault(H2.COMPRESSION_ERROR, why.message)
-  end
-  local x = c.streams[id]
-  if x == nil then return nil end
+function Steps.on_block(c: Connection, id: integer, fields: {Hpack.Field}?, why: Failure?, ends: boolean)
+  local x = c.core.streams[id]
+  if x == nil then return end
   if fields == nil then
-    stream_error(c, x, H2.PROTOCOL_ERROR, why.message)
-    return nil
+    Steps.stream_error(c, x, H2.PROTOCOL_ERROR, if why ~= nil then why.message else "" end)
+  else
+    on_headers(c, x, fields, ends)
   end
-  on_headers(c, x, fields, ends)
-  return nil
 end
 
---- Whether `id` names a stream this client has opened.
-local function opened(c: Connection, id: integer): boolean
-  return id % 2 == 1 and id < c.next_id
-end
-
-local function on_data(c: Connection, f: H2.Frame): Fault?
-  if f.stream == 0 then return fault(H2.PROTOCOL_ERROR, "DATA on stream 0") end
-  if not opened(c, f.stream) then return fault(H2.PROTOCOL_ERROR, "DATA on an idle stream") end
-  local length = #f.payload
-  if length > c.receive_window then
-    return fault(H2.FLOW_CONTROL_ERROR, "DATA past the connection's window")
-  end
-  c.receive_window = c.receive_window - length
+function Steps.on_body(c: Connection, id: integer, data: string, length: integer, ends: boolean)
   -- Given back as it arrives: each stream's own window bounds what is held.
-  c.unacked = c.unacked + length
-  if c.unacked >= CONNECTION_WINDOW // 2 then
-    Steps.enqueue(c, frame_bytes(H2.WINDOW_UPDATE, 0, 0, string.pack(">I4", c.unacked)))
-    c.receive_window = c.receive_window + c.unacked
-    c.unacked = 0
-  end
-  local data = f.payload
-  if f.flags & H2.PADDED ~= 0 then
-    local pad = f.payload:byte(1)
-    if pad == nil or pad >= length then
-      return fault(H2.PROTOCOL_ERROR, "DATA's padding is past its payload")
-    end
-    data = f.payload:sub(2, length - pad)
-  end
-  local x = c.streams[f.stream]
-  if x == nil then return nil end
+  give_back(c.core, c.core.flow, 0, length)
+  local x = c.core.streams[id]
+  if x == nil then return end
   if x.ended then
-    stream_error(c, x, H2.STREAM_CLOSED, "DATA after the stream ended")
-    return nil
+    Steps.stream_error(c, x, H2.STREAM_CLOSED, "DATA after the stream ended")
+    return
   end
   if not x.got_headers then
-    stream_error(c, x, H2.PROTOCOL_ERROR, "DATA before the response's headers")
-    return nil
+    Steps.stream_error(c, x, H2.PROTOCOL_ERROR, "DATA before the response's headers")
+    return
   end
-  if length > x.receive_window then
-    stream_error(c, x, H2.FLOW_CONTROL_ERROR, "DATA past the stream's window")
-    return nil
+  if length > x.flow.receive_window then
+    Steps.stream_error(c, x, H2.FLOW_CONTROL_ERROR, "DATA past the stream's window")
+    return
   end
-  x.receive_window = x.receive_window - length
+  x.flow.receive_window = x.flow.receive_window - length
   x.received = x.received + #data
   x.meter.moved = x.meter.moved + #data
   local limit = x.content_length
   if limit ~= nil and x.received > limit then
-    stream_error(c, x, H2.PROTOCOL_ERROR, ("the body is longer than its content-length, %d"):format(limit))
-    return nil
+    Steps.stream_error(c, x, H2.PROTOCOL_ERROR, ("the body is longer than its content-length, %d"):format(limit))
+    return
   end
   if #data > 0 and (x.method == "HEAD" or x.status == 204 or x.status == 304) then
-    stream_error(c, x, H2.PROTOCOL_ERROR, "a body on a response that has none, to " .. x.method .. " with status " .. tostring(x.status))
-    return nil
+    Steps.stream_error(c, x, H2.PROTOCOL_ERROR, "a body on a response that has none, to " .. x.method .. " with status " .. tostring(x.status))
+    return
   end
   if #data > 0 and #data < SMALL_CHUNK then
     x.small[#x.small + 1] = data
@@ -962,262 +889,45 @@ local function on_data(c: Connection, f: H2.Frame): Fault?
   -- Padding is not read by anyone: given back now.
   Steps.give_back(c, x, length - #data)
   x.notifier:notify_all()
-  if f.flags & H2.END_STREAM ~= 0 then remote_end(c, x) end
-  return nil
+  if ends then remote_end(c, x) end
 end
 
-local function on_settings(c: Connection, f: H2.Frame): Fault?
-  if f.stream ~= 0 then return fault(H2.PROTOCOL_ERROR, "SETTINGS on a stream") end
-  if f.flags & H2.ACK ~= 0 then
-    if #f.payload ~= 0 then return fault(H2.FRAME_SIZE_ERROR, "a SETTINGS ACK with a payload") end
-    -- TODO: end the connection with SETTINGS_TIMEOUT when the server does
-    -- not ACK the client's SETTINGS in time (RFC 9113 6.5.3); a server
-    -- that never does is now found only by the PING a quiet read sends,
-    -- where the connection has a read limit.
-    return nil
-  end
-  if #f.payload % 6 ~= 0 then
-    return fault(H2.FRAME_SIZE_ERROR, "SETTINGS of a length not a multiple of 6")
-  end
-  -- TODO: keep SETTINGS_MAX_HEADER_LIST_SIZE and refuse a request whose
-  -- header list passes it, as Go's transport does, rather than send it
-  -- for the server to refuse.
-  for at = 1, #f.payload, 6 do
-    local id, value = string.unpack(">I2I4", f.payload, at)
-    if id == SETTINGS_HEADER_TABLE_SIZE then
-      c.encoder:limit(value)
-    elseif id == SETTINGS_ENABLE_PUSH then
-      if value > 1 then
-        return fault(H2.PROTOCOL_ERROR, "SETTINGS_ENABLE_PUSH is " .. tostring(value))
-      end
-    elseif id == SETTINGS_MAX_CONCURRENT_STREAMS then
-      c.peer_streams = value
-    elseif id == SETTINGS_INITIAL_WINDOW_SIZE then
-      if value > MOST_WINDOW then
-        return fault(H2.FLOW_CONTROL_ERROR, "SETTINGS_INITIAL_WINDOW_SIZE is past 2^31-1")
-      end
-      local delta = value - c.peer_window
-      c.peer_window = value
-      for _, x in pairs(c.streams) do
-        x.send_window = x.send_window + delta
-        if x.send_window > MOST_WINDOW then
-          return fault(H2.FLOW_CONTROL_ERROR, "a stream's window is past 2^31-1")
-        end
-      end
-    elseif id == SETTINGS_MAX_FRAME_SIZE then
-      if value < START_FRAME_SIZE or value > MOST_FRAME_SIZE then
-        return fault(H2.PROTOCOL_ERROR, "SETTINGS_MAX_FRAME_SIZE is " .. tostring(value))
-      end
-      c.peer_frame_size = value
-    end
-  end
-  Steps.enqueue(c, frame_bytes(H2.SETTINGS, H2.ACK, 0, ""))
-  c.room:notify_all()
-  return nil
-end
-
-local function on_goaway(c: Connection, f: H2.Frame): Fault?
-  if f.stream ~= 0 then return fault(H2.PROTOCOL_ERROR, "GOAWAY on a stream") end
-  if #f.payload < 8 then return fault(H2.FRAME_SIZE_ERROR, "a GOAWAY shorter than 8 bytes") end
-  local last, code = string.unpack(">I4I4", f.payload)
-  last = last & MOST_STREAM
-  local debug = f.payload:sub(9)
+function Steps.on_goaway(c: Connection, last: integer, code: integer, debug: string)
   c.goaway = true
   local words = "h2: the server sent GOAWAY (" .. error_name(code) .. ")"
   if debug ~= "" then words = words .. ": " .. shown(debug) end
   local refused = Failure.coded(words .. "; the stream was not processed", H2.REFUSED_STREAM)
-  for id, x in pairs(c.streams) do
+  for id, x in pairs(c.core.streams) do
     if id > last then fail_exchange(c, x, refused) end
   end
-  if c.active == 0 and c.failed == nil then Steps.fail_connection(c, Failure.coded(words, code)) end
-  return nil
+  if c.active == 0 and c.core.failed == nil then
+    Steps.fail_connection(c, Failure.coded(words, code))
+  end
 end
 
-local function on_window_update(c: Connection, f: H2.Frame): Fault?
-  if #f.payload ~= 4 then return fault(H2.FRAME_SIZE_ERROR, "a WINDOW_UPDATE not 4 bytes long") end
-  local increment = string.unpack(">I4", f.payload) & MOST_WINDOW
-  if f.stream == 0 then
-    if increment == 0 then return fault(H2.PROTOCOL_ERROR, "a WINDOW_UPDATE of 0") end
-    c.send_window = c.send_window + increment
-    if c.send_window > MOST_WINDOW then
-      return fault(H2.FLOW_CONTROL_ERROR, "the connection's window is past 2^31-1")
-    end
-  else
-    if not opened(c, f.stream) then
-      return fault(H2.PROTOCOL_ERROR, "WINDOW_UPDATE on an idle stream")
-    end
-    local x = c.streams[f.stream]
-    if x == nil then return nil end
-    if increment == 0 then
-      stream_error(c, x, H2.PROTOCOL_ERROR, "a WINDOW_UPDATE of 0")
-      return nil
-    end
-    x.send_window = x.send_window + increment
-    if x.send_window > MOST_WINDOW then
-      stream_error(c, x, H2.FLOW_CONTROL_ERROR, "the stream's window is past 2^31-1")
-      return nil
-    end
-  end
-  c.room:notify_all()
-  return nil
-end
-
-local function on_rst_stream(c: Connection, f: H2.Frame): Fault?
-  if #f.payload ~= 4 then return fault(H2.FRAME_SIZE_ERROR, "a RST_STREAM not 4 bytes long") end
-  if f.stream == 0 or not opened(c, f.stream) then
-    return fault(H2.PROTOCOL_ERROR, "RST_STREAM on an idle stream")
-  end
-  local x = c.streams[f.stream]
-  if x == nil then return nil end
-  local code = string.unpack(">I4", f.payload)
+function Steps.on_reset(c: Connection, x: H2.Exchange, code: integer)
   -- After the whole response it asks only that the request's body stop
   -- (RFC 9113 8.1).
   if code == H2.NO_ERROR and x.ended then
     release(c, x)
-    return nil
-  end
-  fail_exchange(c, x, Failure.coded(("h2: the server reset stream %d (%s)"):format(x.id, error_name(code)), code))
-  return nil
-end
-
-local function on_ping(c: Connection, f: H2.Frame): Fault?
-  if f.stream ~= 0 then return fault(H2.PROTOCOL_ERROR, "PING on a stream") end
-  if #f.payload ~= 8 then return fault(H2.FRAME_SIZE_ERROR, "a PING not 8 bytes long") end
-  if f.flags & H2.ACK ~= 0 then
-    if c.answered[f.payload] == false then
-      c.answered[f.payload] = true
-      c.pongs:notify_all()
-    end
-    for _, x in pairs(c.streams) do
-      if x.asked == f.payload then
-        release(c, x)
-        break
-      end
-    end
   else
-    Steps.enqueue(c, frame_bytes(H2.PING, H2.ACK, 0, f.payload))
+    fail_exchange(c, x, Failure.coded(("h2: the server reset stream %d (%s)"):format(x.id, error_name(code)), code))
   end
-  return nil
 end
 
---- The fault of a header block past its bound, nil within it. A block
---- this large decodes to more than the list allows, or is a peer making
---- the client hold it: either way it is not read.
-local function block_over(c: Connection): Fault?
-  local most = 2 * c.max_list + START_FRAME_SIZE
-  if c.block_size > most then
-    return fault(H2.ENHANCE_YOUR_CALM, "a header block is past " .. String.counted(most, "byte"))
+function Steps.on_pong(c: Connection, payload: string): boolean
+  local waited = c.answered[payload] == false
+  if waited then
+    c.answered[payload] = true
+    c.pongs:notify_all()
   end
-  return nil
-end
-
-local function on_headers_frame(c: Connection, f: H2.Frame): Fault?
-  if f.stream == 0 then return fault(H2.PROTOCOL_ERROR, "HEADERS on stream 0") end
-  if not opened(c, f.stream) then
-    return fault(H2.PROTOCOL_ERROR, "HEADERS on a stream the client did not open")
-  end
-  local payload = f.payload
-  local from, pad = 1, 0
-  if f.flags & H2.PADDED ~= 0 then
-    if #payload < 1 then return fault(H2.FRAME_SIZE_ERROR, "a padded HEADERS with no payload") end
-    pad = payload:byte(1)!
-    from = 2
-  end
-  if f.flags & H2.PRIORITY_FLAG ~= 0 then from = from + 5 end
-  if from - 1 + pad > #payload then
-    return fault(H2.PROTOCOL_ERROR, "HEADERS's padding is past its payload")
-  end
-  c.block_stream = f.stream
-  c.block_parts = { payload:sub(from, #payload - pad) }
-  c.block_size = HEAD_BYTES + #payload
-  c.block_ends = f.flags & H2.END_STREAM ~= 0
-  -- One HEADERS frame may be as large as READ_FRAME_SIZE, past what a
-  -- small header list allows.
-  local over = block_over(c)
-  if over ~= nil then return over end
-  if f.flags & H2.END_HEADERS ~= 0 then return end_block(c) end
-  return nil
-end
-
-local function on_continuation(c: Connection, f: H2.Frame): Fault?
-  if c.block_stream == 0 or f.stream ~= c.block_stream then
-    return fault(H2.PROTOCOL_ERROR, "CONTINUATION outside a header block")
-  end
-  -- Each frame counts its head too, so a flood of empty CONTINUATIONs
-  -- meets the limit as surely as a long block (CVE-2023-45288).
-  c.block_size = c.block_size + HEAD_BYTES + #f.payload
-  local over = block_over(c)
-  if over ~= nil then return over end
-  if #f.payload > 0 then
-    local parts = c.block_parts
-    parts[#parts + 1] = f.payload
-  end
-  if f.flags & H2.END_HEADERS ~= 0 then return end_block(c) end
-  return nil
-end
-
---- Acts on one frame: nil, or the connection error it makes.
-local function on_frame(c: Connection, f: H2.Frame): Fault?
-  local kind = f.type
-  if c.block_stream ~= 0 and kind ~= H2.CONTINUATION then
-    return fault(H2.PROTOCOL_ERROR, "a header block is cut by another frame")
-  end
-  if kind == H2.DATA then return on_data(c, f) end
-  if kind == H2.HEADERS then return on_headers_frame(c, f) end
-  if kind == H2.CONTINUATION then return on_continuation(c, f) end
-  if kind == H2.SETTINGS then return on_settings(c, f) end
-  if kind == H2.WINDOW_UPDATE then return on_window_update(c, f) end
-  if kind == H2.PING then return on_ping(c, f) end
-  if kind == H2.RST_STREAM then return on_rst_stream(c, f) end
-  if kind == H2.GOAWAY then return on_goaway(c, f) end
-  if kind == H2.PUSH_PROMISE then
-    return fault(H2.PROTOCOL_ERROR, "PUSH_PROMISE with push turned off")
-  end
-  -- PRIORITY and types RFC 9113 does not name are ignored.
-  return nil
-end
-
---- The reader task: reads frames until the connection ends. A read that
---- times out (the Reader's own limit) sends a PING, and a second in a
---- row with nothing read ends the connection.
-local function run_reader(c: Connection)
-  local frames = H2.frames(c.reader, READ_FRAME_SIZE)
-  local first, idle = true, false
-  while c.failed == nil do
-    -- The writer notifies `room` as each write ends; cancelled with the
-    -- reader task when the connection ends.
-    while c.queued >= REPLIES_MOST and c.failed == nil do
-      local ok, _ = c.room:wait()
-      if not ok then return end
-    end
-    if c.failed ~= nil then break end
-    local f, why = frames:next()
-    if f == nil then
-      if c.failed ~= nil then break end
-      if why.kind == "timeout" and not idle then
-        idle = true
-        Steps.enqueue(c, frame_bytes(H2.PING, 0, 0, "keepidle"))
-      elseif why.kind == "timeout" then
-        Steps.fail_connection(c, Failure.timeout("h2: the server sent nothing, not even a PING's echo, " ..
-            "in two of the connection's timeouts"))
-      elseif why.kind == "library" and why.code == H2.FRAME_SIZE_ERROR then
-        connection_error(c, H2.FRAME_SIZE_ERROR, (why.message:gsub("^h2: ", "")))
-      else
-        Steps.fail_connection(c, why)
-      end
-    elseif f == false then
-      Steps.fail_connection(c, Failure.new("h2: the server closed the connection"))
-    else
-      idle = false
-      if first and (f.type ~= H2.SETTINGS or f.flags & H2.ACK ~= 0) then
-        connection_error(c, H2.PROTOCOL_ERROR, "the server's first frame is not its SETTINGS")
-      else
-        first = false
-        local trouble = on_frame(c, f)
-        if trouble ~= nil then connection_error(c, trouble.code, trouble.words) end
-      end
+  for _, x in pairs(c.core.streams) do
+    if x.asked == payload then
+      release(c, x)
+      return true
     end
   end
+  return waited
 end
 
 --- Counts, to the meters of `loaded` from the one numbered `first`, what
@@ -1241,7 +951,7 @@ local function credit(c: Connection, loaded: {H2.Load}, first: integer, to: inte
         c.pings_sent = c.pings_sent + 1
         local payload = string.pack(">I8", c.pings_sent)
         x.asked = payload
-        Steps.enqueue(c, frame_bytes(H2.PING, 0, 0, payload))
+        enqueue(c.core, frame_bytes(H2.PING, 0, 0, payload))
       elseif x.ended then
         release(c, x)
       end
@@ -1257,13 +967,13 @@ end
 local function run_writer(c: Connection)
   local most = PIECE
   while true do
-    if #c.queue == 0 then
+    if #c.core.queue == 0 then
       if c.finishing then break end
-      local ok, _ = c.wake_writer:wait()
+      local ok, _ = c.core.wake_writer:wait()
       if not ok then break end
     else
-      local data, loaded = table.concat(c.queue), c.loaded
-      c.queue, c.queued, c.loaded = {}, 0, {}
+      local data, loaded = table.concat(c.core.queue), c.loaded
+      c.core.queue, c.core.queued, c.loaded = {}, 0, {}
       local ok, why: (true)?, Failure? = true, nil
       local at, n = 1, 1
       while ok and at <= #data do
@@ -1278,7 +988,7 @@ local function run_writer(c: Connection)
         end
         at = at + #piece
       end
-      c.room:notify_all()
+      c.core.room:notify_all()
       if not ok then
         Steps.fail_connection(c, why!)
         break
@@ -1374,21 +1084,22 @@ local function send_body(c: Connection, x: H2.Exchange, source: Stream.Reader?, 
     if at > #pending then
       if drained then
         if not x.released then
-          Steps.enqueue(c, frame_bytes(H2.DATA, H2.END_STREAM, x.id, ""))
-          c.loaded[#c.loaded + 1] = { exchange = x, last = true, from = c.queued, bytes = 0, counted = 0 }
+          enqueue(c.core, frame_bytes(H2.DATA, H2.END_STREAM, x.id, ""))
+          c.core.owed = c.core.owed + 1
+          c.loaded[#c.loaded + 1] = { exchange = x, last = true, from = c.core.queued, bytes = 0, counted = 0 }
         end
         break
       end
     else
       local room = 0
       while true do
-        if x.released or c.failed ~= nil then
+        if x.released or c.core.failed ~= nil then
           stop()
           return
         end
-        room = math.min(c.send_window, x.send_window, c.peer_frame_size)
-        if room > 0 and c.queued < QUEUED_MOST then break end
-        local ok, why = c.room:wait()
+        room = math.min(c.core.flow.send_window, x.flow.send_window, c.core.peer_frame_size)
+        if room > 0 and c.core.queued < QUEUED_MOST then break end
+        local ok, why = c.core.room:wait()
         if not ok then
           x.sender = nil
           Steps.reset(c, x, H2.CANCEL, why)
@@ -1399,12 +1110,13 @@ local function send_body(c: Connection, x: H2.Exchange, source: Stream.Reader?, 
       local n = math.min(#pending - at + 1, room)
       local piece = pending:sub(at, at + n - 1)
       at = at + n
-      c.send_window = c.send_window - n
-      x.send_window = x.send_window - n
+      c.core.flow.send_window = c.core.flow.send_window - n
+      x.flow.send_window = x.flow.send_window - n
       local last = at > #pending and drained
-      Steps.enqueue(c, frame_bytes(H2.DATA, if last then H2.END_STREAM else 0 end, x.id, piece))
+      enqueue(c.core, frame_bytes(H2.DATA, if last then H2.END_STREAM else 0 end, x.id, piece))
+      c.core.owed = c.core.owed + 1
       x.meter:queue(n)
-      c.loaded[#c.loaded + 1] = { exchange = x, last = last, from = c.queued - n, bytes = n, counted = 0 }
+      c.loaded[#c.loaded + 1] = { exchange = x, last = last, from = c.core.queued - n, bytes = n, counted = 0 }
       if last then break end
     end
   end
@@ -1421,10 +1133,10 @@ function Steps.send_request(c: Connection, request: H2.Request): (ResponseReader
     if c.goaway then
       return nil, Failure.coded("h2: the server sent GOAWAY; the request was not sent", H2.REFUSED_STREAM)
     end
-    local failed = c.failed
+    local failed = c.core.failed
     if failed ~= nil then return nil, failed end
-    if c.active < c.peer_streams then break end
-    local ok, waited = c.room:wait(Clock.left(deadline))
+    if c.active < c.core.peer_streams then break end
+    local ok, waited = c.core.room:wait(Clock.left(deadline))
     if not ok then return nil, waited end
   end
   if c.next_id > MOST_STREAM then
@@ -1434,26 +1146,15 @@ function Steps.send_request(c: Connection, request: H2.Request): (ResponseReader
   c.next_id = id + 2
   local body = request.body
   local no_body = body == nil or body == ""
-  local block = c.encoder:encode(fields)
-  local size = c.peer_frame_size
-  local first_end = if #block <= size then H2.END_HEADERS else 0 end
-  Steps.enqueue(c, frame_bytes(H2.HEADERS, first_end | (if no_body then H2.END_STREAM else 0 end), id,
-    block:sub(1, size)))
-  local at = size + 1
-  while at <= #block do
-    local stop = at + size - 1
-    Steps.enqueue(c, frame_bytes(H2.CONTINUATION, if stop >= #block then H2.END_HEADERS else 0 end, id,
-      block:sub(at, stop)))
-    at = stop + 1
-  end
+  h2_connection.send_block(c.core, id, fields, no_body)
   local x: H2.Exchange = {
-    id = id, notifier = Poll.notifier(), send_window = c.peer_window, receive_window = c.window, unacked = 0,
+    id = id, notifier = Poll.notifier(), flow = { send_window = c.core.peer_window, receive_window = c.core.stream_window, unacked = 0 },
     chunks = {}, first = 1, last = 0, small = {}, small_bytes = 0, status = 0, headers = {}, trailers = {}, got_headers = false, ended = false,
     sent_end = no_body, asked = nil, unsent = nil, released = false, received = 0, informational = 0, method = request.method,
     meter = Meter.new({ low_speed_bytes = request.low_speed_bytes or 0, low_speed_ns = request.low_speed_ns or 0 },
       Clock.monotonic_ns()),
   }
-  c.streams[id] = x
+  c.core.streams[id] = x
   c.active = c.active + 1
   if body is string then
     if body ~= "" then x.sender = Poll.spawn(function() send_body(c, x, nil, body) end) end
@@ -1489,21 +1190,18 @@ function H2.client(reader: Stream.Reader, writer: Stream.Writer, opts?: H2.Clien
   local max_list = o.max_header_list_bytes or DEFAULT_LIST_BYTES
   if max_list < 1 then error("h2: max_header_list_bytes must be positive", 2) end
   local c: Connection = {
-    reader = reader, writer = writer, window = window,
-    encoder = Hpack.encoder(),
-    decoder = Hpack.decoder({ max_list_bytes = max_list }),
-    streams = {}, active = 0, next_id = 1, peer_window = START_WINDOW, peer_frame_size = START_FRAME_SIZE,
-    peer_streams = math.maxinteger, send_window = START_WINDOW, receive_window = CONNECTION_WINDOW, unacked = 0,
-    queue = {}, queued = 0, loaded = {}, wake_writer = Poll.notifier(), room = Poll.notifier(), pongs = Poll.notifier(),
-    answered = {}, pings_sent = 0, goaway = false, finishing = false, max_list = max_list, block_stream = 0,
-    block_parts = {}, block_size = 0, block_ends = false, failed = nil, reader_task = nil, writer_task = nil,
+    reader = reader, writer = writer, core = h2_connection.new(false, max_list, CONNECTION_WINDOW, window),
+    active = 0, next_id = 1, loaded = {}, pongs = Poll.notifier(), answered = {}, pings_sent = 0, goaway = false,
+    finishing = false, reader_task = nil, writer_task = nil,
   }
   local settings = string.pack(">I2I4I2I4I2I4I2I4", SETTINGS_ENABLE_PUSH, 0, SETTINGS_INITIAL_WINDOW_SIZE, window,
     SETTINGS_MAX_HEADER_LIST_SIZE, max_list, SETTINGS_MAX_FRAME_SIZE, READ_FRAME_SIZE)
-  Steps.enqueue(c, H2.PREFACE .. frame_bytes(H2.SETTINGS, 0, 0, settings))
-  Steps.enqueue(c, frame_bytes(H2.WINDOW_UPDATE, 0, 0, string.pack(">I4", CONNECTION_WINDOW - START_WINDOW)))
+  enqueue(c.core, H2.PREFACE .. frame_bytes(H2.SETTINGS, 0, 0, settings))
+  enqueue(c.core, frame_bytes(H2.WINDOW_UPDATE, 0, 0, string.pack(">I4", CONNECTION_WINDOW - START_WINDOW)))
   c.writer_task = Poll.spawn(function() run_writer(c) end)
-  c.reader_task = Poll.spawn(function() run_reader(c) end)
+  c.reader_task = Poll.spawn(function()
+    h2_connection.read(c.core, c, H2.frames(reader, READ_FRAME_SIZE))
+  end)
   return c
 end
 
