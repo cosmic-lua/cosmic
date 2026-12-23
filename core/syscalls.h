@@ -733,6 +733,20 @@ COSMIC_SYSCALL(setrlimit, 3);
 COSMIC_SYSCALL(entropy, 1);
 
 /*
+ * --- Makes the state of a xoshiro256** generator from a seed, by splitmix64.
+ * ---@param seed integer the seed
+ * ---@return {integer} state the four state words
+ */
+COSMIC_SYSCALL(rand_seed, 1);
+
+/*
+ * --- Draws the next 64 bits of a xoshiro256** generator.
+ * ---@param state {integer} the four state words, which the call advances in place
+ * ---@return integer bits the bits
+ */
+COSMIC_SYSCALL(rand_bits, 1);
+
+/*
  * --- Draws `count` values from a xoshiro256** generator, as cosmic.rand's
  * --- seeded sources do. The generator is its four state words, an array
  * --- of four integers, which the call leaves as the draws advanced them. A value is what one single draw of that kind
@@ -747,6 +761,30 @@ COSMIC_SYSCALL(entropy, 1);
  * ---@return {number} values the values
  */
 COSMIC_SYSCALL(rand_draw, 5);
+
+/*
+ * --- `a + b` in 64 bits, as two's complement: a result that does not fit loses its high bits.
+ * ---@param a integer the first
+ * ---@param b integer the second
+ * ---@return integer sum the low 64 bits
+ */
+COSMIC_SYSCALL(wrapping_add, 2);
+
+/*
+ * --- `a - b` in 64 bits, as two's complement: a result that does not fit loses its high bits.
+ * ---@param a integer the first
+ * ---@param b integer the second
+ * ---@return integer difference the low 64 bits
+ */
+COSMIC_SYSCALL(wrapping_sub, 2);
+
+/*
+ * --- `a * b` in 64 bits, as two's complement: a result that does not fit loses its high bits.
+ * ---@param a integer the first
+ * ---@param b integer the second
+ * ---@return integer product the low 64 bits
+ */
+COSMIC_SYSCALL(wrapping_mul, 2);
 
 /*
  * --- Replaces the process with another program. It returns only on failure.

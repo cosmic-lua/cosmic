@@ -6,6 +6,7 @@
 --- strictly simpler than the best so far, so it always ends.
 
 local Array = require("cosmic.array")
+local Number = require("cosmic.number")
 
 local record Shrink
   --- One integer a generator drew, and the range it asked for.
@@ -38,7 +39,7 @@ end
 
 --- How far `d` sits above its range's low end, read as unsigned.
 local function offset(d: Shrink.Draw): integer
-  return d.value - d.min
+  return Number.wrapping_sub(d.value, d.min)
 end
 
 --- Whether `a` is strictly simpler than `b`: fewer draws, or as many with
@@ -184,7 +185,7 @@ function Shrink.shrink(draws: {Shrink.Draw}, fails: Shrink.Fails,
             -- passing midpoints do not rule out smaller failures.
             local half = offset(Array.at(search.best, i)) >> 1
             while half ~= 0 and #search.best == count and search.proposals < max_tries do
-              values = values_with(search.best, i, d.min + half)
+              values = values_with(search.best, i, Number.wrapping_add(d.min, half))
               if try(values) then improved = true end
               half = half >> 1
             end
@@ -194,9 +195,9 @@ function Shrink.shrink(draws: {Shrink.Draw}, fails: Shrink.Fails,
             local low = 0
             while #search.best == count and Array.at(search.best, i).min == d.min and search.proposals < max_tries do
               local high = offset(Array.at(search.best, i))
-              if not math.ult(low, high) or high - low == 1 then break end
-              local middle = low + ((high - low) >> 1)
-              values = values_with(search.best, i, d.min + middle)
+              if not math.ult(low, high) or Number.wrapping_sub(high, low) == 1 then break end
+              local middle = Number.wrapping_add(low, Number.wrapping_sub(high, low) >> 1)
+              values = values_with(search.best, i, Number.wrapping_add(d.min, middle))
               if try(values) then improved = true else low = middle end
             end
             if search.best == previous then break end

@@ -1857,6 +1857,16 @@ local function test_rand_draw_checks_its_arguments_and_keeps_the_state_on_refusa
   assert(#sys.rand_draw({ 1, 2, 3, 4 }, 1, 0, 0.0, 1.0) == 0)
 end
 
+--- `rand_seed` and `rand_bits` draw what the reference generators do, and `rand_bits` refuses a state that is none.
+local function test_rand_bits_draws_from_a_seeded_state()
+  local st = sys.rand_seed(0)
+  assert(st[1] == 0xe220a8397b1dcdaf and st[2] == 0x6e789e6aa1b965f4 and st[3] == 0x06c45d188009454f and
+    st[4] == 0xf88bb8a8724c81ec and #st == 4, "the first four of splitmix64 from 0")
+  local state: mut {integer} = { 1, 2, 3, 4 }
+  assert(sys.rand_bits(state) == 11520 and sys.rand_bits(state) == 0 and sys.rand_bits(state) == 1509978240)
+  Test.raises(function() local _ = sys.rand_bits({ 1, 2, 3 }) end, "four integers")
+end
+
 --- A lock belongs to the open file: a second open of the same file is
 --- refused an exclusive lock the first holds, whether it asks once or
 --- waits, until the first unlocks or closes.
