@@ -293,7 +293,7 @@ passed on that very commit, main did not move to anything else, and each pull re
 is open, no draft and still holds the commit that was tested, and never by force. where it refuses, it says why; build the train
 again. never push to main in any other way: GitHub does not stop an
 admin's push of an untested commit. land it as soon as it passed and the train it
-stands on, if any, landed: the others wait for it five minutes more, and one that
+stands on, if any, landed: the others wait for it some five minutes more, and one that
 lands first means that yours is to be built again. while its tests run no new train
 starts, but one that already runs beside it lands if it passes. the next train
 closes its pull requests.

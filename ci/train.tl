@@ -97,7 +97,7 @@
 --- rights of who runs it: `train/hand-<numbers>-<time>`, held to the same
 --- rules. It stands on the train that runs, but for one of suspects, if that one passed, or is in its
 --- first attempt and none of its jobs named a test that failed. While its run goes on, the action builds no
---- train: another could overtake it. One the action built before and
+--- train, but one of suspects beside one on a train of the action's: another could overtake it. One the action built before and
 --- that passes lands, for its pull requests may be many: the one made by hand is then built again. Once it passed, it
 --- goes before that one too, but only [`LANDED_WITHIN`] of when it could land, since the App may not land it and whoever may can be away.
 --- One older than [`HAND_WITHIN`], or that failed, holds up nothing.
@@ -207,7 +207,7 @@ local record RunItem
   id: integer
   --- When it ended, for one that did.
   updated_at?: string
-  --- When it began.
+  --- When it was made: one of main's may begin later.
   created_at?: string
   status: string
   conclusion?: string
@@ -1362,7 +1362,7 @@ local function unnamed_in(name: string, members: {Member}): Member?
 end
 
 --- Whether a train made by hand that passed in `run` could land since [`LANDED_WITHIN`]: main
---- may have come to what it stands on only later, which main's own run tells.
+--- may have come to what it stands on only later, which main's own run tells. One that is not there yet says that it came just now.
 local function sits(c: Train.Context, run: RunItem): boolean
   local function past(at?: string): boolean
     local seconds = Report.seconds_of(at or "")
@@ -1374,7 +1374,7 @@ local function sits(c: Train.Context, run: RunItem): boolean
 end
 
 --- The name of a train made by hand that goes before the action's, ""
---- for none: one that may still land, and that did not pass long ago. The action deletes one that main
+--- for none: one that may still land, and has not waited [`LANDED_WITHIN`] for that. The action deletes one that main
 --- holds, or that no longer stands on main. With `on`, the one that stands on
 --- that commit, of a train of the action's: it waits for that one, however long ago it passed.
 --- With `passed`, one whose run is not over goes before nothing.
