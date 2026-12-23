@@ -9,9 +9,10 @@ local Test = require("cosmic.test")
 --- The program itself, which its test starts.
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
 
---- `cosmic fix`, or `cosmic check` where `check`, in `root`, and what it said.
-local function fix_new(root: string, check: boolean): Child.Result, string
-  local words = if check then { "check" } else { "fix" } end
+--- `cosmic fix`, or `cosmic check` where `check`, in `root`, of the file `named` where given, and what it said.
+local function fix_new(root: string, check: boolean, named?: string): Child.Result, string
+  local words: mut {string} = { if check then "check" else "fix" end }
+  if named ~= nil then words[#words + 1] = named end
   local started = Test.cosmic(words, { cwd = root, env = Test.environment(),
     stdout = "capture", stderr = "stdout", timeout_ns = Clock.seconds(120) })
   local result = assert(Child.run(started.argv, started.options))
@@ -59,6 +60,39 @@ local function test_a_spilling_assert_is_refused_by_the_new_checker_and_left_as_
     assert(out:find("fixed  spill.tl", 1, true) == nil and out:find("would fix  spill.tl", 1, true) == nil, out)
     assert(assert(Fs.read(root .. "/spill.tl")) == source, "the file was written")
   end
+end
+
+--- A check of a file that is refused and not laid out says both, with no diff of the lines the errors stand on.
+local function test_a_check_of_a_file_with_errors_shows_no_diff_of_its_layout(tmp: string)
+  local root = tmp .. "/project"
+  assert(Fs.mkdirs(root))
+  assert(Fs.write(root .. "/a.tl", 'local x: integer   = "no"\n\nreturn x\n'))
+  local failed, out = fix_new(root, true)
+  assert(not failed.ok and out:find("(not_assignable)", 1, true) ~= nil and
+      out:find("FAIL  not laid out  a.tl; `cosmic fix` lays it out\n", 1, true) ~= nil and out:find("@@", 1, true) == nil, out)
+end
+
+--- A file whose every syntax error has a fix that is a respelling is written with them, laid out. One error without such a fix leaves the file as it is, and a check writes nothing.
+local function test_a_fix_writes_the_fixes_of_syntax_errors_that_are_respellings(tmp: string)
+  local root = tmp .. "/project"
+  assert(Fs.mkdirs(root))
+  local old = "local record Room\n  name: string | nil\nend\n\nlocal class Pet\n  name: string\n\n" ..
+    "  function called(self, room: Room): string\n    if room.name != nil then return self.name end\n    return \"\"\n  end\nend\n\nreturn Pet\n"
+  assert(Fs.write(root .. "/pet.tl", old))
+  local checked, said = fix_new(root, true)
+  assert(not checked.ok and said:find("(nil_union)", 1, true) ~= nil, said)
+  assert(assert(Fs.read(root .. "/pet.tl")) == old, "a check wrote the file")
+  assert(Fs.write(root .. "/pet.tl", old .. "local a: = 1\n"))
+  local broken, _ = fix_new(root, false, "pet.tl")
+  assert(not broken.ok and assert(Fs.read(root .. "/pet.tl")) == old .. "local a: = 1\n", "a file that does not parse was written")
+  assert(Fs.write(root .. "/pet.tl", old))
+  local fixed, out = fix_new(root, false, "pet.tl")
+  assert(out:find("fix: rewrote pet.tl:2:18: nil_union: `| nil` -> `?`\n", 1, true) ~= nil and
+      out:find("`!` -> `~`\n", 1, true) ~= nil, out)
+  local now = assert(Fs.read(root .. "/pet.tl"))
+  assert(fixed.ok and out:find("fixed  pet.tl", 1, true) ~= nil, out)
+  assert(now == "local record Room\n  name: string?\nend\n\nlocal class Pet\n  name: string\n\n" ..
+      "  function called(self, room: Room): string\n    if room.name ~= nil then return self.name end\n    return \"\"\n  end\nend\n\nreturn Pet\n", now)
 end
 
 --- A module with a function the links below name.

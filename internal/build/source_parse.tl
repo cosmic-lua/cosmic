@@ -87,7 +87,7 @@ local record SourceParse
     other?: Scopes.Place
     --- Whether the fix is what to write instead of a name cosmic removed ([`internal.build.removed_fix`]), in place of the checker's own.
     removed: boolean
-    --- The fix of a syntax error as a respelling that moves no token ([`Parser.Repair`]), where it is one.
+    --- The fix of a syntax error as a respelling ([`Parser.Repair`]), where it is one.
     repair?: Parser.Repair
     --- The call whose argument the checker refused, for an error filed for a value given to a parameter ([`Codes.Argument`]); nil
     --- for any other problem.
@@ -226,7 +226,7 @@ local record SourceParse
   parse: function(source: Source): Parsed
 
   --- The text of `source`, which `read` parsed with errors, with the fix of each error written in: nil where it has none,
-  --- and unless every error has a fix that moves no token ([`Parser.Repair`]) and the text with them all parses.
+  --- and unless every error has a fix that is a respelling ([`Parser.Repair`]) and the text with them all parses.
   repaired: function(source: Source, read: Parsed): string?
 
   --- The line over what the checker says of the repaired text of `file`, under the syntax errors.
