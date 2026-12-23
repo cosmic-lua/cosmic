@@ -1854,6 +1854,23 @@ local function test_a_train_pushed_while_another_is_built_is_met()
   end))
   assert(said == "train/hand-1-900 goes first: no train of #1, #2" and #w.pushes == 0, said)
 
+  -- So it is where that one was put on the train that this one goes on.
+  w = world()
+  open(w, { 1, 2, 3 })
+  train(w, { 1 }, "in_progress", "", 1)
+  w.git["checkout --quiet --detach --force " .. TRAIN_SHA] = ""
+  said = Train.step(meanwhile(w, "Landed-from: #3 at aa3\n", function()
+    w.git["log -1 --format=%B d2"] = "Fix (#2)\n\nLanded-from: #2 at aa2\n"
+    w.git["rev-list --reverse " .. MAIN .. "..f00d"] = "c1\nd2\n"
+    w.git["merge-base --is-ancestor f00d " .. MAIN] = "!"
+    w.git["merge-base --is-ancestor " .. MAIN .. " f00d"] = ""
+    w.git["merge-base --is-ancestor " .. TRAIN_SHA .. " f00d"] = ""
+    w.get["git/matching-refs/heads/train/hand-"] = '[{"ref":"refs/heads/train/hand-2-900","object":{"sha":"f00d"}}]'
+    w.get["actions/workflows/ci.yml/runs?event=push&branch=train/hand-2-900&head_sha=f00d&per_page=1"] =
+      '{"workflow_runs":[{"id":4,"status":"in_progress","conclusion":null,"run_attempt":1}]}'
+  end))
+  assert(said:find("\ntrain/hand-2-900 goes first: no train of #2, #3", 1, true) ~= nil and #w.pushes == 0, said)
+
   w = world()
   open(w, { 1 })
   w.get["git/matching-refs/heads/train/run-"] = "[]"
@@ -2120,9 +2137,50 @@ local function test_a_free_place_is_filled()
   stands(w, 3, "suspect", "2 run-4-1")
   w.git["checkout --quiet --detach --force " .. TRAIN_SHA] = ""
   local said = step(w)
-  assert(said == "train/run-5-1 is in its run 3: in_progress\nwaits for the train that goes: #4\n" ..
+  assert(said == "train/run-5-1 is in its run 3: in_progress\n" ..
       "train/run-77-1 holds 1: #2, on train/run-5-1", said)
   assert(at(w.ran, "checkout --quiet --detach --force " .. TRAIN_SHA) ~= nil and #w.pushes == 1)
+  -- With no suspects others go on top, with the share after the first's; none on one that failed once.
+  for _, attempt in ipairs({ 1, 2 }) do
+    w = world()
+    open(w, { 1, 2, 3 })
+    train(w, { 1 }, "in_progress", "", attempt)
+    w.git["checkout --quiet --detach --force " .. TRAIN_SHA] = ""
+    said = step(w)
+    assert((said:find("\ntrain/run-77-1 holds 2: #2, #3, on train/run-5-1", 1, true) ~= nil) == (attempt == 1) and #w.pushes == 1, said)
+  end
+  -- Nor beside one made by hand that stands on the same train.
+  for _, on in ipairs({ true, false }) do
+    w = world()
+    open(w, { 1, 2, 3 })
+    by_hand(w, "train/hand-2-900", { 1 }, "in_progress", "")
+    train(w, { 1 }, "in_progress", "", 1)
+    w.git["checkout --quiet --detach --force " .. TRAIN_SHA] = ""
+    w.git["log -1 --format=%B d2"] = "Fix (#2)\n\nLanded-from: #2 at aa2\n"
+    w.git["rev-list --reverse " .. MAIN .. "..f00d"] = "c1\nd2\n"
+    w.git["merge-base --is-ancestor f00d " .. MAIN] = "!"
+    w.git["merge-base --is-ancestor " .. MAIN .. " f00d"] = ""
+    w.git["merge-base --is-ancestor " .. TRAIN_SHA .. " f00d"] = if on then "" else "!" end
+    w.get["git/matching-refs/heads/train/hand-"] = '[{"ref":"refs/heads/train/hand-2-900","object":{"sha":"f00d"}}]'
+    w.get["actions/workflows/ci.yml/runs?event=push&branch=train/hand-2-900&head_sha=f00d&per_page=1"] =
+      '{"workflow_runs":[{"id":4,"status":"in_progress","conclusion":null,"run_attempt":1}]}'
+    said = step(w)
+    assert((said:find("\ntrain/hand-2-900 goes first: no train on train/run-5-1", 1, true) ~= nil) == on and
+        #w.pushes == (if on then 0 else 1 end), said)
+  end
+  -- What the first has no room for goes on top of it at once.
+  w = world()
+  open(w, { 1, 2, 3, 4 })
+  w.get["git/matching-refs/heads/train/run-"] = "[]"
+  w.git["checkout --quiet --detach --force headsha"] = ""
+  said = step(w)
+  assert(said:find("train/run-77-1 holds 3: #1, #2, #3\ntrain/run-77-1-2 holds 1: #4, on train/run-77-1", 1, true) ~= nil and #w.pushes == 2, said)
+  local shares: mut {string} = {}
+  for _, line in ipairs(w.ran) do
+    local share = line:match("Checked%-share: (%d)")
+    if share ~= nil and line:find("^commit") ~= nil then shares[#shares + 1] = share end
+  end
+  assert(table.concat(shares, " ") == "4 4 4 1", table.concat(shares, " "))
   -- Not on top of one that failed once, which may well not land.
   w = world()
   open(w, { 1, 2, 3 })
@@ -2199,8 +2257,40 @@ local function test_others_board_beside_one_that_failed()
     if attempt == 1 then w.git["checkout --quiet --detach --force " .. NEXT_SHA] = "" end
     stands(w, 4, "suspect", "2 run-4-1")
     local said = step(w)
-    assert(said:find("\nwaits for the train that goes: #3\n", 1, true) ~= nil and said:find("\ntrain/run-77-1 holds 1: #4", 1, true) ~= nil, said)
+    assert((said:find("\nwaits for the train that goes: #3\n", 1, true) ~= nil) == (attempt == 2) and said:find("\ntrain/run-77-1 holds 1: #4", 1, true) ~= nil, said)
     assert((said:find("#4, on train/run-5-1-2", 1, true) ~= nil) == (attempt == 1) and #w.pushes == 1, said)
+  end
+end
+
+--- What stands on a train that failed, but is kept to find what is at fault, is ended, so that its pull requests and the
+--- others board on main; not while that train may still pass. None goes on top of one that failed a test already.
+local function test_what_stands_on_a_failed_train_ends_with_it()
+  for _, case in ipairs({ "runs again", "main moved", "for good" }) do
+    local w = world()
+    open(w, { 1, 2, 3 })
+    second(w, { 1 }, { 2 }, true, "in_progress", "")
+    train(w, { 1 }, if case == "for good" then "completed" else "in_progress" end, if case == "for good" then "failure" else "" end, 2)
+    w.get["git/matching-refs/heads/train/run-"] = '[{"ref":"refs/heads/train/run-5-1","object":{"sha":"' .. TRAIN_SHA ..
+      '"}},{"ref":"refs/heads/train/run-5-1-2","object":{"sha":"' .. NEXT_SHA .. '"}}]'
+    if case == "for good" then
+      failed_job(w, 3, 8, "linux-x86_64-checked-2of4", { "test: FAIL  a.b_test test_c: no" })
+      main_alone(w, "2/4", "in_progress", "", 1)
+    elseif case == "main moved" then
+      w.git["merge-base --is-ancestor " .. MAIN .. " " .. TRAIN_SHA] = "!"
+    end
+    local said = step(w)
+    local ends = case ~= "runs again"
+    assert((said:find("\ntrain/run-5-1-2 is built again: train/run-5-1 will not land\n", 1, true) ~= nil) == ends, case .. ": " .. said)
+    assert((said:find("\ntrain/run-77-1 holds 2: #2, #3", 1, true) ~= nil) == ends and
+        (at(w.ran, deletes("train/run-5-1-2", NEXT_SHA)) ~= nil) == ends and at(w.ran, deletes("train/run-5-1", TRAIN_SHA)) == nil, case .. ": " .. said)
+  end
+  for _, numbers in ipairs({ { 1 }, { 1, 2 } }) do
+    local w = world()
+    open(w, { 1, 2, 3 })
+    train(w, numbers, "in_progress", "", 1)
+    failed_job(w, 3, 8, "linux-x86_64", { "test: FAIL  a.b_test test_c: no" })
+    local said = step(w)
+    assert(said:find("waits for the train that goes: #3", 1, true) ~= nil and #w.pushes == 0, said)
   end
 end
 

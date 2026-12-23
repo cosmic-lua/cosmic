@@ -55,6 +55,18 @@
 --- hold the caller's terminal itself. They are the relay's, with every
 --- control byte already shown as "?".
 ---
+--- A QUESTION OF THE CALLER'S OWN, from [`Terminal.questions`], is shown on
+--- the terminal, and what is typed then is the caller's and not the
+--- program's, up to a line's end: echoed here, and offered as the answer. A
+--- line that is no answer goes to the program, as if typed before, and the
+--- question is shown again. What the program did to the terminal (hidden
+--- text, a region, the alternate screen) is undone first, for good, and its output
+--- waits until the question is answered or taken back. Keys of a question's
+--- first `READ_MS` are the program's still, so that an answer is typed at a
+--- question that could be read, and none meant for the one before it, or for
+--- the program, is taken. ^C goes to the program and answers nothing, and ^U
+--- takes the line back.
+---
 --- The loop waits at most `TICK_MS` at a time, which is
 --- what every check that no descriptor announces is made at: the
 --- program's exit and a signal the guard caught. A SIGWINCH wakes it at
@@ -77,6 +89,7 @@
 --- @public
 
 local Child = require("cosmic.child")
+local Clock = require("cosmic.clock")
 local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Poll = require("cosmic.poll")
@@ -119,6 +132,16 @@ local record Watch
   ready: function(revents: integer)
 end
 
+--- What the caller asks the person at its terminal while the program runs. Both are called in the relay's loop, and
+--- may not wait.
+local record Questions
+  --- The text of the question to show, nil for none: asked in each turn, so another text is another question, and nil
+  --- after a text takes that question back.
+  open: function(): string?
+  --- Offers a line typed at the open question: false where it is no answer to it.
+  answer: function(line: string): boolean
+end
+
 --- The caller's own standard streams, as descriptors.
 local record Terminal
   --- The caller's stdin, 0 by default.
@@ -137,6 +160,8 @@ local record Terminal
   notes?: integer
   --- Descriptors of the caller's own the loop waits on beside its own, each turn (nil for none): see [`Watch`].
   watches?: {Watch}
+  --- What the caller asks on the terminal, where `input` is one (nil for nothing): see [`Questions`].
+  questions?: Questions
 end
 
 local record TermRelay
@@ -144,6 +169,8 @@ local record TermRelay
   type Terminal = Terminal
   --- A descriptor of the caller's the loop waits on.
   type Watch = Watch
+  --- What the caller asks on its terminal.
+  type Questions = Questions
   run: function(argv: {string}, opts: Child.Options, terminal?: Terminal): (Child.Result) | (nil, Failure)
   note_lines: function(held: string, data: string): TermRelay.Notes
   --- What [`note_lines`] returns.
@@ -178,6 +205,24 @@ function TermRelay.note_lines(held: string, data: string): TermRelay.Notes
   end
   local shown = whole:gsub("[%z\1-\9\11-\31\127-\255]", "?"):gsub("\n", "\r\n")
   return { text = shown .. "\r\n", tail = tail }
+end
+
+--- How long a question is shown before what is typed is taken as its answer.
+local READ_MS <const> = 1000
+
+--- The longest line typed at a question; what is past it is dropped.
+local MOST_ANSWER <const> = 4096
+
+--- `text` with "?" for each byte that a terminal could act on.
+local function plain(text: string): string
+  return (text:gsub("[%z\1-\31\127-\255]", "?"))
+end
+
+--- `line` without its last character, every byte of it, and how many there were (0 or 1).
+local function without_last(line: string): string, integer
+  local at = #line
+  while at > 1 and ((line:byte(at) or 0) & 0xC0) == 0x80 do at = at - 1 end
+  return line:sub(1, math.max(at - 1, 0)), if line == "" then 0 else 1 end
 end
 
 --- The pty's slave, which the relay holds until it has read all the program
@@ -288,6 +333,7 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
   for number, fd in ipairs({ input, output, errors }) do
     if sys.isatty(fd) then streams[#streams + 1] = number - 1 end
   end
+  local questions = if terminal ~= nil then terminal.questions else nil end
   if #streams == 0 then
     return nil, Failure.new("terminal: none of this process's standard streams is a terminal")
   end
@@ -390,12 +436,16 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
     mut queued: integer
     mut notes_open: boolean
     mut note_tail: string
+    mut question?: string
+    mut asked_ns: integer
+    mut line: string
   end
   -- `pending` is what the master is yet to be written, past its first
   -- `sent` bytes; `queue` what the caller is, `queued` the bytes in it;
-  -- `failure` ends the run.
+  -- `failure` ends the run; `question` is the caller's question shown now,
+  -- and `line` what is typed at it so far.
   local relay: Relaying = { pending = "", sent = 0, master_open = true, queue = {}, queued = 0,
-    notes_open = notes ~= nil, note_tail = "" }
+    notes_open = notes ~= nil, note_tail = "", question = nil, asked_ns = 0, line = "" }
 
   --- Writes what the caller's terminal takes of the queue, without waiting.
   --- A write that fails drops its bytes, and ends the run where it was the
@@ -511,7 +561,69 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
     return #data
   end
 
+  --- Shows the caller's question where another is open than was shown, on a line of its own.
+  local function show_question()
+    local open = if questions ~= nil and keys_open then questions.open() else nil end
+    if open == relay.question then return end
+    -- What was typed at a question taken back is the program's.
+    if relay.line ~= "" then pend(relay.line) end
+    relay.line, relay.question, relay.asked_ns = "", open, Clock.monotonic_ns()
+    if open == nil then
+      enqueue(shown, "\r\n", false)
+    else
+      -- On a line of its own with nothing below it, in the terminal's own state.
+      enqueue(shown, filter:restore() .. "\r\n\27[J" .. plain(open), false)
+    end
+  end
+
+  --- What the caller typed: the program's, but for a line at an open question.
+  local function take_keys(typed: string)
+    local at = 1
+    local echo: mut {string} = {}
+    local read = Clock.monotonic_ns() - relay.asked_ns >= Clock.ms(READ_MS)
+    while read and at <= #typed and relay.question ~= nil do
+      local byte = typed:byte(at) or 0
+      if byte == 3 then
+        -- The program's, and it drops the line, as a terminal does.
+        echo[#echo + 1] = "^C"
+        relay.line = ""
+        pend("\3")
+      elseif byte == 13 or byte == 10 then
+        local line = relay.line
+        echo[#echo + 1] = "\r\n"
+        local asked = relay.question or ""
+        relay.line, relay.question = "", nil
+        if questions == nil or not questions.answer(line) then
+          pend(line .. "\r")
+          -- The same question again, which was read already.
+          relay.question = asked
+          echo[#echo + 1] = plain(asked)
+        end
+      elseif byte == 21 then
+        while relay.line ~= "" do
+          relay.line = without_last(relay.line)
+          echo[#echo + 1] = "\b \b"
+        end
+      elseif byte == 27 then
+        -- A key such as an arrow, whole: no text of the line.
+        local _, last = typed:find("^[%[O][0-?]*[ -/]*[@-~]", at + 1)
+        at = last or at
+      elseif byte == 127 or byte == 8 then
+        local left, taken = without_last(relay.line)
+        relay.line = left
+        if taken > 0 then echo[#echo + 1] = "\b \b" end
+      elseif byte >= 32 and #relay.line < MOST_ANSWER then
+        relay.line = relay.line .. string.char(byte)
+        echo[#echo + 1] = string.char(byte)
+      end
+      at = at + 1
+    end
+    if #echo > 0 then enqueue(shown, table.concat(echo), false) end
+    if at <= #typed then pend(typed:sub(at)) end
+  end
+
   while relay.failure == nil do
+    show_question()
     local signal = guard:take()
     if signal ~= 0 then
       -- The first is passed on, as a signal sent to the program itself;
@@ -544,7 +656,7 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
     -- waiting: the program waits on its pty instead. After a signal the
     -- program's output is read and dropped (`relay_output`).
     local room = relay.queued < MOST_QUEUED
-    local reading_output = room or signals > 0
+    local reading_output = (room and relay.question == nil) or signals > 0
     local master_events = (if relay.master_open and reading_output then sys.POLLIN else 0 end) | (if unsent() > 0 then sys.POLLOUT else 0 end)
     local master_fd = if master_events ~= 0 then master else -1 end
     local notes_fd = (if relay.notes_open and room then notes else nil end) or -1
@@ -585,8 +697,8 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
     if ready[1] ~= 0 then
       local typed, _, errno = sys.read(input, CHUNK)
       if typed ~= nil and typed ~= "" then
-        pend(typed)
-        local _ = flush_pending()
+        take_keys(typed)
+        if unsent() > 0 then local _ = flush_pending() end
       elseif typed == "" or (errno ~= sys.EAGAIN and errno ~= sys.EINTR) then
         -- The caller's terminal has gone: hang the program up as its own
         -- terminal's hangup would, and wait for it to go.

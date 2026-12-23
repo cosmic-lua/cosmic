@@ -224,6 +224,33 @@ end
   assert(#names == 1 and names[1] == "script.tl", "a standalone run wrote beside the file")
 end
 
+--- A file that COSMIC_STANDALONE=1 runs alone is told of it where it requires a module that is not found, and in place
+--- of the finding that there is no such module where its project has it; one refused for another fault is not.
+local function test_cosmic_standalone_is_named_where_a_module_is_not_found(tmp: string)
+  local dir = tmp .. "/two"
+  assert(Fs.mkdirs(dir))
+  local env = Test.environment()
+  env["COSMIC_STANDALONE"] = "1"
+  local function refused(source: string): string
+    assert(Fs.write(dir .. "/main.tl", source))
+    local started = Test.cosmic({ "main.tl" }, { cwd = dir, env = env, stdout = "capture", stderr = "capture",
+      timeout_ns = Clock.seconds(30) })
+    local result = assert(Child.run(started.argv, started.options))
+    assert(result.code == 4, tostring(result.stderr))
+    return tostring(result.stderr)
+  end
+  assert(Fs.write(dir .. "/shapes.tl", "local record shapes\n  n: integer\nend\nshapes.n = 1\nreturn shapes\n"))
+  local beside = refused('local shapes = require("shapes")\nprint(shapes.n)\n')
+  assert(beside:find("COSMIC_STANDALONE=0 cosmic main.tl", 1, true) ~= nil and
+      beside:find("has no module", 1, true) == nil, beside)
+  local nowhere = refused('local shapes = require("shape")\nprint(shapes.n)\n')
+  assert(nowhere:find("COSMIC_STANDALONE=0", 1, true) ~= nil and nowhere:find("has no module", 1, true) ~= nil, nowhere)
+  local misnamed = refused('local fss = require("cosmic.fss")\nprint(fss)\n')
+  assert(misnamed:find("COSMIC_STANDALONE", 1, true) == nil, misnamed)
+  local other = refused('local n: integer = "one"\nprint(n)\n')
+  assert(other:find("not_assignable", 1, true) ~= nil and other:find("COSMIC_STANDALONE", 1, true) == nil, other)
+end
+
 --- A test's child runs from its closure store, which records no boot hash: no build names the sources it checks a
 --- file against, so it keeps no compile, and a file run there is checked afresh each time. (One that records one keeps
 --- it: [`cmd/cosmic/standalone_cache_tool_test.tl`].)

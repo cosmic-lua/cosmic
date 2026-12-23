@@ -85,7 +85,7 @@ function sandbox_restrict_fixture.in_child(chunk: string, opts?: sandbox_restric
     timeout_ns = Clock.seconds(60) })
   local result, why = Child.run(started.argv, started.options)
   if result == nil and opts ~= nil and opts.policy ~= nil and ChildPolicy.unsandboxable(tostring(why)) then
-    Test.skip(tostring(why))
+    Test.skip(tostring(why), ChildPolicy.need(tostring(why)))
   end
   local ran = assert(result, tostring(why))
   local said: sandbox_restrict_fixture.Said = { code = ran.code or -1, lines = {}, raw = ran.stdout or "" }
@@ -94,7 +94,7 @@ function sandbox_restrict_fixture.in_child(chunk: string, opts?: sandbox_restric
     if name ~= nil and value ~= nil then said.lines[name] = value end
   end
   local skip = said.lines["skip"]
-  if skip ~= nil then Test.skip(skip) end
+  if skip ~= nil then Test.skip(skip, ChildPolicy.need(skip)) end
   assert(ran.code == 0, "the child ended " .. tostring(ran.code) .. ": " .. said.raw)
   return said
 end

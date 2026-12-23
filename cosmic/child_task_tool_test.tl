@@ -721,6 +721,22 @@ local function with_kill(before: function(integer, integer): boolean, body: func
   if not ok then error(trouble, 0) end
 end
 
+--- A child that a system call holds in the kernel ends some time after its SIGKILL: the wait still returns its Result.
+--- Here neither signal is sent, and another process kills the child 1.5 s after the SIGKILL was due.
+local function test_a_child_that_is_slow_to_die_of_its_kill_is_reaped()
+  local slow <close> = assert(Child.start(lua(sleep(60000), { timeout_ns = Clock.seconds(60), grace_ns = Clock.ms(1) })))
+  local killer <close> = assert(Child.start(lua('assert(require("cosmic.fs").take(0, 1) == "") ' .. sleep(1500) ..
+      ' assert(require("cosmic.sys").kill(' .. tostring(slow.pid) .. ', 9))',
+    { timeout_ns = Clock.seconds(60), stdin = "stream" })))
+  with_kill(function(_: integer, signal: integer): boolean
+    if signal == sys.SIGKILL then assert(assert(killer.stdin_stream):close()) end
+    return signal ~= 0
+  end, function()
+    local result = assert(slow:wait(0))
+    assert(result.signal == sys.SIGKILL and result.timed_out, "signal " .. tostring(result.signal))
+  end)
+end
+
 --- A run whose child gives no exit watch, in a wait only a guard's wake
 --- pipe could end, still looks for the exit: it ends when the child does,
 --- not at its timeout.
