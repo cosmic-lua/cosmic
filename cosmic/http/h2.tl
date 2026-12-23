@@ -156,6 +156,8 @@ local record H2
     mut got_headers: boolean
     --- The server ended its side: END_STREAM came.
     mut ended: boolean
+    --- The request's END_STREAM is in the queue, or went out.
+    mut queued_end: boolean
     --- This side ended: the request's END_STREAM went out.
     mut sent_end: boolean
     --- The PING that asks whether the server read the request's body,
@@ -733,15 +735,13 @@ local class ResponseReader is Stream.Reader
     Steps.reset(self.client, self.exchange, H2.CANCEL, why)
   end
 
-  --- Releases the body: a stream the server has not ended is reset
-  --- with CANCEL.
+  --- Releases the body: a stream is reset with CANCEL where the server
+  --- has not ended it, or the request's body is not all queued.
   function close(self): (true) | (nil, Failure)
     if self.closed then return true end
     self.closed = true
     local x = self.exchange
-    if not x.released then
-      Steps.reset(self.client, x, H2.CANCEL, Failure.coded("h2: the response is closed", H2.CANCEL))
-    end
+    Steps.leave(self.client, x)
     x.chunks, x.first, x.last = {}, 1, 0
     x.small, x.small_bytes = {}, 0
     return true
@@ -804,6 +804,17 @@ function Steps.reset(c: Connection, x: H2.Exchange, code: integer, why: Failure)
     h2_connection.send_reset(c.core, x.id, code)
   end
   fail_exchange(c, x, why)
+end
+
+--- Ends `x`, whose response its caller closed: with a reset, unless the
+--- server sent all of it and the request is all queued too, when nothing is
+--- left to cancel.
+function Steps.leave(c: Connection, x: H2.Exchange)
+  if x.ended and x.queued_end then
+    release(c, x)
+  else
+    Steps.reset(c, x, H2.CANCEL, Failure.coded("h2: the response is closed", H2.CANCEL))
+  end
 end
 
 --- Resets `x` for what the server sent on it.
@@ -1034,7 +1045,7 @@ local function credit(c: Connection, loaded: {H2.Load}, first: integer, to: inte
     if part.last then
       local x = part.exchange
       x.sent_end = true
-      if x.ended and x.status // 100 == 2 then
+      if x.ended and x.status // 100 == 2 and not x.released then
         -- What the server has yet to read would be lost with the
         -- connection, which may close once the response has ended.
         c.pings_sent = c.pings_sent + 1
@@ -1176,6 +1187,7 @@ local function send_body(c: Connection, x: H2.Exchange, source: Stream.Reader?, 
       if drained then
         if not x.released then
           enqueue(c.core, frame_bytes(H2.DATA, H2.END_STREAM, x.id, ""))
+          x.queued_end = true
           c.core.owed = c.core.owed + 1
           c.loaded[#c.loaded + 1] = { exchange = x, last = true, from = c.core.queued, bytes = 0, counted = 0 }
         end
@@ -1208,7 +1220,10 @@ local function send_body(c: Connection, x: H2.Exchange, source: Stream.Reader?, 
       c.core.owed = c.core.owed + 1
       x.meter:queue(n)
       c.loaded[#c.loaded + 1] = { exchange = x, last = last, from = c.core.queued - n, bytes = n, counted = 0 }
-      if last then break end
+      if last then
+        x.queued_end = true
+        break
+      end
     end
   end
   stop()
@@ -1253,7 +1268,7 @@ function Steps.send_request(c: Connection, request: H2.Request): (ResponseReader
   local x: H2.Exchange = {
     id = id, notifier = Poll.notifier(), flow = { send_window = c.core.peer_window, receive_window = c.core.stream_window, unacked = 0 },
     chunks = {}, first = 1, last = 0, small = {}, small_bytes = 0, status = 0, headers = {}, trailers = {}, got_headers = false, ended = false,
-    sent_end = no_body, asked = nil, unsent = nil, released = false, received = 0, informational = 0, method = request.method,
+    queued_end = no_body, sent_end = no_body, asked = nil, unsent = nil, released = false, received = 0, informational = 0, method = request.method,
     meter = Meter.new({ low_speed_bytes = request.low_speed_bytes or 0, low_speed_ns = request.low_speed_ns or 0 },
       Clock.monotonic_ns()),
   }
