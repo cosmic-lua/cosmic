@@ -27,7 +27,8 @@ request, the checks a change needs, the pin), [`doc/testing.md`] (tests),
   stdlib change can break it without editing it. Its tests are the tree's:
   `bin/cosmic test ci`. `ci/fixtures/` runs only under the CI driver.
 - Run the tool only as [`bin/cosmic`], from any directory; never by its
-  path in the build directory. Where there is no tool, it boots first
+  path in the build directory, but for the checked core's tool
+  ([`doc/testing.md`]). Where there is no tool, it boots first
   (`COSMIC_AUTO_BOOT=0`, which CI sets, refuses, exit 3). A moved or copied checkout is
   booted again.
 
