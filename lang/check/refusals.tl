@@ -594,6 +594,23 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
       else
         fix = "pass a record, class or interface that has the interface's fields, or one that lists it with `is`"
       end
+    elseif code == "mut_as_fixed" and r.field ~= nil then
+      local wanted_record = r.super
+      local record = Types.display(wanted_record, ctx.binders, ctx.fn_names)
+      -- The solver of a generic call may have left an argument open, so no example names the type.
+      local generic = (wanted_record.tag == "named") and #wanted_record.args > 0
+      if (wanted_record.tag == "named") and generic then
+        record = wanted_record.decl.name
+      end
+      local name = text_of(ctx, e)
+      leaf = leaf .. " (the program assigns `" .. r.field.name .. "` of " .. quoted(disp(r.sub)) .. ", and " ..
+        quoted(record) .. " declares it fixed, so what a test of it shows would hold after it changes)"
+      local example = if generic then "" else " (`local " .. (if name:match("^[%a_][%w_]*$") ~= nil then name else "v" end) ..
+          ": " .. record .. " = { ... }`)" end
+      local own = (wanted_record.tag == "named") and not Naming.fixed(ctx, wanted_record.decl.module)
+      fix = "pass a record made with the value the field has now (`{ " .. r.field.name .. " = ... }`)" ..
+        (if own then ", or declare `mut " .. r.field.name .. "` in " .. quoted(record) .. " and write the literal against it" ..
+            example else ", or work the value out in a local and write the literal after it" end)
     elseif code == "may_return" then
       fix = "declare the function `: never` and end it with `error`, or pass a function that returns"
     end
