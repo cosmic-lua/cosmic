@@ -155,7 +155,7 @@ local function test_info_reads_each_format_from_its_header()
     -- Any part of a header is refused or gives the size.
     for n = 0, #case.bytes do
       local part, err = Image.info(case.bytes:sub(1, n))
-      assert(part ~= nil and part.width == 17 and part.height == 9 or part == nil and tostring(err):find("^image: ") ~= nil)
+      assert((part ~= nil and part.width == 17 and part.height == 9) or (part == nil and tostring(err):find("^image: ") ~= nil))
     end
   end
 end

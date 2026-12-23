@@ -120,7 +120,7 @@ local function webp_size(bytes: string): integer?, integer?
   end
   if kind == "VP8L" and #bytes >= 25 and bytes:byte(21) == 0x2f then
     local bits = string.unpack("<I4", bytes, 22)
-    return (bits & 0x3fff) + 1, (bits >> 14 & 0x3fff) + 1
+    return (bits & 0x3fff) + 1, ((bits >> 14) & 0x3fff) + 1
   end
   if kind == "VP8 " and #bytes >= 30 and bytes:sub(24, 26) == "\157\1\42" then
     local width, height = string.unpack("<I2I2", bytes, 27)
