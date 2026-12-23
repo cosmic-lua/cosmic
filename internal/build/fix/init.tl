@@ -918,14 +918,13 @@ local function named_files(root: string, left_alone: function(string): boolean):
   end
 end
 
---- Where a run of [`fix.links`] reads off each list at the start of a file's links, and the resolver's count and
---- trouble then, so that what the file adds is its verdict.
+--- Where a run of [`fix.links`] reads off each list at the start of a file's links, and the resolver's count then, so
+--- that what the file adds is its verdict.
 local record Said
   out: integer
   would: integer
   redefined: integer
   unchecked: integer
-  trouble?: string
 end
 
 --- Takes the verdict kept under `key` where each answer it was given is the same now, adding its lines to the lists
@@ -953,6 +952,8 @@ local function recall_links(memo: fix.LinkMemo, key: string, resolver: link_reso
       return false
     end
   end
+  -- Symbols that could not be read answer as ones that name nothing do, so such answers show no verdict to stand.
+  if symbols_row ~= nil and not symbols_same and resolver.trouble ~= nil then return false end
   for _, row in ipairs(rows) do
     local field = row[2] or ""
     if row[1] == "b" then
@@ -977,8 +978,8 @@ local function recall_links(memo: fix.LinkMemo, key: string, resolver: link_reso
 end
 
 --- Keeps what the file's links added to the lists since `said`, with each question its resolution asked and the answer
---- it was given, under `key`; once the resolver met trouble reading the symbols,
---- no file is kept, since what it says of a symbol from then on can be that trouble.
+--- it was given, under `key`. Once the resolver met trouble reading the symbols, no file is kept, since what it says of
+--- a symbol from then on can be that trouble.
 local function keep_links(memo: fix.LinkMemo, key: string, resolver: link_resolve.Resolver, said: Said, out: {string},
                           would: {string}, redefined: {string})
   local heard = resolver.heard
@@ -1029,7 +1030,8 @@ function fix.link_memo_in(db: Sqlite.Handle, salt: string): fix.LinkMemo
   }
 end
 
---- The least number of files [`fix.fan_links`] looks at, of a list that holds as many, to tell a memo that holds little from one that holds most.
+--- The least number of files [`fix.fan_links`] looks up to tell a memo that holds few of them from one that holds most.
+--- A shorter list is looked up whole.
 local sampled <const> = 32
 
 --- Works out, in copies of this process ([`internal.build.fix.memo_fan`]), the verdict of each of `files` that `kept`
@@ -1141,8 +1143,7 @@ function fix.links(context: link_resolve.Context, files: {string}, mode?: string
       out[#out + 1] = said
     elseif kind ~= nil then
       -- What this file adds to each list, kept as its verdict.
-      local said: Said = { out = #out, would = #would, redefined = #redefined, unchecked = resolver.unchecked,
-        trouble = resolver.trouble }
+      local said: Said = { out = #out, would = #would, redefined = #redefined, unchecked = resolver.unchecked }
       if memo ~= nil then resolver.heard = {} end
       local given = known[file]
       if given == nil and recall ~= nil then given = recall(file, source) end

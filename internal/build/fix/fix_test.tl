@@ -857,6 +857,35 @@ local function test_no_link_verdict_is_kept_once_the_symbols_cannot_be_read(tmp:
   assert(asked > 1 and #rows == 0, tostring(#rows) .. " verdicts were kept")
 end
 
+--- A verdict kept of symbols that name nothing is not kept again for symbols that have moved and cannot be read: to a
+--- run that cannot read them, they answer as they did.
+local function test_a_link_verdict_is_not_kept_again_from_symbols_that_cannot_be_read(tmp: string)
+  local root = assert(Fs.absolute(tmp))
+  local files = linking_files(root)
+  local memo = assert(Sqlite.memory())
+  assert(check_memo.prepare(memo, "links"))
+  local function linked(said: string, symbols: function(_: string): ({link_resolve.Symbol}?, string)): string
+    local context = link_resolve.on_disk(root, symbols,
+      function(_: string, _: string): {link_resolve.Symbol}?, string return {}, "" end,
+      function(): string? return nil end)
+    context.symbols_said = function(): string? return said end
+    return table.concat(fix.links(context, files, "check", nil, fix.link_memo_in(memo, "salt")).broken, "\n")
+  end
+  local function kept_of(said: string): integer
+    return #assert(memo:rows("SELECT key FROM check_memo WHERE kind = 'links' AND instr(value, ?1) > 0", { { text = said } }))
+  end
+  local function none(_: string): {link_resolve.Symbol}?, string return {}, "" end
+  linked("symbols one", none)
+  assert(kept_of("symbols one") == #files, tostring(kept_of("symbols one")))
+  local broken = linked("symbols two", function(_: string): {link_resolve.Symbol}?, string
+    return nil, "disk I/O error"
+  end)
+  assert(broken:find("reading the symbols: disk I/O error", 1, true) ~= nil, broken)
+  assert(kept_of("symbols two") == 0, "a verdict was kept again from symbols that could not be read")
+  linked("symbols two", none)
+  assert(kept_of("symbols two") == #files, tostring(kept_of("symbols two")))
+end
+
 --- A project's `static/` is carried verbatim: no Teal, template, Markdown
 --- or other file under it is laid out, parsed or link-checked, whether the
 --- run names it or the whole tree.
