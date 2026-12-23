@@ -988,7 +988,10 @@ local class Handle
   --- - version 0 on a database that holds a schema already (a table,
   ---   index, view or trigger): another program's, or one made before it
   ---   used `migrate`. Set its `user_version` to the step it is at, once,
-  ---   to adopt it.
+  ---   to adopt it;
+  --- - an empty database, or one at an earlier step, on a read-only
+  ---   handle. So a program that only reads calls `migrate` too, to
+  ---   check that the database is at the version it knows.
   ---
   --- A refusal of the database has no `code`. Add steps only at the
   --- end: a step that has run on a database never runs on it again, so
@@ -1058,6 +1061,12 @@ local class Handle
               "another program's database, or one made before migrate; set PRAGMA user_version to the step it is " ..
               "at to adopt it")
         end
+      end
+      if self.connection:read_only() then
+        local what = if at == 0 then "the database is empty" else
+          ("the database's schema is version %d, older than version %d, which the steps given end at"):format(at, wanted) end
+        return nil, Failure.new("sqlite: migrate: " .. what .. ", and this handle only reads: migrate it once on a " ..
+            "handle opened with writable = true")
       end
       if at == 0 and fresh ~= nil then
         local made, made_why = self:exec(fresh)
