@@ -31,7 +31,7 @@ default and is dropped from what to change.
    file, and run `bin/cosmic ci/driver.tl hand-over --title ... --body FILE`
    in the background: it merges main, checks and tests the branch, pushes it and opens the PR
    ready, so a train takes it once its checks are green ([`doc/contributing.md`], "merge").
-   With `no-automerge`, make it a draft at once (`gh pr ready --undo`).
+   With `no-automerge`, add `--draft`.
 5. Never merge it by the button or auto-merge.
    On a failure, find the cause and fix it; never skip or disable a test
    to get green.

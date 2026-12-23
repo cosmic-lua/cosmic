@@ -243,8 +243,9 @@ removed lines in `git diff origin/main...HEAD | grep '^-.*TODO:'`.
   `bin/cosmic ci/driver.tl hand-over --title "area: summary" --body FILE`
   ([`ci/hand_over.tl`]) merges main, checks the tree, runs the changed tests with
   `--check-types` and the whole suite, pushes the branch and opens the PR, ready for
-  a train. a failure is a line, and nothing is pushed. without the two options it
-  only checks: run that before the review. it needs `GH_TOKEN`.
+  a train; with `--draft` too, a draft. where a check fails it says which lines failed and pushes nothing.
+  without options it only checks: run that before the review, and a test whose inputs did not change
+  since is not run again. to open a PR it needs `GH_TOKEN`.
 - title it `area: summary`.
 - the description says what changed and why, how it was verified, what
   review found and what was done about it, and lists each TODO added
@@ -271,7 +272,7 @@ regressions, and those tests of the checked core that load what the change chang
 so runs only the tests the change reaches. its last check is named `gate`,
 not `ci`, since these jobs are not enough to move main. a train takes a pull
 request that is ready once `gate` is green, so one that was reviewed before its push is
-opened ready; one still to be reviewed is a draft. the trains comment on it only
+opened ready; one still to be reviewed is opened with `--draft`. the trains comment on it only
 where one failed or could not take it, or main was merged into it, and the
 comment says why. where it puts the head off, push a fix, and it boards
 again. joining a train and landing leave no comment: the train's commit names the
