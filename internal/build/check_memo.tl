@@ -48,6 +48,7 @@
 --- rows, as a test's worker does not.
 local artifact = require("internal.build.artifact")
 local Clock = require("cosmic.clock")
+local CodeWalk = require("internal.build.code_walk")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
@@ -55,7 +56,7 @@ local Log = require("cosmic.log")
 local Sqlite = require("cosmic.sqlite")
 local shared_sqlite = require("internal.build.shared_sqlite")
 local Store = require("cosmic.store")
-local type Failure = require("cosmic.failure")
+local Failure = require("cosmic.failure")
 local _ = require("internal.build.reads.all")
 local sys = require("cosmic.sys")
 
@@ -226,25 +227,12 @@ end
 --- and the SHA-256 of its bytecode, sorted, where a declaration goes in by its text and a binding of the core is `-`.
 --- Nil and why where a module the tool holds has neither bytecode nor text to read, or a query failed.
 local function closure_parts(reads: check_memo.Reads, roots: {string}): {string}?, string
-  local seen: mut {string: boolean} = {}
-  local names: mut {string} = {}
-  local stack: mut {string} = {}
-  for _, root in ipairs(roots) do
-    stack[#stack + 1] = root
-  end
-  while #stack > 0 do
-    local name = assert(table.remove(stack))
-    if seen[name] ~= true then
-      seen[name] = true
-      names[#names + 1] = name
-      local needs, trouble = reads.requires(name)
-      if needs == nil then return nil, name .. ": " .. tostring(trouble) end
-      for _, need in ipairs(needs) do
-        stack[#stack + 1] = need
-      end
-    end
-  end
-  table.sort(names)
+  local names, trouble = CodeWalk.walk(roots, function(name: string): ({string}) | (nil, Failure)
+    local needs, why = reads.requires(name)
+    if needs == nil then return nil, Failure.new(name .. ": " .. tostring(why)) end
+    return needs
+  end)
+  if names == nil then return nil, tostring(trouble) end
   local parts: mut {string} = {}
   for _, name in ipairs(names) do
     local code, code_trouble = reads.bytecode(name)
@@ -669,44 +657,23 @@ function check_memo.salt_of(root: string, files: {string}, version: string, read
 end
 
 function check_memo.closure_salt(db: Sqlite.Handle, modules: {string}, version: string): string?, string
-  local imports, imports_trouble = db:rows("SELECT path, requires FROM imports")
-  if imports == nil then return nil, "reading the imports: " .. tostring(imports_trouble) end
-  local hashes, hashes_trouble = db:rows("SELECT path, hex(source_hash) FROM modules")
-  if hashes == nil then return nil, "reading the modules: " .. tostring(hashes_trouble) end
-  local requires: mut {string: mut {string}} = {}
-  for _, row in ipairs(imports) do
-    local list = requires[row:text(1)] or {}
-    local required = row:text(2)
-    list[#list + 1] = required
-    requires[row:text(1)] = list
-  end
-  local hash_of: mut {string: string} = {}
-  for _, row in ipairs(hashes) do
-    hash_of[row:text(1)] = row:text(2)
-  end
-  local reached: mut {string: boolean} = {}
-  local stack: mut {string} = {}
-  for _, name in ipairs(modules) do
-    stack[#stack + 1] = name
-  end
-  while #stack > 0 do
-    local name = assert(stack[#stack])
-    stack[#stack] = nil
-    if reached[name] == nil then
-      reached[name] = true
-      for _, required in ipairs(requires[name] or {}) do
-        stack[#stack + 1] = required
-      end
+  -- Asked by name, so that what is read of the projection is the closure's rows and no others.
+  local names, walk_trouble = CodeWalk.walk(modules, function(name: string): ({string}) | (nil, Failure)
+    local rows, trouble = db:rows("SELECT requires FROM imports WHERE path = ?1", { { text = name } })
+    if rows == nil then return nil, trouble end
+    local required: mut {string} = {}
+    for i, row in ipairs(rows) do
+      required[i] = row:text(1)
     end
-  end
-  local names: mut {string} = {}
-  for name in pairs(reached) do
-    names[#names + 1] = name
-  end
-  table.sort(names)
+    return required
+  end)
+  if names == nil then return nil, "reading the imports: " .. tostring(walk_trouble) end
   local parts: mut {string} = {}
   for _, name in ipairs(names) do
-    parts[#parts + 1] = name .. "=" .. (hash_of[name] or "")
+    local rows, trouble = db:rows("SELECT hex(source_hash) FROM modules WHERE path = ?1", { { text = name } })
+    if rows == nil then return nil, "reading the modules: " .. tostring(trouble) end
+    local row = rows[1]
+    parts[#parts + 1] = name .. "=" .. (if row ~= nil then row:text(1) else "" end)
   end
   parts[#parts + 1] = version
   return Hash.hex_sha256(table.concat(parts, "\0")), ""
