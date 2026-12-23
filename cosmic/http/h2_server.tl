@@ -58,7 +58,8 @@ local record h2_server
   interface Body is Stream.Reader
     --- How the body stands.
     mut state: wire.BodyState
-    --- Why it failed, which each read returns until a close; nil before.
+    --- Nil until it fails; then why, which each read returns until the
+    --- body is closed.
     mut failure?: Failure
     --- Holds the body to `bytes`: false, the body now "over", where its
     --- content-length or what came already is past them.

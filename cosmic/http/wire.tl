@@ -121,7 +121,8 @@ local record wire
   interface Body is Stream.Reader
     --- How the body stands.
     mut state: BodyState
-    --- Why it failed, which each read returns until a close; nil before.
+    --- Nil until it fails; then why, which each read returns until the
+    --- body is closed.
     mut failure?: Failure
     --- Called once, before the first byte is read from the connection:
     --- where the server sends `100 Continue`.
