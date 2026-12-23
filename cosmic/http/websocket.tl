@@ -27,8 +27,9 @@
 ---
 --- A browser's request from a page of another site is refused (403)
 --- unless [`AcceptOptions.origins`] names that site, so a page cannot
---- open a socket with the cookies of a user of this one. No extension
---- (compression) is offered or taken.
+--- open a socket with the cookies of a user of this one. Messages are
+--- compressed (permessage-deflate, RFC 7692) where both ends ask for it:
+--- see [`SocketOptions.compress`].
 --- @public
 
 local Codec = require("cosmic.codec")
@@ -37,6 +38,7 @@ local Failure = require("cosmic.failure")
 local Fields = require("cosmic.http.fields")
 local Hash = require("cosmic.hash")
 local Message = require("cosmic.http.message")
+local MessageDeflate = require("internal.cosmic.message_deflate")
 local Ip = require("internal.cosmic.ip")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
@@ -80,6 +82,9 @@ local MAX_FRAGMENTS <const> = 4096
 
 --- The GUID RFC 6455 joins to a key to make the accept value.
 local GUID <const> = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+--- The bit of a message's first frame that says it is compressed.
+local PACKED <const> = 0x40
 
 local CONTINUATION <const> = 0x0
 local TEXT <const> = 0x1
@@ -137,6 +142,10 @@ local class Socket
   mut fragments: mut {string}
   --- Internal: see `kind`.
   mut total: integer
+  --- Internal: whether the message being received is compressed.
+  mut packed: boolean
+  --- Internal: what compresses messages, where the ends agreed on it.
+  codec?: MessageDeflate.Codec
   --- Internal: a ping read and not yet answered.
   mut unanswered?: string
   --- Internal: when the peer last sent anything, or was sent a ping for
@@ -184,6 +193,8 @@ local class Socket
     self.closed = true
     self.ended = self.ended or failed("the connection is closed", 1006)
     local _, _ = self.conn:close()
+    local codec = self.codec
+    if codec ~= nil then codec:close() end
     local heard = self.heard
     if heard ~= nil then heard:notify_all() end
     -- Senders waiting their turn find the socket closed.
@@ -338,6 +349,16 @@ local class Socket
       local turn = self.turn
       if turn ~= nil then turn:notify_one() end
     end)
+    -- Compressed only now: messages go in the order they are packed in.
+    local codec = self.codec
+    if codec ~= nil and (opcode == TEXT or opcode == BINARY) then
+      local packed, why = codec:pack(data)
+      if packed == nil then return nil, why end
+      -- One that is no shorter goes as it is, where no later one needs it.
+      if codec.agreed.send_kept or #packed < #data then
+        opcode, data = opcode | PACKED, packed
+      end
+    end
     local size = #data
     local mask_bit = if self.client then 0x80 else 0 end
     local head: string
@@ -367,6 +388,7 @@ local class Socket
       self:shut()
       return nil, trouble
     end
+    if codec ~= nil and opcode & PACKED ~= 0 then codec:sent() end
     return true
   end
 
@@ -400,7 +422,8 @@ local class Socket
     return self:write_frame(PING, data)
   end
 
-  --- Internal: the next frame's FIN bit, opcode and payload, unmasked.
+  --- Internal: the next frame's FIN bit, opcode (with [`PACKED`] where it
+  --- begins a compressed message) and payload, unmasked.
   --- A data frame's payload is held to `room` bytes. Nil and why as
   --- `fill` has them: no byte of a frame is taken before all of it came.
   function read_frame(self, room: integer): (boolean, integer, string) | (nil, Failure)
@@ -409,7 +432,10 @@ local class Socket
     local b1, b2 = string.unpack("BB", self.buf, self.at)
     local fin = b1 & 0x80 ~= 0
     local opcode = b1 & 0x0F
-    if b1 & 0x70 ~= 0 then return self:fail(failed("a frame sets a reserved bit", 1002)) end
+    local packed = b1 & 0x70
+    if packed ~= 0 and not (packed == PACKED and self.codec ~= nil and (opcode == TEXT or opcode == BINARY)) then
+      return self:fail(failed("a frame sets a reserved bit", 1002))
+    end
     if opcode > BINARY and opcode < CLOSE or opcode > PONG then
       return self:fail(failed(("a frame has the unknown opcode %d"):format(opcode), 1002))
     end
@@ -440,6 +466,11 @@ local class Socket
         return self:fail(failed(LONG_FORM, 1002))
       end
     end
+    if packed ~= 0 or (opcode == CONTINUATION and self.packed) then
+      -- Bytes that do not compress grow: by a few for each stored block,
+      -- which some peers keep short, or by one in eight with fixed codes.
+      room = room + (self.max_bytes >> 3) + 64
+    end
     if opcode < CLOSE and size > room then
       return self:fail(failed("a message is longer than the " .. String.counted(self.max_bytes, "byte") .. " taken", 1009))
     end
@@ -451,7 +482,7 @@ local class Socket
     local key = if masked then self.buf:sub(at - 4, at - 1) else "" end
     -- Dropped first, so a large payload is held twice at most.
     self:drop(head + size)
-    return fin, opcode, if masked then raw.mask(payload, key) else payload end
+    return fin, opcode | packed, if masked then raw.mask(payload, key) else payload end
   end
 
   --- Internal: the peer's close frame `payload`, read: answers it where
@@ -568,6 +599,8 @@ local class Socket
           end
         else
           if kind ~= nil then return self:fail(failed("a message begins inside another", 1002)) end
+          self.packed = opcode & PACKED ~= 0
+          opcode = opcode & 0x0F
           kind = if opcode == TEXT then "text" else "binary" end
           self.kind = kind
         end
@@ -580,7 +613,14 @@ local class Socket
         self.total = self.total + #payload
         if fin then
           local data = table.concat(fragments)
-          self.kind, self.fragments, self.total = nil, {}, 0
+          local was_packed = self.packed
+          self.kind, self.fragments, self.total, self.packed = nil, {}, 0, false
+          local codec = self.codec
+          if was_packed and codec ~= nil then
+            local plain, why = codec:unpack(data, self.max_bytes)
+            if plain == nil then return self:fail(why) end
+            data = plain
+          end
           if kind == "text" and utf8.len(data) == nil then
             return self:fail(failed("a text message is not UTF-8", 1007))
           end
@@ -653,6 +693,12 @@ local class Socket
   end
 end
 
+--- How messages are compressed ([`SocketOptions.compress`]).
+local enum Compression
+  "alone"
+  "shared"
+end
+
 --- What both ends of a socket take.
 local record SocketOptions
   --- The most bytes of a message received, its fragments joined (1 MiB):
@@ -665,6 +711,21 @@ local record SocketOptions
   --- one that goes twice the server's `timeout_ns` without a receive or a
   --- send is taken for gone.
   timeout_ns?: integer
+  --- Compresses messages (permessage-deflate) where the peer agrees to it;
+  --- nil never does. "alone" compresses each by itself, and holds no
+  --- memory between them. "shared" lets each refer to the last 32 KiB of
+  --- those before it, which makes small messages that are alike far
+  --- shorter, and holds about 360 KB for each socket; a peer may still
+  --- have either direction compressed "alone". `max_message_bytes` holds
+  --- for a message as it is received, inflated.
+  --- A client that asks the server for a window smaller than 32 KiB, and
+  --- offers nothing else, gets messages that are not compressed.
+  ---
+  --- How short a message gets tells who watches the network what repeats
+  --- in it. Leave this nil where a message holds a secret beside text
+  --- that another party chooses; "shared" extends that to every message
+  --- of the socket.
+  compress?: Compression
 end
 
 --- What [`WebSocket.accept`] takes, besides [`SocketOptions`]' fields.
@@ -673,6 +734,8 @@ local record AcceptOptions
   max_message_bytes?: integer
   --- As [`SocketOptions.timeout_ns`].
   timeout_ns?: integer
+  --- As [`SocketOptions.compress`].
+  compress?: Compression
   --- The subprotocols this server speaks, preferred first: the first
   --- one the client offers is agreed on, and none where it offers none
   --- of them (the socket's `protocol` is then "").
@@ -702,6 +765,8 @@ local record DialOptions
   --- As [`SocketOptions.timeout_ns`]; for [`WebSocket.connect`], each
   --- name lookup and connect too.
   timeout_ns?: integer
+  --- As [`SocketOptions.compress`].
+  compress?: Compression
   --- Subprotocols to offer, preferred first.
   protocols?: {string}
   --- The Origin header to send, as a page of that origin would.
@@ -727,6 +792,9 @@ local record OverOptions
   max_message_bytes?: integer
   --- As [`SocketOptions.timeout_ns`].
   timeout_ns?: integer
+  --- What the handshake agreed on, for both directions; the peer must do
+  --- the same. See [`SocketOptions.compress`].
+  compress?: Compression
   --- The subprotocol the handshake agreed on, for the socket's
   --- `protocol`; "" when nil.
   protocol?: string
@@ -739,6 +807,7 @@ local record WebSocket
   type Kind = Kind
   type Message = Received
   type Socket = Socket
+  type Compression = Compression
   type SocketOptions = SocketOptions
   type AcceptOptions = AcceptOptions
   type DialOptions = DialOptions
@@ -755,14 +824,16 @@ local function check_options(max_message_bytes: integer?, timeout_ns: integer?, 
   Poll.checked_ns(timeout_ns, "websocket", "opts.timeout_ns", level + 1)
 end
 
---- A socket over `conn`, reading `buffered` first.
+--- A socket over `conn`, reading `buffered` first, its messages
+--- compressed as `agreed`.
 local function socket_over(conn: Stream.Duplex, buffered: string, client: boolean, protocol: string,
-                           opts: SocketOptions): Socket
+                           opts: SocketOptions, agreed?: MessageDeflate.Agreed): Socket
   local timeout_ns = opts.timeout_ns or Clock.seconds(30)
   conn:set_timeout(timeout_ns)
   local ws: Socket = {
     protocol = protocol, conn = conn, client = client, buf = buffered, at = 1,
-    more = {}, have = #buffered, kind = nil, fragments = {}, total = 0, unanswered = nil,
+    more = {}, have = #buffered, kind = nil, fragments = {}, total = 0, packed = false,
+    codec = if agreed ~= nil then MessageDeflate.codec(agreed) else nil end, unanswered = nil,
     heard_at = Clock.monotonic_ns(), asked = false, until_ns = nil, late = 0, draining = false,
     -- Far past any string, and room for a frame's head above it.
     max_bytes = math.min(opts.max_message_bytes or DEFAULT_MESSAGE_BYTES, 1 << 62), timeout_ns = timeout_ns, deadline = nil,
@@ -784,8 +855,10 @@ end
 function WebSocket.over(conn: Stream.Duplex, side: End, opts?: OverOptions): Socket
   opts = opts or {}
   check_options(opts.max_message_bytes, opts.timeout_ns, 2)
+  local kept = opts.compress == "shared"
   return socket_over(conn, opts.buffered or "", side == "client", opts.protocol or "",
-    { max_message_bytes = opts.max_message_bytes, timeout_ns = opts.timeout_ns })
+    { max_message_bytes = opts.max_message_bytes, timeout_ns = opts.timeout_ns },
+    if opts.compress ~= nil then { send_kept = kept, receive_kept = kept, answer = "" } else nil end)
 end
 
 --- Whether the comma-separated `value` lists `token`, in any case.
@@ -907,12 +980,17 @@ function WebSocket.accept(req: Server.Request, serve: function(Socket), opts?: A
   out["Upgrade"] = "websocket"
   out["Sec-WebSocket-Accept"] = accept_value(key)
   if protocol ~= "" then out["Sec-WebSocket-Protocol"] = protocol end
+  local agreed: MessageDeflate.Agreed? = nil
+  if opts.compress ~= nil then
+    agreed = MessageDeflate.agree(headers["sec-websocket-extensions"], opts.compress == "shared")
+    if agreed ~= nil then out["Sec-WebSocket-Extensions"] = agreed.answer end
+  end
   local options: SocketOptions = { max_message_bytes = opts.max_message_bytes, timeout_ns = opts.timeout_ns }
   return {
     status = 101,
     headers = out,
     upgrade = function(handed: Server.Upgraded)
-      local ws = socket_over(handed.conn, handed.buffered, false, protocol, options)
+      local ws = socket_over(handed.conn, handed.buffered, false, protocol, options, agreed)
       -- The server stopping: a close 1001, and the connection closed
       -- once the peer answers or `timeout_ns` passes, so a peer that
       -- never answers holds the stop no longer.
@@ -992,6 +1070,10 @@ function WebSocket.client(conn: Stream.Duplex, host: string, target: string, opt
     end
     headers["Sec-WebSocket-Protocol"] = table.concat(offered, ", ")
   end
+  local compress = opts.compress
+  if compress ~= nil then
+    headers["Sec-WebSocket-Extensions"] = MessageDeflate.offer(compress == "shared")
+  end
   if opts.origin ~= nil then headers["Origin"] = opts.origin end
   local request, format_why = Message.format_request({ method = "GET", target = target, headers = headers })
   if request == nil then error("websocket: " .. tostring(format_why), 2) end
@@ -1040,8 +1122,15 @@ function WebSocket.client(conn: Stream.Duplex, host: string, target: string, opt
   if got["sec-websocket-accept"] ~= accept_value(key) then
     return fail(Failure.new("websocket: the server's Sec-WebSocket-Accept is not the one the key asks for"))
   end
-  if got["sec-websocket-extensions"] ~= nil then
-    return fail(Failure.new("websocket: the server took an extension, and none was offered"))
+  local extensions = got["sec-websocket-extensions"]
+  local agreed: MessageDeflate.Agreed? = nil
+  if extensions ~= nil then
+    if compress == nil then
+      return fail(Failure.new("websocket: the server took an extension, and none was offered"))
+    end
+    local answer, why = MessageDeflate.answered(extensions, compress == "shared")
+    if answer == nil then return fail(Failure.new("websocket: " .. why)) end
+    agreed = answer
   end
   local protocol = got["sec-websocket-protocol"] or ""
   if protocol ~= "" then
@@ -1054,7 +1143,7 @@ function WebSocket.client(conn: Stream.Duplex, host: string, target: string, opt
     end
   end
   return socket_over(conn, rest, true, protocol,
-    { max_message_bytes = opts.max_message_bytes, timeout_ns = opts.timeout_ns })
+    { max_message_bytes = opts.max_message_bytes, timeout_ns = opts.timeout_ns }, agreed)
 end
 
 --- Opens a socket to `url`, `ws://` (or `wss://`, over TLS), as

@@ -228,11 +228,11 @@ local function frame(opcode: integer, payload: string, fin?: boolean, bare?: boo
   return head .. key .. table.concat(masked)
 end
 
---- The close code the server answers `frames` with, after the handshake.
-local function closed_with(frames: string, opts?: WebSocket.AcceptOptions): integer
+--- The close code the server answers `frames` with, after the handshake with the header lines `extra`.
+local function closed_with(frames: string, opts?: WebSocket.AcceptOptions, extra?: string): integer
   local code = -1
   local troubles = assert(Server.serving({ handle = echo(opts) }, function(address: Net.Address)
-    local p <close> = raw_peer(address, handshake("/") .. frames)
+    local p <close> = raw_peer(address, handshake("/", extra) .. frames)
     assert(p:head() == 101)
     local opcode, payload = p:frame()
     assert(opcode == 0x8, "the server sent opcode " .. tostring(opcode) .. ", not a close")
@@ -655,6 +655,64 @@ local function test_a_cancelled_close_ends_the_socket_at_once()
     assert(#troubles == 0, table.concat(troubles, "\n"))
     assert(seen == "cancelled")
   end
+end
+
+--- Messages are compressed where both ends ask for it, as each asks, and go as they are where one does not.
+local function test_compression_is_agreed_on_in_the_handshake()
+  local text = ("a line that is much like the next\n"):rep(200)
+  local both: {WebSocket.Compression} = { "alone", "shared" }
+  for _, served in ipairs(both) do
+    local troubles = assert(Server.serving({ handle = echo({ compress = served }) }, function(address: Net.Address)
+      for _, asked in ipairs(both) do
+        local ws = assert(WebSocket.connect(url(address, "/"), { compress = asked }))
+        assert(ws.codec ~= nil)
+        for _ = 1, 3 do
+          assert(ws:send(text) and ws:send("\255\0", "binary") and ws:send(""))
+          assert(assert(ws:receive()).data == text and assert(ws:receive()).data == "\255\0" and assert(ws:receive()).data == "")
+        end
+        assert(ws:close())
+      end
+      local plain = assert(WebSocket.connect(url(address, "/")))
+      assert(plain.codec == nil)
+      assert(plain:send(text))
+      assert(assert(plain:receive()).data == text)
+      assert(plain:close())
+      local p <close> = raw_peer(address, handshake("/", "Sec-WebSocket-Extensions: permessage-deflate; client_max_window_bits\r\n") ..
+          frame(0x41, "\xf2\x48\xcd\xc9\xc9\7\0") .. frame(0x41, "\xf2\x48\xcd\xc9\xc9\7\0"))
+      assert(p:head() == 101)
+      local _, first = p:frame()
+      local _, second = p:frame()
+      -- "Hello" alone is no shorter compressed, and goes as it is; after another it is.
+      if served == "alone" then
+        assert(first == "Hello" and second == "Hello")
+      else
+        assert(#second <= 5 and #second < #first and second ~= "Hello", second)
+      end
+    end))
+    assert(#troubles == 0, table.concat(troubles, "\n"))
+  end
+  local troubles = assert(Server.serving({ handle = echo() }, function(address: Net.Address)
+    local ws = assert(WebSocket.connect(url(address, "/"), { compress = "shared" }))
+    assert(ws.codec == nil)
+    assert(ws:send(text))
+    assert(assert(ws:receive()).data == text)
+    assert(ws:close())
+  end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
+end
+
+--- A small message that inflates past the limit is refused, and a frame marked compressed where it may not be.
+local function test_a_compressed_message_is_held_to_the_limit_and_the_agreement()
+  local packed = "\xf2\x48\xcd\xc9\xc9\7\0"
+  local offer = "Sec-WebSocket-Extensions: permessage-deflate\r\n"
+  local agreed: WebSocket.AcceptOptions = { compress = "shared", max_message_bytes = 8 }
+  assert(closed_with(frame(0x42, "\x4a\x4c\x84\2\0"), agreed, offer) == 1009, "nine bytes")
+  assert(closed_with(frame(0x40, packed), agreed, offer) == 1002, "a continuation")
+  assert(closed_with(frame(0x49, ""), agreed, offer) == 1002, "a ping")
+  assert(closed_with(frame(0x61, packed), agreed, offer) == 1002, "another reserved bit")
+  assert(closed_with(frame(0x41, "\7"), agreed, offer) == 1007, "no deflate data")
+  assert(closed_with(frame(0x41, packed), agreed) == 1002, "a client that offered none")
+  assert(closed_with(frame(0x41, packed), nil, offer) == 1002, "a server that took none")
 end
 
 --- Sockets leave the rest of the server's connections to requests.
