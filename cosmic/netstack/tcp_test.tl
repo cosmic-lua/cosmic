@@ -13,6 +13,7 @@ local Netstack = require("cosmic.netstack")
 local Packet = require("cosmic.netstack.packet")
 local Poll = require("cosmic.poll")
 local Rand = require("cosmic.rand")
+local sys = require("cosmic.sys")
 local tcp = require("cosmic.netstack.tcp")
 local Test = require("cosmic.test")
 local text = require("internal.cosmic.text")
@@ -372,7 +373,7 @@ local function test_a_dial_to_a_closed_port_is_refused()
     if failure.kind ~= "timeout" then why = failure end
     return why ~= nil
   end))
-  assert(assert(why).message == "connection refused", tostring(why))
+  assert(assert(why).message == "connection refused" and why!.errno == sys.ECONNREFUSED, tostring(why))
   assert(count(w.a) == 0)
 end
 

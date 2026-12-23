@@ -1,7 +1,6 @@
---- The speed of [`internal.build.fix.format`], held to ratios and never to a clock ([`lang.speed`]): a slow machine slows
---- every side of a ratio alike. Formatting a source (lexing, parsing and laying it out, reading the layout back and
+--- The speed of [`internal.build.fix.format`], held to counts of its work and never to a clock ([`lang.speed`]). Formatting a source (lexing, parsing and laying it out, reading the layout back and
 --- comparing the two, and laying it out once more to see it is a fixed point) costs a small multiple of lexing and
---- parsing it, and four times the input costs about four times the time, for each form that could cost more than its
+--- parsing it, and four times the input costs about four times as much, for each form that could cost more than its
 --- length.
 local Fs = require("cosmic.fs")
 local Format = require("internal.build.fix.format")
@@ -17,11 +16,10 @@ Test.policy{
 
 --- How many times the cost of lexing and parsing a source that formatting it may cost. Formatting parses the source four
 --- times (the layout, the reads of the source and of its layout, and the layout of that layout), writes two layouts
---- and compares two trees; it costs about 16 times lexing and parsing it once, and this allows three times that. A run
---- that checks types ([`Test.mode`]) slows the formatter's code more than the parser's: there it costs about 34 times,
---- and CI's checked-narrowing jobs have seen 58 times; this allows 100.
+--- and compares two trees: about 17 times lexing and parsing it once, and about 49 times in a run that checks types
+--- ([`Test.mode`]), whose checks are more in the formatter's code than in the parser's.
 local function budget(): integer
-  return if Test.mode().types_checked then 100 else 50 end
+  return if Test.mode().types_checked then 70 else 25 end
 end
 
 --- The statements of a program of the grammar, to repeat.
@@ -83,7 +81,7 @@ local function test_formatting_a_laid_out_source_costs_about_one_layout()
     local _ = Layout.of(source, "c.tl", "tl")
   end, function()
     local _ = Format.format(source, "c.tl")
-  end, 2)
+  end, 1.5)
   assert(ok, "formatting a laid-out source " .. why)
 end
 
@@ -132,7 +130,7 @@ local FORMS <const>: {string: function(n: integer): string} = {
   end,
 }
 
---- Asserts that four times the input costs at most ten times the time for each of the forms `names`.
+--- Asserts that four times the input costs at most six times as much for each of the forms `names`.
 local function scales(names: {string})
   for _, name in ipairs(names) do
     local form = FORMS[name]
@@ -143,23 +141,23 @@ local function scales(names: {string})
       local _ = Format.format(small, "t.tl")
     end, function()
       local _ = Format.format(large, "t.tl")
-    end, 10)
+    end, 6)
     assert(ok, name .. ": four times the input " .. why)
   end
 end
 
-local function test_four_times_the_statements_cost_about_four_times_the_time()
+local function test_four_times_the_statements_cost_about_four_times_as_much()
   scales({ "statements", "declarations with comments" })
 end
 
-local function test_four_times_the_blocks_cost_about_four_times_the_time()
+local function test_four_times_the_blocks_cost_about_four_times_as_much()
   scales({ "blocks on one line", "blocks to open", "blocks one in the other" })
 end
 
-local function test_four_times_the_entries_cost_about_four_times_the_time()
+local function test_four_times_the_entries_cost_about_four_times_as_much()
   scales({ "a table", "a match", "an elseif chain", "a record" })
 end
 
-local function test_four_times_the_operators_arguments_and_comments_cost_about_four_times_the_time()
+local function test_four_times_the_operators_arguments_and_comments_cost_about_four_times_as_much()
   scales({ "a left-associative chain", "a chain that breaks before each operator", "an argument list", "a run of comments" })
 end
