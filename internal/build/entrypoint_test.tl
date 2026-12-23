@@ -133,17 +133,20 @@ local function test_it_refuses_to_boot_under_cosmic_auto_boot_0(tmp: string)
   assert(zig_calls(tmp) == "", zig_calls(tmp))
 end
 
---- After a boot that fails no tool runs, and it exits with the table's codes ([`cmd.cosmic.help`]): 4 for a tree that
---- does not compile, and 3 for no tool, whatever number the boot failed with; the status of one a signal ended is kept.
-local function test_a_failed_boot_answers_the_codes_every_verb_has(tmp: string)
+--- After a boot that fails no tool runs, and it exits 3, the table's code for no tool ([`cmd.cosmic.help`]),
+--- whatever number the boot failed with; the status of one a signal ended is kept.
+local function test_a_failed_boot_answers_no_tool(tmp: string)
   local root, bootstrap = checkout(tmp)
-  for status, code in pairs({ ["1"] = 3, ["4"] = 4, ["5"] = 3, ["130"] = 130 }) do
+  for status, code in pairs({ ["1"] = 3, ["4"] = 3, ["5"] = 3, ["130"] = 130 }) do
     local result = run(tmp, root, bootstrap, root, { "test" }, { BOOT_FAILS = status })
     assert(result.code == code, status .. ": " .. tostring(result.code) .. "\n" .. tostring(result.stderr))
     assert(result.stdout == "", tostring(result.stdout))
     assert(tostring(result.stderr):find("bin/zig build boot failed (status " .. status .. ")", 1, true),
       tostring(result.stderr))
   end
+  -- Nor is there a tool where the release that finds it cannot be run.
+  local unfound = run(tmp, root, tmp .. "/absent", root, { "test" }, {})
+  assert(unfound.code == 3, tostring(unfound.code) .. "\n" .. tostring(unfound.stderr))
 end
 
 --- A failed boot whose internal/build/zig.tl the pinned release's checker refuses says that the file runs on the pinned
@@ -153,7 +156,7 @@ local function test_a_boot_the_pinned_release_refuses_names_the_pin(tmp: string)
   local note = "bin/cosmic: internal/build/zig.tl is in ci/bootstrap-files.txt, so it runs on the release " ..
     "ci/cosmic-driver.pin names, not on the tree"
   local refused = run(tmp, root, bootstrap, root, { "test" }, { BOOT_FAILS = "4", ZIG_TL_REFUSED = "1" })
-  assert(refused.code == 4, tostring(refused.stderr))
+  assert(refused.code == 3, tostring(refused.stderr))
   assert(tostring(refused.stderr):find(note, 1, true), tostring(refused.stderr))
   local other = run(tmp, root, bootstrap, root .. "/sub/dir", { "test" }, { BOOT_FAILS = "1" })
   assert(other.code == 3, tostring(other.stderr))
@@ -165,7 +168,7 @@ end
 local function test_the_entrypoint_is_no_bootstrap_stand_in(tmp: string)
   local root, _ = checkout(tmp)
   local result = run(tmp, root, root .. "/bin/cosmic", root, { "test" })
-  assert(result.code == 1, tostring(result.stderr))
+  assert(result.code == 3, tostring(result.stderr))
   assert(tostring(result.stderr):find("is this checkout's entrypoint", 1, true), tostring(result.stderr))
   assert(zig_calls(tmp) == "", zig_calls(tmp))
 end
