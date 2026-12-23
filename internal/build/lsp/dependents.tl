@@ -15,8 +15,8 @@
 --- so that one which does is never stale. The comments the key holds are
 --- the line `--- @public`, which says who may require the module
 --- ([`internal.build.lsp.graph`]), and in cosmic's own tree the markers
---- that hold an error of its declarations ([`held_by`]), which a dependent
---- is else told of.
+--- of its scopes and declarations ([`held_by`]), since a dependent is told
+--- of an error there that no marker holds.
 ---
 --- What the dependents were last checked against is what was keyed of
 --- the module, by its file: closing a document compares that with what
@@ -74,9 +74,10 @@ function dependents.new(): Queue
   return { due = {}, waiting = {}, queued = {}, served = {}, keying = {}, closing = {}, checked = 0 }
 end
 
---- The lines of `text` with a marker that holds an error of its scopes or
---- its declarations ([`internal.build.markers`]), each numbered; a body's
---- (`checked`, `untyped`) no dependent is told of.
+--- The markers of `text` that hold an error of its scopes or its
+--- declarations ([`internal.build.markers`]), each to its line's end and
+--- numbered by its line. One inside a function's body is among them, though
+--- no dependent is told of it; `checked` and `untyped` ones alone are not.
 local function held_by(text: string): string
   if not text:find("-- declared:", 1, true) and not text:find("-- scoped:", 1, true) then
     return ""
@@ -85,8 +86,10 @@ local function held_by(text: string): string
   local n = 0
   for line in text:gmatch("[^\n]*") do
     n = n + 1
-    if line:find("-- declared:", 1, true) or line:find("-- scoped:", 1, true) then
-      out[#out + 1] = tostring(n) .. ":" .. line
+    local first = math.min(line:find("-- declared:", 1, true) or math.maxinteger,
+      line:find("-- scoped:", 1, true) or math.maxinteger)
+    if first <= #line then
+      out[#out + 1] = tostring(n) .. ":" .. line:sub(first)
     end
   end
   return table.concat(out, "\n")
