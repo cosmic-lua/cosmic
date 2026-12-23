@@ -73,7 +73,8 @@ local Waits = require("internal.cosmic.waits")
 local task_cancelled = assert(Waits.cancelled, "passage: cosmic.poll sets cancelled as it loads")
 
 --- Called before accept takes anything: a loop that always has
---- something queued never waits, so no other task could run to cancel it.
+--- something queued would otherwise let other tasks run, and cancel it,
+--- only in the read of an opening line, which loses that connection.
 local give_way = assert(Waits.give_way, "passage: cosmic.poll sets give_way as it loads")
 
 --- The most bytes of the line that opens a passed connection, whois

@@ -57,7 +57,8 @@ local function test_a_dialled_connection_names_its_peer()
   end)
 end
 
---- A loop that always has a connection to take can be cancelled.
+--- A loop that always has a connection to take can be cancelled, and
+--- loses none of those it has not taken.
 local function test_a_busy_accept_loop_can_be_cancelled()
   Poll.run(function()
     local gate <close> = assert(Passage.open())
@@ -83,10 +84,15 @@ local function test_a_busy_accept_loop_can_be_cancelled()
         while Clock.monotonic_ns() - began < Clock.ms(10) do end
       end
     end)
-    assert(Clock.sleep(Clock.ms(1)))
+    while taken == 0 do
+      assert(Clock.sleep(0))
+    end
     task:cancel()
     assert(task:join())
     assert(kind == "cancelled", kind)
+    for _ = taken + 1, #near do
+      assert(assert(listener:accept(0)):close())
+    end
     for _, conn in ipairs(near) do
       assert(conn:close())
     end
@@ -138,8 +144,9 @@ local function test_an_accept_cancelled_in_an_opening_line_fails_cancelled()
     task:cancel()
     assert(task:join())
     assert(kind == "cancelled", kind)
-    assert(near:close())
     assert(far:close())
+    assert(raw.recv(near:fd(), 1) == "", "the connection taken was left open")
+    assert(near:close())
   end)
 end
 
