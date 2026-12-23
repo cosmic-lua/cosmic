@@ -850,9 +850,10 @@ local class Late is Stream.Reader
   end
 end
 
---- A server that takes a body a byte at a time and sends PINGs without
---- end is slow all the same: what answers them is none of the body.
-local function test_a_starved_upload_is_a_stall_whatever_else_is_written()
+--- Sends `body` to a server that takes it a byte at a time and sends
+--- PINGs without end, which is slow all the same: what answers them is none
+--- of the body.
+local function starved(body: string | Stream.Reader)
   exchange(function(conn: Net.Conn)
     local p = handshake(conn, { { 0x4, 0 } })
     local _, f = read_request(p)
@@ -870,10 +871,17 @@ local function test_a_starved_upload_is_a_stall_whatever_else_is_written()
     drain:cancel()
   end, function(client: H2.Client)
     assert(client:ping(LIMIT))
-    local response, why = client:request({ method = "PUT", path = "/", authority = "a", body = ("u"):rep(1000),
+    local response, why = client:request({ method = "PUT", path = "/", authority = "a", body = body,
       low_speed_bytes = 1000, low_speed_ns = Clock.ms(300), timeout_ns = Clock.seconds(5) })
     assert(response == nil and why.message:find("low_speed_bytes", 1, true) ~= nil, tostring(why))
   end)
+end
+
+--- A Reader that gives a byte each time, which the server takes one of
+--- at a time, does not begin the count again.
+local function test_a_starved_upload_is_a_stall_whatever_else_is_written()
+  starved(("u"):rep(1000))
+  starved(Stream.from_string(("u"):rep(1000), 1))
 end
 
 --- The time the caller's Reader takes is no stall of the server's, also

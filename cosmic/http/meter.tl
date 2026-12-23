@@ -31,76 +31,84 @@ end
 
 Meter.TOO_LONG = "http: the request took longer than opts.timeout_ns"
 
---- How much a transfer moved, against its [`Meter.Limits`]. Time counts
---- only while the exchange waits for the peer: a caller that reads
---- slowly, or a body that is slow to come from it, is no stall.
+--- How much a transfer moved, against its [`Meter.Limits`]. Its clock
+--- runs only while the exchange waits for the peer: neither a caller that
+--- reads slowly nor a body that is slow to come from it is a stall.
 local class Measure
   limits: Meter.Limits
   --- The stretch one average covers; nil with no stall guard.
   window?: integer
   --- The bytes moved, both ways.
   mut moved: integer
-  --- When the stretch being averaged began, and `moved` then.
+  --- How long the peer was waited for, up to `seen`.
+  mut waited: integer
+  --- The [`Clock.monotonic_ns`] `waited` is of.
+  mut seen: integer
+  --- The exchange waits, for the peer or the caller's Reader.
+  mut waiting: boolean
+  --- The caller's Reader is asked for more of the request's body.
+  mut asking: boolean
+  --- What `waited` was when the stretch being averaged began, and `moved`
+  --- then.
   mut since: integer
   mut before: integer
   --- How long, straight, the stretches before it were too slow.
   mut slow_ns: integer
-  --- When the last wait ended.
-  mut left: integer
-  --- The caller's Reader is asked for more of the request's body, or has
-  --- given it since the last measure: what it gave may not have moved yet.
-  mut asking: boolean
-  mut gave: boolean
+
+  --- Brings `waited` up to `now`.
+  function tick(self, now: integer)
+    if self.waiting and not self.asking then self.waited = self.waited + (now - self.seen) end
+    self.seen = now
+  end
 
   --- A wait begins, at `now`.
   function enter(self, now: integer)
-    self.since = self.since + (now - self.left)
+    self:tick(now)
+    self.waiting = true
   end
 
   --- A wait ends.
   function leave(self)
-    self.left = Clock.monotonic_ns()
+    self:tick(Clock.monotonic_ns())
+    self.waiting = false
   end
 
-  --- The caller's Reader is asked for more: the time until it has
-  --- [`given`] is not the peer's.
+  --- The caller's Reader is asked for more, until it has [`given`].
   function ask(self)
+    self:tick(Clock.monotonic_ns())
     self.asking = true
   end
 
   --- The caller's Reader answered.
   function given(self)
-    self.asking, self.gave = false, true
+    self:tick(Clock.monotonic_ns())
+    self.asking = false
   end
 
   --- Whether the transfer is within its limits at `now`; nil and why not.
   function holds(self, now: integer): (true) | (nil, Failure)
-    if self.asking or self.gave then
-      self.since, self.before, self.slow_ns, self.gave = now, self.moved, 0, false
-    end
+    self:tick(now)
     local limits = self.limits
     local deadline = limits.deadline
     if deadline ~= nil and now >= deadline then return nil, Failure.timeout(Meter.TOO_LONG) end
-    local window = self.window
-    if window == nil or now - self.since < window then return true end
-    local seconds = (now - self.since) / 1e9
-    if (self.moved - self.before) / seconds < limits.low_speed_bytes then
-      self.slow_ns = self.slow_ns + (now - self.since)
+    local window, spent = self.window, self.waited - self.since
+    if window == nil or spent < window then return true end
+    if (self.moved - self.before) / (spent / 1e9) < limits.low_speed_bytes then
+      self.slow_ns = self.slow_ns + spent
     else
       self.slow_ns = 0
     end
-    self.since, self.before = now, self.moved
+    self.since, self.before = self.waited, self.moved
     if self.slow_ns < limits.low_speed_ns then return true end
     return nil, Failure.timeout(("http: the transfer moved under opts.low_speed_bytes, %d a second, for %g s")
         :format(limits.low_speed_bytes, limits.low_speed_ns / 1e9))
   end
 
-  --- How long, from `now`, a wait may last before [`holds`] has anything
-  --- new to say; nil for ever.
+  --- How long, from `now`, a wait may last before [`holds`], called at
+  --- `now` too, has anything new to say; nil for ever.
   function patience(self, now: integer): integer?
-    local rest: integer? = nil
-    local window = self.window
-    if window ~= nil then rest = self.since + window - now end
+    local rest = self.window
+    if rest ~= nil and not self.asking then rest = self.since + rest - self.waited end
     local deadline = self.limits.deadline
     if deadline ~= nil and (rest == nil or deadline - now < rest) then rest = deadline - now end
     if rest == nil then return nil end
@@ -108,11 +116,14 @@ local class Measure
   end
 end
 
---- A meter of a transfer that begins at `now` and is held to `limits`.
+--- A meter of a transfer held to `limits`, which waits for the peer from
+--- `now` on.
 function Meter.new(limits: Meter.Limits, now: integer): Meter.Gauge
   local guarded = limits.low_speed_bytes > 0 and limits.low_speed_ns > 0
-  local window: integer? = if guarded then math.min(WINDOW_NS, limits.low_speed_ns) else nil end
-  local meter: Measure = { limits = limits, window = window, moved = 0, since = now, before = 0, slow_ns = 0, left = now, asking = false, gave = false }
+  local meter: Measure = {
+    limits = limits, window = if guarded then math.min(WINDOW_NS, limits.low_speed_ns) else nil end, moved = 0,
+    waited = 0, seen = now, waiting = true, asking = false, since = 0, before = 0, slow_ns = 0,
+  }
   return meter
 end
 

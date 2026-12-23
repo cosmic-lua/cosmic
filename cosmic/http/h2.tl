@@ -114,8 +114,8 @@ local record H2
     --- other frames the server sends. Time the caller takes to read, or
     --- a Reader `body` to give a chunk, does not count, and nor does
     --- the wait for room to open a stream, which `timeout_ns` bounds. No
-    --- such limit where either is nil or 0. A connection's streams
-    --- share it: a body that waits behind another's does not move.
+    --- such limit where either is nil or 0. A body that waits behind
+    --- another stream's on the connection does not move.
     low_speed_bytes?: integer
     --- See `low_speed_bytes`, in nanoseconds.
     low_speed_ns?: integer
@@ -342,10 +342,14 @@ local SMALL_CHUNK <const> = 4096
 --- How many bytes may wait to be written before a body's sender waits
 --- for them to go: the window alone could let a body queue a gigabyte.
 local QUEUED_MOST <const> = 256 * 1024
---- The most one write sends of a queue that holds some of a body, and so
---- what a connection must take within [`Request.low_speed_ns`] to count
---- as moving. At 16 KiB a fast upload is a fourth slower.
-local PIECE <const> = 64 * 1024
+--- The least and the most one write sends of a queue that holds some of
+--- a body: less while the server takes it slowly, since what a write
+--- sends counts for [`Request.low_speed_bytes`] once all of it went, and
+--- more once it does not, since small writes make a fast upload slower.
+local PIECE <const> = 16 * 1024
+local MOST_PIECE <const> = 64 * 1024
+--- A write that takes this long is a slow one.
+local SLOW_WRITE_NS <const> = Clock.ms(10)
 --- How many before the reader task stops reading until they go: what it
 --- answers (PING and SETTINGS ACKs, WINDOW_UPDATE, RST_STREAM) would
 --- otherwise pile up without end from a server that sends and does not
@@ -1203,6 +1207,7 @@ end
 --- wakes, until the connection is finished and the queue empty; then
 --- closes the stream.
 local function run_writer(c: Connection)
+  local most = PIECE
   while true do
     if #c.queue == 0 then
       if c.finishing then break end
@@ -1211,14 +1216,14 @@ local function run_writer(c: Connection)
     else
       local data, loaded = table.concat(c.queue), c.loaded
       c.queue, c.queued, c.loaded = {}, 0, {}
-      -- With a body in it, a piece at a time, so that one the server takes
-      -- slowly is seen to move.
-      local most = if #loaded == 0 then #data else PIECE end
       local ok, why: (true)?, Failure? = true, nil
       local at, n = 1, 1
       while ok and at <= #data do
-        local piece = if #data <= most then data else data:sub(at, at + most - 1) end
+        local whole = #loaded == 0 or #data <= most
+        local piece = if whole then data else data:sub(at, at + most - 1) end
+        local began = Clock.monotonic_ns()
         ok, why = c.writer:write(piece)
+        most = if Clock.monotonic_ns() - began < SLOW_WRITE_NS then MOST_PIECE else PIECE end
         if ok then
           n = credit(loaded, n, at + #piece - 1)
         end
