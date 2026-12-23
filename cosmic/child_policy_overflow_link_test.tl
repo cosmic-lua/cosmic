@@ -39,7 +39,7 @@ Test.policy{
 --- With `args[3]` and `args[4]`, it first binds `args[3]` at `args[4]` in
 --- a mount namespace of its own. Where `args[3]` is `uid=<id>`, it mounts
 --- there, as root, a tmpfs of that user instead, with that user's link
---- `zone` to `args[5]`. CLONE_NEWUSER 0x10000000, CLONE_NEWNS 0x20000;
+--- `zone` to `args[5]`, from the source `args[6]`. CLONE_NEWUSER 0x10000000, CLONE_NEWNS 0x20000;
 --- MS_REC|MS_PRIVATE 0x44000, MS_BIND 4096.
 test_child.register("nobody's link", function(args: {string}): integer
   local grant, granted, source, at = args[1]!, args[2]!, args[3], args[4]
@@ -53,9 +53,13 @@ test_child.register("nobody's link", function(args: {string}): integer
       return 0
     end
     local private, private_why = testing.mount(nil, "/", nil, 0x44000)
-    local mounted, mounted_why = testing.mount("tmpfs", at!, "tmpfs", 0, "mode=755,uid=" .. tostring(owner))
-    if not (private and mounted) then
-      print("skip=mount: " .. tostring(private_why or mounted_why))
+    if not private then
+      print("skip=mount /: " .. tostring(private_why))
+      return 0
+    end
+    local mounted, mounted_why = testing.mount(args[6]!, at!, "tmpfs", 0, "mode=755,uid=" .. tostring(owner))
+    if not mounted then
+      print("skip=mount: " .. tostring(mounted_why))
       return 0
     end
     assert(sys.symlink(args[5]!, at! .. "/zone"))
@@ -204,10 +208,13 @@ local function test_a_link_in_a_file_system_mounted_for_nobody_is_not_the_system
   end
   local base = assert(sys.realpath(tmp))
   assert(Fs.write(base .. "/key", "TOPSECRET\n"))
-  local roots = held(base, { "/mnt", "/mnt/zone", "uid=0", "/mnt", base .. "/key" })
+  local roots = held(base, { "/mnt", "/mnt/zone", "uid=0", "/mnt", base .. "/key", "tmpfs" })
   assert(roots:find("^restrict=true") ~= nil, roots)
-  local nobodys = held(base, { "/mnt", "/mnt/zone", "uid=65534", "/mnt", base .. "/key" })
-  assert(nobodys:find("TOPSECRET", 1, true) == nil, nobodys)
-  assert(nobodys:find("^restrict=false") ~= nil and
-      nobodys:find("reached through link /mnt/zone, which leads out of grant /mnt", 1, true) ~= nil, nobodys)
+  -- A source may be empty, which leaves its field in mountinfo empty.
+  for _, source in ipairs({ "tmpfs", "" }) do
+    local nobodys = held(base, { "/mnt", "/mnt/zone", "uid=65534", "/mnt", base .. "/key", source })
+    assert(nobodys:find("TOPSECRET", 1, true) == nil, nobodys)
+    assert(nobodys:find("^restrict=false") ~= nil and
+        nobodys:find("reached through link /mnt/zone, which leads out of grant /mnt", 1, true) ~= nil, nobodys)
+  end
 end

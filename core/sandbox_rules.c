@@ -907,8 +907,9 @@ struct mount_line {
 
 /* Whether `options`, a file system's options as mountinfo shows them, name
  * a user but root as the owner of its root or of all it holds (`uid=`:
- * tmpfs, vfat, exfat, ntfs3, cifs and others). The kernel prints the
- * host's id, whatever namespace reads it. */
+ * tmpfs, vfat, exfat, cifs and others). They print the host's id,
+ * whatever namespace reads it; ntfs3 prints the reader's, so in a
+ * namespace that maps no root one of root's names another user too. */
 static bool options_owned (const char *options) {
   for (const char *at = options; *at != '\0';) {
     size_t length = strcspn(at, ",");
@@ -978,6 +979,11 @@ static int mounts_read (struct mount_line **lines, char **text) {
   int found = 0;
   char *save = NULL;
   for (char *line = strtok_r(buffer, "\n", &save); line != NULL && found < count; line = strtok_r(NULL, "\n", &save)) {
+    /* Past ` - ` lie the type, the source, which may be empty, and the options. */
+    const char *options = strstr(line, " - ");
+    if (options != NULL) options += 2;
+    for (int k = 0; options != NULL && k < 2; k++) options = strchr(options + 1, ' ');
+    bool owned = options != NULL && options_owned(options + 1);
     char *fields[5];
     char *word_save = NULL;
     int n = 0;
@@ -990,11 +996,7 @@ static int mounts_read (struct mount_line **lines, char **text) {
     mount_unescape(fields[4]);
     out[found].root = fields[3];
     out[found].point = fields[4];
-    /* Past the mount's own options and optional fields, `-` then the type, the source and the options. */
-    char *word = strtok_r(NULL, " ", &word_save);
-    while (word != NULL && strcmp(word, "-") != 0) word = strtok_r(NULL, " ", &word_save);
-    for (int k = 0; word != NULL && k < 3; k++) word = strtok_r(NULL, " ", &word_save);
-    out[found].owned = word != NULL && options_owned(word);
+    out[found].owned = owned;
     found++;
   }
   *lines = out;
@@ -1453,8 +1455,8 @@ static bool mount_owned (uint64_t id) {
  * `..` is not the bound directory's own on its file system
  * ([`mount_continues`]): the directories above it there are not walked;
  * and where it meets a file system mounted as another user's
- * ([`mount_owned`]), as a tmpfs for nobody, but for a sandbox's own root
- * ([`own_root_dir`]). Where the kernel gives no mount id (STATX_MNT_ID, Linux 5.8), it fails
+ * ([`mount_owned`]), such as a tmpfs for nobody, unless that is a
+ * sandbox's own root ([`own_root_dir`]). Where the kernel gives no mount id (STATX_MNT_ID, Linux 5.8), it fails
  * at the first `..`, so no overflow-owned link is the system's but in /.
  *
  * TODO: a directory the system made for host 65534 in directories only
