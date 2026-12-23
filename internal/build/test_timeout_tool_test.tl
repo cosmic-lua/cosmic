@@ -113,6 +113,35 @@ end
   assert(not text:find("FAIL  suite.starts_test", 1, true), text)
 end
 
+--- A fuzz property that runs out of time under FUZZ_ITERS is told what lengthens its deadline; a test is not.
+local function test_a_fuzz_property_that_runs_out_is_told_of_fuzz_seconds(tmp: string)
+  local root = tmp .. "/project"
+  assert(Fs.mkdirs(root .. "/suite"))
+  assert(Fs.write(root .. "/suite/slow_test.tl", [[
+local Fuzz = require("cosmic.fuzz")
+
+local function test_sleeps()
+  local _, _ = require("cosmic.clock").sleep(2000000000)
+  assert(true)
+end
+
+local function fuzz_sleeps(): Fuzz.Target
+  return Fuzz.target({ name = "sleeps", gen = function(_src: Fuzz.Source): string return "" end,
+    check = function(_input: string): boolean, string
+      local _, _ = require("cosmic.clock").sleep(2000000000)
+      return true, ""
+    end })
+end
+]]))
+  local said = nested_test_fixture.run({ "--timeout", "1" }, { cwd = root, output = tmp .. "/slow.out",
+    unset = { "COSMIC_TEST_ALL", "COSMIC_TEST_TIMEOUT", "FUZZ_SECONDS" },
+    set = { COSMIC_VERDICT_CACHE = "0", COSMIC_TEST_SLOWDOWN = "1", TMPDIR = tmp, FUZZ_ITERS = "500" },
+    timeout_ns = Clock.seconds(150) }).text
+  assert(said:find("2 of 2 tests failed", 1, true), said)
+  local _, hints = said:gsub("FUZZ_ITERS=500 lengthens no deadline: set FUZZ_SECONDS=N", "")
+  assert(hints == 1, said)
+end
+
 --- A test that runs out of time says where its processes waited: one that opens a FIFO no process writes waits in the
 --- kernel at wait_for_partner, which the line says, with what it means. Only Linux has a /proc to read it from.
 local function test_a_test_that_runs_out_says_where_it_waited(tmp: string)
