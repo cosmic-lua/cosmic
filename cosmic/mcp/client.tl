@@ -37,6 +37,7 @@
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
@@ -137,7 +138,9 @@ local record McpClient
   --- Where a client's requests go. Each call is one request (a list,
   --- one per page), its response read before it returns. Tasks of one run
   --- may call a session at once: over stdio each request waits for its
-  --- own response, and over HTTP each is a POST of its own.
+  --- own response, and over HTTP each is a POST of its own. Over stdio,
+  --- once a request's write failed, or its task was killed within it, each
+  --- request after fails: the line may have gone in part.
   interface Session
     --- What the server is: the versions it speaks, what it can do,
     --- how it names itself.
@@ -755,6 +758,9 @@ local record Link
   output: Poll.Lock
   --- Why the link failed, for each request after.
   mut broken?: Failure
+  --- Why no more is written, once a line may have gone in part: the next would go on from its half. The requests
+  --- already sent still get their responses.
+  mut cut?: Failure
 end
 
 --- Calls `fn` shielded from a cancel where it runs in a task, as it is.
@@ -763,21 +769,22 @@ local function whole(fn: function())
 end
 
 --- Writes `text` as one line on `link`, whole, after any other task's line; it is shielded from a cancel once it
---- begins, so a line is never cut.
+--- begins. One that fails, or whose task is killed, may have gone in part, so no line follows it.
 local function write_line(link: Link, text: string): (true) | (nil, Failure)
-  local ok, cut = link.output:acquire()
-  if not ok then return nil, cut end
-  local trouble: Failure? = nil
+  local ok, cancel = link.output:acquire()
+  if not ok then return nil, cancel end
+  local _release <close> = Defer.new(function() link.output:release() end)
+  -- An earlier line, or the one this waited for, may have been cut.
+  local before = link.cut
+  if before ~= nil then return nil, before end
+  -- What a kill leaves standing.
+  link.cut = Failure.new("mcp: the task writing to the server ended within a line, so no line can follow it")
   whole(function()
     local wrote, why = link.writer:write(text .. "\n")
-    if not wrote then trouble = why end
+    link.cut = if wrote then nil else Failure.within(why, "mcp: writing to the server") end
   end)
-  link.output:release()
-  -- A local of its own: `trouble` is written in a closure, which no test narrows.
-  local failed = trouble
-  if failed ~= nil then
-    return nil, Failure.within(failed, "mcp: writing to the server")
-  end
+  local cut = link.cut
+  if cut ~= nil then return nil, cut end
   return true
 end
 
@@ -879,14 +886,19 @@ end
 --- is cancelled.
 local function wait_in_task(link: Link, w: Waiter): boolean
   local wake = assert(w.wake)
+  local reads = false
+  -- A task killed as it reads leaves the reading to another.
+  local _reading <close> = Defer.new(function()
+    if reads then link.reading = false end
+  end)
   while true do
     give(w)
     if done(w) then return true end
     if #w.notices == 0 then
       if not link.reading then
-        link.reading = true
+        link.reading, reads = true, true
         local ok = read_one(link)
-        link.reading = false
+        link.reading, reads = false, false
         if not ok and link.broken == nil then return false end
       else
         w.parked = true
@@ -915,15 +927,18 @@ local function link_send(link: Link, req: Request): (wire.Message) | (nil, Failu
   if in_task then wake = Poll.notifier() end
   local w: Waiter = { req = req, wake = wake, notices = {}, parked = false }
   link.waiting[req.id] = w
-  local wrote, wwhy = write_line(link, wire.request(req.id, req.method, req.params))
-  if not wrote then
-    link.waiting[req.id] = nil
-    return nil, wwhy
-  end
-  if in_task then
-    local ok = wait_in_task(link, w)
+  -- Called as soon as the request is over, and by the close where its task is killed.
+  local function put_away()
+    if link.waiting[req.id] == nil then return end
     link.waiting[req.id] = nil
     hand_on(link)
+  end
+  local _away <close> = Defer.new(put_away)
+  local wrote, wwhy = write_line(link, wire.request(req.id, req.method, req.params))
+  if not wrote then return nil, wwhy end
+  if in_task then
+    local ok = wait_in_task(link, w)
+    put_away()
     if not ok then
       cancelled(link, req)
       return nil, Failure.cancelled("mcp: " .. req.method .. " was cancelled")
@@ -937,7 +952,7 @@ local function link_send(link: Link, req: Request): (wire.Message) | (nil, Failu
       end
     end
     give(w)
-    link.waiting[req.id] = nil
+    put_away()
   end
   local failure = w.failure
   if failure ~= nil then
