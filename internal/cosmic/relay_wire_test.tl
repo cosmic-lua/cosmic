@@ -711,7 +711,7 @@ local function test_client_hello_says_what_is_not_tls()
     "SSH-2.0-OpenSSH_9.6\r\n",
     "\0\0\0\0",
     "\128\46\2\3\1",
-    "\128\46\1\2\1",
+    "\128\46\0\3\1",
     "\23\2hello",
     "\21xyz",
   }
@@ -732,41 +732,48 @@ local function test_client_hello_says_what_is_not_tls()
 end
 
 --- An SSLv2-format ClientHello is a hello with no server name, decided on
---- its first four bytes, however they come.
+--- its first three bytes, however they come.
 local function test_client_hello_sslv2_format_has_no_name()
   local input = "\128\46\1\3\1\0\21\0\0\0\16"
-  for cut = 0, 3 do
+  for cut = 0, 2 do
     assert(client_hello(input:sub(1, cut)).status == "more", tostring(cut))
   end
-  for cut = 4, #input do
+  for cut = 3, #input do
     local r = client_hello(input:sub(1, cut))
-    assert(r.status == "no_sni" and r.consumed == 4 and (r.reason or ""):find("SSLv2", 1, true) ~= nil, tostring(cut))
+    assert(r.status == "no_sni" and r.consumed == 3 and (r.reason or ""):find("SSLv2", 1, true) ~= nil, tostring(cut))
   end
   local reader = Wire.hello_reader()
-  assert(reader:feed("\128").status == "more" and reader:feed("\46\1").status == "more")
-  assert(reader:feed("\3").status == "no_sni")
+  assert(reader:feed("\128").status == "more" and reader:feed("\46").status == "more")
+  assert(reader:feed("\1").status == "no_sni")
 end
 
---- GnuTLS reads an SSLv2-format hello of any major version from 3.
-local function test_an_sslv2_hello_of_a_later_major_version_has_no_sni()
-  for major = 0, 255 do
-    local r = client_hello("\128\34\1" .. string.char(major) .. "\1\0\9")
-    assert(r.status == (if major >= 3 then "no_sni" else "not_tls" end), ("%d: %s"):format(major, r.status))
+--- GnuTLS reads an SSLv2-format hello of any major version from 3, and s2n
+--- one of 0.33.
+local function test_an_sslv2_hello_of_any_version_has_no_sni()
+  for _, version in ipairs({ "\3\1", "\4\1", "\255\0", "\0\33", "\2\0" }) do
+    local r = client_hello("\128\34\1" .. version .. "\0\9")
+    assert(r.status == "no_sni", ("%q: %s"):format(version, r.status))
   end
 end
 
---- A binary message whose length, little end first, has 22 for its low byte
---- begins as a handshake record does (790 as one of SSL 3), its request's id
---- being the record's length and message.
-local function test_a_message_whose_length_begins_a_handshake_record_is_not_tls()
-  for _, length in ipairs({ 22, 278, 790, 1046, 5 * 65536 + 790 }) do
+--- A binary message whose length, little end first, has 20 to 24 for its low
+--- byte begins as a TLS record does (790 as a handshake's of SSL 3), its
+--- request's id being the record's length and message.
+local function test_a_message_whose_length_begins_a_record_is_not_tls()
+  for _, length in ipairs({ 276, 278, 280, 788, 790, 1046, 5 * 65536 + 790 }) do
     for _, id in ipairs({ 0, 1, 2, 4, 5, 9, 255, 256, 65536, 0x7fffffff }) do
-      local message = string.pack("<I4I4I4I4", length, id, 0, 2013) .. ("\0"):rep(300)
+      local message = string.pack("<I4I4I4I4", length, id, 0, 2013) .. ("\0"):rep(length - 16)
       local r = client_hello(message)
       assert(r.status == "not_tls", ("%d %d: %s %s"):format(length, id, r.status, tostring(r.reason)))
-      hello_splits_agree(message, "not_tls")
+      if length < 1000 then hello_splits_agree(message, "not_tls") end
     end
   end
+  -- MySQL's login of 278 bytes: its sequence number is in the record's length.
+  assert(client_hello("\22\1\0\1\141\166\255\25").status == "not_tls")
+  -- One shorter than the record it seems to begin is known for none at its end.
+  local reader = Wire.hello_reader()
+  assert(reader:feed(string.pack("<I4I4I4", 790, 17, 0) .. ("x"):rep(9)).status == "more")
+  assert(reader:ended().status == "not_tls")
 end
 
 --- A handshake record that holds no hello is no way past the check: where
@@ -785,6 +792,15 @@ local function test_a_handshake_message_before_the_hello_is_refused()
     Fixture.records(request .. request .. message),
     Fixture.records("\0\0") .. Fixture.records("\0\0" .. message),
     Fixture.records("\11\0\0\0") .. hello,
+    -- NSS skips empty handshake records of any version, wolfSSL a
+    -- change_cipher_spec, and s2n an alert's first byte.
+    ("\22\4\1\0\0"):rep(2) .. hello,
+    ("\22\4\1\0\0"):rep(2) .. Fixture.records(message, nil, 0x0401),
+    "\20\0\0\0\1\1" .. hello,
+    "\21\0\0\0\1\1" .. hello,
+    "\21\0\0\0\2\23\90" .. hello,
+    "\21\0\0\0\2\1\100\22\0\0\0\0" .. hello,
+    ("\20\0\0\0\1\1"):rep(70),
     Fixture.records("\2\0\0\0") .. "\128\34\1\4\1\0\9",
   }
   for i, input in ipairs(inputs) do
@@ -1227,7 +1243,8 @@ local function test_a_warning_alert_of_any_version_before_a_hello_is_refused()
     end
   end
   -- Nothing else of another major version is waited on.
-  for _, input in ipairs({ "\20\0", "\23\2", "\21\4\1\1", "\21\0\0\0\1", "\21\4\1\0\2\2" }) do
+  for _, input in ipairs({ "\20\0\0\1", "\20\0\0\0\2", "\23\2", "\24\2", "\21\4\1\1", "\21\0\0\0\3",
+      "\21\4\1\0\2\2", "\22\4\1\0\9\2" }) do
     assert(client_hello(input).status == "not_tls", ("%q"):format(input))
   end
 end
@@ -1244,17 +1261,14 @@ end
 
 --- A MongoDB message of 788 to 792 bytes begins with its length, little
 --- end first (14 03 00 00 to 18 03 00 00), then its request's number: the
---- header of a TLS record, but for what comes after the record. One of 790
---- reads as a handshake record, and is refused as a malformed hello.
+--- header of a TLS record, but for what comes after the record.
 local function test_a_length_prefixed_binary_message_is_not_tls()
   for size = 788, 792 do
-    if size ~= 790 then
-      for _, request in ipairs({ 0, 1, 2, 65, 255, 256, 70000 }) do
-        local message = string.pack("<I4I4I4I4", size, request, 0, 2013)
-        message = message .. ("\0"):rep(size - #message)
-        local r = client_hello(message)
-        assert(r.status == "not_tls", ("%d %d: %s %s"):format(size, request, r.status, tostring(r.reason)))
-      end
+    for _, request in ipairs({ 0, 1, 2, 65, 255, 256, 70000 }) do
+      local message = string.pack("<I4I4I4I4", size, request, 0, 2013)
+      message = message .. ("\0"):rep(size - #message)
+      local r = client_hello(message)
+      assert(r.status == "not_tls", ("%d %d: %s %s"):format(size, request, r.status, tostring(r.reason)))
     end
   end
   -- A byte where the next record would start that is a handshake's, in what is no hello.
@@ -1277,7 +1291,7 @@ local function test_bytes_that_end_before_a_hello_does_are_judged_by_whether_one
     assert(ended(input).status == "not_tls", ("%q"):format(input))
   end
   local hello = Fixture.records(Fixture.hello({ name = "svc.test" }), { 40 })
-  for _, size in ipairs({ 5, 20, 45, 47, #hello - 1 }) do
+  for _, size in ipairs({ 6, 20, 45, 47, #hello - 1 }) do
     local r = ended(hello:sub(1, size))
     assert(r.status == "malformed" and assert(r.reason):find("ended before the ClientHello", 1, true) ~= nil, tostring(r.reason))
   end

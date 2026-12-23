@@ -289,8 +289,8 @@ local record relay_wire
     --- Feeds the next bytes and returns what all fed so far say.
     feed: function(HelloReader, chunk: string): Hello
     --- What the bytes fed say once no more will come, never `more`: a
-    --- hello that had begun, its first record header whole, is
-    --- `malformed`; anything shorter, or no handshake, is `not_tls`.
+    --- hello that had begun, its message type read, is `malformed`;
+    --- anything shorter, or no hello, is `not_tls`.
     ended: function(HelloReader): Hello
   end
 end
@@ -1296,130 +1296,152 @@ local record Header
   need?: integer
 end
 
---- Whether the bytes of `data` from `at` are an alert record that holds a
---- warning, whatever its version, or nil while too few are there to say.
---- Between them, Go's and Java's servers skip one of any major version, and
---- nothing else of a major version that is not 3.
-local function warning_alert(data: string, at: integer): boolean?
-  for i, want in ipairs({ 21, -1, -1, 0, 2, 1 }) do
-    local got = data:byte(at + i - 1)
-    if got == nil then return nil end
-    if want >= 0 and got ~= want then return false end
-  end
-  return true
-end
-
 --- Whether the bytes of `data` from `at` are the start of an SSLv2-format
 --- ClientHello, or nil while too few are there to say: a two-byte header
---- with the top bit set, message type 1, and a version from SSL 3 up.
---- OpenSSL 3 takes one of major version 3, and GnuTLS 3 one of any from 3.
+--- with the top bit set and message type 1. Any version after them is
+--- one: GnuTLS 3 takes any major version from 3, and s2n reads the two
+--- bytes as one number (0.33 as TLS 1.2).
 local function sslv2_hello(data: string, at: integer): boolean?
-  local top, kind, major = data:byte(at), data:byte(at + 2), data:byte(at + 3)
+  local top, kind = data:byte(at), data:byte(at + 2)
   if top == nil then return nil end
   if top < 0x80 then return false end
   if kind == nil then return nil end
-  if kind ~= 1 then return false end
-  if major == nil then return nil end
-  return major >= 3
+  return kind == 1
 end
 
---- Whether the bytes of `data` from `at`, where a record ended, begin
---- another a server may read a hello from or skip, or nil while too few
---- are there to say: any TLS record of major version 3, a handshake record
---- of a ClientHello or a HelloRequest of any version and any length (Java
---- reads one past 2^14), a warning alert, or an SSLv2-format hello.
-local function record_follows(data: string, at: integer): boolean?
-  local have = #data - at + 1
-  if have < 1 then return nil end
-  local kind = String.byte_at(data, at)
-  if kind >= 0x80 then return sslv2_hello(data, at) end
-  if kind < 20 or kind > 24 then return false end
-  if have < 2 then return nil end
-  if data:byte(at + 1) == 3 then return true end
+--- Whether `kind` is a content type of TLS's records: a change_cipher_spec
+--- (20), an alert, a handshake, application data or a heartbeat (24).
+local function content_type(kind: integer): boolean
+  return kind >= 20 and kind <= 24
+end
+
+--- What some of a reader's bytes say of a hello.
+local record Seen
+  enum Says
+    --- One is there, or may come next.
+    "hello"
+    --- They are a record that a server may skip.
+    "skipped"
+    --- No server reads one.
+    "none"
+    --- They are too few to say.
+    "more"
+  end
+
+  says: Says
+  --- For "more", how many of the data's bytes saying takes.
+  need: integer
+end
+
+local NONE <const>: Seen = { says = "none", need = 0 }
+local HELLO <const>: Seen = { says = "hello", need = 0 }
+local SKIPPED <const>: Seen = { says = "skipped", need = 0 }
+
+--- Judges the bytes of `data` from `at` as a record of content type `kind`
+--- whose major version is not 3, of which servers skip a few and read on:
+--- an empty handshake record (NSS), a change_cipher_spec of a byte
+--- (wolfSSL), an alert that is not fatal (Go, Java; NSS of any level but 2)
+--- and an alert's first byte alone (s2n). A handshake record of a ClientHello or a HelloRequest is
+--- "hello". No server tried reads on past any other, whose bytes are
+--- more often another protocol's.
+local function other_version(data: string, at: integer, kind: integer): Seen
+  if kind == 23 or kind == 24 then return NONE end
+  local size = #data
+  -- The records skipped are short: the length's first byte settles most.
+  if size < at + 3 then return { says = "more", need = at + 3 } end
+  if kind ~= 22 and data:byte(at + 3) ~= 0 then return NONE end
+  if size < at + 4 then return { says = "more", need = at + 4 } end
+  local length = string.unpack(">I2", data, at + 3)
+  if kind == 22 and length == 0 or kind ~= 22 and length <= 1 then return SKIPPED end
+  if kind == 20 or kind == 21 and length ~= 2 then return NONE end
+  if size < at + 5 then return { says = "more", need = at + 5 } end
+  local first = String.byte_at(data, at + 5)
+  if kind == 21 then return if first ~= 2 then SKIPPED else NONE end end
+  return if first <= 1 then HELLO else NONE end
+end
+
+--- Whether a server may read a hello from what is at `at` of `data`, where
+--- a record it may have skipped ended: from an SSLv2-format hello, any
+--- record of major version 3, or one of another that [`other_version`]
+--- says so of or that may be skipped in its turn.
+local function hello_follows(data: string, at: integer): Seen
+  for _ = 1, MAX_RECORDS do
+    local kind = data:byte(at)
+    if kind == nil then return { says = "more", need = at } end
+    if kind >= 0x80 then
+      local hello = sslv2_hello(data, at)
+      if hello == nil then return { says = "more", need = at + 2 } end
+      return if hello then HELLO else NONE end
+    end
+    if not content_type(kind) then return NONE end
+    local major = data:byte(at + 1)
+    if major == nil then return { says = "more", need = at + 1 } end
+    if major == 3 then return HELLO end
+    local seen = other_version(data, at, kind)
+    if seen.says ~= "skipped" then return seen end
+    at = at + 5 + string.unpack(">I2", data, at + 3)
+  end
+  -- A walk this long is through records made to be walked.
+  return HELLO
+end
+
+--- Judges first bytes, at 1, that begin as a TLS record of content type
+--- `kind`: a server may skip one that holds no hello and read a hello after
+--- it, which the relay would carry unread. Nil where they are a handshake
+--- record that holds a ClientHello, or is too long to be one, which
+--- [`record_header`] judges. One that a hello may follow
+--- ([`hello_follows`]) is `malformed`, as is one that holds a hello after
+--- HelloRequests, which some server might skip; any other is `not_tls`.
+---
+--- The same bytes begin messages of other protocols, whose length is first
+--- with its little end (788 is 20 3 0 0, and 790 22 3 0 0); these pass, as
+--- what follows the record is none. Such a message is still refused where
+--- its bytes there read as one, where its sixth byte reads as a
+--- ClientHello's first, and, at the hello's deadline, where it is shorter
+--- than the record its first bytes announce.
+local function lone_record(data: string, kind: integer): Header?
+  local have = #data
+  local not_tls: Header = { refusal = { status = "not_tls", consumed = 0,
+    reason = ("bytes that begin as a TLS record of content type %d, and no hello after it"):format(kind) }, length = 0 }
+  if have < 2 then return { length = 0, need = 2 } end
+  if data:byte(2) ~= 3 then
+    local seen = other_version(data, 1, kind)
+    if seen.says == "more" then return { length = 0, need = seen.need } end
+    if seen.says == "none" then return not_tls end
+  end
+  if have < 5 then return { length = 0, need = 5 } end
+  local length = string.unpack(">I2", data, 4)
+  local why = ("a TLS record of content type %d before the ClientHello"):format(kind)
   if kind == 22 then
-    if have < 6 then return nil end
-    return String.byte_at(data, at + 5) <= 1
+    if length > 16384 then return nil end
+    why = "a handshake record of length 0"
+    if length > 0 then
+      if have < 6 then return { length = 0, need = 6 } end
+      local message = String.byte_at(data, 6)
+      if message == 1 then return nil end
+      why = ("handshake message type %d is not a ClientHello"):format(message)
+    end
+  elseif length > MAX_RECORD then
+    return not_tls
   end
-  return warning_alert(data, at)
-end
-
---- `not_tls` for a first record of content type `kind` that no other follows.
-local function lone_record(kind: integer): Header
-  return { refusal = { status = "not_tls", consumed = 0,
-    reason = ("a record whose first byte 0x%02x is not a TLS handshake record"):format(kind) }, length = 0 }
-end
-
---- Judges first bytes that may be a TLS record other than a handshake
---- (`kind` 20 to 24 at `pos`: an alert, a change_cipher_spec, application
---- data, a heartbeat). A server may skip one and read a hello after it,
---- which the relay would carry unread: OpenSSL skips an empty
---- change_cipher_spec of any minor version, Go or Java a warning alert of
---- each. So one that another record follows is `malformed`. The same
---- bytes also begin messages of other protocols (a little-endian length of
---- 788, 14 03 00 00), which are `not_tls` where what follows the record is
---- no record. Such a message is still refused where its bytes there read as
---- one, and, at the hello's deadline, where it is shorter than the record
---- its first bytes announce.
-local function other_record(data: string, pos: integer, kind: integer): Header
-  local have = #data - pos + 1
-  local not_tls = lone_record(kind)
-  local more: Header = { length = 0, need = have + 1 }
-  if have < 2 then return more end
-  if data:byte(pos + 1) ~= 3 then
-    local warning = warning_alert(data, pos)
-    if warning == nil then return more end
-    if not warning then return not_tls end
-  end
-  if have < 5 then return more end
-  local length = string.unpack(">I2", data, pos + 3)
-  if length > MAX_RECORD then return not_tls end
-  if have < 5 + length then return { length = 0, need = 5 + length + 1 } end
-  local follows = record_follows(data, pos + 5 + length)
-  if follows == nil then return more end
-  if not follows then return not_tls end
-  return { refusal = malformed(("a TLS record of content type %d before the ClientHello"):format(kind)), length = 0 }
-end
-
---- Judges first bytes at `pos` that begin as a handshake record: nil
---- where its message is a ClientHello, or its length no record's, which
---- [`record_header`] judges. A binary message whose length has 22 for its
---- low byte begins so too (790, 22 3 0 0). Any other is judged as
---- [`other_record`] judges one, by what follows it: `malformed` before
---- another record, or where a hello follows HelloRequests within it, as
---- some server might skip those, and `not_tls` otherwise. OpenSSL, GnuTLS,
---- Go and Java read no hello past a handshake message that is not one. A
---- binary message whose sixth byte is 1 is still refused, as a hello cut short.
-local function other_message(data: string, pos: integer): Header?
-  local have = #data - pos + 1
-  if have < 5 then return { length = 0 } end
-  local length = string.unpack(">I2", data, pos + 3)
-  if length > 16384 then return nil end
-  local why = "a handshake record of length 0"
-  if length > 0 then
-    if have < 6 then return { length = 0, need = 6 } end
-    local message = String.byte_at(data, pos + 5)
-    if message == 1 then return nil end
-    why = ("handshake message type %d is not a ClientHello"):format(message)
-    if have < 5 + length then return { length = 0, need = 5 + length } end
-    local at, past = pos + 5, pos + 5 + length
-    while at + 4 < past and data:sub(at, at + 3) == "\0\0\0\0" do
+  if have < 5 + length then return { length = 0, need = 5 + length } end
+  if kind == 22 then
+    local at = 6
+    while at + 4 <= 5 + length and data:sub(at, at + 3) == "\0\0\0\0" do
       at = at + 4
       if data:byte(at) == 1 then return { refusal = malformed(why), length = 0 } end
     end
   end
-  local follows = record_follows(data, pos + 5 + length)
-  if follows == nil then return { length = 0, need = have + 1 } end
-  if follows then return { refusal = malformed(why), length = 0 } end
-  return { refusal = { status = "not_tls", consumed = 0,
-    reason = "bytes that begin as a TLS handshake record and hold no ClientHello" }, length = 0 }
+  local follows = hello_follows(data, 6 + length)
+  if follows.says == "more" then return { length = 0, need = follows.need } end
+  return if follows.says == "hello" then { refusal = malformed(why), length = 0 } else not_tls end
 end
 
 --- The bytes of a TLS record header a reader has, judged as far as they
 --- go: a refusal, and the record's length once all five are there (0 until
---- then). A first record that is not a TLS handshake is `not_tls`, unless
---- it is another TLS record before a hello ([`other_record`],
---- [`other_message`]). A later
---- record that is no handshake is `malformed`.
+--- then). A first record that is not a TLS handshake is `not_tls`, unless a
+--- hello may follow it ([`lone_record`]). A later record that is no
+--- handshake is `malformed`.
 local function record_header(data: string, pos: integer, first: boolean): Header
   local have = #data - pos + 1
   local function wrong(why: string): relay_wire.Hello
@@ -1428,7 +1450,7 @@ local function record_header(data: string, pos: integer, first: boolean): Header
     end
     return malformed("a ClientHello continued by " .. why)
   end
-  -- A record that begins as a handshake is TLS whatever its legacy version
+  -- A record that holds a ClientHello is TLS whatever its legacy version
   -- says (RFC 8446 tells a receiver to ignore it), so one of a version this
   -- reader does not know is refused, never passed on unread.
   local function versioned(why: string): relay_wire.Hello
@@ -1442,26 +1464,23 @@ local function record_header(data: string, pos: integer, first: boolean): Header
   end
   local kind = String.byte_at(data, pos)
   -- An SSLv2-format ClientHello carries no server name, so it is judged as
-  -- a hello without one on its first four bytes (`consumed`), never passed
-  -- as not TLS. Other bytes of 0x80 or more first wait for the third (and
-  -- fourth) byte: a client that sends fewer and waits for the server
-  -- meets the hello's deadline.
+  -- a hello without one on its first three bytes (`consumed`), never passed
+  -- as not TLS. Other bytes of 0x80 or more first wait for the third: a
+  -- client that sends fewer and waits for the server meets the hello's
+  -- deadline.
   if first and kind >= 0x80 then
     local hello = sslv2_hello(data, pos)
     if hello == nil then return { length = 0 } end
     if hello then
-      return { refusal = { status = "no_sni", consumed = 4, reason = "an SSLv2-format ClientHello" }, length = 0 }
+      return { refusal = { status = "no_sni", consumed = 3, reason = "an SSLv2-format ClientHello" }, length = 0 }
     end
   end
-  if first and kind ~= 22 and kind >= 20 and kind <= 24 then
-    return other_record(data, pos, kind)
+  if first and content_type(kind) then
+    local judged = lone_record(data, kind)
+    if judged ~= nil then return judged end
   end
   if kind ~= 22 then
     return { refusal = wrong(("a record whose first byte 0x%02x is not a TLS handshake record"):format(kind)), length = 0 }
-  end
-  if first then
-    local other = other_message(data, pos)
-    if other ~= nil then return other end
   end
   if have < 2 then
     return { length = 0 }
@@ -1612,8 +1631,11 @@ function relay_wire.hello_reader(): relay_wire.HelloReader
       if final ~= nil then
         return final
       end
-      if st.records == 0 and (st.pending_len < 5 or table.concat(st.pending):byte(1) ~= 22) then
-        return finish({ status = "not_tls", consumed = 0, reason = "the bytes ended before a TLS handshake record began" })
+      if st.records == 0 then
+        local held = table.concat(st.pending)
+        if held:byte(1) ~= 22 or held:byte(6) ~= 1 then
+          return finish({ status = "not_tls", consumed = 0, reason = "the bytes ended before a ClientHello began" })
+        end
       end
       return finish(malformed("the bytes ended before the ClientHello did"))
     end,
