@@ -1018,7 +1018,7 @@ end
 
 --- The first object read comes from its own place in a pack's index: a
 --- malformed offset beside it is not met. What is read is checked by its
---- name, and a delta or a long object is read as any after the first.
+--- name, and a delta or a long object is read by the parsed index.
 local function test_a_read_of_one_object_reads_only_its_place_in_the_index(tmp: string)
   local PackIndex = require("internal.cosmic.git_pack_index")
   local zip = function(text: string): string return assert(Compress.encode("zlib", text)) end

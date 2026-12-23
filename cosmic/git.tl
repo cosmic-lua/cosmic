@@ -2730,8 +2730,9 @@ local function stored_entry(path: string, offset: integer, raw: string): (Stored
   return { code = kind_number, size = size, base_offset = base_offset, base_oid = base_oid, stream = raw:sub(at) }
 end
 
---- How many times [`Repository.peek_object`] looks before the packs'
---- indexes are parsed.
+--- The most times [`Repository.peek_object`] looks: enough for HEAD's
+--- commit, a tag on it and its tree. A caller that reads more is better
+--- served by the parsed indexes.
 local PEEKS <const> = 4
 --- The most bytes [`peek`] reads of an entry, and the most it expands to.
 local PEEK_BYTES <const> = 1 << 16
@@ -2839,9 +2840,9 @@ local class Repository is Git.Repo
     return found
   end
 
-  --- The object `oid` as the first pack that names it holds it, while the
-  --- packs' indexes are not parsed: that looks at every entry of each, and a
-  --- caller may want one commit. nil where a look is not enough, for
+  --- The object `oid` as the first pack that names it holds it, read with
+  --- no index parsed: parsing looks at every entry, and a caller may want
+  --- one commit. nil where a look is not enough, for
   --- [`find_packed`] to find the object or to say what is wrong.
   function peek_object(self, oid: string): Git.Object?
     if self.packs ~= nil or self.peeks >= PEEKS then return nil end
@@ -2851,13 +2852,16 @@ local class Repository is Git.Repo
       local found: mut {PackIndex.Names} = {}
       for _, dir in ipairs(self.object_dirs) do
         local listed, _ = sys.readdir(dir .. "/pack")
+        local sorted: mut {string} = {}
         for name in pairs(listed or {}) do
-          if name:find("%.idx$") then
-            local path = dir .. "/pack/" .. name
-            local idx, _ = Fs.read(path)
-            local pack = if idx ~= nil then (PackIndex.names(idx, path)) else nil end
-            if pack ~= nil then found[#found + 1] = pack end
-          end
+          if name:find("%.idx$") then sorted[#sorted + 1] = name end
+        end
+        table.sort(sorted)
+        for _, name in ipairs(sorted) do
+          local path = dir .. "/pack/" .. name
+          local idx, _ = Fs.read(path)
+          local pack = if idx ~= nil then (PackIndex.names(idx, path)) else nil end
+          if pack ~= nil then found[#found + 1] = pack end
         end
       end
       self.names = found
@@ -2971,7 +2975,7 @@ local class Repository is Git.Repo
     if loose == nil then return nil, ltrouble end
     local object: Git.Object? = if loose ~= false then loose else nil end
     if object == nil then
-      local peeked = self:peek_object(oid)
+      local peeked = if rescanned ~= true then self:peek_object(oid) else nil end
       if peeked ~= nil then return peeked end
       local stored = self:find_packed(oid)
       if stored ~= false then

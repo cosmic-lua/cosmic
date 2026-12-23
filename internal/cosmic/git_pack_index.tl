@@ -44,8 +44,7 @@ end
 
 --- What finds an object in the index `idx` (the bytes of the file at
 --- `idx_path`) of the pack beside it, or nil and why it is malformed. The
---- offsets are not looked at, which takes a read of every entry:
---- [`parse`] does that.
+--- offsets are not checked: that reads every entry, and [`parse`] does it.
 function PackIndex.names(idx: string, idx_path: string): (PackIndex.Bare) | (nil, string)
   if #idx < 8 + 1024 + 40 or idx:sub(1, 4) ~= "\255tOc" then
     return nil, "not a version 2 pack index"
