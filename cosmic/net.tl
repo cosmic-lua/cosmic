@@ -1480,7 +1480,8 @@ end
 --- done and the server verified; one that fails is closed, and its why
 --- returned. The failure keeps the errno of the system call that refused
 --- the connection ([`sys.ECONNREFUSED`]), and is of kind "timeout" once
---- `opts.timeout_ns` passes.
+--- `opts.timeout_ns` passes, or the system's own time to connect does
+--- ([`sys.ETIMEDOUT`]).
 ---
 ---     local client = assert(Tls.client())
 ---     local conn = assert(Net.connect(Net.tcp("93.184.215.14", 443),
@@ -1720,9 +1721,7 @@ local function race(left: Untried, port: integer, deadline: integer?, delay_ns: 
         racing.began[#racing.began + 1] = now
         if #racing.sockets > ATTEMPTS_MOST then
           local oldest = assert(table.remove(racing.sockets, 1))
-          local late = assert(table.remove(racing.places, 1))
-          failed[late] = assert(table.remove(racing.hosts, 1)) .. ": " .. Poll.TIMEOUT
-          errnos[late] = sys.ETIMEDOUT
+          failed[assert(table.remove(racing.places, 1))] = assert(table.remove(racing.hosts, 1)) .. ": " .. Poll.TIMEOUT
           table.remove(racing.began, 1)
           local _, _ = oldest:close()
         end
@@ -1983,8 +1982,8 @@ end
 --- cancelled task or, outside a task, once the innermost
 --- [`Signal.guard`] catches a signal ("interrupted"), and otherwise
 --- naming why each address failed, in the order they were tried, its
---- errno the last one's ([`sys.ECONNREFUSED`]; 0 where no system call
---- refused that one). A
+--- errno the last one's ([`sys.ECONNREFUSED`]; [`sys.ETIMEDOUT`], of kind
+--- "timeout" too; 0 where no system call refused that one). A
 --- `host` that is no string or empty, a port out of 1 to 65535, an
 --- `attempt_delay_ns` out of range or an address in `opts.addresses`
 --- that is not numeric raises.

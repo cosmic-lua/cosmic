@@ -1809,7 +1809,7 @@ local class Tcb
       local state = self.state
       local limit = if state == "SYN-SENT" or state == "SYN-RECEIVED" then MAX_SYNS - 1 else MAX_RETRIES end
       if self.retries > limit then
-        self:reset(if state == "SYN-SENT" then Poll.TIMEOUT else "connection timed out" end)
+        self:reset(if state == "SYN-SENT" or state == "SYN-RECEIVED" then Poll.TIMEOUT else "connection timed out" end)
         return
       end
       if self.snd_una ~= self.snd_max then
