@@ -2871,6 +2871,18 @@ local function test_an_alias_page_lists_nested_types_and_generic_methods(dir: st
       "  end",
       "  --- What does both, with a base of its base named again.",
       "  interface Both is Base.Writer, Base.Closing end",
+      "  --- What does both, its bases on lines of their own.",
+      "  interface Split is",
+      "    Base.Writer, -- The first.",
+      "    Base.Closing",
+      "  end",
+      "  --- What writes, with a member on its line.",
+      "  interface Line is Base.Writer width: integer end",
+      "  --- What holds words.",
+      "  record List is",
+      "    {string}",
+      "    count: integer",
+      "  end",
       "  --- One entry.",
       "  record Entry",
       "    --- Its path.",
@@ -2943,6 +2955,16 @@ local function test_an_alias_page_lists_nested_types_and_generic_methods(dir: st
   assert(both:find("as what writes does", 1, true), both)
   assert(page("Base.Both.close"):find("Closes it.", 1, true), page("Base.Both.close"))
   assert(page("Base.Both.say"):find("as what writes does", 1, true), page("Base.Both.say"))
+  -- The base list ends where the source ends it, on whatever line.
+  local split = page("Base.Split")
+  assert(split:find("interface Split is Base.Writer, Base.Closing\n", 1, true), split)
+  assert(split:find("Closes it.", 1, true) and split:find("as what writes does", 1, true), split)
+  assert(page("Base.Split.close"):find("Closes it.", 1, true), page("Base.Split.close"))
+  local line = page("Base.Line")
+  assert(line:find("interface Line is Base.Writer\n", 1, true) and
+      line:find("Closes it.", 1, true), line)
+  local list = page("Base.List")
+  assert(list:find("record List is {string}\n", 1, true), list)
   local box = page("Base.Box")
   assert(box:find("  methods:\n    map<T>(by: function(integer): T): T -- Each thing, mapped.\n    shut(): boolean -- Shuts it.",
     1, true), box)
