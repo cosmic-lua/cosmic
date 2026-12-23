@@ -417,6 +417,16 @@ local function test_global_pax_headers_keep_only_the_keys_the_reader_uses()
   assert(entry.kind == "other" and entry.mtime == 12345, entry.kind .. " " .. tostring(entry.mtime))
 end
 
+--- A pax time is read to its second, and one no integer holds is passed over.
+local function test_a_pax_mtime_past_64_bits_is_passed_over()
+  for text, want in pairs({ ["1.9"] = 1, ["-1.5"] = -2, ["1e300"] = 0, ["-1e300"] = 0, ["9223372036854775808"] = 0 }) do
+    local rec = pax_rec("mtime", text)
+    local entry = entry_of(Tar.reader(Stream.from_string(header("PaxHeaders/f", "x", #rec) .. padded(rec) ..
+        header("f", "0", 0) .. END)))
+    assert(entry.mtime == want and math.type(entry.mtime) == "integer", text .. ": " .. tostring(entry.mtime))
+  end
+end
+
 local function test_a_nul_byte_inside_a_gnu_long_name_is_refused()
   local name = "evil\0/../../x\0"
   local raw = header("././@LongLink", "L", #name) .. padded(name) .. header("f", "0", 0) .. END

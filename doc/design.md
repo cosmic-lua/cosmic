@@ -406,9 +406,11 @@ either direction.
 the global environment holds Lua's pure libraries and nothing that
 reaches outside the process: `string`, `table`, `math`, `utf8`,
 `coroutine`, and the base functions minus `dofile` and `loadfile`.
-`table.sort` with a comparator sorts a copy and writes it back: a
-comparator that changes the list is given only what the list held, and
-one that raises leaves the list as it was.
+`math.floor` and `math.ceil` return an integer or raise: Lua's return a
+float where no integer equals the result. `table.sort` with a comparator
+sorts a copy and writes it back: a comparator that changes the list is
+given only what the list held, and one that raises leaves the list as it
+was.
 `package` keeps `loaded`, `preload`, and `searchers`, and the one
 searcher reads the database. `path`, `cpath`, `loadlib`, and
 `searchpath` do not exist. reading or writing one raises an error that
