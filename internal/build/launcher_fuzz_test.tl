@@ -50,7 +50,8 @@ Test.policy{
 
 local BLOCK <const> = 16384
 
-local CORE <const> = "#!/bin/sh\necho core\n#" .. string.rep("x", 20000) .. "\n"
+--- Says too where the launcher told it that its bytes were hashed.
+local CORE <const> = "#!/bin/sh\necho core${COSMIC_PORTABLE_CORE_HASHED:+ hashed}\n#" .. string.rep("x", 20000) .. "\n"
 
 --- A program no launch may run, as long as the core, so its size does not give it away.
 local OTHER <const> = "#!/bin/sh\necho other\n#" .. string.rep("x", #CORE - 23) .. "\n"
@@ -103,20 +104,22 @@ end
 --- What follows the header: the stub, the core, and a database's first bytes.
 local PAYLOAD <const> = aligned(STUB, CORE_AT - STUB_AT) .. aligned(CORE, 2) .. "SQLite format 3\0"
 
---- How a launch ended: the core ran, or the launcher refused.
+--- How a launch ended: the core ran, told that the launcher had hashed it or not, or the launcher refused.
 local enum Ended
   "ran"
+  "ran hashed"
   "refused"
 end
 
 --- Runs `program` with `env`, and returns how it ended, or nil and what it did that no launch may.
 local function launch(program: string, env: {string:string}): Ended?, string
   local r, trouble = Child.run({ "/bin/sh", program }, { env = env, stdin = "null", stdout = "capture",
-    stderr = "capture", timeout_ns = Clock.seconds(20) })
+    stderr = "capture", timeout_ns = Clock.seconds(5) })
   if r == nil then return nil, "run: " .. tostring(trouble) end
-  if r.timed_out then return nil, "hung past 20 s" end
+  if r.timed_out then return nil, "hung past 5 s" end
   local said = r.stderr or ""
   if r.ok and r.stdout == "core\n" then return "ran", said end
+  if r.ok and r.stdout == "core hashed\n" then return "ran hashed", said end
   if r.code == 126 and r.stdout == "" and ("\n" .. said):find("\ncosmic portable: [^\n]+\n$") ~= nil then
     return "refused", said
   end
@@ -240,7 +243,7 @@ local function fuzz_a_damaged_header_runs_the_core_it_names_or_none(tmp: string)
       Fuzz.label(ended)
       local stray = left_behind(leaf, "")
       if stray ~= nil then return false, "left " .. stray .. " in the cache: " .. said end
-      if ended == "ran" and not whole(given) then
+      if ended ~= "refused" and not whole(given) then
         return false, "ran a core its header does not name"
       end
       if ended == "refused" and untouched(given) then
@@ -253,7 +256,7 @@ local function fuzz_a_damaged_header_runs_the_core_it_names_or_none(tmp: string)
       end
       return true, ""
     end,
-    requires = { "ran", "refused" },
+    requires = { "ran hashed", "refused" },
   })
 end
 
@@ -341,10 +344,11 @@ local function fill(leaf: string)
 end
 
 --- Does `damage` to the core's entry in `leaf` or to its stamp; `value` is
---- the bytes or the mode it leaves, `outside` a file elsewhere to link to.
+--- the bytes or the mode it leaves, `outside` a program elsewhere to link
+--- to, `newer` a file elsewhere dated after every entry.
 --- The stamp keeps its date: only startup writes one, and never after an
 --- entry it has not hashed.
-local function harm(leaf: string, damage: Damage, value: string, outside: string)
+local function harm(leaf: string, damage: Damage, value: string, outside: string, newer: string)
   local entry = leaf .. "/" .. entry_name()
   local stamp = leaf .. "/.verified-" .. entry_name()
   local there = sys.lstat(entry)
@@ -386,7 +390,7 @@ local function harm(leaf: string, damage: Damage, value: string, outside: string
     put_stamp(value)
   elseif damage == "link the stamp elsewhere" then
     clear(stamp)
-    assert(Fs.symlink(outside, stamp))
+    assert(Fs.symlink(newer, stamp))
   elseif damage == "make the stamp a directory" then
     clear(stamp)
     assert(Fs.mkdirs(stamp))
@@ -414,6 +418,10 @@ local function fuzz_a_damaged_cache_gives_the_core_or_a_refusal(tmp: string): Fu
   assert(Fs.write(outside, OTHER, 0x140))
   -- Older than any stamp, so its date does not give it away.
   assert(Fs.set_mtime(outside, Clock.now_ns() // Clock.seconds(1) - 7200))
+  -- Newer than any entry, so only being a link gives it away as a stamp.
+  local newer = tmp .. "/newer"
+  assert(Fs.write(newer, ""))
+  assert(Fs.set_mtime(newer, Clock.now_ns() // Clock.seconds(1) + 7200))
   return Fuzz.target({
     name = "launcher cache",
     gen = gen_cache,
@@ -431,7 +439,7 @@ local function fuzz_a_damaged_cache_gives_the_core_or_a_refusal(tmp: string): Fu
         local damage = support.nth(fields, i)
         locked = locked or damage == "leave a repair lock"
         for _, known in ipairs(DAMAGES) do
-          if known == damage then harm(leaf, known, support.nth(fields, i + 1), outside) end
+          if known == damage then harm(leaf, known, support.nth(fields, i + 1), outside, newer) end
         end
       end
       local entry = leaf .. "/" .. entry_name()
@@ -439,10 +447,14 @@ local function fuzz_a_damaged_cache_gives_the_core_or_a_refusal(tmp: string): Fu
       local mode = support.nth(fields, 2)
       local private = mode ~= "0770" and mode ~= "1777"
       local before = state_of(leaf)
+      local first = sys.lstat(entry)
+      -- Nothing is wrong with the entry itself, whatever else is in the leaf.
+      local sound = first ~= nil and first.kind == "file" and first.mode & 0xfff == 0x140 and Fs.read(entry) == CORE
       assert(Fs.chmod(leaf, assert(math.tointeger(tonumber(mode, 8)))))
       local env: mut {string:string} = { PATH = "/usr/bin:/bin" }
       env[if under_home then "HOME" else "COSMIC_PORTABLE_CACHE" end] = if under_home then home else leaf end
       local ended, said = launch(program, env)
+      local left = assert(sys.lstat(leaf)).mode & 0x1ff
       assert(Fs.chmod(leaf, 0x1c0))
       if ended == nil then return false, said end
       Fuzz.label(ended)
@@ -454,26 +466,35 @@ local function fuzz_a_damaged_cache_gives_the_core_or_a_refusal(tmp: string): Fu
       if locked and not assert(Fs.status(leaf .. "/" .. lock)).exists then
         return false, "took another's lock"
       end
+      -- A leaf under HOME may be given the sticky bit, and no leaf another bit.
+      if ("%03o"):format(left) ~= mode:sub(2) then
+        return false, ("left mode %03o on a leaf of mode %s: %s"):format(left, mode, said)
+      end
       if mode == "0500" and state_of(leaf) ~= before then
         return false, "changed a read-only cache: " .. said
       end
-      if ended == "ran" then
+      if ended ~= "refused" then
+        -- Its stamp spares it the hash, so startup, told of one, would skip its own.
+        if ended == "ran hashed" and #fields == 2 then
+          return false, "claimed a hash it did not make"
+        end
         local there = assert(sys.lstat(entry))
         if there.kind ~= "file" or Fs.read(entry) ~= CORE then
           return false, "ran, with other bytes cached"
         end
-        -- A warm start under HOME reads neither mode: they are startup's to check.
-        if not under_home and there.mode & 0xfff ~= 0x140 then
+        -- A warm start, under HOME in a sticky leaf, reads neither mode: they are startup's to check.
+        local warm = under_home and mode:sub(1, 1) == "1"
+        if not warm and there.mode & 0xfff ~= 0x140 then
           return false, "ran an entry that is not 0500"
         end
-        if not under_home and not private then return false, "ran from a leaf others can write" end
-      elseif private and #fields == 2 then
-        return false, "refused an undamaged cache: " .. said
+        if not warm and not private then return false, "ran from a leaf others can write" end
+      elseif private and sound then
+        return false, "refused a sound entry: " .. said
       elseif private and mode ~= "0500" and not locked and not stuck then
         return false, "refused a cache it can repair: " .. said
       end
       return true, ""
     end,
-    requires = { "ran", "refused", "repaired" },
+    requires = { "ran", "ran hashed", "refused", "repaired" },
   })
 end
