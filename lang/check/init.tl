@@ -200,7 +200,7 @@ local record Check
     --- them, by the id of the literal's node: what the code generator writes before the fields given after the spread.
     spreads: {integer: {string}}
     --- The generic `for` statements that loop over the values of an array (`for x in list do`), by the id of the
-    --- statement: what the code generator writes as a loop over `ipairs(list)`.
+    --- statement: what the code generator writes as a loop over the indexes of the list.
     lists: {integer: boolean}
     --- The record whose function each method call calls, by the id of the call (`v:m(...)` of `function R.m(self: R, ...)`, a
     --- record that is no generic one): what the code generator writes as the call `R.m(v, ...)`, since a record's value holds
