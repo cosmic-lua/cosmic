@@ -14,6 +14,9 @@
 --- - `agent` is the home of the agent's programs. `cosmic agent policy
 ---   clear-home` empties it, and `clean` does not. `evals` holds results,
 ---   and `clean` leaves it too.
+--- - `temp-cores` is what `cores` is for a run where neither
+---   `HOME` nor `XDG_CACHE_HOME` is an absolute path, in `TMPDIR` or `/tmp`. `clean` leaves it: remove it
+---   yourself.
 --- - A name that starts with `$` is a variable that puts a cache at a path
 ---   you chose. `clean` does not remove that path.
 ---

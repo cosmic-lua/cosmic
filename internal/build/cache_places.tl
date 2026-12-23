@@ -99,7 +99,7 @@ local zig_dirs <const>: {string} = { "^[bchopz]$", "^tmp$", "^args$", "^cosmic%-
 --- [`internal.build.shared_compiles`] and [`internal.build.check_memo`] (`build`),
 --- [`internal.build.shared_verdicts`], [`internal.build.standalone`], [`cmd.cosmic.version`], internal/build/zig.tl,
 --- [`internal.build.vendor`], [`internal.build.vendor_libs`], [`bin/cosmic-bootstrap`] and [`bin/cosmic`] (`outputs`).
---- A new one is added here.
+--- A new one is added here, or to `kept`, which [`internal.build.tree_checks.readers`]' `cache_names` holds the tree to.
 --- A database has SQLite's files and copies that were set aside beside it.
 local shared: {Shared} = {
   { name = "cores", variable = "COSMIC_PORTABLE_CACHE", files = { "^core%-[%x%-]+$" }, dirs = {} },
@@ -118,6 +118,12 @@ local shared: {Shared} = {
     "^Scripts%.txt$", "^urltestdata%.json$" } },
   { name = "vendor-libs", files = { "^" .. ("%x"):rep(64) .. "%.tar%.zst$" }, dirs = { "^" .. ("%x"):rep(64) .. "$" } },
   { name = "bootstrap", files = { "^cosmic%-%x+$", "^entry%-%x+$" }, dirs = { "^outputs$" } },
+}
+
+--- The caches that `clean` leaves, each with why: no run makes again what they hold.
+local kept: {{ name: string, why: string }} = {
+  { name = "agent", why = "it holds the agent's home; `cosmic agent policy clear-home` empties it" },
+  { name = "evals", why = "it holds the results of evals, which nothing makes again" },
 }
 
 --- What a directory set aside to be removed has after its name, before the process's id.
@@ -286,6 +292,20 @@ local function shared_path(one: Shared, environment: {string:string}): string?
   return named
 end
 
+--- The launcher's cache of cores for a start where neither `$XDG_CACHE_HOME` nor `$HOME` is an absolute path, as
+--- [`internal.build.launcher`] names it: in `$TMPDIR`, or in /tmp. Nil where that is no directory of this user's,
+--- which the launcher would refuse, or where `$COSMIC_PORTABLE_CACHE` names it, which is listed as that.
+local function temp_cores(environment: {string:string}): string?
+  local given = environment["TMPDIR"] or ""
+  local parent = if given:sub(1, 1) == "/" then given:gsub("/+$", "") else "/tmp" end
+  local path = parent .. "/cosmic-cores-" .. tostring(sys.getuid())
+  local st, _ = sys.lstat(path)
+  if st == nil or st.kind ~= "dir" or st.uid ~= sys.getuid() then return nil end
+  local moved = environment["COSMIC_PORTABLE_CACHE"] or ""
+  if moved:sub(1, 1) == "/" and resolved(moved) == resolved(path) then return nil end
+  return path
+end
+
 --- The places that are there, for the project at `root`: its build directory, the shared caches, then what `clean`
 --- leaves unless told. `environment` is this process's own where nil.
 function cache_places.list(root: string, environment?: {string:string}): Found
@@ -329,10 +349,12 @@ function cache_places.list(root: string, environment?: {string:string}): Found
     out[#out + 1] = { name = "trees", path = base, rule = "named",
       why = "the build directories of other projects; `cosmic cache clean trees` removes them", files = {}, uses = uses }
   end
-  for _, one in ipairs({
-      { name = "agent", why = "it holds the agent's home; `cosmic agent policy clear-home` empties it" },
-      { name = "evals", why = "it holds the results of evals, which nothing makes again" },
-  }) do
+  local cores = temp_cores(variables)
+  if cores ~= nil then
+    out[#out + 1] = { name = "temp-cores", path = cores, rule = "kept", files = {}, uses = {},
+      why = "it is in a directory for temporary files, so remove it yourself" }
+  end
+  for _, one in ipairs(kept) do
     local path, _ = Fs.cache_dir(one.name, { environment = variables, make = false })
     if path ~= nil and there(path) then
       out[#out + 1] = { name = one.name, path = path, rule = "kept", why = one.why, files = {},
@@ -551,6 +573,18 @@ end
 function cache_places.names(): {string}
   local out: mut {string} = { "tree", "trees" }
   for _, one in ipairs(shared) do
+    out[#out + 1] = one.name
+  end
+  return out
+end
+
+--- Every name that a module of cosmic may give [`Fs.cache_dir`].
+function cache_places.known(): {string}
+  local out: mut {string} = { "trees" }
+  for _, one in ipairs(shared) do
+    out[#out + 1] = one.name
+  end
+  for _, one in ipairs(kept) do
     out[#out + 1] = one.name
   end
   return out

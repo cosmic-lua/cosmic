@@ -3,7 +3,7 @@
 --- module, no two doc anchors sharing a name, every
 --- reader of the compiler's identity named, every reader of a meta row
 --- a key leaves out named in internal/build/meta_keys.tl, every familiar command
---- finding what stands in for it, every docs query a compile advertises
+--- finding what stands in for it, every shared cache one that `cosmic cache` lists, every docs query a compile advertises
 --- resolved, no module that words a failure absent from the error
 --- catalog, every exported function used somewhere or naming its
 --- caller (`@entry`), every quieted method one a module declares, every member

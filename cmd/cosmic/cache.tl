@@ -128,6 +128,9 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
       if word == "agent" then
         return refuse("`cosmic agent policy clear-home` empties the agent's home")
       end
+      if word == "temp-cores" then
+        return refuse("temp-cores is in a directory for temporary files; remove the path that `cosmic cache` lists yourself")
+      end
       local found = false
       for _, name in ipairs(known) do
         found = found or name == word
