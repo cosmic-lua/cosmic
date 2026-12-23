@@ -620,7 +620,7 @@ local function current(what: string, level: integer): State
   if loop.closing == true then
     error("poll: " .. what .. " while Poll.run closes its tasks", level + 1)
   end
-  local task = loop.tasks[coroutine.running()] -- checked: field_unknown -- untyped: call
+  local task = loop.tasks[coroutine.running()]
   if task == nil then error("poll: " .. what .. " outside a task's own coroutine", level + 1) end
   if task.killed then error("poll: " .. what .. " while its task is killed", level + 1) end
   return task
@@ -635,12 +635,14 @@ local function settle_in(task: State, w: Wait): boolean, string
     if task.cancelled and task.shields == 0 then wake(task.loop, w, Poll.CANCELLED) end
   end
   task.waiting = true
-  local why = coroutine.yield(w) -- checked: field_unknown -- untyped: call
+  coroutine.yield()
+  -- The run clears `waiting` before it resumes a task ([`step`]), so where it is still set, other code did.
+  local strayed = task.waiting
   task.waiting = false
-  if w.done ~= true then error("poll: a task was resumed other than by Poll.run", 2) end
+  if strayed or w.done ~= true then error("poll: a task was resumed other than by Poll.run", 2) end
+  local why = task.woken_why
   if why == "" then return true, "" end
-  if why is string then return false, why end
-  error("poll: a task was resumed other than by Poll.run", 2)
+  return false, why
 end
 
 --- Has `task` wait in `w`, bounded by `timeout_ns`, and returns what ends
@@ -733,12 +735,11 @@ end
 
 --- What a run keeps of a task, which `spawn` returns.
 local class State is Poll.Task
-  co: thread -- declared: thread_type
+  co: Coroutine
   --- The run the task belongs to: a handle kept past it behaves as a
   --- task that has ended.
   loop: Loop
-  mut started: boolean
-  --- Set while the task is yielded in one of this module's waits.
+  --- Set while the task is yielded in one of this module's waits, until the run resumes it.
   mut waiting: boolean
   mut ended: boolean
   --- Set for a task killed, or one a failed run closed where it waited.
@@ -843,7 +844,7 @@ end
 
 --- A run's state while [`Poll.run`] runs; nil otherwise.
 local record Loop
-  tasks: mut {thread: State} -- declared: thread_type
+  tasks: mut {Coroutine: State}
   mut live: integer
   --- The tasks to resume, each once: a task is parked in one wait, which
   --- wakes it once, and what it returns is kept on the task.
@@ -929,7 +930,7 @@ end
 local function waiting_task(what: string, level: integer): State?
   local active = ongoing.loop
   if active == nil then return nil end
-  local task = active.tasks[coroutine.running()] -- checked: field_unknown -- untyped: call
+  local task = active.tasks[coroutine.running()]
   if task == nil then return nil end
   if active.closing == true then
     error("poll: " .. what .. " while Poll.run closes its tasks", level + 1)
@@ -1084,7 +1085,7 @@ end
 local function own_task(): State?
   local loop = ongoing.loop
   if loop == nil or loop.closing == true then return nil end
-  return loop.tasks[coroutine.running()] -- checked: field_unknown -- untyped: call
+  return loop.tasks[coroutine.running()]
 end
 
 --- [`Poll.ready`] where no task can wait: holds the thread in
@@ -1348,7 +1349,7 @@ end
 local function start(fn: function()): Poll.Task
   local loop = running()
   local state: State = {
-    co = coroutine.create(fn), loop = loop, started = false, waiting = false,
+    co = coroutine.create(fn), loop = loop, waiting = false,
     ended = false, killed = false, cancelled = false, shields = 0, parked = nil, joiners = {},
     woken_why = "", notice = nil, watch = nil, timer_slot = 0, timer_at = 0, timer_seq = 0 }
   loop.tasks[state.co] = state
@@ -1397,7 +1398,7 @@ end
 --- is already ending with an error of its own.
 local function close_all()
   running().closing = true
-  local cos: mut {thread} = {} -- declared: thread_type
+  local cos: mut {Coroutine} = {}
   for co in pairs(running().tasks) do
     cos[#cos + 1] = co
   end
@@ -1410,18 +1411,12 @@ local function close_all()
   end
 end
 
---- Resumes `task` with why its wait failed, "" for not, and settles what it did next:
---- ended, parked in a wait, or raised.
-local function step(task: State, why: string)
+--- Resumes `task`, whose wait returns by its `woken_why`, and settles what it did next: ended, parked in a wait, or
+--- raised.
+local function step(task: State)
   local loop = task.loop
-  loop.held_since, loop.resumed = nil, task
-  local resumed, err: boolean, any
-  if task.started then
-    resumed, err = coroutine.resume(task.co, why)
-  else
-    task.started = true
-    resumed, err = coroutine.resume(task.co)
-  end
+  loop.held_since, loop.resumed, task.waiting = nil, task, false
+  local resumed, err: boolean, any = coroutine.resume(task.co)
   if not resumed then
     -- The stack the error was raised from is the task's, which resume
     -- leaves in place until the coroutine is closed.
@@ -1699,7 +1694,7 @@ local function turn()
     for _, wakened in ipairs(batch) do
       -- One killed by a task earlier in the batch is passed by.
       if not wakened.ended then
-        step(wakened, wakened.woken_why)
+        step(wakened)
       else
         local notice_lost = wakened.notice
         if notice_lost ~= nil then notice_lost:notify_one() end

@@ -1917,8 +1917,8 @@ function Variance.of(j: Relation.Judge, decl: Types.Decl): {integer: integer}
       break
     end
   end
-  -- A parameter the body does not use is invariant: an opaque declaration (`Coroutine<Y, R, S>`) or a tag
-  -- (`Tagged<Meters>`) means it by its name alone.
+  -- A parameter the body does not use is invariant: a tag (`Tagged<Meters>`)
+  -- means it by its name alone.
   for i = 1, #body.tparams do
     if current[i] == 0 then
       current[i] = INVARIANT
