@@ -968,10 +968,12 @@ local read: mut {{Node}: {Function}} = setmetatable({}, { __mode = "k" }) -- dec
 local function functions(decls: {Node}): {Function}
   local known = read[decls]
   if known ~= nil then return known end
-  -- The first header declaration of each function, by name.
+  -- The first header declaration of each function, by name. A `_wuffs.h` is no header in this: it is the C that the
+  -- Wuffs compiler made for the one file that includes it ([`internal.build.wuffs_parsers`]).
   local prototypes: mut {string: Node} = {}
   for _, decl in ipairs(decls) do
-    if decl.kind == "FunctionDecl" and String.ends_with(decl.file or "", ".h") then
+    local file = decl.file or ""
+    if decl.kind == "FunctionDecl" and String.ends_with(file, ".h") and not String.ends_with(file, "_wuffs.h") then
       local name = name_of(decl)
       if name ~= nil and prototypes[name] == nil then prototypes[name] = decl end
     end

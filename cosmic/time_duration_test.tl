@@ -42,5 +42,9 @@ local function test_a_duration_writes_the_text_it_reads()
   assert(Time.format_duration(duration("0s")) == "0s")
   assert(Time.format_duration({ months = 14 }) == "14mo")
   assert(Time.format_duration(duration("1.500s")) == "1.5s")
+  assert(Time.format_duration(duration("-1.5s")) == "-1.5s")
+  assert(Time.format_duration({ ns = -1 }) == "-0.000000001s")
+  assert(Time.format_duration({ ns = math.mininteger }) == "-2562047h47m16.854775808s")
+  assert(Time.format_duration({ days = math.mininteger }) == "-9223372036854775808d")
   Test.raises(function() Time.format_duration({ days = 1, months = -1 }) end) -- mixed signs
 end

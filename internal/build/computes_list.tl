@@ -22,6 +22,7 @@ local raw <const>: {string: boolean} = {
   ["internal.cosmic.compress"] = true,
   ["internal.cosmic.csv"] = true,
   ["internal.cosmic.errnos"] = true,
+  ["internal.cosmic.hpack"] = true,
   ["internal.cosmic.html"] = true,
   ["internal.cosmic.json"] = true,
   ["internal.cosmic.protobuf"] = true,
