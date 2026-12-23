@@ -1614,13 +1614,8 @@ function reboot.stale_exit(argv: {string}, reads?: boolean, root?: string,
     end
   end
   if not fresh then
-    -- TODO: a reader stages here with its own code before it knows
-    -- whether the tool is stale, so a stale reader writes stage rows,
-    -- the TODO index among them, while another run's `cosmic test`
-    -- holds the rebuild lock, before `serialize` finds it held. It waits
-    -- on the tree's fingerprint taken without a stage (from the files'
-    -- stats against the rows), so a reader that finds the tool stale and
-    -- the lock held goes on before it writes.
+    -- What tells a stale tool is the staged rows, so a stale reader writes them even where another run holds the rebuild
+    -- lock, which `serialize` finds only after it.
     local staged, stage_trouble = work.stage(handle, standing)
     if staged == nil then
       log:complain(closing(handle, stage_trouble))
