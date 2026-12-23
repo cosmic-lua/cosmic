@@ -113,14 +113,49 @@ test_child.register("overlay", function(args: {string}): integer
   return 0
 end)
 
---- What hides a part of an overlay's upper directory `args[1]/up`, by the
---- name in `args[3]`: the overlay itself, mounted within it (`within`), on it
---- (`on`) or above it (`above`, where `up/at` is the upper directory); a file system beneath it (`beneath`); or a bind of a directory on
---- itself, which hides nothing (`same`); or two file systems (`two`). Prints
---- what the fake says of a grant of the path `args[5]` with a cap of each of
---- `args[4]`, or `skip=<why>`. MS_BIND 0x1000.
+--- The files the cases of `hidden` are about, beneath `base`.
+local function lay_out(base: string)
+  for _, dir in ipairs({ "up/at/deep", "up/clear", "low/at", "work", "shown", "linked", "alone", "apart",
+      "up/kept", "up/tied", "up/pair", "up/plain", "up/far", "free" }) do
+    assert(Fs.mkdirs(base .. "/" .. dir))
+    searchable.open(base .. "/" .. dir)
+  end
+  assert(Fs.write(base .. "/linked/file", "kept"))
+  assert(sys.link(base .. "/linked/file", base .. "/up/at/deep/other"))
+  assert(Fs.write(base .. "/alone/file", "kept"))
+  assert(sys.link(base .. "/alone/file", base .. "/apart/file"))
+  assert(Fs.write(base .. "/up/kept/file", "kept"))
+  assert(Fs.write(base .. "/up/plain/file", "plain"))
+  assert(Fs.write(base .. "/up/far/file", "kept"))
+  assert(sys.link(base .. "/up/far/file", base .. "/free/file"))
+  assert(Fs.write(base .. "/up/tied/file", "kept"))
+  assert(sys.link(base .. "/up/tied/file", base .. "/up/pair/file"))
+end
+
+--- Lays its files out ([`lay_out`]) on a file system of its own at
+--- `args[1]/own`, which no other mount shows, though one at `args[1]/again`
+--- shows the empty directory beneath it, and mounts an overlay of `own/up` there. What hides a part of that upper directory goes
+--- by the name in `args[3]`: the overlay itself, mounted within it
+--- (`within`), on it (`on`) or above it (`above`, where `up/at` is the upper
+--- directory); a file system beneath it (`beneath`), or two (`two`); or a
+--- bind of a directory on itself, which hides nothing (`same`). Prints what
+--- the fake says of a grant of the path `args[5]` with a cap of each of
+--- `args[4]`, or `skip=<why>`. CLONE_NEWNS 0x20000; MS_REC|MS_PRIVATE
+--- 0x44000; MS_BIND 0x1000.
 test_child.register("hidden", function(args: {string}): integer
-  local base, fake, case = args[1]!, args[2]!, args[3]!
+  local base, fake, case = args[1]! .. "/own", args[2]!, args[3]!
+  local apart, trouble_apart = testing.unshare(0x20000)
+  if apart then apart, trouble_apart = testing.mount(nil, "/", nil, 0x44000) end
+  if apart then
+    apart, trouble_apart = testing.mount(args[1]!, args[1]! .. "/again", nil, 0x1000)
+  end
+  if apart then apart, trouble_apart = testing.mount("tmpfs", base, "tmpfs", 0) end
+  if not apart then
+    print("skip=" .. tostring(trouble_apart))
+    return 0
+  end
+  searchable.open(base)
+  lay_out(base)
   local at = if case == "within" then "up/at" elseif case == "on" or case == "above" then "up" else "shown" end
   local why = overlaid(base, if case == "above" then "up/at" else "up" end, at)
   local over: mut {string} = {}
@@ -155,21 +190,11 @@ local function test_a_grant_that_writes_what_a_mount_hides_of_its_source_is_refu
   searchable.open(tmp)
   local base = assert(sys.realpath(tmp))
   local fake = assert(Fake.build(base .. "/fake", "internal.build.caps_closed_fake"))
-  for _, dir in ipairs({ "up/at/deep", "up/clear", "low/at", "work", "shown", "linked", "alone", "apart",
-      "up/kept", "up/tied", "up/pair", "up/plain" }) do
-    assert(Fs.mkdirs(base .. "/" .. dir))
-    searchable.open(base .. "/" .. dir)
-  end
-  assert(Fs.write(base .. "/linked/file", "kept"))
-  assert(sys.link(base .. "/linked/file", base .. "/up/at/deep/other"))
-  assert(Fs.write(base .. "/alone/file", "kept"))
-  assert(sys.link(base .. "/alone/file", base .. "/apart/file"))
-  assert(Fs.write(base .. "/up/kept/file", "kept"))
-  assert(Fs.write(base .. "/up/plain/file", "plain"))
-  assert(Fs.write(base .. "/up/tied/file", "kept"))
-  assert(sys.link(base .. "/up/tied/file", base .. "/up/pair/file"))
+  assert(Fs.mkdirs(base .. "/own"))
+  assert(Fs.mkdirs(base .. "/again"))
   -- A case, its caps, its grant, and what is said: "" that the cap is held.
-  local hides = ", which the mount at " .. base .. "/up"
+  local own = base .. "/own"
+  local hides = ", which the mount at " .. own .. "/up"
   local cases: {{string}} = {
     { "within", "linked", "up/at", hides .. "/at hides" },
     { "within", "linked", "up/at/at", hides .. "/at hides" },
@@ -178,15 +203,16 @@ local function test_a_grant_that_writes_what_a_mount_hides_of_its_source_is_refu
     { "on", "linked", "up", hides .. " hides" },
     -- What the overlay shows is read there: a name of a file not all of whose names are found is refused.
     { "on", "up/kept", "up/plain", "" },
-    { "on", "up/kept", "up", "up/at/deep/other, a file with 2 names" },
-    { "on", "up/tied", "up", "another name of " .. base .. "/up/tied/file" },
+    { "on", "up/kept", "up", ", a file with 2 names, and a cap holds files of " .. own .. "/up/kept" },
+    { "on", "up/tied", "up", "another name of " .. own .. "/up/tied/file" },
+    { "on", "up/far", "free", "free/file, a file with 2 names" },
     { "above", "linked", "up", hides .. " hides" },
     { "above", "linked", "up/deep", hides .. " hides" },
     { "beneath", "linked", "shown", hides .. "/at hides" },
     { "beneath", "linked", "shown/at/deep", hides .. "/at hides" },
     { "beneath", "linked", "shown/clear", "" },
-    { "same", "linked", "shown", "another name of " .. base .. "/linked/file" },
-    { "same", "linked", "shown/at/deep", "another name of " .. base .. "/linked/file" },
+    { "same", "linked", "shown", "another name of " .. own .. "/linked/file" },
+    { "same", "linked", "shown/at/deep", "another name of " .. own .. "/linked/file" },
     { "same", "alone", "shown", "" },
     { "two", "linked shown/clear", "shown", hides .. "/at hides" },
     { "two", "linked shown/at", "shown", hides .. "/clear hides" },

@@ -1746,7 +1746,8 @@ end
 --- whether a write there leaves the cap's files as they are (`copied`);
 --- whether a FUSE mount led to it by a name (`crossed`); and, for a source,
 --- its path as the mount names it (`source`), and whether it is where the
---- cap's files are rather than all that may hold them (`exact`).
+--- cap's files are rather than all that may hold them (`exact`), and is the
+--- place its name leads to (`nearest`: [`Source`]).
 local record Holding
   place: Place
   through: {string:boolean}
@@ -1755,6 +1756,7 @@ local record Holding
   crossed: boolean
   source?: string
   exact?: boolean
+  nearest?: boolean
 end
 
 --- Another name of a cap ([`cap_aliases`]); whether a write there is
@@ -1776,13 +1778,15 @@ local record Unseen
 end
 
 --- A host path the file system `dev` of type `kind` shows ([`Mount`]'s
---- `sources`), a place it may be, whether it is a file (a loop device's),
---- and whether a write to the file system changes it in place.
+--- `sources`), a place it may be, whether that is the one its name leads to
+--- but for the file system's own mounts (`nearest`), rather than one a mount
+--- there hides, whether it is a file (a loop device's), and whether a write to the file system changes it in place.
 local record Source
   dev: string
   kind: string
   path: string
   place: Place
+  nearest: boolean
   is_file: boolean
   written: boolean
 end
@@ -1865,8 +1869,8 @@ local function shown_by(mounts: {Mount}): Shown
       for _, one in ipairs(first.written) do
         written = written or one == path
       end
-      for _, place in ipairs(source_places(path, dev, by_point)) do
-        local source: Source = { dev = dev, kind = kind, path = path, place = place, is_file = is_file,
+      for nth, place in ipairs(source_places(path, dev, by_point)) do
+        local source: Source = { dev = dev, kind = kind, path = path, place = place, nearest = nth == 1, is_file = is_file,
           written = written }
         put(sources, dev, source)
         put(at_place, place_key(place.dev, place.file), source)
@@ -1939,10 +1943,10 @@ local function cap_aliases(at: string, shown: Shown): ({Alias}, {Unseen})
     return out
   end
   -- Where a cap's place is on its way: a source of the file system it is on.
-  local function behind(from: Holding, dev: string, file: string, source: string, exact: boolean)
+  local function behind(from: Holding, dev: string, file: string, source: string, exact: boolean, nearest: boolean)
     if from.through[dev] ~= nil then return end
     add({ place = { dev = dev, file = file }, through = passed(from, from.place.dev), behind = true, copied = false,
-      crossed = false, source = source, exact = exact })
+      crossed = false, source = source, exact = exact, nearest = nearest })
   end
   -- What shows a cap's place: `file` of the file system `source` is of.
   local function shows(from: Holding, source: Source, file: string, by_name: boolean)
@@ -1984,13 +1988,13 @@ local function cap_aliases(at: string, shown: Shown): ({Alias}, {Unseen})
     end
     for _, source in ipairs(sources) do
       if source.is_file or not kept then
-        behind(from, source.place.dev, source.place.file, source.path, source.is_file)
+        behind(from, source.place.dev, source.place.file, source.path, source.is_file, source.nearest)
       else
-        behind(from, source.place.dev, joined(source.place.file, tail), joined(source.path, tail), true)
+        behind(from, source.place.dev, joined(source.place.file, tail), joined(source.path, tail), true, source.nearest)
         if source.kind ~= "overlay" then
           local place = place_of(joined(source.path, tail), shown.by_point)
           if place ~= nil then
-            behind(from, place.dev, place.file, joined(source.path, tail), true)
+            behind(from, place.dev, place.file, joined(source.path, tail), true, true)
           end
         end
       end
@@ -2025,7 +2029,8 @@ local function cap_aliases(at: string, shown: Shown): ({Alias}, {Unseen})
     i = i + 1
   end
   local out: mut {Alias} = {}
-  -- By its path, whether each source is shown in one of the places it may be.
+  -- By its path, whether each source is shown where its name leads: a mount that shows what is hidden there shows
+  -- another directory.
   local source_shown: mut {string:boolean} = {}
   for _, each in ipairs(found) do
     for _, name in ipairs(names(each.place)) do
@@ -2037,7 +2042,7 @@ local function cap_aliases(at: string, shown: Shown): ({Alias}, {Unseen})
         out[#out + 1] = { path = name, copied = each.copied, made_of = made_of,
           exact = each.exact ~= false }
         -- A bind of a part of it shows that part alone.
-        if made_of and each.source ~= nil and here!.file == each.place.file then
+        if made_of and each.source ~= nil and each.nearest == true and here!.file == each.place.file then
           source_shown[each.source] = true
         end
       end
