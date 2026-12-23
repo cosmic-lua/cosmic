@@ -684,8 +684,8 @@ end
 --- public repository's). It is asked for at its API URL, made from its
 --- id, with the token; GitHub's redirect to its blob store is followed
 --- once, to https only, without the token. The file appears whole at
---- `path` or not at all ([`Http.download`]), no longer than
---- `asset.size`, its SHA-256 checked against
+--- `path` or not at all ([`Http.download`]), no longer than the
+--- `asset.size` GitHub gave, its SHA-256 checked against
 --- `sha256` (hex) where it is given: a mismatch fails, of kind
 --- "mismatch". A status but 2xx fails, its `code` the status.
 function Github.download_asset(token: string, repo: Github.Repository, asset: Github.Asset, path: string,
@@ -697,7 +697,7 @@ function Github.download_asset(token: string, repo: Github.Repository, asset: Gi
   local how = asking_bytes(token, opts)
   local download_opts: Http.DownloadOptions = { headers = how.headers, timeout_ns = how.timeout_ns, follow = how.follow,
     max_redirects = how.max_redirects, redirect_protocols = how.redirect_protocols, classical = how.classical,
-    max_bytes = asset.size, digests = if sha256 ~= nil then { ["sha256"] = sha256 } else nil end }
+    max_bytes = if asset.size > 0 then asset.size else nil end, digests = if sha256 ~= nil then { ["sha256"] = sha256 } else nil end }
   local download: Github.Download = opts.download or Http.download
   local url = asset_url(repo, asset, opts)
   local done, trouble = download(url, path, download_opts)
