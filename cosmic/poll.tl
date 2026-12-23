@@ -1857,6 +1857,8 @@ function Poll.run(main: function())
   local ok, err: boolean, any = pcall(run_tasks, loop, main)
   if not ok then local _, _: boolean, any = pcall(close_all) end
   ongoing.loop = nil
+  local run_ended = Waits.run_ended
+  if run_ended ~= nil then run_ended(runs) end
   if loop.epoll >= 0 then local _ = process.epoll_end(loop.epoll) end
   for _, fd in pairs(loop.epoll_held) do
     if fd >= 0 then local _ = process.epoll_end(fd) end

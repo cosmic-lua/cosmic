@@ -393,26 +393,30 @@ end
 
 local function index_of(subject: Subject): Index
   local order: mut {Ast.Node} = {}
+  local parent: mut {integer: Ast.Node} = {}
   local kids: mut {integer: {Ast.Node}} = {}
   Node.walk(subject.chunk, function(n: Ast.Node)
     order[#order + 1] = n
-    kids[Node.base(n).id] = Node.children(n)
+    local children = Node.children(n)
+    kids[Node.base(n).id] = children
+    for _, child in ipairs(children) do
+      parent[Node.base(child).id] = n
+    end
   end)
+  -- A node stands before all it holds, so from the last back each has the answer of its children.
   local tokens = subject.chunk.tokens
   local last_start: mut {integer: integer} = {}
   for i = #order, 1, -1 do
-    local n = nth(order, i)
-    local id = Node.base(n).id
-    local last = nth(tokens.offset, Node.base(n).first)
-    for _, child in ipairs(known(kids, id)) do
-      local later = known(last_start, Node.base(child).id)
-      if later > last then
-        last = later
-      end
+    local base = Node.base(nth(order, i))
+    local last = math.max(last_start[base.id] or 0, nth(tokens.offset, base.first))
+    last_start[base.id] = last
+    local above = parent[base.id]
+    if above ~= nil then
+      local id = Node.base(above).id
+      last_start[id] = math.max(last_start[id] or 0, last)
     end
-    last_start[id] = last
   end
-  return { order = order, parent = Node.parents(subject.chunk), kids = kids, last_start = last_start }
+  return { order = order, parent = parent, kids = kids, last_start = last_start }
 end
 
 --- What `n` declares where it declares a record, interface or class.

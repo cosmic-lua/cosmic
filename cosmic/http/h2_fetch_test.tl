@@ -136,8 +136,6 @@ local function test_an_option_version_2_does_not_take_is_refused_and_nothing_is_
     refused({ timeout_ns = TIMEOUT, version = "2", via = Net.unix("/nowhere") }, "via")
     refused({ timeout_ns = TIMEOUT, version = "2", script = { "" } }, "script")
     refused({ timeout_ns = TIMEOUT, version = "2", pace = Http.pacer(1) }, "pace")
-    refused({ timeout_ns = TIMEOUT, version = "2", low_speed_bytes = 1 }, "low_speed_bytes")
-    refused({ timeout_ns = TIMEOUT, version = "2", low_speed_ns = Clock.seconds(1) }, "low_speed_ns")
   end)
   assert(#said == 0, table.concat(said, "\n"))
   assert(reached == 0 and dialed == 0, ("reached %d, dialed %d"):format(reached, dialed))
@@ -325,28 +323,79 @@ local function test_options_are_refused_at_the_callers_line()
   assert(not ok and tostring(why):find("h2_fetch_test", 1, true) ~= nil, tostring(why))
 end
 
---- With no deadline, a server that goes silent after its SETTINGS is
---- found by the stall guard: a PING, then a failure of kind "timeout".
-local function test_a_silent_server_fails_by_the_stall_guard_with_no_deadline()
+--- Serves one connection at a listener of its own, its request answered by
+--- `frames` and then `trickle` every 20 ms, or nothing where it is nil,
+--- while `fn` runs with its URL.
+local function trickling(frames: {H2.Frame}, trickle: H2.Frame?, fn: function(url: string))
   Poll.run(function()
     local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0), { timeout_ns = TIMEOUT }))
     local server = Poll.spawn(function()
       local conn <close> = assert(listener:accept())
       assert(conn:write(H2.frame({ type = H2.SETTINGS, flags = 0, stream = 0, payload = "" })))
-      -- Read, and answer nothing, until the client gives up.
+      -- The preface and the request, read at least in part.
+      local asked, unread = conn:read(65536)
+      assert(asked is string, tostring(unread))
+      for _, frame in ipairs(frames) do
+        assert(conn:write(H2.frame(frame)))
+      end
+      -- Until the client gives up and closes.
       while true do
-        local chunk, _ = conn:read(65536)
-        if chunk == nil or chunk == false then break end
+        if trickle ~= nil then
+          if not conn:write(H2.frame(trickle)) then break end
+          assert(Clock.sleep(Clock.ms(20)))
+        else
+          local chunk, _ = conn:read(65536)
+          if chunk == nil or chunk == false then break end
+        end
       end
     end)
-    local port = listener.address.port!
-    local got, why = Fetch.open(("http://127.0.0.1:%d/"):format(port), "GET", {}, {
-      version = "2", timeout_ns = Http.FOREVER, stall_ns = Clock.ms(100),
-      escape = function(url: string): (string?, string) return url, "" end,
-    })
-    assert(got == nil and why.kind == "timeout", tostring(why))
+    fn(("http://127.0.0.1:%d/"):format(listener.address.port!))
     assert(server:join(TIMEOUT))
   end)
+end
+
+--- With no deadline, a server that answers with nothing, or with PINGs, or
+--- with a body that trickles, is caught by the stall guard: any frame it
+--- sends would hold a guard of silence open.
+local function test_a_trickling_server_fails_by_the_stall_guard_with_no_deadline()
+  local opts: Http.OpenOptions = { timeout_ns = Http.FOREVER, version = "2", low_speed_bytes = 1000, low_speed_ns = Clock.ms(300) }
+  local said = "under opts.low_speed_bytes, 1000 a second, for 0.3 s"
+  local function unanswered(url: string)
+    local got, why = Http.open(url, opts)
+    assert(got == nil and why.kind == "timeout" and why.message:find(said, 1, true) ~= nil, tostring(why))
+  end
+  trickling({}, nil, unanswered)
+  trickling({}, { type = H2.PING, flags = 0, stream = 0, payload = ("p"):rep(8) }, unanswered)
+  -- 0x88 is `:status: 200` in HPACK's static table.
+  trickling({ { type = H2.HEADERS, flags = H2.END_HEADERS, stream = 1, payload = "\x88" } },
+    { type = H2.DATA, flags = 0, stream = 1, payload = "x" }, function(url: string)
+      local response <close> = assert(Http.open(url, opts))
+      local text, why = Stream.read_all(response)
+      assert(text == nil and why.kind == "timeout" and why.message:find(said, 1, true) ~= nil, tostring(why))
+      local more, still = response:read()
+      assert(more == nil and still.kind == "timeout", tostring(still))
+    end)
+end
+
+--- The time a caller takes between two reads is no stall of the server's.
+local function test_a_slow_reader_is_not_caught_by_the_stall_guard()
+  local said = serving(function(_: Server.Request): Server.Reply
+    return { status = 200, body = ("x"):rep(3000) }
+  end, function(base: string)
+    local response <close> = assert(Http.open(base .. "/", {
+      timeout_ns = TIMEOUT, version = "2", low_speed_bytes = 1000, low_speed_ns = Clock.ms(200),
+    }))
+    local size = 0
+    while true do
+      local chunk, why = response:read(1000)
+      if chunk == nil then error(why) end
+      if chunk == false then break end
+      size = size + #chunk
+      assert(Clock.sleep(Clock.ms(300)))
+    end
+    assert(size == 3000, tostring(size))
+  end)
+  assert(#said == 0, table.concat(said, "\n"))
 end
 
 --- Spaces and tabs inside a value stay; only its ends are trimmed.
@@ -406,7 +455,7 @@ local function test_an_identity_is_not_shown_to_another_origin_a_redirect_leads_
   local troubles = assert(Server.serving({
     listening = { a, b },
     tls = Tls.certs(Tls.static({ TlsFixture.pair("b") }),
-      { alpn = { "h2" }, clients = { ca = TlsFixture.read("client-ca.pem"), required = false } }),
+      { alpn = { "h2", "http/1.1" }, clients = { ca = TlsFixture.read("client-ca.pem"), required = false } }),
     handle = function(req: Server.Request): Server.Reply
       local info = req.tls
       local peer = info and info.peer
@@ -418,15 +467,18 @@ local function test_an_identity_is_not_shown_to_another_origin_a_redirect_leads_
       return { status = 200, body = "ok" }
     end,
   }, function(_: Net.Address)
-    local got = assert(Http.get(a_base .. "/", {
-      timeout_ns = TIMEOUT, version = "2", roots = "none", ca = TlsFixture.read("ca.pem"),
-      identity = TlsFixture.pair("client"),
-    }))
-    assert(got.status == 200 and got.body == "ok", got.body)
+    local versions: {Http.Version} = { "1.1", "2" }
+    for _, version in ipairs(versions) do
+      local got = assert(Http.get(a_base .. "/", {
+        timeout_ns = TIMEOUT, version = version, roots = "none", ca = TlsFixture.read("ca.pem"),
+        identity = TlsFixture.pair("client"),
+      }))
+      assert(got.status == 200 and got.body == "ok", got.body)
+    end
   end))
   assert(#troubles == 0, table.concat(troubles, "\n"))
   local said = table.concat(seen, ", ")
-  assert(said == "/ client, /b none, /back client", said)
+  assert(said == ("/ client, /b none, /back client, "):rep(2):sub(1, -3), said)
 end
 
 --- `opts.pin` names the key of the URL's origin: a redirect to another

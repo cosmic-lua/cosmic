@@ -149,7 +149,7 @@ local GrammarMode = require("internal.build.grammar_mode")
 local plural = require("internal.build.plural")
 local reboot = require("internal.build.reboot")
 local rebuild_lock = require("internal.build.rebuild_lock")
-local retire = require("internal.build.retire")
+local launcher_cores = require("internal.build.launcher_cores")
 local run_stamp = require("internal.build.run_stamp")
 local tree = require("internal.build.tree")
 local raw_text = require("internal.cosmic.text")
@@ -316,8 +316,13 @@ local kept_snapshots = 10
 --- so a run where every test fails drops no other test's history.
 local kept_failures = 10
 
---- Drops every verdict no run has relied on lately, the
---- `hits_by_test` rows that only such verdicts credited (and the old `coverage_by_test` rows alike), every
+--- How many of each test's newest passes `observed_passes` keeps, each with its row of hits (some 25 KB): enough to go
+--- back and forth between a few branches, where every edit to what a key holds beside the program makes another.
+local kept_passes = 4
+
+--- Drops every verdict no run has relied on lately, each test's `observed_passes` but the newest `kept_passes`, the
+--- `hits_by_test` rows that only such verdicts credited (and the old `coverage_by_test` rows alike) and that no test
+--- may stand on by what it read (`observed_passes`), every
 --- `coverage` snapshot older than the newest `kept_snapshots` runs,
 --- any `test_runs` row no table references any more, and every
 --- `failures` row older than its test's newest `kept_failures`. A
@@ -329,8 +334,16 @@ function test.prune_history(handle: Sqlite.Handle, run: integer): boolean, strin
   if not dropped then
     return false, tostring(drop_trouble)
   end
+  local pruned_passes, passes_trouble = handle:exec(
+    "DELETE FROM observed_passes WHERE rest_key IN (SELECT rest_key FROM (SELECT rest_key, row_number() OVER " ..
+      "(PARTITION BY test ORDER BY run_at_ns DESC, rest_key) AS newer FROM observed_passes) WHERE newer > " ..
+      tostring(kept_passes) .. ")")
+  if not pruned_passes then
+    return false, tostring(passes_trouble)
+  end
   local pruned_credits, credits_trouble = handle:exec(
-    "DELETE FROM hits_by_test WHERE ran_at_ns NOT IN (SELECT run_at_ns FROM verdicts); " ..
+    "DELETE FROM hits_by_test WHERE ran_at_ns NOT IN (SELECT run_at_ns FROM verdicts) " ..
+      "AND (ran_at_ns, test) NOT IN (SELECT run_at_ns, test FROM observed_passes); " ..
       "DELETE FROM coverage_by_test WHERE ran_at_ns NOT IN (SELECT run_at_ns FROM verdicts)")
   if not pruned_credits then
     return false, tostring(credits_trouble)
@@ -1889,13 +1902,13 @@ local function prune_trees(root: string)
   end
 end
 
---- Removes the cores the launcher keeps that no start has used for thirty days ([`internal.build.retire`]'s `cores`),
+--- Removes the cores the launcher keeps that no start has used for thirty days ([`internal.build.launcher_cores`]),
 --- from the cache this program's own core runs from, saying so when it removes any. It fails no run.
 local function prune_cores()
   local core, _ = sys.core_path()
   -- A core run from elsewhere, as a raw one of a build is, names no cache to look in.
   if core == nil or Fs.basename(core):find("^core%-") == nil then return end
-  local removed = retire.cores(Fs.dirname(core), Fs.basename(core), Clock.now_ns() // Clock.seconds(1))
+  local removed = launcher_cores.retire(Fs.dirname(core), Fs.basename(core), Clock.now_ns() // Clock.seconds(1))
   if #removed > 0 then
     log:say("test: removed " .. plural.count(#removed, "cached core") .. " no start used for thirty days")
   end

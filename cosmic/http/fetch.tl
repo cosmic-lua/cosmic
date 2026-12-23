@@ -79,12 +79,9 @@ local record Fetch
     --- Escapes a URL as [`Http.open`] escapes one: a redirect's
     --- Location goes through it.
     escape: function(url: string): string?, string
-    --- The stall guard of an HTTP/1.1 request, as
-    --- [`Http.Options.low_speed_bytes`] and `low_speed_ns`.
+    --- As [`Http.Options.low_speed_bytes`] and `low_speed_ns`.
     low_speed_bytes?: integer
     low_speed_ns?: integer
-    --- The stall guard of HTTP/2, in nanoseconds: nil for 60 s. For tests.
-    stall_ns?: integer
   end
 
   --- A request's body and its size, as [`Http.OpenOptions`] has them.
@@ -110,7 +107,7 @@ end
 local TAKEN <const>: {string: boolean} = {
   ["body"] = true, ["ca"] = true, ["classical"] = true, ["connect_timeout_ns"] = true, ["decompress"] = true,
   ["digests"] = true, ["fail_status"] = true, ["follow"] = true, ["headers"] = true, ["identity"] = true,
-  ["max_bytes"] = true, ["max_redirects"] = true, ["method"] = true, ["pin"] = true,
+  ["low_speed_bytes"] = true, ["low_speed_ns"] = true, ["max_bytes"] = true, ["max_redirects"] = true, ["method"] = true, ["pin"] = true,
   ["redirect_protocols"] = true, ["roots"] = true, ["timeout_ns"] = true, ["version"] = true,
   ["private_hosts"] = true, ["public_only"] = true,
 }
@@ -133,10 +130,10 @@ end
 --- How long connecting may take when `connect_timeout_ns` is nil, as curl's.
 local CONNECT_NS <const> = Clock.seconds(30)
 
---- The connection's read limit: a server silent this long is sent a
---- PING, and one silent for twice it fails, as curl's default stall
---- guard (1 byte in 60 s) does, under any request deadline or none.
-local STALL_NS <const> = Clock.seconds(60)
+--- The stall guard where the caller sets none, as curl's: 1 byte a
+--- second, averaged, over 60 s, under any request deadline or none.
+local LOW_SPEED_BYTES <const> = 1
+local LOW_SPEED_NS <const> = Clock.seconds(60)
 
 --- The header names a request may add itself, for which a blank value
 --- sends none.
@@ -481,6 +478,13 @@ local function keep(conn: Net.Conn, parser: wire.Parser, use: Use, run: integer?
   if #idle > MOST_IDLE then discard(table.remove(idle, 1)!.conn) end
 end
 
+-- The connections dialed in a run that ended serve no other.
+Waits.run_ended = function(run: integer)
+  for i = #idle, 1, -1 do
+    if idle[i]!.run == run then discard(table.remove(idle, i)!.conn) end
+  end
+end
+
 --- Takes a kept connection that serves `use`, idle for no longer than
 --- `within`, and is still good, the one idle for the least time first;
 --- nil where there is none. One idle for longer is closed, as the
@@ -697,12 +701,13 @@ local function over_h2(hop: Hop, opts: Fetch.Options): (H1.Answer) | (nil, Failu
   end
   -- The limit of the connecting gives way to the stall guard, the
   -- request's own deadline bounding the whole.
-  conn:set_timeout(opts.stall_ns or STALL_NS)
+  conn:set_timeout(nil)
   -- Loaded here, so that a request with `dial` does not load HTTP/2.
   local client = require("cosmic.http.h2").client(conn, conn)
   local response, refused = client:request({
     method = hop.method, path = path_of(parts), authority = hop.authority, scheme = parts.scheme,
     headers = hop.fields, body = body, timeout_ns = Clock.left(deadline),
+    low_speed_bytes = opts.low_speed_bytes or LOW_SPEED_BYTES, low_speed_ns = opts.low_speed_ns or LOW_SPEED_NS,
   })
   if response == nil then
     client:close()
@@ -787,8 +792,8 @@ local function over_h1(hop: Hop, opts: Fetch.Options, names: {string:string}): (
   local request: H1.Request = {
     method = hop.method, target = target, fields = lines,
     body = body, length = sent.length, host = parts.host, port = port, closing = connection ~= nil and H1.closes(connection),
-    limits = { deadline = hop.deadline, low_speed_bytes = opts.low_speed_bytes or 1,
-      low_speed_ns = opts.low_speed_ns or STALL_NS },
+    limits = { deadline = hop.deadline, low_speed_bytes = opts.low_speed_bytes or LOW_SPEED_BYTES,
+      low_speed_ns = opts.low_speed_ns or LOW_SPEED_NS },
     body_first = scripted,
     give_back = function(conn: Net.Conn, parser: wire.Parser)
       if scripted then
