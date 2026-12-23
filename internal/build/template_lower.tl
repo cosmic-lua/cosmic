@@ -200,6 +200,12 @@ function Lower.lower(text: string, name: string, chunk: Ast.Chunk, takes: Source
   end)
   if #calls == 0 and #loose == 0 then return nil end
   local Template = require("cosmic.template")
+  -- A `require` that only the lowered text has is one the build does not follow, so a stage names a module that the
+  -- source requires.
+  local modules: mut {string: boolean} = {}
+  for _, r in ipairs(chunk.requires) do
+    modules[r.module] = true
+  end
   local tokens = chunk.tokens
   local splices: mut {SourceParse.Splice} = {}
   local refused: mut {SourceParse.Refused} = {}
@@ -215,7 +221,7 @@ function Lower.lower(text: string, name: string, chunk: Ast.Chunk, takes: Source
     local html = call.mode == "html"
     local at = literal.first
     local y = Lexer.y(tokens, at)
-    local made, why = Template.inline(literal.value, name .. ":" .. tostring(y), call.mode)
+    local made, why = Template.inline(literal.value, name .. ":" .. tostring(y), call.mode, modules)
     if data == nil and literal.value:find("{{", 1, true) == nil and not html then
       -- No slot and no data: the text is the template as it is, and the call stays as written.
     elseif data == nil and literal.value:find("{{", 1, true) ~= nil then

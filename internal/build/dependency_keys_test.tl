@@ -341,11 +341,11 @@ local function moved(name: string, texts: {string: string}, edit: function(root:
   return after.key ~= before.key, after.graph ~= before.graph
 end
 
---- A template's stage reads a module that its source does not require: an edit of that module, one added and one gone move
+--- A template's stage reads the function it names of a module its source requires: an edit of that module, one added and one gone move
 --- the compile's key.
 local function test_a_stage_of_a_template_moves_the_compile_key_with_the_module_it_names()
   local m = "local record M\nend\nfunction M.f(s: string): string\n  return s\nend\nreturn M\n"
-  local user = "local Template = require(\"cosmic.template\")\nlocal function f(b: string): string\n" ..
+  local user = "local Template = require(\"cosmic.template\")\nlocal _ = require(\"m\")\nlocal function f(b: string): string\n" ..
     "  return Template.text(\"{{.b | m.f}}\", { b = b })\nend\nreturn f\n"
   local function writes(text: string): function(root: string)
     return function(root: string) assert(Fs.write(root .. "/m.tl", text)) end

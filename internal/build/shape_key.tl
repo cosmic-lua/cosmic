@@ -32,15 +32,13 @@ local record ShapeKey
   ---
   --- - `u`, then each read of the whole source, bodies too: `module member` for a member of a module read by its name, a
   ---   stage of a template written in a call too, and `module *` where the module is used in any other way;
-  --- - `s`, then the modules its templates' stages name, where one does: the source need not require them;
   --- - `r` where the source returns a record it declares at its top, whose members are parts read one by one, and `w`
   ---   where it returns anything else, which is read whole;
   --- - a part: `p`, its names, its digest (its tokens, and for each name it writes the module it is bound to, and where and in which
   ---   scopes it is declared), the names it writes that parts of this source have (`*` for the record returned, used as more
   ---   than a prefix), and its reads as in `u`. The first part has no name and is read with any other.
   ---
-  --- The line `s` alone, or "" where there is none, where a module it requires has a name with a space or a control byte,
-  --- which a line cannot hold.
+  --- "" where a module it requires has a name with a space or a control byte, which a line cannot hold.
   reads: function(chunk: Ast.Chunk): string
   --- [`ShapeKey.reads`] of the source `text` of the file `name`; "" where it does not parse.
   reads_of: function(text: string, name: string): string
@@ -202,10 +200,10 @@ local function read_tokens(tokens: Lexer.Tokens, first: integer, last: integer, 
   end
 end
 
---- Adds to `uses` the function of each stage (`| module.path.f`) of the templates written in the calls of `chunk`, and its
---- module to `modules`: the build writes a call of it there ([`internal.build.template_lower`]). Which functions take a
---- template is not known here, so any literal with a slot that is first in a call is taken for one.
-local function read_stages(chunk: Ast.Chunk, uses: Words, modules: Words)
+--- Adds to `uses` the function of each stage (`| module.path.f`) of the templates written in the calls of `chunk`: the
+--- build writes a call of it there ([`internal.build.template_lower`]), of a module the source requires. Which functions
+--- take a template is not known here, so any literal with a slot that is first in a call is taken for one.
+local function read_stages(chunk: Ast.Chunk, uses: Words)
   Ast.walk(chunk, function(node: Ast.Node): boolean
     local literal: Ast.Exp? = if node.kind == "Call" then node.args[1] else nil end
     if literal ~= nil and literal.kind == "String" and literal.value:find("{{", 1, true) ~= nil then
@@ -213,7 +211,6 @@ local function read_stages(chunk: Ast.Chunk, uses: Words, modules: Words)
         local module, member = stage:match("^(.+)%.([^.]+)$")
         if module ~= nil and member ~= nil then
           uses.held[module .. " " .. member] = true
-          modules.held[module] = true
         end
       end
     end
@@ -405,12 +402,8 @@ end
 function ShapeKey.reads(chunk: Ast.Chunk): string
   local tokens = chunk.tokens
   local count = Lexer.count(tokens)
-  local stages: Words = { held = {} }
-  local staged: Words = { held = {} }
-  read_stages(chunk, stages, staged)
-  local staged_line = if next(staged.held) ~= nil then "s\t" .. listed(staged, "\t") else "" end
   for _, r in ipairs(chunk.requires) do
-    if r.module == "" or r.module:find("[%s%c]") ~= nil then return staged_line end
+    if r.module == "" or r.module:find("[%s%c]") ~= nil then return "" end
   end
   local own = returned(chunk)
   local bound = bound_of(chunk)
@@ -418,7 +411,8 @@ function ShapeKey.reads(chunk: Ast.Chunk): string
   local none: {integer: boolean} = {}
   local no_names: {string: boolean} = {}
 
-  local uses = stages
+  local uses: Words = { held = {} }
+  read_stages(chunk, uses)
   read_tokens(tokens, 1, count, none, bound, no_names, "", { held = {} }, uses)
   for _, module in pairs(bound.unbound) do
     uses.held[module .. " *"] = true
@@ -433,7 +427,6 @@ function ShapeKey.reads(chunk: Ast.Chunk): string
     end
   end
   local lines: mut {string} = { "u\t" .. listed(uses, "\t") }
-  if staged_line ~= "" then lines[#lines + 1] = staged_line end
   lines[#lines + 1] = if own ~= nil then "r" else "w" end
   local parts: {Part}
   if own ~= nil then
