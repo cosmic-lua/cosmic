@@ -507,6 +507,12 @@ eval/agent --tool base=/opt/evaltools/cosmic --fixture /tmp/evfix --out /tmp/ev/
   --tasks json-legs,write-dirs --reps 6 --no-agents-md
 ```
 
+The report also gives the dollars for each solved task: the cost of every graded run, the failed ones too, over the
+runs that passed, with each task weighed alike ([`eval/solved.tl`]). It sets each tool against the first one named, with a 95% interval, and calls it
+cheaper or dearer only where the interval leaves out 1. It takes three runs of each task in each arm at the least. "What
+the tools printed" says about how many tokens of a run came from each `cosmic` verb, from reading files and from
+refusals ([`eval/printed.tl`]). It also says at how many tokens a run starts, what its first request sent.
+
 Every run is also a row of `<out>/runs.db` (SQLite; `--db PATH` puts it elsewhere): its round, arm, task, rep,
 model, grade, requests, tokens, cost, refusal codes, causes and layers, and the sha256 of the binary that ran it. The
 database is the source of truth: report.md and results.json are built from it. A round has an id (`--round ID`;
@@ -553,6 +559,8 @@ this repository, where the agent's way of working shows in what it spends.
 [`cosmic.agent.host`]: ../cosmic/agent/host.tl
 [`eval/agent.tl`]: agent.tl
 [`eval/agent`]: agent
+[`eval/printed.tl`]: printed.tl
+[`eval/solved.tl`]: solved.tl
 
 ## recording the agent guide
 

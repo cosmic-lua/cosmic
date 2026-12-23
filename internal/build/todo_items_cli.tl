@@ -23,7 +23,7 @@ local raw <const> = Log.new("todos")
 local log: Log.Logger = {
   name = raw.name,
   say = raw.say,
-  complain = function(self: Log.Logger, line: string): boolean, string
+  complain = function(self: Log.Logger, line: string): Failure?
     return raw.complain(self, TerminalText.lines(line))
   end,
 }
