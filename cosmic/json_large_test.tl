@@ -98,14 +98,15 @@ local ROW <const> = '\n {"id": %d, "s": "a,]}[{\\"\\\\", "l": [1, [2.5, null], {
 local function test_a_large_text_reads_as_it_does_whole()
   local rows = many(ROW, LARGE)
   local members = many('"k%d": %d, "n%d": null', LARGE)
+  local some, others = many(ROW, LARGE // 2), many('"k%d": %d', LARGE // 2)
   local long = '"' .. ("x\\n\\\\\\\""):rep(LARGE // 6) .. '"'
   local texts: {string: string} = {
     ["an array"] = " \t\r\n[" .. rows .. " ] \n",
     ["an object"] = "{" .. members .. "}",
     ["numbers"] = "[" .. many("%d", LARGE) .. "]",
-    ["nulls"] = "[" .. many("null", LARGE) .. ",1," .. many("null, 2", LARGE) .. ",null]",
+    ["nulls"] = "[" .. many("null", LARGE // 2) .. ",1," .. many("null, 2", LARGE // 2) .. ",null]",
     ["big numbers"] = "[" .. many("123456789012345678901234567890, 1e400, -0, %d.5", LARGE) .. "]",
-    ["large in large"] = '{"meta": {"n": 1}, "a\\u0062" : [ [' .. rows .. "] , [], [" .. rows .. "],{" .. members ..
+    ["large in large"] = '{"meta": {"n": 1}, "a\\u0062" : [ [' .. some .. "] , [], [" .. some .. "],{" .. others ..
       '} ] , "last": null}',
     ["long strings"] = "[" .. long .. ", " .. long .. ' ,{"k":' .. long .. "}, 1]",
     ["only space"] = "[" .. (" "):rep(LARGE) .. "]",

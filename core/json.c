@@ -1322,6 +1322,9 @@ static bool push_large (struct decoding *d, const struct reading *r,
   }
   cosmic_guard_release(guard);
   lua_settop(L, top);
+  /* A piece's failure names no place in the text: the whole read does. */
+  memset(&d->path, 0, sizeof d->path);
+  d->repeated = NULL;
   return false;
 }
 
@@ -1332,6 +1335,8 @@ static bool push_large (struct decoding *d, const struct reading *r,
 static bool push_decoded (struct decoding *d, struct reading *r,
                           struct cosmic_guard *guard, int only) {
   lua_State *L = d->L;
+  memset(&d->path, 0, sizeof d->path);
+  d->repeated = NULL;
   d->duplicate_keys = r->duplicate_keys;
   /* A text in JSON5, or with `#` comments, is read whole: a cut knows
    * only RFC 8259's strings. */
@@ -1340,8 +1345,6 @@ static bool push_decoded (struct decoding *d, struct reading *r,
       push_large(d, r, guard)) {
     return true;
   }
-  memset(&d->path, 0, sizeof d->path);
-  d->repeated = NULL;
   /* With a selection, the whole text is checked as `check` checks it
    * first, so a text decode refuses is refused whatever it selects; then
    * only the selected values are built. */
