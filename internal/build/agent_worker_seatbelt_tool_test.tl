@@ -1,6 +1,6 @@
 --- `cosmic agent worker` of no commands on macOS ([`cosmic.agent.worker`]): its policy loses every `x`, as on Linux,
 --- so the Seatbelt profile lets it run no file, while `r` still lets dyld map what it reads (an `x` alone, which reads nothing, maps nothing either). macOS alone has Seatbelt,
---- so every case calls [`Test.skip`] elsewhere (internal/build/agent_worker_sandbox_tool_test.tl holds Linux).
+--- so every case only has its snippets checked elsewhere, then skips (internal/build/agent_worker_sandbox_tool_test.tl holds Linux).
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Policy = require("cosmic.agent.policy")
@@ -18,20 +18,38 @@ local function shown(answer: Worker.Answer): string
   return text or "?"
 end
 
+--- Ends the test off macOS once a worker held to no policy has checked each of `snippets`, which the test gives
+--- [`Worker.run`] on macOS, as the one there checks it: a type error in one fails the test on every host. Each is ended
+--- before its first statement.
+local function macos_only_snippets(snippets: {string})
+  if not Sandbox.on_macos() then
+    local start = Test.cosmic({ "agent", "worker" }, { env = Test.environment(), timeout_ns = -1 })
+    local worker = Worker.new(start.argv, start.options)
+    for _, snippet in ipairs(snippets) do
+      local answer = assert(Worker.run(worker, "if tostring(1) == \"1\" then return \"checked\" end " .. snippet,
+        { cwd = "/", seconds = 60 }))
+      assert(answer["value"] == "checked" and answer["fixed"] == nil, shown(answer) .. " to the snippet:\n" .. snippet)
+    end
+    Worker.close(worker)
+  end
+  SeatbeltFixture.macos_only("a worker")
+end
+
 --- With commands the worker runs /bin/sh; with none it is refused the exec, though the policy grants /bin and
 --- /usr/bin `x`, and goes on responding.
 local function test_a_worker_of_no_commands_runs_no_file()
-  SeatbeltFixture.macos_only("a worker")
-  local dir = assert(Fs.mkdtemp("agent-worker-"))
-  local p = assert(Policy.of(dir, { mode = "write", network = false,
-    grants = { { path = "/bin", letters = "rx" }, { path = "/usr/bin", letters = "rx" } } }))
   local code = "local sys = require(\"cosmic.sys\")\n" ..
     "local done, _, errno = sys.execve(\"/bin/sh\", { \"/bin/sh\", \"-c\", \"echo ran > ran.txt\" }, {})\n" ..
     "return not done and (errno == sys.EPERM or errno == sys.EACCES)\n"
-  local free = Worker.new()
   local spawned = "local Child = require(\"cosmic.child\")\n" ..
     "local res, _ = Child.run({ \"/bin/sh\", \"-c\", \"echo ran > ran.txt\" }, { timeout_ns = 10000000000 })\n" ..
     "return res ~= nil and res.ok\n"
+  local after_it = "return 1 + 1\n"
+  macos_only_snippets({ code, spawned, after_it })
+  local dir = assert(Fs.mkdtemp("agent-worker-"))
+  local p = assert(Policy.of(dir, { mode = "write", network = false,
+    grants = { { path = "/bin", letters = "rx" }, { path = "/usr/bin", letters = "rx" } } }))
+  local free = Worker.new()
   local with = assert(Worker.run(free, spawned, { cwd = dir, policy = p, seconds = 60, commands = true }))
   assert(with["ok"] == true and with["value"] == true, shown(with))
   Worker.close(free)
@@ -40,7 +58,7 @@ local function test_a_worker_of_no_commands_runs_no_file()
   local refused = assert(Worker.run(w, code, { cwd = dir, policy = p, seconds = 60, commands = false }))
   local ran, _ = Fs.read(dir .. "/ran.txt")
   assert(refused["ok"] == true and refused["value"] == true and ran == nil, shown(refused))
-  local after = assert(Worker.run(w, "return 1 + 1\n", { cwd = dir, policy = p, seconds = 60, commands = false }))
+  local after = assert(Worker.run(w, after_it, { cwd = dir, policy = p, seconds = 60, commands = false }))
   assert(after["value"] == 2 and w.started == 1, shown(after))
   Worker.close(w)
 end
@@ -48,12 +66,13 @@ end
 --- A write the worker's sandbox refuses names what holds it and the --grant that reopens it, read from what each
 --- request tells the worker of its policy.
 local function test_a_refused_write_names_the_cap_the_worker_was_started_under()
-  SeatbeltFixture.macos_only("a worker")
+  local code = "local Host = require(\"cosmic.agent.host\")\nHost.write(\"cosmic/x.tl\", \"x\")\n"
+  local appends = "Fs.append(\"cosmic/x.tl\", \"x\")!\n"
+  macos_only_snippets({ code, appends })
   local dir = assert(Fs.absolute(assert(Fs.mkdtemp("agent-worker-"))))
   assert(Fs.mkdirs(dir .. "/bin"))
   assert(Fs.mkdirs(dir .. "/cosmic"))
   assert(Fs.write(dir .. "/bin/cosmic-bootstrap", "x"))
-  local code = "local Host = require(\"cosmic.agent.host\")\nHost.write(\"cosmic/x.tl\", \"x\")\n"
   local w = Worker.new()
   local p = assert(Policy.of(dir, { mode = "write", network = false, grants = {} }))
   local answer = assert(Worker.run(w, code, { cwd = dir, policy = p, seconds = 60 }))
@@ -61,7 +80,7 @@ local function test_a_refused_write_names_the_cap_the_worker_was_started_under()
   assert(answer["ok"] == false and why:find("host: write: ", 1, true) ~= nil and
       why:find("cosmic is read-only", 1, true) ~= nil and why:find("--grant cosmic:rwc", 1, true) ~= nil, shown(answer))
   -- So does a write by Fs whose failure ends the snippet.
-  local by_fs = assert(Worker.run(w, "Fs.append(\"cosmic/x.tl\", \"x\")!\n", { cwd = dir, policy = p, seconds = 60 }))
+  local by_fs = assert(Worker.run(w, appends, { cwd = dir, policy = p, seconds = 60 }))
   assert(by_fs["ok"] == false and tostring(by_fs["error"]):find("--grant cosmic:rwc", 1, true) ~= nil, shown(by_fs))
   -- Reopened by that grant, the same snippet writes.
   local open = assert(Policy.of(dir, { mode = "write", network = false,
@@ -75,7 +94,14 @@ end
 --- With commands, a program a snippet or a command writes to its TMPDIR runs: the directory is the worker's own, in the
 --- commands' home, and goes with it. One a dead agent left goes when a worker starts, and a live one's stays.
 local function test_a_program_written_to_tmpdir_runs_and_its_directory_goes_with_the_worker()
-  SeatbeltFixture.macos_only("a worker")
+  local code = "local Fs = require(\"cosmic.fs\")\n" ..
+    "local made = assert(Fs.mkdtemp(\"t-\"))\n" ..
+    "assert(Fs.write(made .. \"/p\", \"#!/bin/sh\\necho ran\\n\"))\n" ..
+    "assert(Fs.chmod(made .. \"/p\", 0x1ed))\n" ..
+    "local ran = Host.bash(made .. \"/p && printf %s \\\"$TMPDIR\\\"\")\n" ..
+    "return ran.output\n"
+  local names_temp = "return require(\"cosmic.fs\").temp_dir()\n"
+  macos_only_snippets({ code, names_temp })
   local dir = assert(Fs.absolute(assert(Fs.mkdtemp("agent-worker-"))))
   local home = dir .. "/home"
   local work = dir .. "/work"
@@ -92,12 +118,6 @@ local function test_a_program_written_to_tmpdir_runs_and_its_directory_goes_with
   assert(Fs.mkdirs(dir .. "/kept"))
   assert(Fs.write(dir .. "/kept/file", "x"))
   assert(Fs.symlink(dir .. "/kept", home .. "/agent-tmp.link00"))
-  local code = "local Fs = require(\"cosmic.fs\")\n" ..
-    "local made = assert(Fs.mkdtemp(\"t-\"))\n" ..
-    "assert(Fs.write(made .. \"/p\", \"#!/bin/sh\\necho ran\\n\"))\n" ..
-    "assert(Fs.chmod(made .. \"/p\", 0x1ed))\n" ..
-    "local ran = Host.bash(made .. \"/p && printf %s \\\"$TMPDIR\\\"\")\n" ..
-    "return ran.output\n"
   local function temp_of(w: Worker.Set): string
     local answer = assert(Worker.run(w, code, { cwd = work, policy = p, seconds = 60, commands = true }))
     local said = answer["value"]
@@ -134,7 +154,7 @@ local function test_a_program_written_to_tmpdir_runs_and_its_directory_goes_with
   local reading = assert(Policy.of(work, { mode = "read", network = false, grants = {}, home = home }))
   local function elsewhere(policy: Sandbox.Policy, commands: boolean)
     local w = Worker.new()
-    local answer = assert(Worker.run(w, "return require(\"cosmic.fs\").temp_dir()\n",
+    local answer = assert(Worker.run(w, names_temp,
       { cwd = work, policy = policy, seconds = 60, commands = commands }))
     local at = answer["value"]
     assert(at is string and not Fs.within(at, home), shown(answer))
