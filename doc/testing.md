@@ -1026,7 +1026,9 @@ those not checked are:
 - a literal, with a table or a function written in place
 - a field given in a table literal
 - a write of a field on more than one line
-- a `local` with no type that a method, `pcall` or `xpcall` gives its value
+- a `local` with no type that a method, `pcall`, `xpcall` or a larger
+  expression gives its value
+- an assignment to a `local` after its declaration
 - a value typed `any`, a type variable, `Coroutine` or `Yielder`
 
 A check compares the kind of the value, and that an integer of an enum is

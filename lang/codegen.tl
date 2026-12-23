@@ -124,7 +124,7 @@ local record Codegen
   --- `fields` names, by the id of an [`Ast.Assign`], the statement that checks the fields it writes
   --- ([`lang.boundary_checks`]): an assignment on one line binds what its targets index and then its values to
   --- `__cosmic_f1` on in a `do` block, the statement checks them, and the targets are assigned the locals. One over several
-  --- lines is written as it is.
+  --- lines is written as it is. By the id of an [`Ast.Local`] it names the statement that checks the locals, written after it.
   --- `lists` holds the id of each `for x in list do` ([`lang.check`]'s [`Checked.lists`]): a generic `for` that
   --- loops over the values of an array, which is written as `for _, x in ipairs(list) do`.
   --- `receivers` names, by the id of a method call `v:m(...)` of a record's function ([`lang.check`]'s

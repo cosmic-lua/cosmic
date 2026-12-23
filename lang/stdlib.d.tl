@@ -488,7 +488,7 @@ do
 
     next: function<K is Key, V>(t: {K:V}, index?: K): (K?, V?)
 
-    pairs: function<K is Key, V>(t: {K:V}): ((function(t: {K:V}, index?: K): (K, V) | (nil)), {K:V}, K)
+    pairs: function<K is Key, V>(t: {K:V}): ((function(t: {K:V}, index?: K): (K, V) | (nil)), {K:V}, K?)
     -- One overload for each number of values passed on (0 to 6 for `pcall`, 0 to 3 for `xpcall`) and returned (0 to 3,
     -- or any number of one type, `R...`): the result is `(true, R...) | (false, any)`, and for `xpcall`
     -- `(false, H | string)`, what the message handler returns or the string Lua gives when the handler itself raises.

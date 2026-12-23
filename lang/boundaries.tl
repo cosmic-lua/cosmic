@@ -1,5 +1,5 @@
 --- The Lua kinds a value of a checker type may have: what a run-time check of a declared
---- boundary (a parameter, a return value or a field written) holds the value to.
+--- boundary (a parameter, a return value, a field written or a local) holds the value to.
 ---
 --- [`Boundaries.kinds`] returns the kinds, and [`Boundaries.spec`] spells them as the
 --- worker's `__cosmic_tc` reads them ([`internal.build.test_worker`]): `type`'s names joined by "|",

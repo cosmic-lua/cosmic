@@ -35,8 +35,9 @@ for the hole and nothing else.
 ## what a checked run finds
 
 A checked run (`cosmic test --check-types`) finds a false type where a
-test narrowed a place, at a typed parameter, at a `local` that declares
-its type or takes what a function of the Lua library returns, and at most
+test narrowed a place, at a typed parameter, at the declaration of a
+`local` that has a type or takes what a function of the Lua library
+returns, and at most
 returns and writes of a record's field. [`doc/testing.md`] has the
 limits. Of the open programs:
 
