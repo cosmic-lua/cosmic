@@ -1,3 +1,4 @@
+local Bench = require("cosmic.bench")
 local Json = require("cosmic.json")
 local Shape = require("cosmic.shape")
 
@@ -723,4 +724,35 @@ local function test_misses_finds_each_value_that_does_not_fit()
   got = misses_of(odd, FAULTY:strict())
   assert(got == ":type", got)
   assert(misses_of({ either = { dot = 1 }, rows = { 1 } }, FAULTY) == "")
+end
+
+--- Benches of 10000 lines of JSON, some 1.8 MB: the text decoded, and the values it holds checked and copied by a spec.
+local ARTISTS <const> = Shape.list(ARTIST.spec)
+
+local function artist_lines(): string
+  local lines: mut {string} = {}
+  for i = 1, 10000 do
+    lines[i] = ('{"name":"Artist %d","score":%d,"area":{"name":"Berlin"},"tags":[{"name":"rock","count":%d},{"name":"live"}],' ..
+      '"aliases":["a%d","b"],"links":{"home":"https://example.com/%d"}}'):format(i, i % 100, i % 7, i, i)
+  end
+  return table.concat(lines, "\n")
+end
+
+local function bench_decode_10000_lines(b: Bench.B)
+  local text = artist_lines()
+  b.bytes = #text
+  b.reset()
+  for _ = 1, b.n do
+    local _ = Json.decode_lines(text)!
+  end
+end
+
+local function bench_into_10000_decoded_lines(b: Bench.B)
+  local text = artist_lines()
+  local decoded = Json.decode_lines(text)!
+  b.bytes = #text
+  b.reset()
+  for _ = 1, b.n do
+    local _ = Shape.into(decoded, ARTISTS)!
+  end
 end
