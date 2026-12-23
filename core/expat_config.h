@@ -14,9 +14,10 @@
  * fail, and from getentropy(3) on Linux, whose musl has no arc4random;
  * where getentropy fails, expat falls back to a weaker salt of the time
  * and pid.
- * expat reads the EXPAT_ENTROPY_DEBUG, EXPAT_ACCOUNTING_DEBUG and
- * EXPAT_MALLOC_DEBUG environment variables, and when one is set writes
- * what it traces to stderr.
+ * expat as fetched reads the EXPAT_ENTROPY_DEBUG,
+ * EXPAT_ACCOUNTING_DEBUG, EXPAT_ENTITY_DEBUG and EXPAT_MALLOC_DEBUG environment variables, and when one is set writes
+ * what it traces to stderr; patch/expat/01-no-debug-environment.txt has it
+ * read none.
  */
 #ifndef COSMIC_EXPAT_CONFIG_H
 #define COSMIC_EXPAT_CONFIG_H

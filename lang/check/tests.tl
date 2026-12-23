@@ -81,6 +81,9 @@ local record Tests
   --- `math.*`, `utf8.*`, `table.concat` and `table.unpack`, and the walkers of a table ([`Tests.table_walker`]). A name
   --- a program declares is never one.
   inert_callee: function(callee: Ast.Exp?): boolean
+  --- Whether the checked call `call` does nothing but answer a value: neither it nor a call in what it is given runs code
+  --- of the program (`ctx.inert`) or does something itself (`acts`).
+  only_answers: function(ctx: Ctx, call: Ast.Call | Ast.MethodCall): boolean
   --- Whether the call of `callee` names `ipairs`, `pairs` or `table.insert` of the library: given a table with no
   --- metatable (an array or a map), each runs no code of the program, whatever the table holds, and none takes a key
   --- out. `ipairs` and `pairs` return C iterators (`ipairs`'s own and `next`) that read it; `table.insert` adds an
@@ -585,6 +588,31 @@ function Tests.inert_callee(callee: Ast.Exp?): boolean
       (library == "table" and (callee.name == "concat" or callee.name == "unpack")) or Tests.table_walker(callee)
   end
   return false
+end
+
+--- Whether the function `callee` of the library, in a call that runs no code of the program, raises on purpose, writes to
+--- the output or to a table, or moves on the generator of `math.random`.
+local function acts(callee: Ast.Exp): boolean
+  if callee.kind == "Name" then
+    return callee.text == "assert" or callee.text == "must" or callee.text == "print"
+  elseif callee.kind == "Field" then
+    return callee.name == "insert" or callee.name == "random" or callee.name == "randomseed"
+  end
+  return false
+end
+
+function Tests.only_answers(ctx: Ctx, call: Ast.Call | Ast.MethodCall): boolean
+  return not Ast.any(call, function(at: Ast.Node): boolean
+    if at.kind == "Binary" then
+      return ctx.runs[at.id] == true
+    elseif at.kind ~= "Call" and at.kind ~= "MethodCall" then
+      return false
+    end
+    return ctx.inert[at.id] ~= true or (at.kind == "Call" and acts(at.callee))
+  end, function(at: Ast.Node): boolean
+    -- A function made here runs when it is called, and that call is a call.
+    return at.kind ~= "FunctionLit"
+  end)
 end
 
 function Tests.table_walker(callee: Ast.Exp?): boolean
