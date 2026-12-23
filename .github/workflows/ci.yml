@@ -220,7 +220,7 @@
     # No pull request, train or push runs macOS: its five runners would serve
     # them all, and nothing would land while jobs waited for one. The daily
     # scheduled run runs all four legs whole, as does a manual run of main
-    # (prerelease-follow starts one after a green push where none started in
+    # (prerelease-next starts one after a green push where none started in
     # six hours) or one that asks for it (`macos`), so a failure only macOS
     # shows is met there, after the change landed, and holds up the
     # prerelease.
@@ -605,7 +605,7 @@
           if: "always() && matrix.part != 'check' && steps.setup.outcome == 'success' && (env.COSMIC_CI_SAVES == 'true' || env.COSMIC_CI_CARRIES == 'true')",
           run: "cosmic-ci verdicts-trim ${{ job.status == 'success' && steps.setup.outputs.since || 'whole' }}",
         },
-        # The driver's records, the container's removal and the tree's
+        # A failed run's diagnostics, the container's removal and the tree's
         # move back (.github/actions/leg-teardown).
         {
           name: "tear down the leg",
@@ -863,7 +863,7 @@
           if: "always() && steps.setup.outcome == 'success' && env.COSMIC_CI_SAVES == 'true'",
           run: "cosmic-ci verdicts-trim ${{ job.status == 'success' && steps.setup.outputs.since || 'whole' }}",
         },
-        # The driver's records, the container's removal and the tree's
+        # A failed run's diagnostics, the container's removal and the tree's
         # move back (.github/actions/leg-teardown).
         {
           name: "tear down the leg",
@@ -1028,23 +1028,6 @@
           "working-directory": "ci",
           env: {COSMIC_CI_PRODUCTS: "${{ needs.jobs.outputs.products }}"},
           run: "cosmic-ci provenance",
-        },
-        {
-          name: "summarize provenance operations",
-          if: "always() && (steps.driver.outcome == 'success' || steps.driver-fetch.outcome == 'success')",
-          "working-directory": "ci",
-          run: "cosmic-ci summarize",
-        },
-        {
-          name: "preserve provenance operations",
-          if: "always() && github.event_name != 'pull_request'",
-          "continue-on-error": true,
-          uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", # v7.0.2
-          with: {
-            name: "provenance-operations",
-            path: "${{ runner.temp }}/cosmic-ci/operations.db",
-            "if-no-files-found": "ignore",
-          },
         },
       ],
     },
