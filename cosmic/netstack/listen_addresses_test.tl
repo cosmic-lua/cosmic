@@ -4,6 +4,7 @@
 --- hands out given straight to the other's `input`.
 
 local Clock = require("cosmic.clock")
+local Testing = require("cosmic.clock.testing")
 local Net = require("cosmic.net")
 local Netstack = require("cosmic.netstack")
 local Packet = require("cosmic.netstack.packet")
@@ -48,6 +49,7 @@ local function read_from(stack: Netstack.Stack, host: string, port: integer): st
 end
 
 local function test_a_listener_takes_connections_at_its_own_addresses_alone()
+  local _time <close> = Testing.hold()
   local a, b = pair()
   Poll.run(function()
     Poll.spawn(function() a:run() end)

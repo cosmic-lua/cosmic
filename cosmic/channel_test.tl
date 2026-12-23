@@ -1,5 +1,6 @@
 local Channel = require("cosmic.channel")
 local Clock = require("cosmic.clock")
+local Testing = require("cosmic.clock.testing")
 local Defer = require("cosmic.defer")
 local Poll = require("cosmic.poll")
 local Test = require("cosmic.test")
@@ -234,6 +235,7 @@ local function test_a_cancelled_waiter_answers_cancelled_and_loses_nothing()
 end
 
 local function test_a_receiver_that_loses_its_item_still_times_out_on_time()
+  local _time <close> = Testing.hold()
   Poll.run(function()
     local queue: Channel.Queue<integer> = Channel.new()
     local elapsed: integer = 0
@@ -243,19 +245,19 @@ local function test_a_receiver_that_loses_its_item_still_times_out_on_time()
       why = took(queue, Clock.ms(300))
       elapsed = Clock.monotonic_ns() - start
     end)
-    -- Late enough that a wait begun again would end near 450 ms or later: the bound above 300 ms leaves a slow
-    -- host's scheduling 120 ms, not 40.
+    -- A wait begun again here would end at 450 ms.
     assert(Clock.sleep(Clock.ms(150)))
     -- The send notices the receiver; the item is gone before it runs.
     assert(queue:send(1))
     assert(took(queue) == "1")
     assert(receiver:join())
     assert(why == Poll.TIMEOUT)
-    assert(elapsed >= Clock.ms(295) and elapsed < Clock.ms(420), "took " .. tostring(elapsed))
+    assert(elapsed == Clock.ms(300), "took " .. tostring(elapsed))
   end)
 end
 
 local function test_a_sender_that_loses_its_room_still_times_out_on_time()
+  local _time <close> = Testing.hold()
   Poll.run(function()
     local queue: Channel.Queue<integer> = Channel.new({ capacity = 1 })
     assert(queue:send(0))
@@ -266,15 +268,14 @@ local function test_a_sender_that_loses_its_room_still_times_out_on_time()
       why = gave(queue, 1, Clock.ms(300))
       elapsed = Clock.monotonic_ns() - start
     end)
-    -- Late enough that a wait begun again would end near 450 ms or later: the bound above 300 ms leaves a slow
-    -- host's scheduling 120 ms, not 40.
+    -- A wait begun again here would end at 450 ms.
     assert(Clock.sleep(Clock.ms(150)))
     -- The receive notices the sender; the room is gone before it runs.
     assert(took(queue) == "0")
     assert(queue:try_send(2))
     assert(sender:join())
     assert(why == Poll.TIMEOUT)
-    assert(elapsed >= Clock.ms(295) and elapsed < Clock.ms(420), "took " .. tostring(elapsed))
+    assert(elapsed == Clock.ms(300), "took " .. tostring(elapsed))
     assert(queue:len() == 1 and took(queue) == "2")
   end)
 end
