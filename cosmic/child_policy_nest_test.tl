@@ -199,12 +199,23 @@ local function start_handed(tmp: string, fd: integer): string
 end
 
 --- /proc/self/fd/N opens again what a descriptor opened with O_PATH names.
---- The null device open one way is handed: it holds nothing of anyone's.
 local function test_nest_hands_no_descriptor_opened_for_its_path_alone(tmp: string)
   local named = start_handed(tmp, assert(sys.open("/dev/null", O_PATH)))
   assert(named:find("descriptor 0 is opened with O_PATH", 1, true), named)
+end
+
+--- The null device and its like hold nothing of anyone's.
+local function test_nest_hands_the_null_device_and_its_like_open_one_way(tmp: string)
   assert(start_handed(tmp, assert(sys.open("/dev/null", sys.O_WRONLY))) == "")
-  assert(start_handed(tmp, assert(sys.open("/dev/null", sys.O_RDONLY))) == "")
+  for _, name in ipairs({ "null", "zero", "full", "urandom", "random" }) do
+    local device, trouble = sys.open("/dev/" .. name, sys.O_RDONLY)
+    -- A sandboxed worker's root shows no /dev/random.
+    assert(device ~= nil or name == "random", name .. ": " .. tostring(trouble))
+    if device ~= nil then
+      local why = start_handed(tmp, device)
+      assert(why == "", name .. ": " .. why)
+    end
+  end
 end
 
 --- isatty is false for a terminal's descriptor opened with O_PATH.
@@ -221,8 +232,6 @@ local function test_nest_hands_no_terminal_opened_for_its_path_alone(tmp: string
 end
 
 --- A terminal whose other end is closed is a device that isatty says is none.
---- The null device's like, which a sandboxed worker's root does not show, are
---- handed as it is.
 local function test_nest_hands_no_device_open_one_way(tmp: string)
   local opened, trouble = sys.openpty()
   if opened == nil then Test.skip("no pty: " .. trouble) end
@@ -233,10 +242,6 @@ local function test_nest_hands_no_device_open_one_way(tmp: string)
   assert(not sys.isatty(device))
   local why = start_handed(tmp, device)
   assert(why:find("descriptor 0 is a device not open for reading and writing", 1, true), why)
-  for _, name in ipairs({ "zero", "full", "random", "urandom" }) do
-    local refused = start_handed(tmp, assert(sys.open("/dev/" .. name, sys.O_RDONLY)))
-    assert(refused == "", name .. ": " .. refused)
-  end
 end
 
 --- A descriptor this runtime retains of its own -- the artifact and the core

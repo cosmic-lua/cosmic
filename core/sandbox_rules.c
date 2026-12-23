@@ -773,9 +773,9 @@ bool root_shows_no_socket (char *const *resolved, const char *const *at, int cou
  * A directory or a regular file is refused before the start
  * (cosmic/child/hold.tl's `nest_descriptors`).
  *
- * TODO: refuse or relay a pipe's end and a file opened O_APPEND, once a run
- * needs a nest program kept from them: the program may open a pipe's other
- * end the same way, and the file with no O_APPEND, where their owner may. */
+ * TODO: refuse or relay an end of a pipe, once a run needs a nest program
+ * kept from the other end: the program may open that one the same way,
+ * where the pipe's owner may. */
 static const char *reopened_for_more (int fd) {
   struct stat st;
   int flags = fcntl(fd, F_GETFL);
@@ -835,8 +835,7 @@ int cosmic_whole_descriptor (int fd, int named, long abi, int inet, int unix_tmp
       if (more == NULL) return 0;
       snprintf(message, room,
                "descriptor %d %s: calls \"nest\" gives Landlock up, so the program could open it again through "
-               "/proc/self/fd/%d for what it was not opened for; hand it a pipe or a device opened O_RDWR, or run it "
-               "with HeldRun.run (cosmic.sandbox.held_run), which relays a terminal",
+               "/proc/self/fd/%d for what it was not opened for; hand it a pipe, or a device opened O_RDWR",
                named, more, named);
       return EOPNOTSUPP;
     }
