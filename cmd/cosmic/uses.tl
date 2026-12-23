@@ -3,11 +3,9 @@
 
 local Clock = require("cosmic.clock")
 local Doc = require("cosmic.doc")
-local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local String = require("cosmic.string")
-local UsesCommand = require("cmd.cosmic.help.uses")
 local clock = require("internal.build.clock")
 local docs = require("internal.build.docs")
 local docs_verb = require("cmd.cosmic.docs")
@@ -87,12 +85,8 @@ end
 --- `--json` each place is a line of JSON instead: `path`, `line`, `link`,
 --- and what it refers to, `module` and `symbol`, or a link's `file` and
 --- `anchor`.
-local function run_uses(argv: {string}): integer
-  local parsed, parse_trouble = Flags.parse(argv, 2, assert(UsesCommand.spec))
-  if parsed == nil then
-    log:complain("uses: " .. tostring(parse_trouble))
-    return 2
-  end
+local function run_uses(read: verb_spec.Read): integer
+  local parsed, argv = read.line, read.argv
   if parsed.set["--unused"] == true then
     local exit = require("internal.build.reboot").stale_exit(argv, true)
     if exit ~= nil then return exit end
@@ -166,7 +160,7 @@ uses_verb.spec = {
   summarizes_failure = true,
   guide = "looking up a symbol and where it is used",
   tests = { "internal.build.docs_test" },
-  run = run_uses,
+  parsed = run_uses,
   bare = false,
   reads = true,
 }

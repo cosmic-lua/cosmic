@@ -92,7 +92,7 @@
  {
   "cpuinfo": "processor : 0\nCPU implementer : 0x41\nFeatures : fp asimd evtstrm aes pmull sha1 sha2 crc32 atomics cpuid asimdrdm\nprocessor : 1\nFeatures : fp asimd evtstrm aes pmull sha1 sha2 crc32 atomics\n",
   "kernel": "86fd0d69b7b0e37d",
-  "kept": "aes asimd crc32 pmull sha1 sha2",
+  "kept": "aes asimd pmull sha1 sha2",
   "machine": "aarch64",
   "name": "arm",
   "osrelease": "6.17.0-1022-azure\n",
@@ -232,7 +232,7 @@
  {
   "cpuinfo": "Features : fp asimd evtstrm aes pmull sha1 sha2 crc32 atomics\n",
   "kernel": "86fd0d69b7b0e37d",
-  "kept": "aes asimd crc32 pmull sha1 sha2",
+  "kept": "aes asimd pmull sha1 sha2",
   "machine": "aarch64",
   "name": "arm-base",
   "osrelease": "6.17.0-1022-azure\n",
@@ -242,7 +242,7 @@
  {
   "cpuinfo": "Features : fp asimd evtstrm aes pmull sha1 sha2 crc32 atomics sve sve2\n",
   "kernel": "86fd0d69b7b0e37d",
-  "kept": "aes asimd crc32 pmull sha1 sha2",
+  "kept": "aes asimd pmull sha1 sha2",
   "machine": "aarch64",
   "name": "arm-extra",
   "osrelease": "6.17.0-1022-azure\n",
@@ -252,7 +252,7 @@
  {
   "cpuinfo": "Features : fp asimd evtstrm pmull sha1 sha2 crc32 atomics\n",
   "kernel": "86fd0d69b7b0e37d",
-  "kept": "asimd crc32 pmull sha1 sha2",
+  "kept": "asimd pmull sha1 sha2",
   "machine": "aarch64",
   "name": "arm-no-aes",
   "osrelease": "6.17.0-1022-azure\n",
@@ -262,7 +262,7 @@
  {
   "cpuinfo": "Features : fp evtstrm aes pmull sha1 sha2 crc32 atomics\n",
   "kernel": "86fd0d69b7b0e37d",
-  "kept": "aes crc32 pmull sha1 sha2",
+  "kept": "aes pmull sha1 sha2",
   "machine": "aarch64",
   "name": "arm-no-asimd",
   "osrelease": "6.17.0-1022-azure\n",
@@ -282,7 +282,7 @@
  {
   "cpuinfo": "Features : fp asimd evtstrm aes sha1 sha2 crc32 atomics\n",
   "kernel": "86fd0d69b7b0e37d",
-  "kept": "aes asimd crc32 sha1 sha2",
+  "kept": "aes asimd sha1 sha2",
   "machine": "aarch64",
   "name": "arm-no-pmull",
   "osrelease": "6.17.0-1022-azure\n",
@@ -292,15 +292,14 @@
  {
   "cpuinfo": null,
   "kernel": "02bdd768a50cb64e",
-  "kept": "aes asimd crc32 pmull",
+  "kept": "aes asimd pmull",
   "machine": "arm64",
   "name": "darwin-all",
   "osrelease": "<key>ProductBuildVersion</key><string>24G84</string>\n",
   "sysctl": {
    "hw.optional.AdvSIMD": "1",
    "hw.optional.arm.FEAT_AES": "1",
-   "hw.optional.arm.FEAT_PMULL": "1",
-   "hw.optional.armv8_crc32": "1"
+   "hw.optional.arm.FEAT_PMULL": "1"
   },
   "sysname": "Darwin",
   "version": null
@@ -309,15 +308,14 @@
   "cpuinfo": null,
   "cryptex": "<key>ProductVersionExtra</key><string>(a)</string>\n",
   "kernel": "926027966a902ce0",
-  "kept": "aes asimd crc32 pmull",
+  "kept": "aes asimd pmull",
   "machine": "arm64",
   "name": "darwin-cryptex",
   "osrelease": "<key>ProductBuildVersion</key><string>24G84</string>\n",
   "sysctl": {
    "hw.optional.AdvSIMD": "1",
    "hw.optional.arm.FEAT_AES": "1",
-   "hw.optional.arm.FEAT_PMULL": "1",
-   "hw.optional.armv8_crc32": "1"
+   "hw.optional.arm.FEAT_PMULL": "1"
   },
   "sysname": "Darwin",
   "version": null
@@ -332,8 +330,7 @@
   "sysctl": {
    "hw.optional.AdvSIMD": "0",
    "hw.optional.arm.FEAT_AES": "0",
-   "hw.optional.arm.FEAT_PMULL": "0",
-   "hw.optional.armv8_crc32": "0"
+   "hw.optional.arm.FEAT_PMULL": "0"
   },
   "sysname": "Darwin",
   "version": null
@@ -341,15 +338,14 @@
  {
   "cpuinfo": null,
   "kernel": "02bdd768a50cb64e",
-  "kept": "aes crc32",
+  "kept": "aes",
   "machine": "arm64",
   "name": "darwin-aes-crc",
   "osrelease": "<key>ProductBuildVersion</key><string>24G84</string>\n",
   "sysctl": {
    "hw.optional.AdvSIMD": "0",
    "hw.optional.arm.FEAT_AES": "1",
-   "hw.optional.arm.FEAT_PMULL": "0",
-   "hw.optional.armv8_crc32": "1"
+   "hw.optional.arm.FEAT_PMULL": "0"
   },
   "sysname": "Darwin",
   "version": null
@@ -372,15 +368,14 @@
  {
   "cpuinfo": null,
   "kernel": "02bdd768a50cb64e",
-  "kept": "aes asimd crc32 pmull",
+  "kept": "aes asimd pmull",
   "machine": "arm64",
   "name": "darwin-ones-reversed",
   "osrelease": "<key>ProductBuildVersion</key><string>24G84</string>\n",
   "sysctl": {
    "hw.optional.AdvSIMD": "1",
    "hw.optional.arm.FEAT_AES": "1",
-   "hw.optional.arm.FEAT_PMULL": "1",
-   "hw.optional.armv8_crc32": "1"
+   "hw.optional.arm.FEAT_PMULL": "1"
   },
   "sysname": "Darwin",
   "version": null

@@ -65,7 +65,7 @@ local function test_the_loop_runs_tools_until_the_turn_ends()
   assert(ok, why)
   assert(#a.sent == 2 and seen.texts[1] == "writing" and seen.texts[2] == "done" and seen.tools[1] == "say")
   local first = sent(a, 1)
-  assert(first["model"] == "claude-opus-5-5" and first["fallbacks"] == "default")
+  assert(first["model"] == "claude-opus-5-6" and first["fallbacks"] == "default")
   -- The system prompt is a block with a cache mark of its own, and the working directory a block after it.
   local whole = assert(Json.encode(first))
   assert(whole:find('"system":[{"cache_control":{"type":"ephemeral"},"text":"sys","type":"text"},{"text":"<cwd>\\n' ..
@@ -202,7 +202,7 @@ local function test_the_loop_says_why_it_stops()
   assert(ok, why)
   assert(header(a, 1)["authorization"] == "Bearer tok", header(a, 1)["authorization"])
   assert(header(a, 1)["anthropic-beta"] == "server-side-fallback-2026-07-01,cache-diagnosis-2026-04-07,compact-2026-01-12,oauth-2025-04-20")
-  assert(sent(a, 1)["model"] == "claude-sonnet-5-5")
+  assert(sent(a, 1)["model"] == "claude-sonnet-5-6")
   local unsigned = Auth.from(function(_: string): string? return nil end, "https://api.test", nil)
   assert(unsigned == nil)
   local failing = function(): {string: string}?, string
@@ -214,13 +214,13 @@ local function test_the_loop_says_why_it_stops()
 end
 
 local function test_each_request_is_kept_with_its_usage_and_cost()
-  local reply: Json.Value = { model = "claude-opus-5-5", id = "msg_1",
+  local reply: Json.Value = { model = "claude-opus-5-6", id = "msg_1",
     diagnostics = { cache_miss_reason = { type = "system_changed", cache_missed_input_tokens = 10 } },
     content = { { type = "compaction", content = "what came before" }, { type = "text", text = "hi" } },
     stop_reason = "end_turn", usage = { input_tokens = 1000, output_tokens = 2000, cache_read_input_tokens = 100000,
       cache_creation_input_tokens = 3000, cache_creation = { ephemeral_5m_input_tokens = 2000,
         ephemeral_1h_input_tokens = 1000 } } }
-  local s, a_kept, db = kept({ reply, "down" }, nil, "claude-opus-5-5")
+  local s, a_kept, db = kept({ reply, "down" }, nil, "claude-opus-5-6")
   local seen: mut {Sessions.Request} = {}
   s.on = function(e: Agent.Event)
     if e.kind == "request" then seen[#seen + 1] = e.request end
@@ -234,7 +234,7 @@ local function test_each_request_is_kept_with_its_usage_and_cost()
   local rows = assert(db:rows([[SELECT seq, served, stop_reason, context, cache_write_1h, status,
     (SELECT text FROM systems WHERE id = system), reply IS NOT NULL, error FROM requests ORDER BY id]]))
   local one, two = assert(rows[1]), assert(rows[2])
-  assert(one:integer(1) == 2 and one:text(2) == "claude-opus-5-5" and one:text(3) == "end_turn")
+  assert(one:integer(1) == 2 and one:text(2) == "claude-opus-5-6" and one:text(3) == "end_turn")
   assert(one:integer(4) == 104000 and one:integer(5) == 1000 and one:integer(6) == 200 and one:text(7) == "")
   assert(one:integer(8) == 1 and one:is_null(9))
   assert(two:is_null(1) and two:integer(6) == 500 and two:text(9) == "HTTP 500: down")
@@ -258,6 +258,19 @@ local function test_each_request_is_kept_with_its_usage_and_cost()
   assert(s2:prompt("go"))
   assert(#a2.sent == 2 and said_whole(a2, 1):find('"previous_message_id":"msg_gone"', 1, true) ~= nil)
   assert(said_whole(a2, 2):find('"previous_message_id":null', 1, true) ~= nil, said_whole(a2, 2))
+  -- Thinking that came under other instructions or tools: the request goes again, and the API drops that thinking, in
+  -- the next request too. A second refusal for it ends the turn.
+  local bound = "400 messages.1.content.0: The block is bound to a different conversation"
+  local s3, a3, db3 = kept({ bound, text_reply("ok"), text_reply("more") })
+  assert(s3:prompt("go") and s3:prompt("on") and #a3.sent == 3)
+  local drops = '"block_binding":{"prefix_mismatch_behavior":"drop_block"}'
+  assert(said_whole(a3, 1):find("block_binding", 1, true) == nil and said_whole(a3, 2):find(drops, 1, true) ~= nil and
+      said_whole(a3, 3):find(drops, 1, true) ~= nil, said_whole(a3, 2))
+  local betas = assert(assert(db3:rows("SELECT betas FROM requests ORDER BY id"))[1]):text(1)
+  assert(betas:find("thinking-binding-controls-2026-08-01", 1, true) ~= nil, betas)
+  local s4, a4 = kept({ bound, bound })
+  local went, went_why = s4:prompt("go")
+  assert(not went and #a4.sent == 2 and went_why:find("different conversation", 1, true) ~= nil, went_why)
   -- The headers sent, less the key; and how soon the reply began.
   local asked = assert(db:rows("SELECT request_headers, first_ms, build FROM requests WHERE status = 200"))
   local sent_headers = assert(asked[1]):text(1)
@@ -270,9 +283,11 @@ local function test_each_request_is_kept_with_its_usage_and_cost()
   local shaped = assert(shapes[1])
   assert(shaped:integer(1) == 1 and shaped:integer(2) == 2 and shaped:integer(3) == 1, shaped:text(4))
   local body = assert(Json.decode_object(shaped:text(4)))
-  assert(body["model"] == "claude-opus-5-5" and body["tools"] ~= nil and body["messages"] == nil and
+  assert(body["model"] == "claude-opus-5-6" and body["tools"] ~= nil and body["messages"] == nil and
       body["system"] == nil, shaped:text(4))
-  assert(Agent.cost("claude-sonnet-5-5", { output_tokens = 1000000 }) == 10)
+  assert(Agent.cost("claude-sonnet-5-6", { output_tokens = 1000000 }) == 10)
+  assert(Agent.cost("claude-opus-5-6", { input_tokens = 1000000, output_tokens = 1000000 }) == 24)
+  assert(Agent.cost("claude-opus-5-5", { cache_read_input_tokens = 1000000 }) == 0.2)
   -- Haiku's prices are five times as high for a request whose prompt, its cached tokens included, is over 100,000.
   local function haiku(want: string, usage: {string: Json.Value})
     local usd = string.format("%.7f", assert(Agent.cost("claude-haiku-5-5", usage)))
@@ -289,14 +304,14 @@ local function test_each_request_is_kept_with_its_usage_and_cost()
   assert(assert(Agent.cost("claude-opus-5", { input_tokens = math.maxinteger })) > 1e12)
   -- After a fallback, each attempt at its own model's price.
   local fell: {string: Json.Value} = { input_tokens = 1000000, iterations = {
-    { type = "message", model = "claude-opus-5-5", input_tokens = 1000000, output_tokens = 0 },
-    { type = "fallback_message", model = "claude-sonnet-5-5", input_tokens = 1000000, output_tokens = 0 } } }
-  assert(Agent.billed("claude-sonnet-5-5", fell) == 6, tostring(Agent.billed("claude-sonnet-5-5", fell)))
-  assert(Agent.billed("claude-sonnet-5-5", { input_tokens = 1000000 }) == 2)
+    { type = "message", model = "claude-opus-5-6", input_tokens = 1000000, output_tokens = 0 },
+    { type = "fallback_message", model = "claude-sonnet-5-6", input_tokens = 1000000, output_tokens = 0 } } }
+  assert(Agent.billed("claude-sonnet-5-6", fell) == 6, tostring(Agent.billed("claude-sonnet-5-6", fell)))
+  assert(Agent.billed("claude-sonnet-5-6", { input_tokens = 1000000 }) == 2)
   local hour: {string: Json.Value} = { cache_creation = { ephemeral_1h_input_tokens = 1000000 }, iterations = {
-    { type = "fallback_message", model = "claude-sonnet-5-5", cache_creation_input_tokens = 1000000 } } }
-  assert(Agent.billed("claude-sonnet-5-5", hour) == 4, tostring(Agent.billed("claude-sonnet-5-5", hour)))
-  assert(Agent.billed("claude-sonnet-5-5", { iterations = { { model = "another", output_tokens = 1 } } }) == nil)
+    { type = "fallback_message", model = "claude-sonnet-5-6", cache_creation_input_tokens = 1000000 } } }
+  assert(Agent.billed("claude-sonnet-5-6", hour) == 4, tostring(Agent.billed("claude-sonnet-5-6", hour)))
+  assert(Agent.billed("claude-sonnet-5-6", { iterations = { { model = "another", output_tokens = 1 } } }) == nil)
   local systems = assert(db:rows("SELECT count(*) FROM systems"))
   assert(assert(systems[1]):integer(1) == 1)
 end
@@ -305,7 +320,7 @@ end
 --- for no reply, unstreamed; it is kept as any request, and the next
 --- names the turn's reply, not its own.
 local function test_warm_sends_the_last_request_again_asking_for_nothing()
-  local s, a, db = kept({ text_reply("hi") }, nil, "claude-sonnet-5-5")
+  local s, a, db = kept({ text_reply("hi") }, nil, "claude-sonnet-5-6")
   -- Nothing was sent yet: there is nothing to keep warm.
   assert(s:warm())
   assert(#a.sent == 0 and s.sent_ns == nil)
@@ -313,7 +328,7 @@ local function test_warm_sends_the_last_request_again_asking_for_nothing()
   local before = assert(s.sent_ns)
   local named = s.last_reply
   local bodies: mut {{string: Json.Value}} = {}
-  local status, answer = 200, assert(Json.encode({ id = "msg_warm", model = "claude-sonnet-5-5", content = Json.array(),
+  local status, answer = 200, assert(Json.encode({ id = "msg_warm", model = "claude-sonnet-5-6", content = Json.array(),
     stop_reason = "max_tokens", usage = { input_tokens = 0, output_tokens = 0, cache_read_input_tokens = 1000000 } }))
   s.send = function(url: string, opts: Http.OpenOptions): (Agent.Reply) | (nil, Failure)
     assert(url == "https://api.test/v1/messages" and opts.method == "POST")
@@ -328,7 +343,7 @@ local function test_warm_sends_the_last_request_again_asking_for_nothing()
   end
   assert(s:warm())
   local w = assert(bodies[1])
-  assert(w["max_tokens"] == 0 and w["stream"] == false and w["model"] == "claude-sonnet-5-5")
+  assert(w["max_tokens"] == 0 and w["stream"] == false and w["model"] == "claude-sonnet-5-6")
   -- The model's last reply is left out: the API takes no conversation that ends in it.
   local messages = assert(Json.to_array(w["messages"]))
   assert(#messages == 1 and #s.messages == 2)
@@ -371,7 +386,7 @@ local function test_a_turn_ends_where_its_budget_is_spent()
       usage = { input_tokens = n, output_tokens = n, cache_read_input_tokens = n, cache_creation_input_tokens = n } }
   end
   -- turns: the reply of the last request asks for a tool, which gets a result, not run.
-  local s, a = kept({ calling("t1", 10), calling("t2", 10), text_reply("never") }, nil, "claude-sonnet-5-5")
+  local s, a = kept({ calling("t1", 10), calling("t2", 10), text_reply("never") }, nil, "claude-sonnet-5-6")
   s.budget = { turns = 2 }
   local seen = agent_fixture.events()
   s.on = seen.on
@@ -389,7 +404,7 @@ local function test_a_turn_ends_where_its_budget_is_spent()
   assert(not ok and why == Agent.BUDGET_SPENT .. ": 60 tokens, of 50" and #a.sent == 2, why)
   -- cost: at sonnet's prices, 1000000 output tokens are $10.
   s, a = kept({ { content = { say_call("t1", "") }, stop_reason = "tool_use",
-    usage = { input_tokens = 0, output_tokens = 1000000 } }, text_reply("never") }, nil, "claude-sonnet-5-5")
+    usage = { input_tokens = 0, output_tokens = 1000000 } }, text_reply("never") }, nil, "claude-sonnet-5-6")
   s.budget = { cost = 5 }
   ok, why = s:prompt("go")
   assert(not ok and why == Agent.BUDGET_SPENT .. ": $10.0000, of $5.0000" and #a.sent == 1, why)
@@ -442,7 +457,7 @@ local function test_the_model_reads_its_budget()
   local function calling(id: string): Json.Value
     return { content = { say_call(id, "") }, stop_reason = "tool_use" }
   end
-  local s, a = kept({ calling("t1"), calling("t2"), text_reply("done") }, nil, "claude-sonnet-5-5")
+  local s, a = kept({ calling("t1"), calling("t2"), text_reply("done") }, nil, "claude-sonnet-5-6")
   s.budget = { turns = 3, cost = 0.5 }
   assert(s:prompt("go"))
   local function text_of(n: integer): string

@@ -42,9 +42,10 @@ local function test_no_patch_directory_leaves_the_copy_pristine(dir: string)
   assert(assert(Fs.status(dir .. "/out/PIN")).exists)
 end
 
---- A file keeps its permission bits, which a patched one keeps too; one
---- its owner cannot write is still written whole.
-local function test_a_copy_keeps_each_files_mode(dir: string)
+--- A file its owner may run is 0755, patched or not, and any other 0644,
+--- whatever the checkout's umask left; one its owner cannot write is still
+--- written whole.
+local function test_a_copy_keeps_who_may_run_a_file(dir: string)
   checkout(dir .. "/root", { ["run.sh"] = "echo old\n", ["plain.h"] = "x\n",
     ["fixed.h"] = "y\n" },
     { ["01-run.txt"] = record("run.sh", "echo old", "echo new") })
@@ -53,8 +54,8 @@ local function test_a_copy_keeps_each_files_mode(dir: string)
   assert(Fs.chmod(dir .. "/root/vendor/lib/fixed.h", 0x124))
   assert(Patch.tree(dir .. "/root", "lib", dir .. "/out"))
   assert(assert(Fs.stat(dir .. "/out/run.sh")).mode & 0x1ff == 0x1ed)
-  assert(assert(Fs.stat(dir .. "/out/plain.h")).mode & 0x1ff == 0x180)
-  assert(assert(Fs.stat(dir .. "/out/fixed.h")).mode & 0x1ff == 0x124)
+  assert(assert(Fs.stat(dir .. "/out/plain.h")).mode & 0x1ff == 0x1a4)
+  assert(assert(Fs.stat(dir .. "/out/fixed.h")).mode & 0x1ff == 0x1a4)
   assert(assert(Fs.read(dir .. "/out/fixed.h")) == "y\n")
   assert(assert(Fs.read(dir .. "/out/run.sh")) == "echo new\n")
 end
@@ -164,8 +165,12 @@ local function test_a_prepared_tree_is_named_by_its_contents(dir: string)
   local mode = assert(sys.stat(root .. "/vendor/lib/a.h")).mode & 0x1ff
   assert(sys.chmod(root .. "/vendor/lib/a.h", mode ~ 0x40))
   local moded = assert(Patch.prepare(root, "lib", cache))
-  assert(moded ~= recorded, "a file's mode changed and its tree kept its name")
-  assert(sys.chmod(root .. "/vendor/lib/a.h", mode))
+  assert(moded ~= recorded, "a file may be run and its tree kept its name")
+  -- A checkout made under umask 002 or 077 is the same tree.
+  for _, checked_out in ipairs({ 0x1b4, 0x180, 0x1a4 }) do
+    assert(sys.chmod(root .. "/vendor/lib/a.h", checked_out))
+    assert(Patch.prepare(root, "lib", cache) == recorded, ("%o"):format(checked_out))
+  end
 
   -- Another checkout of the same tree names the same directory.
   local other = dir .. "/other"

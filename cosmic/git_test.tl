@@ -1833,6 +1833,31 @@ local function test_ignore_lines_that_end_in_spaces(tmp: string)
   assert(table.concat(listed, ",") == ".gitignore,kept", table.concat(listed, ","))
 end
 
+--- What git takes odd runs of stars for, as `git ls-files -o` of git 2.43 told it.
+local function test_odd_stars_as_git_reads_them(tmp: string)
+  local root = tmp .. "/repo"
+  empty(root, "main")
+  put(root, ".gitignore", "d/***/x\na**/y\nq/*****\ne**f\n/s**\nz\\\n")
+  for _, name in ipairs({ "d/x", "d/a/b/x", "dx", "ay", "a/b/y", "ab/c/y", "b/y", "q/a/b", "eaf", "e/f", "sa/b", "z\\" }) do
+    put(root, name, "")
+  end
+  local listed = assert(assert(Git.open(root)):status()).untracked
+  assert(table.concat(listed, ",") == ".gitignore,b/y,dx,e/f,z\\", table.concat(listed, ","))
+end
+
+--- An attributes line is matched so too: git gives `ay` and `ab/c/y` what `a**/y` says, and `b/y` not.
+local function test_odd_stars_of_an_attributes_line(tmp: string)
+  local root = tmp .. "/repo"
+  empty(root, "main")
+  put(root, ".gitattributes", "a**/y ident\n")
+  local repo = assert(Git.open(root))
+  for _, name in ipairs({ "ay", "ab/c/y", "b/y" }) do
+    put(root, name, "$Id$\n")
+    local added, why = repo:add({ name })
+    assert((added ~= nil) == (name == "b/y"), name .. ": " .. tostring(why))
+  end
+end
+
 --- What git takes a bracket for where a range or a class in it is odd, as `git check-ignore` of git 2.43 told it.
 local function test_odd_brackets_as_git_reads_them(tmp: string)
   local root = tmp .. "/repo"

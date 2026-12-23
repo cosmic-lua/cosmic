@@ -402,7 +402,11 @@ local function test_parse_refuses_what_it_cannot_read()
   assert(why("--- a\n+++ b\n@@ nonsense @@\n"):find("hunk header", 1, true) ~= nil)
   assert(why("@@ -1 +1 @@\n-a\n+b\n"):find("before any file", 1, true) ~= nil)
   assert(why("diff --git a/x b/x\nBinary files a/x and b/x differ\n"):find("binary", 1, true) ~= nil)
-  assert(why("--- \"a\\tb\"\n+++ \"b\"\n@@ -1 +1 @@\n-a\n+b\n"):find("quoted", 1, true) ~= nil)
+  for _, name in ipairs({ '"b', '"b\\"', '"\\q"', '"\\400"', '"\\000"', '"b"c' }) do
+    assert(why("--- a\n+++ " .. name .. "\n@@ -1 +1 @@\n-a\n+b\n"):find("malformed", 1, true) ~= nil, name)
+    assert(why("diff --git " .. name .. " b/x\n"):find("malformed", 1, true) ~= nil, name)
+    assert(why("diff --git a/x b/yy\nrename to " .. name .. "\n"):find("malformed", 1, true) ~= nil, name)
+  end
   local _, failure = Diff.parse("--- a\n+++ b\n@@ -1,2 +1,2 @@\n a\n")
   assert(failure ~= nil and failure.line == 3)
 end
@@ -554,6 +558,30 @@ local function test_parse_reads_a_patch_with_crlf_line_ends()
   local f = assert(files[1])
   assert(f.old_name == "f" and f.new_name == "f")
   assert(assert(assert(f.hunks[1]).lines[1]).text == "x\r", "a hunk line keeps its carriage return")
+end
+
+--- Names git quotes, as git 2.43 writes them: of a changed file, an empty new one and a renamed one.
+local function test_quoted_names_are_read()
+  local files = assert(Diff.parse([[
+diff --git "a/\303\251 \"q\"\t" "b/\303\251 \"q\"\t"
+index 587be6b..975fbec 100644
+--- "a/\303\251 \"q\"\t"	
++++ "b/\303\251 \"q\"\t"	
+@@ -1 +1 @@
+-x
++y
+diff --git "a/\n" "b/\n"
+new file mode 100644
+index 0000000..e69de29
+diff --git a/plain x "b/d/\303\251"
+similarity index 100%
+rename from plain x
+rename to "d/\303\251"
+]], { strip = 1 }))
+  assert(#files == 3)
+  assert(files[1]!.old_name == '\xC3\xA9 "q"\t' and files[1]!.new_name == '\xC3\xA9 "q"\t' and #files[1]!.hunks == 1)
+  assert(files[2]!.new_name == "\n" and files[2]!.kind == "create")
+  assert(files[3]!.kind == "rename" and files[3]!.old_name == "plain x" and files[3]!.new_name == "d/\xC3\xA9")
 end
 
 local function test_a_quoted_word_in_a_message_is_not_a_file_name()

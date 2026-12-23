@@ -721,6 +721,29 @@ local function test_a_writer_killed_mid_line_fails_the_calls_after_it()
   end)
 end
 
+--- A server killed within the line it writes ends what it began: it reads no more, no line follows the half one, and
+--- the run ends though its client's pipe stays open.
+local function test_a_server_killed_mid_line_ends_and_writes_no_more()
+  local _time <close> = HeldClock.hold()
+  Poll.run(function()
+    local up, down = duct(), duct()
+    local server_in: DuctReader = { duct = up, skip = nil }
+    local slow: HaltingWriter = { duct = down, halt_ns = Clock.ms(100) }
+    local serving = Poll.spawn(function() local _, _ = adder():serve_stdio(server_in, slow) end)
+    local client: DuctWriter = { duct = up }
+    -- What is no JSON is refused by the serving task itself; the request's answer waits for that line.
+    assert(client:write("{\n" .. '{"jsonrpc":"2.0","id":1,"method":"server/discover"}' .. "\n"))
+    await("half a line", function(): boolean return down.held ~= "" end)
+    serving:kill()
+    local half = down.held
+    assert(half:sub(-1) ~= "\n")
+    assert(Clock.sleep(Clock.seconds(1)))
+    assert(client:write("{\n"))
+    assert(Clock.sleep(Clock.seconds(1)))
+    assert(down.held == half and up.held == "{\n", down.held)
+  end)
+end
+
 --- A writer whose every write runs out of time.
 local class LateWriter is Stream.Writer
   mut wrote: integer
@@ -912,7 +935,7 @@ local function test_a_tool_asks_the_person_and_the_client_answers()
   local plain = piped(greeter(rounds))
   local refused, why = plain:call("greet")
   assert(refused == nil and why.code == Mcp.MISSING_CAPABILITY, tostring(why))
-  assert(why.message:find("cannot be asked", 1, true) ~= nil, why.message)
+  assert(why.message:find("^mcp: the client cannot be asked") ~= nil, why.message)
   local answered = greeter(rounds):answer(request(9, "tools/call", '"name":"greet"'))
   assert(answered.status == 400, tostring(answered.status))
   local err = object(decoded(answered.body)["error"])

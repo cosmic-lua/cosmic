@@ -60,7 +60,8 @@ local ONE_FORM <const> = "a caller reads every function that can fail in one way
 BuildCodes.catalog = {
   {
     code = "call_ignored", rule = "a call that can fail does not stand alone as a statement", why = LOST,
-    fix = "handle the failure, or discard both results on purpose: `local _, _ = <call>`",
+    fix = "handle the failure, or discard it on purpose: `local _, _ = <call>`, or `local _ = <call>` where the call answers " ..
+      "a `Failure?` alone",
   },
   {
     code = "failure_unread", rule = "the nil of `(T) | (nil, Failure)` is tested before it is given to an `any` or passed over by an `or`",

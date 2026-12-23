@@ -51,6 +51,15 @@ local function test_unmap_text_writes_a_mapped_address_as_ipv4()
   end
 end
 
+local function test_unspecified_reads_every_spelling_of_the_zero_address()
+  for _, host in ipairs({ "0.0.0.0", "::", "0:0:0:0:0:0:0:0", "::ffff:0.0.0.0", "::ffff:0:0" }) do
+    assert(Ip.unspecified(host), host)
+  end
+  for _, host in ipairs({ "0.0.0.1", "127.0.0.1", "::1", "0", "[::]", "", "zero.example" }) do
+    assert(not Ip.unspecified(host), host)
+  end
+end
+
 --- Loopback is 127/8, ::1 or 127/8 mapped into IPv6, in any spelling the
 --- strict grammar reads, and never a name.
 local function test_loopback_reads_every_spelling_of_the_loopback()
