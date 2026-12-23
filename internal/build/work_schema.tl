@@ -280,8 +280,8 @@ local RECORDS <const> = [[CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY K
 --- inputs is pruned, and every row goes when the analyzer changes.
 --- `test_inputs` is the same parse's reading of a test module's
 --- `policy` declaration ([`cosmic.test`]), as the `needs` it stands for:
---- one row per value a field lists (`true` for a flag, and the line the
---- declaration starts on under `line`).
+--- one row per value a field lists (`true` for a flag, and the place of the call that
+--- declares it (its line, column, offset and length) under `place`).
 --- `links` is each link its comments hold ([`internal.cosmic.link_text`]), as
 --- written: what it names is resolved only once every module is
 --- known, as a projection is written ([`internal.build.link_index`]).

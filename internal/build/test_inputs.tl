@@ -542,7 +542,7 @@ end
 --- One declaration as text two can be compared by, and one text for
 --- each declaration: one line for each value of a field, in the
 --- literal's order, duplicates kept, quoted (`%q`, which marks where it
---- ends), and for each flag set, as `true`; "" for none. `line` plays no
+--- ends), and for each flag set, as `true`; "" for none. `place` plays no
 --- part.
 function test_inputs.canonical(maybe: PolicyRules.Declared?): string
   if maybe == nil then return "" end
