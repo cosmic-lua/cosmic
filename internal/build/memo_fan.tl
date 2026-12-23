@@ -1,6 +1,6 @@
 --- Works out rows of the check memo ([`internal.build.check_memo`]) in copies of the process
---- ([`internal.build.compile_fanout`]), for a run of `cosmic fix` with many files the memo does not hold: the run then looks
---- each file up and finds it. A copy leaves its rows in a file of its own, and nothing else of a copy reaches the run.
+--- ([`internal.build.compile_fanout`]), for a run of `cosmic fix` with many files the memo does not hold: the run then has
+--- each file's row and does not work it out. A copy leaves its rows in a file of its own, and nothing else of a copy reaches the run.
 --- So what a copy did not keep, the run works out itself.
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
@@ -10,9 +10,9 @@ local record MemoFan
   --- Has copies of this process do `count` pieces of work, where there are enough of them for copies
   --- ([`fanout.copies`]). `work` runs in each copy, with the pieces that are its own, by number from 1, and calls `keep`
   --- with the key and the value of each row. `put` is then called in this process with each row, and the number of rows
-  --- is returned.
+  --- is returned. `least`, when given, is the fewest pieces a copy is made for, as [`fanout.copies`] takes it.
   fan: function(count: integer, work: function(pieces: {integer}, keep: function(key: string, value: string)),
-                put: function(key: string, value: string)): integer
+                put: function(key: string, value: string), least?: integer): integer
 end
 
 --- What one copy holds beyond the process it was forked from, as [`fanout.copies`] counts it: the tree of the file it
@@ -35,8 +35,8 @@ local function unframed(text: string, at: integer): string, integer
 end
 
 function MemoFan.fan(count: integer, work: function(pieces: {integer}, keep: function(key: string, value: string)),
-                     put: function(key: string, value: string)): integer
-  local copies = fanout.copies(count, Proc.cpu_count(), COPY_BYTES)
+                     put: function(key: string, value: string), least?: integer): integer
+  local copies = fanout.copies(count, Proc.cpu_count(), COPY_BYTES, nil, least)
   if copies == 0 then return 0 end
   local dir, _ = Fs.mkdtemp("cosmic-memo-")
   if dir == nil then return 0 end
