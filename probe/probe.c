@@ -61,6 +61,29 @@ __attribute__((unused)) static void mach(void){
   printf("of %d pids %d sandboxed, %d hits, %.4f s\n",n,sb,hit,now()-a);
   for(int i=0;i<6;i++)kill(pids[i],SIGKILL);
 }
+
+static void rx(int n,int per){len=0;add("%s",BASE);
+  for(int i=0;i<n;i+=per){add("(allow file-read* file-map-executable (regex (string-append");
+    for(int j=i;j<i+per&&j<n;j+=5){add(" \"%s",j==i?"^(":"");for(int k=j;k<j+5&&k<i+per&&k<n;k++)add("%s%s/many-%d",k>i?"|":"",dir,k);add("%s\"",(j+5>=i+per||j+5>=n)?")$":"");}
+    add(")))\n");}
+  const char *ps[]={NULL};double t0=now();pid_t pid=fork();
+  if(pid==0){alarm(30);char *err=NULL;int r=init_(buf,0,ps,&err);double t=now()-t0;int ok=0;char a[1200];
+    for(int i=0;i<n;i++){snprintf(a,sizeof a,"%s/many-%d",dir,i);if(open(a,O_RDONLY)>=0)ok++;else if(errno==EMFILE)break;}
+    snprintf(a,sizeof a,"%s/other",dir);int y=open(a,O_RDONLY);
+    printf("regex n=%d per=%d: %.3f s rc=%d opened=%d other=%d %.200s\n",n,per,t,r,ok,y>=0,err?err:"");fflush(stdout);_exit(0);}
+  int st;waitpid(pid,&st,0);if(!WIFEXITED(st))printf("regex per=%d signal\n",per);}
+/* names of odd bytes through substring of one parameter: each granted name opens, its neighbour does not */
+static void bytes(void){
+  const char *names[]={"sp ace","quo\"te","par)en","nl\nx","caf\xc3\xa9","cafe\xcc\x81-nfd","\xe6\x97\xa5\xe6\x9c\xac","back\\slash","#;x","\x01\x7f"};int n=10;
+  char joined[20000];size_t jl=0;len=0;add("%s(define paths (param \"PATHS\"))\n(define (path from to) (substring paths from to))\n",BASE);
+  for(int i=0;i<n;i++){char p[1200],r[1200];snprintf(p,sizeof p,"%s/%s",dir,names[i]);close(open(p,O_CREAT|O_WRONLY,0600));if(!realpath(p,r))printf("no realpath %d\n",i);if(strcmp(p,r))printf("name %d is spelled otherwise by realpath\n",i);
+    size_t l=strlen(r);memcpy(joined+jl,r,l);if(i%2==0)add("(allow file-read* (literal (path %zu %zu)))\n",jl,jl+l);jl+=l;}
+  joined[jl]=0;const char *ps[]={"PATHS",joined,NULL};
+  fflush(stdout);pid_t pid=fork();if(pid==0){char *err=NULL;int r=init_(buf,0,ps,&err);printf("bytes rc=%d %s:",r,err?err:"");
+    for(int i=0;i<n;i++){char p[1200];snprintf(p,sizeof p,"%s/%s",dir,names[i]);printf(" %d%s",open(p,O_RDONLY)>=0,i%2==0?"(1)":"(0)");}printf("\n");fflush(stdout);_exit(0);}
+  waitpid(pid,NULL,0);
+  const char *bad="(version 1)(deny default)(define paths (param \"PATHS\"))(allow file-read* (literal (substring paths 0 99999)))";
+  if(fork()==0){char *err=NULL;int r=init_(bad,0,ps,&err);printf("out of range rc=%d %s\n",r,err?err:"");fflush(stdout);_exit(0);}wait(NULL);}
 int main(void){
   init_=(init_t)dlsym(RTLD_DEFAULT,"sandbox_init_with_parameters");check_=(check_t)dlsym(RTLD_DEFAULT,"sandbox_check");
   setvbuf(stdout,NULL,_IOLBF,0);
@@ -68,8 +91,7 @@ int main(void){
   char p[1200];for(int i=0;i<4100;i++){snprintf(p,sizeof p,"%s/many-%d",dir,i);close(open(p,O_CREAT|O_WRONLY,0600));}
   snprintf(p,sizeof p,"%s/other",dir);close(open(p,O_CREAT|O_WRONLY,0600));
 
-  trial("inline read*",4000,0,1);
-  const char *nm[]={"inline read*+map","read-data+map","read-data","one literal, many args","one subpath, many args","literal 100 args","regex 100","subpath each","require-all prefix"};
-  for(int m=0;m<9;m++)trial(nm[m],2000,m,0);
-  for(int m=2;m<9;m++)trial(nm[m],4000,m,0);
+
+  rx(2000,20);rx(2000,100);rx(2000,400);rx(4000,20);rx(4000,100);rx(4000,400);
+  bytes();
 }
