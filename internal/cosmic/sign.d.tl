@@ -4,10 +4,10 @@
 --- @kind binding
 
 local record sign
-  -- A secret read once, to sign with many times. Opaque,
-  -- so that a signature is always under the public key of its own secret;
-  -- wiped when it is collected. A function of the other algorithm raises
-  -- on it.
+  -- An Ed25519, RSA or ML-DSA secret read once, to sign with many times.
+  -- Opaque, so that a signature is always under the public key of its own
+  -- secret; wiped when it is collected. A function of another algorithm
+  -- raises on it.
   record SigningKey
     userdata
   end
@@ -26,17 +26,15 @@ local record sign
   -- A new 32-byte P-256 secret scalar, drawn from the system's entropy.
   -- AWS-LC ends the process when the entropy source fails.
   p256_secret: function(): string
-  -- The signing key of a 32-byte secret. Raises on a secret of another
-  -- length or out of range.
-  p256_key: function(secret: string): SigningKey
-  -- The 65-byte uncompressed public point (0x04, X, Y) of a P-256
-  -- signing key.
-  p256_public: function(key: SigningKey): string
-  -- The 64-byte signature (R, S) of message's SHA-256 under a P-256
-  -- signing key, by ECDSA with a nonce that mixes the secret, the digest and
-  -- fresh random bytes: two signatures of one message differ. AWS-LC
-  -- ends the process when the entropy source fails.
-  p256: function(key: SigningKey, message: string): string
+  -- The 65-byte uncompressed public point (0x04, X, Y) of a 32-byte
+  -- secret. Raises on a secret of another length or out of range.
+  p256_public: function(secret: string): string
+  -- The 64-byte signature (R, S) of message's SHA-256 under a 32-byte
+  -- secret, by ECDSA with a nonce that mixes the secret, the digest and
+  -- fresh random bytes: two signatures of one message differ. Raises as
+  -- p256_public does. AWS-LC ends the process when the entropy source
+  -- fails.
+  p256: function(secret: string, message: string): string
   -- Whether signature is one of message under the 65-byte public point;
   -- false for any argument of the wrong size or shape.
   p256_verify: function(public: string, message: string, signature: string): boolean

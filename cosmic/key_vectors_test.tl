@@ -348,7 +348,7 @@ end
 -- Lua finalizes the newest first, so a key made after what holds it is
 -- wiped before the holder's own finalizer runs.
 local function test_a_key_that_was_collected_signs_nothing()
-  local algs: {Key.Alg} = { "ed25519", "p256", "rsa", "ml-dsa-44" }
+  local algs: {Key.Alg} = { "ed25519", "rsa", "ml-dsa-44" }
   for _, alg in ipairs(algs) do
     local said: mut {string} = {}
     local function hold()
@@ -362,8 +362,8 @@ local function test_a_key_that_was_collected_signs_nothing()
   end
 end
 
---- A signing key, and every function that takes one of its algorithm: those that sign a message with it, and those
---- that read of it.
+--- A signing key and the functions of its algorithm: those that sign a
+--- message with it, and those that read a part of it.
 local record Signing
   key: raw_sign.SigningKey
   signs: {function(raw_sign.SigningKey, string): string}
@@ -374,7 +374,6 @@ local function signing_keys(): {Signing}
   local seed = string.rep("s", 32)
   return {
     { key = raw_sign.ed25519_key(seed), signs = { raw_sign.ed25519 }, reads = { raw_sign.ed25519_public } },
-    { key = raw_sign.p256_key(seed), signs = { raw_sign.p256 }, reads = { raw_sign.p256_public } },
     { key = raw_sign.rsa_key(Sign.rsa_secret()), signs = { raw_sign.rsa, raw_sign.rsa_pss },
       reads = { raw_sign.rsa_public } },
     { key = raw_sign.mldsa_key(44, seed), signs = { raw_sign.mldsa },

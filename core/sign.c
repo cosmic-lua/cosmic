@@ -30,7 +30,7 @@ _Noreturn static void raise_cleared (lua_State *L, const char *message) {
 }
 
 /* A secret read once and signed with many times: what [`cosmic.key`]
- * holds of a key that signs beside the secret itself. Opaque to Lua,
+ * holds of an Ed25519, RSA or ML-DSA key beside the secret itself. Opaque to Lua,
  * so that neither half of a pair can be changed under a signature: an
  * Ed25519 signature under another public key than its secret's gives the
  * secret away. */
@@ -41,7 +41,6 @@ enum signing_key_kind {
    * collected key back to Lua, where it signs nothing. */
   KEY_COLLECTED,
   KEY_ED25519,
-  KEY_P256,
   KEY_RSA,
   KEY_MLDSA,
 };
@@ -51,13 +50,10 @@ struct signing_key {
   union {
     /* AWS-LC's private key: the seed, then the public key. */
     uint8_t ed25519[ED25519_PRIVATE_KEY_LEN];
-    /* Each pointer is NULL until its key is read. A P-256 key holds the
-     * scalar alone, not its public point. */
-    EC_KEY *p256;
-    /* The library keeps the key's Montgomery values and its blinding in
-     * it. */
+    /* NULL until it is read. The library keeps the key's Montgomery
+     * values and its blinding in it. */
     RSA *rsa;
-    /* The key a seed expands to, at any of the levels. */
+    /* The key a seed expands to, at any of the levels; NULL until then. */
     EVP_PKEY *mldsa;
   } as;
 };
@@ -86,9 +82,7 @@ static struct signing_key *checked_signing_key (lua_State *L,
 static int signing_key_gc (lua_State *L) {
   struct signing_key *key = luaL_checkudata(L, 1, SIGNING_KEY_TYPE);
   /* Each wipes the secret it frees. */
-  if (key->kind == KEY_P256) {
-    EC_KEY_free(key->as.p256);
-  } else if (key->kind == KEY_RSA) {
+  if (key->kind == KEY_RSA) {
     RSA_free(key->as.rsa);
   } else if (key->kind == KEY_MLDSA) {
     EVP_PKEY_free(key->as.mldsa);
@@ -196,7 +190,8 @@ static EC_KEY *p256_new (void) {
 /* Reads the 32-byte secret at argument 1 into a new key, without its
  * public point. Raises on a secret of another length, or one that is not
  * a scalar from 1 to the group order less 1, and on any other failure of
- * the library. The caller holds the key in a signing key. */
+ * the library. The caller frees the key before any Lua call that can
+ * raise. */
 static EC_KEY *p256_import (lua_State *L) {
   size_t size;
   const char *secret = luaL_checklstring(L, 1, &size);
@@ -237,14 +232,8 @@ static int sign_p256_secret (lua_State *L) {
   return 1;
 }
 
-static int sign_p256_key (lua_State *L) {
-  struct signing_key *key = new_signing_key(L, KEY_P256);
-  key->as.p256 = p256_import(L);
-  return 1;
-}
-
 static int sign_p256_public (lua_State *L) {
-  const EC_KEY *key = checked_signing_key(L, KEY_P256)->as.p256;
+  EC_KEY *key = p256_import(L);
   const EC_GROUP *group = EC_KEY_get0_group(key);
   EC_POINT *point = EC_POINT_new(group);
   uint8_t public[p256_public_size];
@@ -255,6 +244,7 @@ static int sign_p256_public (lua_State *L) {
                               public, sizeof public,
                               NULL) == sizeof public;
   EC_POINT_free(point);
+  EC_KEY_free(key);
   if (!ok) {
     raise_cleared(L, "sign: computing a P-256 public key failed");
   }
@@ -266,12 +256,13 @@ static int sign_p256_public (lua_State *L) {
  * digest and fresh random bytes: two signatures of one message differ,
  * and a weak random source alone does not reveal the secret. */
 static int sign_p256 (lua_State *L) {
-  const EC_KEY *key = checked_signing_key(L, KEY_P256)->as.p256;
   size_t size;
   const char *message = luaL_checklstring(L, 2, &size);
+  EC_KEY *key = p256_import(L);
   uint8_t digest[SHA256_DIGEST_LENGTH];
   SHA256((const uint8_t *)message, size, digest);
   ECDSA_SIG *sig = ECDSA_do_sign(digest, sizeof digest, key);
+  EC_KEY_free(key);
   uint8_t signature[p256_signature_size];
   int ok = sig != NULL &&
            BN_bn2bin_padded(signature, p256_scalar_size, sig->r) &&
@@ -676,7 +667,6 @@ static const luaL_Reg module[] = {
   {"ed25519", sign_ed25519},
   {"ed25519_verify", sign_ed25519_verify},
   {"p256_secret", sign_p256_secret},
-  {"p256_key", sign_p256_key},
   {"p256_public", sign_p256_public},
   {"p256", sign_p256},
   {"p256_verify", sign_p256_verify},

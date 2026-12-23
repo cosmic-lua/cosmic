@@ -1728,9 +1728,9 @@ for the corporate-proxy case, without making per-machine trust the
 default.
 
 signatures come from AWS-LC. [`cosmic.key`] is the Teal face of them, and
-the raw [`internal.cosmic.sign`] table holds the bindings. an Ed25519 or RSA
-key is read once, into an opaque value that signs from then on. for
-Ed25519 that value holds the seed and its public key together, and no
+the raw [`internal.cosmic.sign`] table holds the bindings. an Ed25519, RSA
+or ML-DSA key is read once, into an opaque value that signs from then on.
+for Ed25519 that value holds the seed and its public key together, and no
 binding takes a public key to sign with: two signatures of one message
 under one seed and two public keys give the secret away.
 

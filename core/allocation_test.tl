@@ -1056,9 +1056,9 @@ local function test_sign_leaves_nothing_whenever_an_allocation_fails()
   assert_c_heap(bytes, blocks, "signing under refusal")
 end
 
---- The one allocation of the core's own each P-256 binding makes is what it
---- returns, a string or the signing key, which the collector frees, so a
---- refusal raises and leaves no C memory. AWS-LC's allocations are on the checked
+--- The one allocation of the core's own each P-256 binding makes is the
+--- string it returns, made after its key is destroyed, so a refusal
+--- raises and leaves no C memory. AWS-LC's allocations are on the checked
 --- core's counted heap, so the walk refuses and counts them too.
 local function test_p256_signing_leaves_nothing_whenever_an_allocation_fails()
   local secret = string.rep("\1", 32)
@@ -1066,14 +1066,12 @@ local function test_p256_signing_leaves_nothing_whenever_an_allocation_fails()
   local bytes, blocks = testing.c_heap()
   local ended = AllocationFixture.under_every_failure(function()
     local drawn = Sign.p256_secret()
-    local key = Sign.p256_key(secret)
-    local public = Sign.p256_public(key)
-    local signature = Sign.p256(key, hello)
+    local public = Sign.p256_public(secret)
+    local signature = Sign.p256(secret, hello)
     assert(#drawn == 32 and #public == 65 and #signature == 64)
     assert(Sign.p256_verify(public, hello, signature))
   end)
   assert(ended > 0, "a secret, a key and a signature are each a string")
-  collectgarbage("collect")
   assert_c_heap(bytes, blocks, "P-256 signing under refusal")
 end
 
