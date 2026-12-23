@@ -271,6 +271,23 @@ local function refusal(policy: Sandbox.Policy): string
   return tostring(why)
 end
 
+--- A granted directory beneath another grant of `c` is that grant's to
+--- replace, as on Linux; a link left at its name that leads out of the
+--- grant above fails the next start.
+local function test_a_granted_directory_beneath_another_grant_is_that_grants(tmp: string)
+  SeatbeltFixture.macos_only()
+  local above = assert(sys.realpath(tmp)) .. "/above"
+  local work, secret = above .. "/work", tmp .. "/secret"
+  assert(Fs.mkdirs(work))
+  assert(Fs.mkdirs(secret))
+  local policy: Sandbox.Policy = { grants = { { profile = "system" }, { profile = "programs" }, { calls = "fork" },
+    { path = above, letters = "rwc" }, { path = work, letters = "rwc" } } }
+  local result = run({ SH, "-c", 'cd / && mv "$1" "$1.aside" && ln -s "$2" "$1"', "sh", work, secret }, policy)
+  expect(result.ok, result)
+  local why = refusal(policy)
+  assert(why:find("leads out of a grant that gives w or c", 1, true) ~= nil, why)
+end
+
 local function test_what_seatbelt_cannot_hold_fails_the_start_with_its_own_refusal(tmp: string)
   SeatbeltFixture.macos_only()
   local granted = files(tmp)
