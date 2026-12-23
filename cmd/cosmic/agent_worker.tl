@@ -679,7 +679,7 @@ local REFUSED <const> = if Sandbox.on_macos() then sys.EPERM else 30 end
 --- fails (`cosmic/x.tl: Read-only file system`), and the sandbox holds the file read-only beneath one of `held`, which
 --- name holds it and the --grant that reopens it too, as Host.write says ([`Policy.held_why`]). A rename into or out of
 --- what a mount holds fails as one between two file systems does, and still does under a grant of that name alone, so
---- what to do then is said too.
+--- what to do instead is said of each such rename.
 local function raised(value: any, held: {string}): string
   local said = String.as_utf8(tostring(value))
   local why = Failure.system(REFUSED)
@@ -699,8 +699,9 @@ local function raised(value: any, held: {string}): string
     if to:find(": rename to ", 1, true) ~= nil then return said end
     paths = { paths[1]!, to }
   end
-  -- The policy module is loaded only for a refused write; where it cannot be, the failure is told as it is.
-  local copies = crosses
+  -- The policy module is loaded only for a refused write; where it cannot be, the failure is told as one that nothing
+  -- holds.
+  local copies = crosses and to ~= nil
   local ok, holds = pcall(function(): string
     local policy = require("cosmic.agent.policy")
     local told = ""
@@ -714,10 +715,11 @@ local function raised(value: any, held: {string}): string
     end
     return told
   end)
-  if not ok or holds == "" then return said end
-  if not copies then return said .. holds end
-  return said .. holds .. "; with a grant of one name alone, a rename into or out of it still fails: write the file at " ..
-    "its new path and remove the old one"
+  local why_held = if ok then holds else "" end
+  if not copies then return said .. why_held end
+  return said .. why_held .. (if why_held == "" then ": the two paths are on different mounts"
+    else "; with a grant of one name alone, a rename into or out of it still fails" end) ..
+    ": write the file at its new path and remove the old one"
 end
 
 --- The response line to the request `line` holds, checked by `kept` and run within `capture`, its calls sent on `channel`;

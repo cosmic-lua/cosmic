@@ -173,7 +173,9 @@ local function test_a_refused_write_names_the_cap_the_worker_was_started_under()
   -- What a refused rename says to do works under that grant, and the rename itself does not.
   local still = assert(Worker.run(w, "Fs.rename(\"free.tl\", \"cosmic/c.tl\")!\n",
     { cwd = dir, policy = open, seconds = 60 }))
-  assert(still["ok"] == false and Fs.read(dir .. "/free.tl") == "x", shown(still))
+  assert(still["ok"] == false and Fs.read(dir .. "/free.tl") == "x" and
+      tostring(still["error"]):find("write the file at its new path and remove the old one", 1, true) ~= nil and
+      tostring(still["error"]):find("--grant", 1, true) == nil, shown(still))
   local copied = assert(Worker.run(w, "Fs.write(\"cosmic/b.tl\", Fs.read(\"free.tl\")!)!\nFs.remove(\"free.tl\")!\n",
     { cwd = dir, policy = open, seconds = 60 }))
   assert(copied["ok"] == true and Fs.read(dir .. "/cosmic/b.tl") == "x", shown(copied))
