@@ -1,0 +1,85 @@
+--- A declaration's source, read from its file by name.
+local Doc = require("cosmic.doc")
+local Fs = require("cosmic.fs")
+
+local MONEY <const> = [[
+--- Money.
+local Money = {}
+
+local record Shop
+  --- A price.
+  record Price
+    cents: integer
+  end
+
+  type Row = {string: integer}
+end
+
+local NAMES <const>: {string} = {
+  "a",
+
+  "b",
+}
+
+local first, second = 1, 2
+
+local type Kind =
+  "cash"
+  | "card"
+
+--- Not this comment.
+
+--- Cents as text.
+--- Two lines.
+function Money.format(cents: integer,
+                      sign?: string):
+    (string) | (nil, string)
+  local function digits(n: integer): string return tostring(n) end
+  if cents < 0 then
+    return nil, "end"
+  end
+  return (sign or "") .. digits(cents)
+end
+
+function Shop.Price:close() end
+
+return Money
+]]
+
+--- The lines `name` is declared on, `first-last` each, as [`Doc.source`] finds them in `path`.
+local function places(name: string, path: string): string
+  local out: mut {string} = {}
+  for _, at in ipairs(assert(Doc.source(name, { path }))) do
+    out[#out + 1] = tostring(at.first) .. "-" .. tostring(at.last)
+  end
+  return table.concat(out, " ")
+end
+
+--- Each kind of declaration is found by its whole name and its last part, from its comment to its end.
+local function test_a_declaration_is_given_whole(tmp: string)
+  local path = tmp .. "/money.tl"
+  assert(Fs.write(path, MONEY))
+  local lines: {string: string} = { ["Money.format"] = "27-37", format = "27-37", ["Money.format.digits"] = "32-32",
+    ["Shop.Price"] = "5-8", Shop = "4-11", Row = "10-10", NAMES = "13-17", first = "19-19", Kind = "21-23",
+    ["Shop.Price:close"] = "39-39", ["Price.close"] = "39-39", Money = "1-2", cents = "", nothing = "" }
+  for name, wanted in pairs(lines) do
+    local got = places(name, path)
+    assert(got == wanted, name .. ": " .. got .. ", not " .. wanted)
+  end
+  local at = assert(assert(Doc.source("format", { path }))[1])
+  assert(at.path == path and at.name == "Money.format", at.name)
+  assert(at.text:sub(1, 19) == "--- Cents as text.\n" and at.text:sub(-4) == "\nend", at.text)
+end
+
+--- A name with another owner names those of its last part; a file that is not there and a name that is none say so.
+local function test_what_is_not_found_is_told(tmp: string)
+  local path = tmp .. "/money.tl"
+  assert(Fs.write(path, MONEY))
+  local none, why = Doc.source("Cash.format", { path })
+  assert(none == nil and tostring(why) == "nothing declares Cash.format; of its last name there is\n" .. path ..
+      ":29: Money.format", why)
+  local gone, gone_why = Doc.source("format", { tmp .. "/gone.tl" })
+  assert(gone == nil and tostring(gone_why):find("gone.tl", 1, true) ~= nil, gone_why)
+  local bad, bad_why = Doc.source("money.", { path })
+  assert(bad == nil and tostring(bad_why) == "money. is no name of a declaration", bad_why)
+end
