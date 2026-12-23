@@ -14,6 +14,7 @@ local Poll = require("cosmic.poll")
 local Server = require("cosmic.mcp.server")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
+local Testing = require("cosmic.clock.testing")
 local sys = require("cosmic.sys")
 
 Test.policy{ loopback = { "127.0.0.1" } }
@@ -545,6 +546,7 @@ end
 --- A request past its `timeout_ns` fails with the transport's kind, "timeout", so a caller tells it from a refusal
 --- (which carries the server's `code`) without reading the words.
 local function test_a_request_past_its_time_fails_with_kind_timeout()
+  local _time <close> = Testing.hold()
   serving(function(_: HttpServer.Request): HttpServer.Reply
     local _, _ = Clock.sleep(Clock.seconds(1))
     return { status = 200, headers = {}, body = "" }

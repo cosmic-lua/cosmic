@@ -1384,10 +1384,6 @@ local function taken(opts: Http.Options, headers: {string:string}): (Fetch.Optio
   -- sent, whatever the URL's scheme.
   local identity = opts.identity
   if identity ~= nil then
-    -- A limit that Tls.client does not hold.
-    if #identity.cert > 1 << 20 or #identity.key > 1 << 20 then
-      return nil, Failure.new("invalid identity: too large: past 1 MiB")
-    end
     -- verify = false: no roots to load, so only the identity can fail.
     local _, unpresentable = require("cosmic.tls").client({ identity = identity, verify = false })
     if unpresentable ~= nil then

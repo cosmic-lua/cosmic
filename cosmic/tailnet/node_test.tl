@@ -2463,6 +2463,7 @@ end
 --- map says it restarted keeps that session once the map comes: the
 --- peer goes on under it, with no wait and no other handshake.
 local function test_a_session_made_before_the_restart_is_known_is_kept()
+  local _time <close> = HeldClock.hold()
   local world = new_world()
   Poll.run(function()
     local state = Store.memory()

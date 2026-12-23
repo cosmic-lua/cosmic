@@ -104,9 +104,6 @@ function Guide.lay(fixture: string, home: string): string?, string
   return tidy, ""
 end
 
--- TODO: show `sessions.out` in doc/guides/agent.md, and drop its note that the list is from an earlier recording, once
--- the guide is recorded again (a paid run).
-
 --- The commands to record, in order: the policy, an ask with no key, each of [`Guide.steps`] with `--model haiku`, and
 --- last the list of the sessions those steps made.
 function Guide.runs(): {Guide.Run}

@@ -479,6 +479,13 @@ local function keep(conn: Net.Conn, parser: wire.Parser, use: Use, run: integer?
   if #idle > MOST_IDLE then discard(table.remove(idle, 1)!.conn) end
 end
 
+-- The connections dialed in a run that ended serve no other.
+Waits.run_ended = function(run: integer)
+  for i = #idle, 1, -1 do
+    if idle[i]!.run == run then discard(table.remove(idle, i)!.conn) end
+  end
+end
+
 --- Takes a kept connection that serves `use`, idle for no longer than
 --- `within`, and is still good, the one idle for the least time first;
 --- nil where there is none. One idle for longer is closed, as the

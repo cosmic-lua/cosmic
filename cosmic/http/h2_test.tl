@@ -6,6 +6,7 @@ local Failure = require("cosmic.failure")
 local H2 = require("cosmic.http.h2")
 local Hpack = require("cosmic.http.hpack")
 local Http = require("cosmic.http")
+local Testing = require("cosmic.clock.testing")
 local h2_rules = require("cosmic.http.h2_rules")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
@@ -1119,6 +1120,7 @@ end
 --- A server that floods PINGs and reads nothing: the client stops reading
 --- once its answers pile up, rather than queue them without end.
 local function test_a_ping_flood_into_a_stalled_write_is_bounded()
+  local _time <close> = Testing.hold()
   local parts: mut {string} = { H2.frame({ type = H2.SETTINGS, flags = 0, stream = 0, payload = "" }) }
   for i = 1, 100000 do
     local ping = H2.frame({ type = H2.PING, flags = 0, stream = 0, payload = string.pack(">I8", i) })
