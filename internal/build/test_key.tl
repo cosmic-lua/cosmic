@@ -1586,7 +1586,7 @@ end
 
 --- What of this process's environment says how it was started and
 --- nothing a test is given: the marker a tool that rebuilt itself sets
---- for the process it re-enters, with the path of the tool it entered
+--- for the process it re-enters, with the number of that process
 --- ([`internal.build.reboot`]), which a run started after a rebuild holds and one
 --- started fresh does not, and the
 --- directory the invoking shell was in before its last `cd`, and the
