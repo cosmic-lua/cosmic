@@ -38,6 +38,7 @@ local raw_cipher = require("internal.cosmic.cipher")
 local Codec = require("cosmic.codec")
 local Compress = require("cosmic.compress")
 local Csv = require("cosmic.csv")
+local CsvFile = require("cosmic.csv.file")
 local Dns = require("cosmic.dns")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
@@ -782,9 +783,9 @@ local function test_csv_leaves_nothing_whenever_an_allocation_fails(tmp: string)
   local bytes, blocks = testing.c_heap()
   local ended = AllocationFixture.under_every_failure(function()
     local db = assert(Sqlite.memory())
-    assert(assert(Csv.load(db, "t", { path = path, raw = true })).count == 2)
+    assert(assert(CsvFile.load(db, "t", { path = path, raw = true })).count == 2)
     assert(assert(db:one("SELECT b FROM t")):text(1) == 'x "y"')
-    assert(assert(Csv.load(db, "u", { text = text, raw = true })).count == 2)
+    assert(assert(CsvFile.load(db, "u", { text = text, raw = true })).count == 2)
     assert(db:close())
     assert(Csv.encode(assert(Csv.decode(text))) == text and #assert(Csv.table(text)).rows == 2)
   end)
@@ -799,10 +800,10 @@ local function test_a_load_that_raises_leaves_no_text_and_no_savepoint(tmp: stri
   assert(Fs.write(path, text))
   local db = assert(Sqlite.memory())
   local count = 0
-  local sources: {Csv.Source} = { { text = text }, { path = path } }
+  local sources: {CsvFile.Source} = { { text = text }, { path = path } }
   for _, source in ipairs(sources) do
     -- Made here, since a refusal outside pcall would end the test.
-    local function loads() local _, _ = Csv.load(db, "t", source) end
+    local function loads() local _, _ = CsvFile.load(db, "t", source) end
     for _, once in ipairs({ true, false }) do
       local after, refused = 0, 0
       repeat
