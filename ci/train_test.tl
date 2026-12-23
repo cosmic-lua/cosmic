@@ -2,10 +2,10 @@
 --- commit. It runs against a git and an API that answer from tables and
 --- keep every call; no test runs the host's git.
 local GithubApi = require("ci.github_api")
+local GithubApiFake = require("ci.github_api_fake")
 local Test = require("cosmic.test")
 local Train = require("ci.train")
 
-local ORIGIN <const> = "https://api.test/"
 local REPO <const> = "repos/owner/repo/"
 local MAIN <const> = "refs/remotes/origin/main"
 local TRAIN_SHA <const> = "beef"
@@ -47,42 +47,31 @@ end
 
 local function context(w: World): Train.Context
   return {
-    client = {
-      base = "https://api.test",
-      send = function(request: GithubApi.Request): GithubApi.Reply?, string
-        local path = request.url:sub(#ORIGIN + #REPO + 1)
-        if request.method == "GET" then
-          local body = w.get[path]
-          -- No comment is there unless the test puts one.
-          if body == nil and path:find("^issues/%d+/comments%?per_page=100$") ~= nil then
-            body = "[]"
-          end
-          if path == "collaborators/ann/permission" then body = '{"permission":"write"}' end
-          if path == "collaborators/bob/permission" then body = '{"permission":"read"}' end
-          -- No train was made by hand unless the test makes one.
-          if body == nil and path == "git/matching-refs/heads/train/hand-" then body = "[]" end
-          if body == nil and path == "git/matching-refs/heads/train/main-" then body = "[]" end
-          -- Nor asked whose change failed one.
-          if body == nil and path:find("^git/matching%-refs/heads/find/") ~= nil then
-            body = "[]"
-          end
-          if path == "collaborators/gone/permission" then
-            return { status = 404, headers = {}, body = "{}" }, ""
-          end
-          if path == "collaborators/boss/permission" then body = '{"permission":"admin"}' end
-          assert(body ~= nil, "an unexpected GET: " .. path)
-          return { status = 200, headers = {}, body = body }, ""
+    client = GithubApiFake.new(function(method: string, path: string, sent: string): GithubApi.Reply?
+      if method == "GET" then
+        local body = w.get[path]
+        -- No comment is there unless the test puts one.
+        if body == nil and path:find("^issues/%d+/comments%?per_page=100$") ~= nil then
+          body = "[]"
         end
-        w.api[#w.api + 1] = request.method .. " " .. path .. " " .. (request.body or "")
-        local status = 200
-        if request.method == "POST" and path:find("/labels$") == nil then status = 201 end
-        if request.method == "DELETE" and path:find("^issues/comments/") ~= nil then
-          status = 204
-        end
-        return { status = w.status[request.method .. " " .. path] or status, headers = {}, body = "{}" }, ""
-      end,
-      fetch = function(_url: string, _to: string): boolean, string return false, "no fetch" end,
-    },
+        if path == "collaborators/ann/permission" then body = '{"permission":"write"}' end
+        if path == "collaborators/bob/permission" then body = '{"permission":"read"}' end
+        if path == "collaborators/boss/permission" then body = '{"permission":"admin"}' end
+        if path == "collaborators/gone/permission" then return nil end
+        -- No train was made by hand unless the test makes one.
+        if body == nil and path == "git/matching-refs/heads/train/hand-" then body = "[]" end
+        if body == nil and path == "git/matching-refs/heads/train/main-" then body = "[]" end
+        -- Nor asked whose change failed one.
+        if body == nil and path:find("^git/matching%-refs/heads/find/") ~= nil then body = "[]" end
+        assert(body ~= nil, "an unexpected GET: " .. path)
+        return GithubApiFake.reply(body)
+      end
+      w.api[#w.api + 1] = method .. " " .. path .. " " .. sent
+      local status = 200
+      if method == "POST" and path:find("/labels$") == nil then status = 201 end
+      if method == "DELETE" and path:find("^issues/comments/") ~= nil then status = 204 end
+      return GithubApiFake.reply("{}", w.status[method .. " " .. path] or status)
+    end, REPO).client,
     repository = "owner/repo", name = "run-77-1", most = 3, push_token = "app-token", now = w.now, writers = {}, broken = {},
     git = function(argv: {string}, env?: {string:string}): Train.Ran
       local line = table.concat(argv, " ")
