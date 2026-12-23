@@ -13,9 +13,9 @@
 --- cache miss.
 ---
 --- The tarball `zig-<host>-<version>.tar.xz` is downloaded, checked by
---- [`Http.download`]'s `digests` option, from a few of zig's community
---- mirrors and then `https://ziglang.org/download/<version>/`, retried in
---- rounds ([`ZigFetch.sources`], [`ZigFetch.fetch`]). It goes into a
+--- [`Http.download`]'s `digests` option, from this project's copy of the
+--- release, a few of zig's community mirrors and then
+--- `https://ziglang.org/download/<version>/`, retried in rounds ([`ZigFetch.sources`], [`ZigFetch.fetch`]). It goes into a
 --- uniquely named scratch wrapper under `cache`, is extracted with
 --- [`cosmic.archive`], and is renamed to `install`, tolerating a
 --- concurrent winner, whose copy is the same bytes. The scratch directory
@@ -61,6 +61,15 @@ local record ZigFetch
   end
 end
 
+--- Where this project keeps its copies of zig's release tarballs: the
+--- GitHub release `zig-<version>`, which zig-mirrors.yml's `copy` job
+--- makes once bin/zig.pin on main names the version (ci/zig_copy.tl). It
+--- is asked first: a host that reached GitHub for the bootstrap release
+--- reaches it too, where a network may refuse the mirrors, and
+--- ziglang.org may serve a few hundred KB/s. It is trusted no more than a
+--- mirror. A version with no copy yet costs an attempt a round.
+local COPIES <const> = "https://github.com/cosmic-lua/cosmic/releases/download/zig-"
+
 --- zig's community mirrors of `https://ziglang.org/download/`, copied
 --- from https://ziglang.org/download/community-mirrors.txt on
 --- 2026-12-16. zig-mirrors.yml fails each Monday where they differ
@@ -90,7 +99,7 @@ local MIRRORS <const>: {string} = {
   "https://pkg.alexrp.com/zig",
 }
 
---- How many mirrors one install tries before ziglang.org.
+--- How many of `MIRRORS` one install tries before ziglang.org.
 local MIRRORS_TRIED <const> = 4
 --- How many times over the sources an install goes before it gives up.
 local ROUNDS <const> = 3
@@ -122,9 +131,9 @@ local FALLBACK_LOW_SPEED_NS <const> = 60 * SECOND
 local BUDGET_NS <const> = 12 * 60 * SECOND
 
 --- The URLs to fetch `name`, zig `version`'s release tarball, from, in
---- the order to try them: `MIRRORS_TRIED` of `mirrors` in a random order
---- (`random(n)` picks from 1 to n, `math.random` by default), then
---- ziglang.org.
+--- the order to try them: this project's copy, `MIRRORS_TRIED` of
+--- `mirrors` in a random order (`random(n)` picks from 1 to n,
+--- `math.random` by default), then ziglang.org.
 ---
 --- zig asks automated downloaders, CI above all, to use the community
 --- mirrors and keep ziglang.org, which is served on a budget, for last.
@@ -152,7 +161,7 @@ function ZigFetch.sources(version: string, name: string, mirrors: {string},
       table.insert(order, i, at_j)
     end
   end
-  local out: mut {string} = {}
+  local out: mut {string} = { COPIES .. version .. "/" .. name }
   for i, mirror in ipairs(order) do
     if i > MIRRORS_TRIED then break end
     out[#out + 1] = mirror .. "/" .. name .. "?source=cosmic"
