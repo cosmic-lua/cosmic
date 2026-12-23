@@ -3407,6 +3407,9 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   for _, grant in ipairs(require("cosmic.sandbox").paths(merged)) do
     asked[grant.path] = true
   end
+  for _, cap in ipairs(require("cosmic.sandbox").caps(merged)) do
+    asked[cap.at_most] = true
+  end
   local core, relaunch_trouble = core_of(argv, opts, merged, user, base, require("cosmic.sandbox").paths(merged))
   if core == nil then return nil, relaunch_trouble end
   local found: Proc.Relaunch? = if core ~= false then core else nil end

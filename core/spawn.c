@@ -1707,11 +1707,15 @@ static int settle_names (const struct spawn_options *o, struct spawn_root *r) {
    * path beneath it has been. */
   for (int i = o->unveil_count; i-- > 0;) {
     struct sandbox_file_id *id = &r->resolved_ids[i];
-    if (id->by < 0 || !o->unveiled_writable[id->by]) continue;
-    if (!id->shown && !o->unveiled_over[i]) continue;
+    if (id->by < 0) continue;
     bool less = !o->unveiled_writable[i] || (o->unveiled_noexec[i] && !o->unveiled_noexec[id->by]);
-    id->held = id->holds || (less && !o->unveiled_movable[i]);
+    /* At its own name, or where the upper path shows it. */
+    bool own = o->unveiled_at[i] == NULL || id->shown || o->unveiled_over[i];
+    id->held = id->holds || (less && own && !o->unveiled_movable[i]);
     if (id->held) r->resolved_ids[id->by].holds = true;
+    /* Nothing is moved in a path that is not writable, though it may be with
+     * one that is above it. */
+    if (!o->unveiled_writable[id->by]) id->held = false;
   }
   int kept = 0;
   for (int i = 0; i < r->link_count; i++) {
