@@ -233,7 +233,9 @@ local record Policy
     --- The user's $SSL_CERT_FILE: with `network`, the tools read it and
     --- are given it, so a request through a proxy that signs with its
     --- own root (as a company's does) is trusted as the user's are. It
-    --- must be a file, outside `kept_out`; one not there is not given.
+    --- must be a file, outside `kept_out`; one not there is not given, nor
+    --- one reached through a link that leads out of the working directory,
+    --- the home or a grant, as with an entry of `path`.
     cert_file?: string
     --- The program that runs the agent (Proc.executable). Where a
     --- writable grant holds it, the entry beneath that grant which holds
@@ -1191,6 +1193,29 @@ local function real_path(path: string): string
   return table.concat(out, ":")
 end
 
+--- `path` as a name from `root`: itself where it is absolute.
+local function whole_from(root: string, path: string): string
+  return if path:sub(1, 1) == "/" then path else root .. "/" .. path end
+end
+
+--- What a link that leads to a path to grant is held to
+--- ([`PlantedLink.walk`]): the working directory `root` and the kept home,
+--- which an earlier run may have written whatever this one's mode is, and
+--- each grant `config` asks for.
+local function planting_roots(root: string, config: Policy.Config): {PlantedLink.Root}
+  local roots: mut {PlantedLink.Root} = { { real = root, writes = true } }
+  if config.home ~= nil then
+    roots[#roots + 1] = { real = reached(config.home), writes = true }
+  end
+  for _, g in ipairs(config.grants) do
+    local real, _ = Fs.absolute(whole_from(root, g.path))
+    if real ~= nil then
+      roots[#roots + 1] = { real = real, writes = g.letters:find("[wc]") ~= nil }
+    end
+  end
+  return roots
+end
+
 --- Where the programs of the PATH `path` live, each by its real name,
 --- once. A directory named bin or sbin brings its prefix (/usr/local,
 --- /opt/homebrew, /opt/node22), where programs find their libraries and
@@ -1201,7 +1226,11 @@ end
 --- data and cache), is not granted at all, so a PATH of / or $HOME
 --- grants nothing. A Nix profile's links lead into /nix/store, which
 --- comes with it. Where the user's home is not known, no prefix comes.
-local function program_dirs(path: string, user_home: string?, guarded: {string}, kept_out: {string}): {string}
+--- An entry reached through a link that leads out of one of `roots`
+--- ([`PlantedLink.walk`]) is left out too, and one that is a root brings
+--- its prefix only by its own name.
+local function program_dirs(path: string, user_home: string?, guarded: {string}, kept_out: {string},
+                            roots: {PlantedLink.Root}): {string}
   local out: mut {string} = {}
   local seen: mut {string: boolean} = {}
   local function add(dir: string)
@@ -1235,11 +1264,15 @@ local function program_dirs(path: string, user_home: string?, guarded: {string},
     return true
   end
   for entry in path:gmatch("[^:]+") do
-    local real, _ = Fs.absolute(entry)
-    if entry:sub(1, 1) == "/" and real ~= nil and is_dir(real) and grantable(real) then
+    local real = if entry:sub(1, 1) == "/" then PlantedLink.walk(entry, roots).real else nil end
+    if real ~= nil and is_dir(real) and grantable(real) then
       local dir = real
       local name, prefix = Fs.basename(real), Fs.dirname(real)
       local deep = prefix:match("^/[^/]+/.") ~= nil
+      local plain = entry:gsub("//+", "/"):gsub("(.)/$", "%1")
+      for _, held_root in ipairs(roots) do
+        if real == held_root.real and plain ~= real then deep = false end
+      end
       if (name == "bin" or name == "sbin") and deep and home ~= nil and not Fs.within(prefix, home) and
           grantable(prefix) then
         dir = prefix
@@ -1277,27 +1310,14 @@ end
 --- The grants of `config` in the working directory `root`, each by its real
 --- path, or nil and why one is refused. The start of a sandbox refuses a
 --- planted link too, and would meet none in a real path: so each is walked
---- here, by the name it was given.
-local function opened_by(root: string, config: Policy.Config): {Sandbox.Path}?, string
-  local roots: mut {PlantedLink.Root} = { { real = root, writes = config.mode == "write" } }
-  if config.home ~= nil then
-    roots[#roots + 1] = { real = reached(config.home), writes = config.mode == "write" }
-  end
-  local function whole(path: string): string
-    return if path:sub(1, 1) == "/" then path else root .. "/" .. path end
-  end
-  for _, g in ipairs(config.grants) do
-    local real, _ = Fs.absolute(whole(g.path))
-    if real ~= nil then
-      roots[#roots + 1] = { real = real, writes = g.letters:find("[wc]") ~= nil }
-    end
-  end
+--- here, by the name it was given, past `roots`.
+local function opened_by(root: string, config: Policy.Config, roots: {PlantedLink.Root}): {Sandbox.Path}?, string
   local out: mut {Sandbox.Path} = {}
   for _, g in ipairs(config.grants) do
-    local walked = PlantedLink.walk(whole(g.path), roots)
+    local walked = PlantedLink.walk(whole_from(root, g.path), roots)
     if walked.refused ~= "" then return nil, "--grant " .. g.path .. ": " .. walked.refused end
     -- One that is not there keeps its name, which the start refuses.
-    out[#out + 1] = { path = walked.real or whole(g.path), letters = g.letters }
+    out[#out + 1] = { path = walked.real or whole_from(root, g.path), letters = g.letters }
   end
   return out, ""
 end
@@ -1313,7 +1333,8 @@ function Policy.of(cwd: string, config: Policy.Config): Sandbox.Policy?, string
   -- Each by its real name, which Seatbelt matches (macOS's /etc is /private/etc).
   local root, root_why = Fs.absolute(cwd)
   if root == nil then return nil, tostring(root_why) end
-  local opened, opened_why = opened_by(root, config)
+  local roots = planting_roots(root, config)
+  local opened, opened_why = opened_by(root, config, roots)
   if opened == nil then return nil, opened_why end
   local uncapped, uncapped_why = uncapped_in(root, config.uncapped)
   if uncapped == nil then return nil, uncapped_why end
@@ -1572,16 +1593,16 @@ function Policy.of(cwd: string, config: Policy.Config): Sandbox.Policy?, string
     end
   end
   local guarded: mut {string} = { root }
-  for _, dir in ipairs(program_dirs(config.path or "", config.user_home, guarded, config.kept_out or {})) do
+  for _, dir in ipairs(program_dirs(config.path or "", config.user_home, guarded, config.kept_out or {}, roots)) do
     grants[#grants + 1] = { path = dir, letters = "rx" }
   end
   local cert: string? = nil
   local cert_file = config.cert_file
-  -- One that is not there, or is not a file, is given as none: a stale variable does not refuse each run.
+  -- One that is not there, is not a file, or is reached through a link that leads out of a grant, is given as none:
+  -- a stale variable does not refuse each run.
   local real_cert: string? = nil
   if (config.network or config.asks == true or #(config.connect or {}) > 0) and cert_file ~= nil and cert_file ~= "" then
-    local found, _ = Fs.absolute(cert_file)
-    real_cert = found
+    real_cert = PlantedLink.walk(whole_from(root, cert_file), roots).real
   end
   if cert_file ~= nil and real_cert ~= nil then
     local status, _ = Fs.status(real_cert)
