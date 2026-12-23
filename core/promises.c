@@ -333,8 +333,8 @@ static const struct grant basics[] = {
   A(sendmsg), A(recvmsg), A(sendmmsg), A(recvmmsg), A(shutdown),
   A(setsockopt), A(getsockopt),
   /* Files: Landlock holds the paths, and the filter holds a mode to none
-   * with a setuid or setgid bit. truncate, and O_TRUNC in an
-   * access mode that does not write, wait on COSMIC_HELD_TRUNCATE. The
+   * with a setuid or setgid bit. truncate, and O_TRUNC beside
+   * O_RDONLY, wait on COSMIC_HELD_TRUNCATE. The
    * extended attributes are read of a file opened to read or to write,
    * which Landlock holds: an open for neither, the access mode 3, is
    * refused, and an O_PATH descriptor reads none (EBADF). By path they
@@ -980,8 +980,8 @@ static void add (uint8_t *rules, const struct grant *table, size_t count) {
  * namespace of its own a pid names a process of the sandbox or none (the
  * call fails with ESRCH), and setpgid reaches only the caller and its
  * children whichever pid it is given.
- * COSMIC_HELD_TRUNCATE lets truncate through, and O_TRUNC in an open of
- * any access mode, which Landlock refuses from ABI 3 where no grant gives
+ * COSMIC_HELD_TRUNCATE lets truncate through, and O_TRUNC in an open
+ * beside O_RDONLY, which Landlock refuses from ABI 3 where no grant gives
  * the right. COSMIC_HELD_NAMES lets inotify, and extended attributes read
  * by path, through. Nothing in it depends on the host. */
 static size_t program_for (struct cosmic_insn *out, enum cosmic_arch arch,
