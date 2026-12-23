@@ -583,7 +583,7 @@ local function test_a_remote_endpoint_cannot_aim_the_client_at_this_machine()
   local function never(_: string): (true) | (nil, Failure) return nil, Failure.new("not shown") end
   local auth = McpOAuth.new("https://mcp.example.com/mcp", { client_id = "test-client", open = never })
   local here = "is on this machine, and the endpoint is not"
-  local short = "is no name, and no address in full"
+  local short = "has a host that is no name"
   for named, said in pairs({ ["http://127.0.0.1:1/x"] = here, ["https://localhost:1/x"] = here,
       ["https://LOCALHOST.:1/x"] = here, ["https://app.localhost:1/x"] = here, ["https://0.0.0.0:1/x"] = here,
       ["https://[::]:1/x"] = here, ["https://[::1]:1/x"] = here, ["https://[::ffff:0.0.0.0]:1/x"] = here,
