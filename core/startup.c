@@ -281,7 +281,7 @@ static void stamp_write (const char *path, const char *directory,
 #define STAMP_DATED_S (24 * 60 * 60)
 
 /* Dates the use of the cache entry whose stamp, at `path`, holds: the
- * stamp's modification time, which internal/build/retire.tl's `cores`
+ * stamp's modification time, which internal/build/launcher_cores.tl
  * retires an entry by. Set at most once a day, so most starts only look. Best
  * effort: a cache this process cannot write keeps its date. */
 static void stamp_date (const char *path) {

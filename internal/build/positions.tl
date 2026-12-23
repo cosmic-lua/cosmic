@@ -48,6 +48,12 @@ local record positions
     --- records, each set: those a closed directory keeps.
     kept: {string: boolean}
   end
+
+  --- What is told of a require of a module the standard library keeps: what is wrong, and what to do.
+  record Kept
+    msg: string
+    fix: string
+  end
 end
 
 --- The file's own name, with no directory in front of it.
@@ -238,12 +244,12 @@ end
 
 --- What is said of a project's require of the module `name` that `library` keeps: that it is private to its directory,
 --- and what to require in its place. Nil where the binary records nothing (`library` is nil) or does not keep it.
-function positions.kept(name: string, library: positions.Library?): string?
+function positions.kept(name: string, library: positions.Library?): positions.Kept?
   if library == nil or library.kept[name] ~= true or library.public[name] == true then
     return nil
   end
-  return name .. " is private to its directory in the standard library, and a project may not require it: " ..
-    instead(name, library.public) .. "ask that the module say `--- @public`"
+  return { msg = name .. " is private to its directory in the standard library, and a project may not require it",
+    fix = instead(name, library.public) .. "ask that the module say `--- @public`" }
 end
 
 --- Every breach [`positions.check`] would name, one per `require` that breaks a rule, in module order and then
@@ -272,7 +278,7 @@ function positions.violations(modules: {positions.Module}, standing: tree.Standi
     if other == nil and not standing.own then
       local kept = positions.kept(name, library)
       if kept ~= nil then
-        return m.file .. ": " .. kept
+        return m.file .. ": " .. kept.msg .. ": " .. kept.fix
       end
     end
     if other ~= nil then

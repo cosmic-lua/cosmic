@@ -3,15 +3,20 @@
 # and its embedded DERP, over plain HTTP at 127.0.0.1:8080) and two
 # tailscaled nodes in userspace mode, `gopeer` and `derppeer`, all in
 # the network namespace of the leg's container (`cosmic-leg`), so the
-# test, run in that container, finds them on its own loopback.
+# test, run in that container, finds them on its own loopback. gopeer is
+# a user's, derppeer a tagged node. gopeer's /tmp is a directory the leg's
+# container sees too: its LocalAPI socket, `tailscaled.sock`, is there, and
+# its `tailscale serve` passes port 81 to `web.sock` there, which the test
+# listens at.
 #
 #     sh .github/scripts/tailnet-interop.sh start
 #     sh .github/scripts/tailnet-interop.sh logs
 #     sh .github/scripts/tailnet-interop.sh stop
 #
 # `start`, on the host, writes COSMIC_TAILNET_INTEROP (the control URL,
-# a reusable auth key and gopeer's SOCKS5 port) to $GITHUB_ENV, which
-# leg-shell passes to the container as it passes every COSMIC_* name.
+# a reusable auth key, the SOCKS5 ports of gopeer and derppeer, and
+# gopeer's /tmp) to $GITHUB_ENV, which leg-shell passes to the container
+# as it passes every COSMIC_* name.
 # `logs` prints each container's log; `stop` removes them.
 #
 # The images are pinned by digest: a new headscale or tailscale is a
@@ -24,6 +29,7 @@ TAILSCALE=tailscale/tailscale@sha256:b6f00ab1c0a8423591e587847c58ac21f64c043fc64
 NET=container:cosmic-leg
 URL=http://127.0.0.1:8080
 SOCKS=1055
+TAGGED_SOCKS=1056
 NAMES="interop-headscale interop-gopeer interop-derppeer"
 
 # Runs `$@` until it succeeds, at most `tries` times a second apart; once
@@ -43,15 +49,27 @@ retry() {
   done
 }
 
-# Starts a tailscaled node named `$1` on UDP port `$2`, with the extra
-# `-e` options after them, and waits until it runs.
+# Makes an auth key with the extra options `$@`.
+auth_key() {
+  made=$(docker exec interop-headscale headscale preauthkeys create --reusable --expiration 1h -o json "$@" |
+    sed -n 's/.*"key": *"\([^"]*\)".*/\1/p')
+  if [ -z "$made" ]; then
+    echo "tailnet-interop: headscale made no auth key ($*)" >&2
+    return 1
+  fi
+  echo "$made"
+}
+
+# Starts a tailscaled node named `$1` on UDP port `$2` with the auth key
+# `$3` and the extra docker options after them, and waits until it runs.
 peer() {
   name=$1
   port=$2
-  shift 2
+  auth=$3
+  shift 3
   docker run -d --name "interop-$name" --network "$NET" \
     -e TS_USERSPACE=true -e TS_STATE_DIR=/var/lib/tailscale -e TS_SOCKET=/tmp/tailscaled.sock \
-    -e TS_AUTHKEY="$key" -e TS_HOSTNAME="$name" -e TS_EXTRA_ARGS="--login-server=$URL" \
+    -e TS_AUTHKEY="$auth" -e TS_HOSTNAME="$name" -e TS_EXTRA_ARGS="--login-server=$URL" \
     -e TS_TAILSCALED_EXTRA_ARGS="--port=$port" -e TS_DEBUG_USE_DERP_HTTP=1 "$@" "$TAILSCALE" >/dev/null
   retry 60 sh -c "docker exec interop-$name tailscale --socket /tmp/tailscaled.sock status --json | grep -q '\"BackendState\": \"Running\"'"
   docker exec "interop-$name" tailscale --socket /tmp/tailscaled.sock serve --bg --http 80 "text:hello from $name" >/dev/null
@@ -106,17 +124,16 @@ EOF
     -v "$dir/config.yaml:/etc/headscale/config.yaml:ro" "$HEADSCALE" serve >/dev/null
   retry 60 docker exec interop-headscale headscale health
   docker exec interop-headscale headscale users create ci >/dev/null
-  key=$(docker exec interop-headscale headscale preauthkeys create --user 1 --reusable --expiration 1h -o json |
-    sed -n 's/.*"key": *"\([^"]*\)".*/\1/p')
-  if [ -z "$key" ]; then
-    echo "tailnet-interop: headscale made no auth key" >&2
-    exit 1
-  fi
+  key=$(auth_key --user 1)
   echo "::add-mask::$key"
-  peer gopeer 41641 -e TS_SOCKS5_SERVER="127.0.0.1:$SOCKS"
+  tagged=$(auth_key --tags tag:ci)
+  echo "::add-mask::$tagged"
+  mkdir -p "$dir/gopeer"
+  peer gopeer 41641 "$key" -e TS_SOCKS5_SERVER="127.0.0.1:$SOCKS" -v "$dir/gopeer:/tmp"
+  docker exec interop-gopeer tailscale --socket /tmp/tailscaled.sock serve --bg --http 81 unix:/tmp/web.sock >/dev/null
   # Sends only over DERP, so a path through headscale's DERP is tested.
-  peer derppeer 41642 -e TS_DEBUG_ALWAYS_USE_DERP=1
-  echo "COSMIC_TAILNET_INTEROP=$URL $key $SOCKS" >>"$GITHUB_ENV"
+  peer derppeer 41642 "$tagged" -e TS_DEBUG_ALWAYS_USE_DERP=1 -e TS_SOCKS5_SERVER="127.0.0.1:$TAGGED_SOCKS"
+  echo "COSMIC_TAILNET_INTEROP=$URL $key $SOCKS $TAGGED_SOCKS $dir/gopeer" >>"$GITHUB_ENV"
   ;;
 logs)
   for name in $NAMES; do

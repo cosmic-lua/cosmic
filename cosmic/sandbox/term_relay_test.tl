@@ -8,7 +8,7 @@ local function test_a_relay_needs_a_terminal()
   local null = assert(sys.open("/dev/null", sys.O_RDWR))
   local result, why = TermRelay.run({ "/bin/true" }, { timeout_ns = Child.FOREVER }, { input = null, output = null, error = null })
   assert(result == nil)
-  assert(why:find("is a terminal", 1, true), why)
+  assert(tostring(why):find("is a terminal", 1, true), why)
   assert(sys.close(null))
 end
 

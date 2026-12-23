@@ -266,6 +266,49 @@ local function test_starttls_secures_a_connection_from_both_sides()
   })
 end
 
+--- A read over TLS cancelled as its record comes, after its wait and before it goes on, leaves it for the next.
+local function test_a_read_cancelled_as_its_record_comes_leaves_it()
+  local kind, left = "", ""
+  local troubles: mut {string} = {}
+  assert(Net.serve{
+    listeners = { Net.tcp("127.0.0.1", 0) },
+    tls = Tls.certs(Tls.static({ A })),
+    on_error = function(why: string) troubles[#troubles + 1] = why end,
+    serve = function(conn: Net.Conn)
+      assert(conn:handshake())
+      -- Waits first, so the record wakes it first, in the same turn.
+      local reading: Poll.Task?
+      local cancelling = Poll.spawn(function()
+        assert(Poll.readable(conn.fd, Clock.seconds(5)))
+        assert(reading):cancel()
+      end)
+      assert(Clock.sleep(0))
+      local waiting = Poll.spawn(function()
+        local data, why = conn:read()
+        assert(data == nil, "a cancelled task took bytes")
+        kind = why.kind
+      end)
+      reading = waiting
+      assert(Clock.sleep(0))
+      assert(conn:write("go"))
+      assert(cancelling:join())
+      assert(waiting:join())
+      left = Test.chunk(conn)
+    end,
+    on_ready = function(addresses: {Net.Address}, server: Net.Server)
+      local ok, trouble: boolean, any = pcall(function()
+        local conn <close> = assert(Net.connect(Array.at(addresses, 1), { tls = trusting(), server_name = "localhost" }))
+        assert(Test.chunk(conn) == "go")
+        assert(conn:write("left"))
+        assert(conn:read() == false)
+      end)
+      server:stop()
+      assert(ok, tostring(trouble))
+    end,
+  })
+  assert(#troubles == 0 and kind == "cancelled" and left == "left", kind .. " " .. left .. " " .. table.concat(troubles, "\n"))
+end
+
 local function test_a_failed_start_tls_leaves_the_connection_of_no_use()
   served(A, function(port: integer)
     local conn <close> = assert(Net.connect(Net.tcp("127.0.0.1", port)))

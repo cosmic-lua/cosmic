@@ -683,10 +683,10 @@ function shared_compiles.settle(cache: shared_compiles.Cache, owed: shared_compi
   return true, ""
 end
 
---- What a copy that compiles cosmic's own tree holds at its most, with room to spare: 1.1 GB measured, as the build
---- itself holds compiling them all. A host is given no more copies than it has memory for
+--- What a copy that compiles cosmic's own tree holds at its most, with room to spare: 450 MB measured, of a cold
+--- `cosmic check .` in two copies; one that parses, 200 MB. A host is given no more copies than it has memory for
 --- ([`fanout.copies`]).
-local copy_bytes <const> = 1536 * 1024 * 1024
+local copy_bytes <const> = 768 * 1024 * 1024
 
 --- A size no copy's file reaches: nothing is evicted from one.
 local unbounded <const> = 1 << 40

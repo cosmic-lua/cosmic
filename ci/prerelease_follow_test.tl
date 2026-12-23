@@ -1,8 +1,8 @@
 local GithubApi = require("ci.github_api")
+local GithubApiFake = require("ci.github_api_fake")
 local PrereleaseFollow = require("ci.prerelease_follow")
 local PrereleaseFixture = require("ci.prerelease_fixture")
 
-local base <const> = "https://api.test/repos/owner/repo"
 --- The commit the run tested, and another.
 local head <const> = string.rep("a", 40)
 local other <const> = string.rep("d", 40)
@@ -24,22 +24,16 @@ end
 --- takes it), and records each request as "METHOD path body".
 local function fake(runs: string, status?: integer, issues?: string, tip?: string): GithubApi.Client, {string}
   local calls: mut {string} = {}
-  return {
-    base = "https://api.test",
-    send = function(request: GithubApi.Request): GithubApi.Reply?, string
-      local path = request.url:sub(#base + 1)
-      calls[#calls + 1] = request.method .. " " .. path .. " " .. (request.body or "")
-      if request.method == "GET" and path:find("^/issues") ~= nil then
-        return { status = 200, headers = {}, body = issues or "[]" }, ""
-      end
-      if request.method == "GET" and path == "/branches/main" then
-        return { status = 200, headers = {}, body = '{"name":"main","commit":{"sha":"' .. (tip or head) .. '"}}' }, ""
-      end
-      if request.method == "GET" then return { status = 200, headers = {}, body = runs }, "" end
-      return { status = status or accepted(request.method, path), headers = {}, body = "" }, ""
-    end,
-    fetch = function(_url: string, _to: string): boolean, string return false, "no fetch" end,
-  }, calls
+  local made = GithubApiFake.new(function(method: string, path: string, body: string): GithubApi.Reply?
+    calls[#calls + 1] = method .. " " .. path .. " " .. body
+    if method ~= "GET" then return GithubApiFake.reply("", status or accepted(method, path)) end
+    if path:find("^/issues") ~= nil then return GithubApiFake.reply(issues or "[]") end
+    if path == "/branches/main" then
+      return GithubApiFake.reply('{"name":"main","commit":{"sha":"' .. (tip or head) .. '"}}')
+    end
+    return GithubApiFake.reply(runs)
+  end, "repos/owner/repo")
+  return made.client, calls
 end
 
 local function context(client: GithubApi.Client, event: string, conclusion: string,

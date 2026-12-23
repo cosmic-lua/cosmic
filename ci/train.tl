@@ -85,9 +85,12 @@
 --- on main and kept either side's value. One that conflicts only with another in the
 --- train waits for the next train.
 ---
---- Each pull request holds one comment of the trains', edited as it joins a
---- train, waits for another or lands. One that is put off gets it anew at the
---- end instead: GitHub tells nobody of an edit, and its owner must act.
+--- A pull request gets a comment of the trains' only where its owner must act, or
+--- where the trains keep a mark on its head: a comment, and an edit of one, wakes
+--- an agent that watches it. Joining a train, leaving one and landing say nothing:
+--- the trains' commits name their pull requests, so GitHub links them there. It
+--- holds one such comment at most. One that is put off gets it anew at the end,
+--- as GitHub tells a person of no edit, and one that is past is taken off, not edited: at the latest as the pull request boards as no suspect, or lands.
 ---
 --- The App may not push a change to a workflow file, so such a pull request
 --- lands by hand, with [`Train.by_hand`] (`driver.tl train-by-hand`) and the
@@ -251,8 +254,8 @@ local FIRST <const> = "security"
 local MARK <const> = "<!-- cosmic-train -->\n"
 --- Who writes it, by the job's own token: another's comment that quotes the mark is not it.
 local WRITER <const> = "github-actions[bot]"
---- How long telling a train's pull requests how it goes may take, in nanoseconds.
-local TOLD_WITHIN <const> = Clock.minutes(1)
+--- How long taking the comments off a train's pull requests may take, in nanoseconds.
+local CLEARED_WITHIN <const> = Clock.minutes(1)
 --- The most bytes of a comment that quote what failed.
 local MOST_QUOTED <const> = 4000
 --- The most bytes of a pull request's own messages its commit holds.
@@ -383,14 +386,13 @@ local function standing(c: Train.Context, number: integer, sha: string): Standin
   return { state = "", more = "", from = "" }
 end
 
---- Makes `text` the trains' comment on `number`: in place of the one there,
---- or, where `anew`, as a new one at the end, which GitHub tells its owner of.
---- `line` is its [`mark_line`]; nil keeps the one there.
-local function tell(c: Train.Context, number: integer, text: string, anew: boolean, line: string?)
+--- Makes `text` the trains' comment on `number`: in place of the one there, or,
+--- where there is none or `anew`, as a new one at the end, which GitHub tells its owner of.
+--- `line` is its [`mark_line`], "" for none.
+local function tell(c: Train.Context, number: integer, text: string, anew: boolean, line: string)
   local old = comments_on(c, number)
   local last = old[#old]
-  local kept = if last == nil then "" else (last.body or ""):sub(#MARK + 1):match("^<!%-%- %a+ %x+ ?%w* ?[%w%-]* %-%->\n") or "" end
-  local body = MARK .. (line or kept) .. text
+  local body = MARK .. line .. text
   if last == nil or anew then
     change(c, "POST", "issues/" .. tostring(number) .. "/comments", { body = body }, 201)
   elseif last.body ~= body then
@@ -402,20 +404,26 @@ local function tell(c: Train.Context, number: integer, text: string, anew: boole
   end
 end
 
---- Tells each of `numbers` how its train goes. The trains do not hang on
---- it: one that cannot be told is a warning in the log, and none is begun
---- after [`TOLD_WITHIN`]. `line` is as [`tell`]'s.
-local function tell_each(c: Train.Context, numbers: {integer}, text: string, line?: string)
-  local ends = Clock.now_ns() + TOLD_WITHIN
+--- Takes the trains' comments off `number`, and with them its mark: what they say is past.
+local function clear(c: Train.Context, number: integer)
+  for _, item in ipairs(comments_on(c, number)) do
+    removed(c, "issues/comments/" .. tostring(item.id))
+  end
+end
+
+--- Clears each of `numbers`. The trains do not hang on it: one that cannot be
+--- cleared is a warning in the log, and none is begun after [`CLEARED_WITHIN`].
+local function clear_each(c: Train.Context, numbers: {integer})
+  local ends = Clock.now_ns() + CLEARED_WITHIN
   for _, number in ipairs(numbers) do
     if Clock.now_ns() > ends then
-      print("::warning::train: GitHub is slow to take comments, so some pull requests were not told")
+      print("::warning::train: GitHub is slow, so some pull requests keep a comment that is past")
       return
     end
-    local ok, why = pcall(function() tell(c, number, text, false, line) end)
+    local ok, why = pcall(function() clear(c, number) end)
     if not ok then
       local reason = tostring(why):gsub("[\r\n].*", "")
-      print("::warning::train: #" .. tostring(number) .. " was not told: " .. reason)
+      print("::warning::train: #" .. tostring(number) .. " keeps a comment that is past: " .. reason)
     end
   end
 end
@@ -613,8 +621,8 @@ local function close_landed(c: Train.Context, pulls: {PullItem}): {PullItem}
     if boards then
       rest[#rest + 1] = pull
     elseif commit ~= nil then
-      -- Told first: no step reads it again once it is closed.
-      tell_each(c, { pull.number }, "Landed on main as " .. commit .. ".")
+      -- First, as no step reads it again once it is closed.
+      clear_each(c, { pull.number })
       change(c, "PATCH", "pulls/" .. tostring(pull.number), { state = "closed" }, 200)
     end
   end
@@ -753,7 +761,7 @@ local function took_apart(c: Train.Context, name: string, members: {Member}, run
   if only ~= nil and #members == 1 then
     local pull = held[only.number]
     if pull == nil then
-      tell_each(c, open, "Off " .. linked(c, name) .. ", which failed with an older push of this change.")
+      clear_each(c, open)
       return "its one pull request changed since: #" .. tostring(only.number)
     end
     -- A step that stopped after it put this off has said why.
@@ -762,12 +770,12 @@ local function took_apart(c: Train.Context, name: string, members: {Member}, run
     end
     return "put off, since it fails alone: #" .. tostring(only.number)
   end
+  local from = name:gsub("^train/", "")
+  -- A push to one of them is most likely the fix of what failed. Once: each push would else cost a train.
   local moved_on: mut {integer} = {}
   for _, number in ipairs(open) do
     if held[number] == nil then moved_on[#moved_on + 1] = number end
   end
-  local from = name:gsub("^train/", "")
-  -- A push to one of them is most likely the fix of what failed. Once: each push would else cost a train.
   local whole = #moved_on > 0
   -- The train that made them suspects before this one, nil for none.
   local before: string? = nil
@@ -791,7 +799,7 @@ local function took_apart(c: Train.Context, name: string, members: {Member}, run
         repo.full_name == c.repository and not pull.draft and pull.locked ~= true then
       local stands = standing(c, pull.number, pull.head.sha)
       if stands.state == "suspect" and stands.from == before then
-        tell(c, pull.number, "Waits for the next train.", false, "")
+        clear(c, pull.number)
       end
     end
   end
@@ -801,7 +809,8 @@ local function took_apart(c: Train.Context, name: string, members: {Member}, run
       tell(c, pull.number, failed, false, mark_line("suspect", pull.head.sha, more, from))
     end
   end
-  tell_each(c, moved_on, "Off " .. linked(c, name) .. ", which failed with an older push of this change.")
+  -- What a train said on one of these is of an older head. One put off since is put off again by [`close_landed`].
+  clear_each(c, moved_on)
   return "its pull requests are suspects (" .. tostring(#members) .. ")"
 end
 
@@ -1114,10 +1123,8 @@ local function built(c: Train.Context, pulls: {PullItem}, going: {Going}): strin
     local holds = name .. " holds " .. tostring(#on) .. ": " .. table.concat(on, ", ") ..
       (if under ~= nil then ", on " .. under else "" end)
     said[#said + 1] = holds
-    tell_each(c, numbers, "On " .. linked(c, name) .. ", which holds " .. table.concat(on, ", ") ..
-        ". It lands when the train's tests pass" .. (if under ~= nil then ", and " .. linked(c, under) .. " landed" else "" end) .. ".",
-      -- One that main's failure held is held no more.
-      if group == others then "" else nil end)
+    -- What put an older head off is past, and one that main's failure held is held no more. A suspect stays one.
+    if group == others then clear_each(c, numbers) end
     return sha
   end
 
@@ -1424,7 +1431,8 @@ local function as_main_fails(c: Train.Context, name: string, base: string, new: 
   for _, member in ipairs(members) do
     for _, pull in ipairs(pulls) do
       if pull.number == member.number and pull.head.sha == member.head and pull.locked ~= true then
-        -- GitHub tells the owner of the first alone, and once: one is enough to look.
+        -- Each head needs the mark, so each gets a comment. One that is there is edited, but on the first, whose owner
+        -- GitHub tells once.
         local anew = first and not moved_since and standing(c, pull.number, pull.head.sha).state ~= "held"
         tell(c, pull.number, text .. since, anew, mark_line("held", pull.head.sha, alone.sha))
         first = false
@@ -1573,7 +1581,8 @@ local function searched(c: Train.Context, name: string, sha: string, members: {M
   return { waiting = "", asked = asked, found = Find.read(asked, PrereleaseSweep.failed_messages(c.client, c.repository, run.id)), run = run }
 end
 
---- Puts off each change of the train `name` that `found` names in `run`, and frees the others.
+--- Puts off each change of the train `name` that `found` names in `run`.
+--- One pushed to since is only told.
 local function left_out(c: Train.Context, name: string, members: {Member}, pulls: {PullItem}, failed: PrereleaseSweep.Failed,
                         found: Find.Found, run: RunItem): string
   local guilty: mut {string:boolean} = {}
@@ -1588,24 +1597,23 @@ local function left_out(c: Train.Context, name: string, members: {Member}, pulls
       if line:find("  " .. test .. ":", 1, true) ~= nil then lines[#lines + 1] = line end
     end
   end
-  local others: mut {integer} = {}
   for _, member in ipairs(members) do
     for _, pull in ipairs(pulls) do
-      if pull.number == member.number and pull.locked ~= true then
-        if guilty["#" .. tostring(pull.number)] ~= true then
-          others[#others + 1] = pull.number
-        elseif pull.head.sha ~= member.head then
-          tell_each(c, { pull.number }, "Off " .. linked(c, name) .. ", which failed with an older push of this change.")
-        elseif standing(c, pull.number, pull.head.sha).state ~= "off" then
-          put_off(c, pull, "This change failed the train " .. linked(c, name) .. (if #found.tests == 0
-            then ": the commit before it builds, and with it the tree does not: "
-            else ": these tests pass on the commit before it, and one or more fail with it: " end) .. run_url(c, run) ..
-              (if #found.tests == 0 then ". The train's jobs said:" else "" end) .. quoted(table.concat(lines, "\n")))
+      if pull.number == member.number and pull.locked ~= true and guilty["#" .. tostring(pull.number)] == true and
+          standing(c, pull.number, pull.head.sha).state ~= "off" then
+        local why = " failed the train " .. linked(c, name) .. (if #found.tests == 0
+          then ": the commit before it builds, and with it the tree does not: "
+          else ": these tests pass on the commit before it, and one or more fail with it: " end) .. run_url(c, run) ..
+          (if #found.tests == 0 then ". The train's jobs said:" else "" end) .. quoted(table.concat(lines, "\n"))
+        if pull.head.sha == member.head then
+          put_off(c, pull, "This change" .. why)
+        else
+          tell(c, pull.number, "An older push of this change" .. why ..
+              "\n\nThe head pushed since is not put off: it boards once its checks pass. Where it does not fix this, push a fix, or make this a draft.", false, "")
         end
       end
     end
   end
-  tell_each(c, others, "Off " .. linked(c, name) .. ", which failed on " .. who .. ". The next train is built without it.")
   return (if #found.tests == 0 then "put off, since the tree does not build from it on: " else "put off, since the tests fail from it on: " end) .. who
 end
 
@@ -1650,13 +1658,6 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
   local past = left ~= "" or not c.git({ "merge-base", "--is-ancestor", MAIN, sha }).ok
   -- One that main moved past, or that a pull request left, cannot land: it is built again.
   local function rebuilt(): Settled
-    local open: mut {integer} = {}
-    for _, pull in ipairs(pulls) do
-      for _, member in ipairs(members) do
-        if pull.number == member.number then open[#open + 1] = pull.number end
-      end
-    end
-    tell_each(c, open, "Off " .. linked(c, name) .. ", since " .. (if left ~= "" then left else "main moved without it" end) .. ". The next train is built anew.")
     cancelled(c, name, sha)
     return { over = true, said = name .. " is built again: " .. (if left ~= "" then left else "main moved" end) }
   end
@@ -1700,8 +1701,7 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
     local why = moved(c, sha, members)
     if why ~= "" then
       -- What passed is at fault for nothing: they are suspects no more.
-      tell_each(c, numbers_of(members), "Off " .. linked(c, name) .. ", which passed but did not land: " .. why ..
-          ". The next train is built anew.", "")
+      clear_each(c, numbers_of(members))
     end
     return { over = true, said = name .. (if why == "" then " landed: " .. sha else " passed, and is built again: " .. why end) }
   end
@@ -1944,8 +1944,6 @@ function Train.step(c: Train.Context): string
           -- What stands on it cannot land. Before its own branch goes, for a step that stops here to be taken up.
           for _, upper in ipairs(running) do
             if upper.below ~= nil and upper.below.name == train.name then
-              tell_each(c, upper.numbers, "Off " .. linked(c, upper.branch.name) .. ", since " .. linked(c, train.name) ..
-                  ", which it stood on, did not land. The next train is built anew.")
               cancelled(c, upper.branch.name, upper.branch.sha)
               deleted(c, upper.branch)
               over[upper.branch.name] = true

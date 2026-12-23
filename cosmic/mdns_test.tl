@@ -125,7 +125,8 @@ local function publishing(instances: {Mdns.Published},
     local responder <close> = assert(Mdns.responder(instances, { address = PUBLISHED_AT, port = 0,
       via = { LOOPBACK } }))
     local port = assert(responder.address.port)
-    local served, why = false, "never ran"
+    local served: true? = nil
+    local why: Failure? = Failure.new("never ran")
     local answering = Poll.spawn(function()
       served, why = responder:serve()
     end)
@@ -2047,7 +2048,8 @@ local function test_a_cancelled_tasks_responder_ends_with_cancelled_and_a_closed
   local good: {Mdns.Published} = { { service = "_http._tcp", name = "Web", host = "web.local", port = 80 } }
   Poll.run(function()
     local responder <close> = assert(Mdns.responder(good, { address = PUBLISHED_AT, port = 0, via = { LOOPBACK } }))
-    local served, why = true, "never ran"
+    local served: true? = true
+    local why: Failure? = Failure.new("never ran")
     local started = false
     local answering = Poll.spawn(function()
       started = true
@@ -2056,7 +2058,7 @@ local function test_a_cancelled_tasks_responder_ends_with_cancelled_and_a_closed
     while not started do assert(Clock.sleep(Clock.ms(1))) end
     answering:cancel()
     assert(answering:join(Clock.seconds(10)))
-    assert(not served and why == Poll.CANCELLED, why)
+    assert(not served and why ~= nil and why!.kind == "cancelled", why)
     -- Still open: a cancelled wait closes nothing, and another task may serve it.
     local asker <close> = assert(Net.datagram(Net.udp(LOOPBACK, 0)))
     local again = Poll.spawn(function()
@@ -2068,8 +2070,7 @@ local function test_a_cancelled_tasks_responder_ends_with_cancelled_and_a_closed
     assert(responder:close())
     assert(again:join(Clock.seconds(10)))
     assert(served, why)
-    local after, after_why = responder:serve()
-    assert(after and after_why == "", after_why)
+    assert(responder:serve())
   end)
 end
 

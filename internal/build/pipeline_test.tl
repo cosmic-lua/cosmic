@@ -579,27 +579,28 @@ local record Expected
   wanted: string
 end
 
-local DROPPED <const> = "m.tl:14: get: its error slot is dropped; bind both results, wrap it in assert(...), or return it whole"
+local DROPPED <const> = "get: its error slot is dropped (failure_dropped): bind both results, wrap it in assert(...), or return it whole"
 
 --- Programs the contract rules refuse, each refused by the compile with exactly these words.
 local REFUSALS <const>: {Refusal} = {
-  { program = "local v = get()\nuse(v)", says = DROPPED },
+  { program = "local v = get()\nuse(v)", says = "m.tl:14:11: " .. DROPPED },
   {
     program = "put()",
-    says = "m.tl:14: put: its failure is ignored; handle it, or discard both results on purpose: local _, _ = ...",
+    says = "m.tl:14:1: put: its failure is ignored (call_ignored): handle it, or discard both results on purpose: local _, _ = ...",
   },
-  { program = "use(get(), 1)", says = DROPPED },
+  { program = "use(get(), 1)", says = "m.tl:14:5: " .. DROPPED },
   {
     program = "local function f(): integer?, string\n  local v, err = get()\n  if v == nil then return 0, err end\n  return v, ''\nend\nuse(f)",
-    says = "m.tl:16: f: a failure answers nil beside its reason, never a value; a success's reason is \"\"",
+    says = "m.tl:16:20: f: a failure answers nil beside its reason, never a value (failure_with_value): return nil beside the " ..
+      "reason; a success's reason is \"\"",
   },
   {
     program = "local function f(): string?, integer\n  return nil, 127\nend\nuse(f)",
-    says = "m.tl:14: f: a failure's reason is exactly a string; this second result is not: declare it `string`, and " ..
+    says = "m.tl:14:1: f: a failure's reason is exactly a string; this second result is not (reason_not_string): declare it `string`, and " ..
       "return \"\" for it on success",
   },
-  { program = "if get() then use(1) end", says = DROPPED },
-  { program = "use((get()))", says = DROPPED },
+  { program = "if get() then use(1) end", says = "m.tl:14:4: " .. DROPPED },
+  { program = "use((get()))", says = "m.tl:14:6: " .. DROPPED },
 }
 
 local function test_the_compile_refuses_what_the_contract_rules_refuse_with_their_words()
@@ -614,7 +615,7 @@ end
 local function test_a_module_the_checker_refuses_is_told_its_breaches_in_the_same_refusal()
   local got = compile_says("local n: integer = 'x'\nlocal v = get()\nuse(v, n)")
   assert(got:find("m.tl: the compiler refused it", 1, true) == 1 and got:find("(not_assignable)", 1, true) ~= nil, got)
-  assert(got:find("\nm.tl:15: get: its error slot is dropped; bind both results", 1, true) ~= nil, got)
+  assert(got:find("\nm.tl:15:11: get: its error slot is dropped (failure_dropped): bind both results", 1, true) ~= nil, got)
   -- A project's refusal holds them too.
   local project = Pipeline.project({ prelude = "do\nend\n", stdlib = "do\nend\n" })
   local source = table.concat({
@@ -624,7 +625,7 @@ local function test_a_module_the_checker_refuses_is_told_its_breaches_in_the_sam
   local made, why = Pipeline.generate(module_of("m", "m.tl", "module", source, {}),
     Pipeline.over({ { "m.tl", source } }, { ["m.tl"] = "module" }, project))
   assert(made == nil and why:find("in its bodies on line 7", 1, true) ~= nil and
-      why:find("m.tl:3: M.of: an exported function answers one result", 1, true) ~= nil, tostring(why))
+      why:find("m.tl:3:1: M.of: an exported function answers one result", 1, true) ~= nil, tostring(why))
 end
 
 --- A rule that read a place the checker gave no type would refuse code that keeps it: a reason handed to a function the
@@ -710,8 +711,8 @@ end
 --- What [`Pipeline.review`] returns tells an editor which lines are the checker's own problems and which only count them,
 --- so it reads neither back out of their words.
 local function test_a_review_gives_each_line_the_problem_or_the_count_it_tells()
-  local function shape_of(source: string): string
-    local pipeline = Pipeline.over({ { "m.tl", source } }, { ["m.tl"] = "module" }, options())
+  local function shape_of(source: string, project?: Pipeline.Options): string
+    local pipeline = Pipeline.over({ { "m.tl", source } }, { ["m.tl"] = "module" }, project or options())
     local out: mut {string} = {}
     for _, line in ipairs(Pipeline.review(module_of("m", "m.tl", "module", source, {}), pipeline)) do
       local p, count = line.problem, line.count
@@ -733,7 +734,13 @@ local function test_a_review_gives_each_line_the_problem_or_the_count_it_tells()
   assert(broken:find("^syntax [%l_]+ 1") ~= nil, broken)
   local untyped = shape_of("local sys = require(\"cosmic.sys\") -- checked: unchecked_binding\n" ..
       "local v = sys.unlink(\"x\")\nreturn v -- checked: export_not_declared\n")
-  assert(untyped:find(", 1 of call on 2", 1, true) ~= nil, untyped)
+  assert(untyped == "build call 2, 1 of call on 2", untyped)
+  -- The build's own refusals: a breach of the discipline, and what a project may not say.
+  local breach = shape_of(Fixture.PRELUDE .. "local v = get()\nuse(v)\nuse(get, put, name, pair, complain, lead, maybe, sget, log)\n")
+  assert(breach == "build failure_dropped 14", breach)
+  local project = Pipeline.project({ prelude = "do\nend\n", stdlib = "do\nend\n" })
+  local refused = shape_of("local a = package\nlocal b: any = a\nreturn b\n", project)
+  assert(refused:find("build project_refusal 1", 1, true) ~= nil, refused)
   assert(shape_of("local n: integer = 1\nreturn n\n") == "")
 end
 
@@ -1105,7 +1112,7 @@ local function test_an_error_after_a_completed_call_is_in_the_body_or_the_return
   local call = 'local spec = Shape.record_of("R") '
   local got = compile_says(head .. call .. "local function f() nosuch() end\nlocal v = get()\nuse(v, f, spec)")
   assert(got:find("m.tl: the compiler refused it", 1, true) == 1 and
-      got:find("\nm.tl:19: get: its error slot is dropped", 1, true) ~= nil, got)
+      got:find("\nm.tl:19:11: get: its error slot is dropped", 1, true) ~= nil, got)
   --- Whether the interface of the module `source`, which is refused, stands.
   local function stands(source: string): boolean
     local built = Pipeline.over({ { "m.tl", source } }, { ["m.tl"] = "module" }, options())
