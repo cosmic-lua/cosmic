@@ -1383,11 +1383,10 @@ local class Client is Types.Source
   --- them, so a file need not fit in memory, and `body` must hold `size`
   --- bytes exactly. True once the peer has it all.
   ---
-  ---     local file = assert(Stream.open("report.pdf"))
   ---     local size = assert(Fs.stat("report.pdf")).size
-  ---     local sent, why = ts:send_file(target.node.stable_id, "report.pdf", file, size)
-  ---     file:close()!
-  ---     if sent == nil then error(tostring(why)) end
+  ---     local file = assert(Stream.open("report.pdf"))
+  ---     local _ <close> = Defer.new(function() local _, _ = file:close() end)
+  ---     assert(ts:send_file(target.node.stable_id, "report.pdf", file, size))
   function send_file(self, to: string, name: string, body: Stream.Reader, size: integer,
                      opts?: FileOptions): (true) | (nil, Failure)
     if to == "" or to:find("[^%w]") ~= nil then

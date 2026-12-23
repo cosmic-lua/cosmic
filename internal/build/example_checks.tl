@@ -465,7 +465,12 @@ local function commented(db: Build, options: function(): Pipeline.Options?, stri
       if problem ~= nil and (problem.stage == "syntax" or problem.code == "not_a_statement") then
         parses = false
       end
-      if problem ~= nil and FRAGMENT[problem.code] ~= true then lines[#lines + 1] = line.text end
+      if problem ~= nil then
+        if FRAGMENT[problem.code] ~= true then lines[#lines + 1] = line.text end
+      elseif line.count == nil then
+        -- A refusal of the build, which is of no place.
+        lines[#lines + 1] = line.text
+      end
     end
     if not parses and not comment_blocks.meant(assert(blocks[i])) then lines = {} end
     if #lines == 0 then keep(kept, assert(keys[i]), {}) end

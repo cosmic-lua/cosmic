@@ -8,9 +8,10 @@
 --- policy does not carry a JSON reader and a schema checker.
 ---
 ---     local PolicyJson = require("cosmic.policy")
+---     local Sandbox = require("cosmic.sandbox")
 ---
 ---     local policy = assert(PolicyJson.decode('{"grants":[{"path":"data","letters":"r"}],"setup":{"tmp":true}}'))
----     print(#policy.grants!, policy.setup!.tmp) -- 1  true
+---     print(Sandbox.paths(policy)[1]!.path, policy.setup!.tmp) -- data  true
 
 local FieldPath = require("internal.cosmic.field_path")
 local Failure = require("cosmic.failure")

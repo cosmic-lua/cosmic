@@ -1345,7 +1345,7 @@ local class Handle
   ---     local db = assert(Sqlite.open("notes.db", { reads_only = true }))
   ---     assert(db:rows("SELECT count(*) FROM t"))
   ---     local ok, why = db:run("DELETE FROM t")
-  ---     print(ok, why!.code == Sqlite.AUTH) -- false  true
+  ---     print(ok, why!.code == Sqlite.AUTH) -- nil  true
   function reads_only(self): (true) | (nil, Failure)
     local held, why = self.connection:reads_only()
     if not held then return nil, Failure.coded("sqlite: " .. why, ERROR) end

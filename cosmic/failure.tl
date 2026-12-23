@@ -9,7 +9,7 @@
 ---       if fd == nil then
 ---         return nil, Failure.system(errno, path)
 ---       end
----       return read_all(fd)
+---       return read_all(fd) -- which closes fd
 ---     end
 ---
 --- `tostring` gives the text a person reads, `path: message`, and so do
