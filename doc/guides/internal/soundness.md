@@ -1,0 +1,339 @@
+# soundness record
+
+<!-- policy: profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } -->
+
+This record lists the programs known to pass `cosmic check` and still
+hold a value that its declared type does not allow. Each open hole has a program and what
+it prints. The build runs them, so a change that closes a hole fails
+this doc until the hole moves to [closed](#closed).
+
+A pass of the checker means: no value breaks its declared type, but
+for the holes here and for what the checker takes without proof. That is
+the declarations of the bindings of C, those of the Lua library
+([`lang/stdlib.d.tl`]), and the findings that the tree's markers hold.
+[`doc/design.md`] has the rules of the language.
+
+## add a hole
+
+1. Write the smallest program that the checker accepts. Let it give a
+   value to a local, a parameter or a return of a declared type, and
+   print the value's `type` or `math.type`.
+2. Add a section to [open](#open) with its cause, its program and what
+   it prints. Name the hole by its cause: two programs with one cause
+   are one hole.
+3. Log a todo, and name it in the section.
+
+When a change closes a hole, move its section to [closed](#closed) with
+the number of the pull request, and show what the program does now. A
+program that the checker refuses prints nothing and exits 4.
+
+## what a checked run finds
+
+A checked run (`cosmic test --check-types`, [`doc/testing.md`]) finds a
+false type where a test narrowed a place, at a typed parameter and at a
+`return`. Of the open programs it finds the fixed field, the unpacked
+range, the comparator and the two of computed patterns. It does not find
+the others: the value of a `local` that declares its type is not
+checked, nor is what a function of the Lua library returns
+(`lang-checked-run-declared-locals`).
+
+## open
+
+### a fixed field is a view of a field that changes
+
+Todo `lang-fixed-field-view-of-a-mut-field`. The record of a literal
+with no type has a `mut` field where the program assigns one. It is
+below a declared record whose field is fixed, and a test of a fixed
+field holds across a call. So the call can write nil, or another member
+of a union, through the literal's own name.
+
+```teal file=fixed_view.tl
+local record Job
+  note: string?
+end
+
+local function note(): string?
+  return "by size"
+end
+
+local function read(job: Job, run: function()): string
+  if job.note ~= nil then
+    run()
+    return job.note
+  end
+  return ""
+end
+
+local mine = { note = note() }
+print(type(read(mine, function() mine.note = nil end)))
+```
+
+```sh
+cosmic fixed_view.tl
+```
+
+```output
+nil
+```
+
+### a field of a module is read and never given
+
+Todo `lang-static-field-never-given`. A record that is a module, or a
+namespace, declares fields that nothing assigns. A function that is
+declared and not defined is the same hole: a call of it raises.
+
+```teal file=static_field.tl
+local record Limits
+  most: integer
+end
+
+local most: integer = Limits.most
+print(type(most))
+```
+
+```sh
+cosmic static_field.tl
+```
+
+```output
+nil
+```
+
+### next reads the named fields of a record with an array part
+
+Todo `lang-next-of-a-record-with-an-array-part`. Such a record passes
+for the array `{T}`, and `next` gives an array's keys as integers. After
+the last element it gives the record's named fields. `pairs` refuses the
+record.
+
+```teal file=next_field.tl
+local record Row is {string}
+  size: integer
+end
+
+local row: Row = { "a", size = 5 }
+local key, value = next(row, 1)
+local index: integer? = key
+local text: string? = value
+print(type(index), type(text))
+```
+
+```sh
+cosmic next_field.tl
+```
+
+```output
+string	number
+```
+
+### table.unpack spreads nil for a range outside the array
+
+Todo `lang-unpack-with-a-range-may-give-nil`. The values are typed `T`,
+and a range that begins before the array or ends after it gives nil.
+
+```teal file=unpack_range.tl
+local function kinds(...: integer)
+  local given = { ... }
+  for i = 1, #given do
+    local n: integer = given[i]
+    print(type(n))
+  end
+end
+
+kinds(table.unpack({ 7, 8, 9 }, 0, 3))
+```
+
+```sh
+cosmic unpack_range.tl
+```
+
+```output
+nil
+number
+number
+number
+```
+
+### a comparator of table.sort that shortens the array is given nil
+
+Todo `lang-sort-comparator-shortens-the-array`. `table.sort` reads
+elements by the length it took at the start.
+
+```teal file=sort_shrinks.tl
+local xs: mut {integer} = { 4, 3, 2, 1 }
+local _, _ = pcall(function()
+  table.sort(xs, function(a: integer, b: integer): boolean
+    if math.type(a) ~= "integer" then
+      print(type(a), type(b))
+      error("stop")
+    end
+    xs[#xs] = nil
+    return a < b
+  end)
+end)
+```
+
+```sh
+cosmic sort_shrinks.tl
+```
+
+```output
+nil	number
+```
+
+### math.floor and math.ceil return a float past the integers
+
+Todo `lang-floor-of-a-large-float`. Both are declared to return an
+`integer`. Lua returns the float where no integer is equal to it, as for
+`1e300`, an infinity and NaN.
+
+```teal file=floor.tl
+local most: integer = math.floor(1e300)
+print(math.type(most), math.type(math.ceil(1 / 0)))
+```
+
+```sh
+cosmic floor.tl
+```
+
+```output
+float	float
+```
+
+### a position capture of a computed pattern is an integer
+
+Todo `lang-computed-pattern-captures`. The checker types the captures of
+a literal pattern. Those of any other pattern are declared strings, and
+`()` captures an integer. `string.find`, `gmatch` and `gsub` do the
+same.
+
+```teal file=position_capture.tl
+local function first(text: string, pattern: string): string
+  return text:match(pattern) or ""
+end
+
+print(math.type(first("ab", "()b")))
+```
+
+```sh
+cosmic position_capture.tl
+```
+
+```output
+integer
+```
+
+### gsub calls a function with fewer captures than it takes
+
+Todo `lang-computed-pattern-captures`. For a pattern that is computed,
+`string.gsub` accepts a function of up to three strings, and passes one
+for each capture.
+
+```teal file=gsub_captures.tl
+local function swap(text: string, pattern: string): string
+  local swapped = text:gsub(pattern, function(a: string, b: string): string
+    return type(b) .. a
+  end)
+  return swapped
+end
+
+print(swap("a", "."))
+```
+
+```sh
+cosmic gsub_captures.tl
+```
+
+```output
+nila
+```
+
+### the iterator of utf8.codes gives nil at the end
+
+Todo `lang-utf8-codes-iterator-end`. It is declared to return two
+integers. A `for` stops at the nil, but a program may call the iterator
+itself. `ipairs` and `pairs` declare the end.
+
+```teal file=utf8_codes.tl
+local step, text, start = utf8.codes("")
+local at: integer = step(text, start)
+print(type(at))
+```
+
+```sh
+cosmic utf8_codes.tl
+```
+
+```output
+nil
+```
+
+### the fields of a metatable are declared present
+
+Todo `lang-metatable-fields-may-be-nil`. `getmetatable` returns a record
+whose fields are all required, and a metatable holds few of them.
+
+```teal file=metatable.tl
+local meta = getmetatable("text")
+if meta ~= nil then
+  local name: string = meta.__name
+  print(type(name))
+end
+```
+
+```sh
+cosmic metatable.tl
+```
+
+```output
+nil
+```
+
+### the body of a coroutine is given no yielder
+
+Todo `check-simp-coroutine-as-runtime-has-it`. The declarations pass a
+body a `Yielder` to yield through, and the runtime passes none.
+
+```teal file=yielder.tl
+local co = coroutine.create(function(out: Yielder<integer, nil>)
+  print(type(out))
+end)
+print(coroutine.resume(co))
+```
+
+```sh
+cosmic yielder.tl
+```
+
+```output
+nil
+true
+```
+
+## closed
+
+### a function stored first in an untyped table reads what is not there
+
+Closed by #5922. An empty literal takes its type from the first value
+stored in it. A function that was that value was not checked again with
+the type it gave.
+
+```teal file=first_store.tl
+local made = {}
+made.x = function(): string?
+  return made["x"]
+end
+local read = made.x
+if read ~= nil then print(type(read())) end
+```
+
+```sh
+cosmic first_store.tl # exits 4
+```
+
+```output
+```
+
+[`doc/design.md`]: ../../design.md
+[`doc/testing.md`]: ../../testing.md
+[`lang/stdlib.d.tl`]: ../../../lang/stdlib.d.tl

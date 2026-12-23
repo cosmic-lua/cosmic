@@ -1627,7 +1627,9 @@ test took out, and the classes and tags it told apart. the hook raises
 fails the test, and is kept as a row of `type_violations`. so what is
 checked is exactly what a test concluded, and nothing the declared
 type said. the programs the checker accepts that the run fails are its
-holes, found by real runs ([`doc/testing.md`] has the rest). the run
+holes, found by real runs ([`doc/testing.md`] has the rest). the known
+holes are in the [soundness
+record](guides/internal/soundness.md), each with a program. the run
 changes the Lua. so its compiler has an identity of its own
 ([`internal.build.importer`]'s `checked_tool`) in every compile key. its
 projection is written aside (`cosmic.checked.db`). the tree's
