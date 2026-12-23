@@ -574,9 +574,9 @@ Declarations.catalog = {
       "a metamethod's",
   },
   {
-    code = "thread_type", rule = "coroutines are typed",
-    why = "a raw coroutine has no type of its own once `Coroutine<Y, R, S>` types what it yields and returns",
-    fix = "write a `Coroutine<Y, R, S>`",
+    code = "thread_type", rule = "one name for each type",
+    why = "the standard library names the type of a coroutine `Coroutine`, and one type has one name",
+    fix = "write `Coroutine`",
   },
   {
     code = "unused_type_parameter", rule = "generic inference is local to the call",
@@ -1338,12 +1338,10 @@ local function lower_name(ctx: Ctx, t: Ast.TypeName): Type
     end
     return store:atom(primitive)
   end
-  -- TODO: drop `thread` here and from the primitives of lang/scopes.tl once cosmic/errors.tl, internal/cosmic/errors.d.tl and
-  -- cosmic/poll.tl (the `thread_type` pins of `[declared]`) no longer name it: the declarations of the standard library name
-  -- `Coroutine<Y, R, S>` alone.
+  -- Named here for the fix alone: Lua's name for the type, which a program may well write.
   if #path == 1 and head == "thread" then
-    report_at(ctx, "thread_type", t, "`thread` is no type: a coroutine is a `Coroutine<Y, R, S>`",
-      "write `Coroutine<Y, R, S>` with the type it yields, returns and is sent")
+    report_at(ctx, "thread_type", t, "`thread` is no type: a coroutine is a `Coroutine`",
+      "write `Coroutine`")
     return store.invalid
   end
   local vid = ctx.scoped.resolved[t.id]
