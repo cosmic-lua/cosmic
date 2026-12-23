@@ -36,11 +36,14 @@
 --- covers fewer of the oldest steps, and the next request sends the
 --- rest whole. Where that does not fit either, by the count here or
 --- as the provider says, further summaries each cover the one before
---- and the steps after it. The context is read once a run from
---- OpenRouter's list of the model's endpoints; where it cannot be (a
---- router such as openrouter/auto has no one context), the limit is
---- 100k tokens. A step that leaves no room for a summary of it in the
---- context still fails, with the provider's own words.
+--- and the steps after it. After one that was cut off or empty, no
+--- other is asked for until an eighth of that limit was added, or
+--- fewer than 8000 tokens of the context are left. The context is
+--- read once a run from OpenRouter's list of the model's endpoints;
+--- where it cannot be (a router such as openrouter/auto has no one
+--- context), the limit is 100k tokens. A step that leaves no room for
+--- a summary of it in the context still fails, with the provider's
+--- own words.
 ---
 --- There is no cache warming. The cache is the provider's: OpenAI's,
 --- DeepSeek's and the like cache on their own. Anthropic's models cache

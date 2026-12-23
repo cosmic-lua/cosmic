@@ -615,7 +615,7 @@ local function test_a_new_summary_replaces_one_that_heads_a_message_it_leaves_ou
   local s, sent = session_on({ streamed_text("the new summary", 900), streamed_text("done", 900) }, 64000,
     { agent_fixture.SAY }, messages)
   -- So the next covers few steps, and stops before that reply.
-  s.summary_failures = 2
+  s.summary_failures, s.refused = 2, true
   local ok, why = s:prompt("go on")
   assert(ok, why)
   assert(has(messages_sent(sent, 1), "the old summary") and not has(messages_sent(sent, 1), "the reply it heads"))
@@ -716,6 +716,16 @@ local function test_a_failed_summary_is_not_paid_for_again_at_each_prompt()
   assert(s:prompt("fourth question") and #sent == 4)
   assert(s:prompt(string.rep("word ", 3000)))
   assert(#sent == 6 and has(messages_sent(sent, 5), "replaced by your summary") and s.summary_failed_at == nil)
+end
+
+local function test_a_large_context_is_summed_up_soon_after_failures()
+  -- 150000 tokens are the limit, long before the context is full; three summaries failed.
+  local s, sent = session_on({}, 1000000, { agent_fixture.SAY }, agent_fixture.history(34, 9000),
+    strict(1000000, 0, "done"))
+  s.summary_failures = 3
+  local ok, why = s:prompt("go on")
+  assert(ok, why)
+  assert(#sent == 2 and has(messages_sent(sent, 1), "replaced by your summary"))
 end
 
 local function test_a_failed_summary_is_asked_for_again_where_the_next_request_does_not_fit()

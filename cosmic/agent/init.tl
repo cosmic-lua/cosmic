@@ -484,6 +484,7 @@ local record Agent
     --- Whether `messages` holds a sound, which some providers take none of.
     mut holds_audio: boolean
     --- How many summaries in a row were refused (HTTP 400), cut off or empty: each more, the next may cover half as much.
+    --- Read from where the session is kept in a new process.
     mut summary_failures: integer
     --- How many messages the conversation held when a summary was last paid for and cut off or empty, with none come
     --- since: no other is asked for until enough was added to it, or the next request does not fit. Nil where none was.
@@ -1056,9 +1057,17 @@ local function begins_step(s: Agent.Session, at: integer): boolean
   return true
 end
 
+--- Whether the next request of `s`, which reads `reads` tokens, would leave its reply less than `room` of the model's
+--- context, or the last was refused.
+local function overfull(s: Agent.Session, reads: integer, room: integer): boolean
+  local context = s.context
+  return s.refused or (context ~= nil and reads + room > context)
+end
+
 --- Where a summary of `s` stops, whose next request reads `reads` tokens: the first message it leaves out. That is the
 --- newest step, or an older one where the request for a whole summary of what came before would not fit the model's
---- context, or the last summaries failed. Where no step leaves that room, the first that has a summary cover more than
+--- context, or the last summaries failed: then it covers less, but, where the request itself would fit, no less than
+--- [`crowded`] asks one for. Where no step leaves that room, the first that has a summary cover more than
 --- a summary may be. Nil where there is none. `covers` is about how many tokens of messages it covers.
 local function cut_of(s: Agent.Session, reads: integer): {at: integer, covers: integer}?
   local from, newest, context = unsummed_from(s), newest_of(s), s.context
@@ -1068,7 +1077,10 @@ local function cut_of(s: Agent.Session, reads: integer): {at: integer, covers: i
   local most = math.max((context or math.maxinteger) - summary - ASK_TOKENS - alone, 0)
   local failures = s.summary_failures
   if failures > 0 then
-    most = math.min(most, reads - alone) >> math.min(failures, 16)
+    local compact_at = s.provider.compact_at
+    local floor = if compact_at ~= nil and not overfull(s, reads, LEAST_TOKENS) then compact_at(context) * 3 // 4
+      else 0 end
+    most = math.max(math.min(most, reads - alone) >> math.min(failures, 16), math.min(most, floor))
   end
   local least: {at: integer, covers: integer}? = nil
   for cut = newest, from + 1, -1 do
@@ -1596,13 +1608,6 @@ local function sum_up(s: Agent.Session, spent: Spent, cut: integer): "came" | "r
   -- A count from before a summary is no more what the next request reads.
   s.read, s.read_to = nil, nil
   return "came", ""
-end
-
---- Whether the next request of `s`, which reads `reads` tokens, would leave its reply less than `room` of the model's
---- context, or the last was refused.
-local function overfull(s: Agent.Session, reads: integer, room: integer): boolean
-  local context = s.context
-  return s.refused or (context ~= nil and reads + room > context)
 end
 
 --- Whether `s`'s conversation is to be summed up before its next request: its provider's server compacts none, and that

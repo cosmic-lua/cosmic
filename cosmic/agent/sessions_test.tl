@@ -1,6 +1,7 @@
 --- sessions.db: made with its schema and its owner's alone, refused when
 --- it is another version or another program's, and what a request keeps.
 
+local agent_fixture = require("internal.build.agent_fixture")
 local Fs = require("cosmic.fs")
 local Sessions = require("cosmic.agent.sessions")
 local Sqlite = require("cosmic.sqlite")
@@ -194,4 +195,27 @@ local function test_a_message_sums_the_requests_that_made_it()
   assert(usage.ms == 10 and usage.input_tokens == 4 and usage.output_tokens == 6 and usage.cost == 1.0)
   assert(h.cost == 1.0)
   assert(db:close())
+end
+
+local function test_the_summaries_that_failed_since_the_last_that_came_are_counted()
+  local k = agent_fixture.kept({}, agent_fixture.history(1, 10), "x/y")
+  local function asked(seq: integer, status: integer, trouble?: string, model?: string, summary?: boolean)
+    assert(Sessions.request(k.db, k.session.id!, { seq = seq, started = 0, ms = 0, model = model or "x/y", effort = "low",
+      max_tokens = 1, betas = "", system = "", status = status, error = trouble, headers = "{}", shape = "{}",
+      summary = summary ~= false }))
+  end
+  local none = Sessions.failed_summaries(k.db, k.session.id!, "x/y", 0)
+  assert(none.count == 0 and none.messages == nil)
+  asked(4, 200)
+  asked(6, 400, "HTTP 400")
+  -- None of these tells what a summary may cover: not answered, broken off, another model's, a turn's own request.
+  asked(8, 503, "HTTP 503")
+  asked(8, 200, "the stream broke off")
+  asked(8, 200, nil, "x/z")
+  asked(8, 200, nil, nil, false)
+  local failed = Sessions.failed_summaries(k.db, k.session.id!, "x/y", 0)
+  assert(failed.count == 2 and failed.messages == 3)
+  -- The message 4 holds a summary that came.
+  local since = Sessions.failed_summaries(k.db, k.session.id!, "x/y", 4)
+  assert(since.count == 1 and since.messages == nil)
 end
