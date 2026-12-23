@@ -559,7 +559,7 @@ local function test_a_generic_function_passed_to_a_callee_answers_a_type_and_not
   -- an overloaded callee whose type parameter the generic function leaves unsolved is no candidate
   refused(head .. "local co = coroutine.wrap(id)\nlocal v = co()\nlocal w: string = v\nprint(w)\n", "overload_none")
   refused(head .. "local co = coroutine.create(id)\nlocal ok, v = coroutine.resume(co)\nlocal w: string = v\nprint(ok, w)\n",
-    "overload_none")
+    "overload_none any_use")
   refused(head .. "local function getid(): function<T>(T): T\n  return id\nend\nlocal co = coroutine.wrap(getid())\n" ..
       "local v = co()\nlocal w: string = v\nprint(w)\n", "overload_none")
   -- a generic callee that takes its parameter from a type in the function's parameters says so, as on main: the

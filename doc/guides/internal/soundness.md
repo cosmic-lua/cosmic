@@ -41,8 +41,6 @@ returns, and at most returns and writes of a record's field.
 [`doc/testing.md`] has the limits. Of the open programs:
 
 - it reports the computed pattern, and fails nothing.
-- it misses the coroutine, because it does not check a parameter of the
-  type `Yielder` (`lang-boundaries-thread-kind-for-coroutine`).
 - it misses the chunk of `load`, because Lua loaded at run time holds no
   check.
 
@@ -71,25 +69,33 @@ cosmic position_capture.tl
 integer
 ```
 
-### the body of a coroutine is given no yielder
+### a loop gives its iterator values that are not checked
 
-Todo `check-simp-coroutine-as-runtime-has-it`. The declarations pass a
-body a `Yielder` to yield through, and the runtime passes none.
+Todo `lang-for-iterator-parameters-unchecked`. A `for` calls its iterator
+with the state and the last first value. The checker holds a state and a
+first value that the loop names to the parameters. It does not hold the
+last value to the second parameter, nor refuse a state that is left out.
+An iterator declared to take nothing may also have an optional parameter
+that the last value fills.
 
-```teal file=yielder.tl
-local co = coroutine.create(function(out: Yielder<integer, nil>)
-  print(type(out))
-end)
-print(coroutine.resume(co))
+```teal file=hidden_parameter.tl
+local n = 0
+local function step(_state?: string, last?: string): integer?
+  if last ~= nil then print(type(last)) end
+  n = n + 1
+  return if n < 3 then n else nil end
+end
+local iterator: function(): integer? = step
+for _v in iterator do end
 ```
 
 ```sh
-cosmic yielder.tl
+cosmic hidden_parameter.tl
 ```
 
 ```output
-nil
-true
+number
+number
 ```
 
 ### a chunk of load writes a field of any type
@@ -122,6 +128,45 @@ string
 ```
 
 ## closed
+
+### a coroutine is sent nothing
+
+`coroutine.yield` is dynamically scoped, so what a coroutine yields and
+returns is `any`. The declarations let no program send a value in: a
+body with an optional parameter is a `function()`, and the value would
+fill that parameter whatever its type. A body reads the locals around
+it.
+
+```teal file=coroutine_sent.tl
+local co = coroutine.create(function(first?: string)
+  if first ~= nil then print(type(first)) end
+end)
+print(coroutine.resume(co, 5))
+```
+
+```sh
+cosmic coroutine_sent.tl # exits 4
+```
+
+```output
+```
+
+```teal file=coroutine_unsent.tl
+local first = "five"
+local co = coroutine.create(function()
+  print(type(first))
+end)
+print(coroutine.resume(co))
+```
+
+```sh
+cosmic coroutine_unsent.tl
+```
+
+```output
+string
+true
+```
 
 ### a fixed field is a view of a field that changes
 
