@@ -50,18 +50,21 @@ local function test_what_came_is_of_the_last_round_trips()
   assert(e:after_loss(1000, Clock.ms(21)) == 1000)
   e:sample(600, Clock.ms(10), Clock.ms(30))
   assert(e:after_loss(1000, Clock.ms(31)) == 600)
+  -- Nor does one from before a quiet spell.
+  e:sample(100, Clock.ms(10), Clock.ms(2000))
+  assert(e:after_loss(1000, Clock.ms(2001)) == 500)
 end
 
 --- A path whose round trip grew for good is measured anew once a loss
---- halves the window, ten seconds after the last that did.
-local function test_a_loss_every_ten_seconds_measures_the_path_anew()
+--- halves the window, three seconds after the last that did.
+local function test_a_loss_every_three_seconds_measures_the_path_anew()
   local e = begun()
   e:sample(1000, Clock.ms(10), Clock.ms(10))
-  for at = 1000, 9000, 1000 do
+  for at = 100, 2900, 100 do
     e:sample(1000, Clock.ms(40), Clock.ms(at))
   end
-  assert(e:after_loss(1000, Clock.ms(9999)) == 500, "a longer path looks like a queue")
-  assert(e:after_loss(1000, Clock.ms(10000)) == 500)
-  e:sample(1000, Clock.ms(40), Clock.ms(10040))
-  assert(e:after_loss(1000, Clock.ms(10041)) == 1000)
+  assert(e:after_loss(1000, Clock.ms(2999)) == 500, "a longer path looks like a queue")
+  assert(e:after_loss(1000, Clock.ms(3000)) == 500)
+  e:sample(1000, Clock.ms(40), Clock.ms(3040))
+  assert(e:after_loss(1000, Clock.ms(3041)) == 1000)
 end

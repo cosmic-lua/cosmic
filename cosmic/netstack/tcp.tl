@@ -331,6 +331,8 @@ local class Tcb
   --- Congestion control.
   mut cwnd: integer
   mut ssthresh: integer
+  --- When a loss last cut `cwnd`, with SACK.
+  mut cut_at: integer
   --- `snd_max` when [`output`] last stopped, with more to send, at
   --- `cwnd`; never behind `snd_una`. Only an ACK of data before it grows
   --- `cwnd`: others say nothing of whether a larger one would be used.
@@ -987,16 +989,22 @@ local class Tcb
     end
   end
 
+  --- Cuts the window for a loss to what the path carries.
+  function cut(self, now: integer)
+    -- What is in flight past `cwnd` is lost or held by the peer, from
+    -- a recovery just ended: a loss must not open the window to it.
+    local window = math.min(diff(self.snd_max, self.snd_una), self.cwnd)
+    self.ssthresh = math.max(self.rate:after_loss(window, now), 2 * self.snd_mss)
+    self.cwnd = self.ssthresh
+    self.avoided = 0
+    self.cut_at = now
+  end
+
   --- Enters SACK loss recovery (RFC 6675 5): cuts the window to what
   --- the path carries and sends the first hole again. A loss of what was
   --- sent before an earlier loss cuts nothing again, as after a timeout.
   function enter_sack_recovery(self, now: integer)
-    if diff(self.snd_una, self.recover) >= 0 then
-      local flight = diff(self.snd_max, self.snd_una)
-      self.ssthresh = math.max(self.rate:after_loss(flight, now), 2 * self.snd_mss)
-      self.cwnd = self.ssthresh
-      self.avoided = 0
-    end
+    if diff(self.snd_una, self.recover) >= 0 then self:cut(now) end
     self.recover = self.snd_max
     self.recovering = true
     self.timing = false
@@ -1018,6 +1026,12 @@ local class Tcb
     end
     if not self.recovering and self.rack.lost_to > self.una_at then
       self:enter_sack_recovery(now)
+    elseif self.recovering and self.rack.lost_time >= self.cut_at then
+      -- What was sent again since the last cut is lost too: the window
+      -- is halved (RFC 5681 4.3), or a path grown slow keeps losing
+      -- what fills its holes, and the recovery and its window last.
+      self.rate.halve_at = now
+      self:cut(now)
     end
   end
 
@@ -2017,7 +2031,7 @@ function tcp.new(link: Link, key: string, source: string, source_port: integer, 
     snd_scale = 0, rcv_scale = scale, scaling = false, sack_offered = opts.sack, sack_ok = false, sacked_at = {},
     sacked_end = {}, sacked_bytes = 0, high_rxt = 0, rack = rack.new(), rate = rate.new(), went_back = 0, sample_at = 0,
     tlp_end = -1, tlp_again = false, tlp_due = 0, backed = false, guessed = false, tlp_backoff = 0, cwnd = 10 * default, ssthresh = math.maxinteger,
-    limited_at = iss, avoided = 0,
+    cut_at = 0, limited_at = iss, avoided = 0,
     dupacks = 0, recovering = false, recover = iss, srtt = 0, rttvar = 0, rto = INITIAL_RTO,
     retries = 0, timing = false, rtt_seq = 0, rtt_at = 0,
     irs = 0, rcv_nxt = 0, rcv_adv = 0, rcv_at = 0, recv = {}, recv_from = {}, recv_to = {}, recv_first = 1, recv_last = 0,

@@ -1,20 +1,27 @@
 --- What a path carries, and the window a loss leaves a connection by
 --- that, much as TCP Westwood's: what came in a round trip of late,
 --- less the part that was only waiting in a queue. A loss by noise, the
---- queues empty, so takes little of the window, and one at a full queue
---- empties it. Halving at each loss, as NewReno does, holds a path that
---- loses 1% to some ten segments a round trip. [`cosmic.netstack.tcp`]
---- keeps one [`Estimate`] per connection.
+--- queues empty, so takes little of the window, and one at a long queue
+--- takes up to half. Halving at each loss, as NewReno does, holds a path
+--- that loses 1% to some ten segments a round trip.
+--- [`cosmic.netstack.tcp`] keeps one [`Estimate`] per connection.
 
 local MS <const> = 1000000
 --- How long after a loss that halved the window the next one does: the
 --- least round trip is measured anew from there, since a path may grow
---- longer, or its queue may not have emptied since.
-local HALVE_EVERY <const> = 10000 * MS
+--- longer, or its queue may not have emptied since; and other
+--- connections, which halve theirs at each loss, get room.
+-- TODO: a fair share for a connection that halves its window at each
+-- loss, over a full link whose queue holds only some five packets: it
+-- keeps about a sixth of the link, not half, since a loss there looks
+-- like noise. Waits on a way to tell the two apart, such as ECN.
+local HALVE_EVERY <const> = 3000 * MS
 --- The part of the least round trip that one may take longer, by jitter
---- and not by a queue: a sixteenth. With an eighth, the first of two
---- connections kept most of a full link whose queue holds few packets.
+--- and not by a queue: a sixteenth. A larger part lets a connection
+--- keep more of a short queue full, and others get less of the link.
 local SLACK <const> = 16
+--- After how many round trips with none measured the last is too old.
+local STALE <const> = 4
 
 --- What one connection has measured.
 local class Estimate
@@ -34,7 +41,8 @@ local class Estimate
     if rtt <= 0 then return end
     if self.least == 0 or rtt < self.least then self.least = rtt end
     if now - self.since >= rtt then
-      self.before, self.best, self.since = self.best, 0, now
+      self.before = if now - self.since < STALE * rtt then self.best else 0 end
+      self.best, self.since = 0, now
     end
     local unqueued = self.least + self.least // SLACK
     if rtt > unqueued then came = came * unqueued // rtt end

@@ -2,7 +2,7 @@
 --- (RACK, RFC 8985): a segment is lost once one sent later has come and
 --- the wait for a reordered one has passed. [`cosmic.netstack.tcp`] keeps
 --- one [`Times`] per connection, and what the peer holds; this module
---- knows times and stream offsets alone.
+--- knows times, stream offsets and counts of bytes alone.
 
 local MS <const> = 1000000
 --- How long the least round trip stands before a longer one takes its
@@ -53,6 +53,8 @@ local class Times
   mut had_then: integer
   --- The offset below which all that went once and has not come is lost.
   mut lost_to: integer
+  --- When the last went of those sent again and lost again.
+  mut lost_time: integer
   --- The least round trip of late, 0 before one, and when it was seen.
   mut min_rtt: integer
   mut min_rtt_at: integer
@@ -200,6 +202,7 @@ local class Times
       if r.order < self.newest and not r.lost then
         if r.time + wait <= now then
           r.lost = true
+          self.lost_time = math.max(self.lost_time, r.time)
         elseif next_at == nil or r.time + wait < next_at then
           next_at = r.time + wait
         end
@@ -246,7 +249,7 @@ end
 --- The times of a connection that has sent nothing.
 function rack.new(): Times
   return {
-    ends = {}, times = {}, orders = {}, had = {}, first = 1, last = 0, again = {}, order = 0, newest = 0, newest_end = 0, rtt = 0, had_then = 0, lost_to = 0,
+    ends = {}, times = {}, orders = {}, had = {}, first = 1, last = 0, again = {}, order = 0, newest = 0, newest_end = 0, rtt = 0, had_then = 0, lost_to = 0, lost_time = -1,
     min_rtt = 0, min_rtt_at = 0, reordered = false,
   }
 end

@@ -2399,9 +2399,9 @@ local function test_a_lost_probe_hides_no_loss_before_it()
   assert(tcb.retries == 0 and took <= Clock.ms(250), ("%d ms"):format(took // Clock.ms(1)))
 end
 
---- A probe that fills the loss hides it: the window is halved all the
+--- A probe that fills the loss hides it: the window is cut all the
 --- same (RFC 8985 7.4), and is not where the peer held what was probed.
-local function test_a_loss_a_probe_fills_halves_the_window()
+local function test_a_loss_a_probe_fills_cuts_the_window()
   for _, lost in ipairs({ true, false }) do
     local w = wire({ delay_ns = Clock.ms(5) })
     local client, server = connected(w, B4, 80)
@@ -2564,6 +2564,47 @@ local function test_chance_losses_leave_the_window_open()
   assert(transfer(w, client, w.a, server, data) == data)
   local took = w.clock[1]! - start
   assert(took < Clock.ms(1300), ("%d ms"):format(took // Clock.ms(1)))
+end
+
+--- A link that drops from 4 MiB/s to 0.2, its queue 20 packets long, is
+--- not flooded: the window falls to what it carries, and no loss raises it.
+local function test_a_link_that_grows_slow_is_not_flooded()
+  local w = wire({}, { receive_bytes = 1024 * 1024, send_bytes = 1024 * 1024 })
+  local client, server = connected(w, B4, 80)
+  local tcb = only_tcb(w.a)
+  local slow_at = w.clock[1]! + Clock.seconds(4)
+  local free_at, sent, dropped = 0, 0, 0
+  local waits = 0
+  -- When the link is done with a packet of `n` bytes, sent now.
+  w.faults.drop = function(from_a: boolean, bytes: string): boolean
+    if not from_a then return false end
+    local now = w.clock[1]!
+    local takes = #bytes * Clock.seconds(1) // (if now < slow_at then 4 * 1024 * 1024 else 200 * 1024 end)
+    sent = sent + 1
+    if free_at - now > 20 * takes then
+      dropped = dropped + 1
+      return true
+    end
+    free_at = math.max(free_at, now) + takes
+    waits = free_at - now
+    return false
+  end
+  w.faults.late = function(from_a: boolean, _bytes: string): integer
+    return Clock.ms(10) + (if from_a then waits else 0 end)
+  end
+  local block = payload(16 * 1024, 80)
+  local window, recovering = tcb.cwnd, false
+  local stop = slow_at + Clock.seconds(10)
+  assert(pump(w, function(): boolean
+    if tcb.recovering and not recovering then
+      assert(tcb.cwnd <= window, ("a loss raised %d to %d"):format(window, tcb.cwnd))
+    end
+    window, recovering = tcb.cwnd, tcb.recovering
+    while tcb:room() >= #block do client:write(block)! end
+    while server:read() is string do end
+    return w.clock[1]! >= stop
+  end))
+  assert(dropped * 20 < sent, ("%d of %d dropped"):format(dropped, sent))
 end
 
 local function test_a_partial_ack_in_sack_recovery_sends_the_next_hole_before_the_timer()
