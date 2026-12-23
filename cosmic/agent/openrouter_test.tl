@@ -375,6 +375,42 @@ local function messages_sent(sent: {{string: Json.Value}}, i: integer): string
   return (assert(Json.encode(assert(sent[i], "no request " .. tostring(i))["messages"]!)))
 end
 
+--- The stream of a model that fails, after `text`, as its finish reason says.
+local function failed_stream(text: string): string
+  return chunk('{"choices":[{"delta":{"content":"' .. text .. '"},"finish_reason":"error"}]}') .. "data: [DONE]\n\n"
+end
+
+--- A model that fails before any word or call is asked once more, and no more than once in a row.
+local function test_a_model_that_fails_having_said_nothing_is_asked_once_more()
+  local empty = failed_stream("")
+  local s, sent = session_on({ empty, streamed_text("an answer", 10) })
+  local requests: mut {string} = {}
+  s.on = function(e: Agent.Event)
+    if e.kind == "request" then requests[#requests + 1] = e.request.error or "" end
+  end
+  assert(s:prompt("a question"))
+  assert(#sent == 2 and messages_sent(sent, 1) == messages_sent(sent, 2), "the same request goes again")
+  assert(#s.messages == 2 and #requests == 2 and has(requests[1]!, "stopped with an error") and requests[2] == "")
+
+  -- An error told in the stream, as OpenRouter does where a provider breaks off.
+  local broke = chunk('{"error":{"code":502,"message":"Provider disconnected"},' ..
+      '"choices":[{"delta":{"content":""},"finish_reason":"error"}]}')
+  local t, t_sent = session_on({ broke, empty, streamed_text("an answer", 10) })
+  local twice, twice_why = t:prompt("a question")
+  assert(not twice and #t_sent == 2 and has(twice_why, "stopped with an error"), twice_why)
+
+  -- A reply that said something was shown: it is not asked for again.
+  local u, u_sent = session_on({ failed_stream("wo"), streamed_text("an answer", 10) })
+  local whole, whole_why = u:prompt("a question")
+  assert(not whole and #u_sent == 1 and has(whole_why, "stopped with an error"), whole_why)
+
+  -- The second request would pass the budget: the turn ends with why the first failed.
+  local v, v_sent = session_on({ empty, streamed_text("an answer", 10) })
+  v.budget = { turns = 1 }
+  local ok, why = v:prompt("a question")
+  assert(not ok and #v_sent == 1 and has(why, "stopped with an error"), why)
+end
+
 local function test_a_long_conversation_is_summed_up_and_sent_from_the_summary()
   local s, sent, shown = session_on({ streamed_text("first answer", OpenRouter.COMPACT_AT),
     streamed_text("the summary", 900), streamed_text("second answer", 400), streamed_text("third answer", 600) })

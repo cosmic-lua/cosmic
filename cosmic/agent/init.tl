@@ -1646,6 +1646,8 @@ local function loop(s: Agent.Session): boolean, string
   local summary_failed = false
   -- Whether one was cut off this turn.
   local cut_off_before = false
+  -- Whether the last request was sent once more, as its reply failed before any word or call.
+  local sent_again = false
   learn_context(s)
   learn_read(s)
   while true do
@@ -1700,9 +1702,15 @@ local function loop(s: Agent.Session): boolean, string
         s.spent = true
         return finish(s, false, summary_over .. "; its last request failed: " .. why)
       end
+      -- A reply that began (its status is 200) and failed before any word or call showed and ran nothing: the same
+      -- request often does the next time.
+      if request.status == 200 and request.first_ms == nil and not sent_again and spent_why(s, spent) == nil then
+        sent_again = true
+        continue
+      end
       return false, why
     end
-    s.refused = false
+    s.refused, sent_again = false, false
     local content, _ = Json.to_array(reply["content"])
     local said = Json.array(content or {})
     -- An empty reply is no turn: the API takes no empty assistant message back.
