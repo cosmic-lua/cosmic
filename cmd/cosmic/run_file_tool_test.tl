@@ -524,6 +524,60 @@ local function test_a_left_out_sibling_is_told_on_every_run(tmp: string)
   end
 end
 
+--- What a run left out keeps its last good documentation, for as long as its file is in the tree: a broken module, what
+--- requires it, and the uses each makes of the others. The next whole build leaves nothing of it behind.
+local function test_a_left_out_module_keeps_its_last_good_documentation(tmp: string)
+  local function lib(name: string, before: string, value: string): string
+    return "--- The module " .. name .. ".\n" .. before .. "local record M\nend\n--- Answers of " .. name ..
+      ".\nfunction M." .. name .. "(): integer return " .. value .. " end\nreturn M\n"
+  end
+  local bad <const> = 'local Good = require("good")\n'
+  local root = tree_of(tmp, "kept", { ["good.tl"] = lib("one", "", "1"), ["bad.tl"] = lib("two", bad, "Good.one()"),
+    ["leans.tl"] = lib("three", 'local Bad = require("bad")\n', "Bad.two()"),
+    ["main.tl"] = 'print(require("good").one())\n' })
+  local function said(words: {string}): string
+    local env = Test.environment()
+    -- `cosmic test` cannot hold workers of its own inside this one's sandbox.
+    env["COSMIC_TEST_SANDBOX"] = "0"
+    local started = Test.cosmic(words, { cwd = root, env = env, stdout = "capture", stderr = "capture",
+      timeout_ns = Clock.seconds(60) })
+    local result = assert(Child.run(started.argv, started.options))
+    return tostring(result.stdout) .. tostring(result.stderr)
+  end
+  local left = require("internal.build.left_rows").path(require("internal.build.paths").resolve(root, Test.environment()).projection)
+  local function expect(words: {string}, wanted: string, held: boolean)
+    local got = said(words)
+    assert((got:find(wanted, 1, true) ~= nil) == held, table.concat(words, " ") .. " said " .. got)
+  end
+  assert(run_in(root, "main.tl").code == 0)
+  assert(not assert(Fs.status(left)).exists, "a whole build kept rows of a module left out")
+  assert(Fs.write(root .. "/bad.tl", lib("two", bad, 'Good.one() + "x"')))
+  -- The second run replaces a projection that holds the broken module's rows no more.
+  for _, value in ipairs({ "1", "4" }) do
+    assert(Fs.write(root .. "/good.tl", lib("one", "", value)))
+    local ran = run_in(root, "main.tl")
+    assert(ran.code == 0 and ran.stdout == value .. "\n", tostring(ran.stdout) .. tostring(ran.stderr))
+    expect({ "docs", "bad.two" }, "Answers of two.", true)
+    expect({ "docs", "leans.three" }, "Answers of three.", true)
+    expect({ "uses", "good.one" }, "bad.tl:", true)
+    expect({ "uses", "bad.two" }, "leans.tl:", true)
+  end
+  -- `cosmic test` refuses the broken module where a file run leaves it out.
+  assert(Fs.write(root .. "/good.tl", lib("one", "", "5")))
+  expect({ "test" }, "bad.tl:", true)
+  expect({ "docs", "bad.two" }, "Answers of two.", true)
+  expect({ "docs", "leans.three" }, "Answers of three.", true)
+  -- Its file gone, a module is none of the tree's, though nothing the projection holds has moved.
+  assert(run_in(root, "main.tl").code == 0)
+  assert(Fs.remove(root .. "/leans.tl"))
+  assert(run_in(root, "main.tl").code == 0)
+  expect({ "docs", "leans.three" }, "Answers of three.", false)
+  expect({ "docs", "bad.two" }, "Answers of two.", true)
+  assert(Fs.write(root .. "/bad.tl", lib("two", bad, "Good.one()")))
+  assert(run_in(root, "main.tl").code == 0)
+  assert(not assert(Fs.status(left)).exists, "a whole build left the kept rows behind")
+end
+
 --- A tree whose projection is gone since its last good run builds it again.
 local function test_a_run_whose_projection_is_gone_builds_again(tmp: string)
   local root = tree_of(tmp, "gone", { ["lib.tl"] = LIB_ONE, ["main.tl"] = 'local lib = require("lib")\nprint(lib.word)\n' })
