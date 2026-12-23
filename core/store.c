@@ -29,6 +29,7 @@
 #include "hash.h"
 #include "regex.h"
 #include "hpack.h"
+#include "chunks.h"
 #include "html.h"
 #include "process.h"
 #include "profile.h"
@@ -280,6 +281,7 @@ static const struct raw_value {
   {"internal.cosmic.bigint", cosmic_open_bigint, 1},
   {"internal.cosmic.text", cosmic_open_text, 1},
   {"internal.cosmic.csv", cosmic_open_csv, 1},
+  {"internal.cosmic.chunks", cosmic_open_chunks, 1},
   {"internal.cosmic.hpack", cosmic_open_hpack, 1},
   {"internal.cosmic.lexer", cosmic_open_lexer, 1},
   {"internal.cosmic.steps", cosmic_open_steps, 1},

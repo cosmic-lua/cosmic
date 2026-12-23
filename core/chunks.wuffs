@@ -1,0 +1,134 @@
+// The chunks of a chunked HTTP/1.1 body (RFC 9112 7.1) that need no judgement, joined, for
+// core/chunks.c. core/chunks_wuffs.h is the C made of this file: doc/c.md says how to make it again.
+//
+// A plain chunk is 1 to 7 hex digits, the first not 0, CRLF, that many bytes, CRLF, all of it in src.
+// Whatever else a chunk may be, valid or not, stops the reader ahead of it.
+
+pub struct joiner?(
+        // What next found at the start of its src: the size of a plain chunk, 0 for none, and the bytes of
+        // its size line.
+        f_size : base.u32[..= 0xFFF_FFFF],
+        f_line : base.u64[..= 9],
+
+        f_joined : base.u64,
+        f_taken  : base.u64,
+)
+
+// joined is how many bytes of data the chunks that measure took hold.
+pub func joiner.joined() base.u64 {
+    return this.f_joined
+}
+
+// taken is how many bytes of src those chunks are, their framing included.
+pub func joiner.taken() base.u64 {
+    return this.f_taken
+}
+
+pri func joiner.next!(src: roslice base.u8) {
+    var s      : roslice base.u8
+    var c      : base.u8
+    var size   : base.u32[..= 0xFFF_FFFF]
+    var digits : base.u64[..= 7]
+    var n      : base.u64
+
+    this.f_size = 0
+    this.f_line = 0
+    s = args.src
+    while (digits < 7) and (s.length() >= 1) {
+        c = s[0]
+        if (c >= '0') and (c <= '9') {
+            c = c & 0x0F
+        } else if ((c | 0x20) >= 'a') and ((c | 0x20) <= 'f') {
+            c = (c & 0x07) + 9
+        } else {
+            break
+        }
+        size = ((size << 4) | (c as base.u32)) & 0xFFF_FFFF
+        if size == 0 {
+            return nothing
+        }
+        digits += 1
+        s = s[1 ..]
+    }
+    if (size == 0) or (s.length() < 2) {
+        return nothing
+    }
+    if (s[0] <> 0x0D) or (s[1] <> 0x0A) {
+        return nothing
+    }
+    s = s[2 ..]
+    n = size as base.u64
+    if n > s.length() {
+        return nothing
+    }
+    s = s[n ..]
+    if s.length() < 2 {
+        return nothing
+    }
+    if (s[0] <> 0x0D) or (s[1] <> 0x0A) {
+        return nothing
+    }
+    this.f_size = size
+    this.f_line = digits + 2
+}
+
+// measure takes the plain chunks at the start of src, as many as hold no more than most bytes of data.
+pub func joiner.measure!(src: roslice base.u8, most: base.u64) {
+    var s    : roslice base.u8
+    var n    : base.u64
+    var size : base.u64
+
+    this.f_joined = 0
+    this.f_taken = 0
+    s = args.src
+    while true {
+        this.next!(src: s)
+        size = this.f_size as base.u64
+        if (size == 0) or (this.f_joined > args.most) {
+            break
+        }
+        if size > (args.most ~mod- this.f_joined) {
+            break
+        }
+        n = (this.f_line + size) + 2
+        if n > s.length() {
+            break
+        }
+        s = s[n ..]
+        this.f_joined ~mod+= size
+        this.f_taken ~mod+= n
+    }
+}
+
+// join writes the data of the plain chunks at the start of src to dst, as many as fit.
+pub func joiner.join!(dst: slice base.u8, src: roslice base.u8) {
+    var s    : roslice base.u8
+    var d    : slice base.u8
+    var n    : base.u64
+    var size : base.u64
+
+    s = args.src
+    d = args.dst
+    while true {
+        this.next!(src: s)
+        size = this.f_size as base.u64
+        n = this.f_line
+        if (size == 0) or (n > s.length()) {
+            break
+        }
+        s = s[n ..]
+        if (size > s.length()) or (size > d.length()) {
+            break
+        }
+        d.copy_from_slice!(s: s[.. size])
+        if size > d.length() {
+            break
+        }
+        d = d[size ..]
+        n = size + 2
+        if n > s.length() {
+            break
+        }
+        s = s[n ..]
+    }
+}

@@ -581,6 +581,49 @@ local function test_a_chunked_body_steps_across_any_split()
   end
 end
 
+--- The body steps of `body`, given whole after a chunked head: each piece, then the last step or why it was refused.
+local function chunked_steps(body: string, g: wire.Grammar, most?: integer): string
+  local p = wire.parser(g)
+  assert(p:feed("PUT / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n", 1).step == "head")
+  local before = p:taken()
+  local out: mut {string} = {}
+  local pos = 1
+  while true do
+    local event = p:feed(body, pos, most)
+    pos = event.next
+    if event.step ~= "data" then
+      out[#out + 1] = if event.step == "refused" then event.reason else event.step end
+      if event.step == "done" then assert(p:taken() - before == #body and pos == #body + 1) end
+      return table.concat(out, "|")
+    end
+    out[#out + 1] = assert(event.piece)
+  end
+end
+
+--- Plain chunks given together are one piece, up to `most` and to the body's limit; every other chunk is read, or
+--- refused, on its own after them.
+local function test_plain_chunks_given_together_are_one_piece()
+  local g: wire.Grammar = { accepted = { ["HTTP/1.1"] = true }, head_bytes = 400, line_bytes = 60, max_headers = 4,
+    body_bytes = 40, head_only = false, kind = "request" }
+  local last = "0\r\n\r\n"
+  local ab = "2\r\nab\r\n"
+  assert(chunked_steps(ab .. "3\r\ncde\r\n" .. last, g) == "abcde|done")
+  assert(chunked_steps("A\r\n0123456789\r\nb\r\n0123456789a\r\n" .. last, g) == "01234567890123456789a|done")
+  assert(chunked_steps("1a\r\n" .. ("z"):rep(26) .. "\r\n" .. last, g) == ("z"):rep(26) .. "|done")
+  assert(chunked_steps(ab .. "02\r\ncd\r\n" .. ab .. last, g) == "ab|cd|ab|done")
+  assert(chunked_steps(ab .. "2;x=y\r\ncd\r\n" .. ab .. last, g) == "ab|cd|ab|done")
+  assert(chunked_steps(ab .. ab .. "2\r\nc", g) == "abab|c|more")
+  assert(chunked_steps(ab .. ab .. last, g, 3) == "ab|ab|done")
+  assert(chunked_steps(ab .. ab .. last, g, 1) == "a|b|a|b|done")
+  assert(chunked_steps(ab .. "2\r\ncdX\r\n", g) == "ab|cd|a chunk's data is not followed by CRLF")
+  assert(chunked_steps(ab .. "2\ncd\r\n", g) == "ab|a line ends in a bare LF")
+  assert(chunked_steps(ab .. "g\r\ncd\r\n", g) == "ab|a chunk's size is not hex")
+  local over = "|the body is longer than 40 bytes"
+  assert(chunked_steps(ab:rep(21), g) == ("ab"):rep(20) .. over)
+  assert(chunked_steps(ab .. "10000002\r\ncd\r\n", g) == "ab" .. over)
+  assert(chunked_steps(ab .. "fffffff\r\ncd\r\n", g) == "ab" .. over)
+end
+
 local function test_a_parser_refuses_with_the_status_a_server_sends()
   assert(parser_code("GET / HTTP/1.1\r\nX: " .. ("a"):rep(80) .. "\r\n\r\n") == 431)
   assert(parser_code("GET / HTTP/1.1\r\nA: 1\r\nB: 1\r\nC: 1\r\nD: 1\r\nE: 1\r\n\r\n") == 431)
