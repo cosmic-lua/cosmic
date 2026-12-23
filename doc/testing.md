@@ -1008,8 +1008,9 @@ for a violation a `pcall` swallowed, naming the first. A parameter
 declared elsewhere is reported, and the function runs on. A variadic
 parameter, `self` and a parameter typed `any` are not checked.
 
-It writes no check of a returned value or a field write yet, so the run
-reports rows of kind `fact` and `parameter`. The compile is keyed apart
+The values of a `return` and of a write of a record's field are checked
+too ([`lang.boundary_checks`]). A wrong one raises in the code of `cosmic/`
+outside its tests, and is reported elsewhere. The compile is keyed apart
 from an unchecked one ([`importer.checked_tool`]). cosmic's callers are
 typed Teal, so a module need not re-check a declared type at run time. It
 checks the values a type cannot express and data from outside the

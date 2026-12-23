@@ -7,10 +7,12 @@ hold a value that its declared type does not allow. Each open hole has a program
 it prints. The build runs them, so a change that closes a hole fails
 this doc until the hole moves to [closed](#closed).
 
-A pass of the checker means: no value breaks its declared type, but
-for the holes here and for what the checker takes without proof. That is
-the declarations of the bindings of C, those of the Lua library
-([`lang/stdlib.d.tl`]), and the findings that the tree's markers hold.
+A pass of the checker means that no value breaks its declared type, but
+for the holes here. The checker takes three things without proof: the
+declarations of the bindings of C, those of the Lua library
+([`lang/stdlib.d.tl`], [`lang/prelude.d.tl`]), and the findings that the
+tree's markers hold. A program needs no marker to meet a false
+declaration, so each one is a hole and has a section.
 [`doc/design.md`] has the rules of the language.
 
 ## add a hole
@@ -23,19 +25,26 @@ the declarations of the bindings of C, those of the Lua library
    are one hole.
 3. Log a todo, and name it in the section.
 
-When a change closes a hole, move its section to [closed](#closed) with
-the number of the pull request, and show what the program does now. A
-program that the checker refuses prints nothing and exits 4.
+When a change closes a hole, move its section to [closed](#closed), say
+the rule that holds now, and show what the program does. A program that
+the checker refuses prints nothing and exits 4. Show beside it a program
+that differs in one expression and is accepted, so that the refusal is
+for the hole and nothing else.
 
 ## what a checked run finds
 
 A checked run (`cosmic test --check-types`, [`doc/testing.md`]) finds a
-false type where a test narrowed a place, at a typed parameter and at a
-`return`. Of the open programs it finds the fixed field, the unpacked
-range, the comparator and the two of computed patterns. It does not find
-the others: the value of a `local` that declares its type is not
-checked, nor is what a function of the Lua library returns
-(`lang-checked-run-declared-locals`).
+false type where a test narrowed a place, at a typed parameter, at a
+`return` and at a write of a record's field. Of the open programs:
+
+- it fails the fixed field and the unpacked range.
+- it reports the comparator and both computed patterns, and fails
+  nothing.
+- it misses the coroutine, because it does not check a parameter of the
+  type `Yielder` (`lang-boundaries-thread-kind-for-coroutine`).
+- it misses the others, because it checks neither the value of a `local`
+  that declares its type nor what a function of the Lua library returns
+  (`lang-checked-run-declared-locals`).
 
 ## open
 
@@ -128,8 +137,10 @@ string	number
 
 ### table.unpack spreads nil for a range outside the array
 
-Todo `lang-unpack-with-a-range-may-give-nil`. The values are typed `T`,
-and a range that begins before the array or ends after it gives nil.
+Todo `lang-unpack-with-a-range-may-give-nil`. One value of
+`table.unpack` is a `T?`. The values that it spreads into a `...: T` or
+an array literal are each a `T`, and a range that begins before the
+array or ends after it gives nil.
 
 ```teal file=unpack_range.tl
 local function kinds(...: integer)
@@ -184,8 +195,8 @@ nil	number
 ### math.floor and math.ceil return a float past the integers
 
 Todo `lang-floor-of-a-large-float`. Both are declared to return an
-`integer`. Lua returns the float where no integer is equal to it, as for
-`1e300`, an infinity and NaN.
+`integer`. Lua returns a float where the rounded value fits no integer,
+as for `1e300`, an infinity and NaN.
 
 ```teal file=floor.tl
 local most: integer = math.floor(1e300)
@@ -223,11 +234,12 @@ cosmic position_capture.tl
 integer
 ```
 
-### gsub calls a function with fewer captures than it takes
+### gsub calls a function with fewer strings than it takes
 
-Todo `lang-computed-pattern-captures`. For a pattern that is computed,
-`string.gsub` accepts a function of up to three strings, and passes one
-for each capture.
+Todo `lang-gsub-function-of-a-computed-pattern`. For a pattern that is
+computed, `string.gsub` accepts a function of up to three strings. It
+passes one for each capture, and the whole match where there is no
+capture.
 
 ```teal file=gsub_captures.tl
 local function swap(text: string, pattern: string): string
@@ -312,11 +324,11 @@ true
 
 ## closed
 
-### a function stored first in an untyped table reads what is not there
+### a function stored first in an untyped table reads itself
 
-Closed by #5922. An empty literal takes its type from the first value
-stored in it. A function that was that value was not checked again with
-the type it gave.
+An empty literal takes its type from the first value stored in it. The
+value is checked again with that type. So the function below, which
+returns itself, is refused.
 
 ```teal file=first_store.tl
 local made = {}
@@ -334,6 +346,24 @@ cosmic first_store.tl # exits 4
 ```output
 ```
 
+```teal file=first_store_kind.tl
+local made = {}
+made.x = function(): string?
+  return type(made["x"])
+end
+local read = made.x
+if read ~= nil then print(read()) end
+```
+
+```sh
+cosmic first_store_kind.tl
+```
+
+```output
+function
+```
+
 [`doc/design.md`]: ../../design.md
 [`doc/testing.md`]: ../../testing.md
+[`lang/prelude.d.tl`]: ../../../lang/prelude.d.tl
 [`lang/stdlib.d.tl`]: ../../../lang/stdlib.d.tl
