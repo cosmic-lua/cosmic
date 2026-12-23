@@ -392,7 +392,7 @@ local function test_a_short_receive_leaves_a_send_its_time()
   assert(#stream.limits == 2 and stream.limits[1] == 1000 and stream.limits[2] == 1000)
 end
 
---- A short payload goes in one write with its frame's head, and so does none.
+--- A short payload goes in one write with its frame's head, and so does an empty one.
 local function test_a_short_frame_is_one_write()
   for size, writes in pairs({ [0] = 1, [5] = 1, [8192] = 1, [8193] = 2 }) do
     local sides: {WebSocket.End} = { "client", "server" }
