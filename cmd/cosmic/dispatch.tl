@@ -559,7 +559,8 @@ function Dispatch.main(argv: {string}): integer
   if word == "--profile" then
     return profiled(argv, Dispatch.main)
   end
-  -- A lean tool (internal.build.writer's `lean_key`) builds itself again before anything but `--version` runs on it.
+  -- A lean tool (internal.build.writer's `lean_key`) builds itself again before anything but `--version`, or an editor's
+  -- session it was handed, runs on it.
   if require("cosmic.store").meta("lean") ~= nil and not require("cmd.cosmic.stale").goes_on(argv) then
     local lean = require("internal.build.reboot").lean_exit(argv)
     if lean ~= nil then return lean end

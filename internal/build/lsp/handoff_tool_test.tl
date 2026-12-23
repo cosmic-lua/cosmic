@@ -3,6 +3,7 @@
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
 local build_paths = require("internal.build.paths")
@@ -97,4 +98,16 @@ end
 
 local function test_a_projects_session_goes_on_in_the_program_another_run_rebuilt(tmp: string)
   goes_on(tmp, "unmarked")
+end
+
+--- A program an editor's session started inherits the name of the file that session was handed, and takes no part in it:
+--- it checks its tool as it starts.
+local function test_a_file_handed_to_another_process_is_no_session_of_this_one(tmp: string)
+  local environment = Env.all()
+  environment["COSMIC_LSP_HANDOFF"] = tmp .. "/lsp-handoff-1-abcd.json"
+  local started = Test.cosmic({ "-e", 'print(require("internal.build.lsp.handoff").given(), ' ..
+      'require("cmd.cosmic.stale").goes_on({ "lsp" }))' }, { env = environment, stdout = "capture", stderr = "capture",
+        timeout_ns = Clock.seconds(30) })
+  local result = assert(Child.run(started.argv, started.options))
+  assert(result.stdout == "nil\tfalse\n", (result.stdout or "") .. (result.stderr or ""))
 end

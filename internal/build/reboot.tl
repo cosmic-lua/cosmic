@@ -755,7 +755,8 @@ end
 --- is replaced by the rebuilt tool running `argv` again and does not
 --- return. Returns nil where the tool is the tree's or the check was
 --- deferred, and otherwise the exit code of a check or a rebuild that
---- failed, having said why on stderr: the tree is then left unchecked,
+--- failed, or was deferred with a lean tool ([`reboot.lean_exit`]) running,
+--- having said why on stderr: the tree is then left unchecked,
 --- as nothing this tool derives of it can be trusted. Where `root` is a
 --- project, the tool is held to the checkout it was built from, as
 --- [`reboot.stale_exit`] says: that is what is checked and rebuilt, and a
@@ -777,6 +778,12 @@ function reboot.recheck(argv: {string}, root: string, seen?: reboot.Seen,
   entering = before_enter
   local code = reboot.stale_exit(argv, true, root, seen)
   entering = nil
+  -- A check that was made replaces a lean tool, so one that returned was deferred.
+  if code == nil and meta_of(writer.lean_key, seen) ~= nil then
+    log:complain("this tool is a lean one, without the docs among others, and could not be built again now: another run " ..
+        "holds the checkout it was built from, or that checkout is gone")
+    code = 3
+  end
   -- A root that can have no build directory (one the build home is in) stages nothing, so it needs no mark.
   if code ~= nil and directory ~= nil then unchecked_trees[directory] = true end
   -- A run that failed exits, which lets go of the rebuild lock it took; this process goes on.
@@ -857,7 +864,7 @@ end
 
 --- Closes `handle` and replaces this process with the tool at `out`,
 --- running `argv` again in this process's environment, its `marker`
---- as it was. Returns the exit code when it cannot.
+--- as it was, or gone where it was let go of ([`running_in`]). Returns the exit code when it cannot.
 local function reenter(handle: work.Handle, out: string,
                        argv: {string}): integer
   local closed, close_trouble = work.close(handle)
@@ -865,7 +872,7 @@ local function reenter(handle: work.Handle, out: string,
     log:complain(close_trouble)
     return 5
   end
-  log:complain(enter(out, argv, sys.environ()))
+  log:complain(enter(out, argv, running_in()))
   return 3
 end
 
@@ -1258,6 +1265,8 @@ end
 --- it holds none of what a reader or a program asks for (docs, links, CA roots, notices), so no path that goes on
 --- unchecked, a run in a project or one that finds the working database busy among them, may run with it. Waits
 --- for the rebuild lock and settles in the checkout the tool was built from ([`reboot.guard`]), re-entering `argv`.
+--- A `cosmic lsp` that goes on with a session is not brought here: it settles before the first message it was handed, by
+--- [`reboot.recheck`], and until that goes well it tells the person and serves with what the tool has.
 --- Nil for a tool that is not lean, or for `--version`, which reads only the file the tool runs from and so runs on
 --- a lean tool whose settle the tree refuses; else the exit code, having said why.
 function reboot.lean_exit(argv: {string}, seen?: reboot.Seen): integer?
@@ -1291,7 +1300,7 @@ function reboot.lean_exit(argv: {string}, seen?: reboot.Seen): integer?
         "run `bin/zig build boot` there"))
     return 3
   end
-  -- A settle that went through replaced this process; one that failed leaves a tool that runs only `--version`.
+  -- A settle that went through replaced this process; one that failed leaves a tool that runs only `--version`, and a session.
   log:complain("this lean tool runs nothing but `--version` until it is built again: fix what failed above, or run " ..
       "`bin/zig build boot` in " .. home)
   return code

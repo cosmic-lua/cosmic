@@ -833,7 +833,13 @@ local function test_a_project_run_leaves_a_checkout_another_run_holds_alone(tmp:
   local code, said = complaints(function(): string
     return tostring(reboot.recheck(argv, project, own))
   end)
+  -- A lean tool lacks what a session asks of it, so that it is not built again now is told.
+  local lean: reboot.Seen = { tool = own.tool, environment = {}, meta = { built_from = assert(own.meta["built_from"]), lean = "1" } }
+  local lean_code, lean_said = complaints(function(): string
+    return tostring(reboot.recheck(argv, project, lean))
+  end)
   assert(sys.close(other))
+  assert(lean_code == "3" and lean_said:find("another run holds the checkout", 1, true) ~= nil, lean_code .. lean_said)
   assert(code == "nil", code)
   assert(said == "", said)
   assert(not staged_in(checkout, "internal/build/importer.tl"), "a project run staged a checkout another run holds")
