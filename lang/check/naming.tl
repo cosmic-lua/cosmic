@@ -191,11 +191,11 @@ end
 --- Where the call `call` reads or decodes JSON (`Json.decode(text)`), what to take instead of its value: that is a [`Json.Value`],
 --- which may be false, so no `!` takes it. Empty for any other call.
 function Naming.json_hint(call: string): string
-  if call:find("^Json%.decode%(") == nil and call:find("^Json%.get%(") == nil and call:find("^Json%.read%(") == nil then
+  if call:find("^Json%.decode%(") == nil and call:find("^Json%.get%(") == nil and call:find("^JsonFile%.read%(") == nil then
     return ""
   end
-  return "; a `Json.Value` may be false, so `!` does not take it: read an object with `Json.decode_object(text)!` (`Json.read_object(path)!` " ..
-    "for a file), an array with `Json.decode_array(text)!`, one field with `Json.string_of(v)`, `Json.integer_of(v)`, " ..
+  return "; a `Json.Value` may be false, so `!` does not take it: read an object with `Json.decode_object(text)!` " ..
+    "(`JsonFile.read_object(path)!` of cosmic.json.file for a file), an array with `Json.decode_array(text)!`, one field with `Json.string_of(v)`, `Json.integer_of(v)`, " ..
     "`Json.object_of(v)` or `Json.array_of(v)`, or decode into a record with `Shape.decode_into(text, spec)`"
 end
 
