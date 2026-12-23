@@ -491,7 +491,10 @@ local record Http
     --- the SHA-256 digests of roots this binary carries; when nil,
     --- [`Http.default_roots`].
     roots?: string | {string}
-    --- Certificates to trust besides `roots`: PEM, or one DER.
+    --- Certificates to trust besides `roots`: PEM, or one DER. With
+    --- `roots = "none"` these alone are trusted, and Mozilla's distrust
+    --- dates and OneCRL, which come with the carried roots, may not be
+    --- read.
     ca?: string
     --- Public key pins, `sha256//<base64>`, one of which the server's
     --- key must match. They are the URL's origin's: a redirect to
@@ -992,10 +995,6 @@ end
 --- refuses. This is the one check of a request's head: a CR or LF would
 --- smuggle in another line.
 local function unsendable(method: string?, headers: {string:string}): string
-  -- A Lua caller may make it another value.
-  if type(method) ~= "nil" and type(method) ~= "string" then
-    return "invalid method: must be a string"
-  end
   if method ~= nil and not Fields.token(method) then
     return "invalid method: must be an HTTP token"
   end
@@ -1017,15 +1016,16 @@ local function request_headers(opts: Http.Options, sent?: Sent): {string:string}
         "or Http.FOREVER",
       CALLER - 1)
   end
+  -- What the types say is a string, a Lua caller may make another value.
+  if sent ~= nil and type(sent.method) ~= "nil" and type(sent.method) ~= "string" then
+    error("http: opts.method must be a string", CALLER - 1)
+  end
   local via = opts.via
-  local follow = opts.follow
   if via ~= nil then
     if via.kind ~= "unix" or type(via.path) ~= "string" then
-      -- One level nearer than `counted`'s, raised from here directly.
+      -- One level nearer than [`ranged`]'s, raised from here directly.
       error("http: opts.via must be a unix address, as Net.unix builds one", CALLER - 1)
     end
-    -- A redirect's Location names a host the socket may not serve.
-    if follow == nil then follow = false end
     if via.path == "" then return nil, "invalid unix_socket: empty" end
     if via.path!:find("\0", 1, true) ~= nil then
       return nil, "invalid unix_socket: contains a NUL byte"

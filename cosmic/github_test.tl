@@ -332,7 +332,7 @@ local function test_download_asset_asks_the_api_by_id()
   assert(tostring(open):find("has not finished", 1, true) ~= nil and #asked == 4, tostring(open))
 end
 
---- What curl sent to each hop of a GET of an asset over `script`, and
+--- What was sent to each hop of a GET of an asset over `script`, and
 --- the options: the request stand-in opens over the scripted transport
 --- with the headers, redirects and timeout [`Github.asset_bytes`]
 --- chose, the schemes a redirect may take as `protocols` names where
@@ -355,8 +355,8 @@ end
 
 local reply = HttpReplyFixture.whole
 
---- The redirect from the API to the blob store carries no token: curl
---- sends it to the API's origin alone. A redirect to http, or a second
+--- The redirect from the API to the blob store carries no token: it
+--- goes to the API's origin alone. A redirect to http, or a second
 --- redirect, fails.
 local function test_asset_bytes_leaves_the_token_at_the_api()
   local repo = assert(Github.repository(REPO))

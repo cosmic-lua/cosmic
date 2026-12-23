@@ -104,8 +104,7 @@ local function test_a_redirect_to_a_scheme_outside_redirect_protocols_is_refused
   local response, why = Http.open(url, { timeout_ns = Clock.seconds(60), redirect_protocols = { "https" },
     script = { reply("302 Found", "Location: http://other.test/next\r\n"), reply("200 OK", "", "no") } })
   assert(response == nil, "the redirect to http was followed")
-  assert(tostring(why):find("disabled (in redirect)", 1, true) ~= nil or
-      tostring(why):find("a scheme opts.redirect_protocols does not allow", 1, true) ~= nil, why)
+  assert(tostring(why):find("a scheme opts.redirect_protocols does not allow", 1, true) ~= nil, why)
 end
 
 local function test_a_redirect_to_a_listed_scheme_is_followed()
@@ -123,8 +122,7 @@ local function test_a_redirect_to_https_is_attempted_when_only_https_is_listed()
   local response, why = Http.open(url, { timeout_ns = Clock.seconds(60), redirect_protocols = { "https" },
     script = { reply("302 Found", "Location: https://other.test/next\r\n"), reply("200 OK", "", "no") } })
   assert(response == nil)
-  assert(tostring(why):find("not supported or disabled", 1, true) == nil, why)
-  assert(tostring(why):find("Protocol", 1, true) == nil, why)
+  assert(tostring(why):find("the connection to other.test port 443 failed", 1, true) ~= nil, why)
 end
 
 local function test_a_303_after_post_is_followed_with_get()
@@ -647,6 +645,8 @@ end
 local function test_an_integer_option_out_of_range_is_refused()
   local err = raised({ timeout_ns = Clock.seconds(60), max_redirects = 40000 })
   assert(err:find("http: opts.max_redirects must be between 0 and 32767", 1, true) ~= nil, err)
+  err = raised({ timeout_ns = Clock.seconds(60), connect_timeout_ns = -5 })
+  assert(err:find("http: opts.connect_timeout_ns must be between 0 and", 1, true) ~= nil, err)
   err = raised({ timeout_ns = Clock.seconds(60), low_speed_ns = Clock.seconds(70000) })
   assert(err:find("http: opts.low_speed_ns must be between 0 and " .. tostring(Clock.seconds(65535)), 1, true) ~= nil,
     err)
@@ -745,6 +745,11 @@ local function test_non_table_headers_raise_naming_the_option()
   local err = raised({ timeout_ns = Clock.seconds(60), headers = "X-A: 1" as {string:string} }) -- checked: cast_refused
   assert(err:find("http: opts.headers must be a table", 1, true) ~= nil, err)
   assert(err:find("#-1", 1, true) == nil, err)
+end
+
+local function test_a_method_that_is_no_string_raises()
+  local err = raised({ timeout_ns = Clock.seconds(60), method = 7 as string }) -- checked: cast_refused
+  assert(err:find("http: opts.method must be a string", 1, true) ~= nil, err)
 end
 
 local function test_a_non_string_script_entry_raises()
@@ -1165,8 +1170,7 @@ local function test_request_refuses_what_it_would_not_send_as_asked()
   assert(got ~= nil and got.status == 200, trouble)
 end
 
---- A GET with a body goes as a GET, the body with it: CURLOPT_POSTFIELDS
---- alone would make it a POST.
+--- A GET with a body goes as a GET, the body with it.
 local function test_a_get_with_a_body_goes_as_a_get()
   local got, trouble = Http.request("GET", url,
     { timeout_ns = Clock.seconds(60), body = '{"q":1}', script = { reply("200 OK", "", "found") } })
@@ -1386,8 +1390,7 @@ end
 --- A redirect to another origin -- another host or port, scheme-relative,
 --- IPv6, or naming the first host as user info -- drops every header but
 --- those that describe the request from that hop on, a hop back to the
---- first origin included; curl alone drops only Authorization and
---- Cookie, and sends them again there.
+--- first origin included.
 local function test_a_redirect_to_another_origin_drops_credentials()
   for _, target in ipairs({ "http://other.test/next", "http://cosmic.test:8080/next", "//other.test/next",
       "http://[::1]/next", "http://cosmic.test@other.test/next" }) do

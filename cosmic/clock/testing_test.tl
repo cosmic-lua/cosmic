@@ -109,7 +109,7 @@ local function test_a_busy_task_gives_way_though_the_clock_stands_still()
   end)
 end
 
---- curl keeps a request's limit by the host's clock, so the held one keeps pace with it, and no timer beside it is early.
+--- A request's limit is counted on the held clock, and no timer beside it is early.
 local function test_a_requests_limit_is_the_held_clocks()
   local time <close> = Testing.hold()
   local early = false
