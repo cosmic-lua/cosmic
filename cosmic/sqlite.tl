@@ -1599,6 +1599,8 @@ end
 local record SchemaTables
   names: {string}
   made: {string: string}
+  --- Each table's columns, by its name in lower case: nil until a file with another statement asks for them.
+  mut columns?: {string: {Column}}
 end
 
 --- What each schema value's DDL creates, read once per value.
@@ -1690,8 +1692,13 @@ local function hold_schema(handle: Handle, schema: Schema, writable: boolean): (
   if same then return true end
   local listed, held = tables_of(handle, wanted.names)
   if listed == nil then return nil, held end
-  local model <close> = run_ddl(schema)
-  local _, columns = assert(tables_of(model))
+  local columns = wanted.columns
+  if columns == nil then
+    local model <close> = run_ddl(schema)
+    local _, read = assert(tables_of(model))
+    columns = read
+    wanted.columns = read
+  end
   local differences: mut {string} = {}
   for _, name in ipairs(wanted.names) do
     local has = held[name:lower()] or {}
