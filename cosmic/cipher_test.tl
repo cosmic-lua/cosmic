@@ -475,6 +475,16 @@ local function bench_seal_chacha20_64_kib(b: Bench.B)
   end
 end
 
+--- One message of 64 KiB opened.
+local function bench_open_chacha20_64_kib(b: Bench.B)
+  local sealed = raw.seal("chacha20-poly1305", BENCH_KEY, BENCH_NONCE, string.rep("p", 64 * 1024))
+  b.bytes = 64 * 1024
+  b.reset()
+  for _ = 1, b.n do
+    local _ = raw.open("chacha20-poly1305", BENCH_KEY, BENCH_NONCE, sealed)!
+  end
+end
+
 --- One WireGuard-sized message opened from past its 16-byte header.
 local function bench_open_chacha20_1280_bytes(b: Bench.B)
   local sealed = raw.seal("chacha20-poly1305", BENCH_KEY, BENCH_NONCE, string.rep("p", 1280), nil, string.rep("h", 16))

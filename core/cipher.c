@@ -182,12 +182,23 @@ static bool secretbox_open (uint8_t *plaintext, const uint8_t *sealed,
 }
 
 /* Where a result of up to SCRATCH bytes is made before it becomes a
- * string. Neither fresh memory, which the allocator would take from the
- * kernel and hand back at each call (read_scratch in syscalls_fs.c), nor
- * the stack, whose locals the release core zeroes. One state runs at a
- * time (core/main.c) and nothing between the first byte written here and
- * the string's copy of them runs Lua, so one buffer serves. */
+ * string. Not fresh memory: the allocator hands a freed block back to
+ * the kernel at once (core/entry.c), so each call would fault its pages
+ * in again. Not the stack, whose locals the release core zeroes. One
+ * state runs in a process, on one thread (core/surface.c), and no Lua
+ * runs between the first byte written here and the string's copy of
+ * them, so one buffer serves. */
 static unsigned char scratch[SCRATCH];
+/* How many bytes of `scratch` may hold plaintext: an opened message's,
+ * until it is wiped. Where the push of its string raised they are left,
+ * and the next call wipes them. */
+static size_t scratch_plaintext;
+
+/* Wipes the plaintext in `scratch`. */
+static void wipe_scratch (void) {
+  OPENSSL_cleanse(scratch, scratch_plaintext);
+  scratch_plaintext = 0;
+}
 
 _Noreturn static void no_such_algorithm (lua_State *L) {
   luaL_error(L, "cipher: no such algorithm");
@@ -251,8 +262,14 @@ static void end_aead (EVP_AEAD_CTX *ctx) {
  * its bytes are a Lua string or the computation failed; a seal's buffer
  * that held a message joined from its parts, where the seal failed. What is not: the
  * Lua string, which is the caller's, and that buffer when the push of
- * the string raises for want of memory: `scratch`, until a later call
- * writes over it, or a userdata the collector frees as it is. */
+ * the string raises for want of memory: `scratch`, until the next seal
+ * or open wipes it, or a userdata the collector frees as it is. */
+
+/* Wipes `size` bytes of `plaintext`, `scratch` or a userdata. */
+static void wipe_plaintext (unsigned char *plaintext, size_t size) {
+  if (plaintext == scratch) wipe_scratch();
+  else OPENSSL_cleanse(plaintext, size);
+}
 
 static int cipher_seal (lua_State *L) {
   const unsigned char *key;
@@ -291,6 +308,7 @@ static int cipher_seal (lua_State *L) {
    * so the one allocation is the string's; a longer one in a userdata,
    * made before the key is loaded. */
   unsigned char *out = scratch;
+  wipe_scratch();
   if (prefix_length + size > sizeof scratch) out = lua_newuserdatauv(L, prefix_length + size, 0);
   memcpy(out, prefix, prefix_length);
   unsigned char *sealed = out + prefix_length;
@@ -354,13 +372,15 @@ static int cipher_open (lua_State *L) {
    * longer one in a userdata; either is wiped as the comment above
    * says. */
   unsigned char *plaintext = scratch;
+  wipe_scratch();
   if (size > sizeof scratch) plaintext = lua_newuserdatauv(L, size, 0);
+  else scratch_plaintext = size;
   if (aead->algorithm == NULL) {
     if (!secretbox_open(plaintext, sealed, length, key, nonce)) {
       return cosmic_failure(L, "cipher: the sealed message does not authenticate");
     }
     lua_pushlstring(L, (const char *)plaintext, size);
-    OPENSSL_cleanse(plaintext, size);
+    wipe_plaintext(plaintext, size);
     return 1;
   }
   size_t plaintext_length = 0;
@@ -377,11 +397,11 @@ static int cipher_open (lua_State *L) {
     /* The library clears what it wrote of a message it refuses; this
      * does not rest on that. Every refusal of arguments already checked
      * is an authentication failure. */
-    OPENSSL_cleanse(plaintext, size);
+    wipe_plaintext(plaintext, size);
     return cosmic_failure(L, "cipher: the sealed message does not authenticate");
   }
   lua_pushlstring(L, (const char *)plaintext, plaintext_length);
-  OPENSSL_cleanse(plaintext, size);
+  wipe_plaintext(plaintext, size);
   return 1;
 }
 
