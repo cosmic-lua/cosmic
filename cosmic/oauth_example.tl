@@ -47,13 +47,22 @@ function Example.tokens()
       body = '{"access_token":"at-1","token_type":"Bearer","expires_in":3600,"refresh_token":"rt-1","scope":"read write"}' }
   end
   local function trade(callback: string): (Oauth.Tokens) | (nil, Failure)
-    local query = assert(Url.decode_query(callback))
-    local states, codes = query.by_name["state"] or {}, query.by_name["code"] or {}
-    local code = codes[1]
-    if #states ~= 1 or not Hash.equal(states[1], state) then
+    local query, bad = Url.decode_query(callback)
+    if query == nil then return nil, bad end
+    local function one(name: string): string?
+      local values = query.by_name[name] or {}
+      if #values ~= 1 then return nil end
+      return values[1]
+    end
+    if not Hash.equal(one("state") or "", state) then
       return nil, Failure.new("this sign-in was not begun here")
     end
-    if code == nil then return nil, Failure.new("the sign-in gave no code") end
+    local refused = one("error")
+    if refused ~= nil then
+      return nil, Failure.new("the server refused: " .. Oauth.refusal(refused, one("error_description")))
+    end
+    local code = one("code") or ""
+    if code == "" then return nil, Failure.new("the sign-in gave no code") end
     local got, why = Oauth.post("https://as.example.test/token", {
       { name = "grant_type", value = "authorization_code" },
       { name = "code", value = code },
@@ -65,7 +74,11 @@ function Example.tokens()
   end
   local forged, why = trade("code=another&state=guessed")
   print(why) -- this sign-in was not begun here
-  assert(forged == nil and sent == "")
+  assert(forged == nil and why.message == "this sign-in was not begun here")
+  local denied, denied_why = trade("error=access_denied&state=" .. state)
+  print(denied_why) -- the server refused: "access_denied"
+  assert(denied == nil and denied_why.message == 'the server refused: "access_denied"')
+  assert(trade("%zz") == nil and sent == "")
   local tokens = assert(trade("code=the-code&state=" .. state))
   assert(sent:find("code=the-code", 1, true) ~= nil and sent:find("client_id=my-app", 1, true) ~= nil)
   assert(sent:find("code_verifier=" .. pkce.verifier, 1, true) ~= nil)

@@ -5,6 +5,7 @@
 --- a real call leaves `request` out.
 
 local Clock = require("cosmic.clock")
+local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Github = require("cosmic.github")
 local Http = require("cosmic.http")
@@ -38,9 +39,10 @@ end
 
 --- A pull request opened as a draft, from a branch already pushed. `token`
 --- is a fine-grained token, or an App's from [`Github.installation_token`]:
---- read it from a file or the environment, never write it in the program.
+--- it comes from outside the program, here the environment, and is never
+--- written in it.
 function Example.create_pull()
-  local token = "read from a file"
+  local token = Env.get("EXAMPLE_GITHUB_TOKEN") or ""
   local repo = assert(Github.repository("https://github.com/octo/tool"))
   local sent = ""
   local opts: Github.Options = { timeout_ns = Clock.seconds(30),

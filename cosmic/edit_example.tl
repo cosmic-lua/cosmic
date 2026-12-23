@@ -23,7 +23,7 @@ function Example.file()
   assert(made == 2 and Fs.read(path) == "# Notes\n\nFix the parser.\nstatus: done\n")
   local again, why = Edit.file(path, { { old = "teh", new = "the" } })
   print(why) -- Could not find edits[1] in ...
-  assert(again == nil and Fs.read(path) == "# Notes\n\nFix the parser.\nstatus: done\n")
+  assert(again == nil and why.message:find("edits[1]", 1, true) ~= nil and Fs.read(path) == "# Notes\n\nFix the parser.\nstatus: done\n")
   assert(Fs.remove_tree(dir))
 end
 
@@ -34,7 +34,7 @@ function Example.apply()
   local config = "[dev]\nport = 80\n[prod]\nport = 80\n"
   local vague, why = Edit.apply(config, { { old = "port = 80", new = "port = 443" } }, "app.toml", "old")
   print(why) -- Found more than one occurrence of edits[0] in app.toml. ...
-  assert(vague == nil)
+  assert(vague == nil and why:find("more than one occurrence of edits[0] in app.toml", 1, true) ~= nil)
   local edited = assert(Edit.apply(config, { { old = "[prod]\nport = 80", new = "[prod]\nport = 443" } }, "app.toml", "old"))
   print(edited)
   assert(edited == "[dev]\nport = 80\n[prod]\nport = 443\n")
