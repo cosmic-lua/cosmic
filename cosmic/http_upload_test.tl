@@ -39,7 +39,10 @@ local class Made is Stream.Reader
     local kb = collectgarbage("count")
     if kb > self.peak_kb then self.peak_kb = kb end
     local delay = self.delay_ns
-    if delay ~= nil then assert(Clock.sleep(delay)) end
+    if delay ~= nil then
+      local slept, why = Clock.sleep(delay)
+      if not slept then return nil, why end
+    end
     if self.left == 0 then
       local raises = self.raises
       if raises ~= nil then error(raises) end
@@ -125,7 +128,7 @@ local function test_a_large_body_is_sent_as_it_is_read()
   end
 end
 
-local function test_a_body_without_a_length_goes_chunked()
+local function test_a_body_without_a_length_is_sent()
   for _, version in ipairs(VERSIONS) do
     local body = Stream.from_string("hello, chunked world", 5)
     local took = serving(function(base: string)
@@ -159,7 +162,7 @@ local function test_a_body_whose_read_fails_fails_the_request()
       assert(message:find("http: cannot read the request's body", 1, true) ~= nil, message)
       assert(message:find("the disk went away", 1, true) ~= nil, message)
     end)
-    -- A chunked body cut short is no whole body to the server.
+    -- A body cut short is no whole body to the server.
     assert(#took == 0, "the server took a body of " .. tostring(took[1] and took[1]!.bytes))
   end
 end
@@ -297,4 +300,32 @@ local function test_a_streamed_body_refuses_what_would_send_it_twice_or_nowhere(
     local lengthed = raised({ timeout_ns = WAIT, body = "abc", body_length = 3 })
     assert(lengthed:find("opts.body_length is for a body that is a Stream.Reader", 1, true) ~= nil, lengthed)
   end)
+end
+
+--- What ends the request while its body's Reader waits is the request's end, and not the Reader, which that end cancels:
+--- a timeout is a timeout, and a 303 is followed.
+local function test_a_waiting_body_does_not_hide_how_the_request_ended()
+  for _, version in ipairs(VERSIONS) do
+    local troubles = assert(Server.serving({
+      handle = function(req: Server.Request): Server.Reply
+        if req.target == "/next" then return { status = 200, body = "followed" } end
+        if req.target == "/303" then
+          return { status = 303, headers = { ["Location"] = "/next" } }
+        end
+        local _, _ = Stream.read_all(req.body)
+        return { status = 200 }
+      end,
+    }, function(address: Net.Address)
+      local base = "http://127.0.0.1:" .. tostring(address.port)
+      local slow = made(5, 10)
+      slow.delay_ns = Clock.seconds(5)
+      local got, why = Http.request("POST", base .. "/", { timeout_ns = Clock.ms(300), version = version, body = slow })
+      assert(got == nil and why.kind == "timeout", version .. ": " .. tostring(why))
+      local waiting = made(5, 10)
+      waiting.delay_ns = Clock.seconds(5)
+      local followed = assert(Http.request("POST", base .. "/303", { timeout_ns = WAIT, version = version, body = waiting }))
+      assert(followed.body == "followed", followed.body)
+    end))
+    assert(#troubles == 0, table.concat(troubles, "\n"))
+  end
 end

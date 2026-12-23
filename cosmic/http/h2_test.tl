@@ -393,6 +393,7 @@ local function test_the_end_of_a_2xx_waits_for_the_requests_body()
     { status = "200", after = "closes", said = "h2: " },
     { status = "200", after = "nothing", fails = "the disk went away", said = "the disk went away" },
     { status = "404", after = "nothing", said = "false" },
+    { status = "413", after = "resets", said = "false" },
   }
   for i, case in ipairs(cases) do
     local open = false
@@ -415,12 +416,57 @@ local function test_the_end_of_a_2xx_waits_for_the_requests_body()
     end, function(client: H2.Client)
       local body: Gated = { opened = function(): boolean return open end, fails = case.fails, given = false, skip = nil }
       local response <close> = assert(client:request({ method = "PUT", path = "/", authority = "a", body = body }))
+      -- What the server did last has come, and has cancelled the body.
+      if case.after == "resets" then assert(Clock.sleep(Clock.ms(50))) end
       local got, why = response:read()
       local said = if got == nil then tostring(why) else tostring(got) end
       assert(said:find(case.said, 1, true) ~= nil, tostring(i) .. ": " .. said)
       assert(body.given == (case.after == "reads" or case.fails ~= nil), tostring(i))
     end)
   end
+end
+
+--- A Writer to `conn` that takes a byte every `byte_ns`, and at least
+--- `least_ns` for each write.
+local class Slow is Stream.Writer
+  conn: Net.Conn
+  least_ns: integer
+  byte_ns: integer
+
+  function write(self, data: string): (true) | (nil, Failure)
+    local slept, why = Clock.sleep(math.max(#data * self.byte_ns, self.least_ns))
+    if not slept then return nil, why end
+    return self.conn:write(data)
+  end
+
+  function close(self): (true) | (nil, Failure)
+    return self.conn:close()
+  end
+
+  function abort(self): (true) | (nil, Failure)
+    return self.conn:abort()
+  end
+end
+
+--- It waits until the body is written, not only queued: closing the client then would cut it.
+local function test_the_end_of_a_2xx_waits_for_a_slow_write()
+  local body = ("u"):rep(40000)
+  exchange(function(conn: Net.Conn)
+    local p = handshake(conn)
+    local _, f = read_request(p)
+    respond(p, f.stream, { { ":status", "200" } }, true)
+    assert(#read_body(p, f.stream) == #body)
+    next_of(p, H2.GOAWAY)
+  end, function(client: H2.Client)
+    local began = Clock.monotonic_ns()
+    local response <close> = assert(client:request({ method = "PUT", path = "/", authority = "a", body = body }))
+    assert(response:read() == false)
+    local took = Clock.monotonic_ns() - began
+    assert(took >= Clock.ms(200), "the read ended after " .. tostring(took // Clock.ms(1)) .. " ms")
+  end, nil, nil, function(conn: Net.Conn): Stream.Writer
+    local slow: Slow = { conn = conn, least_ns = 0, byte_ns = Clock.ms(200) // 40000 }
+    return slow
+  end)
 end
 
 --- A megabyte each way, in frames of the largest size the server allows.
@@ -857,28 +903,6 @@ local class Stuck is Stream.Writer
 
   function abort(self): (true) | (nil, Failure)
     return true
-  end
-end
-
---- A Writer to `conn` that takes a byte every `byte_ns`, and at least
---- `least_ns` for each write.
-local class Slow is Stream.Writer
-  conn: Net.Conn
-  least_ns: integer
-  byte_ns: integer
-
-  function write(self, data: string): (true) | (nil, Failure)
-    local slept, why = Clock.sleep(math.max(#data * self.byte_ns, self.least_ns))
-    if not slept then return nil, why end
-    return self.conn:write(data)
-  end
-
-  function close(self): (true) | (nil, Failure)
-    return self.conn:close()
-  end
-
-  function abort(self): (true) | (nil, Failure)
-    return self.conn:abort()
   end
 end
 

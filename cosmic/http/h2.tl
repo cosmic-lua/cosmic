@@ -178,6 +178,8 @@ local record H2
     mut ended: boolean
     --- This side ended: the request's END_STREAM went out.
     mut sent_end: boolean
+    --- Why the request's body failed.
+    mut unsent?: Failure
     --- Set once the exchange leaves the connection's open streams.
     mut released: boolean
     --- Why the stream ended early.
@@ -201,13 +203,15 @@ local record H2
   --- Internal: a piece of a body in the queue. No caller reads or
   --- writes it.
   record Load
-    --- The meter of its stream.
-    meter: Meter.Gauge
+    --- Its stream.
+    exchange: H2.Exchange
+    --- Whether it ends the request's body.
+    last: boolean
     --- How many of the queue's bytes go before it.
     from: integer
     --- Its size.
     bytes: integer
-    --- How much of it `meter` was told went.
+    --- How much of it the stream's meter was told went.
     mut counted: integer
   end
 
@@ -602,9 +606,9 @@ local class ResponseReader is Stream.Reader
   skip?: function(ResponseReader, n: integer): (true) | (nil, Failure)
 
   --- The next chunk of the body, as [`Stream.Reader`] reads it,
-  --- waiting for the server to send it; `false` at the body's end, of a
-  --- 2xx once the request's body has gone too, or the server has asked
-  --- for no more of it. A
+  --- waiting for the server to send it; `false` at the body's end. The
+  --- end of a 2xx waits for the request's body to be written too, unless
+  --- the server resets the stream, which asks for no more of it. A
   --- cancelled wait leaves the response usable; one that fails by
   --- [`Request.low_speed_bytes`] ends it.
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
@@ -627,17 +631,19 @@ local class ResponseReader is Stream.Reader
         Steps.give_back(self.client, x, #chunk)
         return chunk
       end
+      if x.ended and x.status // 100 ~= 2 then return false end
       local failure = x.failure
       if failure ~= nil then return nil, failure end
-      if x.ended and (x.released or x.status // 100 ~= 2) then
-        local lost = self.client.failed
-        -- What the server took to answer 2xx is not known.
-        if lost ~= nil and x.status // 100 == 2 and not x.sent_end then return nil, lost end
-        return false
-      end
+      if x.ended and x.released then return false end
       local ok, why = Steps.await(self.client, x)
       if not ok then return nil, why end
     end
+  end
+
+  --- Why the request's body could not be read to its end, nil where it
+  --- was, or while it goes.
+  function unsent(self): Failure?
+    return self.exchange.unsent
   end
 
   --- Releases the body: a stream the server has not ended is reset
@@ -701,6 +707,8 @@ function Steps.fail_connection(c: Connection, why: Failure)
   if c.failed == nil then c.failed = why end
   c.finishing = true
   for _, x in pairs(c.streams) do
+    -- The server took the body, its 2xx says, and it had not all gone.
+    if x.ended and x.status // 100 == 2 and x.failure == nil then x.failure = why end
     fail_exchange(c, x, why)
   end
   c.room:notify_all()
@@ -738,6 +746,7 @@ function Steps.await(c: Connection, x: H2.Exchange, deadline?: integer): (true) 
   meter:enter(now)
   local held, late = meter:holds(now)
   if not held then
+    if x.failure == nil then x.failure = late end
     Steps.reset(c, x, H2.CANCEL, late)
     return nil, late
   end
@@ -1197,14 +1206,19 @@ end
 --- Counts, to the meters of `loaded` from the one numbered `first`, what
 --- the server took of a queue once its first `to` bytes are written;
 --- the first one not whole yet.
-local function credit(loaded: {H2.Load}, first: integer, to: integer): integer
+local function credit(c: Connection, loaded: {H2.Load}, first: integer, to: integer): integer
   local i = first
   while i <= #loaded do
     local part = loaded[i]!
     local gone = math.max(0, math.min(to - part.from, part.bytes))
-    part.meter:took(gone - part.counted)
+    part.exchange.meter:took(gone - part.counted)
     part.counted = gone
-    if gone < part.bytes then break end
+    if to < part.from + part.bytes then break end
+    if part.last then
+      local x = part.exchange
+      x.sent_end = true
+      if x.ended then release(c, x) end
+    end
     i = i + 1
   end
   return i
@@ -1234,7 +1248,7 @@ local function run_writer(c: Connection)
           most = if Clock.monotonic_ns() - began < SLOW_WRITE_NS then MOST_PIECE else PIECE end
         end
         if ok then
-          n = credit(loaded, n, at + #piece - 1)
+          n = credit(c, loaded, n, at + #piece - 1)
         end
         at = at + #piece
       end
@@ -1316,10 +1330,12 @@ local function send_body(c: Connection, x: H2.Exchange, source: Stream.Reader?, 
       x.meter:given()
       if chunk == nil then
         x.sender = nil
-        -- A failure of the request after the whole response too.
-        local failure = Failure.within(why, "h2: the request's body")
-        if x.failure == nil then x.failure = failure end
-        Steps.reset(c, x, H2.CANCEL, failure)
+        -- One that failed as the stream's end cancelled it is no failure.
+        if not x.released then
+          x.unsent = why
+          if x.failure == nil then x.failure = why end
+          Steps.reset(c, x, H2.CANCEL, why)
+        end
         stop()
         return
       end
@@ -1333,8 +1349,7 @@ local function send_body(c: Connection, x: H2.Exchange, source: Stream.Reader?, 
       if drained then
         if not x.released then
           Steps.enqueue(c, frame_bytes(H2.DATA, H2.END_STREAM, x.id, ""))
-          x.sent_end = true
-          if x.ended then release(c, x) end
+          c.loaded[#c.loaded + 1] = { exchange = x, last = true, from = c.queued, bytes = 0, counted = 0 }
         end
         break
       end
@@ -1363,12 +1378,8 @@ local function send_body(c: Connection, x: H2.Exchange, source: Stream.Reader?, 
       local last = at > #pending and drained
       Steps.enqueue(c, frame_bytes(H2.DATA, if last then H2.END_STREAM else 0 end, x.id, piece))
       x.meter:queue(n)
-      c.loaded[#c.loaded + 1] = { meter = x.meter, from = c.queued - n, bytes = n, counted = 0 }
-      if last then
-        x.sent_end = true
-        if x.ended then release(c, x) end
-        break
-      end
+      c.loaded[#c.loaded + 1] = { exchange = x, last = last, from = c.queued - n, bytes = n, counted = 0 }
+      if last then break end
     end
   end
   stop()
@@ -1412,7 +1423,7 @@ function Steps.send_request(c: Connection, request: H2.Request): (ResponseReader
   local x: H2.Exchange = {
     id = id, notifier = Poll.notifier(), send_window = c.peer_window, receive_window = c.window, unacked = 0,
     chunks = {}, first = 1, last = 0, small = {}, small_bytes = 0, status = 0, headers = {}, trailers = {}, got_headers = false, ended = false,
-    sent_end = no_body, released = false, received = 0, informational = 0, method = request.method,
+    sent_end = no_body, unsent = nil, released = false, received = 0, informational = 0, method = request.method,
     meter = Meter.new({ low_speed_bytes = request.low_speed_bytes or 0, low_speed_ns = request.low_speed_ns or 0 },
       Clock.monotonic_ns()),
   }

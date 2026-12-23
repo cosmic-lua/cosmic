@@ -177,7 +177,6 @@ local MOST_SKIPPED <const> = 64 * 1024
 local class Body is Stream.Reader
   response: H2.Response
   client: H2.Client
-  upload?: Upload.Body
   mut timer?: Poll.Task
   mut timed_out: boolean
   mut closed: boolean
@@ -190,8 +189,7 @@ local class Body is Stream.Reader
       if self.timed_out then
         return nil, Failure.timeout("http: the request took longer than opts.timeout_ns")
       end
-      local upload = self.upload
-      return nil, upload and upload.trouble or why
+      return nil, why
     end
     -- At the end the connection and the timer go, so a caller that does
     -- not close holds no task of the run open.
@@ -709,9 +707,9 @@ local function over_h2(hop: Hop, opts: Fetch.Options): (H1.Answer) | (nil, Failu
   })
   if response == nil then
     client:close()
-    return nil, upload and upload.trouble or refused
+    return nil, refused
   end
-  local reader: Body = { response = response, client = client, upload = upload, timer = nil, timed_out = false, closed = false, skip = nil }
+  local reader: Body = { response = response, client = client, timer = nil, timed_out = false, closed = false, skip = nil }
   if deadline ~= nil then
     local left = Clock.left(deadline) or 0
     reader.timer = Poll.spawn(function()
@@ -723,7 +721,7 @@ local function over_h2(hop: Hop, opts: Fetch.Options): (H1.Answer) | (nil, Failu
     end)
   end
   return { status = response.status, headers = response.headers, location = response.headers["location"], body = reader,
-    unsent = if upload ~= nil then function(): Failure? return upload.trouble end else nil end }
+    unsent = if upload ~= nil then function(): Failure? return response:unsent() end else nil end }
 end
 
 --- Has `fields` send the user info of `parts`, if any, as Basic
