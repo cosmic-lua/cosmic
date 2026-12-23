@@ -1152,6 +1152,17 @@ local function send_reply(link: Link, reply: wire.Reply): wire.Sent
   return wire.send(link.conn, reply, link.span)
 end
 
+--- What the server answers in the handler's place where the request's
+--- body stands at `state` for `failure`; nil where its connection or
+--- stream is gone, and nothing is sent.
+local function body_refusal(state: wire.BodyState, failure: Failure): wire.Refusal?
+  if failure.kind == "timeout" then
+    return { status = 408, why = "the body came slower than body_ns or timeout_ns" }
+  end
+  if state == "failed" then return nil end
+  return { status = if state == "over" then 413 else 400 end, why = (tostring(failure):gsub("^http: ", "")) }
+end
+
 --- Serves the request `head` read from the connection's input: calls the
 --- handler and writes its reply, or the server's own. True where the
 --- connection stays open for the next request.
@@ -1199,14 +1210,12 @@ local function exchange(s: Serving, link: Link, head: wire.Head): boolean
   local ok, reply = xpcall(s.spec.handle, traced, request)
   -- A body that failed sets the reply, whatever the handler made of
   -- it: its raise, or its reply, followed from the failed read.
-  local state = body.state
-  if state == "over" or state == "bad" or state == "failed" then
+  local failure = body.failure
+  if failure ~= nil then
     if ok then drop_body(reply) end
-    if state ~= "failed" then
-      answer(s, conn, head, if state == "over" then 413 else 400 end, (body.failure:gsub("^http: ", "")))
-      linger(conn)
-    elseif body.failure == Poll.TIMEOUT then
-      answer(s, conn, head, 408, "the body came slower than body_ns or timeout_ns")
+    local refusal = body_refusal(body.state, failure)
+    if refusal ~= nil then
+      answer(s, conn, head, refusal.status, refusal.why)
       linger(conn)
     end
     return false
@@ -1332,6 +1341,14 @@ local function exchange(s: Serving, link: Link, head: wire.Head): boolean
   return true
 end
 
+--- [`body_refusal`] of an HTTP/2 request's `body`, as a reply.
+local function h2_refused(body: h2_server.Body): h2_server.Reply?
+  local failure = body.failure
+  local refusal = if failure ~= nil then body_refusal(body.state, failure) else nil end
+  if refusal == nil then return nil end
+  return h2_server.own(refusal.status, refusal.why)
+end
+
 --- The reply to the HTTP/2 request `call` on `conn`: the handler's, or
 --- the server's own as an HTTP/1 request's would be; nil where the
 --- stream is gone and nothing is sent.
@@ -1352,18 +1369,12 @@ local function h2_reply(s: Serving, conn: Net.Conn, peer: Net.Address?, call: h2
     if chosen == nil then return h2_server.own(500, "") end
     bytes = chosen
   end
-  if not body:limit(bytes) then return h2_server.own(413, (body.failure:gsub("^http: ", ""))) end
+  if not body:limit(bytes) then return h2_refused(body) end
   request.body = body
   local ok, reply = xpcall(s.spec.handle, traced, request)
-  local state = body.state
-  if state == "over" or state == "bad" or state == "failed" then
+  if body.failure ~= nil then
     if ok then drop_body(reply) end
-    if state ~= "failed" then
-      return h2_server.own(if state == "over" then 413 else 400 end, (body.failure:gsub("^http: ", "")))
-    elseif body.failure == Poll.TIMEOUT then
-      return h2_server.own(408, "the body came slower than body_ns or timeout_ns")
-    end
-    return nil
+    return h2_refused(body)
   end
   if not ok then
     report(s, "http: " .. where .. ": " .. tostring(reply))
@@ -1503,11 +1514,11 @@ local function serve_conn(s: Serving, conn: Net.Conn)
     local head, refusal = wire.read_head(input, s.head_limits)
     timed.deadline = nil
     if head == nil then
-      if refusal.status ~= 0 then
+      if refusal.status == 408 then
+        answer(s, conn, nil, 408, "the head took longer than head_ns")
+      elseif refusal.status ~= 0 then
         answer(s, conn, nil, refusal.status, refusal.why)
         linger(conn)
-      elseif refusal.why == Poll.TIMEOUT then
-        answer(s, conn, nil, 408, "the head took longer than head_ns")
       end
       return
     end
