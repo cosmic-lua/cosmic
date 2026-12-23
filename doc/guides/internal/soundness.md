@@ -83,8 +83,10 @@ local function step(_state?: string, last?: string): integer?
   n = n + 1
   return if n < 3 then n else nil end
 end
-local iterator: function(): integer? = step
-for _v in iterator do end
+local function each(iterator: function(): integer?)
+  for _v in iterator do end
+end
+each(step)
 ```
 
 ```sh

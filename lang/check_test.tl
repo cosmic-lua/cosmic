@@ -3035,6 +3035,8 @@ local function test_a_generic_for_holds_what_it_passes_its_iterator_to_the_param
     assert(codes_of(source) == "", codes_of(source) .. " in\n" .. source)
   end
   for source, msg in pairs({
+      ["local function bad(s: string, last: string): integer?\n  return if s == last then nil else 1 end\nend\n" ..
+          loop("bad, \"a\", 2")] = "as the first value of the iterator",
       [count .. loop("count")] = "the iterator takes `integer` as its first argument, and this `for` names no state",
       [count .. loop("count, 3")] = "the iterator takes `integer` as its second argument, and this `for` names no first control value",
       [rest .. loop("rest")] = "the iterator takes `integer` as its first argument",

@@ -2313,25 +2313,31 @@ local function for_numeric(ctx: Ctx, s: Ast.ForNum)
 end
 
 --- Holds what a `for` passes its iterator beside the values the loop names to the parameters. Lua calls it with the state
---- and the control value, the second and third of the values `given` (each nil where the loop names none), and passes the first value of each pass, of type
---- `first`, back as the control value of the next.
-local function passed_back(ctx: Ctx, at: Ast.Node, iterator: Fn, given: {Type}, first: Type?)
+--- and the control value, which are the second and third of the values `given` and nil where the loop names none, and passes
+--- the first value of each pass, of type `first`, back as the control value of the next. `own` says that the program
+--- declares the iterator.
+local function passed_back(ctx: Ctx, at: Ast.Node, iterator: Fn, given: {Type}, first: Type?, own: boolean)
   for place, role in ipairs({ "state", "first control value" }) do
     local param = iterator.params[place]
     local wanted = if param ~= nil then param.type else iterator.rest end
     if wanted == nil or wanted.tag == "any" or Refusals.names_invalid(wanted) then
       continue
     end
-    if given[place + 1] == nil and not below(ctx, ctx.nil_type, wanted) then
+    local named = given[place + 1]
+    if named == nil and not below(ctx, ctx.nil_type, wanted) then
       report(ctx, "arity", at, "the iterator takes " .. tq(ctx, wanted) .. " as its " .. (if place == 1 then "first" else "second" end) ..
           " argument, and this `for` names no " .. role .. ", so it gets nil",
-        "name it after the iterator (`for x in iterator, state, control do`), or declare the parameter optional", { show(ctx, wanted) })
+        "name it after the iterator (`for x in iterator, state, control do`)" ..
+          (if own then ", or declare the parameter optional" else "" end), { show(ctx, wanted) })
       return
-    elseif place == 2 and first ~= nil and first.tag ~= "invalid" and not below(ctx, first, wanted) then
+    elseif place == 2 and first ~= nil and first.tag ~= "invalid" and not below(ctx, first, wanted) and
+        (named == nil or below(ctx, named, wanted)) then
+      -- The first pass gives it nil where the loop names no control value.
+      local takes = if named == nil then ctx.store:optional(first) else first end
       report(ctx, "not_assignable", at, "the iterator answers " .. tq(ctx, first) .. " first, which a `for` passes back to it as " ..
           "its second argument, and it takes " .. tq(ctx, wanted) .. " there",
-        "declare its second parameter " .. tq(ctx, first) .. ", or loop over a function that takes nothing (`function() return " ..
-          "iterator(...) end`)", { show(ctx, first), show(ctx, wanted) })
+        (if own then "declare its second parameter " .. tq(ctx, takes) .. ", or loop" else "loop" end) ..
+          " over a function of your own that takes nothing and calls it", { show(ctx, first), show(ctx, wanted) })
     end
   end
 end
@@ -2471,7 +2477,10 @@ local function for_generic(ctx: Ctx, s: Ast.ForIn)
       end
     end
     if stepped ~= nil and vals.tail == nil then
-      passed_back(ctx, stepped, iterator, vals.types, types[1])
+      local at = peel(stepped)
+      local library = at.kind == "Name" and at.binding == nil or
+        ctx.member_node == at and Naming.fixed(ctx, ctx.member_module)
+      passed_back(ctx, stepped, iterator, vals.types, types[1], not library)
     end
   else
     report(ctx, "not_callable", s.iterators[1], subject(ctx, s.iterators[1]) .. " is " .. tq(ctx, iterator) .. -- checked: index_may_be_nil*2
