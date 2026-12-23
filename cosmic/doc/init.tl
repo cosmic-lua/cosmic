@@ -85,7 +85,8 @@ local record Doc
 end
 
 --- Whether `db` holds documentation at all: what a caller asks of a database before it lists it among a view's,
---- one that holds none finds nothing. Nil and a [`Failure`] when it cannot be read.
+--- one that holds none finds nothing. Nil and a [`Failure`] when it cannot be read. A test's store withholds its
+--- documentation where the test does not declare `store_text` ([`Test.policy`]), and this raises on one.
 function Doc.documented(db: Sqlite.Handle): (boolean) | (nil, Failure)
   local value, why = documented_text(db)
   if value == nil then return nil, Failure.new(why) end
