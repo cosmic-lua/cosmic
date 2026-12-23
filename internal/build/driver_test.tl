@@ -14,7 +14,6 @@ local Withheld = require("internal.build.withheld")
 local Scopes = require("lang.scopes")
 local StandardMeant = require("internal.build.standard_meant")
 local Test = require("cosmic.test")
-local Truthy = require("lang.truthy")
 local support = require("internal.build.test_support_fixture")
 
 Test.policy{}
@@ -727,21 +726,12 @@ local function test_a_source_written_from_another_file_is_the_module_it_says_and
   assert(assert(refused[2]):find("^core/sys.h: 1 error of float_key") ~= nil, table.concat(refused, "\n"))
 end
 
-local function test_every_source_tells_the_generator_what_is_never_false_and_the_text_the_checker_read()
-  local text = "local n = 3\nlocal s = n > 2 and 1 or 2\nreturn s\n"
-  -- a source is read as it is written, and the generator is told what the rule knows
-  local written = Driver.new({ globals = {}, adjust = nil, external = {}, types = false })
-  written:provide(Driver.files(Driver.index({ { "m.tl", text } }, nothing)))
-  local two = assert(written:parsed("m"))
-  assert(two.never_false == Truthy.never_false and two.text == text)
-end
-
 --- The Lua the generator writes of the module `m` of `text`.
 local function lua_of(text: string): string
   local build = Driver.new({ globals = {}, adjust = nil, external = {}, types = false })
   build:provide(Driver.files(Driver.index({ { "m.tl", text } }, nothing)))
   local read = assert(build:parsed("m"))
-  return Codegen.generate(read.chunk, read.scoped, read.never_false).text
+  return Codegen.generate(read.chunk, read.scoped).text
 end
 
 --- The value `if c then (v as T) else "z"` gives for `v` of `value`, a lie about the type `T`: what the program gives is `v`.
