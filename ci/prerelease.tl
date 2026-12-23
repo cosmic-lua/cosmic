@@ -379,9 +379,8 @@ function Prerelease.smoke_policy(path: string, cache: string): Sandbox.Policy
   return { grants = grants, setup = { set_env = { COSMIC_PORTABLE_CACHE = cache } } }
 end
 
---- Runs the tool at `path` with `help`, under [`Prerelease.smoke_policy`], and raises unless it succeeds.
--- TODO: let a root caller smoke a release (its child runs as a user of its own, whom the 0700 cache is not open
--- to: `isolate` "file" mounts it as that user's), once a prerelease is staged anywhere but CI's unprivileged runner.
+--- Runs the tool at `path` with `help`, under [`Prerelease.smoke_policy`], and raises unless it succeeds. It fails
+--- for root: the sandbox runs root's child as another user, who cannot open the 0700 cache. CI's runner is not root.
 function Prerelease.smoke(path: string)
   local cache = assert(Fs.mkdtemp("cosmic-release-smoke-"))
   -- Seatbelt refuses a read of an ungranted start directory; the cache is granted.
@@ -450,7 +449,7 @@ function Prerelease.stage(s: Prerelease.Stage)
     end
     local lane_digest, why = Prerelease.manifest_digest(read(product .. "/executed-cosmic.sha256"))
     assert(lane_digest ~= nil, product .. "/executed-cosmic.sha256: " .. why)
-    local bytes = ArtifactRow.with(read(product .. "/cosmic"), scratch, nil)
+    local bytes = if lane == baseline_lane then baseline else ArtifactRow.with(read(product .. "/cosmic"), scratch, nil) end
     assert(Hash.hex_sha256(bytes) == lane_digest, product .. ": cosmic is not the bytes it executed")
     assert(bytes == baseline, product .. ": cosmic differs from " .. baseline_lane .. "'s")
     if digest == nil then

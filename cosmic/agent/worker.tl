@@ -30,7 +30,7 @@
 --- Under a policy the worker is held as Host.bash's programs are, with these changes. Where it runs no commands
 --- ([`Worker.Options.commands`] false), no grant keeps `x`, and it has no fork promise, so no program runs (on macOS
 --- `r` still lets dyld map a library, as the profile has it). Beside that: it runs as this program, whose core its
---- start runs with no grant of its file, and it is not given the nest promise, beside which this program cannot be
+--- start runs with no grant of its file, and no nest promise a policy may hold is given it, beside which this program cannot be
 --- started again, so Landlock holds its files too. Its environment is the policy's alone, so no key of the user's reaches it. With no
 --- policy (`--sandbox off`) it has the agent's whole environment, the API key included, and so does what it runs.
 ---

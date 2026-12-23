@@ -1349,3 +1349,22 @@ local function test_bytes_that_end_before_a_hello_does_are_judged_by_whether_one
   local whole = Wire.hello_reader()
   assert(whole:feed(hello).status == "name" and whole:ended().name == "svc.test")
 end
+
+--- A MongoDB message whose length and request id read as a hello's record
+--- breaks a hello's lengths, and is no hello to the watch, which is what
+--- lets the relay pass it off a TLS port.
+local function test_a_mongodb_message_that_begins_like_a_hello_is_none()
+  for _, size in ipairs({ 278, 790 }) do
+    for _, request in ipairs({ 65800, 264, 511, 0x01000108 }) do
+      local message = Fixture.mongodb(size, request)
+      local shown = tostring(size) .. " bytes of request " .. tostring(request)
+      assert(client_hello(message).status == "malformed", shown)
+      for _, step in ipairs({ 1, 7, #message }) do
+        local watch = Wire.hello_watch()
+        for at = 1, #message, step do
+          assert(watch:feed(message:sub(at, at + step - 1)) == nil, shown)
+        end
+      end
+    end
+  end
+end

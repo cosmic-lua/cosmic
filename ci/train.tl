@@ -96,9 +96,12 @@
 --- lands by hand, with [`Train.by_hand`] (`driver.tl train-by-hand`) and the
 --- rights of who runs it: `train/hand-<numbers>-<time>`, held to the same
 --- rules. It stands on the train that runs, but for one of suspects, if that one passed, or is in its
---- first attempt and none of its jobs named a test that failed. Until it landed, failed, or [`HAND_WITHIN`]
---- passed, the action builds no train, and lands none but the one it stands
---- on: another would overtake it. One of suspects on main, or one that failed and runs again, still may,
+--- first attempt and none of its jobs named a test that failed. While its run goes on, the action builds no
+--- train, but one of suspects beside one on a train of the action's: another could overtake it. One the action built before and
+--- that passes lands, for its pull requests may be many: the one made by hand is then built again. Once it passed, it
+--- goes before that one too, but only [`LANDED_WITHIN`] of when it could land, since the App may not land it and whoever may can be away.
+--- One older than [`HAND_WITHIN`], or that failed, holds up nothing.
+--- One of suspects on main, or one that failed and runs again, still may land
 --- before the train it stands on landed. The action then closes its pull requests.
 ---
 --- It reads REPOSITORY, RUN_ID, RUN_ATTEMPT, MOST (the most pull requests a
@@ -204,6 +207,8 @@ local record RunItem
   id: integer
   --- When it ended, for one that did.
   updated_at?: string
+  --- When it was made: one of main's may begin later.
+  created_at?: string
   status: string
   conclusion?: string
   run_attempt: integer
@@ -262,9 +267,12 @@ local MOST_QUOTED <const> = 4000
 local MOST_BODY <const> = 6000
 --- How long a pushed train may show no run of ci, in seconds.
 local STARTED_WITHIN <const> = 30 * 60
---- How long after it was built a train made by hand keeps the action from
---- building or landing one, in seconds.
+--- How long after it was built a train made by hand may keep the action from
+--- building one, in seconds.
 local HAND_WITHIN <const> = 90 * 60
+--- How long a train made by hand that passed keeps the action from building or
+--- landing one, in seconds, from when it could land.
+local LANDED_WITHIN <const> = 5 * 60
 --- How long a run of main alone holds the heads that failed as it did, in
 --- seconds: then they are tried again, for a failure that was not main's
 --- own (a service, the date).
@@ -1353,11 +1361,24 @@ local function unnamed_in(name: string, members: {Member}): Member?
   return nil
 end
 
+--- Whether a train made by hand that passed in `run` could land since [`LANDED_WITHIN`]: main
+--- may have come to what it stands on only later, which main's own run tells. One that is not there yet says that it came just now.
+local function sits(c: Train.Context, run: RunItem): boolean
+  local function past(at?: string): boolean
+    local seconds = Report.seconds_of(at or "")
+    return seconds ~= nil and c.now - seconds >= LANDED_WITHIN
+  end
+  if not past(run.updated_at) then return false end
+  local mains = run_of(c, "main", git(c, { "rev-parse", MAIN }))
+  return mains ~= nil and past(mains.created_at)
+end
+
 --- The name of a train made by hand that goes before the action's, ""
---- for none: one that may still land. The action deletes one that main
+--- for none: one that may still land, and has not waited [`LANDED_WITHIN`] for that. The action deletes one that main
 --- holds, or that no longer stands on main. With `on`, the one that stands on
---- that commit, of a train of the action's.
-local function by_hand_first(c: Train.Context, on?: string): string
+--- that commit, of a train of the action's: it waits for that one, however long ago it passed.
+--- With `passed`, one whose run is not over goes before nothing.
+local function by_hand_first(c: Train.Context, on?: string, passed?: boolean): string
   local first = ""
   for _, train in ipairs(trains(c, "hand")) do
     git(c, { "fetch", "--no-tags", "origin", train.sha })
@@ -1375,7 +1396,11 @@ local function by_hand_first(c: Train.Context, on?: string): string
       if age > -HAND_WITHIN and age < HAND_WITHIN and members ~= nil and
           (if on == nil then unnamed_in(train.name, members) == nil else c.git({ "merge-base", "--is-ancestor", on, train.sha }).ok end) then
         local run = run_of(c, train.name, train.sha)
-        if (run == nil or run.status ~= "completed" or run.conclusion == "success") and changed(c, members) == "" then
+        local ahead = passed ~= true
+        if run ~= nil and run.status == "completed" then
+          ahead = run.conclusion == "success" and (on ~= nil or not sits(c, run))
+        end
+        if ahead and changed(c, members) == "" then
           first = train.name
         end
       end
@@ -1474,7 +1499,7 @@ local function built(c: Train.Context, pulls: {PullItem}, going: {Going}): strin
       end
     end
     if #on == 0 then return nil end
-    -- One made by hand may have been pushed while this was built. This would wait for it, and then be built again.
+    -- One made by hand may have been pushed while this was built. One of the two would overtake the other.
     by_hand = by_hand_first(c)
     if by_hand ~= "" then
       local line = by_hand .. " goes first: no train of " .. table.concat(on, ", ")
@@ -1703,8 +1728,8 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
       failed = run.run_attempt > 1, again = run.run_attempt > 1 }
   end
   if run.conclusion == "success" then
-    -- One that main moves past would have to be built and tested again by whoever made it.
-    local first = if past then "" else by_hand_first(c) end
+    -- One that passed too would have to be built and tested again by whoever made it.
+    local first = if past then "" else by_hand_first(c, nil, true) end
     if first ~= "" then
       return { over = false, said = name .. " passed, and " .. first .. " goes first" }
     end
@@ -1880,7 +1905,8 @@ local function landed_by_hand(c: Train.Context, name: string): string
   for _, train in ipairs(trains(c, "hand")) do
     if train.name == name then sha = train.sha end
   end
-  assert(sha ~= "", "there is no train of this name, or it landed: " .. name)
+  assert(sha ~= "", "there is no train of this name: main holds its pull requests if it landed, " ..
+      "and it is to be built again if another landed before it: " .. name)
   git(c, { "fetch", "--no-tags", "origin", sha })
   if c.git({ "merge-base", "--is-ancestor", sha, MAIN }).ok then
     return name .. " landed already: " .. sha

@@ -489,9 +489,8 @@ divide the runtime contract into observable boundaries:
   core-change refusal.
 - `identity_test.tl` moves one working database through release and
   checked contexts and proves which verdicts run or stand.
-- the pinned CI driver's own snapshot and boundary checks
-  ([`ci/orchestration.tl`]) snapshot the raw working database
-  immediately and across a workflow boundary. Integrity checks use
+- the pinned CI driver ([`ci/orchestration.tl`]) snapshots the raw working
+  database as each suite ends. Integrity checks use
   disposable copies, so inspection cannot recover or alter captured bytes.
 
 [`.github/workflows/ci.yml`](../../../.github/workflows/ci.yml) builds and tests

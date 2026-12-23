@@ -142,8 +142,10 @@ end
 --- Resolves the calls the build completes in `module` of `build` (the text of `file`) and replaces the module's text
 --- with the text resolved. Answers the splices made, the last in the source first, none where the text has no such
 --- call. The build tells the module's errors at their places in the file ([`SourceParse.Source.steps`]).
---- Nil and why where a call cannot be resolved.
-function TreeProgram.splice(build: Driver.Build, module: string, file: string): ({RecordCalls.Splice}) | (nil, Driver.Told)
+--- Nil and why where a call cannot be resolved. With `recovered`, the calls of a text that does not parse are resolved
+--- too, as far as the parser recovers it.
+function TreeProgram.splice(build: Driver.Build, module: string, file: string,
+                            recovered?: boolean): ({RecordCalls.Splice}) | (nil, Driver.Told)
   local read = build:parsed(module)
   if read == nil then
     return nil, { file = file, text = file .. ": the new checker's build has no module " .. module }
@@ -154,7 +156,7 @@ function TreeProgram.splice(build: Driver.Build, module: string, file: string): 
   -- The calls are read of the module lowered as it stands, which the build then forgets for the text resolved, with
   -- the modules that require it (a cycle). The others it requires stay lowered, unless the replacement begins a new
   -- program.
-  local found = RecordSplices.splices(build, module, file, read.text)
+  local found = RecordSplices.splices(build, module, file, read.text, recovered)
   local refusal = found.refusal
   if refusal ~= nil then
     return nil, { text = SourceParse.line(file, refusal), file = file, problem = refusal }

@@ -26,7 +26,11 @@
 --- not the one named, those of a process that is gone and those a day
 --- old; and the process that was not replaced removes its own again.
 ---
---- The command line reads whether a process was handed a session ([`handoff.given`]) before it loads the server.
+--- A process that listens hands no session on: its editors connect again to the tool that replaces it, which is told only
+--- that it takes the place of a listener ([`handoff.listener`]).
+---
+--- The command line reads whether a process was handed a session ([`handoff.given`]) or a listener's place before it loads
+--- the server.
 ---
 --- @public
 
@@ -105,6 +109,20 @@ function handoff.given(): string?
   local file = Env.read("COSMIC_LSP_HANDOFF")
   if file == nil or nonce_of(file) == nil then return nil end
   return file
+end
+
+--- What tells the tool that replaces this process that it takes the place of a listener, which was replaced for the files
+--- of the digest `outdated` ([`reboot.outdated`]): entries of its environment.
+function handoff.listening(outdated: string): {string:string}
+  return { COSMIC_LSP_LISTENER = tostring(sys.getpid()) .. ":" .. outdated }
+end
+
+--- The files the listener was replaced for whose place this process took ([`handoff.listening`]): nil where it took none's,
+--- though it may have inherited the environment of one that did.
+function handoff.listener(): string?
+  local pid, outdated = (Env.read("COSMIC_LSP_LISTENER") or ""):match("^(%d+):(.+)$")
+  if pid ~= tostring(sys.getpid()) then return nil end
+  return outdated
 end
 
 --- A day, in seconds: how long a file of a live process may lie before it is taken for one left behind.

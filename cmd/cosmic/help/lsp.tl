@@ -14,6 +14,9 @@
 --- each editor that connects until SIGHUP, SIGINT or SIGTERM. Whoever reaches
 --- a listener reads the files below the root it names, unasked who it
 --- is: it warns on standard error when it listens beyond the loopback.
+--- One that runs from cosmic's checkout ends its connections and starts
+--- again, at the same address, once the checkout has a newer tool: an
+--- editor connects again.
 --- `--stdio` takes neither of the others.
 --- A socket file already there is left for a person to remove.
 --- @public

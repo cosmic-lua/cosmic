@@ -2005,27 +2005,26 @@ local function test_cache_names_reach_both_jobs_before_their_restores()
   end
 end
 
---- A project-script proof may write build metadata. It must not run
---- between the native suite's snapshot and its delayed comparison.
-local function test_the_credential_proof_follows_the_native_database_boundary()
+--- A project-script proof may write build metadata, so it runs after the
+--- native suite.
+local function test_the_credential_proof_follows_the_native_suite()
   local jobs = ci_workflow().jobs
   local steps = job_of(jobs, "platform").steps
   local _, suite = step_running(steps, "cosmic-ci platform local-suite")
-  local _, boundary = step_running(steps, "cosmic-ci platform local-boundary")
   local compile, compiled = step_running(steps, "credentials-build.sh")
   local proof, proved = step_running(steps, "credentials-proof.sh")
   local wrapper = assert(Fs.read(SCRIPTS .. "/credentials-build.sh"))
   assert(wrapper:find('"$root/bin/zig" cc', 1, true) and
       wrapper:find('"$root/.github/scripts/credentials-probe.c"', 1, true),
     "credential proof wrapper does not compile the transition helper")
-  assert(suite < boundary and boundary < compiled and compiled < proved,
-    "credential proof setup or dispatch writes across the native database boundary")
+  assert(suite < compiled and compiled < proved,
+    "credential proof setup or dispatch runs before the native suite")
   assert(compile["if"] == "runner.os == 'Linux' && " .. SUITE_RUNS and proof["if"] == compile["if"],
     "credential proof must remain required on every Linux leg's suite but a pull request's")
   assert(proof.shell == "leg-shell --root {0}" and proof["continue-on-error"] == nil,
     "credential proof lost its privileged failure gate")
   local runner, ran = step_running(steps, "run-local-proof.sh")
-  assert(proved < ran, "local runner proof must follow the credential proof and database boundary")
+  assert(proved < ran, "local runner proof must follow the credential proof")
   assert(runner["if"] == compile["if"] and runner.shell == "leg-shell --root {0}" and
       runner["continue-on-error"] == nil, "local runner proof lost its required privileged Linux gate")
 end
@@ -2303,8 +2302,6 @@ local function test_each_kind_of_run_has_its_legs()
   local part_at = restore_keys:find("}}part-${{ steps.names.outputs.core }}-", 1, true)
   assert(whole_at ~= nil and part_at ~= nil and whole_at < part_at,
     "a run restores no zig build outputs a failed assemble saved, or prefers them to a whole entry: " .. restore_keys)
-  local zig_prune = step_named(job_of(ci_workflow().jobs, "platform").steps, "prune the zig build outputs no step vouches for")
-  assert(zig_prune["if"] == zig_save["if"], "the zig prune and the zig save run under different conditions")
   assert(names_of(full) == "alpine-x86_64 linux-aarch64 linux-x86_64 macos-aarch64",
     "a full run's legs: " .. names_of(full))
   -- A branch's manual run runs the full run's legs but macOS, unless it asks for it.
@@ -2382,7 +2379,7 @@ local function test_a_train_runs_each_part_in_a_job()
     ["steps.boot.outcome"] = "success", ["steps.assemble.outcome"] = "success",
   }
   local want <const>: {string: string} = {
-    suite = "boot local-suite local-boundary darwin-suite",
+    suite = "boot local-suite darwin-suite",
     product = "boot assemble fixtures",
     check = "boot format",
   }
@@ -2391,8 +2388,7 @@ local function test_a_train_runs_each_part_in_a_job()
     for _, step in ipairs(steps) do
       local phase = (step.run or ""):match("cosmic%-ci platform ([%w-]+)")
       local condition = step["if"]
-      -- The portable boundary follows the portable suite wherever it ran (always()).
-      if phase ~= nil and phase ~= "portable-boundary" then
+      if phase ~= nil then
         local runs: Value = true
         if condition ~= nil then
           runs = evaluate("${{ " .. condition .. " }}", leg, "push", "refs/heads/train/1", named)
@@ -2442,8 +2438,6 @@ local function test_cis_tests_run_in_the_suites_alone()
   end
   assert(step_named(steps, "run release Cosmic's native suite")["if"] == SUITE_PART,
     "the native suite runs in `check` or `product`")
-  assert(step_named(steps, "verify the delayed native database boundary")["if"] == SUITE_PART,
-    "the boundary runs in `check` or `product`")
 end
 
 --- The terms `condition` ANDs at its top level, outside any parentheses.
@@ -2956,7 +2950,7 @@ local function test_a_pull_request_runs_the_suites_and_the_light_check()
   assert(ci["on"]["pull_request"] ~= nil, "a pull request runs nothing")
   local steps = job_of(ci.jobs, "platform").steps
   local want <const>: {string: string} = {
-    ["linux-x86_64"] = "boot local-suite local-boundary darwin-suite",
+    ["linux-x86_64"] = "boot local-suite darwin-suite",
     check = "boot format changed-types changed-unsandboxed",
     product = "boot assemble fixtures changed-core",
   }
@@ -2969,7 +2963,7 @@ local function test_a_pull_request_runs_the_suites_and_the_light_check()
     local ran: mut {string} = {}
     for _, step in ipairs(steps) do
       local phase = (step.run or ""):match("cosmic%-ci platform ([%w-]+)")
-      if phase ~= nil and phase ~= "portable-boundary" then
+      if phase ~= nil then
         local runs: Value = true
         if step["if"] ~= nil then
           runs = evaluate("${{ " .. step["if"]! .. " }}", leg, "pull_request", "refs/pull/1/merge", named)

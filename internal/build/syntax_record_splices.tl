@@ -12,8 +12,9 @@ local record RecordSplices
   mentions: function(source: string): boolean
 
   --- What the resolvers splice into `source`, the text `module` of `build` was read from, the last in the source
-  --- first. Where a call cannot be resolved, none, and the first refusal. None in a text that does not parse, but with
-  --- `recovered`, for the calls in what the parser recovers of it.
+  --- first. Where a call cannot be resolved, none, and the first refusal. None in a text that does not parse. With
+  --- `recovered`, for a reader of a text being typed: the calls in what the parser recovers of it, less those that cannot
+  --- be resolved, and no refusal.
   splices: function(build: Driver.Build, module: string, file: string, source: string, recovered?: boolean): RecordCalls.Found
 end
 
