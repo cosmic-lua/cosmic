@@ -368,6 +368,45 @@ local function test_coverage_is_kept_for_the_newest_ten_runs_only()
   assert(db:close())
 end
 
+--- A test's row of hits outlives the verdict that named its run while a pass kept with what the test read names it, and
+--- the rows of that run's other tests do not.
+local function test_the_hits_of_a_pass_kept_with_its_reads_outlive_its_verdict()
+  local db = assert(Sqlite.open(":memory:", { writable = true }))
+  for _, statement in ipairs(work.schema) do
+    assert(db:exec(statement))
+  end
+  assert(db:exec("INSERT INTO test_runs VALUES (1), (2); INSERT INTO hits_by_test VALUES (1, 'a_test test_x', 'x'), " ..
+      "(1, 'a_test test_y', 'y'), (2, 'a_test test_x', 'x'), (2, 'a_test test_y', 'y'); " ..
+      "INSERT INTO verdicts VALUES ('k', 1, 2, 100, 1), ('old', 1, 1, 1, 1); " ..
+      "INSERT INTO observed_passes VALUES ('r', 'a_test test_x', 'm', 'd', 1, 1)"))
+  assert(test.prune_history(db, 100))
+  local kept: mut {string} = {}
+  for _, row in ipairs(assert(db:rows("SELECT ran_at_ns || ' ' || test FROM hits_by_test ORDER BY ran_at_ns, test"))) do
+    kept[#kept + 1] = row:text(1)
+  end
+  assert(table.concat(kept, ", ") == "1 a_test test_x, 2 a_test test_x, 2 a_test test_y", table.concat(kept, ", "))
+  assert(db:close())
+end
+
+--- A test keeps its newest four passes with what they read, and the hits of those alone.
+local function test_a_test_keeps_the_newest_four_passes_with_their_reads()
+  local db = assert(Sqlite.open(":memory:", { writable = true }))
+  for _, statement in ipairs(work.schema) do
+    assert(db:exec(statement))
+  end
+  for run = 1, 6 do
+    local at = tostring(run)
+    assert(db:exec("INSERT INTO test_runs VALUES (" .. at .. "); INSERT INTO hits_by_test VALUES (" .. at ..
+        ", 'a_test test_x', 'x'); INSERT INTO observed_passes VALUES ('r" .. at .. "', 'a_test test_x', 'm', 'd', " .. at .. ", 1)"))
+  end
+  assert(db:exec("INSERT INTO observed_passes VALUES ('other', 'a_test test_y', 'm', 'd', 1, 1)"))
+  assert(test.prune_history(db, 100))
+  local kept = assert(assert(db:rows("SELECT (SELECT group_concat(rest_key, ' ' ORDER BY rest_key) FROM observed_passes), " ..
+      "(SELECT group_concat(ran_at_ns, ' ' ORDER BY ran_at_ns) FROM hits_by_test)"))[1]):as_texts()
+  assert(kept[1] == "other r3 r4 r5 r6" and kept[2] == "3 4 5 6", table.concat(kept, ", "))
+  assert(db:close())
+end
+
 --- A run keeps each test's newest ten failures, whatever another test's
 --- count.
 local function test_failures_keep_each_tests_newest_ten()

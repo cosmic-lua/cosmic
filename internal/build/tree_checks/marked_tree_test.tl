@@ -238,7 +238,7 @@ local function test_a_working_database_replaced_since_the_build_is_made_again(di
   local root = own_tree(dir, "replaced", { [bad] = source("local a = 1 " .. KEY .. " not_assignable", "print(a)", RETURNED) })
   assert(built(root) == "")
   local working = assert(Sqlite.open(build_paths.resolve(root).working, { writable = true }))
-  assert(working:run("DROP TABLE observed_verdicts"))
+  assert(working:run("DROP TABLE observed_passes"))
   assert(working:run("UPDATE meta SET value = '1' WHERE key = 'schema'"))
   assert(working:close())
   local standing = assert(Tree.standing(root, (assert(Tree.built_from(root)))))

@@ -1323,7 +1323,7 @@ end
 -- TODO: carry the parts in the launcher's seed ([`declared_key.launcher_seed`]), as the program's identity is, so that a
 -- run a test starts digests none and every run can take account of reads. It waits on nothing.
 
---- How long a row of `observed_verdicts` is kept: two weeks.
+--- How long a row of `observed_passes` is kept: two weeks.
 local observed_kept_ns <const> = 14 * 24 * 3600 * 1000000000
 
 --- Whether o/bin holds nothing but the program at `path`, or is not there: a key that holds only what a test read
@@ -1358,10 +1358,13 @@ end
 local function observed_of(rec: Recording): State.Observed
   local held = rec.observed
   if held ~= nil then return held end
-  local _, _ = rec.records:run("DELETE FROM observed_verdicts WHERE run_at_ns < ?1",
+  local _, _ = rec.records:run("DELETE FROM observed_passes WHERE run_at_ns < ?1",
     { { integer = rec.run_at_ns - observed_kept_ns } })
   local known: mut {string:State.ObservedPass} = {}
-  local rows, trouble = rec.records:rows("SELECT rest_key, names, digest, run_at_ns, elapsed_ns FROM observed_verdicts")
+  -- One whose row of hits is gone credits none, and would leave what only its test reaches told as unreached: no such
+  -- pass is stood on. An older binary run in this checkout prunes those rows by the verdicts alone.
+  local rows, trouble = rec.records:rows("SELECT rest_key, names, digest, run_at_ns, elapsed_ns FROM observed_passes o " ..
+      "WHERE EXISTS (SELECT 1 FROM hits_by_test h WHERE h.ran_at_ns = o.run_at_ns AND h.test = o.test)")
   for _, row in ipairs(rows or {}) do
     known[row:text(1)] = { names = row:text(2), digest = row:text(3), run_at_ns = row:integer(4),
       elapsed_ns = row:integer(5) }
@@ -1468,16 +1471,16 @@ end
 --- Forgets what the tests of `rest_keys` read when each last passed, in this checkout's `records`.
 function test_key.forget_reads(records: Sqlite.Handle, rest_keys: {string}): boolean, string
   for _, rest_key in ipairs(rest_keys) do
-    local ok, trouble = records:run("DELETE FROM observed_verdicts WHERE rest_key = ?1", { text(rest_key) })
+    local ok, trouble = records:run("DELETE FROM observed_passes WHERE rest_key = ?1", { text(rest_key) })
     if not ok then return false, tostring(trouble) end
   end
   return true, ""
 end
 
---- Keeps what a test that ran the program read, under its `rest_key`, where it `passed` as a verdict is kept;
+--- Keeps what the test `id`, which ran the program, read, under its `rest_key`, where it `passed` as a verdict is kept;
 --- and forgets what it read before where it read every module, failed, or told nothing.
-local function observed_keep(rec: Recording, rest_key: string, key: string?, passed: boolean, report: worker.Report?,
-                             elapsed_ns: integer)
+local function observed_keep(rec: Recording, id: string, rest_key: string, key: string?, passed: boolean,
+                             report: worker.Report?, elapsed_ns: integer)
   local observed = observed_of(rec)
   local loads = if report ~= nil then report.child_loads else nil end
   local parts = rec.program_parts
@@ -1506,9 +1509,9 @@ local function observed_keep(rec: Recording, rest_key: string, key: string?, pas
     rec.owed.reads = reads
   end
   local kept, trouble = rec.records:run(
-    "INSERT OR REPLACE INTO observed_verdicts (rest_key, names, digest, run_at_ns, elapsed_ns) " ..
-      "VALUES (?1, ?2, ?3, ?4, ?5)",
-    { text(rest_key), text(names), text(digest), { integer = rec.run_at_ns }, { integer = elapsed_ns } })
+    "INSERT OR REPLACE INTO observed_passes (rest_key, test, names, digest, run_at_ns, elapsed_ns) " ..
+      "VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+    { text(rest_key), text(id), text(names), text(digest), { integer = rec.run_at_ns }, { integer = elapsed_ns } })
   if not kept and observed.unkept == "" then observed.unkept = tostring(trouble) end
 end
 
@@ -3811,7 +3814,7 @@ local function keep_now(rec: Recording, job: Job, judged: Judged, elapsed: integ
   end
   local rest_key = job.rest_key
   if rest_key ~= nil then
-    observed_keep(rec, rest_key, key, passed and checked and held, judged.report, elapsed)
+    observed_keep(rec, id, rest_key, key, passed and checked and held, judged.report, elapsed)
   end
 end
 
