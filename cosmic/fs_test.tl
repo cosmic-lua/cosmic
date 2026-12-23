@@ -469,7 +469,7 @@ local function test_set_mtime_defaults_to_a_whole_second_and_checks_ns(tmp: stri
 end
 
 --- A file being written takes its time before it is at its path, and has
---- it there; a time that cannot be set leaves the write as it was.
+--- it there; one that is closed takes none.
 local function test_a_staged_file_takes_its_mtime_before_close(tmp: string)
   local path = tmp .. "/file"
   local w = assert(Fs.create(path))

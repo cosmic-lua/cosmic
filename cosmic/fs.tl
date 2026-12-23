@@ -448,6 +448,8 @@ local record Fs
     --- before `close` puts the file at its path. Call it after the last
     --- `write`, since a write sets the time to now. Its own failure is
     --- not sticky: the bytes are whole, and `close` still keeps them.
+    --- Where [`Fs.output`] writes the path in place, the time of what is
+    --- there changes at once.
     set_mtime: function(Staged, seconds: integer, ns?: integer): (true) | (nil, Failure)
   end
 
