@@ -1671,12 +1671,13 @@ local function fan_out(c: Compiling, shared: importer.Shared)
           end
           return nil
         end
+        made_built.rest = rest
         -- No hints: what a copy is refused it does not keep, and the build says it with them.
         local made, make_trouble = require("internal.build.pipeline").generate(m, made_built,
           checks and unchecked[m.path] ~= true, judged)
         -- A copy lowers the modules its own require, most of them another copy's to compile: it forgets each but those
-        -- it has yet to compile, and says with them which the next compile need not hold.
-        require("internal.build.pipeline").forget(made_built, rest)
+        -- it has yet to compile.
+        require("internal.build.pipeline").forget(made_built)
         if made == nil then say(m, make_trouble) else say(m) end
         if made == nil or made.refused then return nil end
         return { lua = made.lua, bytecode = made.bytecode, references = made.references,
@@ -1771,8 +1772,9 @@ local function refuse_leaning(c: Compiling, m: Module, refusal: string?)
     checked = false
     own_trouble = refusal
   elseif checked and examined ~= nil then
+    examined.rest = c.awaited
     own_trouble = require("internal.build.pipeline").examine(m, examined, judged, hints)
-    require("internal.build.pipeline").forget(examined, c.awaited)
+    require("internal.build.pipeline").forget(examined)
   end
   if own_trouble ~= "" then
     if checked then
@@ -1856,11 +1858,13 @@ local function compile_one(c: Compiling, cache: Cache, ordinal: integer, m: Modu
       made_generated = { lua = taken.lua, bytecode = taken.bytecode, references = taken.references, refused = false,
         fact_wraps = taken.fact_wraps, parameter_checks = taken.parameter_checks, stale = taken.stale }
     else
-      made_generated, generate_trouble = require("internal.build.pipeline").generate(m, assert(reading.built),
+      local built = assert(reading.built)
+      built.rest = c.awaited
+      made_generated, generate_trouble = require("internal.build.pipeline").generate(m, built,
         checks and c.unchecked[m.path] ~= true, judged, hints)
       -- The build has lowered what `m` requires, most of which stands and is never written here: a few modules that
-      -- reach the whole tree would hold it all. The next compile is told with them which it need not hold.
-      require("internal.build.pipeline").forget(assert(reading.built), c.awaited)
+      -- reach the whole tree would hold it all.
+      require("internal.build.pipeline").forget(built)
     end
     if made_generated == nil then
       if lenient then

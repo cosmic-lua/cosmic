@@ -142,8 +142,9 @@ local record Pipeline
     --- the results declared is as often mended in the declaration, which a finding of the other module would rest on.
     --- Absent for a module that was written.
     standing: mut {string: boolean}
-    --- The modules the caller has yet to write: the table it last gave [`Pipeline.forget`]; nil before it has said, and what the first
-    --- module requires is then held until it does.
+    --- The modules the caller has yet to write, which it sets before it compiles one and takes from as it goes: a compile
+    --- retires what its module requires as it lowers it, but these. Nil where the caller does not say, and what a module
+    --- requires is then held.
     mut rest?: {string: boolean}
   end
 
@@ -974,13 +975,12 @@ local record Paced
 end
 local paced: Paced = {}
 
---- Retires every module `built` holds but those `rest` names: what a copy of the process that compiles some of the
---- tree's modules calls after each, having lowered modules it will never write. A module compiled after it retires what
---- it requires as it goes, but those `rest` names then: the caller may take from `rest`, and adds none to it.
-function Pipeline.forget(built: Pipeline.Built, rest: {string: boolean})
-  built.rest = rest
+--- Retires every module `built` holds but those its `rest` names: what a copy of the process that compiles some of the
+--- tree's modules calls after each, having lowered modules it will never write.
+function Pipeline.forget(built: Pipeline.Built)
+  local rest = built.rest
   built.build:retire_all(function(held: Driver.Outcome): boolean
-    return rest[held.module] == true
+    return rest ~= nil and rest[held.module] == true
   end)
   -- The types of a module retired here are held weakly ([`Types.Store.types`]), and the generational collector reaches
   -- them only in a major collection, which waits on the heap to double: a copy collects in full
