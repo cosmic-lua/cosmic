@@ -481,6 +481,24 @@ function test_report.unstarted_relative_paths(message: string): {string}
   return found
 end
 
+--- What a failure of a sandboxed test says where its `message` tells of a refusal (EPERM): what the filter of its worker
+--- refuses for want of a declaration, a socket where the module declares no `loopback` address and a setuid or setgid bit
+--- where it declares no `setid`. "" where it declares both, or the message tells of no refusal. The message does not say
+--- what was refused, so each is told with what needs it.
+function test_report.refusal_hint(message: string, loopback: boolean, setid: boolean): string
+  if message:find(sys.errno_message(sys.EPERM), 1, true) == nil then return "" end
+  local needs: mut {string} = {}
+  if not loopback then
+    needs[#needs + 1] = "an inet socket, or a unix socket at a path, loopback = { \"127.0.0.1\" }"
+  end
+  if not setid then
+    needs[#needs + 1] = "a file's setuid or setgid bit, grants = { { calls = \"setid\" } }"
+  end
+  if #needs == 0 then return "" end
+  return "this test's sandbox refuses what its module's Test.policy does not declare: for " ..
+    table.concat(needs, "; for ") .. " (see cosmic docs cosmic.test)"
+end
+
 --- What a failure says of `path`, a file of the tree a test started that its sandbox does not let it run: the
 --- grant that lets it start the file. `readable` says the test declared it to read (`r`), so it is told it may read
 --- it and not run it; otherwise it is not in the sandbox at all.
