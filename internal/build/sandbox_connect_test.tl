@@ -7,6 +7,7 @@
 --- it connects anywhere.
 
 local Clock = require("cosmic.clock")
+local Testing = require("cosmic.clock.testing")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Test = require("cosmic.test")
@@ -347,6 +348,7 @@ local function test_nothing_listening_is_a_failure_naming_the_relay(_: string)
 end
 
 local function test_a_relay_that_never_answers_is_a_failure_after_the_timeout_naming_the_relay()
+  local _time <close> = Testing.hold()
   local started = Clock.monotonic_ns()
   local ran = against({ "host.example", "22" }, function(relay: Net.Conn)
     asked(relay)
@@ -356,7 +358,7 @@ local function test_a_relay_that_never_answers_is_a_failure_after_the_timeout_na
   assert(ran.code == 1 and #ran.complaints == 1, tostring(ran.code) .. table.concat(ran.complaints))
   assert(support.nth(ran.complaints, 1):find("host.example:22: the relay at socks5h://127.0.0.1:", 1, true) and
       support.nth(ran.complaints, 1):find("did not answer in time", 1, true), ran.complaints[1])
-  assert(Clock.monotonic_ns() - started < Clock.seconds(15), "it gave up in time")
+  assert(Clock.monotonic_ns() - started == Clock.seconds(1), "it gave up at another time")
 end
 
 --- What a relay with a token reads of a client's greeting, the message of

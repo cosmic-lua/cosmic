@@ -2,6 +2,7 @@
 --- RFC 8305's Happy Eyeballs does.
 
 local Clock = require("cosmic.clock")
+local Testing = require("cosmic.clock.testing")
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
@@ -119,6 +120,7 @@ end
 --- A dial that runs out of time fails "timeout", and outside a task one
 --- ends once a guard catches a signal.
 local function test_a_dial_times_out_or_is_interrupted()
+  local _time <close> = Testing.hold()
   local held: mut {function()} = {}
   local silent = silent_or_skip(held)
   local port = assert(silent.port)
@@ -222,6 +224,7 @@ end
 
 --- `connect_ns` bounds the lookup and the race in place of `timeout_ns`.
 local function test_connect_ns_bounds_the_race()
+  local _time <close> = Testing.hold()
   local held: mut {function()} = {}
   local silent = silent_or_skip(held)
   local port = assert(silent.port)
@@ -241,6 +244,7 @@ end
 --- one that answers after them all is still reached, and none gives its
 --- place up before it has had 2 seconds.
 local function test_silent_addresses_hold_a_bounded_number_of_sockets()
+  local _time <close> = Testing.hold()
   local held: mut {function()} = {}
   local silent = silent_or_skip(held)
   local port = assert(silent.port)

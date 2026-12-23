@@ -4,6 +4,7 @@
 --- serves HTTP/2 a frame at a time, as Go's control server and headscale
 --- do, and checks each request the client sends.
 local Clock = require("cosmic.clock")
+local Testing = require("cosmic.clock.testing")
 local Codec = require("cosmic.codec")
 local Compress = require("cosmic.compress")
 local Control = require("cosmic.tailnet.control")
@@ -409,6 +410,7 @@ end
 
 --- A map stream that goes quiet past the watchdog fails, as Go's does.
 local function test_a_quiet_map_stream_trips_the_watchdog()
+  local _time <close> = Testing.hold()
   local control, machine, node, disco = TailKey.generate(), TailKey.generate(), TailKey.generate(), TailKey.generate()
   local self_json = ('{"Node":{"ID":1,"Key":"%s","Addresses":[]}}'):format(TailKey.public_text("node", node.public))
   local handle = function(p: Peer, r: Request)
@@ -523,6 +525,7 @@ end
 --- A server that answers PINGs but never the map request fails the poll
 --- in the watchdog's time, as Go's watchdog covers the request too.
 local function test_an_unanswered_map_request_trips_the_watchdog()
+  local _time <close> = Testing.hold()
   local control, machine, node, disco = TailKey.generate(), TailKey.generate(), TailKey.generate(), TailKey.generate()
   with_server(control, 1, function(_: Peer, _: Request) end, "", function(url: string)
     local client = assert(Control.connect({ url = url, machine = machine, control_key = control.public }))
