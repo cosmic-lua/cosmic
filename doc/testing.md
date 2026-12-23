@@ -1538,7 +1538,7 @@ so it has no row either.
 
 ### coverage
 
-A run records the lines the tests reached in the `coverage` table of
+A run records the lines the tests reached, read in the `coverage` view of
 the build directory's `build.db`. A run after which nothing changed records none:
 the newest rows are its own. Each line has a row of `ran_at_ns` (when
 the run that recorded it started), `path` (the module's name), `line` and `hit`. Query

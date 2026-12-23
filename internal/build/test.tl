@@ -350,13 +350,13 @@ function test.prune_history(handle: Sqlite.Handle, run: integer): boolean, strin
       tostring(kept_snapshots) .. ")")
   if oldest == nil then return false, tostring(oldest_trouble) end
   local pruned_snapshots, snapshots_trouble = handle:run(
-    "DELETE FROM coverage WHERE ran_at_ns < ?1", { { integer = oldest:integer(1) } })
+    "DELETE FROM coverage_modules WHERE ran_at_ns < ?1", { { integer = oldest:integer(1) } })
   if not pruned_snapshots then
     return false, tostring(snapshots_trouble)
   end
   -- Each table's key leads with `ran_at_ns`, so each run is one look in it.
   local pruned_runs, runs_trouble = handle:exec(
-    "DELETE FROM test_runs WHERE NOT EXISTS (SELECT 1 FROM coverage c WHERE c.ran_at_ns = test_runs.ran_at_ns) " ..
+    "DELETE FROM test_runs WHERE NOT EXISTS (SELECT 1 FROM coverage_modules c WHERE c.ran_at_ns = test_runs.ran_at_ns) " ..
       "AND NOT EXISTS (SELECT 1 FROM hits_by_test h WHERE h.ran_at_ns = test_runs.ran_at_ns)")
   if not pruned_runs then return false, tostring(runs_trouble) end
   local pruned_failures, failures_trouble = handle:exec(
@@ -3039,7 +3039,8 @@ end
 --- but for a module whose lines have moved since (`stale`).
 local function file_lines(handle: Sqlite.Handle, run_at_ns: integer): {test_report.FileLines}?, string
   local rows, trouble = handle:rows(
-    "SELECT path, count(*), sum(hit) FROM coverage WHERE ran_at_ns = ?1 GROUP BY path",
+    "SELECT path, length(hit), length(hit) - length(replace(CAST(hit AS TEXT), '1', '')) FROM coverage_modules " ..
+      "WHERE ran_at_ns = ?1 ORDER BY path",
     { { integer = run_at_ns } })
   if rows == nil then return nil, tostring(trouble) end
   local files: mut {test_report.FileLines} = {}

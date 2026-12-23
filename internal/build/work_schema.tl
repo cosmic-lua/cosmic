@@ -192,12 +192,15 @@ local RECORDS <const> = [[CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY K
                                         sha256 TEXT NOT NULL) WITHOUT ROWID]] .. ";\n" ..
   [[CREATE TABLE IF NOT EXISTS test_runs (ran_at_ns INTEGER NOT NULL
                                           PRIMARY KEY)]] .. ";\n" ..
-  [[CREATE TABLE IF NOT EXISTS coverage (ran_at_ns INTEGER NOT NULL,
-                                         path TEXT NOT NULL,
-                                         line INTEGER NOT NULL,
-                                         hit INTEGER NOT NULL,
-                                         PRIMARY KEY (ran_at_ns, path, line))
-                                        WITHOUT ROWID]] .. ";\n" ..
+  [[CREATE TABLE IF NOT EXISTS coverage_modules (ran_at_ns INTEGER NOT NULL,
+                                                 path TEXT NOT NULL,
+                                                 lines TEXT NOT NULL,
+                                                 hit BLOB NOT NULL,
+                                                 PRIMARY KEY (ran_at_ns, path))]] .. ";\n" ..
+  [[CREATE VIEW IF NOT EXISTS coverage AS
+      SELECT m.ran_at_ns AS ran_at_ns, m.path AS path, j.value AS line,
+             CAST(substr(m.hit, j.key + 1, 1) AS INTEGER) AS hit
+      FROM coverage_modules m, json_each('[' || replace(m.lines, ' ', ',') || ']') j]] .. ";\n" ..
   [[CREATE TABLE IF NOT EXISTS hits_by_test (ran_at_ns INTEGER NOT NULL,
                                              test TEXT NOT NULL,
                                              hits TEXT NOT NULL,
@@ -466,14 +469,14 @@ local RECORDS <const> = [[CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY K
 --- writes what it looked at: a run of the whole tree in place of the
 --- rest, so a file no test declares any more goes.
 ---
---- `test_runs`/`coverage`/`hits_by_test` are real history instead:
+--- `test_runs`/`coverage_modules`/`hits_by_test` are real history instead:
 --- one snapshot per `cosmic test` invocation, but for one whose tests
 --- all stood where the newest snapshot holds what it would write, each
 --- run identified by its own start time in nanoseconds (`ran_at_ns`),
 --- the convention `runs.ran_at_ns` uses. This database never ships, but its growth is
 --- still bounded: [`internal.build.test`]'s `prune_history`
 --- runs in the same transaction as every write here and keeps
---- `coverage` to the newest `kept_snapshots` runs, `hits_by_test`
+--- `coverage_modules` to the newest `kept_snapshots` runs, `hits_by_test`
 --- to what a standing verdict or a row of `observed_passes` still
 --- credits, and `test_runs` to what
 --- either of those still references.
@@ -482,8 +485,10 @@ local RECORDS <const> = [[CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY K
 --- own `ran_at_ns` can be confirmed to exist (or listed, or joined
 --- against) without inspecting `coverage` itself.
 ---
---- `coverage` holds one row per executable line of one module per run,
---- not one row per module: a run's total is `COUNT(*) GROUP BY path
+--- `coverage` is a view with one row per executable line of one module per
+--- run, spread from `coverage_modules`, which holds one row per module: its
+--- lines, and for each a "1" or "0" for hit. A row a line, written for every
+--- run, was most of the cost of a run that ran one test. A run's total is `COUNT(*) GROUP BY path
 --- WHERE ran_at_ns = ?` and its hit count is the same query with `AND
 --- hit = 1`, and a specific never-hit line in a specific run can be
 --- pointed at directly rather than only counted. A new run adds rows

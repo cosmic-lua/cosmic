@@ -355,8 +355,8 @@ local function test_coverage_is_kept_for_the_newest_ten_runs_only()
   end
   for run = 1, 13 do
     assert(db:exec("INSERT INTO test_runs (ran_at_ns) VALUES (" .. tostring(run) .. ")"))
-    assert(db:exec("INSERT INTO coverage (ran_at_ns, path, line, hit) VALUES (" .. tostring(run) ..
-        ", 'a', 1, 1), (" .. tostring(run) .. ", 'a', 2, 0)"))
+    assert(db:exec("INSERT INTO coverage_modules (ran_at_ns, path, lines, hit) VALUES (" .. tostring(run) ..
+        ", 'a', '1 2', CAST('10' AS BLOB))"))
   end
   assert(test.prune_history(db, 100))
   local kept = assert(assert(db:rows(

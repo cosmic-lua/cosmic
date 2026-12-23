@@ -47,76 +47,75 @@ local function sorted_lines(set: {integer: any}): {integer}
   return out
 end
 
---- Writes `coverage`'s rows of every module `each` visits (by path and source
---- hash) for `run_at_ns` with one statement, as [`coverage_report.lines_of`]
---- returns them one module at a time: each executable line, 1 where `hits` has
---- it and else 0. The lines are those the syntax tree gives of each source
---- ([`internal.build.coverage.syntax_lines`]), kept by its hash in the working database's
---- `executable`, which SQLite spreads into rows (`json_each`) rather than Lua
---- making and sorting a table for each of a thousand modules: some 0.45 s of
---- a run that ran one test. A module whose source the cache does not hold
---- yet is read first by `ensure`, which keeps it and returns why it could
---- not, or "". Returns the counts of what it wrote, or nil and why it wrote
---- none.
+--- The line count of `lines`, numbers joined by single spaces, and the flag of each as `row_statement`
+--- binds them: "1" where `hit` holds the line and else "0".
+local function flags_of(lines: string, count: integer, hit: {integer:boolean}?): string, integer
+  if hit == nil or next(hit) == nil then return string.rep("0", count), 0 end
+  local flags: mut {string} = {}
+  local found = 0
+  for line in lines:gmatch("%d+") do
+    if hit[math.tointeger(tonumber(line)) or 0] == true then
+      found = found + 1
+      flags[#flags + 1] = "1"
+    else
+      flags[#flags + 1] = "0"
+    end
+  end
+  return table.concat(flags), found
+end
+
+--- The statement that adds a module's row of `coverage_modules`: run, path, lines and their flags.
+local row_statement <const> = "INSERT INTO coverage_modules (ran_at_ns, path, lines, hit) " ..
+  "VALUES (?1, ?2, ?3, CAST(?4 AS BLOB))"
+
+--- Writes a row of `coverage_modules` for every module `each` visits (by path and source
+--- hash) for `run_at_ns`, the view `coverage` spreading each to a row a line: the module's executable lines, as
+--- [`coverage_report.lines_of`] returns them, and which of them `hits` has. The lines are those the syntax tree
+--- gives of each source ([`internal.build.coverage.syntax_lines`]), kept by its hash in the working database's
+--- `executable`. A module whose source the cache does not hold yet is read first by `ensure`, which keeps it and
+--- returns why it could not, or "". A module with no executable line has no row. Returns the counts of what it
+--- wrote, or nil and why it wrote none.
 function TestCoverage.write_module_coverage(handle: Sqlite.Handle,
                                             each: function(function(string, string): boolean, string): boolean, string,
                                             ensure: function(string): string,
                                             hits: Coverage.Hits, run_at_ns: integer): TestCoverage.Written?, string
-  local made, made_trouble = handle:exec(
-    "CREATE TEMP TABLE IF NOT EXISTS run_modules (path TEXT PRIMARY KEY, source_hash TEXT NOT NULL) " ..
-      "WITHOUT ROWID; CREATE TEMP TABLE IF NOT EXISTS run_hits (path TEXT NOT NULL, line INTEGER NOT NULL, " ..
-      "PRIMARY KEY (path, line)) WITHOUT ROWID; DELETE FROM temp.run_modules; DELETE FROM temp.run_hits")
-  if not made then return nil, tostring(made_trouble) end
-  local prepared_modules, modules_trouble = handle:prepare(
-    "INSERT INTO temp.run_modules (path, source_hash) VALUES (?1, ?2)")
-  if prepared_modules == nil then return nil, tostring(modules_trouble) end
-  local into_modules: Sqlite.Statement = prepared_modules
-  local prepared_hits, hits_trouble = handle:prepare("INSERT OR IGNORE INTO temp.run_hits (path, line) VALUES (?1, ?2)")
-  if prepared_hits == nil then
-    into_modules:close()
-    return nil, tostring(hits_trouble)
+  local read, read_trouble = handle:prepare("SELECT lines FROM executable WHERE source_hash = ?1")
+  if read == nil then return nil, tostring(read_trouble) end
+  local lines_row: Sqlite.Statement = read
+  local prepared, prepare_trouble = handle:prepare(row_statement)
+  if prepared == nil then
+    lines_row:close()
+    return nil, tostring(prepare_trouble)
   end
-  local into_hits: Sqlite.Statement = prepared_hits
+  local insert: Sqlite.Statement = prepared
+  local totals = { hit = 0, lines = 0 }
   local filled, fill_trouble = each(function(path: string, hash: string): boolean, string
-    local ok, trouble = into_modules:run({ path, hash })
-    if not ok then return false, tostring(trouble) end
-    for line, hit in pairs(hits[path] or {}) do
-      if hit then
-        ok, trouble = into_hits:run({ path, line })
-        if not ok then return false, tostring(trouble) end
+    local row, trouble = lines_row:one({ hash })
+    if row == nil then
+      if trouble ~= nil then return false, tostring(trouble) end
+      local why = ensure(path)
+      if why ~= "" then return false, why end
+      row, trouble = lines_row:one({ hash })
+      if row == nil then
+        if trouble ~= nil then return false, tostring(trouble) end
+        return false, path .. ": no executable lines were kept"
       end
     end
+    local lines = row:text(1)
+    if lines == "" then return true, "" end
+    local _, spaces = lines:gsub(" ", "")
+    local count = spaces + 1
+    local flags, found = flags_of(lines, count, hits[path])
+    local ok, write_trouble = insert:run({ run_at_ns, path, lines, flags })
+    if not ok then return false, tostring(write_trouble) end
+    totals.hit = totals.hit + found
+    totals.lines = totals.lines + count
     return true, ""
   end)
-  into_modules:close()
-  into_hits:close()
+  lines_row:close()
+  insert:close()
   if not filled then return nil, fill_trouble end
-  local missing, missing_trouble = handle:rows(
-    "SELECT m.path FROM temp.run_modules m LEFT JOIN executable e ON e.source_hash = m.source_hash " ..
-      "WHERE e.source_hash IS NULL ORDER BY m.path")
-  if missing == nil then return nil, tostring(missing_trouble) end
-  for _, row in ipairs(missing) do
-    local trouble = ensure(row:text(1))
-    if trouble ~= "" then return nil, trouble end
-  end
-  local written, write_trouble = handle:run(
-    "INSERT INTO coverage (ran_at_ns, path, line, hit) " ..
-      "SELECT ?1, m.path, j.value, EXISTS (SELECT 1 FROM temp.run_hits h WHERE h.path = m.path AND h.line = j.value) " ..
-      "FROM temp.run_modules m JOIN executable e ON e.source_hash = m.source_hash, " ..
-      "json_each('[' || replace(e.lines, ' ', ',') || ']') j ORDER BY m.path, j.value",
-    { { integer = run_at_ns } })
-  if not written then return nil, tostring(write_trouble) end
-  -- How many rows that wrote, and how many of them are hit, counted from the rows themselves: asking `run_hits` which
-  -- of its lines a module's executable lines hold spreads the module's lines again for each line hit.
-  local totals, totals_trouble = handle:rows(
-    "SELECT count(*), coalesce(sum(c.hit), 0) FROM coverage c JOIN temp.run_modules m ON m.path = c.path " ..
-      "WHERE c.ran_at_ns = ?1", { { integer = run_at_ns } })
-  local cleaned, clean_trouble = handle:exec("DELETE FROM temp.run_modules; DELETE FROM temp.run_hits")
-  if totals == nil then return nil, tostring(totals_trouble) end
-  if not cleaned then return nil, tostring(clean_trouble) end
-  local counted = totals[1]
-  if counted == nil then return nil, "the count of the rows written came back empty" end
-  return { hit = counted:integer(2), lines = counted:integer(1) }, ""
+  return totals, ""
 end
 
 --- Every line [`internal.build.coverage`] found for every non-vendor module
@@ -150,13 +149,7 @@ function TestCoverage.write_coverage(handle: Sqlite.Handle, modules: {Module},
   if not recorded then
     return nil, tostring(run_trouble)
   end
-  -- One statement a module: its lines as a JSON array, ascending, and
-  -- whether each was hit as a string of 0s and 1s, which SQLite spreads into
-  -- rows in a loop of its own (`json_each`) rather than Lua binding four
-  -- values and stepping for each of some two hundred thousand.
-  local coverage, prepare_trouble = handle:prepare(
-    "INSERT INTO coverage (ran_at_ns, path, line, hit) " ..
-      "SELECT ?1, ?2, j.value, CAST(substr(?4, j.key + 1, 1) AS INTEGER) FROM json_each(?3) j")
+  local coverage, prepare_trouble = handle:prepare(row_statement)
   if coverage == nil then
     return nil, tostring(prepare_trouble)
   end
@@ -179,10 +172,6 @@ function TestCoverage.write_coverage(handle: Sqlite.Handle, modules: {Module},
       sorted_native[#sorted_native + 1] = { key = path, value = native }
     end
   end
-  -- `coverage` is WITHOUT ROWID, keyed (ran_at_ns, path, line):
-  -- rows written in key order append at the right edge of the B-tree
-  -- instead of splitting pages at random positions, which alone is
-  -- most of the cost of writing them in hash order.
   table.sort(sorted_native, by_key)
   local test_rows: mut {Keyed<{string}>} = {}
   for test_name, test_hits in pairs(by_test) do
@@ -190,7 +179,6 @@ function TestCoverage.write_coverage(handle: Sqlite.Handle, modules: {Module},
   end
   table.sort(test_rows, by_key)
   local write_rows = function(): boolean, string
-    -- The modules in one statement; the core's C one at a time below.
     local wrote, module_trouble = TestCoverage.write_module_coverage(handle,
       function(visit: function(string, string): boolean, string): boolean, string
         for _, m in ipairs(modules) do
@@ -219,18 +207,11 @@ function TestCoverage.write_coverage(handle: Sqlite.Handle, modules: {Module},
       end
       local lines = sorted_lines(per_line) -- checked: any_use
       if #lines > 0 then
-        local flags: mut {string} = {}
-        for _, line in ipairs(lines) do
-          if per_line[line] == true then
-            flags[#flags + 1] = "1"
-            totals.hit = totals.hit + 1
-          else
-            flags[#flags + 1] = "0"
-          end
-        end
+        local joined = table.concat(lines, " ")
+        local flags, found = flags_of(joined, #lines, per_line)
+        totals.hit = totals.hit + found
         totals.lines = totals.lines + #lines
-        local ok, write_trouble = coverage:run({ run_at_ns, path, "[" .. table.concat(lines, ",") .. "]",
-          table.concat(flags) })
+        local ok, write_trouble = coverage:run({ run_at_ns, path, joined, flags })
         if not ok then
           return false, tostring(write_trouble)
         end
@@ -267,10 +248,10 @@ end
 local snapshot_memo <const> = "coverage_snapshot"
 
 --- The newest snapshot of `coverage`, where it is the one [`TestCoverage.keep_snapshot`] recorded under `key`: what a
---- run of that key would write again, some two hundred thousand rows. Nil where it is another's, a run that recorded
+--- run of that key would write again, a row for each module. Nil where it is another's, a run that recorded
 --- none or an older tool's among them.
 function TestCoverage.standing_snapshot(handle: Sqlite.Handle, key: string): Snapshot?
-  local row, _ = handle:one("SELECT value, (SELECT max(ran_at_ns) FROM coverage) FROM meta WHERE key = ?1",
+  local row, _ = handle:one("SELECT value, (SELECT max(ran_at_ns) FROM coverage_modules) FROM meta WHERE key = ?1",
     { text(snapshot_memo) })
   if row == nil then return nil end
   local ran_at_ns, hit, lines, kept = row:text(1):match("^(%d+) (%d+) (%d+) (%x+)$")

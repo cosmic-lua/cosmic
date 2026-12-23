@@ -33,11 +33,12 @@ local function write_module(db: Sqlite.Handle, hits: {string:{integer:boolean}},
   return wrote.hit, wrote.lines
 end
 
---- A module's coverage is a row for each executable line, hit where a test hit it, and the counts returned are of
+--- A module's coverage, spread by the view, is a row for each executable line, hit where a test hit it, and the counts returned are of
 --- those rows: a line hit that the module does not have is no row and is not counted.
 local function test_a_modules_coverage_counts_the_rows_written_and_those_hit()
   local db, hits = coverage_of(9)
-  assert(db:exec("INSERT INTO coverage (ran_at_ns, path, line, hit) VALUES (7, 'core/a.c', 1, 1), (6, 'internal.build.lib', 1, 1)"))
+  assert(db:exec("INSERT INTO coverage_modules (ran_at_ns, path, lines, hit) " ..
+      "VALUES (7, 'core/a.c', '1', CAST('1' AS BLOB)), (6, 'internal.build.lib', '1', CAST('1' AS BLOB))"))
   local hit, lines = write_module(db, hits, 7)
   assert(hit == 5 and lines == 9, tostring(hit) .. " of " .. tostring(lines))
   local rows = assert(assert(db:rows(
