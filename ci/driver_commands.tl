@@ -27,7 +27,6 @@ local PrereleaseGate = require("ci.prerelease_gate")
 local PrereleaseSweep = require("ci.prerelease_sweep")
 local ReleasePromote = require("ci.release_promote")
 local Runs = require("ci.runs")
-local Report = require("ci.report")
 local State = require("ci.state")
 local Train = require("ci.train")
 local Unentered = require("ci.unentered")
@@ -75,9 +74,7 @@ local function summarize(_argv: {string}): integer
       end
       lines[#lines + 1] = "| " .. table.concat(cells, " | ") .. " |\n"
     end
-    -- Each suite's row (orchestration's `record_suite`), for a reader
-    -- and for `report`, which reads the same rows from the uploaded
-    -- database.
+    -- Each suite's row (orchestration's `record_suite`).
     if #suites > 0 then
       lines[#lines + 1] = "\n## Cosmic CI suites\n\n"
       lines[#lines + 1] = SuiteOutput.markdown(suites)
@@ -180,8 +177,6 @@ local commands: {string:Command} = {
     usage = "-- EXECUTABLE [ARG...]", handler = Identity.command },
   failed = { about = "say what the failed jobs of a run of ci.yml said failed, and which tests main's newest full run failed too, from GitHub's API",
     usage = "RUN", handler = function(words: {string}): integer return Failed.command(words) end },
-  report = { about = "print CI's recent runs' times and suites, from GitHub's API",
-    usage = "[options]", spec = Report.spec(), options = Report.command },
 }
 
 DriverCommands.commands = commands

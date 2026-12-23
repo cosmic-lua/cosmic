@@ -2786,9 +2786,8 @@ local function look_up_verdicts(ctx: Run)
   -- Under `--census` (as CI's checked suite is, in a checkout the local
   -- suite already ran in), say it wherever none was found, and say the
   -- parts alone wherever the line would not be said. Then say the key
-  -- parts the cache's rows name, as this run found them, so a report
-  -- tells whether its own were among what CI restored
-  -- (ci/report.tl's `qualify`).
+  -- parts the cache's rows name, as this run found them, so its reader
+  -- tells whether the run's own were among what CI restored.
   local shared = rec.shared
   if census_asked == true or (shared ~= nil and looked_count > 0 and
       looked_count == keyed_count and ran_here == 0 and found_count == 0) then
