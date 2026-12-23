@@ -333,6 +333,8 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
   -- An argument of a library's function, or a field of its record: the program cannot edit what that takes.
   local argument = ctx.argument
   local library = Naming.fixed(ctx, if argument ~= nil then argument.module else ctx.wanted_by end)
+  -- What a call of a library's function answers is made there, so the program declares a copy.
+  local answered = (e.kind == "Call" or e.kind == "MethodCall") and ctx.given_by[e.id] ~= nil
   if code == "nil" then
     -- A function given may be called with nil where it takes none: `r` is of the parameter alone.
     local first, second = r.path[1], r.path[2]
@@ -393,7 +395,8 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
       super = "mut " .. gm
     end
     local held = Types.display(r.sub, ctx.binders, ctx.fn_names)
-    local fix = "declare " .. s .. " `" .. made .. "` where it is made or received, or pass a collection made `mut`"
+    local fix = if answered then "copy what it holds into a collection of your own, declared `" .. made .. "`" else
+      "declare " .. s .. " `" .. made .. "` where it is made or received, or pass a collection made `mut`" end
     -- An argument's receiver is a parameter, which may be `mut` by mistake: one typed as the view takes both.
     local callee = where:match("^ as argument %d+ of (`.+`)$")
     if callee ~= nil and not library then
@@ -405,7 +408,7 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
     report(ctx, "invariant_mut", node, quoted(disp(r.sub)) .. " is not " ..
         quoted(disp(r.super)) .. " (" .. s .. " is " .. quoted(gm) .. ", where " .. quoted(wm) ..
         " is wanted" .. where .. "): a receiver could store another element type through a `mut` collection",
-      if library then "declare " .. s .. " " .. quoted(w) .. " where it is made" else
+      if answered and library then "copy what it holds into a collection of your own, declared " .. quoted(w) elseif library then "declare " .. s .. " " .. quoted(w) .. " where it is made" else
         "pass a view, or declare the receiver's type " .. quoted(g) .. " as the argument has it" end, shown)
   elseif code == "declaration_value" then
     local decl: Decl? = nil
@@ -574,6 +577,9 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
         leaf = leaf .. " (" .. quoted(disp(r.sub)) .. (if r.has_name == true then " has `" .. field.name .. "`, but not as " else
           " has no field " end) .. quoted(written) .. ", which " .. quoted(disp(r.super)) .. " declares)"
         fix = "declare `" .. written .. "` in " .. sub .. ", as the interface does, or pass a value that has it"
+        if (r.sub.tag == "named") and Naming.fixed(ctx, r.sub.decl.module) then
+          fix = "pass a value of your own that has it: a program adds no field to what a library declares"
+        end
         if (r.sub.tag == "named") and Types.shape_record(r.sub.decl) then
           fix = "write `" .. written .. "` in the braces of " .. sub .. ", or pass a value that has it"
         end

@@ -935,7 +935,7 @@ function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast
               local fix = if Types.builtin_bound(bound) then "pass a function over " .. Types.bound_meets(bound.tag) else
                 "pass a type that declares " .. wanted_bound end
               -- Only a type the program declares can be given the interface.
-              local declarable = not Types.builtin_bound(bound) and held.tag == "named" and (held.decl.kind == "record" or
+              local declarable = not Types.builtin_bound(bound) and held.tag == "named" and not Naming.fixed(ctx, held.decl.module) and (held.decl.kind == "record" or
                 held.decl.kind == "class" or held.decl.kind == "interface")
               if declarable then
                 fix = "declare " .. wanted_bound .. " on " .. tq(ctx, held) .. ", or " .. fix
@@ -1126,7 +1126,7 @@ function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast
                 "`Ordered`" end, { show(ctx, held), show(ctx, bound) })
         elseif loud then
           -- Only a type the program declares, or a type variable of the caller, can be given the interface.
-          local declarable = held.tag == "var" or (held.tag == "named" and (held.decl.kind == "record" or
+          local declarable = held.tag == "var" or (held.tag == "named" and not Naming.fixed(ctx, held.decl.module) and (held.decl.kind == "record" or
             held.decl.kind == "class" or held.decl.kind == "interface"))
           report(ctx, "bound_unmet", node, msg,
             (if declarable and lacking ~= nil then "declare `" .. lacking .. "` in " .. tq(ctx, held) ..

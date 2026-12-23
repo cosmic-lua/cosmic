@@ -446,6 +446,10 @@ local function dispatch_call(ctx: Ctx, node: Ast.Node, callee_node: Ast.Node, ca
                              cands: {Type}?, args: {Ast.Exp}, recv: Type?, recv_node: Ast.Node?, expected: Type?): {Alt}
   local outer = ctx.callee_module
   ctx.callee_module = module
+  for given in args do
+    Naming.wants(ctx, module, given)
+  end
+  if Naming.fixed(ctx, module) then ctx.given_by[base_of(node).id] = module end
   local alts = Calls.dispatch(ctx, node, callee_node, callee, ft, cands, args, recv, recv_node, expected)
   ctx.callee_module = outer
   return alts
@@ -460,8 +464,9 @@ local function apply_call(ctx: Ctx, node: Ast.Call, ft: Type, expected: Type?): 
   end
   ctx.cands, ctx.cand_node = nil, nil
   -- The read of a field callee was the last member read, and left its declaration's module.
+  local bound = if callee.kind == "Name" then callee.binding else nil end
   local module = if ctx.member_node == peel(callee) then ctx.member_module elseif callee.kind == "Name" and
-      callee.binding == nil then Naming.GLOBALS else "" end
+      callee.binding == nil then Naming.GLOBALS elseif bound ~= nil then ctx.given_by[bound] or "" else "" end
   local callee_text = text_of(ctx, callee)
   if (callee.kind == "Name") and callee.binding == nil then
     local mode = if callee.text == "setmetatable" then Calls.weak_mode(node.args) else nil end
@@ -1290,6 +1295,9 @@ local function local_statement(ctx: Ctx, s: Ast.Local)
     local held = ctx.scoped.vars[b.id]
     if written ~= nil and want == nil then
       local literal = peel(written)
+      if t ~= nil and t.tag == "fn" and ctx.member_node == literal and Naming.fixed(ctx, ctx.member_module) then
+        ctx.given_by[b.id] = ctx.member_module
+      end
       if literal.kind == "Integer" or (literal.kind == "Unary" and literal.op == "-" and peel(literal.operand).kind == "Integer") then
         ctx.starts[b.id] = text_of(ctx, literal)
       end
@@ -1434,6 +1442,7 @@ local function place_of_target(ctx: Ctx, s: Ast.Assign, target: Ast.Exp, at: int
         return nil, false
       end
       local field = assert(list[1])
+      if Naming.fixed(ctx, base.decl.module) then ctx.given_by[target.id] = base.decl.module end
       local fixed = not field.mut and not inits_module(ctx, s, target)
       if fixed and Types.inferred_record(base.decl) then
         TableLiterals.fixed(ctx, target, base, target.name)
@@ -1753,8 +1762,9 @@ local function check_assignment(ctx: Ctx, s: Ast.Assign): Values?
       local written = peel(at) -- checked: nil_not_allowed
       if not (deletes[i] == true and (written.kind == "Nil")) then
         ctx.written = if target.kind == "Name" then target else nil end
+        ctx.wanted_by = if target.kind == "Field" then ctx.given_by[target.id] or "" else "" end
         local _ = expect(ctx, at, t, want, " in the assignment to " .. subject(ctx, target)) -- checked: nil_not_allowed
-        ctx.written = nil
+        ctx.written, ctx.wanted_by = nil, ""
       end
     end
   end
@@ -2925,7 +2935,7 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
       return false
     end, function(_node: Ast.Node, _spelled: string, _found: LoadOrder.Found) end),
     literals = {}, spreads = {}, tags = {}, lists = {}, receivers = {}, declared = {}, union_fields = {}, spine = {},
-    ternaries = {}, right_types = {}, spare = {}, plain_calls = {}, invalid = store.invalid, nil_type = store:atom("nil"), flow = Flow.start(), unfixed_now = {}, string_subs = {}, annotated = {}, assigning = {}, quiet = 0, muted = 0, proving = 0, closers = 0, callee_module = "", member_module = "", wanted_by = "", moves = {},
+    ternaries = {}, right_types = {}, spare = {}, plain_calls = {}, invalid = store.invalid, nil_type = store:atom("nil"), flow = Flow.start(), unfixed_now = {}, string_subs = {}, annotated = {}, assigning = {}, quiet = 0, muted = 0, proving = 0, closers = 0, callee_module = "", member_module = "", given_by = {}, wanted_by = "", moves = {},
     loops = {}, ranges = {}, lost_ranges = {}, map_reads = {}, positive = {}, ranged = {}, keys = {}, edges = {}, guards = {}, ties = {}, top = tops, module_table = module_table(input, lowered), initialized = {}, given = {}, handed = false, reads = {}, unfixed = {}, narrowed = {}, inert = {}, runs = {}, inferred = {}, boundaries = {}, types = {}, callees = {}, consts = {}, unread_schemas = {}, unfilled = {}, unfilled_literals = {}, united_literals = {}, unfilled_n = 0, body_fills = {}, asking = false, field_maps = {}, discards = {}, call_columns = {}, row_lists = {}, row_columns = {}, starts = {}, library = {}, typed = typed ~= false, warnings = {},
     unite = function(a: Type, b: Type): Type
       return store:union({ a, b })

@@ -19,6 +19,7 @@ local names_of = Lookup.names_of
 local base_of = Context.base_of
 local dropped_by = Context.dropped_by
 local quoted = Context.quoted
+local peel = Ast.peel
 local text_of = Context.text_of
 
 --- How an error names what it shows: the type parameters by their authors' names, and the statement a nil test runs.
@@ -212,6 +213,12 @@ end
 --- module outside it. A fix does not tell such a program to declare a member or a parameter there.
 function Naming.fixed(ctx: Ctx, module: string): boolean
   return Naming.language(module) or (LibraryNames.has(module) and not LibraryNames.has(ctx.input.module))
+end
+
+--- Notes that the library `module` wants the literal `e`, for the errors its items file ([`Context.Ctx`]'s `given_by`).
+function Naming.wants(ctx: Ctx, module: string, e: Ast.Exp)
+  local at = peel(e)
+  if at.kind == "Table" and Naming.fixed(ctx, module) then ctx.given_by[at.id] = module end
 end
 
 --- The name of `decl` as a program writes it: the library `string` is declared as `std.string`.
