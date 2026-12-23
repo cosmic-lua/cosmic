@@ -195,23 +195,6 @@ local function sender(reach: Reach): Oauth.Request
   end
 end
 
---- Where the flow's requests may go, and for how long.
-local record Reach
-  --- Whether the endpoint is on this machine, and what it names may be too.
-  local_ok: boolean
-  --- For an endpoint elsewhere, the hosts that need not be at a public address.
-  private_hosts: {string}
-  timeout_ns: integer
-end
-
---- What sends a request of the flow: [`Http.request`], to a public address or a host `reach` lists.
-local function sender(reach: Reach): Oauth.Request
-  if reach.local_ok then return Http.request end
-  return function(method: string, url: string, opts: Http.RequestOptions): (Http.Reply) | (nil, Failure)
-    return Http.request(method, url, { ...opts, public_only = true, private_hosts = reach.private_hosts })
-  end
-end
-
 --- `text`'s parts where it is a URL the flow may use: https, or http to a loopback address; no number that is no
 --- address in full, as a browser would read it as one; on this machine only where `local_ok` (the endpoint is too);
 --- no user, no fragment.
