@@ -891,7 +891,7 @@ local function test_a_tls_record_before_the_hello_is_refused(tmp: string)
 end
 
 --- A binary message whose length prefix reads as a TLS record's header
---- (788, an alert's kin, and 790, a handshake's, little end first) is passed
+--- (788, a change_cipher_spec's, and 790, a handshake's, little end first) is passed
 --- on whole.
 local function test_a_message_that_begins_like_a_tls_record_is_passed_on(tmp: string)
   Poll.run(function()

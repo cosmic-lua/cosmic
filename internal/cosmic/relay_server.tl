@@ -43,7 +43,7 @@
 ---    name differs from the requested host, one that is malformed, and one
 ---    with no server name on a TLS port (443 and 853, or `tls_ports`)
 ---    close the connection, with a TLS alert, and log why. So does a TLS
----    record that holds no hello where one that may follows it: a server
+---    record that holds no hello, where one that may hold it follows: a server
 ---    may skip the first (a warning alert) and read a hello the relay would not. So does a
 ---    hello the program ends its side before finishing. Bytes that
 ---    are not TLS pass: ssh on port 22 and every other protocol, on any port.

@@ -265,7 +265,7 @@ local record relay_wire
   record Hello
     --- `name`: the hello names a server, in `name`. `no_sni`: a well-formed
     --- hello with no server_name extension, or an SSLv2-format hello (its
-    --- first four bytes judge it, and `consumed` is 4). `encrypted_sni`: it carries an
+    --- first three bytes judge it, and `consumed` is 3). `encrypted_sni`: it carries an
     --- Encrypted Client Hello (extension 0xfe0d) or an encrypted-SNI draft
     --- (0xffce, 0xff02, 0xff03), so any server_name it holds is only the
     --- public name and is not given. `not_tls`: the bytes are not a TLS
@@ -289,8 +289,8 @@ local record relay_wire
     --- Feeds the next bytes and returns what all fed so far say.
     feed: function(HelloReader, chunk: string): Hello
     --- What the bytes fed say once no more will come, never `more`: a
-    --- hello that had begun, its message type read, is `malformed`;
-    --- anything shorter, or no hello, is `not_tls`.
+    --- hello that had begun, first in its record and its message type read,
+    --- is `malformed`; anything shorter, or no hello, is `not_tls`.
     ended: function(HelloReader): Hello
   end
 end
@@ -1342,8 +1342,12 @@ local SKIPPED <const>: Seen = { says = "skipped", need = 0 }
 --- an empty handshake record (NSS), a change_cipher_spec of a byte
 --- (wolfSSL), an alert that is not fatal (Go, Java; NSS of any level but 2)
 --- and an alert's first byte alone (s2n). A handshake record of a ClientHello or a HelloRequest is
---- "hello". No server tried reads on past any other, whose bytes are
---- more often another protocol's.
+--- "hello". Any other is "none", as
+--- such bytes are more often another protocol's message.
+-- TODO: s2n reads on past more records of another major version: a
+-- user_canceled alert of any level and length, a heartbeat, and a content
+-- type it does not know, of any version. A hello after one passes as not
+-- TLS; waits on a rule that holds those apart from other protocols' bytes.
 local function other_version(data: string, at: integer, kind: integer): Seen
   if kind == 23 or kind == 24 then return NONE end
   local size = #data
@@ -1398,7 +1402,8 @@ end
 --- what follows the record is none. Such a message is still refused where
 --- its bytes there read as one, where its sixth byte reads as a
 --- ClientHello's first, and, at the hello's deadline, where it is shorter
---- than the record its first bytes announce.
+--- than what judging it takes: the record its first bytes announce, or
+--- its first six bytes.
 local function lone_record(data: string, kind: integer): Header?
   local have = #data
   local not_tls: Header = { refusal = { status = "not_tls", consumed = 0,
