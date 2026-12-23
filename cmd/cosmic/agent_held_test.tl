@@ -208,6 +208,34 @@ local function test_a_held_session_writes_to_a_file_open_for_writing_alone(tmp: 
   assert(result.code == 5 and said:find("no credential", 1, true) ~= nil, tostring(result.code) .. ": " .. said)
 end
 
+--- A held session writes into a pipe, whose reader finds that the file takes no more: the run exits 5 and says so. The
+--- file here is one of /proc, a regular file that refuses every text but a number.
+local function test_a_held_session_whose_output_is_lost_exits_5(tmp: string)
+  local full, _ = sys.open("/proc/self/oom_score_adj", sys.O_WRONLY)
+  if full == nil then
+    Test.skip("this worker may not write /proc/self/oom_score_adj")
+    return
+  end
+  local base = assert(Fs.absolute(searchable.open(tmp)))
+  local work, home = base .. "/work", base .. "/home"
+  assert(Fs.mkdirs(work))
+  assert(Fs.mkdirs(home))
+  searchable.share(work)
+  searchable.share(home)
+  local env = Test.environment()
+  env["HOME"] = home
+  env["XDG_CACHE_HOME"] = nil
+  env["ANTHROPIC_API_KEY"] = "k"
+  local started = Test.cosmic({ "agent", "rpc" }, { env = env, cwd = work, timeout_ns = Child.FOREVER,
+    input = '{"type":"nothing"}\n', stdout = full, stderr = "capture" })
+  local result = assert(Child.run(started.argv, started.options))
+  local _, _ = sys.close(full)
+  local said = result.stderr or ""
+  if ChildPolicy.unsandboxable(said) then Test.skip(said) end
+  assert(result.code == 5 and said:find("standard output: Invalid argument", 1, true) ~= nil,
+    tostring(result.code) .. ": " .. said)
+end
+
 --- The process ids whose start memory names the variable `name`.
 local function started_with(name: string): {string}
   local found: mut {string} = {}

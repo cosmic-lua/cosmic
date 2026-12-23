@@ -70,6 +70,8 @@ local record Copy
   mut pending: string
   mut sent: integer
   mut open: boolean
+  --- Why the file took no more of an output, or nil.
+  mut lost?: string
 end
 
 --- Closes `copy`'s end of its pipe: the program reads the end of its input, or a write to an output fails.
@@ -80,18 +82,18 @@ local function close_copy(copy: Copy)
   local _, _ = sys.close(copy.ours)
 end
 
---- Writes all of `data` to the regular file `fd`: false where a write failed.
-local function put(fd: integer, data: string): boolean
+--- Writes all of `data` to the regular file `fd`: why a write failed, or nil.
+local function put(fd: integer, data: string): string?
   local at = 1
   while at <= #data do
-    local count, _, errno = sys.write(fd, data, at)
+    local count, why, errno = sys.write(fd, data, at)
     if count == nil then
-      if errno ~= sys.EINTR then return false end
+      if errno ~= sys.EINTR then return why end
     else
       at = at + count
     end
   end
-  return true
+  return nil
 end
 
 --- Moves what `copy` can without waiting, at most [`MOST_TURN`] bytes.
@@ -137,8 +139,10 @@ local function step(copy: Copy)
         break
       else
         moved = moved + #data
-        -- A file that takes no more: the program's next write fails, as it would on the file.
-        if not put(copy.stream, data) then
+        -- A file that takes no more: the program's next write fails, as it would on the file, and the run's result
+        -- says what the writes before it could not.
+        copy.lost = put(copy.stream, data)
+        if copy.lost ~= nil then
           close_copy(copy)
           break
         end
@@ -261,6 +265,14 @@ local function plumbed(policy?: Sandbox.Policy): Plumbing?, string
   return plumbing, ""
 end
 
+--- `result`, with why standard output's file did not take all that the program wrote, where it did not.
+local function with_loss(plumbing: Plumbing, result: Child.Result): Child.Result
+  for _, copy in ipairs(plumbing.copies) do
+    if copy.stream == 1 and copy.lost ~= nil then return { ...result, lost_output = copy.lost } end
+  end
+  return result
+end
+
 --- The two ends of the pipe the relay's decision lines go through, its read end non-blocking, which [`TermRelay.run`]
 --- reads.
 local function notes_pipe(): mut {integer}?, string
@@ -332,7 +344,7 @@ function HeldRun.run(argv: {string}, start: Child.Options): (Child.Result) | (ni
       return nil, Failure.new("held run: start: " .. tostring(trouble))
     end
     if cut ~= nil then return nil, cut end
-    return result
+    return with_loss(plumbing, result)
   end
   -- A process with no descriptor left for a guard runs without one.
   local guard, _ = Signal.guard()
@@ -390,7 +402,7 @@ function HeldRun.run(argv: {string}, start: Child.Options): (Child.Result) | (ni
   if result == nil then
     return nil, if why ~= nil then Failure.within(why, "held run: wait") else Failure.new("held run: wait: no result") end
   end
-  return result
+  return with_loss(plumbing, result)
 end
 
 return HeldRun
