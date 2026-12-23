@@ -13,8 +13,8 @@ local Ast = require("lang.ast")
 local Declarations = require("lang.declarations")
 local Lexer = require("lang.lexer")
 local Parser = require("lang.parser")
+local Rewrite = require("lang.rewrite")
 local type Codes = require("lang.check_codes")
-local type Rewrite = require("lang.rewrite")
 local type Scopes = require("lang.scopes")
 
 local record SourceParse
@@ -87,6 +87,8 @@ local record SourceParse
     other?: Scopes.Place
     --- Whether the fix is what to write instead of a name cosmic removed ([`internal.build.removed_fix`]), in place of the checker's own.
     removed: boolean
+    --- The fix of a syntax error as a respelling that moves no token ([`Parser.Repair`]), where it is one.
+    repair?: Parser.Repair
     --- The call whose argument the checker refused, for an error filed for a value given to a parameter ([`Codes.Argument`]); nil
     --- for any other problem.
     argument?: Codes.Argument
@@ -218,6 +220,13 @@ local record SourceParse
 
   --- [`SourceParse.read`] of `source`, its syntax errors as problems.
   parse: function(source: Source): Parsed
+
+  --- The text of `source`, which `read` parsed with errors, with the fix of each error written in: nil where it has none,
+  --- and unless every error has a fix that moves no token ([`Parser.Repair`]) and the text with them all parses.
+  repaired: function(source: Source, read: Parsed): string?
+
+  --- The line over what the checker says of the repaired text of `file`, under the syntax errors.
+  repaired_heading: function(file: string): string
 
   --- The modules `entries` (pairs of a path below the root and its text) are: each `.tl` and `.d.tl` a module named by its
   --- path ([`Declarations.module_of`]), checked. A module goes by that name alone, the one the run time resolves:
@@ -394,11 +403,31 @@ function SourceParse.parse(source: SourceParse.Source): SourceParse.Parsed
     local o = e.other
     syntax[#syntax + 1] = {
       kind = "error", stage = "syntax", code = tostring(e.code), msg = e.msg, fix = e.fix, y = e.y, x = e.x, offset = e.offset,
-      length = e.length, removed = false,
+      length = e.length, removed = false, repair = e.repair,
       other = if o ~= nil then { y = o.y, x = o.x, offset = o.offset, length = o.length } else nil end,
     }
   end
   return { text = read.text, chunk = read.chunk, syntax = syntax }
+end
+
+function SourceParse.repaired(source: SourceParse.Source, read: SourceParse.Parsed): string?
+  if #read.syntax == 0 then return nil end
+  local splices: mut {Rewrite.Splice} = {}
+  local from = 1
+  for _, p in ipairs(read.syntax) do
+    local repair = p.repair
+    if repair == nil or repair.offset < from then return nil end
+    splices[#splices + 1] = { offset = repair.offset, length = #repair.text, text = repair.text }
+    from = repair.offset + #repair.text
+  end
+  local repaired = Rewrite.splice(read.text, splices)
+  local again = SourceParse.source(source.module, source.filename, repaired, source.dialect)
+  if #SourceParse.parse(again).syntax > 0 then return nil end
+  return repaired
+end
+
+function SourceParse.repaired_heading(file: string): string
+  return file .. ": with each fix above written in, the checker refuses this too"
 end
 
 function SourceParse.index(entries: {{string}}, skip: function(path: string): boolean, extras?: SourceParse.Extras): SourceParse.Index
