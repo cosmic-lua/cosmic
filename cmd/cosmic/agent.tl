@@ -284,7 +284,7 @@ end
 
 local function read_all(): string?, string
   local text, why = Flags.read("-")
-  if text == nil then return nil, why end
+  if text == nil then return nil, tostring(why) end
   return text, ""
 end
 

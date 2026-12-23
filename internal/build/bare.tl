@@ -117,7 +117,7 @@ end
 --- verb's "-" reaches it.
 function bare.stdin(): Stream.Reader?, string
   local reader, why = Flags.reader("-")
-  if reader == nil then return nil, why end
+  if reader == nil then return nil, tostring(why) end
   return reader, ""
 end
 
