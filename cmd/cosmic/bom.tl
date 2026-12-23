@@ -179,6 +179,7 @@ local function run(argv: {string}): integer
     return refuse("name the command first, as in `cosmic bom " .. file .. "`")
   end
   local ask: Ask = { out = parsed.values["-o"], json = parsed.set["--json"] == true }
+  if ask.out == "" then return refuse("-o: an empty file name") end
   if file ~= nil then return of_file(file, command, ask, started) end
   local databases = Store.databases()
   local carried = databases[#databases]
