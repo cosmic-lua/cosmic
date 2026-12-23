@@ -27,7 +27,7 @@ COSMIC_TEST_PROMISES=root,sandbox,landlock,userns,nest,path:/bin/sh,path:/usr/bi
 timeout 900 "$tool" test cosmic/child_policy_cosmic_test.tl cosmic/child_policy_user_test.tl \
   cosmic/child_policy_root_user_test.tl cosmic/child_policy_isolate_test.tl \
   cosmic/child_policy_grants_test.tl cosmic/child_policy_overflow_link_test.tl \
-  cosmic/tailscale_owner_test.tl \
+  cosmic/tailscale_owner_test.tl cosmic/child_layers_test.tl \
   cmd/cosmic/sandbox_seal_tool_test.tl cmd/cosmic/sandbox_nest_tool_test.tl \
   cmd/cosmic/sandbox_test.tl:test_explain_prints_the_layers_and_starts_nothing \
   ci/bootstrap_test.tl:test_a_stamp_another_user_owns_is_not_taken \

@@ -4199,8 +4199,14 @@ function test_key.prepare(rec: Recording, job: Job, forks?: {string}): Prepared
   job.scratch = scratch
   job.tmp = scratch .. "/tmp"
   -- A root runner's unsandboxed test starts children as a user that owns none of its files, so that user must be able
-  -- to search down to what such a child is granted beneath the scratch directory.
-  if not rec.sandbox and sys.getuid() == 0 then local _ = searchable.open(scratch .. "/real") end
+  -- to search down to what such a child is granted beneath the scratch directory. Search alone, on the two directories
+  -- made here: what is above them is the caller's, and stays as it is.
+  -- TODO: the failures left in a root caller's unsandboxed run (grants of directories a test makes, the build database
+  -- under a private home, tests that need the sandbox and do not skip) wait on a change to each of those tests.
+  if not rec.sandbox and sys.getuid() == 0 then
+    searchable.enter(scratch)
+    searchable.enter(scratch .. "/real")
+  end
   local declares_trouble = unresolved(rec, job.m)
   if declares_trouble ~= "" then
     return cannot(declares_trouble, true, nil)

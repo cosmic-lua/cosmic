@@ -735,8 +735,8 @@ local function deadline_hint(name: string): string
   local view = test_key.worker_view()
   local iters = view["FUZZ_ITERS"]
   if iters == nil or not test_names.is_fuzz(name) or view["FUZZ_SECONDS"] ~= nil then return "" end
-  return "\n  FUZZ_ITERS=" .. iters .. " lengthens no deadline: set FUZZ_SECONDS=N to draw for N s at most " ..
-    "and have ten times that, or give --timeout SECONDS"
+  return "\n  FUZZ_ITERS=" .. iters .. " lengthens no deadline: give a longer --timeout SECONDS; with neither that nor " ..
+    "COSMIC_TEST_TIMEOUT named, FUZZ_SECONDS=N draws for N s at most under ten times that"
 end
 
 --- Records one finished job: the verdict its worker reported, or a
