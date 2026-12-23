@@ -20,11 +20,13 @@
 --- went silent, and data held unsent while the way out is full
 --- ([`Link.ready`]), not lost to it.
 
+local Failure = require("cosmic.failure")
 local Packet = require("cosmic.netstack.packet")
 local Poll = require("cosmic.poll")
 local rack = require("cosmic.netstack.rack")
 local rate = require("cosmic.netstack.rate")
 local raw = require("internal.cosmic.text")
+local sys = require("cosmic.sys")
 
 local FIN <const> = 0x01
 local SYN <const> = 0x02
@@ -427,6 +429,8 @@ local class Tcb
 
   --- Why the connection failed: "" until it does. Set with CLOSED.
   mut failure: string
+  --- The errno a kernel's stack would give for `failure`, 0 for none.
+  mut errno: integer
   --- Tasks waiting on a change: data, room, a state.
   waiters: Poll.Waiters
   --- Set once a passive open is on its listener's accept queue, or
@@ -723,6 +727,12 @@ local class Tcb
       self.delack_at = at
       self:arm(at)
     end
+  end
+
+  --- `failure`, where it is not "", as what a call returns.
+  function failed(self): Failure
+    if self.errno ~= 0 then return Failure.system(self.errno, nil, self.failure) end
+    return Failure.of_words(self.failure)
   end
 
   --- Ends the connection, `why` its failure ("" for none), and tells
@@ -1654,7 +1664,10 @@ local class Tcb
       end
     end
     if flags & RST ~= 0 then
-      if flags & ACK ~= 0 then self:finish("connection refused") end
+      if flags & ACK ~= 0 then
+        self.errno = sys.ECONNREFUSED
+        self:finish("connection refused")
+      end
       return
     end
     if flags & SYN == 0 then return end
@@ -2039,7 +2052,7 @@ function tcp.new(link: Link, key: string, source: string, source_port: integer, 
     fin_received = false, read_shut = false, released = false, unacked = 0, ack_now = false,
     rto_at = nil, persist_at = nil, delack_at = nil, wait_at = nil, keep_at = nil, stalled_at = nil, reo_at = nil, tlp_at = nil, heard_at = 0, probes = 0,
     keepalive = opts.keepalive_ns, wait_since = 0, challenged_at = nil, persist_backoff = 0, unheard = 0, fin_probed = false,
-    failure = "", waiters = Poll.waiters(OUTSIDE), queued = false,
+    failure = "", errno = 0, waiters = Poll.waiters(OUTSIDE), queued = false,
   }
   return tcb
 end

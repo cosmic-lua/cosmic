@@ -98,14 +98,6 @@ local function test_a_route_carries_what_the_starter_dials_and_refuses_the_rest(
   end)
 end
 
---- The errno `name` is on this system.
-local function errno_of(name: string): integer
-  for errno = 1, 200 do
-    if sys.errno_name(errno) == name then return errno end
-  end
-  error("no errno is " .. name)
-end
-
 --- The relay is told which of a few ways a dial failed, never the
 --- starter's own words, which may name its node and peers: the words
 --- the relay answers the sandboxed program with.
@@ -113,16 +105,17 @@ local function test_a_failed_dial_is_told_in_fixed_words()
   local named <const> = "node box, peer db"
   local failures: {string: Failure} = {
     late = Failure.timeout(named),
-    late_errno = Failure.system(errno_of("ETIMEDOUT"), nil, named),
-    refused = Failure.system(errno_of("ECONNREFUSED"), nil, named),
-    refused_by_node = Failure.new("connection refused"),
-    unreachable = Failure.system(errno_of("ENETUNREACH"), nil, named),
+    late_errno = Failure.system(sys.ETIMEDOUT, nil, named),
+    refused = Failure.system(sys.ECONNREFUSED, nil, named),
+    refused_by_name = Failure.new(named .. ": connection refused"),
+    unreachable = Failure.system(sys.ENETUNREACH, nil, named),
+    no_host = Failure.system(sys.EHOSTUNREACH, nil, named),
     unreachable_name = Failure.new(named .. " has no db.unreachable"),
-    other = Failure.system(errno_of("EACCES"), "/home/box", named),
+    other = Failure.system(sys.EACCES, "/home/box", named),
   }
   local told: mut {string: string} = {
-    late = "timed out", late_errno = "timed out", refused = "connection refused", refused_by_node = "connection refused",
-    unreachable = "the target is unreachable", unreachable_name = "the starter made no connection", other = "the starter made no connection", raises = "route: the dial failed",
+    late = "timed out", late_errno = "timed out", refused = "connection refused", refused_by_name = "the starter made no connection",
+    unreachable = "the target is unreachable", no_host = "the target is unreachable", unreachable_name = "the starter made no connection", other = "the starter made no connection", raises = "route: the dial failed",
   }
   local kept: mut {string: string} = {}
   Poll.run(function()
@@ -169,7 +162,7 @@ local function test_a_failure_being_told_holds_no_request()
     local freed = false
     local serving = Poll.spawn(function()
       Route.serve(starter:fd(), function(_: string, _: integer, _: integer): (Stream.Duplex) | (nil, Failure)
-        return nil, Failure.new("connection refused")
+        return nil, Failure.system(sys.ECONNREFUSED)
       end, nil, function(_: string, _: integer, _: Failure)
         calls = calls + 1
         while not freed do

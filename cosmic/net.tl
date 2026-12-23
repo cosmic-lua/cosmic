@@ -874,6 +874,13 @@ local function new_listener(socket: raw_socket.Socket, address: Net.Address,
   return { listener = listener, fd = fd }
 end
 
+--- The failure of a call that failed with `errno`, 0 where no system call
+--- did, worded `text`.
+local function refusal(errno: integer, text: string): Failure
+  -- An interrupted call was stopped, as `said` words it.
+  return if errno ~= 0 and errno ~= raw.EINTR then Failure.system(errno, nil, text) else Failure.of_words(text) end
+end
+
 --- What [`connection`] made: the socket, or, where there is none, what
 --- went wrong and its errno, which `said` words. `errno` is 0 for a
 --- wait's own [`Poll.TIMEOUT`], "cancelled" in a task, or
@@ -1431,8 +1438,8 @@ function Net.receive_listeners(channel: integer, opts?: Net.ListenOptions): ({Ne
   return value
 end
 
--- Net.connect, its failure in words.
-local function connect_text(address: Net.Address, opts?: Net.ConnectOptions): Net.Conn?, string
+-- Net.connect, a frame below it.
+local function connecting(address: Net.Address, opts?: Net.ConnectOptions): (Net.Conn) | (nil, Failure)
   local unusable = address_trouble(address)
   if unusable ~= "" then error("net: address must be " .. unusable, 3) end
   local timeout_ns = if opts ~= nil then opts.timeout_ns else nil end
@@ -1443,18 +1450,19 @@ local function connect_text(address: Net.Address, opts?: Net.ConnectOptions): Ne
   local attempt = connection(address, timeout_ns, keepalive)
   local socket = attempt.socket
   if socket == nil then
-    return nil, named(address) .. ": " .. said(assert(attempt.trouble), assert(attempt.errno), address)
+    local errno = assert(attempt.errno)
+    return nil, Failure.within(refusal(errno, said(assert(attempt.trouble), errno, address)), named(address))
   end
   local conn = Connection.new(socket, timeout_ns, true)
   local client = if opts ~= nil then opts.tls else nil end
-  if client == nil then return conn, "" end
+  if client == nil then return conn end
   local name = opts and opts.server_name or address.host
   local secured, why = conn:start_tls(client, name)
   if not secured then
     local _, _ = conn:close()
-    return nil, named(address) .. ": " .. why
+    return nil, Failure.within(Failure.of_words(why), named(address))
   end
-  return conn, ""
+  return conn
 end
 
 --- Connects to `address`. A unix one fails "No such file or directory"
@@ -1470,15 +1478,17 @@ end
 --- directory after. An `address` that is no [`Net.Address`] raises.
 --- With `opts.tls` the connection is returned once its TLS handshake is
 --- done and the server verified; one that fails is closed, and its why
---- returned.
+--- returned. The failure keeps the errno of the system call that refused
+--- the connection ([`sys.ECONNREFUSED`]), and is of kind "timeout" once
+--- `opts.timeout_ns` passes.
 ---
 ---     local client = assert(Tls.client())
 ---     local conn = assert(Net.connect(Net.tcp("93.184.215.14", 443),
 ---       { tls = client, server_name = "example.com", timeout_ns = Clock.seconds(10) }))
 function Net.connect(address: Net.Address, opts?: Net.ConnectOptions): (Net.Conn) | (nil, Failure)
-  local value, why = connect_text(address, opts)
-  if value == nil then return nil, Failure.new(why) end
-  return value
+  local conn, why = connecting(address, opts)
+  if conn == nil then return nil, why end
+  return conn
 end
 
 --- RFC 8305's Connection Attempt Delay, and the bounds it recommends.
@@ -1601,6 +1611,9 @@ local record Raced
   trouble: string
   --- "timeout", "cancelled" or "other", where there is no socket.
   kind?: Failure.Kind
+  --- The errno of the last address that failed, 0 where no system call
+  --- refused it; with a kind of "other" alone.
+  errno?: integer
 end
 
 --- [`Poll.wait_any`] of `fds`, or, where there is none, a wait for
@@ -1635,6 +1648,8 @@ local function race(left: Untried, port: integer, deadline: integer?, delay_ns: 
   local racing <close>: Racing = { sockets = {}, hosts = {}, places = {}, began = {} }
   -- Why each attempt failed, by its place in the order tried.
   local failed: mut {integer: string} = {}
+  -- The errno of each that a system call refused.
+  local errnos: mut {integer: integer} = {}
   local tried = 0
   local next_at = Clock.monotonic_ns()
   local function lost(): string
@@ -1644,6 +1659,9 @@ local function race(left: Untried, port: integer, deadline: integer?, delay_ns: 
       if why ~= nil then words[#words + 1] = why end
     end
     return table.concat(words, "; ")
+  end
+  local function all_failed(): Raced
+    return { trouble = lost(), kind = "other", errno = errnos[tried] or 0 }
   end
   local function timed_out(): Raced
     local text = Poll.TIMEOUT
@@ -1666,12 +1684,12 @@ local function race(left: Untried, port: integer, deadline: integer?, delay_ns: 
     -- Where every address has failed that is the reason, however late, and
     -- whether or not the lookup has ended.
     if left.asking == nil and left:count() == 0 and #racing.sockets == 0 then
-      return { trouble = lost(), kind = "other" }
+      return all_failed()
     end
     local now = Clock.monotonic_ns()
     if deadline ~= nil and now >= deadline then
       if left.taken > 0 and left:count() == 0 and #racing.sockets == 0 then
-        return { trouble = lost(), kind = "other" }
+        return all_failed()
       end
       return timed_out()
     end
@@ -1694,7 +1712,7 @@ local function race(left: Untried, port: integer, deadline: integer?, delay_ns: 
       local socket, trouble, errno = raw.start(address)
       if socket == nil then
         local why = host .. ": " .. said(trouble, errno, address)
-        failed[place] = why
+        failed[place], errnos[place] = why, errno
       else
         racing.sockets[#racing.sockets + 1] = socket
         racing.hosts[#racing.hosts + 1] = host
@@ -1702,7 +1720,9 @@ local function race(left: Untried, port: integer, deadline: integer?, delay_ns: 
         racing.began[#racing.began + 1] = now
         if #racing.sockets > ATTEMPTS_MOST then
           local oldest = assert(table.remove(racing.sockets, 1))
-          failed[assert(table.remove(racing.places, 1))] = assert(table.remove(racing.hosts, 1)) .. ": " .. Poll.TIMEOUT
+          local late = assert(table.remove(racing.places, 1))
+          failed[late] = assert(table.remove(racing.hosts, 1)) .. ": " .. Poll.TIMEOUT
+          errnos[late] = sys.ETIMEDOUT
           table.remove(racing.began, 1)
           local _, _ = oldest:close()
         end
@@ -1750,6 +1770,7 @@ local function race(left: Untried, port: integer, deadline: integer?, delay_ns: 
               local host = Array.at(racing.hosts, place)
               local trouble = host .. ": " .. said(refused, number, Net.tcp(host, port))
               failed[Array.at(racing.places, place)] = trouble
+              errnos[Array.at(racing.places, place)] = number
               table.remove(racing.sockets, place)
               table.remove(racing.hosts, place)
               table.remove(racing.places, place)
@@ -1899,7 +1920,7 @@ local function dialing(host: string, port: integer, opts: Net.DialOptions): (Net
       local text = where .. ": " .. table.concat(lost, "; ")
       if raced.kind == "timeout" then return nil, Failure.timeout(text) end
       if raced.kind == "cancelled" then return nil, Failure.cancelled(text) end
-      return nil, Failure.new(text)
+      return nil, refusal(raced.errno or 0, text)
     end
     local conn = Connection.new(socket, timeout_ns, true)
     if client == nil then return conn end
@@ -1961,7 +1982,9 @@ end
 --- of kind "timeout" once `opts.timeout_ns` or `opts.connect_ns` passes, "cancelled" in a
 --- cancelled task or, outside a task, once the innermost
 --- [`Signal.guard`] catches a signal ("interrupted"), and otherwise
---- naming why each address failed, in the order they were tried. A
+--- naming why each address failed, in the order they were tried, its
+--- errno the last one's ([`sys.ECONNREFUSED`]; 0 where no system call
+--- refused that one). A
 --- `host` that is no string or empty, a port out of 1 to 65535, an
 --- `attempt_delay_ns` out of range or an address in `opts.addresses`
 --- that is not numeric raises.

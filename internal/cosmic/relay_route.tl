@@ -258,14 +258,12 @@ end
 --- own words may name the starter's node, its peers or its files, and stay
 --- in this process.
 local function told_of(failure: Failure): string
+  local errno = failure.errno
   if failure.kind == "timeout" then return Poll.TIMEOUT end
-  -- A connection's failure has no errno, but its message ends in the
-  -- cause; the target's name, which the relay chose, may be before it.
-  local cause = if failure.errno ~= 0 then sys.errno_message(failure.errno) else failure.message end
-  local words = cause:lower()
-  if words:find("timed out$") ~= nil then return Poll.TIMEOUT end
-  if words:find("connection refused$") ~= nil then return "connection refused" end
-  if words:find(" unreachable$") ~= nil then return "the target is unreachable" end
+  if errno == sys.ECONNREFUSED then return "connection refused" end
+  if errno == sys.ENETUNREACH or errno == sys.EHOSTUNREACH then
+    return "the target is unreachable"
+  end
   return "the starter made no connection"
 end
 
