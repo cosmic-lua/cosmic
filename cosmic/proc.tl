@@ -216,11 +216,10 @@ end
 --- The command line, environment, descriptors and directory that start
 --- this same program again with `words` after it, past its launcher
 --- ([`Proc.relaunch`]): the relaunch's `argv`, then under a source run its
---- `script`, then `words`. With no artifact to relaunch
---- ([`Proc.NO_ARTIFACT`]) the program is as [`Proc.executable`] names it.
---- With `script` false a source run's script is left out, and the command
---- starts cosmic itself, whose verbs a script drives (a script that starts
---- this program for a verb would otherwise start itself).
+--- `script`, then `words`. With `script` false a source run's script is
+--- left out, and the command starts cosmic itself, whose verbs a script
+--- drives (a script that starts this program for a verb would otherwise
+--- start itself).
 ---
 --- The environment is a copy of `env` or, where it is nil, of the whole of
 --- this process's (a child given none inherits them, and nothing can be
@@ -237,8 +236,11 @@ end
 --- `env` and `set_env` are the child's whole environment, so an `env`
 --- beside it raises), and the descriptors are a copy of `fds` alone.
 ---
---- Returns nil and a [`Failure`] of kind "system" where this program's
---- executable or core cannot be reopened, as [`Proc.relaunch`] does.
+--- Returns nil and [`Proc.relaunch`]'s [`Failure`] where this program
+--- cannot start again. One is [`Proc.NO_ARTIFACT`]: a core with no
+--- artifact or database runs only a tree's `--boot`, so its path and
+--- `words` would start no program, and a caller that can do the work in
+--- this process does it here.
 --- @param words the words after the program (and a source run's script)
 --- @param env the child's environment before the relaunch's is added; nil for this process's
 --- @param fds the child's descriptors before the relaunch's are added
@@ -252,11 +254,9 @@ function Proc.relaunch_command(words: {string}, env?: {string:string}, fds?: {in
         "child's whole environment", 2)
   end
   local relaunch, trouble = Proc.relaunch()
-  if relaunch == nil and trouble.message ~= Proc.NO_ARTIFACT then
-    return nil, trouble
-  end
+  if relaunch == nil then return nil, trouble end
   local argv: mut {string} = {}
-  if relaunch ~= nil and held ~= true then
+  if held ~= true then
     for _, word in ipairs(relaunch.argv) do
       argv[#argv + 1] = word
     end
@@ -265,14 +265,14 @@ function Proc.relaunch_command(words: {string}, env?: {string:string}, fds?: {in
     if executable == nil then return nil, why end
     argv[1] = executable
   end
-  local file = if relaunch ~= nil and script ~= false then relaunch.script else nil end
+  local file = if script ~= false then relaunch.script else nil end
   if file ~= nil then
     argv[#argv + 1] = file
   end
   for _, word in ipairs(words) do
     argv[#argv + 1] = word
   end
-  local cwd = if relaunch ~= nil and file ~= nil then relaunch.cwd else nil end
+  local cwd = if file ~= nil then relaunch.cwd else nil end
   local merged_fds: mut {integer:integer | string} = {}
   for number, fd in pairs(fds or {}) do
     merged_fds[number] = fd
@@ -284,17 +284,15 @@ function Proc.relaunch_command(words: {string}, env?: {string:string}, fds?: {in
   for name, value in pairs(env or Env.all()) do
     merged_env[name] = value
   end
-  if relaunch ~= nil then
-    for name, value in pairs(relaunch.env) do
-      merged_env[name] = value
+  for name, value in pairs(relaunch.env) do
+    merged_env[name] = value
+  end
+  for number, fd in pairs(relaunch.fds) do
+    if merged_fds[number] ~= nil then
+      error("proc: relaunch_command: descriptor " .. tostring(number) ..
+          " is the one the relaunch hands the program its artifact, core or database as", 2)
     end
-    for number, fd in pairs(relaunch.fds) do
-      if merged_fds[number] ~= nil then
-        error("proc: relaunch_command: descriptor " .. tostring(number) ..
-            " is the one the relaunch hands the program its artifact, core or database as", 2)
-      end
-      merged_fds[number] = fd
-    end
+    merged_fds[number] = fd
   end
   return argv, merged_env, merged_fds, cwd
 end

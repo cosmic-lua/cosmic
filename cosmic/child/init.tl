@@ -643,7 +643,8 @@ local record Options
   --- read the file too. A policy that grants the program to write a
   --- directory above, one its user reaches only as this process's user
   --- does, lets it move or open the file's directory, though never write
-  --- the file. No effect where the program runs as this process's
+  --- the file: a caller that removes the directory after the run does so by
+  --- a descriptor of it, as its path may name another by then. No effect where the program runs as this process's
   --- user.
   own_database?: boolean
   --- The IDs and privilege limits for this launch. Excludes `policy`. Child setup errors precede exec;
@@ -3760,8 +3761,9 @@ local function seal_relay(): RelayProgram?, string
   local searchable, search_trouble = sys.chmod(dir, 0x1ed)
   if not searchable then return fail(dir .. ": " .. search_trouble) end
   local path = dir .. "/relay.db"
+  -- Without the CA roots, which its closure calls for: a relay passes bytes on and checks no peer.
   local sealed, digest, seal_trouble = pcall(function(): string?, string
-    local sealed_digest, why = Store.seal(names, path, { main = RELAY_MAIN })
+    local sealed_digest, why = Store.seal(names, path, { main = RELAY_MAIN, data = false })
     if sealed_digest == nil then return nil, tostring(why) end
     return sealed_digest, ""
   end)
@@ -4354,7 +4356,7 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
     end
     -- The errno stays the cause a caller tests; the words say the step
     -- and why it may have come.
-    local reason, code = trouble!, errno or 0
+    local reason, code = trouble, errno
     local said = "child: start: " .. reason .. spawn_hint(reason, code, held, argv, opts, path, slots)
     if code == 0 then return nil, Failure.new(said) end
     return nil, Failure.system(code, nil, said)

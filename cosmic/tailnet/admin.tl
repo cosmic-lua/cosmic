@@ -268,18 +268,6 @@ local function said(response: Http.Body): string
   return status .. ": " .. table.concat(parts, "; ")
 end
 
---- `client.request` with the client's `classical`.
-local function sender(request: Admin.Request?, classical: boolean?): Admin.Request
-  local send: Admin.Request = request or Http.request
-  if classical ~= true then return send end
-  return function(method: string, url: string, how: Http.RequestOptions): (Http.Body) | (nil, Failure)
-    return send(method, url, {
-      headers = how.headers, timeout_ns = how.timeout_ns, body = how.body, body_length = how.body_length, follow = how.follow,
-      max_bytes = how.max_bytes, classical = true,
-    })
-  end
-end
-
 --- `api` with no trailing slash, or a failure where it is not https
 --- (or http to a loopback address), so that no token goes in the clear.
 local function root(api?: string): (string) | (nil, Failure)
@@ -393,7 +381,7 @@ function Admin.oauth_token(id: string, secret: string, opts: Admin.TokenOptions)
   local base, unsafe = root(opts.api)
   if base == nil then return nil, unsafe end
   local got, trouble = Oauth.post(base .. "/oauth/token", form,
-    { timeout_ns = opts.timeout_ns, request = sender(opts.request, opts.classical) })
+    { timeout_ns = opts.timeout_ns, request = opts.request, classical = opts.classical })
   if got == nil then return refuse(JsonApi.scrub(tostring(trouble), secret)) end
   local tokens, refused = Oauth.tokens(got)
   if tokens == nil then return refuse(JsonApi.scrub(tostring(refused), secret)) end

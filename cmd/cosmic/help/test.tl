@@ -113,6 +113,7 @@ local command: Flags.Command = {
     { line = "tally_test.tl:test_words", about = "run one test" },
     { line = "test_words", about = "run the tests of this name, whatever file they are in" },
     { line = "--list", about = "print every test, and run none" },
+    { line = "--quiet", about = "say only that the tests passed, or the whole report where one failed" },
     { line = "--bench tally_test.tl", about = "time one file's benches" },
     { line = "--fuzz-deep tally_test.tl", about = "check one file's fuzz properties at many inputs" },
     { line = "--bench --against ~/old/cosmic tally_test.tl", about = "compare one file's benches with an old cosmic" },
@@ -149,6 +150,9 @@ local command: Flags.Command = {
         "binary, each binary running its own copy of the chosen test " ..
         "files outside the checkout" },
     ["--binary"] = { moved = "the new side is the cosmic that runs the command: run that one" },
+    ["--quiet"] = { about = "print one line on stdout for a run that passes, `test: 3 tests passed`, with no figure " ..
+        "that moves from run to run; for one that fails, or finds no test, print nothing there and the " ..
+        "whole report on stderr" },
     ["--show-output"] = { about = "also list what a passing test printed, beneath it; a test " ..
         "that stands is not run and prints nothing, unless the line names its file or the test (--all runs every one)" },
     ["--no-shared"] = { about = "stand on no verdict another checkout reached; what " ..
@@ -162,9 +166,9 @@ local command: Flags.Command = {
     ["--census"] = { about = "say the digests every key of the run holds, and where none " ..
         "stood on the shared cache, how many rows it holds, even in a checkout " ..
         "that ran before" },
-    ["--check-types"] = { about = "compile the tree with a run-time check of each declared " ..
-        "parameter, return value and record field write against its type's kind, run every " ..
-        "test, and report the values that fail one; a parameter declared under cosmic/ also " ..
+    ["--check-types"] = { about = "compile the tree, or the modules the selected tests may load, with a run-time check of " ..
+        "each declared parameter, return value and record field write against its type's kind, run the " ..
+        "tests, and report the values that fail one; a parameter declared under cosmic/ also " ..
         "fails the test that passes it (COSMIC_TEST_CHECK_TYPES=1)" },
     ["--mutate"] = { value = "file", about = "for each refusal of this Teal file (an `if` or `elseif` whose body is one " ..
         "`return nil, ...`, `return false`, `error(...)` or return of a call named for a refusal), turn its " ..

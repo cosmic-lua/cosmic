@@ -194,10 +194,12 @@ print(area({ kind = "square", side = 2 }))
 `s is Circle` tests the tag too: where `s` is the union, it runs as a test of `s.kind` against the strings of
 `Circle`'s tag, and narrows alike. `is` takes one type (`is_union`): test each record apart. A record that is
 the one table a value may be (`R | string`) is told by `type(v) == "table"`. Records with no field that every one types
-by an enum may be told apart by being there instead: each requires a fixed field, never nil, that no other member
+by a string literal or an enum may be told apart by being there instead: each requires a fixed field, never nil, that no other member
 declares. `g is Path` in `Path | Calls`, where only `Path` declares `path`, runs as `g.path ~= nil`, and a literal is
 the one member that declares every field it names. Where neither tells a record from the other tables a value may be,
 `is` is refused (`is_on_record`), and the fix is a tag field of a literal type in each record, or a field of its own.
+A union of two records that neither a tag nor a field of its own tells apart is refused already where its type is
+written (`untagged_union`).
 
 A test of a place against a string narrows it. Where `k == "a"` holds, `k` is `"a"`. Where it fails, an enum or a union
 of literals keeps its other strings, so a chain of tests over every string of an enum ends the function, and the
@@ -458,6 +460,9 @@ print(total)
 A test of the index says it for one read: in the block of `if i >= 1 and i <= #xs then`, `xs[i]` is a `T` for an integer
 local `i`. The condition and the block are held to the rule of the loop's body: they call only functions that run no
 code of the program, shorten nothing, and assign neither `xs` nor `i`.
+
+A test that finds an element (`if xs[i] ~= nil then`) says that `xs[i]` may be written too, until a call or a removal that
+may shorten `xs`, where the elements have no nil in their type and no function made before the test assigns `xs`: `xs[i], xs[j] = xs[j], xs[i]` swaps two elements that were tested.
 
 ```teal
 local heights = { 1.0, 4.0, 1.0, 4.0 }
@@ -1045,7 +1050,8 @@ which list the call returned.
 
 A type parameter with a bound is never nil, since no bound holds `nil`.
 `T is Some` says only that: it takes every type that is never nil, and
-gives the body nothing more. A generic function returns `(T) | (nil, E)`
+gives the body nothing more. So a counted loop and a length test show an
+element of a `{T}`. A generic function returns `(T) | (nil, E)`
 with it, and `(T | false) | (nil, E)` where "none" is a value. A type
 that may be nil, or a type parameter with no bound, meets no `Some`
 (`bound_unmet`).
@@ -1075,10 +1081,13 @@ print(n, s, none, why)
 3	fig	nil	empty
 ```
 
-The caller binds the results to locals and tests the first, the value.
-The test narrows the others. Where the value is nil, the failure is an `E`.
-Where the value is not nil, the failure is nil. An assignment to any of
-the locals ends this narrowing.
+The caller binds the results to locals and tests one, most often the
+value. The test narrows the others. Where the value is nil, the failure
+is an `E`. Where the value is not nil, the failure is nil. `if v`,
+`v == nil`, `v == true` or `v == false` on any of the locals rules out
+the lists that could not give it, and such a test of another local after
+it rules out more. An assignment to any of the
+locals ends this narrowing.
 
 - `if n then` tells the lists apart only where the value is never
   `false`. Where it may be `false` (a `boolean`), test `n ~= nil`.

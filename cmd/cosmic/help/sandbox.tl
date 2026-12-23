@@ -107,6 +107,27 @@
 --- process's `https_proxy` is set, the relay connects through it, and says
 --- so once, when it starts.
 ---
+--- `--connect` also takes nodes of a tailnet: `tag:db:5432`,
+--- `user:will@example.com:*`. Tailscale on this machine says which nodes
+--- those are, and the machine's network carries the connections. With
+--- `--tailnet-node DIR`, this run is a node of the tailnet itself, and
+--- needs no Tailscale on the machine: the connections to the tailnet's
+--- nodes go through it, those to a node's name (`db.tail1234.ts.net:5432`) too. All
+--- others still go by the machine's network. The program gets neither the
+--- node's keys nor a way into the tailnet past the hosts you grant.
+---
+---     cosmic sandbox --tailnet-node ~/.local/share/db-node --connect tag:db:5432 -- cosmic report.tl
+---
+--- - `DIR` keeps the node's keys, and is made where it is missing. Use one
+---   directory for each program: one run at a time may use it, and the
+---   start fails where a grant reaches it, one of `--system` too.
+--- - The first run signs the node in: with the key in `TS_AUTHKEY`, or at a
+---   URL that it prints and waits for. Later runs need neither
+---   until the node's key expires. What the
+---   node says while the program has the terminal is printed after the run.
+--- - The program starts once the node is up. `--timeout` counts from there.
+--- - `--explain` starts no node, so it does not take this option.
+---
 --- `cosmic sandbox connect HOST PORT`, with `connect` as the first word
 --- after `sandbox`, is not a sandbox. It is the relay's client, for a
 --- program that takes a command to reach a host through, such as ssh's
@@ -188,6 +209,7 @@ local command: Flags.Command = {
     ["--promise"] = { value = "name", about = "a system call it may make: fork, jit, fattr, nest or setid" },
     ["--network"] = { about = "reach any host, through the relay, as --connect '*:*' does" },
     ["--connect"] = { value = "host:port", about = "a host it may reach, through a relay (Linux only)" },
+    ["--tailnet-node"] = { value = "dir", about = "reach the --connect targets of a tailnet as a node of it, its keys here" },
     ["--loopback"] = { value = "addr", about = "an address of 127/8 it uses in its own network" },
     ["--env"] = { value = "name", about = "pass this variable through from the environment" },
     ["--set-env"] = { value = "name=value", about = "set this variable" },

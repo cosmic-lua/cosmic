@@ -846,22 +846,34 @@ local function failed_job(w: World, run: integer, id: integer, name: string, mes
   w.get["check-runs/" .. tostring(id) .. "/annotations?per_page=100"] = "[" .. table.concat(notes, ",") .. "]"
 end
 
---- A train whose tree holds a file the compiler refuses is taken apart after
---- its first run, and a lone pull request put off with no run of main alone.
---- Its suspects run the share it ran, no wider, though a macOS job failed.
+--- A train whose tree holds a file the compiler refuses has the change at fault looked for once one job
+--- says so, and a lone pull request is put off with no run of main alone. One of suspects is
+--- halved, and they run the share it ran, no wider, though a macOS job failed.
 --- A test that prints what such a boot says is a test that failed.
-local function test_a_train_that_does_not_build_is_taken_apart_at_once()
+local function test_a_train_that_does_not_build_is_searched_at_once()
   local line <const> = "cosmic: cosmic/a_test.tl: the compiler refused it"
-  for i, members in ipairs({ { 1, 2 }, { 1 } }) do
+  for i, members in ipairs({ { 1, 2 }, { 1 }, { 1, 2 }, { 1, 2 } }) do
     local w = world()
     open(w, members)
-    train(w, members, "completed", "failure", 1)
+    -- The fourth is still in its run: one job is enough.
+    train(w, members, if i == 4 then "in_progress" else "completed" end, if i == 4 then "" else "failure" end, 1)
     failed_job(w, 3, 8, "macos-aarch64", { line }, "core build and boot: the tree does not build")
+    if i == 3 then
+      stands(w, 1, "suspect", "2")
+      stands(w, 2, "suspect", "2")
+    end
     local said = step(w)
-    assert(said:find("train/run-5-1 does not build: ", 1, true) == 1, said)
-    assert(at(w.api, "POST actions/runs/3/rerun-failed-jobs") == nil and at(w.ran, "commit --no-verify --quiet --allow-empty") == nil, said)
-    local told = assert(w.api[1])
-    assert(told:find(if i == 1 then "<!-- suspect aa1 2 run-5-1 -->" else "<!-- off aa1 -->" end, 1, true) ~= nil, told)
+    assert(at(w.api, "POST actions/runs/3/rerun-failed-jobs") == nil, said)
+    local asks = w.ran[at(w.ran, "commit --no-verify --quiet --allow-empty") or 0] or ""
+    if i == 1 or i == 4 then
+      assert(said:find("train/run-5-1 failed: find/5-1 tests each of its changes", 1, true) == 1, said)
+      assert(asks:find("\nTest: none, only the build\nAt: main mainsha\nAt: #1 c1\n", 1, true) ~= nil, asks)
+      assert((at(w.api, "POST actions/runs/3/cancel") ~= nil) == (i == 4) and #w.api == (if i == 4 then 1 else 0 end), table.concat(w.api, "|"))
+    else
+      assert(said:find("train/run-5-1 does not build: ", 1, true) == 1 and asks == "", said)
+      local told = assert(w.api[1])
+      assert(told:find(if i == 3 then "<!-- suspect aa1 2 run-5-1 -->" else "<!-- off aa1 -->" end, 1, true) ~= nil, told)
+    end
   end
   local w = world()
   open(w, { 1, 2 })
@@ -944,6 +956,33 @@ local function test_the_change_at_fault_leaves_alone()
     end
     assert(at(w.ran, PUSH .. "--force-with-lease=refs/heads/find/5-1:" .. ASKS .. " " .. TO .. ":refs/heads/find/5-1") ~= nil,
       table.concat(w.ran, "\n"))
+  end
+end
+
+--- The change the tree does not build with is put off, with what the compiler said; where the search names none, the
+--- train is halved, or built again where main moved.
+local function test_the_change_that_breaks_the_build_leaves_alone()
+  for _, case in ipairs({ "found", "none", "moved" }) do
+    local w = search(if case == "found" then { ["2 #2"] = true, ["3 #3"] = true } else {} end, 1)
+    w.git["log -1 --format=%B " .. ASKS] = (ASKED:gsub("mainsha", "ab"):gsub("Test: [^\n]*", "Test: none, only the build"))
+    failed_job(w, 3, 8, "linux-x86_64", { "cosmic: cosmic/a.tl: the compiler refused it" }, "boot: the tree does not build")
+    for _, id in ipairs({ "62", "63" }) do
+      if case == "found" then
+        w.get["check-runs/" .. id .. "/annotations?per_page=100"] =
+          '[{"annotation_level":"failure","title":"boot: the tree does not build","message":"cosmic: cosmic/a.tl: the compiler refused it"}]'
+      end
+    end
+    if case == "moved" then w.git["merge-base --is-ancestor " .. MAIN .. " beef"] = "!" end
+    local said = step(w)
+    local want = if case == "found" then "does not build: put off, since the tree does not build from it on: #2"
+      elseif case == "none" then "does not build: its pull requests are suspects (3)" else "is built again: main moved" end
+    assert(said:find("train/run-5-1 " .. want, 1, true) == 1, said)
+    if case == "found" then
+      local told = assert(w.api[1])
+      assert(told:find("POST issues/2/comments", 1, true) == 1 and told:find("<!-- off aa2 -->", 1, true) ~= nil and
+          told:find("the commit before it builds", 1, true) ~= nil and told:find("cosmic/a.tl: the compiler refused it", 1, true) ~= nil, told)
+      assert(table.concat(w.api, "|"):find("suspect", 1, true) == nil)
+    end
   end
 end
 

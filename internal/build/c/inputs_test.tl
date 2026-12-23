@@ -24,7 +24,7 @@ local function key_of(dir: string, extra?: {string}, dirs?: {string}): string?
   for _, w in ipairs(extra or {}) do
     words[#words + 1] = w
   end
-  return inputs.key(inputs.reader(dir, searched, words), dir .. "/main.c", words, "zig-1")
+  return (inputs.key(inputs.reader(dir, searched, words), dir .. "/main.c", words, "zig-1"))
 end
 
 local function test_a_key_is_the_same_for_the_same_inputs(tmp: string)
@@ -160,6 +160,11 @@ local function test_a_has_include_of_a_name_is_held_by_where_it_is_found(tmp: st
   assert(without ~= nil)
   write(tmp, { ["inc/opt.h"] = "int opt;\n" })
   assert(key_of(tmp) ~= without, "a header that now exists did not change a has_include's key")
+  local words = { "zig", "cc" }
+  local _, read = inputs.key(inputs.reader(tmp, { tmp .. "/inc" }, words), tmp .. "/main.c", words, "zig-1")
+  local names = " " .. table.concat(read, " ") .. " "
+  assert(#read == 2 and names:find(" inc/opt.h ", 1, true) ~= nil and names:find(" main.c ", 1, true) ~= nil,
+    "a header a probe finds is not among the files read")
 end
 
 local function test_a_backslash_continued_directive_is_one_line(tmp: string)

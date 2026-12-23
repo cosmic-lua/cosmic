@@ -728,6 +728,16 @@ function test_report.passed(counts: test_report.Passed, elapsed: string): string
     elapsed
 end
 
+--- A passing `--quiet` run's one line, after `test: `: nothing that moves from run to run, such as a time or what
+--- stood. A test this host skipped, or has nothing to check with, is no pass and is counted apart.
+function test_report.quiet(counts: test_report.Passed): string
+  local unchecked, na = counts.unchecked or 0, counts.na or 0
+  return plural.count(counts.total - counts.skipped - na, "test") .. " passed" ..
+    (if unchecked > 0 then (" (" .. tostring(unchecked) .. " made no call to assert)") else "" end) ..
+    (if counts.skipped > 0 then ("; " .. tostring(counts.skipped) .. " skipped") else "" end) ..
+    (if na > 0 then ("; " .. tostring(na) .. " n/a on this platform") else "" end)
+end
+
 --- A failing run's summary, after `test: `. The runner has already
 --- decided failure before asking for it.
 ---

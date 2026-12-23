@@ -210,7 +210,7 @@ local function test_seal_stores_bytecode_as_it_is_loaded(tmp: string)
 end
 
 --- The tz database goes only with cosmic.time, the CA roots only with
---- cosmic.http.
+--- cosmic.http and with cosmic.tls, whose closure holds what reads them.
 local function test_seal_carries_zones_and_roots_only_for_their_modules(tmp: string)
   local zoned = tmp .. "/zoned.db"
   assert(Store.seal({ "cosmic.time" }, zoned))
@@ -220,6 +220,13 @@ local function test_seal_carries_zones_and_roots_only_for_their_modules(tmp: str
   assert(count_of(trusting, "ca_roots") > 0 and count_of(trusting, "zoneinfo") == 0)
   -- And with the roots, the certificates OneCRL revokes, which it refuses.
   assert(count_of(trusting, "ca_revoked") > 0 and count_of(zoned, "ca_revoked") == 0)
+  local verifying = tmp .. "/verifying.db"
+  local closure = Store.closure({ "cosmic.tls" })
+  for _, name in ipairs(closure) do
+    assert(name ~= "cosmic.http", "cosmic.tls requires cosmic.http")
+  end
+  assert(Store.seal(closure, verifying))
+  assert(count_of(verifying, "ca_roots") == count_of(trusting, "ca_roots") and count_of(verifying, "ca_revoked") > 0)
   assert(count_of(zoned, "web_assets") == 0 and count_of(trusting, "web_assets") == 0)
 end
 

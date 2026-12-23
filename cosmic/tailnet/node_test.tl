@@ -17,7 +17,6 @@ local Derp = require("cosmic.tailnet.derp")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
-local H2 = require("cosmic.http.h2")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local Key = require("cosmic.key")
@@ -174,6 +173,9 @@ local record World
   mut certs: boolean
   --- Whether set-dns times out.
   mut no_dns: boolean
+  --- How the next set-dns requests fail, in order: with an HTTP status
+  --- as control's answer, else with the connection broken.
+  cut_dns: mut {Failure}
   --- The TXT records set-dns published, by name.
   txt: mut {string: string}
   --- Each c2n answer to `GET /vip-services`, its body, in order.
@@ -283,7 +285,7 @@ local function new_world(): World
   return {
     known = {}, pollers = {}, registers = {}, socks = {}, updates = 0, failed_updates = 0, expired = {}, refuse_renewals = 0, gone_followups = 0, lost_followups = 0, repeated_followups = 0, failed_asks = 0, refused_followups = 0, expired_links = 0, fresh_followups = 0, login_url = LOGIN_URL, links_handed = 0, register_keys = {}, failed_connects = 0, unnamed = 0, hang = false, silent_followups = 0,
     caps = {}, attributes = {}, no_hybrid = {}, initiations = {}, rate_limited = 0, rate_wait_ns = 0, rate_limited_asks = 0,
-    limits = {}, silent = false, withheld = {}, homes_reported = false, home_delay_ns = 0, own_home_hidden = false, own_expiry_hidden = false, renewals_wait = false, names = {}, vip_answers = {}, certs = false, no_dns = false, txt = {},
+    limits = {}, silent = false, withheld = {}, homes_reported = false, home_delay_ns = 0, own_home_hidden = false, own_expiry_hidden = false, renewals_wait = false, names = {}, vip_answers = {}, certs = false, no_dns = false, cut_dns = {}, txt = {},
     derp_json = '{"Regions":{"1":{"RegionID":1,"RegionCode":"one","RegionName":"One","Nodes":[]}}}',
     filter = '[{"SrcIPs":["*"],"DstPorts":[{"IP":"*","Ports":{"First":0,"Last":65535}}]},' ..
       '{"SrcIPs":["100.64.0.0/10"],"CapGrant":[{"Dsts":["100.64.0.0/10"],' ..
@@ -466,11 +468,6 @@ local class FakeClient is Control.Client
   --- register on it fails.
   mut dead: boolean
 
-  function challenge(self): string
-    local _ = self
-    return ""
-  end
-
   function register(self, opts: Control.RegisterOptions): (Control.Registration) | (nil, Failure)
     local world = self.world
     world.limits[#world.limits + 1] = opts.timeout_ns ~= nil
@@ -615,7 +612,7 @@ local class FakeClient is Control.Client
     while not p.closed do
       while #p.queue > 0 and not world.silent and world.withheld[p.key] == nil do
         local text = table.remove(p.queue, 1)!
-        local netmap, why = p.session:apply(text)
+        local netmap, why = p.session:apply(assert(Json.decode_object(text, { null_value = Json.null })))
         if netmap == nil then error(tostring(why)) end
         if netmap ~= false then opts.on_netmap!(netmap) end
       end
@@ -664,17 +661,18 @@ local class FakeClient is Control.Client
     if known == nil or kind ~= "TXT" or not own then
       return nil, Failure.new("tailnet.control: POST /machine/set-dns answered 403: not this node's name")
     end
+    local cut = table.remove(world.cut_dns, 1)
+    if cut ~= nil then
+      if (cut.code or 0) < 100 then
+        local _, _ = self:close()
+      end
+      return nil, cut
+    end
     if world.no_dns then
       return nil, Failure.timeout("tailnet.control: POST /machine/set-dns: timed out")
     end
     world.txt[name] = value
     return true
-  end
-
-  function post(self, _path: string, _body: string, _node_key?: Key.Public, _timeout_ns?: integer):
-      (H2.Response) | (nil, Failure)
-    local _ = self
-    return nil, Failure.new("not here")
   end
 
   function close(self): (true) | (nil, Failure)
@@ -1065,6 +1063,7 @@ end
 --- A set-dns control fails may succeed later, so a server's first load is
 --- tried again; a node not up will not mend by asking.
 local function test_a_set_dns_that_fails_is_tried_again(tmp: string)
+  local _time <close> = HeldClock.hold()
   local world = new_world()
   world.certs = true
   local ca = acme_fixture.new_server()
@@ -1085,6 +1084,145 @@ local function test_a_set_dns_that_fails_is_tried_again(tmp: string)
     world.no_dns = false
     assert(certs:load())
     wiki:close()
+  end)
+end
+
+--- Drops every node's connection to control: its map poll ends.
+local function drop_control(world: World)
+  for _, p in ipairs(world.pollers) do
+    p.closed = true
+    p.notifier:notify_all()
+  end
+end
+
+--- A node `wiki` and what gets its certificate from a stand-in CA.
+local function certified(world: World, tmp: string): Tailnet.Node, Tls.Certs
+  world.certs = true
+  local ca = acme_fixture.new_server()
+  ca.check = function(_domain: string, _token: string): string return "valid" end
+  local wiki = Tailnet.new(options(world, "wiki", 1))
+  return wiki, wiki:certs({
+    dir = tmp .. "/certs", directory = acme_fixture.BASE .. "/directory", request = ca.request,
+    pause = acme_fixture.no_pause, settle_ns = 0, ca_classical = true,
+  })
+end
+
+--- Whether `node` says it has no connection to control.
+local function away(node: Tailnet.Node): boolean
+  return table.concat(assert(node:status()).health, ","):find("not connected to control", 1, true) ~= nil
+end
+
+--- A certificate asked for while the node has no connection to control
+--- waits for the node to reconnect, rather than fail and leave the
+--- renewal to a backoff that may last an hour. The wait ends where
+--- control stays away, and as the node closes.
+local function test_a_certificate_waits_for_control_to_come_back(tmp: string)
+  local _time <close> = HeldClock.hold()
+  local world = new_world()
+  local wiki, certs = certified(world, tmp)
+  local function lose(connects: integer)
+    world.failed_connects = connects
+    drop_control(world)
+    while not away(wiki) do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+  end
+  Poll.run(function()
+    assert(wiki:up(WAIT))
+    lose(math.maxinteger)
+    local began = Clock.monotonic_ns()
+    local loaded, why = certs:load()
+    local waited = Clock.monotonic_ns() - began
+    assert(not loaded and why:find("waiting to reconnect to control", 1, true) ~= nil, why)
+    assert(waited >= Clock.minutes(3) and waited < Clock.minutes(4), tostring(waited))
+    world.failed_connects = 1
+    assert(certs:load())
+    assert(world.failed_connects == 0 and not away(wiki), "the certificate came before control was back")
+    lose(math.maxinteger)
+    assert(Fs.remove_tree(tmp .. "/certs"))
+    local closer = Poll.spawn(function()
+      assert(Clock.sleep(Clock.seconds(1)))
+      wiki:close()
+    end)
+    loaded, why = certs:load()
+    assert(not loaded and why:find("the node is closed", 1, true) ~= nil, why)
+    assert(closer:join())
+  end)
+end
+
+--- A set-dns whose connection breaks under it is asked again on the
+--- node's next connection.
+local function test_a_set_dns_cut_off_is_asked_again(tmp: string)
+  local _time <close> = HeldClock.hold()
+  -- As HTTP/2 says a closed connection, a GOAWAY and a peer gone silent.
+  local ways = { Failure.new("h2: the server closed the connection"),
+    Failure.coded("h2: the server ended the connection with GOAWAY", 0),
+    Failure.timeout("h2: the server sent nothing, not even a PING's echo") }
+  for i, way in ipairs(ways) do
+    local world = new_world()
+    local wiki, certs = certified(world, tmp .. "/" .. tostring(i))
+    Poll.run(function()
+      assert(wiki:up(WAIT))
+      world.cut_dns[1] = way
+      assert(certs:load())
+      assert(#world.cut_dns == 0)
+      wiki:close()
+    end)
+  end
+end
+
+--- A set-dns is asked again once, and not at all where control answered
+--- it: the load fails, and the next is left to its caller.
+local function test_a_set_dns_is_asked_again_once_and_never_past_an_answer(tmp: string)
+  local _time <close> = HeldClock.hold()
+  local broke = Failure.new("h2: the server closed the connection")
+  local answer = Failure.coded("tailnet.control: POST /machine/set-dns answered 403: no", 403)
+  for i, c in ipairs({ { ways = { broke, broke, broke }, left = 1 }, { ways = { answer, broke }, left = 1 } }) do
+    local world = new_world()
+    local wiki, certs = certified(world, tmp .. "/" .. tostring(i))
+    Poll.run(function()
+      assert(wiki:up(WAIT))
+      for _, way in ipairs(c.ways) do
+        world.cut_dns[#world.cut_dns + 1] = way
+      end
+      local loaded, _ = certs:load()
+      assert(not loaded and #world.cut_dns == c.left, tostring(i) .. ": " .. tostring(#world.cut_dns))
+      wiki:close()
+    end)
+  end
+end
+
+--- The names of one load wait for control together, not each in turn.
+local function test_a_load_of_two_names_waits_for_control_once(tmp: string)
+  local _time <close> = HeldClock.hold()
+  local world = new_world()
+  world.certs = true
+  local ca = acme_fixture.new_server()
+  ca.check = function(_domain: string, _token: string): string return "valid" end
+  local host = Tailnet.new(options(world, "media-node", 2, { tags = { "tag:media" } }))
+  local _miles <close> = assert(host:listen_service("svc:miles", 443))
+  local _tv <close> = assert(host:listen_service("svc:tv", 443))
+  local certs = host:certs({
+    domains = { "miles.example.ts.net", "tv.example.ts.net" }, dir = tmp .. "/certs",
+    directory = acme_fixture.BASE .. "/directory", request = ca.request, pause = acme_fixture.no_pause,
+    settle_ns = 0, ca_classical = true,
+  })
+  Poll.run(function()
+    assert(host:up(WAIT))
+    while #assert(host:status()).cert_domains < 3 do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    world.failed_connects = math.maxinteger
+    drop_control(world)
+    while not away(host) do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    local began = Clock.monotonic_ns()
+    local loaded, why = certs:load()
+    local waited = Clock.monotonic_ns() - began
+    assert(not loaded and select(2, why:gsub("waiting to reconnect to control", "")) == 2, why)
+    assert(waited >= Clock.minutes(3) and waited < Clock.minutes(4), tostring(waited))
+    host:close()
   end)
 end
 

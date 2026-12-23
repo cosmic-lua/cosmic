@@ -57,11 +57,11 @@
 ---                   shape, its system prompt, messages 1 to seq-1 and
 ---                   diagnostics naming the id of the reply before
 ---                   (null for none). Where cosmic asked the model
----                   for a summary, the reply after it holds it as a
----                   compaction block, and `carried`: from then on a
----                   request sends the summary, the `carried` messages
----                   before that reply, and what follows, and the
----                   request for a summary all but the newest step
+---                   for a summary, a message holds it as a compaction
+---                   block, and `carried`: from then on a request sends
+---                   the summary, the `carried` messages before that one,
+---                   and what follows, and the request for a summary what
+---                   came before those
 ---
 --- A database of an older version is brought up to date as it opens. There is no
 --- way back: an older cosmic refuses a newer one's database.
