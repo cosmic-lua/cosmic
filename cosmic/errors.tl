@@ -163,28 +163,61 @@ local errnos: {{ name: string, message: string }} = {
   { name = "EMFILE", message = errno.EMFILE },
 }
 
---- What [`cosmic.errno`] says of the message the first line of `message`
+--- The field of [`cosmic.errno`] whose message the first line of `message`
 --- ends with, whole or after a `: ` (`x.toml: No such file or directory`),
---- in the lines [`Errors.guidance`] prints; nil where it ends with none of
---- them. A program built with `cosmic build` does not carry the library's
---- docs, so there it is a line naming the page.
-local function errno_guidance(handles: {Sqlite.Handle}, message: string): string?
+--- and what comes before it; nil where it ends with none of them.
+local function errno_of(message: string): { symbol: string, before: string }?
   local line = message:match("^[^\n]*") or ""
   for _, one in ipairs(errnos) do
     if line == one.message or String.ends_with(line, ": " .. one.message) then
-      local symbol = "Errno." .. one.name
-      for _, handle in ipairs(handles) do
-        local rows, _ = handle:rows("SELECT text FROM main.docs WHERE module = 'cosmic.errno' AND symbol = ?1",
-          { { text = symbol } })
-        local row = if rows ~= nil then rows[1] else nil end
-        if row ~= nil then
-          return guidance_lines(symbol, row:text(1))
-        end
-      end
-      return "cosmic: the message is " .. symbol .. "; cosmic docs " .. symbol .. "\n"
+      return { symbol = "Errno." .. one.name, before = line:sub(1, #line - #one.message) }
     end
   end
   return nil
+end
+
+--- What [`cosmic.errno`] says of the message `message` ends with
+--- ([`errno_of`]), in the lines [`Errors.guidance`] prints. A program built
+--- with `cosmic build` does not carry the library's docs, so there it is a
+--- line naming the page.
+local function errno_guidance(handles: {Sqlite.Handle}, message: string): string?
+  local ends = errno_of(message)
+  if ends == nil then
+    return nil
+  end
+  local symbol = ends.symbol
+  for _, handle in ipairs(handles) do
+    local rows, _ = handle:rows("SELECT text FROM main.docs WHERE module = 'cosmic.errno' AND symbol = ?1",
+      { { text = symbol } })
+    local row = if rows ~= nil then rows[1] else nil end
+    if row ~= nil then
+      return guidance_lines(symbol, row:text(1))
+    end
+  end
+  return "cosmic: the message is " .. symbol .. "; cosmic docs " .. symbol .. "\n"
+end
+
+--- Whether a row message `candidate` shares two words with `message` beside
+--- those of the errno it ends with, where it ends with one: `project/a.txt:
+--- No such file or directory` is no match for a row about a project's
+--- directory.
+local function beyond_errno(message: string, candidate: string): boolean
+  local ends = errno_of(message)
+  if ends == nil then
+    return true
+  end
+  local present: mut {string:boolean} = {}
+  for _, word in ipairs(significant(ends.before)) do
+    present[word] = #word > 1
+  end
+  local shared = 0
+  for _, word in ipairs(significant(candidate)) do
+    if present[word] == true then
+      present[word] = false
+      shared = shared + 1
+    end
+  end
+  return shared >= 2
 end
 
 --- What the catalog of the one database `handle` says beneath an
@@ -248,7 +281,7 @@ function Errors.guidance_in(handle: Sqlite.Handle, message: string): string?
   end
   local row: Sqlite.Row? = nil
   for _, ranked in ipairs(rows) do
-    if fits(message, ranked:text(2)) then
+    if fits(message, ranked:text(2)) and beyond_errno(message, ranked:text(2)) then
       row = ranked
       break
     end

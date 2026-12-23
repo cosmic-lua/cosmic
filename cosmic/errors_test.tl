@@ -215,3 +215,12 @@ local function test_trace_refuses_a_level_below_one()
   Test.raises(function() Errors.trace(nil, -1) end)
   assert(Errors.trace(nil, 1000) == "stack traceback:")
 end
+
+--- The words of an errno a message ends with match no row by themselves, so a row is told only for the words before them.
+local function test_a_row_is_matched_by_more_than_an_errno()
+  local db = catalog({ row("no such project directory"), row("the vault could not be opened: Permission denied") })
+  assert(Errors.guidance_in(db, "/me/project/a.txt: No such file or directory") == nil)
+  assert(Errors.guidance_in(db, "/me/a.txt: Permission denied") == nil)
+  assert(Errors.guidance_in(db, "t.tl:3: the vault could not be opened: Permission denied") ==
+      "cosmic: from Zorb.frob (zorb.tl:12); cosmic docs Zorb.frob\n")
+end
