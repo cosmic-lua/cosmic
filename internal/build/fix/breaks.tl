@@ -113,7 +113,7 @@ function Breaks.of(listed: Nodes.Listed): Breaks.Plan
   -- By place in the list: whether what the node holds is written as it stands.
   local freezes: mut {boolean} = {}
 
-  --- Notes the block `body` of the node at `at`, whose statements and end are those of the construct.
+  --- Notes the construct that the node at `at` is.
   --- `bodies` are the places of all its bodies; `last` is its last token.
   local function construct(at: integer, bodies: {integer}, last: integer, branches: integer, bounded: boolean,
                            always: boolean)

@@ -565,7 +565,7 @@ function Layout.of(source: string, name: string, dialect?: Ast.Dialect): string?
   local levels = Blocks.of(listed)
   local plan = Continuation.of(listed)
   local placed = without_semicolons(with_commas(with_operators(stream, plan), plan), function(): {integer: boolean}
-    return Equiv.documented(parsed.chunk)
+    return Equiv.documented(listed)
   end)
   local breaks = Breaks.of(listed)
   local held: mut {integer: boolean} = {}

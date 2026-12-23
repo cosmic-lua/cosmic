@@ -61,8 +61,8 @@ local record Markers
     open: mut {integer: boolean}
   end
 
-  --- The markers of `text`, a file named `name`. A text without a marker's words is not lexed, nor is one whose
-  --- `tokens` ([`Lexer.lex`]) are given.
+  --- The markers of `text`, a file named `name`. A text without a marker's words is not lexed, nor is one given
+  --- with its `tokens` ([`Lexer.lex`]), which must be its own: what is read is kept by the text.
   read: function(text: string, name: string, tokens?: Lexer.Tokens): Read
 
   --- The findings that `text` marks of each code of each stage, in all: the count the ratchet holds a file to, by `<stage>

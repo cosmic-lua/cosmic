@@ -211,7 +211,6 @@ function Roles.of(listed: Nodes.Listed): Roles.Roled
   local bodies: mut {{Ast.Node}} = {}
   -- By place in the list: whether the node is a type or in one. What is in a type is of the type's region.
   local typed: mut {boolean} = {}
-  -- The order of the walk is of no matter: no two nodes mark one token.
   for at, base in ipairs(listed.nodes) do
     local within = typed[listed.parents[at] or 0] == true
     typed[at] = within or TYPE_KINDS[base.kind] == true

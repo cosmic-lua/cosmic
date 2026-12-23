@@ -18,7 +18,7 @@ local function test_the_list_holds_every_node_once_with_its_children()
   for _, source in ipairs({
       "", "x = 1", "local record R\n  a: {string: integer}\n  record I b: function(x: T): (A, B) end\nend",
       "local x = if a then { 1, k = f{ b } } else function(c: integer) return c end end",
-      "match f() do | A a then g(a) | B b then for i = 1, 2 do h(i) end end",
+      "match f() do | A a then g(a)\n| B b then for i = 1, 2 do h(i) end end",
   }) do
     local listed, chunk = listed_of(source)
     assert(listed.nodes[1] == chunk and listed.parents[1] == 0)
