@@ -1237,18 +1237,23 @@ local function test_a_move_that_fails_in_a_directory_gives_its_time_back(tmp: st
   assert(above.mtime == 1200000000, tostring(above.mtime))
 end
 
---- Where the disk takes two spellings for one directory, an undone move takes out what came under either.
+--- Where the disk takes two spellings for one directory, an undone move takes out what came under either,
+--- in a directory it moved or in one the destination holds.
 local function test_an_undone_move_takes_out_the_files_of_both_spellings(tmp: string)
   assert(Fs.mkdirs(tmp .. "/case"))
   if not assert(Fs.status(tmp .. "/CASE")).exists then
     Test.skip("this disk tells names apart by case")
     return
   end
-  local dest = tmp .. "/dest"
-  local ran = run_moving(tmp, { file_member("a/x.txt", "x"), file_member("A/y.txt", "y"), file_member("b.txt", "b") },
-    dest, "b.txt", function() assert(Fs.mkdirs(dest .. "/b.txt")) end)
-  assert(ran.code == 5, ran.err)
-  assert(table.concat(tree_of(dest), ",") == "b.txt", table.concat(tree_of(dest), ","))
+  for _, held in ipairs({ false, true }) do
+    local dest = tmp .. "/" .. tostring(held)
+    if held then assert(Fs.mkdirs(dest .. "/a")) end
+    local ran = run_moving(tmp, { file_member("a/x.txt", "x"), file_member("A/y.txt", "y"), file_member("b.txt", "b") },
+      dest, "b.txt", function() assert(Fs.mkdirs(dest .. "/b.txt")) end)
+    assert(ran.code == 5, ran.err)
+    local left = table.concat(tree_of(dest), ",")
+    assert(left == (if held then "a,b.txt" else "b.txt" end), left)
+  end
 end
 
 --- A replaced file that can be neither replaced nor put back is kept in the stage, which the complaint names.

@@ -446,6 +446,8 @@ local function take_out(dest: string, moved: {string: boolean}, written: {string
   end
   local places: mut {string: boolean} = {}
   for path in pairs(moved) do
+    -- A file moved into a directory the destination holds has no moved directory to be known by.
+    ours[path] = true
     local id = directory(path)
     if id ~= "" then places[id] = true end
   end
@@ -494,7 +496,7 @@ end
 local function apply_steps(tree: string, dest: string, aside: string, steps: mut {Step}, written: {string},
                            plan: function(string, mut {Step}): Outcome?, why_of: function(string): string): Moved
   local done = 0
-  -- The directories a rename was tried in, by path in `dest`: their times may have changed.
+  -- The directories something was moved in or out of, by path in `dest`: their times have changed.
   local touched: mut {string: boolean} = {}
   local trouble: Outcome?
   -- False once a file put aside could not be put back: the caller then keeps the stage, which holds it.
@@ -506,7 +508,7 @@ local function apply_steps(tree: string, dest: string, aside: string, steps: mut
     if step.keep then
       local _, _ = Fs.set_mtime(target, step.mtime)
     else
-      touched[step.rel:match("^(.*)/") or ""] = true
+      local inside = step.rel:match("^(.*)/") or ""
       if step.replace then
         local _, _ = sys.mkdir(aside)
         step.backup = aside .. "/" .. tostring(slot)
@@ -516,8 +518,10 @@ local function apply_steps(tree: string, dest: string, aside: string, steps: mut
           trouble = fail(bare.undone, why_of(tostring(why)))
           break
         end
+        touched[inside] = true
       end
       local moved, why = Fs.rename(from, target)
+      if moved then touched[inside] = true end
       if not moved and not step.replace and (why.errno == sys.ENOTEMPTY or why.errno == sys.EEXIST) then
         local anew: mut {Step} = {}
         local refused = plan(step.rel, anew)
