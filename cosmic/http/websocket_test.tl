@@ -543,16 +543,21 @@ local function drop_large(p: Raw)
 end
 
 --- A server that stops as sends to a slow peer wait their turn says so after the one under way, however late that
---- one ends.
-local function test_a_stop_during_a_slow_write_still_says_going_away()
+--- one ends, and still hears the peer's answer. A pong that waits then, or a ping to a peer gone quiet, ends nothing.
+local function a_stop_during_a_slow_write(quiet: boolean)
   local _time <close> = HeldClock.hold()
   local large = ("x"):rep(LARGE)
   local waited: Failure? = nil
   local code = 0
+  local troubles: mut {string} = {}
   local handle = function(req: Server.Request): Server.Reply
     return WebSocket.accept(req, function(ws: WebSocket.Socket)
-      local first = Poll.spawn(function() assert(ws:send(large, "binary")) end)
+      local first = Poll.spawn(function()
+        if quiet then assert(Clock.sleep(Clock.ms(700))) end
+        assert(ws:send(large, "binary"))
+      end)
       local second = Poll.spawn(function()
+        assert(Clock.sleep(Clock.ms(if quiet then 710 else 10 end)))
         local _, why = ws:send(large, "binary")
         waited = why
       end)
@@ -566,16 +571,22 @@ local function test_a_stop_during_a_slow_write_still_says_going_away()
     listeners = { Net.tcp("127.0.0.1", 0) },
     handle = handle,
     grace_ns = Clock.seconds(10),
+    on_error = function(why: string) troubles[#troubles + 1] = why end,
     on_ready = function(addresses: {Net.Address}, server: Net.Server)
       Poll.spawn(function()
         local p <close> = raw_peer(assert(addresses[1]), handshake("/"))
         assert(p:head() == 101)
-        assert(Clock.sleep(Clock.ms(100)))
+        -- Past the socket's second of quiet, where the peer sends nothing.
+        assert(Clock.sleep(Clock.ms(if quiet then 1100 else 50 end)))
+        if not quiet then
+          assert(p.conn:write(frame(0x9, "")))
+          assert(Clock.sleep(Clock.ms(50)))
+        end
         server:stop()
-        assert(Clock.sleep(Clock.ms(700)))
+        assert(Clock.sleep(Clock.ms(500)))
         drop_large(p)
         -- Past the socket's second since the stop.
-        assert(Clock.sleep(Clock.ms(500)))
+        assert(Clock.sleep(Clock.ms(600)))
         local opcode, payload = p:frame()
         assert(opcode == 0x8, tostring(opcode))
         code = string.unpack(">I2", payload)
@@ -584,8 +595,41 @@ local function test_a_stop_during_a_slow_write_still_says_going_away()
       end)
     end,
   })
-  assert(code == 1001, tostring(code))
+  assert(code == 1001 and #troubles == 0, tostring(code) .. " " .. table.concat(troubles, "\n"))
   assert(assert(waited).code == 1000, tostring(waited))
+end
+
+local function test_a_stop_during_a_slow_write_still_says_going_away()
+  a_stop_during_a_slow_write(false)
+  a_stop_during_a_slow_write(true)
+end
+
+--- As `serve` returns while another task's close waits for a slow write, what the peer sends is still read: one that
+--- reads only once it has written reads that close.
+local function test_a_second_close_reads_while_the_first_waits_its_turn()
+  local _time <close> = HeldClock.hold()
+  local handle = function(req: Server.Request): Server.Reply
+    return WebSocket.accept(req, function(ws: WebSocket.Socket)
+      Poll.spawn(function() assert(ws:send(("x"):rep(LARGE), "binary")) end)
+      Poll.spawn(function()
+        assert(Clock.sleep(Clock.ms(10)))
+        assert(ws:close(3001))
+      end)
+      assert(Clock.sleep(Clock.ms(20)))
+    end, { timeout_ns = Clock.seconds(1) })
+  end
+  local troubles = assert(Server.serving({ handle = handle }, function(address: Net.Address)
+    local p <close> = raw_peer(address, handshake("/"))
+    assert(p:head() == 101)
+    assert(Clock.sleep(Clock.ms(50)))
+    assert(p.conn:write(frame(0x2, ("y"):rep(60000)):rep(250)))
+    drop_large(p)
+    local opcode, payload = p:frame()
+    assert(opcode == 0x8 and string.unpack(">I2", payload) == 3001, tostring(opcode))
+    assert(p.conn:write(frame(0x8, payload)))
+    assert(not p:fill(#p.buf + 1))
+  end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
 end
 
 --- A peer that closes, or breaks the protocol, as this end's close waits for a slow write still reads that close.
