@@ -2345,8 +2345,9 @@ COSMIC_SYSCALL(spawn, 1) {
    * - Abstract sockets are the network namespace's, which `offline` makes
    *   and the filter's refusal of setns keeps it in: a namespace it
    *   makes beside it is another of its own, never the host's.
-   * A descriptor handed that is a connected socket reaches what it was
-   * connected to, as it would from any start: the caller handed it. */
+   * A descriptor handed that is a connected unix stream reaches what it was
+   * connected to, as it would from any start: the caller handed it. Any
+   * socket that could reach another address is refused (below). */
   int nesting = (o.promise_bits & COSMIC_PROMISE_NEST) != 0;
   int unix_tmp = (o.granting || nesting) && o.unveiling && !o.proc_only && o.offline &&
                  close_range_works() &&
@@ -2373,14 +2374,26 @@ COSMIC_SYSCALL(spawn, 1) {
   }
   /* A start held whole (`setup.whole`) is refused a socket handed in
    * that its hold does not govern on this kernel (core/sandbox_rules.c's
-   * `cosmic_whole_descriptor`): under `nest` no ruleset holds one. */
-  if (grant_error == 0 && o.whole) {
-    long abi = o.granting ? syscall(SYS_landlock_create_ruleset, NULL, 0, LANDLOCK_CREATE_RULESET_VERSION) : 0;
+   * `cosmic_whole_descriptor`), and so is every start that promises `nest`,
+   * where no ruleset holds one: a socket stays in the network namespace it
+   * was made in, so neither the child's own nor its filter, which refuses
+   * the making of one, keeps it from the host's abstract names.
+   *
+   * A Landlock domain that only scopes (LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET
+   * and _SIGNAL, no file right handled) would hold it too, and refuses no
+   * mount. It is not used: under it, a sandbox the child starts of its own,
+   * held by a ruleset for files, could rename or link nothing from one
+   * directory to another (EXDEV). The kernel denies LANDLOCK_ACCESS_FS_REFER
+   * in each layer that has no rule for it, handled or not, and a layer that
+   * has one refuses every mount. */
+  if (grant_error == 0 && (o.whole || nesting)) {
+    long abi = o.granting && !nesting ? syscall(SYS_landlock_create_ruleset, NULL, 0, LANDLOCK_CREATE_RULESET_VERSION) : 0;
     for (int t = 0; grant_error == 0 && t <= top; t++) {
       int fd = source[t] >= 0 ? source[t] : (t < 3 ? t : -1);
       if (fd >= 0)
-        grant_error = cosmic_whole_descriptor(fd, t, abi < 0 ? 0 : abi, (o.sockets & COSMIC_SOCKETS_INET) != 0,
-                                              unix_tmp, grant_message, sizeof grant_message);
+        grant_error = cosmic_whole_descriptor(fd, t, abi < 0 ? 0 : abi,
+                                              !nesting && (o.sockets & COSMIC_SOCKETS_INET) != 0,
+                                              unix_tmp, nesting, grant_message, sizeof grant_message);
     }
   }
   /* The namespaces the child makes itself (`start_unveiled` (core/sandbox_root.c), `go_offline` (core/sandbox_root.c)):

@@ -764,7 +764,9 @@ bool root_shows_no_socket (char *const *resolved, const char *const *at, int cou
  * held by a ruleset of Landlock ABI `abi` (0 for none), reaches no
  * address the hold does not govern; else EOPNOTSUPP, with why in
  * `message`: what a policy that asks to be held whole (`setup.whole`) is
- * refused for. The promises filter refuses a socket the process makes,
+ * refused for, and what every start that promises `nest` is refused for,
+ * since no ruleset holds it (`abi` 0). The promises filter refuses a
+ * socket the process makes,
  * and a network namespace of its own holds those it may make, but a
  * socket handed in is the caller's network's, and only Landlock holds
  * where it connects, binds or sends:
@@ -786,13 +788,22 @@ bool root_shows_no_socket (char *const *resolved, const char *const *at, int cou
  * (ABI 9) -- so a handed socket is what a start cannot hold whole. This is
  * checked once, at the start: a connected unix socket may pass a socket
  * in later (SCM_RIGHTS), which no hold sees. */
-int cosmic_whole_descriptor (int fd, int named, long abi, int inet, int unix_tmp, char *message, size_t room) {
+int cosmic_whole_descriptor (int fd, int named, long abi, int inet, int unix_tmp, int nest, char *message,
+                             size_t room) {
   int family = 0, type = 0, protocol = 0, listening = 0;
   socklen_t size = sizeof family;
   const char *why = NULL;
   if (getsockopt(fd, SOL_SOCKET, SO_DOMAIN, &family, &size) != 0) {
     if (errno == ENOTSOCK) return 0;
-    why = "is a socket whose family cannot be told";
+    if (errno == EBADF) {
+      /* Closed, or opened with O_PATH, which leads to a socket file all
+       * the same: a connect to /proc/self/fd/N reaches it. */
+      struct stat st;
+      if (fstat(fd, &st) != 0 || !S_ISSOCK(st.st_mode) || (!nest && abi >= LANDLOCK_ABI_RESOLVE_UNIX)) return 0;
+      why = "is a socket file opened with O_PATH, whose connects Landlock holds from ABI 9";
+    } else {
+      why = "is a socket whose family cannot be told";
+    }
   }
   size = sizeof type;
   if (why == NULL && getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &size) != 0)
@@ -826,6 +837,13 @@ int cosmic_whole_descriptor (int fd, int named, long abi, int inet, int unix_tmp
     why = "is a socket of a family no Landlock ABI holds";
   }
   if (why == NULL) return 0;
+  if (nest) {
+    snprintf(message, room,
+             "descriptor %d %.*s: calls \"nest\" gives Landlock up, so nothing would hold where the program "
+             "connects or sends with it; hand it a pipe, or a unix stream or seqpacket socket that is "
+             "connected or listening", named, (int)strcspn(why, ","), why);
+    return EOPNOTSUPP;
+  }
   snprintf(message, room,
            "descriptor %d %s; this kernel gives Landlock ABI %ld, so a policy held whole (setup.whole) "
            "cannot be: hand no such socket, or run a newer kernel", named, why, abi);
@@ -2785,7 +2803,7 @@ COSMIC_SYSCALL(restrict_self, 2) {
     long abi = syscall(SYS_landlock_create_ruleset, NULL, 0, LANDLOCK_CREATE_RULESET_VERSION);
     for (int i = 0; i < 3 + kept_count; i++) {
       int fd = i < 3 ? i : kept[i - 3];
-      error = cosmic_whole_descriptor(fd, fd, abi < 0 ? 0 : abi, sockets_kept, 0, message, sizeof message);
+      error = cosmic_whole_descriptor(fd, fd, abi < 0 ? 0 : abi, sockets_kept, 0, 0, message, sizeof message);
       if (error != 0) {
         close(ruleset);
         return restrict_refused(L, error, "%s", message);

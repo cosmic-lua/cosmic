@@ -1918,6 +1918,13 @@ local function test_an_append_in_a_statement_that_calls_stands_only_for_a_table_
   -- one given a value whose `__tostring` the program wrote runs it
   assert(holes("local class Loud\n  n: integer\n  function __tostring(self): string\n    return \"loud\"\n  end\nend\n" ..
       "local function put(out: mut {string}, v: Loud)\n  out[#out + 1] = tostring(v)\nend\n") == "array_hole")
+  -- a comparison of two values of a class runs its `__lt` or `__le`; one of numbers or strings runs nothing
+  local ordered = "local class V\n  n: integer\n  function __lt(self, other: V): boolean\n    return self.n < other.n\n  end\nend\n"
+  assert(holes(ordered .. "local function put(out: mut {boolean}, a: V, b: V)\n  out[#out + 1] = a < b\nend\n") == "array_hole")
+  assert(holes(ordered .. "local function put(out: mut {{boolean}}, a: V, b: V)\n  out[#out + 1] = { not (a > b) }\nend\n") == "array_hole")
+  assert(holes(ordered .. "local function put(a: V, b: V)\n  local out: mut {boolean} = {}\n  out[#out + 1] = a < b\nend\n") == "")
+  assert(holes("local function put(out: mut {boolean}, a: integer, b: integer, s: string)\n  out[#out + 1] = a < b\n" ..
+      "  out[#out + 1] = s <= \"b\"\nend\n") == "")
   local calls = "local function text(i: integer): string\n  return (\"x\"):rep(i)\nend\n"
   -- near misses, with a call that runs code of the program: a parameter, a field and a local that a closure reads may be
   -- named from the call

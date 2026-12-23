@@ -180,6 +180,11 @@ local record Result
   --- grants) died while the child ran, and the child was ended with SIGKILL
   --- for it, since its connections had no way out left; nil otherwise.
   relay_died?: boolean
+  --- Why the file that is this process's standard output did not take all
+  --- that the child wrote, where [`cosmic.sandbox.held_run`] copied it (a
+  --- full disk); nil otherwise. The child may have exited 0 all the same,
+  --- since its own writes went into a pipe.
+  lost_output?: string
 end
 
 --- Where a child's stdin comes from, beside a descriptor number.
@@ -409,9 +414,12 @@ local record Options
   ---     a directory, or a regular file not open for reading and writing:
   ---     /proc/self/fd/N would open what is beneath and above the one, or
   ---     reopen the other for what it was not opened for, which Landlock
-  ---     stopped. Pipes, sockets and devices are handed as ever.
-  ---   - Not held: Landlock's scoping (ABI 6) of abstract unix sockets; the
-  ---     size of a tmpfs the program mounts itself, which counts as its
+  ---     stopped. So is a socket, but for a unix stream or seqpacket one
+  ---     that is connected or listening: it stays in the network it was made
+  ---     in, so the program could connect or send with it to the host's
+  ---     services, an abstract unix name's among them. Pipes and devices
+  ---     are handed as ever.
+  ---   - Not held: the size of a tmpfs the program mounts itself, which counts as its
   ---     memory does, not as `tmp`'s; and a procfs it mounts in a pid
   ---     namespace of its own, which shows what the host's /proc shows a
   ---     user (cpuinfo, meminfo, version, the sysctls it may read; writes
@@ -437,6 +445,9 @@ local record Options
   ---   process's own hard RLIMIT_NPROC fails too. Under `isolate`, with
   ---   none given, it is 4096, where the kernel counts so and this
   ---   process's hard limit allows.
+  --- - On Linux the child's OOM score is raised above this process's where
+  ---   its /proc lets it be, so where memory runs out the kernel prefers to end
+  ---   a process of the sandbox, unless this one holds far more memory.
   --- - `fds` names the only descriptors above 2 the child gets, as it
   ---   always has.
   --- - `connect` may name nodes of the machine's tailnet: `tag:db:5432`
@@ -4161,11 +4172,35 @@ local function start_relay(held: Held, opts: Options,
   return { prep = prep, channel = channel, early = early }, ""
 end
 
+--- Which limit of `held`'s policy is above this process's own hard one, which a child may not raise: "" for none.
+--- [`Hold.process_limit`] has refused such a `processes` before the start. The rest are told by the start's own refusal,
+--- since a process with CAP_SYS_RESOURCE may raise them.
+local function over_hard_limit(held: Held): string
+  local rlimits = held.sandbox.rlimits or {}
+  for _, limit in ipairs({
+      { field = "open_files", name = "nofile", resource = sys.RLIMIT_NOFILE },
+      { field = "file_bytes", name = "fsize", resource = sys.RLIMIT_FSIZE },
+      { field = "cpu_seconds", name = "cpu", resource = sys.RLIMIT_CPU },
+  }) do
+    local wanted = rlimits[limit.name]
+    local own, _ = sys.getrlimit(limit.resource)
+    if wanted ~= nil and own ~= nil and own.hard < wanted then
+      return ": limits." .. limit.field .. " " .. tostring(wanted) .. " is above this process's own hard limit, " ..
+        tostring(own.hard) .. ", which a child cannot raise"
+    end
+  end
+  return ""
+end
+
 --- What [`start`] adds to `trouble`, spawn's refusal with `errno`, to say
 --- why it may have come: "" where it knows nothing to add. `path` is the
 --- file the start ran.
 local function spawn_hint(trouble: string, errno: integer, held: Held?, argv: {string}, opts: Options,
                           path: string?, slots: {integer:integer}): string
+  if held ~= nil and errno == sys.EPERM and trouble:find(":", 1, true) == nil then
+    local over = over_hard_limit(held)
+    if over ~= "" then return over end
+  end
   if held ~= nil and held.seatbelt == true and errno == sys.ENOSYS then
     return ": this system has no sandbox_init_with_parameters, which holds a " ..
       "policy's child by Seatbelt"

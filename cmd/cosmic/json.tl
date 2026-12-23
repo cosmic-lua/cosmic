@@ -347,7 +347,7 @@ local function each_line(request: verb.Request, text: string, to: verb.Io,
   while true do
     local records, decode_trouble = reader:read(lines_held)
     if records == nil then
-      return stop((request.file or "standard input") .. ": " .. tostring(decode_trouble), bare.undone)
+      return stop((request.file or "standard input") .. ": " .. plain(tostring(decode_trouble)), bare.undone)
     end
     if records == false then break end
     for _, record in ipairs(records) do
@@ -397,7 +397,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   if request.lines then return each_line(request, text, to, complain) end
   local document, decode_trouble = Json.decode(text, { null_value = Json.null })
   if document == nil then
-    complain((request.file or "standard input") .. ": " .. tostring(decode_trouble))
+    complain((request.file or "standard input") .. ": " .. plain(tostring(decode_trouble)))
     return bare.undone
   end
   local selected, select_trouble = Json.select(document, request.query, WHOLE)

@@ -1117,6 +1117,24 @@ local function test_a_type_parameter_is_fixed_by_a_function_of_two_lists()
   -- The type found is held to the bound, and to the rest of the call.
   Programs.refused(head .. "local q = use(function(n: integer): integer? return n end)\nprint(q)\n", "bound_unmet")
   Programs.refused(head .. "local q: string? = use(mine)\nprint(q)\n", "not_assignable")
+  -- Two functions that disagree are both named, and a literal is held to what a function beside it answers.
+  local two = "local function either<T is Some>(f: function(): (T) | (nil, string), g: function(): (T) | (nil, string)): T?\n" ..
+    "  local v = f()\n  return if v ~= nil then v else g() end\nend\n" ..
+    "local function int(): (integer) | (nil, string) return 1 end\nlocal function text(): (string) | (nil, string) return \"a\" end\n"
+  Programs.says(two .. "print(either(int, text))\n", "infer_conflict", "is `integer` from argument 1 and `string` from argument 2",
+    "pass values of one type")
+  Programs.stands(two .. "print(either(int, int))\n", "1")
+  -- One written as an argument may be wider than the other, or disagree with it.
+  Programs.stands(two .. "print(either(int, function(): (number) | (nil, string) return 1.5 end))\n", "1")
+  Programs.stands(two .. "print(either(function(): (number) | (nil, string) return 1.5 end, int))\n", "1.5")
+  Programs.refused(two .. "print(either(int, function(): (string) | (nil, string) return \"a\" end))\n", "infer_conflict")
+  local orelse = head .. "local function orelse<T is Some>(f: function(integer): (T) | (nil, string), v: T): T\n  local got = f(0)\n" ..
+    "  return if got ~= nil then got else v end\nend\n"
+  Programs.stands(orelse .. "print(orelse(mine, { n = 3 }).n)\n", "3")
+  Programs.refused(orelse .. "print(orelse(mine, { n = \"x\" }).n)\n", "not_assignable")
+  -- One that holds `T`s may be wider than what the function answers.
+  Programs.stands(two .. "local function firstof<T is Some>(f: function(): (T) | (nil, string), vs: {T}): T\n  local got = f()\n" ..
+      "  return if got ~= nil then got else vs[1]! end\nend\nprint(firstof(int, { 1.5, 2.5 }))\n", "1")
   -- It does not choose among overloads, which only a declaration file has: the one that fits without it is taken.
   local lib = "local record lib\n  run: function<T is Some>(function(integer): (T) | (nil, string)): T\n" ..
     "  run: function(any): string\nend\nreturn lib\n"

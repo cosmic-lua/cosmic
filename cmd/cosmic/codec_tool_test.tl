@@ -45,15 +45,17 @@ local function test_a_failed_standard_output_write_exits_5(tmp: string)
   end
   assert(Fs.write(tmp .. "/a.tl", "-- TO" .. "DO: tidy this\nlocal x = 1\nreturn x\n"))
   assert(Fs.write(tmp .. "/b.tl", "local   x = 1\nreturn x\n"))
+  local env = Test.environment()
+  env["ANTHROPIC_API_KEY"] = "k"
   for _, words in ipairs({ { "codec", "hex" }, { "bom" }, { "bom", "--json" }, { "bom", "licenses" },
       { "bom", "cyclonedx" }, { "docs", "cosmic.fs" }, { "docs", "--json", "cosmic.fs" },
       { "uses", "--json", "Fs.read" }, { "todos", "areas" }, { "todos", "list" }, { "pack" }, { "agent", "prompt" }, { "agent", "policy" },
       { "check", "--standalone", "b.tl" },
-      { "help" }, { "--version" },
+      { "help" }, { "--version" }, { "agent", "rpc", "--sandbox", "off" },
       { "-e", "return { 1 }" } }) do
     local full = assert(Fs.open_write("/dev/full")):release()
     local started = Test.cosmic(words, {
-      cwd = tmp, stdout = full, stderr = "capture", input = "abc", timeout_ns = Clock.seconds(30),
+      cwd = tmp, stdout = full, stderr = "capture", input = "abc\n", env = env, timeout_ns = Clock.seconds(30),
     })
     local result = assert(Child.run(started.argv, started.options))
     assert(Fs.close(full))

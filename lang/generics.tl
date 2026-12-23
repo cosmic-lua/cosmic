@@ -85,7 +85,7 @@ local record Generics
     --- arguments below it gave takes the type it requires exactly (`hint`).
     fallback: mut {integer: Type}
     hint: mut {integer: Type}
-    --- What functions of several lists of results tell, in a solver of its own ([`Generics.from_lists`]); nil until one
+    --- What functions of several lists of results tell, in a solver of its own ([`Generics.settle_lists`]); nil until one
     --- is met, and in that solver.
     mut lists: Solver?
     --- Whether this is that solver.
@@ -107,11 +107,11 @@ local record Generics
   --- the type expected said; nil where nothing fixed it. A bound that disagrees with the one chosen is a conflict.
   value: function(s: Solver, index: integer): Type?
 
-  --- The type functions of several lists of results give the parameter `index`, which [`Generics.value`] has none for:
-  --- `use(read)`, where `use` takes `function(): (T) | (nil, Failure)`. Nil where they give none, or more than one that
-  --- have no type between them. Apart from the rest, since which list of the parameter a list found stands for is a
-  --- guess: it settles nothing that anything else does.
-  from_lists: function(s: Solver, index: integer): Type?
+  --- Gives each parameter that [`Generics.value`] has no type for the one that functions of several lists of results
+  --- give it: `use(read)`, where `use` takes `function(): (T) | (nil, Failure)`. Two arguments that have no type between
+  --- them are a conflict; two lists of one argument give none. Apart from the rest, since which list of the parameter a
+  --- list found stands for is a guess: it settles nothing that anything else does.
+  settle_lists: function(s: Solver)
 
   --- Whether a pattern still names a variable that [`Generics.value`] has no type for.
   unsolved: function(s: Solver, pattern: Type): boolean
@@ -673,14 +673,24 @@ function Generics.value(s: Generics.Solver, index: integer): Type?
   return upper or s.fallback[index]
 end
 
-function Generics.from_lists(s: Generics.Solver, index: integer): Type?
+function Generics.settle_lists(s: Generics.Solver)
   local lists = s.lists
-  if lists == nil then return nil end
-  local held = Generics.value(lists, index)
-  for _, c in ipairs(lists.conflicts) do
-    if c.index == index then return nil end
+  if lists == nil then return end
+  for index = 1, #s.fn.tparams do
+    if Generics.value(s, index) == nil then
+      local held = Generics.value(lists, index)
+      local found: Generics.Conflict? = nil
+      for _, c in ipairs(lists.conflicts) do
+        if found == nil and c.index == index then found = c end
+      end
+      if held ~= nil and (found == nil or found.first_at ~= found.second_at) then
+        local at = lists.lower_at[index]
+        s.lower[index] = held
+        if at ~= nil then s.lower_at[index] = at end
+        if found ~= nil then s.conflicts[#s.conflicts + 1] = found end
+      end
+    end
   end
-  return held
 end
 
 function Generics.unsolved(s: Generics.Solver, pattern: Type): boolean

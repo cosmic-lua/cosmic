@@ -869,15 +869,31 @@ end
 --- name drops: Lua keeps the first value alone of a call in parentheses, of one before the last value ([`Ctx.kept`]), and
 --- of the last value, whose lists are `lists`, where no name is left to take the rest. [`check_counts`] tells one given to a
 --- lone name.
+---
+--- The value of an `if` expression, the right operand of `or`, and `f() or nil` give the name what the call inside them
+--- kept. The left operand of another `or` drops nothing unseen: the program says what stands in for the value.
 local function check_dropped(ctx: Ctx, node: Ast.Node, n: integer, lists: {Alt}?, values: {Ast.Exp})
   for i, value in ipairs(values) do
-    local call = peel(value)
-    local expanded = call == value and i == #values
-    local several = if not expanded then ctx.kept[call.id] elseif i == n and n > 1 then lists else nil end
-    local dropped = if several ~= nil then dropping_name(ctx, node, i) else nil end
-    if several ~= nil and dropped ~= nil then
-      ValueLists.ignored(ctx, call, several, "given to " .. quoted(dropped) .. " alone it")
+    local function look(given: Ast.Exp)
+      local at = peel(given)
+      if at.kind == "IfExp" then
+        for _, arm in ipairs(at.arms) do
+          look(arm.value)
+        end
+        look(at.else_value)
+      elseif at.kind == "Binary" and at.op == "or" then
+        if peel(at.right).kind == "Nil" then look(at.left) end
+        look(at.right)
+      else
+        local expanded = at == value and i == #values
+        local several = if not expanded then ctx.kept[at.id] elseif i == n and n > 1 then lists else nil end
+        local dropped = if several ~= nil then dropping_name(ctx, node, i) else nil end
+        if several ~= nil and dropped ~= nil then
+          ValueLists.ignored(ctx, at, several, "given to " .. quoted(dropped) .. " alone it")
+        end
+      end
     end
+    look(value)
   end
 end
 

@@ -88,8 +88,8 @@
 --- Like `cosmic json` it prints no summary: its standard output is the
 --- model's words, or the events. Exit 0 is ok, 1 an ask or resume turn
 --- that was stopped or spent its budget, 2 a command line it refuses, 5 a
---- turn that failed or a session it cannot start (no credential, no such
---- session). chat and rpc go on past a failed turn, and say why on standard
+--- turn that failed, a session it cannot start (no credential, no such
+--- session) or output that was lost. chat and rpc go on past a failed turn, and say why on standard
 --- error or in its end event. Complaints go to
 --- standard error as `cosmic: agent: ...`. Its `spec`
 --- (cmd/cosmic/verb_spec.tl) is `bare`.
@@ -130,6 +130,7 @@ local Tools = require("cosmic.agent.tools")
 local Url = require("cosmic.url")
 local HeldRun = require("cosmic.sandbox.held_run")
 local bare = require("internal.build.bare")
+local logger = require("internal.build.logger")
 local verb_spec = require("cmd.cosmic.verb_spec")
 
 --- The `cosmic agent` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
@@ -289,7 +290,7 @@ local function read_all(): string?, string
 end
 
 local standard: verb.Io = {
-  out = bare.out,
+  out = logger.out,
   err = bare.err,
   read_line = read_line,
   wait = wait,
@@ -300,8 +301,8 @@ local standard: verb.Io = {
   env = Env.get,
 }
 
---- Writes `line` and its newline to standard output. A lost write goes unreported: the exit status of a
---- turn does not depend on it.
+--- Writes `line` and its newline to standard output. A lost write does not stop the turn, whose tools may be at work;
+--- the run's exit status says it ([`logger.verdict`]).
 local function say(io: verb.Io, line: string)
   local _, _ = io.out(line .. "\n")
 end
@@ -1632,7 +1633,13 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
     r.complain("the session's sandbox: " .. said)
     return bare.undone
   end
-  return result.code or (128 + (result.signal or 0))
+  local code = result.code or (128 + (result.signal or 0))
+  -- The session wrote into a pipe, and ends by SIGPIPE or well: the loss is known here alone.
+  if result.lost_output ~= nil then
+    r.complain("standard output: " .. result.lost_output)
+    if code == 0 or result.signal == sys.SIGPIPE then return bare.undone end
+  end
+  return code
 end
 
 --- `serve`: the page of one rpc session ([`cmd.cosmic.agent_serve`]). The session is
@@ -1879,7 +1886,8 @@ local SUBCOMMANDS <const>: {string: function(Run, Flags.Parsed): integer} = {
 
 --- `cosmic agent <subcommand> ...`: runs it and returns the exit code:
 --- 0 ok, 1 a turn that was stopped or spent its budget, 2 a command line
---- it refuses, 5 a request that failed or a session it cannot start.
+--- it refuses, 5 a request that failed, a session it cannot start or
+--- output that was lost.
 --- @param argv the command line, `agent` at slot 1
 --- @param io where it reads and writes; the process's own when nil
 function verb.run(argv: {string}, io?: verb.Io): integer
@@ -1999,7 +2007,7 @@ verb.spec = {
   run = function(argv: {string}): integer return verb.run(argv) end,
   bare = true,
   takes = "ask, chat, resume, rpc, serve, sessions, show, prompt, policy or worker, and its options",
-  exits = "`agent` prints the model's words or its events, and nothing after; it exits 0 when it did what was asked, 1 when a turn was stopped or spent its budget, or there is no session to show, 2 when it refuses its command line, 5 when a request failed, a file or the sessions database could not be read, a session could not start, or what `sessions`, `show`, `prompt` or `policy` prints could not be written.",
+  exits = "`agent` prints the model's words or its events, and nothing after; it exits 0 when it did what was asked, 1 when a turn was stopped or spent its budget, or there is no session to show, 2 when it refuses its command line, 5 when a request failed, a file or the sessions database could not be read, a session could not start, or what it prints could not be written.",
   passthrough = "its output is the model's words, so its exit status is the verdict (cmd/cosmic/agent_test.tl)",
 }
 

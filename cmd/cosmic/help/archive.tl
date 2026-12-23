@@ -6,7 +6,8 @@
 ---
 --- - `list <file>|-` prints one entry a line: path (a symlink's
 ---   `path -> target`), size, mode in octal, and type, separated by
----   tabs, with control bytes escaped. With `--json`, it prints an object
+---   tabs, with control bytes, bytes that are not UTF-8 and invisible
+---   characters escaped. With `--json`, it prints an object
 ---   a line (path, type, size, mode as the same octal string, mtime,
 ---   and a symlink's linkpath) for `cosmic json --lines`.
 --- - `extract <file>|- [-C dir] [member...]` unpacks into dir (default

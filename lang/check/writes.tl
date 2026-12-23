@@ -1012,11 +1012,13 @@ end
 
 --- Whether the assignment `s` calls a function between computing the key of its targets and writing them. Lua computes every
 --- target's table and key first, then the values, so a call in a value (or in a key of another target) may shorten an array
---- after `#t + 1` is computed, and the write then lands past the end. A function literal is no call: its body runs elsewhere.
+--- after `#t + 1` is computed, and the write then lands past the end. So may a comparison that may call a class's `__lt` or
+--- `__le` ([`Writes.plain_compare`]). A function literal is no call: its body runs elsewhere.
 function Writes.runs_code(s: Ast.Assign): boolean
   local calls: mut {boolean} = {}
   local function visit(node: Ast.Node)
-    if (node.kind == "Call") or (node.kind == "MethodCall") then
+    -- No local is known to be a number here: no binding has the id 0.
+    if (node.kind == "Call") or (node.kind == "MethodCall") or ((node.kind == "Binary") and not Writes.plain_compare(node, 0)) then
       calls[#calls + 1] = true
     elseif node.kind ~= "FunctionLit" then
       Ast.children(node, visit)
@@ -1038,9 +1040,9 @@ end
 function Writes.report_hole(ctx: Ctx, vals: Values, p: Pending, shown: boolean)
   local target = p.target
   if Writes.is_append(target) then
-    report(ctx, "array_hole", target, subject(ctx, target) .. " is written by a statement that calls a function, which " ..
-        "may shorten the array " .. p.owner .. " after the key is computed and leave a hole",
-      "call first and write after: `local v = f()`, then `" .. text_of(ctx, target) .. " = v`", { show(ctx, p.base) })
+    report(ctx, "array_hole", target, subject(ctx, target) .. " is written by a statement that calls a function or " ..
+        "compares values of a class, which may shorten the array " .. p.owner .. " after the key is computed and leave a hole",
+      "take the value first and write after: `local v = <value>`, then `" .. text_of(ctx, target) .. " = v`", { show(ctx, p.base) })
   else
     local t = text_of(ctx, target.object)
     local key, object = peel(target.key), peel(target.object)

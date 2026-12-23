@@ -233,6 +233,12 @@ local function test_one_unread_name_drops_no_failure_beside_another_value()
   refused("local _n: integer? = 1\nprint(_n)\n_n = parse(\"x\")\n", "failure_ignored")
   refused("local _n: integer? = 1\nfor _ = 1, 2 do\n  print(_n)\nend\nfor _ = 1, 2 do\n  _n = parse(\"x\")\nend\n", "failure_ignored")
   refused("for _ = 1, 2 do\n  local _n: integer? = 1\n  print(_n)\n  _n = parse(\"x\")\nend\n", "failure_ignored")
+  -- An `if` expression, the right of `or`, and `or nil` hand on what the call inside them kept.
+  refused("local n = 1\nlocal _ = if n > 0 then parse(\"x\") else 1 end\n", "failure_ignored")
+  refused("local n = 1\nlocal _ = if n > 0 then 1 elseif n > -1 then (parse(\"x\")) else parse(\"y\") end\n", "failure_ignored failure_ignored")
+  refused("local _ = parse(\"x\") or nil\n", "failure_ignored")
+  refused("local _ = parse(\"x\") or parse(\"y\")\n", "failure_ignored")
+  stands("local n = 1\nlocal _n = if n > 1 then parse(\"x\") else 1 end\nprint(_n)\n", "1")
   -- One that a later statement, the next pass of a loop or a function reads is kept.
   stands("local _, x = parse(\"x\"), 1\nprint(_, x)\n", "nil\t1")
   stands("local _n: integer? = 1\nprint(_n)\n_n = parse(\"x\")\nprint(_n)\n", "1,nil")
