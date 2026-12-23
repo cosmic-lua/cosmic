@@ -48,6 +48,10 @@ local class Measure
   mut waiting: boolean
   --- The caller's Reader is asked for more of the request's body.
   mut asking: boolean
+  --- How much of the request's body is queued and not yet taken by the
+  --- peer, where a queue holds it: the peer is waited for while there is
+  --- any, whatever the Reader does.
+  mut unsent: integer
   --- What `waited` was when the stretch being averaged began, and `moved`
   --- then.
   mut since: integer
@@ -57,7 +61,9 @@ local class Measure
 
   --- Brings `waited` up to `now`.
   function tick(self, now: integer)
-    if self.waiting and not self.asking then self.waited = self.waited + (now - self.seen) end
+    if self.waiting and (not self.asking or self.unsent > 0) then
+      self.waited = self.waited + (now - self.seen)
+    end
     self.seen = now
   end
 
@@ -85,6 +91,18 @@ local class Measure
     self.asking = false
   end
 
+  --- `n` bytes of the body are queued.
+  function queue(self, n: integer)
+    self:tick(Clock.monotonic_ns())
+    self.unsent = self.unsent + n
+  end
+
+  --- The peer took `n` of the bytes queued.
+  function took(self, n: integer)
+    self:tick(Clock.monotonic_ns())
+    self.unsent, self.moved = self.unsent - n, self.moved + n
+  end
+
   --- Whether the transfer is within its limits at `now`; nil and why not.
   function holds(self, now: integer): (true) | (nil, Failure)
     self:tick(now)
@@ -108,7 +126,9 @@ local class Measure
   --- `now` too, has anything new to say; nil for ever.
   function patience(self, now: integer): integer?
     local rest = self.window
-    if rest ~= nil and not self.asking then rest = self.since + rest - self.waited end
+    if rest ~= nil and (not self.asking or self.unsent > 0) then
+      rest = self.since + rest - self.waited
+    end
     local deadline = self.limits.deadline
     if deadline ~= nil and (rest == nil or deadline - now < rest) then rest = deadline - now end
     if rest == nil then return nil end
@@ -122,7 +142,7 @@ function Meter.new(limits: Meter.Limits, now: integer): Meter.Gauge
   local guarded = limits.low_speed_bytes > 0 and limits.low_speed_ns > 0
   local meter: Measure = {
     limits = limits, window = if guarded then math.min(WINDOW_NS, limits.low_speed_ns) else nil end, moved = 0,
-    waited = 0, seen = now, waiting = true, asking = false, since = 0, before = 0, slow_ns = 0,
+    waited = 0, seen = now, waiting = true, asking = false, unsent = 0, since = 0, before = 0, slow_ns = 0,
   }
   return meter
 end

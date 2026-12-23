@@ -790,14 +790,15 @@ local class Stuck is Stream.Writer
   end
 end
 
---- A Writer to `conn` that takes 400 KB a second, and at least
+--- A Writer to `conn` that takes a byte every `byte_ns`, and at least
 --- `least_ns` for each write.
 local class Slow is Stream.Writer
   conn: Net.Conn
   least_ns: integer
+  byte_ns: integer
 
   function write(self, data: string): (true) | (nil, Failure)
-    local slept, why = Clock.sleep(math.max(#data * 2500, self.least_ns))
+    local slept, why = Clock.sleep(math.max(#data * self.byte_ns, self.least_ns))
     if not slept then return nil, why end
     return self.conn:write(data)
   end
@@ -811,10 +812,10 @@ local class Slow is Stream.Writer
   end
 end
 
---- An upload that moves is not cut by `low_speed_bytes`, though all that
---- the client had queued of it takes longer than `low_speed_ns` to go.
-local function test_a_slow_upload_that_moves_is_no_stall()
-  local body = ("u"):rep(512 * 1024)
+--- Sends a body of `size` bytes to a server that takes one every
+--- `byte_ns`, held to `low_bytes` a second over `low_ns`.
+local function slow_upload(size: integer, byte_ns: integer, low_bytes: integer, low_ns: integer)
+  local body = ("u"):rep(size)
   exchange(function(conn: Net.Conn)
     local p = handshake(conn, { { 0x4, #body } })
     send(p, H2.WINDOW_UPDATE, 0, 0, string.pack(">I4", #body))
@@ -825,11 +826,46 @@ local function test_a_slow_upload_that_moves_is_no_stall()
   end, function(client: H2.Client)
     assert(client:ping(LIMIT))
     local response <close> = assert(client:request({ method = "PUT", path = "/", authority = "a", body = body,
-      low_speed_bytes = 1000, low_speed_ns = Clock.ms(300) }))
+      low_speed_bytes = low_bytes, low_speed_ns = low_ns }))
     assert(response.status == 200)
   end, nil, nil, function(conn: Net.Conn): Stream.Writer
-    local slow: Slow = { conn = conn, least_ns = 0 }
+    local slow: Slow = { conn = conn, least_ns = 0, byte_ns = byte_ns }
     return slow
+  end)
+end
+
+--- An upload that moves is not cut by `low_speed_bytes`, though all that
+--- the client had queued of it takes longer than `low_speed_ns` to go.
+local function test_a_slow_upload_that_moves_is_no_stall()
+  slow_upload(512 * 1024, 2500, 1000, Clock.ms(300))
+  -- The first piece of a body is a small one: 64 KiB would take 1.6 s.
+  slow_upload(64 * 1024, 25000, 10000, Clock.seconds(1))
+end
+
+--- A Reader that gives a byte every 50 ms, without end.
+local class Drip is Stream.Reader
+  function read(self, _max_bytes?: integer): (string | false) | (nil, Failure)
+    local slept, why = Clock.sleep(Clock.ms(50))
+    if not slept then return nil, why end
+    return "u"
+  end
+
+  function close(self): (true) | (nil, Failure)
+    return true
+  end
+end
+
+--- A server that stops taking bytes is found while the caller's Reader is
+--- still giving some: those queued wait for the server.
+local function test_a_stuck_write_is_a_stall_though_the_body_still_comes()
+  Poll.run(function()
+    local source: Fed = { data = H2.frame({ type = H2.SETTINGS, flags = 0, stream = 0, payload = "" }), at = 1, wake = Poll.notifier(), skip = nil }
+    local sink: Stuck = { wake = Poll.notifier() }
+    local client <close> = H2.client(source, sink)
+    local drip: Drip = { skip = nil }
+    local response, why = client:request({ method = "PUT", path = "/", authority = "a", body = drip,
+      low_speed_bytes = 1000, low_speed_ns = Clock.ms(300), timeout_ns = Clock.seconds(5) })
+    assert(response == nil and why.message:find("low_speed_bytes", 1, true) ~= nil, tostring(why))
   end)
 end
 
@@ -900,7 +936,7 @@ local function test_a_body_slow_to_come_from_the_caller_is_no_stall()
       low_speed_bytes = 1, low_speed_ns = Clock.ms(500) }))
     assert(response.status == 200)
   end, nil, nil, function(conn: Net.Conn): Stream.Writer
-    local slow: Slow = { conn = conn, least_ns = Clock.ms(200) }
+    local slow: Slow = { conn = conn, least_ns = Clock.ms(200), byte_ns = 2500 }
     return slow
   end)
 end

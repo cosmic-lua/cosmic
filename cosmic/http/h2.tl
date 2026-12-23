@@ -1195,7 +1195,7 @@ local function credit(loaded: {H2.Load}, first: integer, to: integer): integer
   while i <= #loaded do
     local part = loaded[i]!
     local gone = math.max(0, math.min(to - part.from, part.bytes))
-    part.meter.moved = part.meter.moved + gone - part.counted
+    part.meter:took(gone - part.counted)
     part.counted = gone
     if gone < part.bytes then break end
     i = i + 1
@@ -1223,7 +1223,9 @@ local function run_writer(c: Connection)
         local piece = if whole then data else data:sub(at, at + most - 1) end
         local began = Clock.monotonic_ns()
         ok, why = c.writer:write(piece)
-        most = if Clock.monotonic_ns() - began < SLOW_WRITE_NS then MOST_PIECE else PIECE end
+        if #loaded > 0 and #piece >= PIECE then
+          most = if Clock.monotonic_ns() - began < SLOW_WRITE_NS then MOST_PIECE else PIECE end
+        end
         if ok then
           n = credit(loaded, n, at + #piece - 1)
         end
@@ -1350,6 +1352,7 @@ local function send_body(c: Connection, x: H2.Exchange, source: Stream.Reader?, 
       x.send_window = x.send_window - n
       local last = at > #pending and drained
       Steps.enqueue(c, frame_bytes(H2.DATA, if last then H2.END_STREAM else 0 end, x.id, piece))
+      x.meter:queue(n)
       c.loaded[#c.loaded + 1] = { meter = x.meter, from = c.queued - n, bytes = n, counted = 0 }
       if last then
         x.sent_end = true
