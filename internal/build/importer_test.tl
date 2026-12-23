@@ -899,6 +899,16 @@ local function test_a_stage_of_the_module_itself_is_no_other_module()
   assert(importer_fixture.compile_fixture((assert(write_fixture("stage-of-its-init", { ["site/own/init.tl"] = text })))))
 end
 
+--- A template that fills as its module loads cannot name a stage of that module: the stage would load the module again,
+--- and overflow the stack.
+local function test_a_stage_of_the_module_itself_used_as_it_loads_is_refused()
+  local text = "local Template = require(\"cosmic.template\")\nlocal record Own\nend\n" ..
+    "function Own.up(s: string): string\n  return s:upper()\nend\n" ..
+    "local title = Template.text(\"{{.s | site.own.up}}\", { s = \"a\" })\nprint(title)\nreturn Own\n"
+  local _, why = importer_fixture.compile_fixture((assert(write_fixture("stage-at-load", { ["site/own.tl"] = text }))))
+  assert(why:find("site/own.tl:7:", 1, true) ~= nil and why:find("is not loaded yet", 1, true) ~= nil, why)
+end
+
 --- Mutually recursive declaration types are valid input to the checker. A
 --- cache key closes over the graph without rejecting that cycle itself.
 local function test_declaration_dependency_keys_allow_cycles()
