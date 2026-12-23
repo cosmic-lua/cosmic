@@ -1,0 +1,81 @@
+diff --git a/cmd/cosmic/archive.tl b/cmd/cosmic/archive.tl
+index 7faf455a..18b6faef 100644
+--- a/cmd/cosmic/archive.tl
++++ b/cmd/cosmic/archive.tl
+@@ -206,9 +206,10 @@ end
+ --- A name written as [`bare.escape`] does with `named`: a backslash, tab,
+ --- newline or return as \\, \t, \n or \r and any other control byte as
+ --- \xHH, so a name never breaks a line or a column (`cosmic sql` escapes a
+---- cell the same way).
++--- cell the same way). A byte that is no UTF-8 and a character that hides or
++--- reorders text are \xHH too: the archive's maker chose the name.
+ local function escaped(text: string): string
+-  return bare.escape(text, { named = true })
++  return bare.escape(text, { named = true, strict_utf8 = true })
+ end
+ 
+ ------------------------------------------------------------------
+diff --git a/cmd/cosmic/archive_test.tl b/cmd/cosmic/archive_test.tl
+index b1c194ea..5f3eb72d 100644
+--- a/cmd/cosmic/archive_test.tl
++++ b/cmd/cosmic/archive_test.tl
+@@ -179,11 +179,12 @@ end
+ 
+ local function test_list_shows_a_symlink_and_escapes_a_name(tmp: string)
+   local path = make_tar(tmp .. "/l.tar", { file_member("t.txt", "x"), link_member("ln", "t.txt"),
+-    file_member("odd\tname\n", "y") })
++    file_member("odd\tname\n", "y"), file_member("a\u{202E}b\u{E9}", "z") })
+   local ran = run({ "list", path })
+   assert(ran.code == 0, ran.err)
+   assert(ran.out:find("ln -> t.txt\t0\t", 1, true), ran.out)
+   assert(ran.out:find("odd\\tname\\n\t1\t", 1, true), ran.out)
++  assert(ran.out:find("a\\xE2\\x80\\xAEb\u{E9}\t1\t", 1, true), ran.out)
+   local json = rows_of(run({ "list", "--json", path }).out)
+   assert(support.nth(json, 2).linkpath == "t.txt" and support.nth(json, 2).type == "symlink")
+   assert(support.nth(json, 3).path == "odd\tname\n")
+diff --git a/cmd/cosmic/fetch.tl b/cmd/cosmic/fetch.tl
+index 257371ee..95f0ad7d 100644
+--- a/cmd/cosmic/fetch.tl
++++ b/cmd/cosmic/fetch.tl
+@@ -223,9 +223,10 @@ end
+ --- newline passes because it is harmless here: header lines are split
+ --- at it, and `fetch head` splits a joined Set-Cookie value at it and
+ --- prefixes each piece with the header name, so a newline never starts a
+---- line the server chose.
++--- line the server chose. A byte that is no UTF-8 and a character that hides
++--- or reorders text are written so too.
+ local function escaped(text: string): string
+-  return bare.escape(text, { keep_tab_newline = true })
++  return bare.escape(text, { keep_tab_newline = true, strict_utf8 = true })
+ end
+ 
+ local standard: verb.Io = { out = bare.out, err = bare.err }
+diff --git a/cmd/cosmic/fetch_test.tl b/cmd/cosmic/fetch_test.tl
+index 3f72e2dc..596b1ec0 100644
+--- a/cmd/cosmic/fetch_test.tl
++++ b/cmd/cosmic/fetch_test.tl
+@@ -153,8 +153,9 @@ local function test_a_redirect_loop_fails()
+ end
+ 
+ local function test_head_prints_the_status_and_headers()
+-  local ran = run({ "head", url }, { reply("200 OK", "X-One: 1\r\nA-Two: b\r\n", "body") })
++  local ran = run({ "head", url }, { reply("200 OK", "X-One: 1\r\nA-Two: b\r\nX-Turned: \u{202E}\u{E9}\r\n", "body") })
+   assert(ran.code == 0, ran.err)
++  assert(ran.out:find("x-turned: \\xE2\\x80\\xAE\u{E9}\n", 1, true), ran.out)
+   assert(ran.out:find("^HTTP 200\n"), ran.out)
+   assert(ran.out:find("x-one: 1\n", 1, true) and ran.out:find("a-two: b\n", 1, true), ran.out)
+   local a_two, x_one = ran.out:find("a-two", 1, true), ran.out:find("x-one", 1, true)
+diff --git a/cmd/cosmic/help/archive.tl b/cmd/cosmic/help/archive.tl
+index 3b1e7808..cc90f817 100644
+--- a/cmd/cosmic/help/archive.tl
++++ b/cmd/cosmic/help/archive.tl
+@@ -6,7 +6,8 @@
+ ---
+ --- - `list <file>|-` prints one entry a line: path (a symlink's
+ ---   `path -> target`), size, mode in octal, and type, separated by
+----   tabs, with control bytes escaped. With `--json`, it prints an object
++---   tabs, with control bytes, bytes that are not UTF-8 and invisible
++---   characters escaped. With `--json`, it prints an object
+ ---   a line (path, type, size, mode as the same octal string, mtime,
+ ---   and a symlink's linkpath) for `cosmic json --lines`.
+ --- - `extract <file>|- [-C dir] [member...]` unpacks into dir (default

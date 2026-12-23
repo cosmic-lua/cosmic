@@ -396,6 +396,33 @@ local function test_a_matching_branch_makes_up_for_one_that_ran_out_of_levels()
   assert(not ok and assert(why).message:find("nested past 64", 1, true) ~= nil)
 end
 
+--- The first member to fail by the order of the names is the one reported: where the schema names them all, or not all, or
+--- far more than there are, or refuses the rest.
+local function test_the_first_failure_of_an_object_does_not_change()
+  local named: mut {string} = {}
+  local held: mut {string} = {}
+  for i = 1, 40 do
+    named[#named + 1] = ('"m%02d":{"type":"integer"}'):format(41 - i)
+    held[#held + 1] = ('"m%02d":%s'):format((i * 7) % 41, if (i * 7) % 41 < 5 then "1" else '"x"' end)
+  end
+  local properties = '"properties":{' .. table.concat(named, ",") .. "}"
+  local all = "{" .. table.concat(held, ",")
+  local cases: {{string}} = {
+    { "{" .. properties .. "}", all .. "}", "/m05" },
+    { "{" .. properties .. "}", all .. ',"a":1}', "/m05" },
+    { "{" .. properties .. "}", '{"m09":"x","m07":"x"}', "/m07" },
+    { "{" .. properties .. ',"additionalProperties":false}', all .. "}", "/m05" },
+    { "{" .. properties .. ',"additionalProperties":false}', all .. ',"m04a":1}', "/m04a" },
+    { "{" .. properties .. ',"additionalProperties":{"type":"null"}}', all .. ',"m05a":1}', "/m05" },
+  }
+  for i, case in ipairs(cases) do
+    local ok, why = schema_of(case[1]!):check(decoded(case[2]!))
+    assert(not ok and assert(why).path == case[3], tostring(i) .. ": " .. tostring(why))
+  end
+  local refused, bad = JsonSchema.compile(decoded('{"properties":{"d":1,"c":1,"b":1,"a":1,"e":1}}'))
+  assert(refused == nil and assert(bad).path == "/properties/a", tostring(bad))
+end
+
 --- Every check of an object reads all its names, so they count as steps: two branches that hold one another double the
 --- checks of a wide object at each level above it.
 local function test_the_names_of_a_wide_object_count_as_steps()
@@ -409,6 +436,24 @@ local function test_the_names_of_a_wide_object_count_as_steps()
   local value = decoded(('{"a":1,"b":1,"n":'):rep(10) .. "{" .. table.concat(wide, ",") .. "}" .. ("}"):rep(10))
   local ok, why = s:check(value)
   assert(not ok and assert(why).message:find("steps", 1, true) ~= nil, tostring(why))
+end
+
+--- What a value holds counts as a level whatever it is, so `not` never judges a value that was not read to its end.
+local function test_a_scalar_past_the_deepest_level_is_refused()
+  local function read(text: string): Json.Value return Json.decode(text, { max_depth = 80 })! end
+  for _, scalar in ipairs({ "1", '"x"', "true", "[]" }) do
+    for name, around in pairs({ array = { "[", "]" }, object = { '{"n":', "}" } }) do
+      local function nested(levels: integer): string
+        return around[1]!:rep(levels) .. scalar .. around[2]!:rep(levels)
+      end
+      local deep = nested(65)
+      for _, schema in ipairs({ "true", "{}", '{"not":{"const":' .. deep .. "}}" }) do
+        local ok, why = JsonSchema.compile(read(schema))!:check(read(deep))
+        assert(not ok and assert(why).message:find("nested past 64", 1, true) ~= nil, name .. " of " .. scalar)
+      end
+      assert(JsonSchema.compile(read("{}"))!:check(read(nested(64))), name .. " of " .. scalar)
+    end
+  end
 end
 
 local function test_a_value_nested_too_deep_fails()

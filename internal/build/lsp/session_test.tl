@@ -1099,7 +1099,9 @@ local function test_a_policy_outside_a_test_is_refused_and_nothing_else()
   local refused = only(nth(served(root, { initialize(root), open(root, "it.tl", text) }), 1))
   assert(refused.message:find("only a test or example module declares what its tests read", 1, true),
     refused.message)
-  assert(edge(refused, "start").line == 2, tostring(edge(refused, "start").line))
+  local start, stop = edge(refused, "start"), edge(refused, "end")
+  assert(start.line == 2 and start.character == 0, tostring(start.line) .. ":" .. tostring(start.character))
+  assert(stop.line == 2 and stop.character == 42, tostring(stop.line) .. ":" .. tostring(stop.character))
 end
 
 local function test_a_policy_the_build_refuses_is_all_a_test_publishes()
