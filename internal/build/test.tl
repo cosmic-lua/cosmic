@@ -2032,9 +2032,9 @@ local function hold_checkout(ctx: Run): integer?
       return code
     end
   end
-  -- Read here, where the guard found the binary to be of the text the tree holds: an edit made while the tests run is
-  -- not in the core whose lines they hit. A test of the runner stands a project in for cosmic's tree by copying the
-  -- core's C under core/ (internal/build/sandboxed_verdicts_test.tl).
+  -- Read here, just after the guard found the binary to be of the tree's staged text: an edit made while the tests run
+  -- is not in the core whose lines they hit. A test of the runner, whose tree has no guard, stands a project in for
+  -- cosmic's tree by copying the core's C under core/ (internal/build/sandboxed_verdicts_test.tl).
   if standing.own or Env.read("COSMIC_TEST_DISPATCH_CHECK") == "1" then
     ctx.c_texts = c_functions.texts(root, Coverage.native_functions())
   end
