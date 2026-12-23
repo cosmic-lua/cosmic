@@ -155,8 +155,11 @@ local record Shared
   mut bounded: boolean
 end
 
---- The shared rows' table, named by its format's version.
-local shared_table <const> = "check_memo_v1"
+--- The shared rows' table, named by its format's version, which ci/checks_seal.tl names too.
+local shared_table <const> = "check_memo_v2"
+
+--- The shared rows' table of the format before, which kept each row whole in its key.
+local shared_before <const> = "check_memo_v1"
 
 --- How long a shared row no run uses is kept, as a shared compile is.
 local kept_ns <const> = shared_sqlite.KEPT_NS
@@ -316,10 +319,17 @@ function check_memo.share(path: string?, sharing?: check_memo.Sharing): boolean,
   local held, held_trouble = private(path)
   if not held then return false, held_trouble end
   local db, trouble = shared_sqlite.open(path, function(handle: Sqlite.Handle): boolean, string
+    -- A table of rowids, as a checkout's own is ([`check_memo.prepare`]), so that a lookup reads no other row's value.
     local made, made_trouble = handle:exec("CREATE TABLE IF NOT EXISTS " .. shared_table .. " (code TEXT NOT NULL, " ..
         "kind TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, used_ns INTEGER NOT NULL, " ..
-        "PRIMARY KEY (code, kind, key)) WITHOUT ROWID")
+        "UNIQUE (code, kind, key))")
     if not made then return false, tostring(made_trouble) end
+    -- Only a checkout of older code reads it, which makes its rows again. Tried without waiting: where another run
+    -- holds the file, a later run drops it. A damaged one fails the open, for the caller to mend the file.
+    handle:busy_timeout(0)
+    local dropped, drop_why = handle:exec("DROP TABLE IF EXISTS " .. shared_before)
+    handle:busy_timeout(shared_wait_ns)
+    if not dropped and drop_why.code == Sqlite.CORRUPT then return false, tostring(drop_why) end
     return true, ""
   end, shared_wait_ns)
   if db == nil then
@@ -370,10 +380,10 @@ local function settle(open: Shared, kind: string, now_ns: integer): boolean, Fai
   local aged, aged_why = db:run("DELETE FROM " .. shared_table .. " WHERE used_ns < ?1",
     { { integer = now_ns - kept_ns } })
   if not aged then return false, aged_why end
-  local bounded, bounded_why = db:run("DELETE FROM " .. shared_table .. " WHERE (code, kind, key) IN (SELECT code, kind, " ..
-      "key FROM (SELECT code, kind, key, sum(length(CAST(code AS BLOB)) + length(CAST(kind AS BLOB)) + " ..
-      "length(CAST(key AS BLOB)) + length(CAST(value AS BLOB))) OVER (ORDER BY used_ns DESC, code, kind, key) " ..
-      "AS held FROM " .. shared_table .. ") WHERE held > ?1)", { { integer = open.kept_bytes } })
+  local bounded, bounded_why = db:run("DELETE FROM " .. shared_table .. " WHERE rowid IN (SELECT id FROM (SELECT rowid AS id, " ..
+      "sum(octet_length(code) + octet_length(kind) + octet_length(key) + octet_length(value)) " ..
+      "OVER (ORDER BY used_ns DESC, code, kind, key) AS held FROM " .. shared_table .. ") WHERE held > ?1)",
+    { { integer = open.kept_bytes } })
   if not bounded then return false, bounded_why end
   return true, nil
 end

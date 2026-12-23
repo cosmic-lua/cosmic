@@ -3,8 +3,8 @@ local ChecksSeal = require("ci.checks_seal")
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 
-local CREATE <const> = "CREATE TABLE check_memo_v1 (code TEXT NOT NULL, kind TEXT NOT NULL, key TEXT NOT NULL, " ..
-  "value TEXT NOT NULL, used_ns INTEGER NOT NULL, PRIMARY KEY (code, kind, key)) WITHOUT ROWID"
+local CREATE <const> = "CREATE TABLE check_memo_v2 (code TEXT NOT NULL, kind TEXT NOT NULL, key TEXT NOT NULL, " ..
+  "value TEXT NOT NULL, used_ns INTEGER NOT NULL, UNIQUE (code, kind, key))"
 
 --- A memo at `path` in write-ahead mode whose rows, used at the seconds `used`, are all in its `-wal` file: copied
 --- while the run that wrote them still had it open, as a run of `cosmic fix` leaves it.
@@ -15,7 +15,7 @@ local function memo_in_wal(path: string, used: {integer})
   assert(db:exec("PRAGMA wal_autocheckpoint = 0"))
   assert(db:exec(CREATE))
   for i, seconds in ipairs(used) do
-    assert(db:run("INSERT INTO check_memo_v1 VALUES ('c', 'checked', ?1, 'v', ?2)",
+    assert(db:run("INSERT INTO check_memo_v2 VALUES ('c', 'checked', ?1, 'v', ?2)",
       { { text = "k" .. tostring(i) }, { integer = seconds * 1000000000 } }))
   end
   assert(Fs.write(path, (assert(Fs.read(live)))))
@@ -26,7 +26,7 @@ end
 local function keys(path: string): string
   local db = assert(Sqlite.open(path))
   local out: mut {string} = {}
-  for _, row in ipairs((assert(db:rows("SELECT key FROM check_memo_v1 ORDER BY key")))) do
+  for _, row in ipairs((assert(db:rows("SELECT key FROM check_memo_v2 ORDER BY key")))) do
     out[#out + 1] = row:text(1)
   end
   assert(db:close())
@@ -60,7 +60,7 @@ local function test_what_is_no_memo_is_refused(tmp: string)
   assert(db:exec("CREATE TABLE elsewhere (a TEXT)"))
   assert(db:close())
   local said = ChecksSeal.seal(other)
-  assert(said.code == 1 and said.err:find("no table check_memo_v1", 1, true) ~= nil, said.err)
+  assert(said.code == 1 and said.err:find("no table check_memo_v2", 1, true) ~= nil, said.err)
   memo_in_wal(tmp .. "/old.db", { 100 })
   said = ChecksSeal.seal(tmp .. "/old.db", 200)
   assert(said.code == 1 and said.err:find("no row", 1, true) ~= nil, said.err)

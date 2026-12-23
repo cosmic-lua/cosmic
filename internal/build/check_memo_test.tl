@@ -179,9 +179,9 @@ local function test_a_row_one_checkout_wrote_stands_in_another_of_the_same_code(
   check_memo.finish(first, "c")
   -- Neither written there, nor taken where the file holds one.
   local file = assert(Sqlite.open(path, { writable = true }))
-  local written = assert(assert(file:rows("SELECT count(*) FROM check_memo_v1 WHERE kind = 'read'"))[1])
+  local written = assert(assert(file:rows("SELECT count(*) FROM check_memo_v2 WHERE kind = 'read'"))[1])
   assert(written:integer(1) == 0, "a row of a kind no checkout shares was written to the shared file")
-  assert(file:run("INSERT INTO check_memo_v1 (code, kind, key, value, used_ns) VALUES ('a', 'read', 'two', 'x', 1)"))
+  assert(file:run("INSERT INTO check_memo_v2 (code, kind, key, value, used_ns) VALUES ('a', 'read', 'two', 'x', 1)"))
   assert(file:close())
   local second = assert(Sqlite.memory())
   assert(check_memo.prepare(second, "c"))
@@ -241,6 +241,62 @@ local function test_a_row_answered_by_the_checkouts_own_memo_is_not_shared(tmp: 
   assert(not check_memo.share(nil))
   assert(own:close())
   assert(fresh:close())
+end
+
+--- The shared rows stand in a table of rowids, and the table of the format before goes as the file is opened.
+local function test_the_shared_rows_of_the_format_before_go(tmp: string)
+  local path = tmp .. "/checks.db"
+  local before = assert(Sqlite.open(path, { writable = true }))
+  assert(before:exec("CREATE TABLE check_memo_v1 (code TEXT NOT NULL, kind TEXT NOT NULL, key TEXT NOT NULL, " ..
+      "value TEXT NOT NULL, used_ns INTEGER NOT NULL, PRIMARY KEY (code, kind, key)) WITHOUT ROWID"))
+  assert(before:close())
+  assert(sys.chmod(path, 0x180))
+  assert(check_memo.share(path, { code = "a" }))
+  assert(not check_memo.share(nil))
+  local file = assert(Sqlite.open(path))
+  local tables = assert(file:rows("SELECT name, sql FROM sqlite_schema WHERE type = 'table'"))
+  assert(file:close())
+  assert(#tables == 1, "the table of the format before was kept")
+  local only = tables[1]!
+  assert(only:text(1) == "check_memo_v2" and only:text(2):find("WITHOUT ROWID", 1, true) == nil, only:text(2))
+end
+
+--- Where another run holds the file, the table of the format before stays for a later run, and rows are shared.
+local function test_a_held_shared_file_keeps_the_format_before(tmp: string)
+  local path = tmp .. "/checks.db"
+  assert(check_memo.share(path, { code = "a" }))
+  assert(not check_memo.share(nil))
+  local other = assert(Sqlite.open(path, { writable = true }))
+  assert(other:exec("CREATE TABLE check_memo_v1 (code TEXT)"))
+  assert(other:exec("BEGIN IMMEDIATE"))
+  assert(check_memo.share(path, { code = "a" }))
+  assert(not check_memo.share(nil))
+  assert(other:exec("COMMIT"))
+  local function kept(): boolean
+    return #assert(other:rows("SELECT 1 FROM sqlite_schema WHERE name = 'check_memo_v1'")) == 1
+  end
+  assert(kept(), "the table was dropped under another run's lock")
+  assert(check_memo.share(path, { code = "a" }))
+  assert(not check_memo.share(nil))
+  assert(not kept(), "a later run kept the table")
+  assert(other:close())
+end
+
+--- A file whose table of the format before is damaged is emptied as it is opened, and the next run shares through it.
+local function test_a_damaged_format_before_has_the_file_emptied(tmp: string)
+  local path = tmp .. "/checks.db"
+  assert(check_memo.share(path, { code = "a" }))
+  assert(not check_memo.share(nil))
+  local before = assert(Sqlite.open(path, { writable = true }))
+  assert(before:exec("CREATE TABLE check_memo_v1 (code TEXT)"))
+  local rows = assert(before:rows("SELECT rootpage FROM sqlite_schema WHERE name = 'check_memo_v1'"))
+  local page = rows[1]!:integer(1)
+  assert(before:close())
+  local bytes = assert(Fs.read(path))
+  assert(Fs.write(path, bytes:sub(1, (page - 1) * 4096) .. ("\xff"):rep(4096) .. bytes:sub(page * 4096 + 1)))
+  assert(not check_memo.share(path, { code = "a" }), "a file with a damaged table was opened")
+  assert(check_memo.share(path, { code = "a" }), "the damaged file was not emptied")
+  assert(not check_memo.share(nil))
 end
 
 --- One run of a checkout that shares its rows through `path` at the time `now`, keeping `kept_bytes`: the keys of

@@ -1,7 +1,7 @@
 --- The memo of the tree checks main's push made, sealed for its save (ci.yml's
 --- "save the tree checks' memo"), which the next pull requests and
 --- trains restore. The memo is the shared rows of the candidate's
---- internal/build/check_memo.tl (its table `check_memo_v1`), in `checks.db` of
+--- internal/build/check_memo.tl (its table `check_memo_v2`), in `checks.db` of
 --- the cache directory. A run of the format check writes them in write-ahead
 --- mode and exits with them still in the `-wal` file beside it, which the
 --- cache does not carry.
@@ -26,7 +26,7 @@ local record ChecksSeal
 end
 
 --- The shared rows' table, as internal/build/check_memo.tl names it.
-local TABLE <const> = "check_memo_v1"
+local TABLE <const> = "check_memo_v2"
 
 --- Seals the memo at `path`, keeping the rows used at or after `since_s` (all of them where nil). 1 where the file
 --- is no usable memo, 2 where `path` is not absolute, else 0.
