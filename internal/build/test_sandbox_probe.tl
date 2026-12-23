@@ -98,7 +98,7 @@ end
 --- a host whose root is one pivot_root(2) refuses to leave (an initramfs).
 local host_limits <const>: {string} = {
   "Operation not permitted", "Permission denied", "not implemented", "Landlock is not available", "Landlock ABI",
-  "network namespace was refused", "own /proc was refused", "an idmapped mount of ",
+  "network namespace was refused", "own /proc was refused", "this user namespace maps no ", "an idmapped mount of ",
 }
 
 --- Whether `trouble` names a limit of the host rather than a defect.

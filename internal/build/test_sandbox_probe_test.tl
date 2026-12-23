@@ -46,6 +46,7 @@ local function test_what_the_host_refuses_is_its_limit()
       "child: start: this sandbox's own /proc was refused (Invalid argument): a container's runtime masks parts of /proc",
       "child: start: Function not implemented: a policy is held by Landlock and seccomp, which only Linux gives",
       "child: start: an idmapped mount of /tmp/cosmic-sandbox-probe-x was refused (Invalid argument): the file system",
+      "child: this user namespace maps no run of 4096 ids ending at 100000",
       "child: start: Landlock is not available here (Not supported): the kernel needs CONFIG_SECURITY_LANDLOCK",
   }) do
     local answer = test_sandbox_probe.refused(said, filters)
