@@ -163,6 +163,13 @@ local function test_what_a_descriptor_holds_is_removed_where_it_was_moved(tmp: s
   assert(sys.remove_held(empty, root .. "/a/empty"))
   assert(Fs.read(root .. "/b/file") == "another" and not assert(Fs.status(root .. "/b/moved")).exists)
   assert(assert(Fs.status(root .. "/a/empty")).is_dir and not assert(Fs.status(root .. "/b/empty")).exists)
+  -- Of a file with a second link, the name it was opened by goes and the other stays.
+  assert(Fs.write(root .. "/first", "linked"))
+  local linked = assert(sys.open(root .. "/first", sys.O_RDONLY))
+  assert(sys.link(root .. "/first", root .. "/second"))
+  assert(sys.remove_held(linked, root .. "/first"))
+  assert(sys.close(linked))
+  assert(not assert(Fs.status(root .. "/first")).exists and Fs.read(root .. "/second") == "linked")
   local _, _, errno = sys.remove_held(full, root .. "/a/full")
   assert(errno == sys.ENOTEMPTY, tostring(errno))
   local again, _ = sys.remove_held(file, root .. "/a/file")

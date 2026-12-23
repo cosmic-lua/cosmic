@@ -1224,15 +1224,16 @@ static int remove_held_at (int fd, char *at) {
 
 int cosmic_remove_held (int fd, const char *path) {
   char at[PATH_MAX], now[PATH_MAX];
-  if (!descriptor_path(fd, at) && realpath(path, at) == NULL) return errno;
-  int number = 0;
+  /* First by `path`: of a file with a second link, the system may give
+   * the other name, which is not this one's to remove. */
+  int number = realpath(path, now) == NULL ? errno : remove_held_at(fd, now);
+  at[0] = '\0';
   /* One moved between the two steps is sought again, a few times: a
    * process may move it as often as it likes. */
-  for (int tries = 0; tries < 8; tries++) {
-    snprintf(now, sizeof now, "%s", at);
-    number = remove_held_at(fd, now);
-    if (number == 0 || !descriptor_path(fd, now) || strcmp(now, at) == 0) break;
+  for (int tries = 0; number != 0 && tries < 8; tries++) {
+    if (!descriptor_path(fd, now) || strcmp(now, at) == 0) break;
     memcpy(at, now, sizeof at);
+    number = remove_held_at(fd, now);
   }
   return number;
 }
