@@ -110,9 +110,9 @@ end
 local TAKEN <const>: {string: boolean} = {
   ["body"] = true, ["ca"] = true, ["classical"] = true, ["connect_timeout_ns"] = true, ["decompress"] = true,
   ["digests"] = true, ["fail_status"] = true, ["follow"] = true, ["headers"] = true, ["identity"] = true,
-  ["max_bytes"] = true, ["max_redirects"] = true, ["method"] = true, ["pin"] = true, ["private_hosts"] = true,
-  ["public_only"] = true,
+  ["max_bytes"] = true, ["max_redirects"] = true, ["method"] = true, ["pin"] = true,
   ["redirect_protocols"] = true, ["roots"] = true, ["timeout_ns"] = true, ["version"] = true,
+  ["private_hosts"] = true, ["public_only"] = true,
 }
 
 --- Why a version 2 request does not take `given`, an [`Http.Options`]:
