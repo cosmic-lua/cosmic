@@ -130,8 +130,8 @@ local DEFAULT_INTERVAL_NS <const> = Clock.ms(250)
 local SUPERVISE_INTERVAL_NS <const> = Clock.ms(300)
 local DEFAULT_GRACE_NS <const> = Clock.seconds(3)
 -- How long a program that outlasted its grace has to be gone once SIGKILL
--- is sent: more than cosmic.child's own second, for a host slow to tear a
--- process down (macOS under load).
+-- is sent, for a host slow to tear a process down (macOS under load),
+-- before it is closed, which waits as long again.
 local KILLED_NS <const> = Clock.seconds(10)
 -- How often a grace looks for a second signal, which cuts it short.
 local GRACE_SLICE_NS <const> = Clock.ms(50)

@@ -243,7 +243,7 @@ if result ~= nil then say("mdwe", result.stdout) else say("mdwe", trouble) end
     local said = Restrict.in_child(restricted(string.format(
       "{ grants = { { path = %q, letters = \"rx\" }, { calls = \"fork\" }%s } }", probe,
       if jit then ", { calls = \"jit\" }" else "" end), run))
-    if said.lines["skip"] ~= nil then Test.skip(said.lines["skip"]!) end
+    if said.lines["skip"] ~= nil then Test.skip(said.lines["skip"]!, "landlock") end
     assert(said.lines["restrict"] == "true ", said.raw)
     local held = if jit then "0" else "1" end
     assert(said.lines["mdwe"] == held, "jit " .. tostring(jit) .. ": " .. said.raw)
@@ -398,7 +398,7 @@ local function test_a_relative_grant_meets_a_writable_grant_above_the_working_di
   local result = assert(Child.run({ probe, "restrict-relative", real .. "/w/sub", real .. "/w", "tools",
     real .. "/secret/key" }, { timeout_ns = Child.FOREVER, stdout = "capture", stderr = "stdout" }))
   local said = assert(result.stdout)
-  if said:find("Landlock is not available", 1, true) ~= nil then Test.skip(said) end
+  if said:find("Landlock is not available", 1, true) ~= nil then Test.skip(said, "landlock") end
   assert(said:find("^restrict=false") ~= nil and said:find("reached through link " .. real .. "/w/sub/tools", 1,
     true) ~= nil, said)
   assert(said:find("TOPSECRET", 1, true) == nil, said)

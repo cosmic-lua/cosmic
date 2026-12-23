@@ -22,6 +22,26 @@
  * no limit, in bytes. */
 #define DEFAULT_MAX_TEXT ((lua_Integer)64 << 20)
 
+/* What the names and attributes of all events may come to, in bytes: any
+ * amount up to ALLOWED, and past it AMPLIFICATION for each byte of text
+ * read so far. A namespace name declared once is in the name of every
+ * element under it, and a DTD's default attributes are in every element of
+ * their type, so without a limit events grow with the square of the text.
+ * Both numbers are those expat holds an entity's expansion to; its own
+ * count sees neither copy. */
+#define ALLOWED ((uint64_t)8 << 20)
+#define AMPLIFICATION 100
+
+/* How many events may come, past which there may be no more of them than
+ * bytes read. Markup written out never makes that many (`<b/>` is two
+ * events), but an entity's is read again at each reference, and an event
+ * takes some two hundred bytes however short its markup. */
+#define ALLOWED_EVENTS ((uint64_t)1 << 16)
+
+/* What an attribute counts for beside its name and value: near what its
+ * place in the event's table takes. */
+#define ATTRIBUTE_BYTES 32
+
 /* The stack slot of the table a call to `feed` or `finish` fills: the
  * parser is 1 and the chunk 2. */
 #define EVENTS 3
@@ -75,6 +95,11 @@ struct parser {
   size_t max_text;
   uint64_t line, column;
   bool too_long;
+  /* What the names and attributes so far come to, in bytes, how many
+   * events came in all, and whether either passed its limit: see ALLOWED
+   * and ALLOWED_EVENTS. */
+  uint64_t named, events;
+  bool too_much;
   bool out_of_memory;
   /* `__close` came while a call was under way: the call releases the
    * parser as it returns. */
@@ -149,10 +174,48 @@ static int append_event (lua_State *L) {
   return 0;
 }
 
+/* Whether a failure of this parser's own has stopped expat, which can
+ * still call a handler after that. */
+static bool stopped (const struct parser *p) {
+  return p->status != LUA_OK || p->out_of_memory || p->too_long ||
+         p->too_much;
+}
+
+/* Counts `bytes` of names and attributes, before anything copies them,
+ * and stops expat once what the text repeats comes to more than the text
+ * read allows. */
+static void count_repeats (struct parser *p, uint64_t bytes) {
+  p->named += bytes;
+  if (p->named <= ALLOWED && p->events <= ALLOWED_EVENTS) return;
+  /* The text up to the end of the markup this event is of: a long tag's
+   * own bytes count. */
+  uint64_t read = (uint64_t)XML_GetCurrentByteIndex64(p->parser) +
+                  XML_GetCurrentByteCount64(p->parser);
+  if ((p->named > ALLOWED && p->named / AMPLIFICATION > read) ||
+      (p->events > ALLOWED_EVENTS && p->events > read)) {
+    p->too_much = true;
+    XML_StopParser(p->parser, XML_FALSE);
+  }
+}
+
+/* What the name and attributes of `ev` count for. */
+static uint64_t named_bytes (const struct event *ev) {
+  uint64_t bytes = ev->name != NULL ? strlen(ev->name) : 0;
+  if (ev->attributes != NULL) {
+    for (const XML_Char **a = ev->attributes; a[0] != NULL; a += 2) {
+      bytes += strlen(a[0]) + strlen(a[1]) + ATTRIBUTE_BYTES;
+    }
+  }
+  return bytes;
+}
+
 /* Appends `ev` to the call's table. After a failure nothing more is
  * appended, and expat is told to stop. */
 static void deliver (struct parser *p, const struct event *ev) {
-  if (p->status != LUA_OK || p->out_of_memory || p->too_long) return;
+  if (stopped(p)) return;
+  p->events++;
+  count_repeats(p, named_bytes(ev));
+  if (p->too_much) return;
   lua_State *L = p->L;
   /* None of these pushes allocates. */
   lua_pushcfunction(L, append_event);
@@ -184,6 +247,15 @@ static void on_start (void *data, const XML_Char *name,
   deliver(p, &ev);
 }
 
+/* Expat copies a namespace's name for each element that declares it, also
+ * where a DTD's default attribute does and no event tells of it. */
+static void on_namespace (void *data, const XML_Char *prefix,
+                          const XML_Char *uri) {
+  struct parser *p = data;
+  (void)prefix;
+  if (!stopped(p) && uri != NULL) count_repeats(p, strlen(uri));
+}
+
 static void on_end (void *data, const XML_Char *name) {
   struct parser *p = data;
   flush_text(p);
@@ -193,7 +265,7 @@ static void on_end (void *data, const XML_Char *name) {
 
 static void on_text (void *data, const XML_Char *s, int len) {
   struct parser *p = data;
-  if (p->out_of_memory || p->too_long || len <= 0) return;
+  if (stopped(p) || len <= 0) return;
   size_t n = (size_t)len;
   if (p->len == 0) {
     p->line = XML_GetCurrentLineNumber64(p->parser);
@@ -267,6 +339,7 @@ static int xml_parser (lua_State *L) {
    * every chunk, at quadratic cost for a large token in small chunks. */
   if (eager) XML_SetReparseDeferralEnabled(p->parser, XML_FALSE);
   XML_SetElementHandler(p->parser, on_start, on_end);
+  XML_SetStartNamespaceDeclHandler(p->parser, on_namespace);
   XML_SetCharacterDataHandler(p->parser, on_text);
   XML_SetCommentHandler(p->parser, on_comment);
   XML_SetProcessingInstructionHandler(p->parser, on_instruction);
@@ -299,7 +372,7 @@ static bool parse (struct parser *p, const char *s, size_t len, bool final) {
     }
     s += n;
   } while (len > 0);
-  return p->status == LUA_OK && !p->out_of_memory && !p->too_long;
+  return !stopped(p);
 }
 
 /* What a call that collected events into the table at EVENTS returns:
@@ -327,6 +400,7 @@ static int answer (lua_State *L, struct parser *p, bool parsed) {
     return 2;
   }
   if (!parsed) {
+    bool too_much = p->too_much;
     enum XML_Error code = XML_GetErrorCode(p->parser);
     uint64_t line = XML_GetCurrentLineNumber64(p->parser);
     uint64_t column = XML_GetCurrentColumnNumber64(p->parser);
@@ -336,6 +410,11 @@ static int answer (lua_State *L, struct parser *p, bool parsed) {
     lua_pushnil(L);
     if (code == XML_ERROR_NO_MEMORY) {
       lua_pushliteral(L, "xml: out of memory");
+    } else if (too_much) {
+      lua_pushfstring(L, "xml: line %I, column %I: what entities, namespace "
+                      "names or default attributes repeat comes to too much "
+                      "for the text read", (lua_Integer)line,
+                      (lua_Integer)column + 1);
     } else {
       lua_pushfstring(L, "xml: line %I, column %I: %s", (lua_Integer)line,
                       (lua_Integer)column + 1, XML_ErrorString(code));

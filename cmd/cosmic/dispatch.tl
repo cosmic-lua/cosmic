@@ -648,9 +648,7 @@ function Dispatch.main(argv: {string}): integer
     for _, given in ipairs(argv) do
       shifted[#shifted + 1] = given
     end
-    return require("internal.build.standalone").run(shifted, "this file ran as --standalone, which " ..
-        "finds only cosmic.* modules, because COSMIC_STANDALONE=1 (as under `cosmic " ..
-        "sandbox`); COSMIC_STANDALONE=0 builds the tree around it, which finds its own")
+    return require("internal.build.standalone").run(shifted, true)
   end
   if word ~= nil and word:sub(-3) == ".tl" and require("cosmic.env").get("COSMIC_STANDALONE") ~= "0" then
     local code = run_alone(word, argv)
