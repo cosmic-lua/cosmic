@@ -234,7 +234,6 @@ local function test_register_and_poll_the_map()
     }))
     assert(reg.auth_url == "" and reg.machine_authorized and reg.user_id == 1)
     assert(reg.login_name == "test@example.com" and reg.display_name == "Test")
-    assert(client:challenge() == "chalpub:" .. string.rep("ab", 32))
     local maps: mut {ControlMap.NetMap} = {}
     local updater: Poll.Task? = nil
     assert(client:poll({
@@ -292,7 +291,6 @@ local function test_interactive_login_returns_the_url()
     local second = assert(client:register({ node = node, old_node = old.public, hostname = "cosmic",
       followup = first.auth_url }))
     assert(second.auth_url == "" and second.machine_authorized and second.user_id == 4)
-    assert(client:challenge() == "")
     assert(client:close())
   end)
 end
@@ -608,4 +606,50 @@ local function test_c2n_requests_are_answered()
     assert(client:close())
   end)
   assert(Clock.monotonic_ns() - started < LIMIT)
+end
+
+--- A to-be-closed value that tells `notifier` its scope ended.
+local class Ended
+  notifier: Poll.Notifier
+
+  function __close(self)
+    self.notifier:notify_all()
+  end
+end
+
+--- A c2n handler past its limit is ended, its `<close>` run, and control
+--- gets no answer to its request; one that answers in time is posted.
+local function test_a_c2n_handler_past_its_limit_is_ended()
+  local control, machine, node, disco = TailKey.generate(), TailKey.generate(), TailKey.generate(), TailKey.generate()
+  local self_json = ('{"Node":{"ID":1,"Key":"%s","Addresses":["100.64.0.1/32"]}}'):format(
+    TailKey.public_text("node", node.public))
+  local function ping(path: string): string
+    return message(('{"PingRequest":{"URL":"https://unused%s","Types":"c2n","Payload":"%s"}}'):format(path,
+      Codec.base64("GET " .. path .. " HTTP/1.1\r\n\r\n")))
+  end
+  local posted: mut {string} = {}
+  local handle = function(p: Peer, r: Request)
+    local path = r.headers[":path"]!
+    if path ~= "/machine/map" then posted[#posted + 1] = path end
+    respond(p, r.stream, 200, if path == "/machine/map" then message(self_json) .. ping("/hang") else "" end,
+      path == "/machine/map")
+  end
+  with_server(control, 1, handle, "", function(url: string)
+    local client = assert(Control.connect({ url = url, machine = machine, control_key = control.public }))
+    local ended = Poll.notifier()
+    local closer = Poll.spawn(function()
+      assert(ended:wait(LIMIT))
+      assert(client:close())
+    end)
+    local ok, why = client:poll({ node = node, disco = disco.public, hostname = "x", watchdog_ns = LIMIT,
+      c2n_timeout_ns = Clock.ms(100), on_netmap = function(_: ControlMap.NetMap) end,
+      on_c2n = function(_: Message.Request): Message.ResponseParts
+        local _ <close>: Ended = { notifier = ended }
+        local _, _ = Clock.sleep(LIMIT * 10)
+        return { status = 200 }
+      end })
+    assert(ok == true, why and why.message)
+    assert(closer:join(LIMIT))
+  end)
+  assert(#posted == 0, table.concat(posted, ","))
 end

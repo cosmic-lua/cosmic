@@ -1,12 +1,13 @@
 --- A node's view of its tailnet, built from the map responses its
---- control server streams: [`ControlMap.session`] takes each response's
---- JSON in turn and returns the [`ControlMap.NetMap`] it leaves, the self
+--- control server streams: [`ControlMap.session`] takes each response,
+--- decoded from its JSON, in turn and returns the [`ControlMap.NetMap`] it leaves, the self
 --- node, the peers, the users and the DERP map, as Go's
 --- `tailscale.com/control/controlclient` mapSession builds its
 --- `netmap.NetworkMap`.
 ---
 ---     local session = ControlMap.session(node.public.bytes)
----     local netmap = assert(session:apply(json_text))
+---     local response = assert(Json.decode_object(json_text, { null_value = Json.null }))
+---     local netmap = assert(session:apply(response))
 ---     if netmap ~= false then
 ---       for _, peer in ipairs(netmap.peers) do print(peer.name, peer.addresses[1]) end
 ---     end
@@ -147,14 +148,12 @@ local record ControlMap
 
   --- What a node's state is kept in: [`ControlMap.session`] makes one.
   record Session
-    --- Applies one map response, its JSON text: the NetMap it leaves,
-    --- `false` for a keep-alive, which changes nothing, or nil and a
-    --- [`Failure`] for text that is not a map response, or a first
-    --- response with no self node. A failed response changes nothing.
-    apply: function(Session, text: string): (ControlMap.NetMap | false) | (nil, Failure)
-    --- Applies one map response already decoded with `null_value =
-    --- Json.null`, as `apply` does.
-    apply_value: function(Session, response: {string: Json.Value}): (ControlMap.NetMap | false) | (nil, Failure)
+    --- Applies one map response, its JSON decoded with `null_value =
+    --- Json.null`: the NetMap it leaves, `false` for a keep-alive, which
+    --- changes nothing, or nil and a [`Failure`] for an object that is
+    --- not a map response, or a first response with no self node. A
+    --- failed response changes nothing.
+    apply: function(Session, response: {string: Json.Value}): (ControlMap.NetMap | false) | (nil, Failure)
   end
 end
 
@@ -705,14 +704,7 @@ function ControlMap.session(node_key: string, machine_key?: string): ControlMap.
     node_key = node_key, machine_key = machine_key or "", peers = {}, profiles = {}, domain = "", filters = {},
   }
   local session: ControlMap.Session = {
-    apply = function(_: ControlMap.Session, text: string): (ControlMap.NetMap | false) | (nil, Failure)
-      local value, why = Json.decode(text, { null_value = Json.null })
-      if value == nil then return nil, refuse("a map response is not JSON: " .. why.message) end
-      local o = Json.object_of(value)
-      if o == nil then return nil, refuse("a map response is not a JSON object") end
-      return apply(s, o)
-    end,
-    apply_value = function(_: ControlMap.Session, response: {string: Json.Value}):
+    apply = function(_: ControlMap.Session, response: {string: Json.Value}):
       (ControlMap.NetMap | false) | (nil, Failure)
       return apply(s, response)
     end,
