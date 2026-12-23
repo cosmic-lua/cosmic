@@ -1,3 +1,4 @@
+/* Starts a launcher with a socket at the descriptor named. */
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>

@@ -167,20 +167,14 @@ const core_sources = [_][]const u8{
 /// at least what any configuration reads; a quoted name found neither
 /// beside the includer nor in core/ is a library's, which an include path
 /// of the library's own tree finds (and keys). [`closureChecks`] holds the
-/// scan to the compiler's own list, in `analyze`.
+/// scan to the compiler's own list.
 ///
 /// Only a quoted `#include` of a name is followed: one of a macro, a
 /// `..` path, or an angle-bracket name that is a header of core/ fails the
-/// build, naming the line. Debug information names the copy, which is
-/// there to read, and whose path ends in the tree's own (`.../core/x.c`):
-/// [`core/coverage_map.zig`] maps a line back to the tree by it. The
-/// checked core's sanitizer names the tree's `core/x.c` (`checked_flags`)
-/// -- except in an unnamed type's name, which holds the copy's path, so
-/// the core's own C names its types -- and the analyzer reads the tree's
-/// own files (`analyze`).
-// TODO: name the tree's file in a compile's error, not its copy in the
-// cache: clang has no flag remapping a diagnostic's path, so bin/zig
-// would rewrite zig's output, `<cache>/o/<digest>/` to the tree's root.
+/// build, naming the line. A copy names itself by the file's path in the
+/// tree ([`named`]), so a compile's error, debug information, which
+/// [`core/coverage_map.zig`] reads, and the checked core's sanitizer all
+/// name `core/x.c`.
 const Own = struct {
     b: *std.Build,
     /// Each source file copied so far, by its path in the tree, to the
@@ -339,6 +333,31 @@ const Own = struct {
         return done;
     }
 
+    /// The text of `path`, a C file of the tree, as its copy holds it: under
+    /// a `#line` that names `path`, so that whatever the compiler says of
+    /// the copy, in an error, debug information or a sanitizer's report,
+    /// names the tree's file. zig prints an error's line from the file it
+    /// names, at the byte the error is at in the copy, so the directive's
+    /// length is taken out of the file's first comment; an error above that
+    /// comment is shown with another line's text.
+    fn named(own: *Own, path: []const u8) []const u8 {
+        const b = own.b;
+        const source = own.text(path).?;
+        const line = b.fmt("#line 1 \"{s}\"\n", .{path});
+        var out: std.ArrayList(u8) = .empty;
+        out.appendSlice(b.allocator, line) catch @panic("OOM");
+        const open = (std.mem.indexOf(u8, source, "/*") orelse source.len -| 2) + 2;
+        const close = std.mem.indexOfPos(u8, source, @min(open, source.len), "*/") orelse source.len;
+        var left = line.len;
+        for (source, 0..) |byte, at| {
+            if (left > 0 and at >= open and at < close and byte != '\n') {
+                left -= 1;
+            } else out.append(b.allocator, byte) catch @panic("OOM");
+        }
+        if (left > 0) fail(path, 1, "begin this file with a comment that says what it is, longer than its path (build.zig's Own.named)");
+        return out.items;
+    }
+
     fn lessThan(_: void, x: []const u8, y: []const u8) bool {
         return std.mem.lessThan(u8, x, y);
     }
@@ -350,7 +369,7 @@ const Own = struct {
         if (own.roots.get(path)) |found| return found;
         const files = b.addWriteFiles();
         const closed = own.closure(path);
-        for (closed.files) |name| _ = files.addCopyFile(b.path(name), name);
+        for (closed.files) |name| _ = files.add(name, own.named(name));
         for (closed.forwards) |forward|
             _ = files.add(forward.at, b.fmt("#include \"{s}\"\n", .{forward.relative}));
         const copied = files.getDirectory();
@@ -1185,11 +1204,6 @@ fn observedCore(
     write_map.addArg("write");
     write_map.addFileArg2(first.getEmittedBin(), .{});
     const map = write_map.addOutputFileArg2("coverage_map.c", .{});
-    // Where each file the core observes was compiled from: a copy holds
-    // the headers it includes.
-    for (ownCoreFiles(b, configuration, false)) |path| {
-        write_map.addDirectoryArg2(sources.own.root(path), .{});
-    }
     const second = core(b, target_record, configuration, target, sources, vendor, false, .{ .map = map });
     const check_map = b.addRunArtifact(mapper);
     check_map.addArg("check");
@@ -1443,11 +1457,8 @@ fn core(
     // COSMIC_CHECKED gives the checked core's own C its instruments:
     // core/memory.h's counted allocator and core/fault.h's fault points.
     // Every other core compiles both to the plain call they wrap.
-    // Its sanitizer's reports name a file by its last two components,
-    // `core/x.c`, rather than the copy it was compiled from ([`Own`]).
     const checked_flags = core_flags ++ lua_checks ++ [_][]const u8{
         "-DCOSMIC_CHECKED",
-        "-fsanitize-undefined-strip-path-components=-2",
     };
     const checked_observed_flags = checked_flags ++ observed;
     const own_flags: []const []const u8 = switch (native_coverage) {
