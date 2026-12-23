@@ -161,6 +161,9 @@ local function test_nest_hands_no_socket_that_can_still_connect(tmp: string)
   local _, _ = sys.close(listener)
 end
 
+--- O_PATH, which sys.open takes as a number.
+local O_PATH <const> = 2097152
+
 --- An O_PATH descriptor of a socket file is no socket, but a connect to
 --- /proc/self/fd/N reaches the file's, which a program granted another may
 --- make a socket for.
@@ -168,8 +171,7 @@ local function test_nest_hands_no_way_to_a_socket_file(tmp: string)
   local at = ChildPolicy.nest_placed(tmp)
   local granted = assert(Net.listen(Net.unix(tmp .. "/granted.sock"), { timeout_ns = 1000000000 }))
   local other = assert(Net.listen(Net.unix(tmp .. "/other.sock"), { timeout_ns = 1000000000 }))
-  -- O_PATH, which sys.open takes as a number.
-  local named = assert(sys.open(tmp .. "/other.sock", 2097152))
+  local named = assert(sys.open(tmp .. "/other.sock", O_PATH))
   local policy: Sandbox.Policy = { isolate = { "file" }, grants = { { path = at.probe, letters = "rx" },
     { path = tmp .. "/granted.sock", letters = "u" }, { calls = "nest" } } }
   local home = Fs.dirname(at.probe)
@@ -181,6 +183,50 @@ local function test_nest_hands_no_way_to_a_socket_file(tmp: string)
   local _, _ = sys.close(named)
   local _, _ = granted:close()
   local _, _ = other:close()
+end
+
+--- Why a `nest` start handed `fd`, which this closes, as its standard input
+--- and as descriptor 3 fails, or "".
+local function start_handed(tmp: string, fd: integer): string
+  local at = ChildPolicy.nest_placed(tmp)
+  local policy: Sandbox.Policy = { isolate = { "file" }, grants = ChildPolicy.with(at.grants, { calls = "nest" }) }
+  local handle, why = Child.start({ at.probe, "print", "hi" },
+    { timeout_ns = Child.FOREVER, policy = policy, cwd = at.work, stdin = fd, fds = { [3] = fd } })
+  local _, _ = sys.close(fd)
+  if handle == nil then return tostring(why) end
+  local _, _ = handle:close()
+  return ""
+end
+
+--- /proc/self/fd/N opens again what a descriptor opened with O_PATH names.
+--- The null device open one way is handed: it holds nothing of anyone's.
+local function test_nest_hands_no_descriptor_opened_for_its_path_alone(tmp: string)
+  local named = start_handed(tmp, assert(sys.open("/dev/null", O_PATH)))
+  assert(named:find("descriptor 0 is opened with O_PATH", 1, true), named)
+  assert(start_handed(tmp, assert(sys.open("/dev/null", sys.O_RDONLY))) == "")
+  assert(start_handed(tmp, assert(sys.open("/dev/null", sys.O_WRONLY))) == "")
+end
+
+--- isatty is false for a terminal's descriptor opened with O_PATH.
+local function test_nest_hands_no_terminal_opened_for_its_path_alone(tmp: string)
+  -- TODO: run this in a sandboxed worker too, once a test policy can grant a pty
+  -- (as cosmic/sandbox/term_relay_backpressure_test.tl's TODO says).
+  local opened, trouble = sys.openpty()
+  if opened == nil then Test.skip("no pty: " .. trouble) end
+  local pty = assert(opened)
+  local why = start_handed(tmp, assert(sys.open("/proc/self/fd/" .. tostring(pty.slave), O_PATH)))
+  local _, _ = sys.close(pty.master)
+  local _, _ = sys.close(pty.slave)
+  assert(why:find("descriptor 0 is opened with O_PATH", 1, true), why)
+end
+
+local function test_nest_hands_no_device_open_one_way(tmp: string)
+  -- The kernel's log: a device most users may read, which a sandboxed
+  -- worker's root does not show.
+  local device, trouble = sys.open("/dev/kmsg", sys.O_RDONLY)
+  if device == nil then Test.skip("/dev/kmsg: " .. trouble) end
+  local why = start_handed(tmp, assert(device))
+  assert(why:find("descriptor 0 is a device not open for reading and writing", 1, true), why)
 end
 
 --- A descriptor this runtime retains of its own -- the artifact and the core
