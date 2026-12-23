@@ -201,6 +201,9 @@ local function test_what_is_no_item_is_refused()
     { "a22001380002", "twice" },
     { "a21bffffffffffffffff011bffffffffffffffff02", "twice" },
     { "a2f97e0001f97e0102", "twice" },
+    -- Keys that hold maps, whose own keys differ only in how they are spelled.
+    { "a2" .. "a1a1010000" .. "00" .. "a1a118010000" .. "00", "twice" },
+    { "a2" .. "81a1c1a1010000" .. "00" .. "9fa1c1a118010000ff" .. "00", "twice" },
     { "7f61c361bcff", "UTF-8" },
   }
   for _, case in ipairs(cases) do
@@ -223,6 +226,14 @@ local function test_what_is_no_item_is_refused()
   local at_zero, wrong = Cbor.decode_first("\1", 0)
   assert(at_zero == nil and tostring(wrong):find("from 1", 1, true) ~= nil)
   Test.raises(function() local _, _ = Cbor.decode("\0", { max_depth = 1000000 }) end, "max_depth")
+end
+
+--- Two keys that hold maps are one key only when all that is in them is the same.
+local function test_maps_in_keys_differ_by_what_they_hold()
+  for _, h in ipairs({ "a2a1a1010000" .. "00" .. "a1a1020000" .. "00", "a2a1a1010000" .. "00" .. "a1a1010100" .. "00",
+      "a2a1a1010000" .. "00" .. "a1a1010001" .. "00" }) do
+    assert(#assert(decoded(h).entries) == 2, h)
+  end
 end
 
 local function test_subnormal_floats()

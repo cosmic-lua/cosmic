@@ -447,6 +447,7 @@ pub const used = [_][]const u8{
     "XML_Parse64",
     "XML_ParserCreate_MM",
     "XML_ParserFree",
+    "XML_SetAttlistDeclHandler",
     "XML_SetCharacterDataHandler",
     "XML_SetCommentHandler",
     "XML_SetElementHandler",
