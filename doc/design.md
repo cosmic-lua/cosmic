@@ -289,7 +289,8 @@ are two headers in the same grammar:
 - [`core/syscalls.h`] for the public table, [`cosmic.sys`].
 - [`core/process.h`] for the raw process table,
   [`internal.cosmic.process`]: the calls that start, feed and reap a
-  child. only cosmic's own tree may require it. in the standard library,
+  child, hold a process to a sandbox, watch signals, look up accounts
+  and relaunch. only cosmic's own tree may require it. in the standard library,
   [`cosmic.child`], [`cosmic.proc`], [`cosmic.poll`], [`cosmic.signal`],
   [`cosmic.sandbox`] and [`cosmic.http.h1`] do. in internal/build, what
   starts, holds or runs a test's worker does, with
