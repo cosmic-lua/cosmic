@@ -2247,7 +2247,7 @@ local function test_each_kind_of_run_has_its_legs()
   for name, job in pairs(push) do
     local half = train[name] == nil
     for key, value in pairs(job) do
-      assert(half and (key == "name" or key == "shard") or assert(train[name] or train[name .. "-1of2"])[key] == value,
+      assert((half and (key == "name" or key == "shard")) or assert(train[name] or train[name .. "-1of2"])[key] == value,
         "a push runs " .. name .. " otherwise: " .. key)
     end
   end
