@@ -80,8 +80,10 @@ parts of a policy that a running process can take on. `cosmic run` and
 ### known limits on Linux
 
 - **metadata shows.** without `isolate` file, a program can learn that
-  any path exists, with its size, mode and times: Landlock does not hold
-  `stat`, `readlink` and the like.
+  any path exists, with its size, mode and times, and where a link leads:
+  Landlock does not hold `stat`, `readlink` and the like. it holds neither
+  inotify nor a read of extended attributes by path, so there the program
+  has neither. it reads the attributes of a file it opened.
 - **`fattr` is held to no path.** without `isolate` file, a program with
   it can change the mode, times and attributes of any file its user
   owns: Landlock has no right for these.

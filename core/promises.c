@@ -27,9 +27,12 @@
  * `jit`, `fattr`, `nest`) and the basics every program has, for a sandbox
  * whose paths Landlock holds (or, under `nest`, whose root does): a call that opens, creates or changes a file is a
  * basic, since which files it reaches is Landlock's to say. Landlock does
- * not cover the calls that only look (stat, access, readlink, getxattr,
- * statfs, inotify_add_watch); only a root of the program's own that
- * leaves the files out (`isolate file`) hides what they would report.
+ * not cover the calls that only look (stat, access, readlink, statfs);
+ * only a root of the program's own that leaves the files out (`isolate
+ * file`) hides what they would report. Nor does it cover a file's extended
+ * attributes by path, or inotify, which tell more than that: what an
+ * attribute holds, and the names a directory's files get. The filter
+ * refuses both without such a root (COSMIC_HELD_NAMES).
  *
  * `jit` is not a boundary against a program that can write a file it can
  * also map: the same file mapped shared and writable at one address and
@@ -159,6 +162,9 @@ enum rule {
   RULE_NONE,
   /* The call fails with ENOSYS. */
   RULE_ENOSYS,
+  /* The call fails with EOPNOTSUPP, as on a file system that keeps no
+   * extended attributes. */
+  RULE_NO_ATTRIBUTES,
   /* mmap, mprotect and memfd_create, which `jit` grants whole. */
   RULE_MMAP,
   RULE_MPROTECT,
@@ -294,8 +300,11 @@ static const struct grant basics[] = {
   A(epoll_pwait2), A(eventfd), A(eventfd2), A(sendfile), A(splice), A(tee),
   A(copy_file_range), A(readahead), A(fadvise64), A(fallocate), A(fsync),
   A(fdatasync), A(sync_file_range), A(sync), A(syncfs), A(flock),
-  A(ftruncate), A(inotify_init), A(inotify_init1),
-  A(inotify_add_watch), A(inotify_rm_watch),
+  A(ftruncate),
+  /* Which files change, and their names: a kernel with no inotify, but
+   * in a root that holds what a watch may name (COSMIC_HELD_NAMES). */
+  R(inotify_init, ENOSYS), R(inotify_init1, ENOSYS),
+  R(inotify_add_watch, ENOSYS), A(inotify_rm_watch),
   /* Sockets: a socketpair of unix stream or seqpacket sockets, and the
    * calls on a socket it already has. A datagram pair is refused: connect
    * and sendto take a new peer for one, which would reach any datagram
@@ -322,15 +331,20 @@ static const struct grant basics[] = {
   A(setsockopt), A(getsockopt),
   /* Files: Landlock holds the paths, and the filter holds a mode to none
    * with a setuid or setgid bit. truncate, and O_TRUNC in an
-   * access mode that does not write, wait on COSMIC_HELD_TRUNCATE. */
+   * access mode that does not write, wait on COSMIC_HELD_TRUNCATE. The
+   * extended attributes are read of a file opened to read (an O_PATH
+   * descriptor is refused, EBADF), which Landlock holds; by path they wait
+   * on COSMIC_HELD_NAMES. */
   R(open, OPEN), R(openat, OPENAT), R(creat, MODE1), R(openat2, ENOSYS),
   A(stat), A(fstat), A(lstat), A(newfstatat), A(statx), A(statfs), A(fstatfs),
   A(access), A(faccessat), A(faccessat2), A(readlink), A(readlinkat),
   A(getcwd), A(chdir), A(fchdir), A(rename), A(renameat), A(renameat2),
   R(mkdir, MODE1), R(mkdirat, MODE2), A(rmdir), A(link), A(linkat), A(unlink),
   A(unlinkat), A(symlink), A(symlinkat), R(mknod, MKNOD1), R(mknodat, MKNOD2),
-  A(getdents), A(getdents64), A(getxattr), A(lgetxattr), A(fgetxattr),
-  A(listxattr), A(llistxattr), A(flistxattr), A(getxattrat), A(listxattrat),
+  A(getdents), A(getdents64), A(fgetxattr), A(flistxattr),
+  R(getxattr, NO_ATTRIBUTES), R(lgetxattr, NO_ATTRIBUTES),
+  R(getxattrat, NO_ATTRIBUTES), R(listxattr, NO_ATTRIBUTES),
+  R(llistxattr, NO_ATTRIBUTES), R(listxattrat, NO_ATTRIBUTES),
   A(file_getattr),
 };
 
@@ -446,6 +460,7 @@ static const struct grant fattr_calls[] = {
 #define LINUX_EPERM 1u
 #define LINUX_ENOTTY 25u
 #define LINUX_ENOSYS 38u
+#define LINUX_EOPNOTSUPP 95u
 
 #define AUDIT_X86_64 0xc000003eu
 #define AUDIT_AARCH64 0xc00000b7u
@@ -895,6 +910,8 @@ static void tree (struct builder *b, const struct entry *entries, size_t count,
         emit(b, OP_RETURN, 0, 0, RETURN_ALLOW);
       } else if (entries[i].rule == RULE_ENOSYS) {
         emit(b, OP_RETURN, 0, 0, RETURN_ERRNO(LINUX_ENOSYS));
+      } else if (entries[i].rule == RULE_NO_ATTRIBUTES) {
+        emit(b, OP_RETURN, 0, 0, RETURN_ERRNO(LINUX_EOPNOTSUPP));
       } else {
         size_t at = emit(b, OP_JUMP, 0, 0, 0);
         pending[(*pending_count)++] = (struct pending){ at, entries[i].rule };
@@ -959,7 +976,8 @@ static void add (uint8_t *rules, const struct grant *table, size_t count) {
  * children whichever pid it is given.
  * COSMIC_HELD_TRUNCATE lets truncate through, and O_TRUNC in an open of
  * any access mode, which Landlock refuses from ABI 3 where no grant gives
- * the right. Nothing in it depends on the host. */
+ * the right. COSMIC_HELD_NAMES lets inotify, and extended attributes read
+ * by path, through. Nothing in it depends on the host. */
 static size_t program_for (struct cosmic_insn *out, enum cosmic_arch arch,
                                       unsigned promises, unsigned sockets, uint32_t pid,
                                       unsigned held) {
@@ -1010,6 +1028,13 @@ static size_t program_for (struct cosmic_insn *out, enum cosmic_arch arch,
     rules[CALL_truncate] = RULE_ALLOW;
     rules[CALL_open] = RULE_OPEN_TRUNCATE;
     rules[CALL_openat] = RULE_OPENAT_TRUNCATE;
+  }
+  if (held & COSMIC_HELD_NAMES) {
+    static const uint16_t named[] = {
+      CALL_inotify_init, CALL_inotify_init1, CALL_inotify_add_watch, CALL_getxattr, CALL_lgetxattr,
+      CALL_getxattrat, CALL_listxattr, CALL_llistxattr, CALL_listxattrat,
+    };
+    for (size_t i = 0; i < sizeof named / sizeof named[0]; i++) rules[named[i]] = RULE_ALLOW;
   }
   bool setid = (promises & COSMIC_PROMISE_SETID) != 0;
   if (setid) {
@@ -1230,6 +1255,7 @@ COSMIC_SYSCALL(promise_filter, 3) {
       { "scoped", COSMIC_HELD_SIGNALS }, { "unix_held", COSMIC_HELD_UNIX },
       { "limits_held", COSMIC_HELD_LIMITS }, { "pids_held", COSMIC_HELD_PIDS },
       { "network_held", COSMIC_HELD_NETWORK }, { "truncate_held", COSMIC_HELD_TRUNCATE },
+      { "names_held", COSMIC_HELD_NAMES },
     };
     for (size_t i = 0; i < sizeof holds / sizeof holds[0]; i++) {
       lua_getfield(L, 3, holds[i].name);

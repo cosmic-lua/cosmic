@@ -369,7 +369,10 @@ local record Options
   ---   the start fails beside a grant of a directory, or of a socket not
   ---   granted `u`. Under `file` /dev holds only what is granted (the
   ---   "system" profile grants /dev/null, zero, urandom and random), besides
-  ---   the /dev/fd links.
+  ---   the /dev/fd links. Only here may the child make an inotify watch, or
+  ---   read a file's extended attributes by path: Landlock holds neither,
+  ---   so elsewhere the filter refuses both (ENOSYS, EOPNOTSUPP), and a
+  ---   program reads the attributes of a file it opened.
   --- - `isolate` "proc" (which "file" implies) is a pid namespace and a /proc
   ---   of the sandbox's own, read-only, showing its processes alone: the
   ---   child is pid 2 beneath an init, and with "proc" alone it has the

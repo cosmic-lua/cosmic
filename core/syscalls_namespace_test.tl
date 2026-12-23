@@ -36,6 +36,17 @@ local function test_the_sandbox_calls_answer_true_or_an_errno(tmp: string)
   Test.raises(function() local _, _ = testing.mount(nil, missing, nil, -1) end) -- negative mount flags raise
 end
 
+--- A watch and an attribute read by path answer true or an errno: this
+--- worker's filter may refuse either, and off Linux both are ENOSYS.
+local function test_the_calls_that_look_by_path_answer_true_or_an_errno(tmp: string)
+  local missing = tmp .. "/missing"
+  local refused = { [sys.ENOENT] = true, [sys.ENOSYS] = true, [sys.EOPNOTSUPP] = true }
+  local ok, why, errno = testing.path_attribute(missing, "user.none")
+  assert(not ok and refused[errno] == true, "path_attribute: " .. tostring(why))
+  local watched, watch_why, watch_errno = testing.path_watch(missing)
+  assert(not watched and refused[watch_errno] == true, "path_watch: " .. tostring(watch_why))
+end
+
 --- A listen at an abstract name gives a descriptor that a connect then
 --- reaches, or an errno (ENOSYS off Linux, EPERM where this worker makes
 --- no unix socket); a connect to a name nobody listens on is refused;

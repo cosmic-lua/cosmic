@@ -23,9 +23,11 @@
 #include <unistd.h>
 #if defined(__linux__)
 #include <sched.h>
+#include <sys/inotify.h>
 #include <sys/mount.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <sys/xattr.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #endif
@@ -255,6 +257,37 @@ static int loopback_reach (lua_State *L) {
 #endif
 }
 
+/* getxattr(path, name) with no room for the value: true where the file at
+ * `path` has the attribute. */
+static int path_attribute (lua_State *L) {
+  const char *path = luaL_checkstring(L, 1);
+  const char *name = luaL_checkstring(L, 2);
+#if defined(__linux__)
+  if (getxattr(path, name, NULL, 0) < 0) return cosmic_fail_effect(L, errno);
+  return cosmic_ok(L);
+#else
+  (void)path;
+  (void)name;
+  return cosmic_fail_effect(L, ENOSYS);
+#endif
+}
+
+/* An inotify watch of the file at `path`, made and closed again. */
+static int path_watch (lua_State *L) {
+  const char *path = luaL_checkstring(L, 1);
+#if defined(__linux__)
+  int fd = inotify_init1(IN_CLOEXEC);
+  if (fd < 0) return cosmic_fail_effect(L, errno);
+  int failure = inotify_add_watch(fd, path, IN_CREATE) < 0 ? errno : 0;
+  close(fd);
+  if (failure != 0) return cosmic_fail_effect(L, failure);
+  return cosmic_ok(L);
+#else
+  (void)path;
+  return cosmic_fail_effect(L, ENOSYS);
+#endif
+}
+
 static const luaL_Reg calls[] = {
   {"mount", namespace_mount},
   {"umount2", namespace_umount2},
@@ -266,6 +299,8 @@ static const luaL_Reg calls[] = {
   {"unbound_socket", unbound_socket},
   {"path_connect", path_connect},
   {"loopback_reach", loopback_reach},
+  {"path_attribute", path_attribute},
+  {"path_watch", path_watch},
   {NULL, NULL},
 };
 

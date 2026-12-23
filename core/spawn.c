@@ -2400,9 +2400,12 @@ COSMIC_SYSCALL(spawn, 1) {
    * a user namespace, whose capabilities the kernel does not take for the
    * initial one's, so it cannot raise a hard limit, nor for those of the
    * owner of a network namespace it did not make, so it cannot change
-   * one; and for an unveiled child a pid namespace of its own. */
+   * one; and for an unveiled child a pid namespace of its own, and, but
+   * where only its /proc is its own, a root that shows what it was given
+   * alone. */
   if (o.unveiling || o.offline) held |= COSMIC_HELD_LIMITS | COSMIC_HELD_NETWORK;
   if (o.unveiling) held |= COSMIC_HELD_PIDS;
+  if (o.unveiling && !o.proc_only) held |= COSMIC_HELD_NAMES;
   /* A promising child with no `jit` runs core/exec_mdwe.c's program first,
    * so PR_SET_MDWE holds its program's address space: a mapping it wrote
    * to never turns executable, which the filter cannot see on aarch64,
